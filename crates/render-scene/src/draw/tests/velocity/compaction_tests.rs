@@ -31,7 +31,7 @@ impl Rig {
             .compaction
             .observed
             .ranged_only
-            .set(ranged_only);
+            .store(ranged_only);
         rig
     }
 
@@ -108,7 +108,7 @@ impl Rig {
     }
 
     fn staged(&self) -> usize {
-        self.gpu.views[0].compaction.observed.staged.get()
+        self.gpu.views[0].compaction.observed.staged.load()
     }
 }
 

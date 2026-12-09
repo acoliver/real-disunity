@@ -38,7 +38,13 @@ impl PreparedFeature for Nothing {
     fn prepare(&mut self, _context: &mut PrepareContext<'_>) -> Result<(), FrameError> {
         Ok(())
     }
-    fn draw(&self, _context: &DrawContext, _pass: &mut wgpu::RenderPass<'_>) {}
+    fn draw(
+        &self,
+        _context: &DrawContext,
+        _pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        worldrunner_render_post::DrawRecord::none()
+    }
 }
 
 impl GameFeatureFactory for Counting {

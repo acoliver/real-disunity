@@ -3,8 +3,6 @@
 use super::common::{self, array_binding};
 use super::fixture::{Rig, SIZE, view};
 use super::lent::{near, semantic};
-use std::cell::RefCell;
-use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::census::ResourceClass;
 use worldrunner_render_gpu::configuration::AllocationBudget;
@@ -250,7 +248,7 @@ pub(super) struct Kept {
 }
 
 thread_local! {
-    pub(super) static KEPT: RefCell<Kept> = RefCell::new(Kept::default());
+    pub(super) static KEPT: std::cell::RefCell<Kept> = std::cell::RefCell::new(Kept::default());
 }
 
 /// Empties [`KEPT`] when dropped, so the renderer's resources it holds drop before the thread's
@@ -297,7 +295,7 @@ impl GameFeatureFactory for Factory {
             kept.engine = Some(context.engine.clone());
             kept.resources.push(context.resources.clone());
         });
-        Ok(Box::new(Game(Rc::new(Parts {
+        Ok(Box::new(Game(Arc::new(Parts {
             ask: self.ask,
             targets: context.targets.clone(),
             resources: context.resources.clone(),
@@ -305,7 +303,7 @@ impl GameFeatureFactory for Factory {
             program: program(&context.resources),
             script: self.script.clone(),
             seen: self.seen.clone(),
-            draw: RefCell::new(None),
+            draw: parking_lot::RwLock::new(None),
         }))))
     }
 }
@@ -338,11 +336,11 @@ struct Parts {
     program: GraphicsProgram,
     script: Arc<Mutex<Script>>,
     seen: Arc<Mutex<Seen>>,
-    draw: RefCell<Option<PreparedProgramDraw>>,
+    draw: parking_lot::RwLock<Option<PreparedProgramDraw>>,
 }
 
 #[derive(Clone)]
-struct Game(Rc<Parts>);
+struct Game(Arc<Parts>);
 
 impl FrameFeature for Game {
     fn declare(&self) -> FeatureDeclaration {
@@ -483,17 +481,22 @@ impl PreparedFeature for Game {
         }
         // A game whose request was refused draws nothing; the frame goes on.
         if let Some(imports) = imports {
-            *self.0.draw.borrow_mut() = Some(self.prepare_draw(context, &imports)?);
+            *self.0.draw.write() = Some(self.prepare_draw(context, &imports)?);
         }
         Ok(())
     }
 
-    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        context: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         assert_eq!(context.entry, ENTRY);
-        if let Some(draw) = self.0.draw.borrow().as_ref() {
+        if let Some(draw) = self.0.draw.read().as_ref() {
             worldrunner_render_program::record::ProgramPass::new(pass)
                 .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
         }
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 

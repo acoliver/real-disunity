@@ -1,6 +1,6 @@
 //! A public stock-prefix contribution cannot read snapshots produced by the suffix.
 use super::{Contribution, Frame, callers::Probe, fixture::view, unwrap_preparation};
-use std::{cell::RefCell, rc::Rc};
+use std::sync::Arc;
 use worldrunner_render_post::{BorrowedFeature, FrameError, ResourceRef};
 use worldrunner_render_scene::compositor::{PrefixContribution, PrefixScene};
 
@@ -20,7 +20,7 @@ fn gpu_a_prefix_contribution_that_reads_a_frame_snapshot_is_refused_by_its_name(
         let mut frame = Frame::new();
         let device = frame.context.device().clone();
         let contribution = Contribution::new(&device);
-        let completed = Rc::new(RefCell::new(Vec::new()));
+        let completed = Arc::new(parking_lot::RwLock::new(Vec::new()));
         let mut reader = Probe {
             reads: ResourceRef::new(name),
             completed: completed.clone(),
@@ -63,7 +63,7 @@ fn gpu_a_prefix_contribution_that_reads_a_frame_snapshot_is_refused_by_its_name(
             FrameError::MissingProducer(ResourceRef::new(name)),
             "{name}"
         );
-        assert!(completed.borrow().is_empty(), "{name}");
+        assert!(completed.read().is_empty(), "{name}");
     }
 }
 

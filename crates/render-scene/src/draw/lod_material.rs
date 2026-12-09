@@ -1,6 +1,5 @@
 #[cfg(test)]
 mod test_hooks;
-use std::cell::RefCell;
 #[cfg(test)]
 use std::ops::Index;
 use std::ops::Range;
@@ -86,8 +85,22 @@ pub(super) trait DrawSink {
 /// A view's selected objects and the frame they were selected for.
 pub(super) struct ObjectView {
     pub(super) frame: FrameUniform,
-    pub(super) published: std::rc::Rc<RefCell<std::rc::Rc<Selection>>>,
-    pub(super) selection: std::rc::Rc<Selection>,
+    pub(super) published: std::sync::Arc<parking_lot::RwLock<std::sync::Arc<Selection>>>,
+    pub(super) selection: std::sync::Arc<Selection>,
+}
+
+impl ObjectView {
+    /// The recorded draws and the selection to publish with them, which go to the caller: it
+    /// knows the pass.
+    pub(super) fn drawn(self, objects: ObjectDraws) -> DrawnObjects {
+        DrawnObjects {
+            selection: SelectionPublication {
+                destination: self.published,
+                selection: self.selection,
+            },
+            objects,
+        }
+    }
 }
 
 impl SceneGpu {
@@ -106,14 +119,14 @@ impl SceneGpu {
         );
         let frame = self
             .drawing_frame
-            .borrow()
+            .read()
             .as_ref()
             .and_then(|(owner, frame)| {
                 worldrunner_render_gpu::submission::Publications::current()
                     .filter(|current| current.same_transaction(owner))
                     .map(|_| *frame)
             })
-            .or_else(|| self.frame.get())
+            .or_else(|| self.frame.load())
             .expect("set a frame before drawing");
         let published = self.views[selection_reuse::view_index(cascade)]
             .published
@@ -124,26 +137,6 @@ impl SceneGpu {
             frame,
             published,
             selection,
-        }
-    }
-
-    /// Publishes a shadow cascade's recorded draws. A camera pass's draws go to the caller,
-    /// which knows the pass, with the selection to publish.
-    pub(super) fn end_objects(
-        &self,
-        view: ObjectView,
-        cascade: Option<ShadowCascade>,
-        objects: ObjectDraws,
-    ) -> DrawnObjects {
-        if let Some(ShadowCascade { index, .. }) = cascade {
-            self.pass_counters.shadows[index as usize].record(objects.total());
-        }
-        DrawnObjects {
-            selection: SelectionPublication {
-                destination: view.published,
-                selection: view.selection,
-            },
-            objects,
         }
     }
 

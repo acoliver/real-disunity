@@ -77,7 +77,13 @@ impl PreparedFeature for ReaderFeature {
         Ok(())
     }
 
-    fn draw(&self, _context: &DrawContext, _pass: &mut wgpu::RenderPass<'_>) {}
+    fn draw(
+        &self,
+        _context: &DrawContext,
+        _pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        worldrunner_render_post::DrawRecord::none()
+    }
 }
 
 /// The specular intensity the host installs the cube with, which the stock consumers multiply

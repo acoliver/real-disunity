@@ -3,7 +3,7 @@
 use super::lent::{FrameInputError, Lent};
 use crate::draw::{LentLevel, LentMesh};
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 use worldrunner_render_plan::{MaterialHandle, MeshHandle, SkinPoseHandle};
 use worldrunner_render_program::binding::EngineSemantic;
 use worldrunner_render_program::runtime::{Import, ImportedIndices, ImportedVertexInput};
@@ -50,16 +50,16 @@ pub struct SceneMeshSlot {
 /// a base vertex of zero. A level carries no placement: a game supplies its own transforms.
 #[derive(Clone, Debug)]
 pub struct FrameSceneMeshes(
-    Rc<[LentMesh]>,
+    Arc<[LentMesh]>,
     Option<wgpu::Buffer>,
-    Rc<[crate::skinning::PoseRange]>,
+    Arc<[crate::skinning::PoseRange]>,
 );
 
 impl FrameSceneMeshes {
     pub(crate) fn new(
-        meshes: Rc<[LentMesh]>,
+        meshes: Arc<[LentMesh]>,
         palette: Option<wgpu::Buffer>,
-        ranges: Rc<[crate::skinning::PoseRange]>,
+        ranges: Arc<[crate::skinning::PoseRange]>,
     ) -> Self {
         Self(meshes, palette, ranges)
     }
@@ -204,7 +204,7 @@ impl FrameSceneMeshes {
     /// Whether `other` lends the same meshes, palette buffer and pose offsets.
     /// A palette content update in the same buffer does not invalidate bindings.
     pub fn same_snapshot(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0) && self.1 == other.1 && Rc::ptr_eq(&self.2, &other.2)
+        Arc::ptr_eq(&self.0, &other.0) && self.1 == other.1 && Arc::ptr_eq(&self.2, &other.2)
     }
 }
 

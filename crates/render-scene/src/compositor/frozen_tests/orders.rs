@@ -48,8 +48,8 @@ fn a_caller_pass_between_two_opaque_entries_runs_between_them() {
         &mut features,
     )
     .unwrap();
-    assert_eq!(*draws.borrow(), order, "each entry drew once, as listed");
-    assert_eq!(prepared.get(), 1, "the feature prepared once");
+    assert_eq!(*draws.read(), order, "each entry drew once, as listed");
+    assert_eq!(prepared.load(), 1, "the feature prepared once");
     assert_eq!(
         entries(&plan_trace::take()),
         ["Opaque#0", "DepthNormalPrepass#0", "Opaque#1"],
@@ -71,6 +71,6 @@ fn a_caller_only_plan_encodes_on_a_renderer_with_no_stock_geometry() {
         prepared: &mut feature,
     }];
     rig.encode((&[pass], &[view]), &mut features).unwrap();
-    assert_eq!(*draws.borrow(), [entry]);
-    assert_eq!(prepared.get(), 1);
+    assert_eq!(*draws.read(), [entry]);
+    assert_eq!(prepared.load(), 1);
 }

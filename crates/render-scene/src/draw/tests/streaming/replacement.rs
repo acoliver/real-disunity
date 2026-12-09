@@ -97,8 +97,8 @@ fn check_replacement(edits: &[(usize, i32)], expected: usize) {
     assert_eq!(resident_count(&next), 4);
     assert!(advance(&context, &next, true));
     next.finish_retained_terrain();
-    let old_buffers = streaming(&old).committed.borrow();
-    let next_buffers = streaming(&next).committed.borrow();
+    let old_buffers = streaming(&old).committed.read();
+    let next_buffers = streaming(&next).committed.read();
     let changed = next_buffers
         .iter()
         .filter(|(_, next)| {

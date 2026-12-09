@@ -372,7 +372,7 @@ fn draw_water_slot(context: &GpuContext, renderer: &crate::compositor::FrameRend
         renderer,
         (slot, wgpu::LoadOp::Load, DepthMode::Independent, None),
         |feature, pass| {
-            feature.draw(
+            let _ = feature.draw(
                 &worldrunner_render_post::DrawContext::new(PassEntry::new(
                     PassSlot::TransparentWater,
                 )),

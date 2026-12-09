@@ -208,7 +208,7 @@ pub struct ShadowedScene {
     map: ShadowMap,
     settings: DirectionalShadowSettings,
     shadows_enabled: bool,
-    refresh: std::rc::Rc<std::cell::RefCell<refresh::RefreshCache>>,
+    refresh: std::sync::Arc<parking_lot::RwLock<refresh::RefreshCache>>,
     depth_fitting: Option<sdsm::scene::SceneDepthFitting>,
     effects: SceneEffects,
 }
@@ -282,7 +282,7 @@ impl ShadowedScene {
             depth_frames,
             frame_slot: 0,
             depth_fitting: None,
-            refresh: std::rc::Rc::default(),
+            refresh: std::sync::Arc::default(),
             shadow_layout,
             map,
             settings,

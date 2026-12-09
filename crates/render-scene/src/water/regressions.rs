@@ -5,12 +5,19 @@ use crate::compositor::{FrameInput, PassPlan};
 use worldrunner_render_post::{BorrowedFeature, DrawContext, PrepareContext};
 
 pub(super) struct Probe(pub(super) usize);
+const _: () = worldrunner_render_post::assert_send_sync::<Probe>();
 impl PreparedFeature for Probe {
     fn prepare(&mut self, _: &mut PrepareContext<'_>) -> Result<(), FrameError> {
         self.0 += 1;
         Ok(())
     }
-    fn draw(&self, _: &DrawContext, _: &mut wgpu::RenderPass<'_>) {}
+    fn draw(
+        &self,
+        _: &DrawContext,
+        _: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        worldrunner_render_post::DrawRecord::none()
+    }
 }
 pub(super) fn renderer(context: &GpuContext, samples: u32) -> crate::compositor::FrameRenderer {
     crate::compositor::FrameRenderer::hdr(

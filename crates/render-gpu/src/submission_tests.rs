@@ -1,11 +1,7 @@
 use super::submission::*;
-use std::{
-    cell::Cell,
-    rc::Rc,
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicUsize, Ordering},
 };
 
 fn context() -> (wgpu::Device, wgpu::Queue) {
@@ -105,22 +101,22 @@ fn frame_identity_spans_only_the_owned_live_capture() {
 fn failure_cancel_busy_and_next_frame_publication() {
     let (device, queue) = context();
     let authority = SubmissionAuthority::new(queue.clone());
-    let resident = Rc::new(Cell::new(0));
+    let resident = Arc::new(Mutex::new(0));
     let failed = authority.prepare(&device, |_, edits| {
         let resident = resident.clone();
-        edits.stage(move || resident.set(1));
+        edits.stage(move || *resident.lock().unwrap() = 1);
         Err::<(), _>("failed")
     });
     assert!(matches!(failed, Err(PrepareError::Preparation("failed"))));
-    assert_eq!(resident.get(), 0);
+    assert_eq!(*resident.lock().unwrap(), 0);
     let prepared = authority
         .prepare(&device, |_, edits| {
             let resident = resident.clone();
-            edits.stage(move || resident.set(2));
+            edits.stage(move || *resident.lock().unwrap() = 2);
             Ok::<_, ()>(())
         })
         .unwrap();
-    assert_eq!(resident.get(), 0);
+    assert_eq!(*resident.lock().unwrap(), 0);
     assert!(matches!(
         authority.prepare(&device, |_, _| Ok::<_, ()>(())),
         Err(PrepareError::Busy)
@@ -130,19 +126,19 @@ fn failure_cancel_busy_and_next_frame_publication() {
         Err(PrepareError::Busy)
     ));
     prepared.cancel();
-    assert_eq!(resident.get(), 0);
+    assert_eq!(*resident.lock().unwrap(), 0);
     let prepared = authority
         .prepare(&device, |_, edits| {
             let resident = resident.clone();
-            edits.stage(move || resident.set(resident.get() + 3));
+            edits.stage(move || *resident.lock().unwrap() += 3);
             Ok::<_, ()>(())
         })
         .unwrap();
     let submission = prepared.submit().unwrap();
-    assert_eq!(resident.get(), 3);
+    assert_eq!(*resident.lock().unwrap(), 3);
     let next = authority
         .prepare(&device, |_, _| {
-            assert_eq!(resident.get(), 3);
+            assert_eq!(*resident.lock().unwrap(), 3);
             Ok::<_, ()>(())
         })
         .unwrap();
@@ -153,23 +149,23 @@ fn failure_cancel_busy_and_next_frame_publication() {
             timeout: None,
         })
         .unwrap();
-    assert_eq!(resident.get(), 3);
+    assert_eq!(*resident.lock().unwrap(), 3);
 }
 
 #[test]
 fn dropped_transaction_discards_publications() {
     let (device, queue) = context();
     let authority = SubmissionAuthority::new(queue.clone());
-    let resident = Rc::new(Cell::new(false));
+    let resident = Arc::new(Mutex::new(false));
     let prepared = authority
         .prepare(&device, |_, edits| {
             let resident = resident.clone();
-            edits.stage(move || resident.set(true));
+            edits.stage(move || *resident.lock().unwrap() = true);
             Ok::<_, ()>(())
         })
         .unwrap();
     drop(prepared);
-    assert!(!resident.get());
+    assert!(!*resident.lock().unwrap());
     assert!(authority.prepare(&device, |_, _| Ok::<_, ()>(())).is_ok());
 }
 
@@ -215,17 +211,17 @@ fn production_submission_sites_are_confined_to_authority() {
 fn device_loss_stops_admission_without_retry_or_publication() {
     let (device, queue) = crate::test_support::fresh_device();
     let authority = SubmissionAuthority::new(queue);
-    let published = Rc::new(Cell::new(false));
+    let published = Arc::new(Mutex::new(false));
     let frame = authority
         .prepare(&device, |_, edits| {
             let published = published.clone();
-            edits.stage(move || published.set(true));
+            edits.stage(move || *published.lock().unwrap() = true);
             Ok::<_, ()>(())
         })
         .unwrap();
     authority.report_device_loss("injected".into());
     assert!(matches!(frame.submit(), Err(SubmitError::DeviceLost(_))));
-    assert!(!published.get());
+    assert!(!*published.lock().unwrap());
     assert!(matches!(
         authority.prepare(&device, |_, _| Ok::<_, ()>(())),
         Err(PrepareError::DeviceLost(_))
@@ -338,11 +334,11 @@ fn prepared_flights_register_completion_on_their_own_queue() {
 fn replaced_encoder_cannot_publish_an_abandoned_upload() {
     let (device, queue) = context();
     let authority = SubmissionAuthority::new(queue);
-    let published = Rc::new(Cell::new(false));
+    let published = Arc::new(Mutex::new(false));
     let frame = authority
         .prepare(&device, |encoder, edits| {
             let published = published.clone();
-            edits.stage(move || published.set(true));
+            edits.stage(move || *published.lock().unwrap() = true);
             *encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             Ok::<_, ()>(())
         })
@@ -351,7 +347,7 @@ fn replaced_encoder_cannot_publish_an_abandoned_upload() {
         frame.submit(),
         Err(SubmitError::Transaction(TransactionError::ForeignEncoder))
     ));
-    assert!(!published.get());
+    assert!(!*published.lock().unwrap());
     assert!(authority.is_idle());
 }
 

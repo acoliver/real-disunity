@@ -90,7 +90,7 @@ fn select_frame(
         meshes,
         views.eye_millimeters,
         views.fade_eye,
-        &std::cell::RefCell::default(),
+        &parking_lot::RwLock::default(),
         |placements| {
             placements.select_each(
                 &mut selections
@@ -313,7 +313,7 @@ fn views_that_admit_nothing_or_scenes_without_placements_select_nothing_on_any_t
             &meshes,
             frame.eye_millimeters,
             frame.fade_eye,
-            &std::cell::RefCell::default(),
+            &parking_lot::RwLock::default(),
             |placements| {
                 placements.select_each(&mut [], tasks, threads);
                 placements.select_each(

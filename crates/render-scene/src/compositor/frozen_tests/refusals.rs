@@ -26,7 +26,7 @@ fn refusal(
     let error = rig
         .encode(plan, &mut features)
         .expect_err("the plan is refused");
-    (error, prepared.get())
+    (error, prepared.load())
 }
 
 #[test]
@@ -80,5 +80,5 @@ fn a_plan_in_the_stock_order_with_a_caller_pass_between_is_not_refused() {
         &mut features,
     )
     .unwrap();
-    assert_eq!(*draws.borrow(), entries);
+    assert_eq!(*draws.read(), entries);
 }

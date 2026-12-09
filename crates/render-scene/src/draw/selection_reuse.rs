@@ -5,7 +5,7 @@
 //! which `Instances::edits` counts, so equal keys select the same ranges. Several passes share
 //! the camera view each frame, and a still view repeats every frame. Caster fits depend on the
 //! placements, the terrain bounds (fixed after upload) and the receiver matrix.
-use std::{cell::RefCell, collections::VecDeque, rc::Rc};
+use std::{collections::VecDeque, sync::Arc};
 
 use super::visibility::Selection;
 use super::{FrameUniform, SceneGpu};
@@ -48,12 +48,12 @@ impl Key {
 /// The selection a view last published and the one it last built.
 #[derive(Debug, Default)]
 pub(super) struct View {
-    pub published: Rc<RefCell<Rc<Selection>>>,
-    built: RefCell<Option<(Key, Rc<Selection>)>>,
+    pub published: Arc<parking_lot::RwLock<Arc<Selection>>>,
+    built: parking_lot::RwLock<Option<(Key, Arc<Selection>)>>,
     pub compaction: super::compaction::Compaction,
     pub slice: super::slice_hull::CascadeSlice,
     #[cfg(test)]
-    pub rebuilds: std::cell::Cell<usize>,
+    pub rebuilds: crossbeam_utils::atomic::AtomicCell<usize>,
 }
 
 /// Instance edit count and receiver matrix bits.
@@ -62,10 +62,10 @@ type CasterKey = (u64, [u32; 16]);
 /// Recent caster fits, at most one per shadow cascade.
 #[derive(Debug, Default)]
 pub(super) struct CasterFits {
-    fits: RefCell<VecDeque<(CasterKey, glam::Mat4)>>,
-    scratch: RefCell<super::visibility::FitScratch>,
+    fits: parking_lot::RwLock<VecDeque<(CasterKey, glam::Mat4)>>,
+    scratch: parking_lot::RwLock<super::visibility::FitScratch>,
     #[cfg(test)]
-    pub computed: std::cell::Cell<usize>,
+    pub computed: crossbeam_utils::atomic::AtomicCell<usize>,
 }
 
 pub(super) fn view_index(cascade: Option<ShadowCascade>) -> usize {
@@ -135,13 +135,13 @@ impl SceneGpu {
         &self,
         cascade: Option<ShadowCascade>,
         frame: &FrameUniform,
-    ) -> Rc<Selection> {
+    ) -> Arc<Selection> {
         self.select_views(&[cascade], frame);
         self.views[view_index(cascade)]
             .built
-            .borrow()
+            .read()
             .as_ref()
-            .map(|(_, selection)| Rc::clone(selection))
+            .map(|(_, selection)| Arc::clone(selection))
             .expect("a selected view")
     }
 
@@ -159,7 +159,7 @@ impl SceneGpu {
             if jobs.iter().any(|(queued, ..)| *queued == index)
                 || view
                     .built
-                    .borrow()
+                    .read()
                     .as_ref()
                     .is_some_and(|(built, _)| *built == key)
             {
@@ -169,7 +169,7 @@ impl SceneGpu {
             // only in capacity: the previous result may still be lent to a pass.
             let mut selection = Selection::with_capacity(
                 view.built
-                    .borrow()
+                    .read()
                     .as_ref()
                     .map_or(0, |(_, built)| built.ranges.len()),
             );
@@ -201,8 +201,8 @@ impl SceneGpu {
         for (index, key, _, selection) in jobs {
             let view = &self.views[index];
             #[cfg(test)]
-            view.rebuilds.set(view.rebuilds.get() + 1);
-            *view.built.borrow_mut() = Some((key, Rc::new(selection)));
+            view.rebuilds.store(view.rebuilds.load() + 1);
+            *view.built.write() = Some((key, Arc::new(selection)));
         }
     }
 
@@ -212,8 +212,8 @@ impl SceneGpu {
     pub(crate) fn caster_matrices(&self, receivers: &mut [glam::Mat4]) {
         let edits = self.instances.edits();
         let terrain = self.terrain.as_ref().map(|terrain| terrain.bounds);
-        let mut fits = self.caster_fits.fits.borrow_mut();
-        let mut scratch = self.caster_fits.scratch.borrow_mut();
+        let mut fits = self.caster_fits.fits.write();
+        let mut scratch = self.caster_fits.scratch.write();
         let mut scan =
             super::visibility::CasterScan::new(&self.instances, &self.mesh_selection, &mut scratch);
         for receiver in receivers {
@@ -225,7 +225,7 @@ impl SceneGpu {
             #[cfg(test)]
             self.caster_fits
                 .computed
-                .set(self.caster_fits.computed.get() + 1);
+                .store(self.caster_fits.computed.load() + 1);
             let fit = scan.matrix(terrain, *receiver);
             if fits.len() == self.views.len() - 1 {
                 fits.pop_front();

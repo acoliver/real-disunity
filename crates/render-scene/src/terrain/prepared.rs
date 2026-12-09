@@ -12,9 +12,7 @@
 #[cfg(test)]
 mod test_hooks;
 use crate::terrain::program::RuntimeTarget;
-use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use wgpu::{Buffer, Sampler, Texture, TextureView};
@@ -76,11 +74,11 @@ type SetKey = (u64, Surface, usize);
 pub(crate) struct PreparedTerrain {
     /// Sets are built against the runtime of the context that prepared them, whose program fixes
     /// their layout, so they are kept per context and dropped when the context is.
-    sets: RefCell<BTreeMap<SetKey, (WeakContext, PreparedSet)>>,
+    sets: parking_lot::RwLock<BTreeMap<SetKey, (WeakContext, PreparedSet)>>,
     /// Pipelines are kept per context and dropped when the context is, so pipelines that a
     /// replay makes for one frame do not accumulate in the terrain of a long-lived scene.
-    pipelines: RefCell<BTreeMap<SetKey, (WeakContext, Rc<PreparedPipeline>)>>,
-    mesh: RefCell<Option<GeometryDraw>>,
+    pipelines: parking_lot::RwLock<BTreeMap<SetKey, (WeakContext, Arc<PreparedPipeline>)>>,
+    mesh: parking_lot::RwLock<Option<GeometryDraw>>,
 }
 
 /// The geometry of the chunks of a streamed terrain, which holds their vertex and index buffers.
@@ -90,7 +88,7 @@ pub(crate) struct PreparedTerrain {
 /// that chunk until its frames complete.
 #[derive(Debug, Default)]
 pub(crate) struct ChunkGeometry {
-    chunks: RefCell<BTreeMap<TerrainChunk, (Buffer, GeometryDraw)>>,
+    chunks: parking_lot::RwLock<BTreeMap<TerrainChunk, (Buffer, GeometryDraw)>>,
 }
 
 /// How the pipelines read the chunk and instance buffers.
@@ -209,15 +207,13 @@ impl PreparedTerrain {
     pub(crate) fn pipeline(
         &self,
         request: &Request<'_>,
-    ) -> Result<Rc<PreparedPipeline>, ProgramError> {
+    ) -> Result<Arc<PreparedPipeline>, ProgramError> {
         let key = (request.context.id(), request.surface, request.slot);
-        if let Some((_, ready)) = self.pipelines.borrow().get(&key) {
+        if let Some((_, ready)) = self.pipelines.read().get(&key) {
             return Ok(ready.clone());
         }
-        self.pipelines
-            .borrow_mut()
-            .retain(|_, (owner, _)| owner.alive());
-        self.sets.borrow_mut().retain(|_, (owner, _)| owner.alive());
+        self.pipelines.write().retain(|_, (owner, _)| owner.alive());
+        self.sets.write().retain(|_, (owner, _)| owner.alive());
         let context = request.context;
         let made = context.family().with(
             RuntimeTarget {
@@ -226,9 +222,9 @@ impl PreparedTerrain {
             },
             |runtime| self.prepare(runtime, request),
         )?;
-        let made = Rc::new(made);
+        let made = Arc::new(made);
         self.pipelines
-            .borrow_mut()
+            .write()
             .insert(key, (context.downgrade(), made.clone()));
         Ok(made)
     }
@@ -240,7 +236,7 @@ impl PreparedTerrain {
     ) -> Result<PreparedPipeline, ProgramError> {
         let context = request.context;
         let program = context.program(runtime, request.surface)?;
-        let mut sets = self.sets.borrow_mut();
+        let mut sets = self.sets.write();
         let set_key = (context.id(), request.surface, request.slot);
         if let std::collections::btree_map::Entry::Vacant(vacant) = sets.entry(set_key) {
             vacant.insert((context.downgrade(), Self::set(runtime, &program, request)?));
@@ -283,7 +279,7 @@ impl PreparedTerrain {
         index_count: u32,
         instances: &Buffer,
     ) {
-        let mut mesh = self.mesh.borrow_mut();
+        let mut mesh = self.mesh.write();
         let geometry = mesh.get_or_insert_with(|| {
             GeometryDraw::new(
                 &vertex_layout(),
@@ -330,7 +326,7 @@ impl ChunkGeometry {
             indices,
             index_count,
         } = lod;
-        let mut chunks = self.chunks.borrow_mut();
+        let mut chunks = self.chunks.write();
         if chunks
             .get(&chunk)
             .is_some_and(|(known, _)| known == vertices)
@@ -364,7 +360,7 @@ impl ChunkGeometry {
         instances: &Buffer,
     ) {
         self.prepare(chunk, lod, instances);
-        let chunks = self.chunks.borrow();
+        let chunks = self.chunks.read();
         pipeline
             .draw(pass, &chunks[&chunk.chunk].1)
             .expect("the chunk was made for the terrain's vertex layout");
@@ -373,7 +369,7 @@ impl ChunkGeometry {
     /// Forgets the geometry of every chunk whose vertex buffer `keep` refuses.
     pub(crate) fn retain(&self, keep: impl Fn(&TerrainChunk, &Buffer) -> bool) {
         self.chunks
-            .borrow_mut()
+            .write()
             .retain(|chunk, (vertices, _)| keep(chunk, vertices));
     }
 }

@@ -5,7 +5,6 @@ use crate::{
     },
     simulation::{UiOverlay, UiTarget},
 };
-use std::rc::Rc;
 use std::sync::Arc;
 use worldrunner_render_gpu::submission::{ConfigurationGuard, SubmissionAuthority, SubmitError};
 
@@ -111,7 +110,7 @@ impl SceneGpu {
     where
         F: FnOnce(&ConfigurationGuard) -> Result<(), E>,
     {
-        let mut residency = self.overlay_lineage.borrow_mut();
+        let mut residency = self.overlay_lineage.write();
         residency.check_owner(device, authority)?;
         let previous = self.overlay.as_deref();
         if previous.is_some_and(|gpu| {
@@ -133,7 +132,7 @@ impl SceneGpu {
         let exclusive = self
             .overlay
             .as_ref()
-            .filter(|gpu| Rc::strong_count(gpu) == 1);
+            .filter(|gpu| Arc::strong_count(gpu) == 1);
         let plan = DynamicGpu::plan_overlay_images(
             device,
             OverlayImages {
@@ -147,8 +146,9 @@ impl SceneGpu {
         )?;
         // Scene replacements can share buffers even when their OverlayGpu objects differ.
         let stream_geometry = !overlay.streams.is_empty() || residency.has_slots();
-        let may_write_geometry =
-            !stream_geometry && exclusive.is_some() && Rc::strong_count(&self.overlay_lineage) == 1;
+        let may_write_geometry = !stream_geometry
+            && exclusive.is_some()
+            && Arc::strong_count(&self.overlay_lineage) == 1;
         let guard = replacement_guard(
             authority,
             plan.writes_planes,
@@ -183,7 +183,7 @@ impl SceneGpu {
         } else {
             Some(residency.layout().expect("staged stream layout").clone())
         };
-        self.overlay = Some(Rc::new(OverlayGpu {
+        self.overlay = Some(Arc::new(OverlayGpu {
             geometry,
             layout,
             stream_layout,
@@ -201,7 +201,7 @@ impl SceneGpu {
     /// Retires unused stream plane sets after the submissions that can reference them settle.
     /// No work is blocked if a frame is being prepared or a capture still holds the authority.
     pub fn collect_ui_streams(&mut self, authority: &SubmissionAuthority) {
-        let mut residency = self.overlay_lineage.borrow_mut();
+        let mut residency = self.overlay_lineage.write();
         if residency.has_slots()
             && let Ok(_guard) = authority.try_replacement()
         {
@@ -214,10 +214,10 @@ pub(super) fn lineage(
     device: &wgpu::Device,
     authority: &SubmissionAuthority,
     previous: Option<&SceneGpu>,
-) -> Rc<std::cell::RefCell<crate::dynamic::StreamResidency>> {
+) -> Arc<parking_lot::RwLock<crate::dynamic::StreamResidency>> {
     previous.map_or_else(
         || {
-            Rc::new(std::cell::RefCell::new(
+            Arc::new(parking_lot::RwLock::new(
                 crate::dynamic::StreamResidency::new(device, authority),
             ))
         },

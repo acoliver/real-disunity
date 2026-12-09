@@ -44,7 +44,7 @@ pub(crate) struct WaterState {
 }
 
 pub(crate) struct WaterRegistration {
-    pub state: std::rc::Rc<std::cell::RefCell<WaterState>>,
+    pub state: std::sync::Arc<parking_lot::RwLock<WaterState>>,
     pub samples: u32,
 }
 impl worldrunner_render_post::FrameFeature for WaterRegistration {
@@ -66,7 +66,7 @@ impl worldrunner_render_post::FrameFeature for WaterRegistration {
         views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         self.state
-            .borrow()
+            .read()
             .feature
             .as_ref()
             .ok_or(FrameError::WaterSettings("missing frame input"))?
@@ -79,14 +79,15 @@ impl worldrunner_render_post::FrameFeature for WaterRegistration {
         Ok(Box::new(WaterPrepared(self.state.clone())))
     }
 }
-struct WaterPrepared(std::rc::Rc<std::cell::RefCell<WaterState>>);
+struct WaterPrepared(std::sync::Arc<parking_lot::RwLock<WaterState>>);
+const _: () = worldrunner_render_post::assert_send_sync::<WaterPrepared>();
 impl PreparedFeature for WaterPrepared {
     fn prepare(
         &mut self,
         context: &mut worldrunner_render_post::PrepareContext<'_>,
     ) -> Result<(), FrameError> {
         self.0
-            .borrow_mut()
+            .write()
             .feature
             .as_mut()
             .expect("validated water input")
@@ -94,23 +95,35 @@ impl PreparedFeature for WaterPrepared {
     }
     fn commit(&mut self, context: &mut worldrunner_render_post::PrepareContext<'_>) {
         self.0
-            .borrow_mut()
+            .write()
             .feature
             .as_mut()
             .expect("validated water input")
             .commit(context);
     }
+    fn finish_draws(
+        &mut self,
+        context: &mut worldrunner_render_post::PrepareContext<'_>,
+        drawn: worldrunner_render_post::DrawRecords,
+    ) {
+        self.0
+            .write()
+            .feature
+            .as_mut()
+            .expect("validated water input")
+            .finish_draws(context, drawn);
+    }
     fn draw(
         &self,
         context: &worldrunner_render_post::DrawContext,
         pass: &mut wgpu::RenderPass<'_>,
-    ) {
+    ) -> worldrunner_render_post::DrawRecord {
         self.0
-            .borrow()
+            .read()
             .feature
             .as_ref()
             .expect("validated water input")
-            .draw(context, pass);
+            .draw(context, pass)
     }
 }
 
@@ -148,7 +161,7 @@ pub(crate) struct Water {
     pub snapshots: [Snapshots; 3],
     /// The runtime and programs the bodies draw with, shared by every feature made from this
     /// water and by its resized replacements.
-    programs: std::rc::Rc<std::cell::RefCell<program::Programs>>,
+    programs: std::sync::Arc<parking_lot::RwLock<program::Programs>>,
     samples: u32,
     depth: DepthMode,
     pub receivers: [[wgpu::Texture; 3]; 3],
@@ -164,7 +177,7 @@ impl Water {
         device: &wgpu::Device,
         config: worldrunner_render_post::FrameConfig,
     ) -> Result<Self, FrameError> {
-        let authority = self.programs.borrow().runtime().authority().clone();
+        let authority = self.programs.read().runtime().authority().clone();
         let mut replacement = Self::new(device, &authority, config, self.settings.to_vec())?;
         replacement.programs = self.programs.clone();
         replacement.environment.clone_from(&self.environment);
@@ -225,7 +238,7 @@ impl Water {
             bodies,
             settings: settings.into(),
             snapshots: std::array::from_fn(|_| Snapshots::new(device, config)),
-            programs: std::rc::Rc::new(std::cell::RefCell::new(program::Programs::new(
+            programs: std::sync::Arc::new(parking_lot::RwLock::new(program::Programs::new(
                 device, authority,
             ))),
             samples: config.samples,
@@ -283,7 +296,7 @@ impl Water {
         Vec<Option<worldrunner_render_program::runtime::PreparedProgramDraw>>,
         worldrunner_render_program::error::ProgramError,
     > {
-        let mut programs = self.programs.borrow_mut();
+        let mut programs = self.programs.write();
         let snapshots = &self.snapshots[slot];
         let owner: worldrunner_render_program::runtime::Keepalive =
             std::sync::Arc::new(self.bodies.clone());
@@ -456,12 +469,23 @@ impl WaterFeature {
         Ok(declaration)
     }
 }
+const _: () = worldrunner_render_post::assert_send_sync::<WaterFeature>();
 impl PreparedFeature for WaterFeature {
     fn prepare(
         &mut self,
         _: &mut worldrunner_render_post::PrepareContext<'_>,
     ) -> Result<(), FrameError> {
         Ok(())
+    }
+    fn finish_draws(
+        &mut self,
+        context: &mut worldrunner_render_post::PrepareContext<'_>,
+        drawn: worldrunner_render_post::DrawRecords,
+    ) {
+        let mut frame = context.publications();
+        for (_, count) in drawn.into_typed::<crate::draw::DrawCount>() {
+            self.water.draw_count.stage(&mut frame, count);
+        }
     }
     fn commit(&mut self, context: &mut worldrunner_render_post::PrepareContext<'_>) {
         for (s, body) in self.water.settings.iter().zip(self.water.bodies.iter()) {
@@ -483,7 +507,7 @@ impl PreparedFeature for WaterFeature {
         &self,
         context: &worldrunner_render_post::DrawContext,
         pass: &mut wgpu::RenderPass<'_>,
-    ) {
+    ) -> worldrunner_render_post::DrawRecord {
         match context.slot {
             PassSlot::TransparentWater => {
                 let mut count = crate::draw::DrawCount::default();
@@ -495,7 +519,7 @@ impl PreparedFeature for WaterFeature {
                         .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
                     count.draw(1);
                 }
-                self.water.draw_count.record(count);
+                worldrunner_render_post::DrawRecord::new(count)
             }
             _ => unreachable!("declared water slot"),
         }

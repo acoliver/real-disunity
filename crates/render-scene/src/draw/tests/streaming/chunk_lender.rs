@@ -9,7 +9,7 @@ fn lender_uses_the_current_frame_admission_and_rejects_cancelled_preparation() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let (context, gpu, frame, _) = withheld_completion_setup(9);
     let viewport = [TARGET; 2];
-    let root = streaming(&gpu).committed.borrow()[0].0;
+    let root = streaming(&gpu).committed.read()[0].0;
     let mut admitted = Vec::new();
     let prepared = context
         .submission()

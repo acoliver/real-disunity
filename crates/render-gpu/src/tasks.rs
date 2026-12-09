@@ -16,6 +16,16 @@ pub const THREAD_NAME: &str = "render task";
 /// Threads the main thread and the submission lane keep for themselves.
 const RESERVED_THREADS: usize = 2;
 
+thread_local! {
+    /// Whether this thread is a render task pool thread, for as long as it serves the pool.
+    static ON_RENDER_TASK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the calling thread is one of a render task pool's threads.
+pub fn on_render_task() -> bool {
+    ON_RENDER_TASK.get()
+}
+
 /// A fixed set of threads that run borrowed jobs for the caller.
 pub struct RenderTasks {
     pool: rayon::ThreadPool,
@@ -53,7 +63,12 @@ impl RenderTasks {
                 #[cfg(any(test, feature = "test-support"))]
                 counted.fetch_add(1, Ordering::Relaxed);
                 let name = thread.name().expect("named render task").to_owned();
-                crate::threads::start(name, move || thread.run());
+                crate::threads::start(name, move || {
+                    ON_RENDER_TASK.set(true);
+                    thread.run();
+                    // On Apple the thread returns to libdispatch's pool.
+                    ON_RENDER_TASK.set(false);
+                });
                 Ok(())
             })
             .build()

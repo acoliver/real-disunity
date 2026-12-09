@@ -19,9 +19,7 @@
 
 #[path = "contour.rs"]
 mod contour;
-use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -211,7 +209,7 @@ fn object_frame_bindings(limits: &wgpu::Limits) -> ResourceLayout {
 #[derive(Clone)]
 pub(crate) struct Description {
     pub device: Device,
-    pub source: Rc<str>,
+    pub source: Arc<str>,
     pub colors: Vec<TextureFormat>,
     pub samples: u32,
     pub front_face: FrontFace,
@@ -271,7 +269,7 @@ static CONTEXTS: AtomicU64 = AtomicU64::new(0);
 
 /// The object programs of one `ScenePipelines`: made on first use, one per pipeline key.
 #[derive(Clone)]
-pub(crate) struct Context(Rc<ContextState>);
+pub(crate) struct Context(Arc<ContextState>);
 
 struct ContextState {
     id: u64,
@@ -279,15 +277,15 @@ struct ContextState {
     family: Family,
     screen: Option<Screen>,
     contour_layout: Option<BindGroupLayout>,
-    contour: RefCell<Option<Context>>,
-    contour_groups: RefCell<BTreeMap<u8, wgpu::BindGroup>>,
-    vertex: RefCell<BTreeMap<GeometryLayout, StageProgram>>,
-    programs: RefCell<BTreeMap<(GeometryLayout, FeatureSet), GraphicsProgram>>,
+    contour: parking_lot::RwLock<Option<Context>>,
+    contour_groups: parking_lot::RwLock<BTreeMap<u8, wgpu::BindGroup>>,
+    vertex: parking_lot::RwLock<BTreeMap<GeometryLayout, StageProgram>>,
+    programs: parking_lot::RwLock<BTreeMap<(GeometryLayout, FeatureSet), GraphicsProgram>>,
 }
 
 /// A context that does not keep its programs alive.
 #[derive(Clone, Debug)]
-pub(crate) struct WeakContext(std::rc::Weak<ContextState>);
+pub(crate) struct WeakContext(std::sync::Weak<ContextState>);
 
 impl WeakContext {
     pub(crate) fn alive(&self) -> bool {
@@ -299,7 +297,7 @@ impl std::fmt::Debug for Context {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Context")
             .field("id", &self.0.id)
-            .field("programs", &self.0.programs.borrow().len())
+            .field("programs", &self.0.programs.read().len())
             .finish_non_exhaustive()
     }
 }
@@ -310,17 +308,17 @@ impl Context {
             .screen
             .as_ref()
             .and_then(|_| Screen::of(&description.source));
-        Self(Rc::new(ContextState {
+        Self(Arc::new(ContextState {
             id: CONTEXTS.fetch_add(1, Ordering::Relaxed),
             contour_layout: matches!(description.entry, Entry::Contour)
                 .then(|| contour::layout(&description.device)),
-            contour: RefCell::default(),
-            contour_groups: RefCell::default(),
+            contour: parking_lot::RwLock::default(),
+            contour_groups: parking_lot::RwLock::default(),
             description,
             family: family.clone(),
             screen,
-            vertex: RefCell::default(),
-            programs: RefCell::default(),
+            vertex: parking_lot::RwLock::default(),
+            programs: parking_lot::RwLock::default(),
         }))
     }
 
@@ -335,7 +333,7 @@ impl Context {
     }
 
     pub(crate) fn downgrade(&self) -> WeakContext {
-        WeakContext(Rc::downgrade(&self.0))
+        WeakContext(Arc::downgrade(&self.0))
     }
 
     pub(crate) fn family(&self) -> &Family {
@@ -436,7 +434,7 @@ impl Context {
 
     /// The vertex stage every key of `geometry` shares, parsed once per context.
     fn vertex(&self, geometry: GeometryLayout) -> Result<StageProgram, ProgramError> {
-        if let Some(vertex) = self.0.vertex.borrow().get(&geometry) {
+        if let Some(vertex) = self.0.vertex.read().get(&geometry) {
             return Ok(vertex.clone());
         }
         let source = crate::draw::decals::shader_source(
@@ -461,7 +459,7 @@ impl Context {
             },
             declarations(geometry),
         )?;
-        self.0.vertex.borrow_mut().insert(geometry, vertex.clone());
+        self.0.vertex.write().insert(geometry, vertex.clone());
         Ok(vertex)
     }
 
@@ -489,7 +487,7 @@ impl Context {
             });
         }
         let features = key.features();
-        if let Some(program) = self.0.programs.borrow().get(&(geometry, features.clone())) {
+        if let Some(program) = self.0.programs.read().get(&(geometry, features.clone())) {
             return Ok(program.clone());
         }
         let vertex = self.vertex(geometry)?;
@@ -512,7 +510,7 @@ impl Context {
         let program = runtime.graphics_program_in(&vertex, &fragment, &self.external())?;
         self.0
             .programs
-            .borrow_mut()
+            .write()
             .insert((geometry, features), program.clone());
         Ok(program)
     }

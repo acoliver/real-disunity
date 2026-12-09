@@ -5179,7 +5179,9 @@ name = "worldrunner-render-post"
 version = "0.1.0"
 dependencies = [
  "allocation-counter",
+ "crossbeam-utils",
  "naga",
+ "parking_lot",
  "pollster",
  "smallvec",
  "thiserror 2.0.21",
@@ -5207,9 +5209,11 @@ dependencies = [
 name = "worldrunner-render-scene"
 version = "0.1.0"
 dependencies = [
+ "crossbeam-utils",
  "glam",
  "half",
  "naga",
+ "parking_lot",
  "png",
  "pollster",
  "thiserror 2.0.21",

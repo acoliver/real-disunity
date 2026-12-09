@@ -3,12 +3,11 @@ mod back_buffer;
 
 #[cfg(test)]
 pub(super) mod pass_counts {
-    use std::cell::{Cell, RefCell};
 
     thread_local! {
-        static OUTPUT: RefCell<Option<wgpu::TextureView>> = const { RefCell::new(None) };
-        static PRESENT: Cell<Option<wgpu::Operations<wgpu::Color>>> = const { Cell::new(None) };
-        static COUNTS: Cell<[usize; 3]> = const { Cell::new([0; 3]) };
+        static OUTPUT: std::cell::RefCell<Option<wgpu::TextureView>> = const { std::cell::RefCell::new(None) };
+        static PRESENT: std::cell::Cell<Option<wgpu::Operations<wgpu::Color>>> = const { std::cell::Cell::new(None) };
+        static COUNTS: std::cell::Cell<[usize; 3]> = const { std::cell::Cell::new([0; 3]) };
     }
 
     pub(in crate::compositor) fn take() -> [usize; 3] {
@@ -54,7 +53,7 @@ use crate::draw::{DrawCount, SceneGpu, overlay::OverlayGpu, pass_statistics::Pas
 use crate::dynamic::OverlayPipelines;
 use back_buffer::BackBuffer;
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 
 #[cfg(all(feature = "test-support", target_os = "linux"))]
 type EncodeResult<T> = Result<T, worldrunner_render_post::PostError>;
@@ -92,7 +91,7 @@ pub struct OverlayOwnerSnapshot {
 
 #[derive(Default)]
 pub(super) struct OverlayStage {
-    geometry: Option<Rc<OverlayGpu>>,
+    geometry: Option<Arc<OverlayGpu>>,
     counter: Option<PassCounter>,
     tested_counter: Option<PassCounter>,
     pipeline: Option<Pipelines>,
@@ -265,11 +264,13 @@ impl OverlayStage {
                 buffer.present(encoder, output);
             }
         }
-        if let Some(counter) = &self.counter {
-            counter.record(count);
-        }
-        if let Some(counter) = &self.tested_counter {
-            counter.record(tested);
+        if let Some(mut frame) = worldrunner_render_gpu::submission::Publications::current() {
+            if let Some(counter) = &self.counter {
+                counter.stage(&mut frame, count);
+            }
+            if let Some(counter) = &self.tested_counter {
+                counter.stage(&mut frame, tested);
+            }
         }
         #[cfg(all(feature = "test-support", target_os = "linux"))]
         return Ok(());

@@ -185,7 +185,7 @@ fn a_full_upload_encoded_by_one_transaction_leaves_the_scene_ready_for_that_tran
     // Velocity turned on with no slot dirty, so `grow` made the buffers and cleared the validity
     // flag, and the transaction `owner` encoded the full upload.
     for batch in instances.batches.values_mut() {
-        batch.buffer_valid.set(false);
+        batch.buffer_valid.store(false);
         batch.encoded = Some((Publications::clone(&owner), batch.edits));
     }
     assert!(instances.ready_for(Some(&owner)));

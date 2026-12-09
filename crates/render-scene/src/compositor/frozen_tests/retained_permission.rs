@@ -128,7 +128,7 @@ fn attempt(
     };
     Attempt {
         result,
-        prepared: prepared_count.get(),
+        prepared: prepared_count.load(),
         serial_before,
         serial_after: context.submission().submitted_serial(),
     }

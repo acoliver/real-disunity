@@ -426,7 +426,6 @@ impl FrameRenderer {
             screen: Some(screen),
             programs: None,
             contour: None,
-            opaque_drawn: std::cell::Cell::new(false),
         })
     }
 

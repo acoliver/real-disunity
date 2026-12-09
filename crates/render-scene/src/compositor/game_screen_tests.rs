@@ -18,13 +18,13 @@ const ENTRY: PassEntry = PassEntry::new(PassSlot::Opaque);
 const OUTPUT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
 struct Rig {
-    context: std::rc::Rc<GpuContext>,
+    context: std::sync::Arc<GpuContext>,
     renderer: super::FrameRenderer,
 }
 
 impl Rig {
     fn new() -> Self {
-        let context = std::rc::Rc::new(GpuContext::shared_for_test().unwrap());
+        let context = std::sync::Arc::new(GpuContext::shared_for_test().unwrap());
         let mut renderer = super::FrameRenderer::hdr(
             &context,
             [SIZE, SIZE],
@@ -150,10 +150,15 @@ impl PreparedFeature for Overlay {
         Ok(())
     }
 
-    fn draw(&self, _: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        _: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         pass.set_scissor_rect(0, 0, 2, 2);
         pass.set_pipeline(&self.0);
         pass.draw(0..3, 0..1);
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 

@@ -1,7 +1,7 @@
 //! The streamed terrain a game's passes draw: the chunks the frame's stock selection admitted.
 use super::lent::{FrameInputError, Lent};
 use crate::draw::{SceneGpu, TerrainChunkDraw, TerrainChunkViewError};
-use std::rc::Rc;
+use std::sync::Arc;
 use worldrunner_render_post::FrameError;
 
 #[cfg(test)]
@@ -55,7 +55,7 @@ impl From<FrameTerrainError> for FrameError {
 #[derive(Clone, Debug, Default)]
 pub struct FrameTerrainHandle(
     /// The frame's chunks, `None` without terrain, or why it cannot lend them.
-    Lent<Result<Option<Rc<[TerrainChunkDraw]>>, FrameTerrainError>>,
+    Lent<Result<Option<Arc<[TerrainChunkDraw]>>, FrameTerrainError>>,
 );
 
 impl FrameTerrainHandle {
@@ -65,7 +65,7 @@ impl FrameTerrainHandle {
     /// [`FrameTerrainError`] outside a frame, in a frame whose route prepared no terrain, for a
     /// terrain that is not streamed, or when the frame's selection cannot be read. A previous
     /// frame's chunks are never returned.
-    pub fn current(&self) -> Result<Option<Rc<[TerrainChunkDraw]>>, FrameTerrainError> {
+    pub fn current(&self) -> Result<Option<Arc<[TerrainChunkDraw]>>, FrameTerrainError> {
         self.0.current()?
     }
 
@@ -93,9 +93,9 @@ fn lend(
     gpu: &SceneGpu,
     frame: &crate::frame::FrameUniform,
     viewport: [u32; 2],
-) -> Result<Option<Rc<[TerrainChunkDraw]>>, FrameTerrainError> {
+) -> Result<Option<Arc<[TerrainChunkDraw]>>, FrameTerrainError> {
     match gpu.prepared_terrain_chunks(frame, viewport)? {
-        Some(chunks) => Ok(Some(Rc::from(chunks))),
+        Some(chunks) => Ok(Some(Arc::from(chunks))),
         None if gpu.has_terrain() => Err(FrameTerrainError::NotStreamed),
         None => Ok(None),
     }

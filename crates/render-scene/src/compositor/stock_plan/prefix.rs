@@ -4,13 +4,13 @@ use super::frame::{Authored, Environment, probe};
 use super::{LogicalPrefix, PlanCache};
 use crate::compositor::FrameRenderer;
 use crate::scene_metadata::SceneMetadata;
-use std::rc::Rc;
+use std::sync::Arc;
 use worldrunner_render_post::{AttachmentView, FeaturePass, FrameError, PassSlot};
 
 /// A prefix's schedule and the views its attachments select.
 pub(crate) struct PrefixPlan {
-    pub schedule: Rc<LogicalPrefix>,
-    pub views: Rc<Vec<AttachmentView>>,
+    pub schedule: Arc<LogicalPrefix>,
+    pub views: Arc<Vec<AttachmentView>>,
 }
 
 impl FrameRenderer {
@@ -42,7 +42,7 @@ impl FrameRenderer {
             features: &[],
         };
         let probe = probe(&environment, &authored, None);
-        let mut cache = self.plan_cache.borrow_mut();
+        let mut cache = self.plan_cache.write();
         let cache: &mut PlanCache = &mut cache;
         if let Lookup::Bound {
             schedule,

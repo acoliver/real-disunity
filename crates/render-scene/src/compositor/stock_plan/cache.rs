@@ -6,7 +6,7 @@
 //! attachments select. It is a function of the allocations the frame is bound to, so each
 //! schedule keeps the tables it has been resolved to, selected by [`Identity`].
 use super::shape::{Identity, Shape};
-use std::rc::Rc;
+use std::sync::Arc;
 use worldrunner_render_post::{AttachmentView, FeatureDeclaration, PassDeclaration, ResourceRef};
 
 /// Distinct schedules kept. A frame that alternates between a few cascade refresh patterns or
@@ -39,12 +39,12 @@ pub(super) struct Probe {
 struct Binding {
     serial: u64,
     identity: Identity,
-    views: Rc<Vec<AttachmentView>>,
+    views: Arc<Vec<AttachmentView>>,
 }
 
 struct Entry<T> {
     key: Key,
-    schedule: Rc<T>,
+    schedule: Arc<T>,
     bindings: Vec<Binding>,
 }
 
@@ -52,8 +52,8 @@ struct Entry<T> {
 pub(super) enum Lookup<T> {
     /// A schedule and a binding table for these allocations.
     Bound {
-        schedule: Rc<T>,
-        views: Rc<Vec<AttachmentView>>,
+        schedule: Arc<T>,
+        views: Arc<Vec<AttachmentView>>,
         binding: u64,
     },
     /// A schedule that has not been resolved to these allocations.
@@ -163,8 +163,8 @@ impl<T: PartialEq> Slots<T> {
         probe: Probe,
         schedule: T,
         views: Vec<AttachmentView>,
-    ) -> (Rc<T>, Rc<Vec<AttachmentView>>) {
-        let views = Rc::new(views);
+    ) -> (Arc<T>, Arc<Vec<AttachmentView>>) {
+        let views = Arc::new(views);
         counters.resolved();
         let binding = Binding {
             serial: counters.serial,
@@ -177,7 +177,7 @@ impl<T: PartialEq> Slots<T> {
             if *entry.schedule != schedule {
                 // The key did not decide the schedule; what it missed is now part of the entry.
                 counters.statistics.rebuilds += 1;
-                entry.schedule = Rc::new(schedule);
+                entry.schedule = Arc::new(schedule);
                 entry.bindings.clear();
             }
             entry.bindings.insert(0, binding);
@@ -185,7 +185,7 @@ impl<T: PartialEq> Slots<T> {
             return (entry.schedule.clone(), views);
         }
         counters.statistics.rebuilds += 1;
-        let schedule = Rc::new(schedule);
+        let schedule = Arc::new(schedule);
         self.entries.insert(
             0,
             Entry {

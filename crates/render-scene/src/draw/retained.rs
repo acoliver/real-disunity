@@ -99,7 +99,7 @@ impl SceneGpu {
                 .map(crate::instances::batch::InstanceBatch::publication_key),
         );
         if let Some(pages) = self.camera_pages() {
-            let mut pages = pages.borrow_mut();
+            let mut pages = pages.write();
             pages.prepare_capture(device)?;
             keys.extend(pages.capture_write_keys());
         }
@@ -116,7 +116,7 @@ impl SceneGpu {
             .as_ref()
             .and_then(|terrain| terrain.pages.as_ref())
         {
-            pages.borrow_mut().frame_slot = slot;
+            pages.write().frame_slot = slot;
         }
         self.frame_buffer = buffer.clone();
         self.frame_group = group.clone();
@@ -281,7 +281,7 @@ impl SceneGpu {
         &mut self,
         context: &mut worldrunner_render_post::PrepareContext<'_>,
     ) -> Vec<InstanceWrite> {
-        let mut candidates = self.instance_history.borrow_mut();
+        let mut candidates = self.instance_history.write();
         candidates.clear();
         self.instances.flush_all(context, &mut candidates)
     }
@@ -307,7 +307,7 @@ impl SceneGpu {
         &self,
         owner: &worldrunner_render_gpu::submission::Publications,
     ) -> Result<(), worldrunner_render_gpu::submission::capture::WriteError> {
-        let candidates = self.instance_history.borrow().clone();
+        let candidates = self.instance_history.read().clone();
         if candidates.is_empty() {
             return Ok(());
         }
@@ -327,7 +327,7 @@ impl SceneGpu {
         context: &mut worldrunner_render_post::PrepareContext<'_>,
         frame: crate::frame::FrameUniform,
     ) {
-        *self.drawing_frame.borrow_mut() = Some((context.publications(), frame));
+        *self.drawing_frame.write() = Some((context.publications(), frame));
         let published = self.frame.clone();
         let committed_group = self.committed_frame_group.clone();
         let slot = self.decals.slot;
@@ -336,9 +336,9 @@ impl SceneGpu {
         let counts = self.decal_counts.clone();
         let count = [super::decals::selected_count(&bytes), self.decals.count()];
         crate::compositor::publication::stage(context, &published.clone(), move || {
-            published.set(Some(frame));
-            counts.set(count);
-            *committed_group.borrow_mut() = (group, slot);
+            published.store(Some(frame));
+            counts.store(count);
+            *committed_group.write() = (group, slot);
         });
         self.local_lights
             .stage(context, slot, self.decals.light_buffer());
@@ -356,7 +356,7 @@ impl SceneGpu {
     /// Whether the draw in progress belongs to the transaction that committed the frame.
     pub(super) fn drawing_in_transaction(&self) -> bool {
         self.drawing_frame
-            .borrow()
+            .read()
             .as_ref()
             .is_some_and(|(owner, _)| {
                 worldrunner_render_gpu::submission::Publications::current()
@@ -368,7 +368,7 @@ impl SceneGpu {
         if self.drawing_in_transaction() {
             self.decals.group()
         } else {
-            self.committed_frame_group.borrow().0.clone()
+            self.committed_frame_group.read().0.clone()
         }
     }
 
@@ -378,7 +378,7 @@ impl SceneGpu {
         if self.drawing_in_transaction() {
             self.decals.slot
         } else {
-            self.committed_frame_group.borrow().1
+            self.committed_frame_group.read().1
         }
     }
 }

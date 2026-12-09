@@ -10,7 +10,6 @@ use crate::compositor::{
 };
 use crate::offscreen::OffscreenTarget;
 use crate::shadows::sdsm::{AdoptionPolicy, SdsmSettings};
-use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 use worldrunner_render_post::{
     BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
@@ -45,7 +44,7 @@ struct Probe {
 thread_local! {
     /// The handle the last build received. The handle is single-threaded and the factory is not,
     /// so the factory leaves it here for the test that installed it.
-    static BUILT: RefCell<Option<FrameShadowHandle>> = const { RefCell::new(None) };
+    static BUILT: std::cell::RefCell<Option<FrameShadowHandle>> = const { std::cell::RefCell::new(None) };
 }
 
 impl Probe {
@@ -203,12 +202,17 @@ impl PreparedFeature for ProbeFrame {
         Ok(())
     }
 
-    fn draw(&self, _context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        _context: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         if let (Some(pipeline), Some(group)) = (&self.pipeline, &self.group) {
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, group, &[]);
             pass.draw(0..3, 0..1);
         }
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 

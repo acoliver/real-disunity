@@ -479,6 +479,7 @@ impl ReflectionFeature<'_> {
         Ok(declaration)
     }
 }
+const _: () = worldrunner_render_post::assert_send_sync::<ReflectionFeature<'static>>();
 impl PreparedFeature for ReflectionFeature<'_> {
     fn prepare(&mut self, context: &mut PrepareContext<'_>) -> Result<(), FrameError> {
         let ssr = self.ssr;
@@ -574,7 +575,7 @@ impl PreparedFeature for ReflectionFeature<'_> {
         &self,
         context: &worldrunner_render_post::DrawContext,
         pass: &mut wgpu::RenderPass<'_>,
-    ) {
+    ) -> worldrunner_render_post::DrawRecord {
         let (pipeline, index) = match context.slot {
             PassSlot::ReflectionTrace => (
                 if self.water.is_some() {
@@ -622,5 +623,6 @@ impl PreparedFeature for ReflectionFeature<'_> {
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &self.groups[index], &[]);
         pass.draw(0..3, 0..1);
+        worldrunner_render_post::DrawRecord::none()
     }
 }

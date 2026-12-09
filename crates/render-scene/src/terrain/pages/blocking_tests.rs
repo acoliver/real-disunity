@@ -201,7 +201,7 @@ fn blocking_b4_warm_cache_slot_work_grows_linearly() {
     let mut measured = Vec::new();
     for (slots, leaves, depth) in [(100, 64, 4), (400, 256, 5)] {
         let (mut pages, protected) = warm_cache_scene(&device, &authority, slots, leaves, depth);
-        pages.cache.storage().state.borrow().take_slot_inspections();
+        pages.cache.storage().state.read().take_slot_inspections();
         let mut frame = authority.begin(&device).unwrap();
         pages
             .prepare(&device, &mut frame, glam::Mat4::IDENTITY, [4096, 4096])
@@ -215,7 +215,7 @@ fn blocking_b4_warm_cache_slot_work_grows_linearly() {
         assert!(!protected.contains(&victim));
         let stale = residents.iter().find(|page| page.key() == victim).unwrap();
         assert!(!pages.cache.is_current(*stale));
-        let work = pages.cache.storage().state.borrow().take_slot_inspections();
+        let work = pages.cache.storage().state.read().take_slot_inspections();
         println!("warm cache: {slots} residents, {leaves} leaves, {work} slot inspections");
         assert!(
             work <= 6 * slots as usize,

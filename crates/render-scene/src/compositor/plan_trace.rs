@@ -1,7 +1,6 @@
 //! A record of the plans a frame hands to the executor, for the tests that pin the stock
 //! schedule. Each plan is described by its entries in submission order, the attachments each
 //! entry names with how it loads them, and the effects the planned features declare.
-use std::cell::RefCell;
 use worldrunner_render_post::{
     AttachmentDeclaration, AttachmentLoad, BorrowedFeature, PassDeclaration, ResourceRef,
 };
@@ -16,7 +15,7 @@ pub(crate) struct SubmittedPlan {
 }
 
 thread_local! {
-    static SUBMITTED: RefCell<Vec<SubmittedPlan>> = const { RefCell::new(Vec::new()) };
+    static SUBMITTED: std::cell::RefCell<Vec<SubmittedPlan>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 pub(crate) fn record(prefix: bool, passes: &[PassDeclaration], features: &[BorrowedFeature<'_>]) {

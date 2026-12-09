@@ -146,9 +146,9 @@ pub(crate) struct Instances {
     /// Counts the changes to the material tables and mesh bounds that are not placement edits.
     tables: u64,
     /// The state in which every batch's cached bounds were last found current.
-    bounds_current: std::cell::Cell<Option<LayoutStamp>>,
+    bounds_current: crossbeam_utils::atomic::AtomicCell<Option<LayoutStamp>>,
     /// How far the eye has travelled, which tells every batch's level memo what still holds.
-    eye_path: std::cell::Cell<slot_bounds::EyePath>,
+    eye_path: crossbeam_utils::atomic::AtomicCell<slot_bounds::EyePath>,
     ready: ready_memo::ReadyMemo,
     /// The state in which a flush last found every batch settled.
     settled: settled_memo::SettledMemo,
@@ -208,8 +208,8 @@ impl Instances {
             totals: totals::Totals::default(),
             skinned: 0,
             tables: 0,
-            bounds_current: std::cell::Cell::new(None),
-            eye_path: std::cell::Cell::default(),
+            bounds_current: crossbeam_utils::atomic::AtomicCell::new(None),
+            eye_path: crossbeam_utils::atomic::AtomicCell::default(),
             ready: ready_memo::ReadyMemo::default(),
             settled: settled_memo::SettledMemo::default(),
             flushed: flushed_memo::FlushedMemo::default(),
@@ -256,26 +256,26 @@ impl Instances {
 
     /// Whether every batch's cached bounds were found current in the state `stamp` names.
     pub(crate) fn bounds_current_at(&self, stamp: LayoutStamp) -> bool {
-        self.bounds_current.get() == Some(stamp)
+        self.bounds_current.load() == Some(stamp)
     }
 
     /// Records that every batch's cached bounds are current in the state `stamp` names.
     pub(crate) fn set_bounds_current_at(&self, stamp: LayoutStamp) {
-        self.bounds_current.set(Some(stamp));
+        self.bounds_current.store(Some(stamp));
     }
 
     /// How far the eye has travelled when it is at the eye `key` names, which level memos
     /// compare with the margin of each entry. A new eye has travelled farther than any eye
     /// before it.
     pub(crate) fn eye_travel(&self, key: slot_bounds::LevelKey) -> u64 {
-        let mut path = self.eye_path.get();
+        let mut path = self.eye_path.load();
         let (travelled, restarted) = path.advance(key);
-        self.eye_path.set(path);
+        self.eye_path.store(path);
         if restarted {
             // Entries stored under the travel before the restart may be within the margin of
             // the travel after it.
             for batch in self.batches.values() {
-                batch.bounds.borrow_mut().forget_levels();
+                batch.bounds.write().forget_levels();
             }
         }
         travelled

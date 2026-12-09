@@ -22,8 +22,8 @@ pub(crate) struct InstanceBatch {
     free: BTreeSet<usize>,
     dirty: BTreeSet<usize>,
     pub bytes: Vec<u8>,
-    uploaded: std::rc::Rc<std::cell::RefCell<Vec<u8>>>,
-    buffer_valid: std::rc::Rc<std::cell::Cell<bool>>,
+    uploaded: std::sync::Arc<parking_lot::RwLock<Vec<u8>>>,
+    buffer_valid: std::sync::Arc<crossbeam_utils::atomic::AtomicCell<bool>>,
     encoded: Option<(Publications, u64)>,
     staged: StagedUploads,
     pub buffer: Option<Tracked<wgpu::Buffer>>,
@@ -33,7 +33,7 @@ pub(crate) struct InstanceBatch {
     /// The per-slot skin descriptors, present when the batch's mesh has a skinned level.
     pub skin: Option<SkinStream>,
     /// View-independent world bounds per slot, filled during selection.
-    pub bounds: std::cell::RefCell<SlotBounds>,
+    pub bounds: parking_lot::RwLock<SlotBounds>,
     /// Counts placement edits, so a cached view selection can tell that it is stale.
     edits: u64,
     /// Rises whenever a frame stages bytes into this batch's buffers or allocates them, so a
@@ -84,7 +84,7 @@ impl InstanceBatch {
 
     fn slot_unpublished(&self, position: usize) -> bool {
         let range = position * STRIDE..(position + 1) * STRIDE;
-        self.uploaded.borrow().get(range.clone()) != Some(&self.bytes[range])
+        self.uploaded.read().get(range.clone()) != Some(&self.bytes[range])
             || self
                 .skin
                 .as_ref()
@@ -223,7 +223,7 @@ impl InstanceBatch {
             })
         });
         (in_frame
-            || (self.buffer_valid.get()
+            || (self.buffer_valid.load()
                 && !self
                     .dirty
                     .iter()
@@ -242,7 +242,7 @@ impl InstanceBatch {
     /// has nothing pending.
     pub fn is_idle(&self) -> bool {
         self.bytes.is_empty()
-            || (self.dirty.is_empty() && self.buffer_valid.get() && !self.history.has_pending())
+            || (self.dirty.is_empty() && self.buffer_valid.load() && !self.history.has_pending())
     }
 
     /// Whether the buffers hold every slot, the previous-transform buffer too when it is kept and
@@ -262,7 +262,7 @@ impl InstanceBatch {
     /// nothing pending.
     pub(super) fn is_settled(&self, track_previous: bool) -> bool {
         self.dirty.is_empty()
-            && self.buffer_valid.get()
+            && self.buffer_valid.load()
             && !self.history.has_pending()
             && self.buffers_fit(track_previous || self.previous.is_some())
     }
@@ -333,7 +333,7 @@ pub(crate) fn flush_prepared(
     }
     let track_previous = track_previous || batch.previous.is_some();
     grow(batch, context, census, track_previous);
-    let full = !batch.buffer_valid.get();
+    let full = !batch.buffer_valid.load();
     if !full && writes.is_empty() && !batch.history.has_pending() {
         return (writes, None);
     }
@@ -400,15 +400,15 @@ fn stage_uploads(
     let changes = batch.history.changes();
     let length = batch.bytes.len();
     crate::compositor::publication::stage(context, &uploaded.clone(), move || {
-        let mut uploaded = uploaded.borrow_mut();
+        let mut uploaded = uploaded.write();
         uploaded.resize(length, 0);
         for (range, bytes) in chunks {
             uploaded[range].copy_from_slice(&bytes);
         }
         if let Some((uploaded, bytes)) = skin_published {
-            *uploaded.borrow_mut() = bytes;
+            *uploaded.write() = bytes;
         }
-        valid.set(true);
+        valid.store(true);
         changes.record();
     });
 }
@@ -466,7 +466,7 @@ fn grow(
     if let Some(stream) = batch.skin.as_mut().filter(|stream| !stream.fits()) {
         stream.buffer = Some(create("retained skin instances", skin_capacity(capacity)));
     }
-    batch.buffer_valid.set(false);
+    batch.buffer_valid.store(false);
     batch.staged_content();
 }
 

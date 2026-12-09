@@ -22,7 +22,7 @@
 
 #[cfg(test)]
 mod test_hooks;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use wgpu::{Buffer, RenderPipeline};
 use worldrunner_render_program::runtime::{
@@ -31,7 +31,7 @@ use worldrunner_render_program::runtime::{
 
 use super::compaction::SelectionView;
 use super::lod_material::{BoundState, Draw, DrawSink};
-use super::{DrawnObjects, SceneGpu, SelectionPublication, ShadowCascade};
+use super::{DrawnObjects, SceneGpu, ShadowCascade};
 use crate::object::layout::{GeometryLayout, vertex_layout};
 use crate::object::prepared::PreparedObjects;
 use crate::object::program::Context;
@@ -179,6 +179,29 @@ impl std::fmt::Debug for SinkScratch {
     }
 }
 
+/// The sink scratch of a scene's recordings. A recording takes one for itself and returns it when
+/// it finishes, so recordings made at the same time never share one.
+#[derive(Default)]
+pub(super) struct ScratchPool(parking_lot::Mutex<Vec<SinkScratch>>);
+
+impl ScratchPool {
+    pub(super) fn take(&self) -> SinkScratch {
+        self.0.lock().pop().unwrap_or_default()
+    }
+
+    pub(super) fn give(&self, scratch: SinkScratch) {
+        self.0.lock().push(scratch);
+    }
+}
+
+impl std::fmt::Debug for ScratchPool {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("ScratchPool")
+            .field(&self.0.lock().len())
+            .finish()
+    }
+}
+
 impl SinkScratch {
     /// Forgets the pass's draws and the buffers it named, which end their hold on them.
     fn clear(&mut self) {
@@ -233,7 +256,7 @@ struct Recorder<'a, P: ?Sized> {
     context: &'a Context,
     layouts: [&'static VertexLayoutSpec; 2],
     state: BoundState,
-    current: Option<Rc<PreparedPipeline>>,
+    current: Option<Arc<PreparedPipeline>>,
     /// Sends pipeline index `i` to the pipeline of key `i ^ mask`, as the capture tests do for
     /// the keys no material reaches.
     #[cfg(test)]
@@ -461,7 +484,7 @@ impl SceneGpu {
         context: &Context,
     ) -> DrawnObjects {
         let view = self.begin_objects(pass, frame_group, None);
-        let mut scratch = self.sink_scratch.borrow_mut();
+        let mut scratch = self.sink_scratch.take();
         let mut sink = PreparedSink::new(pass, &self.objects, context, &mut scratch);
         let objects = self.record_selection(
             &mut sink,
@@ -472,7 +495,8 @@ impl SceneGpu {
             &view.selection.ranges,
         );
         sink.finish();
-        self.end_objects(view, None, objects)
+        self.sink_scratch.give(scratch);
+        view.drawn(objects)
     }
 
     /// Records the objects that `cascade` selects into its shadow map, with the caster programs of
@@ -483,10 +507,10 @@ impl SceneGpu {
         frame_group: &wgpu::BindGroup,
         context: &Context,
         cascade: ShadowCascade,
-    ) -> SelectionPublication {
+    ) -> DrawnObjects {
         let shadow = Some(cascade);
         let view = self.begin_objects(pass, frame_group, shadow);
-        let mut scratch = self.sink_scratch.borrow_mut();
+        let mut scratch = self.sink_scratch.take();
         let mut sink = PreparedSink::new(pass, &self.objects, context, &mut scratch);
         let objects = self.record_selection(
             &mut sink,
@@ -497,7 +521,8 @@ impl SceneGpu {
             &view.selection.ranges,
         );
         sink.finish();
-        self.end_objects(view, shadow, objects).selection
+        self.sink_scratch.give(scratch);
+        view.drawn(objects)
     }
 
     /// Prepares the pipelines of the pairs of pipeline key and material that the scene's batches
@@ -552,15 +577,15 @@ impl SceneGpu {
     /// them, that the batches holding instances draw: a mesh level with material slots draws
     /// the pair of each slot, and one without draws the pair of the batch. They change only with
     /// the placements and the tables, so the last answer stands until those change.
-    pub(super) fn drawn_pairs(&self) -> Rc<[DrawnPair]> {
+    pub(super) fn drawn_pairs(&self) -> Arc<[DrawnPair]> {
         let stamp = self.instances.layout_stamp(self.mesh_selection.len());
-        let mut held = self.drawn_pair_memo.borrow_mut();
+        let mut held = self.drawn_pair_memo.write();
         if let Some((at, pairs)) = &held.0
             && *at == stamp
         {
             return pairs.clone();
         }
-        let pairs: Rc<[_]> = self.collect_drawn_pairs().into_iter().collect();
+        let pairs: Arc<[_]> = self.collect_drawn_pairs().into_iter().collect();
         held.0 = Some((stamp, pairs.clone()));
         pairs
     }
@@ -603,4 +628,4 @@ pub(super) type DrawnPair = (usize, usize, GeometryLayout);
 /// The pairs the batches last drew, and the state of the placements and tables they were found
 /// in.
 #[derive(Debug, Default)]
-pub(super) struct DrawnPairs(Option<(crate::instances::LayoutStamp, Rc<[DrawnPair]>)>);
+pub(super) struct DrawnPairs(Option<(crate::instances::LayoutStamp, Arc<[DrawnPair]>)>);

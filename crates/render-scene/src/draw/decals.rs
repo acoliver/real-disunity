@@ -3,7 +3,6 @@ use super::{
     visibility::{Bounds, Frustum},
 };
 use glam::{Mat4, Vec3};
-use std::cell::RefCell;
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_plan::{RenderScene, SceneDecal, SceneDecalAxis, SceneDecalWriteMask};
 
@@ -43,12 +42,12 @@ pub(super) struct Decals {
     device: wgpu::Device,
     authority: SubmissionAuthority,
     layout: wgpu::BindGroupLayout,
-    palettes: RefCell<Vec<Palette>>,
+    palettes: parking_lot::RwLock<Vec<Palette>>,
     /// Every distinct material any placement names, ascending. The palette holds all of them, so
     /// a camera move that changes which decals are visible never changes the palette.
     materials: Vec<u32>,
     /// The channel arrays built for `materials`, shared by every frame slot's bind group.
-    arrays: RefCell<Option<PaletteArrays>>,
+    arrays: parking_lot::RwLock<Option<PaletteArrays>>,
     channels: [ChannelPlan; 3],
     pub buffers: Vec<wgpu::Buffer>,
     /// The previous-frame block of each frame slot, bound beside the frame uniform.
@@ -154,9 +153,9 @@ impl Decals {
             device: device.clone(),
             authority: authority.clone(),
             layout: layout.clone(),
-            palettes: RefCell::new(palettes),
+            palettes: parking_lot::RwLock::new(palettes),
             materials: Vec::new(),
-            arrays: RefCell::new(None),
+            arrays: parking_lot::RwLock::new(None),
             channels: Default::default(),
             buffers,
             previous,
@@ -226,7 +225,7 @@ impl Decals {
     }
 
     pub fn group(&self) -> wgpu::BindGroup {
-        self.palettes.borrow()[self.slot].group.clone()
+        self.palettes.read()[self.slot].group.clone()
     }
 
     pub fn prepare(&self, frame: &crate::frame::FrameUniform, buffer: &wgpu::Buffer) -> Vec<u8> {
@@ -235,10 +234,10 @@ impl Decals {
             frame.selection_view_projection(),
             frame.camera_position,
         );
-        let mut palettes = self.palettes.borrow_mut();
+        let mut palettes = self.palettes.write();
         let palette = &mut palettes[self.slot];
         if palette.materials != self.materials {
-            let mut arrays = self.arrays.borrow_mut();
+            let mut arrays = self.arrays.write();
             if arrays
                 .as_ref()
                 .is_none_or(|arrays| arrays.materials != self.materials)

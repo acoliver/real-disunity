@@ -493,7 +493,11 @@ impl PreparedFeature for BlockFrame {
         Ok(())
     }
 
-    fn finish_draws(&mut self, context: &mut PrepareContext<'_>) {
+    fn finish_draws(
+        &mut self,
+        context: &mut PrepareContext<'_>,
+        _drawn: worldrunner_render_post::DrawRecords,
+    ) {
         let mut knobs = self.knobs.lock().unwrap();
         if knobs.fault != Fault::FinishDraws {
             return;
@@ -502,12 +506,17 @@ impl PreparedFeature for BlockFrame {
         knobs.finish_draws = Some(Self::stage_dispatch(context, &mut parts, 0));
     }
 
-    fn draw(&self, _context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        _context: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         let parts = self.parts.lock().unwrap();
         worldrunner_render_program::record::ProgramPass::new(pass).record(
             parts.reader.as_ref().expect("prepared"),
             &worldrunner_render_program::record::DrawOffsets::NONE,
         );
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 

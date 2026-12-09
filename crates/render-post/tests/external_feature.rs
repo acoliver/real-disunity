@@ -1,14 +1,14 @@
-use std::{cell::RefCell, rc::Rc};
+use std::sync::Arc;
 use worldrunner_render_gpu::{device::DeviceRequirements, test_support::TestGpu};
 use worldrunner_render_post::*;
 
 struct Triangle {
     id: u8,
-    events: Rc<RefCell<Vec<u8>>>,
+    events: Arc<parking_lot::RwLock<Vec<u8>>>,
 }
 struct PreparedTriangle {
     id: u8,
-    events: Rc<RefCell<Vec<u8>>>,
+    events: Arc<parking_lot::RwLock<Vec<u8>>>,
     pipeline: wgpu::RenderPipeline,
 }
 impl FrameFeature for Triangle {
@@ -18,7 +18,7 @@ impl FrameFeature for Triangle {
         declaration
     }
     fn build(&self, context: &BuildContext<'_>) -> Result<Box<dyn PreparedFeature>, FrameError> {
-        self.events.borrow_mut().push(self.id + 20);
+        self.events.write().push(self.id + 20);
         let module = context
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -62,14 +62,19 @@ override GREEN: f32 = 0.0;
 }
 impl PreparedFeature for PreparedTriangle {
     fn prepare(&mut self, _: &mut PrepareContext<'_>) -> Result<(), FrameError> {
-        self.events.borrow_mut().push(self.id + 10);
+        self.events.write().push(self.id + 10);
         Ok(())
     }
-    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        context: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         assert_eq!(context.slot, PassSlot::Opaque);
-        self.events.borrow_mut().push(self.id);
+        self.events.write().push(self.id);
         pass.set_pipeline(&self.pipeline);
         pass.draw(0..3, 0..1);
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 
@@ -87,7 +92,7 @@ fn external_features_draw_in_registration_order_in_one_frame_submission() {
         SceneDepth::Independent,
     )
     .unwrap();
-    let events = Rc::new(RefCell::new(Vec::new()));
+    let events = Arc::new(parking_lot::RwLock::new(Vec::new()));
     let first = chain
         .register(
             &device,
@@ -118,7 +123,7 @@ fn external_features_draw_in_registration_order_in_one_frame_submission() {
     let mut readback = Readback::new(&device, config, 4096).unwrap();
     readback.encode(&mut encoder, &output).unwrap();
     let submission = encoder.finish().submit().unwrap();
-    assert_eq!(*events.borrow(), [20, 21, 19, 10, 11, 9, 0, 1]);
+    assert_eq!(*events.read(), [20, 21, 19, 10, 11, 9, 0, 1]);
     let pixels = readback
         .read_encoded(&device, Some(submission.index().unwrap()))
         .unwrap();
@@ -134,7 +139,7 @@ fn encode_geometry(
     device: &wgpu::Device,
     chain: &mut PostChain<CopyOutput>,
     encoder: &mut wgpu::CommandEncoder,
-    events: &Rc<RefCell<Vec<u8>>>,
+    events: &Arc<parking_lot::RwLock<Vec<u8>>>,
 ) {
     let config = chain.targets().config();
     let resource = ResourceRef::new("opaque");
@@ -164,7 +169,7 @@ fn encode_geometry(
         Err(FrameError::MissingProducer(resource))
     );
     assert!(
-        events.borrow().is_empty(),
+        events.read().is_empty(),
         "invalid plans cannot prepare or draw"
     );
     declaration.color.as_mut().unwrap().load = AttachmentLoad::ClearColor(wgpu::Color::BLACK);
@@ -241,13 +246,18 @@ fn assert_view_contracts(
     );
 }
 
-struct OrderMarker(Rc<RefCell<Vec<u8>>>);
+struct OrderMarker(Arc<parking_lot::RwLock<Vec<u8>>>);
 impl PreparedFeature for OrderMarker {
     fn prepare(&mut self, _: &mut PrepareContext<'_>) -> Result<(), FrameError> {
-        self.0.borrow_mut().push(19);
+        self.0.write().push(19);
         Ok(())
     }
-    fn draw(&self, _: &DrawContext, _: &mut wgpu::RenderPass<'_>) {
-        self.0.borrow_mut().push(9);
+    fn draw(
+        &self,
+        _: &DrawContext,
+        _: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        self.0.write().push(9);
+        worldrunner_render_post::DrawRecord::none()
     }
 }

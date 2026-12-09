@@ -31,7 +31,7 @@ fn slot_scan(
     placement::refresh_all(instances, meshes);
     let start = terrain.map_or(0.0, |bounds| caster_near(bounds, receiver));
     let near = instances.batches.values().fold(start, |near, batch| {
-        let bounds = batch.bounds.borrow();
+        let bounds = batch.bounds.read();
         batch
             .slots()
             .iter()

@@ -19,8 +19,6 @@ pub(crate) struct SceneFeature<'a> {
     /// without screen-space passes, so the early returns below never skip them.
     pub programs: Option<worldrunner_render_program::runtime::AdmittedPrograms>,
     pub contour: Option<crate::draw::ContourDraw>,
-    /// Metadata-only prefixes retain the previous colour pass's published draw results.
-    pub opaque_drawn: std::cell::Cell<bool>,
 }
 impl SceneFeature<'_> {
     pub fn declaration(pipelines: &crate::renderer::ScenePipelines) -> FeatureDeclaration {
@@ -31,6 +29,7 @@ impl SceneFeature<'_> {
         declaration
     }
 }
+const _: () = worldrunner_render_post::assert_send_sync::<SceneFeature<'static>>();
 impl PreparedFeature for SceneFeature<'_> {
     fn prepare(
         &mut self,
@@ -39,7 +38,6 @@ impl PreparedFeature for SceneFeature<'_> {
         Ok(())
     }
     fn commit(&mut self, context: &mut worldrunner_render_post::PrepareContext<'_>) {
-        self.opaque_drawn.set(false);
         self.publications.install(
             context,
             crate::draw::PassInstallation::Absent,
@@ -50,8 +48,25 @@ impl PreparedFeature for SceneFeature<'_> {
         self.gpu.commit_frame(context, self.frame);
         self.gpu.prepare_view_compaction(context, None, &self.frame);
     }
-    fn finish_draws(&mut self, context: &mut worldrunner_render_post::PrepareContext<'_>) {
-        if self.opaque_drawn.get() {
+    fn finish_draws(
+        &mut self,
+        context: &mut worldrunner_render_post::PrepareContext<'_>,
+        drawn: worldrunner_render_post::DrawRecords,
+    ) {
+        let mut frame = context.publications();
+        // Metadata-only prefixes retain the previous colour pass's published draw results.
+        let mut opaque_drawn = false;
+        for (entry, drawn) in drawn.into_typed::<crate::draw::SceneDrawn>() {
+            if entry.slot() == PassSlot::Opaque
+                && matches!(drawn, crate::draw::SceneDrawn::Colour { .. })
+            {
+                opaque_drawn = true;
+                let keep_prepass = self.publications.prepass_ran();
+                self.gpu.reset_pass_statistics(&mut frame, keep_prepass);
+            }
+            self.publications.stage(&mut frame, self.gpu, drawn);
+        }
+        if opaque_drawn {
             self.publications.publish(context, self.gpu);
         }
     }
@@ -59,33 +74,30 @@ impl PreparedFeature for SceneFeature<'_> {
         &self,
         context: &worldrunner_render_post::DrawContext,
         pass: &mut wgpu::RenderPass<'_>,
-    ) {
+    ) -> worldrunner_render_post::DrawRecord {
         if context.slot == PassSlot::ContourIds {
             self.gpu
                 .draw_contours(pass, self.contour.as_ref().expect("declared contour pass"));
-            return;
+            return worldrunner_render_post::DrawRecord::none();
         }
         if context.slot == PassSlot::Celestial {
             self.gpu.draw_celestial(pass);
-            return;
+            return worldrunner_render_post::DrawRecord::none();
         }
         #[cfg(test)]
         crate::scene_metadata::record_pass(context.slot);
-        if self.draw_metadata(context.slot, pass) {
-            return;
+        if let Some(drawn) = self.draw_metadata(context.slot, pass) {
+            return worldrunner_render_post::DrawRecord::new(drawn);
         }
-        self.begin_colour(context.slot);
         if let Some(screen) = &self.screen {
             if let Some((pipelines, group)) = &screen.forward {
                 pass.set_bind_group(3, group, &[]);
-                self.publications
-                    .record_color(self.gpu, self.gpu.draw_color(pass, pipelines, None));
-                return;
+                let drawn = self.gpu.draw_color(pass, pipelines, None);
+                return worldrunner_render_post::DrawRecord::new(self.gpu.colour_drawn(drawn));
             }
             pass.set_bind_group(3, &screen.ambient, &[]);
         }
-        self.publications
-            .record_color(self.gpu, self.gpu.draw_color(pass, &self.pipelines, None));
+        let drawn = self.gpu.draw_color(pass, &self.pipelines, None);
         if let Some(programs) = self
             .programs
             .as_ref()
@@ -93,32 +105,24 @@ impl PreparedFeature for SceneFeature<'_> {
         {
             programs.record(pass);
         }
+        worldrunner_render_post::DrawRecord::new(self.gpu.colour_drawn(drawn))
     }
 }
 
 impl SceneFeature<'_> {
-    fn begin_colour(&self, slot: PassSlot) {
-        if slot == PassSlot::Opaque {
-            self.opaque_drawn.set(true);
-            self.gpu
-                .reset_pass_statistics(self.publications.prepass_ran());
-        }
-    }
-
-    fn draw_metadata(&self, slot: PassSlot, pass: &mut wgpu::RenderPass<'_>) -> bool {
-        let Some(screen) = &self.screen else {
-            return false;
-        };
-        if slot == PassSlot::DepthNormalPrepass {
-            self.publications.prepass();
-            self.publications.record_prepass(
-                self.gpu,
-                self.gpu
-                    .draw_prepass(pass, screen.prepass_pipelines(), &screen.group),
-            );
-            return true;
-        }
-        false
+    fn draw_metadata(
+        &self,
+        slot: PassSlot,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> Option<crate::draw::SceneDrawn> {
+        let screen = self.screen.as_ref()?;
+        (slot == PassSlot::DepthNormalPrepass).then(|| {
+            crate::draw::SceneDrawn::Prepass(self.gpu.draw_prepass(
+                pass,
+                screen.prepass_pipelines(),
+                &screen.group,
+            ))
+        })
     }
 }
 
@@ -254,6 +258,7 @@ impl StockSceneFeature<'_> {
         self.feature.frame
     }
 }
+const _: () = worldrunner_render_post::assert_send_sync::<StockSceneFeature<'static>>();
 impl PreparedFeature for StockSceneFeature<'_> {
     fn prepare(
         &mut self,
@@ -264,15 +269,19 @@ impl PreparedFeature for StockSceneFeature<'_> {
     fn commit(&mut self, context: &mut worldrunner_render_post::PrepareContext<'_>) {
         self.feature.commit(context);
     }
-    fn finish_draws(&mut self, context: &mut worldrunner_render_post::PrepareContext<'_>) {
-        self.feature.finish_draws(context);
+    fn finish_draws(
+        &mut self,
+        context: &mut worldrunner_render_post::PrepareContext<'_>,
+        drawn: worldrunner_render_post::DrawRecords,
+    ) {
+        self.feature.finish_draws(context, drawn);
     }
     fn draw(
         &self,
         context: &worldrunner_render_post::DrawContext,
         pass: &mut wgpu::RenderPass<'_>,
-    ) {
-        self.feature.draw(context, pass);
+    ) -> worldrunner_render_post::DrawRecord {
+        self.feature.draw(context, pass)
     }
 }
 
@@ -425,7 +434,6 @@ impl<'a> SceneDraw<'a, '_> {
             gpu: self.gpu,
             pipelines: Cow::Owned(self.pipelines),
             frame: self.frame,
-            opaque_drawn: std::cell::Cell::new(false),
         }
     }
 }

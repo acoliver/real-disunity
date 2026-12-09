@@ -6,7 +6,6 @@
 //! outcome depend on the eye and not on the view, so every view of a frame shares them
 //! through each batch's level memo, which keeps a level while the eye stays near where it
 //! was computed.
-use std::cell::RefCell;
 use std::ops::Range;
 
 use glam::{Mat4, Vec3};
@@ -167,7 +166,7 @@ pub(in crate::draw) fn with_placements<R>(
     meshes: &[MeshSelection],
     eye_millimeters: [i64; 3],
     fade_eye: Vec3,
-    rows: &RefCell<PlacementRows>,
+    rows: &parking_lot::RwLock<PlacementRows>,
     select: impl FnOnce(&Placements<'_>) -> R,
 ) -> R {
     let fade_cull_disabled = fade_cull_disabled(instances);
@@ -181,9 +180,9 @@ pub(in crate::draw) fn with_placements<R>(
     let borrowed: Vec<_> = instances
         .batches
         .values()
-        .map(|batch| (batch.bounds.borrow(), batch.slots()))
+        .map(|batch| (batch.bounds.read(), batch.slots()))
         .collect();
-    let mut rows = rows.borrow_mut();
+    let mut rows = rows.write();
     rows.refresh(
         instances.layout_stamp(meshes.len()),
         instances,

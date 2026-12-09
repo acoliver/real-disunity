@@ -83,7 +83,7 @@ fn both_pinned_sets_defer_without_allocating_a_third() {
         install(&mut f, picture(3)),
         Err(DynamicError::StreamImagesBusy)
     ));
-    assert!(Rc::ptr_eq(f.scene.overlay.as_ref().unwrap(), &b));
+    assert!(Arc::ptr_eq(f.scene.overlay.as_ref().unwrap(), &b));
     drop(a);
     assert_eq!(plane_work(install(&mut f, picture(3)).unwrap()), [0, 3, 0]);
     assert_eq!(b.source.streams[0].key().revision.get(), 2);
@@ -134,7 +134,7 @@ fn invalid_publications_leave_snapshot_and_work_unchanged() {
     late_stream.streams.push(snapshot(3, UVec2::new(5, 3)));
     for invalid in [picture(1), bad_size, bad_slot, bad_still, late_stream] {
         assert!(install(&mut f, invalid).is_err());
-        assert!(Rc::ptr_eq(f.scene.overlay.as_ref().unwrap(), &old));
+        assert!(Arc::ptr_eq(f.scene.overlay.as_ref().unwrap(), &old));
     }
     let (_, foreign_queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
     let wrong = SubmissionAuthority::new(foreign_queue);
@@ -146,7 +146,7 @@ fn invalid_publications_leave_snapshot_and_work_unchanged() {
         );
     });
     assert_eq!(work, GpuWork::default());
-    assert!(Rc::ptr_eq(f.scene.overlay.as_ref().unwrap(), &old));
+    assert!(Arc::ptr_eq(f.scene.overlay.as_ref().unwrap(), &old));
 }
 
 #[test]
@@ -188,7 +188,7 @@ fn guarded_commit_failure_preserves_the_installed_overlay() {
         Err(OverlayInstallError::BeforeCommit("reject configuration"))
     ));
     assert_eq!(work, GpuWork::default());
-    assert!(Rc::ptr_eq(f.scene.overlay.as_ref().unwrap(), &previous));
+    assert!(Arc::ptr_eq(f.scene.overlay.as_ref().unwrap(), &previous));
 }
 
 #[test]
@@ -212,7 +212,7 @@ fn guarded_republish_of_the_installed_overlay_defers_while_work_is_prepared() {
         Err(OverlayInstallError::Stage(DynamicError::StreamImagesBusy))
     ));
     assert!(!configured);
-    assert!(Rc::ptr_eq(f.scene.overlay.as_ref().unwrap(), &previous));
+    assert!(Arc::ptr_eq(f.scene.overlay.as_ref().unwrap(), &previous));
     pending.cancel();
     f.scene
         .set_ui_overlay_guarded(&f.device, &f.authority, &overlay, &[], |_| {

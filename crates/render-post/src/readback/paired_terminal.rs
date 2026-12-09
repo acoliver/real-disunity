@@ -115,7 +115,7 @@ mod support {
     }
 
     struct Arm {
-        owner: Rc<()>,
+        owner: std::sync::Arc<()>,
         source: wgpu::Texture,
         staging: wgpu::Buffer,
         expected_extent: [u32; 2],
@@ -146,19 +146,19 @@ mod support {
     }
 
     pub struct Observation {
-        owner: Rc<()>,
+        owner: std::sync::Arc<()>,
         finished: bool,
         _thread_bound: PhantomData<Rc<()>>,
     }
 
     impl Observation {
-        pub fn owner_token(&self) -> Rc<()> {
+        pub fn owner_token(&self) -> std::sync::Arc<()> {
             self.owner.clone()
         }
     }
 
     pub(in crate::readback) struct Invocation {
-        owner: Rc<()>,
+        owner: std::sync::Arc<()>,
         closed: bool,
         _thread_bound: PhantomData<Rc<()>>,
     }
@@ -171,7 +171,7 @@ mod support {
             ACTIVE.with_borrow_mut(|active| {
                 if let Some(arm) = active
                     .as_mut()
-                    .filter(|arm| Rc::ptr_eq(&self.owner, &arm.owner))
+                    .filter(|arm| std::sync::Arc::ptr_eq(&self.owner, &arm.owner))
                 {
                     latch_fault(&mut arm.fault, Fault::Missing);
                 }
@@ -180,7 +180,7 @@ mod support {
     }
 
     pub fn finish(
-        receiver_owner: &Rc<()>,
+        receiver_owner: &std::sync::Arc<()>,
         receiver_staging: &wgpu::Buffer,
         mut observation: Observation,
     ) -> Result<TerminalObservationResult, Fault> {
@@ -194,7 +194,7 @@ mod support {
                 owner_id(&observation.owner),
                 owner_id(&arm.owner),
                 &arm.staging,
-            ) || !Rc::ptr_eq(&observation.owner, &arm.owner)
+            ) || !std::sync::Arc::ptr_eq(&observation.owner, &arm.owner)
             {
                 return Err(Fault::Foreign);
             }
@@ -211,8 +211,8 @@ mod support {
         })
     }
 
-    fn owner_id(owner: &Rc<()>) -> usize {
-        Rc::as_ptr(owner) as usize
+    fn owner_id(owner: &std::sync::Arc<()>) -> usize {
+        std::sync::Arc::as_ptr(owner) as usize
     }
 
     fn latch_fault(fault: &mut Option<Fault>, next: Fault) {
@@ -280,7 +280,7 @@ mod support {
             ACTIVE.with_borrow_mut(|active| {
                 if active
                     .as_ref()
-                    .is_some_and(|arm| Rc::ptr_eq(&self.owner, &arm.owner))
+                    .is_some_and(|arm| std::sync::Arc::ptr_eq(&self.owner, &arm.owner))
                 {
                     active.take();
                 }
@@ -315,7 +315,7 @@ mod support {
             if transaction.status() != TransactionStatus::Preparing {
                 return Err(Fault::Transaction);
             }
-            let owner = Rc::new(());
+            let owner = std::sync::Arc::new(());
             *active = Some(Arm {
                 owner: owner.clone(),
                 source: source.clone(),
@@ -438,7 +438,10 @@ mod support {
             let Some(arm) = active.as_mut() else {
                 return;
             };
-            if !Rc::ptr_eq(&invocation.owner, &arm.owner) || !arm.admitted || arm.after_copy {
+            if !std::sync::Arc::ptr_eq(&invocation.owner, &arm.owner)
+                || !arm.admitted
+                || arm.after_copy
+            {
                 latch_fault(&mut arm.fault, Fault::Foreign);
                 arm.result = Some(Err(arm.fault.expect("fault just recorded")));
                 return;

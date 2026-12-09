@@ -18,8 +18,7 @@ use crate::water::{
     planning::{SnapshotFrame, SnapshotPlan},
     snapshots::{SnapshotFeature, Snapshots},
 };
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::Arc;
 use worldrunner_render_plan::{SceneSsao, SceneSsr};
 use worldrunner_render_post::{
     AttachmentView, BorrowedFeature, FeatureDeclaration, FrameConfig, FrameError, PassDeclaration,
@@ -73,7 +72,7 @@ pub(crate) struct Environment<'s> {
 /// The state a plan updates: the retained features it plans, the snapshot banks it allocates and
 /// the overlay's depth binding.
 pub(crate) struct Parts<'a> {
-    pub cache: &'a RefCell<PlanCache>,
+    pub cache: &'a parking_lot::RwLock<PlanCache>,
     pub chain: &'a mut PostChain<ToneMapOutput>,
     pub snapshots: &'a mut Option<[Snapshots; 3]>,
     pub overlay: &'a mut OverlayStage,
@@ -89,8 +88,8 @@ struct Executors<'s> {
 
 /// A frame's plan: its schedule and binding table, and the executors of its stock effects.
 pub(crate) struct StockFrame<'s> {
-    pub schedule: Rc<LogicalSchedule>,
-    pub views: Rc<Vec<AttachmentView>>,
+    pub schedule: Arc<LogicalSchedule>,
+    pub views: Arc<Vec<AttachmentView>>,
     executors: Executors<'s>,
 }
 
@@ -163,7 +162,7 @@ pub(crate) fn plan_frame<'s>(
     let probe = probe(environment, authored, snapshots.as_ref());
     let cacheable = chain.registered_feature_count() == usize::from(environment.water.is_some());
     let lookup = if cacheable {
-        cache.borrow_mut().frames.lookup(&probe)
+        cache.write().frames.lookup(&probe)
     } else {
         Lookup::Absent
     };
@@ -195,7 +194,7 @@ pub(crate) fn plan_frame<'s>(
                 views: &views,
             },
         )?;
-        cache.borrow_mut().counters.reused(binding);
+        cache.write().counters.reused(binding);
         StockFrame {
             schedule,
             views,
@@ -208,7 +207,7 @@ pub(crate) fn plan_frame<'s>(
             views,
             executors,
         } = built;
-        let mut cache = cache.borrow_mut();
+        let mut cache = cache.write();
         let (schedule, views) = if cacheable {
             let cache = &mut *cache;
             // Deriving allocates the snapshot banks when the schedule first reads them. The
@@ -230,7 +229,7 @@ pub(crate) fn plan_frame<'s>(
                 .store(&mut cache.counters, probe, schedule, views)
         } else {
             cache.counters.uncached();
-            (Rc::new(schedule), Rc::new(views))
+            (Arc::new(schedule), Arc::new(views))
         };
         StockFrame {
             schedule,

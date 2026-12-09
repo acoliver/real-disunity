@@ -439,6 +439,7 @@ impl<'a> ScreenFeature<'a> {
         })
     }
 }
+const _: () = worldrunner_render_post::assert_send_sync::<ScreenFeature<'static>>();
 impl PreparedFeature for ScreenFeature<'_> {
     fn prepare(
         &mut self,
@@ -453,7 +454,7 @@ impl PreparedFeature for ScreenFeature<'_> {
         &self,
         context: &worldrunner_render_post::DrawContext,
         pass: &mut wgpu::RenderPass<'_>,
-    ) {
+    ) -> worldrunner_render_post::DrawRecord {
         #[cfg(test)]
         crate::scene_metadata::record_pass(context.slot);
         let stage = self
@@ -466,6 +467,7 @@ impl PreparedFeature for ScreenFeature<'_> {
         pass.set_pipeline(&stage.pipeline);
         pass.set_bind_group(0, &stage.group, &[]);
         pass.draw(0..3, 0..1);
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 

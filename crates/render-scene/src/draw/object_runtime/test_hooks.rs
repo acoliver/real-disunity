@@ -39,7 +39,7 @@ impl SceneGpu {
         mask: usize,
     ) -> DrawnObjects {
         let view = self.begin_objects(pass, frame_group, None);
-        let mut scratch = self.sink_scratch.borrow_mut();
+        let mut scratch = self.sink_scratch.take();
         let mut sink =
             PreparedSink::new(pass, &self.objects, context, &mut scratch).with_mask(mask);
         let objects = self.record_selection(
@@ -51,7 +51,8 @@ impl SceneGpu {
             &view.selection.ranges,
         );
         sink.finish();
-        self.end_objects(view, None, objects)
+        self.sink_scratch.give(scratch);
+        view.drawn(objects)
     }
 }
 

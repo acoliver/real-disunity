@@ -34,7 +34,7 @@ fn of_second_mesh(index: i64) -> SceneObject {
 /// `cancel`. Returns how many ranges the gather staged.
 fn gather_unflushed(rig: &mut Rig, x: i64, cancel: bool) -> usize {
     let Rig { context, gpu, .. } = rig;
-    let staged = gpu.views[0].compaction.observed.staged.get();
+    let staged = gpu.views[0].compaction.observed.staged.load();
     let frame = unlit(pose_at(x));
     let prepared = context
         .submission()
@@ -50,7 +50,7 @@ fn gather_unflushed(rig: &mut Rig, x: i64, cancel: bool) -> usize {
     } else {
         prepared.submit().unwrap().index().unwrap();
     }
-    gpu.views[0].compaction.observed.staged.get() - staged
+    gpu.views[0].compaction.observed.staged.load() - staged
 }
 
 fn flushed_rig() -> Rig {
@@ -76,7 +76,7 @@ fn moving_views_over_flushed_batches_ask_no_selected_batch() {
         scans,
         "the batches were scanned"
     );
-    assert!(rig.gpu.views[0].compaction.observed.staged.get() > 0);
+    assert!(rig.gpu.views[0].compaction.observed.staged.load() > 0);
 }
 
 #[test]
@@ -103,7 +103,7 @@ fn a_selected_unflushed_batch_stages_nothing_and_keeps_the_committed_gather() {
     // The next frame flushes the new batch, and then the view gathers it too.
     rig.render(&unlit(pose_at(900)));
     assert_ne!(rig.gpu.committed_compaction_key(0), committed);
-    assert!(rig.gpu.views[0].compaction.observed.staged.get() > 0);
+    assert!(rig.gpu.views[0].compaction.observed.staged.load() > 0);
     // Once flushed, the batches are no longer asked for one by one.
     let asked = rig.gpu.source_checks();
     rig.render(&unlit(pose_at(1_500)));

@@ -1,4 +1,4 @@
-use std::{cell::RefCell, rc::Rc};
+use std::sync::Arc;
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 
 use glam::Vec3;
@@ -37,29 +37,31 @@ pub(super) fn buffer(device: &wgpu::Device) -> wgpu::Buffer {
 
 #[derive(Debug, Default)]
 struct SlotUpload {
-    bytes: Option<Rc<[u8]>>,
+    bytes: Option<Arc<[u8]>>,
 }
 
 #[derive(Debug)]
 pub(super) struct PackedLights {
-    bytes: Rc<[u8]>,
-    uploaded: [Rc<RefCell<SlotUpload>>; 3],
+    bytes: Arc<[u8]>,
+    uploaded: [Arc<parking_lot::RwLock<SlotUpload>>; 3],
 }
 
 impl PackedLights {
     pub(super) fn new(lights: &SceneLocalLights) -> Self {
         Self {
             bytes: pack(lights),
-            uploaded: std::array::from_fn(|_| Rc::new(RefCell::new(SlotUpload::default()))),
+            uploaded: std::array::from_fn(|_| {
+                Arc::new(parking_lot::RwLock::new(SlotUpload::default()))
+            }),
         }
     }
 
     fn pending(&self, slot: usize) -> bool {
         self.uploaded[slot]
-            .borrow()
+            .read()
             .bytes
             .as_ref()
-            .is_none_or(|bytes| !Rc::ptr_eq(bytes, &self.bytes))
+            .is_none_or(|bytes| !Arc::ptr_eq(bytes, &self.bytes))
     }
 
     pub(super) fn write(
@@ -70,7 +72,7 @@ impl PackedLights {
     ) {
         if self.pending(slot) {
             authority.write_buffer(buffer, 0, &self.bytes);
-            self.uploaded[slot].borrow_mut().bytes = Some(self.bytes.clone());
+            self.uploaded[slot].write().bytes = Some(self.bytes.clone());
         }
     }
 
@@ -86,7 +88,7 @@ impl PackedLights {
             let submitted = uploaded.clone();
             let bytes = self.bytes.clone();
             crate::compositor::publication::stage(context, uploaded, move || {
-                submitted.borrow_mut().bytes = Some(bytes);
+                submitted.write().bytes = Some(bytes);
             });
         }
     }
@@ -165,14 +167,14 @@ fn cone_chord(millidegrees: u32) -> f32 {
     2.0 * (crate::view::meters_scalar(millidegrees).to_radians() * 0.5).sin()
 }
 
-fn pack(lights: &SceneLocalLights) -> Rc<[u8]> {
+fn pack(lights: &SceneLocalLights) -> Arc<[u8]> {
     let active: Vec<_> = lights
         .as_slice()
         .iter()
         .filter_map(|light| Light::active(light.parts()))
         .collect();
     if active.is_empty() {
-        return Rc::from([0; HEADER_BYTES]);
+        return Arc::from([0; HEADER_BYTES]);
     }
     let (origin, max) = active.iter().fold(
         (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),

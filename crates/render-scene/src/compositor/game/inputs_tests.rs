@@ -77,7 +77,13 @@ impl PreparedFeature for Lent {
         Ok(())
     }
 
-    fn draw(&self, _: &DrawContext, _: &mut wgpu::RenderPass<'_>) {}
+    fn draw(
+        &self,
+        _: &DrawContext,
+        _: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        worldrunner_render_post::DrawRecord::none()
+    }
 }
 
 const PLACED: PassSlot = PassSlot::Game(GamePlace::AfterDepthPrepass);

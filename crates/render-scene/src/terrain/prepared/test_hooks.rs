@@ -5,7 +5,7 @@ use super::*;
 impl PreparedTerrain {
     /// How many pipelines and sets are kept, for the tests that hold the caches bounded.
     pub(crate) fn kept(&self) -> (usize, usize) {
-        (self.pipelines.borrow().len(), self.sets.borrow().len())
+        (self.pipelines.read().len(), self.sets.read().len())
     }
 }
 
@@ -13,7 +13,7 @@ impl ChunkGeometry {
     /// The vertex buffers the chunk geometry holds.
     pub(crate) fn buffers(&self) -> Vec<Buffer> {
         self.chunks
-            .borrow()
+            .read()
             .values()
             .map(|(vertices, _)| vertices.clone())
             .collect()

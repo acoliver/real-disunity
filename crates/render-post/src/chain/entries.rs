@@ -22,6 +22,9 @@ pub fn encode_program_segment(
     )
 }
 
+/// Records every entry of `schedule` that `completed` does not hold, in plan order, into
+/// `encoder`. Every entry's timestamp slots are taken before the first is recorded, in plan
+/// order, so the slot layout does not depend on how the recording proceeds.
 fn record_schedule(
     schedule: crate::FrameEntries<'_>,
     raster: &crate::contracts::StockRaster,
@@ -42,12 +45,20 @@ fn record_schedule(
             .and_then(|packet| crate::contracts::ProgramTrace::begin(packet, encoder)),
         crate::FrameEntries::Declared(_) => None,
     };
-    for (index, work) in schedule.ordered().enumerate() {
+    let stamps: Vec<_> = schedule
+        .ordered()
+        .map(|work| {
+            let entry = work.entry();
+            (!completed.contains(&entry))
+                .then(|| stamp(entry))
+                .flatten()
+        })
+        .collect();
+    for ((index, work), stamp) in schedule.ordered().enumerate().zip(stamps) {
         let entry = work.entry();
         if completed.contains(&entry) {
             continue;
         }
-        let stamp = stamp(entry);
         match work {
             crate::AuthoredEntry::Feature(pass) => feature(index, pass, encoder, stamp.as_ref())?,
             crate::AuthoredEntry::Program { operation, .. } => {
@@ -132,10 +143,11 @@ impl<F: StageFactory> PostChain<F> {
             },
             &completed,
         )?;
-        self.record_entries(encoder, plan, &raster, &compute, borrowed, &completed)?;
-        self.finish_feature_draws(device, encoder, borrowed, &completed)
+        let drawn = self.record_entries(encoder, plan, &raster, &compute, borrowed, &completed)?;
+        self.finish_feature_draws(device, encoder, borrowed, &completed, drawn)
     }
 
+    /// Records the frame's entries and returns what each feature's draws returned.
     fn record_entries(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -144,7 +156,8 @@ impl<F: StageFactory> PostChain<F> {
         compute: &crate::frame::ComputeStaging,
         borrowed: &[crate::BorrowedFeature<'_>],
         completed: &[crate::PassEntry],
-    ) -> Result<(), crate::FrameError> {
+    ) -> Result<FeatureDraws, crate::FrameError> {
+        let mut drawn = FeatureDraws::new(borrowed.len(), self.features.len());
         record_schedule(
             plan.entries,
             raster,
@@ -161,76 +174,60 @@ impl<F: StageFactory> PostChain<F> {
                     self.record_feature_raster(
                         index,
                         &crate::DrawContext::new(entry),
-                        raster,
-                        encoder,
-                        stamp,
+                        (raster, encoder, stamp),
                         borrowed,
+                        &mut drawn,
                     )
                 }
             },
-        )
+        )?;
+        Ok(drawn)
     }
 
     fn record_feature_raster(
         &self,
         index: usize,
         context: &crate::DrawContext,
-        raster: &crate::contracts::StockRaster,
-        encoder: &mut wgpu::CommandEncoder,
-        stamp: Option<&crate::timing::Stamp>,
+        (raster, encoder, stamp): (
+            &crate::contracts::StockRaster,
+            &mut wgpu::CommandEncoder,
+            Option<&crate::timing::Stamp>,
+        ),
         borrowed: &[crate::BorrowedFeature<'_>],
+        drawn: &mut FeatureDraws,
     ) -> Result<(), crate::FrameError> {
         let entry = context.entry;
+        let declares = |declaration: &crate::FeatureDeclaration| {
+            declaration.passes.iter().any(|pass| pass.entry() == entry)
+        };
         #[cfg(feature = "test-support")]
         crate::entry_observation::record(crate::entry_observation::Recording::Entry(context.entry));
         #[cfg(feature = "test-support")]
         raster.encode_stock_pass(index, entry, encoder, stamp, |mut draw| {
-            for feature in borrowed.iter().filter(|feature| {
-                feature
-                    .declaration
-                    .passes
-                    .iter()
-                    .any(|pass| pass.entry() == entry)
-            }) {
-                feature.prepared.draw_stock(context, draw.reborrow());
+            for (feature, records) in borrowed.iter().zip(&mut drawn.borrowed) {
+                if declares(&feature.declaration) {
+                    records.push(entry, feature.prepared.draw_stock(context, draw.reborrow()));
+                }
             }
-            for feature in self.features.iter().filter(|feature| {
-                feature
-                    .declaration
-                    .passes
-                    .iter()
-                    .any(|pass| pass.entry() == entry)
-            }) {
-                feature
-                    .prepared
-                    .as_ref()
-                    .expect("validated feature build")
-                    .draw(context, draw.pass_mut());
+            for (feature, records) in self.features.iter().zip(&mut drawn.retained) {
+                if declares(&feature.declaration) {
+                    let prepared = feature.prepared.as_ref().expect("validated feature build");
+                    records.push(entry, prepared.draw(context, draw.pass_mut()));
+                }
             }
         })?;
         #[cfg(not(feature = "test-support"))]
         raster.encode_stock_pass(index, entry, encoder, stamp, |pass| {
-            for feature in borrowed.iter().filter(|feature| {
-                feature
-                    .declaration
-                    .passes
-                    .iter()
-                    .any(|pass| pass.entry() == entry)
-            }) {
-                feature.prepared.draw(context, pass);
+            for (feature, records) in borrowed.iter().zip(&mut drawn.borrowed) {
+                if declares(&feature.declaration) {
+                    records.push(entry, feature.prepared.draw(context, pass));
+                }
             }
-            for feature in self.features.iter().filter(|feature| {
-                feature
-                    .declaration
-                    .passes
-                    .iter()
-                    .any(|pass| pass.entry() == entry)
-            }) {
-                feature
-                    .prepared
-                    .as_ref()
-                    .expect("validated feature build")
-                    .draw(context, pass);
+            for (feature, records) in self.features.iter().zip(&mut drawn.retained) {
+                if declares(&feature.declaration) {
+                    let prepared = feature.prepared.as_ref().expect("validated feature build");
+                    records.push(entry, prepared.draw(context, pass));
+                }
             }
         })?;
         Ok(())
@@ -242,20 +239,44 @@ impl<F: StageFactory> PostChain<F> {
         encoder: &mut wgpu::CommandEncoder,
         borrowed: &mut [crate::BorrowedFeature<'_>],
         completed: &[crate::PassEntry],
+        drawn: FeatureDraws,
     ) -> Result<(), crate::FrameError> {
         let mut context = crate::PrepareContext::new(device, encoder)?;
-        for feature in borrowed {
-            feature.prepared.finish_draws(&mut context);
+        for (feature, records) in borrowed.iter_mut().zip(drawn.borrowed) {
+            feature.prepared.finish_draws(&mut context, records);
         }
-        for feature in self.active_features(completed) {
+        for (feature, records) in self.features.iter_mut().zip(drawn.retained) {
+            if feature.completed_in(completed) {
+                continue;
+            }
             feature
                 .prepared
                 .as_mut()
                 .expect("validated feature build")
-                .finish_draws(&mut context);
+                .finish_draws(&mut context, records);
         }
         self.upload_slots[self.frame_slot].extend(context.finish());
         Ok(())
+    }
+}
+
+/// What every feature's draws returned in one frame, by feature: the borrowed features in their
+/// order, then the chain's registered features in theirs.
+struct FeatureDraws {
+    borrowed: Vec<crate::DrawRecords>,
+    retained: Vec<crate::DrawRecords>,
+}
+
+impl FeatureDraws {
+    fn new(borrowed: usize, retained: usize) -> Self {
+        Self {
+            borrowed: std::iter::repeat_with(Default::default)
+                .take(borrowed)
+                .collect(),
+            retained: std::iter::repeat_with(Default::default)
+                .take(retained)
+                .collect(),
+        }
     }
 }
 

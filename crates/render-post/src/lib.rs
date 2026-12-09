@@ -251,11 +251,12 @@ mod upload_staging_limit_tests;
 mod upload_staging_tests;
 pub use frame::{
     AttachmentDeclaration, AttachmentLoad, AttachmentView, AuthoredEntry, BorrowedFeature,
-    BuildContext, ComputeDeclaration, DrawContext, FeatureDeclaration, FeatureId, FeaturePass,
-    FrameEntries, FrameError, FrameFeature, FramePlan, GamePlace, PassDeclaration, PassEntry,
-    PassSlot, PlanningViews, PrepareContext, PreparedAccess, PreparedCommands, PreparedCompute,
-    PreparedFeature, PreparedRefusal, PreparedWrite, ProgramImports, ProgramSegment, ResourceRef,
-    SampledRead, StorageWrite, validate_frame,
+    BuildContext, ComputeDeclaration, DrawContext, DrawRecord, DrawRecords, FeatureDeclaration,
+    FeatureId, FeaturePass, FrameEntries, FrameError, FrameFeature, FramePlan, GamePlace,
+    PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedAccess,
+    PreparedCommands, PreparedCompute, PreparedFeature, PreparedRefusal, PreparedWrite,
+    ProgramImports, ProgramSegment, ResourceRef, SampledRead, StorageWrite, assert_send_sync,
+    validate_frame,
 };
 #[cfg(test)]
 mod copy_gpu_tests;

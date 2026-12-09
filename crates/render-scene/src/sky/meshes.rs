@@ -96,7 +96,7 @@ pub(crate) struct MeshDraw {
 /// The celestial programs of each selection: specular options, winding, body lighting and
 /// anchoring. Each context makes the programs of the keys its bodies draw on first use.
 type ContextCache =
-    std::cell::RefCell<std::collections::BTreeMap<[u32; 12], crate::object::program::Context>>;
+    parking_lot::RwLock<std::collections::BTreeMap<[u32; 12], crate::object::program::Context>>;
 
 #[derive(Debug)]
 pub(crate) struct Meshes {
@@ -108,14 +108,14 @@ pub(crate) struct Meshes {
     contexts: ContextCache,
     draws: Vec<MeshDraw>,
     composites:
-        std::cell::RefCell<std::collections::BTreeMap<super::Variant, wgpu::RenderPipeline>>,
+        parking_lot::RwLock<std::collections::BTreeMap<super::Variant, wgpu::RenderPipeline>>,
     samples: u32,
     layout: wgpu::BindGroupLayout,
-    target: std::cell::RefCell<Option<super::mesh_target::Target>>,
+    target: parking_lot::RwLock<Option<super::mesh_target::Target>>,
     /// How `draw_geometry` records, for the captures that compare the live draw with no draw at
     /// all.
     #[cfg(test)]
-    pub(crate) recorder: std::cell::Cell<Recorder>,
+    pub(crate) recorder: crossbeam_utils::atomic::AtomicCell<Recorder>,
 }
 impl Meshes {
     pub fn new(
@@ -129,7 +129,7 @@ impl Meshes {
         let variant = pipelines.sky_variant();
         let (composite, layout) = super::mesh_target::pipeline(device, pipelines, variant);
         Self {
-            composites: std::cell::RefCell::new(std::collections::BTreeMap::from([(
+            composites: parking_lot::RwLock::new(std::collections::BTreeMap::from([(
                 variant, composite,
             )])),
             device: device.clone(),
@@ -137,12 +137,12 @@ impl Meshes {
             physical,
             separate,
             object_exposure,
-            contexts: std::cell::RefCell::default(),
+            contexts: parking_lot::RwLock::default(),
             #[cfg(test)]
-            recorder: std::cell::Cell::default(),
+            recorder: crossbeam_utils::atomic::AtomicCell::default(),
             samples: pipelines.samples,
             layout,
-            target: std::cell::RefCell::new(None),
+            target: parking_lot::RwLock::new(None),
             draws,
         }
     }
@@ -156,13 +156,13 @@ impl Meshes {
     ) {
         self.prepare_target(device, size);
         self.target
-            .borrow()
+            .read()
             .as_ref()
             .expect("allocated visibility")
             .schedule(passes, views, declaration);
     }
     fn prepare_target(&self, device: &wgpu::Device, size: [u32; 2]) {
-        let mut target = self.target.borrow_mut();
+        let mut target = self.target.write();
         if target.as_ref().is_none_or(|t| t.color.size() != size) {
             *target = Some(super::mesh_target::Target::new(
                 device,
@@ -174,7 +174,7 @@ impl Meshes {
     }
     pub fn capture_textures(&self, device: &wgpu::Device, size: [u32; 2]) -> [wgpu::Texture; 2] {
         self.prepare_target(device, size);
-        let target = self.target.borrow();
+        let target = self.target.read();
         let target = target.as_ref().expect("allocated visibility");
         [
             target.color.texture().clone(),
@@ -182,12 +182,12 @@ impl Meshes {
         ]
     }
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, variant: super::Variant) {
-        let target = self.target.borrow();
+        let target = self.target.read();
         let target = target
             .as_ref()
             .expect("celestial meshes require scheduled visibility before scene draw");
         // The immutable scene owns the colour format, sample count and frame layout.
-        let mut composites = self.composites.borrow_mut();
+        let mut composites = self.composites.write();
         let composite = composites
             .entry(variant)
             .or_insert_with(|| super::mesh_target::pipeline(&self.device, &self.scene, variant).0);
@@ -233,7 +233,7 @@ impl Meshes {
         let front_face = raster.front_face;
         let key = Self::selection(raster, lighting, anchored);
         self.contexts
-            .borrow_mut()
+            .write()
             .entry(key)
             .or_insert_with(|| {
                 let composition = Composition {
@@ -312,7 +312,7 @@ impl Meshes {
         };
         let raster = Self::raster(state);
         #[cfg(test)]
-        if self.recorder.get() == Recorder::Nothing {
+        if self.recorder.load() == Recorder::Nothing {
             return;
         }
         let layout = crate::object::layout::vertex_layout(
@@ -323,7 +323,7 @@ impl Meshes {
             // A selection that `prepare` did not see would be made here, where a refusal can only
             // panic: every frame that records the bodies must have been prepared with its raster.
             debug_assert!(
-                self.contexts.borrow().contains_key(&Self::selection(
+                self.contexts.read().contains_key(&Self::selection(
                     raster,
                     draw.lighting,
                     draw.anchored

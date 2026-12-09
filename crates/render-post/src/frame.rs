@@ -4,6 +4,7 @@ use crate::plan_hash::{PlanMap, map_with_capacity, set_with_capacity};
 use std::sync::{Arc, OnceLock};
 
 mod compute;
+mod drawn;
 mod entries;
 mod error;
 mod finish;
@@ -21,6 +22,7 @@ mod registered;
 pub use compute::ComputeDeclaration;
 pub(crate) use compute::ComputeStaging;
 pub use compute::StorageWrite;
+pub use drawn::{DrawRecord, DrawRecords, assert_send_sync};
 pub use entries::{AuthoredEntry, FrameEntries, ProgramImports, ProgramSegment};
 pub use error::FrameError;
 pub(crate) use frozen::validate_stock_order;
@@ -587,15 +589,26 @@ pub trait FrameFeature {
 /// Preparation may stage uploads, but must not publish resident state.
 /// Stage publication in `commit`, after every preparation succeeds. The enclosing
 /// frame publishes those edits only after submission.
-pub trait PreparedFeature {
+///
+/// A prepared feature is shared with whichever thread records its passes, so it and everything
+/// its draws read are `Send + Sync`. A draw only records: what it counted it returns, and the
+/// feature stages that in `finish_draws` on the recording thread.
+pub trait PreparedFeature: Send + Sync {
     fn prepare(&mut self, context: &mut PrepareContext<'_>) -> Result<(), FrameError>;
     fn commit(&mut self, _context: &mut PrepareContext<'_>) {}
     /// Stages completed draw results after the scheduler's checked encoder closes its passes.
-    fn finish_draws(&mut self, _context: &mut PrepareContext<'_>) {}
-    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>);
+    /// `drawn` holds what this feature's draws returned in this frame, in plan order.
+    fn finish_draws(&mut self, _context: &mut PrepareContext<'_>, _drawn: DrawRecords) {}
+    /// Records the feature's commands for `context.entry` into `pass` and returns what it
+    /// counted. A draw publishes and stages nothing.
+    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) -> DrawRecord;
     #[cfg(feature = "test-support")]
-    fn draw_stock(&self, context: &DrawContext, draw: crate::contracts::StockDraw<'_, '_, '_>) {
-        draw.draw_unobserved(self, context);
+    fn draw_stock(
+        &self,
+        context: &DrawContext,
+        draw: crate::contracts::StockDraw<'_, '_, '_>,
+    ) -> DrawRecord {
+        draw.draw_unobserved(self, context)
     }
 }
 

@@ -43,16 +43,16 @@ fn temporal_reset_cpu_preserves_exposure_reset_and_adaptation_clock() {
     let (device, _queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
     let renderer = FrameRenderer::new(&device);
     for exposure_reset in [false, true] {
-        renderer.exposure_reset.set(exposure_reset);
-        renderer.post_time.set(2.0);
-        renderer.temporal.borrow_mut().frame_index = 7;
+        renderer.exposure_reset.store(exposure_reset);
+        renderer.post_time.store(2.0);
+        renderer.temporal.write().frame_index = 7;
         renderer.reset_temporal_history();
         assert_eq!(renderer.projection_jitter_index(), 0);
         assert!(!renderer.has_temporal_history());
-        assert_eq!(renderer.exposure_reset.get(), exposure_reset);
-        assert_eq!(renderer.post_time.get().to_bits(), 2.0_f32.to_bits());
+        assert_eq!(renderer.exposure_reset.load(), exposure_reset);
+        assert_eq!(renderer.post_time.load().to_bits(), 2.0_f32.to_bits());
     }
-    renderer.exposure_reset.set(false);
+    renderer.exposure_reset.store(false);
     renderer.reset_exposure();
-    assert!(renderer.exposure_reset.get());
+    assert!(renderer.exposure_reset.load());
 }

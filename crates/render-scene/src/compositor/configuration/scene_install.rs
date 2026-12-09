@@ -1,10 +1,6 @@
 use super::FrameRenderer;
 use super::retained::{ReflectionInputs, retain_reflection_inputs, retain_water_inputs};
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 use worldrunner_render_gpu::configuration::AllocationBudgetPolicy;
 use worldrunner_render_plan::{SceneEnvironmentConsumers, SceneSpecularConvention};
 use worldrunner_render_post::PostError;
@@ -33,9 +29,9 @@ impl EnvironmentBindings {
 }
 
 pub(super) struct FrameContinuity {
-    plan_cache: Rc<RefCell<crate::compositor::stock_plan::PlanCache>>,
-    post_time: Rc<Cell<f32>>,
-    exposure_reset: Rc<Cell<bool>>,
+    plan_cache: Arc<parking_lot::RwLock<crate::compositor::stock_plan::PlanCache>>,
+    post_time: Arc<crossbeam_utils::atomic::AtomicCell<f32>>,
+    exposure_reset: Arc<crossbeam_utils::atomic::AtomicCell<bool>>,
     elapsed: f32,
     animation_time: Option<u32>,
     selected_time: Option<Duration>,

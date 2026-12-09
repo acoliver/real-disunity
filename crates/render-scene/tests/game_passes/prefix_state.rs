@@ -287,8 +287,13 @@ impl PreparedFeature for Reader {
         prepare_draw(&mut parts, context, (READER, 0, 3), &imports)
     }
 
-    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        context: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         record(&self.parts, context.entry, pass);
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 
@@ -384,8 +389,13 @@ impl PreparedFeature for Prefix {
         Ok(())
     }
 
-    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        context: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         record(&self.parts, context.entry, pass);
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 

@@ -4,7 +4,7 @@ use crate::terrain::pages::selection::{PageKey, PageSelection};
 impl ResidentPages {
     /// Captures require exact selected pages, never a resident ancestor substitute.
     pub fn ready(&self, selection: &PageSelection) -> bool {
-        let state = self.storage().state.borrow();
+        let state = self.storage().state.read();
         selection
             .leaves()
             .iter()
@@ -15,7 +15,7 @@ impl ResidentPages {
     /// Address order breaks ties deterministically. Pending writes are never evicted.
     pub fn evict_unselected(&self, protected: &[PageKey]) -> Option<PageKey> {
         let protected: std::collections::BTreeSet<_> = protected.iter().copied().collect();
-        let mut state = self.storage().state.borrow_mut();
+        let mut state = self.storage().state.write();
         let victim = state
             .residents()
             .map(ResidentPage::key)
@@ -28,7 +28,7 @@ impl ResidentPages {
     }
 
     pub fn residents(&self) -> Vec<ResidentPage> {
-        let state = self.storage().state.borrow();
+        let state = self.storage().state.read();
         state.residents().collect()
     }
 

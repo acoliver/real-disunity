@@ -1,6 +1,6 @@
 //! A frozen plan is refused by name before any feature prepares when it breaks an order the
 //! stock passes need, and encodes as given when the order is merely not the stock one.
-use std::{cell::Cell, cell::RefCell, rc::Rc};
+use std::sync::Arc;
 use worldrunner_render_gpu::{device::DeviceRequirements, test_support::TestGpu};
 use worldrunner_render_post::*;
 
@@ -14,16 +14,21 @@ const SIZE: [u32; 2] = [8, 8];
 /// Counts its preparations and records the entry of every pass it is asked to draw in.
 #[derive(Default)]
 struct Counting {
-    prepared: Rc<Cell<u32>>,
-    draws: Rc<RefCell<Vec<PassEntry>>>,
+    prepared: Arc<crossbeam_utils::atomic::AtomicCell<u32>>,
+    draws: Arc<parking_lot::RwLock<Vec<PassEntry>>>,
 }
 impl PreparedFeature for Counting {
     fn prepare(&mut self, _: &mut PrepareContext<'_>) -> Result<(), FrameError> {
-        self.prepared.set(self.prepared.get() + 1);
+        self.prepared.store(self.prepared.load() + 1);
         Ok(())
     }
-    fn draw(&self, context: &DrawContext, _: &mut wgpu::RenderPass<'_>) {
-        self.draws.borrow_mut().push(context.entry);
+    fn draw(
+        &self,
+        context: &DrawContext,
+        _: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        self.draws.write().push(context.entry);
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 
@@ -112,8 +117,8 @@ impl Rig {
         }
         Outcome {
             result,
-            prepared: prepared.get(),
-            draws: draws.take(),
+            prepared: prepared.load(),
+            draws: std::mem::take(&mut *draws.write()),
         }
     }
 }
@@ -331,18 +336,18 @@ fn opaque_depth_read_after_a_prepass_or_after_opaque_is_admitted() {
 
 /// A registered feature builds its resources and prepares only for a plan that was admitted.
 struct Registered {
-    built: Rc<Cell<u32>>,
-    prepared: Rc<Cell<u32>>,
+    built: Arc<crossbeam_utils::atomic::AtomicCell<u32>>,
+    prepared: Arc<crossbeam_utils::atomic::AtomicCell<u32>>,
 }
 impl FrameFeature for Registered {
     fn declare(&self) -> FeatureDeclaration {
         FeatureDeclaration::new(PassSlot::Opaque)
     }
     fn build(&self, _: &BuildContext<'_>) -> Result<Box<dyn PreparedFeature>, FrameError> {
-        self.built.set(self.built.get() + 1);
+        self.built.store(self.built.load() + 1);
         Ok(Box::new(Counting {
             prepared: self.prepared.clone(),
-            draws: Rc::default(),
+            draws: Arc::default(),
         }))
     }
 }
@@ -350,7 +355,10 @@ impl FrameFeature for Registered {
 #[test]
 fn a_refusal_neither_builds_nor_prepares_a_registered_feature() {
     let mut rig = Rig::new();
-    let (built, prepared) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+    let (built, prepared) = (
+        Arc::new(crossbeam_utils::atomic::AtomicCell::new(0)),
+        Arc::new(crossbeam_utils::atomic::AtomicCell::new(0)),
+    );
     rig.chain
         .register(
             &rig.gpu.device,
@@ -370,7 +378,7 @@ fn a_refusal_neither_builds_nor_prepares_a_registered_feature() {
             needs: entry(PassSlot::Opaque),
         })
     );
-    assert_eq!((built.get(), prepared.get()), (0, 0));
+    assert_eq!((built.load(), prepared.load()), (0, 0));
 }
 
 /// What one entry of a plan that tests the opaque depth does with it.

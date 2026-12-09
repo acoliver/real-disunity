@@ -54,7 +54,7 @@ fn frame(
         meshes,
         views.eye_millimeters,
         views.fade_eye,
-        &std::cell::RefCell::default(),
+        &parking_lot::RwLock::default(),
         |placements| {
             for (matrix, selection) in &mut selections {
                 placements.select_each(&mut [(*matrix, selection)], super::test_hooks::tasks(), 1);

@@ -15,11 +15,9 @@ pub use lease::FrameOwner;
 pub use lease::LeaseError;
 pub use pass::RecordingRenderPass;
 pub use staging::StagingStatistics;
-use std::cell::Cell;
 use std::cell::RefCell;
 use std::hash::Hash;
 use std::hash::Hasher;
-use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicU64;
@@ -69,7 +67,7 @@ thread_local! {
 }
 
 /// Infallible CPU publications. Dropping the set discards all edits.
-type PublicationList = Rc<RefCell<Vec<Box<dyn FnOnce()>>>>;
+type PublicationList = Arc<Mutex<Vec<Box<dyn FnOnce() + Send>>>>;
 
 /// The write set of one recording frame. Only [`SubmissionAuthority`] creates one, when a frame
 /// begins recording, so every set and every clone handed to a caller belongs to that frame's
@@ -77,20 +75,20 @@ type PublicationList = Rc<RefCell<Vec<Box<dyn FnOnce()>>>>;
 #[derive(Clone)]
 pub struct Publications {
     edits: PublicationList,
-    status: Rc<Cell<TransactionStatus>>,
-    encoder: Rc<Cell<u64>>,
-    scope: Option<Rc<capture::WriteScope>>,
-    leases: Rc<RefCell<Vec<lease::LeaseUse>>>,
+    status: Arc<Mutex<TransactionStatus>>,
+    encoder: Arc<AtomicU64>,
+    scope: Option<Arc<capture::WriteScope>>,
+    leases: Arc<Mutex<Vec<lease::LeaseUse>>>,
     authority: SubmissionAuthority,
     /// Identifies the recording frame's staging; nonzero.
     transaction: u64,
     /// The transaction's submission once it has been pushed to the lane.
-    queued: Rc<RefCell<Option<Submitted>>>,
+    queued: Arc<Mutex<Option<Submitted>>>,
 }
 impl std::fmt::Debug for Publications {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Publications")
-            .field("count", &self.edits.borrow().len())
+            .field("count", &self.edits.lock().unwrap().len())
             .finish_non_exhaustive()
     }
 }
@@ -114,21 +112,22 @@ impl Publications {
         let current = Self::for_encoder(encoder)?;
         if !current
             .leases
-            .borrow()
+            .lock()
+            .unwrap()
             .iter()
             .any(|usage| usage.same_owner(lease))
         {
             let usage = lease.acquire(&current.authority)?;
-            current.leases.borrow_mut().push(usage);
+            current.leases.lock().unwrap().push(usage);
         }
         Ok(())
     }
-    pub fn stage(&mut self, publish: impl FnOnce() + 'static) {
+    pub fn stage(&mut self, publish: impl FnOnce() + Send + 'static) {
         if let Some(scope) = &self.scope {
             scope.reject(capture::WriteError::Unkeyed);
             return;
         }
-        self.edits.borrow_mut().push(Box::new(publish));
+        self.edits.lock().unwrap().push(Box::new(publish));
     }
     /// Records a declared CPU publication or resource write in a capture segment.
     pub fn write(&self, key: capture::WriteKey) -> Result<(), capture::WriteError> {
@@ -143,32 +142,43 @@ impl Publications {
     pub fn stage_write(
         &mut self,
         key: capture::WriteKey,
-        publish: impl FnOnce() + 'static,
+        publish: impl FnOnce() + Send + 'static,
     ) -> Result<(), capture::WriteError> {
         self.write(key)?;
-        self.edits.borrow_mut().push(Box::new(publish));
+        self.edits.lock().unwrap().push(Box::new(publish));
         Ok(())
     }
-    /// The dynamically scoped write set lets encoder-only adapters stage publication.
+    /// The dynamically scoped write set lets encoder-only adapters stage publication. It is the
+    /// recording thread's: a render task thread has no transaction, and a draw that looks for
+    /// one there would lose what it stages, so the lookup panics there instead.
+    ///
+    /// # Panics
+    ///
+    /// On a render task pool thread.
     pub fn current() -> Option<Self> {
+        assert!(
+            !crate::tasks::on_render_task(),
+            "a render task thread has no transaction; return the value to the recording thread"
+        );
         PREPARATION.with(|current| current.borrow().clone())
     }
     pub fn for_encoder(encoder: &wgpu::CommandEncoder) -> Result<Self, TransactionError> {
         let current = Self::current().ok_or(TransactionError::Missing)?;
-        if current.encoder.get() != encoder_identity(encoder) {
+        if current.encoder.load(Ordering::Acquire) != encoder_identity(encoder) {
             return Err(TransactionError::ForeignEncoder);
         }
         Ok(current)
     }
     pub fn status(&self) -> TransactionStatus {
-        self.status.get()
+        *self.status.lock().unwrap()
     }
     /// Whether the lane has handed this transaction's commands to the queue. A submitted
     /// transaction may still wait on the lane; mapping a buffer it writes before then would make
     /// the lane's submit fail, so readbacks begin their map only once this holds.
     pub fn on_queue(&self) -> bool {
         self.queued
-            .borrow()
+            .lock()
+            .unwrap()
             .as_ref()
             .is_some_and(Submitted::is_submitted)
     }
@@ -203,13 +213,13 @@ impl Publications {
     }
     pub fn publish(
         encoder: &wgpu::CommandEncoder,
-        publish: impl FnOnce() + 'static,
+        publish: impl FnOnce() + Send + 'static,
     ) -> Result<(), TransactionError> {
         Self::for_encoder(encoder)?.stage(publish);
         Ok(())
     }
     pub fn same_transaction(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.edits, &other.edits)
+        Arc::ptr_eq(&self.edits, &other.edits)
     }
     /// A live preparation or two segments of the same owned capture frame.
     pub fn same_frame(&self, other: &Self) -> bool {
@@ -450,18 +460,18 @@ impl SubmissionAuthority {
     fn record(
         &self,
         device: &wgpu::Device,
-        scope: Option<Rc<capture::WriteScope>>,
+        scope: Option<Arc<capture::WriteScope>>,
         reserved: bool,
     ) -> RecordingFrame {
         let publications = Publications {
             edits: PublicationList::default(),
-            status: Rc::default(),
-            encoder: Rc::default(),
+            status: Arc::default(),
+            encoder: Arc::default(),
             scope,
-            leases: Rc::default(),
+            leases: Arc::default(),
             authority: self.clone(),
             transaction: self.0.transactions.fetch_add(1, Ordering::AcqRel) + 1,
-            queued: Rc::default(),
+            queued: Arc::default(),
         };
         let frame = PreparedFrame {
             authority: self.clone(),
@@ -473,7 +483,10 @@ impl SubmissionAuthority {
         let encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("prepared frame"),
         });
-        frame.publications.encoder.set(encoder_identity(&encoder));
+        frame
+            .publications
+            .encoder
+            .store(encoder_identity(&encoder), Ordering::Release);
         let previous =
             PREPARATION.with(|current| current.replace(Some(frame.publications.clone())));
         RecordingFrame {
@@ -625,18 +638,19 @@ impl PreparedFrame {
         let submitted = self.authority.enqueue(
             &mut state,
             commands,
-            self.publications.leases.take(),
+            std::mem::take(&mut *self.publications.leases.lock().unwrap()),
             self.publications.transaction,
             present,
             completion,
         )?;
         drop(state);
-        self.publications.queued.replace(Some(submitted.clone()));
+        *self.publications.queued.lock().unwrap() = Some(submitted.clone());
         Ok(submitted)
     }
     fn commit(&mut self) {
-        self.publications.status.set(TransactionStatus::Submitted);
-        for publish in self.publications.edits.take() {
+        *self.publications.status.lock().unwrap() = TransactionStatus::Submitted;
+        let edits = std::mem::take(&mut *self.publications.edits.lock().unwrap());
+        for publish in edits {
             publish();
         }
     }
@@ -644,10 +658,22 @@ impl PreparedFrame {
 impl Drop for PreparedFrame {
     fn drop(&mut self) {
         if self.publications.status() == TransactionStatus::Preparing {
-            self.publications.status.set(TransactionStatus::Cancelled);
+            *self
+                .publications
+                .status
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = TransactionStatus::Cancelled;
         }
-        self.publications.edits.borrow_mut().clear();
-        self.publications.leases.borrow_mut().clear();
+        self.publications
+            .edits
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        self.publications
+            .leases
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
         // Only a frame that never reached the queue still holds mapped, recording staging.
         if self.publications.status() == TransactionStatus::Cancelled {
             self.authority
@@ -705,7 +731,8 @@ impl RecordingFrame {
     pub fn finish(mut self) -> PreparedFrame {
         let mut frame = self.frame.take().unwrap();
         let encoder = self.encoder.take().unwrap();
-        frame.valid_encoder = frame.publications.encoder.get() == encoder_identity(&encoder);
+        frame.valid_encoder =
+            frame.publications.encoder.load(Ordering::Acquire) == encoder_identity(&encoder);
         frame.commands = Some(encoder);
         frame
     }

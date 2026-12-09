@@ -358,6 +358,7 @@ struct ShadowFeature<'a> {
     sampling: worldrunner_render_plan::SceneShadowSampling,
 }
 
+const _: () = worldrunner_render_post::assert_send_sync::<ShadowFeature<'static>>();
 impl worldrunner_render_post::PreparedFeature for ShadowFeature<'_> {
     fn prepare(
         &mut self,
@@ -367,11 +368,12 @@ impl worldrunner_render_post::PreparedFeature for ShadowFeature<'_> {
     }
 
     fn commit(&mut self, context: &mut worldrunner_render_post::PrepareContext<'_>) {
-        self.gpu.reset_pass_statistics(context.completed_in_prefix(
-            worldrunner_render_post::PassEntry::new(
+        self.gpu.reset_pass_statistics(
+            &mut context.publications(),
+            context.completed_in_prefix(worldrunner_render_post::PassEntry::new(
                 worldrunner_render_post::PassSlot::DepthNormalPrepass,
-            ),
-        ));
+            )),
+        );
         self.publications.install(
             context,
             crate::draw::PassInstallation::Installed,
@@ -394,7 +396,15 @@ impl worldrunner_render_post::PreparedFeature for ShadowFeature<'_> {
         );
     }
 
-    fn finish_draws(&mut self, context: &mut worldrunner_render_post::PrepareContext<'_>) {
+    fn finish_draws(
+        &mut self,
+        context: &mut worldrunner_render_post::PrepareContext<'_>,
+        drawn: worldrunner_render_post::DrawRecords,
+    ) {
+        let mut frame = context.publications();
+        for (_, drawn) in drawn.into_typed::<crate::draw::SceneDrawn>() {
+            self.publications.stage(&mut frame, self.gpu, drawn);
+        }
         self.publications.publish(context, self.gpu);
     }
 
@@ -402,51 +412,58 @@ impl worldrunner_render_post::PreparedFeature for ShadowFeature<'_> {
         &self,
         context: &worldrunner_render_post::DrawContext,
         pass: &mut wgpu::RenderPass<'_>,
-    ) {
+    ) -> worldrunner_render_post::DrawRecord {
         if context.slot == worldrunner_render_post::PassSlot::ContourIds {
             self.gpu
                 .draw_contours(pass, self.contour.as_ref().expect("declared contour pass"));
-            return;
+            return worldrunner_render_post::DrawRecord::none();
         }
         if context.slot == worldrunner_render_post::PassSlot::Celestial {
             self.gpu.draw_celestial(pass);
-            return;
+            return worldrunner_render_post::DrawRecord::none();
         }
         #[cfg(test)]
         crate::scene_metadata::record_pass(context.slot);
-        match context.slot {
+        let drawn = match context.slot {
             worldrunner_render_post::PassSlot::DepthNormalPrepass => self.draw_prepass(pass),
             worldrunner_render_post::PassSlot::ShadowCasters(index) => {
-                self.draw_casters(pass, index);
+                let Some(drawn) = self.draw_casters(pass, index) else {
+                    return worldrunner_render_post::DrawRecord::none();
+                };
+                drawn
             }
             _ => self.draw_color(pass),
-        }
+        };
+        worldrunner_render_post::DrawRecord::new(drawn)
     }
 }
 
 impl ShadowFeature<'_> {
-    fn draw_prepass(&self, pass: &mut wgpu::RenderPass<'_>) {
-        self.publications.prepass();
+    fn draw_prepass(&self, pass: &mut wgpu::RenderPass<'_>) -> crate::draw::SceneDrawn {
         let screen = self.screen.as_ref().expect("declared prepass");
-        self.publications.record_prepass(
-            self.gpu,
-            self.gpu
-                .draw_prepass(pass, screen.prepass_pipelines(), &screen.group),
-        );
+        crate::draw::SceneDrawn::Prepass(self.gpu.draw_prepass(
+            pass,
+            screen.prepass_pipelines(),
+            &screen.group,
+        ))
     }
 
-    fn draw_casters(&self, pass: &mut wgpu::RenderPass<'_>, index: u32) {
+    fn draw_casters(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        index: u32,
+    ) -> Option<crate::draw::SceneDrawn> {
         if self.cascades.no_receivers {
-            return;
+            return None;
         }
         let matrix = self.cascades.matrices[index as usize];
         let group = &self.depth_frames[index as usize].1;
-        self.publications.record(self.gpu.draw_casters_prepared(
+        let drawn = self.gpu.draw_casters_prepared(
             pass,
             group,
             self.object_caster,
             crate::draw::ShadowCascade { index, matrix },
-        ));
+        );
         let caster = self
             .terrain_caster
             .pipeline()
@@ -457,10 +474,14 @@ impl ShadowFeature<'_> {
             group,
             crate::draw::ShadowCascade { index, matrix },
         );
-        self.gpu.pass_counters.shadows[index as usize].add_recorded(terrain);
+        Some(crate::draw::SceneDrawn::Casters {
+            index,
+            drawn,
+            terrain,
+        })
     }
 
-    fn draw_color(&self, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw_color(&self, pass: &mut wgpu::RenderPass<'_>) -> crate::draw::SceneDrawn {
         if let Some(screen) = &self.screen {
             pass.set_bind_group(
                 3,
@@ -472,10 +493,10 @@ impl ShadowFeature<'_> {
             );
         }
         pass.set_bind_group(2, &self.shadow_groups.object, &[]);
-        self.publications.record_color(
-            self.gpu,
-            self.gpu
-                .draw_shadowed(pass, self.pipelines, &self.shadow_groups.terrain),
-        );
+        self.gpu.colour_drawn(self.gpu.draw_shadowed(
+            pass,
+            self.pipelines,
+            &self.shadow_groups.terrain,
+        ))
     }
 }

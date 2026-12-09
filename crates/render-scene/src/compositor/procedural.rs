@@ -3,7 +3,7 @@ mod pipeline;
 
 use super::{FrameInput, FrameRenderer, PassPlan, PassTarget};
 use pipeline::{Pipelines, Signature};
-use std::{cell::RefCell, rc::Rc, sync::Arc};
+use std::sync::Arc;
 use worldrunner_render_plan::world_procedural::{WorldProceduralFrame, WorldProceduralMaterial};
 use worldrunner_render_post::{
     AttachmentLoad, BorrowedFeature, DrawContext, FeatureDeclaration, FeaturePass, FrameError,
@@ -17,7 +17,7 @@ const CAMERA_BYTES: u64 = 128;
 #[derive(Default)]
 pub(super) struct Stage {
     pub(super) frame: Option<Arc<WorldProceduralFrame>>,
-    resources: Rc<RefCell<Resources>>,
+    resources: Arc<parking_lot::RwLock<Resources>>,
 }
 
 #[derive(Default)]
@@ -35,7 +35,7 @@ struct Slot {
 struct Feature {
     entry: PassEntry,
     frame: Arc<WorldProceduralFrame>,
-    resources: Rc<RefCell<Resources>>,
+    resources: Arc<parking_lot::RwLock<Resources>>,
     camera: [glam::Mat4; 2],
     slot: usize,
     draw: Option<Draw>,
@@ -146,6 +146,7 @@ fn schedule(
     ))
 }
 
+const _: () = worldrunner_render_post::assert_send_sync::<Feature>();
 impl PreparedFeature for Feature {
     fn prepare(&mut self, context: &mut PrepareContext<'_>) -> Result<(), FrameError> {
         let target = PassTarget::of(context, self.entry)?;
@@ -155,7 +156,7 @@ impl PreparedFeature for Feature {
             samples: target.samples(),
         };
         let device = context.device();
-        let mut resources = self.resources.borrow_mut();
+        let mut resources = self.resources.write();
         let Resources { pipelines, slots } = &mut *resources;
         if pipelines
             .as_ref()
@@ -198,7 +199,11 @@ impl PreparedFeature for Feature {
         Ok(())
     }
 
-    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        context: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         debug_assert_eq!(self.entry, context.entry);
         let draw = self.draw.as_ref().expect("prepared world triangles");
         pass.set_bind_group(0, &draw.bindings, &[]);
@@ -210,6 +215,7 @@ impl PreparedFeature for Feature {
             });
             pass.draw(mesh.vertices.clone(), 0..1);
         }
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 

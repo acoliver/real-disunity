@@ -143,7 +143,7 @@ impl Fixture {
         assert_eq!(self.gpu.view_stats().considered, 0);
         assert_eq!(self.gpu.shadow_view_stats().considered, 0);
         for view in &self.gpu.views {
-            assert!(view.published.borrow().ranges.is_empty());
+            assert!(view.published.read().ranges.is_empty());
         }
     }
 }

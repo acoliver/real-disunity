@@ -24,9 +24,8 @@ pub(crate) mod source;
 
 pub(crate) use family::{Family, RuntimeTarget, WeakFamily};
 
-use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use wgpu::{BindGroupLayout, Device, FrontFace, ShaderStages, TextureFormat};
@@ -520,7 +519,7 @@ pub(crate) fn forward_sampled_textures(
 /// Everything a context's programs are built from.
 pub(crate) struct Description {
     pub device: Device,
-    pub terrain_source: Rc<str>,
+    pub terrain_source: Arc<str>,
     pub colors: Vec<TextureFormat>,
     pub samples: u32,
     pub front_face: FrontFace,
@@ -536,7 +535,7 @@ pub(crate) struct Description {
 
 /// A context that does not keep its programs alive.
 #[derive(Clone, Debug)]
-pub(crate) struct WeakContext(std::rc::Weak<ContextState>);
+pub(crate) struct WeakContext(std::sync::Weak<ContextState>);
 
 impl WeakContext {
     pub(crate) fn alive(&self) -> bool {
@@ -548,21 +547,21 @@ static CONTEXTS: AtomicU64 = AtomicU64::new(0);
 
 /// The terrain programs of one `ScenePipelines`: made on first use, one per surface source.
 #[derive(Clone)]
-pub(crate) struct Context(Rc<ContextState>);
+pub(crate) struct Context(Arc<ContextState>);
 
 struct ContextState {
     id: u64,
     description: Description,
     family: Family,
     screen: Option<Screen>,
-    programs: RefCell<BTreeMap<FeatureSet, GraphicsProgram>>,
+    programs: parking_lot::RwLock<BTreeMap<FeatureSet, GraphicsProgram>>,
 }
 
 impl std::fmt::Debug for Context {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Context")
             .field("id", &self.0.id)
-            .field("programs", &self.0.programs.borrow().len())
+            .field("programs", &self.0.programs.read().len())
             .finish_non_exhaustive()
     }
 }
@@ -573,12 +572,12 @@ impl Context {
             .screen
             .as_ref()
             .and_then(|_| Screen::of(&description.terrain_source));
-        Self(Rc::new(ContextState {
+        Self(Arc::new(ContextState {
             id: CONTEXTS.fetch_add(1, Ordering::Relaxed),
             description,
             family: family.clone(),
             screen,
-            programs: RefCell::default(),
+            programs: parking_lot::RwLock::default(),
         }))
     }
 
@@ -587,7 +586,7 @@ impl Context {
     }
 
     pub(crate) fn downgrade(&self) -> WeakContext {
-        WeakContext(Rc::downgrade(&self.0))
+        WeakContext(Arc::downgrade(&self.0))
     }
 
     pub(crate) fn family(&self) -> &Family {
@@ -663,7 +662,7 @@ impl Context {
         surface: Surface,
     ) -> Result<GraphicsProgram, ProgramError> {
         let features = surface.features();
-        if let Some(program) = self.0.programs.borrow().get(&features) {
+        if let Some(program) = self.0.programs.read().get(&features) {
             return Ok(program.clone());
         }
         let description = &self.0.description;
@@ -688,10 +687,7 @@ impl Context {
             .with_declarations(declarations())
             .with_overrides(&description.constants)?;
         let program = runtime.graphics_program_in(&vertex, &fragment, &self.external())?;
-        self.0
-            .programs
-            .borrow_mut()
-            .insert(features, program.clone());
+        self.0.programs.write().insert(features, program.clone());
         Ok(program)
     }
 }

@@ -11,8 +11,6 @@
 //! the draw.
 
 use crate::terrain::program::RuntimeTarget;
-use std::cell::RefCell;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use wgpu::{BindGroupLayout, Device};
@@ -39,13 +37,13 @@ pub(crate) struct TerrainCaster {
     authority: SubmissionAuthority,
     frame: BindGroupLayout,
     state: RenderState,
-    made: RefCell<Option<Rc<PreparedPipeline>>>,
+    made: parking_lot::RwLock<Option<Arc<PreparedPipeline>>>,
 }
 
 impl std::fmt::Debug for TerrainCaster {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("TerrainCaster")
-            .field("made", &self.made.borrow().is_some())
+            .field("made", &self.made.read().is_some())
             .finish_non_exhaustive()
     }
 }
@@ -86,7 +84,7 @@ impl TerrainCaster {
             authority: authority.clone(),
             frame: frame.clone(),
             state: state(configuration),
-            made: RefCell::default(),
+            made: parking_lot::RwLock::default(),
         }
     }
 
@@ -95,18 +93,18 @@ impl TerrainCaster {
     ///
     /// # Errors
     /// Fails when the runtime refuses the program or the pipeline.
-    pub(crate) fn pipeline(&self) -> Result<Rc<PreparedPipeline>, ProgramError> {
-        if let Some(pipeline) = self.made.borrow().clone() {
+    pub(crate) fn pipeline(&self) -> Result<Arc<PreparedPipeline>, ProgramError> {
+        if let Some(pipeline) = self.made.read().clone() {
             return Ok(pipeline);
         }
-        let made = Rc::new(self.family.with(
+        let made = Arc::new(self.family.with(
             RuntimeTarget {
                 device: &self.device,
                 authority: &self.authority,
             },
             |runtime| self.make(runtime),
         )?);
-        *self.made.borrow_mut() = Some(made.clone());
+        *self.made.write() = Some(made.clone());
         Ok(made)
     }
 

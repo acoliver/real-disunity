@@ -192,9 +192,10 @@ pub struct FrameRenderer {
     output_format: wgpu::TextureFormat,
     environment_conventions: [Option<worldrunner_render_plan::SceneSpecularConvention>; 2],
     pub(crate) water: Option<crate::water::Water>,
-    water_state: std::rc::Rc<std::cell::RefCell<crate::water::WaterState>>,
+    water_state: std::sync::Arc<parking_lot::RwLock<crate::water::WaterState>>,
     pub(crate) snapshots: Option<[crate::water::snapshots::Snapshots; 3]>,
-    snapshot_ready: std::rc::Rc<std::cell::RefCell<[crate::water::planning::SnapshotRequest; 3]>>,
+    snapshot_ready:
+        std::sync::Arc<parking_lot::RwLock<[crate::water::planning::SnapshotRequest; 3]>>,
     frame_slot: usize,
     clear_color: wgpu::Color,
     post_requested: worldrunner_render_post::HdrPostSettings,
@@ -205,15 +206,15 @@ pub struct FrameRenderer {
     pub(crate) receiver_reference: Option<crate::scene_metadata::receiver::ReceiverReference>,
     animation_time: Option<u32>,
     frame_delta: f32,
-    post_time: std::rc::Rc<std::cell::Cell<f32>>,
-    exposure_reset: std::rc::Rc<std::cell::Cell<bool>>,
-    temporal: std::rc::Rc<std::cell::RefCell<temporal::TemporalHistory>>,
+    post_time: std::sync::Arc<crossbeam_utils::atomic::AtomicCell<f32>>,
+    exposure_reset: std::sync::Arc<crossbeam_utils::atomic::AtomicCell<bool>>,
+    temporal: std::sync::Arc<parking_lot::RwLock<temporal::TemporalHistory>>,
     pub(crate) ssao: Option<crate::scene_metadata::SceneMetadata>,
     pub(crate) ssr: Option<crate::ssr::Ssr>,
     ssao_requested: Option<worldrunner_render_plan::SceneSsao>,
     ssr_requested: Option<worldrunner_render_plan::SceneSsr>,
     /// The stock plans of this renderer and the ones it replaces on reconfiguration.
-    plan_cache: std::rc::Rc<std::cell::RefCell<stock_plan::PlanCache>>,
+    plan_cache: std::sync::Arc<parking_lot::RwLock<stock_plan::PlanCache>>,
     /// What the game inventory installed on this generation.
     game: game::Installed,
     /// The camera of the frame being encoded, which the game's features read.
@@ -246,13 +247,13 @@ impl FrameRenderer {
     /// What the stock frame plan cache did: schedules rebuilt, binding tables resolved and
     /// frames that reused both.
     pub fn stock_plan_statistics(&self) -> StockPlanStatistics {
-        self.plan_cache.borrow().statistics()
+        self.plan_cache.read().statistics()
     }
     /// Select the host's admitted frame slot before preparing any features.
     pub fn select_frame_slot(&mut self, slot: usize) {
         self.chain.select_frame_slot(slot);
         self.frame_slot = slot;
-        self.snapshot_ready.borrow_mut()[slot] = crate::water::planning::SnapshotRequest::default();
+        self.snapshot_ready.write()[slot] = crate::water::planning::SnapshotRequest::default();
     }
     /// A pass scheduler for callers that draw into attachments of their own.
     ///
@@ -300,15 +301,15 @@ impl FrameRenderer {
             ssr: None,
             ssao_requested: parts.ssao_requested,
             ssr_requested: parts.ssr_requested,
-            plan_cache: std::rc::Rc::default(),
+            plan_cache: std::sync::Arc::default(),
             game: game::Installed::default(),
             game_camera: FrameCameraHandle::default(),
             game_terrain: FrameTerrainHandle::default(),
             game_textures: game::FrameSceneTexturesHandle::default(),
             water: None,
-            water_state: std::rc::Rc::default(),
+            water_state: std::sync::Arc::default(),
             snapshots: None,
-            snapshot_ready: std::rc::Rc::default(),
+            snapshot_ready: std::sync::Arc::default(),
             frame_slot: 0,
             clear_color: wgpu::Color::BLACK,
             post_requested: parts.post,
@@ -319,9 +320,9 @@ impl FrameRenderer {
             receiver_reference: None,
             animation_time: None,
             frame_delta: 0.0,
-            post_time: std::rc::Rc::new(std::cell::Cell::new(0.0)),
-            exposure_reset: std::rc::Rc::new(std::cell::Cell::new(false)),
-            temporal: std::rc::Rc::default(),
+            post_time: std::sync::Arc::new(crossbeam_utils::atomic::AtomicCell::new(0.0)),
+            exposure_reset: std::sync::Arc::new(crossbeam_utils::atomic::AtomicCell::new(false)),
+            temporal: std::sync::Arc::default(),
             chain: PostChain::new(
                 device,
                 parts.config,
@@ -414,7 +415,7 @@ impl FrameRenderer {
             return Ok(());
         }
         let water = crate::water::Water::new(device, authority, self.targets().config(), settings)?;
-        *self.snapshot_ready.borrow_mut() = Default::default();
+        *self.snapshot_ready.write() = Default::default();
         self.snapshots = Some(water.snapshots.clone());
         self.register_water(device)?;
         self.water = Some(water);
@@ -439,8 +440,8 @@ impl FrameRenderer {
         self.snapshots
             .as_ref()
             .filter(|_| {
-                self.snapshot_ready.borrow()[self.frame_slot].color
-                    && self.snapshot_ready.borrow()[self.frame_slot].depth
+                self.snapshot_ready.read()[self.frame_slot].color
+                    && self.snapshot_ready.read()[self.frame_slot].depth
             })
             .map(|snapshots| {
                 let snapshot = &snapshots[self.frame_slot];
@@ -459,7 +460,7 @@ impl FrameRenderer {
     pub fn post_water_depth(&self) -> Option<wgpu::TextureView> {
         self.snapshots
             .as_ref()
-            .filter(|_| self.snapshot_ready.borrow()[self.frame_slot].final_depth)
+            .filter(|_| self.snapshot_ready.read()[self.frame_slot].final_depth)
             .map(|snapshots| {
                 snapshots[self.frame_slot]
                     .final_depth
@@ -528,7 +529,7 @@ impl FrameRenderer {
         }
         if changed {
             self.ensure_game_snapshots(device);
-            *self.snapshot_ready.borrow_mut() = Default::default();
+            *self.snapshot_ready.write() = Default::default();
             self.reset_temporal_history();
         }
         if let Some(replacement) = replacement {
@@ -558,12 +559,12 @@ impl FrameRenderer {
             encoder,
             self.frame_slot,
             self.frame_delta,
-            self.exposure_reset.get(),
+            self.exposure_reset.load(),
         )?;
         self.prepare_taa(factory, encoder)?;
         let reset = self.exposure_reset.clone();
         publication::encode(encoder, &reset.clone(), move || {
-            reset.set(false);
+            reset.store(false);
         })
         .map_err(FrameError::from)?;
         self.encode_resolve(encoder);
@@ -582,7 +583,7 @@ impl FrameRenderer {
         let time = self.post_time.clone();
         let seconds = self.elapsed_seconds;
         publication::encode(encoder, &time.clone(), move || {
-            time.set(seconds);
+            time.store(seconds);
         })
         .map_err(FrameError::from)?;
         #[cfg(all(feature = "test-support", target_os = "linux"))]
@@ -632,7 +633,7 @@ impl FrameRenderer {
                 feature: "water",
                 reason: error.to_string(),
             })?;
-        self.water_state.borrow_mut().feature = feature;
+        self.water_state.write().feature = feature;
         Ok(())
     }
     fn encode_composed_frame(
@@ -726,7 +727,7 @@ impl FrameRenderer {
         let ready = self.snapshot_ready.clone();
         let slot = self.frame_slot;
         publication::encode(encoder, &ready.clone(), move || {
-            ready.borrow_mut()[slot] = request;
+            ready.write()[slot] = request;
         })
         .expect("checked transaction encoder");
     }

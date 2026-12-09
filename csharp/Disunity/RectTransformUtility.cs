@@ -14,7 +14,11 @@ public static class RectTransformUtility
 
     /// <summary>Intersects the screen ray with the plane of the rectangle (through its position, facing against its forward axis).</summary>
     public static bool ScreenPointToWorldPointInRectangle(RectTransform rect, Vector2 screenPoint, Camera? cam, out Vector3 worldPoint)
-        => ScreenPointToWorld(rect, screenPoint, cam, CameraLayoutMatrix(rect), out worldPoint);
+    {
+        worldPoint = Vector3.zero;
+        if (!IsUsable(rect)) { return false; }
+        return ScreenPointToWorld(rect, screenPoint, cam, CameraLayoutMatrix(rect), out worldPoint);
+    }
 
     private static bool ScreenPointToWorld(RectTransform rect, Vector2 point, Camera? cam, Matrix4x4? layout, out Vector3 worldPoint)
     {
@@ -34,12 +38,16 @@ public static class RectTransformUtility
     public static bool ScreenPointToLocalPointInRectangle(RectTransform rect, Vector2 screenPoint, Camera? cam, out Vector2 localPoint)
     {
         localPoint = Vector2.zero;
+        if (!IsUsable(rect)) { return false; }
         var layout = CameraLayoutMatrix(rect);
         if (!ScreenPointToWorld(rect, screenPoint, cam, layout, out var world)) { return false; }
         var local = (layout?.inverse ?? rect.worldToLocalMatrix).MultiplyPoint3x4(world);
         localPoint = new Vector2(local.x, local.y);
         return true;
     }
+
+    private static bool IsUsable(RectTransform? rect) =>
+        rect is not null && rect.gameObject is not null && !rect.Destroyed;
 
     private static unsafe Matrix4x4? CameraLayoutMatrix(RectTransform rect)
     {

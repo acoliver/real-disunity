@@ -52,7 +52,9 @@ pub enum Error {
     Io(#[from] std::io::Error),
     #[error("unknown original game: {0}")]
     UnknownGame(String),
-    #[error("workspace root not found from {0}")]
+    #[error(
+        "workspace root not found from {0}; was the source tree this program was built from moved or deleted?"
+    )]
     Workspace(PathBuf),
     #[error("git {operation} failed in {path}: {message}")]
     Git {
@@ -73,7 +75,16 @@ pub enum Error {
 }
 
 pub fn workspace_root() -> Result<PathBuf, Error> {
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    workspace_root_from(Path::new(env!("CARGO_MANIFEST_DIR")))
+}
+
+/// The workspace the crate was built in. A build whose source tree has since moved or been deleted
+/// fails here, naming the missing directory: walking up from a path that no longer exists would reach
+/// whatever enclosing checkout happens to be a workspace and silently use its sources instead.
+fn workspace_root_from(manifest: &Path) -> Result<PathBuf, Error> {
+    if !manifest.join("Cargo.toml").is_file() {
+        return Err(Error::Workspace(manifest.into()));
+    }
     manifest
         .ancestors()
         .find(|path| {
@@ -124,6 +135,34 @@ mod tests {
                 .unwrap()
                 .join("crates/original-games/Cargo.toml")
                 .is_file()
+        );
+    }
+
+    fn workspace_with_crate(dir: &Path, member: &str) -> PathBuf {
+        std::fs::create_dir_all(dir.join(member)).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "[workspace]\nmembers = []\n").unwrap();
+        std::fs::write(dir.join(member).join("Cargo.toml"), "[package]\n").unwrap();
+        dir.join(member)
+    }
+
+    #[test]
+    fn the_compiled_in_workspace_is_found_while_it_exists() {
+        let outer = tempfile::tempdir().unwrap();
+        workspace_with_crate(outer.path(), "unused");
+        let inner = outer.path().join(".work/arm/tree");
+        let manifest = workspace_with_crate(&inner, "crates/original-games");
+        assert_eq!(workspace_root_from(&manifest).unwrap(), inner);
+    }
+
+    #[test]
+    fn a_moved_build_names_its_missing_workspace_instead_of_using_an_enclosing_one() {
+        let outer = tempfile::tempdir().unwrap();
+        workspace_with_crate(outer.path(), "unused");
+        let manifest = outer.path().join(".work/arm/tree/crates/original-games");
+        let error = workspace_root_from(&manifest).unwrap_err();
+        assert!(
+            matches!(&error, Error::Workspace(path) if path == &manifest),
+            "{error}"
         );
     }
 }

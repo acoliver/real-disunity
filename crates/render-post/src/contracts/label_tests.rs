@@ -29,7 +29,12 @@ fn capture_segments_retain_their_compute_labels_and_occurrences() {
     });
     let registry = ResourceRegistry::default();
     let capture = registry
-        .compile_capture(&device, &operations[..1], &operations[1..], &[])
+        .compile_capture(
+            &device,
+            operations[..1].to_vec(),
+            operations[1..].to_vec(),
+            &[],
+        )
         .unwrap();
     for (segment, operation) in [capture.prefix(), capture.suffix()]
         .into_iter()

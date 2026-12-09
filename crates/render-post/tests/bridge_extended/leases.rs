@@ -29,7 +29,7 @@ fn external_owner_rejects_expired_exports_and_tracks_prepared_and_submitted_use(
         },
     );
     let plan = registry
-        .compile_operations(&device, std::slice::from_ref(&op))
+        .compile_operations(&device, vec![op.clone()])
         .unwrap();
     let prepared = authority
         .prepare(&device, |encoder, _| {
@@ -52,7 +52,7 @@ fn external_owner_rejects_expired_exports_and_tracks_prepared_and_submitted_use(
         registry.check_view(&exported),
         Err(ContractError::Lease(LeaseError::Expired))
     );
-    assert!(registry.compile_operations(&device, &[op]).is_err());
+    assert!(registry.compile_operations(&device, vec![op]).is_err());
     assert!(
         authority
             .prepare(&device, |encoder, _| plan
@@ -77,7 +77,7 @@ fn dropping_external_owner_invalidates_prepared_work_before_submission() {
     let plan = registry
         .compile_operations(
             &device,
-            &[TypedOperation::new(
+            vec![TypedOperation::new(
                 raster.id,
                 TypedWork::Draws {
                     pass: raster,

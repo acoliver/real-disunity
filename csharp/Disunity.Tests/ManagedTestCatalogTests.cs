@@ -61,7 +61,8 @@ internal static class ManagedTestCatalogTests
             "<library>", "<library> object-liveness", "<library> shadow-casters",
             "graphics-snapshot-sections", "compression-reads", "screen-identity",
             "player-scene-sprites <library>", "<library> brg-split-visibility",
-            "<library> camera-registry", "<library> render-object-roster", "<library> canvas-raycast-inputs"
+            "<library> camera-registry", "<library> render-object-roster", "<library> canvas-raycast-inputs",
+            "<library> rect-flush-work"
         };
         var actual = forms.Select(form => string.Join(' ', form.Arguments)).ToArray();
         if (!actual.SequenceEqual(expected, StringComparer.Ordinal))

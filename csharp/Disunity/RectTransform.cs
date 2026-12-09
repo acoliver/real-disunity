@@ -63,24 +63,24 @@ public sealed partial class RectTransform : Transform
         return new Vector2(size.x * (anchor.x - parentPivot.x), size.y * (anchor.y - parentPivot.y));
     }
 
-    public unsafe Rect rect
+    public Rect rect => ReadRect(default(NoRectFlushStats));
+
+    internal unsafe Rect ReadRect<T>(T stats) where T : struct, IRectFlushStats
     {
-        get
+        var objectHandle = gameObject.NativeHandle;
+        var (width, height) = (DisunityHost.ViewportWidth, DisunityHost.ViewportHeight);
+        var context = DisunityHost.ViewportKey;
+        var stamp = PresentationReadCache.Current(gameObject, PresentationReadRevision.Extent, cameraLayout: true);
+        if (!_extent.TryRead(ExtentStamp(stamp), out var value, context))
         {
-            var objectHandle = gameObject.NativeHandle;
-            var (width, height) = (DisunityHost.ViewportWidth, DisunityHost.ViewportHeight);
-            var context = DisunityHost.ViewportKey;
-            var stamp = PresentationReadCache.Current(gameObject, PresentationReadRevision.Extent, cameraLayout: true);
-            if (!_extent.TryRead(ExtentStamp(stamp), out var value, context))
-            {
-                PresentationReadInstrumentation.Record(PresentationReadKind.UiRect);
-                var result = NativeBindings.disunity_ui_rect(DisunityHost.WorldHandle, objectHandle, width, height, &value);
-                DisunityHost.ThrowIfError(result);
-                _extentUsesCamera = result.detail != 0;
-                _extent.Store(ExtentStamp(stamp), value, context);
-            }
-            return new(value.position_x, value.position_y, value.size_x, value.size_y);
+            stats.Add(RectFlushWork.NativeMiss);
+            PresentationReadInstrumentation.Record(PresentationReadKind.UiRect);
+            var result = NativeBindings.disunity_ui_rect(DisunityHost.WorldHandle, objectHandle, width, height, &value);
+            DisunityHost.ThrowIfError(result);
+            _extentUsesCamera = result.detail != 0;
+            _extent.Store(ExtentStamp(stamp), value, context);
         }
+        return new(value.position_x, value.position_y, value.size_x, value.size_y);
     }
     internal ulong ExtentCameraRevision(ulong revision) => _extentUsesCamera ? revision : 0;
 

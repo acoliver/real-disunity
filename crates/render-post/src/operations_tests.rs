@@ -52,7 +52,7 @@ fn buffer_identity_generation_alignment_and_disjoint_ranges() {
     b.id = id("second upload");
     assert!(
         registry
-            .compile_operations(&device, &[a.clone(), b])
+            .compile_operations(&device, vec![a.clone(), b])
             .is_ok()
     );
     a.work = TypedWork::Upload {
@@ -60,7 +60,7 @@ fn buffer_identity_generation_alignment_and_disjoint_ranges() {
         bytes: vec![0; 8],
     };
     assert!(matches!(
-        underlying(registry.compile_operations(&device, &[a]).err().unwrap()),
+        underlying(registry.compile_operations(&device, vec![a]).err().unwrap()),
         ContractError::CopyAlignment(_)
     ));
     let replacement = registry
@@ -103,7 +103,12 @@ fn buffer_hazards_and_stale_versions_are_typed() {
         },
     );
     assert!(matches!(
-        underlying(registry.compile_operations(&device, &[copy]).err().unwrap()),
+        underlying(
+            registry
+                .compile_operations(&device, vec![copy])
+                .err()
+                .unwrap()
+        ),
         ContractError::Hazard(_)
     ));
     let other = registry
@@ -124,7 +129,7 @@ fn buffer_hazards_and_stale_versions_are_typed() {
     assert!(matches!(
         underlying(
             registry
-                .compile_operations(&device, &[write, read])
+                .compile_operations(&device, vec![write, read])
                 .err()
                 .unwrap()
         ),
@@ -176,11 +181,9 @@ fn authored_uploads_are_observed_between_copies_without_waiting() {
             },
         ));
     }
-    let compiled = registry.compile_operations(&device, &ops).unwrap();
-    assert_eq!(
-        compiled.ids().collect::<Vec<_>>(),
-        ops.iter().map(|op| op.id).collect::<Vec<_>>()
-    );
+    let ids: Vec<_> = ops.iter().map(|op| op.id).collect();
+    let compiled = registry.compile_operations(&device, ops).unwrap();
+    assert_eq!(compiled.ids().collect::<Vec<_>>(), ids);
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     compiled
         .encode(&registry, &mut encoder, None, |_, _| {})
@@ -197,7 +200,7 @@ fn cube_array_mip_copy_and_pitch_rejection() {
     let (a, b) = layered_textures(&device, &queue, &mut registry);
     let (copy, mut read, staging) = layered_copies(&device, &mut registry, a, b);
     let compiled = registry
-        .compile_operations(&device, &[copy.clone(), read.clone()])
+        .compile_operations(&device, vec![copy.clone(), read.clone()])
         .unwrap();
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     compiled
@@ -219,7 +222,7 @@ fn cube_array_mip_copy_and_pitch_rejection() {
     assert!(matches!(
         underlying(
             registry
-                .compile_operations(&device, &[copy, read])
+                .compile_operations(&device, vec![copy, read])
                 .err()
                 .unwrap()
         ),
@@ -346,7 +349,9 @@ fn transfer_timing_retains_semantic_operation_identity() {
         .unwrap();
     let operation = upload(registry.buffer_view(key, 0..8, 1).unwrap(), &[7; 8]);
     let identity = operation.id;
-    let compiled = registry.compile_operations(&device, &[operation]).unwrap();
+    let compiled = registry
+        .compile_operations(&device, vec![operation])
+        .unwrap();
     let mut timer = crate::PassTimer::new(
         &device,
         &crate::test_authority(&queue),

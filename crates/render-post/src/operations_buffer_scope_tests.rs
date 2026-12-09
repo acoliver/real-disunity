@@ -95,7 +95,7 @@ fn actual_disjoint_bindings_reject_incompatible_whole_buffer_usages() {
         assert!(matches!(
             underlying(
                 registry
-                    .compile_operations(&device, &[operation])
+                    .compile_operations(&device, vec![operation])
                     .err()
                     .unwrap()
             ),
@@ -140,7 +140,7 @@ fn actual_disjoint_writable_storage_bindings_encode_and_submit() {
         },
     );
     let compiled = registry
-        .compile_operations(&device, &[operation, read])
+        .compile_operations(&device, vec![operation, read])
         .unwrap();
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     compiled

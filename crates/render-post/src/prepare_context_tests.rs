@@ -152,6 +152,9 @@ fn steady_frames_reuse_upload_staging_and_land_every_upload_on_the_gpu() {
     assert!(created[31] <= 3, "{created:?}");
     // Once the device is idle every chunk's mapping has completed, so frames that each wait
     // for their own submission reuse a free chunk and never create one.
+    // Drain the lane first: the frames' last submissions may still be waiting for it to call
+    // `queue.submit` and request the staging remap, which the unindexed poll cannot collect.
+    authority.wait_submitted().unwrap();
     device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     let settled = frames(&device, &authority, &target, (16, 40, 1));
     assert_eq!(read(&device, &queue, &target), expected(16, 40));

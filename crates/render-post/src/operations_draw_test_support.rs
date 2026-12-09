@@ -28,6 +28,10 @@ pub(super) struct Rig {
 impl Rig {
     pub fn new() -> Self {
         let (device, queue) = device();
+        Self::with_device(device, queue)
+    }
+
+    pub fn with_device(device: wgpu::Device, queue: wgpu::Queue) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: None,
             source: wgpu::ShaderSource::Wgsl(SHADER.into()),
@@ -193,7 +197,7 @@ impl Rig {
     }
 
     /// Runs the operations in one submission and reads the target.
-    pub fn run(&self, operations: &[TypedOperation]) -> Vec<u8> {
+    pub fn run(&self, operations: Vec<TypedOperation>) -> Vec<u8> {
         let compiled = self
             .registry
             .compile_operations(&self.device, operations)

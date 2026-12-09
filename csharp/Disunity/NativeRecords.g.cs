@@ -619,6 +619,14 @@ namespace Disunity.Native
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct DisunityRectSizeChange
+    {
+        public ulong owner;
+        public float width;
+        public float height;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     internal unsafe partial struct DisunityTransform
     {
         public float x;

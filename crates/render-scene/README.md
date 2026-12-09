@@ -400,7 +400,8 @@ Stock forward mesh, impostor and celestial shading add emission before fog and
 exposure. With an explicit colour, the existing scalar emission sample multiplies
 that colour instead of albedo. The packed atlas emission lane takes precedence on
 packed impostors; without a map or lane, an explicit colour emits constantly. This
-uses the existing material binding and adds no texture, upload or pipeline variant.
+adds no texture sample, binding, pipeline variant or uniform bytes. The shader
+tests the emission colour flag on surfaces that emit.
 Decals refuse emission colour with `FrameError::UnsupportedEffect`.
 
 DDS DXGI formats 98 and 99 upload as BC7 UNORM and BC7 sRGB without CPU decoding,

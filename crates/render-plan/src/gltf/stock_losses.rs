@@ -11,15 +11,7 @@ pub enum StockLoss {
     Sampler {
         slot: &'static str,
     },
-    /// No longer reported: the stock material supports constant emission.
-    UntexturedEmission {
-        slot: &'static str,
-    },
     TexturedEmission {
-        slot: &'static str,
-    },
-    /// No longer reported: the stock material supports an independent RGB factor.
-    ColoredEmission {
         slot: &'static str,
     },
     OcclusionStrength {
@@ -65,9 +57,7 @@ impl StockLoss {
             Self::Sampler { .. } => {
                 "sampler differs from repeat with trilinear minification and linear magnification"
             }
-            Self::UntexturedEmission { .. } => "nonzero emission without an emissive texture",
             Self::TexturedEmission { .. } => "stock emission uses only the texture’s red channel",
-            Self::ColoredEmission { .. } => "non-grey emissive factor",
             Self::OcclusionStrength { .. } => "stock samples occlusion at full strength",
             Self::RegeneratedTangents => "stock UV mapping requires replacing authored tangents",
             Self::BackFaceTangents => {
@@ -90,9 +80,7 @@ impl StockLoss {
         match self {
             Self::VertexColors { slot }
             | Self::Sampler { slot }
-            | Self::UntexturedEmission { slot }
             | Self::TexturedEmission { slot }
-            | Self::ColoredEmission { slot }
             | Self::OcclusionStrength { slot }
             | Self::Extension { slot } => slot,
             Self::RegeneratedTangents | Self::GeneratedTangents => "TANGENT",

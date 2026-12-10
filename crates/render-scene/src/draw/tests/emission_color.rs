@@ -480,9 +480,6 @@ fn half_float_emission_mask(red: half::f16) -> SceneTexture {
 }
 
 fn effective_mask_probe(context: &GpuContext) -> ScenePipelines {
-    use crate::shader::{ENVIRONMENT_WGSL, TERRAIN_WGSL};
-
-    let call = "scene_emission_radiance(albedo_sample.rgb, emission, packed_emission)";
     // Classify the actual sampled argument before radiance or HDR output arithmetic.
     // Integer bit tests keep the diagnostic independent of backend NaN comparisons.
     let probe = r"
@@ -494,8 +491,19 @@ fn emission_mask_probe(mask: f32) -> vec3<f32> {
     return vec3<f32>(mask, 0.0, 0.0);
 }
 ";
+    emission_probe_pipelines(context, "emission_mask_probe(emission)", probe)
+}
+
+fn emission_probe_pipelines(
+    context: &GpuContext,
+    replacement: &str,
+    probe: &str,
+) -> ScenePipelines {
+    use crate::shader::{ENVIRONMENT_WGSL, TERRAIN_WGSL};
+
+    let call = "scene_emission_radiance(albedo_sample.rgb, emission, packed_emission)";
     assert_eq!(ENVIRONMENT_WGSL.matches(call).count(), 2);
-    let source = ENVIRONMENT_WGSL.replace(call, "emission_mask_probe(emission)") + probe;
+    let source = ENVIRONMENT_WGSL.replace(call, replacement) + probe;
     ScenePipelines::with_environment(
         context.device(),
         crate::renderer::SceneTarget {
@@ -585,10 +593,6 @@ fn mixed_emission_preserves_lit_rgb_with_nonfinite_half_float_masks() {
         ScenePipelineOptions::new(TextureFormat::Rgba16Float, 1),
     )
     .unwrap();
-    let material = emission_material(Some(TextureHandle::from_raw(1)))
-        .with_emission_color(SceneEmissionColor::new(ORANGE).unwrap());
-    let lit = [0.25, 0.375, 0.5];
-    let finite = [1.5, 0.6875, 0.5];
     let inputs = [
         half::f16::from_f32(0.5),
         half::f16::INFINITY,
@@ -596,20 +600,11 @@ fn mixed_emission_preserves_lit_rgb_with_nonfinite_half_float_masks() {
     ];
     let mut failures = Vec::new();
     for billboard in [false, true] {
-        for (input, expected) in inputs.into_iter().zip([finite, lit, lit]) {
-            let source = emission_scene(
-                billboard,
-                vec![
-                    texels(1, Box::new([255; 4])),
-                    half_float_emission_mask(input),
-                ],
-                &material,
-                false,
-            );
-            let mut frame = face_on_frame(&source, billboard);
-            // White albedo under uniform ambient light gives binary-exact lit RGB.
-            frame.ambient_sky = glam::Vec3::from_array(lit);
-            frame.ambient_ground = frame.ambient_sky;
+        for (input, expected) in inputs
+            .into_iter()
+            .zip([LIT_PLUS_EMISSION, LIT_RGB, LIT_RGB])
+        {
+            let (source, frame) = lit_mask_scene(billboard, input);
             let rgb = center_hdr_rgb(
                 &context,
                 &draw_forward(&context, &source, &frame, &pipelines),
@@ -627,5 +622,66 @@ fn mixed_emission_preserves_lit_rgb_with_nonfinite_half_float_masks() {
     assert!(
         failures.is_empty(),
         "half-float mask HDR RGB mismatches (geometry, mask bits, actual, expected): {failures:?}"
+    );
+}
+
+const LIT_RGB: [f32; 3] = [0.25, 0.375, 0.5];
+const LIT_PLUS_EMISSION: [f32; 3] = [1.5, 0.6875, 0.5];
+
+fn lit_mask_scene(billboard: bool, mask: half::f16) -> (RenderScene, FrameUniform) {
+    let material = emission_material(Some(TextureHandle::from_raw(1)))
+        .with_emission_color(SceneEmissionColor::new(ORANGE).unwrap());
+    let source = emission_scene(
+        billboard,
+        vec![
+            texels(1, Box::new([255; 4])),
+            half_float_emission_mask(mask),
+        ],
+        &material,
+        false,
+    );
+    let mut frame = face_on_frame(&source, billboard);
+    // White albedo under uniform ambient light gives binary-exact lit RGB.
+    frame.ambient_sky = glam::Vec3::from_array(LIT_RGB);
+    frame.ambient_ground = frame.ambient_sky;
+    (source, frame)
+}
+
+#[test]
+fn runtime_nonfinite_emission_masks_preserve_lit_hdr_rgb() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    // Inject at the production helper's argument, after the sampler can sanitize values.
+    // The clock carries an XOR delta against the finite texture sample's bits.
+    let pipelines = emission_probe_pipelines(
+        &context,
+        "scene_emission_radiance(albedo_sample.rgb, bitcast<f32>(bitcast<u32>(emission) ^ bitcast<u32>(frame.grading.z)), packed_emission)",
+        "",
+    );
+    let mask = 0.5_f32;
+    let cases = [
+        (mask, LIT_PLUS_EMISSION),
+        (f32::NAN, LIT_RGB),
+        (f32::INFINITY, LIT_RGB),
+        (f32::NEG_INFINITY, LIT_RGB),
+    ];
+    let mut failures = Vec::new();
+    for (geometry, billboard) in [("mesh", false), ("card", true)] {
+        let (source, mut frame) = lit_mask_scene(billboard, half::f16::from_f32(mask));
+        for (effective, expected) in cases {
+            let bits = effective.to_bits();
+            frame.animation_time_milliseconds = mask.to_bits() ^ bits;
+            let rgb = center_hdr_rgb(
+                &context,
+                &draw_forward(&context, &source, &frame, &pipelines),
+            );
+            if rgb.map(f32::to_bits) != expected.map(f32::to_bits) {
+                failures.push((geometry, bits, rgb, expected));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "runtime mask HDR RGB mismatches (geometry, mask bits, actual, expected): {failures:?}"
     );
 }

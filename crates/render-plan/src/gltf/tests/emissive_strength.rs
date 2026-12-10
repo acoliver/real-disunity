@@ -144,3 +144,65 @@ fn clipped_textured_emission_reports_both_losses() {
         [4_000_000, 1_500_000, 0]
     );
 }
+
+#[test]
+fn stock_emissive_texture_checks_uv_only_above_the_quantization_boundary() {
+    let load = |strength: f64, uv: u32| {
+        load_glb(
+            &textured(&json!({
+                "pbrMetallicRoughness": { "baseColorTexture": { "index": 0 } },
+                "emissiveFactor": [1.0, 0.5, 0.0],
+                "emissiveTexture": { "index": 0, "texCoord": uv },
+                "extensions": { "KHR_materials_emissive_strength": { "emissiveStrength": strength } }
+            })),
+            GltfOptions::default(),
+        )
+        .unwrap()
+    };
+    let below = load(0.499_999e-6, 1);
+    let (_, strict) = below.stock_primitive(0, 0).unwrap();
+    let (_, primitive, raw) = below.instances().next().unwrap();
+    let (_, lossy, losses) = primitive
+        .clone()
+        .into_stock_with_losses(raw, below.white_texture)
+        .unwrap();
+    assert!(losses.is_empty(), "{losses:?}");
+    for material in [strict, lossy] {
+        assert_eq!(material.emission_color(), None);
+        assert_eq!(material.self_illumination(), None);
+    }
+
+    let above = load(0.500_001e-6, 1);
+    let (_, primitive, raw) = above.instances().next().unwrap();
+    let strict = above.stock_primitive(0, 0).unwrap_err();
+    let lossy = primitive
+        .clone()
+        .into_stock_with_losses(raw, above.white_texture)
+        .unwrap_err();
+    for error in [strict, lossy] {
+        assert_eq!(error.slot, "emissiveTexture");
+        assert_eq!(
+            error.reason,
+            "UV set or transform differs from baseColorTexture"
+        );
+    }
+
+    // Matching the base UVs allows the lossy mapping and exposes its active mask.
+    let matched = load(0.500_001e-6, 0);
+    let (_, primitive, raw) = matched.instances().next().unwrap();
+    let (_, material, losses) = primitive
+        .clone()
+        .into_stock_with_losses(raw, matched.white_texture)
+        .unwrap();
+    assert_eq!(material.emission_color().unwrap().channels(), [1, 0, 0]);
+    assert_eq!(
+        material.self_illumination(),
+        Some(raw.emissive.unwrap().texture)
+    );
+    assert_eq!(
+        losses,
+        [StockLoss::TexturedEmission {
+            slot: "emissiveTexture"
+        }]
+    );
+}

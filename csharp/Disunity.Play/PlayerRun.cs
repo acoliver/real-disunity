@@ -53,6 +53,8 @@ internal static class PlayerRun
         PlayerCommandLine.Install(commandLine);
         Log($"command line: {string.Join(' ', commandLine)}");
         DisunityHost.ConfigurePlayer(Environment(data, request));
+        if (request.TryGetProperty("fixed_realtime", out var fixedRealtime) && fixedRealtime.GetBoolean())
+            Time.UseEngineRealtime();
         if (request.TryGetProperty("lifecycle_trace", out var trace))
             DisunityHost.ConfigureLifecycleTrace(trace.GetProperty("filter").GetString(), trace.GetProperty("max_rows").GetInt32());
         ApplyQuality(request);

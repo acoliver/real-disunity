@@ -3,17 +3,24 @@ using Disunity.Native;
 using Disunity.Hosting;
 namespace UnityEngine;
 
-/// <summary>Views of the sole native clock. The native world applies the time scale and the
-/// maximum frame length, so every value here already includes them.</summary>
+/// <summary>Native world time and the monotonic host clock. Built-player fixed-step playback
+/// uses the world's admitted unscaled time for realtime; other hosts use Stopwatch.</summary>
 public static class Time
 {
     private const float MaximumTimeScale = 100f;
     private const float MinimumMaximumDeltaTime = 0.0001f;
 
-    private static readonly long Started = Stopwatch.GetTimestamp();
+    private static long Started = Stopwatch.GetTimestamp();
+    private static bool EngineRealtime;
 
     /// <summary>Starts the real-time clock if nothing has yet; the host calls it when a world loads.</summary>
-    internal static void Start() => _ = Started;
+    internal static void Start()
+    {
+        Started = Stopwatch.GetTimestamp();
+        EngineRealtime = false;
+    }
+
+    internal static void UseEngineRealtime() => EngineRealtime = true;
 
     private static unsafe DisunityClock Read()
     {
@@ -88,7 +95,9 @@ public static class Time
     }
 
     /// <summary>Seconds of real time since the host started, from a monotonic clock that the time scale does not touch.</summary>
-    public static double realtimeSinceStartupAsDouble => Stopwatch.GetElapsedTime(Started).TotalSeconds;
+    public static double realtimeSinceStartupAsDouble => EngineRealtime
+        ? ReadSettings().unscaled_time
+        : Stopwatch.GetElapsedTime(Started).TotalSeconds;
 
     public static float realtimeSinceStartup => (float)realtimeSinceStartupAsDouble;
 }

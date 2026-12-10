@@ -66,7 +66,36 @@ internal static class CoreMemberTests
             Near(0.3f, Time.unscaledTime, "while unscaled time runs on");
         }
         finally { DisunityHost.UnloadWorld(); }
+        FixedRealtime();
         TimeLimits();
+    }
+
+    private static void FixedRealtime()
+    {
+        DisunityHost.LoadWorld();
+        try
+        {
+            Time.UseEngineRealtime();
+            Time.maximumDeltaTime = 0.02f;
+            Time.timeScale = 0;
+            DisunityHost.Step(0.1f);
+            Near(0.02f, (float)Time.realtimeSinceStartupAsDouble, "fixed realtime uses admitted, capped unscaled time while paused");
+            Thread.Sleep(20);
+            Near(0.02f, (float)Time.realtimeSinceStartupAsDouble, "wall delay does not advance fixed realtime");
+            Time.timeScale = 1;
+            DisunityHost.Step(0.05f);
+            Near(0.04f, (float)Time.realtimeSinceStartupAsDouble, "fixed realtime advances by the capped request");
+        }
+        finally { DisunityHost.UnloadWorld(); }
+
+        DisunityHost.LoadWorld();
+        try
+        {
+            var realtime = Time.realtimeSinceStartupAsDouble;
+            Thread.Sleep(20);
+            Ensure(Time.realtimeSinceStartupAsDouble > realtime, "a new world resets fixed realtime mode to the ordinary monotonic clock");
+        }
+        finally { DisunityHost.UnloadWorld(); }
     }
 
     private static void TimeLimits()

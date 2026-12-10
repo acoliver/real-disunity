@@ -441,6 +441,7 @@ fn start_window(
     gpu: PlayerGpu,
 ) -> Result<(RetainedHost, PlayerRetainedDriver), PlayError> {
     let mut host = crate::startup::boot(&prepared.config)?;
+    crate::player::set_fixed_realtime(prepared, window.fixed_dt.is_some())?;
     // Installed before the scene loads: a script may read a render texture back while it does.
     // The screen is the window's size from the start, so a script that draws into it while the
     // scene loads draws into a screen of that size.

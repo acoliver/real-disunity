@@ -73,6 +73,37 @@ pub struct PlayerLaunch<'a> {
     pub read_targets: &'a [TargetRead],
 }
 
+/// Selects the clock that matches the driver's existing fixed-step scheduler before player startup.
+pub(crate) fn set_fixed_realtime(prepared: &PreparedPlayer, fixed: bool) -> Result<(), PlayError> {
+    if prepared
+        .request
+        .extension()
+        .is_none_or(|extension| extension != "json")
+    {
+        return Ok(());
+    }
+    let bytes = std::fs::read(&prepared.request)
+        .map_err(|error| PlayError::Io(prepared.request.clone(), error))?;
+    let mut request: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|error| PlayError::Invalid(format!("player request is invalid: {error}")))?;
+    let object = request
+        .as_object_mut()
+        .ok_or_else(|| PlayError::Invalid("player request must be an object".into()))?;
+    if !object.contains_key("player") {
+        return Ok(());
+    }
+    if fixed {
+        object.insert("fixed_realtime".into(), serde_json::Value::Bool(true));
+    } else {
+        object.remove("fixed_realtime");
+    }
+    let bytes = serde_json::to_vec(&request).map_err(|error| {
+        PlayError::Invalid(format!("player request cannot be encoded: {error}"))
+    })?;
+    std::fs::write(&prepared.request, bytes)
+        .map_err(|error| PlayError::Io(prepared.request.clone(), error))
+}
+
 /// Writes the script layouts of the player in `data` (its `<Game>_Data` directory), plans
 /// scene file `scene`, reuses or plans the player's resources, and builds the managed bridge,
 /// all into `<target>/play/player`. `launch` says how the player starts.
@@ -491,6 +522,7 @@ pub fn run_player(prepared: &PreparedPlayer, frames: u64, dt: Duration) -> Resul
     // Installed before the scene loads: a script may read a compute buffer back while it does.
     gpu.install(&mut host, false)?;
     gpu.set_screen(prepared.screen);
+    set_fixed_realtime(prepared, true)?;
     host.run_slice(&prepared.request)?;
     let nanos = u64::try_from(dt.as_nanos())
         .map_err(|_| PlayError::Invalid("the frame delta is too long".into()))?;

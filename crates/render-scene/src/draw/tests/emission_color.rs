@@ -465,10 +465,8 @@ fn explicit_black_emission_color_differs_from_an_absent_color() {
     }
 }
 
-fn half_float_emission_mask(red: half::f16) -> RenderScene {
-    let black = emission_material(Some(TextureHandle::from_raw(1)))
-        .with_emission_color(SceneEmissionColor::new([0; 3]).unwrap());
-    let mask = SceneTexture::Texels {
+fn half_float_emission_mask(red: half::f16) -> SceneTexture {
+    SceneTexture::Texels {
         format: TexelFormat::Rgba16Float,
         color_space: TextureColorSpace::Linear,
         width: 1,
@@ -478,13 +476,7 @@ fn half_float_emission_mask(red: half::f16) -> RenderScene {
             .into_iter()
             .flat_map(half::f16::to_le_bytes)
             .collect(),
-    };
-    emission_scene(
-        false,
-        vec![texels(1, Box::new([16, 12, 20, 255])), mask],
-        &black,
-        false,
-    )
+    }
 }
 
 fn effective_mask_probe(context: &GpuContext) -> ScenePipelines {
@@ -546,10 +538,23 @@ fn explicit_black_emission_stays_zero_with_nonfinite_half_float_masks() {
         ScenePipelineOptions::new(TextureFormat::Rgba16Float, 1),
     )
     .unwrap();
+    let black = emission_material(Some(TextureHandle::from_raw(1)))
+        .with_emission_color(SceneEmissionColor::new([0; 3]).unwrap());
     let read = |red, pipelines| {
-        let source = half_float_emission_mask(red);
+        let source = emission_scene(
+            false,
+            vec![
+                texels(1, Box::new([16, 12, 20, 255])),
+                half_float_emission_mask(red),
+            ],
+            &black,
+            false,
+        );
         let frame = face_on_frame(&source, false);
-        center_hdr_rgb(&context, &draw_forward(&context, &source, &frame, pipelines))
+        center_hdr_rgb(
+            &context,
+            &draw_forward(&context, &source, &frame, pipelines),
+        )
     };
     let finite = read(half::f16::from_f32(0.5), &probe);
     assert_rgb(16 * 32 + 16, finite, [0.5, 0.0, 0.0]);
@@ -569,4 +574,58 @@ fn explicit_black_emission_stays_zero_with_nonfinite_half_float_masks() {
             input.to_bits(),
         );
     }
+}
+
+#[test]
+fn mixed_emission_preserves_lit_rgb_with_nonfinite_half_float_masks() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(TextureFormat::Rgba16Float, 1),
+    )
+    .unwrap();
+    let material = emission_material(Some(TextureHandle::from_raw(1)))
+        .with_emission_color(SceneEmissionColor::new(ORANGE).unwrap());
+    let lit = [0.25, 0.375, 0.5];
+    let finite = [1.5, 0.6875, 0.5];
+    let inputs = [
+        half::f16::from_f32(0.5),
+        half::f16::INFINITY,
+        half::f16::NAN,
+    ];
+    let mut failures = Vec::new();
+    for billboard in [false, true] {
+        for (input, expected) in inputs.into_iter().zip([finite, lit, lit]) {
+            let source = emission_scene(
+                billboard,
+                vec![
+                    texels(1, Box::new([255; 4])),
+                    half_float_emission_mask(input),
+                ],
+                &material,
+                false,
+            );
+            let mut frame = face_on_frame(&source, billboard);
+            // White albedo under uniform ambient light gives binary-exact lit RGB.
+            frame.ambient_sky = glam::Vec3::from_array(lit);
+            frame.ambient_ground = frame.ambient_sky;
+            let rgb = center_hdr_rgb(
+                &context,
+                &draw_forward(&context, &source, &frame, &pipelines),
+            );
+            let geometry = if billboard { "card" } else { "mesh" };
+            eprintln!(
+                "{geometry}, half-float mask 0x{:04x}: HDR RGB {rgb:?}, expected {expected:?}",
+                input.to_bits(),
+            );
+            if rgb.map(f32::to_bits) != expected.map(f32::to_bits) {
+                failures.push((geometry, input.to_bits(), rgb, expected));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "half-float mask HDR RGB mismatches (geometry, mask bits, actual, expected): {failures:?}"
+    );
 }

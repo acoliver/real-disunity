@@ -3,7 +3,7 @@ use crate::shader::rewrite::ShaderRewrite;
 use crate::shader::{ForwardSourceSet, ForwardSources};
 use wgpu::util::DeviceExt;
 use worldrunner_render_post::{
-    AttachmentView, FrameConfig, FrameError, PassDeclaration, PassEntry, PassSlot, ResourceRef,
+    AttachmentView, FrameConfig, FrameError, PassDeclaration, PassEntry, ResourceRef,
 };
 
 pub(crate) fn source(source: &str, terrain: bool) -> String {
@@ -234,59 +234,28 @@ pub(crate) fn resources() -> [ResourceRef; 2] {
         crate::frame::metadata::FrameProduct::reflection_factor(1).resource(),
     ]
 }
-fn receiver_producer(
-    passes: &[PassDeclaration],
-    before_alpha: bool,
-) -> Result<Option<usize>, FrameError> {
-    let mut opaque = passes
-        .iter()
-        .enumerate()
-        .filter(|(_, pass)| pass.slot == PassSlot::Opaque);
-    if !before_alpha {
-        return Ok(opaque.next().map(|(index, _)| index));
-    }
-    let stock = PassEntry::STOCK_MESH_ALPHA;
-    let alpha = passes
-        .iter()
-        .find(|pass| pass.entry() == stock)
-        .ok_or(FrameError::MissingPass(stock))?;
-    let targets = |pass: &PassDeclaration| {
-        (
-            pass.color.as_ref().map(|color| color.resource),
-            pass.depth.as_ref().map(|depth| depth.resource),
-        )
-    };
-    let entry = PassEntry::new(PassSlot::Opaque);
-    let (index, producer) = opaque
-        .find(|(_, pass)| pass.entry() == entry)
-        .ok_or(FrameError::MissingPass(entry))?;
-    if targets(producer) != targets(alpha) {
-        return Err(FrameError::AttachmentContract(entry));
-    }
-    Ok(Some(index))
-}
-
 pub(super) fn schedule(
     products: &[wgpu::Texture; 2],
     passes: &mut [PassDeclaration],
     views: &mut Vec<AttachmentView>,
-    before_alpha: bool,
+    entry: PassEntry,
 ) -> Result<(), FrameError> {
-    if let Some(index) = receiver_producer(passes, before_alpha)? {
-        let opaque = &mut passes[index];
-        // The residual, when declared, stays last so it lands at `@location(3)`.
-        for (index, (resource, texture)) in resources().into_iter().zip(products).enumerate() {
-            let product = if resource.name == "forward environment specular" {
-                crate::frame::metadata::FrameProduct::forward_specular(texture.sample_count())
-            } else {
-                crate::frame::metadata::FrameProduct::reflection_factor(texture.sample_count())
-            };
-            let view = product.attachment(texture)?;
-            opaque
-                .additional_colors
-                .insert(index, crate::compositor::attachment(resource, &view, false));
-            views.push(view);
-        }
+    let opaque = passes
+        .iter_mut()
+        .find(|pass| pass.entry() == entry)
+        .ok_or(FrameError::MissingPass(entry))?;
+    // The residual, when declared, stays last so it lands at `@location(3)`.
+    for (index, (resource, texture)) in resources().into_iter().zip(products).enumerate() {
+        let product = if resource.name == "forward environment specular" {
+            crate::frame::metadata::FrameProduct::forward_specular(texture.sample_count())
+        } else {
+            crate::frame::metadata::FrameProduct::reflection_factor(texture.sample_count())
+        };
+        let view = product.attachment(texture)?;
+        opaque
+            .additional_colors
+            .insert(index, crate::compositor::attachment(resource, &view, false));
+        views.push(view);
     }
     Ok(())
 }

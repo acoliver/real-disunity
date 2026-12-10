@@ -612,30 +612,45 @@ impl FrameRenderer {
         frame: &crate::frame::FrameUniform,
         shadow: Option<&wgpu::BindGroup>,
         encoder: &wgpu::CommandEncoder,
-        depth: crate::renderer::depth::DepthMode,
+        routing: &pass_plan::OpaqueRouting<'_>,
     ) -> Result<(), FrameError> {
         if let Some(water) = self.stock_water() {
             crate::water::surface::validate_inputs(water)?;
         }
         self.publish_snapshots(encoder, crate::water::planning::SnapshotRequest::default());
-        let feature = self
+        let input = self
             .stock_water()
             .map(|water| {
-                water.feature(
-                    encoder,
-                    frame,
-                    self.elapsed_seconds,
-                    self.frame_slot,
-                    shadow,
-                    depth,
-                )
+                let source = routing.select()?.pass;
+                let depth = if source
+                    .depth
+                    .as_ref()
+                    .is_some_and(|depth| depth.format.has_stencil_aspect())
+                {
+                    crate::renderer::depth::DepthMode::Shared
+                } else {
+                    crate::renderer::depth::DepthMode::Independent
+                };
+                let feature = water
+                    .feature(
+                        encoder,
+                        frame,
+                        self.elapsed_seconds,
+                        self.frame_slot,
+                        shadow,
+                        depth,
+                    )
+                    .map_err(|error| FrameError::FeaturePreparation {
+                        feature: "water",
+                        reason: error.to_string(),
+                    })?;
+                Ok::<_, FrameError>(crate::water::WaterInput {
+                    opaque: source.entry(),
+                    feature,
+                })
             })
-            .transpose()
-            .map_err(|error| FrameError::FeaturePreparation {
-                feature: "water",
-                reason: error.to_string(),
-            })?;
-        self.water_state.borrow_mut().feature = feature;
+            .transpose()?;
+        self.water_state.borrow_mut().input = input;
         Ok(())
     }
     fn encode_composed_frame(
@@ -659,17 +674,8 @@ impl FrameRenderer {
             .map_or(plan, depth_prefix::ListedPlan::as_plan);
         worldrunner_render_gpu::submission::Publications::for_encoder(encoder)?;
         self.publish_game_inputs();
-        let depth_mode = if passes
-            .iter()
-            .find(|pass| pass.slot == worldrunner_render_post::PassSlot::Opaque)
-            .and_then(|pass| pass.depth.as_ref())
-            .is_some_and(|depth| depth.format.has_stencil_aspect())
-        {
-            crate::renderer::depth::DepthMode::Shared
-        } else {
-            crate::renderer::depth::DepthMode::Independent
-        };
-        self.set_water_input(frame, shadow, encoder, depth_mode)?;
+        let opaque = pass_plan::OpaqueRouting::new(passes, input.mesh_alpha);
+        self.set_water_input(frame, shadow, encoder, &opaque)?;
         let declarations: Vec<_> = features
             .iter()
             .map(|feature| feature.declaration.clone())
@@ -689,8 +695,7 @@ impl FrameRenderer {
             shadow: shadow.is_some(),
         };
         let authored = stock_plan::Authored {
-            mesh_alpha: input.mesh_alpha,
-            passes,
+            opaque,
             views,
             features: &declarations,
         };

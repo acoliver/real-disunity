@@ -137,7 +137,7 @@ fn ssr_blend_reflected_pixels_survive_an_auxiliary_opaque_first() {
     let miss = opaque_reflector_scene(true);
     let miss = render_with_environment(&context, &miss, 1, &maps, &frame(&miss));
     let without_hit = channel(&context, miss.targets().scene().texture(), 0, 0);
-    let actual = encode_with_auxiliary_opaque(&context, &source, &maps);
+    let actual = encode_with_auxiliary_opaque(&context, &source, &maps, &[true], |_| {});
     let actual_color = channel(&context, actual.targets().scene().texture(), 0, 0);
     let hits: Vec<_> = (16 * 32..30 * 32)
         .filter(|&i| (13..19).contains(&(i % 32)) && reference_color[i] > without_hit[i] + 0.005)
@@ -153,6 +153,150 @@ fn ssr_blend_reflected_pixels_survive_an_auxiliary_opaque_first() {
             actual_color[i],
             reference_color[i],
         );
+    }
+}
+
+#[test]
+fn ssr_blend_water_keeps_stock_color_and_depth_with_auxiliary_opaque_first() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let source = make_scene(Some((0, false)), true);
+    let maps = environment(&context);
+    let reference = encode_with_auxiliary_opaque(&context, &source, &maps, &[false], |_| {});
+    let (normal, _, _) = reference.water_receivers().expect("stock water receivers");
+    let coverage = channel(&context, normal.texture(), 0, 3);
+    let (reference_color, reference_depth) = stock_outputs(&context, &reference);
+    let water_pixels = coverage
+        .iter()
+        .enumerate()
+        .filter(|&(i, &covered)| covered > 0.0 && reference_depth[i] < 1.0)
+        .count();
+    assert!(
+        water_pixels >= 32,
+        "only {water_pixels} pixels contain stock water depth"
+    );
+
+    let mut frames = 0;
+    let actual = encode_with_auxiliary_opaque(&context, &source, &maps, &[true, true], |actual| {
+        let (color, depth) = stock_outputs(&context, actual);
+        let color_mismatches = color
+            .iter()
+            .zip(&reference_color)
+            .filter(|&(a, b)| (a - b).abs() > 0.000_244_140_63)
+            .count();
+        let depth_mismatches = depth
+            .iter()
+            .zip(&reference_depth)
+            .filter(|(a, b)| a.to_bits() != b.to_bits())
+            .count();
+        assert_eq!(
+            (color_mismatches, depth_mismatches),
+            (0, 0),
+            "auxiliary-first frame {frames} changed stock water color/depth"
+        );
+        frames += 1;
+    });
+    assert_eq!(frames, 2);
+    assert!(actual.stock_plan_statistics().reuses > 0);
+}
+
+fn stock_outputs(context: &GpuContext, renderer: &FrameRenderer) -> (Vec<f32>, Vec<f32>) {
+    (
+        channel(context, renderer.targets().scene().texture(), 0, 0),
+        channel(context, renderer.targets().depth().texture(), 0, 0),
+    )
+}
+
+#[test]
+fn ssr_blend_depth_prefix_leaves_blend_variants_to_the_suffix() {
+    use crate::blend_work_tests::BLEND_VARIANT_REQUESTS;
+    use crate::compositor::{ColorDepth, PrefixContribution};
+    use worldrunner_render_post::{FrameEntries, FramePlan, PassSlot};
+
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let source = opaque_reflector_scene(false);
+    let (mut renderer, pipelines, mut gpu) = composition_scene(&context, &source);
+    let device = context.device();
+    let color = AttachmentView::new(
+        ResourceRef::new("stock color"),
+        renderer.targets().scene().texture(),
+    )
+    .unwrap();
+    let depth = AttachmentView::new(
+        ResourceRef::new("stock depth"),
+        renderer.targets().depth().texture(),
+    )
+    .unwrap();
+    let uniform = frame(&source);
+    for index in 0..2 {
+        let mut encoder = context.submission().begin(device).unwrap();
+        let prefix = renderer
+            .stock_depth_prefix(
+                device,
+                PrefixScene {
+                    gpu: &mut gpu,
+                    pipelines: &pipelines,
+                },
+            )
+            .unwrap();
+        BLEND_VARIANT_REQUESTS.take();
+        crate::scene_metadata::EXECUTED_PASSES.with_borrow_mut(std::mem::take);
+        prefix
+            .encode(
+                &mut renderer,
+                device,
+                &mut encoder,
+                PrefixScene {
+                    gpu: &mut gpu,
+                    pipelines: &pipelines,
+                },
+                uniform,
+                PrefixContribution {
+                    plan: &FramePlan {
+                        entries: FrameEntries::Declared(&[]),
+                        views: &[],
+                        requested: &[],
+                    },
+                    features: &mut [],
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            crate::scene_metadata::EXECUTED_PASSES.with_borrow_mut(std::mem::take),
+            [PassSlot::DepthNormalPrepass, PassSlot::DepthPyramid(0)]
+        );
+        assert_eq!(
+            BLEND_VARIANT_REQUESTS.take(),
+            0,
+            "metadata-only prefix requested blend color variants on frame {index}"
+        );
+        renderer
+            .encoding()
+            .encode_scene(
+                device,
+                &mut encoder,
+                PrefixScene {
+                    gpu: &mut gpu,
+                    pipelines: &pipelines,
+                },
+                ColorDepth {
+                    color: &color,
+                    depth: &depth,
+                },
+                uniform,
+            )
+            .unwrap();
+        assert!(
+            BLEND_VARIANT_REQUESTS.take() > 0,
+            "suffix did not prepare blend color variants"
+        );
+        assert!(
+            crate::scene_metadata::EXECUTED_PASSES
+                .with_borrow_mut(std::mem::take)
+                .contains(&PassSlot::TransparentAlpha)
+        );
+        encoder.finish().submit().unwrap().index().unwrap();
     }
 }
 
@@ -204,12 +348,37 @@ fn encode_with_auxiliary_opaque(
     context: &GpuContext,
     source: &RenderScene,
     maps: &crate::sky::preparation::PreparedEnvironmentMaps,
+    auxiliary_first: &[bool],
+    mut inspect: impl FnMut(&FrameRenderer),
 ) -> FrameRenderer {
-    use crate::compositor::{ColorDepth, FrameInput, PassPlan, prepare_stock_scene};
-    use worldrunner_render_post::BorrowedFeature;
-
+    let (mut renderer, pipelines, mut gpu) = composition_scene(context, source);
     let device = context.device();
-    let mut renderer = FrameRenderer::hdr(
+    renderer.set_reflection_environment(device, maps).unwrap();
+    let mut views = Vec::new();
+    let (auxiliary, declaration) = auxiliary_opaque(device, &mut views);
+    for &first in auxiliary_first {
+        encode_auxiliary_frame(
+            context,
+            &mut renderer,
+            PrefixScene {
+                gpu: &mut gpu,
+                pipelines: &pipelines,
+            },
+            &frame(source),
+            (&auxiliary, &declaration, &views),
+            first,
+        );
+        inspect(&renderer);
+    }
+    renderer
+}
+
+fn composition_scene(
+    context: &GpuContext,
+    source: &RenderScene,
+) -> (FrameRenderer, ScenePipelines, SceneGpu) {
+    let device = context.device();
+    let renderer = FrameRenderer::hdr(
         context,
         [32, 32],
         COLOR_FORMAT,
@@ -218,13 +387,32 @@ fn encode_with_auxiliary_opaque(
         source.effects(),
     )
     .unwrap();
-    renderer.set_reflection_environment(device, maps).unwrap();
     let pipelines = ScenePipelines::new(
         device,
         ScenePipelineOptions::new(TextureFormat::Rgba16Float, 1),
     )
     .unwrap();
-    let mut gpu = upload_scene(device, context.submission(), source, &pipelines).unwrap();
+    let gpu = upload_scene(device, context.submission(), source, &pipelines).unwrap();
+    (renderer, pipelines, gpu)
+}
+
+fn encode_auxiliary_frame(
+    context: &GpuContext,
+    renderer: &mut FrameRenderer,
+    scene: PrefixScene<'_>,
+    uniform: &FrameUniform,
+    auxiliary: (
+        &worldrunner_render_post::PassDeclaration,
+        &worldrunner_render_post::FeatureDeclaration,
+        &[AttachmentView],
+    ),
+    first: bool,
+) {
+    use crate::compositor::{ColorDepth, FrameInput, PassPlan, prepare_stock_scene};
+    use worldrunner_render_post::BorrowedFeature;
+
+    let device = context.device();
+    crate::compositor::plan_trace::take();
     let color = AttachmentView::new(
         ResourceRef::new("stock color"),
         renderer.targets().scene().texture(),
@@ -237,24 +425,22 @@ fn encode_with_auxiliary_opaque(
     .unwrap();
     let mut encoder = context.submission().begin(device).unwrap();
     let mut stock = prepare_stock_scene(
-        &mut renderer,
+        renderer,
         device,
         &mut encoder,
-        PrefixScene {
-            gpu: &mut gpu,
-            pipelines: &pipelines,
-        },
+        scene,
         ColorDepth {
             color: &color,
             depth: &depth,
         },
-        frame(source),
+        *uniform,
     )
     .unwrap();
     let plan = stock.plan();
     let (mut passes, mut views) = (plan.entries.declared().into_owned(), plan.views.to_vec());
-    let (auxiliary, declaration) = auxiliary_opaque(device, &mut views);
-    passes.insert(0, auxiliary);
+    let position = if first { 0 } else { passes.len() };
+    passes.insert(position, auxiliary.0.clone());
+    views.extend_from_slice(auxiliary.2);
     let (stock_declaration, uniform) = (stock.declaration(), stock.frame());
     let offscreen = stock.take_offscreen_operations();
     renderer
@@ -272,7 +458,7 @@ fn encode_with_auxiliary_opaque(
                     prepared: &mut stock,
                 },
                 BorrowedFeature {
-                    declaration,
+                    declaration: auxiliary.1.clone(),
                     prepared: &mut AuxiliaryOpaque,
                 },
             ],
@@ -281,10 +467,12 @@ fn encode_with_auxiliary_opaque(
                 shadow: None,
             },
         )
-        .unwrap();
+        .unwrap_or_else(|error| {
+            let plans = crate::compositor::plan_trace::take();
+            panic!("authored auxiliary-first={first}: {error:?}; submitted plans: {plans:#?}");
+        });
     renderer.encode_resolve(&mut encoder);
     encoder.finish().submit().unwrap().index().unwrap();
-    renderer
 }
 
 fn auxiliary_opaque(

@@ -38,8 +38,7 @@ impl FrameRenderer {
             shadow: false,
         };
         let authored = Authored {
-            mesh_alpha: Some(false),
-            passes: &[],
+            opaque: crate::compositor::pass_plan::OpaqueRouting::new(&[], Some(false)),
             views: &[],
             features: &[],
         };

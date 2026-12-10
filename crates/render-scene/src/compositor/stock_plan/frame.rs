@@ -6,7 +6,7 @@ use crate::compositor::{
     forward_order,
     game::reconcile_loads,
     overlay::OverlayStage,
-    pass_plan::{PassPlan, PassPlanMut},
+    pass_plan::{OpaqueRouting, PassPlanMut},
     snapshots::{self, FrameFeatures, SnapshotState},
 };
 use crate::frame::FrameUniform;
@@ -29,9 +29,7 @@ use worldrunner_render_post::{
 /// What the caller authored: the base passes with the views they name, and the declarations of
 /// the features that draw in them.
 pub(crate) struct Authored<'a> {
-    /// Supplied by stock scene authors; composed callers can provide arbitrary passes.
-    pub mesh_alpha: Option<bool>,
-    pub passes: &'a [PassDeclaration],
+    pub opaque: OpaqueRouting<'a>,
     pub views: &'a [AttachmentView],
     pub features: &'a [FeatureDeclaration],
 }
@@ -76,14 +74,14 @@ pub(crate) struct Environment<'s> {
 impl<'s> Environment<'s> {
     fn reflection(
         &self,
-        plan: PassPlan<'_>,
-        before_alpha: bool,
+        views: &[AttachmentView],
+        opaque: &OpaqueRouting<'_>,
     ) -> Result<Option<ReflectionFeature<'s>>, FrameError> {
         let water = self
             .water
             .map(|water| crate::ssr::water::Inputs::new(water, self.slot));
         self.ssr
-            .map(|ssr| ssr.feature(&self.frame, plan, self.config, water, before_alpha))
+            .map(|ssr| ssr.feature(&self.frame, views, self.config, water, opaque.select()?))
             .transpose()
     }
 }
@@ -212,6 +210,7 @@ pub(crate) fn plan_frame<'s>(
                 schedule: &schedule,
                 views: &views,
             },
+            &authored.opaque,
         )?;
         cache.borrow_mut().counters.reused(binding);
         StockFrame {
@@ -273,7 +272,8 @@ pub(super) fn probe(
     Probe {
         key: Key {
             shape: Shape::new(environment, &owned),
-            passes: authored.passes.to_vec(),
+            passes: authored.opaque.passes.to_vec(),
+            mesh_alpha: authored.opaque.mesh_alpha,
             features: authored.features.to_vec(),
             views: authored
                 .views
@@ -314,27 +314,23 @@ fn derive<'s>(
     environment: &Environment<'s>,
     authored: &Authored<'_>,
 ) -> Result<Derived<'s>, FrameError> {
-    let before_alpha = environment.ssr.is_some()
-        && authored
-            .mesh_alpha
-            .unwrap_or_else(|| super::base::has_stock_mesh_alpha(authored.passes));
-    let mut passes = authored.passes.to_vec();
+    let mut passes = authored.opaque.passes.to_vec();
     let mut views = authored.views.to_vec();
     let screen = ScreenFeature::installed(environment.ssao, environment.ssr, &environment.frame);
     let mut screen_declaration = screen
         .as_ref()
         .map(|screen| screen.schedule(&mut passes, &mut views))
         .transpose()?;
-    let reflection = environment.reflection(
-        PassPlan {
-            passes: &passes,
-            views: &views,
-        },
-        before_alpha,
-    )?;
+    let reflection = environment.reflection(&views, &authored.opaque)?;
     let mut reflection_declaration = reflection
         .as_ref()
-        .map(|reflection| reflection.schedule(&mut passes, &mut views))
+        .map(|reflection| {
+            reflection.schedule(
+                &mut passes,
+                &mut views,
+                authored.opaque.select()?.pass.entry(),
+            )
+        })
         .transpose()?;
     let retained = chain.plan_features(&mut passes, &mut views)?;
     let declared: Vec<&FeatureDeclaration> = authored
@@ -348,7 +344,10 @@ fn derive<'s>(
         SnapshotState {
             banks: snapshots,
             overlay_depth: environment.overlay_depth,
-            before_alpha,
+            before_alpha: reflection
+                .as_ref()
+                .is_some_and(ReflectionFeature::before_alpha),
+            opaque: &authored.opaque,
         },
         SnapshotFrame {
             config: environment.config,
@@ -391,7 +390,6 @@ fn derive<'s>(
     reconcile_loads(&mut passes);
     Ok(Derived {
         schedule: LogicalSchedule {
-            before_alpha,
             passes,
             features,
             screen: screen_declaration,
@@ -466,17 +464,12 @@ fn executors<'s>(
     snapshots: &mut Option<[Snapshots; 3]>,
     environment: &Environment<'s>,
     planned: Planned<'_>,
+    opaque: &OpaqueRouting<'_>,
 ) -> Result<Executors<'s>, FrameError> {
     let Planned { schedule, views } = planned;
     Ok(Executors {
         screen: ScreenFeature::installed(environment.ssao, environment.ssr, &environment.frame),
-        reflection: environment.reflection(
-            PassPlan {
-                passes: &schedule.passes,
-                views,
-            },
-            schedule.before_alpha,
-        )?,
+        reflection: environment.reflection(views, opaque)?,
         snapshot: crate::water::planning::snapshot_executor(
             device,
             snapshots,
@@ -486,10 +479,8 @@ fn executors<'s>(
                 slot: environment.slot,
                 raw: environment.raw,
             },
-            PassPlan {
-                passes: &schedule.passes,
-                views,
-            },
+            views,
+            opaque,
             schedule.request,
         )?,
     })

@@ -79,8 +79,9 @@ fn stock_water_declarations_preserve_opaque_color_and_load_it_after_snapshot() {
     .unwrap();
     let uniform = frame();
     let encoder = authority.begin(&device).unwrap();
+    let opaque = pass_plan::OpaqueRouting::new(&base.passes, Some(base.mesh_alpha));
     renderer
-        .set_water_input(&uniform, None, &encoder, DepthMode::Independent)
+        .set_water_input(&uniform, None, &encoder, &opaque)
         .unwrap();
     let environment = stock_plan::Environment {
         config: renderer.targets().config(),
@@ -97,8 +98,7 @@ fn stock_water_declarations_preserve_opaque_color_and_load_it_after_snapshot() {
         shadow: false,
     };
     let authored = stock_plan::Authored {
-        mesh_alpha: Some(base.mesh_alpha),
-        passes: &base.passes,
+        opaque,
         views: &base.views,
         features: std::slice::from_ref(&base.declaration),
     };

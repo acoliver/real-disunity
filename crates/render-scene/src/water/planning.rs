@@ -2,11 +2,10 @@ use super::snapshots::{
     COLOR, DEVICE_DEPTH, LINEAR_DEPTH, POST_WATER_DEPTH, POST_WATER_DEVICE_DEPTH, SnapshotFeature,
     Snapshots,
 };
-use crate::compositor::pass_plan::{PassPlan, PassPlanMut};
+use crate::compositor::pass_plan::{OpaqueRouting, PassPlanMut};
 use crate::frame::FrameUniform;
 use worldrunner_render_post::{
-    AttachmentView, FeatureDeclaration, FrameConfig, FrameError, PassDeclaration, PassEntry,
-    PassSlot, ResourceRef,
+    AttachmentView, FeatureDeclaration, FrameConfig, FrameError, PassDeclaration, ResourceRef,
 };
 
 /// The frame a snapshot executor is built for.
@@ -47,41 +46,16 @@ pub(crate) struct DeviceCopies {
     pub post_water: bool,
 }
 
-pub(crate) fn opaque_source<'a>(
-    passes: &'a [PassDeclaration],
+pub(crate) fn snapshot_source<'a>(
+    source: &PassDeclaration,
     views: &'a [AttachmentView],
     config: FrameConfig,
     depth: bool,
 ) -> Result<&'a AttachmentView, FrameError> {
-    snapshot_source(PassPlan { passes, views }, config, depth, false)
-}
-
-pub(crate) fn snapshot_source(
-    plan: PassPlan<'_>,
-    config: FrameConfig,
-    depth: bool,
-    before_alpha: bool,
-) -> Result<&AttachmentView, FrameError> {
-    let entry = if before_alpha {
-        PassEntry::STOCK_MESH_ALPHA
-    } else {
-        PassEntry::new(PassSlot::Opaque)
-    };
-    let source = plan
-        .passes
-        .iter()
-        .find(|pass| {
-            if before_alpha {
-                pass.entry() == entry
-            } else {
-                pass.slot == PassSlot::Opaque
-            }
-        })
-        .ok_or(FrameError::MissingPass(entry))?;
+    let entry = source.entry();
     let attachment = if depth { &source.depth } else { &source.color }
         .as_ref()
         .ok_or(FrameError::AttachmentContract(entry))?;
-    let views = plan.views;
     let view = views
         .iter()
         .find(|view| view.resource() == attachment.resource)
@@ -122,7 +96,11 @@ impl SnapshotRequest {
 
 /// The snapshots the declared reads ask for. Water the stock passes draw always asks for the
 /// final depth; a read of it, or of its device depth, asks for it whether or not they do.
-fn snapshot_request(reads: &[ResourceRef], water: bool, before_alpha: bool) -> SnapshotRequest {
+pub(crate) fn snapshot_request(
+    reads: &[ResourceRef],
+    water: bool,
+    before_alpha: bool,
+) -> SnapshotRequest {
     let reads_named = |name: &str| reads.iter().any(|read| read.name == name);
     let device = DeviceCopies {
         opaque: reads_named(DEVICE_DEPTH),
@@ -139,7 +117,8 @@ fn snapshot_request(reads: &[ResourceRef], water: bool, before_alpha: bool) -> S
 
 /// The colour and depth views requested by the snapshot plan.
 fn sources(
-    plan: PassPlan<'_>,
+    source: &PassDeclaration,
+    views: &[AttachmentView],
     config: FrameConfig,
     request: SnapshotRequest,
 ) -> Result<(Option<AttachmentView>, Option<AttachmentView>), FrameError> {
@@ -148,10 +127,10 @@ fn sources(
     }
     let color = request
         .color
-        .then(|| snapshot_source(plan, config, false, request.before_alpha).cloned())
+        .then(|| snapshot_source(source, views, config, false).cloned())
         .transpose()?;
     let depth = (request.depth || request.final_depth || request.before_alpha)
-        .then(|| snapshot_source(plan, config, true, request.before_alpha).cloned())
+        .then(|| snapshot_source(source, views, config, true).cloned())
         .transpose()?;
     Ok((color, depth))
 }
@@ -205,13 +184,14 @@ pub(crate) fn snapshot_executor(
     device: &wgpu::Device,
     slots: &mut Option<[Snapshots; 3]>,
     input: SnapshotFrame<'_>,
-    plan: PassPlan<'_>,
+    views: &[AttachmentView],
+    routing: &OpaqueRouting<'_>,
     request: SnapshotRequest,
 ) -> Result<Option<SnapshotFeature>, FrameError> {
     if !request.any() {
         return Ok(None);
     }
-    let (color, depth) = sources(plan, input.config, request)?;
+    let (color, depth) = sources(routing.select()?.pass, views, input.config, request)?;
     Ok(Some(executor(
         device,
         slots,
@@ -247,11 +227,9 @@ pub(crate) fn snapshot_feature(
     slots: &mut Option<[Snapshots; 3]>,
     input: SnapshotFrame<'_>,
     plan: PassPlanMut<'_>,
-    reads: &[ResourceRef],
-    water: bool,
-    before_alpha: bool,
+    routing: &OpaqueRouting<'_>,
+    request: SnapshotRequest,
 ) -> Result<SnapshotPlan, FrameError> {
-    let request = snapshot_request(reads, water, before_alpha);
     if !request.any() {
         return Ok(SnapshotPlan {
             request,
@@ -259,7 +237,7 @@ pub(crate) fn snapshot_feature(
         });
     }
     let PassPlanMut { passes, views } = plan;
-    let (color, depth) = sources(PassPlan { passes, views }, input.config, request)?;
+    let (color, depth) = sources(routing.select()?.pass, views, input.config, request)?;
     let feature = executor(
         device,
         slots,

@@ -21,6 +21,8 @@ pub(super) struct Key {
     pub shape: Shape,
     /// The passes the caller authored, with their attachments and loads.
     pub passes: Vec<PassDeclaration>,
+    /// Stock authors supply a mesh alpha hint; composed callers use the pass list.
+    pub mesh_alpha: Option<bool>,
     /// The declarations of the caller's own features.
     pub features: Vec<FeatureDeclaration>,
     /// The resources of the views the caller supplied, which water reads the shadow cascades from.

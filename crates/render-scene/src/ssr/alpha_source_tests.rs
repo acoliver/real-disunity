@@ -1,5 +1,5 @@
 use super::*;
-use crate::compositor::pass_plan::PassPlanMut;
+use crate::compositor::pass_plan::{OpaqueRouting, PassPlanMut};
 use crate::water::{planning, snapshots};
 
 #[test]
@@ -43,14 +43,13 @@ fn stock_alpha_reflections_use_stock_attachments_with_auxiliary_opaque_first() {
             alpha.occurrence = PassEntry::STOCK_MESH_ALPHA.occurrence();
             passes.push(alpha);
         }
-        let plan = PassPlan {
-            passes: &passes,
-            views: &views,
-        };
-        let reflection = ssr
-            .feature(&frame, plan, config, None, before_alpha)
+        let authored = passes.clone();
+        let opaque = OpaqueRouting::new(&authored, None);
+        let source = opaque.select().unwrap();
+        let reflection = ssr.feature(&frame, &views, config, None, source).unwrap();
+        reflection
+            .schedule(&mut passes, &mut views, source.pass.entry())
             .unwrap();
-        reflection.schedule(&mut passes, &mut views).unwrap();
         assert_receiver_producer(&passes, names[0]);
         let snapshot = planning::snapshot_feature(
             &device,
@@ -62,12 +61,15 @@ fn stock_alpha_reflections_use_stock_attachments_with_auxiliary_opaque_first() {
                 raw: true,
             },
             PassPlanMut::new(&mut passes, &mut views),
-            &[
-                ResourceRef::new(snapshots::COLOR),
-                ResourceRef::new(snapshots::POST_WATER_DEPTH),
-            ],
-            false,
-            before_alpha,
+            &opaque,
+            planning::snapshot_request(
+                &[
+                    ResourceRef::new(snapshots::COLOR),
+                    ResourceRef::new(snapshots::POST_WATER_DEPTH),
+                ],
+                false,
+                before_alpha,
+            ),
         )
         .unwrap()
         .drawing

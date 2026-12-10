@@ -33,6 +33,8 @@ impl SceneGpu {
                 let context = context.get_or_insert_with(|| {
                     self.selected_pipelines(pipelines, frame).alpha_context()
                 });
+                #[cfg(test)]
+                crate::blend_work_tests::BLEND_VARIANT_REQUESTS.with(|n| n.set(n.get() + 1));
                 let variant = context.blend(blend.kind, blend.depth_write);
                 self.objects
                     .pipeline(&variant, index, material, geometry)

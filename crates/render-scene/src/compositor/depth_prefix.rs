@@ -420,7 +420,7 @@ impl FrameRenderer {
         prefix: &StockDepthPrefix,
     ) -> Result<super::SceneFeature<'a>, FrameError> {
         let screen = prefix.source.geometry_for_depth(prefix.depth_mode);
-        super::scene::prepare_terrain(gpu, frame, pipelines, Some(&screen))?;
+        super::scene::prepare_metadata(gpu, frame, &screen)?;
         Ok(super::SceneFeature {
             publications: crate::draw::DrawPublications::default(),
             gpu,

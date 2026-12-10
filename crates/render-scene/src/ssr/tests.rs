@@ -49,7 +49,7 @@ mod water_hit_facing_tests;
 #[path = "water_tests.rs"]
 pub(crate) mod water_tests;
 use super::*;
-use crate::compositor::FrameInput;
+use crate::compositor::{FrameInput, PassPlan};
 use crate::device::GpuContext;
 use worldrunner_render_post::{PassEntry, Readback, ToneMap};
 

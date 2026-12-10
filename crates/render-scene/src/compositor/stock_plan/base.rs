@@ -110,11 +110,3 @@ pub(super) fn declare_blends(
     passes.push(pass);
     declaration.passes.push(feature);
 }
-
-pub(super) fn has_stock_mesh_alpha(passes: &[PassDeclaration]) -> bool {
-    #[cfg(test)]
-    crate::blend_work_tests::PASS_SCANS.with(|n| n.set(n.get() + 1));
-    passes
-        .iter()
-        .any(|pass| pass.entry() == PassEntry::STOCK_MESH_ALPHA)
-}

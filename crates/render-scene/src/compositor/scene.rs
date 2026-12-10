@@ -136,30 +136,39 @@ impl SceneFeature<'_> {
     }
 }
 
-/// Prepares the terrain and object pipelines of the passes the scene feature draws them in: the
-/// prepass when the frame has screen-space passes, and the colour pass with the forward
-/// pipelines when those are installed. The celestial bodies' pipelines are prepared too. Preparing is done before the passes open, where a
-/// refusal is still an error.
-pub(super) fn prepare_terrain(
+/// Prepares the terrain and object silhouettes drawn by the metadata prepass.
+pub(super) fn prepare_metadata(
+    gpu: &crate::draw::SceneGpu,
+    frame: &crate::frame::FrameUniform,
+    screen: &crate::scene_metadata::Geometry,
+) -> Result<(), FrameError> {
+    prepare_geometry(gpu, frame, screen.prepass_pipelines())
+}
+
+fn prepare_geometry(
+    gpu: &crate::draw::SceneGpu,
+    frame: &crate::frame::FrameUniform,
+    pipelines: &crate::renderer::ScenePipelines,
+) -> Result<(), FrameError> {
+    gpu.prepare_terrain(pipelines, frame)?;
+    gpu.prepare_objects(pipelines, frame)
+}
+
+/// Prepares the passes of a complete scene before they open, where a refusal is still an error.
+fn prepare_scene_pipelines(
     gpu: &crate::draw::SceneGpu,
     frame: &crate::frame::FrameUniform,
     pipelines: &crate::renderer::ScenePipelines,
     screen: Option<&crate::scene_metadata::Geometry>,
 ) -> Result<(), FrameError> {
     gpu.prepare_celestial(frame)?;
-    let Some(screen) = screen else {
-        gpu.prepare_terrain(pipelines, frame)?;
-        gpu.prepare_objects(pipelines, frame)?;
-        return gpu.prepare_blends(pipelines, frame);
-    };
-    gpu.prepare_terrain(screen.prepass_pipelines(), frame)?;
-    gpu.prepare_objects(screen.prepass_pipelines(), frame)?;
+    if let Some(screen) = screen {
+        prepare_metadata(gpu, frame, screen)?;
+    }
     let colour = screen
-        .forward
-        .as_ref()
+        .and_then(|screen| screen.forward.as_ref())
         .map_or(pipelines, |(forward, _)| forward);
-    gpu.prepare_terrain(colour, frame)?;
-    gpu.prepare_objects(colour, frame)?;
+    prepare_geometry(gpu, frame, colour)?;
     gpu.prepare_blends(colour, frame)
 }
 
@@ -403,7 +412,7 @@ fn prepare_scene_draw<'a, 'b>(
     gpu.prepare_sky(device, encoder, &frame)?;
     gpu.prepare_terrain_pages(device, encoder, &frame, color.size())?;
     let screen = renderer.geometry_for_depth(depth_mode);
-    prepare_terrain(gpu, &frame, pipelines, screen.as_ref())?;
+    prepare_scene_pipelines(gpu, &frame, pipelines, screen.as_ref())?;
     Ok(SceneDraw {
         gpu,
         pipelines: selected,

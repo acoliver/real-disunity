@@ -1,5 +1,5 @@
 //! Scheduled opaque reflections with conservative final-scene depth traversal.
-use crate::compositor::pass_plan::PassPlan;
+use crate::compositor::pass_plan::OpaqueSource;
 use crate::frame::metadata::FrameProduct;
 mod final_depth;
 pub(crate) mod forward;
@@ -17,7 +17,7 @@ use crate::{frame::FrameUniform, scene_metadata::SceneMetadata};
 use worldrunner_render_plan::{SceneSsao, SceneSsr};
 use worldrunner_render_post::{
     AttachmentLoad, AttachmentView, FeatureDeclaration, FeaturePass, FrameConfig, FrameError,
-    PassDeclaration, PassSlot, PrepareContext, PreparedFeature, ResourceRef,
+    PassDeclaration, PassEntry, PassSlot, PrepareContext, PreparedFeature, ResourceRef,
 };
 
 pub(crate) fn depth_level_count(settings: &SceneSsr, size: [u32; 2]) -> usize {
@@ -296,23 +296,23 @@ impl Ssr {
     pub fn feature<'a>(
         &'a self,
         frame: &FrameUniform,
-        plan: PassPlan<'_>,
+        views: &[AttachmentView],
         config: FrameConfig,
         mut water: Option<water::Inputs>,
-        before_alpha: bool,
+        source: OpaqueSource<'_>,
     ) -> Result<ReflectionFeature<'a>, FrameError> {
         use crate::water::planning::snapshot_source;
 
-        let color = snapshot_source(plan, config, false, before_alpha)?.clone();
+        let color = snapshot_source(source.pass, views, config, false)?.clone();
         if let Some(inputs) = &mut water {
-            inputs.depth = snapshot_source(plan, config, true, before_alpha)?.resource();
+            inputs.depth = snapshot_source(source.pass, views, config, true)?.resource();
         }
         Ok(ReflectionFeature {
             ssr: self,
             water,
             frame: *frame,
             color,
-            before_alpha,
+            before_alpha: source.mesh_alpha,
             groups: Vec::new(),
         })
     }
@@ -334,6 +334,10 @@ pub(crate) fn receiver_depth(before_alpha: bool, samples: u32) -> ResourceRef {
 }
 
 impl ReflectionFeature<'_> {
+    pub(crate) const fn before_alpha(&self) -> bool {
+        self.before_alpha
+    }
+
     fn resolve_slot(&self) -> PassSlot {
         if self.before_alpha {
             PassSlot::ReflectionResolve
@@ -432,13 +436,14 @@ impl ReflectionFeature<'_> {
         &self,
         passes: &mut Vec<PassDeclaration>,
         views: &mut Vec<AttachmentView>,
+        opaque: PassEntry,
     ) -> Result<FeatureDeclaration, FrameError> {
         let ssr = self.ssr;
         let mut declaration = FeatureDeclaration {
             passes: Vec::new(),
             effects: vec!["SSR"],
         };
-        forward::schedule(&ssr.forward_products, passes, views, self.before_alpha)?;
+        forward::schedule(&ssr.forward_products, passes, views, opaque)?;
         declaration.passes.extend(ssr.final_depth.schedule(
             self.receiver_depth(),
             passes,

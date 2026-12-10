@@ -137,7 +137,7 @@ fn half_to_f32(bits: u16) -> f32 {
     }
 }
 
-fn read_velocity(context: &GpuContext, texture: &wgpu::Texture) -> Vec<[f32; 2]> {
+pub(super) fn read_velocity(context: &GpuContext, texture: &wgpu::Texture) -> Vec<[f32; 2]> {
     let device = context.device();
     let buffer = device.create_buffer(&BufferDescriptor {
         label: Some("velocity readback"),

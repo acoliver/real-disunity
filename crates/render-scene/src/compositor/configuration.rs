@@ -1,8 +1,8 @@
 //! Complete stock configuration replacement, including effect bindings and history.
 mod build;
 mod scene_install;
-use scene_install::FrameContinuity;
 pub use scene_install::{EnvironmentBindings, SceneFrameConfiguration};
+use scene_install::{FrameContinuity, Replacement};
 mod encoding;
 use build::{Carried, allocate};
 mod retained;
@@ -39,6 +39,9 @@ pub struct RendererConfiguration {
     pub water: Vec<worldrunner_render_plan::SceneWaterBody>,
     /// Reserve the existing frame-depth snapshots for depth-tested UI.
     pub ui_depth: bool,
+    /// Reserve the pre-alpha depth snapshot so stock blended meshes can draw.
+    /// A scene with a stock blended material needs this.
+    pub mesh_alpha: bool,
     /// Reserve slot-local visible-object ID targets. Storage is allocated only for live IDs.
     pub contour_ids: bool,
     pub frame_slots: usize,
@@ -72,6 +75,7 @@ impl RendererConfiguration {
             receiver_gradients: super::ReceiverGradientReservation::Opposing,
             water: Vec::new(),
             ui_depth: false,
+            mesh_alpha: false,
             contour_ids: false,
             frame_slots: 3,
             timing: TimingMode::Disabled,
@@ -79,6 +83,10 @@ impl RendererConfiguration {
             game_passes: super::GamePasses::default(),
         }
     }
+    fn needs_before_alpha_depth(&self) -> bool {
+        self.mesh_alpha && self.ssr.is_some_and(|ssr| ssr.enabled)
+    }
+
     pub fn allocations(&self) -> AllocationSet {
         self.allocations_after(None)
     }
@@ -585,7 +593,7 @@ impl ConfiguredFrameRenderer {
         context: &GpuContext,
         settings: RendererConfiguration,
     ) -> Result<(), ConfigurationError<PostError>> {
-        self.reconfigure_inner(context, settings, None, None)
+        self.reconfigure_inner(context, settings, None, Replacement::Retain)
     }
     pub fn reconfigure_guarded(
         &mut self,
@@ -593,7 +601,7 @@ impl ConfiguredFrameRenderer {
         settings: RendererConfiguration,
         guard: &worldrunner_render_gpu::submission::ConfigurationGuard,
     ) -> Result<(), ConfigurationError<PostError>> {
-        self.reconfigure_inner(context, settings, Some(guard), None)
+        self.reconfigure_inner(context, settings, Some(guard), Replacement::Retain)
     }
     /// Installs a scene's frame configuration under the existing allocation owner.
     /// Scene-owned targets and effect history are never carried across this boundary.
@@ -603,7 +611,18 @@ impl ConfiguredFrameRenderer {
         settings: RendererConfiguration,
         scene: SceneFrameConfiguration,
     ) -> Result<(), ConfigurationError<PostError>> {
-        self.reconfigure_inner(context, settings, None, Some(scene))
+        self.reconfigure_inner(context, settings, None, Replacement::NewScene(scene))
+    }
+
+    /// Replaces frame settings and installs the scene's environment in the candidate generation.
+    /// `None` restores the stock empty bindings. On error the live generation is unchanged.
+    pub fn reconfigure_with_environment(
+        &mut self,
+        context: &GpuContext,
+        settings: RendererConfiguration,
+        environment: Option<EnvironmentBindings>,
+    ) -> Result<(), ConfigurationError<PostError>> {
+        self.reconfigure_inner(context, settings, None, Replacement::Rebind(environment))
     }
 
     fn reconfigure_inner(
@@ -611,7 +630,7 @@ impl ConfiguredFrameRenderer {
         context: &GpuContext,
         settings: RendererConfiguration,
         guard: Option<&worldrunner_render_gpu::submission::ConfigurationGuard>,
-        scene: Option<SceneFrameConfiguration>,
+        replacement: Replacement,
     ) -> Result<(), ConfigurationError<PostError>> {
         // Contexts pair one device with one authority; wgpu IDs may repeat across instances.
         if !self.state.uses_authority(context.submission()) {
@@ -633,21 +652,21 @@ impl ConfiguredFrameRenderer {
                 "custom registrations require a custom replacement builder",
             ));
         }
-        let game = scene
-            .is_none()
+        let game = replacement
+            .keeps_scene()
             .then(|| previous.game.store.clone())
             .flatten();
         let allocations = settings.allocation_plan(
             context,
-            scene.is_none() && self.has_effect_history(),
+            replacement.keeps_scene() && self.has_effect_history(),
             game.as_deref(),
         );
-        let carry = scene
-            .is_none()
+        let carry = replacement
+            .keeps_scene()
             .then(|| FrameContinuity::from_renderer(previous));
         let timing = previous.chain.timing_state();
-        let history = scene.is_none().then_some(&self.history);
-        let policy = scene.as_ref().map(|scene| scene.budget);
+        let history = replacement.keeps_scene().then_some(&self.history);
+        let policy = replacement.budget();
         let allocate = || {
             let mut next = allocate(
                 context,
@@ -660,14 +679,10 @@ impl ConfiguredFrameRenderer {
             )?;
             let scope =
                 worldrunner_render_gpu::configuration::AllocationScope::new(context.device());
-            let install = if let Some(carry) = carry {
+            if let Some(carry) = carry {
                 carry.install(context.device(), &mut next);
-                Ok(())
-            } else if let Some(environment) = scene.and_then(|scene| scene.environment) {
-                environment.install(context.device(), &mut next)
-            } else {
-                Ok(())
-            };
+            }
+            let install = replacement.install(context.device(), &mut next, &settings);
             scope.finish()?;
             install?;
             Ok(next)

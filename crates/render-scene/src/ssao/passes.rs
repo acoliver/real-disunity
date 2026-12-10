@@ -1,5 +1,5 @@
 use crate::compositor::forward_order::forward_position;
-use crate::compositor::pass_plan::PassPlanMut;
+use crate::compositor::pass_plan::{OpaqueRouting, PassPlanMut};
 use crate::frame::metadata::FrameProduct;
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 #[path = "kernels.rs"]
@@ -7,8 +7,8 @@ mod kernels;
 #[path = "scalable.rs"]
 mod scalable;
 use worldrunner_render_post::{
-    AttachmentView, FeatureDeclaration, FeaturePass, FrameError, PassDeclaration, PassSlot,
-    PreparedFeature, ResourceRef,
+    AttachmentView, FeatureDeclaration, FeaturePass, FrameError, PassDeclaration, PassEntry,
+    PassSlot, PreparedFeature, ResourceRef,
 };
 
 pub(crate) fn texture(
@@ -550,20 +550,27 @@ pub(crate) fn geometry_declaration(
 impl ScreenFeature<'_> {
     pub(crate) fn schedule(
         &self,
-        passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        opaque: &OpaqueRouting<'_>,
+        plan: PassPlanMut<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         let ssao = self.ssao;
-        if passes
-            .iter()
-            .find(|pass| pass.slot == PassSlot::Opaque)
-            .and_then(|pass| pass.color.as_ref())
+        let extent_error = FrameError::SsaoSettings("prepass and opaque render extents must match");
+        let source = match opaque.select() {
+            // Preserve the metadata diagnostic for a missing opaque color source.
+            Err(FrameError::MissingPass(entry)) if entry == PassEntry::new(PassSlot::Opaque) => {
+                return Err(extent_error);
+            }
+            result => result?,
+        };
+        if source
+            .pass
+            .color
+            .as_ref()
             .is_none_or(|color| color.size != ssao.size)
         {
-            return Err(FrameError::SsaoSettings(
-                "prepass and opaque render extents must match",
-            ));
+            return Err(extent_error);
         }
+        let PassPlanMut { passes, views } = plan;
         let mut screen_passes = Vec::new();
         crate::ssao::passes::prepass(ssao, self.material, &mut screen_passes, views)?;
         let declaration = ssao.passes.schedule(&mut screen_passes, views)?;

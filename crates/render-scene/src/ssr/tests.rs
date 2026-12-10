@@ -49,7 +49,7 @@ mod water_hit_facing_tests;
 #[path = "water_tests.rs"]
 pub(crate) mod water_tests;
 use super::*;
-use crate::compositor::FrameInput;
+use crate::compositor::{FrameInput, PassPlan};
 use crate::device::GpuContext;
 use worldrunner_render_post::{PassEntry, Readback, ToneMap};
 
@@ -252,6 +252,7 @@ fn draw_trace(
 ) -> Vec<u8> {
     let output = AttachmentView::new(ResourceRef::new("scene color"), opaque).unwrap();
     let mut feature = ReflectionFeature {
+        before_alpha: false,
         water: None,
         ssr,
         frame: *frame,
@@ -549,3 +550,6 @@ fn gpu_production_plan_uses_requested_snapshots_and_rejects_missing_inputs() {
 
 #[path = "sky_tests.rs"]
 mod sky_tests;
+
+#[path = "alpha_source_tests.rs"]
+mod alpha_source_tests;

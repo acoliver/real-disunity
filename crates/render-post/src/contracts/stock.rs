@@ -8,12 +8,12 @@ use super::{
 };
 use super::{
     buffers::BufferVersions,
-    validation::{Versions, validate_use},
+    validation::{TextureAccess, Versions, validate_use},
 };
 use crate::plan_hash::{PlanMap, map_with_capacity};
 use crate::{
     AttachmentDeclaration, AttachmentLoad, AttachmentView, AuthoredEntry, FeatureDeclaration,
-    FeaturePass, FrameEntries, FrameError, PassDeclaration, ResourceRef, StageId,
+    FeaturePass, FrameEntries, FrameError, PassDeclaration, PassEntry, ResourceRef, StageId,
     frame::{EntryFeatures, Product, Textures},
 };
 
@@ -285,6 +285,36 @@ impl Timeline<'_> {
 }
 
 impl Frame<'_> {
+    fn validate_alpha_program(
+        &self,
+        scene_color: ResourceRef,
+        program: &ProgramEntry,
+        operation: &TypedOperation,
+    ) -> Result<(), FrameError> {
+        let overlaps = |usage: TextureAccess<'_>, resource: ResourceRef, key: AllocationKey| {
+            usage.view.allocation() == key
+                && usage.view.range().overlaps(&TextureRange::single(
+                    resource.mip,
+                    resource.layer,
+                    wgpu::TextureAspect::All,
+                ))
+        };
+        let key = self.held(scene_color)?.key;
+        if program
+            .texture_writes(operation)
+            .any(|usage| overlaps(usage, scene_color, key))
+            && program.texture_reads(operation).any(|usage| {
+                self.0.iter().any(|(resource, held)| {
+                    resource.name == crate::REFLECTION_RADIANCE
+                        && overlaps(usage, *resource, held.key)
+                })
+            })
+        {
+            return Err(crate::frame::LATE_ALPHA_REFLECTION);
+        }
+        Ok(())
+    }
+
     fn collect_program_products(
         &self,
         timeline: &mut Timeline<'_>,
@@ -366,9 +396,13 @@ pub(crate) fn compile_entries(
     );
     let mut native_outputs = Vec::new();
     let mut pending = map_with_capacity(views.len());
+    let mut alpha_color = None;
     for work in entries.ordered() {
         match work {
             AuthoredEntry::Feature(pass) => {
+                if pass.entry() == PassEntry::STOCK_MESH_ALPHA {
+                    alpha_color = pass.color.as_ref().map(|color| color.resource);
+                }
                 let declared_index = reads.len();
                 let (compiled, sampled) = frame.compile_feature(
                     device,
@@ -390,6 +424,9 @@ pub(crate) fn compile_entries(
             AuthoredEntry::Program { operation, .. } => {
                 let staged = staged_uploads.get(&std::ptr::from_ref(operation)).copied();
                 let program = timeline.compile_program(device, operation, staged)?;
+                if let Some(color) = alpha_color {
+                    frame.validate_alpha_program(color, &program, operation)?;
+                }
                 frame.collect_program_products(
                     &mut timeline,
                     (&program, operation),

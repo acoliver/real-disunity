@@ -266,11 +266,8 @@ impl RetainedHost {
         let accepted = self.accepted_generation();
         self.apply_edit(update)?;
         if self.accepted_generation() != accepted {
-            self.readiness
-                .queue
-                .back_mut()
-                .expect("accepted update")
-                .dependencies = dependencies;
+            let back = self.readiness.queue.back_mut().expect("accepted update");
+            back.dependencies = dependencies;
         }
         Ok(())
     }
@@ -414,7 +411,8 @@ pub(super) fn stock_pages_enabled(
 pub(super) fn resource_settings_changed(a: Option<&SceneEffects>, b: &SceneEffects) -> bool {
     use worldrunner_render_scene::draw::reflections_enabled;
     a.is_none_or(|a| {
-        a.ssao() != b.ssao()
+        a.mesh_alpha() != b.mesh_alpha()
+            || a.ssao() != b.ssao()
             || reflections_enabled(a.ssr()) != reflections_enabled(b.ssr())
             || a.water_bodies() != b.water_bodies()
             || a.atmosphere() != b.atmosphere()

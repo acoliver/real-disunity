@@ -12,6 +12,7 @@ pub(crate) const DEVICE_DEPTH: &str = "opaque snapshot device depth";
 /// The name of the post-water depth in the frame's plan: the frame's depth after the stock water,
 /// as positive view-space metres.
 pub(crate) const POST_WATER_DEPTH: &str = "post-water depth";
+pub(crate) const BEFORE_ALPHA_DEPTH: &str = "reflection depth before mesh alpha";
 /// The name of the post-water device depth in the frame's plan.
 pub(crate) const POST_WATER_DEVICE_DEPTH: &str = "post-water device depth";
 
@@ -83,6 +84,7 @@ pub(crate) struct Snapshots {
     pub color: wgpu::Texture,
     pub depth: wgpu::Texture,
     pub final_depth: wgpu::Texture,
+    pub before_alpha: Option<wgpu::Texture>,
     /// The depth buffer's own values, `R32Float`. Present only when a game reads them, so a frame
     /// without such a game allocates none.
     pub device_depth: Option<DeviceDepth>,
@@ -111,6 +113,12 @@ pub(crate) struct DeviceDepth {
 }
 
 impl Snapshots {
+    pub(crate) fn ensure_before_alpha_depth(&mut self, device: &wgpu::Device, config: FrameConfig) {
+        self.before_alpha.get_or_insert_with(|| {
+            crate::ssao::passes::texture(device, config.size, wgpu::TextureFormat::R32Float)
+        });
+    }
+
     /// These snapshots with the device depth copies asked for, `opaque` for the opaque depth and
     /// `post_water` for the post-water depth. Each is allocated once, and a copy the snapshots
     /// already hold or one not asked for is left as it is. A depth pass then writes its copy beside
@@ -183,6 +191,7 @@ impl Snapshots {
                 config.size,
                 wgpu::TextureFormat::R32Float,
             ),
+            before_alpha: None,
             device_depth: None,
             final_device_depth: None,
             uniform: device.create_buffer(&wgpu::BufferDescriptor {
@@ -273,7 +282,22 @@ impl Snapshots {
                 }),
             ),
         ];
-        for ((slot, requested), (texture, name, source), companion) in passes_to_plan {
+        let before_alpha = request.before_alpha.then(|| {
+            (
+                (PassSlot::BeforeAlphaDepth, true),
+                (
+                    self.before_alpha
+                        .as_ref()
+                        .expect("requested reflection depth"),
+                    BEFORE_ALPHA_DEPTH,
+                    depth,
+                ),
+                None,
+            )
+        });
+        for ((slot, requested), (texture, name, source), companion) in
+            passes_to_plan.into_iter().chain(before_alpha)
+        {
             if !requested {
                 continue;
             }

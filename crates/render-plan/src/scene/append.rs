@@ -128,12 +128,7 @@ fn mesh_materials(mesh: &SceneMesh, limit: u64) -> Result<(), SceneValidationErr
         .iter()
         .flat_map(|lod| lod.material_slots().into_iter().flatten())
     {
-        require_handle(
-            "LOD material slot",
-            slot.material().raw(),
-            "material",
-            limit,
-        )?;
+        slot.validate_material(limit)?;
     }
     Ok(())
 }

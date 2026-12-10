@@ -273,6 +273,23 @@ Use `material.without_emission_color()` to clear an existing override and restor
 albedo modulation by the map. Set an explicit black colour to suppress emission
 while keeping the map. Terrain and decals do not support emission colour.
 
+### Make a mesh translucent
+
+Set the material alpha mode and enable mesh alpha on the `SceneEffects` you supply to the scene:
+
+```rust
+use worldrunner::scene::plan::{SceneAlphaMode, SceneBlend, SceneBlendKind, SceneEffects};
+
+let glass_alpha = SceneAlphaMode::Blend(SceneBlend::new(SceneBlendKind::Straight));
+let effects = SceneEffects::with_mesh_alpha(effects, true);
+```
+
+Use `glass_alpha` for `SceneMaterialParts::alpha_mode` and call
+`material.with_alpha_factor(350_000)?` for 35 percent opacity with an opaque albedo texture.
+Set `SceneMaterialParts::double_sided` to see the pane from both sides.
+The stock compositor sorts blended objects again when the camera or their placements move.
+See [blended meshes](rendering.md#blended-meshes) for the depth, shadow and blend rules.
+
 ### Add or update local lights
 
 Start with a scene that has `SceneEffects` so its materials are lit. Use

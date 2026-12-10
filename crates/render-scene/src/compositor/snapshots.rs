@@ -1,12 +1,14 @@
-use super::pass_plan::PassPlanMut;
-use crate::water::planning::SnapshotFrame;
+use super::pass_plan::{OpaqueRouting, PassPlanMut};
+use crate::water::planning::{SnapshotFrame, snapshot_request};
 use worldrunner_render_post::{FeatureDeclaration, FrameError, ResourceRef};
 
 /// The snapshot banks a plan allocates from, and what else decides the reads it plans for.
-pub(super) struct SnapshotState<'a> {
+pub(super) struct SnapshotState<'a, 'passes> {
     pub banks: &'a mut Option<[crate::water::snapshots::Snapshots; 3]>,
     /// Whether depth-tested overlay geometry reads the post-water depth.
     pub overlay_depth: bool,
+    pub before_alpha: bool,
+    pub opaque: &'a OpaqueRouting<'passes>,
 }
 
 /// The declarations of the features of a frame, whose reads decide the snapshots.
@@ -21,7 +23,7 @@ pub(super) struct FrameFeatures<'a> {
 /// Plans the snapshots the declared reads ask for.
 pub(super) fn plan(
     device: &wgpu::Device,
-    state: SnapshotState<'_>,
+    state: SnapshotState<'_, '_>,
     frame: SnapshotFrame<'_>,
     water: bool,
     plan: PassPlanMut<'_>,
@@ -39,9 +41,18 @@ pub(super) fn plan(
     let SnapshotState {
         banks,
         overlay_depth,
+        before_alpha,
+        opaque,
     } = state;
     if overlay_depth {
         reads.push(ResourceRef::new("post-water depth"));
     }
-    crate::water::planning::snapshot_feature(device, banks, frame, plan, &reads, water)
+    crate::water::planning::snapshot_feature(
+        device,
+        banks,
+        frame,
+        plan,
+        opaque,
+        snapshot_request(&reads, water, before_alpha),
+    )
 }

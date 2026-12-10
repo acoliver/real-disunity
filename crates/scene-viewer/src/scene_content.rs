@@ -1,5 +1,6 @@
 use crate::{OrbitCamera, SceneContent, ViewerError, ViewerOptions};
-use worldrunner_render_plan::RenderScene;
+use worldrunner_render_plan::{RenderScene, SceneAlphaMode, SceneEffects, SceneObject};
+use worldrunner_render_post::FrameError;
 
 #[cfg(test)]
 mod tests;
@@ -65,6 +66,7 @@ pub(crate) fn validate_scene_content(
 
 pub(crate) fn validate(scene: &RenderScene, options: &ViewerOptions) -> Result<(), ViewerError> {
     validate_presentation(options)?;
+    validate_scene_mesh_alpha(scene)?;
     if options.activity_reason.as_ref().is_empty() {
         return Err(ViewerError::InvalidOptions(
             "activity reason must be nonempty",
@@ -108,6 +110,45 @@ fn validate_presentation(options: &ViewerOptions) -> Result<(), ViewerError> {
         return Err(ViewerError::InvalidOptions(
             "desired maximum frame latency must be positive",
         ));
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_scene_mesh_alpha(scene: &RenderScene) -> Result<(), FrameError> {
+    validate_mesh_alpha(
+        scene,
+        scene.effects(),
+        scene.geometry().objects().iter().copied(),
+    )
+}
+
+pub(crate) fn validate_mesh_alpha(
+    scene: &RenderScene,
+    effects: Option<&SceneEffects>,
+    objects: impl IntoIterator<Item = SceneObject>,
+) -> Result<(), FrameError> {
+    if effects.is_some_and(SceneEffects::mesh_alpha) {
+        return Ok(());
+    }
+    let uses_blend = |object: SceneObject| {
+        let blends = |material: worldrunner_render_plan::MaterialHandle| {
+            matches!(
+                scene.resources().materials()[material.raw() as usize].alpha_mode(),
+                SceneAlphaMode::Blend(_)
+            )
+        };
+        scene.geometry().meshes()[object.mesh().raw() as usize]
+            .lods()
+            .iter()
+            .any(|lod| {
+                lod.material_slots().map_or_else(
+                    || blends(object.material()),
+                    |slots| slots.iter().any(|slot| blends(slot.material())),
+                )
+            })
+    };
+    if objects.into_iter().any(uses_blend) {
+        return Err(FrameError::MeshAlphaNotConfigured);
     }
     Ok(())
 }

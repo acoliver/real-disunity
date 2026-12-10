@@ -5,6 +5,7 @@ struct Weights { taps: array<vec2<f32>, 33> }
 @group(0) @binding(3) var<storage, read> weights: Weights;
 @group(0) @binding(4) var<storage, read> exposure: f32;
 override QUARTER: bool = false;
+override SCENE_INPUT: bool = false;
 override MAXIMUM: f32 = 65504.0;
 override LUM_R: f32 = 0.2126;
 override LUM_G: f32 = 0.7152;
@@ -31,8 +32,13 @@ fn clean(v: f32) -> f32 {
     if (b & 0x80000000u) != 0u || (b & 0x7f800000u) == 0x7f800000u { return 0.0; }
     return v;
 }
-fn load(p: vec2<i32>) -> vec3<f32> {
+fn raw(p: vec2<i32>) -> vec3<f32> {
     return textureLoad(source, clamp(p, vec2<i32>(0), vec2<i32>(textureDimensions(source)) - 1), 0).rgb;
+}
+fn load(p: vec2<i32>) -> vec3<f32> {
+    let value = raw(p);
+    if SCENE_INPUT { return hdr_input_rgb(value); }
+    return value;
 }
 fn soft_bright(c: vec3<f32>) -> vec3<f32> {
     let v = vec3<f32>(clean(c.r), clean(c.g), clean(c.b));
@@ -76,15 +82,37 @@ fn blur(uv: vec2<f32>, direction: vec2<f32>) -> vec3<f32> {
     return vec4<f32>(value, 1.0);
 }
 
+fn overflow_taps(a: f32, b: f32, c: f32, d: f32) -> bool {
+    return hdr_overflow(a) || hdr_overflow(b) || hdr_overflow(c) || hdr_overflow(d);
+}
+fn scene_linear(uv: vec2<f32>) -> vec3<f32> {
+    let sampled = textureSampleLevel(source, linear_sampler, uv, 0.0).rgb;
+    let p = uv * vec2<f32>(textureDimensions(source)) - 0.5;
+    let q = vec2<i32>(floor(p));
+    let f = fract(p);
+    let a = raw(q);
+    let b = raw(q + vec2<i32>(1, 0));
+    let c = raw(q + vec2<i32>(0, 1));
+    let d = raw(q + vec2<i32>(1));
+    let overflow = vec3<bool>(overflow_taps(a.r, b.r, c.r, d.r),
+        overflow_taps(a.g, b.g, c.g, d.g), overflow_taps(a.b, b.b, c.b, d.b));
+    // Keep the hardware sampler's rounding and special-value behavior for untouched channels.
+    if !any(overflow) { return sampled; }
+    let top = mix(hdr_input_rgb(a), hdr_input_rgb(b), f.x);
+    let bottom = mix(hdr_input_rgb(c), hdr_input_rgb(d), f.x);
+    return select(sampled, mix(top, bottom, f.y), overflow);
+}
+fn quarter_sample(uv: vec2<f32>) -> vec3<f32> {
+    if SCENE_INPUT { return scene_linear(uv); }
+    return textureSampleLevel(source, linear_sampler, uv, 0.0).rgb;
+}
 fn quarter_average(p: vec2<f32>) -> vec3<f32> {
     let size = vec2<f32>(textureDimensions(source));
-    let reduced_size = ceil(size * 0.5);
-    let uv = p / reduced_size;
+    let uv = p / ceil(size * 0.5);
     let d = vec2<f32>(0.25) / size;
-    return (textureSampleLevel(source, linear_sampler, uv + d, 0.0).rgb
-        + textureSampleLevel(source, linear_sampler, uv - d, 0.0).rgb
-        + textureSampleLevel(source, linear_sampler, uv + vec2<f32>(d.x,-d.y), 0.0).rgb
-        + textureSampleLevel(source, linear_sampler, uv + vec2<f32>(-d.x,d.y), 0.0).rgb) * 0.25;
+    return (quarter_sample(uv + d) + quarter_sample(uv - d)
+        + quarter_sample(uv + vec2<f32>(d.x, -d.y))
+        + quarter_sample(uv + vec2<f32>(-d.x, d.y))) * 0.25;
 }
 fn curve(x: f32) -> f32 {
     if REINHARD { return x / (1.0 + x); }

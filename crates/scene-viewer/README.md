@@ -110,6 +110,12 @@ intervals. Windowless sessions freeze the host clock at initialization; use
 and update ticks. Shader time remains independent. See the
 [delivery and clock contract](../../dev-docs/rendering/frame-executor.md#retained-host-timers).
 
+## Retained resource replacement
+
+`RetainedUpdate::Resources` validates the proposed resources and meshes against the
+live object table before publishing a new scene snapshot. A rejected replacement
+leaves the cached snapshot, pending object edits, and readiness generations unchanged.
+
 ## Picking the presented scene
 
 `RetainedHost::pick([x, y], include)` and `RetainedEventHost::pick` query the
@@ -413,6 +419,9 @@ Creation, resize, capture recipes and retained settings changes use the selected
 policy. Rejections remain typed as `ViewerError::Configuration(ConfigurationError::Budget {
 required, budget })`. The required bytes include renderer generations that
 coexist during replacement. No rendering quality is reduced to fit the budget.
+A retained settings edit that enables pre-alpha reflection depth uses the same budget.
+`RetainedHost::apply` may refuse an invalid edit immediately, before changing CPU state or queuing GPU work.
+If `apply` accepts and queues a settings edit and the renderer configuration then refuses it, the published generation stays unchanged and the windowless session runner shuts down.
 
 Desktop and windowless retained hosts reserve the configured capture-recipe pool in
 the initial inventory, reducing the headroom available to renderer targets even

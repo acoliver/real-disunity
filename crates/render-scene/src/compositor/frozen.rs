@@ -45,5 +45,13 @@ pub(super) fn encode_frozen_plan(
 ) -> Result<(), FrameError> {
     #[cfg(test)]
     plan_trace::record(false, &plan.entries.declared(), features);
+    #[cfg(test)]
+    if let Some(passes) = plan_trace::misplaced_writer(&plan.entries.declared()) {
+        let altered = FramePlan {
+            entries: worldrunner_render_post::FrameEntries::Declared(&passes),
+            ..*plan
+        };
+        return chain.encode_frozen(device, encoder, &altered, features);
+    }
     chain.encode_frozen(device, encoder, plan, features)
 }

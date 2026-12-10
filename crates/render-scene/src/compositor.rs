@@ -52,6 +52,7 @@ mod paired_pre_layout;
 #[cfg(feature = "test-support")]
 mod paired_pre_state;
 pub(crate) mod pass_plan;
+pub(crate) use frame_input::ComposedFrameInput;
 pub use frame_input::FrameInput;
 pub use pass_plan::PassPlan;
 #[cfg(test)]
@@ -194,6 +195,7 @@ pub struct FrameRenderer {
     pub(crate) water: Option<crate::water::Water>,
     water_state: std::rc::Rc<std::cell::RefCell<crate::water::WaterState>>,
     pub(crate) snapshots: Option<[crate::water::snapshots::Snapshots; 3]>,
+    configured_mesh_alpha: Option<bool>,
     snapshot_ready: std::rc::Rc<std::cell::RefCell<[crate::water::planning::SnapshotRequest; 3]>>,
     frame_slot: usize,
     clear_color: wgpu::Color,
@@ -213,7 +215,7 @@ pub struct FrameRenderer {
     ssao_requested: Option<worldrunner_render_plan::SceneSsao>,
     ssr_requested: Option<worldrunner_render_plan::SceneSsr>,
     /// The stock plans of this renderer and the ones it replaces on reconfiguration.
-    plan_cache: std::rc::Rc<std::cell::RefCell<stock_plan::PlanCache>>,
+    plan_cache: std::cell::RefCell<stock_plan::PlanCache>,
     /// What the game inventory installed on this generation.
     game: game::Installed,
     /// The camera of the frame being encoded, which the game's features read.
@@ -300,7 +302,7 @@ impl FrameRenderer {
             ssr: None,
             ssao_requested: parts.ssao_requested,
             ssr_requested: parts.ssr_requested,
-            plan_cache: std::rc::Rc::default(),
+            plan_cache: std::cell::RefCell::default(),
             game: game::Installed::default(),
             game_camera: FrameCameraHandle::default(),
             game_terrain: FrameTerrainHandle::default(),
@@ -308,6 +310,7 @@ impl FrameRenderer {
             water: None,
             water_state: std::rc::Rc::default(),
             snapshots: None,
+            configured_mesh_alpha: None,
             snapshot_ready: std::rc::Rc::default(),
             frame_slot: 0,
             clear_color: wgpu::Color::BLACK,
@@ -609,30 +612,45 @@ impl FrameRenderer {
         frame: &crate::frame::FrameUniform,
         shadow: Option<&wgpu::BindGroup>,
         encoder: &wgpu::CommandEncoder,
-        depth: crate::renderer::depth::DepthMode,
+        routing: &pass_plan::OpaqueRouting<'_>,
     ) -> Result<(), FrameError> {
         if let Some(water) = self.stock_water() {
             crate::water::surface::validate_inputs(water)?;
         }
         self.publish_snapshots(encoder, crate::water::planning::SnapshotRequest::default());
-        let feature = self
+        let input = self
             .stock_water()
             .map(|water| {
-                water.feature(
-                    encoder,
-                    frame,
-                    self.elapsed_seconds,
-                    self.frame_slot,
-                    shadow,
-                    depth,
-                )
+                let source = routing.select()?.pass;
+                let depth = if source
+                    .depth
+                    .as_ref()
+                    .is_some_and(|depth| depth.format.has_stencil_aspect())
+                {
+                    crate::renderer::depth::DepthMode::Shared
+                } else {
+                    crate::renderer::depth::DepthMode::Independent
+                };
+                let feature = water
+                    .feature(
+                        encoder,
+                        frame,
+                        self.elapsed_seconds,
+                        self.frame_slot,
+                        shadow,
+                        depth,
+                    )
+                    .map_err(|error| FrameError::FeaturePreparation {
+                        feature: "water",
+                        reason: error.to_string(),
+                    })?;
+                Ok::<_, FrameError>(crate::water::WaterInput {
+                    opaque: source.entry(),
+                    feature,
+                })
             })
-            .transpose()
-            .map_err(|error| FrameError::FeaturePreparation {
-                feature: "water",
-                reason: error.to_string(),
-            })?;
-        self.water_state.borrow_mut().feature = feature;
+            .transpose()?;
+        self.water_state.borrow_mut().input = input;
         Ok(())
     }
     fn encode_composed_frame(
@@ -642,11 +660,11 @@ impl FrameRenderer {
         plan: PassPlan<'_>,
         program: Option<&worldrunner_render_program::offscreen::AdmittedOffscreen>,
         features: &mut [BorrowedFeature<'_>],
-        input: &FrameInput<'_>,
+        input: &ComposedFrameInput<'_>,
     ) -> Result<(), FrameError> {
         let config = self.targets().config();
-        let frame = &input.uniform;
-        let shadow = input.shadow;
+        let frame = &input.frame.uniform;
+        let shadow = input.frame.shadow;
         self.game_camera
             .set(&FrameCamera::of(frame, self.frame_slot));
         self.validate_environment_conventions(frame.specular_convention)?;
@@ -656,17 +674,8 @@ impl FrameRenderer {
             .map_or(plan, depth_prefix::ListedPlan::as_plan);
         worldrunner_render_gpu::submission::Publications::for_encoder(encoder)?;
         self.publish_game_inputs();
-        let depth_mode = if passes
-            .iter()
-            .find(|pass| pass.slot == worldrunner_render_post::PassSlot::Opaque)
-            .and_then(|pass| pass.depth.as_ref())
-            .is_some_and(|depth| depth.format.has_stencil_aspect())
-        {
-            crate::renderer::depth::DepthMode::Shared
-        } else {
-            crate::renderer::depth::DepthMode::Independent
-        };
-        self.set_water_input(frame, shadow, encoder, depth_mode)?;
+        let opaque = pass_plan::OpaqueRouting::new(passes, input.mesh_alpha);
+        self.set_water_input(frame, shadow, encoder, &opaque)?;
         let declarations: Vec<_> = features
             .iter()
             .map(|feature| feature.declaration.clone())
@@ -677,6 +686,7 @@ impl FrameRenderer {
             slot: self.frame_slot,
             ssao: self.ssao.as_ref(),
             ssr: self.ssr.as_ref(),
+            raw: self.configured_mesh_alpha.is_none(),
             water: self.game.replaces.stock_water(self.water.as_ref()),
             velocity: self.chain.targets().velocity_texture().cloned(),
             ssao_requested: self.ssao_requested,
@@ -685,7 +695,7 @@ impl FrameRenderer {
             shadow: shadow.is_some(),
         };
         let authored = stock_plan::Authored {
-            passes,
+            opaque,
             views,
             features: &declarations,
         };

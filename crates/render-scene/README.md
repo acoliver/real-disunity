@@ -130,7 +130,7 @@ their bytes, so a clone can still be prepared and drawn. The conversion makes no
 claim about process memory: reclaiming memory needs every holder of the sources to
 drop them. Retained-host release, upload staging and material bind groups do not
 use this conversion yet.
-Opaque and alpha-masked materials, metallic-roughness lighting, exposure, and
+Opaque, alpha-masked and blended materials, metallic-roughness lighting, exposure, and
 explicit single-map and cascaded directional shadows are implemented. Each recorded
 frame retains the census entry for the shadow-map generation it uses: cancellation
 releases that hold, while submitted work keeps the generation counted until GPU
@@ -900,6 +900,9 @@ within a blend band. Single-box output can change when caster fitting extends
 depth, and projection changes do not promise byte-identical rendering. Normal
 bias remains in world metres.
 
+With depth fitting enabled, visible blended mesh bounds expand the fitted receiver range.
+This uses the camera selection independently of shadow casting and depth writing.
+
 ## Explicit HDR frame profile
 
 `FrameRenderer::hdr` compiles a fixed scene-exposure profile into the retained
@@ -911,14 +914,20 @@ camera depth attachment. Resizing builds colour, depth and output bindings befor
 replacing the live generation; a rejected extent leaves the old generation usable.
 
 Geometry retains unexposed linear radiance, including values above one. Output
-first resolves stored colour samples, then applies the scene contract's linear
-`exposure_micro / 1_000_000` multiplier. Component-wise Reinhard maps
-`x = max(radiance, 0) * exposure` to `x / (1 + x)`. `ToneMap::Filmic` applies
+uses the fixed-function hardware resolve for multisampled colour. Individual
+additive fragment outputs are bounded, but fixed-function additive blending can
+overflow the half-float attachment when it accumulates them. The renderer adds
+no per-sample saturation before resolve. If overflow survives the hardware
+resolve as positive infinity, a partially covered pixel can reach the same cap
+as a fully covered one. HDR post reads the resolved value (or the stored value
+at one sample), caps positive overflow there, and applies the scene contract's
+linear `exposure_micro / 1_000_000` multiplier. Component-wise Reinhard maps
+`x = clamp(radiance, 0, 65_504) * exposure` to `x / (1 + x)`. `ToneMap::Filmic` applies
 [the fitted ACES curve](../render-post/README.md#stock-hdr-effects)
 to the same exposed input. At this output boundary,
 negative radiance (including negative infinity) and NaN map to zero. Positive
-infinity, including half-float storage overflow, maps to the curve's limit of one.
-Zero exposure maps every radiance input to zero, including positive infinity.
+infinity and finite values above 65,504 read as 65,504 before bloom and exposure.
+Zero exposure maps all scene radiance to zero, including positive infinity. Bloom and vignette can still contribute to the output.
 WGSL does not guarantee that NaN and infinity survive texture loads or arithmetic.
 This policy is verified on Metal and the lavapipe Vulkan CI job, rather than guaranteed by the language.
 The final sRGB attachment performs the only output transfer conversion. No gamma
@@ -1164,9 +1173,16 @@ A caller outside the crate can draw its own passes around the stock scene and re
 
 Retaining or taking admitted offscreen work does not execute it. A `None` head in `encode_frame` records the stock draws without refreshing their offscreen inputs. Forward any returned work on the preparation encoder before the stock passes, or abandon the frame. The omission characterizations in `src/draw/tests/program_frame/offscreen/composition/omission.rs` cover both leaving work in the feature and taking it without forwarding; the parent test keeps the forwarded pixel, pass-order and single-submission control.
 
-A frame with screen-space metadata can also split off its depth and normal prepass. `FrameRenderer::stock_depth_prefix` takes a `PrefixScene` (the scene's `gpu` and the `pipelines` the suffix draws with) and returns a `StockDepthPrefix`; it refuses a renderer that has no metadata. It decides whether the colour draws write velocity before it plans, so a renderer under TAA lists the velocity target on its first frame as on any later one. `plan()` lists exactly the entries the prefix completes, `PassEntry::new(PassSlot::DepthNormalPrepass)` and `PassEntry::new(PassSlot::DepthPyramid(0))`, with their views. `encode` takes the same `PrefixScene` and a `PrefixContribution` (a `plan` and `features`), runs the prefix and appends the caller's own passes, views and features to it before the whole list is validated. A caller feature in a later entry reads the original device depth by declaring the prepass depth attachment of that plan, and reads the lit colour by declaring `scene color`; `PrepareContext::resource` gives it the views and `PrepareContext::completed_in_prefix` tells it which entries the prefix completed. `FeatureTarget::Depth` holds linear metres and is a different resource from the device depth.
+A frame with screen-space metadata can also split off its depth and normal prepass. The prefix prepares stock terrain and object silhouettes for metadata; the suffix prepares the lit colour, celestial and mesh blend pipelines. `FrameRenderer::stock_depth_prefix` takes a `PrefixScene` (the scene's `gpu` and the `pipelines` the suffix draws with) and returns a `StockDepthPrefix`; it refuses a renderer that has no metadata. It decides whether the colour draws write velocity before it plans, so a renderer under TAA lists the velocity target on its first frame as on any later one. `plan()` lists exactly the entries the prefix completes, `PassEntry::new(PassSlot::DepthNormalPrepass)` and `PassEntry::new(PassSlot::DepthPyramid(0))`, with their views. `encode` takes the same `PrefixScene` and a `PrefixContribution` (a `plan` and `features`), runs the prefix and appends the caller's own passes, views and features to it before the whole list is validated. A caller feature in a later entry reads the original device depth by declaring the prepass depth attachment of that plan, and reads the lit colour by declaring `scene color`; `PrepareContext::resource` gives it the views and `PrepareContext::completed_in_prefix` tells it which entries the prefix completed. `FeatureTarget::Depth` holds linear metres and is a different resource from the device depth.
 
 `FrameRenderer::capture_texture_keys` and `capture_effect_keys` give the write keys a capture needs when the prefix is submitted alone and the suffix prepared afterwards. When the game has a depth-prefix feature, the prefix also runs the game's passes after the prepass, so a host that submits a `StockDepthPrefix` in its own capture lists the keys `capture_effect_keys` returns for the game's targets in the prefix's write contract as well as the suffix's (see "Game passes after the depth prepass" below). A role stays a label: a read of an earlier resource must be declared and is checked like any other.
+For a stock scene suffix, call `FrameRenderer::capture_effect_keys_for_scene` with the same resident `SceneGpu` before beginning the capture.
+It includes the pre-alpha reflection depth write when stock mesh alpha and SSR need it.
+`capture_effect_keys` lists effect writes for suffixes without stock mesh alpha.
+Include `SceneGpu::instance_history_key` only in the colour suffix contract; the prefix and geometry uploads do not publish last-colour instance state.
+
+Stock frames use the resident placement summary to select alpha work.
+A blend material that no resident placement uses does not trigger material filtering, alpha shadow reads, or pre-alpha reflection planning.
 
 Caller attachment bindings include the current view's retained-content permission. Changing that permission on the same texture resolves the bindings again. A `Load` without an earlier producer requires `AttachmentView::with_retained_contents()` on the current frame's view; a previously cached retained view cannot authorize it. Refusal occurs before feature preparation or submission. The two permission transitions are covered in `src/compositor/frozen_tests/retained_permission.rs`.
 
@@ -1258,7 +1274,11 @@ A renderable colour target may carry a mip chain as well, which a game's passes 
 Tests: `tests/game_passes/render_mips.rs` (a two-layer, 4-mip R32Float target on a 16 by 16 extent whose layer 1 is built: one pass per mip reducing 2x2 blocks as the average or the minimum, every mip read back and compared with the CPU's values, a digest pass reading the whole chain, six frames over a persistent target that rewrite only some mips, three shadowed same-frame captures, and the refusals by name), `accounting.rs` (every mip charged, a format that cannot render refused) and the `targets_tests` unit module; the per-subresource frame checks are in render-post's `frame_mip_tests`.
 
 
-`GamePlace::AfterDepthPrepass` passes run after the depth/normal prepass (see below), `BeforeOpaque` passes immediately before Opaque, `AfterOpaque` before the contour IDs and opaque snapshots, `AfterOpaqueSnapshots` after the opaque snapshot passes and before the water and every other transparent pass, `AfterTransparent` before the reflection and screen-space tail, and `BeforePost` after every other pass of the frame (see "Drawing over the lit frame before post" below). The first game pass to write the frame colour or depth clears it; later game passes and Opaque load what was left, so stock objects compose with the game's output by depth. `PassTarget::of` also works for stock entries (`Opaque`, `DepthNormalPrepass`, `ShadowCasters(n)`) through `PassTarget::in_plan`.
+`GamePlace::AfterDepthPrepass` passes run after the depth/normal prepass (see below), `BeforeOpaque` passes immediately before Opaque, `AfterOpaque` before the contour IDs and opaque snapshots, `AfterOpaqueSnapshots` after the opaque snapshot passes and before the water and every other transparent pass, `AfterTransparent` before the late reflection and screen-space tail, and `BeforePost` after every other pass of the frame (see "Drawing over the lit frame before post" below). SSR reads final depth and resolves in `ScreenSpaceAfterTransparent` when the frame has no stock mesh alpha, including when a caller authors a `TransparentAlpha` entry. With stock mesh alpha, SSR reads `BeforeAlphaDepth` after water and resolves before the stock mesh blend pass. Stock water, snapshots and SSR use `Opaque#0` with stock mesh alpha, even when an auxiliary Opaque entry comes first in the authored list. Without stock mesh alpha they use the first authored Opaque entry. The screen-space metadata prepass checks the color extent of the same selected Opaque entry. Stock water always uses `TransparentWater#0`, and only SSR with stock mesh alpha requests `BeforeAlphaDepth`. Set `RendererConfiguration::mesh_alpha` to draw stock blended meshes, including in fitted captures. With SSR enabled the configuration budget includes the pre-alpha depth snapshot. Encoding a stock blended scene without the capability returns `FrameError::MeshAlphaNotConfigured`. The first game pass to write the frame colour or depth clears it; later game passes and Opaque load what was left, so stock objects compose with the game's output by depth. `PassTarget::of` also works for stock entries (`Opaque`, `DepthNormalPrepass`, `ShadowCasters(n)`) through `PassTarget::in_plan`.
+
+The stock builder chooses the snapshot and blend order above.
+In a caller-authored frozen plan, the caller owns the order subject to the ordinary frame checks and one stock mesh alpha rule: a later pass cannot both read reflection radiance and write the colour target the stock alpha pass drew into.
+This applies to stock and caller passes and typed program operations, and returns `FrameError::UnsupportedEffect("late reflection resolve with stock mesh alpha")`.
 
 `GameBuild::shadows`, a `FrameShadowHandle`, lends the stock shadow cascades of the frame in flight. The shadowed route publishes them when the frame's cascades are final (after any same-frame depth fit and refresh, before the ordinary features prepare), and only when the renderer has game features. `current()` returns `FrameShadows`: the cascade depth array view the stock casters wrote this frame, the comparison sampler the receivers use with it, and each cascade's `view_projection`, `split_distance` and `depth_bias`, with the selection rule, near distance, view-depth vector, blend, fade, normal bias and shadow strength the stock receivers apply, all from the receiver uniform the frame uploads. It refuses with `FrameInputError::OutsideFrame` when no frame is being prepared, and with `NotPrepared` when the frame in flight published nothing (an unshadowed route, shadows off, or a fit with no receivers); a later frame never receives an earlier frame's cascades. The view and sampler belong to the frame: read them in `prepare` and `draw`, never write through them and never keep them, because the next frame writes the same texture and a renderer replacement frees it. A game pass declares no read of the view: every game place whose feature may read the cascades runs after the shadow casters (except `AfterDepthPrepass`: a depth-prefix feature reads the lent terrain only; shadow, occlusion and environment inputs are `NotPrepared` there, see below), and `GamePassSpec::reading` refuses a stock resource such as `shadow depth` with `FrameError::AttachmentView`. Tests: `src/shadows/tests/game_shadows.rs` (including a scene that weakens the shadows to 0.8), `tests/game_passes/shadow_cascades.rs`.
 
@@ -1513,8 +1533,9 @@ writes only selected members, reusing their object programs, original instance
 ranges and skin streams. Its R8Uint target is cleared to zero and has the
 completed scene depth's sample count.
 Depth is loaded read-only, tested Equal and never written; the pass has no
-stencil ownership test, blending or integer alpha-to-coverage. Material alpha,
-fade, LOD, wind, skinning and relief visibility still participate. Fully hidden
+stencil ownership test, blending or integer alpha-to-coverage. Only opaque and masked material ranges write contour IDs, including each LOD
+transition half according to its own material. Mask alpha, fade, LOD, wind,
+skinning and relief visibility still participate. Fully hidden
 surfaces write no ID. Coplanar selected and unselected surfaces cannot be
 distinguished by depth alone.
 
@@ -1544,5 +1565,6 @@ read its submitted result in a later transaction.
 
 - `FrameRenderer::set_world_procedural_frame` selects a validated `WorldProceduralFrame` for camera-aware composition. `None` or an empty frame removes those draws.
   The existing `TransparentAlpha` stage blends into linear scene colour after opaque geometry and stock water, before postprocessing. It uses the primary opaque entry's scene colour and depth attachments and preserves scene alpha.
+  In the sorted stock frame, these draws follow nonreserved authored `TransparentAlpha` entries and precede the reserved stock mesh blend entry.
   `AlphaDepthTested` uses a hard less-equal test. `AlphaSoftOcclusion` samples read-only scene depth and keeps full vertex alpha in front of it, fading linearly to zero behind it over the supplied view-space distance in metres. Neither material writes depth or culls back faces.
   Raster positions follow the frame camera, including projection jitter. Multisampled frames read depth per sample. The draws do not supply per-object motion vectors.

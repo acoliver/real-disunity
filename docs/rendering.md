@@ -20,9 +20,9 @@ Contracts: [native sprites](../dev-docs/simulation/sprites.md), [2D textures and
 
 A `RenderScene` holds meshes, materials, textures, object placements, optional terrain and an optional lighting environment. Scene coordinates are right-handed and Z-up, authored in integer millimetres.
 
-- **Materials** are metallic-roughness, opaque or alpha-masked, with optional baked or vertex ambient occlusion, tint, wind animation and thin-surface transmission.
+- **Materials** are metallic-roughness, opaque, alpha-masked or blended, with optional baked or vertex ambient occlusion, tint, wind animation and thin-surface transmission.
 - **Meshes** can have several LOD levels with distance ceilings, and any level can be a camera-facing billboard card. Objects can be added, moved, hidden and removed every frame without re-uploading the scene.
-- **Terrain** is a rectangular heightfield with blended materials. Large terrains can stream adaptive material pages based on screen-space detail.
+- **Terrain** is a rectangular heightfield with material layers blended by terrain weights. This layer blending is separate from mesh alpha blending. Large terrains can stream adaptive material pages based on screen-space detail.
 - **Local lights** are point and spot sources with linear RGB radiance, finite range, and 32-bit receiver masks.
 - **Shadows** come from one directional light with one to four cascades, as fixed coverage boxes or camera-distance splits. Far cascades can refresh less often than the near one to save GPU time.
 - **Water** bodies are rectangles, basin heightfields or authored meshes, with refraction, absorption, animated or texture-driven normals and flow, and environment reflections.
@@ -31,17 +31,47 @@ A `RenderScene` holds meshes, materials, textures, object placements, optional t
 
 Contracts: [scene materials and water](../dev-docs/rendering/scene-materials.md), [terrain material pages](../dev-docs/rendering/terrain-pages.md), [atmosphere and fog](../dev-docs/rendering/atmosphere.md), and the [render-scene README](../crates/render-scene/README.md) for LOD, instance editing and shadows.
 
+### Blended meshes
+
+Use `SceneAlphaMode::Blend(SceneBlend::new(kind))` for translucent 3D meshes.
+The renderer blends in linear scene colour using the product of texture alpha and the material's alpha factor, clamped to [0, 1].
+Instance tint multiplies the base RGB per channel and does not change alpha. Zero RGB tint alone does not suppress an opt-in depth write.
+`Straight` and `Premultiplied` both composite over the destination; the latter multiplies the lit RGB by alpha in the shader, so both take straight-alpha textures.
+`Additive` adds the alpha-weighted light to the background and leaves destination alpha unchanged.
+Fog attenuates additive light without adding fog colour per layer.
+Scene validation refuses `SceneAlphaMode::Blend` on terrain surfaces with `SceneValidationError::TerrainBlendMaterial` and on celestial meshes with `SceneValidationError::CelestialBlendMaterial`.
+The fixed-function blend sum can overflow the half-float scene target.
+With MSAA, hardware resolves the scene colour without a per-sample cap.
+HDR post shaders cap positive overflow at 65,504 when they first read the resolved colour (or the stored colour at one sample), before using it for filtering, metering or temporal accumulation.
+The `QuarterTexelAfterAverage` Gaussian bloom reduction uses four additional texel loads per sample at the first reduction to check for overflow, even when none is present. The explicit-tap reduction caps the samples it already loads.
+Gaussian bloom uses half-float intermediates, which can still overflow with large tints or weights.
+
+The stock alpha pass draws after opaque and masked meshes, their snapshots, water, and the reflections of those surfaces.
+Reflections use depth captured before mesh alpha; the post-water depth available to later consumers includes opt-in mesh depth writes.
+Set `RendererConfiguration::mesh_alpha` before loading a scene with stock blended meshes.
+For a retained scene, use `SceneEffects::with_mesh_alpha(true)`; changing the setting rebuilds the configuration.
+A stock blended placement without the capability returns `FrameError::MeshAlphaNotConfigured`.
+When screen-space reflections are enabled, the configured capability costs three single-sample `R32Float` textures at the internal render extent, or 12 bytes per render pixel.
+The raw `FrameRenderer` is unbudgeted.
+A depth-writing blended surface writes depth and no velocity. Temporal anti-aliasing and temporal upscaling reproject with that surface’s depth and the motion of what is behind it. The SSR-only pre-alpha snapshot is resolved linear depth and does not preserve the device depth or MSAA sample identity that temporal motion selection needs.
+Blends use material ambient occlusion and compute shadow receiver gradients at their own surface.
+The shadow fit uses whole-mesh bounds, so a non-casting blended slot can widen the fit of a mesh with other shadow-casting slots.
+Each frame it sorts objects back to front by the camera-space depth of each transformed bounds centre, breaking ties by the retained object slot.
+Skinned blended meshes sort by their bind-pose bounds.
+Intersecting meshes and triangles within one mesh are not sorted individually.
+Blends test against the scene depth, do not enter the depth/normal prepass, and default to no forward depth write and no casting shadows.
+Set `SceneBlend::depth_write` or `SceneBlend::cast_shadows` to opt in; shadow casting uses solid geometric coverage and also requires an object that casts shadows.
+Use the material's existing `double_sided` setting when the surface must be visible from both sides.
+
 ### Local lights
 
 A lit `RenderScene` accepts up to 256 point and spot lights. Positions and ranges
 are authored in millimetres, and lighting is evaluated in metres. Local lights
-use the stock forward diffuse and GGX specular BRDF for opaque and alpha-masked
+use the stock forward diffuse and GGX specular BRDF for opaque, alpha-masked and blended
 meshes, including cards, skinned meshes and terrain. Each light scales its own
 specular lobe. Water, native 2D draws and custom shader programs do not receive
 these lights. Local lights cast no shadows. Foliage back-scattering and
-thin-surface transmission still use only the sun. Stock 3D materials are opaque
-or masked. The transparent slot schedules draws such as water and custom passes;
-there is no stock lit blended mesh path.
+thin-surface transmission still use only the sun.
 
 Light and receiver positions use absolute `f32` metres. Each authored light
 position component must lie within ±8,000,000 mm (8 km), where adjacent `f32`
@@ -89,7 +119,7 @@ A renderer is built with one frame profile. Every profile renders 16-bit float r
 - **SSAO**: hemisphere or spiral sampling with a depth-aware filter. It darkens ambient light only.
 - **Screen-space reflections** on opaque surfaces and water, blended with the environment reflection by confidence and roughness.
 
-Vignette, filmic tone curves, color grading beyond exposure, and sorted alpha-blended 3D geometry are not implemented. Requesting one fails with a typed error.
+`SceneHdrPost::grading` supports a linear color scale, per-channel display powers, and an optional vignette that tints and darkens the image. Omitting grading leaves the color unchanged by this stage. The legacy `ScenePostStage::Vignette` entry is rejected with `FrameError::UnsupportedEffect("post-processing")`.
 
 ### Choosing antialiasing
 

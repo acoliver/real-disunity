@@ -250,7 +250,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Keyboard, focus and resize events arrive in `RetainedDriver::event` as `RetainedEvent::Input`. Convert the keys you care about into `InputEvent`s and push them before calling `advance`. Call `RetainedEventHost::request_exit` to close the window. The tick's `dt` is the time the window took for the last frame; a replay that needs a fixed step uses its own constant in place of it, and `RetainedHost::request_capture` returns the presented frame as pixels in a `RetainedEvent::Capture`. For UI text, enable the `ui` feature, register a TrueType font in a `FontBook`, add `Canvas`, `RectTransform` and `Text` components, and append `extract_ui` output to the plan with `presentation::extraction::append_ui`.
+Keyboard, focus and resize events arrive in `RetainedDriver::event` as `RetainedEvent::Input`. Convert the keys you care about into `InputEvent`s and push them before calling `advance`. Call `RetainedEventHost::request_exit` to close the window. The tick's `dt` is the time the window took for the last frame; a replay that needs a fixed step uses its own constant in place of it.
+
+`RetainedHost::request_capture` schedules an ordinary capture for a retained generation. The outcome arrives in `RetainedEvent::Capture`. Ordinary captures can also run windowless, so a successful capture alone does not establish that a drawable was handed to the window system.
+
+For the first native drawable of a scene replacement, queue the replacement in `RetainedDriver::update`, read the new `host.accepted_generation()`, and call `host.request_first_presented_drawable(generation)` in that same update. Handle `RetainedEvent::FirstPresentedDrawable` for that generation. Successful completion returns the frame number and pixels after the presenting submission hands off the drawable. Handle a failure without substituting a capture of another frame. See the [scene-viewer capture contract](../crates/scene-viewer/README.md#first-native-drawable-readback) for details.
+
+For UI text, enable the `ui` feature, register a TrueType font in a `FontBook`, add `Canvas`, `RectTransform` and `Text` components, and append `extract_ui` output to the plan with `presentation::extraction::append_ui`.
 
 For a caller-owned immediate overlay without Canvas objects, see
 [Drawing an immediate overlay](immediate-ui.md). It builds a detached presentation
@@ -272,6 +278,23 @@ Without a map or packed emission lane, the colour glows across the entire surfac
 Use `material.without_emission_color()` to clear an existing override and restore
 albedo modulation by the map. Set an explicit black colour to suppress emission
 while keeping the map. Terrain and decals do not support emission colour.
+
+### Make a mesh translucent
+
+Set the material alpha mode and enable mesh alpha on the `SceneEffects` you supply to the scene:
+
+```rust
+use worldrunner::scene::plan::{SceneAlphaMode, SceneBlend, SceneBlendKind, SceneEffects};
+
+let glass_alpha = SceneAlphaMode::Blend(SceneBlend::new(SceneBlendKind::Straight));
+let effects = SceneEffects::with_mesh_alpha(effects, true);
+```
+
+Use `glass_alpha` for `SceneMaterialParts::alpha_mode` and call
+`material.with_alpha_factor(350_000)?` for 35 percent opacity with an opaque albedo texture.
+Set `SceneMaterialParts::double_sided` to see the pane from both sides.
+The stock compositor sorts blended objects again when the camera or their placements move.
+See [blended meshes](rendering.md#blended-meshes) for the depth, shadow and blend rules.
 
 ### Add or update local lights
 

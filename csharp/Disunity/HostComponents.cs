@@ -100,7 +100,19 @@ public static partial class DisunityHost
         value.gameObject = owner;
         NativeComponents.Add(handle, value);
         if (value is RectTransform rect) owner.Transform = rect;
+        AnnounceAttachment(value);
         return value;
+    }
+
+    // A Canvas and a CanvasGroup change the canvas state the scripts below an object see, so adding one
+    // (including one a RequireComponent adds) sends the message; scripts are attached by Attach instead.
+    private static void AnnounceAttachment(Component value)
+    {
+        switch (value)
+        {
+            case Canvas canvas: CanvasMessages.Hierarchy(canvas.gameObject); break;
+            case CanvasGroup group: CanvasMessages.Group(group); break;
+        }
     }
 
     private static void DispatchContact(MonoBehaviour script, DisunityCallback payload)

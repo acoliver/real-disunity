@@ -73,6 +73,7 @@ fn gpu_scalable_gather_application_ao_uses_receiver_and_consumed_metre_depths() 
     upload(&context, &target, &[0.0; 36]);
     let color = AttachmentView::new(ResourceRef::new("scene color"), &target).unwrap();
     let mut feature = ReflectionFeature {
+        before_alpha: false,
         water: None,
         ssr: &ssr,
         frame: frame(),

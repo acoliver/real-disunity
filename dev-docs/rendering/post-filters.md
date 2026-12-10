@@ -28,7 +28,11 @@ Levels are blurred from the coarsest to the finest. The horizontal pass convolve
 
 `f(x) = clamp(x * (2.51*x + 0.03) / (x * (2.43*x + 0.59) + 0.14), 0, 1)`.
 
-Bloom is composed into sanitized radiance before exposure multiplication and evaluation of the curve. Negative and NaN radiance map to zero. Positive infinity maps to one at positive exposure; zero exposure maps it to zero. This component-wise fit does not include the full ACES color-space transforms. The unclamped rational fit tends to `2.51/2.43`; the clamped display curve tends to one. `aces.rs` shares coefficients between the CPU reference and generated WGSL. Bloom extraction retains its existing unclamped fit.
+Before exposure, scene RGB channels above the finite half-float ceiling, including positive infinity, are capped at 65,504. Negative channels and NaN contribute zero scene radiance. Zero exposure removes the scene contribution. A positive exposure scales the capped value before curve evaluation, so positive infinity can produce a value below display white.
+
+Bloom is a separate contribution. Its extraction also caps positive scene overflow at 65,504 and discards negative and NaN inputs. The tone pass multiplies the filtered bloom by its intensity. The default component-wise path adds that contribution to sanitized scene radiance before exposure; a scene channel that still contains NaN or negative infinity after the overflow cap keeps its zero result in this path. `ToneMap::AcesFitted`, non-default grading, and percentile exposure output instead add bloom after scene exposure and before the linear grade and display curve.
+
+The component-wise `ToneMap::Filmic` fit does not include the full ACES color-space transforms. The unclamped rational fit tends to `2.51/2.43`; the clamped display curve tends to one. `aces.rs` shares coefficients between the CPU reference and generated WGSL. Tone-curve bloom extraction uses the unclamped fit.
 
 ## FXAA
 

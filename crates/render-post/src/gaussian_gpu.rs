@@ -107,6 +107,9 @@ impl<'a> GaussianPyramid<'a> {
             (true, false, false) => "gaussian_bright",
             (false, false, _) => "gaussian_downsample",
         };
+        if index == 0 {
+            constants.push(("SCENE_INPUT", 1.0));
+        }
         self.pass(Pass {
             entry,
             level: u32::try_from(index).unwrap(),

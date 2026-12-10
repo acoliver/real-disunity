@@ -266,6 +266,11 @@ impl HdrPost {
     ) -> Result<(), PostError> {
         crate::hdr_taa::upload_camera(&self.device, encoder, &self.camera[slot], camera)
     }
+    #[cfg(feature = "test-support")]
+    pub fn taa_depth_history(&self) -> Option<wgpu::Texture> {
+        self.taa_history.depth_texture()
+    }
+
     #[cfg(test)]
     pub fn taa_history_size(&self) -> Option<[u32; 2]> {
         self.taa_history.size()
@@ -377,7 +382,13 @@ impl HdrPost {
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("luminance histogram and adaptation"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("exposure.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(
+                concat!(
+                    include_str!("hdr_input.wgsl"),
+                    include_str!("exposure.wgsl")
+                )
+                .into(),
+            ),
         });
         let mut constants = exposure_constants(a).to_vec();
         constants.extend(crate::exposure_policy::constants(a));

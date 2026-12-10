@@ -19,7 +19,8 @@ use worldrunner_render_program::unity::synthetic::{
 use worldrunner_unity_serialized::shader_parameters::{ResourceKind, VariantParameters};
 use worldrunner_world_simulation::World;
 use worldrunner_world_simulation::graphics::{
-    MaterialId, OffscreenWork, RenderTextureId, ShaderSource, TargetRef, TextureRef,
+    MaterialEdit, MaterialId, OffscreenWork, PropertyValue, RenderTextureId, ShaderSource,
+    TargetRef, TextureRef,
 };
 
 use super::super::adapter::{OffscreenAdapter, Settling};
@@ -68,8 +69,10 @@ struct VOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>
     out.uv = uv;
     return out;
 }
+struct PairOut { @location(0) first: vec4<f32>, @location(1) second: vec4<f32> }
 @fragment fn fs_tint(in: VOut) -> @location(0) vec4<f32> { return material.tint; }
-@fragment fn fs_over(in: VOut) -> @location(0) vec4<f32> { return material.over; }";
+@fragment fn fs_over(in: VOut) -> @location(0) vec4<f32> { return material.over; }
+@fragment fn fs_pair(in: VOut) -> PairOut { return PairOut(material.tint, material.over); }";
 
 fn parameters() -> VariantParameters {
     VariantParameters {
@@ -123,6 +126,18 @@ fn synthetic(file: &str) -> SyntheticShader {
             blend.src = fixed(5.0);
             blend.dst = fixed(10.0);
             layers
+        }
+        "checked_writes" => {
+            let mut shader = no_cull(synthetic_shader(&[], &[pass("fs_tint"), pass("fs_pair")]));
+            for pass in &mut shader.shader.parsed.sub_shaders[0].passes {
+                let blend = &mut pass.state.blend[0];
+                blend.color_mask.property = Some("_ColorMask".into());
+                blend.src = fixed(5.0);
+                blend.dst = fixed(10.0);
+                blend.src_alpha = blend.src.clone();
+                blend.dst_alpha = blend.dst.clone();
+            }
+            shader
         }
         "sampled" => block::sampled_passes(),
         "ui_clip" => ui_frame::clip_rect::sampling_pass(),
@@ -354,7 +369,18 @@ pub(crate) fn admitted_compacted_draw_projection()
     let first = target(&mut world, ARGB32);
     let second = target(&mut world, ARGB32);
     let mismatched = super::support::render_texture(&mut world, [2 * SIDE, 2 * SIDE]);
-    let material = flat(&mut world, [1.0, 0.0, 0.0, 1.0]);
+    let material = material(
+        &mut world,
+        "checked_writes",
+        [1.0, 0.0, 0.0, 1.0],
+        [0.0, 0.0, 1.0, 1.0],
+    );
+    world
+        .edit_material(
+            material,
+            MaterialEdit::Property(PropertyValue::Float("_ColorMask".into(), 1.0)),
+        )
+        .unwrap();
     identity_view(&mut world);
     record(
         &mut world,
@@ -377,7 +403,7 @@ pub(crate) fn admitted_compacted_draw_projection()
             slice: -1,
         },
     );
-    draw_mesh(&mut world, MESH, Mat4::IDENTITY, material, 0, 0);
+    draw_mesh(&mut world, MESH, Mat4::IDENTITY, material, 0, -1);
     let mut host = host(PlayerKernels::new(directory.path()));
     let read = crate::TargetRead {
         frame: 41,

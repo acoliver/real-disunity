@@ -24,7 +24,18 @@ public sealed partial class Canvas : Behaviour
 
     internal unsafe void Write(DisunityCanvas value) =>
         DisunityHost.ThrowIfError(NativeBindings.disunity_canvas_write(DisunityHost.WorldHandle, Handle, &value));
-    private protected override bool EnabledState { get => Read().enabled == 1; set { var c = Read(); c.enabled = value ? 1u : 0u; Write(c); } }
+    private protected override bool EnabledState
+    {
+        get => Read().enabled == 1;
+        set
+        {
+            var c = Read();
+            var changed = c.enabled != (value ? 1u : 0u);
+            c.enabled = value ? 1u : 0u;
+            Write(c);
+            if (changed) Disunity.Hosting.CanvasMessages.Hierarchy(gameObject);
+        }
+    }
     public int sortingOrder { get => Read().sorting_order; set { var c = Read(); c.sorting_order = value; Write(c); } }
     /// <summary>The zero-based draw order of this canvas's root, or -1 when inactive.
     /// Graphics sharing a root are ordered by sorting and renderer depth.</summary>

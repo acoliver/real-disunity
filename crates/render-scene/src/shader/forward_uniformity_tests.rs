@@ -180,6 +180,9 @@ fn forward_card_rejection_precedes_auxiliary_and_lighting_without_late_derivativ
             "staged card shading is missing"
         );
         assert!(check(source, "scene_card_shade"));
+        for entry in ["fs_blend", "fs_relief_blend"] {
+            assert!(check(source, entry), "{entry}, shadowed={shadowed}");
+        }
         let stock = crate::shadows::capture_sources(shadowed);
         let crate::shader::ForwardSourceSet {
             object: reflection, ..

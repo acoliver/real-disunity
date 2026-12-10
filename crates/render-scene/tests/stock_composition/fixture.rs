@@ -68,10 +68,10 @@ pub fn effects_with(anti_alias: SceneAntiAlias) -> SceneEffects {
 
 /// One lit quad facing the camera.
 pub fn scene() -> RenderScene {
-    scene_with(effects())
+    scene_with(effects(), SceneAlphaMode::Opaque)
 }
 
-fn scene_with(effects: SceneEffects) -> RenderScene {
+pub(super) fn scene_with(effects: SceneEffects, alpha_mode: SceneAlphaMode) -> RenderScene {
     let half = 3_000;
     let corners = [
         ([-half, -half, 0], [0, 0]),
@@ -117,7 +117,7 @@ fn scene_with(effects: SceneEffects) -> RenderScene {
         self_illumination: None,
         roughness_micro: 1_000_000,
         metalness_micro: 0,
-        alpha_mode: SceneAlphaMode::Opaque,
+        alpha_mode,
         double_sided: false,
     })
     .unwrap();

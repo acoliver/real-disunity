@@ -274,7 +274,8 @@
     {"entry":"PresentationReadCacheTests.Run","arguments":""},
     {"entry":"PresentationBatchReadTests.Run","arguments":""},
     {"entry":"ComponentQueryTests.Run","arguments":""},
-    {"entry":"UiDestroyLifecycleTests.Run","arguments":""}
+    {"entry":"UiDestroyLifecycleTests.Run","arguments":""},
+    {"entry":"TextInputTests.Run","arguments":""}
   ],
   "cliForms": [
     {"arguments":["<library>"],"selects":"all fullRun tests in listed order","name":null},

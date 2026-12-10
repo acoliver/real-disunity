@@ -561,3 +561,26 @@ fn selected_display_refuses_before_saving_and_preserves_receipt_error_precedence
         assert!(script.take_display_evidence().is_none());
     }
 }
+
+#[test]
+fn window_text_and_ime_reach_the_host_alongside_pointer_and_focus() {
+    use worldrunner_world_simulation::TextInput;
+    let commit = RetainedInput::Text(TextInput::Commit("Roma 2".into()));
+    assert_eq!(
+        forwarded(&commit),
+        Some(InputAction::Text(TextInput::Commit("Roma 2".into()))),
+        "committed text is forwarded, so a save-name field can be typed into"
+    );
+    let preedit = RetainedInput::Text(TextInput::Preedit {
+        text: "ロ".into(),
+        cursor: Some((0, 3)),
+    });
+    assert!(matches!(
+        forwarded(&preedit),
+        Some(InputAction::Text(TextInput::Preedit { .. }))
+    ));
+    assert_eq!(
+        forwarded(&RetainedInput::Focused(false)),
+        Some(InputAction::Focus(false))
+    );
+}

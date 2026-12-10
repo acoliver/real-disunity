@@ -116,8 +116,12 @@ fn disunity_input_axis_read(world: u64, phase: u32, bytes: *const u8, length: u3
 fn disunity_input_axis_register(world: u64, id: u32, bytes: *const u8, length: u32, config: *const DisunityInputAxis) -> DisunityResult
 fn disunity_input_pointer_push(world: u64, num: u64, den: u64, kind: u32, code: u32, x: f64, y: f64) -> DisunityResult
 fn disunity_input_pointer_read(world: u64, phase: u32, button: u32, position: *mut f64, state: *mut u32, wheel: *mut f64) -> DisunityResult
+fn disunity_input_preedit_push(world: u64, num: u64, den: u64, text: *const u8, length: u32, cursor: *const u32) -> DisunityResult
+fn disunity_input_preedit_read(world: u64, phase: u32, output: *mut u8, capacity: u32, written: *mut u32) -> DisunityResult
 fn disunity_input_push(world: u64, num: u64, den: u64, kind: u32, code: u32, value: f32) -> DisunityResult
 fn disunity_input_read(world: u64, phase: u32, code: u32, keys: *mut u32, axis: *mut f32) -> DisunityResult
+fn disunity_input_text_push(world: u64, num: u64, den: u64, kind: u32, text: *const u8, length: u32) -> DisunityResult
+fn disunity_input_text_read(world: u64, phase: u32, output: *mut u8, capacity: u32, written: *mut u32) -> DisunityResult
 fn disunity_light2d_color(world: u64, handle: u64, r: f32, g: f32, b: f32, a: f32) -> DisunityResult
 fn disunity_light2d_layers(world: u64, handle: u64, layers: *const i32, count: u32) -> DisunityResult
 fn disunity_light2d_layers_read(world: u64, handle: u64, output: *mut i32, capacity: u32, written: *mut u32) -> DisunityResult

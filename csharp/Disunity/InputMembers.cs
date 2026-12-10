@@ -98,7 +98,10 @@ public static partial class Input
     public static Touch GetTouch(int index) =>
         throw new ArgumentOutOfRangeException(nameof(index), $"Touch {index} does not exist: the desktop host reports no touches");
 
-    public static string compositionString => "";
+    /// <summary>The text the window committed this frame, empty when none.</summary>
+    public static string inputString => Disunity.Hosting.DisunityHost.CommittedText();
+    /// <summary>The IME text being composed this frame, empty when none.</summary>
+    public static string compositionString => Disunity.Hosting.DisunityHost.CompositionText();
     public static IMECompositionMode imeCompositionMode { get; set; } = IMECompositionMode.Auto;
     public static Vector2 compositionCursorPos { get; set; }
 }

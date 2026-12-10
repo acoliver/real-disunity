@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use worldrunner_render_program::ids::{MaterialId, MeshId, RendererId};
 use worldrunner_render_program::runtime::RuntimeStats;
-use worldrunner_render_program::unity::offscreen::{BuildMetrics, MissingChannelDraws};
 use worldrunner_render_program::unity::offscreen::frame::OffscreenFrame;
+use worldrunner_render_program::unity::offscreen::{BuildMetrics, MissingChannelDraws};
 
 use super::camera::SHADER;
 use super::camera::{CAMERA, LEFT, halves, material, renderer};
@@ -558,9 +558,8 @@ fn warm_draws_reuse_sampler_resolutions_and_changing_inputs_resolve_fresh_ones()
     assert_eq!(after.merged, 0);
     assert_eq!(after.applied, 0);
 
-    // A mesh whose channel the shader reads is taken away while its draws are warm: the next
-    // build refuses and rolls every draw back, and the state stays sound for the frame that
-    // follows once the mesh is whole again.
+    // Removing a position channel skips only the affected camera draws. Restoring the mesh
+    // must restore those draws and their pixels.
     let mut bare = quad(0.5);
     bare.channels.retain(|channel| {
         channel.source != worldrunner_render_program::unity::synthetic::shaders::POSITION
@@ -596,11 +595,11 @@ fn warm_draws_reuse_sampler_resolutions_and_changing_inputs_resolve_fresh_ones()
         .set_mesh(&mut rig.runtime, MeshId(1), &quad(0.5))
         .unwrap();
     let rebuilt = sampler_work(&mut rig, &frame, usize::from(DRAW_COUNT));
-    assert!(rebuilt.merged > 0, "the frame rebuilt after the refusal");
+    assert!(rebuilt.merged > 0, "restored draws resolve sampler state");
     let recovered = rig.run(&frame, &read).unwrap();
     assert_eq!(
         recovered[0],
         fresh_sampler_reference(6, 7),
-        "the frame after refusal must match a fresh build"
+        "the frame with restored draws must match a fresh build"
     );
 }

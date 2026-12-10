@@ -5,6 +5,7 @@ SSR consumes the existing opaque color snapshot as linear HDR radiance, before t
 With stock mesh alpha, the reflection hierarchy reads the depth after water and before stock alpha.
 The stock builder takes the forward reflection metadata, snapshot sources and resolve target from `Opaque#0`, which shares its main colour and depth with stock alpha.
 Without stock mesh alpha, it takes them from the first authored Opaque entry.
+Only the stock SSR hierarchy, trace, mips and resolve move before alpha; caller reflection entries keep their regular forward positions after their late producers.
 Before beginning a split capture, call `FrameRenderer::capture_effect_keys_for_scene` with the suffix scene to include that snapshot in the suffix write contract.
 Same-frame fitted shadows use the same method.
 A frozen `ScreenSpaceAfterTransparent` entry that reads reflection radiance and writes scene colour must precede the stock mesh alpha entry when it is present.

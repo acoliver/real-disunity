@@ -1,6 +1,7 @@
 //! Transient world triangles in the forward frame's existing transparent-alpha slot.
 mod pipeline;
 
+use super::pass_plan::OpaqueRouting;
 use super::{ComposedFrameInput, FrameInput, FrameRenderer, PassPlan, PassTarget};
 use pipeline::{Pipelines, Signature};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
@@ -95,7 +96,7 @@ impl FrameRenderer {
         let Some(frame) = self.procedural.frame.clone() else {
             return self.encode_composed_frame(device, encoder, plan, program, features, input);
         };
-        let (pass, declaration) = schedule(plan.passes)?;
+        let (pass, declaration) = schedule(&OpaqueRouting::new(plan.passes, input.mesh_alpha))?;
         let mut draw = Feature {
             entry: pass.entry(),
             frame,
@@ -129,12 +130,10 @@ impl FrameRenderer {
 }
 
 fn schedule(
-    passes: &[PassDeclaration],
+    routing: &OpaqueRouting<'_>,
 ) -> Result<(PassDeclaration, FeatureDeclaration), FrameError> {
-    let opaque = passes
-        .iter()
-        .find(|pass| pass.slot == PassSlot::Opaque)
-        .ok_or(FrameError::MissingPass(PassEntry::new(PassSlot::Opaque)))?;
+    let opaque = routing.select()?.pass;
+    let passes = routing.passes;
     let slot = PassSlot::TransparentAlpha;
     let reserved = PassEntry::STOCK_MESH_ALPHA.occurrence();
     let occurrence = passes
@@ -304,11 +303,14 @@ mod tests {
         earlier.color = opaque.color.clone();
         earlier.color.as_mut().unwrap().load = AttachmentLoad::Load;
         let mut passes = vec![earlier, opaque];
-        let (pass, feature) = schedule(&passes).unwrap();
+        let (pass, feature) = schedule(&OpaqueRouting::new(&passes, None)).unwrap();
         let stock = PassEntry::STOCK_MESH_ALPHA;
         let mut with_stock = passes.clone();
-        with_stock.push(PassDeclaration::nth(stock.slot(), stock.occurrence()));
-        let (procedural, _) = schedule(&with_stock).unwrap();
+        let mut alpha = PassDeclaration::nth(stock.slot(), stock.occurrence());
+        alpha.color = pass.color.clone();
+        alpha.depth = pass.depth.clone();
+        with_stock.push(alpha);
+        let (procedural, _) = schedule(&OpaqueRouting::new(&with_stock, None)).unwrap();
         assert_eq!(procedural.entry(), pass.entry());
         with_stock.push(procedural);
         super::super::forward_order::forward_order(&mut with_stock);
@@ -316,7 +318,7 @@ mod tests {
         assert_eq!(with_stock[3].entry(), stock);
         with_stock.push(PassDeclaration::nth(stock.slot(), stock.occurrence() - 1));
         assert!(matches!(
-            schedule(&with_stock),
+            schedule(&OpaqueRouting::new(&with_stock, None)),
             Err(FrameError::UnsupportedEffect(
                 "no available transparent alpha occurrence"
             ))

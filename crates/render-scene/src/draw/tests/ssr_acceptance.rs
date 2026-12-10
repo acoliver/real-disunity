@@ -675,7 +675,7 @@ mod environment_intensity;
 mod fog_policy_tests;
 
 #[path = "ssr_blend.rs"]
-mod blend;
+pub(super) mod blend;
 
 #[test]
 fn scene_blend_alpha_one_covers_water_reflections() {

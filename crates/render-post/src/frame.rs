@@ -96,24 +96,25 @@ impl PassSlot {
             Self::TransparentWater => (13, 0),
             Self::TransparentWaterMask => (14, 0),
             Self::BeforeAlphaDepth => (14, 1),
-            Self::ReflectionResolve => (14, 5),
             Self::TransparentAlpha => (15, 0),
             Self::AfterWaterDepth => (16, 0),
             Self::Game(GamePlace::AfterTransparent) => (17, 0),
             Self::ReflectionDepthPyramid(level) => (18, level),
             Self::ReflectionTrace => (19, 0),
             Self::ReflectionMip(level) => (20, level),
-            Self::ScreenSpaceAfterTransparent => (21, 0),
+            Self::ReflectionResolve | Self::ScreenSpaceAfterTransparent => (21, 0),
             Self::Game(GamePlace::BeforePost) => (22, 0),
         }
     }
 
-    /// Role ordering used by the stock scene planner and its frozen alpha contract.
+    /// Role ordering used by the stock scene planner. The flag is for a planner-owned
+    /// reflection entry scheduled before mesh alpha, not every occurrence of the role.
     pub const fn forward_order(self, pre_alpha_reflections: bool) -> (u8, u32, u32) {
         match (pre_alpha_reflections, self) {
             (true, Self::ReflectionDepthPyramid(level)) => (14, 2, level),
             (true, Self::ReflectionTrace) => (14, 3, 0),
             (true, Self::ReflectionMip(level)) => (14, 4, level),
+            (true, Self::ReflectionResolve) => (14, 5, 0),
             _ => {
                 let (stage, layer) = self.forward_position();
                 (stage, layer, 0)

@@ -60,7 +60,7 @@ fn new_renderer(
         overlay: super::super::overlay::OverlayStage::default(),
         procedural: super::super::procedural::Stage::default(),
         output_format: settings.output_format,
-        plan_cache: std::rc::Rc::default(),
+        plan_cache: std::cell::RefCell::default(),
         game: crate::compositor::game::Installed::default(),
         game_camera: super::super::FrameCameraHandle::default(),
         game_terrain: super::super::FrameTerrainHandle::default(),

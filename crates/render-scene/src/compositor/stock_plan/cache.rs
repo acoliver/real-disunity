@@ -4,7 +4,7 @@
 //! frame. It is a function of its [`Key`] and nothing else, so it is built when the key first
 //! appears and reused while it holds. A binding table is the checked views the schedule's
 //! attachments select. It is a function of the allocations the frame is bound to, so each
-//! schedule keeps the tables it has been resolved to, selected by [`Identity`].
+//! schedule keeps the tables it has been resolved to in this generation, selected by [`Identity`].
 use super::shape::{Identity, Shape};
 use std::rc::Rc;
 use worldrunner_render_post::{AttachmentView, FeatureDeclaration, PassDeclaration, ResourceRef};
@@ -93,7 +93,7 @@ pub struct StockPlanStatistics {
 }
 
 /// The counters of a [`PlanCache`], kept apart from its slot lists so both can be borrowed.
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub(super) struct Counters {
     statistics: StockPlanStatistics,
     serial: u64,
@@ -118,7 +118,7 @@ impl Counters {
     }
 }
 
-/// The cache of a renderer, shared with the renderer that replaces it on reconfiguration.
+/// The cache of one renderer generation.
 #[derive(Default)]
 pub(crate) struct PlanCache {
     pub(super) frames: Slots<super::LogicalSchedule>,
@@ -127,8 +127,34 @@ pub(crate) struct PlanCache {
 }
 
 impl PlanCache {
+    /// Carries the logical plans and counters across replacement. Binding tables and their
+    /// texture-owning identities stay with the generation charged for the allocations.
+    pub(crate) fn next_generation(&self) -> Self {
+        Self {
+            frames: self.frames.schedules_only(),
+            prefixes: self.prefixes.schedules_only(),
+            counters: self.counters,
+        }
+    }
+
     pub(crate) const fn statistics(&self) -> StockPlanStatistics {
         self.counters.statistics
+    }
+}
+
+impl<T> Slots<T> {
+    fn schedules_only(&self) -> Self {
+        Self {
+            entries: self
+                .entries
+                .iter()
+                .map(|entry| Entry {
+                    key: entry.key.clone(),
+                    schedule: entry.schedule.clone(),
+                    bindings: Vec::new(),
+                })
+                .collect(),
+        }
     }
 }
 
@@ -198,5 +224,31 @@ impl<T: PartialEq> Slots<T> {
         );
         self.entries.truncate(SCHEDULES);
         (schedule, views)
+    }
+}
+
+#[cfg(test)]
+impl PlanCache {
+    /// Observes the lifetime of the resolved table that owns an attachment for `texture`
+    /// without taking another strong reference to the table or the texture.
+    fn observe_binding(&self, texture: &wgpu::Texture) -> std::rc::Weak<Vec<AttachmentView>> {
+        let binding = self
+            .frames
+            .entries
+            .iter()
+            .flat_map(|entry| &entry.bindings)
+            .find(|binding| binding.views.iter().any(|view| view.texture() == texture))
+            .expect("warmed binding owns the snapshot texture");
+        Rc::downgrade(&binding.views)
+    }
+}
+
+#[cfg(test)]
+impl super::super::FrameRenderer {
+    pub(crate) fn observe_stock_binding(
+        &self,
+        texture: &wgpu::Texture,
+    ) -> std::rc::Weak<Vec<AttachmentView>> {
+        self.plan_cache.borrow().observe_binding(texture)
     }
 }

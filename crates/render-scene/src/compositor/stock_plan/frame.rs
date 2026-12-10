@@ -322,6 +322,9 @@ fn derive<'s>(
         .map(|screen| screen.schedule(&mut passes, &mut views))
         .transpose()?;
     let reflection = environment.reflection(&views, &authored.opaque)?;
+    let pre_alpha = reflection
+        .as_ref()
+        .is_some_and(ReflectionFeature::before_alpha);
     let mut reflection_declaration = reflection
         .as_ref()
         .map(|reflection| {
@@ -344,9 +347,7 @@ fn derive<'s>(
         SnapshotState {
             banks: snapshots,
             overlay_depth: environment.overlay_depth,
-            before_alpha: reflection
-                .as_ref()
-                .is_some_and(ReflectionFeature::before_alpha),
+            before_alpha: pre_alpha,
             opaque: &authored.opaque,
         },
         SnapshotFrame {
@@ -386,7 +387,10 @@ fn derive<'s>(
         ],
         &passes,
     );
-    forward_order::forward_order(&mut passes);
+    forward_order::with_pre_alpha_reflections(
+        &mut passes,
+        reflection_declaration.as_ref().filter(|_| pre_alpha),
+    );
     reconcile_loads(&mut passes);
     Ok(Derived {
         schedule: LogicalSchedule {

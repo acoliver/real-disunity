@@ -5,6 +5,7 @@ use worldrunner_render_post::{AttachmentView, FrameConfig, Readback, ResourceRef
 
 mod msaa_overflow;
 mod procedural;
+mod surface_readback;
 
 fn render_linear(context: &GpuContext, scene: &RenderScene, samples: u32) -> FrameRenderer {
     let mut renderer = FrameRenderer::hdr(

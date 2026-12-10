@@ -75,7 +75,7 @@ impl EnvironmentBindings {
 }
 
 pub(super) struct FrameContinuity {
-    plan_cache: Rc<RefCell<crate::compositor::stock_plan::PlanCache>>,
+    plan_cache: RefCell<crate::compositor::stock_plan::PlanCache>,
     post_time: Rc<Cell<f32>>,
     exposure_reset: Rc<Cell<bool>>,
     elapsed: f32,
@@ -90,7 +90,7 @@ pub(super) struct FrameContinuity {
 impl FrameContinuity {
     pub(super) fn from_renderer(previous: &FrameRenderer) -> Self {
         Self {
-            plan_cache: previous.plan_cache.clone(),
+            plan_cache: RefCell::new(previous.plan_cache.borrow().next_generation()),
             post_time: previous.post_time.clone(),
             exposure_reset: previous.exposure_reset.clone(),
             elapsed: previous.elapsed_seconds,

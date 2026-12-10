@@ -6,7 +6,7 @@
 //! given; nothing downstream sorts.
 #[cfg(test)]
 use worldrunner_render_post::GamePlace;
-use worldrunner_render_post::{PassDeclaration, PassSlot};
+use worldrunner_render_post::{FeatureDeclaration, PassDeclaration, PassSlot};
 
 /// Where a role sits in the forward frame, as `(stage, layer)`.
 ///
@@ -44,10 +44,24 @@ pub(crate) const fn forward_position(slot: PassSlot) -> (u8, u32) {
 /// Puts the collected passes of one forward frame into execution order. Entries of the same
 /// role keep their occurrence order.
 pub(super) fn forward_order(passes: &mut [PassDeclaration]) {
-    let pre_alpha = passes
-        .iter()
-        .any(|pass| pass.slot == PassSlot::ReflectionResolve);
-    passes.sort_by_key(|pass| (pass.slot.forward_order(pre_alpha), pass.occurrence));
+    with_pre_alpha_reflections(passes, None);
+}
+
+/// The SSR planner supplies the entries it owns when composing before mesh alpha. Other
+/// occurrences of the same roles keep their regular forward positions.
+pub(super) fn with_pre_alpha_reflections(
+    passes: &mut [PassDeclaration],
+    early: Option<&FeatureDeclaration>,
+) {
+    passes.sort_by_key(|pass| {
+        let pre_alpha = early.is_some_and(|stock| {
+            stock
+                .passes
+                .iter()
+                .any(|stock| stock.entry() == pass.entry())
+        });
+        (pass.slot.forward_order(pre_alpha), pass.occurrence)
+    });
 }
 
 #[cfg(test)]
@@ -179,9 +193,17 @@ mod tests {
             Game(GamePlace::AfterTransparent),
             ScreenSpaceAfterTransparent,
         ];
-        let mut reversed = expected;
-        reversed.reverse();
-        assert_eq!(ordered(&reversed), expected);
+        let reflection = reflection_declaration(expected[2..6].iter().copied());
+        let mut passes: Vec<_> = expected
+            .iter()
+            .rev()
+            .map(|&slot| PassDeclaration::new(slot))
+            .collect();
+        with_pre_alpha_reflections(&mut passes, Some(&reflection));
+        assert_eq!(
+            passes.iter().map(|pass| pass.slot).collect::<Vec<_>>(),
+            expected
+        );
     }
 
     #[test]
@@ -409,6 +431,56 @@ mod tests {
                 PassEntry::nth(PassSlot::ContourIds, 1),
                 PassEntry::new(PassSlot::AfterOpaqueSnapshot),
             ]
+        );
+    }
+
+    fn reflection_declaration(slots: impl IntoIterator<Item = PassSlot>) -> FeatureDeclaration {
+        FeatureDeclaration {
+            passes: slots
+                .into_iter()
+                .map(worldrunner_render_post::FeaturePass::new)
+                .collect(),
+            effects: vec!["SSR"],
+        }
+    }
+
+    #[test]
+    fn stock_ssr_orders_early_without_moving_a_caller_late_reflection_trace() {
+        use PassSlot::*;
+        use worldrunner_render_post::PassEntry;
+        let stock = PassEntry::new;
+        let caller_trace = PassEntry::nth(ReflectionTrace, 7);
+        let caller_mip = stock(ReflectionMip(2));
+        let caller_resolve = PassEntry::nth(ReflectionResolve, 7);
+        let caller_depth = PassEntry::nth(ReflectionDepthPyramid(0), 7);
+        let late_producer = stock(Game(GamePlace::AfterTransparent));
+        let late_depth = stock(AfterWaterDepth);
+        let alpha = PassEntry::STOCK_MESH_ALPHA;
+        let expected = [
+            stock(Opaque),
+            stock(BeforeAlphaDepth),
+            stock(ReflectionDepthPyramid(0)),
+            stock(ReflectionTrace),
+            stock(ReflectionMip(1)),
+            stock(ReflectionResolve),
+            alpha,
+            late_depth,
+            late_producer,
+            caller_depth,
+            caller_trace,
+            caller_mip,
+            caller_resolve,
+        ];
+        let mut baked: Vec<_> = expected
+            .iter()
+            .rev()
+            .map(|entry| PassDeclaration::nth(entry.slot(), entry.occurrence()))
+            .collect();
+        let reflection = reflection_declaration(expected[2..6].iter().map(|entry| entry.slot()));
+        with_pre_alpha_reflections(&mut baked, Some(&reflection));
+        assert_eq!(
+            baked.iter().map(PassDeclaration::entry).collect::<Vec<_>>(),
+            expected
         );
     }
 }

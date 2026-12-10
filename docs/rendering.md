@@ -34,7 +34,8 @@ Contracts: [scene materials and water](../dev-docs/rendering/scene-materials.md)
 ### Blended meshes
 
 Use `SceneAlphaMode::Blend(SceneBlend::new(kind))` for translucent 3D meshes.
-The renderer combines texture alpha with the material's alpha factor and blends in linear scene colour.
+The renderer blends in linear scene colour using the product of texture alpha and the material's alpha factor, clamped to [0, 1].
+Instance tint multiplies the base RGB per channel and does not change alpha. Zero RGB tint alone does not suppress an opt-in depth write.
 `Straight` and `Premultiplied` both composite over the destination; the latter multiplies the lit RGB by alpha in the shader, so both take straight-alpha textures.
 `Additive` adds the alpha-weighted light to the background and leaves destination alpha unchanged.
 Fog attenuates additive light without adding fog colour per layer.

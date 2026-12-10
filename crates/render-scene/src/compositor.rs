@@ -215,7 +215,7 @@ pub struct FrameRenderer {
     ssao_requested: Option<worldrunner_render_plan::SceneSsao>,
     ssr_requested: Option<worldrunner_render_plan::SceneSsr>,
     /// The stock plans of this renderer and the ones it replaces on reconfiguration.
-    plan_cache: std::rc::Rc<std::cell::RefCell<stock_plan::PlanCache>>,
+    plan_cache: std::cell::RefCell<stock_plan::PlanCache>,
     /// What the game inventory installed on this generation.
     game: game::Installed,
     /// The camera of the frame being encoded, which the game's features read.
@@ -302,7 +302,7 @@ impl FrameRenderer {
             ssr: None,
             ssao_requested: parts.ssao_requested,
             ssr_requested: parts.ssr_requested,
-            plan_cache: std::rc::Rc::default(),
+            plan_cache: std::cell::RefCell::default(),
             game: game::Installed::default(),
             game_camera: FrameCameraHandle::default(),
             game_terrain: FrameTerrainHandle::default(),

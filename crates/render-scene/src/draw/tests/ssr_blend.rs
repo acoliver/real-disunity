@@ -355,7 +355,7 @@ fn encode_with_auxiliary_opaque(
     let device = context.device();
     renderer.set_reflection_environment(device, maps).unwrap();
     let mut views = Vec::new();
-    let (auxiliary, declaration) = auxiliary_opaque(device, &mut views);
+    let (auxiliary, declaration) = auxiliary_opaque(device, [32; 2], &mut views);
     for &first in auxiliary_first {
         encode_auxiliary_frame(
             context,
@@ -396,7 +396,7 @@ fn composition_scene(
     (renderer, pipelines, gpu)
 }
 
-fn encode_auxiliary_frame(
+pub(in crate::draw::tests) fn encode_auxiliary_frame(
     context: &GpuContext,
     renderer: &mut FrameRenderer,
     scene: PrefixScene<'_>,
@@ -475,8 +475,9 @@ fn encode_auxiliary_frame(
     encoder.finish().submit().unwrap().index().unwrap();
 }
 
-fn auxiliary_opaque(
+pub(in crate::draw::tests) fn auxiliary_opaque(
     device: &wgpu::Device,
+    size: [u32; 2],
     views: &mut Vec<AttachmentView>,
 ) -> (
     worldrunner_render_post::PassDeclaration,
@@ -484,7 +485,7 @@ fn auxiliary_opaque(
 ) {
     use worldrunner_render_post::{FeatureDeclaration, FeaturePass, PassDeclaration, PassSlot};
     let view = |name, format| {
-        let texture = crate::ssao::passes::texture(device, [32, 32], format);
+        let texture = crate::ssao::passes::texture(device, size, format);
         AttachmentView::new(ResourceRef::new(name), &texture).unwrap()
     };
     let color = view("auxiliary opaque color", TextureFormat::Rgba16Float);

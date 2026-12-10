@@ -50,6 +50,8 @@ cargo xtask ci-cpu
 
 In the viewer, drag with the left mouse button to orbit, use the wheel to zoom, press R to reset and Escape to quit. [Getting started](docs/getting-started.md) lists the other viewer options and the remaining test commands.
 
+A retained Rust driver can [read back the first native drawable of a queued scene generation](crates/scene-viewer/README.md#first-native-drawable-readback).
+
 ## Architecture
 
 Each responsibility has exactly one owner. A game written in Rust and a game written in C# drive the same native world, and both are drawn by the same renderer.

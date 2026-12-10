@@ -595,7 +595,7 @@ exposes the effective settings from the first driver update.
 bundle and queues it in one preparation slot. Read `accepted_generation()` after
 success to identify the request. The scene, camera and pass inventory do not change at
 admission. Earlier edits run first. Only UI edits without scene dependencies can queue
-behind a pending replacement. Other edits and captures of the unresolved replacement
+behind a pending replacement. Other edits and ordinary captures of the unresolved replacement
 or UI behind it return `PendingScene`. A rejected generation never becomes capturable.
 
 `RetainedEvent::SceneReplacement` reports the terminal outcome before the next driver
@@ -609,6 +609,28 @@ has unfinished capture samples. Readbacks already submitted can complete after p
 The presentation budget covers the overlapping live, staged and retiring allocations.
 A replacement starts with fresh game targets and render history, preserves the published
 UI overlay, and withdraws the offered `GameScreen`. The replacement camera starts with a cut.
+
+### First native drawable readback
+
+In `RetainedDriver::update`, queue the replacement, read `host.accepted_generation()`,
+and call `host.request_first_presented_drawable(generation)` before returning. The
+request arms that exact queued generation, including a replacement still preparing.
+The host allows one outstanding request through submission and pixel mapping.
+
+`RetainedEvent::FirstPresentedDrawable` returns the requested generation and an
+outcome. On success, `frame` uses the ordinary frame statistics sequence and `image`
+contains tightly packed, top-row-first RGBA bytes from the native drawable. The copy
+comes from the final output in the same submission that presents it. The result waits
+for the submission lane to hand off the drawable and for the buffer map to complete.
+This establishes the window system handoff. It does not establish physical scanout.
+
+A refused generation, an attempt that draws offscreen, an unsupported surface
+texture, a submission or map error, and shutdown end the request. The host never
+substitutes an offscreen image or retries on a different frame. If the device is
+lost after the presenting submission hands off the drawable, the pending readback
+reports `Failed(Mapping)` before `RetainedEvent::Shutdown`. The desktop run still
+returns the GPU error. Ordinary captures remain available through
+`RetainedHost::request_capture`.
 
 ## Drawing while the window is occluded
 

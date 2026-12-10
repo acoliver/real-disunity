@@ -19,7 +19,7 @@ use worldrunner_render_program::unity::synthetic::{
 use worldrunner_unity_serialized::shader_parameters::{ResourceKind, VariantParameters};
 use worldrunner_world_simulation::World;
 use worldrunner_world_simulation::graphics::{
-    MaterialId, OffscreenWork, RenderTextureId, ShaderSource, TargetRef,
+    MaterialId, OffscreenWork, RenderTextureId, ShaderSource, TargetRef, TextureRef,
 };
 
 use super::super::adapter::{OffscreenAdapter, Settling};
@@ -353,9 +353,20 @@ pub(crate) fn admitted_compacted_draw_projection()
     let mut world = world();
     let first = target(&mut world, ARGB32);
     let second = target(&mut world, ARGB32);
+    let mismatched = super::support::render_texture(&mut world, [2 * SIDE, 2 * SIDE]);
     let material = flat(&mut world, [1.0, 0.0, 0.0, 1.0]);
     identity_view(&mut world);
-    draw_mesh(&mut world, OTHER_MESH, Mat4::IDENTITY, material, 0, 0);
+    record(
+        &mut world,
+        OffscreenWork::CopyTexture {
+            source: TextureRef::Render(first),
+            source_element: 0,
+            source_mip: 0,
+            target: TargetRef::Render(mismatched),
+            target_element: 0,
+            target_mip: 0,
+        },
+    );
     record(
         &mut world,
         OffscreenWork::SetRenderTarget {
@@ -378,10 +389,13 @@ pub(crate) fn admitted_compacted_draw_projection()
     let mut frame = host
         .frame((&snapshot).into(), &meshes, Settling::Wait, &[read])
         .unwrap();
-    let mut context = frame.report.raster_origin.take().unwrap();
-    assert_eq!(context.ordinals.len(), 1);
-    // The leading missing-mesh draw is refused before admission, so the remaining draw is R1.
-    context.ordinals[0] = 1;
+    assert_eq!(frame.report.phases.refusals, 1);
+    assert_eq!(
+        frame.report.failures.get("record:CopyTexture:CopyMismatch"),
+        Some(&1)
+    );
+    let context = frame.report.raster_origin.take().unwrap();
+    assert_eq!(context.ordinals, [1]);
     let operations = frame.built.take().unwrap().operations;
     let runtime = host.runtime_mut();
     let (device, authority) = (runtime.device().clone(), runtime.authority().clone());

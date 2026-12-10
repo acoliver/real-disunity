@@ -1,7 +1,7 @@
 use super::{OriginContext, RasterSlot, report_lines};
 
 #[test]
-fn admitted_compacted_draw_reports_real_checked_view_and_original_record() {
+fn admitted_compacted_draw_reports_real_two_color_views_and_original_record() {
     let (lines, textures) =
         crate::offscreen::tests::draw_mesh::admitted_compacted_draw_projection();
     assert_eq!(lines.len(), 2, "{lines:?}");

@@ -375,6 +375,17 @@ fn emission_color_is_optional_and_can_be_set_without_a_map() {
 }
 
 #[test]
+fn clearing_emission_color_restores_the_original_material() {
+    let scene = scene_with(vec![], None).unwrap();
+    let original = scene.resources().materials()[0];
+    let black = original.with_emission_color(crate::SceneEmissionColor::new([0; 3]).unwrap());
+    assert_eq!(black.emission_color().unwrap().channels(), [0; 3]);
+    let cleared = black.without_emission_color();
+    assert_eq!(cleared.emission_color(), None);
+    assert_eq!(cleared, original);
+}
+
+#[test]
 fn emission_color_checks_each_channel_against_its_hdr_bound() {
     for channel in 0..3 {
         let mut rgb = [0; 3];

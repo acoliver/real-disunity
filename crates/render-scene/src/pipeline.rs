@@ -181,13 +181,14 @@ pub struct MaterialUniform {
     pub roughness_micro: u32,
     /// Metalness multiplier applied to the sampled map, in micro units.
     pub metalness_micro: u32,
-    /// Which optional texture channels and emission colour this material supplies.
+    /// Which optional texture channels this material supplies.
     ///
     /// The shader cannot ask whether a binding is real, and an unbound slot
     /// samples as opaque black: an absent ambient-occlusion map would darken
     /// the surface to nothing rather than leave it unoccluded. So presence is
     /// stated here instead of inferred there.
     pub texture_flags: u32,
+    /// Independent emission colour and the sole source of the encoded presence bit.
     pub emission_color: Option<worldrunner_render_plan::SceneEmissionColor>,
     /// Optional scene material inputs encoded after the stock uniform prefix.
     pub features: Option<worldrunner_render_plan::SceneMaterialFeatures>,
@@ -253,7 +254,7 @@ impl MaterialUniform {
         bytes[0..4].copy_from_slice(&alpha_cutoff.to_le_bytes());
         bytes[4..8].copy_from_slice(&roughness.to_le_bytes());
         bytes[8..12].copy_from_slice(&metalness.to_le_bytes());
-        let mut flags = self.texture_flags;
+        let mut flags = self.texture_flags & !shader::FLAG_EMISSION_COLOR;
         if let Some(color) = self.emission_color {
             flags |= shader::FLAG_EMISSION_COLOR;
             for (slot, channel) in bytes[500..512].chunks_exact_mut(4).zip(color.channels()) {

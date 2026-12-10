@@ -78,17 +78,21 @@ fn stock_emissive_strength_reports_only_the_clamped_effective_channel() {
     }
 }
 
-#[test]
-fn representable_strength_keeps_the_separate_emissive_texture_loss() {
-    let asset = load_glb(
+fn textured_emissive_asset(strength: u32) -> GltfAsset {
+    load_glb(
         &textured(&json!({
             "emissiveFactor": [0.8, 0.25, 0.0],
             "emissiveTexture": { "index": 0 },
-            "extensions": { "KHR_materials_emissive_strength": { "emissiveStrength": 2 } }
+            "extensions": { "KHR_materials_emissive_strength": { "emissiveStrength": strength } }
         })),
         GltfOptions::default(),
     )
-    .unwrap();
+    .unwrap()
+}
+
+#[test]
+fn representable_strength_keeps_the_separate_emissive_texture_loss() {
+    let asset = textured_emissive_asset(2);
     assert_eq!(
         asset.stock_primitive(0, 0).unwrap_err().slot,
         "emissiveTexture"
@@ -111,5 +115,32 @@ fn representable_strength_keeps_the_separate_emissive_texture_loss() {
     assert_eq!(
         stock.emission_color().unwrap().channels(),
         [1_600_000, 500_000, 0]
+    );
+}
+
+#[test]
+fn clipped_textured_emission_reports_both_losses() {
+    let asset = textured_emissive_asset(6);
+    let (_, primitive, raw) = asset.instances().next().unwrap();
+    let (_, stock, losses) = primitive
+        .clone()
+        .into_stock_with_losses(raw, asset.white_texture)
+        .unwrap();
+    assert_eq!(
+        losses,
+        [
+            StockLoss::ClampedEmission,
+            StockLoss::TexturedEmission {
+                slot: "emissiveTexture"
+            },
+        ]
+    );
+    assert_eq!(
+        stock.self_illumination(),
+        raw.emissive.map(|map| map.texture)
+    );
+    assert_eq!(
+        stock.emission_color().unwrap().channels(),
+        [4_000_000, 1_500_000, 0]
     );
 }

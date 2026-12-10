@@ -108,9 +108,11 @@ Each channel supports `0..=4_000_000` (0.0 to 4.0 linear); higher values return
 `SceneValidationError::RangeViolation` naming the emission colour channel.
 The colour multiplies the selected self-illumination sample in place of albedo.
 If no emission map or packed emission lane is available, the mask is one and the
-colour emits constantly without a texture. Without a colour, the sampled mask
-still multiplies albedo; no map means no emission. Terrain palette materials
-reject emission colour with `SceneValidationError::UnsupportedInput`.
+colour emits constantly without a texture. Call `material.without_emission_color()`
+to clear the override. An absent colour restores mask times albedo, with no emission
+if there is no mask. An explicit black override suppresses emission even under a
+nonzero mask. Terrain palette materials reject emission colour with
+`SceneValidationError::UnsupportedInput`.
 
 Packed impostors use `SceneImpostor::with_material_channels` independently of
 mesh sampling. Their default is R/G/G/R: roughness and metalness/translucency

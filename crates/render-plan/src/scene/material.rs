@@ -322,6 +322,14 @@ impl SceneMaterial {
         self
     }
 
+    /// Clears the independent emission colour, restoring albedo modulation by the mask.
+    /// Unlike an explicit black colour, this leaves masked self-illumination active.
+    #[must_use]
+    pub const fn without_emission_color(mut self) -> Self {
+        self.emission_color = None;
+        self
+    }
+
     /// Returns the independent emission colour, if set.
     pub const fn emission_color(&self) -> Option<SceneEmissionColor> {
         self.emission_color

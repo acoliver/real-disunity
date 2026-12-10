@@ -5,6 +5,7 @@ use worldrunner_render_plan::{
 };
 
 const ORANGE: [u32; 3] = [2_500_000, 625_000, 0];
+const HDR_ORANGE: [f32; 3] = [2.5, 0.625, 0.0];
 
 fn texels(width: u32, bytes: Box<[u8]>) -> SceneTexture {
     SceneTexture::Texels {
@@ -17,22 +18,41 @@ fn texels(width: u32, bytes: Box<[u8]>) -> SceneTexture {
     }
 }
 
-fn fixture(billboard: bool, mapped: bool) -> RenderScene {
-    let mut textures = vec![texels(1, vec![16, 12, 20, 255].into())];
+fn fixture(billboard: bool, mapped: bool, cutout: bool) -> RenderScene {
+    let albedo = if cutout {
+        let texels = [[16, 12, 20, 0]; 2]
+            .into_iter()
+            .chain([[16, 12, 20, 255]; 6]);
+        texels.flatten().collect::<Vec<_>>()
+    } else {
+        vec![16, 12, 20, 255]
+    };
+    let mut textures = vec![texels(if cutout { 8 } else { 1 }, albedo.into())];
     if mapped {
         let mask = [[255, 0, 0, 255]; 4].into_iter().chain([[0, 0, 0, 255]; 4]);
         textures.push(texels(8, mask.flatten().collect::<Vec<_>>().into()));
     }
-    emission_scene(
-        billboard,
-        textures,
-        &emission_material(mapped.then(|| TextureHandle::from_raw(1)))
-            .with_emission_color(SceneEmissionColor::new(ORANGE).unwrap()),
-    )
+    let material = SceneMaterial::new(SceneMaterialParts {
+        alpha_mode: if cutout {
+            SceneAlphaMode::Mask {
+                cutoff_micro: 500_000,
+            }
+        } else {
+            SceneAlphaMode::Opaque
+        },
+        ..emission_parts(mapped.then(|| TextureHandle::from_raw(1)))
+    })
+    .unwrap()
+    .with_emission_color(SceneEmissionColor::new(ORANGE).unwrap());
+    emission_scene(billboard, textures, &material, !cutout)
 }
 
 fn emission_material(mask: Option<TextureHandle>) -> SceneMaterial {
-    SceneMaterial::new(SceneMaterialParts {
+    SceneMaterial::new(emission_parts(mask)).unwrap()
+}
+
+fn emission_parts(mask: Option<TextureHandle>) -> SceneMaterialParts {
+    SceneMaterialParts {
         albedo: TextureHandle::from_raw(0),
         normal: None,
         roughness_metallic: None,
@@ -42,8 +62,7 @@ fn emission_material(mask: Option<TextureHandle>) -> SceneMaterial {
         metalness_micro: 0,
         alpha_mode: SceneAlphaMode::Opaque,
         double_sided: true,
-    })
-    .unwrap()
+    }
 }
 
 fn card_atlas() -> SceneImpostor {
@@ -54,6 +73,7 @@ fn emission_scene(
     billboard: bool,
     textures: Vec<SceneTexture>,
     material: &SceneMaterial,
+    ssr: bool,
 ) -> RenderScene {
     let material = if billboard && material.impostor().is_none() {
         material.with_impostor(card_atlas())
@@ -64,6 +84,12 @@ fn emission_scene(
         card(Some(BillboardPolicy::YawLocked))
     } else {
         quad()
+    };
+    let effects = SceneEffects::new(effect_parts()).unwrap();
+    let effects = if ssr {
+        effects.with_ssr(request()).unwrap()
+    } else {
+        effects
     };
     RenderScene::new(SceneParts {
         resources: SceneResources::new(textures, vec![material]).unwrap(),
@@ -77,47 +103,146 @@ fn emission_scene(
         )
         .unwrap(),
         terrain: None,
-        effects: Some(
-            SceneEffects::new(effect_parts())
-                .unwrap()
-                .with_ssr(request())
-                .unwrap(),
-        ),
+        effects: Some(effects),
     })
     .unwrap()
+}
+
+fn face_on_frame(source: &RenderScene, billboard: bool) -> FrameUniform {
+    let (eye, target, up) = if billboard {
+        ([0, -4000, 1000], [0, 0, 1000], [0.0, 0.0, 1.0])
+    } else {
+        ([0, 0, 4000], [0, 0, 0], [0.0, 1.0, 0.0])
+    };
+    let view = SceneView::orthographic(
+        CameraPose {
+            eye_millimeters: eye,
+            target_millimeters: target,
+        },
+        crate::OrthographicLens {
+            vertical_half_extent_meters: 2.0,
+            near_meters: 0.1,
+            far_meters: 10.0,
+        },
+        up,
+        Viewport {
+            width: 32,
+            height: 32,
+        },
+    )
+    .unwrap();
+    without_lighting(FrameUniform::new(&view, source.effects()).unwrap())
+}
+
+struct Pixels {
+    rgb: [Vec<f32>; 3],
+    depth: Vec<f32>,
+}
+
+impl Pixels {
+    fn read(context: &GpuContext, renderer: &FrameRenderer) -> Self {
+        let target = renderer.targets().scene().texture();
+        Self {
+            rgb: [0, 1, 2].map(|lane| channel(context, target, 0, lane)),
+            depth: channel(context, renderer.targets().depth().texture(), 0, 0),
+        }
+    }
+
+    fn check_columns(&self, xs: std::ops::Range<usize>, expected: [f32; 3], covered: bool) {
+        // The two-metre surface fills [8, 24) on both axes in the four-metre view.
+        for y in 8..24 {
+            for x in xs.clone() {
+                let i = 32 * y + x;
+                if covered {
+                    assert!(self.depth[i] < 1.0, "missing coverage at ({x}, {y})");
+                } else {
+                    assert_eq!(
+                        self.depth[i].to_bits(),
+                        1.0_f32.to_bits(),
+                        "discarded sample wrote depth at ({x}, {y})"
+                    );
+                }
+                assert_rgb(i, self.rgb.each_ref().map(|lane| lane[i]), expected);
+            }
+        }
+    }
 }
 
 fn check_hdr(billboard: bool, mapped: bool) {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
-    let source = fixture(billboard, mapped);
-    let frame = dark_frame(&source, billboard);
+    let source = fixture(billboard, mapped, false);
     let maps = prepare_test_environment(&context, SceneSpecularConvention::default(), &[0; 6 * 8]);
-    let renderer = render_with_environment(&context, &source, 1, &maps, &frame);
-    let target = renderer.targets().scene().texture();
-    let [r, g, b] = [0, 1, 2].map(|lane| channel(&context, target, 0, lane));
-    let depth = channel(&context, renderer.targets().depth().texture(), 0, 0);
-    let mut orange = 0;
-    let mut dark = 0;
-    let mut peak = 0.0_f32;
-    for (i, _) in depth.iter().enumerate().filter(|(_, d)| **d < 1.0) {
-        peak = peak.max(r[i]);
-        if (r[i] - 2.5).abs() < 0.002 && (g[i] - 0.625).abs() < 0.002 && b[i].abs() < 0.002 {
-            orange += 1;
-        }
-        if r[i].abs() < 0.002 && g[i].abs() < 0.002 && b[i].abs() < 0.002 {
-            dark += 1;
-        }
-    }
-    assert!(
-        orange > 8,
-        "expected unclamped orange on covered texels; peak red {peak}"
+    let renderer = render_with_environment(
+        &context,
+        &source,
+        1,
+        &maps,
+        &face_on_frame(&source, billboard),
     );
+    let pixels = Pixels::read(&context, &renderer);
     if mapped {
-        assert!(dark > 8, "the zero side of the map must stay dark");
+        // Stay inside each four-texel plateau, away from linear filtering at the join.
+        pixels.check_columns(9..15, HDR_ORANGE, true);
+        pixels.check_columns(17..23, [0.0; 3], true);
     } else {
-        assert_eq!(dark, 0, "constant emission must light the full surface");
+        pixels.check_columns(8..24, HDR_ORANGE, true);
     }
+}
+
+fn check_forward_cutout(billboard: bool) {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let source = fixture(billboard, true, true);
+    let mut frame = face_on_frame(&source, billboard);
+    // This standalone draw owns exposure in the shader, unlike the compositor's post path.
+    frame.exposure = 1.5;
+    let renderer = FrameRenderer::hdr(
+        &context,
+        [32, 32],
+        COLOR_FORMAT,
+        1,
+        ToneMap::Reinhard,
+        source.effects(),
+    )
+    .unwrap();
+    assert!(renderer.ssr.is_none());
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(TextureFormat::Rgba16Float, 1),
+    )
+    .unwrap();
+    let gpu = upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
+    gpu.set_frame(context.submission(), frame);
+    let color = renderer
+        .targets()
+        .scene()
+        .texture()
+        .create_view(&TextureViewDescriptor::default());
+    let depth = renderer
+        .targets()
+        .depth()
+        .texture()
+        .create_view(&TextureViewDescriptor::default());
+    let mut encoder = context.submission().begin(context.device()).unwrap();
+    record_scene(&mut encoder, &color, &depth, &gpu, &pipelines).unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
+
+    let pixels = Pixels::read(&context, &renderer);
+    // The first two albedo texels are transparent, inside the bright side of the emission map.
+    pixels.check_columns(9..11, [0.0; 3], false);
+    pixels.check_columns(13..15, [3.75, 0.9375, 0.0], true);
+    pixels.check_columns(17..23, [0.0; 3], true);
+}
+
+#[test]
+fn forward_mesh_cutout_applies_exposure_to_emission_color() {
+    check_forward_cutout(false);
+}
+
+#[test]
+fn forward_card_cutout_applies_exposure_to_emission_color() {
+    check_forward_cutout(true);
 }
 
 #[test]
@@ -136,7 +261,7 @@ fn constant_emission_color_needs_no_texture() {
 }
 
 fn dark_frame(source: &RenderScene, billboard: bool) -> FrameUniform {
-    let mut frame = if billboard {
+    let frame = if billboard {
         frame_from(CameraPose {
             eye_millimeters: [0, -4000, 2000],
             target_millimeters: [0, 0, 1000],
@@ -144,6 +269,10 @@ fn dark_frame(source: &RenderScene, billboard: bool) -> FrameUniform {
     } else {
         frame(source)
     };
+    without_lighting(frame)
+}
+
+fn without_lighting(mut frame: FrameUniform) -> FrameUniform {
     frame.sun_irradiance = glam::Vec3::ZERO;
     frame.ambient_sky = glam::Vec3::ZERO;
     frame.ambient_ground = glam::Vec3::ZERO;
@@ -157,16 +286,20 @@ fn check_covered_rgb(context: &GpuContext, renderer: &FrameRenderer, expected: [
     let mut checked = 0;
     for (i, _) in depth.iter().enumerate().filter(|(_, d)| **d < 1.0) {
         let actual = rgb.each_ref().map(|lane| lane[i]);
-        assert!(
-            actual
-                .into_iter()
-                .zip(expected)
-                .all(|(a, e)| (a - e).abs() < 0.002),
-            "covered pixel {i}: expected {expected:?}, got {actual:?}"
-        );
+        assert_rgb(i, actual, expected);
         checked += 1;
     }
     assert!(checked > 8);
+}
+
+fn assert_rgb(i: usize, actual: [f32; 3], expected: [f32; 3]) {
+    assert!(
+        actual
+            .into_iter()
+            .zip(expected)
+            .all(|(a, e)| (a - e).abs() < 0.002),
+        "pixel {i}: expected {expected:?}, got {actual:?}"
+    );
 }
 
 #[test]
@@ -205,6 +338,7 @@ fn packed_impostor_emission_color_uses_the_authored_lane_over_the_separate_map()
         .map(|rgba| texels(1, Box::new(rgba)))
         .into(),
         &material,
+        true,
     );
     let maps = prepare_test_environment(&context, SceneSpecularConvention::default(), &[0; 6 * 8]);
     let renderer = render_with_environment(&context, &source, 1, &maps, &dark_frame(&source, true));
@@ -216,7 +350,7 @@ fn emission_color_leaves_reflection_environment_and_factor_payloads_identical() 
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let maps = environment(&context);
-    let base = fixture(false, false);
+    let base = fixture(false, false, false);
     let material = base.resources().materials()[0];
     let other = base
         .with_resources(
@@ -271,7 +405,7 @@ fn emission_color_leaves_reflection_environment_and_factor_payloads_identical() 
 fn decal_refuses_a_material_with_only_emission_color() {
     let material = emission_material(None);
     let projected = |material: &SceneMaterial| {
-        emission_scene(false, vec![white_texture()], material)
+        emission_scene(false, vec![white_texture()], material, true)
             .with_decals(vec![worldrunner_render_plan::SceneDecal {
                 material: MaterialHandle::from_raw(0),
                 ..super::super::decals::decal()
@@ -296,8 +430,11 @@ fn explicit_black_emission_color_differs_from_an_absent_color() {
     let legacy = emission_material(Some(TextureHandle::from_raw(1)));
     let black = legacy.with_emission_color(SceneEmissionColor::new([0; 3]).unwrap());
     for (material, expected) in [
-        (legacy, [16.0 / 255.0, 12.0 / 255.0, 20.0 / 255.0]),
         (black, [0.0; 3]),
+        (
+            black.without_emission_color(),
+            [16.0 / 255.0, 12.0 / 255.0, 20.0 / 255.0],
+        ),
     ] {
         let source = emission_scene(
             false,
@@ -306,6 +443,7 @@ fn explicit_black_emission_color_differs_from_an_absent_color() {
                 texels(1, Box::new([255; 4])),
             ],
             &material,
+            true,
         );
         let renderer =
             render_with_environment(&context, &source, 1, &maps, &dark_frame(&source, false));

@@ -336,6 +336,24 @@ fn emission_color_uniform_reuses_padding_and_distinguishes_black_from_absent() {
 }
 
 #[test]
+fn emission_color_presence_ignores_the_stray_texture_flag() {
+    let mut uniform = MaterialUniform::from_material(&material(SceneAlphaMode::Opaque, false));
+    uniform.texture_flags = shader::FLAG_SELF_ILLUMINATION;
+    let neutral = uniform.to_bytes();
+    assert_eq!(neutral.len(), 576);
+    assert_eq!(&neutral[12..16], &[8, 0, 0, 0]);
+    uniform.texture_flags |= shader::FLAG_EMISSION_COLOR;
+    assert_eq!(uniform.to_bytes(), neutral);
+
+    uniform.texture_flags &= !shader::FLAG_EMISSION_COLOR;
+    uniform.emission_color =
+        Some(worldrunner_render_plan::SceneEmissionColor::new([0; 3]).unwrap());
+    let mut explicit_black = neutral;
+    explicit_black[12] |= 16;
+    assert_eq!(uniform.to_bytes(), explicit_black);
+}
+
+#[test]
 fn emission_color_uniform_keeps_literal_selector_and_flag_words() {
     use worldrunner_render_plan::{
         SceneEmissionColor, SceneImpostor, SceneImpostorChannels, SceneImpostorLayout,

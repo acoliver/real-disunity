@@ -269,8 +269,9 @@ with `SceneEmissionColor` from `worldrunner::scene::plan` to make a dark surface
 glow orange. The values are linear RGB in millionths, with a maximum of 4.0 per
 channel. The material's scalar self-illumination map controls where it glows.
 Without a map or packed emission lane, the colour glows across the entire surface.
-If you omit the colour, the map multiplies albedo as usual. Terrain and decals do
-not support emission colour.
+Use `material.without_emission_color()` to clear an existing override and restore
+albedo modulation by the map. Set an explicit black colour to suppress emission
+while keeping the map. Terrain and decals do not support emission colour.
 
 ### Add or update local lights
 

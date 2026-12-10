@@ -297,6 +297,10 @@ fn write_png(path: &Path, image: &RgbaImage) -> Result<(), Error> {
 }
 
 #[cfg(test)]
+#[path = "gltf-viewer/emission.rs"]
+mod emission;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::Value;
@@ -369,7 +373,7 @@ mod tests {
         assert_eq!(translations(&parts), [4_000.0, 2_000.0, 8_000.0]);
     }
 
-    fn engine_options() -> GltfOptions {
+    pub(super) fn engine_options() -> GltfOptions {
         GltfOptions {
             space: GltfSpace::EngineScene,
             ..GltfOptions::default()
@@ -394,15 +398,20 @@ mod tests {
     }
 
     fn edit_fixture(edit: impl FnOnce(&mut Value)) -> Vec<u8> {
+        extend_fixture(&[], edit)
+    }
+
+    pub(super) fn extend_fixture(extra: &[u8], edit: impl FnOnce(&mut Value)) -> Vec<u8> {
         let bytes = include_bytes!("gltf-viewer/default-scene.glb");
         let json_len = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
         let mut doc: Value = serde_json::from_slice(&bytes[20..20 + json_len]).unwrap();
         edit(&mut doc);
         let mut json = serde_json::to_vec(&doc).unwrap();
-        let chunks = &bytes[20 + json_len..];
+        let old_bin = &bytes[28 + json_len..];
+        let bin_len = (old_bin.len() + extra.len() + 3) & !3;
         let json_len = (json.len() + 3) & !3;
         json.resize(json_len, b' ');
-        let total = 12 + 8 + json_len + chunks.len();
+        let total = 12 + 8 + json_len + 8 + bin_len;
         let mut glb = Vec::with_capacity(total);
         glb.extend_from_slice(&0x4654_6c67_u32.to_le_bytes());
         glb.extend_from_slice(&2_u32.to_le_bytes());
@@ -410,7 +419,11 @@ mod tests {
         glb.extend_from_slice(&(json_len as u32).to_le_bytes());
         glb.extend_from_slice(&0x4e4f_534a_u32.to_le_bytes());
         glb.extend_from_slice(&json);
-        glb.extend_from_slice(chunks);
+        glb.extend_from_slice(&u32::try_from(bin_len).unwrap().to_le_bytes());
+        glb.extend_from_slice(b"BIN\0");
+        glb.extend_from_slice(old_bin);
+        glb.extend_from_slice(extra);
+        glb.resize(total, 0);
         glb
     }
 

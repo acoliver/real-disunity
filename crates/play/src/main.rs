@@ -23,6 +23,8 @@ use worldrunner_play::prepare_player;
 use worldrunner_play::run_player;
 use worldrunner_world_simulation::{PointerButton, PointerEvent};
 
+#[cfg(test)]
+mod player_font_tests;
 mod update_timings;
 
 /// The window a player opens in when `--size` is not given.
@@ -38,7 +40,7 @@ const USAGE: &str = "usage: play <snake|pong|breakout> [--size WxH] [--frames N]
             [--move FRAME X Y]... [--click FRAME X Y]... [--wheel FRAME DX DY]...
             [--screen FRAME:FILE.png]... [--stand-ins declared|magenta]
             [--report-each-frame] [--update-phase-timers] [--trace-lifecycle SCRIPT] [--global NAME=v0,v1,v2,v3]...
-            [--read-target FRAME:RECORD:FILE.png]... [--plugins DIRECTORY]...";
+            [--player-font NAME=FILE]... [--read-target FRAME:RECORD:FILE.png]... [--plugins DIRECTORY]...";
 
 #[derive(Default)]
 struct Arguments {
@@ -56,6 +58,8 @@ struct Arguments {
     font: Option<PathBuf>,
     /// Extra native plugin directories for a player, in the order given.
     plugins: Vec<PathBuf>,
+    /// Exact-name font files supplied to a built player, in the order given.
+    player_fonts: Vec<(String, PathBuf)>,
     seed: Option<i32>,
     player: Option<PathBuf>,
     scene: Option<String>,
@@ -199,6 +203,13 @@ fn option(arguments: &mut Arguments, name: &str, value: &str) -> Result<(), Stri
             arguments.reads.push(read);
         }
         "--font" => arguments.font = Some(value.into()),
+        "--player-font" => {
+            let (name, path) = player_font(value)?;
+            if arguments.player_fonts.iter().any(|(held, _)| held == &name) {
+                return Err(format!("--player-font `{value}`: {name} is given twice"));
+            }
+            arguments.player_fonts.push((name, path));
+        }
         "--plugins" => arguments.plugins.push(value.into()),
         "--seed" => arguments.seed = Some(number(value, "--seed")?),
         "--player" => arguments.player = Some(value.into()),
@@ -232,6 +243,21 @@ fn option(arguments: &mut Arguments, name: &str, value: &str) -> Result<(), Stri
         _ => return Err(format!("unknown option {name}")),
     }
     Ok(())
+}
+
+fn player_font(value: &str) -> Result<(String, PathBuf), String> {
+    let (name, path) = value
+        .split_once('=')
+        .ok_or_else(|| format!("--player-font `{value}` is not NAME=FILE"))?;
+    if name.trim().is_empty() || name.chars().any(char::is_control) {
+        return Err(format!(
+            "--player-font `{value}` needs a nonempty font name"
+        ));
+    }
+    if path.trim().is_empty() {
+        return Err(format!("--player-font `{value}` needs a file path"));
+    }
+    Ok((name.to_owned(), PathBuf::from(path)))
 }
 
 fn parse_pointer(
@@ -317,6 +343,7 @@ fn player(
         arguments: &arguments.command_line,
         screen: (windowed || screens || reading).then_some(size),
         plugins: &arguments.plugins,
+        player_fonts: &arguments.player_fonts,
         globals: &arguments.globals,
         stand_ins: arguments.stand_ins,
         report_each_frame: arguments.report_each_frame,
@@ -410,6 +437,13 @@ fn check_plugins(arguments: &Arguments) -> Result<(), String> {
     Ok(())
 }
 
+fn check_player_fonts(arguments: &Arguments) -> Result<(), String> {
+    if arguments.player.is_none() && !arguments.player_fonts.is_empty() {
+        return Err("--player-font applies only to --player".into());
+    }
+    Ok(())
+}
+
 /// `--global` values start the offscreen work of a player's frames, in a window and headless
 /// alike, so it needs a player.
 fn check_globals(arguments: &Arguments) -> Result<(), String> {
@@ -445,6 +479,7 @@ fn play(arguments: Arguments, origin: std::time::Instant) -> Result<(), String> 
     check_plugins(&arguments)?;
     check_screens(&arguments)?;
     check_reads(&arguments)?;
+    check_player_fonts(&arguments)?;
     check_globals(&arguments)?;
     check_pointer_scripts(&arguments)?;
     if let Some(data) = arguments.player.clone() {

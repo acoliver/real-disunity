@@ -39,6 +39,7 @@ internal sealed partial class ResourceDatabase
             {
                 Assemblies = _assemblies,
                 ResourceAsset = AssetReference,
+                PlayerFontBytes = _playerFontBytes,
             };
             var loaded = new SceneLoader(plan.RootElement, options).LoadTemplates();
             DisunityHost.ResourceTemplates.UnionWith(loaded.TemplateObjects);

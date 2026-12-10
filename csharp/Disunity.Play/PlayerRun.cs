@@ -14,6 +14,7 @@ namespace Disunity.Play;
 /// <c>{"player": data directory, "plan": path, "resources": path, "identity": {...},
 /// "persistent": directory, "arguments": [the player's command line after its executable path],
 /// "first_texture": 1, "plugins": [extra native plugin directories], "callback_cache": directory for rewritten game assemblies,
+/// "fonts": {exact font name: file path},
 /// "quality": {"names": [...], "current": 0},
 /// "project": {"color_space": "linear", "lights_use_linear_intensity": false, "lights_use_color_temperature": false},
 /// "scenes": [{"name": ..., "path": ..., "plan": path or null, "error": why it has no plan}]}</c>, with the scene and
@@ -26,6 +27,7 @@ internal static class PlayerRun
     public static LoadedScene Start(JsonElement request, AssemblyLoadContext context)
     {
         var data = request.GetProperty("player").GetString()!;
+        var playerFontBytes = PlayerFontResolver(request);
         var manifest = PlayerManifest.Read(data);
         Log($"player {data}: {manifest.GameAssemblies.Count} game assemblies, {manifest.Hooks.Count} startup hooks");
         var plugins = new PlayerNativePlugins(data, DisunityHost.NativeLibraryDirectory, Log, ExtraPluginDirectories(request));
@@ -63,7 +65,7 @@ internal static class PlayerRun
         // The player runs without a window; it reports the renderer's guaranteed limits and the formats it draws into,
         // not a device of zeros.
         DisunityHost.SetGraphicsDevice(PlayerDevice.Of(request));
-        DisunityHost.LoadPlayerResources(request.GetProperty("resources").GetString()!, Load);
+        DisunityHost.LoadPlayerResources(request.GetProperty("resources").GetString()!, Load, playerFontBytes);
         DisunityHost.ApplyRenderPipelineAssets(Log);
         DisunityHost.ApplyInputAxes(Log);
         var hooks = RuntimeHooks.Resolve(manifest.Hooks, Load);
@@ -78,6 +80,7 @@ internal static class PlayerRun
         {
             FirstTextureIdentity = request.GetProperty("first_texture").GetUInt64(),
             Assemblies = Load,
+            PlayerFontBytes = playerFontBytes,
         };
         if (request.TryGetProperty("scenes", out var scenes)) DisunityHost.SetBuildScenes(BuildScenes(scenes), options);
         var planPath = request.GetProperty("plan").GetString()!;
@@ -97,6 +100,16 @@ internal static class PlayerRun
         }
         Log("scene loaded");
         return scene;
+    }
+
+    /// <summary>Exact-name font files supplied to a built player; project font handling stays in PlayBridge.</summary>
+    private static Func<string, byte[]?> PlayerFontResolver(JsonElement request)
+    {
+        var files = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (request.TryGetProperty("fonts", out var fonts))
+            foreach (var font in fonts.EnumerateObject())
+                files.Add(font.Name, font.Value.GetString() ?? throw new InvalidDataException($"player font {font.Name} has no file path"));
+        return name => files.TryGetValue(name, out var file) ? File.ReadAllBytes(file) : null;
     }
 
     /// <summary>The request's <c>callback_cache</c>: where rewritten game assemblies are kept, or null for none.</summary>

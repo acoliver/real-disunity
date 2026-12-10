@@ -40,24 +40,41 @@ fn assert_fitted_refusal(policy: AdoptionPolicy) {
     let (mut allowed, mut refused) = renderers(&context);
     let [color, depth] = configured_attachments(&allowed);
     let capture = policy == AdoptionPolicy::SameFrameCapture;
-    let fit = allowed
-        .encoding()
-        .render_depth_fitted(
-            &context,
-            &at,
-            ColorDepth {
-                color: &color,
-                depth: &depth,
-            },
-            HostFrame {
-                source_frame: Some(0),
-                same_frame_capture: capture,
-                terms: &[],
-            },
-            &mut shadow,
-        )
-        .unwrap()
-        .expect("the blended receiver gives the fitted scene a depth range");
+    let mut render = |source_frame| {
+        allowed
+            .encoding()
+            .render_depth_fitted(
+                &context,
+                &at,
+                ColorDepth {
+                    color: &color,
+                    depth: &depth,
+                },
+                HostFrame {
+                    source_frame: Some(source_frame),
+                    same_frame_capture: capture,
+                    terms: &[],
+                },
+                &mut shadow,
+            )
+            .unwrap()
+    };
+    let first = render(0);
+    let (fit, next_frame) = if capture {
+        (first, 1)
+    } else {
+        assert!(first.is_none());
+        context.submission().wait_submitted().unwrap();
+        context
+            .device()
+            .poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(std::time::Duration::from_secs(30)),
+            })
+            .unwrap();
+        (render(2), 3)
+    };
+    let fit = fit.expect("a completed reduction gives the blended receiver a fitted range");
     let _arena = queue_offscreen(&context, &mut refused, &mut shadow);
     let [color, depth] = configured_attachments(&refused);
     let before = context.submission().submitted_serial();
@@ -69,7 +86,7 @@ fn assert_fitted_refusal(policy: AdoptionPolicy) {
             depth: &depth,
         },
         HostFrame {
-            source_frame: Some(1),
+            source_frame: Some(next_frame),
             same_frame_capture: capture,
             terms: &[],
         },

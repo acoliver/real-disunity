@@ -393,18 +393,12 @@ impl ShadowedScene {
             fitting.adopt(input.source_frame, clip)?
         };
         state.opaque_current = adopted.or(state.opaque_current);
-        let current = match (state.opaque_current, input.blend_depth) {
-            (Some(mut fit), blended) => {
-                fit.depth = receiver_union(fit.depth, blended);
-                Some(fit)
-            }
-            (None, DepthRange::EmptyDepth) => None,
-            (None, depth) => Some(AdoptedFit {
-                source_frame: input.source_frame,
-                adopted_frame: input.source_frame,
-                depth,
-            }),
-        };
+        // Keep declared cascades until opaque evidence is available. An adopted empty
+        // result still lets the visible blended receivers supply the range.
+        let current = state.opaque_current.map(|mut fit| {
+            fit.depth = receiver_union(fit.depth, input.blend_depth);
+            fit
+        });
         let mut pending = None;
         let prepared = context
             .submission()

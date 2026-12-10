@@ -1,7 +1,9 @@
 use super::*;
 use crate::compositor::{ColorDepth, FrameRenderer};
 use crate::draw::PreparedScene;
-use crate::shadows::sdsm::{AdoptionPolicy, DepthRange, HostFrame, RangeFit, SdsmSettings};
+use crate::shadows::sdsm::{
+    AdoptedFit, AdoptionPolicy, DepthRange, HostFrame, RangeFit, SdsmSettings,
+};
 use crate::shadows::{DirectionalShadowSettings, ShadowedScene, ShadowedTarget};
 use worldrunner_render_plan::SceneSsr;
 use worldrunner_render_post::{AttachmentView, ResourceRef, ToneMap};
@@ -231,5 +233,197 @@ fn scene_blend_opaque_shadowed_ssr_skips_alpha_work_on_cold_and_cached_frames() 
         crate::blend_work_tests::take(),
         [0; 4],
         "alpha draw filters, cold pair filters, alpha shadow read lists, alpha pass scans"
+    );
+}
+
+fn separated_receivers(caster: bool) -> RenderScene {
+    let base = source(false, caster, false);
+    let mut objects = base.geometry().objects().to_vec();
+    // Move the pane off the center sample and well in front of the opaque quad.
+    objects[0] = SceneObject::new(
+        SceneTransform::from_uniform_scale([-700, 0, 4000], 250_000),
+        MeshHandle::from_raw(0),
+        MaterialHandle::from_raw(0),
+    );
+    objects.push(SceneObject::new(
+        identity(),
+        MeshHandle::from_raw(0),
+        MaterialHandle::from_raw(1),
+    ));
+    base.with_objects_and_effects(objects, base.effects().cloned())
+        .unwrap()
+}
+
+struct DelayedFrames<'a> {
+    context: &'a GpuContext,
+    frame: FrameRenderer,
+    shadow: ShadowedScene,
+    view: SceneView,
+    color: AttachmentView,
+    depth: AttachmentView,
+}
+
+impl<'a> DelayedFrames<'a> {
+    fn new(context: &'a GpuContext, scene: &RenderScene, policy: Option<AdoptionPolicy>) -> Self {
+        let frame = FrameRenderer::hdr(
+            context,
+            [TARGET; 2],
+            COLOR_FORMAT,
+            1,
+            ToneMap::Reinhard,
+            scene.effects(),
+        )
+        .unwrap();
+        let mut shadow = fitted_scene(context, scene);
+        let initial = shadow.depth_fitting_settings().unwrap();
+        shadow
+            .set_depth_fitting(
+                context,
+                policy.map(|policy| SdsmSettings { policy, ..initial }),
+            )
+            .unwrap();
+        let color = AttachmentView::new(
+            ResourceRef::new("scene color"),
+            frame.targets().scene().texture(),
+        )
+        .unwrap();
+        let depth = AttachmentView::new(
+            ResourceRef::new("scene depth"),
+            frame.targets().depth().texture(),
+        )
+        .unwrap();
+        let view = view(
+            CameraPose {
+                eye_millimeters: [0, -1000, 6000],
+                target_millimeters: [0, 0, 0],
+            },
+            TARGET,
+        );
+        Self {
+            context,
+            frame,
+            shadow,
+            view,
+            color,
+            depth,
+        }
+    }
+
+    fn render(&mut self) -> (Option<AdoptedFit>, f32) {
+        let context = self.context;
+        let attachments = ColorDepth {
+            color: &self.color,
+            depth: &self.depth,
+        };
+        let fit = if self.shadow.depth_fitting_settings().is_some() {
+            self.shadow
+                .render_depth_fitted_host(
+                    context,
+                    &self.view,
+                    attachments,
+                    HostFrame {
+                        source_frame: None,
+                        same_frame_capture: false,
+                        terms: &[],
+                    },
+                    &mut self.frame,
+                )
+                .unwrap()
+        } else {
+            let mut encoder = context.submission().begin(context.device()).unwrap();
+            self.shadow
+                .encode_with(
+                    context,
+                    &self.view,
+                    attachments,
+                    &mut encoder,
+                    &mut self.frame,
+                )
+                .unwrap();
+            encoder.finish().submit().unwrap();
+            None
+        };
+        // The readback drains this submission before the next frame polls the reduction.
+        let center = regressions::read_center(context, self.frame.targets().texture());
+        (fit, center[0])
+    }
+}
+
+const INTERACTIVE: AdoptionPolicy = AdoptionPolicy::Interactive {
+    latency_frames: 1,
+    contraction_frames: 0,
+};
+
+#[test]
+fn sdsm_delayed_blend_keeps_far_opaque_shadow_until_adoption_and_after_reset() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let scene = separated_receivers(true);
+    let (_, shaded) = DelayedFrames::new(&context, &scene, None).render();
+    let (_, lit) = DelayedFrames::new(&context, &separated_receivers(false), None).render();
+    assert!(
+        lit > shaded + 0.06,
+        "declared cascades must shadow the far receiver: {shaded} vs {lit}"
+    );
+    for policy in [
+        INTERACTIVE,
+        AdoptionPolicy::QuantizedPerBound {
+            latency_frames: 1,
+            contraction_delay: std::time::Duration::ZERO,
+        },
+    ] {
+        let mut frames = DelayedFrames::new(&context, &scene, Some(policy));
+        let (first, center) = frames.render();
+        assert!(
+            (center - shaded).abs() < 0.01,
+            "first frame lost the far opaque shadow ({policy:?}): first={center}, declared={shaded}, caster-off={lit}, fit={first:?}"
+        );
+        assert_eq!(first, None);
+        assert_eq!(frames.shadow.last_depth_fit(), None);
+        let (second, center) = frames.render();
+        let second = second.expect("frame 1 adopts the opaque reduction from frame 0");
+        assert_eq!((second.source_frame, second.adopted_frame), (0, 1));
+        assert!(
+            matches!(second.depth, DepthRange::Receivers { near, far } if near < 3.0 && far > 6.0),
+            "{second:?}"
+        );
+        assert!(
+            lit > center + 0.06,
+            "adopted union lost the far opaque shadow: {center} vs {lit}"
+        );
+        frames.shadow.reset_camera_history();
+        let (reset, center) = frames.render();
+        assert!(
+            (center - shaded).abs() < 0.01,
+            "reset frame lost the far opaque shadow: {center} vs {shaded}"
+        );
+        assert_eq!(reset, None);
+        assert_eq!(frames.shadow.last_depth_fit(), None);
+    }
+}
+
+#[test]
+fn sdsm_delayed_empty_opaque_result_still_fits_blend_only_receivers() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let scene = source(false, true, false);
+    let mut frames = DelayedFrames::new(&context, &scene, Some(INTERACTIVE));
+    // The off-camera caster leaves the opaque reduction empty.
+    let (first, _) = frames.render();
+    let (second, shaded) = frames.render();
+    let second = second.expect("completed empty opaque reduction still adopts a fit");
+    assert_eq!((second.source_frame, second.adopted_frame), (0, 1));
+    assert!(
+        matches!(second.depth, DepthRange::Receivers { near, far } if near < 37.0_f32.sqrt() && far > 37.0_f32.sqrt()),
+        "{second:?}"
+    );
+    let (_, lit) = DelayedFrames::new(&context, &source(false, false, false), None).render();
+    assert!(
+        lit > shaded + 0.06,
+        "the blend-only fit lost its shadow: {shaded} vs {lit}"
+    );
+    assert_eq!(
+        first, None,
+        "a pending reduction is different from completed empty depth"
     );
 }

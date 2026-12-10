@@ -21,11 +21,22 @@ internal static class CanvasMessages
     private const string GroupChanged = "OnCanvasGroupChanged";
     private const string HierarchyChanged = "OnCanvasHierarchyChanged";
 
+    // Whether a script whose type defines either message has joined this world. Until one has, nothing can hear the
+    // messages, so a reparent skips the ancestor walk it would need to decide whether to send them.
+    private static bool _heard;
+
+    /// <summary>Notes a script joining the world; one that defines either message turns the reparent checks on.</summary>
+    internal static void Register(MonoBehaviour script) =>
+        _heard |= ScriptMessages.Defines(script.GetType(), GroupChanged)
+            || ScriptMessages.Defines(script.GetType(), HierarchyChanged);
+
+    internal static void Reset() => _heard = false;
+
     /// <summary>Tells <paramref name="group"/>'s object and every descendant that the group's state changed.
     /// A handler can reparent or destroy the subtree, so it is listed before anything runs.</summary>
     internal static void Group(CanvasGroup? group)
     {
-        if (group is null || group.Destroyed) return;
+        if (!_heard || group is null || group.Destroyed) return;
         foreach (var target in Subtree(group.gameObject).ToArray()) Send(target, GroupChanged);
     }
 
@@ -33,7 +44,7 @@ internal static class CanvasMessages
     /// them changed. The subtree is listed before anything runs, as for <see cref="Group"/>.</summary>
     internal static void Hierarchy(GameObject? changed)
     {
-        if (changed is null || changed.IsDestroyed) return;
+        if (!_heard || changed is null || changed.IsDestroyed) return;
         foreach (var target in Subtree(changed).ToArray()) Send(target, HierarchyChanged);
     }
 
@@ -44,7 +55,7 @@ internal static class CanvasMessages
     /// and hears the transform messages keeps them exactly as before.</summary>
     internal static void Moved(GameObject moved, GameObject? from, GameObject? to)
     {
-        if (moved.IsDestroyed || ReferenceEquals(from, to)) return;
+        if (!_heard || moved.IsDestroyed || ReferenceEquals(from, to)) return;
         if (!ReferenceEquals(NearestCanvas(from), NearestCanvas(to))) Hierarchy(moved);
         else if (!GroupsAbove(from).SetEquals(GroupsAbove(to))) foreach (var target in Subtree(moved).ToArray()) Send(target, GroupChanged);
     }

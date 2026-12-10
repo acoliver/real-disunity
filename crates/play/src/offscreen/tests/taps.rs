@@ -39,11 +39,16 @@ fn read(record: usize, directory: &Path) -> TargetRead {
 fn submit(
     host: &mut OffscreenHost,
     operations: worldrunner_render_program::unity::offscreen::OffscreenOperations,
-) {
+    context: Option<&super::super::raster_origin::OriginContext>,
+    candidates: &[(TextureId, wgpu::Texture)],
+) -> Vec<String> {
     let runtime = host.runtime_mut();
     let (device, authority) = (runtime.device().clone(), runtime.authority().clone());
     let mut encoder = authority.begin(&device).unwrap();
     let admitted = operations.admit(&encoder).unwrap();
+    let raster_lines = context.map_or_else(Vec::new, |context| {
+        super::super::raster_origin::report_lines_admitted(&admitted, context, candidates)
+    });
     admitted.encode_authored(&mut encoder).unwrap();
     let submission = encoder.finish().submit().unwrap();
     device
@@ -52,11 +57,15 @@ fn submit(
             timeout: None,
         })
         .unwrap();
+    raster_lines
 }
 
 struct Taken {
     taps: Vec<TapRead>,
     labels: Vec<(usize, String)>,
+    raster_lines: Vec<String>,
+    has_origin: bool,
+    texture: TextureId,
 }
 
 fn frame_with_reads(host: &mut OffscreenHost, reads: &[TargetRead]) -> Taken {
@@ -64,20 +73,32 @@ fn frame_with_reads(host: &mut OffscreenHost, reads: &[TargetRead]) -> Taken {
     let drawn = render_texture(&mut world, [SIDE, SIDE]);
     fill(&mut world, drawn, [1.0, 0.0, 0.0, 1.0]);
     fill(&mut world, drawn, [0.0, 1.0, 0.0, 1.0]);
-    let (operations, report) = host
+    let frame = host
         .frame((&snapshot(&mut world)).into(), &Quad, Settling::Wait, reads)
         .unwrap();
-    let mut operations = operations.unwrap();
+    let context = frame.report.raster_origin.clone();
+    let mut operations = frame.built.unwrap().operations;
     let taps = operations.take_taps();
-    submit(host, operations);
+    let raster_lines = submit(host, operations, context.as_ref(), &frame.raster_candidates);
     Taken {
         taps,
-        labels: report.reads,
+        labels: frame.report.reads,
+        raster_lines,
+        has_origin: context.is_some(),
+        texture: super::super::ids::render_texture(drawn),
     }
 }
 
 const RED: [u8; 4] = [255, 0, 0, 255];
 const GREEN: [u8; 4] = [0, 255, 0, 255];
+#[test]
+fn ordinary_frame_without_reads_has_no_raster_diagnostic_context() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut host = host(directory.path());
+    let taken = frame_with_reads(&mut host, &[]);
+    assert!(!taken.has_origin);
+    assert!(taken.raster_lines.is_empty());
+}
 
 #[test]
 fn a_read_after_each_of_two_clears_gives_that_clears_result() {
@@ -87,6 +108,29 @@ fn a_read_after_each_of_two_clears_gives_that_clears_result() {
         .map(|record| read(record, directory.path()))
         .collect();
     let taken = frame_with_reads(&mut host, &reads);
+    let clears: Vec<_> = taken
+        .raster_lines
+        .iter()
+        .filter(|line| line.contains("stage=offscreen clear"))
+        .collect();
+    assert_eq!(clears.len(), 2, "{:?}", taken.raster_lines);
+    for (record, line) in clears.into_iter().enumerate() {
+        assert!(line.contains("frame 0"), "{line}");
+        assert!(
+            line.contains(&format!("original-record={record}")),
+            "{line}"
+        );
+        assert!(
+            line.contains("source-id-trust=known-stage+occurrence"),
+            "{line}"
+        );
+        assert!(line.contains("slot=0 kind=color"), "{line}");
+        assert!(
+            line.contains(&format!("texture=#{}", taken.texture.0)),
+            "{line}"
+        );
+        assert!(line.contains("mips: 0..1, layers: 0..1"), "{line}");
+    }
     let device = host.runtime_mut().device().clone();
     let clears: Vec<_> = taken
         .taps

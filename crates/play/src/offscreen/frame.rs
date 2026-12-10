@@ -236,6 +236,8 @@ pub struct Adapted {
     pub placements: Vec<Placed>,
     /// The selected authored output, or its exact refusal.
     pub authored_producer: Option<Result<AuthoredProducer, AdaptProducerError>>,
+    /// Original adapted-record indices aligned with `frame.records`, allocated for selected reads.
+    pub record_ordinals: Option<Vec<usize>>,
     pub(super) ui_error: Option<String>,
 }
 

@@ -77,6 +77,7 @@ mod probe;
 mod procedural_draw;
 mod properties;
 mod raster;
+pub(crate) mod raster_origin;
 mod record_names;
 mod record_sets;
 mod records;

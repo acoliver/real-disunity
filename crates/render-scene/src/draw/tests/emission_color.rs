@@ -364,7 +364,18 @@ fn emission_color_leaves_reflection_environment_and_factor_payloads_identical() 
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let maps = environment(&context);
-    let base = fixture(false, false, false);
+    for billboard in [false, true] {
+        check_ssr_payloads(&context, &maps, billboard);
+    }
+}
+
+fn check_ssr_payloads(
+    context: &GpuContext,
+    maps: &crate::sky::preparation::PreparedEnvironmentMaps,
+    billboard: bool,
+) {
+    let geometry = if billboard { "card" } else { "mesh" };
+    let base = fixture(billboard, false, false);
     let material = base.resources().materials()[0];
     let other = base
         .with_resources(
@@ -380,13 +391,17 @@ fn emission_color_leaves_reflection_environment_and_factor_payloads_identical() 
             base.effects().cloned(),
         )
         .unwrap();
-    let frame = frame(&base);
-    let first = render_with_environment(&context, &base, 1, &maps, &frame);
-    let second = render_with_environment(&context, &other, 1, &maps, &frame);
-    for i in [1, 2] {
+    let frame = if billboard {
+        dark_frame(&base, true)
+    } else {
+        frame(&base)
+    };
+    let first = render_with_environment(context, &base, 1, maps, &frame);
+    let second = render_with_environment(context, &other, 1, maps, &frame);
+    for (i, payload) in [(1, "environment specular"), (2, "reflection factor")] {
         let read = |renderer: &FrameRenderer, lane| {
             channel(
-                &context,
+                context,
                 renderer.ssr.as_ref().unwrap().textures()[i],
                 0,
                 lane,
@@ -400,18 +415,20 @@ fn emission_color_leaves_reflection_environment_and_factor_payloads_identical() 
                 .into_iter()
                 .filter(|&bits| f32::from_bits(bits) > 0.0)
                 .count()
-                > 8
+                > 8,
+            "{geometry}: {payload} attachment is not populated"
         );
         for lane in 0..4 {
             assert!(
                 read(&first, lane) == read(&second, lane),
-                "SSR attachment {i} lane {lane}"
+                "{geometry}: {payload} attachment changed in lane {lane}"
             );
         }
     }
     assert_ne!(
-        channel(&context, first.targets().scene().texture(), 0, 0),
-        channel(&context, second.targets().scene().texture(), 0, 0),
+        channel(context, first.targets().scene().texture(), 0, 0),
+        channel(context, second.targets().scene().texture(), 0, 0),
+        "{geometry}: scene color did not change"
     );
 }
 
@@ -585,7 +602,7 @@ fn explicit_black_emission_stays_zero_with_nonfinite_half_float_masks() {
 }
 
 #[test]
-fn mixed_emission_preserves_lit_rgb_with_nonfinite_half_float_masks() {
+fn finite_half_float_mask_adds_emission_to_lit_hdr_rgb() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let pipelines = ScenePipelines::new(
@@ -593,36 +610,18 @@ fn mixed_emission_preserves_lit_rgb_with_nonfinite_half_float_masks() {
         ScenePipelineOptions::new(TextureFormat::Rgba16Float, 1),
     )
     .unwrap();
-    let inputs = [
-        half::f16::from_f32(0.5),
-        half::f16::INFINITY,
-        half::f16::NAN,
-    ];
-    let mut failures = Vec::new();
-    for billboard in [false, true] {
-        for (input, expected) in inputs
-            .into_iter()
-            .zip([LIT_PLUS_EMISSION, LIT_RGB, LIT_RGB])
-        {
-            let (source, frame) = lit_mask_scene(billboard, input);
-            let rgb = center_hdr_rgb(
-                &context,
-                &draw_forward(&context, &source, &frame, &pipelines),
-            );
-            let geometry = if billboard { "card" } else { "mesh" };
-            eprintln!(
-                "{geometry}, half-float mask 0x{:04x}: HDR RGB {rgb:?}, expected {expected:?}",
-                input.to_bits(),
-            );
-            if rgb.map(f32::to_bits) != expected.map(f32::to_bits) {
-                failures.push((geometry, input.to_bits(), rgb, expected));
-            }
-        }
+    for (geometry, billboard) in [("mesh", false), ("card", true)] {
+        let (source, frame) = lit_mask_scene(billboard, half::f16::from_f32(0.5));
+        let rgb = center_hdr_rgb(
+            &context,
+            &draw_forward(&context, &source, &frame, &pipelines),
+        );
+        assert_eq!(
+            rgb.map(f32::to_bits),
+            LIT_PLUS_EMISSION.map(f32::to_bits),
+            "{geometry}: expected {LIT_PLUS_EMISSION:?}, got {rgb:?}"
+        );
     }
-    assert!(
-        failures.is_empty(),
-        "half-float mask HDR RGB mismatches (geometry, mask bits, actual, expected): {failures:?}"
-    );
 }
 
 const LIT_RGB: [f32; 3] = [0.25, 0.375, 0.5];

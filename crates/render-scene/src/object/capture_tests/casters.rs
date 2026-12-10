@@ -250,6 +250,7 @@ fn unmasked_caster_identity_ignores_emission_color() {
     use crate::object::casting;
     use crate::pipeline::MaterialUniform;
     use scenes::Spec;
+    use std::sync::Arc;
     use worldrunner_render_plan::SceneEmissionColor;
 
     let base = scenes::material(Spec::default());
@@ -266,7 +267,7 @@ fn unmasked_caster_identity_ignores_emission_color() {
     let reads = materials
         .map(|material| casting::read(&MaterialUniform::from_material(&material).to_bytes()));
     // Hold imported resources equal so only the material bytes can split a class.
-    let tables = vec![Default::default(); materials.len()];
+    let tables = vec![Arc::default(); materials.len()];
     assert_eq!(casting::classes(&reads, &tables), [0, 0, 0, 3]);
 }
 

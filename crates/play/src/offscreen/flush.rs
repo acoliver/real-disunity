@@ -166,9 +166,47 @@ fn refuse_read(report: &mut Report, reason: &str) {
         .or_default() += 1;
 }
 
+fn raster_color_ids(
+    record: &worldrunner_render_program::unity::offscreen::frame::Record,
+    ids: &mut std::collections::BTreeSet<worldrunner_render_program::ids::TextureId>,
+) {
+    use worldrunner_render_program::unity::offscreen::frame::Record;
+    match record {
+        Record::CameraRender { target, .. } => {
+            ids.insert(*target);
+        }
+        Record::Blit { target, .. }
+        | Record::CopyTexture { target, .. }
+        | Record::CopyTextureRegion { target, .. } => {
+            ids.insert(*target);
+        }
+        Record::Clear { target, .. } => {
+            ids.extend(target.colors.iter().map(|attachment| attachment.texture));
+        }
+        Record::Draws(list) => {
+            ids.extend(
+                list.target
+                    .colors
+                    .iter()
+                    .map(|attachment| attachment.texture),
+            );
+        }
+        Record::Procedural(draw) => {
+            ids.extend(
+                draw.target
+                    .colors
+                    .iter()
+                    .map(|attachment| attachment.texture),
+            );
+        }
+        Record::GenerateMips { .. } | Record::Globals(_) => {}
+    }
+}
+
 pub(crate) struct FrameBuild {
     pub(crate) built: Option<BuiltOperations>,
     pub(crate) report: Report,
+    pub(crate) raster_candidates: Vec<(worldrunner_render_program::ids::TextureId, wgpu::Texture)>,
 }
 
 #[derive(Clone, Copy)]
@@ -491,10 +529,17 @@ impl OffscreenHost {
         }
         taps::arrange(&mut adapted, reads);
         if adapted.frame.records.is_empty() {
+            if let Some(context) = &adapted.report.raster_origin {
+                super::raster_origin::report_unavailable(
+                    context.frame,
+                    "the selected frame has no admitted packet",
+                );
+            }
             self.note("frame", live_before, &adapted.report, None);
             return Ok(FrameBuild {
                 built: None,
                 report: self.adapter.recycle_frame(adapted),
+                raster_candidates: Vec::new(),
             });
         }
         let reclaimed =
@@ -522,13 +567,41 @@ impl OffscreenHost {
             })
             .map_err(Refusal::from),
         };
+        if let (Some(context), Some(ordinals)) = (
+            &mut adapted.report.raster_origin,
+            adapted.record_ordinals.as_ref(),
+        ) {
+            context.ordinals.clone_from(ordinals);
+        }
+        if built.is_err()
+            && let Some(context) = &adapted.report.raster_origin
+        {
+            super::raster_origin::report_unavailable(context.frame, "frame build was refused");
+        }
         let error = built.as_ref().err().map(|r| r.error.to_string());
         self.note("frame", live_before, &adapted.report, error);
         self.frame_writes_screen = built.is_ok() && writes_screen(&adapted.frame.records);
+        let raster_candidates = if adapted.report.raster_origin.is_some() && built.is_ok() {
+            let mut ids = std::collections::BTreeSet::new();
+            for record in &adapted.frame.records {
+                raster_color_ids(record, &mut ids);
+            }
+            ids.into_iter()
+                .filter_map(|id| {
+                    self.state
+                        .texture_handle(id)
+                        .and_then(|handle| self.runtime.gpu_texture(handle).ok())
+                        .map(|texture| (id, texture))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let report = self.adapter.recycle_frame(adapted);
         Ok(FrameBuild {
             built: Some(built?),
             report,
+            raster_candidates,
         })
     }
 

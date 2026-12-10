@@ -15,8 +15,13 @@ use crate::offscreen::{
 use crate::target_read::{Finished, finish, refuse};
 use crate::{PlayError, TargetRead};
 
-/// The reads a frame was asked for, and what the build called each record.
-type Reads<'a> = (&'a [TargetRead], &'a [(usize, String)]);
+/// The reads a frame was asked for, what the build called each record, and its selected origin.
+type Reads<'a> = (
+    &'a [TargetRead],
+    &'a [(usize, String)],
+    Option<&'a crate::offscreen::raster_origin::OriginContext>,
+    &'a [(worldrunner_render_program::ids::TextureId, wgpu::Texture)],
+);
 
 type TerminalFrame<D> = (PendingOffscreen, PendingImage, D);
 
@@ -179,6 +184,7 @@ impl PlayerGpu {
                         diagnostic: None,
                     }),
                     report,
+                    raster_candidates: Vec::new(),
                 })
                 .map_err(Refusal::from),
             Capture::Terminal(request) => self.offscreen.borrow_mut().frame_with_terminal(
@@ -246,6 +252,7 @@ impl PlayerGpu {
         let FrameBuild {
             built: operations,
             report: frame_report,
+            raster_candidates,
         } = match built {
             Ok(built) => built,
             Err(refusal) if terminal => return Err(PlayError::TerminalOffscreen(refusal)),
@@ -283,7 +290,17 @@ impl PlayerGpu {
             }));
         }
         Ok(self
-            .deliver(report, operations, delivery, (reads, &frame_report.reads))
+            .deliver(
+                report,
+                operations,
+                delivery,
+                (
+                    reads,
+                    &frame_report.reads,
+                    frame_report.raster_origin.as_ref(),
+                    &raster_candidates,
+                ),
+            )
             .map(|operations| BuiltOperations {
                 operations,
                 diagnostic: None,
@@ -329,7 +346,7 @@ impl PlayerGpu {
     fn run(
         &self,
         mut operations: OffscreenOperations,
-        (reads, labels): Reads<'_>,
+        (reads, labels, origin, candidates): Reads<'_>,
     ) -> Result<Finished, String> {
         let taps = operations.take_taps();
         let frame = self
@@ -339,6 +356,9 @@ impl PlayerGpu {
         let admitted = operations
             .admit(&frame)
             .map_err(|error| error.to_string())?;
+        if let Some(context) = origin {
+            crate::offscreen::raster_origin::report_admitted(&admitted, context, candidates);
+        }
         let prepared = admitted
             .prepare_authored(frame)
             .map_err(|error| error.to_string())?;

@@ -36,7 +36,7 @@ internal static class ClipDestroyCanvasTests
         {
             foreach (var registrar in Registrar.Entries.ToArray())
             {
-                var renderer = registrar.GetComponent<CanvasRenderer>();
+                var renderer = registrar.GetComponent<CanvasRenderer>()!;
                 try
                 {
                     _ = renderer.GetColor();

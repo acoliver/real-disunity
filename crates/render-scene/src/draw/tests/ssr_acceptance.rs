@@ -684,3 +684,11 @@ mod fog_policy_tests;
 
 #[path = "emission_color.rs"]
 mod emission_color;
+
+#[path = "ssr_blend.rs"]
+pub(super) mod blend;
+
+#[test]
+fn scene_blend_alpha_one_covers_water_reflections() {
+    blend::check_blended_reflections();
+}

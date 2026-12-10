@@ -421,6 +421,147 @@ fn emission_color_is_refused_on_terrain_palette_materials() {
 }
 
 #[test]
+fn celestial_mesh_rejects_a_blend_material() {
+    let atmosphere = SceneAtmosphere {
+        celestial_composition: SceneCelestialComposition::Inherit,
+        celestial_exposure_micro: None,
+        background_depth_policy: SceneBackgroundDepthPolicy::ConstantDistance,
+        scattering: None,
+        horizon_radiance_micro: [0; 3],
+        zenith_radiance_micro: [0; 3],
+        gradient_exponent_micro: 1_000_000,
+        sun_angular_radius_millidegrees: 0,
+        fog: None,
+        discs: vec![],
+        meshes: vec![SceneCelestialMesh {
+            direction: SceneDirection::new([0, 0, 1_000_000]).unwrap(),
+            lighting: SceneCelestialLighting::default(),
+            tint: SceneTint::new([1_000_000; 3]).unwrap(),
+            anchor_millimeters: None,
+            angular_radius_millidegrees: 1000,
+            distance_millimeters: 10_000,
+            model_radius_millimeters: 1000,
+            rotation: SceneRotation::IDENTITY,
+            mesh: MeshHandle::from_raw(0),
+            material: MaterialHandle::from_raw(0),
+        }],
+        background_distance_millimeters: 20_000,
+    };
+    let effects = effects().with_atmosphere(atmosphere).unwrap();
+    for alpha_mode in [
+        SceneAlphaMode::Opaque,
+        SceneAlphaMode::Blend(SceneBlend::new(SceneBlendKind::Straight)),
+    ] {
+        let material = SceneMaterial::new(SceneMaterialParts {
+            albedo: TextureHandle::from_raw(0),
+            normal: None,
+            roughness_metallic: None,
+            ambient_occlusion: None,
+            self_illumination: None,
+            roughness_micro: 500_000,
+            metalness_micro: 0,
+            alpha_mode,
+            double_sided: false,
+        })
+        .unwrap();
+        let result = RenderScene::new(SceneParts {
+            resources: SceneResources::new(vec![texture()], vec![material]).unwrap(),
+            geometry: SceneGeometry::new(vec![mesh()], vec![]).unwrap(),
+            terrain: None,
+            effects: Some(effects.clone()),
+        });
+        if matches!(alpha_mode, SceneAlphaMode::Blend(_)) {
+            assert_eq!(
+                result.unwrap_err(),
+                SceneValidationError::CelestialBlendMaterial {
+                    material: MaterialHandle::from_raw(0)
+                }
+            );
+        } else {
+            assert!(result.is_ok());
+        }
+    }
+}
+
+fn terrain_palette(alpha_mode: SceneAlphaMode) -> SceneResources {
+    let material = SceneMaterial::new(SceneMaterialParts {
+        albedo: TextureHandle::from_raw(0),
+        normal: None,
+        roughness_metallic: None,
+        ambient_occlusion: None,
+        self_illumination: None,
+        roughness_micro: 1_000_000,
+        metalness_micro: 0,
+        alpha_mode,
+        double_sided: false,
+    })
+    .unwrap();
+    SceneResources::new(vec![texture()], vec![material]).unwrap()
+}
+
+fn terrain_surface() -> SceneTerrain {
+    use crate::{SceneTerrainAppearance, SceneTerrainParts, SceneTerrainSurface, TerrainLodPolicy};
+    SceneTerrain::new(SceneTerrainParts {
+        columns: 2,
+        rows: 2,
+        origin_east_millimeters: 0,
+        origin_north_millimeters: 0,
+        sample_spacing_millimeters: 1000,
+        heights_millimeters: vec![0; 4],
+        surface_indices: vec![0; 4],
+        surfaces: vec![SceneTerrainSurface::new(
+            MaterialHandle::from_raw(0),
+            SceneTerrainAppearance::NEUTRAL,
+        )],
+        lod_policy: TerrainLodPolicy::FullResolution,
+    })
+    .unwrap()
+}
+
+#[test]
+fn terrain_edit_refuses_blended_surface_material() {
+    let scene = RenderScene::new(SceneParts {
+        resources: terrain_palette(SceneAlphaMode::Blend(SceneBlend::new(
+            SceneBlendKind::Straight,
+        ))),
+        geometry: SceneGeometry::new(vec![], vec![]).unwrap(),
+        terrain: None,
+        effects: None,
+    })
+    .unwrap();
+    assert_eq!(
+        scene
+            .with_terrain(Some(std::sync::Arc::new(terrain_surface())))
+            .unwrap_err(),
+        SceneValidationError::TerrainBlendMaterial {
+            material: MaterialHandle::from_raw(0)
+        }
+    );
+}
+
+#[test]
+fn terrain_material_table_replacement_refuses_blended_surface_material() {
+    let scene = RenderScene::new(SceneParts {
+        resources: terrain_palette(SceneAlphaMode::Opaque),
+        geometry: SceneGeometry::new(vec![], vec![]).unwrap(),
+        terrain: Some(terrain_surface()),
+        effects: None,
+    })
+    .unwrap();
+    let resources = terrain_palette(SceneAlphaMode::Blend(SceneBlend::new(
+        SceneBlendKind::Straight,
+    )));
+    assert_eq!(
+        scene
+            .with_resources(resources, scene.geometry().clone(), None)
+            .unwrap_err(),
+        SceneValidationError::TerrainBlendMaterial {
+            material: MaterialHandle::from_raw(0)
+        }
+    );
+}
+
+#[test]
 fn emission_color_is_refused_on_layered_terrain_palette_materials() {
     let (terrain, textures) = super::terrain_layered_tests::layered_palette_fixture();
     let base = scene_with(vec![], None).unwrap();

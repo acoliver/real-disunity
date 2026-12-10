@@ -33,5 +33,5 @@ fn display_grade(input: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
 fn positive_hdr(v: f32) -> f32 {
     let bits = bitcast<u32>(v);
     if (bits & 0x80000000u) != 0u || (bits & 0x7fffffffu) > 0x7f800000u { return 0.0; }
-    return v;
+    return hdr_input(v);
 }

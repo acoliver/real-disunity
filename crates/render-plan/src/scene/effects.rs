@@ -490,6 +490,7 @@ pub struct SceneEffects {
     water_settings: Option<super::SceneWaterSettings>,
     hdr_post: Option<super::SceneHdrPost>,
     ssr: Option<super::SceneSsr>,
+    mesh_alpha: bool,
     water: Box<[SceneWaterBody]>,
     sky: SceneSky,
     sun: SceneSun,
@@ -560,6 +561,17 @@ impl SceneEffects {
         self.ssr.as_ref()
     }
 
+    /// Declares stock blended meshes for hosts that configure the renderer from scene effects.
+    #[must_use]
+    pub fn with_mesh_alpha(mut self, enabled: bool) -> Self {
+        self.mesh_alpha = enabled;
+        self
+    }
+
+    pub const fn mesh_alpha(&self) -> bool {
+        self.mesh_alpha
+    }
+
     /// Adopts every effects part after validating all quantity bounds.
     ///
     /// # Errors
@@ -578,6 +590,7 @@ impl SceneEffects {
             water_settings: None,
             hdr_post: None,
             ssr: None,
+            mesh_alpha: false,
             water: parts.water.into_iter().collect(),
             sky: parts.sky,
             sun: parts.sun,

@@ -18,8 +18,8 @@ struct Budgeted {
     baseline: u64,
 }
 
-fn scene_bytes_of(context: &GpuContext) -> u64 {
-    let mut resident = Resident::new(context, &source(), None, crate::tests::CLAMP).unwrap();
+fn scene_bytes_of(context: &GpuContext, source: &RenderScene) -> u64 {
+    let mut resident = Resident::new(context, source, None, crate::tests::CLAMP).unwrap();
     resident_payload(&mut resident)
 }
 
@@ -30,7 +30,7 @@ fn resident_payload(resident: &mut Resident) -> u64 {
 
 /// A presentation configured for the scene's effects, so a rebuild that applies them leaves
 /// the targets alone, with `headroom` bytes of budget above its own storage.
-fn presentation(context: &GpuContext, headroom: u64) -> Presentation {
+fn presentation(context: &GpuContext, source: &RenderScene, headroom: u64) -> Presentation {
     let size = Viewport {
         width: 64,
         height: 64,
@@ -41,7 +41,7 @@ fn presentation(context: &GpuContext, headroom: u64) -> Presentation {
             COLOR,
             [size, size],
             crate::tests::CLAMP,
-            source().effects(),
+            source.effects(),
             &crate::presentation::PresentationPolicy {
                 game: crate::GameRendering::default(),
                 receiver_gradients:
@@ -63,19 +63,23 @@ fn presentation(context: &GpuContext, headroom: u64) -> Presentation {
 impl Budgeted {
     /// `headroom` is the budget left above the presentation's own storage and the initial scene.
     fn new(headroom: u64) -> Self {
+        Self::with_source(source(), headroom)
+    }
+
+    fn with_source(source: RenderScene, headroom: u64) -> Self {
         let context = pollster::block_on(GpuContext::request_with_features_for_test(
             wgpu::Features::empty(),
         ))
         .unwrap();
-        let initial = scene_bytes_of(&context);
-        let mut presentation = presentation(&context, initial + headroom);
+        let initial = scene_bytes_of(&context, &source);
+        let mut presentation = presentation(&context, &source, initial + headroom);
         let baseline = presentation
             .scheduler
             .resident_bytes(&context.device().limits())
             .unwrap();
         let resident = super::super::environment::new_resident(
             &context,
-            &source(),
+            &source,
             None,
             crate::tests::CLAMP,
             &mut presentation,
@@ -83,7 +87,7 @@ impl Budgeted {
         )
         .unwrap();
         Self {
-            host: RetainedHost::new(source(), crate::tests::options()).unwrap(),
+            host: RetainedHost::new(source, crate::tests::options()).unwrap(),
             streaming: Streaming::new(None, crate::tests::CLAMP),
             context,
             resident,
@@ -222,3 +226,229 @@ fn appends_after_a_rebuild_are_admitted_against_the_whole_rebuilt_set() {
         "a refused append reserves nothing"
     );
 }
+
+pub(crate) fn reflection_source_with_unused_blend() -> RenderScene {
+    use worldrunner_render_plan::{SceneBlend, SceneBlendKind, SceneSsr};
+    let base = source();
+    let mut materials = base.resources().materials().to_vec();
+    materials.push(
+        SceneMaterial::new(SceneMaterialParts {
+            albedo: TextureHandle::from_raw(0),
+            normal: None,
+            roughness_metallic: None,
+            ambient_occlusion: None,
+            self_illumination: None,
+            roughness_micro: 1_000_000,
+            metalness_micro: 0,
+            alpha_mode: SceneAlphaMode::Blend(SceneBlend::new(SceneBlendKind::Straight)),
+            double_sided: false,
+        })
+        .unwrap(),
+    );
+    RenderScene::new(SceneParts {
+        resources: SceneResources::new(base.resources().textures().to_vec(), materials).unwrap(),
+        geometry: base.geometry().clone(),
+        terrain: None,
+        effects: Some(
+            base.effects()
+                .unwrap()
+                .clone()
+                .with_ssr(SceneSsr {
+                    enabled: true,
+                    ..Default::default()
+                })
+                .unwrap(),
+        ),
+    })
+    .unwrap()
+}
+
+#[test]
+fn rejected_opaque_settings_leave_the_live_scheduler_unchanged() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let scene = source();
+    let old = scene.effects().unwrap();
+    let effects = SceneEffects::new(SceneEffectsParts {
+        water: None,
+        sky: *old.sky(),
+        sun: *old.sun(),
+        ambient: *old.ambient(),
+        shadows: worldrunner_render_plan::SceneShadowCascades::camera_splits(vec![8000], 0)
+            .unwrap(),
+        ssao: None,
+        camera: *old.camera(),
+        grading: worldrunner_render_plan::SceneColorGrading {
+            exposure_micro: 2_000_000,
+            ..*old.grading()
+        },
+        post: vec![],
+        anti_alias: *old.anti_alias(),
+    })
+    .unwrap();
+    let mut host = RetainedHost::new(
+        scene,
+        crate::ViewerOptions {
+            size: [64; 2],
+            shadows: Some(
+                worldrunner_render_scene::shadows::DirectionalShadowSettings {
+                    resolution: 2,
+                    ..shadow_settings()
+                },
+            ),
+            ..crate::tests::options()
+        },
+    )
+    .unwrap();
+    let mut renderer = pollster::block_on(Renderer::windowless(&mut host, None)).unwrap();
+    let scheduler = &renderer.presentation.scheduler;
+    let original = (scheduler.generation(), scheduler.configuration().exposure);
+    host.apply(RetainedUpdate::Settings(Box::new(effects)))
+        .unwrap();
+    assert!(matches!(
+        renderer.publish_retained(&mut host),
+        Err(ViewerError::Shadow(
+            worldrunner_render_scene::shadows::ShadowError::InvalidSettings
+        ))
+    ));
+    let scheduler = &renderer.presentation.scheduler;
+    assert_eq!(
+        (scheduler.generation(), scheduler.configuration().exposure),
+        original
+    );
+}
+
+#[test]
+fn unconfigured_blend_edits_leave_host_and_renderer_unchanged() {
+    use worldrunner_render_plan::SceneLodMaterialSlot;
+    use worldrunner_render_post::FrameError::MeshAlphaNotConfigured;
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let scene = reflection_source_with_unused_blend();
+    let handle = MeshHandle::from_raw(0);
+    let blend = MaterialHandle::from_raw(1);
+    let id = crate::ObjectId(100);
+    let object = SceneObject::new(SceneTransform::IDENTITY, handle, blend);
+    let lod = scene.geometry().meshes()[0].lods()[0].clone();
+    let slot = SceneLodMaterialSlot::new(blend, 0..6).unwrap();
+    let mesh = SceneMesh::new(vec![lod.with_material_slots(vec![slot]).unwrap()]).unwrap();
+    let resources = SceneResources::new(
+        scene.resources().textures().to_vec(),
+        vec![scene.resources().materials()[1]],
+    )
+    .unwrap();
+    let mut fixture = Budgeted::with_source(scene.clone(), 16 * 1024 * 1024);
+    let (existing, _) = fixture.host.objects().next().unwrap();
+    let ready = fixture.host.ready_generation();
+    let bytes = fixture.reserved();
+    let edits = [
+        RetainedUpdate::Add { id, object },
+        RetainedUpdate::Replace {
+            id: existing,
+            object,
+        },
+        RetainedUpdate::Objects(vec![crate::SceneObjectEdit::Add { id, object }]),
+        RetainedUpdate::ReplaceMesh {
+            handle,
+            mesh: mesh.clone(),
+        },
+        RetainedUpdate::Resources {
+            resources: scene.resources().clone(),
+            meshes: vec![mesh],
+        },
+        RetainedUpdate::Resources {
+            resources,
+            meshes: scene.geometry().meshes().to_vec(),
+        },
+    ];
+    for edit in edits {
+        assert!(matches!(
+            fixture.host.apply(edit),
+            Err(ViewerError::Schedule(MeshAlphaNotConfigured))
+        ));
+        assert_eq!(fixture.host.object(id), None);
+        assert_eq!(
+            fixture.host.scene().geometry().meshes(),
+            scene.geometry().meshes()
+        );
+        assert_eq!(
+            fixture.host.scene().resources().materials(),
+            scene.resources().materials()
+        );
+        assert_eq!(fixture.host.accepted_generation(), ready);
+        assert_eq!(fixture.host.ready_generation(), ready);
+        assert_eq!(fixture.reserved(), bytes);
+        assert!(!fixture.resident.scene_mut().uses_stock_mesh_alpha());
+    }
+    let valid = SceneObject::new(
+        SceneTransform::IDENTITY,
+        handle,
+        MaterialHandle::from_raw(0),
+    );
+    fixture
+        .apply(RetainedUpdate::Add { id, object: valid })
+        .unwrap();
+    assert_eq!(fixture.host.ready_generation(), ready + 1);
+    assert_eq!(fixture.host.object(id), Some(valid));
+}
+
+#[test]
+fn unconfigured_blend_is_a_typed_load_error() {
+    use worldrunner_render_post::FrameError::MeshAlphaNotConfigured;
+    let scene = reflection_source_with_unused_blend();
+    let object = SceneObject::new(
+        SceneTransform::IDENTITY,
+        MeshHandle::from_raw(0),
+        MaterialHandle::from_raw(1),
+    );
+    let scene = scene
+        .with_objects_and_effects(vec![object], scene.effects().cloned())
+        .unwrap();
+    assert!(matches!(
+        RetainedHost::new(scene, crate::tests::options()),
+        Err(ViewerError::Schedule(MeshAlphaNotConfigured))
+    ));
+}
+
+#[test]
+fn alpha_settings_use_the_configuration_budget_before_publication() {
+    use worldrunner_render_gpu::configuration::ConfigurationError;
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let scene = reflection_source_with_unused_blend();
+    let probe = Budgeted::with_source(scene.clone(), 0);
+    let limits = probe.context.device().limits();
+    let candidate = worldrunner_render_scene::draw::PreparedScene::new(&scene).unwrap();
+    let resident = candidate.resident_allocations().validate(&limits).unwrap();
+    let transient =
+        worldrunner_render_scene::draw::source_environment::transient_allocations(&scene)
+            .unwrap()
+            .validate(&limits)
+            .unwrap();
+    let headroom = probe.baseline + resident + transient;
+    drop(probe);
+    let mut fixture = Budgeted::with_source(scene.clone(), headroom);
+    let before = fixture.presentation.scheduler.generation();
+    let ready = fixture.host.ready_generation();
+    let next = scene.effects().unwrap().clone().with_mesh_alpha(true);
+    let budget = fixture.presentation.scheduler.budget().0;
+    fixture
+        .host
+        .apply(RetainedUpdate::Settings(Box::new(next)))
+        .unwrap();
+    for _ in 0..2 {
+        let result = fixture.publish();
+        assert!(
+            matches!(result,
+            Err(ViewerError::Configuration(ConfigurationError::Budget { required: r, budget: b }))
+            if (r, b) == (budget + 64 * 64 * 4 * 3, budget)),
+            "{result:?}"
+        );
+        assert_eq!(fixture.presentation.scheduler.generation(), before);
+        assert!(!fixture.presentation.scheduler.configuration().mesh_alpha);
+        assert_eq!(fixture.host.ready_generation(), ready);
+        let Resident::Plain(plain) = &fixture.resident else {
+            panic!("plain scene")
+        };
+        assert_eq!(plain.effects.as_ref(), scene.effects());
+    }
+}
+
+mod alpha_edits;

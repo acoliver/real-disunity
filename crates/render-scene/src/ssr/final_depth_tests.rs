@@ -68,15 +68,18 @@ fn final_depth_hierarchy_is_declared_after_water_and_before_trace() {
     let ssr = renderer.ssr.as_mut().unwrap();
     let color = AttachmentView::new(ResourceRef::new("scene color"), &ssr.material).unwrap();
     let feature = ReflectionFeature {
+        before_alpha: false,
         water: None,
         ssr,
         frame: frame(),
         color,
         groups: Vec::new(),
     };
-    let mut passes = Vec::new();
+    let mut passes = vec![PassDeclaration::new(PassSlot::Opaque)];
     let mut views = Vec::new();
-    let declaration = feature.schedule(&mut passes, &mut views).unwrap();
+    let declaration = feature
+        .schedule(&mut passes, &mut views, PassEntry::new(PassSlot::Opaque))
+        .unwrap();
     let first = declaration
         .passes
         .iter()

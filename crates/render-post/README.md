@@ -71,6 +71,9 @@ Each pass is one *entry*, `PassEntry { slot, occurrence }`. `PassSlot` is the ro
 Transparent entries (`TransparentWater` and `TransparentAlpha`) follow the same authored order, so water and alpha features in separate entries, or two water bodies in `TransparentWater` and `TransparentWater#1`, draw in the order the frame lists them. Each transparent entry holds at most one transparent feature: the executor does not sort packets across features inside one entry, and a second feature there fails as `FrameError::TransparentOrdering(entry)`. A later water entry refracts the snapshot taken before it, so listing another `AfterOpaqueSnapshot` between two water entries is how the second shows the first.
 
 
+In a frozen plan with the stock mesh alpha pass, a later pass or typed program operation cannot both read reflection radiance and write the colour target the stock alpha pass drew into.
+This returns `FrameError::UnsupportedEffect("late reflection resolve with stock mesh alpha")`.
+The ordinary resource, attachment and stock-role checks still apply; the caller owns the remaining order, including where snapshots and other transparent entries run.
 
 ### Game places in the pass list
 
@@ -164,11 +167,10 @@ with a normalized nine-tap binomial kernel, and upsamples with the same
 separable 3x3 tent. Each upsample averages its local and coarser levels,
 preserving constant radiance instead of multiplying brightness by pyramid
 depth. Bloom uses Rgba16Float intermediates and adds before the selected tone curve.
-NaN, infinities and negative channels contribute zero to metering and bloom.
-Positive infinity remains a white highlight in direct output but does not
-spread into neighbours or enter histogram arithmetic. Finite half-float
-highlights remain eligible. This extends the existing output special-value
-policy to finite statistical/filter inputs without changing direct tone mapping.
+Metering and bloom prefilter cap positive overflow at 65,504 when they read
+scene colour. NaN, negative radiance and negative infinity contribute zero.
+For multisampled scene targets these readers use the fixed-function resolved
+colour. The cap does not change individual samples before the hardware resolve.
 
 `ToneMap::Reinhard` retains `x/(1+x)`. `ToneMap::Filmic` applies
 `clamp(x*(a*x+b)/(x*(c*x+d)+e),0,1)` with `(a,b,c,d,e) =
@@ -179,9 +181,12 @@ component-wise fit, without ACES color-space transforms. `aces.rs` owns the
 coefficients used by both shader generation and CPU references, including the
 unclamped bloom bright-extraction curve. Bloom is added before exposure, then
 the selected curve runs before the attachment's single sRGB encoding. Negative
-radiance and NaN map to zero; positive infinity maps to one. Zero exposure maps
-all radiance to zero. `ToneMap::evaluate` provides the display-linear CPU reference;
-`ToneMapOutput::evaluate` retains its existing Reinhard semantics.
+radiance and NaN map to zero; positive infinity and values above 65,504 read as
+65,504 before exposure. Zero exposure maps
+all scene radiance to zero. `ToneMap::evaluate`, `ToneMapOutput::evaluate` and
+`ColorGrading::evaluate` apply the same 65,504 cap to scene input before exposure.
+In the graded path, the CPU reference sanitizes its bloom argument. The shader
+adds the filtered bloom as read, scaled by bloom intensity.
 
 FXAA uses `(R + 2G + B) / 4` as its luminance proxy. `HdrPostSettings::resolve` is
 `PostResolve::Fxaa(FxaaSettings { strength, quality })` to enable it. `strength` is
@@ -1051,6 +1056,9 @@ pass, so it has no timing slot). One `Rgba16Float` history texture per render si
 frame-slot stage sets, so the history is the previous frame whichever slot ran it and however many
 frames are in flight. A resize replaces it, and settings without TAA release it. The shader ignores
 the history while the block says it is invalid, so no clear is needed.
+Native TAA and temporal upscaling cap resolved RGB at 65,504 after the blend, before writing
+half-float history. Catmull-Rom and Lanczos can overshoot even with capped inputs. Alpha and
+native linear-depth history keep their own cleanup rules.
 
 `taa resolve` also binds an object-motion residual at `@binding(5) velocity` (`taa_gpu::Inputs::velocity`
 with `velocity_samples`). The format is `Rg16Float`; the value is the object-only residual in

@@ -14,7 +14,7 @@
 //! those ([`shape`]) and rebuilt only when they change. The **binding table** is the checked
 //! views those attachments select this frame. It is a function of the frame slot, the
 //! allocations behind the renderer and the caller views' retained-content permissions. Each
-//! schedule keeps the tables it has met and selects one by those inputs. A moving camera, a
+//! schedule keeps the tables it has met in the current generation and selects one by those inputs. A moving camera, a
 //! rotating frame slot or a renderer replaced by an identical configuration therefore reuses
 //! the schedule and only changes the binding table.
 //!

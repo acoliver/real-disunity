@@ -36,7 +36,7 @@ pub(crate) fn half_words_within_one_step(actual: u16, expected: u16) -> bool {
     actual & 0x8000 == 0 && expected & 0x8000 == 0 && actual.abs_diff(expected) <= 1
 }
 
-fn encode(value: f64) -> f64 {
+pub(crate) fn encode(value: f64) -> f64 {
     if value <= 0.003_130_8 {
         value * 12.92
     } else {
@@ -79,7 +79,7 @@ fn half_decoder_covers_subnormals_and_special_values() {
 fn hdr_nonfinite_and_storage_limit_have_finite_output() {
     let (device, queue) = crate::gpu_tests::gpu();
     for samples in [1, 4] {
-        for exposure in [1.0, 0.0] {
+        for exposure in [1.0, 0.0, 0.000_015_266_243_93] {
             nonfinite_output(&device, &queue, samples, exposure);
         }
     }
@@ -249,6 +249,15 @@ fn restore_nan(
 }
 
 fn assert_nonfinite_output(displayed: &[u8], samples: u32, exposure: f64) {
+    if exposure > 0.0 && exposure < 1.0 {
+        assert_eq!(
+            displayed[0], displayed[8],
+            "infinity and half max at low exposure"
+        );
+        assert!(displayed[0].abs_diff(188) <= 1, "{displayed:?}");
+        assert_eq!(&displayed[..4], &[displayed[8], 0, 0, 255]);
+        return;
+    }
     let expected = if exposure == 0.0 {
         [[0, 0, 0, 255]; 3]
     } else {

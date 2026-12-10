@@ -141,6 +141,28 @@ pub fn append(
     inputs: &Inputs<'_>,
     settings: TaaSettings,
 ) {
+    append_resolve(device, set, inputs, settings, FORMAT);
+    set.stages.push(Stage::copy_texture(
+        StageId::new(STAGES[1], 0),
+        inputs.output,
+        inputs.history,
+    ));
+    set.stages.push(Stage::copy_texture(
+        StageId::new(STAGES[2], 0),
+        inputs.depth_output,
+        inputs.depth_history,
+    ));
+}
+
+// The resolve stage alone also lets the HDR regression observe the fragment's output before
+// the attachment converts it to half float.
+pub(super) fn append_resolve(
+    device: &wgpu::Device,
+    set: &mut StageSet,
+    inputs: &Inputs<'_>,
+    settings: TaaSettings,
+    format: wgpu::TextureFormat,
+) {
     let history = inputs
         .history
         .create_view(&wgpu::TextureViewDescriptor::default());
@@ -162,7 +184,14 @@ pub fn append(
         ("CLIP_SCALE", f64::from(settings.clip_scale)),
         ("SAMPLES", f64::from(inputs.depth_samples.max(1))),
     ];
-    let resolve = pipeline(device, &module, "taa_resolve", &constants);
+    let resolve = crate::fullscreen_pipeline::build(
+        device,
+        &module,
+        "taa_resolve",
+        "taa_resolve",
+        &constants,
+        &[Some(format.into()), Some(DEPTH_FORMAT.into())],
+    );
     let velocity = velocity_view(device, inputs);
     let sampler = history_sampler(device);
     let resolve_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -183,16 +212,6 @@ pub fn append(
         &resolve,
         &[&resolve_group],
         StageTarget::Pair(output, depth_output),
-    ));
-    set.stages.push(Stage::copy_texture(
-        StageId::new(STAGES[1], 0),
-        inputs.output,
-        inputs.history,
-    ));
-    set.stages.push(Stage::copy_texture(
-        StageId::new(STAGES[2], 0),
-        inputs.depth_output,
-        inputs.depth_history,
     ));
 }
 
@@ -243,7 +262,11 @@ fn zero_velocity(device: &wgpu::Device, samples: u32) -> wgpu::TextureView {
 /// The shader source. The multisampled build differs only in the types of the `depth` and
 /// `velocity` bindings.
 fn shader(multisampled: bool) -> String {
-    let source = concat!(include_str!("taa_common.wgsl"), include_str!("taa.wgsl"));
+    let source = concat!(
+        include_str!("hdr_input.wgsl"),
+        include_str!("taa_common.wgsl"),
+        include_str!("taa.wgsl")
+    );
     if multisampled {
         source
             .replace(DEPTH_BINDING, MULTISAMPLED_DEPTH_BINDING)
@@ -260,21 +283,4 @@ const MULTISAMPLED_VELOCITY_BINDING: &str = "var velocity: texture_multisampled_
 
 fn entry(binding: u32, resource: wgpu::BindingResource<'_>) -> wgpu::BindGroupEntry<'_> {
     wgpu::BindGroupEntry { binding, resource }
-}
-
-/// A fullscreen pipeline with a layout derived from the entry point's own bindings.
-fn pipeline(
-    device: &wgpu::Device,
-    module: &wgpu::ShaderModule,
-    fragment: &str,
-    constants: &[(&str, f64)],
-) -> wgpu::RenderPipeline {
-    crate::fullscreen_pipeline::build(
-        device,
-        module,
-        fragment,
-        fragment,
-        constants,
-        &[Some(FORMAT.into()), Some(DEPTH_FORMAT.into())],
-    )
 }

@@ -495,20 +495,34 @@ pub(super) fn configure_effects(
     effects: &SceneEffects,
 ) -> Result<(), ViewerError> {
     let settings = preflight_effects(presentation, effects)?;
-    resident.set_retained_effects(effects)?;
-    match resident {
-        Resident::Shadowed(scene) => {
-            scene.set_scene_depth_fitting(context, effects.depth_fitting())?;
-        }
-        Resident::Plain(_) if effects.depth_fitting().is_some() => {
-            return Err(ViewerError::UnsupportedScene(
-                "depth fitting requires directional shadows",
-            ));
-        }
-        Resident::Plain(_) => {}
+    if matches!(resident, Resident::Plain(_)) && effects.depth_fitting().is_some() {
+        return Err(ViewerError::UnsupportedScene(
+            "depth fitting requires directional shadows",
+        ));
     }
-    presentation.scheduler.reconfigure(context, settings)?;
-    super::environment::install(context, resident, presentation, Some(effects), true)?;
+    let bindings = super::environment::bindings(resident, &settings, Some(effects))?;
+    let replace_scheduler = || -> Result<(), ViewerError> {
+        presentation
+            .scheduler
+            .reconfigure_with_environment(context, settings, bindings)?;
+        Ok(())
+    };
+    match resident {
+        Resident::Shadowed(scene) => scene.reconfigure_effects(effects, replace_scheduler)?,
+        Resident::Plain(plain) => {
+            plain.gpu.validate_ssr_settings(effects.ssr())?;
+            replace_scheduler()?;
+            plain
+                .gpu
+                .set_ssr_settings(effects.ssr().copied())
+                .expect("validated reflection settings");
+            plain
+                .gpu
+                .set_post_settings(effects)
+                .expect("validated post settings");
+            plain.effects = Some(effects.clone());
+        }
+    }
     presentation.refresh_targets();
     Ok(())
 }
@@ -526,6 +540,7 @@ pub(super) fn preflight_effects(
     settings.post.native_rcas = native_rcas;
     settings.ssao = effects.ssao().copied();
     settings.ssr = effects.ssr().copied();
+    settings.mesh_alpha = effects.mesh_alpha();
     settings.depth_fitting = effects.depth_fitting().copied();
     settings.water = effects.water_bodies().to_vec();
     settings.exposure = f64::from(effects.grading().exposure_micro) / 1_000_000.0;
@@ -547,23 +562,6 @@ pub(super) fn preflight_preparation(
         preflight_effects(presentation, effects)?;
     }
     Ok(())
-}
-
-impl Resident {
-    pub(super) fn set_retained_effects(
-        &mut self,
-        effects: &SceneEffects,
-    ) -> Result<(), ViewerError> {
-        match self {
-            Self::Shadowed(scene) => scene.set_effects(effects)?,
-            Self::Plain(plain) => {
-                plain.gpu.set_ssr_settings(effects.ssr().copied())?;
-                plain.gpu.set_post_settings(effects)?;
-                plain.effects = Some(effects.clone());
-            }
-        }
-        Ok(())
-    }
 }
 
 pub(super) fn apply_decal(

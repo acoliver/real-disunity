@@ -8,6 +8,7 @@ use worldrunner_render_plan::{
 };
 use worldrunner_render_post::{AttachmentView, ResourceRef, ToneMap};
 
+mod blend_tests;
 mod capture_tests;
 mod retained_tests;
 

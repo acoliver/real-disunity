@@ -40,7 +40,12 @@ use worldrunner_render_post::{
 /// stock passes draw it.
 #[derive(Default)]
 pub(crate) struct WaterState {
-    pub feature: Option<WaterFeature>,
+    pub input: Option<WaterInput>,
+}
+
+pub(crate) struct WaterInput {
+    pub opaque: PassEntry,
+    pub feature: WaterFeature,
 }
 
 pub(crate) struct WaterRegistration {
@@ -65,12 +70,12 @@ impl worldrunner_render_post::FrameFeature for WaterRegistration {
         passes: &mut Vec<PassDeclaration>,
         views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
-        self.state
-            .borrow()
-            .feature
+        let state = self.state.borrow();
+        let input = state
+            .input
             .as_ref()
-            .ok_or(FrameError::WaterSettings("missing frame input"))?
-            .schedule(passes, views)
+            .ok_or(FrameError::WaterSettings("missing frame input"))?;
+        input.feature.schedule(passes, views, input.opaque)
     }
     fn build(
         &self,
@@ -87,17 +92,19 @@ impl PreparedFeature for WaterPrepared {
     ) -> Result<(), FrameError> {
         self.0
             .borrow_mut()
-            .feature
+            .input
             .as_mut()
             .expect("validated water input")
+            .feature
             .prepare(context)
     }
     fn commit(&mut self, context: &mut worldrunner_render_post::PrepareContext<'_>) {
         self.0
             .borrow_mut()
-            .feature
+            .input
             .as_mut()
             .expect("validated water input")
+            .feature
             .commit(context);
     }
     fn draw(
@@ -107,9 +114,10 @@ impl PreparedFeature for WaterPrepared {
     ) {
         self.0
             .borrow()
-            .feature
+            .input
             .as_ref()
             .expect("validated water input")
+            .feature
             .draw(context, pass);
     }
 }
@@ -387,36 +395,34 @@ impl WaterFeature {
         &self,
         passes: &mut Vec<PassDeclaration>,
         views: &mut PlanningViews<'_>,
+        opaque: PassEntry,
     ) -> Result<FeatureDeclaration, FrameError> {
         let config = worldrunner_render_post::FrameConfig::new(
             self.snapshots.size,
             wgpu::TextureFormat::Rgba16Float,
             self.snapshots.samples,
         );
-        planning::opaque_source(passes, views, config, false)?;
-        planning::opaque_source(passes, views, config, true)?;
+        let source = passes
+            .iter()
+            .find(|pass| pass.entry() == opaque)
+            .ok_or(FrameError::MissingPass(opaque))?;
+        planning::snapshot_source(source, views, config, false)?;
+        planning::snapshot_source(source, views, config, true)?;
         let mut declaration = FeatureDeclaration::new(PassSlot::TransparentWater);
         declaration.passes.clear();
-        let mut water = passes
-            .iter()
-            .find(|pass| pass.slot == PassSlot::Opaque)
-            .ok_or(FrameError::MissingPass(PassEntry::new(PassSlot::Opaque)))?
-            .clone();
+        let mut water = source.clone();
         water.slot = PassSlot::TransparentWater;
+        water.occurrence = 0;
         water.additional_colors.clear();
         water
             .color
             .as_mut()
-            .ok_or(FrameError::AttachmentContract(PassEntry::new(
-                PassSlot::Opaque,
-            )))?
+            .ok_or(FrameError::AttachmentContract(opaque))?
             .load = AttachmentLoad::Load;
         let depth = water
             .depth
             .as_mut()
-            .ok_or(FrameError::AttachmentContract(PassEntry::new(
-                PassSlot::Opaque,
-            )))?;
+            .ok_or(FrameError::AttachmentContract(opaque))?;
         depth.load = AttachmentLoad::Load;
         // The surface writes depth even when relief card rejection made the Opaque copy read-only.
         depth.read_only = false;

@@ -9,5 +9,5 @@ pub(crate) fn caster_matrix(
     terrain: Option<Bounds>,
     receiver: Mat4,
 ) -> Mat4 {
-    CasterScan::new(instances, meshes, &mut FitScratch::default()).matrix(terrain, receiver)
+    CasterScan::new(instances, meshes, &mut FitScratch::default(), None).matrix(terrain, receiver)
 }

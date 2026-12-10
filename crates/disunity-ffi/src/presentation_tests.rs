@@ -352,3 +352,236 @@ mod mesh_objects {
         assert_eq!(prepare(world).mesh_objects, 0);
     }
 }
+
+/// The camera selection cache through the real ABI. Two prepares warm the cached selection;
+/// deactivating the multi-component parent of the screen camera must present the fallback
+/// camera, and reactivating it must restore the child camera's clear, pose and lens.
+mod camera_cache {
+    use super::*;
+    use crate::hierarchy::{disunity_gameobject_set_active, disunity_transform_parent};
+    use worldrunner_world_simulation::{
+        LocalTransform, ObjectHandle,
+        presentation::{CameraClear, Projection, SpriteRenderer},
+    };
+
+    fn prepare(world: u64) -> DisunityPresentation {
+        let mut header = DisunityPresentation::default();
+        let result = unsafe { disunity_presentation_prepare(world, 80, 40, 18, &mut header) };
+        assert_eq!(result.code, 0);
+        header
+    }
+
+    struct Fixture {
+        world: u64,
+        parent: u64,
+        child: u64,
+    }
+
+    /// A fallback camera at (-3, 1, 2) that keeps a lower camera's output, and a perspective
+    /// camera on a child of a parent that also carries a light, with one sprite at (2, 3, 4) on a
+    /// fourth object. The child's local pose puts its world pose at (1, 2, 3), the view basis
+    /// flips the header's y and z to (1, -3, 2), and the sprite sits at the child's world pose.
+    fn fixture() -> Fixture {
+        let mut store = crate::lock_store();
+        let world = crate::store::create_world(&mut store).unwrap();
+        let (parent, parent_object) = object(&mut store, world, [4., 5., 6.]);
+        let (_fallback, fallback_object) = object(&mut store, world, [-3., 1., 2.]);
+        let (child, child_object) = object(&mut store, world, [-3., -3., -3.]);
+        let (_sprite_owner, sprite_object) = object(&mut store, world, [1., 2., 3.]);
+        let session = store.session_mut(world).unwrap();
+        let light =
+            ComponentDesc::Light(worldrunner_world_simulation::presentation::Light::default());
+        let camera = ComponentDesc::Camera(Camera {
+            background: [0.1, 0.2, 0.3, 0.4],
+            depth: -5,
+            clear: CameraClear::DepthOnly,
+            ..Default::default()
+        });
+        let perspective = ComponentDesc::Camera(Camera {
+            projection: Projection::Perspective,
+            half_height: 7.,
+            field_of_view: 90.,
+            near: 0.5,
+            far: 250.,
+            depth: 10,
+            ..Default::default()
+        });
+        let sprite = ComponentDesc::Sprite(SpriteRenderer {
+            sprite: Some(
+                Sprite {
+                    identity: 0,
+                    texture: 21,
+                    rect: [0., 0., 2., 2.],
+                    pivot: [0.5, 0.5],
+                    pixels_per_unit: 1.,
+                    texture_size: [2, 2],
+                    placement: SpritePlacement::FullRect,
+                }
+                .register()
+                .unwrap(),
+            ),
+            color: [0.2, 0.4, 0.6, 0.5],
+            ..Default::default()
+        });
+        session.native.add_component(parent_object, light).unwrap();
+        session
+            .native
+            .add_component(child_object, perspective)
+            .unwrap();
+        session
+            .native
+            .add_component(fallback_object, camera)
+            .unwrap();
+        session.native.add_component(sprite_object, sprite).unwrap();
+        Fixture {
+            world,
+            parent,
+            child,
+        }
+    }
+
+    fn object(store: &mut crate::store::Store, world: u64, at: [f32; 3]) -> (u64, ObjectHandle) {
+        let object = store
+            .session_mut(world)
+            .unwrap()
+            .native
+            .create_object(ObjectDesc {
+                local_transform: LocalTransform {
+                    translation: glam::Vec3::from_array(at),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .unwrap();
+        let identity = u64::try_from(store.session_mut(world).unwrap().objects.len() + 1).unwrap();
+        store
+            .session_mut(world)
+            .unwrap()
+            .objects
+            .insert(identity, object);
+        (identity, object)
+    }
+
+    #[test]
+    fn cached_selection_falls_back_to_the_other_camera_and_is_restored() {
+        let fixture = fixture();
+        let world = fixture.world;
+        let mut parented = crate::scheduling::DisunityAdvance::default();
+        assert_eq!(
+            unsafe {
+                disunity_transform_parent(world, fixture.child, fixture.parent, 0, &mut parented)
+            }
+            .code,
+            0
+        );
+        let warm = prepare(world);
+        assert_eq!(
+            warm.present, 1,
+            "the first prepare already presents the child camera"
+        );
+        let prepared = prepare(world);
+        assert_cameras_equivalent(&prepared, &warm);
+        assert_eq!(
+            [prepared.eye_x, prepared.eye_y, prepared.eye_z],
+            [1., -3., 2.],
+            "the child camera's pose warms the cache"
+        );
+        assert_eq!(prepared.lens, 1);
+        assert!((prepared.vertical_fov - std::f64::consts::FRAC_PI_2).abs() < 1e-6);
+
+        set_active(world, fixture.parent, false);
+        let fallback = prepare(world);
+        assert_eq!(
+            [fallback.eye_x, fallback.eye_y, fallback.eye_z],
+            [-3., -2., 1.],
+            "the fallback camera presents while the parent is inactive"
+        );
+        assert_eq!(
+            [fallback.r, fallback.g, fallback.b, fallback.a],
+            [0.1, 0.2, 0.3, 0.4],
+            "the fallback camera's clear replaces the cached one"
+        );
+        assert_eq!(fallback.lens, 0);
+        assert_eq!(fallback.half_height, 5.);
+        assert_eq!(
+            fallback.quads, 1,
+            "the sprite still draws under the fallback camera"
+        );
+        let mut quad = DisunityQuad::default();
+        assert_eq!(
+            unsafe { disunity_presentation_quad(world, 0, &mut quad) }.code,
+            0
+        );
+        assert_eq!(quad.texture, 21);
+
+        set_active(world, fixture.parent, true);
+        let restored = prepare(world);
+        assert_cameras_equivalent(&restored, &warm);
+        assert_eq!(
+            restored.quads, 1,
+            "the sprite draws under the restored camera"
+        );
+        let mut quad = DisunityQuad::default();
+        assert_eq!(
+            unsafe { disunity_presentation_quad(world, 0, &mut quad) }.code,
+            0
+        );
+        assert_eq!(quad.texture, 21);
+        assert_eq!([quad.r, quad.g, quad.b, quad.a], [0.2, 0.4, 0.6, 0.5]);
+        assert_eq!([quad.p0_x, quad.p0_y, quad.p0_z], [0., -3., 1.]);
+    }
+
+    fn assert_cameras_equivalent(a: &DisunityPresentation, b: &DisunityPresentation) {
+        assert_eq!((a.present, a.lens), (1, 1));
+        assert_eq!(
+            [
+                a.eye_x,
+                a.eye_y,
+                a.eye_z,
+                a.forward_x,
+                a.forward_y,
+                a.forward_z,
+                a.up_x,
+                a.up_y,
+                a.up_z,
+                a.half_height,
+                a.near,
+                a.far,
+                a.vertical_fov,
+                a.r,
+                a.g,
+                a.b,
+                a.a
+            ],
+            [
+                b.eye_x,
+                b.eye_y,
+                b.eye_z,
+                b.forward_x,
+                b.forward_y,
+                b.forward_z,
+                b.up_x,
+                b.up_y,
+                b.up_z,
+                b.half_height,
+                b.near,
+                b.far,
+                b.vertical_fov,
+                b.r,
+                b.g,
+                b.b,
+                b.a
+            ],
+            "the restored camera matches the warmed frame"
+        );
+    }
+
+    fn set_active(world: u64, object: u64, active: bool) {
+        let mut work = crate::scheduling::DisunityAdvance::default();
+        assert_eq!(
+            unsafe { disunity_gameobject_set_active(world, object, u32::from(active), &mut work) }
+                .code,
+            0
+        );
+    }
+}

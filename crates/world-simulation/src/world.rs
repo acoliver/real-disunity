@@ -104,10 +104,19 @@ pub struct World {
     pub(crate) presentation_revisions: Option<&'static crate::PresentationRevisions>,
     pub(crate) pending_managed_revisions: Vec<(ObjectHandle, crate::managed_revisions::ReadKind)>,
     pub(crate) pending_presentation_revisions: [bool; 5],
-    pub(crate) pending_presentation_events:
-        Vec<crate::presentation_revisions::PendingPresentationEvent>,
+    pub(crate) pending_presentation_events: Vec<(
+        crate::ObjectHandle,
+        Option<crate::presentation_revisions::PresentationKind>,
+        bool,
+        crate::presentation_revisions::ChangeKind,
+    )>,
     pub(crate) presentation_change_log: crate::presentation_revisions::PresentationChangeLog,
     pub(crate) next_presentation_change: u64,
+    pub(crate) camera_selection_cache:
+        std::cell::RefCell<Option<(crate::FeedCursor, Option<ComponentHandle>)>>,
+    /// Set when a mutation can change the cached camera selection while a batch is staged; the
+    /// invalidation publishes when the batch commits.
+    pub(crate) staged_camera_selection_changed: bool,
     pub(crate) mesh_objects: crate::presentation::mesh_objects::MeshObjectCache,
     pub(crate) objects: Arena<Object>,
     pub(crate) lifetime: crate::lifetime::Lifetime,
@@ -188,6 +197,8 @@ impl World {
             pending_presentation_events: Vec::new(),
             presentation_change_log: std::collections::VecDeque::new(),
             next_presentation_change: 0,
+            camera_selection_cache: std::cell::RefCell::new(None),
+            staged_camera_selection_changed: false,
             mesh_objects: crate::presentation::mesh_objects::MeshObjectCache::default(),
             lifetime: crate::lifetime::Lifetime::default(),
             shadow_roster: crate::shadows::ShadowRoster::default(),
@@ -253,6 +264,7 @@ impl World {
                 Some(&ComponentDesc::Transform(desc.local_transform)),
             ),
             false,
+            None,
         );
         Ok(object)
     }
@@ -436,11 +448,17 @@ impl World {
         );
         self.register_component_lifetime(handle, object, script);
         self.note_component_added(handle);
-        let changes = crate::presentation_revisions::component_changes(
-            None,
-            Some(&self.component(handle)?.desc),
+        let desc = &self.component(handle).expect("validated component").desc;
+        let changes = crate::presentation_revisions::component_changes(None, Some(desc));
+        let channel = crate::presentation_revisions::component_channel(desc);
+        let camera = matches!(
+            desc,
+            ComponentDesc::Camera(_) | ComponentDesc::UniversalAdditionalCameraData(_)
         );
-        self.note_presentation_components(object, changes, false);
+        self.note_presentation_components(object, changes, false, channel);
+        if camera {
+            self.note_camera_selection_changed();
+        }
         Ok(handle)
     }
 
@@ -474,18 +492,22 @@ impl World {
             return Err(WorldError::InvalidComponent(ComponentError::KindMismatch));
         }
         let shifts = self.follow_shifts(handle, &desc)?;
-        self.replace_component(handle, desc);
+        self.replace_component(handle, &desc);
         for (transform, value) in shifts {
-            self.replace_component(transform, ComponentDesc::Transform(value));
+            self.replace_component(transform, &ComponentDesc::Transform(value));
         }
         Ok(())
     }
 
-    fn replace_component(&mut self, handle: ComponentHandle, desc: ComponentDesc) {
+    fn replace_component(&mut self, handle: ComponentHandle, desc: &ComponentDesc) {
         let after = desc.draw_input();
         let before = &self.component(handle).expect("validated component").desc;
-        let changes = crate::presentation_revisions::component_changes(Some(before), Some(&desc));
-        if let (ComponentDesc::Light(old), ComponentDesc::Light(new)) = (before, &desc)
+        let changed = before != desc;
+        let revisions = crate::presentation_revisions::component_changes(Some(before), Some(desc));
+        let channel = changed
+            .then(|| crate::presentation_revisions::component_channel(desc))
+            .flatten();
+        if let (ComponentDesc::Light(old), ComponentDesc::Light(new)) = (before, desc)
             && old.settings != new.settings
         {
             self.note_light_settings_changed();
@@ -498,7 +520,23 @@ impl World {
         self.note_drawable_edit(before, after);
         self.note_component_replaced(handle, previous);
         let object = self.component(handle).expect("validated component").object;
-        self.note_presentation_components(object, changes, false);
+        let stored = &self.component(handle).expect("validated component").desc;
+        let camera = matches!(
+            stored,
+            ComponentDesc::Camera(_) | ComponentDesc::UniversalAdditionalCameraData(_)
+        );
+        self.note_presentation_components(object, revisions, false, channel);
+        if camera {
+            self.note_camera_selection_changed();
+        }
+    }
+
+    fn note_camera_selection_changed(&mut self) {
+        if self.staging.is_some() {
+            self.staged_camera_selection_changed = true;
+        } else {
+            *self.camera_selection_cache.borrow_mut() = None;
+        }
     }
 
     pub(crate) fn component_store(&self) -> &ComponentStore {
@@ -532,13 +570,14 @@ impl World {
             let owner = stored.object;
             let changes =
                 crate::presentation_revisions::component_changes(Some(&stored.desc), None);
+            let channel = crate::presentation_revisions::component_channel(&stored.desc);
             self.physics_population.note_retired(&stored.desc);
             self.components.remove(component.0);
-            self.note_presentation_components(owner, changes, true);
+            self.note_presentation_components(owner, changes, true, channel);
         }
     }
 
-    pub(crate) fn restore_component(&mut self, handle: ComponentHandle, desc: ComponentDesc) {
+    pub(crate) fn restore_component(&mut self, handle: ComponentHandle, desc: &ComponentDesc) {
         let Some(component) = self.components.get(handle.0) else {
             return;
         };

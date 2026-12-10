@@ -370,6 +370,65 @@ fn packed_only_impostor_emission_color_uses_the_authored_lane() {
     check_packed_impostor(&packed_only, packed_impostor_textures());
 }
 
+fn relief_emission_scene(rejected: bool) -> RenderScene {
+    let base = super::impostor::relief_scene();
+    let mut materials = base.resources().materials().to_vec();
+    materials[0] = materials[0].with_emission_color(SceneEmissionColor::new(ORANGE).unwrap());
+    let mut textures = base.resources().textures().to_vec();
+    if rejected {
+        textures[0] = texels(
+            8,
+            [[16, 12, 20, 0]; 2]
+                .into_iter()
+                .chain([[16, 12, 20, 255]; 6])
+                .flatten()
+                .collect::<Vec<_>>()
+                .into(),
+        );
+    }
+    RenderScene::new(SceneParts {
+        resources: SceneResources::new(textures, materials).unwrap(),
+        geometry: base.geometry().clone(),
+        terrain: None,
+        effects: None,
+    })
+    .unwrap()
+}
+
+#[test]
+fn explicit_emission_color_reaches_relief_cards_and_mask_discards_colour_and_depth() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(TextureFormat::Rgba16Float, 1),
+    )
+    .unwrap();
+    let source = relief_emission_scene(false);
+    let mut frame = frame_from(CameraPose {
+        eye_millimeters: [0, -4000, 1000],
+        target_millimeters: [0, 0, 1000],
+    });
+    frame.view_projection =
+        glam::camera::rh::proj::directx::perspective(std::f32::consts::FRAC_PI_2, 1.0, 1.0, 3.0)
+            * frame.view;
+    let renderer = draw_forward(&context, &source, &frame, &pipelines);
+    let center = 16 * 32 + 16;
+    let pixels = Pixels::read(&context, &renderer);
+    assert_rgb(
+        center,
+        pixels.rgb.each_ref().map(|lane| lane[center]),
+        HDR_ORANGE,
+    );
+    let distance = 4.0 - 3.0 * 128.0 / 255.0;
+    let expected_depth = 1.5 - 1.5 / distance;
+    assert!((pixels.depth[center] - expected_depth).abs() < 0.00001);
+
+    let rejected = relief_emission_scene(true);
+    let rejected_renderer = draw_forward(&context, &rejected, &frame, &pipelines);
+    Pixels::read(&context, &rejected_renderer).check_columns(8..12, [0.0; 3], false);
+}
+
 #[test]
 fn emission_color_leaves_reflection_environment_and_factor_payloads_identical() {
     let _session = crate::test_support::SceneTestSession::acquire();
@@ -388,27 +447,27 @@ fn check_ssr_payloads(
     let geometry = if billboard { "card" } else { "mesh" };
     let base = fixture(billboard, false, false);
     let material = base.resources().materials()[0];
-    let other = base
-        .with_resources(
-            SceneResources::new(
-                base.resources().textures().to_vec(),
-                vec![
-                    material
-                        .with_emission_color(SceneEmissionColor::new([0, 0, 2_000_000]).unwrap()),
-                ],
-            )
-            .unwrap(),
+    let scene_with_material = |material| {
+        base.with_resources(
+            SceneResources::new(base.resources().textures().to_vec(), vec![material]).unwrap(),
             base.geometry().clone(),
             base.effects().cloned(),
         )
-        .unwrap();
+        .unwrap()
+    };
+    let absent = scene_with_material(material.without_emission_color());
+    let black =
+        scene_with_material(material.with_emission_color(SceneEmissionColor::new([0; 3]).unwrap()));
+    let nonzero = scene_with_material(
+        material.with_emission_color(SceneEmissionColor::new([0, 0, 2_000_000]).unwrap()),
+    );
     let frame = if billboard {
         dark_frame(&base, true)
     } else {
         frame(&base)
     };
-    let first = render_with_environment(context, &base, 1, maps, &frame);
-    let second = render_with_environment(context, &other, 1, maps, &frame);
+    let renders = [&absent, &black, &nonzero]
+        .map(|source| render_with_environment(context, source, 1, maps, &frame));
     for (i, payload) in [(1, "environment specular"), (2, "reflection factor")] {
         let read = |renderer: &FrameRenderer, lane| {
             channel(
@@ -422,23 +481,33 @@ fn check_ssr_payloads(
             .collect::<Vec<_>>()
         };
         assert!(
-            read(&first, 0)
+            read(&renders[0], 0)
                 .into_iter()
                 .filter(|&bits| f32::from_bits(bits) > 0.0)
                 .count()
                 > 8,
             "{geometry}: {payload} attachment is not populated"
         );
-        for lane in 0..4 {
-            assert!(
-                read(&first, lane) == read(&second, lane),
-                "{geometry}: {payload} attachment changed in lane {lane}"
-            );
+        for renderer in &renders[1..] {
+            for lane in 0..4 {
+                assert!(
+                    read(&renders[0], lane) == read(renderer, lane),
+                    "{geometry}: {payload} attachment changed in lane {lane}"
+                );
+            }
         }
     }
+    let scene_rgb = |renderer: &FrameRenderer| {
+        [0, 1, 2].map(|lane| channel(context, renderer.targets().scene().texture(), 0, lane))
+    };
+    assert_eq!(
+        scene_rgb(&renders[0]),
+        scene_rgb(&renders[1]),
+        "{geometry}: black override changed scene color"
+    );
     assert_ne!(
-        channel(context, first.targets().scene().texture(), 0, 0),
-        channel(context, second.targets().scene().texture(), 0, 0),
+        scene_rgb(&renders[1]),
+        scene_rgb(&renders[2]),
         "{geometry}: scene color did not change"
     );
 }

@@ -184,13 +184,12 @@ fn alpha_order(passes: &[PassDeclaration]) -> Result<(), FrameError> {
 #[test]
 fn frozen_stock_alpha_allows_opaque_and_water_after_snapshot() {
     assert_eq!(alpha_order(&alpha_plan()), Ok(()));
-    for writer in [2, 3, 4] {
-        for destination in [5, 7] {
-            let mut passes = alpha_plan();
-            let moved = passes.remove(writer);
-            passes.insert(destination, moved);
-            assert_eq!(alpha_order(&passes), Ok(()));
-        }
+    // Opaque may move past the snapshot, as long as it stays before the scene-color resolve.
+    for (writer, destination) in [(2, 5), (3, 5), (3, 7), (4, 5), (4, 7)] {
+        let mut passes = alpha_plan();
+        let moved = passes.remove(writer);
+        passes.insert(destination, moved);
+        assert_eq!(alpha_order(&passes), Ok(()));
     }
 }
 

@@ -44,6 +44,10 @@ pub(crate) fn f16_to_f32(bits: u16) -> f32 {
     let sign = if bits & 0x8000 == 0 { 1.0 } else { -1.0 };
     let exponent = i32::from((bits >> 10) & 0x1f);
     let mantissa = f32::from(bits & 0x3ff);
+    if exponent == 31 {
+        let sign = u32::from(bits & 0x8000) << 16;
+        return f32::from_bits(sign | 0x7f80_0000 | (u32::from(bits & 0x3ff) << 13));
+    }
     if exponent == 0 {
         sign * mantissa * 2f32.powi(-24)
     } else {

@@ -119,7 +119,7 @@ A renderer is built with one frame profile. Every profile renders 16-bit float r
 - **SSAO**: hemisphere or spiral sampling with a depth-aware filter. It darkens ambient light only.
 - **Screen-space reflections** on opaque surfaces and water, blended with the environment reflection by confidence and roughness.
 
-Vignette and color grading beyond exposure are not implemented. Requesting one fails with a typed error.
+`SceneHdrPost::grading` supports a linear color scale, per-channel display powers, and an optional vignette that tints and darkens the image. Omitting grading leaves the color unchanged by this stage. The legacy `ScenePostStage::Vignette` entry is rejected with `FrameError::UnsupportedEffect("post-processing")`.
 
 ### Choosing antialiasing
 

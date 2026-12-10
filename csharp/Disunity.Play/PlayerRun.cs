@@ -53,6 +53,8 @@ internal static class PlayerRun
         PlayerCommandLine.Install(commandLine);
         Log($"command line: {string.Join(' ', commandLine)}");
         DisunityHost.ConfigurePlayer(Environment(data, request));
+        if (request.TryGetProperty("lifecycle_trace", out var trace))
+            DisunityHost.ConfigureLifecycleTrace(trace.GetProperty("filter").GetString(), trace.GetProperty("max_rows").GetInt32());
         ApplyQuality(request);
         if (PlayerProjectGraphics.Apply(request) is { } graphics) Log(graphics);
         // The player runs without a window; it reports the renderer's guaranteed limits and the formats it draws into,

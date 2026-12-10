@@ -37,7 +37,7 @@ const USAGE: &str = "usage: play <snake|pong|breakout> [--size WxH] [--frames N]
             [--size WxH] [--key FRAME:KEY:down|up]... [--capture FRAME:FILE.png]... [--arg VALUE]...
             [--move FRAME X Y]... [--click FRAME X Y]... [--wheel FRAME DX DY]...
             [--screen FRAME:FILE.png]... [--stand-ins declared|magenta]
-            [--report-each-frame] [--update-phase-timers] [--global NAME=v0,v1,v2,v3]...
+            [--report-each-frame] [--update-phase-timers] [--trace-lifecycle SCRIPT] [--global NAME=v0,v1,v2,v3]...
             [--read-target FRAME:RECORD:FILE.png]... [--plugins DIRECTORY]...";
 
 #[derive(Default)]
@@ -66,6 +66,8 @@ struct Arguments {
     /// Whether `--report-each-frame` was given.
     report_each_frame: bool,
     update_phase_timers: bool,
+    /// A host-only exact full script-type filter for managed lifecycle rows.
+    lifecycle_trace: Option<String>,
     /// The player's command line after its executable path, in the order given.
     command_line: Vec<String>,
 }
@@ -220,6 +222,12 @@ fn option(arguments: &mut Arguments, name: &str, value: &str) -> Result<(), Stri
             }
             arguments.globals.push(global);
         }
+        "--trace-lifecycle" => {
+            if value.trim().is_empty() {
+                return Err("--trace-lifecycle needs a full script type".into());
+            }
+            arguments.lifecycle_trace = Some(value.to_owned());
+        }
         "--arg" => arguments.command_line.push(value.to_owned()),
         _ => return Err(format!("unknown option {name}")),
     }
@@ -313,6 +321,7 @@ fn player(
         stand_ins: arguments.stand_ins,
         report_each_frame: arguments.report_each_frame,
         update_phase_timers: arguments.update_phase_timers,
+        lifecycle_trace: arguments.lifecycle_trace.as_deref(),
         read_targets: &arguments.reads,
     };
     let prepared = worldrunner_play::startup::measure("prepare_player", || {
@@ -548,11 +557,42 @@ fn main() -> ExitCode {
         }
     }
 }
-
 #[cfg(test)]
 mod tests {
+
     use super::parse;
     use worldrunner_world_simulation::{PointerButton, PointerEvent};
+    #[test]
+    fn lifecycle_trace_selects_a_full_type_and_never_changes_game_arguments() {
+        let arguments = parsed(&[
+            "--player",
+            "Game_Data",
+            "--trace-lifecycle",
+            "NetworkComponent",
+            "--arg",
+            "-userdata",
+        ])
+        .expect("parses");
+        assert_eq!(
+            arguments.lifecycle_trace.as_deref(),
+            Some("NetworkComponent")
+        );
+        assert_eq!(arguments.command_line, ["-userdata"]);
+        for value in ["", " "] {
+            assert!(parsed(&["--player", "Game_Data", "--trace-lifecycle", value]).is_err());
+        }
+        let args = parsed(&[
+            "--player",
+            "Game_Data",
+            "--trace-lifecycle",
+            "Namespace.Type=Nested",
+        ])
+        .expect("full type names may contain punctuation");
+        assert_eq!(
+            args.lifecycle_trace.as_deref(),
+            Some("Namespace.Type=Nested")
+        );
+    }
 
     fn parsed(args: &[&str]) -> Result<super::Arguments, String> {
         parse(args.iter().map(|arg| (*arg).to_owned()))

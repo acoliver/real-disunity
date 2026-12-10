@@ -117,6 +117,11 @@ cargo run -p worldrunner-play -- --player OW_Data --frames 43 --size 1920x1080 -
   Run once with any record to find the numbers, then ask for the ones you want.
   The numbering follows the frame path only: a script's flushes build their own, smaller record lists, which are not numbered.
   The numbers stay the same between runs of one player, scene, flags and `--fixed-dt`, and may change with the game or the engine.
+- When target reads select a frame, the run also reports admitted raster rows: color and resolve views, attachment effects, per-draw slot state and a fullscreen row, each with its frame, stage, occurrence, `original-record` and `source-id-trust`. Join a row to the adapted record list by frame and original record only when the row marks that origin as trusted; an untrusted origin leaves the join unresolved.
+  Attachment rows describe load (including clear), store and resolve destination. Draw rows show the checked geometry ranges and, per bound slot, the color write mask and effective blend state. Attachment effects stay separate from draw eligibility.
+  Write eligibility is `true` only for a checked nonempty mask with nonempty element and instance ranges, and `false` only for a checked empty mask or empty range. An absent checked target state prints `write-eligible=unavailable`, `write-mask=unavailable` and `blend=unavailable`: unavailable evidence is unresolved, not false. A disabled blend alone does not make a draw ineligible.
+  A permitted write cannot establish fragment coverage or that any pixel changed. These rows are printed before submission; require a successful capture before treating them as evidence of execution.
+  Standalone copies, resolves and compute writes are outside the raster report. Missing or unavailable rows cannot establish that a texture was unchanged.
 - The read takes the record's target at mip 0, layer 0: the target of a camera render, a blit or a copy, the texture mips are generated for, or the first colour of a clear, a draw list or a procedural draw.
   A read is a copy recorded in the frame's own submission right after the record, so it sees what the records up to that one drew, and the final image of the frame is the same with or without it.
 - Colour goes to `FILE` as an 8-bit RGBA PNG, top row first.

@@ -3,7 +3,7 @@ use crate::shader::rewrite::ShaderRewrite;
 use crate::shader::{ForwardSourceSet, ForwardSources};
 use wgpu::util::DeviceExt;
 use worldrunner_render_post::{
-    AttachmentView, FrameConfig, FrameError, PassDeclaration, PassSlot, ResourceRef,
+    AttachmentView, FrameConfig, FrameError, PassDeclaration, PassEntry, ResourceRef,
 };
 
 pub(crate) fn source(source: &str, terrain: bool) -> String {
@@ -238,21 +238,24 @@ pub(super) fn schedule(
     products: &[wgpu::Texture; 2],
     passes: &mut [PassDeclaration],
     views: &mut Vec<AttachmentView>,
+    entry: PassEntry,
 ) -> Result<(), FrameError> {
-    if let Some(opaque) = passes.iter_mut().find(|pass| pass.slot == PassSlot::Opaque) {
-        // The residual, when declared, stays last so it lands at `@location(3)`.
-        for (index, (resource, texture)) in resources().into_iter().zip(products).enumerate() {
-            let product = if resource.name == "forward environment specular" {
-                crate::frame::metadata::FrameProduct::forward_specular(texture.sample_count())
-            } else {
-                crate::frame::metadata::FrameProduct::reflection_factor(texture.sample_count())
-            };
-            let view = product.attachment(texture)?;
-            opaque
-                .additional_colors
-                .insert(index, crate::compositor::attachment(resource, &view, false));
-            views.push(view);
-        }
+    let opaque = passes
+        .iter_mut()
+        .find(|pass| pass.entry() == entry)
+        .ok_or(FrameError::MissingPass(entry))?;
+    // The residual, when declared, stays last so it lands at `@location(3)`.
+    for (index, (resource, texture)) in resources().into_iter().zip(products).enumerate() {
+        let product = if resource.name == "forward environment specular" {
+            crate::frame::metadata::FrameProduct::forward_specular(texture.sample_count())
+        } else {
+            crate::frame::metadata::FrameProduct::reflection_factor(texture.sample_count())
+        };
+        let view = product.attachment(texture)?;
+        opaque
+            .additional_colors
+            .insert(index, crate::compositor::attachment(resource, &view, false));
+        views.push(view);
     }
     Ok(())
 }

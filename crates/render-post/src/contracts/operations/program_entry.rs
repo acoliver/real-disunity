@@ -26,6 +26,15 @@ impl ProgramEntry {
         }
     }
 
+    pub(in crate::contracts) fn texture_reads<'a>(
+        &'a self,
+        operation: &'a TypedOperation,
+    ) -> impl Iterator<Item = TextureAccess<'a>> {
+        self.accesses
+            .textures(operation)
+            .filter(|usage| usage.access != AccessMode::Write)
+    }
+
     pub(in crate::contracts) fn texture_writes<'a>(
         &'a self,
         operation: &'a TypedOperation,

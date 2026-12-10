@@ -29,3 +29,12 @@ impl FrameRenderer {
             .transpose()
     }
 }
+
+impl FrameRenderer {
+    pub(crate) fn taa_depth_history(&self) -> wgpu::Texture {
+        self.chain
+            .factory()
+            .taa_depth_history()
+            .expect("native TAA depth history")
+    }
+}

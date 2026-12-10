@@ -89,7 +89,7 @@ pub use worldrunner_world_simulation::ui;
 pub mod scene {
     pub use worldrunner_camera as camera;
     pub use worldrunner_render_gpu as resources;
-    /// Validated 3D scene types, including point and spot lighting.
+    /// Validated 3D scene types, including point and spot lighting and blended materials.
     pub use worldrunner_render_plan as plan;
     pub use worldrunner_render_post as post;
     pub use worldrunner_render_scene as gpu;

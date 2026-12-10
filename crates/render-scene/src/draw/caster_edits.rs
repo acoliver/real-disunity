@@ -43,7 +43,13 @@ impl CasterEdits {
 impl SceneGpu {
     /// The caster bounds of a visible shadow-casting placement, or `None`.
     pub(super) fn caster_bounds(&self, handle: InstanceHandle) -> Option<CasterBounds> {
-        caster_placement(&self.instances, &self.mesh_selection, handle)
+        let eligible = |material| self.objects.casts_shadow(material);
+        caster_placement(
+            &self.instances,
+            &self.mesh_selection,
+            handle,
+            self.blend_summary.filters_casters().then_some(&eligible),
+        )
     }
 
     /// Records the bounds a caster left and the bounds it now covers.

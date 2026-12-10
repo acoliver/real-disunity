@@ -25,7 +25,7 @@ use super::DirectionalShadowSettings;
 /// Bytes of the shadow uniform the shaders read at set 2, binding 0.
 pub(crate) const SHADOW_UNIFORM_BYTES: usize = 352;
 
-pub(super) const SHADOWED_WGSL: &str = concat!(
+pub(crate) const SHADOWED_WGSL: &str = concat!(
     worldrunner_render_shadow::shadow_wgsl!(),
     worldrunner_render_lighting::lighting_wgsl!(),
     worldrunner_render_post::post_wgsl!(),
@@ -60,7 +60,7 @@ pub(super) fn shadowed_terrain_source() -> &'static str {
     })
 }
 
-pub(super) fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+pub(crate) fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     worldrunner_render_shadow::receiver_layout(
         device,
         ReceiverDescriptor {

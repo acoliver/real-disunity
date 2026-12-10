@@ -1,6 +1,6 @@
 //! The luminance meter on images whose bins are known: every pixel is counted exactly once
-//! at sizes that are not multiples of the histogram tile, non-finite and negative channels
-//! count as zero, and the exposure follows from the counted bins.
+//! at sizes that are not multiples of the histogram tile. Positive overflow saturates to
+//! 65504, NaN and negative channels count as zero, and exposure follows from the counted bins.
 use super::{adaptive, buffer, chain, step};
 use crate::*;
 
@@ -108,8 +108,8 @@ fn expected_bin(image: Image, a: AdaptiveExposure, n: u32) -> usize {
     };
     let v = center_log2(a, bin).exp2();
     let luminance = match (image, n % 8) {
-        (Image::Special, 0..=2) => 0.0,
-        (Image::Special, 4) => 65504.0,
+        (Image::Special, 0 | 4) => 65504.0,
+        (Image::Special, 1 | 2) => 0.0,
         (Image::Special, 5) => (-24.0_f32).exp2(),
         _ => v,
     };

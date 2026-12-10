@@ -26,43 +26,59 @@ impl ToneMap {
             Self::Clamp => 3.0,
         }
     }
-    /// Display-linear reference. Exposure must satisfy the output constructor's range.
+    /// Display-linear reference. Scene radiance is capped at 65,504 before exposure.
+    /// Exposure must satisfy the output constructor's range.
     pub fn evaluate(self, radiance: f64, exposure: f64) -> f64 {
+        self.evaluate_rgb([radiance; 3], exposure)[0]
+    }
+
+    /// RGB reference with the same scene input cap as [`Self::evaluate`].
+    /// Matrix fitting mixes channels; scalar evaluation uses neutral RGB.
+    pub fn evaluate_rgb(self, rgb: [f64; 3], exposure: f64) -> [f64; 3] {
+        self.evaluate_exposed_rgb(rgb.map(|v| expose(scene_input(v), exposure)))
+    }
+
+    pub(crate) fn evaluate_exposed_rgb(self, rgb: [f64; 3]) -> [f64; 3] {
         if self == Self::AcesFitted {
-            return self.evaluate_rgb([radiance; 3], exposure)[0];
+            crate::aces::matrix_fit(rgb)
+        } else {
+            rgb.map(|v| self.evaluate_exposed(v))
         }
-        if self == Self::Reinhard {
-            return ToneMapOutput::evaluate(radiance, exposure);
-        }
-        if exposure == 0.0 || radiance.is_nan() || radiance <= 0.0 {
+    }
+
+    pub(crate) fn evaluate_exposed(self, x: f64) -> f64 {
+        if x.is_nan() || x <= 0.0 {
             return 0.0;
         }
-        let x = radiance * exposure;
-        if self == Self::Clamp {
-            return x.min(1.0);
+        match self {
+            Self::Reinhard if x.is_infinite() => 1.0,
+            Self::Reinhard => x / (1.0 + x),
+            Self::Clamp => x.min(1.0),
+            // The fitted curve exceeds one by x=16; saturation avoids quadratic overflow.
+            Self::Filmic if x >= 16.0 => 1.0,
+            Self::Filmic => crate::aces::fitted(x).clamp(0.0, 1.0),
+            Self::AcesFitted => unreachable!("matrix fitting needs RGB"),
         }
-        // The fitted curve exceeds one by x=16; saturation avoids quadratic overflow.
-        if x >= 16.0 {
-            return 1.0;
-        }
-        crate::aces::fitted(x).clamp(0.0, 1.0)
     }
-    /// RGB reference. Matrix fitting mixes channels; scalar evaluate uses neutral RGB.
-    pub fn evaluate_rgb(self, rgb: [f64; 3], exposure: f64) -> [f64; 3] {
-        if self != Self::AcesFitted {
-            return rgb.map(|v| self.evaluate(v, exposure));
-        }
-        if exposure == 0.0 {
-            return [0.0; 3];
-        }
-        crate::aces::matrix_fit(rgb.map(|v| crate::display_grading::sanitize(v) * exposure))
+}
+
+pub(crate) fn scene_input(radiance: f64) -> f64 {
+    let max = f64::from(crate::bloom_policy::HALF_MAX);
+    if radiance > max { max } else { radiance }
+}
+
+pub(crate) fn expose(radiance: f64, exposure: f64) -> f64 {
+    if exposure == 0.0 || radiance.is_nan() || radiance <= 0.0 {
+        0.0
+    } else {
+        radiance * exposure
     }
 }
 
 /// Fixed linear exposure followed by the selected display curve.
 /// The sRGB attachment alone performs transfer encoding.
 /// Negative radiance (including negative infinity) and NaN map to zero. Positive
-/// infinity maps to the curve's limit, one. Zero exposure maps all radiance to zero.
+/// infinity and values above 65,504 read as 65,504. Zero exposure maps all radiance to zero.
 #[derive(Clone, Debug)]
 pub struct ToneMapOutput {
     format: wgpu::TextureFormat,
@@ -216,6 +232,12 @@ impl ToneMapOutput {
             post.prepare_temporal_camera(encoder, slot, camera)
         })
     }
+    /// Native TAA's published depth history, for GPU readback tests.
+    #[cfg(feature = "test-support")]
+    pub fn taa_depth_history(&self) -> Option<wgpu::Texture> {
+        self.post.as_ref()?.taa_depth_history()
+    }
+
     #[cfg(test)]
     pub(crate) fn taa_history_size(&self) -> Option<[u32; 2]> {
         self.post
@@ -234,17 +256,10 @@ impl ToneMapOutput {
 
     /// CPU reference in display-linear space, before the attachment's sRGB transfer.
     /// Exposure must satisfy the constructor's finite, nonnegative range. NaN and
-    /// negative radiance map to zero; positive infinity maps to one unless exposure
-    /// is zero, which maps every input to zero. Positive exposure overflow maps to one.
+    /// negative radiance map to zero; positive infinity and finite radiance above
+    /// 65,504 are capped before exposure.
     pub fn evaluate(radiance: f64, exposure: f64) -> f64 {
-        if exposure == 0.0 || radiance.is_nan() || radiance <= 0.0 {
-            return 0.0;
-        }
-        let value = radiance * exposure;
-        if value.is_infinite() {
-            return 1.0;
-        }
-        value / (1.0 + value)
+        ToneMap::Reinhard.evaluate_exposed(expose(scene_input(radiance), exposure))
     }
     #[cfg(feature = "test-support")]
     pub(crate) fn destination_audit_owner(&self, config: crate::FrameConfig) -> bool {
@@ -398,13 +413,13 @@ mod tests {
             (4.0, 0.5, 2.0 / 3.0),
             (-1.0, 1.0, 0.0),
             (10.0, 0.0, 0.0),
-            (f64::INFINITY, 1.0, 1.0),
+            (f64::INFINITY, 1.0, 65_504.0 / 65_505.0),
             (f64::NEG_INFINITY, 1.0, 0.0),
             (f64::NAN, 1.0, 0.0),
             (f64::INFINITY, 0.0, 0.0),
             (f64::NEG_INFINITY, 0.0, 0.0),
             (f64::NAN, 0.0, 0.0),
-            (f64::MAX, 4.0, 1.0),
+            (f64::MAX, 4.0, 262_016.0 / 262_017.0),
         ] {
             assert!((ToneMapOutput::evaluate(radiance, exposure) - expected).abs() < 1e-12);
         }

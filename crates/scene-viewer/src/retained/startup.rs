@@ -56,6 +56,8 @@ impl RetainedHost {
             statistics: None,
             gpu_timing: super::timing::GpuTimings::new(options.gpu_timing),
             captures: capture::Captures::default(),
+            first_drawable_generation: None,
+            first_drawable_events: std::collections::VecDeque::new(),
             capture_pool,
             offscreen: super::offscreen_slot::OffscreenSlot::default(),
             game_screen: None,

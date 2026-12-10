@@ -1,4 +1,72 @@
 #[test]
+fn first_drawable_request_accepts_only_an_exact_queued_generation_once() {
+    let mut host = host();
+    host.apply(RetainedUpdate::Camera {
+        convention: worldrunner_camera::ViewConvention::RIGHT_HANDED,
+        pose: crate::tests::options().pose,
+        lens: crate::tests::options().camera,
+    })
+    .unwrap();
+    assert_eq!(host.accepted_generation(), 1);
+    assert_eq!(host.ready_generation(), 0);
+    assert_eq!(
+        host.request_first_presented_drawable(0),
+        Err(crate::FirstPresentedDrawableRequestError::AlreadyPresented { generation: 0 })
+    );
+    assert_eq!(
+        host.request_first_presented_drawable(2),
+        Err(crate::FirstPresentedDrawableRequestError::UnknownGeneration { generation: 2 })
+    );
+    host.request_first_presented_drawable(1).unwrap();
+    assert_eq!(
+        host.request_first_presented_drawable(1),
+        Err(crate::FirstPresentedDrawableRequestError::AlreadyPending)
+    );
+    host.captures.cancel();
+    host.captures.take_event();
+}
+
+#[test]
+fn first_drawable_rejects_unknown_and_exiting_requests() {
+    let mut host = host();
+    assert_eq!(
+        host.request_first_presented_drawable(1),
+        Err(crate::FirstPresentedDrawableRequestError::UnknownGeneration { generation: 1 })
+    );
+    host.apply(RetainedUpdate::Camera {
+        convention: worldrunner_camera::ViewConvention::RIGHT_HANDED,
+        pose: crate::tests::options().pose,
+        lens: crate::tests::options().camera,
+    })
+    .unwrap();
+    host.apply(RetainedUpdate::Camera {
+        convention: worldrunner_camera::ViewConvention::RIGHT_HANDED,
+        pose: crate::tests::options().pose,
+        lens: crate::tests::options().camera,
+    })
+    .unwrap();
+    host.request_first_presented_drawable(1).unwrap();
+    host.request_exit();
+    assert_eq!(
+        host.request_first_presented_drawable(2),
+        Err(crate::FirstPresentedDrawableRequestError::Exiting)
+    );
+}
+#[test]
+fn first_drawable_rejects_a_generation_older_than_publication() {
+    let mut host = host();
+    host.readiness.accepted = 2;
+    host.readiness.published = 2;
+    assert_eq!(
+        host.request_first_presented_drawable(1),
+        Err(crate::FirstPresentedDrawableRequestError::StaleGeneration {
+            generation: 1,
+            published: 2,
+        })
+    );
+}
+
+#[test]
 fn recipe_admission_is_bounded_and_cancelled_reservations_release_on_delivery() {
     let mut host = host();
     let hdr = || {

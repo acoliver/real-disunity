@@ -24,9 +24,9 @@ impl<F: StageFactory> PostChain<F> {
     ///
     /// The plan is admitted before any feature prepares. It meets the contract checks of
     /// [`Self::encode_geometry`], and also the orders the stock passes need, which a plan built
-    /// by the stock builder satisfies by construction and a caller's plan can break: contours
-    /// and reflections after every Opaque entry, and a depth read (listed or tested read-only)
-    /// only once the depth is complete.
+    /// by the stock builder satisfies by construction and a caller's plan can break: contours,
+    /// reflection tracing and scene-color reflection resolves follow every Opaque entry, and a
+    /// depth read (listed or tested read-only) follows the entry that completes the depth.
     ///
     /// # Errors
     /// [`crate::FrameError::StockOrder`] or [`crate::FrameError::IncompleteDepth`] for those

@@ -24,7 +24,18 @@ public sealed class CanvasGroup : Behaviour, ICanvasRaycastFilter
     }
     private unsafe void Write(DisunityCanvasGroup value) =>
         DisunityHost.ThrowIfError(NativeBindings.disunity_canvas_group_write(DisunityHost.WorldHandle, Handle, &value));
-    private void Update(Func<DisunityCanvasGroup, DisunityCanvasGroup> change) => Write(change(Read()));
+
+    // Writes a setting and tells the scripts on the group's object and below when its effective state
+    // changed; a write that leaves every setting as it was sends nothing.
+    private void Update(Func<DisunityCanvasGroup, DisunityCanvasGroup> change)
+    {
+        var before = Read();
+        Write(change(before));
+        var after = Read();
+        if (before.enabled == after.enabled && before.alpha == after.alpha && before.interactable == after.interactable
+            && before.blocks_raycasts == after.blocks_raycasts && before.ignore_parent_groups == after.ignore_parent_groups) return;
+        Disunity.Hosting.CanvasMessages.Group(this);
+    }
 
     private protected override bool EnabledState { get => Read().enabled == 1; set => Update(g => { g.enabled = value ? 1u : 0u; return g; }); }
 

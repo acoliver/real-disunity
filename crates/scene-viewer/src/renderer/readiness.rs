@@ -114,7 +114,7 @@ impl Renderer {
     /// requested capture still sees its own generation.
     pub(crate) fn publish_retained(&mut self, host: &mut RetainedHost) -> Result<(), ViewerError> {
         let _span = crate::cpu_profile::CpuProfile::span("viewer_scene");
-        loop {
+        while self.first_drawable_for_frame(host).is_none() {
             let queued = host.readiness.queue.len();
             self.streaming.publish(
                 &self.context,
@@ -123,11 +123,25 @@ impl Renderer {
                 host,
                 self.viewport,
             )?;
+            if let Some(generation) = host.first_drawable_generation
+                && generation != host.readiness.published
+                && !host
+                    .readiness
+                    .queue
+                    .iter()
+                    .any(|entry| entry.generation == generation)
+                && host.readiness.replacement_events.iter().any(|event| {
+                    matches!(event, crate::RetainedEvent::SceneReplacement { generation: refused, outcome: crate::SceneReplacementOutcome::Rejected { .. } | crate::SceneReplacementOutcome::Cancelled } if *refused == generation)
+                })
+            {
+                self.fail_first_drawable(host, crate::FirstPresentedDrawableFailure::Superseded);
+            }
             self.streaming.shadow_policy = host.readiness.shadow_policy;
             if host.readiness.queue.len() == queued {
-                return Ok(());
+                break;
             }
         }
+        Ok(())
     }
 }
 
@@ -157,17 +171,14 @@ impl Streaming {
         if !self.advance_preparation(context, Some(resident), presentation, front)? {
             return Ok(());
         }
-        if let Some(PreparedResident {
-            resident: mut next_resident,
-            scene,
-            transient: _reservation,
-            chosen,
-        }) = self.preparing.take()
-        {
-            next_resident.apply_shadow_policy(self.shadow_policy())?;
-            next_resident.scene_mut().finish_retained_terrain();
-            let decals = next_resident.scene_mut().decal_placements();
-            next_resident.scene_mut().set_decal_placements(
+        let shadow_policy = self.shadow_policy();
+        if let Some(pending) = self.preparing.as_mut() {
+            let next = &mut pending.resident;
+            next.apply_shadow_policy(shadow_policy)?;
+            let gpu = next.scene_mut();
+            gpu.finish_retained_terrain();
+            let decals = gpu.decal_placements();
+            gpu.set_decal_placements(
                 front
                     .decal_ids
                     .iter()
@@ -175,14 +186,14 @@ impl Streaming {
                     .zip(decals.into_iter().map(|(_, decal)| decal))
                     .collect(),
             )?;
-            if let Some(effects) = scene.effects() {
-                super::retained::configure_effects(
-                    context,
-                    &mut next_resident,
-                    presentation,
-                    effects,
-                )?;
+            if let Some(effects) = pending.scene.effects() {
+                super::retained::configure_effects(context, next, presentation, effects)?;
             }
+            let PreparedResident {
+                resident: mut next_resident,
+                chosen,
+                ..
+            } = self.preparing.take().expect("prepared resident");
             self.objects.handles = Some(
                 front
                     .ids
@@ -196,9 +207,10 @@ impl Streaming {
                 .add(&old_resident.scene_mut().take_statistics());
             self.retired.push_back((serial, old_resident));
             self.tiers.chosen = chosen;
-        } else if self.apply_in_place(context, resident, presentation, front)?
-            == super::retained::UiPublication::Deferred
-        {
+        } else if matches!(
+            self.apply_in_place(context, resident, presentation, front)?,
+            super::retained::UiPublication::Deferred
+        ) {
             return Ok(());
         }
         host.publish_front();
@@ -224,8 +236,14 @@ impl Streaming {
             super::retained::apply_world(context, resident, frame)?;
         } else if let crate::RetainedUpdate::Decal(update) = update {
             super::retained::apply_decal(resident.scene_mut(), update)?;
-        } else if let Some(edit) = front.edit.take() {
-            super::resource_edit::publish(context, resident, presentation, edit, update)?;
+        } else if front.edit.is_some() {
+            super::resource_edit::publish(
+                context,
+                resident,
+                presentation,
+                &mut front.edit,
+                update,
+            )?;
         } else {
             let effects = self
                 .objects

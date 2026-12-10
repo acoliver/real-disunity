@@ -5,7 +5,9 @@ use super::{
 use glam::{Mat4, Vec3};
 use std::cell::RefCell;
 use worldrunner_render_gpu::submission::SubmissionAuthority;
-use worldrunner_render_plan::{RenderScene, SceneDecal, SceneDecalAxis, SceneDecalWriteMask};
+use worldrunner_render_plan::{
+    RenderScene, SceneAlphaMode, SceneDecal, SceneDecalAxis, SceneDecalWriteMask,
+};
 
 mod channels;
 mod coverage;
@@ -109,6 +111,7 @@ fn validate_material(material: &worldrunner_render_plan::SceneMaterial) -> Resul
         || material.ambient_occlusion().is_some()
         || material.terrain_contact().is_some()
         || material.translucency_micro() != 0
+        || matches!(material.alpha_mode(), SceneAlphaMode::Blend(_))
     {
         return Err(crate::frame::FrameError::UnsupportedEffect(
             "unsupported decal material effect",

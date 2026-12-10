@@ -27,7 +27,8 @@ fn finite_positive(v: f32) -> f32 {
     if (b & 0x80000000u) != 0u || (b & 0x7f800000u) == 0x7f800000u { return 0.0; }
     return v;
 }
-fn pixel_bin(c: vec3<f32>) -> u32 {
+fn pixel_bin(input: vec3<f32>) -> u32 {
+    let c = hdr_input_rgb(input);
     let l = dot(vec3<f32>(finite_positive(c.r), finite_positive(c.g), finite_positive(c.b)), vec3<f32>(0.2126, 0.7152, 0.0722));
     if PERCENTILE_METER {
         var bin = 0u;

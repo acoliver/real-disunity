@@ -100,7 +100,7 @@ pub(crate) fn report_lines_admitted(
                             index,
                             slot,
                             (indexed, elements.clone(), instances.clone()),
-                            &target,
+                            target.as_ref(),
                         ));
                     }
                 }
@@ -192,10 +192,10 @@ fn draw_detail(
     draw: usize,
     slot: usize,
     geometry: (bool, std::ops::Range<u32>, std::ops::Range<u32>),
-    target: &Option<(wgpu::ColorWrites, Option<wgpu::BlendState>)>,
+    target: Option<&(wgpu::ColorWrites, Option<wgpu::BlendState>)>,
 ) -> String {
     let (indexed, elements, instances) = geometry;
-    let (eligible, state): (String, String) = match target {
+    let (eligible, write_state): (String, String) = match target {
         None => (
             "unavailable".to_owned(),
             "write-mask=unavailable blend=unavailable".to_owned(),
@@ -218,7 +218,7 @@ fn draw_detail(
         ),
     };
     format!(
-        "{} kind=draw draw={draw} slot={slot} geometry={} elements={elements:?} instances={instances:?} write-eligible={eligible} {state}",
+        "{} kind=draw draw={draw} slot={slot} geometry={} elements={elements:?} instances={instances:?} write-eligible={eligible} {write_state}",
         row_prefix(context.frame, stage, occurrence, context),
         if indexed { "indexed" } else { "generated" },
     )

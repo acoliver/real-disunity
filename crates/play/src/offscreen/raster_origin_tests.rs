@@ -224,7 +224,7 @@ fn untrusted_origin_rows_stay_untrusted_and_absent_targets_report_unavailable() 
         0,
         0,
         (true, 0..6, 0..1),
-        &Some((wgpu::ColorWrites::empty(), Some(wgpu::BlendState::REPLACE))),
+        Some(&(wgpu::ColorWrites::empty(), Some(wgpu::BlendState::REPLACE))),
     );
     assert!(
         draw.contains("write-eligible=false")
@@ -240,7 +240,7 @@ fn untrusted_origin_rows_stay_untrusted_and_absent_targets_report_unavailable() 
         0,
         0,
         (true, 0..6, 0..1),
-        &None,
+        None,
     );
     assert!(
         absent.contains("write-eligible=unavailable")
@@ -269,7 +269,7 @@ fn untrusted_origin_rows_stay_untrusted_and_absent_targets_report_unavailable() 
         1,
         1,
         (true, 0..0, 0..1),
-        &None,
+        None,
     );
     assert!(
         empty_range_absent.contains("kind=draw draw=1 slot=1 geometry=indexed elements=0..0 instances=0..1 write-eligible=unavailable write-mask=unavailable blend=unavailable"),

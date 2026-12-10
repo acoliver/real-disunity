@@ -560,3 +560,30 @@ fn terrain_material_table_replacement_refuses_blended_surface_material() {
         }
     );
 }
+
+#[test]
+fn emission_color_is_refused_on_layered_terrain_palette_materials() {
+    let (terrain, textures) = super::terrain_layered_tests::layered_palette_fixture();
+    let base = scene_with(vec![], None).unwrap();
+    let palette_material = base.resources().materials()[0];
+    let scene = RenderScene::new(SceneParts {
+        resources: SceneResources::new(textures.clone(), vec![palette_material]).unwrap(),
+        geometry: base.geometry().clone(),
+        terrain: Some(terrain),
+        effects: base.effects().cloned(),
+    })
+    .expect("the layered palette validates without emission");
+    let material = palette_material
+        .with_emission_color(crate::SceneEmissionColor::new([1_000_000; 3]).unwrap());
+    let resources = SceneResources::new(textures, vec![material]).unwrap();
+    assert!(matches!(
+        scene.with_resources(
+            resources,
+            scene.geometry().clone(),
+            scene.effects().cloned()
+        ),
+        Err(SceneValidationError::UnsupportedInput {
+            part: "terrain material emission colour"
+        })
+    ));
+}

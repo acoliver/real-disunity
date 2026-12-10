@@ -370,6 +370,123 @@ fn packed_only_impostor_emission_color_uses_the_authored_lane() {
     check_packed_impostor(&packed_only, packed_impostor_textures());
 }
 
+const RELIEF_DEPTH_CODE: u8 = 128;
+
+fn relief_emission_scene(cutout: bool) -> RenderScene {
+    let base = super::impostor::relief_scene();
+    let material = base.resources().materials()[0]
+        .with_impostor(
+            SceneImpostor::new(SceneImpostorLayout::AzimuthElevation, [4, 1], 0, true)
+                .unwrap()
+                .with_relief(TextureHandle::from_raw(2), 3000)
+                .unwrap(),
+        )
+        .with_emission_color(SceneEmissionColor::new(ORANGE).unwrap());
+    let mut textures = base.resources().textures().to_vec();
+    // All four captures have identical alpha, even when the atlas blends them.
+    let cell = std::array::from_fn::<_, 8, _>(|x| {
+        [
+            16,
+            12,
+            20,
+            if cutout && (2..4).contains(&x) {
+                0
+            } else {
+                255
+            },
+        ]
+    });
+    textures[0] = texels(32, cell.as_flattened().repeat(4).into());
+    textures[2] = texels(32, vec![RELIEF_DEPTH_CODE; 32 * 4].into());
+    RenderScene::new(SceneParts {
+        resources: SceneResources::new(textures, vec![material]).unwrap(),
+        geometry: base.geometry().clone(),
+        terrain: None,
+        effects: None,
+    })
+    .unwrap()
+}
+
+#[test]
+fn explicit_emission_color_reaches_relief_cards_and_mask_discards_colour_and_depth() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(TextureFormat::Rgba16Float, 1),
+    )
+    .unwrap();
+    let source = relief_emission_scene(false);
+    // The pose targets the card centre at Z = 1 m.
+    let view = SceneView::new(
+        CameraPose {
+            eye_millimeters: [0, -4000, 1000],
+            target_millimeters: [0, 0, 1000],
+        },
+        SceneCamera {
+            vertical_fov_millidegrees: 90_000,
+            near_plane_millimeters: 1000,
+            far_plane_millimeters: 3000,
+        },
+        Viewport {
+            width: 32,
+            height: 32,
+        },
+    )
+    .unwrap();
+    // Keep the lit shading path with zero sun and ambient and no environment maps.
+    let mut frame = FrameUniform::new(&view, source.effects()).unwrap();
+    frame.unlit = false;
+    frame.sun_direction = glam::Vec3::Z;
+
+    let (_, displacement_mm) = source.resources().materials()[0]
+        .impostor()
+        .unwrap()
+        .relief()
+        .unwrap();
+    let card_distance = -frame.view.transform_point3(glam::Vec3::Z).z;
+    let displacement = f32::from(u16::try_from(displacement_mm).unwrap()) / 1000.0;
+    let distance = card_distance - displacement * (f32::from(RELIEF_DEPTH_CODE) / 255.0);
+    let [near, far] = view.clip_distances_meters();
+    assert!(near < distance && distance < far && far < card_distance);
+    let expected_depth = far / (far - near) * (1.0 - near / distance);
+
+    let cutout = relief_emission_scene(true);
+    let [full, cutout] = [&source, &cutout]
+        .map(|scene| Pixels::read(&context, &draw_forward(&context, scene, &frame, &pipelines)));
+    // The card spans [12, 20) on both axes. Columns 14 and 15 sample cut texels
+    // 2 and 3 in each cell, and columns 16 and 17 sample opaque texels 4 and 5.
+    for y in 14..18 {
+        for x in 14..18 {
+            let i = 32 * y + x;
+            check_relief_sample(&full, i, expected_depth);
+            if x < 16 {
+                assert_eq!(
+                    cutout.rgb.each_ref().map(|lane| lane[i].to_bits()),
+                    [0; 3],
+                    "discarded pixel {i} wrote colour"
+                );
+                assert_eq!(
+                    cutout.depth[i].to_bits(),
+                    1.0_f32.to_bits(),
+                    "discarded pixel {i} wrote depth"
+                );
+            } else {
+                check_relief_sample(&cutout, i, expected_depth);
+            }
+        }
+    }
+}
+
+fn check_relief_sample(pixels: &Pixels, i: usize, expected_depth: f32) {
+    assert_rgb(i, pixels.rgb.each_ref().map(|lane| lane[i]), HDR_ORANGE);
+    assert!(
+        (pixels.depth[i] - expected_depth).abs() < 0.00001,
+        "pixel {i}: expected depth {expected_depth}, got {}",
+        pixels.depth[i]
+    );
+}
+
 #[test]
 fn emission_color_leaves_reflection_environment_and_factor_payloads_identical() {
     let _session = crate::test_support::SceneTestSession::acquire();
@@ -388,27 +505,26 @@ fn check_ssr_payloads(
     let geometry = if billboard { "card" } else { "mesh" };
     let base = fixture(billboard, false, false);
     let material = base.resources().materials()[0];
-    let other = base
-        .with_resources(
-            SceneResources::new(
-                base.resources().textures().to_vec(),
-                vec![
-                    material
-                        .with_emission_color(SceneEmissionColor::new([0, 0, 2_000_000]).unwrap()),
-                ],
-            )
-            .unwrap(),
+    let scene_with_material = |material| {
+        base.with_resources(
+            SceneResources::new(base.resources().textures().to_vec(), vec![material]).unwrap(),
             base.geometry().clone(),
             base.effects().cloned(),
         )
-        .unwrap();
+        .unwrap()
+    };
+    let absent = scene_with_material(material.without_emission_color());
+    let black =
+        scene_with_material(material.with_emission_color(SceneEmissionColor::new([0; 3]).unwrap()));
+    let emission = SceneEmissionColor::new([0, 0, 2_000_000]).unwrap();
+    let nonzero = scene_with_material(material.with_emission_color(emission));
     let frame = if billboard {
         dark_frame(&base, true)
     } else {
         frame(&base)
     };
-    let first = render_with_environment(context, &base, 1, maps, &frame);
-    let second = render_with_environment(context, &other, 1, maps, &frame);
+    let renders = [&absent, &black, &nonzero]
+        .map(|source| render_with_environment(context, source, 1, maps, &frame));
     for (i, payload) in [(1, "environment specular"), (2, "reflection factor")] {
         let read = |renderer: &FrameRenderer, lane| {
             channel(
@@ -422,25 +538,83 @@ fn check_ssr_payloads(
             .collect::<Vec<_>>()
         };
         assert!(
-            read(&first, 0)
+            read(&renders[0], 0)
                 .into_iter()
                 .filter(|&bits| f32::from_bits(bits) > 0.0)
                 .count()
                 > 8,
             "{geometry}: {payload} attachment is not populated"
         );
-        for lane in 0..4 {
-            assert!(
-                read(&first, lane) == read(&second, lane),
-                "{geometry}: {payload} attachment changed in lane {lane}"
-            );
+        for renderer in &renders[1..] {
+            for lane in 0..4 {
+                assert!(
+                    read(&renders[0], lane) == read(renderer, lane),
+                    "{geometry}: {payload} attachment changed in lane {lane}"
+                );
+            }
         }
     }
-    assert_ne!(
-        channel(context, first.targets().scene().texture(), 0, 0),
-        channel(context, second.targets().scene().texture(), 0, 0),
-        "{geometry}: scene color did not change"
+    let [absent, black, nonzero] = renders
+        .each_ref()
+        .map(|renderer| Pixels::read(context, renderer));
+    check_ssr_scene_delta(geometry, &absent, &black, &nonzero, emission);
+}
+
+fn check_ssr_scene_delta(
+    geometry: &str,
+    absent: &Pixels,
+    black: &Pixels,
+    nonzero: &Pixels,
+    emission: SceneEmissionColor,
+) {
+    assert_eq!(
+        absent.rgb, black.rgb,
+        "{geometry}: black override changed scene color"
     );
+    assert_eq!(absent.depth, black.depth, "{geometry}: black changed depth");
+    assert_eq!(
+        absent.depth, nonzero.depth,
+        "{geometry}: emission changed depth"
+    );
+    let delta = emission
+        .channels()
+        .map(|micro| crate::geometry::micro_to_unit(i64::from(micro)));
+    let mut covered = 0;
+    for (i, &depth) in absent.depth.iter().enumerate() {
+        let on_surface = depth < 1.0;
+        covered += usize::from(on_surface);
+        for (lane, expected) in delta.into_iter().enumerate() {
+            let base = absent.rgb[lane][i];
+            let emitted = nonzero.rgb[lane][i];
+            if on_surface {
+                // Each binary16 attachment store can truncate by up to one ULP.
+                // Subtracting the two stores combines their conversion errors.
+                let tolerance = half_store_ulp(base) + half_store_ulp(emitted);
+                let actual = emitted - base;
+                assert!(
+                    (actual - expected).abs() <= tolerance,
+                    "{geometry}: pixel {i}, lane {lane}: expected delta {expected}, got {actual} (tolerance {tolerance})"
+                );
+            } else {
+                assert_eq!(
+                    emitted.to_bits(),
+                    base.to_bits(),
+                    "{geometry}: emission changed uncovered pixel {i}, lane {lane}"
+                );
+            }
+        }
+    }
+    assert!(
+        (9..absent.depth.len()).contains(&covered),
+        "{geometry}: expected surface and background coverage, got {covered} covered pixels"
+    );
+}
+
+fn half_store_ulp(value: f32) -> f32 {
+    // Use the spacing in the stored value's binade, with a fixed step for
+    // subnormals and zero.
+    let exponent = i32::from((half::f16::from_f32(value).to_bits() >> 10) & 0x1f);
+    2.0_f32.powi((exponent - 25).max(-24))
 }
 
 #[test]

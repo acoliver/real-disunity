@@ -483,33 +483,32 @@ fn fresh_sampler_reference(tick: u16, selected_material: u64) -> Vec<u8> {
         .remove(0)
 }
 
-/// The warm moving-view fixture resolves each draw's sampler state from its texture's read
-/// description on every build today, so a warm frame merges one resolution per draw. A retained
-/// plan must reuse the resolution its texture description already fixed, and a changed texture,
-/// sampler state or selection must resolve fresh equivalents for the draws that changed.
+/// The first build resolves each draw's sampler state from its texture read. Retained plans
+/// reuse that resolution across moving views until a texture or draw selection changes.
 #[test]
 fn warm_draws_reuse_sampler_resolutions_and_changing_inputs_resolve_fresh_ones() {
     let mut rig = Rig::new();
     let mut frame = fixture(&mut rig);
-    for tick in 0..2 {
-        move_view(&mut frame, tick);
-        let cold = sampler_work(&mut rig, &frame, usize::from(DRAW_COUNT));
-        assert_eq!(
-            cold.merged,
-            usize::from(DRAW_COUNT),
-            "every cold draw merges its texture's sampler state"
-        );
-        assert_eq!(cold.applied, usize::from(DRAW_COUNT));
-    }
-    // The warm build: globals move, but every draw's texture, sampler state and selection are
-    // unchanged, so none resolves sampler state again.
-    move_view(&mut frame, 2);
-    let warm = sampler_work(&mut rig, &frame, usize::from(DRAW_COUNT));
+    move_view(&mut frame, 0);
+    let cold = sampler_work(&mut rig, &frame, usize::from(DRAW_COUNT));
     assert_eq!(
-        warm.merged, 0,
-        "warm draws must reuse the retained sampler resolution"
+        cold.merged,
+        usize::from(DRAW_COUNT),
+        "every draw merges its texture's sampler state on the first build"
     );
-    assert_eq!(warm.applied, 0);
+    assert_eq!(cold.applied, usize::from(DRAW_COUNT));
+
+    // Moving the view changes constants while the texture, sampler state and selection stay
+    // the same. The very next build can already replay the first build's applied plan.
+    for tick in 1..=2 {
+        move_view(&mut frame, tick);
+        let warm = sampler_work(&mut rig, &frame, usize::from(DRAW_COUNT));
+        assert_eq!(
+            warm.merged, 0,
+            "warm draws must reuse the retained sampler resolution at tick {tick}"
+        );
+        assert_eq!(warm.applied, 0, "warm draws at tick {tick}");
+    }
 
     // A changed sampler state re-describes the reads: the next build resolves fresh equivalents
     // for exactly the draws whose textures changed.

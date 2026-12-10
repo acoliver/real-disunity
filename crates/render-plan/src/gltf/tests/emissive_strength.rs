@@ -1,20 +1,32 @@
-use serde_json::json;
+use serde_json::{Value, json};
 
-use super::{stock_and_tangents::textured, *};
+use super::{hardening::edit_glb, stock_and_tangents::textured, *};
+
+const EXTENSION: &str = "KHR_materials_emissive_strength";
+
+fn load_emissive_fixture(material: &Value, required: bool) -> GltfAsset {
+    let bytes = edit_glb(&textured(material), |doc, _| {
+        doc["extensionsUsed"] = json!([EXTENSION]);
+        if required {
+            doc["extensionsRequired"] = doc["extensionsUsed"].clone();
+        }
+    });
+    load_glb(&bytes, GltfOptions::default()).unwrap()
+}
 
 fn untextured_emissive_asset(factor: [f64; 3], strength: f64) -> GltfAsset {
-    load_glb(
-        &textured(&json!({
+    load_emissive_fixture(
+        &json!({
             "emissiveFactor": factor,
-            "extensions": { "KHR_materials_emissive_strength": { "emissiveStrength": strength } }
-        })),
-        GltfOptions::default(),
+            "extensions": { (EXTENSION): { "emissiveStrength": strength } }
+        }),
+        true,
     )
-    .unwrap()
 }
 
 fn assert_exact_stock_emission(factor: [f64; 3], strength: f64, expected: Option<[u32; 3]>) {
     let asset = untextured_emissive_asset(factor, strength);
+    assert_eq!(asset.required_extensions(), [EXTENSION]);
     let (_, strict) = asset.stock_primitive(0, 0).unwrap();
     let (_, p, raw) = asset.instances().next().unwrap();
     let (_, lossy, losses) = p
@@ -68,26 +80,25 @@ fn stock_emissive_strength_reports_only_the_clamped_effective_channel() {
             ]
         );
         assert_eq!(err.slot, "emissiveStrength");
-        assert!(err.reason.contains("clamp"), "{err}");
+        assert_eq!(err.reason, "an effective emission channel exceeds 4.0");
         assert_eq!(losses, [StockLoss::ClampedEmission]);
         assert_eq!(losses[0].slot(), err.slot);
         assert_eq!(
             losses[0].to_string(),
-            format!("{}: {}", err.slot, err.reason)
+            "emissiveStrength: stock clamps effective emission to 4.0 per channel"
         );
     }
 }
 
 fn textured_emissive_asset(strength: u32) -> GltfAsset {
-    load_glb(
-        &textured(&json!({
+    load_emissive_fixture(
+        &json!({
             "emissiveFactor": [0.8, 0.25, 0.0],
             "emissiveTexture": { "index": 0 },
-            "extensions": { "KHR_materials_emissive_strength": { "emissiveStrength": strength } }
-        })),
-        GltfOptions::default(),
+            "extensions": { (EXTENSION): { "emissiveStrength": strength } }
+        }),
+        false,
     )
-    .unwrap()
 }
 
 #[test]
@@ -148,16 +159,15 @@ fn clipped_textured_emission_reports_both_losses() {
 #[test]
 fn stock_emissive_texture_checks_uv_only_above_the_quantization_boundary() {
     let load = |strength: f64, uv: u32| {
-        load_glb(
-            &textured(&json!({
+        load_emissive_fixture(
+            &json!({
                 "pbrMetallicRoughness": { "baseColorTexture": { "index": 0 } },
                 "emissiveFactor": [1.0, 0.5, 0.0],
                 "emissiveTexture": { "index": 0, "texCoord": uv },
-                "extensions": { "KHR_materials_emissive_strength": { "emissiveStrength": strength } }
-            })),
-            GltfOptions::default(),
+                "extensions": { (EXTENSION): { "emissiveStrength": strength } }
+            }),
+            false,
         )
-        .unwrap()
     };
     let below = load(0.499_999e-6, 1);
     let (_, strict) = below.stock_primitive(0, 0).unwrap();

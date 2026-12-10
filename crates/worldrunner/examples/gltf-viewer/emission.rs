@@ -32,6 +32,7 @@ fn textured_fixture() -> Vec<u8> {
     let png_offset = 36 + data.len();
     data.extend_from_slice(&png);
     tests::extend_fixture(&data, |doc| {
+        doc["extensionsUsed"] = json!(["KHR_materials_emissive_strength"]);
         doc["buffers"][0]["byteLength"] = json!(36 + data.len());
         doc["bufferViews"].as_array_mut().unwrap().extend([
             json!({"buffer": 0, "byteOffset": 36, "byteLength": 24}),

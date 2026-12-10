@@ -29,7 +29,9 @@ fn fixture(billboard: bool, mapped: bool, cutout: bool) -> RenderScene {
     };
     let mut textures = vec![texels(if cutout { 8 } else { 1 }, albedo.into())];
     if mapped {
-        let mask = [[255, 0, 0, 255]; 4].into_iter().chain([[0, 0, 0, 255]; 4]);
+        let mask = [[0, 255, 0, 255]; 4]
+            .into_iter()
+            .chain([[255, 0, 0, 255]; 4]);
         textures.push(texels(8, mask.flatten().collect::<Vec<_>>().into()));
     }
     let material = SceneMaterial::new(SceneMaterialParts {
@@ -41,6 +43,15 @@ fn fixture(billboard: bool, mapped: bool, cutout: bool) -> RenderScene {
             SceneAlphaMode::Opaque
         },
         ..emission_parts(mapped.then(|| TextureHandle::from_raw(1)))
+    })
+    .unwrap()
+    .with_channels(SceneMaterialChannels {
+        self_illumination: if mapped {
+            TextureChannel::G
+        } else {
+            TextureChannel::R
+        },
+        ..SceneMaterialChannels::default()
     })
     .unwrap()
     .with_emission_color(SceneEmissionColor::new(ORANGE).unwrap());
@@ -182,7 +193,7 @@ fn check_hdr(billboard: bool, mapped: bool) {
     );
     let pixels = Pixels::read(&context, &renderer);
     if mapped {
-        // Stay inside each four-texel plateau, away from linear filtering at the join.
+        // Green is full on the left and zero on the right. Red is the inverse.
         pixels.check_columns(9..15, HDR_ORANGE, true);
         pixels.check_columns(17..23, [0.0; 3], true);
     } else {

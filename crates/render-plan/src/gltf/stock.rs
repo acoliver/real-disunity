@@ -405,11 +405,11 @@ impl Conversion<'_> {
         white_texture: Option<TextureHandle>,
     ) -> Result<Prepared, StockConversionError> {
         self.validate_factors()?;
-        if let Some(loss) = extension_losses(self.raw)
-            .chain(emission_loss(self.raw))
-            .next()
-        {
+        if let Some(loss) = extension_losses(self.raw).next() {
             return Err(self.loss_error(loss));
+        }
+        if let Some(loss) = emission_loss(self.raw) {
+            return Err(self.error(loss.slot(), "an effective emission channel exceeds 4.0"));
         }
         let prep = self.prepare(primitive, white_texture, FactorAdjustments::NONE)?;
         let normal = self.raw.active_normal();

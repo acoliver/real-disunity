@@ -8,7 +8,8 @@ SceneMaterial::with_features attaches typed tint, baked/vertex occlusion, wind a
 features. The forward mesh, card and celestial paths share the radiance rule, and
 reflection-enabled forward shading keeps emission in scene colour rather than
 its environment-specular payload. The material encoder stores RGB and presence in
-existing uniform bytes; shadow caster cache identity excludes those bytes.
+existing uniform bytes. Unmasked shadow casters can share a caster material
+when their materials differ only in emission colour.
 Emission colour adds no texture sample, binding or pipeline variant. Explicit
 black returns zero regardless of the mask. For explicit RGB, the WGSL guard
 returns zero if the effective mask value it receives is NaN or infinite. This

@@ -1,5 +1,6 @@
 use super::*;
 use crate::compositor::{ColorDepth, FrameRenderer, PrefixScene};
+use crate::draw::PreparedScene;
 use crate::offscreen::LinearRgbaImage;
 use worldrunner_render_post::{AttachmentView, FrameConfig, Readback, ResourceRef, ToneMap};
 
@@ -7,6 +8,31 @@ mod emission;
 mod msaa_overflow;
 mod procedural;
 mod surface_readback;
+
+#[test]
+fn decal_refuses_mesh_blend_but_accepts_opaque_and_mask() {
+    let projected = |mode| {
+        let surface = Surface {
+            mode,
+            ..opaque(WHITE, 0)
+        };
+        fixture(&[surface], true)
+            .with_decals(vec![worldrunner_render_plan::SceneDecal {
+                material: MaterialHandle::from_raw(0),
+                ..crate::draw::tests::decals::decal()
+            }])
+            .unwrap()
+    };
+    PreparedScene::new(&projected(SceneAlphaMode::Opaque)).unwrap();
+    PreparedScene::new(&projected(SceneAlphaMode::Mask { cutoff_micro: 500_000 })).unwrap();
+    let blended = projected(SceneAlphaMode::Blend(SceneBlend::new(SceneBlendKind::Straight)));
+    assert!(matches!(
+        PreparedScene::new(&blended),
+        Err(DrawError::Frame(
+            crate::frame::FrameError::UnsupportedEffect("unsupported decal material effect")
+        ))
+    ));
+}
 
 fn render_linear(context: &GpuContext, scene: &RenderScene, samples: u32) -> FrameRenderer {
     let mut renderer = FrameRenderer::hdr(

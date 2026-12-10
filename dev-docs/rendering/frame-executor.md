@@ -56,7 +56,7 @@ for (slot, ticket) in tickets {
 flight.retire();
 ```
 
-`FrameAdmission` is exported by `worldrunner-render-gpu::flight` (add that direct public dependency for this host API). In an interactive loop, handle `AdmissionError::WouldBlock` by returning to event handling/polling, rather than waiting for the whole queue. The capture reads above are explicit submission-scoped waits for a capture host. For HDR/effect capture, use `FrameRenderer::hdr` with camera-aware `FrameEncoding::encode_scene` or `ShadowedScene::encode_with`, and keep exposure at the HDR profile's required value. The convenience captures draw into the target's sRGB attachment directly and do not opt into those effects.
+`FrameAdmission` is exported by `worldrunner-render-gpu::flight` (add that direct public dependency for this host API). In an interactive loop, handle `AdmissionError::WouldBlock` by returning to event handling/polling, rather than waiting for the whole queue. The capture reads above are explicit submission-scoped waits for a capture host. For HDR/effect capture, use `FrameRenderer::hdr` with camera-aware `FrameEncoding::encode_scene` or `ShadowedScene::encode_with`, and keep exposure at the HDR profile's required value. The convenience captures composite into an `Rgba16Float` intermediate and apply fixed exposure and `ToneMap::Clamp` before writing sRGB output. They do not enable the optional HDR effects.
 
 A configured renderer writes unexposed `Rgba16Float` radiance and applies exposure and tone mapping once in post before the final output transfer. It supports 1x or 4x forward samples; the optional screen-space metadata prepass is single-sample. Ordinary cross-feature transparent sorting and temporal AA remain unsupported and return typed errors.
 

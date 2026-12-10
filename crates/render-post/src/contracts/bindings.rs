@@ -33,8 +33,13 @@ pub(super) struct BindingMetadata {
     pub(super) offsets: Vec<u32>,
     pub(super) samplers: Vec<super::SamplerBinding>,
     pub(super) layout_entries: Vec<wgpu::BindGroupLayoutEntry>,
+    /// The layout-limit counts of `layout_entries`, settled when the metadata is built.
+    pub(super) counts: super::layout_limits::LayoutCounts,
 }
 impl CheckedBindings {
+    pub(super) fn counts(&self) -> &super::layout_limits::LayoutCounts {
+        &self.0.counts
+    }
     pub fn build(
         device: &wgpu::Device,
         registry: &ResourceRegistry,

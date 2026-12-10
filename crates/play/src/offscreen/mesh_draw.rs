@@ -9,9 +9,10 @@
 //! The mesh, its channels, the material's constants and textures and the render state of the pass
 //! are then the ones a list draw gives them. The record's instance count goes to each item.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
+use worldrunner_render_program::ids::MaterialId;
 use worldrunner_render_program::layers::PropertyLayer;
 use worldrunner_render_program::unity::offscreen::frame::{
     DotsBatch, DrawList, Instances, ListDraw, Record, Renderer,
@@ -38,12 +39,47 @@ enum Instanced<'a> {
     Batch(&'a DrawBatch),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct MeshDraw {
     pub(super) mesh: u64,
     pub(super) submesh: u32,
     pub(super) material: WorldMaterialId,
     pub(super) pass: i32,
+}
+
+#[derive(Default)]
+pub(super) struct MeshPlans {
+    draws: HashMap<MeshDraw, PassPlans>,
+}
+
+#[derive(Default)]
+struct PassPlans {
+    indexed: Option<Result<MeshPlan, Skip>>,
+    tagged: HashMap<Vec<String>, Result<MeshPlan, Skip>>,
+}
+
+#[derive(Clone)]
+struct MeshPlan {
+    material: MaterialId,
+    passes: Arc<[PassSelector]>,
+}
+
+impl PassPlans {
+    fn get(&self, tags: &[String]) -> Option<&Result<MeshPlan, Skip>> {
+        if tags.is_empty() {
+            self.indexed.as_ref()
+        } else {
+            self.tagged.get(tags)
+        }
+    }
+
+    fn insert(&mut self, tags: &[String], result: Result<MeshPlan, Skip>) {
+        if tags.is_empty() {
+            self.indexed = Some(result);
+        } else {
+            self.tagged.insert(tags.to_vec(), result);
+        }
+    }
 }
 
 /// The renderer a mesh draw makes, and the instances each of its passes draws.
@@ -82,7 +118,7 @@ impl Mapper<'_> {
             block,
             instances,
         };
-        self.mesh_draw(draw.mesh, draw.submesh, draw.material, draw.pass, &counted)
+        self.mesh_draw(draw, &counted)
     }
 
     /// The record of mesh `mesh`, its sub-mesh `submesh` drawn as `material` for each instance
@@ -100,7 +136,13 @@ impl Mapper<'_> {
         if batch.list != 0 && !self.batch_layer_allowed(batch.list, batch.layer)? {
             return Ok(Vec::new());
         }
-        let records = self.mesh_draw(mesh, submesh, material, pass, &Instanced::Batch(batch))?;
+        let draw = MeshDraw {
+            mesh,
+            submesh,
+            material,
+            pass,
+        };
+        let records = self.mesh_draw(draw, &Instanced::Batch(batch))?;
         if !records.is_empty() {
             self.note_batch(material, batch);
         }
@@ -132,32 +174,27 @@ impl Mapper<'_> {
 
     fn mesh_draw(
         &mut self,
-        mesh: u64,
-        submesh: u32,
-        material: WorldMaterialId,
-        pass: i32,
+        draw: MeshDraw,
         instanced: &Instanced<'_>,
     ) -> Result<Vec<Record>, Skip> {
         let (target, raster) = self.draw_target()?;
-        self.check_sub_mesh(mesh, submesh)?;
-        let (named, passes) = self.material_and_passes(material)?;
-        let selectors = match instanced {
-            Instanced::Batch(DrawBatch { pass_tags, .. }) if !pass_tags.is_empty() => {
-                vec![self.tagged_selector(material, pass_tags)?]
-            }
-            _ => indexed_selectors(pass, passes)?,
+        let tags = match instanced {
+            Instanced::Batch(batch) => batch.pass_tags.as_slice(),
+            Instanced::Count { .. } => &[],
         };
+        let plan = self.mesh_plan(draw, tags)?;
         let (values, _) = self.current_view()?;
         let Some(prepared) = self.prepare(instanced)? else {
             return Ok(Vec::new());
         };
         let renderer = ids::mesh_draw_renderer(self.script.mesh_draws);
         self.script.mesh_draws += 1;
+        let materials = Arc::clone(&self.storage.empty_slots);
         self.insert_renderer(
             renderer,
             Renderer {
-                mesh: ids::mesh(mesh),
-                materials: Vec::new(),
+                mesh: ids::mesh(draw.mesh),
+                materials,
                 layer: match instanced {
                     Instanced::Batch(batch) => batch.layer,
                     Instanced::Count { .. } => 0,
@@ -167,12 +204,12 @@ impl Mapper<'_> {
                 per_draw: prepared.per_draw,
             },
         );
-        let slot = usize::try_from(submesh).unwrap_or(usize::MAX);
+        let slot = usize::try_from(draw.submesh).unwrap_or(usize::MAX);
         let mut draws = self.storage.draws.pop().unwrap_or_default();
-        draws.extend(selectors.into_iter().map(|pass| ListDraw {
+        draws.extend(plan.passes.iter().cloned().map(|pass| ListDraw {
             renderer,
             slot,
-            material: Some(named),
+            material: Some(plan.material),
             pass,
             instances: prepared.instances.clone(),
             per_draw: PropertyLayer::default(),
@@ -187,22 +224,42 @@ impl Mapper<'_> {
         }))])
     }
 
-    /// The pass a batch draw makes for the `LightMode` values `tags`, which a renderer list that
-    /// names them draws: the first pass with the first tag any pass of the material's shader has.
-    fn tagged_selector(
-        &self,
-        material: WorldMaterialId,
-        tags: &[String],
-    ) -> Result<PassSelector, Skip> {
-        let info = self
-            .snapshot
-            .materials
-            .get(&material)
-            .and_then(|held| self.available.shaders.get(&held.shader))
-            .ok_or(Skip::ShaderUnavailable)?;
-        info.list_tag(tags)
-            .map(|_| list_pass_selector(tags))
-            .ok_or(Skip::NoTaggedPass)
+    fn mesh_plan(&mut self, draw: MeshDraw, tags: &[String]) -> Result<MeshPlan, Skip> {
+        let cache = self.storage.cache_drain();
+        if cache
+            && let Some(known) = self
+                .mesh_plans
+                .draws
+                .get(&draw)
+                .and_then(|plans| plans.get(tags))
+        {
+            return known.clone();
+        }
+        let plan = self.map_mesh_plan(draw, tags);
+        if cache {
+            self.mesh_plans
+                .draws
+                .entry(draw)
+                .or_default()
+                .insert(tags, plan.clone());
+        }
+        plan
+    }
+
+    fn map_mesh_plan(&mut self, draw: MeshDraw, tags: &[String]) -> Result<MeshPlan, Skip> {
+        self.check_sub_mesh(draw.mesh, draw.submesh)?;
+        let binding = self.material_binding(draw.material, None)?;
+        let passes: Arc<[PassSelector]> = if tags.is_empty() {
+            indexed_selectors(draw.pass, binding.info.passes)?.into()
+        } else if binding.info.list_tag(tags).is_some() {
+            Arc::new([list_pass_selector(tags)])
+        } else {
+            return Err(Skip::NoTaggedPass);
+        };
+        Ok(MeshPlan {
+            material: binding.named,
+            passes,
+        })
     }
 
     /// The renderer values and instances of a draw, or `None` for a draw of no instance.

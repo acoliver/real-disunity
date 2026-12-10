@@ -359,3 +359,40 @@ fn a_batch_draw_is_counted_by_its_shader_pass_tags_and_properties() {
     let note = format!("batch draw: dots [Alpha+Other] properties {METADATA}");
     assert_eq!(run.outcome.report.notes.get(&note), Some(&1));
 }
+
+#[test]
+fn a_changed_instance_buffer_draws_the_same_rgba_as_a_cold_build() {
+    use super::{PlayerKernels, flush_in, host};
+
+    let (mut world, drawn) = scene();
+    identity_view(&mut world);
+    let material = material(&mut world);
+    let data = instances(&mut world, &[0], 0);
+    let meshes = stored([(MESH, whole())]);
+    let mut warm = host(PlayerKernels::new(std::path::Path::new(".")));
+    draw_batch(&mut world, material, batch(data, vec![0]));
+    let before = flush_in(&mut warm, &mut world, drawn, &meshes);
+    let handle = warm.game_buffer(data.0).unwrap();
+    assert_eq!(before.columns(), [element_color(0), GREEN, GREEN, GREEN]);
+
+    let changed: Vec<_> = matrix(3, COLUMNS)
+        .into_iter()
+        .flat_map(f32::to_le_bytes)
+        .collect();
+    world
+        .set_compute_buffer_data(data.0, HEADER, &changed)
+        .unwrap();
+    let draw = |world: &mut World| {
+        bind_and_clear(world, drawn);
+        identity_view(world);
+        draw_batch(world, material, batch(data, vec![0]));
+    };
+    draw(&mut world);
+    let updated = flush_in(&mut warm, &mut world, drawn, &meshes);
+    draw(&mut world);
+    let cold = flush(&mut world, drawn, &meshes);
+    assert_eq!(cold.columns(), [GREEN, GREEN, GREEN, element_color(0)]);
+    assert_eq!(updated.texels, cold.texels);
+    assert!(updated.outcome.report.failures.is_empty());
+    assert_eq!(warm.game_buffer(data.0), Some(handle));
+}

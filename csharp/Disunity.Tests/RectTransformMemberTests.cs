@@ -42,6 +42,8 @@ internal static class RectTransformMemberTests
             Console.WriteLine("PASS: RectTransformUtility through a perspective camera hits, misses and converts points");
             Flip();
             Console.WriteLine("PASS: RectTransformUtility.FlipLayoutAxes mirrors pivot and anchors");
+            InvalidRectangles();
+            Console.WriteLine("PASS: RectTransformUtility rejects unusable rectangles and keeps live detached rectangles hittable");
         }
         finally { DisunityHost.UnloadWorld(); }
     }
@@ -187,6 +189,42 @@ internal static class RectTransformMemberTests
         Same(Vector3.forward, ray.direction, "overlay ray direction");
         Same(new Vector2(5, 6), RectTransformUtility.WorldToScreenPoint(null, new Vector3(5, 6, 9)), "overlay world to screen");
         Same(new Vector2(3, 4), RectTransformUtility.PixelAdjustPoint(new Vector2(3, 4), child, null!), "pixel adjust point");
+    }
+
+    private static void InvalidRectangles()
+    {
+        var owner = DisunityHost.CreateGameObject();
+        var destroyed = owner.AddComponent<RectTransform>();
+        UnityEngine.Object.DestroyImmediate(owner);
+        AssertInvalid(null!, "null");
+        AssertInvalid(new RectTransform(), "ownerless");
+        AssertInvalid(destroyed, "destroyed owner");
+
+        var canvas = NewCanvas();
+        var otherCanvas = NewCanvas();
+        var detached = NewChild(canvas, new Vector2(40, 30));
+        detached.localPosition = new Vector3(100, 80, 0);
+        detached.SetParent(null, false);
+        AssertLiveHit(detached, "detached");
+        detached.SetParent(otherCanvas, false);
+        AssertLiveHit(detached, "reparented");
+        Expect.That(!RectTransformUtility.RectangleContainsScreenPoint(detached, new Vector2(130, 100), null), "reparented rectangle misses outside its bounds");
+    }
+
+    private static void AssertInvalid(RectTransform rect, string label)
+    {
+        Expect.That(!RectTransformUtility.ScreenPointToWorldPointInRectangle(rect, Vector2.zero, null, out var world), $"{label} world conversion fails");
+        Same(Vector3.zero, world, $"{label} world output");
+        Expect.That(!RectTransformUtility.ScreenPointToLocalPointInRectangle(rect, Vector2.zero, null, out var local), $"{label} local conversion fails");
+        Same(Vector2.zero, local, $"{label} local output");
+        Expect.That(!RectTransformUtility.RectangleContainsScreenPoint(rect, Vector2.zero, null), $"{label} does not contain a screen point");
+    }
+
+    private static void AssertLiveHit(RectTransform rect, string label)
+    {
+        Expect.That(RectTransformUtility.ScreenPointToLocalPointInRectangle(rect, new Vector2(110, 90), null, out var local), $"{label} local conversion hits");
+        Same(new Vector2(10, 10), local, $"{label} local point");
+        Expect.That(RectTransformUtility.RectangleContainsScreenPoint(rect, new Vector2(110, 90), null), $"{label} contains the hit point");
     }
 
     private static void Perspective()

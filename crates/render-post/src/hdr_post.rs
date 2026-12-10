@@ -2,6 +2,9 @@
 use crate::scene_color::{self, Read};
 use crate::{FrameTargets, PostError, Stage, StageSet};
 
+/// Pixels per side of one histogram workgroup: 16x16 invocations, 2x2 pixels each.
+const HISTOGRAM_TILE: u32 = 32;
+
 #[derive(Clone, Copy)]
 struct MeterPipeline<'a> {
     module: &'a wgpu::ShaderModule,
@@ -378,6 +381,7 @@ impl HdrPost {
         });
         let mut constants = exposure_constants(a).to_vec();
         constants.extend(crate::exposure_policy::constants(a));
+        constants.push(("TILE", f64::from(HISTOGRAM_TILE)));
         set.stages.push(Stage {
             id: crate::StageId::new("clear luminance histogram", 0),
             label: "clear luminance histogram".into(),
@@ -385,7 +389,14 @@ impl HdrPost {
             operation: crate::Operation::Clear(bins.clone()),
         });
         for (entry, dispatch) in [
-            ("histogram", [size[0].div_ceil(8), size[1].div_ceil(8), 1]),
+            (
+                "histogram",
+                [
+                    size[0].div_ceil(HISTOGRAM_TILE),
+                    size[1].div_ceil(HISTOGRAM_TILE),
+                    1,
+                ],
+            ),
             ("reduce", [1, 1, 1]),
         ] {
             let stage = self.meter_stage(

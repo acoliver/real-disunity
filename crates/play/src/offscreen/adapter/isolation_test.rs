@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use worldrunner_render_program::ids::{MeshId, RendererId, TextureId};
 use worldrunner_render_program::layers::PropertyLayer;
 use worldrunner_render_program::unity::offscreen::frame::Renderer;
@@ -14,7 +16,7 @@ fn per_record_isolation_does_not_clone_the_renderer_table() {
                     RendererId(id),
                     Renderer {
                         mesh: MeshId(id),
-                        materials: Vec::new(),
+                        materials: Arc::default(),
                         layer: 0,
                         block: PropertyLayer::default(),
                         slot_blocks: std::collections::BTreeMap::new(),

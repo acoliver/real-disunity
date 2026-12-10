@@ -145,7 +145,10 @@ impl OffscreenAdapter {
             epoch: 0,
             collections: 0,
             targets: BTreeMap::new(),
-            frame_storage: FrameStorage::default(),
+            frame_storage: FrameStorage::with_counts(
+                std::env::var_os("DISUNITY_OFFSCREEN_ADAPTER_COUNTS")
+                    .is_some_and(|value| value == "1"),
+            ),
         }
     }
 
@@ -262,8 +265,7 @@ impl OffscreenAdapter {
             work,
             &available,
             &self.settings,
-            inputs.probe,
-            inputs.producer,
+            (inputs.probe, inputs.producer),
             &mut self.frame_storage,
             Some(&mut self.materials),
         );

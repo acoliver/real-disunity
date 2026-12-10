@@ -296,7 +296,7 @@ fn validated(
         vertex,
         triangle,
     };
-    let tangent = quantize(
+    let mut tangent = quantize(
         space
             .direction(frame.direction)
             .extend(if frame.negative { -1.0 } else { 1.0 })
@@ -308,6 +308,10 @@ fn validated(
     if !SceneVertex::tangent_frame_is_valid(normal, tangent) {
         return Err(error());
     }
+    // Group and validate with +V signs. After validation, flip W to the exporter
+    // convention (bitangent toward decreasing V). Flip every corner, including
+    // fallbacks, to preserve uniform W on triangles that share a frame.
+    tangent[3] = -tangent[3];
     Ok(tangent)
 }
 

@@ -685,3 +685,6 @@ fn runtime_nonfinite_emission_masks_preserve_lit_hdr_rgb() {
         "runtime mask HDR RGB mismatches (geometry, mask bits, actual, expected): {failures:?}"
     );
 }
+
+#[path = "emission_tint.rs"]
+mod tint;

@@ -107,7 +107,7 @@ impl Placement {
                         };
                         if reported.insert((index, description.clone())) {
                             eprintln!(
-                                "material {:?} (index {index:?}): stock viewer omits {description}",
+                                "material {:?} (index {index:?}): stock conversion: {description}",
                                 material.name
                             );
                         }

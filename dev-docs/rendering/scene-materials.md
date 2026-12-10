@@ -9,9 +9,11 @@ features. The forward mesh, card and celestial paths share the radiance rule, an
 reflection-enabled forward shading keeps emission in scene colour rather than
 its environment-specular payload. The material encoder stores RGB and presence in
 existing uniform bytes; shadow caster cache identity excludes those bytes.
-Emission colour adds no texture sample, binding or pipeline variant. With the
-colour flag set, explicit black returns zero before mask multiplication so that
-nonfinite half-float mask samples cannot contaminate scene colour.
+Emission colour adds no texture sample, binding or pipeline variant. Explicit
+black returns zero regardless of the mask. For explicit RGB, the WGSL guard
+returns zero if the effective mask value it receives is NaN or infinite. This
+check applies to the value reaching the guard; a nonfinite source texel can
+produce a finite effective mask.
 
 Object and decal placements store a signed, column-major linear basis in
 millionths and a translation in millimetres. Non-uniform scale, shear and

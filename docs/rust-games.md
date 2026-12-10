@@ -262,6 +262,17 @@ for the existing retained compositor.
 
 The viewer example in `crates/worldrunner/examples/scene-viewer.rs` builds a scene with meshes, terrain, water and shadows from code, and orbits it with `OrbitNavigation`. It is the best reference for the scene API. [Rendering features](rendering.md) lists what a scene can turn on.
 
+### Set a material's emission colour
+
+Use `material.with_emission_color(SceneEmissionColor::new([2_500_000, 625_000, 0])?)`
+with `SceneEmissionColor` from `worldrunner::scene::plan` to make a dark surface
+glow orange. The values are linear RGB in millionths, with a maximum of 4.0 per
+channel. The material's scalar self-illumination map controls where it glows.
+Without a map or packed emission lane, the colour glows across the entire surface.
+Use `material.without_emission_color()` to clear an existing override and restore
+albedo modulation by the map. Set an explicit black colour to suppress emission
+while keeping the map. Terrain and decals do not support emission colour.
+
 ### Add or update local lights
 
 Start with a scene that has `SceneEffects` so its materials are lit. Use
@@ -327,7 +338,7 @@ fn inspect(path: &std::path::Path) -> Result<(), worldrunner::gltf::GltfError> {
 - Loading retains raw bindings, alpha mode, emissive RGB and strength, and material extension parameters. `asset.space()` reports the coordinate space, and `asset.into_parts()` moves the scene, mesh, material, texture, node and world-transform tables, the default scene index and required extension list out without cloning.
 - For stock rendering, use `asset.stock_primitive(mesh, primitive)` to copy a mesh, or `asset.into_parts()` and `parts.take_stock_primitive(mesh, primitive)` to move it. Both resolve the primitive's own material and white texture. `primitive.into_stock(material, white_texture)` is a material override.
 - See [strict stock checks](../crates/render-plan/README.md#strict-stock-checks) for the exact conditions. An omitted sampler filter selects the stock default; the mask check covers the texel alphas, not filtered samples; and the strict tangent check verifies the tangents the file authored, not the ones an exporter computed. Use `asset.validate_stock(primitive)` to check without taking ownership. Use `primitive.into_stock_with_losses(material, white_texture)` to accept the reported approximations. Blend and conflicting UV mappings still return `StockConversionError`.
-- Stock supports opaque and masked coverage. It omits emission at zero effective strength and the occlusion binding when its strength rounds to zero millionths. Lossy stock conversion samples occlusion at full strength for intermediate values. With the renderer’s specular occlusion option enabled, stock also attenuates direct light with ambient occlusion, which glTF does not specify. Lossy stock conversion approximates active textured emission with the texture's red channel tinted by albedo. It does not reproduce glTF emissive RGB or strength.
+- Stock supports opaque and masked coverage. It compares the three effective RGB channels after rounding to millionths. If all three round to zero, stock omits emission and does not treat the emissive texture as active. It omits the occlusion binding when its strength rounds to zero millionths. Lossy stock conversion samples occlusion at full strength for intermediate values. With the renderer’s specular occlusion option enabled, stock also attenuates direct light with ambient occlusion, which glTF does not specify. Stock multiplies the emissive factor by emissive strength and uses the resulting linear RGB for emission. Without a texture it emits constantly. Strict conversion refuses effective channels above 4.0 at `emissiveStrength`; lossy conversion caps them at 4.0 and reports `StockLoss::ClampedEmission`. Strict conversion also refuses active emissive textures. Lossy conversion multiplies the effective RGB by the texture’s red channel and reports `StockLoss::TexturedEmission` for the loss of RGB texture variation.
 - Draco, KTX2, meshopt, sparse accessors, skins, animations, morph targets, non-triangle modes, multiple buffers and URI resources return `GltfError::Unsupported`. Optional Draco, meshopt and Basis Universal remain unsupported even with fallbacks. Differential JPEG is also unsupported. Missing or malformed mesh, buffer, or image data returns a typed load error.
 
 Use the [headless viewer example](../crates/worldrunner/examples/gltf-viewer.rs) to see how to submit meshes and material handles to the stock renderer: `cargo run -p worldrunner --no-default-features --features gltf,scene --example gltf-viewer -- asset.glb capture.png`. The viewer frames and renders the default scene, the first scene if no default is declared, or all nodes if the asset has no scenes.

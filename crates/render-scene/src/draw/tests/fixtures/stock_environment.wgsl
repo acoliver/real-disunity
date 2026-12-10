@@ -1,3 +1,4 @@
+// Frozen reference for legacy mesh shading without an explicit emission colour.
 // Metallic-roughness shading: roughness in green, metalness in blue.
 // Normal maps encode tangent-space X/Y; the positive Z component is reconstructed.
 
@@ -10,6 +11,8 @@ struct Material {
     roughness: f32,
     metalness: f32,
     texture_flags: u32,
+    @size(480) unused: vec4<u32>,
+    self_illumination_channel: i32,
 }
 
 const FLAG_NORMAL: u32 = 1u;
@@ -205,13 +208,11 @@ fn shade(input: VertexOutput, front_facing: bool) -> vec4<f32> {
     );
 
     if (material.texture_flags & FLAG_SELF_ILLUMINATION) != 0u {
-        // The mask is a single channel, so it carries intensity and not colour;
-        // the emitted hue can only come from the surface's own albedo.
         let emission = textureSample(
             self_illumination_texture,
             material_sampler,
             input.texcoord,
-        ).r;
+        )[material.self_illumination_channel];
         colour += albedo_sample.rgb * emission;
     }
 

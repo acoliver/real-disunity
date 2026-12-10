@@ -55,6 +55,17 @@ fn explicit_textures() -> Vec<SceneTexture> {
     .collect()
 }
 
+pub(super) fn layered_palette_fixture() -> (SceneTerrain, Vec<SceneTexture>) {
+    let appearance = SceneTerrainAppearance {
+        layered: Some(layer()),
+        ..SceneTerrainAppearance::NEUTRAL
+    };
+    let terrain = terrain(appearance, 1)
+        .with_layered_source(source())
+        .unwrap();
+    (terrain, explicit_textures())
+}
+
 #[test]
 fn layered_resources_reject_unreferenced_half_float_slots() {
     let appearance = SceneTerrainAppearance {

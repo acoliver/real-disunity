@@ -5,7 +5,7 @@
 //! a GPU attached.
 
 use super::{
-    ENVIRONMENT_WGSL, FLAG_AMBIENT_OCCLUSION, FLAG_NORMAL, FLAG_ROUGH_METAL,
+    ENVIRONMENT_WGSL, FLAG_AMBIENT_OCCLUSION, FLAG_EMISSION_COLOR, FLAG_NORMAL, FLAG_ROUGH_METAL,
     FLAG_SELF_ILLUMINATION, MASKED_ENTRY_POINT, OPAQUE_ENTRY_POINT, TERRAIN_FRAGMENT_ENTRY_POINT,
     TERRAIN_VERTEX_ENTRY_POINT, TERRAIN_WGSL, VERTEX_ENTRY_POINT, fragment_entry_point,
 };
@@ -114,6 +114,7 @@ fn the_texture_flags_are_distinct_single_bits() {
         FLAG_ROUGH_METAL,
         FLAG_AMBIENT_OCCLUSION,
         FLAG_SELF_ILLUMINATION,
+        FLAG_EMISSION_COLOR,
     ];
     for flag in flags {
         assert_eq!(flag.count_ones(), 1, "flag {flag} must be a single bit");
@@ -123,7 +124,7 @@ fn the_texture_flags_are_distinct_single_bits() {
         .fold(0u32, |accumulator, flag| accumulator | flag);
     assert_eq!(
         combined.count_ones(),
-        u32::try_from(flags.len()).expect("four flags fit in a u32"),
+        u32::try_from(flags.len()).expect("the flags fit in a u32"),
         "the flags must not overlap"
     );
 }
@@ -137,6 +138,7 @@ fn the_shader_flags_match_the_wgsl_constants() {
         ("FLAG_ROUGH_METAL", FLAG_ROUGH_METAL),
         ("FLAG_AMBIENT_OCCLUSION", FLAG_AMBIENT_OCCLUSION),
         ("FLAG_SELF_ILLUMINATION", FLAG_SELF_ILLUMINATION),
+        ("FLAG_EMISSION_COLOR", FLAG_EMISSION_COLOR),
     ] {
         let declaration = format!("const {name}: u32 = {value}u;");
         assert!(
@@ -341,6 +343,10 @@ fn material_prefix_and_integer_selector_tails_match_the_encoder_layout() {
         ("texture_flags", 12),
         ("fade_policy", 432),
         ("scalar_channels", 448),
+        ("self_illumination_channel", 496),
+        ("emission_red", 500),
+        ("emission_green", 504),
+        ("emission_blue", 508),
         ("packed_atlas_channels", 512),
     ] {
         let member = members
@@ -369,4 +375,27 @@ fn material_prefix_and_integer_selector_tails_match_the_encoder_layout() {
             }
         ));
     }
+}
+
+#[test]
+fn explicit_black_returns_before_mask_arithmetic_in_the_shader() {
+    use crate::scene_metadata::receiver::function_source;
+
+    // Pin the guard even if a backend sanitizes a nonfinite texture sample.
+    let radiance = function_source(ENVIRONMENT_WGSL, "scene_emission_radiance");
+    let body = radiance.split_once('{').unwrap().1;
+    let explicit = body
+        .trim_start()
+        .strip_prefix("if (material.texture_flags & FLAG_EMISSION_COLOR) != 0u {")
+        .unwrap();
+    let before_multiply = explicit.split_once('*').unwrap().0;
+    let guard = "if all(emission == vec3<f32>(0.0)) { return vec3<f32>(0.0); }";
+    assert!(
+        before_multiply
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .contains(guard),
+        "explicit black must return zero before it can multiply a nonfinite mask"
+    );
 }

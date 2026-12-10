@@ -268,3 +268,24 @@ fn gpu_each_body_contribution_matches_an_independent_cpu_oracle() {
         }
     }
 }
+
+#[test]
+fn celestial_emission_color_scales_the_rendered_rgb() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = GpuContext::shared_for_test().unwrap();
+    let lighting = SceneCelestialLighting::new(0, 0, 500_000).unwrap();
+    let body = scene_with_effects(effects_at(lighting, SceneTint::WHITE, 0));
+    let material = body.resources().materials()[0]
+        .with_emission_color(SceneEmissionColor::new([2_500_000, 625_000, 1_000_000]).unwrap());
+    let colored = body
+        .with_resources(
+            SceneResources::new(body.resources().textures().to_vec(), vec![material]).unwrap(),
+            body.geometry().clone(),
+            body.effects().cloned(),
+        )
+        .unwrap();
+    let actual = scene_tests::render(&context, &colored, 1.0).rgb(4);
+    for (a, e) in actual.into_iter().zip([1.25, 0.3125, 0.5]) {
+        assert!((a - e).abs() < 0.002, "celestial RGB: {actual:?}");
+    }
+}

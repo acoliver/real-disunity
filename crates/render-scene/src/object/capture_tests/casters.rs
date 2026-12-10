@@ -245,6 +245,32 @@ fn casters_bind_one_material_group_for_materials_they_read_alike() {
     assert_eq!(counted.groups, 1 + 1, "{counted:?}");
 }
 
+#[test]
+fn unmasked_caster_identity_ignores_emission_color() {
+    use crate::object::casting;
+    use crate::pipeline::MaterialUniform;
+    use scenes::Spec;
+    use std::sync::Arc;
+    use worldrunner_render_plan::SceneEmissionColor;
+
+    let base = scenes::material(Spec::default());
+    let wind = scenes::material(Spec {
+        wind: true,
+        ..Spec::default()
+    });
+    let materials = [
+        base,
+        base.with_emission_color(SceneEmissionColor::new([0; 3]).unwrap()),
+        base.with_emission_color(SceneEmissionColor::new([2_500_000, 625_000, 0]).unwrap()),
+        wind,
+    ];
+    let reads = materials
+        .map(|material| casting::read(&MaterialUniform::from_material(&material).to_bytes()));
+    // Hold imported resources equal so only the material bytes can split a class.
+    let tables = vec![Arc::default(); materials.len()];
+    assert_eq!(casting::classes(&reads, &tables), [0, 0, 0, 3]);
+}
+
 /// Wind moves a caster's vertices and a cutout reads its texture, so materials that differ in
 /// either keep a group each.
 #[test]

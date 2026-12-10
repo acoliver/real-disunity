@@ -136,6 +136,7 @@
     {"entry":"GradientTests.Run","arguments":""},
     {"entry":"UnityAttributeTests.Run","arguments":""},
     {"entry":"RequireComponentTests.Run","arguments":""},
+    {"entry":"ReflectionCacheTests.Run","arguments":""},
     {"entry":"SortingGroupTests.Run","arguments":""},
     {"entry":"AssetBundleTests.Run","arguments":""},
     {"entry":"WebRequestTests.Run","arguments":""},
@@ -203,6 +204,7 @@
     {"entry":"ParticleSystemTests.Run","arguments":""},
     {"entry":"RectOffsetCloneTests.Run","arguments":""},
     {"entry":"CommandBufferAttachmentTests.Run","arguments":""},
+    {"entry":"ManagedLifecycleTraceTests.Run","arguments":""},
     {"entry":"BaselibTests.Run","arguments":""},
     {"entry":"ScreenTests.Run","arguments":""},
     {"entry":"QualitySettingsTests.Run","arguments":""},
@@ -270,7 +272,8 @@
     {"entry":"TemplateSearchTests.Run","arguments":""},
     {"entry":"CurveCloneTests.Run","arguments":""},
     {"entry":"PresentationReadCacheTests.Run","arguments":""},
-    {"entry":"PresentationBatchReadTests.Run","arguments":""}
+    {"entry":"PresentationBatchReadTests.Run","arguments":""},
+    {"entry":"ComponentQueryTests.Run","arguments":""}
   ],
   "cliForms": [
     {"arguments":["<library>"],"selects":"all fullRun tests in listed order","name":null},

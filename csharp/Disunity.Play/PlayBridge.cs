@@ -79,6 +79,7 @@ public static class PlayBridge
             LastError = Describe(error);
             try { if (DisunityHost.IsLoaded) DisunityHost.UnloadWorld(); }
             catch (Exception cleanup) { LastError += Describe(cleanup); }
+            finally { DisunityHost.ResetLifecycleTrace(); }
             return -3;
         }
     }
@@ -138,6 +139,7 @@ public static class PlayBridge
             return 0;
         }
         catch (Exception error) { LastError = Describe(error); return -1; }
+        finally { DisunityHost.ResetLifecycleTrace(); }
     }
 
     [UnmanagedCallersOnly]

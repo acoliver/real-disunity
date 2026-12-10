@@ -197,8 +197,27 @@ fn check_forward_cutout(billboard: bool) {
     let mut frame = face_on_frame(&source, billboard);
     // This standalone draw owns exposure in the shader, unlike the compositor's post path.
     frame.exposure = 1.5;
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(TextureFormat::Rgba16Float, 1),
+    )
+    .unwrap();
+    let renderer = draw_forward(&context, &source, &frame, &pipelines);
+    let pixels = Pixels::read(&context, &renderer);
+    // The first two albedo texels are transparent, inside the bright side of the emission map.
+    pixels.check_columns(9..11, [0.0; 3], false);
+    pixels.check_columns(13..15, [3.75, 0.9375, 0.0], true);
+    pixels.check_columns(17..23, [0.0; 3], true);
+}
+
+fn draw_forward(
+    context: &GpuContext,
+    source: &RenderScene,
+    frame: &FrameUniform,
+    pipelines: &ScenePipelines,
+) -> FrameRenderer {
     let renderer = FrameRenderer::hdr(
-        &context,
+        context,
         [32, 32],
         COLOR_FORMAT,
         1,
@@ -207,13 +226,8 @@ fn check_forward_cutout(billboard: bool) {
     )
     .unwrap();
     assert!(renderer.ssr.is_none());
-    let pipelines = ScenePipelines::new(
-        context.device(),
-        ScenePipelineOptions::new(TextureFormat::Rgba16Float, 1),
-    )
-    .unwrap();
-    let gpu = upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
-    gpu.set_frame(context.submission(), frame);
+    let gpu = upload_scene(context.device(), context.submission(), source, pipelines).unwrap();
+    gpu.set_frame(context.submission(), *frame);
     let color = renderer
         .targets()
         .scene()
@@ -225,14 +239,9 @@ fn check_forward_cutout(billboard: bool) {
         .texture()
         .create_view(&TextureViewDescriptor::default());
     let mut encoder = context.submission().begin(context.device()).unwrap();
-    record_scene(&mut encoder, &color, &depth, &gpu, &pipelines).unwrap();
+    record_scene(&mut encoder, &color, &depth, &gpu, pipelines).unwrap();
     encoder.finish().submit().unwrap().index().unwrap();
-
-    let pixels = Pixels::read(&context, &renderer);
-    // The first two albedo texels are transparent, inside the bright side of the emission map.
-    pixels.check_columns(9..11, [0.0; 3], false);
-    pixels.check_columns(13..15, [3.75, 0.9375, 0.0], true);
-    pixels.check_columns(17..23, [0.0; 3], true);
+    renderer
 }
 
 #[test]
@@ -302,10 +311,7 @@ fn assert_rgb(i: usize, actual: [f32; 3], expected: [f32; 3]) {
     );
 }
 
-#[test]
-fn packed_impostor_emission_color_uses_the_authored_lane_over_the_separate_map() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
+fn packed_impostor_material(standalone_mask: Option<TextureHandle>) -> SceneMaterial {
     let atlas = card_atlas()
         .with_channels(SceneImpostorChannels::RoughTranslucencyEmissionOcclusion)
         .with_material_channels(SceneMaterialChannels {
@@ -313,36 +319,44 @@ fn packed_impostor_emission_color_uses_the_authored_lane_over_the_separate_map()
             ..SceneMaterialChannels::PACKED_IMPOSTOR
         })
         .unwrap();
-    let material = SceneMaterial::new(SceneMaterialParts {
-        albedo: TextureHandle::from_raw(0),
-        normal: None,
+    SceneMaterial::new(SceneMaterialParts {
         roughness_metallic: Some(TextureHandle::from_raw(1)),
         ambient_occlusion: Some(TextureHandle::from_raw(2)),
-        self_illumination: Some(TextureHandle::from_raw(3)),
-        roughness_micro: 500_000,
-        metalness_micro: 0,
-        alpha_mode: SceneAlphaMode::Opaque,
-        double_sided: true,
+        ..emission_parts(standalone_mask)
     })
     .unwrap()
     .with_impostor(atlas)
-    .with_emission_color(SceneEmissionColor::new(ORANGE).unwrap());
-    let source = emission_scene(
-        true,
-        [
-            [16, 12, 20, 255],
-            [255, 0, 0, 255],
-            [0, 255, 102, 255],
-            [255, 0, 0, 255],
-        ]
-        .map(|rgba| texels(1, Box::new(rgba)))
-        .into(),
-        &material,
-        true,
-    );
+    .with_emission_color(SceneEmissionColor::new(ORANGE).unwrap())
+}
+
+fn check_packed_impostor(material: &SceneMaterial, textures: Vec<SceneTexture>) {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let source = emission_scene(true, textures, material, true);
     let maps = prepare_test_environment(&context, SceneSpecularConvention::default(), &[0; 6 * 8]);
     let renderer = render_with_environment(&context, &source, 1, &maps, &dark_frame(&source, true));
+    // The selected blue lane is 102/255. The other lanes would yield 0 or full strength.
     check_covered_rgb(&context, &renderer, [1.0, 0.25, 0.0]);
+}
+
+fn packed_impostor_textures() -> Vec<SceneTexture> {
+    [[16, 12, 20, 255], [255, 0, 0, 255], [0, 255, 102, 255]]
+        .map(|rgba| texels(1, Box::new(rgba)))
+        .into()
+}
+
+#[test]
+fn packed_impostor_emission_color_uses_the_authored_lane_over_the_separate_map() {
+    let mut textures = packed_impostor_textures();
+    textures.push(texels(1, Box::new([255, 0, 0, 255])));
+    let material = packed_impostor_material(Some(TextureHandle::from_raw(3)));
+    check_packed_impostor(&material, textures);
+}
+
+#[test]
+fn packed_only_impostor_emission_color_uses_the_authored_lane() {
+    let packed_only = packed_impostor_material(None);
+    check_packed_impostor(&packed_only, packed_impostor_textures());
 }
 
 #[test]
@@ -448,5 +462,111 @@ fn explicit_black_emission_color_differs_from_an_absent_color() {
         let renderer =
             render_with_environment(&context, &source, 1, &maps, &dark_frame(&source, false));
         check_covered_rgb(&context, &renderer, expected);
+    }
+}
+
+fn half_float_emission_mask(red: half::f16) -> RenderScene {
+    let black = emission_material(Some(TextureHandle::from_raw(1)))
+        .with_emission_color(SceneEmissionColor::new([0; 3]).unwrap());
+    let mask = SceneTexture::Texels {
+        format: TexelFormat::Rgba16Float,
+        color_space: TextureColorSpace::Linear,
+        width: 1,
+        height: 1,
+        mips: 1,
+        bytes: [red, half::f16::ZERO, half::f16::ZERO, half::f16::ONE]
+            .into_iter()
+            .flat_map(half::f16::to_le_bytes)
+            .collect(),
+    };
+    emission_scene(
+        false,
+        vec![texels(1, Box::new([16, 12, 20, 255])), mask],
+        &black,
+        false,
+    )
+}
+
+fn effective_mask_probe(context: &GpuContext) -> ScenePipelines {
+    use crate::shader::{ENVIRONMENT_WGSL, TERRAIN_WGSL};
+
+    let call = "scene_emission_radiance(albedo_sample.rgb, emission, packed_emission)";
+    // Classify the actual sampled argument before radiance or HDR output arithmetic.
+    // Integer bit tests keep the diagnostic independent of backend NaN comparisons.
+    let probe = r"
+fn emission_mask_probe(mask: f32) -> vec3<f32> {
+    let magnitude = bitcast<u32>(mask) & 0x7fffffffu;
+    if magnitude >= 0x7f800000u {
+        return vec3<f32>(0.0, 1.0, select(0.0, 1.0, magnitude > 0x7f800000u));
+    }
+    return vec3<f32>(mask, 0.0, 0.0);
+}
+";
+    assert_eq!(ENVIRONMENT_WGSL.matches(call).count(), 2);
+    let source = ENVIRONMENT_WGSL.replace(call, "emission_mask_probe(emission)") + probe;
+    ScenePipelines::with_environment(
+        context.device(),
+        crate::renderer::SceneTarget {
+            format: TextureFormat::Rgba16Float,
+            samples: 1,
+        },
+        &source,
+        TERRAIN_WGSL,
+        None,
+    )
+}
+
+fn center_hdr_rgb(context: &GpuContext, renderer: &FrameRenderer) -> [f32; 3] {
+    let center = 16 * 32 + 16;
+    assert!(channel(context, renderer.targets().depth().texture(), 0, 0)[center] < 1.0);
+    // Read the HDR attachment bytes directly, without another shader touching the result.
+    let texture = renderer.targets().scene().texture();
+    assert_eq!(texture.format(), TextureFormat::Rgba16Float);
+    let bytes = Readback::new(
+        context.device(),
+        FrameConfig::new([32, 32], texture.format(), 1),
+        100_000,
+    )
+    .unwrap()
+    .read(context.device(), context.submission(), texture)
+    .unwrap();
+    std::array::from_fn(|lane| {
+        let start = 8 * center + 2 * lane;
+        half::f16::from_le_bytes(bytes[start..start + 2].try_into().unwrap()).to_f32()
+    })
+}
+
+#[test]
+fn explicit_black_emission_stays_zero_with_nonfinite_half_float_masks() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let probe = effective_mask_probe(&context);
+    let stock = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(TextureFormat::Rgba16Float, 1),
+    )
+    .unwrap();
+    let read = |red, pipelines| {
+        let source = half_float_emission_mask(red);
+        let frame = face_on_frame(&source, false);
+        center_hdr_rgb(&context, &draw_forward(&context, &source, &frame, pipelines))
+    };
+    let finite = read(half::f16::from_f32(0.5), &probe);
+    assert_rgb(16 * 32 + 16, finite, [0.5, 0.0, 0.0]);
+    let cases = [half::f16::INFINITY, half::f16::NAN];
+    for input in cases {
+        let [finite, nonfinite, nan] = read(input, &probe);
+        eprintln!(
+            "half-float mask 0x{:04x} effective sample: finite value={finite:?}, nonfinite={nonfinite}, NaN={nan}",
+            input.to_bits(),
+        );
+    }
+    for input in cases {
+        let rgb = read(input, &stock);
+        assert!(
+            rgb.into_iter().all(|lane| lane.abs().to_bits() == 0),
+            "explicit black with half-float mask 0x{:04x}: expected zero HDR RGB, got {rgb:?}",
+            input.to_bits(),
+        );
     }
 }

@@ -396,12 +396,17 @@ metadata sampling share these selectors. See the
 [material channel contract](../render-plan/README.md#material-scalar-channels)
 for defaults, map roles and typed admission errors.
 
+The `emission_color` field changes Rust source compatibility for exhaustive
+`MaterialUniform` literals. Use `MaterialUniform::from_material` to copy the
+colour from a `SceneMaterial`, or specify `emission_color: None` in a literal
+for legacy albedo-modulated emission. The GPU uniform is still 576 bytes.
+
 Stock forward mesh, impostor and celestial shading add emission before fog and
-exposure. With an explicit colour, the existing scalar emission sample multiplies
-that colour instead of albedo. The packed atlas emission lane takes precedence on
-packed impostors; without a map or lane, an explicit colour emits constantly. This
-adds no texture sample, binding, pipeline variant or uniform bytes. The shader
-tests the emission colour flag on surfaces that emit.
+exposure. With an explicit nonblack colour, the existing scalar emission sample
+multiplies that colour instead of albedo. The packed atlas emission lane takes
+precedence on packed impostors; without a map or lane, an explicit colour emits
+constantly. Explicit black contributes zero even when the mask sample is
+nonfinite. This adds no texture sample, binding, pipeline variant or uniform bytes.
 Decals refuse emission colour with `FrameError::UnsupportedEffect`.
 
 DDS DXGI formats 98 and 99 upload as BC7 UNORM and BC7 sRGB without CPU decoding,

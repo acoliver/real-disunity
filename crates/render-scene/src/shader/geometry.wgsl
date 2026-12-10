@@ -65,8 +65,13 @@ struct ContactHeights {
 
 fn scene_emission_radiance(albedo: vec3<f32>, mask: f32, packed: bool) -> vec3<f32> {
     if (material.texture_flags & FLAG_EMISSION_COLOR) != 0u {
+        let emission = vec3<f32>(material.emission_red, material.emission_green, material.emission_blue);
+        // Half-float masks can contain nonfinite texels, so zero times the mask is not safe.
+        if all(emission == vec3<f32>(0.0)) {
+            return vec3<f32>(0.0);
+        }
         let mapped = packed || (material.texture_flags & FLAG_SELF_ILLUMINATION) != 0u;
-        return vec3<f32>(material.emission_red, material.emission_green, material.emission_blue) * select(1.0, mask, mapped);
+        return emission * select(1.0, mask, mapped);
     }
     return albedo * mask;
 }

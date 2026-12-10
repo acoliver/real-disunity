@@ -376,3 +376,26 @@ fn material_prefix_and_integer_selector_tails_match_the_encoder_layout() {
         ));
     }
 }
+
+#[test]
+fn explicit_black_returns_before_mask_arithmetic_in_the_shader() {
+    use crate::scene_metadata::receiver::function_source;
+
+    // Pin the guard even if a backend sanitizes a nonfinite texture sample.
+    let radiance = function_source(ENVIRONMENT_WGSL, "scene_emission_radiance");
+    let body = radiance.split_once('{').unwrap().1;
+    let explicit = body
+        .trim_start()
+        .strip_prefix("if (material.texture_flags & FLAG_EMISSION_COLOR) != 0u {")
+        .unwrap();
+    let before_multiply = explicit.split_once('*').unwrap().0;
+    let guard = "if all(emission == vec3<f32>(0.0)) { return vec3<f32>(0.0); }";
+    assert!(
+        before_multiply
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .contains(guard),
+        "explicit black must return zero before it can multiply a nonfinite mask"
+    );
+}

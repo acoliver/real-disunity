@@ -347,8 +347,10 @@ Both stock conversions also check the current values they use, including caller 
 - `GltfPrimitive::into_stock_with_losses` reports each omitted or approximated feature and slot as `StockLoss`. `GltfPrimitive::into_stock_lossy` reports the same slots as strings.
   Lossy conversion clamps out-of-range normal scales and makes masks with cutoffs above one fully transparent, reporting each adjustment separately.
   Stock multiplies `emissiveFactor` by `emissiveStrength` and stores the effective RGB in millionths. A nonzero result without a texture produces constant emission. A result that rounds to zero omits emission.
-  Lossy textured emission multiplies the texture's red channel by the effective RGB and reports `StockLoss::TexturedEmission` because it cannot reproduce RGB variation in the map.
-  Strict conversion rejects active textured emission and effective channels above 4.0. Lossy conversion caps those channels at 4.0 and reports `StockLoss::ClampedEmission` at `emissiveStrength`, independently of the texture loss.
+  `StockLoss::ColoredEmission` and `StockLoss::UntexturedEmission` were removed because stock supports coloured and constant emission.
+  `StockLoss::TexturedEmission` at `emissiveTexture` means lossy conversion uses only the texture's decoded red channel as a scalar mask for the effective RGB, discarding the green and blue texture channels.
+  `StockLoss::ClampedEmission` at `emissiveStrength` means at least one effective channel exceeded 4.0 and lossy conversion capped it at 4.0.
+  Both losses can apply to the same material. Strict conversion rejects active textured emission and effective channels above 4.0.
   Lossy conversion still returns `StockConversionError` for blend, incompatible UV mappings across active stock slots and invalid geometry. A failure during tangent regeneration or application carries the typed loader error.
 - Decoded texture entries do not carry samplers. Each texture binding carries its sampler.
   Stock sampling uses repeat, linear magnification and trilinear minification.

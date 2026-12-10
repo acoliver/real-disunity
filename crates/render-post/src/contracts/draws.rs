@@ -116,6 +116,26 @@ impl CheckedDraw {
             .map(|target| target.as_ref().map(|target| target.write_mask))
     }
 
+    /// Actual write masks and blend states retained from this draw's pipeline.
+    pub fn color_target_states(
+        &self,
+    ) -> impl Iterator<Item = Option<(wgpu::ColorWrites, Option<wgpu::BlendState>)>> + '_ {
+        self.data.targets.iter().map(|target| {
+            target
+                .as_ref()
+                .map(|target| (target.write_mask, target.blend))
+        })
+    }
+
+    /// The checked geometry's index presence and exact element and instance ranges.
+    pub fn geometry_ranges(&self) -> (bool, Range<u32>, Range<u32>) {
+        (
+            self.data.geometry.index.is_some(),
+            self.data.geometry.elements.clone(),
+            self.data.geometry.instances.clone(),
+        )
+    }
+
     /// Whether this checked draw has indexed elements, instances and a nonempty write mask at `slot`.
     pub fn has_indexed_color_write(&self, slot: usize) -> bool {
         self.data.geometry.index.is_some()

@@ -67,6 +67,7 @@ pub(crate) fn report_lines_admitted(
     candidates: &[(TextureId, wgpu::Texture)],
 ) -> Vec<String> {
     let mut slots = Vec::new();
+    let mut details = Vec::new();
     for entry in admitted.entries() {
         let worldrunner_render_post::AuthoredEntry::Program { operation, .. } = entry else {
             continue;
@@ -74,6 +75,59 @@ pub(crate) fn report_lines_admitted(
         let Some(pass) = raster(operation) else {
             continue;
         };
+        for (slot, attachment) in pass.colors.iter().enumerate() {
+            if let Some(attachment) = attachment {
+                details.push(attachment_detail(
+                    context.frame,
+                    operation.id.stage.name,
+                    operation.id.occurrence,
+                    slot,
+                    attachment.load,
+                    attachment.store,
+                    attachment.resolve.is_some(),
+                ));
+            }
+        }
+        match &operation.work {
+            TypedWork::Draws { draws, .. } => {
+                for (index, draw) in draws.iter().enumerate() {
+                    let (indexed, elements, instances) = draw.geometry_ranges();
+                    for (slot, target) in draw.color_target_states().enumerate() {
+                        let (state, eligible) = target.map_or_else(
+                            || ("unavailable".to_owned(), false),
+                            |(mask, blend)| {
+                                (
+                                    format!(
+                                        "write-mask={} blend={}",
+                                        color_mask(mask),
+                                        blend.map_or_else(
+                                            || "disabled".to_owned(),
+                                            |blend| format!("explicit {blend:?}")
+                                        ),
+                                    ),
+                                    !mask.is_empty()
+                                        && elements.start < elements.end
+                                        && instances.start < instances.end,
+                                )
+                            },
+                        );
+                        details.push(format!(
+                            "frame {} admitted raster stage={} occurrence={} kind=draw draw={index} slot={slot} geometry={} elements={elements:?} instances={instances:?} write-eligible={eligible} {state}",
+                            context.frame,
+                            operation.id.stage.name,
+                            operation.id.occurrence,
+                            if indexed { "indexed" } else { "generated" },
+                        ));
+                    }
+                }
+            }
+            TypedWork::Fullscreen { .. } => details.push(fullscreen_detail(
+                context.frame,
+                operation.id.stage.name,
+                operation.id.occurrence,
+            )),
+            _ => {}
+        }
         let mut colors = Vec::new();
         let mut resolves = Vec::new();
         for attachment in &pass.colors {
@@ -97,7 +151,48 @@ pub(crate) fn report_lines_admitted(
             resolves,
         });
     }
-    report_lines(context, slots)
+    let mut lines = report_lines(context, slots);
+    lines.extend(details);
+    lines
+}
+
+fn attachment_detail(
+    frame: u64,
+    stage: &str,
+    occurrence: u32,
+    slot: usize,
+    load: worldrunner_render_post::AttachmentLoad,
+    store: wgpu::StoreOp,
+    has_resolve: bool,
+) -> String {
+    format!(
+        "frame {frame} admitted raster stage={stage} occurrence={occurrence} kind=attachment slot={slot} load={load:?} store={store:?} resolve={}",
+        if has_resolve { "present" } else { "none" },
+    )
+}
+
+fn fullscreen_detail(frame: u64, stage: &str, occurrence: u32) -> String {
+    format!(
+        "frame {frame} admitted raster stage={stage} occurrence={occurrence} kind=fullscreen draw=unavailable geometry=unavailable write-mask=unavailable blend=unavailable",
+    )
+}
+
+fn color_mask(mask: wgpu::ColorWrites) -> String {
+    let channels = [
+        (wgpu::ColorWrites::RED, "RED"),
+        (wgpu::ColorWrites::GREEN, "GREEN"),
+        (wgpu::ColorWrites::BLUE, "BLUE"),
+        (wgpu::ColorWrites::ALPHA, "ALPHA"),
+    ];
+    let names: Vec<_> = channels
+        .into_iter()
+        .filter_map(|(channel, name)| mask.contains(channel).then_some(name))
+        .collect();
+    if names.is_empty() {
+        "empty".to_owned()
+    } else {
+        names.join("|")
+    }
 }
 
 fn checked_view(

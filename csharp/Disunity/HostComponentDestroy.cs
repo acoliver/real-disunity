@@ -49,6 +49,7 @@ public static partial class DisunityHost
     internal static void DestroyObjectNow(GameObject target)
     {
         if (target.IsDestroyed) return;
+        var parent = target.transform.parent?.gameObject;
         var subtree = ComponentQueries.Descendants(target).ToList();
         target.Destroy();
         try { RunCleanupNow(); }
@@ -63,6 +64,7 @@ public static partial class DisunityHost
             }
             ImmediateDestructions++;
         }
+        ChildDestroyMessages.DestroyedNow(target, parent);
     }
 
     private static unsafe void RequestDestruction(Component component)

@@ -56,6 +56,16 @@ pub(crate) fn report_admitted(
     context: &OriginContext,
     candidates: &[(TextureId, wgpu::Texture)],
 ) {
+    for line in report_lines_admitted(admitted, context, candidates) {
+        eprintln!("[gpu] {line}");
+    }
+}
+
+pub(crate) fn report_lines_admitted(
+    admitted: &AdmittedOffscreen,
+    context: &OriginContext,
+    candidates: &[(TextureId, wgpu::Texture)],
+) -> Vec<String> {
     let mut slots = Vec::new();
     for entry in admitted.entries() {
         let worldrunner_render_post::AuthoredEntry::Program { operation, .. } = entry else {
@@ -87,9 +97,7 @@ pub(crate) fn report_admitted(
             resolves,
         });
     }
-    for line in report_lines(context, slots) {
-        eprintln!("[gpu] {line}");
-    }
+    report_lines(context, slots)
 }
 
 fn checked_view(
@@ -136,7 +144,13 @@ pub(crate) fn report_lines(
                 );
                 let texture = logical_id
                     .map_or_else(|| "unavailable".to_owned(), |id| format!("#{:?}", id.0));
-                let trusted = slot.variant == 0 && trusted_stage(slot.stage);
+                let trusted = slot.variant == 0
+                    && original_record(
+                        StageId::new(slot.stage, slot.variant),
+                        slot.occurrence,
+                        &context.ordinals,
+                    )
+                    .is_some();
                 lines.push(format!("frame {} admitted raster stage={} occurrence={} original-record={origin} source-id-trust={} slot={index} kind={kind} texture={texture} checked-allocation={allocation} subresource={subresource}", context.frame, slot.stage, slot.occurrence, if trusted { "known-stage+occurrence" } else { "untrusted" }));
             }
         }

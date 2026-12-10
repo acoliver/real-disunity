@@ -178,14 +178,6 @@ impl PlayerGpu {
                 .offscreen
                 .borrow_mut()
                 .frame(work, assets, settling, &reads)
-                .map(|(operations, report)| FrameBuild {
-                    built: operations.map(|operations| BuiltOperations {
-                        operations,
-                        diagnostic: None,
-                    }),
-                    report,
-                    raster_candidates: Vec::new(),
-                })
                 .map_err(Refusal::from),
             Capture::Terminal(request) => self.offscreen.borrow_mut().frame_with_terminal(
                 work,

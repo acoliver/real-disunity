@@ -460,9 +460,8 @@ impl OffscreenHost {
         assets: &dyn Assets,
         settling: Settling,
         reads: &[crate::TargetRead],
-    ) -> Result<(Option<OffscreenOperations>, Report), OffscreenError> {
+    ) -> Result<FrameBuild, OffscreenError> {
         self.build_frame(work, assets, settling, FrameGoal::Ordinary(reads))
-            .map(|built| (built.built.map(|built| built.operations), built.report))
             .map_err(|refusal| refusal.error)
     }
 

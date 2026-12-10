@@ -133,7 +133,7 @@ impl World {
         }
         self.queue_script_cleanup(handle);
         self.lifetime.components.insert(handle);
-        self.note_presentation_components(owner, presentation_changes, true);
+        self.note_presentation_components(owner, presentation_changes, true, None);
         Ok(())
     }
 
@@ -190,11 +190,18 @@ impl World {
         }
         self.lifetime.objects.extend(nodes.iter().copied());
         self.lifetime.components.extend(components);
+        for &node in &nodes {
+            self.note_presentation_event(
+                node,
+                crate::presentation_revisions::PresentationKind::Hierarchy,
+                false,
+            );
+        }
         if let Some(&root) = nodes.first() {
             if crate::presentation_revisions::affects_rect_layout(presentation_changes) {
                 self.note_managed_change(root, crate::managed_revisions::ReadKind::Extent);
             }
-            self.note_presentation_components(root, presentation_changes, true);
+            self.note_presentation_components(root, presentation_changes, true, None);
         }
         Ok(())
     }

@@ -15,15 +15,15 @@ use crate::offscreen::{
 use crate::target_read::{Finished, finish, refuse};
 use crate::{PlayError, TargetRead};
 
-/// The reads a frame was asked for, what the build called each record, and its selected origin.
-type Reads<'a> = (
-    &'a [TargetRead],
-    &'a [(usize, String)],
-    Option<&'a crate::offscreen::raster_origin::OriginContext>,
-    &'a [(worldrunner_render_program::ids::TextureId, wgpu::Texture)],
-);
-
 type TerminalFrame<D> = (PendingOffscreen, PendingImage, D);
+
+#[derive(Clone, Copy)]
+struct FrameReads<'a> {
+    reads: &'a [TargetRead],
+    labels: &'a [(usize, String)],
+    origin: Option<&'a crate::offscreen::raster_origin::OriginContext>,
+    candidates: &'a [(worldrunner_render_program::ids::TextureId, wgpu::Texture)],
+}
 
 #[derive(Clone, Copy)]
 enum Capture<'a> {
@@ -286,12 +286,12 @@ impl PlayerGpu {
                 report,
                 operations,
                 delivery,
-                (
+                FrameReads {
                     reads,
-                    &frame_report.reads,
-                    frame_report.raster_origin.as_ref(),
-                    &raster_candidates,
-                ),
+                    labels: &frame_report.reads,
+                    origin: frame_report.raster_origin.as_ref(),
+                    candidates: &raster_candidates,
+                },
             )
             .map(|operations| BuiltOperations {
                 operations,
@@ -302,12 +302,15 @@ impl PlayerGpu {
     /// Runs `operations` as `delivery` says. The viewer's are given back to its caller, with the
     /// screen exported from them when they write it. An export the operations refuse is counted
     /// and the operations still go: the viewer then has no write to count for the screen.
+    ///
+    /// `origin` is the selected raster origin and `candidates` the textures its records write,
+    /// for the admitted report after the frame is admitted.
     fn deliver(
         &self,
         report: &mut GpuWorkReport,
         mut operations: OffscreenOperations,
         delivery: Delivery,
-        reads: Reads<'_>,
+        frame_reads: FrameReads<'_>,
     ) -> Option<OffscreenOperations> {
         if delivery == Delivery::Viewer {
             if let Err(error) = self.offscreen.borrow().export_screen(&mut operations) {
@@ -318,7 +321,7 @@ impl PlayerGpu {
             return Some(operations);
         }
         let submitted = Instant::now();
-        let ran = self.run(operations, reads);
+        let ran = self.run(operations, frame_reads);
         self.offscreen.borrow_mut().settle();
         if let Some(work) = report.work.last_mut() {
             work.phases.submit += submitted.elapsed();
@@ -326,7 +329,11 @@ impl PlayerGpu {
         match ran {
             Ok(finished) => finished.add_to(report),
             Err(message) => {
-                refuse(reads.0, &format!("the frame did not run: {message}")).add_to(report);
+                refuse(
+                    frame_reads.reads,
+                    &format!("the frame did not run: {message}"),
+                )
+                .add_to(report);
                 *report.errors.entry(message).or_default() += 1;
             }
         }
@@ -338,7 +345,7 @@ impl PlayerGpu {
     fn run(
         &self,
         mut operations: OffscreenOperations,
-        (reads, labels, origin, candidates): Reads<'_>,
+        frame_reads: FrameReads<'_>,
     ) -> Result<Finished, String> {
         let taps = operations.take_taps();
         let frame = self
@@ -348,8 +355,12 @@ impl PlayerGpu {
         let admitted = operations
             .admit(&frame)
             .map_err(|error| error.to_string())?;
-        if let Some(context) = origin {
-            crate::offscreen::raster_origin::report_admitted(&admitted, context, candidates);
+        if let Some(context) = frame_reads.origin {
+            crate::offscreen::raster_origin::report_admitted(
+                &admitted,
+                context,
+                frame_reads.candidates,
+            );
         }
         let prepared = admitted
             .prepare_authored(frame)
@@ -367,6 +378,12 @@ impl PlayerGpu {
             .map_err(|error| error.to_string())?;
         let missing =
             "the build left out records of the frame and built it again without the reads";
-        Ok(finish(reads, labels, taps, &self.device, missing))
+        Ok(finish(
+            frame_reads.reads,
+            frame_reads.labels,
+            taps,
+            &self.device,
+            missing,
+        ))
     }
 }

@@ -272,6 +272,7 @@ impl OffscreenHost {
             report: Report::default(),
             placements: Vec::new(),
             authored_producer: None,
+            record_ordinals: None,
             ui_error: None,
         };
         let built = build(&mut self.state, &mut self.runtime, &self.arena, &mut part);

@@ -209,6 +209,7 @@ impl<'a> Mapper<'a> {
             report: self.report,
             placements: self.placements,
             authored_producer: self.authored_producer,
+            record_ordinals: None,
             ui_error: None,
         }
     }

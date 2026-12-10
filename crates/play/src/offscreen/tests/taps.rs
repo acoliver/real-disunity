@@ -111,7 +111,7 @@ fn a_read_after_each_of_two_clears_gives_that_clears_result() {
     let clears: Vec<_> = taken
         .raster_lines
         .iter()
-        .filter(|line| line.contains("stage=offscreen clear"))
+        .filter(|line| line.contains("stage=offscreen clear") && line.contains("kind=color"))
         .collect();
     assert_eq!(clears.len(), 2, "{:?}", taken.raster_lines);
     for (record, line) in clears.into_iter().enumerate() {
@@ -131,6 +131,17 @@ fn a_read_after_each_of_two_clears_gives_that_clears_result() {
         );
         assert!(line.contains("mips: 0..1, layers: 0..1"), "{line}");
     }
+    let effects: Vec<_> = taken
+        .raster_lines
+        .iter()
+        .filter(|line| line.contains("stage=offscreen clear") && line.contains("kind=attachment"))
+        .collect();
+    assert_eq!(effects.len(), 2, "{:?}", taken.raster_lines);
+    assert!(effects.iter().all(|line| {
+        line.contains("load=ClearColor")
+            && line.contains("store=Store")
+            && line.contains("resolve=none")
+    }));
     let device = host.runtime_mut().device().clone();
     let clears: Vec<_> = taken
         .taps

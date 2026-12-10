@@ -441,13 +441,16 @@ fn start_window(
     gpu: PlayerGpu,
 ) -> Result<(RetainedHost, PlayerRetainedDriver), PlayError> {
     let mut host = crate::startup::boot(&prepared.config)?;
-    crate::player::set_fixed_realtime(prepared, window.fixed_dt.is_some())?;
+    let request = crate::player::per_run_request(&prepared.request, window.fixed_dt.is_some())?;
+    let request_path = request
+        .as_ref()
+        .map_or(prepared.request.as_path(), tempfile::NamedTempFile::path);
     // Installed before the scene loads: a script may read a render texture back while it does.
     // The screen is the window's size from the start, so a script that draws into it while the
     // scene loads draws into a screen of that size.
     gpu.install(&mut host, true)?;
     gpu.set_screen(Some(window.size));
-    crate::startup::measure("run_slice", || host.run_slice(&prepared.request))?;
+    crate::startup::measure("run_slice", || host.run_slice(request_path))?;
     // The first frame's lights decide whether the viewer starts with shadows, which it cannot
     // add later.
     crate::startup::measure("initial_export", || {

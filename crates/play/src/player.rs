@@ -74,23 +74,25 @@ pub struct PlayerLaunch<'a> {
 }
 
 /// Selects the clock that matches the driver's existing fixed-step scheduler before player startup.
-pub(crate) fn set_fixed_realtime(prepared: &PreparedPlayer, fixed: bool) -> Result<(), PlayError> {
-    if prepared
-        .request
+pub(crate) fn per_run_request(
+    request_path: &Path,
+    fixed: bool,
+) -> Result<Option<tempfile::NamedTempFile>, PlayError> {
+    if request_path
         .extension()
         .is_none_or(|extension| extension != "json")
     {
-        return Ok(());
+        return Ok(None);
     }
-    let bytes = std::fs::read(&prepared.request)
-        .map_err(|error| PlayError::Io(prepared.request.clone(), error))?;
+    let bytes = std::fs::read(request_path)
+        .map_err(|error| PlayError::Io(request_path.to_owned(), error))?;
     let mut request: serde_json::Value = serde_json::from_slice(&bytes)
         .map_err(|error| PlayError::Invalid(format!("player request is invalid: {error}")))?;
     let object = request
         .as_object_mut()
         .ok_or_else(|| PlayError::Invalid("player request must be an object".into()))?;
     if !object.contains_key("player") {
-        return Ok(());
+        return Ok(None);
     }
     if fixed {
         object.insert("fixed_realtime".into(), serde_json::Value::Bool(true));
@@ -100,8 +102,14 @@ pub(crate) fn set_fixed_realtime(prepared: &PreparedPlayer, fixed: bool) -> Resu
     let bytes = serde_json::to_vec(&request).map_err(|error| {
         PlayError::Invalid(format!("player request cannot be encoded: {error}"))
     })?;
-    std::fs::write(&prepared.request, bytes)
-        .map_err(|error| PlayError::Io(prepared.request.clone(), error))
+    let parent = request_path
+        .parent()
+        .ok_or_else(|| PlayError::Invalid("player request has no parent directory".into()))?;
+    let mut run_request = tempfile::NamedTempFile::new_in(parent)
+        .map_err(|error| PlayError::Io(parent.to_owned(), error))?;
+    std::io::Write::write_all(&mut run_request, &bytes)
+        .map_err(|error| PlayError::Io(run_request.path().to_owned(), error))?;
+    Ok(Some(run_request))
 }
 
 /// Writes the script layouts of the player in `data` (its `<Game>_Data` directory), plans
@@ -522,8 +530,11 @@ pub fn run_player(prepared: &PreparedPlayer, frames: u64, dt: Duration) -> Resul
     // Installed before the scene loads: a script may read a compute buffer back while it does.
     gpu.install(&mut host, false)?;
     gpu.set_screen(prepared.screen);
-    set_fixed_realtime(prepared, true)?;
-    host.run_slice(&prepared.request)?;
+    let request = per_run_request(&prepared.request, true)?;
+    let request_path = request
+        .as_ref()
+        .map_or(prepared.request.as_path(), tempfile::NamedTempFile::path);
+    host.run_slice(request_path)?;
     let nanos = u64::try_from(dt.as_nanos())
         .map_err(|_| PlayError::Invalid("the frame delta is too long".into()))?;
     let mut result = Ok(());
@@ -608,6 +619,30 @@ fn present_meshes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selecting_fixed_realtime_does_not_change_the_reusable_player_request() {
+        let directory = tempfile::tempdir().unwrap();
+        let request = directory.path().join("request.json");
+        std::fs::write(&request, br#"{"player":"synthetic"}"#).unwrap();
+        let original = std::fs::read(&request).unwrap();
+
+        let fixed = per_run_request(&request, true).unwrap().unwrap();
+        let ordinary = per_run_request(&request, false).unwrap().unwrap();
+
+        assert_eq!(std::fs::read(&request).unwrap(), original);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&std::fs::read(fixed.path()).unwrap())
+                .unwrap()["fixed_realtime"],
+            true
+        );
+        assert!(
+            serde_json::from_slice::<serde_json::Value>(&std::fs::read(ordinary.path()).unwrap())
+                .unwrap()
+                .get("fixed_realtime")
+                .is_none()
+        );
+    }
 
     fn identity() -> PlayerIdentity {
         PlayerIdentity {

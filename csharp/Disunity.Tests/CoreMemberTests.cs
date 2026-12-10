@@ -89,11 +89,21 @@ internal static class CoreMemberTests
         finally { DisunityHost.UnloadWorld(); }
 
         DisunityHost.LoadWorld();
+        var beforeReload = 0d;
         try
         {
             var realtime = Time.realtimeSinceStartupAsDouble;
             Thread.Sleep(20);
-            Ensure(Time.realtimeSinceStartupAsDouble > realtime, "a new world resets fixed realtime mode to the ordinary monotonic clock");
+            Ensure(Time.realtimeSinceStartupAsDouble > realtime, "the ordinary monotonic clock advances after world reload");
+            beforeReload = Time.realtimeSinceStartupAsDouble;
+        }
+        finally { DisunityHost.UnloadWorld(); }
+
+        DisunityHost.LoadWorld();
+        try
+        {
+            Ensure(Time.realtimeSinceStartupAsDouble >= beforeReload,
+                "reloading an ordinary world keeps the process monotonic clock");
         }
         finally { DisunityHost.UnloadWorld(); }
     }

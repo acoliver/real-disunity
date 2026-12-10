@@ -13,10 +13,9 @@ public static class Time
     private static long Started = Stopwatch.GetTimestamp();
     private static bool EngineRealtime;
 
-    /// <summary>Starts the real-time clock if nothing has yet; the host calls it when a world loads.</summary>
+    /// <summary>Resets world-scoped real-time selection when the host loads a world.</summary>
     internal static void Start()
     {
-        Started = Stopwatch.GetTimestamp();
         EngineRealtime = false;
     }
 

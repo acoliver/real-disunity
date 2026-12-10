@@ -77,6 +77,7 @@ impl World {
             self.publish_staged_presentation_changes();
             self.publish_staged_presentation_events();
             self.publish_staged_managed_revisions();
+            self.publish_staged_camera_selection();
         } else {
             self.roll_back();
         }
@@ -90,10 +91,11 @@ impl World {
         };
         self.pending_presentation_revisions = [false; 5];
         self.pending_presentation_events.clear();
+        self.staged_camera_selection_changed = false;
         self.pending_managed_revisions.clear();
         for undo in staging.undo.into_iter().rev() {
             match undo {
-                Undo::Replaced(handle, desc) => self.restore_component(handle, *desc),
+                Undo::Replaced(handle, desc) => self.restore_component(handle, desc.as_ref()),
                 Undo::Added(handle) => self.unwind_added_component(handle),
                 Undo::Follow(object, previous) => self.store_follow(object, previous),
             }

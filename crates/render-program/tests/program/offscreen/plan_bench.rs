@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use worldrunner_render_program::ids::{MaterialId, MeshId, RendererId};
 use worldrunner_render_program::runtime::RuntimeStats;
-use worldrunner_render_program::unity::offscreen::BuildMetrics;
+use worldrunner_render_program::unity::offscreen::{BuildMetrics, MissingChannelDraws};
 use worldrunner_render_program::unity::offscreen::frame::OffscreenFrame;
 
 use super::camera::SHADER;
@@ -568,11 +568,30 @@ fn warm_draws_reuse_sampler_resolutions_and_changing_inputs_resolve_fresh_ones()
     rig.state
         .set_mesh(&mut rig.runtime, MeshId(1), &bare)
         .unwrap();
-    let refused = rig.build(&frame);
-    assert!(
-        refused.is_err(),
-        "a mesh with no position channel is refused"
+    let omitted = rig.build(&frame).unwrap();
+    assert_eq!(
+        omitted.planned_draws(),
+        usize::from(DRAW_COUNT) - usize::from(DRAW_COUNT) / usize::from(MESH_COUNT),
+        "draws with a mesh missing the position channel are omitted"
     );
+    assert_eq!(
+        omitted.missing_channel_draws(),
+        vec![MissingChannelDraws {
+            channel: 0,
+            input: 0,
+            draws: usize::from(DRAW_COUNT) / usize::from(MESH_COUNT),
+        }]
+    );
+    assert_eq!(
+        omitted.camera_draws(),
+        super::camera::drawn(
+            usize::from(DRAW_COUNT) - usize::from(DRAW_COUNT) / usize::from(MESH_COUNT),
+            0,
+            0,
+            usize::from(DRAW_COUNT) / usize::from(MESH_COUNT),
+        )
+    );
+    drop(omitted);
     rig.state
         .set_mesh(&mut rig.runtime, MeshId(1), &quad(0.5))
         .unwrap();

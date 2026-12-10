@@ -24,8 +24,13 @@ fn decal_refuses_mesh_blend_but_accepts_opaque_and_mask() {
             .unwrap()
     };
     PreparedScene::new(&projected(SceneAlphaMode::Opaque)).unwrap();
-    PreparedScene::new(&projected(SceneAlphaMode::Mask { cutoff_micro: 500_000 })).unwrap();
-    let blended = projected(SceneAlphaMode::Blend(SceneBlend::new(SceneBlendKind::Straight)));
+    PreparedScene::new(&projected(SceneAlphaMode::Mask {
+        cutoff_micro: 500_000,
+    }))
+    .unwrap();
+    let blended = projected(SceneAlphaMode::Blend(SceneBlend::new(
+        SceneBlendKind::Straight,
+    )));
     assert!(matches!(
         PreparedScene::new(&blended),
         Err(DrawError::Frame(

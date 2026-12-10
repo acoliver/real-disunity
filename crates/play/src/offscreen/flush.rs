@@ -39,6 +39,7 @@ use super::adapter::{
 };
 use super::assets::Assets;
 use super::compute::{ComputeAdapter, DispatchTrace, Prepared};
+use super::frame::Adapted;
 use super::frame::{ProducerSelection, Reclaimed, Report};
 use super::game_buffers::GpuBuffers;
 use super::ids;
@@ -172,10 +173,8 @@ fn raster_color_ids(
 ) {
     use worldrunner_render_program::unity::offscreen::frame::Record;
     match record {
-        Record::CameraRender { target, .. } => {
-            ids.insert(*target);
-        }
-        Record::Blit { target, .. }
+        Record::CameraRender { target, .. }
+        | Record::Blit { target, .. }
         | Record::CopyTexture { target, .. }
         | Record::CopyTextureRegion { target, .. } => {
             ids.insert(*target);
@@ -566,6 +565,46 @@ impl OffscreenHost {
             })
             .map_err(Refusal::from),
         };
+        let raster_candidates = self.selected_raster_candidates(&adapted, &built);
+        self.finish_built_frame(live_before, adapted, built, raster_candidates)
+    }
+
+    /// Collects the render textures a selected frame's records write to, for the origin report
+    /// that names them after admission: the ids the frame's records name as color targets, each
+    /// resolved to the texture the state and the runtime hold for it. A frame with no selected
+    /// origin, or one whose build failed, has no candidates.
+    fn selected_raster_candidates(
+        &self,
+        adapted: &Adapted,
+        built: &Result<BuiltOperations, Refusal>,
+    ) -> Vec<(worldrunner_render_program::ids::TextureId, wgpu::Texture)> {
+        if adapted.report.raster_origin.is_none() || built.is_err() {
+            return Vec::new();
+        }
+        let mut ids = std::collections::BTreeSet::new();
+        for record in &adapted.frame.records {
+            raster_color_ids(record, &mut ids);
+        }
+        ids.into_iter()
+            .filter_map(|id| {
+                self.state
+                    .texture_handle(id)
+                    .and_then(|handle| self.runtime.gpu_texture(handle).ok())
+                    .map(|texture| (id, texture))
+            })
+            .collect()
+    }
+
+    /// Finishes the build of a frame that is not empty: records the original ordinals of the
+    /// selected origin, reports a refusal that loses the packet, notes the frame and gives its
+    /// storage back, and assembles what the caller takes.
+    fn finish_built_frame(
+        &mut self,
+        live_before: u64,
+        mut adapted: Adapted,
+        built: Result<BuiltOperations, Refusal>,
+        raster_candidates: Vec<(worldrunner_render_program::ids::TextureId, wgpu::Texture)>,
+    ) -> Result<FrameBuild, Refusal> {
         if let (Some(context), Some(ordinals)) = (
             &mut adapted.report.raster_origin,
             adapted.record_ordinals.as_ref(),
@@ -580,22 +619,6 @@ impl OffscreenHost {
         let error = built.as_ref().err().map(|r| r.error.to_string());
         self.note("frame", live_before, &adapted.report, error);
         self.frame_writes_screen = built.is_ok() && writes_screen(&adapted.frame.records);
-        let raster_candidates = if adapted.report.raster_origin.is_some() && built.is_ok() {
-            let mut ids = std::collections::BTreeSet::new();
-            for record in &adapted.frame.records {
-                raster_color_ids(record, &mut ids);
-            }
-            ids.into_iter()
-                .filter_map(|id| {
-                    self.state
-                        .texture_handle(id)
-                        .and_then(|handle| self.runtime.gpu_texture(handle).ok())
-                        .map(|texture| (id, texture))
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
         let report = self.adapter.recycle_frame(adapted);
         Ok(FrameBuild {
             built: Some(built?),

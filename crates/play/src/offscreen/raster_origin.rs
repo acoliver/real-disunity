@@ -138,10 +138,8 @@ pub(crate) fn report_lines(
                 if kind == "resolve" && view.is_none() {
                     continue;
                 }
-                let (allocation, subresource, logical_id) = view.map_or_else(
-                    || ("unavailable".to_owned(), "unavailable".to_owned(), None),
-                    |(allocation, subresource, id)| (allocation, subresource, id),
-                );
+                let (allocation, subresource, logical_id) = view
+                    .unwrap_or_else(|| ("unavailable".to_owned(), "unavailable".to_owned(), None));
                 let texture = logical_id
                     .map_or_else(|| "unavailable".to_owned(), |id| format!("#{:?}", id.0));
                 let trusted = slot.variant == 0

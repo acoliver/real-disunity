@@ -275,7 +275,9 @@
     {"entry":"PresentationBatchReadTests.Run","arguments":""},
     {"entry":"ComponentQueryTests.Run","arguments":""},
     {"entry":"UiDestroyLifecycleTests.Run","arguments":""},
-    {"entry":"ChildDestroyMessageTests.Run","arguments":""}
+    {"entry":"ClipDestroyCanvasTests.Run","arguments":""},
+    {"entry":"ChildDestroyMessageTests.Run","arguments":""},
+    {"entry":"CleanupDestroyCanvasTests.Run","arguments":""}
   ],
   "cliForms": [
     {"arguments":["<library>"],"selects":"all fullRun tests in listed order","name":null},

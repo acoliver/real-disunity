@@ -258,10 +258,7 @@ fn blend(s: Prepared, locked: bool) -> vec4<f32> {
             rgb = s.current.rgb * (1.0 - wh) + decompress(from_ycocg(clipped)) * wh;
         }
     }
-    // Lanczos can overshoot even with capped inputs. Saturate RGB after the blend, at the
-    // Rgba16Float history write shared by both entry points; alpha keeps its existing cleanup.
-    let resolved = clean(vec4<f32>(rgb, s.current.a));
-    return vec4<f32>(min(resolved.rgb, vec3<f32>(HDR_INPUT_MAX)), resolved.a);
+    return history_color(vec4<f32>(rgb, s.current.a));
 }
 // The entry point with the thin-feature locks: the only one that reads the candidates and the lock
 // history and writes the lock bank.

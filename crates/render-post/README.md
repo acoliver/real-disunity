@@ -1056,6 +1056,9 @@ pass, so it has no timing slot). One `Rgba16Float` history texture per render si
 frame-slot stage sets, so the history is the previous frame whichever slot ran it and however many
 frames are in flight. A resize replaces it, and settings without TAA release it. The shader ignores
 the history while the block says it is invalid, so no clear is needed.
+Native TAA and temporal upscaling cap resolved RGB at 65,504 after the blend, before writing
+half-float history. Catmull-Rom and Lanczos can overshoot even with capped inputs. Alpha and
+native linear-depth history keep their own cleanup rules.
 
 `taa resolve` also binds an object-motion residual at `@binding(5) velocity` (`taa_gpu::Inputs::velocity`
 with `velocity_samples`). The format is `Rg16Float`; the value is the object-only residual in

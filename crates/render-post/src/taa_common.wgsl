@@ -14,6 +14,12 @@ fn clean(v: vec4<f32>) -> vec4<f32> {
         select(0.0, max(v.w, 0.0), finite(v.w)),
     );
 }
+// Reconstruction can overshoot capped inputs. Clean first, then cap RGB for the
+// half-float history write. Alpha keeps the same cleanup without the ceiling.
+fn history_color(v: vec4<f32>) -> vec4<f32> {
+    let resolved = clean(v);
+    return vec4<f32>(min(resolved.rgb, vec3<f32>(HDR_INPUT_MAX)), resolved.a);
+}
 fn clean_hdr_sample(v: vec4<f32>) -> vec4<f32> {
     return clean(vec4<f32>(hdr_input_rgb(v.rgb), v.a));
 }

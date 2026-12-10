@@ -367,7 +367,11 @@ fn encode_with_auxiliary_opaque(
             &frame(source),
             (&auxiliary, &declaration, &views),
             first,
-        );
+        )
+        .unwrap_or_else(|error| {
+            let plans = crate::compositor::plan_trace::take();
+            panic!("authored auxiliary-first={first}: {error:?}; submitted plans: {plans:#?}");
+        });
         inspect(&renderer);
     }
     renderer
@@ -407,7 +411,7 @@ pub(in crate::draw::tests) fn encode_auxiliary_frame(
         &[AttachmentView],
     ),
     first: bool,
-) {
+) -> Result<(), worldrunner_render_post::FrameError> {
     use crate::compositor::{ColorDepth, FrameInput, PassPlan, prepare_stock_scene};
     use worldrunner_render_post::BorrowedFeature;
 
@@ -443,36 +447,32 @@ pub(in crate::draw::tests) fn encode_auxiliary_frame(
     views.extend_from_slice(auxiliary.2);
     let (stock_declaration, uniform) = (stock.declaration(), stock.frame());
     let offscreen = stock.take_offscreen_operations();
-    renderer
-        .encode_frame(
-            device,
-            &mut encoder,
-            PassPlan {
-                passes: &passes,
-                views: &views,
+    renderer.encode_frame(
+        device,
+        &mut encoder,
+        PassPlan {
+            passes: &passes,
+            views: &views,
+        },
+        offscreen.as_ref(),
+        &mut [
+            BorrowedFeature {
+                declaration: stock_declaration,
+                prepared: &mut stock,
             },
-            offscreen.as_ref(),
-            &mut [
-                BorrowedFeature {
-                    declaration: stock_declaration,
-                    prepared: &mut stock,
-                },
-                BorrowedFeature {
-                    declaration: auxiliary.1.clone(),
-                    prepared: &mut AuxiliaryOpaque,
-                },
-            ],
-            FrameInput {
-                uniform,
-                shadow: None,
+            BorrowedFeature {
+                declaration: auxiliary.1.clone(),
+                prepared: &mut AuxiliaryOpaque,
             },
-        )
-        .unwrap_or_else(|error| {
-            let plans = crate::compositor::plan_trace::take();
-            panic!("authored auxiliary-first={first}: {error:?}; submitted plans: {plans:#?}");
-        });
+        ],
+        FrameInput {
+            uniform,
+            shadow: None,
+        },
+    )?;
     renderer.encode_resolve(&mut encoder);
     encoder.finish().submit().unwrap().index().unwrap();
+    Ok(())
 }
 
 pub(in crate::draw::tests) fn auxiliary_opaque(

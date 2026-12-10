@@ -99,7 +99,8 @@ fn procedural_alpha_uses_stock_color_and_depth_with_an_auxiliary_opaque_first() 
             &FrameUniform::new(&view(overhead_pose(), TARGET), scene.effects()).unwrap(),
             (&aux, &declaration, &views),
             true,
-        );
+        )
+        .unwrap();
         let stock = read_center(&context, renderer.targets().texture());
         let auxiliary = read_center(&context, views[0].texture());
         let alpha = 128.0 / 255.0;

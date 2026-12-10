@@ -241,5 +241,5 @@ struct Resolved {
         let wc = 1.0 - wh;
         rgb = current.rgb * wc + history_rgb * wh;
     }
-    return Resolved(clean(vec4<f32>(rgb, current.a)), select(0.0, target_uv.stored, finite(target_uv.stored)));
+    return Resolved(history_color(vec4<f32>(rgb, current.a)), select(0.0, target_uv.stored, finite(target_uv.stored)));
 }

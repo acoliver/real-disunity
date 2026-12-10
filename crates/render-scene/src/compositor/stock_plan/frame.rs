@@ -319,7 +319,7 @@ fn derive<'s>(
     let screen = ScreenFeature::installed(environment.ssao, environment.ssr, &environment.frame);
     let mut screen_declaration = screen
         .as_ref()
-        .map(|screen| screen.schedule(&mut passes, &mut views))
+        .map(|screen| screen.schedule(&authored.opaque, PassPlanMut::new(&mut passes, &mut views)))
         .transpose()?;
     let reflection = environment.reflection(&views, &authored.opaque)?;
     let pre_alpha = reflection

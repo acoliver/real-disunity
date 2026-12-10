@@ -92,9 +92,10 @@ pub(super) fn read_center(context: &GpuContext, texture: &wgpu::Texture) -> [f32
 }
 
 fn read_linear(context: &GpuContext, texture: &wgpu::Texture) -> Vec<[f32; 4]> {
+    let size = [texture.width(), texture.height()];
     let bytes = Readback::new(
         context.device(),
-        FrameConfig::new([TARGET; 2], texture.format(), 1),
+        FrameConfig::new(size, texture.format(), 1),
         1_000_000,
     )
     .unwrap()
@@ -102,8 +103,8 @@ fn read_linear(context: &GpuContext, texture: &wgpu::Texture) -> Vec<[f32; 4]> {
     .unwrap();
     LinearRgbaImage::from_native(
         Viewport {
-            width: TARGET,
-            height: TARGET,
+            width: size[0],
+            height: size[1],
         },
         texture.format(),
         &bytes,
@@ -670,4 +671,87 @@ fn assert_additive_sum(once: &[[f32; 4]], twice: &[[f32; 4]]) {
         doubled > 10,
         "fixture did not measure both layers below saturation"
     );
+}
+
+#[test]
+fn stock_mesh_alpha_metadata_ignores_a_smaller_auxiliary_opaque_first() {
+    check_auxiliary_metadata_routing(true);
+}
+
+#[test]
+fn without_stock_mesh_alpha_metadata_checks_the_first_authored_opaque_extent() {
+    check_auxiliary_metadata_routing(false);
+}
+
+fn check_auxiliary_metadata_routing(mesh_alpha: bool) {
+    use crate::draw::tests::ssr_acceptance::blend::{auxiliary_opaque, encode_auxiliary_frame};
+    use worldrunner_render_post::{AttachmentLoad, FrameError};
+
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let device = context.device();
+    let surfaces = [opaque(BLUE, 0), blend(RED, 1000, SceneBlendKind::Straight)];
+    let mut effects = effect_parts();
+    effects.ssao = Some(crate::draw::tests::ssao::settings(1_000_000));
+    let scene = fixture_with_effects(&surfaces[..if mesh_alpha { 2 } else { 1 }], false, effects);
+    let mut renderer = FrameRenderer::hdr(
+        &context,
+        [TARGET; 2],
+        COLOR_FORMAT,
+        1,
+        ToneMap::Reinhard,
+        scene.effects(),
+    )
+    .unwrap();
+    let pipelines = ScenePipelines::new(
+        device,
+        ScenePipelineOptions {
+            ssao: true,
+            ..ScenePipelineOptions::new(SCENE_FORMAT, 1)
+        },
+    )
+    .unwrap();
+    let mut gpu = upload_scene(device, context.submission(), &scene, &pipelines).unwrap();
+    let mut views = Vec::new();
+    let (mut auxiliary, declaration) = auxiliary_opaque(device, [TARGET / 2; 2], &mut views);
+    auxiliary.color.as_mut().unwrap().load = AttachmentLoad::ClearColor(wgpu::Color::GREEN);
+    let result = encode_auxiliary_frame(
+        &context,
+        &mut renderer,
+        PrefixScene {
+            gpu: &mut gpu,
+            pipelines: &pipelines,
+        },
+        &FrameUniform::new(&view(overhead_pose(), TARGET), scene.effects()).unwrap(),
+        (&auxiliary, &declaration, &views),
+        true,
+    );
+    if mesh_alpha {
+        result.unwrap();
+        let stock = read_center(&context, renderer.targets().texture());
+        assert_eq!(
+            stock.map(f32::to_bits),
+            [0.5, 0.0, 0.5, 1.0].map(f32::to_bits)
+        );
+        let green = [0.0, 1.0, 0.0, 1.0].map(f32::to_bits);
+        assert!(
+            read_linear(&context, views[0].texture())
+                .iter()
+                .all(|pixel| pixel.map(f32::to_bits) == green)
+        );
+        let normals = &renderer.ssao.as_ref().unwrap().normals;
+        assert_eq!(
+            read_center(&context, normals)[3].to_bits(),
+            1.0_f32.to_bits(),
+            "stock prepass coverage"
+        );
+        println!("stock center: {stock:?}; smaller auxiliary remained green");
+    } else {
+        assert_eq!(
+            result,
+            Err(FrameError::SsaoSettings(
+                "prepass and opaque render extents must match"
+            ))
+        );
+    }
 }

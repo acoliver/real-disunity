@@ -246,23 +246,24 @@ impl StageFactory for Resolve {
         _: &Resources,
     ) -> Result<StageSet, PostError> {
         let mut set = StageSet::default();
-        taa_gpu::append(
-            device,
-            &mut set,
-            &Inputs {
-                color: &self.color,
-                depth: &self.depth,
-                depth_samples: self.depth_samples,
-                velocity: self.velocity.as_ref(),
-                velocity_samples: self.depth_samples,
-                uniform: &self.uniform,
-                history: &self.history,
-                output: &self.output,
-                depth_history: &self.depth_history,
-                depth_output: &self.depth_output,
-            },
-            self.settings,
-        );
+        let inputs = Inputs {
+            color: &self.color,
+            depth: &self.depth,
+            depth_samples: self.depth_samples,
+            velocity: self.velocity.as_ref(),
+            velocity_samples: self.depth_samples,
+            uniform: &self.uniform,
+            history: &self.history,
+            output: &self.output,
+            depth_history: &self.depth_history,
+            depth_output: &self.depth_output,
+        };
+        let format = self.output.format();
+        if format == wgpu::TextureFormat::Rgba32Float {
+            taa_gpu::append_resolve(device, &mut set, &inputs, self.settings, format);
+        } else {
+            taa_gpu::append(device, &mut set, &inputs, self.settings);
+        }
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("TAA test passes"),
             source: wgpu::ShaderSource::Wgsl(SHADER.into()),
@@ -357,27 +358,41 @@ fn write_inputs(
 /// as `case.depth_history`, or zeros.
 fn run_with_depth(case: &Case) -> (Vec<[f64; 4]>, Vec<[f32; 4]>, Vec<f32>) {
     let (device, queue) = crate::gpu_tests::gpu();
+    let targets = taa_gpu::allocate(&device, case.size());
+    let gpu = (&device, &queue);
+    encode_case(case, gpu, &targets);
+    (
+        read(gpu, &targets.output),
+        crate::taa_gpu_test_support::read_f32(gpu, &targets.history),
+        read_depth(gpu, &targets.depth_history),
+    )
+}
+
+fn encode_case(
+    case: &Case,
+    (device, queue): (&wgpu::Device, &wgpu::Queue),
+    targets: &taa_gpu::Targets,
+) {
     let size = case.size();
     let color = sampled(
-        &device,
+        device,
         "TAA test color",
         size,
         wgpu::TextureFormat::Rgba32Float,
     );
-    let targets = taa_gpu::allocate(&device, size);
-    write_inputs((&device, &queue), case, (&color, &targets));
+    write_inputs((device, queue), case, (&color, targets));
     let depth = if case.depth_samples.is_empty() {
-        upload_depth((&device, &queue), &case.depth)
+        upload_depth((device, queue), &case.depth)
     } else {
-        upload_multisampled_depth((&device, &queue), &case.depth_samples)
+        upload_multisampled_depth((device, queue), &case.depth_samples)
     };
-    let uniform = uniform_buffer(&device, case);
+    let uniform = uniform_buffer(device, case);
     let velocity = case
         .velocity
         .as_ref()
-        .map(|v| velocity_tests::upload((&device, &queue), v));
+        .map(|v| velocity_tests::upload((device, queue), v));
     let chain = PostChain::new(
-        &device,
+        device,
         FrameConfig::new(size, taa_gpu::FORMAT, 1),
         Resources::default(),
         Resolve {
@@ -395,16 +410,10 @@ fn run_with_depth(case: &Case) -> (Vec<[f64; 4]>, Vec<[f32; 4]>, Vec<f32>) {
         crate::SceneDepth::Independent,
     )
     .unwrap();
-    let sink = color_texture(&device, "TAA test sink", size, taa_gpu::FORMAT);
+    let sink = color_texture(device, "TAA test sink", size, taa_gpu::FORMAT);
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     chain.encode(&mut encoder, &view(&sink));
     queue.submit([encoder.finish()]);
-    let gpu = (&device, &queue);
-    (
-        read(gpu, &targets.output),
-        crate::taa_gpu_test_support::read_f32(gpu, &targets.history),
-        read_depth(gpu, &targets.depth_history),
-    )
 }
 
 fn assert_matches_reference(case: &Case, context: &str) -> Vec<[f64; 4]> {

@@ -14,12 +14,35 @@ pub struct BuildMetrics {
     pub finish: Cell<Duration>,
     pub camera_passes: Cell<usize>,
     pub planned_draws: Cell<usize>,
+    /// Material/global keyword sets prepared for draws.
+    pub material_preparations: Cell<usize>,
     pub uniform_blocks_packed: Cell<usize>,
     pub bytes_packed: Cell<usize>,
     pub pipeline_prototype_hits: Cell<usize>,
     pub pipeline_prototype_misses: Cell<usize>,
     pub descriptions_rebuilt: Cell<usize>,
     pub descriptions_reused: Cell<usize>,
+    /// Individual state and binding comparisons during selection validation.
+    #[cfg(feature = "test-support")]
+    pub selection_read_comparisons: Cell<usize>,
+    /// Full binding-plan application attempts; retained binding replays do not count.
+    #[cfg(feature = "test-support")]
+    pub draw_plans_applied: Cell<usize>,
+    /// Sampler-state resolutions merged from per-texture read descriptions, however the draw
+    /// reached them: a full application or a retained rebind. A warm frame whose sampler inputs
+    /// did not change resolves none.
+    #[cfg(feature = "test-support")]
+    pub sampler_states_merged: Cell<usize>,
+    #[cfg(feature = "test-support")]
+    pub geometry_registrations: Cell<usize>,
+    #[cfg(feature = "test-support")]
+    pub geometry_view_requests: Cell<usize>,
+    #[cfg(feature = "test-support")]
+    pub constant_hashes: Cell<usize>,
+    #[cfg(feature = "test-support")]
+    pub constant_placements: Cell<usize>,
+    #[cfg(feature = "test-support")]
+    pub pipeline_key_hashes: Cell<usize>,
 }
 
 /// Each hot-path span accumulates in place instead of emitting one profiler row per block.

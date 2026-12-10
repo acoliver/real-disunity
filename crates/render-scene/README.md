@@ -388,10 +388,33 @@ Mesh and impostor scalar selectors use direct component indexing with uniform in
 without selector-dependent fragment branches or additional pipelines. The shared
 material uniform is 576 bytes: its first 448 bytes retain their layout, followed
 by four 16-byte surface index slots and four packed-atlas index slots. Each slot's
-first signed integer is an offset from the default component; the rest is padding.
-Default uniform tails stay zero, and selection performs no arithmetic on texels. Forward and material metadata sampling share these selectors. See the
+first signed integer is an offset from the default component. The final surface
+slot holds the optional emission RGB in its last three words, with a presence bit
+in the material flags. The other spare words remain padding. Default uniform tails
+stay zero, and selection performs no arithmetic on texels. Forward and material
+metadata sampling share these selectors. See the
 [material channel contract](../render-plan/README.md#material-scalar-channels)
 for defaults, map roles and typed admission errors.
+
+In WGSL, `material.self_illumination_channel` replaces `material.scalar_channels[3].x`
+at byte 496. The selector and the following packed-atlas slots keep their offsets.
+
+The `emission_color` field changes Rust source compatibility for exhaustive
+`MaterialUniform` literals. Use `MaterialUniform::from_material` to copy the
+colour from a `SceneMaterial`, or specify `emission_color: None` in a literal
+for legacy albedo-modulated emission. The GPU uniform is still 576 bytes.
+
+Stock forward mesh, impostor and celestial shading add emission before fog and
+exposure. With an explicit colour, a finite emission mask sample multiplies that
+colour instead of albedo. The packed atlas emission lane takes precedence on
+packed impostors. If the effective mask value reaching the WGSL guard is NaN or
+infinite, it contributes zero emission for any explicit RGB. A nonfinite source
+texel can still produce a finite effective mask. Explicit black contributes zero
+regardless of the mask. Without a map or lane, an explicit colour emits
+constantly. Materials without an explicit colour retain albedo-modulated
+emission. This adds no texture sample, binding, pipeline variant or uniform
+bytes.
+Decals refuse emission colour with `FrameError::UnsupportedEffect`.
 
 DDS DXGI formats 98 and 99 upload as BC7 UNORM and BC7 sRGB without CPU decoding,
 including supplied mip tails. Layered terrain source arrays accept both BC7

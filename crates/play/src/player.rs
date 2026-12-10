@@ -69,6 +69,7 @@ pub struct PlayerLaunch<'a> {
     pub stand_ins: StandInLook,
     pub report_each_frame: bool,
     pub update_phase_timers: bool,
+    pub lifecycle_trace: Option<&'a str>,
     pub read_targets: &'a [TargetRead],
 }
 
@@ -412,6 +413,9 @@ fn request_body(
         "shadow_sampling": true,
         "reversed_z_buffer": true,
     });
+    if let Some(filter) = launch.lifecycle_trace {
+        body["lifecycle_trace"] = serde_json::json!({"filter": filter, "max_rows": 512});
+    }
     if let Some(screen) = screen {
         body["screen"] = serde_json::json!(screen);
     }
@@ -663,6 +667,26 @@ mod tests {
             body(&[])["render_formats"],
             serde_json::json!(worldrunner_render_program::unity::offscreen::RENDER_FORMATS)
         );
+    }
+
+    #[test]
+    fn lifecycle_trace_is_sent_in_host_request_without_changing_player_arguments() {
+        let arguments = [String::from("-userdata")];
+        let launch = PlayerLaunch {
+            arguments: &arguments,
+            lifecycle_trace: Some("NetworkComponent"),
+            ..PlayerLaunch::default()
+        };
+        let request = request_body(
+            Path::new("/games/Game/Game_Data"),
+            [Path::new("p"), Path::new("r"), Path::new("x")],
+            &identity(),
+            launch,
+            Path::new("/out/callback-cache"),
+        );
+        assert_eq!(request["lifecycle_trace"]["filter"], "NetworkComponent");
+        assert_eq!(request["lifecycle_trace"]["max_rows"], 512);
+        assert_eq!(request["arguments"], serde_json::json!(["-userdata"]));
     }
 
     #[test]

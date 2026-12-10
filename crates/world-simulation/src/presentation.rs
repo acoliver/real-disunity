@@ -151,6 +151,9 @@ fn invalid() -> WorldError {
     WorldError::InvalidComponent(ComponentError::InvalidPresentation)
 }
 
+#[cfg(all(test, feature = "ui"))]
+#[path = "presentation/camera_cache_tests.rs"]
+mod camera_cache_tests;
 pub mod extraction;
 #[cfg(feature = "ui")]
 pub mod frame;

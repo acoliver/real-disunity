@@ -5,7 +5,7 @@
 //!
 //! * [`OffscreenHost::frame`] adapts and builds a snapshot's records for the scene to encode
 //!   before its own passes. Dispatches are not part of it; they are counted as left out.
-//!   The compute buffers its materials bind are uploaded first and kept until the next frame.
+//!   The game buffers its materials bind are updated first, through the pool shared with flushes.
 //! * [`OffscreenHost::flush`] runs a snapshot's work to completion before it returns. It follows
 //!   the records in call order, offscreen records and dispatches alike. Each run of records is
 //!   built, recorded and submitted, then the dispatch that follows it is recorded and submitted
@@ -38,8 +38,10 @@ use super::adapter::{
     AdaptInputs, BuiltOperations, Gpu, OffscreenAdapter, Settling, build, build_terminal,
 };
 use super::assets::Assets;
-use super::compute::{ComputeAdapter, DispatchTrace, GpuBuffers, Prepared};
+use super::compute::{ComputeAdapter, DispatchTrace, Prepared};
+use super::frame::Adapted;
 use super::frame::{ProducerSelection, Reclaimed, Report};
+use super::game_buffers::GpuBuffers;
 use super::ids;
 use super::pixels::{self, Copied, PixelAnswer, Wanted};
 use super::probe::{BeforeDispatch, Probe};
@@ -165,9 +167,45 @@ fn refuse_read(report: &mut Report, reason: &str) {
         .or_default() += 1;
 }
 
+fn raster_color_ids(
+    record: &worldrunner_render_program::unity::offscreen::frame::Record,
+    ids: &mut std::collections::BTreeSet<worldrunner_render_program::ids::TextureId>,
+) {
+    use worldrunner_render_program::unity::offscreen::frame::Record;
+    match record {
+        Record::CameraRender { target, .. }
+        | Record::Blit { target, .. }
+        | Record::CopyTexture { target, .. }
+        | Record::CopyTextureRegion { target, .. } => {
+            ids.insert(*target);
+        }
+        Record::Clear { target, .. } => {
+            ids.extend(target.colors.iter().map(|attachment| attachment.texture));
+        }
+        Record::Draws(list) => {
+            ids.extend(
+                list.target
+                    .colors
+                    .iter()
+                    .map(|attachment| attachment.texture),
+            );
+        }
+        Record::Procedural(draw) => {
+            ids.extend(
+                draw.target
+                    .colors
+                    .iter()
+                    .map(|attachment| attachment.texture),
+            );
+        }
+        Record::GenerateMips { .. } | Record::Globals(_) => {}
+    }
+}
+
 pub(crate) struct FrameBuild {
     pub(crate) built: Option<BuiltOperations>,
     pub(crate) report: Report,
+    pub(crate) raster_candidates: Vec<(worldrunner_render_program::ids::TextureId, wgpu::Texture)>,
 }
 
 #[derive(Clone, Copy)]
@@ -184,9 +222,7 @@ pub struct OffscreenHost {
     adapter: OffscreenAdapter,
     compute: ComputeAdapter,
     traces: Vec<WorkTrace>,
-    /// The compute buffers the last frame's materials bind, kept until the next frame because
-    /// the scene submits what `frame` built after it returns.
-    frame_buffers: GpuBuffers,
+    game_buffers: GpuBuffers,
     /// Whether submitted work has drawn into the screen's colour since it was last read back.
     screen_written: bool,
     /// Whether the last `frame`'s operations draw into the screen; counted once submitted.
@@ -227,6 +263,19 @@ impl OffscreenHost {
         self.runtime.live_bytes()
     }
 
+    #[cfg(test)]
+    pub(crate) fn game_buffer(
+        &self,
+        id: ComputeBufferId,
+    ) -> Option<worldrunner_render_program::runtime::BufferHandle> {
+        self.game_buffers.handle(id)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn game_buffer_uploads(&self) -> [usize; 2] {
+        self.game_buffers.uploads
+    }
+
     /// The authority the runtime records and submits through.
     #[cfg(test)]
     pub(crate) fn authority(&self) -> &worldrunner_render_gpu::submission::SubmissionAuthority {
@@ -251,7 +300,7 @@ impl OffscreenHost {
             screen_written: false,
             frame_writes_screen: false,
             screen_flushed: None,
-            frame_buffers: GpuBuffers::default(),
+            game_buffers: GpuBuffers::default(),
             draw_budget: DRAW_BUDGET,
         }
     }
@@ -260,13 +309,6 @@ impl OffscreenHost {
     /// built, submitted and dropped in parts, in record order.
     pub fn set_draw_budget(&mut self, draws: usize) {
         self.draw_budget = draws;
-    }
-
-    /// Gives back the buffers the last frame's materials bound.
-    fn release_frame_buffers(&mut self) {
-        for handle in std::mem::take(&mut self.frame_buffers).handles() {
-            let _ = self.runtime.release_buffer(handle);
-        }
     }
 
     /// Sets the size of the screen a `CameraTarget` with no camera texture draws into, or takes
@@ -417,9 +459,8 @@ impl OffscreenHost {
         assets: &dyn Assets,
         settling: Settling,
         reads: &[crate::TargetRead],
-    ) -> Result<(Option<OffscreenOperations>, Report), OffscreenError> {
+    ) -> Result<FrameBuild, OffscreenError> {
         self.build_frame(work, assets, settling, FrameGoal::Ordinary(reads))
-            .map(|built| (built.built.map(|built| built.operations), built.report))
             .map_err(|refusal| refusal.error)
     }
 
@@ -447,12 +488,11 @@ impl OffscreenHost {
             FrameGoal::Terminal(request) => (&[][..], request),
         };
         let live_before = self.runtime.live_bytes();
-        self.release_frame_buffers();
         let started = Instant::now();
         self.frame_writes_screen = false;
         let uploaded = {
             let _span = crate::update_timing::Profile::span("material_uploads");
-            self.frame_buffers
+            self.game_buffers
                 .upload_material_buffers(&mut self.runtime, work.snapshot)
         };
         let mut gpu = Gpu {
@@ -475,7 +515,6 @@ impl OffscreenHost {
             .count_many("materialbuffer:BufferUpload", uploaded.refused);
         adapted.report.phases.adapt = started.elapsed();
         if let Some(error) = adapted.ui_error.take() {
-            self.release_frame_buffers();
             let error = OffscreenError::Refused(error);
             self.note(
                 "frame",
@@ -488,11 +527,17 @@ impl OffscreenHost {
         }
         taps::arrange(&mut adapted, reads);
         if adapted.frame.records.is_empty() {
-            self.release_frame_buffers();
+            if let Some(context) = &adapted.report.raster_origin {
+                super::raster_origin::report_unavailable(
+                    context.frame,
+                    "the selected frame has no admitted packet",
+                );
+            }
             self.note("frame", live_before, &adapted.report, None);
             return Ok(FrameBuild {
                 built: None,
                 report: self.adapter.recycle_frame(adapted),
+                raster_candidates: Vec::new(),
             });
         }
         let reclaimed =
@@ -520,6 +565,57 @@ impl OffscreenHost {
             })
             .map_err(Refusal::from),
         };
+        let raster_candidates = self.selected_raster_candidates(&adapted, &built);
+        self.finish_built_frame(live_before, adapted, built, raster_candidates)
+    }
+
+    /// Collects the render textures a selected frame's records write to, for the origin report
+    /// that names them after admission: the ids the frame's records name as color targets, each
+    /// resolved to the texture the state and the runtime hold for it. A frame with no selected
+    /// origin, or one whose build failed, has no candidates.
+    fn selected_raster_candidates(
+        &self,
+        adapted: &Adapted,
+        built: &Result<BuiltOperations, Refusal>,
+    ) -> Vec<(worldrunner_render_program::ids::TextureId, wgpu::Texture)> {
+        if adapted.report.raster_origin.is_none() || built.is_err() {
+            return Vec::new();
+        }
+        let mut ids = std::collections::BTreeSet::new();
+        for record in &adapted.frame.records {
+            raster_color_ids(record, &mut ids);
+        }
+        ids.into_iter()
+            .filter_map(|id| {
+                self.state
+                    .texture_handle(id)
+                    .and_then(|handle| self.runtime.gpu_texture(handle).ok())
+                    .map(|texture| (id, texture))
+            })
+            .collect()
+    }
+
+    /// Finishes the build of a frame that is not empty: records the original ordinals of the
+    /// selected origin, reports a refusal that loses the packet, notes the frame and gives its
+    /// storage back, and assembles what the caller takes.
+    fn finish_built_frame(
+        &mut self,
+        live_before: u64,
+        mut adapted: Adapted,
+        built: Result<BuiltOperations, Refusal>,
+        raster_candidates: Vec<(worldrunner_render_program::ids::TextureId, wgpu::Texture)>,
+    ) -> Result<FrameBuild, Refusal> {
+        if let (Some(context), Some(ordinals)) = (
+            &mut adapted.report.raster_origin,
+            adapted.record_ordinals.as_ref(),
+        ) {
+            context.ordinals.clone_from(ordinals);
+        }
+        if built.is_err()
+            && let Some(context) = &adapted.report.raster_origin
+        {
+            super::raster_origin::report_unavailable(context.frame, "frame build was refused");
+        }
         let error = built.as_ref().err().map(|r| r.error.to_string());
         self.note("frame", live_before, &adapted.report, error);
         self.frame_writes_screen = built.is_ok() && writes_screen(&adapted.frame.records);
@@ -527,6 +623,7 @@ impl OffscreenHost {
         Ok(FrameBuild {
             built: Some(built?),
             report,
+            raster_candidates,
         })
     }
 

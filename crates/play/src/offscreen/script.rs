@@ -15,10 +15,10 @@ use std::sync::Arc;
 
 use glam::Mat4;
 use worldrunner_render_program::ids::TextureId;
-use worldrunner_render_program::layers::PropertyLayer;
 use worldrunner_render_program::unity::offscreen::frame::Attachment;
 use worldrunner_render_program::unity::offscreen::frame::Attachments;
 use worldrunner_render_program::unity::offscreen::frame::Clear;
+use worldrunner_render_program::unity::offscreen::frame::GlobalState;
 use worldrunner_render_program::unity::offscreen::frame::Record;
 use worldrunner_render_program::unity::offscreen::frame::RenderDimension;
 use worldrunner_render_program::unity::offscreen::frame::RenderTextureSpec;
@@ -192,17 +192,13 @@ pub(super) struct Script {
 
 impl Script {
     /// The state at the start of a frame, with the globals the world holds.
-    pub(super) fn new(
-        globals: PropertyLayer,
-        keywords: &[String],
-        screen: Option<[u32; 2]>,
-    ) -> Self {
+    pub(super) fn new(globals: Arc<GlobalState>, screen: Option<[u32; 2]>) -> Self {
         Self {
             target: None,
             viewport: None,
             raster: RasterScript::default(),
             camera: None,
-            globals: Globals::new(globals, keywords),
+            globals: Globals::new(globals),
             temporaries: Temporaries::default(),
             culls: BTreeMap::new(),
             cull_masks: BTreeMap::new(),
@@ -344,7 +340,7 @@ impl Mapper<'_> {
             } => self.set_render_target(color, depth.as_ref(), (*mip, *face, *slice))?,
             OffscreenWork::SetGlobal(value) => self.set_global(value)?,
             OffscreenWork::SetGlobalKeyword { name, enabled } => {
-                self.script.globals.set_keyword(name, *enabled);
+                self.set_global_keyword(name, *enabled);
             }
             OffscreenWork::AllocateTemporary { name_id, desc } => {
                 self.script.temporaries.allocate(*name_id, *desc);

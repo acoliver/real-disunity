@@ -4,6 +4,18 @@ Scene inputs remain owned CPU data. TextureHandle, MaterialHandle and MeshHandle
 
 SceneMaterial::with_features attaches typed tint, baked/vertex occlusion, wind and layer descriptions without rebuilding the base material. Layer weights and tint/occlusion factors use millionths. Layer references must address the same material table, and nested layers are rejected. SceneObject carries an independent instance tint. SceneMeshLod::with_card extends its existing billboard policy and rejects conflicting orientation policies.
 
+`SceneMaterial::with_emission_color` is independent of tint and other material
+features. The forward mesh, card and celestial paths share the radiance rule, and
+reflection-enabled forward shading keeps emission in scene colour rather than
+its environment-specular payload. The material encoder stores RGB and presence in
+existing uniform bytes. Unmasked shadow casters can share a caster material
+when their materials differ only in emission colour.
+Emission colour adds no texture sample, binding or pipeline variant. Explicit
+black returns zero regardless of the mask. For explicit RGB, the WGSL guard
+returns zero if the effective mask value it receives is NaN or infinite. This
+check applies to the value reaching the guard; a nonfinite source texel can
+produce a finite effective mask.
+
 Object and decal placements store a signed, column-major linear basis in
 millionths and a translation in millimetres. Non-uniform scale, shear and
 reflections retain the full basis; singular placements are rejected after

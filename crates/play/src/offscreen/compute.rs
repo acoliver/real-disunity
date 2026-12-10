@@ -14,9 +14,7 @@ use std::rc::Rc;
 
 use worldrunner_render_program::error::{ProgramError, StorageImageError};
 use worldrunner_render_program::ids::TextureId;
-use worldrunner_render_program::runtime::{
-    BoundResource, BufferHandle, ComputeProgram, ProgramRuntime,
-};
+use worldrunner_render_program::runtime::{BoundResource, ComputeProgram, ProgramRuntime};
 use worldrunner_render_program::unity::buffers::ParamName;
 use worldrunner_render_program::unity::constants::pack_layout;
 use worldrunner_render_program::unity::module::StageProgram;
@@ -29,6 +27,7 @@ use worldrunner_world_simulation::graphics::{
     WorldComputeShader,
 };
 
+use super::game_buffers::GpuBuffers;
 use super::ids;
 use super::properties::values;
 
@@ -327,129 +326,41 @@ impl Prepared {
     }
 }
 
-/// The compute buffers of a flush, on the GPU. Each is uploaded from the contents the snapshot
-/// holds the first time a dispatch binds it or a material the frame draws with names it, so a
-/// later dispatch sees what an earlier one wrote and a draw and a dispatch share one buffer.
-#[derive(Default)]
-pub struct GpuBuffers {
-    held: BTreeMap<ComputeBufferId, (BufferHandle, Vec<u8>)>,
-    /// The buffers a dispatch bound, which are the ones read back after the flush.
-    dispatched: BTreeSet<ComputeBufferId>,
-    constants: Vec<BufferHandle>,
-}
-
-/// The compute buffers the materials of a snapshot bind, on the GPU.
-#[derive(Debug, Default)]
-pub struct MaterialBuffers {
-    /// The handle of each buffer, by the id a material names it by.
-    pub handles: BTreeMap<ComputeBufferId, BufferHandle>,
-    /// How many buffers a material names that the runtime could not upload.
-    pub refused: usize,
-}
-
-impl GpuBuffers {
-    /// The buffers a dispatch bound, with the contents they were uploaded with.
-    pub fn bound(&self) -> impl Iterator<Item = (ComputeBufferId, BufferHandle, &[u8])> {
-        self.held
-            .iter()
-            .filter(|(id, _)| self.dispatched.contains(id))
-            .map(|(id, (handle, original))| (*id, *handle, original.as_slice()))
-    }
-
-    /// Every buffer made for the flush, to release once its submission has completed.
-    pub fn handles(&self) -> impl Iterator<Item = BufferHandle> + '_ {
-        self.held
-            .values()
-            .map(|(handle, _)| *handle)
-            .chain(self.constants.iter().copied())
-    }
-
-    /// Uploads the buffers the materials of `snapshot` bind and the buffers its batch draws read,
-    /// ahead of the frame that draws with them. A buffer the snapshot no longer holds (destroyed after the material bound it) is
-    /// left out: a draw that needs it is left out and counted by the property's name.
-    pub fn upload_material_buffers(
-        &mut self,
-        runtime: &mut ProgramRuntime,
-        snapshot: &GraphicsSnapshot,
-    ) -> MaterialBuffers {
-        let mut found = MaterialBuffers::default();
-        let batched = snapshot.work.iter().filter_map(|work| match work {
-            OffscreenWork::DrawMeshBatch { batch, .. } => Some(batch.buffer),
-            _ => None,
+/// The buffers `kernel` declares, bound by name to the buffers the dispatch bound.
+fn bind_buffers(
+    buffers: &mut GpuBuffers,
+    kernel: &Kernel,
+    runtime: &mut ProgramRuntime,
+    snapshot: &GraphicsSnapshot,
+    bindings: &ComputeBindings,
+    trace: &mut DispatchTrace,
+) -> Result<Vec<BoundResource>, String> {
+    let mut bound = Vec::new();
+    for target in &kernel.buffers {
+        let name = target
+            .name
+            .resolve(&[])
+            .map_err(|_| "BufferName".to_owned())?;
+        trace.buffers.push(BufferTrace {
+            name: name.to_owned(),
+            ..BufferTrace::default()
         });
-        let named = snapshot
-            .materials
-            .values()
-            .flat_map(|material| material.buffers.iter().map(|(_, id)| *id))
-            .chain(batched);
-        for id in named {
-            match self.upload(runtime, snapshot, id) {
-                Ok(handle) => {
-                    found.handles.insert(id, handle);
-                }
-                Err("StaleBuffer") => {}
-                Err(_) => found.refused += 1,
-            }
-        }
-        found
+        let (_, buffer) = bindings
+            .buffers
+            .iter()
+            .find(|(bound, _)| bound == name)
+            .ok_or_else(|| "UnboundBuffer".to_owned())?;
+        let handle = buffers
+            .bind_dispatch(runtime, snapshot, *buffer)
+            .map_err(str::to_owned)?;
+        let original = &snapshot.compute_buffers[buffer].contents;
+        let entry = trace.buffers.last_mut().unwrap();
+        entry.id = Some(*buffer);
+        entry.bytes = original.len();
+        entry.nonzero_before = nonzero_words(original);
+        bound.push(BoundResource::buffer(target.set, target.binding, handle));
     }
-
-    fn upload(
-        &mut self,
-        runtime: &mut ProgramRuntime,
-        snapshot: &GraphicsSnapshot,
-        id: ComputeBufferId,
-    ) -> Result<BufferHandle, &'static str> {
-        if let Some((handle, _)) = self.held.get(&id) {
-            return Ok(*handle);
-        }
-        let buffer = snapshot.compute_buffers.get(&id).ok_or("StaleBuffer")?;
-        let handle = runtime
-            .create_buffer("compute buffer", &buffer.contents)
-            .map_err(|_| "BufferUpload")?;
-        self.held.insert(id, (handle, buffer.contents.clone()));
-        Ok(handle)
-    }
-
-    /// The buffers `kernel` declares, bound by name to the buffers the dispatch bound.
-    fn bind(
-        &mut self,
-        kernel: &Kernel,
-        runtime: &mut ProgramRuntime,
-        snapshot: &GraphicsSnapshot,
-        bindings: &ComputeBindings,
-        trace: &mut DispatchTrace,
-    ) -> Result<Vec<BoundResource>, String> {
-        let mut bound = Vec::new();
-        for target in &kernel.buffers {
-            let name = target
-                .name
-                .resolve(&[])
-                .map_err(|_| "BufferName".to_owned())?;
-            trace.buffers.push(BufferTrace {
-                name: name.to_owned(),
-                ..BufferTrace::default()
-            });
-            let (_, buffer) = bindings
-                .buffers
-                .iter()
-                .find(|(bound, _)| bound == name)
-                .ok_or_else(|| "UnboundBuffer".to_owned())?;
-            let handle = self
-                .upload(runtime, snapshot, *buffer)
-                .map_err(str::to_owned)?;
-            self.dispatched.insert(*buffer);
-            if let Some((_, original)) = self.held.get(buffer)
-                && let Some(entry) = trace.buffers.last_mut()
-            {
-                entry.id = Some(*buffer);
-                entry.bytes = original.len();
-                entry.nonzero_before = nonzero_words(original);
-            }
-            bound.push(BoundResource::buffer(target.set, target.binding, handle));
-        }
-        Ok(bound)
-    }
+    Ok(bound)
 }
 
 /// Resolve a declared texture name and record the property it names before the caller binds it.
@@ -745,7 +656,7 @@ impl ComputeAdapter {
     /// Fails by name when the shader or a buffer no longer exists, the kernel cannot be
     /// loaded, a name the kernel declares has nothing bound to it or a texture it names is not
     /// on the GPU.
-    pub fn prepare(
+    pub(super) fn prepare(
         &mut self,
         runtime: &mut ProgramRuntime,
         state: &OffscreenState,
@@ -806,7 +717,9 @@ impl ComputeAdapter {
         }
         bound.extend(textures(&kernel, state, bindings, trace)?);
         bound.extend(images(&kernel, state, bindings, trace)?);
-        bound.extend(buffers.bind(&kernel, runtime, snapshot, bindings, trace)?);
+        bound.extend(bind_buffers(
+            buffers, &kernel, runtime, snapshot, bindings, trace,
+        )?);
         // A texture the kernel writes must suit its binding and appear once, or the dispatch would
         // fail the whole submission it is recorded into.
         runtime

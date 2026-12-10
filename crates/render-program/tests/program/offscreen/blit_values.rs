@@ -56,7 +56,11 @@ fn frame(blit_values: PropertyLayer, globals: PropertyLayer) -> OffscreenFrame {
     OffscreenFrame {
         blit_mesh: Some(BLIT_QUAD),
         blit_values,
-        globals,
+        globals: worldrunner_render_program::unity::offscreen::frame::GlobalState {
+            values: globals,
+            ..worldrunner_render_program::unity::offscreen::frame::GlobalState::default()
+        }
+        .into(),
         render_textures: vec![texture(11, [SIDE, SIDE])],
         materials: BTreeMap::from([(
             MaterialId(1),

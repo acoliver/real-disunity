@@ -6,9 +6,9 @@ use num_traits::ToPrimitive;
 use self::adjustments::{FactorAdjustments, MAX_NORMAL_SCALE};
 
 use crate::{
-    SceneAlphaMode, SceneAmbientOcclusion, SceneMaterial, SceneMaterialFeatures,
-    SceneMaterialParts, SceneMesh, SceneMeshLod, SceneNormalEncoding, SceneNormalY, SceneTint,
-    SceneVertex, TextureHandle,
+    SceneAlphaMode, SceneAmbientOcclusion, SceneEmissionColor, SceneMaterial,
+    SceneMaterialFeatures, SceneMaterialParts, SceneMesh, SceneMeshLod, SceneNormalEncoding,
+    SceneNormalY, SceneTint, SceneVertex, TextureHandle,
 };
 
 use super::{
@@ -19,7 +19,7 @@ use super::{
     materials::{keeps_texel, millionths},
     select_uv,
     stock_frames::{FramePlan, Regenerated},
-    stock_losses::{core_losses, extension_losses},
+    stock_losses::{core_losses, emission_loss, extension_losses},
 };
 
 #[derive(Debug)]
@@ -131,7 +131,7 @@ macro_rules! strict_stock_errors {
         r"
 
 Strict conversion assumes the renderer’s default ambient-only occlusion policy.
-Numeric factors are stored in millionths. Beyond mask coverage and zero-rounding checks, differences below that precision are not reported.
+Numeric factors are stored in millionths. Range checks use the values before rounding.
 Omitted sampler filters select stock defaults. The mask coverage comparison covers texel alpha values and excludes filtered samples.
 
 # Errors
@@ -158,14 +158,12 @@ Returns `StockConversionError` for these conditions, where applicable:
 - The primitive has non-white vertex colours.
 - An active texture binding uses a sampler other than repeat, trilinear minification and linear magnification (including omitted filter defaults).
 - A bound occlusion texture has strength strictly between zero and one.
-- Effective emission is nonzero without an emissive texture.
-- Effective emission is non-grey.
 - An emissive texture is active.
 - A double-sided material has an active normal texture.
 - A normal texture would use a generated tangent basis instead of tangents authored in the file. Strict does not check the authoring algorithm.
 - The UV mapping of an active normal texture would require replacing authored tangents.
 - `KHR_materials_clearcoat` has a positive factor.
-- `KHR_materials_emissive_strength` has a non-unit multiplier with nonzero effective emission.
+- An effective emissive channel (factor times strength) exceeds 4.0. The error names `emissiveStrength`.
 - `KHR_materials_ior` specifies an IOR other than 1.5.
 - `KHR_materials_sheen` has a positive colour component.
 - `KHR_materials_specular` has a non-unit factor or colour component, or specifies a texture.
@@ -350,6 +348,7 @@ impl GltfPrimitive {
         let prep = conversion.prepare(&self, white_texture, adjustments)?;
         let normal = adjustments.effective_normal(material);
         let losses = extension_losses(material)
+            .chain(emission_loss(material))
             .chain(prep.mask_loss(material))
             .chain(prep.normal_scale_loss(material))
             .chain(core_losses(material, &self, normal))
@@ -408,6 +407,9 @@ impl Conversion<'_> {
         self.validate_factors()?;
         if let Some(loss) = extension_losses(self.raw).next() {
             return Err(self.loss_error(loss));
+        }
+        if let Some(loss) = emission_loss(self.raw) {
+            return Err(self.error(loss.slot(), "an effective emission channel exceeds 4.0"));
         }
         let prep = self.prepare(primitive, white_texture, FactorAdjustments::NONE)?;
         let normal = self.raw.active_normal();
@@ -637,6 +639,7 @@ impl Conversion<'_> {
         .map_err(|e| self.error("normalTexture.scale", &e))?
         .with_alpha_factor(if adjustments.fully_masked { 0 } else { alpha })
         .map_err(|e| self.error("baseColorFactor", &e))?;
+        let mat = self.attach_emission(&mat)?;
         mat.with_features(SceneMaterialFeatures {
             tint,
             ambient_occlusion: SceneAmbientOcclusion::UNOCCLUDED,
@@ -645,6 +648,24 @@ impl Conversion<'_> {
             translucency: None,
         })
         .map_err(|e| self.error("material", &e))
+    }
+
+    fn attach_emission(
+        &self,
+        material: &SceneMaterial,
+    ) -> Result<SceneMaterial, StockConversionError> {
+        let channels = self.raw.stock_emission().map(|channel| {
+            channel
+                .min(f64::from(SceneEmissionColor::MAX_CHANNEL_MICRO))
+                .to_u32()
+                .expect("validated, bounded emission fits u32")
+        });
+        if channels == [0; 3] {
+            return Ok(*material);
+        }
+        let color =
+            SceneEmissionColor::new(channels).map_err(|e| self.error("emissiveFactor", &e))?;
+        Ok(material.with_emission_color(color))
     }
 
     fn tint_channel(&self, i: usize) -> Result<u32, StockConversionError> {

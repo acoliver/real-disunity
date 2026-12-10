@@ -254,3 +254,68 @@ fn a_trilinear_sampler_with_anisotropy_sixteen_is_made_on_a_device_without_a_val
     assert_eq!(kinds[1], wgpu::SamplerBindingType::NonFiltering);
     assert_eq!(compared.kind(), wgpu::SamplerBindingType::Comparison);
 }
+
+#[test]
+fn draws_sharing_a_texture_keep_distinct_sampler_overrides() {
+    let mut retained = Rig::new();
+    let mut frame = two_sampling_records(&mut retained);
+    let first = read_sampling_records(&mut retained, &frame);
+    assert_eq!(
+        first,
+        [[BLUE, WHITE, WHITE, WHITE], [BLUE, WHITE, RED, GREEN]]
+    );
+    frame
+        .materials
+        .get_mut(&MaterialId(2))
+        .unwrap()
+        .properties
+        .textures
+        .get_mut("_Albedo")
+        .unwrap()
+        .sampler = Some(point(Wrap::Mirror));
+    let changed = read_sampling_records(&mut retained, &frame);
+    assert_eq!(
+        changed,
+        [[BLUE, WHITE, WHITE, WHITE], [BLUE, WHITE, WHITE, BLUE]]
+    );
+    let mut cold = Rig::new();
+    two_sampling_records(&mut cold);
+    assert_eq!(changed, read_sampling_records(&mut cold, &frame));
+}
+
+const SAMPLER_TARGET: TextureId = TextureId(12);
+
+fn two_sampling_records(rig: &mut Rig) -> OffscreenFrame {
+    use worldrunner_render_program::unity::offscreen::frame::Record;
+
+    let mut frame = shifted(rig, Some(point(Wrap::Clamp)));
+    let mut second = frame.cameras[&CameraId(1)].clone();
+    second.culling_mask = 1 << 2;
+    frame.cameras.insert(CameraId(2), second);
+    frame
+        .render_textures
+        .push(texture(SAMPLER_TARGET.0, [4, 1]));
+    frame.records.push(Record::CameraRender {
+        camera: CameraId(2),
+        target: SAMPLER_TARGET,
+    });
+    let mut repeat = frame.materials[&MaterialId(1)].clone();
+    repeat
+        .properties
+        .textures
+        .get_mut("_Albedo")
+        .unwrap()
+        .sampler = Some(point(Wrap::Repeat));
+    frame.materials.insert(MaterialId(2), repeat);
+    frame.renderers.get_mut(&RendererId(2)).unwrap().per_draw =
+        layer(&[("_Place", [1.0, 1.0, 0.0, 0.0])]);
+    frame
+}
+
+fn read_sampling_records(rig: &mut Rig, frame: &OffscreenFrame) -> Vec<[[u8; 4]; 4]> {
+    rig.run(frame, &[(TARGET, 0, 0), (SAMPLER_TARGET, 0, 0)])
+        .unwrap()
+        .iter()
+        .map(|image| [0, 1, 2, 3].map(|x| pixel(image, 4, (x, 0))))
+        .collect()
+}

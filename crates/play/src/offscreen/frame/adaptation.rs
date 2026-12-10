@@ -86,8 +86,7 @@ pub(in crate::offscreen) fn adapt_snapshot(
         work,
         available,
         settings,
-        probe,
-        producer,
+        (probe, producer),
         &mut FrameStorage::default(),
         None,
     )
@@ -97,8 +96,7 @@ pub(in crate::offscreen) fn adapt_retained(
     work: FrameWork<'_>,
     available: &Available,
     settings: &Settings,
-    probe: bool,
-    producer: Option<ProducerSelection<'_>>,
+    (probe, producer): (bool, Option<ProducerSelection<'_>>),
     storage: &mut FrameStorage,
     mut materials: Option<&mut MaterialCache>,
 ) -> Adapted {

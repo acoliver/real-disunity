@@ -8,6 +8,7 @@
 //! scene cannot exist.
 #[cfg(test)]
 mod contour_tests;
+mod material;
 mod material_channels;
 pub use material_channels::{SceneMaterialChannels, TextureChannel};
 mod decal;
@@ -127,6 +128,7 @@ pub use foliage_wind::{
 pub use impostor::{
     SceneAtlasSampling, SceneFadeBand, SceneImpostor, SceneImpostorChannels, SceneImpostorLayout,
 };
+pub use material_features::SceneEmissionColor;
 mod translucency;
 pub use translucency::{SceneTranslucency, SceneTranslucencyParts};
 mod resource;
@@ -424,9 +426,14 @@ impl RenderScene {
                     "material",
                     material_limit,
                 )?;
+                let material = &self.resources.materials()[surface.material().raw() as usize];
+                if material.emission_color().is_some() {
+                    return Err(SceneValidationError::UnsupportedInput {
+                        part: "terrain material emission colour",
+                    });
+                }
                 if terrain.layered_source().is_none() {
-                    self.resources.materials()[surface.material().raw() as usize]
-                        .require_default_channels("terrain palette")?;
+                    material.require_default_channels("terrain palette")?;
                 }
             }
         }

@@ -719,11 +719,15 @@ fn authored_atlas(
         ui: Some(frame),
         batch: crate::offscreen::UiBatch::Whole,
     };
-    let (operations, report) = host
+    let frame_build = host
         .frame(work, &frame.assets(assets), Settling::Wait, &[])
         .unwrap();
-    assert!(report.failures.is_empty(), "{:?}", report.examples);
-    let mut operations = operations.unwrap();
+    assert!(
+        frame_build.report.failures.is_empty(),
+        "{:?}",
+        frame_build.report.examples
+    );
+    let mut operations = frame_build.built.unwrap().operations;
     let read = operations
         .read_back(ids::render_texture(atlas_id()), 0, 0)
         .unwrap();

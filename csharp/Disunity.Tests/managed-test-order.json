@@ -204,6 +204,7 @@
     {"entry":"ParticleSystemTests.Run","arguments":""},
     {"entry":"RectOffsetCloneTests.Run","arguments":""},
     {"entry":"CommandBufferAttachmentTests.Run","arguments":""},
+    {"entry":"ManagedLifecycleTraceTests.Run","arguments":""},
     {"entry":"BaselibTests.Run","arguments":""},
     {"entry":"ScreenTests.Run","arguments":""},
     {"entry":"QualitySettingsTests.Run","arguments":""},
@@ -272,7 +273,8 @@
     {"entry":"CurveCloneTests.Run","arguments":""},
     {"entry":"PresentationReadCacheTests.Run","arguments":""},
     {"entry":"PresentationBatchReadTests.Run","arguments":""},
-    {"entry":"ComponentQueryTests.Run","arguments":""}
+    {"entry":"ComponentQueryTests.Run","arguments":""},
+    {"entry":"UiDestroyLifecycleTests.Run","arguments":""}
   ],
   "cliForms": [
     {"arguments":["<library>"],"selects":"all fullRun tests in listed order","name":null},

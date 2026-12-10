@@ -19,10 +19,10 @@ use worldrunner_render_program::unity::synthetic::{
 use worldrunner_unity_serialized::shader_parameters::{ResourceKind, VariantParameters};
 use worldrunner_world_simulation::World;
 use worldrunner_world_simulation::graphics::{
-    MaterialId, OffscreenWork, RenderTextureId, ShaderSource, TargetRef,
+    MaterialId, OffscreenWork, RenderTextureId, ShaderSource, TargetRef, TextureRef,
 };
 
-use super::super::adapter::OffscreenAdapter;
+use super::super::adapter::{OffscreenAdapter, Settling};
 use super::super::compute::ComputeAdapter;
 use super::super::defaults::{DefaultTexture, ShaderFill, declared};
 use super::super::flush::{FlushOutcome, OffscreenHost};
@@ -345,6 +345,74 @@ fn draw_instances(
             instances,
         },
     );
+}
+
+pub(crate) fn admitted_compacted_draw_projection()
+-> (Vec<String>, [worldrunner_render_program::ids::TextureId; 2]) {
+    let directory = tempfile::tempdir().unwrap();
+    let mut world = world();
+    let first = target(&mut world, ARGB32);
+    let second = target(&mut world, ARGB32);
+    let mismatched = super::support::render_texture(&mut world, [2 * SIDE, 2 * SIDE]);
+    let material = flat(&mut world, [1.0, 0.0, 0.0, 1.0]);
+    identity_view(&mut world);
+    record(
+        &mut world,
+        OffscreenWork::CopyTexture {
+            source: TextureRef::Render(first),
+            source_element: 0,
+            source_mip: 0,
+            target: TargetRef::Render(mismatched),
+            target_element: 0,
+            target_mip: 0,
+        },
+    );
+    record(
+        &mut world,
+        OffscreenWork::SetRenderTarget {
+            color: vec![TargetRef::Render(first), TargetRef::Render(second)],
+            depth: None,
+            mip: 0,
+            face: -1,
+            slice: -1,
+        },
+    );
+    draw_mesh(&mut world, MESH, Mat4::IDENTITY, material, 0, 0);
+    let mut host = host(PlayerKernels::new(directory.path()));
+    let read = crate::TargetRead {
+        frame: 41,
+        record: 0,
+        file: directory.path().join("unused.png"),
+    };
+    let snapshot = snapshot(&mut world);
+    let meshes = stored([(MESH, left_half())]);
+    let mut frame = host
+        .frame((&snapshot).into(), &meshes, Settling::Wait, &[read])
+        .unwrap();
+    assert_eq!(frame.report.phases.refusals, 1);
+    assert_eq!(
+        frame.report.failures.get("record:CopyTexture:CopyMismatch"),
+        Some(&1)
+    );
+    let context = frame.report.raster_origin.take().unwrap();
+    assert_eq!(context.ordinals, [1]);
+    let operations = frame.built.take().unwrap().operations;
+    let runtime = host.runtime_mut();
+    let (device, authority) = (runtime.device().clone(), runtime.authority().clone());
+    let encoder = authority.begin(&device).unwrap();
+    let admitted = operations.admit(&encoder).unwrap();
+    let lines = super::super::raster_origin::report_lines_admitted(
+        &admitted,
+        &context,
+        &frame.raster_candidates,
+    );
+    (
+        lines,
+        [
+            super::super::ids::render_texture(first),
+            super::super::ids::render_texture(second),
+        ],
+    )
 }
 
 /// What a flush of the world's work left in the target, rows bottom first, as bytes.

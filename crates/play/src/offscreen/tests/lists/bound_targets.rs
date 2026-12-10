@@ -25,7 +25,12 @@ fn a_draw_carries_the_view_the_script_set_up_and_the_targets_it_bound() {
     // The light shines along +Z, so the direction toward it is -Z. It is the host's fallback in
     // the frame's starting globals, below whatever the script sets, and not in the view.
     assert_eq!(
-        adapted.frame.globals.values.get("_MainLightPosition"),
+        adapted
+            .frame
+            .globals
+            .values
+            .values
+            .get("_MainLightPosition"),
         Some(&PropertyValue::Vector([0.0, 0.0, -1.0, 0.0]))
     );
     assert_eq!(values.get("_MainLightPosition"), None);

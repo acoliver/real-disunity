@@ -27,11 +27,12 @@ public static partial class DisunityHost
     public static string? NativeLibraryDirectory => NativeLibrary.LibraryDirectory;
     public static unsafe void LoadWorld()
     {
+        if (IsLoaded) throw new InvalidOperationException("a world is already loaded");
+        ScriptMessages.ResetLifecycleTrace();
         EnsureLoaded();
         uint actualRevision;
         ThrowIfError(NativeBindings.disunity_abi_version(&actualRevision));
         NativeAbi.VerifyRevision(actualRevision);
-        if (IsLoaded) throw new InvalidOperationException("a world is already loaded");
         PresentationReadCache.Initialize();
         RenderingLayerMask.ClearNames();
         ulong world;
@@ -170,7 +171,7 @@ public static partial class DisunityHost
                 var script = Scripts[identity];
                 if (message == 8) DispatchCoroutine(payload);
                 else if (message == 9) DispatchContact(script, payload);
-                else ScriptMessages.Invoke(script, message);
+                else ScriptMessages.Invoke(script, message, identity);
             }
             SubmitPending();
         }
@@ -183,6 +184,11 @@ public static partial class DisunityHost
         }
         if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
     }
+
+    internal static void ConfigureLifecycleTrace(string? filter, int maxRows = 512) =>
+        ScriptMessages.ConfigureLifecycleTrace(filter, maxRows);
+
+    internal static void ResetLifecycleTrace() => ScriptMessages.ResetLifecycleTrace();
 
     public static void ReportFault() => _faulted = true;
 
@@ -244,7 +250,13 @@ public static partial class DisunityHost
     internal static void Enqueue(NativeCommand command) => Pending.Add(command);
     internal static void RemovePendingCommands(ulong handle) => Pending.RemoveAll(c => c.Object == handle);
 
-    public static unsafe void UnloadWorld()
+    public static void UnloadWorld()
+    {
+        try { UnloadWorldCore(); }
+        finally { ResetLifecycleTrace(); }
+    }
+
+    private static unsafe void UnloadWorldCore()
     {
         if (!IsLoaded) return;
         var sceneRoots = LoadedScenes.SelectMany(RootsOf).ToArray();

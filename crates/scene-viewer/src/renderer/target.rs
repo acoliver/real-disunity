@@ -173,14 +173,15 @@ impl<'a> FrameTarget<'a> {
         execution: &mut Execution,
         context: &GpuContext,
         acquired: &'v mut Option<wgpu::TextureView>,
-    ) -> Result<&'v wgpu::TextureView, ViewerError>
+    ) -> Result<(&'v wgpu::TextureView, bool), ViewerError>
     where
         'a: 'v,
     {
         Ok(match self {
-            Self::View(view) => view,
+            Self::View(view) => (view, false),
             Self::Drawable(slot) => {
-                acquired.insert(slot.insert(execution.acquire_drawable(context)?).view())
+                let frame = slot.insert(execution.acquire_drawable(context)?);
+                (acquired.insert(frame.view()), frame.surface.is_some())
             }
         })
     }

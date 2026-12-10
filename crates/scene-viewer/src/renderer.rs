@@ -16,6 +16,7 @@ use startup::Resolved;
 mod capture;
 #[cfg(all(test, feature = "test-support"))]
 pub(crate) use capture::ExpectedPending;
+mod encoding;
 mod environment;
 mod execution;
 mod game_screen;
@@ -79,6 +80,8 @@ pub(super) struct Renderer {
     pub(crate) frame_time: std::time::Duration,
     streaming: readiness::Streaming,
     game_screen: game_screen::Frames,
+    first_drawable_capture: Option<readback::Capture>,
+    first_drawable_pending: Option<readback::FirstDrawable>,
 }
 
 enum Resident {
@@ -328,40 +331,29 @@ impl Renderer {
         };
         #[cfg(all(test, feature = "test-support", target_os = "linux"))]
         let mut evidence = None;
-        let image = retained_capture.as_mut().map(|(_, image)| image);
+        let drawable_generation = host
+            .as_deref_mut()
+            .and_then(|host| self.prepare_first_drawable(host, frame.is_some(), shape));
         let (offscreen, settlement) = host
             .as_deref_mut()
             .map_or((None, None), |host| host.offscreen.take());
-        let prepared = (|| {
-            let prepared = self.encode_frame_preparation(
-                view,
-                target::FrameTarget::new(output.as_ref(), &mut drawable),
-                image,
-                game_screen::ScreenWork {
-                    operations: offscreen,
-                    misses,
-                },
-                #[cfg(all(test, feature = "test-support", not(target_os = "linux")))]
-                None,
-                #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-                pre_take
-                    .as_ref()
-                    .map(|pre_take| pre_take.request(&mut evidence)),
-            )?;
+        let prepared = self.encode_prepared(
+            view,
+            target::FrameTarget::new(output.as_ref(), &mut drawable),
+            game_screen::ScreenWork {
+                operations: offscreen,
+                misses,
+            },
+            retained_capture.as_mut().map(|(_, image)| image),
             #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-            if let Some(pre_take) = pre_take.as_ref() {
-                let recorded = evidence.as_ref().ok_or_else(|| {
-                    ViewerError::Driver("paired evidence missing at submit boundary".into())
-                })?;
-                pre_take.validate_roles(recorded)?;
-                drop(prepared);
-                let recorded = evidence
-                    .take()
-                    .expect("validated paired evidence remains present");
-                return Err(paired_preparation::refuse_unverified(recorded));
-            }
-            Ok(prepared)
-        })();
+            pre_take.as_ref(),
+            #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+            &mut evidence,
+        );
+        let native_drawable = frame.as_ref().is_some_and(|frame| frame.surface.is_some())
+            || drawable
+                .as_ref()
+                .is_some_and(|frame| frame.surface.is_some());
         let windowed = self.window.is_some();
         let submitted = prepared.and_then(|prepared| {
             self.execution
@@ -370,6 +362,9 @@ impl Renderer {
         let frame_output = submitted
             .as_ref()
             .map_or(FrameOutput::Presented, |(_, output)| *output);
+        if let (Some(host), Some(generation)) = (host.as_deref_mut(), drawable_generation) {
+            self.settle_first_drawable(host, generation, native_drawable, submitted.as_ref());
+        }
         let ticket = Settlement::finish(settlement, submitted.map(|(ticket, _)| ticket))?;
         self.game_screen.submitted();
         retained::finish_admitted_frame(self, host, view, retained_capture, ticket, frame_output)?;
@@ -411,24 +406,6 @@ impl Renderer {
         })
         .map_err(|reason| {
             ViewerError::Driver(format!("paired output geometry refusal: {reason:?}"))
-        })
-    }
-
-    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-    fn paired_owner_snapshot(
-        presentation: &mut Presentation,
-        claim: Option<paired_preparation::Claim<'_>>,
-        owner_layer_slot: Option<usize>,
-        output: &wgpu::TextureView,
-    ) -> Option<paired_overlay_roles::OwnerSnapshot> {
-        claim.and_then(|_| {
-            let layer_slot = owner_layer_slot.expect("paired claim has an owner layer slot");
-            paired_overlay_roles::OwnerSnapshot::from_live(
-                presentation
-                    .scheduler
-                    .encoding()
-                    .overlay_owner_snapshot(layer_slot, output),
-            )
         })
     }
 
@@ -485,118 +462,6 @@ impl Renderer {
         )
     }
 
-    fn encode_frame_preparation(
-        &mut self,
-        view: &SceneView,
-        target: target::FrameTarget<'_>,
-        retained: Option<&mut capture::Products>,
-        work: game_screen::ScreenWork,
-        #[cfg(all(test, feature = "test-support", not(target_os = "linux")))]
-        checked_finish_deadline: Option<std::time::Instant>,
-        #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-        paired_preparation_request: Option<paired_preparation::Request<'_>>,
-    ) -> Result<worldrunner_render_gpu::submission::PreparedFrame, ViewerError> {
-        #[cfg(all(test, feature = "test-support", not(target_os = "linux")))]
-        reject_checked_finish_depth_fit(
-            self.resident.depth_fitting_enabled(),
-            checked_finish_deadline,
-        )?;
-        let fitted = self.fit_stock_scene(view, retained.as_deref())?;
-        let (device, authority) = (self.context.device(), self.context.submission());
-        #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-        let route = paired_preparation::route_parts(paired_preparation_request.as_ref());
-        #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-        let provisional = std::cell::Cell::new(None);
-        let encode = |encoder: &mut wgpu::CommandEncoder,
-                      publications: &mut worldrunner_render_gpu::submission::Publications|
-         -> Result<(), ViewerError> {
-            let _ = &publications;
-            #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-            let mut native_trace = None;
-            if !fitted {
-                self.presentation
-                    .scheduler
-                    .begin_timing(self.streaming.captures.next_frame())
-                    .map_err(|error| ViewerError::Gpu(error.to_string()))?;
-                let render = |encoder: &mut wgpu::CommandEncoder,
-                              #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-                              admission: Option<
-                    &paired_preparation::OriginalAdmission<'_>,
-                >| {
-                    self.game_screen.render(
-                        &mut self.resident,
-                        game_screen::ScreenScene {
-                            context: &self.context,
-                            view,
-                            targets: &self.presentation.targets,
-                        },
-                        encoder,
-                        self.presentation.scheduler.encoding(),
-                        work,
-                        #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-                        game_screen::PairedChecks {
-                            admission,
-                            route: route.screen_route,
-                        },
-                    )
-                };
-                #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-                {
-                    native_trace = paired_preparation::render_screen(
-                        route.claim,
-                        encoder,
-                        publications,
-                        authority,
-                        route.admission,
-                        render,
-                    )?;
-                }
-                #[cfg(not(all(test, feature = "test-support", target_os = "linux")))]
-                render(encoder)?;
-            }
-            let mut drawable = None;
-            let output = target.view(&mut self.execution, &self.context, &mut drawable)?;
-            #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-            let owner_snapshot = Self::paired_owner_snapshot(
-                &mut self.presentation,
-                route.claim,
-                route.owner_layer_slot,
-                output,
-            );
-            let capture = capture::Encoding {
-                device,
-                resident: &self.resident,
-                presentation: &self.presentation,
-            };
-            #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-            if let Some(claim) = route.claim {
-                let recorded = claim.encode_output(
-                    (encoder, publications),
-                    output,
-                    retained,
-                    native_trace,
-                    owner_snapshot,
-                    &capture,
-                )?;
-                provisional.set(Some(recorded));
-                return Ok(());
-            }
-            self.presentation.present(encoder, output)?;
-            capture.encode(encoder, output, retained, fitted)
-        };
-        prepare_encoded_frame(
-            device,
-            authority,
-            encode,
-            #[cfg(all(test, feature = "test-support", not(target_os = "linux")))]
-            checked_finish_deadline,
-            #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-            paired_preparation_request,
-            #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-            &provisional,
-        )
-    }
-
     fn prepare_admitted_scene(
         &mut self,
         view: &SceneView,
@@ -638,54 +503,6 @@ impl Renderer {
         self.presentation.scheduler.set_frame_time(self.frame_time);
         Ok(())
     }
-}
-
-#[cfg(all(test, feature = "test-support", not(target_os = "linux")))]
-fn reject_checked_finish_depth_fit(
-    depth_fitting_enabled: bool,
-    deadline: Option<std::time::Instant>,
-) -> Result<(), ViewerError> {
-    if deadline.is_some() && depth_fitting_enabled {
-        Err(ViewerError::UnsupportedScene(
-            "paired finish with depth fitting",
-        ))
-    } else {
-        Ok(())
-    }
-}
-
-fn prepare_encoded_frame(
-    device: &wgpu::Device,
-    authority: &worldrunner_render_gpu::submission::SubmissionAuthority,
-    encode: impl FnOnce(
-        &mut wgpu::CommandEncoder,
-        &mut worldrunner_render_gpu::submission::Publications,
-    ) -> Result<(), ViewerError>,
-    #[cfg(all(test, feature = "test-support", not(target_os = "linux")))]
-    checked_finish_deadline: Option<std::time::Instant>,
-    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-    paired_preparation_request: Option<paired_preparation::Request<'_>>,
-    #[cfg(all(test, feature = "test-support", target_os = "linux"))] provisional: &std::cell::Cell<
-        Option<paired_preparation::Recorded>,
-    >,
-) -> Result<worldrunner_render_gpu::submission::PreparedFrame, ViewerError> {
-    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-    if let Some(mut request) = paired_preparation_request {
-        return paired_preparation::checked_prepare(
-            device,
-            authority,
-            &mut request,
-            provisional,
-            encode,
-        );
-    }
-    #[cfg(all(test, feature = "test-support", not(target_os = "linux")))]
-    if let Some(deadline) = checked_finish_deadline {
-        return paired_finish::checked_prepare(device, authority, deadline, encode);
-    }
-    authority
-        .prepare(device, encode)
-        .map_err(|error| ViewerError::Gpu(error.to_string()))
 }
 
 fn required_features(scene: &RenderScene) -> wgpu::Features {

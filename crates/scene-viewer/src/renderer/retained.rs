@@ -134,6 +134,106 @@ fn apply_edit(
 }
 
 impl Renderer {
+    /// The requested generation when it is the published selected generation and no first
+    /// readback or terminal event exists for it yet.
+    pub(super) fn first_drawable_for_frame(&self, host: &RetainedHost) -> Option<u64> {
+        host.first_drawable_generation.filter(|generation| {
+            *generation == host.readiness.published
+                && self.first_drawable_pending.is_none()
+                && host.first_drawable_events.is_empty()
+        })
+    }
+
+    /// Arms the first-drawable capture for the selected generation, returning it when the frame's
+    /// output shape can be copied out of. Otherwise the generation fails once.
+    pub(super) fn prepare_first_drawable(
+        &mut self,
+        host: &mut RetainedHost,
+        offscreen: bool,
+        shape: super::execution::OutputShape,
+    ) -> Option<u64> {
+        use crate::FirstPresentedDrawableFailure;
+        let generation = self.first_drawable_for_frame(host)?;
+        if offscreen {
+            self.fail_first_drawable(host, FirstPresentedDrawableFailure::Offscreen);
+            return None;
+        }
+        if let Ok(capture) = super::readback::Capture::for_output(self.context.device(), shape) {
+            self.first_drawable_capture = Some(capture);
+            return Some(generation);
+        }
+        self.fail_first_drawable(host, FirstPresentedDrawableFailure::UnsupportedTexture);
+        None
+    }
+
+    pub(super) fn settle_first_drawable(
+        &mut self,
+        host: &mut RetainedHost,
+        generation: u64,
+        native: bool,
+        submitted: Result<
+            &(
+                worldrunner_render_gpu::flight::CompletionTicket,
+                FrameOutput,
+            ),
+            &ViewerError,
+        >,
+    ) {
+        use crate::FirstPresentedDrawableFailure;
+        let capture = self
+            .first_drawable_capture
+            .take()
+            .expect("prepared first drawable");
+        match submitted {
+            Ok((ticket, FrameOutput::Presented)) if native => {
+                self.first_drawable_pending = Some(super::readback::FirstDrawable {
+                    generation,
+                    frame: self.streaming.captures.next_frame(),
+                    submitted: ticket.submitted().clone(),
+                    capture,
+                    mapping_started: false,
+                });
+            }
+            Ok(_) => Self::first_drawable_failure(
+                host,
+                generation,
+                FirstPresentedDrawableFailure::Offscreen,
+            ),
+            Err(_) => Self::first_drawable_failure(
+                host,
+                generation,
+                FirstPresentedDrawableFailure::Submission,
+            ),
+        }
+    }
+
+    pub(super) fn fail_first_drawable(
+        &mut self,
+        host: &mut RetainedHost,
+        failure: crate::FirstPresentedDrawableFailure,
+    ) {
+        if let Some(generation) = host.first_drawable_generation {
+            Self::first_drawable_failure(host, generation, failure);
+        }
+        self.first_drawable_capture = None;
+    }
+
+    fn first_drawable_failure(
+        host: &mut RetainedHost,
+        generation: u64,
+        failure: crate::FirstPresentedDrawableFailure,
+    ) {
+        if !host.first_drawable_events.iter().any(|event| {
+            matches!(event, crate::RetainedEvent::FirstPresentedDrawable { generation: queued, .. } if *queued == generation)
+        }) {
+            host.first_drawable_events
+                .push_back(crate::RetainedEvent::FirstPresentedDrawable {
+                    generation,
+                    outcome: crate::FirstPresentedDrawableOutcome::Failed(failure),
+                });
+        }
+    }
+
     pub(crate) fn temporal_history_reset(&self) -> crate::TemporalHistoryReset {
         self.streaming.temporal_history_reset
     }
@@ -194,6 +294,101 @@ impl Renderer {
         let carried = std::mem::take(&mut self.streaming.carried);
         carried.applied(self.resident.scene_mut().take_statistics())
     }
+    /// Advances the pending first-drawable readback: once the lane submitted the frame its
+    /// pixels map, then complete or fail once. Returns whether a readback still needs polling.
+    fn collect_first_drawable(&mut self, host: &mut RetainedHost) -> bool {
+        self.settle_drawable_if_device_lost(host);
+        let Some(mut pending) = self.first_drawable_pending.take() else {
+            return false;
+        };
+        if !pending.submitted.is_submitted() {
+            self.first_drawable_pending = Some(pending);
+            return true;
+        }
+        if !pending.mapping_started && !Self::start_first_drawable_mapping(host, &mut pending) {
+            return false;
+        }
+        self.read_first_drawable(host, pending)
+    }
+
+    /// Settles pending readback before desktop error handling can close the session.
+    pub(crate) fn settle_drawable_if_device_lost(&mut self, host: &mut RetainedHost) {
+        use crate::FirstPresentedDrawableFailure;
+        if self.first_drawable_pending.is_none() || self.context.submission().check_device().is_ok()
+        {
+            return;
+        }
+        let Some(pending) = self.first_drawable_pending.take() else {
+            return;
+        };
+        // A terminal acknowledgement can also contain a failed submission. Once it is
+        // terminal, reading the index cannot wait for the submission lane.
+        let handed_off = pending.submitted.is_submitted() && pending.submitted.index().is_ok();
+        let failure = if handed_off {
+            FirstPresentedDrawableFailure::Mapping
+        } else {
+            FirstPresentedDrawableFailure::Submission
+        };
+        Self::first_drawable_failure(host, pending.generation, failure);
+    }
+
+    /// Completes or fails a pending readback whose mapping has begun, returning whether it
+    /// still needs polling.
+    fn read_first_drawable(
+        &mut self,
+        host: &mut RetainedHost,
+        mut pending: super::readback::FirstDrawable,
+    ) -> bool {
+        let generation = pending.generation;
+        let frame = pending.frame;
+        match pending.capture.try_read() {
+            Ok(Some(image)) => {
+                host.first_drawable_events.push_back(
+                    crate::RetainedEvent::FirstPresentedDrawable {
+                        generation,
+                        outcome: crate::FirstPresentedDrawableOutcome::Completed { frame, image },
+                    },
+                );
+            }
+            Ok(None) => {
+                self.first_drawable_pending = Some(pending);
+                return true;
+            }
+            Err(_) => Self::first_drawable_failure(
+                host,
+                generation,
+                crate::FirstPresentedDrawableFailure::Mapping,
+            ),
+        }
+        false
+    }
+
+    /// Marks the readback submitted or failed once the lane has submitted the frame and its
+    /// pixels can begin mapping. Returns whether the mapping may read now.
+    fn start_first_drawable_mapping(
+        host: &mut RetainedHost,
+        pending: &mut super::readback::FirstDrawable,
+    ) -> bool {
+        use crate::FirstPresentedDrawableFailure;
+        if pending.submitted.index().is_err() {
+            Self::first_drawable_failure(
+                host,
+                pending.generation,
+                FirstPresentedDrawableFailure::Submission,
+            );
+            return false;
+        }
+        if pending.capture.begin().is_err() {
+            Self::first_drawable_failure(
+                host,
+                pending.generation,
+                FirstPresentedDrawableFailure::Mapping,
+            );
+            return false;
+        }
+        pending.mapping_started = true;
+        true
+    }
 
     /// The frame's statistics without consuming anything.
     pub(crate) fn scene_statistics(&mut self) -> worldrunner_render_scene::draw::SceneStatistics {
@@ -211,10 +406,11 @@ impl Renderer {
         self.streaming
             .collect(self.context.submission().completed_serial());
         self.streaming.captures.collect(host)?;
+        let drawable_pending = self.collect_first_drawable(host);
         self.resident
             .scene_mut()
             .collect_ui_streams(self.context.submission());
-        Ok(self.streaming.captures.is_pending())
+        Ok(self.streaming.captures.is_pending() || drawable_pending)
     }
 
     pub(super) fn reject_offscreen_depth_fitting(

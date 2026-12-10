@@ -312,3 +312,13 @@ fn assert_pending_captures(host: &mut RetainedHost) {
         Err(CaptureRequestError::UnknownGeneration { generation: 4 })
     );
 }
+
+#[test]
+fn first_drawable_admits_an_exact_pending_scene_replacement() {
+    let mut host = RetainedHost::new(crate::tests::scene(false), crate::tests::options()).unwrap();
+    host.apply(RetainedUpdate::ReplaceScene(Box::new(replacement())))
+        .unwrap();
+    assert_eq!(host.accepted_generation(), 1);
+    assert_eq!(host.ready_generation(), 0);
+    host.request_first_presented_drawable(1).unwrap();
+}

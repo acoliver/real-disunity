@@ -212,6 +212,7 @@ fn present_retained(renderer: &mut Renderer, host: &mut crate::RetainedHost) {
 
 mod budget;
 mod capture;
+mod drawable_shutdown;
 mod recovery;
 mod sdsm;
 mod shared;
@@ -338,6 +339,10 @@ fn actual_resize_recovery_and_pending_submission_cleanup_preserve_presentation()
     streaming::streaming_present(&event_loop, &window);
     capture::retained_capture_present(&event_loop, &window);
     capture::retained_page_capture_present(&event_loop, &window);
+    capture::first_drawable_is_bound_to_queued_generation(&event_loop, &window);
+    drawable_shutdown::shutdown_with_first_drawable_in_flight(&event_loop, &window);
+    drawable_shutdown::first_drawable_completes_on_idle_poll(&event_loop, &window);
+    drawable_shutdown::first_drawable_reports_device_loss_after_handoff(&event_loop, &window);
     sdsm::retained_depth_fitting(&event_loop, &window);
     teardown::assert_pending_submission_cleanup(
         pollster::block_on(Renderer::new(

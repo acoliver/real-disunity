@@ -77,7 +77,7 @@ pub(crate) struct Readiness {
     pub ready: u64,
     pub published: u64,
     pub metadata: SceneReadiness,
-    pub(super) replacement_events: VecDeque<RetainedEvent>,
+    pub(crate) replacement_events: VecDeque<RetainedEvent>,
     pub(crate) overlay: Option<Arc<worldrunner_render_scene::simulation::UiOverlay>>,
     pub page_wait: bool,
     pub geometry_wait: bool,

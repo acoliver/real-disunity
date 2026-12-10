@@ -213,10 +213,18 @@ impl<'a> Session<'a> {
     }
 
     fn take_notification(&mut self) -> Option<RetainedEvent> {
-        self.host
-            .captures
-            .take_event()
-            .or_else(|| self.host.take_replacement_event())
+        let event = self
+            .host
+            .first_drawable_events
+            .pop_front()
+            .or_else(|| self.host.captures.take_event())
+            .or_else(|| self.host.take_replacement_event());
+        if let Some(RetainedEvent::FirstPresentedDrawable { generation, .. }) = &event
+            && self.host.first_drawable_generation == Some(*generation)
+        {
+            self.host.first_drawable_generation = None;
+        }
+        event
     }
 
     fn notifications(&mut self) -> Result<(), ViewerError> {
@@ -323,6 +331,18 @@ impl Content for Session<'_> {
         self.host.audio.shutdown();
         self.host.work.shutdown();
         self.host.captures.cancel();
+        if self.host.first_drawable_events.is_empty()
+            && let Some(generation) = self.host.first_drawable_generation
+        {
+            self.host
+                .first_drawable_events
+                .push_back(RetainedEvent::FirstPresentedDrawable {
+                    generation,
+                    outcome: crate::FirstPresentedDrawableOutcome::Failed(
+                        crate::FirstPresentedDrawableFailure::Shutdown,
+                    ),
+                });
+        }
         self.host.cancel_preparations();
         self.notifications()?;
         let result = self.notify(&RetainedEvent::Shutdown);

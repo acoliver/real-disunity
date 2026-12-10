@@ -780,12 +780,12 @@ fn a_flush_the_player_submitted_marks_the_offered_screen_as_written() {
     );
 
     gpu.set_screen(Some([16, 8]));
-    let (writer, _) = gpu
+    let frame = gpu
         .offscreen
         .borrow_mut()
         .frame((&snapshot).into(), &host, Settling::Wait, &[])
         .unwrap();
-    assert!(writer.is_some());
+    assert!(frame.built.is_some());
     let resized = gpu.game_screen().expect("the frame allocated a new screen");
     assert_eq!(
         (resized.texture().width(), resized.texture().height()),

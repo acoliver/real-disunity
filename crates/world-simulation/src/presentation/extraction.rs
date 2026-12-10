@@ -144,6 +144,36 @@ impl<'a> ScreenCamera<'a> {
 /// The enabled camera on an active object that draws to the screen. A camera that clears beats
 /// one that keeps the lower camera's output; then highest depth wins, with ties in component order.
 fn selected_camera(world: &World) -> Result<Option<SelectedCamera<'_>>, WorldError> {
+    let cache = *world.camera_selection_cache.borrow();
+    if let Some((cursor, selected)) = cache
+        && let crate::FeedChanges::Changes {
+            cursor: current,
+            batch,
+        } = world.feed_changes_since(cursor, crate::ChangeChannels::CAMERA)
+        && batch.is_empty()
+    {
+        *world.camera_selection_cache.borrow_mut() = Some((current, selected));
+        if let Some(handle) = selected {
+            if let Ok(component) = world.component(handle)
+                && let ComponentDesc::Camera(camera) = &component.desc
+            {
+                return Ok(Some(SelectedCamera { component, camera }));
+            }
+        } else {
+            return Ok(None);
+        }
+    }
+    let selected = scan_selected_camera(world)?;
+    *world.camera_selection_cache.borrow_mut() = Some((
+        world.feed_cursor(),
+        selected.map(|selected| selected.component.handle),
+    ));
+    Ok(selected)
+}
+
+pub(super) fn scan_selected_camera(
+    world: &World,
+) -> Result<Option<SelectedCamera<'_>>, WorldError> {
     #[cfg(all(test, feature = "ui"))]
     CAMERA_SCANS.set(CAMERA_SCANS.get() + 1);
     let mut selected: Option<SelectedCamera<'_>> = None;

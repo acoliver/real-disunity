@@ -26,6 +26,16 @@ fn assert_views(lines: &[String], textures: &[worldrunner_render_program::ids::T
     }
 }
 
+/// The prefix every admitted raster detail row carries: the frame, stage, occurrence and the
+/// fail-closed origin attribution, so a reader can join any row to its record without guessing
+/// from stage and occurrence.
+fn assert_origin_prefix(line: &str) {
+    assert!(
+        line.contains("frame 41 admitted raster stage=offscreen list occurrence=0 original-record=1 source-id-trust=known-stage+occurrence"),
+        "{line}"
+    );
+}
+
 fn assert_checked_draws(lines: &[String]) {
     let draws: Vec<_> = lines
         .iter()
@@ -33,10 +43,18 @@ fn assert_checked_draws(lines: &[String]) {
         .collect();
     assert_eq!(draws.len(), 4, "{lines:?}");
     for line in &draws {
+        assert_origin_prefix(line);
         assert!(line.contains("geometry=indexed"), "{line}");
         assert!(line.contains("elements=0..6"), "{line}");
         assert!(line.contains("instances=0..1"), "{line}");
         assert!(line.contains("blend="), "{line}");
+    }
+    for (index, slot) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+        let keyed = draws
+            .iter()
+            .find(|line| line.contains(&format!("kind=draw draw={index} slot={slot}")))
+            .unwrap_or_else(|| panic!("no draw row for draw={index} slot={slot}: {draws:?}"));
+        assert_origin_prefix(keyed);
     }
     assert_slot_zero(&draws);
     assert_slot_one(&draws);
@@ -84,21 +102,72 @@ fn assert_attachments(lines: &[String]) {
         .filter(|line| line.contains("kind=attachment"))
         .collect();
     assert_eq!(attachments.len(), 2, "{lines:?}");
-    assert!(attachments.iter().all(|line| line.contains("load=Load")
-        && line.contains("store=Store")
-        && line.contains("resolve=none")));
+    for (slot, line) in attachments.iter().enumerate() {
+        assert_origin_prefix(line);
+        assert!(
+            line.contains(&format!("kind=attachment slot={slot}")),
+            "{line}"
+        );
+        assert!(
+            line.contains("load=Load")
+                && line.contains("store=Store")
+                && line.contains("resolve=none")
+        );
+    }
+}
+
+/// The detail-row prefix the production code must build: the frame, stage, occurrence and the
+/// fail-closed origin attribution every detail row must carry. Written independently of the
+/// formatter so a wrong borrow of another record fails here.
+fn detail_prefix(
+    frame: u64,
+    stage: &'static str,
+    occurrence: u32,
+    context: &OriginContext,
+) -> String {
+    let origin = super::original_record(
+        worldrunner_render_post::StageId::new(stage, 0),
+        occurrence,
+        &context.ordinals,
+    )
+    .map_or_else(
+        || "unknown (not proven)".to_owned(),
+        |index| index.to_string(),
+    );
+    let trusted = super::original_record(
+        worldrunner_render_post::StageId::new(stage, 0),
+        occurrence,
+        &context.ordinals,
+    )
+    .is_some();
+    format!(
+        "frame {frame} admitted raster stage={stage} occurrence={occurrence} original-record={origin} source-id-trust={}",
+        if trusted {
+            "known-stage+occurrence"
+        } else {
+            "untrusted"
+        }
+    )
 }
 
 #[test]
 fn attachment_effects_stay_separate_and_fullscreen_draw_state_is_unavailable() {
+    let context = OriginContext {
+        frame: 12,
+        ordinals: vec![4],
+    };
     let clear = super::attachment_detail(
-        12,
-        "offscreen list",
+        &context,
+        worldrunner_render_post::StageId::new("offscreen list", 0),
         0,
         1,
         worldrunner_render_post::AttachmentLoad::ClearColor(wgpu::Color::BLACK),
         wgpu::StoreOp::Store,
         true,
+    );
+    assert!(
+        clear.starts_with(&detail_prefix(12, "offscreen list", 0, &context)),
+        "{clear}"
     );
     assert!(clear.contains("kind=attachment slot=1"), "{clear}");
     assert!(
@@ -111,7 +180,15 @@ fn attachment_effects_stay_separate_and_fullscreen_draw_state_is_unavailable() {
         "attachment effects are not draw eligibility"
     );
 
-    let fullscreen = super::fullscreen_detail(12, "offscreen list", 0);
+    let fullscreen = super::fullscreen_detail(
+        &context,
+        worldrunner_render_post::StageId::new("offscreen list", 0),
+        0,
+    );
+    assert!(
+        fullscreen.starts_with(&detail_prefix(12, "offscreen list", 0, &context)),
+        "{fullscreen}"
+    );
     assert!(fullscreen.contains("kind=fullscreen"), "{fullscreen}");
     assert!(fullscreen.contains("draw=unavailable"), "{fullscreen}");
     assert!(fullscreen.contains("geometry=unavailable"), "{fullscreen}");
@@ -120,6 +197,84 @@ fn attachment_effects_stay_separate_and_fullscreen_draw_state_is_unavailable() {
         "{fullscreen}"
     );
     assert!(fullscreen.contains("blend=unavailable"), "{fullscreen}");
+}
+
+#[test]
+fn untrusted_origin_rows_stay_untrusted_and_absent_targets_report_unavailable() {
+    let context = OriginContext {
+        frame: 12,
+        ordinals: vec![],
+    };
+    let fullscreen = super::fullscreen_detail(
+        &context,
+        worldrunner_render_post::StageId::new("offscreen camera", 0),
+        0,
+    );
+    assert!(
+        fullscreen.contains("original-record=unknown (not proven) source-id-trust=untrusted"),
+        "{fullscreen}"
+    );
+
+    // A checked target state that exists makes eligibility real: an empty mask with a nonempty
+    // range is false, never unavailable, and the exact blend still prints.
+    let draw = super::draw_detail(
+        &context,
+        worldrunner_render_post::StageId::new("offscreen camera", 0),
+        0,
+        0,
+        0,
+        (true, 0..6, 0..1),
+        &Some((wgpu::ColorWrites::empty(), Some(wgpu::BlendState::REPLACE))),
+    );
+    assert!(
+        draw.contains("write-eligible=false")
+            && draw.contains("write-mask=empty")
+            && draw.contains("blend=explicit BlendState {"),
+        "{draw}"
+    );
+    // An absent target state leaves eligibility unresolved and says so on every field.
+    let absent = super::draw_detail(
+        &context,
+        worldrunner_render_post::StageId::new("offscreen camera", 0),
+        0,
+        0,
+        0,
+        (true, 0..6, 0..1),
+        &None,
+    );
+    assert!(
+        absent.contains("write-eligible=unavailable")
+            && absent.contains("write-mask=unavailable")
+            && absent.contains("blend=unavailable"),
+        "{absent}"
+    );
+    // The negative origin case: a nonzero stage level and an empty ordinal map leave the row
+    // untrusted while the target state itself stays unavailable.
+    let untrusted = super::row_prefix(
+        12,
+        worldrunner_render_post::StageId::new("offscreen camera", 1),
+        0,
+        &context,
+    );
+    assert_eq!(
+        untrusted,
+        "frame 12 admitted raster stage=offscreen camera occurrence=0 original-record=unknown (not proven) source-id-trust=untrusted",
+        "{untrusted}"
+    );
+    // Keep the ranges and slot even when the geometry is empty and the state absent.
+    let empty_range_absent = super::draw_detail(
+        &context,
+        worldrunner_render_post::StageId::new("offscreen camera", 0),
+        0,
+        1,
+        1,
+        (true, 0..0, 0..1),
+        &None,
+    );
+    assert!(
+        empty_range_absent.contains("kind=draw draw=1 slot=1 geometry=indexed elements=0..0 instances=0..1 write-eligible=unavailable write-mask=unavailable blend=unavailable"),
+        "{empty_range_absent}"
+    );
 }
 
 #[test]

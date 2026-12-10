@@ -78,8 +78,8 @@ pub(crate) fn report_lines_admitted(
         for (slot, attachment) in pass.colors.iter().enumerate() {
             if let Some(attachment) = attachment {
                 details.push(attachment_detail(
-                    context.frame,
-                    operation.id.stage.name,
+                    context,
+                    operation.id.stage,
                     operation.id.occurrence,
                     slot,
                     attachment.load,
@@ -93,39 +93,25 @@ pub(crate) fn report_lines_admitted(
                 for (index, draw) in draws.iter().enumerate() {
                     let (indexed, elements, instances) = draw.geometry_ranges();
                     for (slot, target) in draw.color_target_states().enumerate() {
-                        let (state, eligible) = target.map_or_else(
-                            || ("unavailable".to_owned(), false),
-                            |(mask, blend)| {
-                                (
-                                    format!(
-                                        "write-mask={} blend={}",
-                                        color_mask(mask),
-                                        blend.map_or_else(
-                                            || "disabled".to_owned(),
-                                            |blend| format!("explicit {blend:?}")
-                                        ),
-                                    ),
-                                    !mask.is_empty()
-                                        && elements.start < elements.end
-                                        && instances.start < instances.end,
-                                )
-                            },
-                        );
-                        details.push(format!(
-                            "frame {} admitted raster stage={} occurrence={} kind=draw draw={index} slot={slot} geometry={} elements={elements:?} instances={instances:?} write-eligible={eligible} {state}",
-                            context.frame,
-                            operation.id.stage.name,
+                        details.push(draw_detail(
+                            context,
+                            operation.id.stage,
                             operation.id.occurrence,
-                            if indexed { "indexed" } else { "generated" },
+                            index,
+                            slot,
+                            (indexed, elements.clone(), instances.clone()),
+                            &target,
                         ));
                     }
                 }
             }
-            TypedWork::Fullscreen { .. } => details.push(fullscreen_detail(
-                context.frame,
-                operation.id.stage.name,
-                operation.id.occurrence,
-            )),
+            TypedWork::Fullscreen { .. } => {
+                details.push(fullscreen_detail(
+                    context,
+                    operation.id.stage,
+                    operation.id.occurrence,
+                ));
+            }
             _ => {}
         }
         let mut colors = Vec::new();
@@ -156,9 +142,34 @@ pub(crate) fn report_lines_admitted(
     lines
 }
 
-fn attachment_detail(
+/// The shared row prefix every admitted raster row carries: the frame, stage, occurrence and the
+/// fail-closed origin attribution. Every row is built from this one formatter, so a detail row
+/// cannot borrow another record's attribution.
+pub(super) fn row_prefix(
     frame: u64,
-    stage: &str,
+    stage: StageId,
+    occurrence: u32,
+    context: &OriginContext,
+) -> String {
+    let origin = original_record(stage, occurrence, &context.ordinals).map_or_else(
+        || "unknown (not proven)".to_owned(),
+        |index| index.to_string(),
+    );
+    let trusted = original_record(stage, occurrence, &context.ordinals).is_some();
+    format!(
+        "frame {frame} admitted raster stage={} occurrence={occurrence} original-record={origin} source-id-trust={}",
+        stage.name,
+        if trusted {
+            "known-stage+occurrence"
+        } else {
+            "untrusted"
+        }
+    )
+}
+
+fn attachment_detail(
+    context: &OriginContext,
+    stage: StageId,
     occurrence: u32,
     slot: usize,
     load: worldrunner_render_post::AttachmentLoad,
@@ -166,14 +177,57 @@ fn attachment_detail(
     has_resolve: bool,
 ) -> String {
     format!(
-        "frame {frame} admitted raster stage={stage} occurrence={occurrence} kind=attachment slot={slot} load={load:?} store={store:?} resolve={}",
+        "{} kind=attachment slot={slot} load={load:?} store={store:?} resolve={}",
+        row_prefix(context.frame, stage, occurrence, context),
         if has_resolve { "present" } else { "none" },
     )
 }
 
-fn fullscreen_detail(frame: u64, stage: &str, occurrence: u32) -> String {
+/// One checked draw's slot detail. An absent target state leaves eligibility unresolved, so it
+/// prints unavailable rather than false; only a checked empty mask or empty range is ineligible.
+fn draw_detail(
+    context: &OriginContext,
+    stage: StageId,
+    occurrence: u32,
+    draw: usize,
+    slot: usize,
+    geometry: (bool, std::ops::Range<u32>, std::ops::Range<u32>),
+    target: &Option<(wgpu::ColorWrites, Option<wgpu::BlendState>)>,
+) -> String {
+    let (indexed, elements, instances) = geometry;
+    let (eligible, state): (String, String) = match target {
+        None => (
+            "unavailable".to_owned(),
+            "write-mask=unavailable blend=unavailable".to_owned(),
+        ),
+        Some((mask, blend)) => (
+            if !mask.is_empty() && elements.start < elements.end && instances.start < instances.end
+            {
+                "true".to_owned()
+            } else {
+                "false".to_owned()
+            },
+            format!(
+                "write-mask={} blend={}",
+                color_mask(*mask),
+                blend.map_or_else(
+                    || "disabled".to_owned(),
+                    |blend| format!("explicit {blend:?}")
+                ),
+            ),
+        ),
+    };
     format!(
-        "frame {frame} admitted raster stage={stage} occurrence={occurrence} kind=fullscreen draw=unavailable geometry=unavailable write-mask=unavailable blend=unavailable",
+        "{} kind=draw draw={draw} slot={slot} geometry={} elements={elements:?} instances={instances:?} write-eligible={eligible} {state}",
+        row_prefix(context.frame, stage, occurrence, context),
+        if indexed { "indexed" } else { "generated" },
+    )
+}
+
+fn fullscreen_detail(context: &OriginContext, stage: StageId, occurrence: u32) -> String {
+    format!(
+        "{} kind=fullscreen draw=unavailable geometry=unavailable write-mask=unavailable blend=unavailable",
+        row_prefix(context.frame, stage, occurrence, context),
     )
 }
 

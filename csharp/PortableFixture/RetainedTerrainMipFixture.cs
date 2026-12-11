@@ -39,7 +39,21 @@ internal sealed class RetainedTerrainMipFixture : MonoBehaviour
 
     private void Update()
     {
-        if (++_updates == 1 || _submitted) return;
+        // The load step advances scripts once before the viewer owns an encoder. The witnesses are
+        // drawn on the first retained frame; the next frame only clears the screen, because the
+        // terminal path verifies clear/copy ancestry and the composed capture is taken before it.
+        ++_updates;
+        if (_updates == 3)
+        {
+            using var terminal = new CommandBuffer { name = "Retained terrain mip terminal clear" };
+            terminal.SetRenderTarget(new RenderTargetIdentifier(BuiltinRenderTextureType.CameraTarget));
+            terminal.ClearRenderTarget(false, true, new Color(1f, 1f, 0f, 1f));
+            var terminalContext = new ScriptableRenderContext();
+            terminalContext.ExecuteCommandBuffer(terminal);
+            terminalContext.Submit();
+            return;
+        }
+        if (_updates == 1 || _submitted) return;
         _submitted = true;
         using var commands = new CommandBuffer { name = "Retained terrain mip continuity" };
         WriteSource(commands, new Color(252f / 255f, 0f, 0f, 1f));

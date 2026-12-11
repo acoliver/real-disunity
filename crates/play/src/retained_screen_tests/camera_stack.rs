@@ -105,7 +105,7 @@ fn terrain_mip_fixture(file: &str) -> (tempfile::TempDir, PathBuf) {
 
 fn run_terrain_mip_fixture(file: &str) -> (Vec<Capture>, Observation) {
     let (stage, request) = terrain_mip_fixture(file);
-    run_stack_fixture(stage, request, false, &[0])
+    run_stack_fixture(stage, request, false, &[0, 1])
 }
 
 #[test]

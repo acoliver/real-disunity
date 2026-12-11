@@ -43,6 +43,7 @@ mod graphics_snapshot_delivery;
 pub mod hierarchy;
 pub mod input;
 pub mod input_axes;
+pub mod input_text;
 pub mod light;
 pub mod mesh_channels;
 pub mod mesh_renderer;
@@ -70,6 +71,8 @@ pub mod shadows;
 pub mod sorting_group;
 pub mod sprites;
 mod store;
+#[cfg(test)]
+mod text_input_tests;
 pub mod text_style;
 #[cfg(test)]
 mod texture_tests;

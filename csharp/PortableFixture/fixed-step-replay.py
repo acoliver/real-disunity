@@ -276,11 +276,12 @@ def _player_environment(binary: Path, libraries: Path, stage: Path, arm: Path, f
         CARGO="/bin/false", CARGO_TARGET_DIR=str(target), DISUNITY_FFI_LIBRARY=str(ffi),
         DOTNET_ROOT=str(dotnet.parent), DOTNET_HOST_PATH=str(dotnet), DOTNET_CLI_HOME=str(sdk_home),
         DOTNET_CLI_TELEMETRY_OPTOUT="1", DOTNET_NOLOGO="1", DOTNET_PerfMapEnabled="0",
-        NUGET_PACKAGES="/home/acoliver/.nuget/packages", VK_DRIVER_FILES=str(icd),
+        VK_DRIVER_FILES=str(icd),
         WGPU_BACKEND="vulkan", XDG_RUNTIME_DIR=str(runtime), TMPDIR=str(temporary),
         DOTNET_CLI_USE_MSBUILD_SERVER="0", MSBUILDDISABLENODEREUSE="1", UseSharedCompilation="false",
         FIXED_REPLAY_EXPECT_FIXED="1" if fixed else "0", FIXED_REPLAY_DELAY_MS=str(delay),
     )
+    env.update(_offline_restore(sdk_home))
     return env
 
 
@@ -349,13 +350,19 @@ def _has_sdk_first_use_sentinel(sdk_home: Path) -> bool:
     return state.is_dir() and any(state.glob("*.dotnetFirstUseSentinel"))
 
 
+def _offline_restore(sdk_home: Path) -> dict[str, str]:
+    output = sdk_home.parent.parent
+    return {"NUGET_PACKAGES": str(output / "packages"),
+            "RestoreSources": str(output / "offline-feed"), "NuGetAudit": "false"}
+
+
 def _sdk_environment(sdk_home: Path, temporary: Path, dotnet: Path) -> dict[str, str]:
     return {
         "HOME": str(sdk_home), "TMPDIR": str(temporary),
         "DOTNET_CLI_HOME": str(sdk_home),
         "PATH": f"{dotnet.parent}:/usr/local/bin:/usr/bin:/bin",
         "DOTNET_ROOT": str(dotnet.parent), "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
-        "DOTNET_NOLOGO": "1", "NUGET_PACKAGES": "/home/acoliver/.nuget/packages",
+        "DOTNET_NOLOGO": "1", **_offline_restore(sdk_home),
     }
 
 
@@ -383,7 +390,7 @@ def prepare_sdk_homes(output: Path, dotnet: Path) -> None:
 
 def validate_sdk_homes(output: Path) -> None:
     homes = [_sdk_home(output, name) for name in SDK_HOME_NAMES]
-    if len(set(homes)) != len(SDK_HOME_NAMES):
+    if any(home.is_symlink() for home in homes) or len({home.resolve() for home in homes}) != len(homes):
         raise ValueError("each replay lane requires a distinct private SDK home")
     missing = [str(home) for home in homes if not _has_sdk_first_use_sentinel(home)]
     if missing:
@@ -412,7 +419,7 @@ def build_fixture(fixture_source: Path, engine_reference: Path, output: Path,
         f"-p:BaseIntermediateOutputPath={intermediates}/",
         f"-p:MSBuildProjectExtensionsPath={intermediates}/",
         f"-p:BaseOutputPath={output / 'fixture-build/bin'}/",
-        "-p:RestorePackagesPath=/home/acoliver/.nuget/packages", "-o", str(output),
+        "-o", str(output),
     ]
     temporary = project.parent / "tmp"
     temporary.mkdir(mode=0o700)

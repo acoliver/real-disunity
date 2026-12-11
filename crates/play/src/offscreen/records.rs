@@ -226,7 +226,7 @@ impl Mapper<'_> {
     /// Notes where a pixel read sits and brings its render texture into the frame, so it exists
     /// when the read is made. A texture of integers or one the snapshot lacks is refused here.
     fn pixel_read(&mut self, work: usize, wanted: Wanted) {
-        let refusal = match self.snapshot.render_textures.get(&wanted.texture) {
+        let refusal = match self.textures.render.get(wanted.texture) {
             None => Some(pixels::REFUSED_NO_TEXTURE),
             Some(texture) if pixels::is_integer_format(texture.format) => {
                 Some(pixels::REFUSED_INTEGER)

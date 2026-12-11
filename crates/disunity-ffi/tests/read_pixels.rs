@@ -105,7 +105,7 @@ fn a_request_returns_an_id_and_is_taken_with_its_detail() {
 
     let texture_id = RenderTextureId::from_bits(texture);
     assert_eq!(
-        snapshot(world).work,
+        snapshot(world).work.as_slice(),
         [
             OffscreenWork::ReadPixels {
                 request: first,

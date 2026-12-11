@@ -47,7 +47,7 @@ fn blit(world: u64, target: u64, pass: i32) {
 fn query(world: u64) -> u32 {
     let mut length = u32::MAX;
     unsafe {
-        let result = disunity_graphics_snapshot(world, std::ptr::null_mut(), 0, &mut length);
+        let result = disunity_graphics_snapshot(world, 0, std::ptr::null_mut(), 0, &mut length);
         assert_eq!(result.code, 0);
     }
     length
@@ -57,7 +57,7 @@ fn copy(world: u64, capacity: u32) -> (DisunityResult, Vec<u8>, u32) {
     let mut bytes = vec![0_u8; capacity as usize];
     let mut length = u32::MAX;
     let result =
-        unsafe { disunity_graphics_snapshot(world, bytes.as_mut_ptr(), capacity, &mut length) };
+        unsafe { disunity_graphics_snapshot(world, 0, bytes.as_mut_ptr(), capacity, &mut length) };
     (result, bytes, length)
 }
 
@@ -261,15 +261,16 @@ fn bad_arguments_are_refused_and_drain_nothing() {
     let mut length = 0;
     unsafe {
         assert_ne!(
-            disunity_graphics_snapshot(world, std::ptr::null_mut(), 0, std::ptr::null_mut()).code,
+            disunity_graphics_snapshot(world, 0, std::ptr::null_mut(), 0, std::ptr::null_mut())
+                .code,
             0
         );
         assert_ne!(
-            disunity_graphics_snapshot(world, std::ptr::null_mut(), 8, &mut length).code,
+            disunity_graphics_snapshot(world, 0, std::ptr::null_mut(), 8, &mut length).code,
             0
         );
         assert_ne!(
-            disunity_graphics_snapshot(world + 1000, std::ptr::null_mut(), 0, &mut length).code,
+            disunity_graphics_snapshot(world + 1000, 0, std::ptr::null_mut(), 0, &mut length).code,
             0
         );
     }

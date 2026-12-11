@@ -76,7 +76,7 @@ fn growth_replaces_the_handle_and_keeps_old_storage_until_its_copy_completes() {
     let index = submitted.index().unwrap();
     assert!(authority.completed_serial() < submitted.serial());
 
-    let grown = snap.compute_buffers.get_mut(&id).unwrap();
+    let grown = snap.compute_buffers.make_mut().get_mut(&id).unwrap();
     grown.contents.extend(color_bytes(&[SECOND]));
     grown.count *= 2;
     grown.generation += 1;
@@ -117,8 +117,8 @@ fn an_unused_game_buffer_survives_one_gap_but_is_eventually_released() {
     let mut snap = material_snapshot(&mut world, material);
     flush(&mut host, &snap);
     let first = host.game_buffer(id).unwrap();
-    snap.materials.clear();
-    snap.compute_buffers.clear();
+    snap.materials.make_mut().clear();
+    snap.compute_buffers.make_mut().clear();
     flush(&mut host, &snap);
     assert_eq!(host.game_buffer(id), Some(first));
     for _ in 0..3 {

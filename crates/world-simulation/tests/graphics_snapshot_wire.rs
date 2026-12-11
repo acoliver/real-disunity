@@ -354,7 +354,7 @@ fn the_count_of_skinned_renderers_left_out_round_trips() {
 #[test]
 fn floats_keep_their_bits_including_negative_zero_and_nan_payloads() {
     let mut snapshot = full_snapshot();
-    let global = snapshot.global.as_mut().unwrap();
+    let global = snapshot.global.make_mut().as_mut().unwrap();
     // The state the frame replays from holds only what an earlier frame left, and the setters
     // refuse the values this test needs, so it puts them in the copy itself.
     global
@@ -365,7 +365,7 @@ fn floats_keep_their_bits_including_negative_zero_and_nan_payloads() {
         "_Edge".into(),
         [-0.0, f32::INFINITY, f32::NEG_INFINITY, f32::from_bits(1)],
     ));
-    let view = snapshot.cameras.values_mut().next().unwrap();
+    let view = snapshot.cameras.make_mut().values_mut().next().unwrap();
     view.settings.background = [f64::from_bits(0x7FF8_0000_0000_0042), -0.0, 1.0e-300, 0.0];
     let back = decode(&encode(&snapshot).unwrap()).unwrap();
     let global = back.global.as_ref().unwrap();
@@ -416,6 +416,7 @@ fn a_render_texture_sampler_round_trips() {
     };
     snapshot
         .render_textures
+        .make_mut()
         .values_mut()
         .next()
         .unwrap()
@@ -539,7 +540,13 @@ fn an_unknown_work_kind_is_refused_by_name() {
 #[test]
 fn text_that_is_not_utf8_is_refused() {
     let mut snapshot = full_snapshot();
-    snapshot.shaders.values_mut().next().unwrap().name = "AB".into();
+    snapshot
+        .shaders
+        .make_mut()
+        .values_mut()
+        .next()
+        .unwrap()
+        .name = "AB".into();
     let mut bytes = encode(&snapshot).unwrap();
     let at = bytes.windows(2).position(|pair| pair == b"AB").unwrap();
     bytes[at] = 0xFF;

@@ -304,6 +304,7 @@ pub struct ComputeDispatch<'a> {
     pub kernel: u32,
     pub groups: [u32; 3],
     pub bindings: &'a ComputeBindings,
+    pub(super) render_textures: super::render_textures::RenderTextures<'a>,
 }
 
 /// A dispatch ready to record.
@@ -669,6 +670,7 @@ impl ComputeAdapter {
             kernel: index,
             groups,
             bindings,
+            render_textures,
         } = dispatch;
         trace.groups = groups;
         trace.constants = constant_values(bindings);
@@ -691,7 +693,7 @@ impl ComputeAdapter {
         trace.variant = self.supply.describe(shader, index);
         self.shader_decode += started.elapsed();
         let kernel = self.kernel(runtime, id, shader, index)?;
-        trace.pairings = pairings(&kernel, snapshot, bindings);
+        trace.pairings = pairings(&kernel, render_textures, bindings);
         let mut bound = Vec::new();
         let set = values(&bindings.properties);
         for target in &kernel.constants {

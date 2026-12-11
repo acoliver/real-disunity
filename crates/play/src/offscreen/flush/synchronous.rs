@@ -3,6 +3,7 @@
 use std::ops::Range;
 use std::time::Instant;
 
+use crate::offscreen::render_textures::RenderTextures;
 use worldrunner_render_program::unity::offscreen::frame::{OffscreenFrame, Record};
 use worldrunner_world_simulation::graphics::{GraphicsSnapshot, OffscreenWork};
 
@@ -63,6 +64,7 @@ impl OffscreenHost {
             self.runtime.stats()
         });
         let snapshot = work.snapshot;
+        let render_textures = work.render_textures();
         let live_before = self.runtime.live_bytes();
         let started = Instant::now();
         // The render textures a kernel writes need storage binding usage when they are made.
@@ -103,7 +105,7 @@ impl OffscreenHost {
         adapted.report.phases.adapt = started.elapsed();
         let result = match adapted.ui_error.take() {
             Some(error) => Err(OffscreenError::Refused(error).into()),
-            None => self.run(snapshot, &mut adapted),
+            None => self.run(snapshot, render_textures, &mut adapted),
         };
         let error = result.as_ref().err().map(ToString::to_string);
         self.game_buffers.release_constants(&mut self.runtime);
@@ -134,11 +136,12 @@ impl OffscreenHost {
     fn run(
         &mut self,
         snapshot: &GraphicsSnapshot,
+        render_textures: RenderTextures<'_>,
         adapted: &mut Adapted,
     ) -> Result<Produced, FlushError> {
         let placements = std::mem::take(&mut adapted.placements);
         let records = std::mem::take(&mut adapted.frame.records);
-        let result = self.run_parts(snapshot, adapted, &placements, &records);
+        let result = self.run_parts(snapshot, render_textures, adapted, &placements, &records);
         adapted.placements = placements;
         adapted.frame.records = records;
         result
@@ -147,6 +150,7 @@ impl OffscreenHost {
     fn run_parts(
         &mut self,
         snapshot: &GraphicsSnapshot,
+        render_textures: RenderTextures<'_>,
         adapted: &mut Adapted,
         placements: &[crate::offscreen::frame::Placed],
         records: &[Record],
@@ -172,7 +176,9 @@ impl OffscreenHost {
                 self.build_last_part(records, last, skippable, adapted)?;
             built += kept;
             let work = placements.get(index).map(|placed| placed.work);
-            let prepared = work.and_then(|work| self.prepare(snapshot, work, &mut adapted.report));
+            let prepared = work.and_then(|work| {
+                self.prepare(snapshot, render_textures, work, &mut adapted.report)
+            });
             let probe = prepared.as_ref().and_then(|_| {
                 let trace = adapted.report.traces.last()?;
                 Some(Probe::plan(trace, &self.state, operations.as_mut()))
@@ -293,6 +299,7 @@ impl OffscreenHost {
     fn prepare(
         &mut self,
         snapshot: &GraphicsSnapshot,
+        render_textures: RenderTextures<'_>,
         work: usize,
         report: &mut Report,
     ) -> Option<Prepared> {
@@ -316,6 +323,7 @@ impl OffscreenHost {
                 kernel: *kernel,
                 groups: *groups,
                 bindings,
+                render_textures,
             },
             &mut trace,
         );

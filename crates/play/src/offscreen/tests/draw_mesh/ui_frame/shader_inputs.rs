@@ -72,7 +72,6 @@ fn a_game_material_ui_draw_uses_screen_globals_and_screen_pixel_projection() {
         .unwrap();
     let mut snapshot = snapshot(&mut world);
     snapshot.include_materials(&world, [red]);
-    frame.register(&mut snapshot);
     let mut available = available(&snapshot, 1, &[]);
     let mesh = 1_u64 << 62;
     available.meshes.insert(mesh);

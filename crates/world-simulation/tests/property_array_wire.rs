@@ -55,7 +55,8 @@ fn global_snapshot(arrays: &[u8]) -> Vec<u8> {
             keywords: Vec::new(),
             properties: ShaderProperties::default(),
             generation: 0,
-        }),
+        })
+        .into(),
         ..GraphicsSnapshot::default()
     };
     let encoded = encode(&empty).unwrap();
@@ -131,7 +132,8 @@ fn global_with(properties: ShaderProperties) -> GraphicsSnapshot {
             keywords: Vec::new(),
             properties,
             generation: 0,
-        }),
+        })
+        .into(),
         ..GraphicsSnapshot::default()
     }
 }
@@ -194,7 +196,7 @@ fn a_matrix_keeps_its_column_major_element_order_and_every_float_bit() {
         &[("_M", vec![odd, matrix(2.0)])],
     ));
     let back = decode(&encode(&snapshot).unwrap()).unwrap();
-    let properties = back.global.unwrap().properties;
+    let properties = &back.global.as_ref().unwrap().properties;
     let held = properties.matrix_array("_M").unwrap();
     assert_eq!(held[0].map(f32::to_bits), odd.map(f32::to_bits));
     assert_eq!(held[1].map(f32::to_bits), matrix(2.0).map(f32::to_bits));
@@ -217,7 +219,7 @@ fn legacy_scalar_values_keep_nan_payloads_next_to_arrays() {
         .vectors
         .push(("_Vec".into(), [f32::NAN, f32::INFINITY, -0.0, 1.0]));
     let back = decode(&encode(&global_with(properties)).unwrap()).unwrap();
-    let properties = back.global.unwrap().properties;
+    let properties = &back.global.as_ref().unwrap().properties;
     assert_eq!(properties.floats[0].1.to_bits(), 0x7FC0_1234);
     assert!(properties.vectors[0].1[0].is_nan());
     assert_eq!(properties.vector_array("_V"), Some(vec![vector(1.0)]));
@@ -235,11 +237,11 @@ fn every_location() -> GraphicsSnapshot {
         buffers: Vec::new(),
         generation: 1,
     };
-    snapshot.materials.insert(
+    snapshot.materials.make_mut().insert(
         worldrunner_world_simulation::graphics::MaterialId::from_bits(1 << 32 | 1),
         material,
     );
-    snapshot.renderers.push(RendererView {
+    snapshot.renderers.make_mut().push(RendererView {
         local_to_world: [0.0; 16],
         mesh: worldrunner_world_simulation::graphics::RendererMesh::Asset(5),
         layer: 0,
@@ -252,7 +254,7 @@ fn every_location() -> GraphicsSnapshot {
         property_block: Some(properties.clone()),
         slot_blocks: std::collections::BTreeMap::new(),
     });
-    snapshot.work = vec![
+    *snapshot.work.make_mut() = vec![
         OffscreenWork::SetGlobal(PropertyValue::VectorArray(
             "_Ordered".into(),
             vec![vector(9.0)],

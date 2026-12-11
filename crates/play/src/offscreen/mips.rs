@@ -104,7 +104,7 @@ fn writes_of(record: &Record) -> Vec<TextureId> {
 impl Mapper<'_> {
     /// The record of the script's own `GenerateMips` command.
     pub(super) fn generate_mips(&self, texture: RenderTextureId) -> Result<Vec<Record>, Skip> {
-        if !self.snapshot.render_textures.contains_key(&texture) {
+        if self.textures.render.get(texture).is_none() {
             return Err(Skip::StaleTarget);
         }
         Ok(vec![Record::GenerateMips {

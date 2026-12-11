@@ -28,14 +28,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn command_heavy() -> GraphicsSnapshot {
-    let work = (0..WORK_RECORDS)
+    let work: Vec<_> = (0..WORK_RECORDS)
         .map(|index| OffscreenWork::SetGlobalKeyword {
             name: format!("GLOBAL_{index:05}"),
             enabled: index % 2 == 0,
         })
         .collect();
     GraphicsSnapshot {
-        work,
+        work: work.into(),
         ..GraphicsSnapshot::default()
     }
 }
@@ -90,7 +90,7 @@ fn generated_geometry() -> Result<GraphicsSnapshot, Box<dyn std::error::Error>> 
         slot_blocks: BTreeMap::new(),
     };
     Ok(GraphicsSnapshot {
-        renderers: vec![renderer],
+        renderers: vec![renderer].into(),
         ..GraphicsSnapshot::default()
     })
 }

@@ -543,12 +543,17 @@ namespace Disunity.Native
         ///  session forgets it, and a smaller `capacity` is rejected without copying or dropping
         ///  anything, so the host can ask again with room for `length` bytes.
         ///
+        ///
+        ///  `applied_serial == 0` requests the packed full format. Other serials request a delta
+        ///  from the last delivered take when available, or a complete delta otherwise.
+        ///  `COMPLETE_TAKE` requests a complete delta, replaying the last frozen take if there is one.
+        ///
         ///  # Safety
         ///  `buffer` is writable for `capacity` bytes, or null when `capacity` is zero; `length` is
         ///  writable for one value.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_graphics_snapshot", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_graphics_snapshot(ulong world, byte* buffer, uint capacity, uint* length);
+        internal static extern DisunityResult disunity_graphics_snapshot(ulong world, ulong applied_serial, byte* buffer, uint capacity, uint* length);
         /// <summary>
         ///  Records the per-frame messages (bit 0 `FixedUpdate`, bit 1 `Update`, bit 2 `LateUpdate`) that
         ///  the script bound to `identity` defines. The script then receives only those messages. A script

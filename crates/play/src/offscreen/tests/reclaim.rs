@@ -746,6 +746,7 @@ fn mixed_pressure_evicts_old_source_and_target_but_preserves_a_global_target() {
     let mut first = targets.naming(&[protected]);
     first
         .materials
+        .make_mut()
         .values_mut()
         .next()
         .unwrap()

@@ -325,13 +325,14 @@ pub(super) struct Mapper<'a> {
 impl<'a> Mapper<'a> {
     fn new(
         snapshot: &'a GraphicsSnapshot,
+        render_textures: super::render_textures::RenderTextures<'a>,
         available: &'a Available,
         settings: &'a Settings,
         storage: &'a mut FrameStorage,
         materials: Option<&'a mut MaterialCache>,
     ) -> Self {
-        let mut textures = Textures::new(
-            &snapshot.render_textures,
+        let mut textures = Textures::with_render(
+            render_textures,
             &available.textures,
             &available.refused_textures,
         );
@@ -482,7 +483,7 @@ impl<'a> Mapper<'a> {
         &mut self,
         target: RenderTextureId,
     ) -> Result<worldrunner_render_program::ids::TextureId, Skip> {
-        if !self.snapshot.render_textures.contains_key(&target) {
+        if self.textures.render.get(target).is_none() {
             return Err(Skip::StaleTarget);
         }
         Ok(ids::render_texture(target))
@@ -511,7 +512,7 @@ impl<'a> Mapper<'a> {
                 .resolve(name_id)
                 .ok_or(Skip::UnknownTemporary),
             TextureRef::Render(id) => {
-                if !self.snapshot.render_textures.contains_key(&id) {
+                if self.textures.render.get(id).is_none() {
                     return Err(Skip::StaleSource);
                 }
                 Ok(ids::render_texture(id))
@@ -537,9 +538,9 @@ impl<'a> Mapper<'a> {
             .get(&handle)
             .ok_or(Skip::StaleCamera)?;
         let size = self
-            .snapshot
-            .render_textures
-            .get(&target)
+            .textures
+            .render
+            .get(target)
             .map(|texture| [texture.width, texture.height])
             .ok_or(Skip::StaleTarget)?;
         if !fills_target(view.settings.viewport) {
@@ -574,11 +575,7 @@ impl<'a> Mapper<'a> {
             .cameras
             .get(&handle)
             .ok_or(Skip::StaleCamera)?;
-        let texture = self
-            .snapshot
-            .render_textures
-            .get(&target)
-            .ok_or(Skip::StaleTarget)?;
+        let texture = self.textures.render.get(target).ok_or(Skip::StaleTarget)?;
         let mut camera = self.camera(view, [texture.width, texture.height], set.renderers);
         camera.clear_color = Some(TEST_CLEAR.map(f64::from));
         self.scratch.insert(target);

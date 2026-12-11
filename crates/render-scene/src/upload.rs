@@ -20,6 +20,13 @@ const PLACEHOLDER_TEXEL: [u8; 4] = [0xFF, 0xFF, 0xFF, 0xFF];
 
 /// Builds the layout for per-frame state, matching `@group(0)` in the shader.
 pub fn frame_bind_group_layout(device: &Device) -> BindGroupLayout {
+    device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+        label: Some("frame"),
+        entries: &frame_layout_entries(device),
+    })
+}
+
+pub(crate) fn frame_layout_entries(device: &Device) -> Vec<BindGroupLayoutEntry> {
     let mut entries = vec![
         BindGroupLayoutEntry {
             binding: 0,
@@ -79,10 +86,7 @@ pub fn frame_bind_group_layout(device: &Device) -> BindGroupLayout {
         crate::draw::decals::extra_bindings(&device.limits())
             .map(|(binding, _)| decal_texture_entry(binding)),
     );
-    device.create_bind_group_layout(&BindGroupLayoutDescriptor {
-        label: Some("frame"),
-        entries: &entries,
-    })
+    entries
 }
 
 fn decal_texture_entry(binding: u32) -> BindGroupLayoutEntry {

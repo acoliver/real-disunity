@@ -4,7 +4,10 @@ use worldrunner_render_program::binding::{BindingAddress, ResourceKind, Resource
 use super::{declare, filtering, float, read_only, semantic};
 
 /// What the shader reads from the frame group, set 0.
-pub(crate) fn frame_bindings(limits: &wgpu::Limits) -> ResourceLayout {
+pub(crate) fn frame_bindings(limits: &wgpu::Limits, source: &str) -> ResourceLayout {
+    use crate::draw::local_light_diagnostics::{
+        HISTOGRAM_BINDING, HISTOGRAM_BYTES, HISTOGRAM_SHADER_MARKER,
+    };
     use wgpu::TextureViewDimension::D2Array;
     let (fragment, both) = (ShaderStages::FRAGMENT, ShaderStages::VERTEX_FRAGMENT);
     let mut bindings = vec![
@@ -68,5 +71,19 @@ pub(crate) fn frame_bindings(limits: &wgpu::Limits) -> ResourceLayout {
             )
         }),
     );
+    if source.contains(HISTOGRAM_SHADER_MARKER) {
+        bindings.push(declare(
+            BindingAddress {
+                set: 0,
+                binding: HISTOGRAM_BINDING,
+            },
+            "scene.local_light_histogram",
+            fragment,
+            ResourceKind::Storage {
+                access: worldrunner_render_program::binding::StorageAccess::ReadWrite,
+                min_size: HISTOGRAM_BYTES,
+            },
+        ));
+    }
     ResourceLayout::new(bindings)
 }

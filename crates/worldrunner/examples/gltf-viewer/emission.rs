@@ -63,7 +63,8 @@ fn lossy_gltf_emission_uses_decoded_red_times_effective_rgb() {
     let image = draw_hdr(&context, &scene);
 
     let linear_red = ((f32::from(TEXEL[0]) / 255.0 + 0.055) / 1.055).powf(2.4);
-    let expected = [4.0, 1.5, 0.75].map(|channel| linear_red * channel);
+    // Factor [0.8, 0.25, 0.125] times strength 6 stays under the 64.0 emission bound.
+    let expected = [4.8, 1.5, 0.75].map(|channel| linear_red * channel);
     // The camera looks at the interior of the imported triangle near its centroid.
     for y in 14..18 {
         for x in 14..18 {

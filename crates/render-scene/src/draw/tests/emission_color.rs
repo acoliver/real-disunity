@@ -280,6 +280,27 @@ fn constant_emission_color_needs_no_texture() {
     check_hdr(false, false);
 }
 
+#[test]
+fn explicit_emission_above_four_reaches_the_hdr_target_unclamped() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let base = fixture(false, false, false);
+    let material = base.resources().materials()[0]
+        .with_emission_color(SceneEmissionColor::new([9_500_000, 0, 0]).unwrap());
+    let source = base
+        .with_resources(
+            SceneResources::new(base.resources().textures().to_vec(), vec![material]).unwrap(),
+            base.geometry().clone(),
+            base.effects().cloned(),
+        )
+        .unwrap();
+    let maps = prepare_test_environment(&context, SceneSpecularConvention::default(), &[0; 6 * 8]);
+    let renderer =
+        render_with_environment(&context, &source, 1, &maps, &face_on_frame(&source, false));
+    let pixels = Pixels::read(&context, &renderer);
+    pixels.check_columns(8..24, [9.5, 0.0, 0.0], true);
+}
+
 fn dark_frame(source: &RenderScene, billboard: bool) -> FrameUniform {
     let frame = if billboard {
         frame_from(CameraPose {

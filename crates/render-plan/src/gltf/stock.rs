@@ -163,7 +163,7 @@ Returns `StockConversionError` for these conditions, where applicable:
 - A normal texture would use a generated tangent basis instead of tangents authored in the file. Strict does not check the authoring algorithm.
 - The UV mapping of an active normal texture would require replacing authored tangents.
 - `KHR_materials_clearcoat` has a positive factor.
-- An effective emissive channel (factor times strength) exceeds 4.0. The error names `emissiveStrength`.
+- An effective emissive channel (factor times strength) exceeds 64.0. The error names `emissiveStrength`.
 - `KHR_materials_ior` specifies an IOR other than 1.5.
 - `KHR_materials_sheen` has a positive colour component.
 - `KHR_materials_specular` has a non-unit factor or colour component, or specifies a texture.
@@ -409,7 +409,7 @@ impl Conversion<'_> {
             return Err(self.loss_error(loss));
         }
         if let Some(loss) = emission_loss(self.raw) {
-            return Err(self.error(loss.slot(), "an effective emission channel exceeds 4.0"));
+            return Err(self.error(loss.slot(), "an effective emission channel exceeds 64.0"));
         }
         let prep = self.prepare(primitive, white_texture, FactorAdjustments::NONE)?;
         let normal = self.raw.active_normal();

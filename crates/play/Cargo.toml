@@ -16,6 +16,7 @@ png.workspace = true
 pollster.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
 wgpu.workspace = true
 worldrunner-camera = { path = "../camera" }
@@ -32,7 +33,6 @@ worldrunner-unity-serialized = { path = "../unity-serialized" }
 worldrunner-world-simulation = { path = "../world-simulation" }
 
 [dev-dependencies]
-tempfile.workspace = true
 worldrunner-render-gpu = { path = "../render-gpu", features = ["test-support"] }
 worldrunner-render-program = { path = "../render-program", features = ["unity", "test-support"] }
 worldrunner-scene-viewer = { path = "../scene-viewer", features = ["test-support"] }

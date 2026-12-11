@@ -323,6 +323,111 @@ fn rolled_back_typed_mutations_are_not_replayed() {
     ));
 }
 
+fn feed_rows(world: &World, cursor: FeedCursor, kind: ChangeKind) -> Vec<crate::FeedChange> {
+    let FeedChanges::Changes { batch, .. } = world.feed_changes_since(cursor, ChangeChannels::ALL)
+    else {
+        panic!("a small batch should be a delta");
+    };
+    batch
+        .into_iter()
+        .filter(|change| change.kind == kind)
+        .collect()
+}
+
+#[test]
+fn destroying_a_global_light_before_retirement_records_a_light_row() {
+    let mut world = world();
+    let owner = world.create_object(ObjectDesc::default()).unwrap();
+    let light = world
+        .add_component(
+            owner,
+            crate::ComponentDesc::GlobalLight2d(crate::presentation::GlobalLight2d::default()),
+        )
+        .unwrap();
+    let cursor = world.feed_cursor();
+    world.destroy_component(light).unwrap();
+    let rows = feed_rows(&world, cursor, ChangeKind::Light);
+    assert!(
+        rows.iter().any(|change| change.object == owner),
+        "the pending light is already gone from the picture: {rows:?}"
+    );
+}
+
+fn render_texture(world: &mut World) -> crate::graphics::RenderTextureId {
+    world
+        .create_render_texture(crate::graphics::WorldRenderTexture {
+            width: 8,
+            height: 8,
+            format: 8,
+            depth_bits: 0,
+            depth_stencil_format: 0,
+            mip_count: 1,
+            srgb: false,
+            dimension: 2,
+            volume_depth: 1,
+            auto_generate_mips: false,
+            sampler: crate::graphics::WorldSampler::default(),
+            generation: 0,
+        })
+        .unwrap()
+}
+
+#[test]
+fn giving_a_camera_buffers_records_a_camera_row_once() {
+    let mut world = world();
+    let owner = world.create_object(ObjectDesc::default()).unwrap();
+    let camera = camera_at(&mut world, owner);
+    let target = render_texture(&mut world);
+    let buffers = crate::graphics::CameraBuffers::new(&[target], None).unwrap();
+    let cursor = world.feed_cursor();
+    world.set_camera_buffers(camera, Some(buffers)).unwrap();
+    let rows = camera_feed_rows(&world, cursor);
+    assert!(
+        rows.iter().any(|change| change.object == owner),
+        "the camera leaves the screen selection: {rows:?}"
+    );
+    let cursor = world.feed_cursor();
+    world.set_camera_buffers(camera, Some(buffers)).unwrap();
+    assert!(
+        camera_feed_rows(&world, cursor).is_empty(),
+        "the same buffers change nothing"
+    );
+}
+
+#[test]
+fn material_edits_move_the_unfed_epoch_and_global_values_do_not() {
+    use crate::graphics::{MaterialEdit, PropertyValue, WorldShader};
+    let mut world = world();
+    let start = world.unfed_presentation_inputs();
+    let shader = world
+        .create_shader(WorldShader {
+            name: "Test".into(),
+            source: None,
+        })
+        .unwrap();
+    let material = world.create_material(shader).unwrap();
+    let created = world.unfed_presentation_inputs();
+    assert_ne!(created, start, "a new material");
+    world
+        .edit_material(
+            material,
+            MaterialEdit::Property(PropertyValue::Vector("_Color".into(), [0.25; 4])),
+        )
+        .unwrap();
+    let edited = world.unfed_presentation_inputs();
+    assert_ne!(edited, created, "a colour edit");
+    world
+        .set_global_property(PropertyValue::Float("_Global".into(), 2.0))
+        .unwrap();
+    assert_eq!(world.unfed_presentation_inputs(), edited, "a global value");
+    world.destroy_material(material).unwrap();
+    assert_ne!(
+        world.unfed_presentation_inputs(),
+        edited,
+        "a destroyed material"
+    );
+}
+
 #[cfg(feature = "ui")]
 mod ui_channels {
     use super::*;

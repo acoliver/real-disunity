@@ -15,3 +15,11 @@ On success the request reports one of three dispositions:
 Callers use the existing presentation exports to read the prepared rows. These
 reads preserve the token. Retain the returned token together with the frame it
 describes only once the consumer has accepted that frame.
+
+A frame is reusable (Same, or a UI-only rebuild for changes the world feed labels
+as UI) while the world feed holds no other row since the frame, no script
+callback is in flight or was in flight when the frame was taken, no body
+interpolates, and the inputs the feed does not record are unchanged (mesh slot
+material contents). ABI writes do not invalidate a frame by themselves; a write
+that changes the picture does so through the world feed. A failed scheduling call
+discards the stored frame.

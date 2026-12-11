@@ -46,14 +46,20 @@ fn asset_liveness_observations_preserve_the_accepted_presentation_token() {
         unsafe { disunity_presentation_prepare_from_base(world, &mut request, &mut header) }.code,
         0
     );
-    assert_eq!(request.status, 0, "asset creation invalidates the frame");
+    assert_eq!(
+        request.status, 1,
+        "a script asset is not an input of the frame"
+    );
 
     assert_eq!(disunity_asset_destroy(world, 72).code, 0);
     assert_eq!(
         unsafe { disunity_presentation_prepare_from_base(world, &mut request, &mut header) }.code,
         0
     );
-    assert_eq!(request.status, 0, "asset destruction invalidates the frame");
+    assert_eq!(
+        request.status, 1,
+        "a script asset is not an input of the frame"
+    );
     crate::store::destroy_world(&mut crate::lock_store(), world).unwrap();
 }
 

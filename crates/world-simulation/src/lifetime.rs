@@ -81,6 +81,7 @@ impl World {
         let owner = component.object;
         let desc = component.desc.clone();
         let presentation_changes = crate::presentation_revisions::pending_presence(&desc);
+        let channel = crate::presentation_revisions::component_channel(&desc);
         #[cfg(feature = "ui")]
         let affects_canvas = desc.affects_canvas_membership();
         match desc {
@@ -133,7 +134,7 @@ impl World {
         }
         self.queue_script_cleanup(handle);
         self.lifetime.components.insert(handle);
-        self.note_presentation_components(owner, presentation_changes, true, None);
+        self.note_presentation_components(owner, presentation_changes, true, channel);
         Ok(())
     }
 

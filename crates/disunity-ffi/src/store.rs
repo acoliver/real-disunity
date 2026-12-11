@@ -98,19 +98,6 @@ impl Store {
     }
 
     pub fn session_mut(&mut self, handle: u64) -> Result<&mut Session, crate::errors::AbiError> {
-        let session = self.session_storage_mut(handle)?;
-        if let Some(stamp) = &mut session.prepared_stamp {
-            stamp.dirty = true;
-        }
-        Ok(session)
-    }
-
-    /// Mutable session access that leaves the prepared stamp's state alone, for calls that
-    /// only read or record diagnostics beside it.
-    pub(crate) fn session_storage_mut(
-        &mut self,
-        handle: u64,
-    ) -> Result<&mut Session, crate::errors::AbiError> {
         self.worlds
             .iter_mut()
             .flatten()
@@ -253,9 +240,8 @@ pub fn with_native_world<T>(
 }
 
 pub(crate) fn record_error(store: &mut Store, handle: Option<u64>, message: &str) {
-    // ABI diagnostics leave the prepared frame and its input state unchanged.
     if let Some(handle) = handle
-        && let Ok(session) = store.session_storage_mut(handle)
+        && let Ok(session) = store.session_mut(handle)
     {
         session.last_error = Some(message.to_owned());
     }

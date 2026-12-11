@@ -110,6 +110,8 @@ impl World {
         self.graphics.camera_buffers.insert(camera, buffers);
         if changed {
             *self.camera_selection_cache.borrow_mut() = None;
+            let owner = self.component(camera)?.object;
+            self.note_typed_presentation_event(owner, false, crate::ChangeKind::Camera);
         }
         Ok(())
     }

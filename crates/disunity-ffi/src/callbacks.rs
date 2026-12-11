@@ -79,7 +79,7 @@ pub(crate) fn observe(
     let mut store = crate::lock_store();
     let lock_ns = wait_start.map_or(0, |started| started.elapsed().as_nanos());
     let work_start = sampled.then(Instant::now);
-    let result = store.session_storage_mut(world).and_then(f);
+    let result = store.session_mut(world).and_then(f);
     let work_ns = work_start.map_or(0, |started| started.elapsed().as_nanos());
     drop(store);
     if sampled {

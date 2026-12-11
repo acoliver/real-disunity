@@ -2,11 +2,11 @@
 //! picture of the last prepared frame is reused, and the exported rows equal a fresh full
 //! prepare of the same world.
 //!
-//! The world is edited on the native session without marking the prepared stamp dirty, so the
-//! edit reaches the prepare through the world feed only. FFI writes still mark it dirty today.
+//! The world is edited on the native session, so the edit reaches the prepare through the world
+//! feed only.
 use super::*;
 #[path = "../../world-simulation/tests/ui_font/mod.rs"]
-mod test_font;
+pub(super) mod test_font;
 use worldrunner_world_simulation::{
     ComponentDesc, ObjectDesc, ParentSpace,
     presentation::{Camera, Sprite, SpritePlacement, SpriteRenderer},
@@ -14,7 +14,7 @@ use worldrunner_world_simulation::{
 };
 
 /// How many times this world's prepares ran the full extraction.
-fn full_extractions(world: u64) -> u64 {
+pub(super) fn full_extractions(world: u64) -> u64 {
     crate::lock_store().session(world).unwrap().full_extractions
 }
 
@@ -27,7 +27,7 @@ fn reset_full_extractions(world: u64) {
 
 /// A world with one screen camera, one world sprite and one text, rect and canvas group
 /// under a screen-space overlay canvas.
-fn fixture() -> u64 {
+pub(super) fn fixture() -> u64 {
     let mut store = crate::lock_store();
     let world = crate::store::create_world(&mut store).unwrap();
     {
@@ -131,7 +131,10 @@ fn read_header(world: u64) -> Header {
     header_of(&stamp.expect("the world has a prepared frame").header)
 }
 
-fn prepare_from_base(world: u64, request: &mut DisunityPrepareFromBase) -> DisunityPresentation {
+pub(super) fn prepare_from_base(
+    world: u64,
+    request: &mut DisunityPrepareFromBase,
+) -> DisunityPresentation {
     let mut header = DisunityPresentation::default();
     let result = unsafe { disunity_presentation_prepare_from_base(world, request, &mut header) };
     if result.code != 0 {
@@ -143,7 +146,7 @@ fn prepare_from_base(world: u64, request: &mut DisunityPrepareFromBase) -> Disun
     header
 }
 
-fn base_request() -> DisunityPrepareFromBase {
+pub(super) fn base_request() -> DisunityPrepareFromBase {
     DisunityPrepareFromBase {
         revision: 1,
         viewport_width: 80,
@@ -156,7 +159,7 @@ fn base_request() -> DisunityPrepareFromBase {
 /// One exported frame: its header fields and every quad and coverage row of the last
 /// prepared frame.
 #[derive(Debug, PartialEq)]
-struct Exported {
+pub(super) struct Exported {
     header: Header,
     quads: Vec<Quad>,
     coverage: Vec<(u64, u32, u32, u32)>,
@@ -244,7 +247,7 @@ fn quad_of(quad: &DisunityQuad) -> Quad {
 
 /// The header and every exported row of the last prepared frame, read without
 /// re-extracting.
-fn read_rows(world: u64) -> Exported {
+pub(super) fn read_rows(world: u64) -> Exported {
     let header = read_header(world);
     let mut quads = Vec::new();
     for index in 0..header.quads {
@@ -279,8 +282,7 @@ fn native_session<T>(
     edit: impl FnOnce(&mut worldrunner_world_simulation::World) -> T,
 ) -> T {
     let mut store = crate::lock_store();
-    // Leaves the prepared stamp clean: the edit reaches the prepare through the world feed only.
-    let session = store.session_storage_mut(world).unwrap();
+    let session = store.session_mut(world).unwrap();
     edit(&mut session.native)
 }
 

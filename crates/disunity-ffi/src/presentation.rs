@@ -132,7 +132,10 @@ pub(crate) struct PreparedStamp {
     pub(crate) token: u64,
     pub(crate) cursor: worldrunner_world_simulation::FeedCursor,
     pub(crate) header: DisunityPresentation,
-    pub(crate) dirty: bool,
+    /// The prepared frame's inputs the world feed does not record, as they were after extraction.
+    pub(crate) unfed: worldrunner_world_simulation::UnfedInputs,
+    /// Whether a script callback was in flight, so the frame may hold a half-applied change.
+    pub(crate) mid_callback: bool,
     /// Where the UI starts in the stored frame, so a UI-only change can replace just that part.
     pub(crate) ui_part: UiPart,
 }
@@ -359,7 +362,10 @@ fn decide(
     };
     // Interpolated poses move with the clock without feed rows, so neither the stored frame
     // nor its world part can be reused while a body interpolates.
-    let reusable = !stamp.dirty && !in_flight && !session.native.presentation_interpolates();
+    let reusable = !in_flight
+        && !stamp.mid_callback
+        && stamp.unfed == session.native.unfed_presentation_inputs()
+        && !session.native.presentation_interpolates();
     let decision = if reusable && batch.is_empty() {
         Prepare::Same(stamp.header)
     } else if reusable && batch.iter().all(|change| change.kind == ChangeKind::Ui) {
@@ -381,6 +387,12 @@ fn prepare_from_base(
     let (decision, in_flight) = decide(store.session(world)?, world, request);
     let (status, ui_only) = match decision {
         Prepare::Same(header) => {
+            #[cfg(test)]
+            reuse_safety_tests::verify_matches_fresh_extraction(
+                store.session_mut(world)?,
+                request,
+                &header,
+            )?;
             request.status = 1;
             unsafe { *output = header };
             return Ok(());
@@ -406,6 +418,10 @@ fn prepare_from_base(
         None => extract_prepared(session, width, height, floor),
     };
     let (header, part) = prepared.inspect_err(|_| session.prepared_stamp = None)?;
+    #[cfg(test)]
+    if ui_only.is_some() {
+        reuse_safety_tests::verify_matches_fresh_extraction(session, request, &header)?;
+    }
     commit_prepared(session, world, request, next, (header, part), in_flight);
     request.status = status;
     unsafe { *output = header };
@@ -427,7 +443,8 @@ fn commit_prepared(
         token,
         cursor: session.native.feed_cursor(),
         header,
-        dirty: in_flight,
+        unfed: session.native.unfed_presentation_inputs(),
+        mid_callback: in_flight,
         ui_part,
     });
     request.token = token;
@@ -683,6 +700,10 @@ mod ui_reuse_tests;
 #[cfg(test)]
 #[path = "presentation_interpolation_tests.rs"]
 mod interpolation_tests;
+
+#[cfg(test)]
+#[path = "presentation_reuse_safety_tests.rs"]
+mod reuse_safety_tests;
 
 impl From<[f32; 16]> for DisunityMatrix {
     fn from(matrix: [f32; 16]) -> Self {

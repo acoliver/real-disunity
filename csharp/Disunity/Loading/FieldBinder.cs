@@ -20,7 +20,7 @@ namespace Disunity.Hosting;
 /// <c>{"$managed": {"class", "assembly", "fields"}}</c>, is built as the class it names, found with
 /// <paramref name="assemblies"/>.
 /// </summary>
-internal sealed class FieldBinder(Func<JsonProperty, object> resolve, Action<string>? difference = null, Func<string, Assembly>? assemblies = null)
+internal sealed class FieldBinder(Func<JsonProperty, Type, object> resolve, Action<string>? difference = null, Func<string, Assembly>? assemblies = null)
 {
     private static readonly ConcurrentDictionary<Type, Conversion> Conversions = new();
 
@@ -138,7 +138,7 @@ internal sealed class FieldBinder(Func<JsonProperty, object> resolve, Action<str
 
     private object? Reference(JsonProperty reference, Type type, BindingPath path)
     {
-        var target = resolve(reference);
+        var target = resolve(reference, type);
         if (target is UnbuiltComponent unbuilt && difference is not null)
         {
             if (!unbuilt.CanBeHeldBy(type))

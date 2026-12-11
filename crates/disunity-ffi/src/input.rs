@@ -1,5 +1,5 @@
 //! Timestamped input ingress and phase-specific native projections.
-use crate::{DisunityResult, callbacks::mutate};
+use crate::{DisunityResult, callbacks::observe};
 use worldrunner_world_simulation::{
     AxisId, InputAction, InputEvent, InputPhase, KeyCode, PointerButton, PointerEvent,
     PointerWheel, TimeSpan,
@@ -14,7 +14,7 @@ pub extern "C" fn disunity_input_push(
     code: u32,
     value: f32,
 ) -> DisunityResult {
-    mutate(world, |session| {
+    observe(world, |session| {
         let timestamp = TimeSpan::new(num, den).map_err(crate::errors::AbiError::from)?;
         let action = match kind {
             0 if code <= u32::from(u16::MAX) && (value == 0.0 || value == 1.0) => InputAction::Key(
@@ -45,7 +45,7 @@ pub extern "C" fn disunity_input_pointer_push(
     x: f64,
     y: f64,
 ) -> DisunityResult {
-    mutate(world, |session| {
+    observe(world, |session| {
         let timestamp = TimeSpan::new(num, den).map_err(crate::errors::AbiError::from)?;
         if !x.is_finite() || !y.is_finite() {
             return Err("pointer coordinates and wheel values must be finite".into());
@@ -96,7 +96,7 @@ pub unsafe extern "C" fn disunity_input_pointer_read(
     if phase > 1 || button > 2 || position.is_null() || state.is_null() || wheel.is_null() {
         return DisunityResult::invalid_argument();
     }
-    mutate(world, |session| {
+    observe(world, |session| {
         let phase = if phase == 1 {
             InputPhase::Fixed
         } else {
@@ -134,7 +134,7 @@ pub unsafe extern "C" fn disunity_input_read(
     if keys.is_null() || axis.is_null() || phase > 1 || code > u32::from(u16::MAX) {
         return DisunityResult::invalid_argument();
     }
-    mutate(world, |session| {
+    observe(world, |session| {
         let view = session.native.input(if phase == 1 {
             InputPhase::Fixed
         } else {

@@ -31,7 +31,6 @@ use crate::plan_differences::shader_difference_lines;
 use crate::player_meshes::PlayerMeshes;
 use crate::prepare::FIRST_TEXTURE;
 use crate::prepare::bridge_config;
-use crate::prepare::dotnet;
 use crate::prepare::run;
 use crate::prepare::target;
 use crate::prepare::write;
@@ -265,12 +264,12 @@ fn script_layouts(
 ) -> Result<(String, ScriptLayouts), PlayError> {
     let tool = output.join("layouts-tool");
     crate::startup::measure("layout_build", || {
-        dotnet(&[
-            root.join("csharp/Disunity.Layouts/Disunity.Layouts.csproj")
-                .as_os_str(),
-            "-o".as_ref(),
-            tool.as_os_str(),
-        ])
+        crate::prepare::dotnet_project(
+            root,
+            "csharp/Disunity.Layouts/Disunity.Layouts.csproj",
+            &tool,
+            "Disunity.Layouts.dll",
+        )
     })?;
     let layouts_path = output.join("layouts.json");
     crate::startup::measure("layout_run", || run_layouts(&tool, data, &layouts_path))

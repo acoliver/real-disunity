@@ -12,6 +12,12 @@ namespace Disunity.Native
     {
         /// <summary>
         ///  # Safety
+        ///  `output` is writable for one flag.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_script_enabled", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_script_enabled(ulong world, ulong identity, uint* output);
+        /// <summary>
+        ///  # Safety
         ///  `output` is writable for one advance record.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_script_set_enabled", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]

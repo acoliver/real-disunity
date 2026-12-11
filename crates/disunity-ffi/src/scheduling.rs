@@ -154,39 +154,41 @@ pub(crate) fn call(
     output: *mut DisunityAdvance,
     f: impl FnOnce(&mut Session) -> Result<Advance, crate::errors::AbiError>,
 ) -> DisunityResult {
+    dispatch(world, output, f, false)
+}
+
+fn schedule(
+    world: u64,
+    output: *mut DisunityAdvance,
+    f: impl FnOnce(&mut Session) -> Result<Advance, crate::errors::AbiError>,
+) -> DisunityResult {
+    dispatch(world, output, f, true)
+}
+
+fn dispatch(
+    world: u64,
+    output: *mut DisunityAdvance,
+    f: impl FnOnce(&mut Session) -> Result<Advance, crate::errors::AbiError>,
+    clean: bool,
+) -> DisunityResult {
     if output.is_null() {
         return DisunityResult::invalid_argument();
     }
     let result = {
         let mut store = lock_store();
-        store.session_mut(world).and_then(|session| {
-            let result = f(session);
-            session.objects.prune(&session.native);
-            let retired: Vec<_> = session
-                .dispatch
-                .tickets
-                .iter()
-                .filter_map(|(&id, &ticket)| {
-                    (!session.native.callback_pending(ticket)).then_some(id)
-                })
-                .collect();
-            for id in retired {
-                session.dispatch.tickets.remove(&id);
-                session.dispatch.payloads.remove(&id);
-                session.dispatch.waits.remove(&id);
+        let session = if clean {
+            store.session_storage_mut(world)
+        } else {
+            store.session_mut(world)
+        };
+        session.and_then(|session| {
+            let result = finish_dispatch(session, f);
+            if result.is_err()
+                && let Some(stamp) = &mut session.prepared_stamp
+            {
+                stamp.dirty = true;
             }
-            let advance = result?;
-            if matches!(advance, Advance::Complete(_)) {
-                session
-                    .dispatch
-                    .scripts
-                    .retain(|handle| session.native.component(*handle).is_ok());
-                session
-                    .dispatch
-                    .components
-                    .retain(|handle| session.native.component(*handle).is_ok());
-            }
-            encode(session, advance)
+            result
         })
     };
     match result {
@@ -196,6 +198,37 @@ pub(crate) fn call(
         }
         Err(error) => crate::abi::translate_error(Some(world), &error),
     }
+}
+
+fn finish_dispatch(
+    session: &mut Session,
+    f: impl FnOnce(&mut Session) -> Result<Advance, crate::errors::AbiError>,
+) -> Result<DisunityAdvance, crate::errors::AbiError> {
+    let result = f(session);
+    session.objects.prune(&session.native);
+    let retired: Vec<_> = session
+        .dispatch
+        .tickets
+        .iter()
+        .filter_map(|(&id, &ticket)| (!session.native.callback_pending(ticket)).then_some(id))
+        .collect();
+    for id in retired {
+        session.dispatch.tickets.remove(&id);
+        session.dispatch.payloads.remove(&id);
+        session.dispatch.waits.remove(&id);
+    }
+    let advance = result?;
+    if matches!(advance, Advance::Complete(_)) {
+        session
+            .dispatch
+            .scripts
+            .retain(|handle| session.native.component(*handle).is_ok());
+        session
+            .dispatch
+            .components
+            .retain(|handle| session.native.component(*handle).is_ok());
+    }
+    encode(session, advance)
 }
 
 #[unsafe(no_mangle)]
@@ -282,7 +315,7 @@ pub unsafe extern "C" fn disunity_world_advance(
     denominator: u64,
     output: *mut DisunityAdvance,
 ) -> DisunityResult {
-    call(world, output, |session| {
+    schedule(world, output, |session| {
         let elapsed =
             TimeSpan::new(numerator, denominator).map_err(crate::errors::AbiError::from)?;
         crate::commands::flush(session)?;
@@ -344,7 +377,7 @@ pub unsafe extern "C" fn disunity_world_resume(
             message: message[..end].to_owned(),
         })
     };
-    call(world, output, |session| {
+    schedule(world, output, |session| {
         let native_ticket = *session
             .dispatch
             .tickets
@@ -458,7 +491,7 @@ pub extern "C" fn disunity_world_time_write(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn disunity_callback_check(world: u64, ticket: u64) -> DisunityResult {
-    crate::callbacks::mutate(world, |s| {
+    crate::callbacks::observe(world, |s| {
         if s.dispatch.tickets.contains_key(&ticket) {
             return Ok(());
         }

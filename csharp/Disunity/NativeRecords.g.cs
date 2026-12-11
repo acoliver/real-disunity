@@ -368,6 +368,17 @@ namespace Disunity.Native
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct DisunityPrepareFromBase
+    {
+        public uint revision;
+        public uint viewport_width;
+        public uint viewport_height;
+        public ulong glyph_floor;
+        public ulong token;
+        public uint status;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     internal unsafe partial struct DisunityQuad
     {
         public ulong texture;

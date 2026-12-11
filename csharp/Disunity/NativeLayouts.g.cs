@@ -835,5 +835,19 @@ internal static class NativeLayouts
         if (Marshal.OffsetOf<DisunityUiDraw>("corner_3_uv1_z").ToInt32() != 280) throw new InvalidOperationException("DisunityUiDraw.corner_3_uv1_z offset");
         if (Marshal.OffsetOf<DisunityUiDraw>("corner_3_uv1_w").ToInt32() != 284) throw new InvalidOperationException("DisunityUiDraw.corner_3_uv1_w offset");
         if (Marshal.SizeOf<DisunityUiDraw>() != 288 || typeof(DisunityUiDraw).GetFields().Length != 67) throw new InvalidOperationException("DisunityUiDraw layout");
+        if (Marshal.OffsetOf<DisunityPrepareProfile>("valid").ToInt32() != 0) throw new InvalidOperationException("DisunityPrepareProfile.valid offset");
+        if (Marshal.OffsetOf<DisunityPrepareProfile>("decision").ToInt32() != 4) throw new InvalidOperationException("DisunityPrepareProfile.decision offset");
+        if (Marshal.OffsetOf<DisunityPrepareProfile>("feed_objects").ToInt32() != 8) throw new InvalidOperationException("DisunityPrepareProfile.feed_objects offset");
+        if (Marshal.OffsetOf<DisunityPrepareProfile>("feed_transforms").ToInt32() != 12) throw new InvalidOperationException("DisunityPrepareProfile.feed_transforms offset");
+        if (Marshal.OffsetOf<DisunityPrepareProfile>("feed_renderers").ToInt32() != 16) throw new InvalidOperationException("DisunityPrepareProfile.feed_renderers offset");
+        if (Marshal.OffsetOf<DisunityPrepareProfile>("feed_lights").ToInt32() != 20) throw new InvalidOperationException("DisunityPrepareProfile.feed_lights offset");
+        if (Marshal.OffsetOf<DisunityPrepareProfile>("feed_cameras").ToInt32() != 24) throw new InvalidOperationException("DisunityPrepareProfile.feed_cameras offset");
+        if (Marshal.OffsetOf<DisunityPrepareProfile>("feed_ui").ToInt32() != 28) throw new InvalidOperationException("DisunityPrepareProfile.feed_ui offset");
+        if (Marshal.OffsetOf<DisunityPrepareProfile>("world_ns").ToInt32() != 32) throw new InvalidOperationException("DisunityPrepareProfile.world_ns offset");
+        if (Marshal.OffsetOf<DisunityPrepareProfile>("ui_orders_ns").ToInt32() != 40) throw new InvalidOperationException("DisunityPrepareProfile.ui_orders_ns offset");
+        if (Marshal.OffsetOf<DisunityPrepareProfile>("meshes_ns").ToInt32() != 48) throw new InvalidOperationException("DisunityPrepareProfile.meshes_ns offset");
+        if (Marshal.OffsetOf<DisunityPrepareProfile>("lights_ns").ToInt32() != 56) throw new InvalidOperationException("DisunityPrepareProfile.lights_ns offset");
+        if (Marshal.OffsetOf<DisunityPrepareProfile>("compose_ns").ToInt32() != 64) throw new InvalidOperationException("DisunityPrepareProfile.compose_ns offset");
+        if (Marshal.SizeOf<DisunityPrepareProfile>() != 72 || typeof(DisunityPrepareProfile).GetFields().Length != 13) throw new InvalidOperationException("DisunityPrepareProfile layout");
     }
 }

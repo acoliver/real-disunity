@@ -191,6 +191,7 @@ fn disunity_presentation_light_count(world: u64, count: *mut u32) -> DisunityRes
 fn disunity_presentation_mesh_object(world: u64, index: u32, output: *mut DisunityMeshObject, matrix: *mut DisunityMatrix, slots: *mut crate::mesh_renderer::DisunityDrawnMaterial, capacity: u32) -> DisunityResult
 fn disunity_presentation_prepare(world: u64, width: u32, height: u32, next_texture: u64, output: *mut DisunityPresentation) -> DisunityResult
 fn disunity_presentation_prepare_from_base(world: u64, request: *mut DisunityPrepareFromBase, output: *mut DisunityPresentation) -> DisunityResult
+fn disunity_presentation_prepare_profile(world: u64, output: *mut DisunityPrepareProfile) -> DisunityResult
 fn disunity_presentation_quad(world: u64, index: u32, output: *mut DisunityQuad) -> DisunityResult
 fn disunity_presentation_render_shadows(world: u64, value: *mut u32) -> DisunityResult
 fn disunity_presentation_revisions_address(address: *mut*const u64) -> DisunityResult
@@ -350,6 +351,7 @@ record DisunityObjectState: size 32, align 8 { object: u64 @0, x: f32 @8, y: f32
 record DisunityOffscreenWork: size 72, align 8 { kind: u32 @0, camera: u64 @8, target: u64 @16, target_kind: u32 @24, source_kind: u32 @28, source: u64 @32, material: u64 @40, pass: i32 @48, source_element: u32 @52, source_mip: u32 @56, target_element: u32 @60, target_mip: u32 @64 }
 record DisunityPhysicsMaterial2d: size 8, align 4 { friction: f32 @0, bounciness: f32 @4 }
 record DisunityPrepareFromBase: size 40, align 8 { revision: u32 @0, viewport_width: u32 @4, viewport_height: u32 @8, glyph_floor: u64 @16, token: u64 @24, status: u32 @32 }
+record DisunityPrepareProfile: size 72, align 8 { valid: u32 @0, decision: u32 @4, feed_objects: u32 @8, feed_transforms: u32 @12, feed_renderers: u32 @16, feed_lights: u32 @20, feed_cameras: u32 @24, feed_ui: u32 @28, world_ns: u64 @32, ui_orders_ns: u64 @40, meshes_ns: u64 @48, lights_ns: u64 @56, compose_ns: u64 @64 }
 record DisunityPresentation: size 168, align 8 { present: u32 @0, quads: u32 @4, textures: u32 @8, mesh_objects: u32 @12, width: u32 @16, height: u32 @20, lens: u32 @24, eye_x: f64 @32, eye_y: f64 @40, eye_z: f64 @48, forward_x: f64 @56, forward_y: f64 @64, forward_z: f64 @72, up_x: f64 @80, up_y: f64 @88, up_z: f64 @96, half_height: f64 @104, near: f64 @112, far: f64 @120, vertical_fov: f64 @128, r: f64 @136, g: f64 @144, b: f64 @152, a: f64 @160 }
 record DisunityPropertyRead: size 56, align 8 { present: u32 @0, float_value: f32 @4, int_value: i32 @8, vector_x: f32 @12, vector_y: f32 @16, vector_z: f32 @20, vector_w: f32 @24, texture_kind: u32 @28, texture: u64 @32, scale_x: f32 @40, scale_y: f32 @44, offset_x: f32 @48, offset_y: f32 @52 }
 record DisunityQuad: size 112, align 8 { texture: u64 @0, textured: u32 @8, overlay: u32 @12, lighting: u32 @16, sorting_layer: i32 @20, sorting_order: i32 @24, p0_x: f32 @28, p0_y: f32 @32, p0_z: f32 @36, p1_x: f32 @40, p1_y: f32 @44, p1_z: f32 @48, p2_x: f32 @52, p2_y: f32 @56, p2_z: f32 @60, p3_x: f32 @64, p3_y: f32 @68, p3_z: f32 @72, u0: f32 @76, v0: f32 @80, u1: f32 @84, v1: f32 @88, r: f32 @92, g: f32 @96, b: f32 @100, a: f32 @104 }

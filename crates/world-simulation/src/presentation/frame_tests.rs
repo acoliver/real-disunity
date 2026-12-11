@@ -1,6 +1,6 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
-use super::{PresentationFrame, extract_frame};
+use super::{FrameTimings, PresentationFrame, extract_frame, extract_frame_timed};
 use crate::graphics::{CameraBuffers, RenderTextureId, WorldRenderTexture, WorldSampler};
 use crate::presentation::camera_data::UniversalAdditionalCameraData;
 use crate::presentation::{Camera, CameraClear, Sprite, SpritePlacement, SpriteRenderer};
@@ -222,4 +222,32 @@ fn presentation_consumers_share_one_screen_camera_scan_per_frame() {
     let frame = extract_frame(&mut world, &fonts, [80, 60]).unwrap();
     assert_frame(&frame, second_content, 2, [0., 0.5, 0., 1.], None);
     assert_eq!((first_scans, scans.get() - first_scans), (1, 1));
+}
+
+#[test]
+fn a_timed_extraction_returns_the_same_frame_and_times_each_part() {
+    let mut world = World::new(WorldSettings::default()).unwrap();
+    let mut fonts = FontBook::new(UiLimits::default()).unwrap();
+    let font = fonts.register(ui_font::font()).unwrap();
+    let shown = content(&mut world, 1, font);
+    camera(
+        &mut world,
+        true,
+        Camera {
+            culling_mask: 1 << 1,
+            background: [0.25, 0., 0., 1.],
+            ..Default::default()
+        },
+    );
+
+    let plain = extract_frame(&mut world, &fonts, [80, 60]).unwrap();
+    let mut timings = FrameTimings::default();
+    let timed = extract_frame_timed(&mut world, &fonts, [80, 60], Some(&mut timings)).unwrap();
+
+    assert_frame(&timed, shown, 1, [0.25, 0., 0., 1.], plain.render_shadows);
+    assert_eq!(timed.plan, plain.plan);
+    assert!(timings.world > Duration::ZERO, "{timings:?}");
+    assert!(timings.ui > Duration::ZERO, "{timings:?}");
+    assert!(timings.meshes > Duration::ZERO, "{timings:?}");
+    assert!(timings.lights > Duration::ZERO, "{timings:?}");
 }

@@ -58,6 +58,7 @@ const ABI_SOURCES: &[&str] = &[
     "src/shadow_gather.rs",
     "src/presentation_ui.rs",
     "src/presentation_lights.rs",
+    "src/presentation_profile.rs",
 ];
 
 fn main() {

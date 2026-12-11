@@ -277,7 +277,7 @@ pub(super) fn read_rows(world: u64) -> Exported {
     }
 }
 
-fn native_session<T>(
+pub(super) fn native_session<T>(
     world: u64,
     edit: impl FnOnce(&mut worldrunner_world_simulation::World) -> T,
 ) -> T {
@@ -298,7 +298,7 @@ fn text_handle(world: u64) -> worldrunner_world_simulation::ComponentHandle {
     })
 }
 
-fn sprite_handle(world: u64) -> worldrunner_world_simulation::ComponentHandle {
+pub(super) fn sprite_handle(world: u64) -> worldrunner_world_simulation::ComponentHandle {
     native_session(world, |native| {
         native
             .published_components()
@@ -322,7 +322,7 @@ fn font_of(world: u64) -> worldrunner_world_simulation::FontId {
         .expect("the fixture registered a font")
 }
 
-fn set_text(world: u64, content: &str) {
+pub(super) fn set_text(world: u64, content: &str) {
     let (handle, font) = (text_handle(world), font_of(world));
     native_session(world, |native| {
         native

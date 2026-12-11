@@ -1,9 +1,11 @@
 //! Complete prepared observations from the same loaded engine image as C#.
 mod base;
+mod profile;
 
 use crate::{DisunityHost, HostError, gpu_flush::symbol, native};
 use base::finish_export;
-pub use base::{PresentationBase, PresentationExport};
+pub use base::{PreparedPresentation, PresentationBase, PresentationExport};
+pub use profile::PrepareProfile;
 use worldrunner_camera::{
     CameraLens, CameraPose, CameraState, ViewConvention, ViewHandedness, Viewport, resolve,
 };
@@ -25,6 +27,9 @@ pub(crate) type PrepareFromBase = unsafe extern "C" fn(
     *mut native::DisunityPrepareFromBase,
     *mut native::DisunityPresentation,
 ) -> native::DisunityResult;
+
+pub(crate) type PrepareProfileCall =
+    unsafe extern "C" fn(u64, *mut native::DisunityPrepareProfile) -> native::DisunityResult;
 
 pub(crate) type QuadRead =
     unsafe extern "C" fn(u64, u32, *mut native::DisunityQuad) -> native::DisunityResult;
@@ -55,29 +60,58 @@ impl DisunityHost {
         self.read_plan(world, header)
     }
 
-    /// Prepares one frame against the caller's retained [`PresentationBase`]: the native image
-    /// answers Full, Changed or Same for that exact observation. Same reuses the base's plan
-    /// `Arc` without reading a single native row; Changed and Full copy the authoritative frame
-    /// exactly once and retain the native token. The host keeps no shadow cache; the caller
-    /// alone retains the returned base once its viewer accepts the update.
+    /// Prepares one frame against the caller's retained [`PresentationBase`] and copies it out:
+    /// [`DisunityHost::prepare_presentation_from_base`] and then
+    /// [`DisunityHost::read_prepared_presentation`].
     pub fn export_presentation_from_base(
         &mut self,
         viewport: [u32; 2],
         glyph_floor: u64,
         base: Option<&PresentationBase>,
     ) -> Result<PresentationExport, HostError> {
+        let prepared = self.prepare_presentation_from_base(viewport, glyph_floor, base)?;
+        self.read_prepared_presentation(prepared, base)
+    }
+
+    /// The first half of an export: the native image answers Full, Changed or Same for the
+    /// caller's retained base and, for Full and Changed, prepares the frame without copying a row.
+    pub fn prepare_presentation_from_base(
+        &mut self,
+        viewport: [u32; 2],
+        glyph_floor: u64,
+        base: Option<&PresentationBase>,
+    ) -> Result<PreparedPresentation, HostError> {
         let world = self.world.ok_or(HostError::NoWorld)?;
         let (request, header) = self.request_from_base(world, viewport, glyph_floor, base)?;
-        let scope = base::ExportScope {
-            world,
-            viewport,
-            glyph_floor,
-        };
-        let prepared = base::NativePrepared {
-            status: request.status,
-            token: request.token,
-        };
-        let exported = finish_export(scope, prepared, base, || self.read_plan(world, header))?;
+        Ok(PreparedPresentation {
+            scope: base::ExportScope {
+                world,
+                viewport,
+                glyph_floor,
+            },
+            native: base::NativePrepared {
+                status: request.status,
+                token: request.token,
+            },
+            header,
+        })
+    }
+
+    /// The second half of an export. Same reuses the base's plan `Arc` without reading a single
+    /// native row; Changed and Full copy the authoritative frame exactly once and retain the
+    /// native token. The host keeps no shadow cache; the caller alone retains the returned base
+    /// once its viewer accepts the update. `base` is the one the prepare was asked against.
+    pub fn read_prepared_presentation(
+        &mut self,
+        prepared: PreparedPresentation,
+        base: Option<&PresentationBase>,
+    ) -> Result<PresentationExport, HostError> {
+        let PreparedPresentation {
+            scope,
+            native,
+            header,
+        } = prepared;
+        let exported = finish_export(scope, native, base, || self.read_plan(scope.world, header))?;
         self.last_mesh_objects = header.mesh_objects;
         Ok(exported)
     }

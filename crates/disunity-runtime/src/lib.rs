@@ -516,6 +516,8 @@ mod textures;
 
 pub use mesh_channels::{MeshChannel, MeshChannels, MeshRange};
 pub use meshes::{MeshObjectView, MeshRun, MeshSlot, PlayerMesh};
-pub use presentation::{PresentationBase, PresentationExport};
+pub use presentation::{
+    PrepareProfile, PreparedPresentation, PresentationBase, PresentationExport,
+};
 pub use presentation_lights::PresentationLight;
 pub use textures::{PlayerTexture, TextureDimension, TextureSampler};

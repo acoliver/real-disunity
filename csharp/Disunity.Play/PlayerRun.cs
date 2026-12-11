@@ -76,7 +76,7 @@ internal static class PlayerRun
         // would lose the volume system it set up. Unity makes it when it first renders, after the hooks.
         DisunityHost.StartRenderPipeline();
         // Player plans name each script's assembly, so the default scripts assembly is unused.
-        var options = new SceneLoadOptions(typeof(PlayerRun).Assembly, NoFont)
+        var options = new SceneLoadOptions(typeof(PlayerRun).Assembly, name => playerFontBytes(name) ?? NoFont(name))
         {
             FirstTextureIdentity = request.GetProperty("first_texture").GetUInt64(),
             Assemblies = Load,
@@ -102,14 +102,25 @@ internal static class PlayerRun
         return scene;
     }
 
-    /// <summary>Exact-name font files supplied to a built player; project font handling stays in PlayBridge.</summary>
+    /// <summary>Resolves a built player's exact-name font override, then its bundled legacy default.</summary>
     private static Func<string, byte[]?> PlayerFontResolver(JsonElement request)
     {
         var files = new Dictionary<string, string>(StringComparer.Ordinal);
         if (request.TryGetProperty("fonts", out var fonts))
             foreach (var font in fonts.EnumerateObject())
                 files.Add(font.Name, font.Value.GetString() ?? throw new InvalidDataException($"player font {font.Name} has no file path"));
-        return name => files.TryGetValue(name, out var file) ? File.ReadAllBytes(file) : null;
+        var bundled = new Lazy<byte[]>(BundledDefaultFont, LazyThreadSafetyMode.ExecutionAndPublication);
+        return name => files.TryGetValue(name, out var file) ? File.ReadAllBytes(file) : bundled.Value;
+    }
+
+    private static byte[] BundledDefaultFont()
+    {
+        using var stream = typeof(PlayerRun).Assembly.GetManifestResourceStream(
+            "Disunity.Play.Assets.LiberationSans-Regular.ttf")
+            ?? throw new InvalidOperationException("the bundled Liberation Sans Regular resource is missing");
+        using var bytes = new MemoryStream();
+        stream.CopyTo(bytes);
+        return bytes.ToArray();
     }
 
     /// <summary>The request's <c>callback_cache</c>: where rewritten game assemblies are kept, or null for none.</summary>

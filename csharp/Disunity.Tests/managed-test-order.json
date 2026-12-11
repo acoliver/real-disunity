@@ -88,6 +88,7 @@
     {"entry":"ResourceTests.Run","arguments":""},
     {"entry":"PrefabResourceTests.Run","arguments":""},
     {"entry":"PlayerShaderTests.Run","arguments":""},
+    {"entry":"PlayerDefaultFontTests.Run","arguments":"args[0]"},
     {"entry":"PlayerMaterialTests.Run","arguments":""},
     {"entry":"PlayerSceneSpriteTests.Run","arguments":""},
     {"entry":"PlayerMeshTests.Run","arguments":""},

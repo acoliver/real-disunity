@@ -323,6 +323,369 @@ fn rolled_back_typed_mutations_are_not_replayed() {
     ));
 }
 
+fn feed_rows(world: &World, cursor: FeedCursor, kind: ChangeKind) -> Vec<crate::FeedChange> {
+    let FeedChanges::Changes { batch, .. } = world.feed_changes_since(cursor, ChangeChannels::ALL)
+    else {
+        panic!("a small batch should be a delta");
+    };
+    batch
+        .into_iter()
+        .filter(|change| change.kind == kind)
+        .collect()
+}
+
+#[test]
+fn destroying_a_global_light_before_retirement_records_a_light_row() {
+    let mut world = world();
+    let owner = world.create_object(ObjectDesc::default()).unwrap();
+    let light = world
+        .add_component(
+            owner,
+            crate::ComponentDesc::GlobalLight2d(crate::presentation::GlobalLight2d::default()),
+        )
+        .unwrap();
+    let cursor = world.feed_cursor();
+    world.destroy_component(light).unwrap();
+    let rows = feed_rows(&world, cursor, ChangeKind::Light);
+    assert!(
+        rows.iter().any(|change| change.object == owner),
+        "the pending light is already gone from the picture: {rows:?}"
+    );
+}
+
+fn render_texture(world: &mut World) -> crate::graphics::RenderTextureId {
+    world
+        .create_render_texture(crate::graphics::WorldRenderTexture {
+            width: 8,
+            height: 8,
+            format: 8,
+            depth_bits: 0,
+            depth_stencil_format: 0,
+            mip_count: 1,
+            srgb: false,
+            dimension: 2,
+            volume_depth: 1,
+            auto_generate_mips: false,
+            sampler: crate::graphics::WorldSampler::default(),
+            generation: 0,
+        })
+        .unwrap()
+}
+
+#[test]
+fn giving_a_camera_buffers_records_a_camera_row_once() {
+    let mut world = world();
+    let owner = world.create_object(ObjectDesc::default()).unwrap();
+    let camera = camera_at(&mut world, owner);
+    let target = render_texture(&mut world);
+    let buffers = crate::graphics::CameraBuffers::new(&[target], None).unwrap();
+    let cursor = world.feed_cursor();
+    world.set_camera_buffers(camera, Some(buffers)).unwrap();
+    let rows = camera_feed_rows(&world, cursor);
+    assert!(
+        rows.iter().any(|change| change.object == owner),
+        "the camera leaves the screen selection: {rows:?}"
+    );
+    let cursor = world.feed_cursor();
+    world.set_camera_buffers(camera, Some(buffers)).unwrap();
+    assert!(
+        camera_feed_rows(&world, cursor).is_empty(),
+        "the same buffers change nothing"
+    );
+}
+
+#[test]
+fn material_edits_move_the_unfed_epoch_and_global_values_do_not() {
+    use crate::graphics::{MaterialEdit, PropertyValue, WorldShader};
+    let mut world = world();
+    let start = world.unfed_presentation_inputs();
+    let shader = world
+        .create_shader(WorldShader {
+            name: "Test".into(),
+            source: None,
+        })
+        .unwrap();
+    let material = world.create_material(shader).unwrap();
+    let created = world.unfed_presentation_inputs();
+    assert_ne!(created, start, "a new material");
+    world
+        .edit_material(
+            material,
+            MaterialEdit::Property(PropertyValue::Vector("_Color".into(), [0.25; 4])),
+        )
+        .unwrap();
+    let edited = world.unfed_presentation_inputs();
+    assert_ne!(edited, created, "a colour edit");
+    world
+        .set_global_property(PropertyValue::Float("_Global".into(), 2.0))
+        .unwrap();
+    assert_eq!(world.unfed_presentation_inputs(), edited, "a global value");
+    world.destroy_material(material).unwrap();
+    assert_ne!(
+        world.unfed_presentation_inputs(),
+        edited,
+        "a destroyed material"
+    );
+}
+
+#[cfg(feature = "ui")]
+mod ui_channels {
+    use super::*;
+    use crate::presentation::SpriteRenderer;
+    use crate::ui::{
+        Canvas, CanvasGroup, CanvasRenderer, FontBook, RectTransform, TextRun, UiLimits,
+    };
+    use crate::{ComponentDesc, FeedChange};
+
+    /// The coalesced feed rows the world recorded after `cursor`.
+    fn rows(world: &World, cursor: crate::FeedCursor) -> Vec<FeedChange> {
+        let FeedChanges::Changes { batch, .. } =
+            world.feed_changes_since(cursor, ChangeChannels::ALL)
+        else {
+            panic!("a small batch should be a delta");
+        };
+        batch
+    }
+
+    /// A text, a canvas renderer and a canvas group on one object under a canvas, with the
+    /// rect handle of the object's `RectTransform` and the font the text uses.
+    struct UiFixture {
+        world: World,
+        font: crate::FontId,
+        object: crate::ObjectHandle,
+        rect: crate::ComponentHandle,
+        text: crate::ComponentHandle,
+        renderer: crate::ComponentHandle,
+        group: crate::ComponentHandle,
+    }
+
+    fn ui_fixture() -> UiFixture {
+        let mut world = world();
+        let mut fonts = FontBook::new(UiLimits::default()).unwrap();
+        let font = fonts.register(crate::ui_font::font()).unwrap();
+        let canvas_root = world.create_object(ObjectDesc::default()).unwrap();
+        world
+            .add_component(canvas_root, ComponentDesc::Canvas(Canvas::default()))
+            .unwrap();
+        let object = world.create_object(ObjectDesc::default()).unwrap();
+        world
+            .set_parent(object, Some(canvas_root), crate::ParentSpace::KeepLocal)
+            .unwrap();
+        let rect = world
+            .add_component(
+                object,
+                ComponentDesc::RectTransform(RectTransform::default()),
+            )
+            .unwrap();
+        let text = world
+            .add_component(
+                object,
+                ComponentDesc::Text(TextRun {
+                    text: "A".into(),
+                    ..TextRun::new(font)
+                }),
+            )
+            .unwrap();
+        let renderer = world
+            .add_component(
+                object,
+                ComponentDesc::CanvasRenderer(CanvasRenderer::default()),
+            )
+            .unwrap();
+        let group = world
+            .add_component(object, ComponentDesc::CanvasGroup(CanvasGroup::default()))
+            .unwrap();
+        UiFixture {
+            world,
+            font,
+            object,
+            rect,
+            text,
+            renderer,
+            group,
+        }
+    }
+
+    /// Exactly one Ui row over `object` and no other row over it.
+    fn assert_one_ui_row(world: &World, cursor: crate::FeedCursor, object: crate::ObjectHandle) {
+        let batch = rows(world, cursor);
+        let over = batch
+            .iter()
+            .filter(|change| change.object == object)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            over.iter()
+                .filter(|change| change.kind == ChangeKind::Ui)
+                .count(),
+            1,
+            "expected exactly one Ui row, got {batch:?}"
+        );
+        assert!(
+            over.iter().all(|change| change.kind == ChangeKind::Ui),
+            "the UI edit records no other row over the object: {batch:?}"
+        );
+    }
+
+    fn world_sprite() -> SpriteRenderer {
+        use crate::presentation::{Sprite, SpritePlacement};
+        SpriteRenderer {
+            sprite: Some(
+                Sprite {
+                    identity: 0,
+                    texture: 17,
+                    rect: [0., 0., 2., 2.],
+                    pivot: [0.5, 0.5],
+                    pixels_per_unit: 1.,
+                    texture_size: [2, 2],
+                    placement: SpritePlacement::FullRect,
+                }
+                .register()
+                .unwrap(),
+            ),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn ui_drawing_edits_yield_one_ui_row_and_a_rect_move_does_not() {
+        let mut fixture = ui_fixture();
+
+        // Text content.
+        let cursor = fixture.world.feed_cursor();
+        fixture
+            .world
+            .set_component(
+                fixture.text,
+                ComponentDesc::Text(TextRun {
+                    text: "B".into(),
+                    ..TextRun::new(fixture.font)
+                }),
+            )
+            .unwrap();
+        assert_one_ui_row(&fixture.world, cursor, fixture.object);
+
+        // CanvasRenderer colour.
+        let cursor = fixture.world.feed_cursor();
+        fixture
+            .world
+            .set_component(
+                fixture.renderer,
+                ComponentDesc::CanvasRenderer(CanvasRenderer {
+                    color: [0.2, 0.4, 0.6, 0.5],
+                    ..CanvasRenderer::default()
+                }),
+            )
+            .unwrap();
+        assert_one_ui_row(&fixture.world, cursor, fixture.object);
+
+        // RectTransform move.
+        let cursor = fixture.world.feed_cursor();
+        fixture
+            .world
+            .set_component(
+                fixture.rect,
+                ComponentDesc::RectTransform(RectTransform {
+                    anchored_position: glam::Vec2::new(4., 8.),
+                    ..RectTransform::default()
+                }),
+            )
+            .unwrap();
+        // A rect move can carry world renderers lower in the hierarchy, so it stays Renderer.
+        assert!(
+            rows(&fixture.world, cursor)
+                .iter()
+                .all(|change| change.kind != ChangeKind::Ui),
+            "a rect move records no Ui row"
+        );
+
+        // CanvasGroup alpha.
+        let cursor = fixture.world.feed_cursor();
+        fixture
+            .world
+            .set_component(
+                fixture.group,
+                ComponentDesc::CanvasGroup(CanvasGroup {
+                    alpha: 0.5,
+                    ..CanvasGroup::default()
+                }),
+            )
+            .unwrap();
+        assert_one_ui_row(&fixture.world, cursor, fixture.object);
+    }
+
+    #[test]
+    fn a_world_sprite_edit_stays_renderer_labelled() {
+        let mut world = world();
+        let object = world.create_object(ObjectDesc::default()).unwrap();
+        let sprite = world
+            .add_component(object, ComponentDesc::Sprite(world_sprite()))
+            .unwrap();
+        let cursor = world.feed_cursor();
+        world
+            .set_component(
+                sprite,
+                ComponentDesc::Sprite(SpriteRenderer {
+                    color: [0.2, 0.4, 0.6, 0.5],
+                    ..world_sprite()
+                }),
+            )
+            .unwrap();
+        let batch = rows(&world, cursor);
+        assert!(
+            batch
+                .iter()
+                .any(|change| change.object == object && change.kind == ChangeKind::Renderer),
+            "a sprite colour edit stays Renderer: {batch:?}"
+        );
+        assert!(
+            batch.iter().all(|change| change.kind != ChangeKind::Ui),
+            "a world sprite edit records no Ui row: {batch:?}"
+        );
+
+        let cursor = world.feed_cursor();
+        world
+            .set_component(
+                sprite,
+                ComponentDesc::Sprite(SpriteRenderer {
+                    sprite: Some(crate::presentation::Sprite {
+                        identity: 0,
+                        texture: 18,
+                        ..world_sprite().sprite.unwrap()
+                    }),
+                    ..world_sprite()
+                }),
+            )
+            .unwrap();
+        let batch = rows(&world, cursor);
+        assert!(
+            batch
+                .iter()
+                .any(|change| change.object == object && change.kind == ChangeKind::Renderer),
+            "a sprite swap stays Renderer: {batch:?}"
+        );
+    }
+
+    #[test]
+    fn an_activity_toggle_of_a_canvas_object_stays_renderer_labelled() {
+        let mut fixture = ui_fixture();
+        let cursor = fixture.world.feed_cursor();
+        fixture.world.set_active(fixture.object, false).unwrap();
+        let batch = rows(&fixture.world, cursor);
+        assert!(
+            batch.iter().any(
+                |change| change.object == fixture.object && change.kind == ChangeKind::Renderer
+            ),
+            "an activity toggle keeps the Renderer label: {batch:?}"
+        );
+        assert!(
+            batch
+                .iter()
+                .all(|change| change.object != fixture.object || change.kind != ChangeKind::Ui),
+            "an activity toggle records no Ui row: {batch:?}"
+        );
+    }
+}
+
 /// Old World holds cameras and hundreds of thousands of components, and its loading frames fire
 /// tens of thousands of activity and hierarchy events. Deciding whether an event's subtree holds
 /// a camera must follow the cameras up their parents, never walk the component store.

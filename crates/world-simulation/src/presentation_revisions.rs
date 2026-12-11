@@ -3,6 +3,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::managed_revisions::{ManagedRevisions, ReadKind};
 use crate::{ComponentDesc, World};
 
+#[path = "presentation_ui_channel.rs"]
+mod ui_channel;
+
 const CHANGE_LOG_LIMIT: usize = 4096;
 
 /// The presentation dependency category affected by an object mutation.
@@ -302,7 +305,8 @@ impl World {
         kind: PresentationKind,
         deleted: bool,
     ) {
-        self.record_presentation_event(object, Some(kind), deleted, default_channel(kind));
+        let channel = ui_channel::label(self, object, kind).unwrap_or(default_channel(kind));
+        self.record_presentation_event(object, Some(kind), deleted, channel);
         if matches!(
             kind,
             PresentationKind::Hierarchy | PresentationKind::Activity

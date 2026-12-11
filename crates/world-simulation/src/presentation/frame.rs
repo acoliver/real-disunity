@@ -41,6 +41,25 @@ pub fn extract_frame(
     })
 }
 
+/// Prepares just the UI with the same screen camera selection [`extract_frame`] uses, for a
+/// frame whose world picture the host already holds.
+#[cfg(feature = "ui")]
+pub fn extract_ui_frame(
+    world: &mut World,
+    fonts: &FontBook,
+    viewport: [u32; 2],
+) -> Result<Arc<PreparedUi>, WorldError> {
+    world.with_ui_orders(|world, orders| {
+        let screen = ScreenCamera::new(world);
+        orders.prepare(
+            world,
+            fonts,
+            viewport,
+            screen.selected()?.map(|selected| selected.camera),
+        )
+    })
+}
+
 #[cfg(test)]
 #[path = "frame_tests.rs"]
 mod tests;

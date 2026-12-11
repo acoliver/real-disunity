@@ -288,8 +288,8 @@ fn prepare_from_base(
             .native
             .feed_changes_since(s.cursor, ChangeChannels::ALL)
     });
-    let unchanged =
-        matches!(changes, Some(FeedChanges::Changes { ref batch, .. }) if batch.is_empty());
+    let unchanged = !session.native.presentation_interpolates()
+        && matches!(changes, Some(FeedChanges::Changes { ref batch, .. }) if batch.is_empty());
     if let Some(stamp) = stamp.filter(|s| scope(s))
         && !stamp.dirty
         && !in_flight
@@ -585,6 +585,10 @@ pub unsafe extern "C" fn disunity_presentation_mesh_object(
 #[cfg(test)]
 #[path = "presentation_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "presentation_interpolation_tests.rs"]
+mod interpolation_tests;
 
 impl From<[f32; 16]> for DisunityMatrix {
     fn from(matrix: [f32; 16]) -> Self {

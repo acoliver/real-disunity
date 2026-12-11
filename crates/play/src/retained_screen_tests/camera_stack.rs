@@ -33,14 +33,15 @@ struct VOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>
     return textureLoad(albedo, vec2<i32>(in.uv * 4.0), 0) * material.tint;
 }
 @fragment fn fs_base(in: VOut) -> @location(0) vec4<f32> {
-    return textureLoad(albedo, vec2<i32>(in.uv * 8.0), 0) * material.tint;
+    let base_texel = vec2<i32>(in.uv * 4.0) * vec2<i32>(2);
+    return textureLoad(albedo, base_texel, 0) * material.tint;
 }";
 
 fn terrain_mip_shader() -> worldrunner_render_program::unity::synthetic::SyntheticShader {
     use worldrunner_render_program::unity::synthetic::shaders::{
-        POSITION_AND_UV, albedo_parameters,
+        POSITION_AND_UV, albedo_parameters, no_cull, variant,
     };
-    use worldrunner_render_program::unity::synthetic::{PassSpec, no_cull, shader, variant};
+    use worldrunner_render_program::unity::synthetic::{PassSpec, shader};
 
     let passes = [
         "fs_pattern",

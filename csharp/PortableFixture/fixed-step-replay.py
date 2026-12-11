@@ -25,6 +25,10 @@ UPDATE = re.compile(
 REPORT = re.compile(r"^\[gpu\] report after frame (\d+)$", re.MULTILINE)
 SUMMARY = re.compile(r"^\[fixed-replay\] summary frames=24$", re.MULTILINE)
 PLAYER_DONE = re.compile(r"^\[player\] ran 24 frames$", re.MULTILINE)
+CAMERA_TOTALS = re.compile(
+    r"^\[gpu\] camera renders (\d+), draws recorded (\d+), draws left out for want of a pass (\d+)$",
+    re.MULTILINE,
+)
 LIST_TOTALS = re.compile(
     r"^\[gpu\] draw lists (\d+), draws recorded (\d+), "
     r"draws left out for want of a pass, texture or channel (\d+)$", re.MULTILINE
@@ -76,6 +80,12 @@ def _cumulative(block: str, pattern: re.Pattern, label: str, name: str, frame: i
     return int(matches[0].group(1))
 
 
+def _check_camera_census(block: str, name: str, stage: str) -> None:
+    matches = CAMERA_TOTALS.findall(block)
+    if len(matches) != 1 or any(map(int, matches[0])):
+        raise AssertionError(f"{name} {stage}: expected no camera renders, draws or omissions; got {matches}")
+
+
 def _report_counts(log: str, name: str, rows: list[dict]) -> None:
     markers = list(REPORT.finditer(log))
     if [int(marker.group(1)) for marker in markers] != list(range(FRAMES)):
@@ -91,6 +101,7 @@ def _report_counts(log: str, name: str, rows: list[dict]) -> None:
         terminal = PLAYER_DONE.search(log, marker.end()) if frame == FRAMES - 1 else None
         end = terminal.start() if terminal else (markers[frame + 1].start() if frame + 1 < FRAMES else len(log))
         block = log[marker.end():end]
+        _check_camera_census(block, name, f"F{frame}")
         lists = _cumulative(block, LIST_TOTALS, "renderer-list census", name, frame)
         draws = int(LIST_TOTALS.search(block).group(2))
         left_out = int(LIST_TOTALS.search(block).group(3))
@@ -117,6 +128,7 @@ def _report_counts(log: str, name: str, rows: list[dict]) -> None:
     if len(completion) != 1 or completion[0].start() <= markers[-1].end():
         raise AssertionError(f"{name}: missing terminal player completion after F23 report")
     tail = log[completion[0].end():]
+    _check_camera_census(tail, name, "terminal")
     terminal_lists = list(LIST_TOTALS.finditer(tail))
     if len(terminal_lists) != 1 or int(terminal_lists[0].group(2)) != previous_draws:
         raise AssertionError(f"{name}: terminal recorded draw count does not match per-frame totals")

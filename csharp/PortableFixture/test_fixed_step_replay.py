@@ -15,6 +15,7 @@ fixed_step_replay = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(fixed_step_replay)
 FRAMES = fixed_step_replay.FRAMES
 ARCHIVED_PLAY_LOG_ENV = "FIXED_REPLAY_ARCHIVED_PLAY_LOG"
+ZERO_CAMERA_CENSUS = "[gpu] camera renders 0, draws recorded 0, draws left out for want of a pass 0"
 
 
 def replay_log(*, fixed=True, delay=False, draws=True, startup=True, stale=False,
@@ -52,6 +53,7 @@ def replay_log(*, fixed=True, delay=False, draws=True, startup=True, stale=False
             cumulative_draws += 1
             cumulative_tags += 1
         lines.append(f"[gpu] report after frame {frame}")
+        lines.append(ZERO_CAMERA_CENSUS)
         if error and frame == 7:
             lines.append(f"[gpu] {error}")
         if readbacks:
@@ -65,6 +67,7 @@ def replay_log(*, fixed=True, delay=False, draws=True, startup=True, stale=False
             lines.append(f"[gpu] renderer lists: planned draws with pass tag SRPDefaultUnlit: {cumulative_tags}")
         lines.append(f"[gpu] refused whole: {refused} frames or flushes with 0 records")
     lines.append("[player] ran 24 frames")
+    lines.append(ZERO_CAMERA_CENSUS)
     lines.append(f"[gpu] draw lists {cumulative_lists}, draws recorded {cumulative_draws}, draws left out for want of a pass, texture or channel {terminal_left_out}")
     if not omit_tags:
         lines.append(f"[gpu] renderer lists: planned draws with pass tag SRPDefaultUnlit: {cumulative_tags}")
@@ -122,6 +125,19 @@ class FixedStepReplayParserTests(unittest.TestCase):
 
     def test_nonzero_terminal_draws_left_out_are_rejected(self):
         self.assertRejected(replay_log(terminal_left_out=1))
+
+    def test_camera_census_cannot_hide_missing_or_unrelated_draws(self):
+        log = replay_log()
+        positions = (log.index(ZERO_CAMERA_CENSUS), log.rindex(ZERO_CAMERA_CENSUS))
+        for label, position in zip(("F0", "terminal"), positions, strict=True):
+            for replacement in (
+                "",
+                ZERO_CAMERA_CENSUS[:-1] + "1",
+                "[gpu] camera renders 1, draws recorded 1, draws left out for want of a pass 0",
+            ):
+                with self.subTest(block=label, camera_census=replacement):
+                    self.assertRejected(log[:position] + replacement
+                                        + log[position + len(ZERO_CAMERA_CENSUS):])
 
     def test_play_final_frame_summary_and_terminal_census_order_is_accepted(self):
         rows = fixed_step_replay.observations(

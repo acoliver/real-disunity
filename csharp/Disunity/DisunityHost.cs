@@ -235,6 +235,7 @@ public static partial class DisunityHost
     private static void PruneRetired()
     {
         RetirePendingComponents();
+        ChildDestroyMessages.Retired();
         foreach (var identity in Scripts.Where(pair => pair.Value.gameObject.IsDestroyed).Select(pair => pair.Key).ToArray()) ForgetScript(identity);
         foreach (var handle in NativeComponents.Where(pair => pair.Value.gameObject.IsDestroyed).Select(pair => pair.Key).ToArray()) NativeComponents.Remove(handle);
         RemoveDestroyedObjects();
@@ -284,7 +285,7 @@ public static partial class DisunityHost
             {
                 DisposeRenderPipeline();
                 foreach (var value in Tracked) value.MarkDestroyed();
-                CurrentScene = null; LoadedScenes.Clear(); UnloadingScenes.Clear(); AxisDefinitions.Clear(); Tracked.Clear(); TrackedByHandle.Clear(); Scripts.Clear(); RectDimensionMessages.Reset(); CanvasMessages.Reset(); PendingComponents.Clear(); Pending.Clear(); NativeComponents.Clear(); Fonts.Clear(); Assets.Clear(); PhysicsMaterial2D.Clear(); ClearChangedMeshes();
+                CurrentScene = null; LoadedScenes.Clear(); UnloadingScenes.Clear(); AxisDefinitions.Clear(); Tracked.Clear(); TrackedByHandle.Clear(); Scripts.Clear(); RectDimensionMessages.Reset(); CanvasMessages.Reset(); ChildDestroyMessages.Reset(); PendingComponents.Clear(); Pending.Clear(); NativeComponents.Clear(); Fonts.Clear(); Assets.Clear(); PhysicsMaterial2D.Clear(); ClearChangedMeshes();
                 var world = WorldHandle;
                 WorldHandle = 0;
                 _listenerDiagnostic = null;

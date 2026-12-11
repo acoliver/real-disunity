@@ -55,6 +55,7 @@ public static partial class DisunityHost
     internal static void DestroyObjectNow(GameObject target)
     {
         if (target.IsDestroyed) return;
+        var parent = target.transform.parent?.gameObject;
         var subtree = ComponentQueries.Descendants(target).ToList();
         target.Destroy();
         try { RunCleanupNow(); }
@@ -69,6 +70,7 @@ public static partial class DisunityHost
             }
             ImmediateDestructions++;
         }
+        ChildDestroyMessages.DestroyedNow(target, parent);
     }
 
     // A Canvas or CanvasGroup leaving changes the canvas state the scripts below the object see, so its

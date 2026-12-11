@@ -397,7 +397,7 @@ fn stock_reference_uses_the_authored_emission_channel_without_a_color() {
         ..SceneMaterialChannels::default()
     })
     .unwrap();
-    let scene = normal_scene([0, 255, 0, 255], None, &material);
+    let scene = normal_scene([0, 255, 0, 0], None, &material);
     let layouts =
         ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
     let gpu = upload_scene(context.device(), context.submission(), &scene, &layouts).unwrap();

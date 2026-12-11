@@ -370,123 +370,6 @@ fn packed_only_impostor_emission_color_uses_the_authored_lane() {
     check_packed_impostor(&packed_only, packed_impostor_textures());
 }
 
-const RELIEF_DEPTH_CODE: u8 = 128;
-
-fn relief_emission_scene(cutout: bool) -> RenderScene {
-    let base = super::impostor::relief_scene();
-    let material = base.resources().materials()[0]
-        .with_impostor(
-            SceneImpostor::new(SceneImpostorLayout::AzimuthElevation, [4, 1], 0, true)
-                .unwrap()
-                .with_relief(TextureHandle::from_raw(2), 3000)
-                .unwrap(),
-        )
-        .with_emission_color(SceneEmissionColor::new(ORANGE).unwrap());
-    let mut textures = base.resources().textures().to_vec();
-    // All four captures have identical alpha, even when the atlas blends them.
-    let cell = std::array::from_fn::<_, 8, _>(|x| {
-        [
-            16,
-            12,
-            20,
-            if cutout && (2..4).contains(&x) {
-                0
-            } else {
-                255
-            },
-        ]
-    });
-    textures[0] = texels(32, cell.as_flattened().repeat(4).into());
-    textures[2] = texels(32, vec![RELIEF_DEPTH_CODE; 32 * 4].into());
-    RenderScene::new(SceneParts {
-        resources: SceneResources::new(textures, vec![material]).unwrap(),
-        geometry: base.geometry().clone(),
-        terrain: None,
-        effects: None,
-    })
-    .unwrap()
-}
-
-#[test]
-fn explicit_emission_color_reaches_relief_cards_and_mask_discards_colour_and_depth() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
-    let pipelines = ScenePipelines::new(
-        context.device(),
-        ScenePipelineOptions::new(TextureFormat::Rgba16Float, 1),
-    )
-    .unwrap();
-    let source = relief_emission_scene(false);
-    // The pose targets the card centre at Z = 1 m.
-    let view = SceneView::new(
-        CameraPose {
-            eye_millimeters: [0, -4000, 1000],
-            target_millimeters: [0, 0, 1000],
-        },
-        SceneCamera {
-            vertical_fov_millidegrees: 90_000,
-            near_plane_millimeters: 1000,
-            far_plane_millimeters: 3000,
-        },
-        Viewport {
-            width: 32,
-            height: 32,
-        },
-    )
-    .unwrap();
-    // Keep the lit shading path with zero sun and ambient and no environment maps.
-    let mut frame = FrameUniform::new(&view, source.effects()).unwrap();
-    frame.unlit = false;
-    frame.sun_direction = glam::Vec3::Z;
-
-    let (_, displacement_mm) = source.resources().materials()[0]
-        .impostor()
-        .unwrap()
-        .relief()
-        .unwrap();
-    let card_distance = -frame.view.transform_point3(glam::Vec3::Z).z;
-    let displacement = f32::from(u16::try_from(displacement_mm).unwrap()) / 1000.0;
-    let distance = card_distance - displacement * (f32::from(RELIEF_DEPTH_CODE) / 255.0);
-    let [near, far] = view.clip_distances_meters();
-    assert!(near < distance && distance < far && far < card_distance);
-    let expected_depth = far / (far - near) * (1.0 - near / distance);
-
-    let cutout = relief_emission_scene(true);
-    let [full, cutout] = [&source, &cutout]
-        .map(|scene| Pixels::read(&context, &draw_forward(&context, scene, &frame, &pipelines)));
-    // The card spans [12, 20) on both axes. Columns 14 and 15 sample cut texels
-    // 2 and 3 in each cell, and columns 16 and 17 sample opaque texels 4 and 5.
-    for y in 14..18 {
-        for x in 14..18 {
-            let i = 32 * y + x;
-            check_relief_sample(&full, i, expected_depth);
-            if x < 16 {
-                assert_eq!(
-                    cutout.rgb.each_ref().map(|lane| lane[i].to_bits()),
-                    [0; 3],
-                    "discarded pixel {i} wrote colour"
-                );
-                assert_eq!(
-                    cutout.depth[i].to_bits(),
-                    1.0_f32.to_bits(),
-                    "discarded pixel {i} wrote depth"
-                );
-            } else {
-                check_relief_sample(&cutout, i, expected_depth);
-            }
-        }
-    }
-}
-
-fn check_relief_sample(pixels: &Pixels, i: usize, expected_depth: f32) {
-    assert_rgb(i, pixels.rgb.each_ref().map(|lane| lane[i]), HDR_ORANGE);
-    assert!(
-        (pixels.depth[i] - expected_depth).abs() < 0.00001,
-        "pixel {i}: expected depth {expected_depth}, got {}",
-        pixels.depth[i]
-    );
-}
-
 #[test]
 fn emission_color_leaves_reflection_environment_and_factor_payloads_identical() {
     let _session = crate::test_support::SceneTestSession::acquire();
@@ -681,21 +564,6 @@ fn half_float_emission_mask(red: half::f16) -> SceneTexture {
     }
 }
 
-fn effective_mask_probe(context: &GpuContext) -> ScenePipelines {
-    // Classify the actual sampled argument before radiance or HDR output arithmetic.
-    // Integer bit tests keep the diagnostic independent of backend NaN comparisons.
-    let probe = r"
-fn emission_mask_probe(mask: f32) -> vec3<f32> {
-    let magnitude = bitcast<u32>(mask) & 0x7fffffffu;
-    if magnitude >= 0x7f800000u {
-        return vec3<f32>(0.0, 1.0, select(0.0, 1.0, magnitude > 0x7f800000u));
-    }
-    return vec3<f32>(mask, 0.0, 0.0);
-}
-";
-    emission_probe_pipelines(context, "emission_mask_probe(emission)", probe)
-}
-
 fn emission_probe_pipelines(
     context: &GpuContext,
     replacement: &str,
@@ -739,54 +607,6 @@ fn center_hdr_rgb(context: &GpuContext, renderer: &FrameRenderer) -> [f32; 3] {
 }
 
 #[test]
-fn explicit_black_emission_stays_zero_with_nonfinite_half_float_masks() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
-    let probe = effective_mask_probe(&context);
-    let stock = ScenePipelines::new(
-        context.device(),
-        ScenePipelineOptions::new(TextureFormat::Rgba16Float, 1),
-    )
-    .unwrap();
-    let black = emission_material(Some(TextureHandle::from_raw(1)))
-        .with_emission_color(SceneEmissionColor::new([0; 3]).unwrap());
-    let read = |red, pipelines| {
-        let source = emission_scene(
-            false,
-            vec![
-                texels(1, Box::new([16, 12, 20, 255])),
-                half_float_emission_mask(red),
-            ],
-            &black,
-            false,
-        );
-        let frame = face_on_frame(&source, false);
-        center_hdr_rgb(
-            &context,
-            &draw_forward(&context, &source, &frame, pipelines),
-        )
-    };
-    let finite = read(half::f16::from_f32(0.5), &probe);
-    assert_rgb(16 * 32 + 16, finite, [0.5, 0.0, 0.0]);
-    let cases = [half::f16::INFINITY, half::f16::NAN];
-    for input in cases {
-        let [finite, nonfinite, nan] = read(input, &probe);
-        eprintln!(
-            "half-float mask 0x{:04x} effective sample: finite value={finite:?}, nonfinite={nonfinite}, NaN={nan}",
-            input.to_bits(),
-        );
-    }
-    for input in cases {
-        let rgb = read(input, &stock);
-        assert!(
-            rgb.into_iter().all(|lane| lane.abs().to_bits() == 0),
-            "explicit black with half-float mask 0x{:04x}: expected zero HDR RGB, got {rgb:?}",
-            input.to_bits(),
-        );
-    }
-}
-
-#[test]
 fn finite_half_float_mask_adds_emission_to_lit_hdr_rgb() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
@@ -813,8 +633,16 @@ const LIT_RGB: [f32; 3] = [0.25, 0.375, 0.5];
 const LIT_PLUS_EMISSION: [f32; 3] = [1.5, 0.6875, 0.5];
 
 fn lit_mask_scene(billboard: bool, mask: half::f16) -> (RenderScene, FrameUniform) {
+    lit_mask_scene_with_color(billboard, mask, ORANGE)
+}
+
+fn lit_mask_scene_with_color(
+    billboard: bool,
+    mask: half::f16,
+    color: [u32; 3],
+) -> (RenderScene, FrameUniform) {
     let material = emission_material(Some(TextureHandle::from_raw(1)))
-        .with_emission_color(SceneEmissionColor::new(ORANGE).unwrap());
+        .with_emission_color(SceneEmissionColor::new(color).unwrap());
     let source = emission_scene(
         billboard,
         vec![
@@ -843,32 +671,39 @@ fn runtime_nonfinite_emission_masks_preserve_lit_hdr_rgb() {
         "",
     );
     let mask = 0.5_f32;
-    let cases = [
-        (mask, LIT_PLUS_EMISSION),
-        (f32::NAN, LIT_RGB),
-        (f32::INFINITY, LIT_RGB),
-        (f32::NEG_INFINITY, LIT_RGB),
-    ];
     let mut failures = Vec::new();
     for (geometry, billboard) in [("mesh", false), ("card", true)] {
-        let (source, mut frame) = lit_mask_scene(billboard, half::f16::from_f32(mask));
-        for (effective, expected) in cases {
-            let bits = effective.to_bits();
-            frame.animation_time_milliseconds = mask.to_bits() ^ bits;
-            let rgb = center_hdr_rgb(
-                &context,
-                &draw_forward(&context, &source, &frame, &pipelines),
-            );
-            if rgb.map(f32::to_bits) != expected.map(f32::to_bits) {
-                failures.push((geometry, bits, rgb, expected));
+        for (color, finite_rgb) in [(ORANGE, LIT_PLUS_EMISSION), ([0; 3], LIT_RGB)] {
+            let (source, mut frame) =
+                lit_mask_scene_with_color(billboard, half::f16::from_f32(mask), color);
+            for (effective, expected) in [
+                (mask, finite_rgb),
+                (f32::NAN, LIT_RGB),
+                (f32::INFINITY, LIT_RGB),
+                (f32::NEG_INFINITY, LIT_RGB),
+            ] {
+                let bits = effective.to_bits();
+                frame.animation_time_milliseconds = mask.to_bits() ^ bits;
+                let rgb = center_hdr_rgb(
+                    &context,
+                    &draw_forward(&context, &source, &frame, &pipelines),
+                );
+                if rgb.map(f32::to_bits) != expected.map(f32::to_bits) {
+                    failures.push((geometry, color, bits, rgb, expected));
+                }
             }
         }
     }
     assert!(
         failures.is_empty(),
-        "runtime mask HDR RGB mismatches (geometry, mask bits, actual, expected): {failures:?}"
+        "runtime mask HDR RGB mismatches (geometry, emission color, mask bits, actual, expected): {failures:?}"
     );
 }
+
+#[path = "emission_color/half_float.rs"]
+mod half_float;
+#[path = "emission_color/relief.rs"]
+mod relief;
 
 #[path = "emission_tint.rs"]
 mod tint;

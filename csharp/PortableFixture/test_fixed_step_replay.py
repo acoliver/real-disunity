@@ -14,15 +14,13 @@ _SPEC = importlib.util.spec_from_file_location(
 fixed_step_replay = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(fixed_step_replay)
 FRAMES = fixed_step_replay.FRAMES
-ARCHIVED_PLAY_LOG = Path(
-    "/home/acoliver/projects/real-disunity/branch-2/.work/fixed-step-clock.17692/"
-    "sprite-route-preflight.sx7Y0o/play.log"
-)
+ARCHIVED_PLAY_LOG_ENV = "FIXED_REPLAY_ARCHIVED_PLAY_LOG"
 
 
 def replay_log(*, fixed=True, delay=False, draws=True, startup=True, stale=False,
                clock="correct", final_boundary=True, error=None, refused=0,
-               readbacks=True, zero_draws=False, delay_changes_realtime=True, realtime_step=0.125):
+               readbacks=True, zero_draws=False, delay_changes_realtime=True, realtime_step=0.125,
+               omit_tags=False, terminal_left_out=0):
     lines = ["[startup] fixture runner"]
     if startup:
         lines.append("[fixed-replay] startup realtime=0" if fixed else "[fixed-replay] startup realtime=0.1")
@@ -63,11 +61,13 @@ def replay_log(*, fixed=True, delay=False, draws=True, startup=True, stale=False
             f"[gpu] draw lists {cumulative_lists}, draws recorded {cumulative_draws}, "
             f"draws left out for want of a pass, texture or channel 0"
         )
-        lines.append(f"[gpu] renderer lists: planned draws with pass tag SRPDefaultUnlit: {cumulative_tags}")
+        if not omit_tags:
+            lines.append(f"[gpu] renderer lists: planned draws with pass tag SRPDefaultUnlit: {cumulative_tags}")
         lines.append(f"[gpu] refused whole: {refused} frames or flushes with 0 records")
     lines.append("[player] ran 24 frames")
-    lines.append(f"[gpu] draw lists {cumulative_lists}, draws recorded {cumulative_draws}, draws left out for want of a pass, texture or channel 0")
-    lines.append(f"[gpu] renderer lists: planned draws with pass tag SRPDefaultUnlit: {cumulative_tags}")
+    lines.append(f"[gpu] draw lists {cumulative_lists}, draws recorded {cumulative_draws}, draws left out for want of a pass, texture or channel {terminal_left_out}")
+    if not omit_tags:
+        lines.append(f"[gpu] renderer lists: planned draws with pass tag SRPDefaultUnlit: {cumulative_tags}")
     lines.append(f"[gpu] pixel reads answered {cumulative_reads}")
     lines.append(f"[gpu] refused whole: {refused} frames or flushes with 0 records")
     return "\n".join(lines)
@@ -80,8 +80,9 @@ class FixedStepReplayParserTests(unittest.TestCase):
                 log, "negative", expect_fixed=fixed, require_delay=require_delay
             )
 
+    @unittest.skipUnless(os.environ.get(ARCHIVED_PLAY_LOG_ENV), "set archived log path to enable")
     def test_archived_real_candidate_diagnostic_is_accepted(self):
-        log = ARCHIVED_PLAY_LOG.read_text(encoding="utf-8")
+        log = Path(os.environ[ARCHIVED_PLAY_LOG_ENV]).read_text(encoding="utf-8")
         rows = fixed_step_replay.observations(log, "archived-candidate", expect_fixed=True)
         self.assertEqual([(row["frame"], row["draw_delta"]) for row in rows[11:]],
                          [(frame, 1) for frame in range(11, 24)])
@@ -95,12 +96,32 @@ class FixedStepReplayParserTests(unittest.TestCase):
         self.assertEqual([row["unscaled"] for row in rows], [(frame + 1) / 8 for frame in range(FRAMES)])
         self.assertEqual([row["time"] for row in rows], [frame / 16 for frame in range(FRAMES)])
 
-    def test_complete_pristine_run_may_have_no_plain_draws(self):
+    def test_complete_pristine_run_may_have_no_plain_draws_or_tag_census(self):
         rows = fixed_step_replay.observations(
-            replay_log(fixed=False, zero_draws=True, realtime_step=0.01), "pristine-plain", expect_fixed=False
+            replay_log(fixed=False, zero_draws=True, omit_tags=True, realtime_step=0.01),
+            "pristine-plain", expect_fixed=False
         )
         self.assertEqual(len(rows), FRAMES)
         self.assertEqual(sum(row["draw_delta"] for row in rows), 0)
+
+    def test_tag_census_is_required_after_any_cumulative_draw(self):
+        log = replay_log().replace(
+            "[gpu] renderer lists: planned draws with pass tag SRPDefaultUnlit: 1\n",
+            "", 1
+        )
+        self.assertRejected(log)
+
+    def test_native_gpu_diagnostics_are_rejected(self):
+        for diagnostic in (
+            "errors: queue submission failed",
+            "failures: invalid pipeline",
+            "pixel reads refused: no staging buffer: 1",
+        ):
+            with self.subTest(diagnostic=diagnostic):
+                self.assertRejected(replay_log(error=diagnostic))
+
+    def test_nonzero_terminal_draws_left_out_are_rejected(self):
+        self.assertRejected(replay_log(terminal_left_out=1))
 
     def test_play_final_frame_summary_and_terminal_census_order_is_accepted(self):
         rows = fixed_step_replay.observations(

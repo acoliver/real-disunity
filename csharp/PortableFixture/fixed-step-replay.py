@@ -36,7 +36,10 @@ READBACK_TOTAL = re.compile(r"^\[gpu\] pixel reads answered (\d+)$", re.MULTILIN
 REFUSAL_TOTAL = re.compile(r"^\[gpu\] refused whole: (\d+) frames or flushes with 0 records$", re.MULTILINE)
 REFUSAL_DETAIL = re.compile(r"^\[gpu\].*whole-frame refusals (\d+)\b", re.MULTILINE)
 DELAY = re.compile(r"^\[fixed-replay\] wall-delay requested-ms=4000 elapsed-ms=(\d+)$", re.MULTILINE)
-GPU_FAILURE = re.compile(r"^\[(?:gpu|player)\].*\b(?:error|failed|failure|omitted|skipped)\b", re.IGNORECASE | re.MULTILINE)
+GPU_FAILURE = re.compile(
+    r"^\[(?:gpu|player)\].*\b(?:errors?|failed|failures?|omitted|skipped|pixel reads refused)\b",
+    re.IGNORECASE | re.MULTILINE,
+)
 MANAGED_EXCEPTION = re.compile(
     r"(?:\bmanaged exception\b|\bscript exception\b|\bException(?::|\b)|\b[A-Za-z_][A-Za-z0-9_.]*Exception(?::|\b))",
     re.IGNORECASE,
@@ -88,6 +91,8 @@ def _report_counts(log: str, name: str, rows: list[dict]) -> None:
         tag_matches = list(TAG_TOTAL.finditer(block))
         if len(tag_matches) > 1:
             raise AssertionError(f"{name} F{frame}: duplicate tagged renderer-list census")
+        if not tag_matches and draws > 0:
+            raise AssertionError(f"{name} F{frame}: missing tagged renderer-list census after draws")
         tags = int(tag_matches[0].group(1)) if tag_matches else previous_tags
         reads = _cumulative(block, READBACK_TOTAL, "pixel-read census", name, frame)
         refused = _cumulative(block, REFUSAL_TOTAL, "whole-flush refusal census", name, frame)
@@ -109,9 +114,16 @@ def _report_counts(log: str, name: str, rows: list[dict]) -> None:
     terminal_lists = list(LIST_TOTALS.finditer(tail))
     if len(terminal_lists) != 1 or int(terminal_lists[0].group(2)) != previous_draws:
         raise AssertionError(f"{name}: terminal recorded draw count does not match per-frame totals")
+    terminal_left_out = int(terminal_lists[0].group(3))
+    if terminal_left_out != 0:
+        raise AssertionError(f"{name}: terminal GPU census left out {terminal_left_out} draws")
+    terminal_tags = list(TAG_TOTAL.finditer(tail))
+    if len(terminal_tags) > 1 or (not terminal_tags and previous_draws > 0):
+        raise AssertionError(f"{name}: missing or duplicate terminal tagged-list census")
+    terminal_tag_count = int(terminal_tags[0].group(1)) if terminal_tags else previous_tags
     terminal_values = (
         int(terminal_lists[0].group(1)),
-        _cumulative(tail, TAG_TOTAL, "terminal tagged-list census", name, FRAMES),
+        terminal_tag_count,
         _cumulative(tail, READBACK_TOTAL, "terminal pixel-read census", name, FRAMES),
         _cumulative(tail, REFUSAL_TOTAL, "terminal refusal census", name, FRAMES),
     )

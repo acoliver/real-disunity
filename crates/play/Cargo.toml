@@ -11,6 +11,7 @@ publish.workspace = true
 test-support = ["worldrunner-scene-viewer/test-support"]
 
 [dependencies]
+blake3.workspace = true
 glam.workspace = true
 png.workspace = true
 pollster.workspace = true

@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import call, patch
 
 
 _SPEC = importlib.util.spec_from_file_location(
@@ -319,6 +320,34 @@ class FixedStepReplayParserTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("private SDK homes are not prepared", result.stderr)
             self.assertEqual(marker.read_text(encoding="utf-8"), "untouched")
+
+    def test_prepared_cli_dispatches_four_arms_to_the_pinned_workspaces(self):
+        replay = fixed_step_replay
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            flags = {name: root / name for name in (
+                "baseline", "candidate", "baseline-libraries", "candidate-libraries",
+                "baseline-workspace", "candidate-workspace", "fixture-source", "engine-reference", "dotnet",
+            )}
+            args = ["fixed-step-replay.py", "--output", str(root)]
+            for name, path in flags.items():
+                args.extend((f"--{name}", str(path)))
+            stage = root / "staged"
+
+            def arm_output(_binary, _libraries, _stage, _workspace, _output, _name, delay, fixed, _dotnet):
+                return replay_log(fixed=fixed, delay=bool(delay), realtime_step=0.01), 0
+
+            with (patch.object(sys, "argv", args), patch.object(replay, "validate_sdk_homes"),
+                  patch.object(replay, "stage_empty_player", return_value=stage),
+                  patch.object(replay, "build_fixture"), patch.object(replay, "run", side_effect=arm_output) as run):
+                replay.main()
+
+            self.assertEqual(run.call_args_list, [
+                call(flags[pin], flags[f"{pin}-libraries"], stage, flags[f"{pin}-workspace"],
+                     root, f"{pin}-{variant}", delay, pin == "candidate", flags["dotnet"])
+                for pin in ("baseline", "candidate")
+                for variant, delay in (("plain", 0), ("delayed", replay.DELAY_MS))
+            ])
 
     def test_sdk_prepare_uses_five_distinct_real_cli_homes(self):
         with tempfile.TemporaryDirectory() as temporary:

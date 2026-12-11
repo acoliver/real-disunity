@@ -479,10 +479,10 @@ def main() -> None:
     build_fixture(args.fixture_source, args.engine_reference, args.output, args.dotnet,
                   _sdk_home(args.output, "fixture"))
     arms = (
-        ("baseline-plain", args.baseline, args.baseline-workspace, args.baseline-libraries, 0, False),
-        ("baseline-delayed", args.baseline, args.baseline-workspace, args.baseline-libraries, DELAY_MS, False),
-        ("candidate-plain", args.candidate, args.candidate-workspace, args.candidate-libraries, 0, True),
-        ("candidate-delayed", args.candidate, args.candidate-workspace, args.candidate-libraries, DELAY_MS, True),
+        ("baseline-plain", args.baseline, args.baseline_workspace, args.baseline_libraries, 0, False),
+        ("baseline-delayed", args.baseline, args.baseline_workspace, args.baseline_libraries, DELAY_MS, False),
+        ("candidate-plain", args.candidate, args.candidate_workspace, args.candidate_libraries, 0, True),
+        ("candidate-delayed", args.candidate, args.candidate_workspace, args.candidate_libraries, DELAY_MS, True),
     )
     outputs = {}
     failures = []

@@ -168,7 +168,7 @@ fn prepare_scene_pipelines(
     let colour = screen
         .and_then(|screen| screen.forward.as_ref())
         .map_or(pipelines, |(forward, _)| forward);
-    prepare_geometry(gpu, frame, colour)?;
+    gpu.prepare_forward_geometry(colour, frame)?;
     gpu.prepare_blends(colour, frame)
 }
 

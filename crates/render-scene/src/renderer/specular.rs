@@ -3,7 +3,11 @@ use super::ScenePipelines;
 use crate::renderer::ScenePipelineOptions;
 use crate::scene_metadata::receiver::ReceiverLayout;
 use crate::shader::ForwardSources;
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+use std::{
+    cell::{OnceCell, RefCell},
+    collections::BTreeMap,
+    rc::Rc,
+};
 #[cfg(test)]
 mod test_hooks;
 #[cfg(test)]
@@ -43,6 +47,12 @@ pub(crate) fn constants(options: [u32; 7]) -> [(&'static str, f64); 7] {
 
 type RasterKey = ([u32; 7], u8, super::DepthMode);
 
+#[derive(Debug, Default)]
+struct Variants {
+    raster: RefCell<BTreeMap<RasterKey, ScenePipelines>>,
+    diagnostics: OnceCell<Box<ScenePipelines>>,
+}
+
 /// Set 2 of the object and of the terrain pipelines. They differ only when the object source
 /// rejects relief cards against the Opaque depth at (2,5).
 #[derive(Clone, Debug, Default)]
@@ -66,6 +76,7 @@ pub(super) struct Options {
     pub(super) specular: [u32; 7],
     pub(super) front_face: wgpu::FrontFace,
     pub(super) depth: super::DepthMode,
+    pub(super) local_light_diagnostics: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -77,7 +88,7 @@ pub(super) struct Specialization {
     shadow: ShadowLayouts,
     screen: Option<wgpu::BindGroupLayout>,
     options: Options,
-    cache: Rc<RefCell<BTreeMap<RasterKey, ScenePipelines>>>,
+    cache: Rc<Variants>,
     gather: Rc<RefCell<Option<ScenePipelines>>>,
     alpha: Rc<RefCell<Option<crate::object::program::Context>>>,
     /// The program runtime every sibling of these pipelines shares, so a terrain pipeline
@@ -118,6 +129,36 @@ impl Specialization {
 }
 
 impl ScenePipelines {
+    pub(crate) fn local_light_diagnostics_variant(&self) -> Self {
+        let spec = &self.specialization;
+        spec.cache
+            .diagnostics
+            .get_or_init(|| {
+                let mut selected = Self::with_constants(
+                    &spec.device,
+                    super::SceneTarget {
+                        format: self.color_format,
+                        samples: self.samples,
+                    },
+                    ForwardSources {
+                        object: &spec.source,
+                        terrain: &spec.terrain,
+                    },
+                    &spec.shadow,
+                    spec.screen.as_ref(),
+                    Options {
+                        local_light_diagnostics: true,
+                        ..spec.options
+                    },
+                    &spec.family,
+                );
+                selected.ssao = self.ssao;
+                Box::new(selected)
+            })
+            .as_ref()
+            .clone()
+    }
+
     pub(crate) fn alpha_context(&self) -> crate::object::program::Context {
         use crate::object::program::{Context, Description, Entry};
         let spec = &self.specialization;
@@ -130,6 +171,11 @@ impl ScenePipelines {
                 } else {
                     crate::shader::ENVIRONMENT_WGSL
                 };
+                let diagnostic = spec
+                    .options
+                    .local_light_diagnostics
+                    .then(|| super::local_light_diagnostics::source(stock));
+                let stock = diagnostic.as_deref().unwrap_or(stock);
                 let reflection = self.alpha_uses_environment();
                 let mut constants = constants(spec.options.specular).to_vec();
                 raster_constants(&mut constants, spec.options.front_face);
@@ -236,6 +282,7 @@ impl ScenePipelines {
             ..spec.options
         };
         spec.cache
+            .raster
             .borrow_mut()
             .entry((
                 options.specular,
@@ -330,16 +377,18 @@ impl ScenePipelines {
         convention: worldrunner_render_plan::SceneSpecularConvention,
         front_face: wgpu::FrontFace,
     ) -> Self {
+        let spec = &self.specialization;
         let options = Options {
             specular: convention.shader_options(),
             front_face,
             depth: self.depth,
+            ..spec.options
         };
-        let spec = &self.specialization;
         if options == spec.options {
             return self.clone();
         }
         spec.cache
+            .raster
             .borrow_mut()
             .entry((
                 options.specular,
@@ -416,7 +465,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(pipelines.specialization.cache.borrow().len(), 11);
+        assert_eq!(pipelines.specialization.cache.raster.borrow().len(), 11);
     }
 }
 
@@ -444,7 +493,7 @@ fn disk_radius_is_part_of_existing_pipeline_cache_key() {
     let wide = pipelines.for_convention(convention(17_453));
     assert_ne!(id(&default), id(&wide));
     assert_eq!(id(&wide), id(&pipelines.for_convention(convention(17_453))));
-    assert_eq!(pipelines.specialization.cache.borrow().len(), 2);
+    assert_eq!(pipelines.specialization.cache.raster.borrow().len(), 2);
 }
 
 #[cfg(test)]
@@ -464,5 +513,5 @@ fn winding_uses_existing_specialization_cache_without_changing_default_pipelines
     assert_eq!(id(&right), id(&pipelines));
     assert_eq!(id(&left), id(&again));
     assert_ne!(id(&left), id(&right));
-    assert_eq!(pipelines.specialization.cache.borrow().len(), 1);
+    assert_eq!(pipelines.specialization.cache.raster.borrow().len(), 1);
 }

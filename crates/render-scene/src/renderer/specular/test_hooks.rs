@@ -3,6 +3,13 @@
 use super::*;
 
 impl ScenePipelines {
+    pub(crate) fn used_stock_forward_program(&self) -> bool {
+        self.specialization.cache.diagnostics.get().is_none()
+            && self
+                .object_context()
+                .has_stock_forward_program(self.frame_layout())
+    }
+
     /// The card-reject sibling with a compare that holds for every fragment, so every relief
     /// card quad is discarded. It shows the reject reaches the frame through the (2,5) binding.
     pub(crate) fn for_forced_card_reject(&self, receiver: ReceiverLayout) -> Self {

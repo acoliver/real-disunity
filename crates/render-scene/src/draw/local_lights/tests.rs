@@ -15,6 +15,34 @@ fn point(position_millimeters: [i64; 3], range_millimeters: u32) -> SceneLocalLi
     .unwrap()
 }
 
+#[test]
+fn frame_diagnostics_count_dropped_lights_and_capacity_headroom() {
+    let mut black = point([0, 0, 0], 100).parts();
+    black.color = SceneTint::new([0; 3]).unwrap();
+    let mut zero_mask = point([0, 0, 0], 100).parts();
+    zero_mask.layer_mask = 0;
+    let mut zero_energy = point([0, 0, 0], 100).parts();
+    zero_energy.intensity_micro = 0;
+    let lights = SceneLocalLights::new(
+        [point([0, 0, 0], 100).parts(), black, zero_mask, zero_energy]
+            .into_iter()
+            .map(|parts| worldrunner_render_plan::SceneLocalLight::new(parts).unwrap())
+            .collect(),
+    )
+    .unwrap();
+
+    let stats = LocalLightFrameStatistics::from_lights(&lights, 128);
+
+    assert_eq!(stats.submitted_records, 4);
+    assert_eq!(stats.active_records, 1);
+    assert_eq!(stats.dropped_zero_energy, 1);
+    assert_eq!(stats.dropped_black, 1);
+    assert_eq!(stats.dropped_zero_mask, 1);
+    assert_eq!(stats.capacity_headroom, MAXIMUM_LOCAL_LIGHTS - 1);
+    assert_eq!(stats.packed_bytes, 32 + 3 * AXIS_WORDS * 4 + RECORD_BYTES);
+    assert_eq!(stats.bytes_uploaded, 128);
+}
+
 fn integer(bytes: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
 }
@@ -44,7 +72,7 @@ fn sparse_slabs_keep_every_light_in_range_at_edges_and_with_an_outlier() {
         point([30_000, 8_000, 0], 250),
         point([1_021_000, 0, 0], 1_000),
     ];
-    let bytes = pack(&SceneLocalLights::new(authored.to_vec()).unwrap());
+    let (bytes, _) = pack(&SceneLocalLights::new(authored.to_vec()).unwrap());
     assert_eq!(integer(&bytes, 12), 1);
     // The x bounds [-2, 1022] give a first interior slab edge at x = 30 m.
     for (position, expected) in [

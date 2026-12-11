@@ -1,3 +1,4 @@
+use super::decals;
 use worldrunner_render_plan::{SceneObject, SceneTransform};
 
 use super::{InstanceError, InstanceHandle, InstanceWrite, SceneGpu};
@@ -338,19 +339,20 @@ impl SceneGpu {
         context: &mut worldrunner_render_post::PrepareContext<'_>,
         frame: crate::frame::FrameUniform,
     ) {
-        *self.drawing_frame.borrow_mut() = Some((context.publications(), frame));
         let published = self.frame.clone();
         let committed_group = self.committed_frame_group.clone();
         let slot = self.decals.slot;
         let bytes = self.decals.prepare(&frame, &self.frame_buffer);
-        let group = self.decals.group();
+        let group = self.decals.binding();
+        *self.drawing_frame.borrow_mut() = Some((context.publications(), frame, group.clone()));
         let counts = self.decal_counts.clone();
         let count = [super::decals::selected_count(&bytes), self.decals.count()];
         crate::compositor::publication::stage(context, &published.clone(), move || {
             published.set(Some(frame));
             counts.set(count);
-            *committed_group.borrow_mut() = (group, slot);
+            *committed_group.borrow_mut() = group;
         });
+        self.record_light_upload(slot);
         self.local_lights
             .stage(context, slot, self.decals.light_buffer());
         context.upload_buffer(&self.frame_buffer, 0, &frame.to_bytes());
@@ -369,28 +371,38 @@ impl SceneGpu {
         self.drawing_frame
             .borrow()
             .as_ref()
-            .is_some_and(|(owner, _)| {
+            .is_some_and(|(owner, _, _)| {
                 worldrunner_render_gpu::submission::Publications::current()
                     .is_some_and(|current| current.same_transaction(owner))
             })
     }
 
-    pub(super) fn drawing_frame_group(&self) -> wgpu::BindGroup {
+    fn with_frame_binding<T>(&self, read: impl FnOnce(&decals::FrameBinding) -> T) -> T {
         if self.drawing_in_transaction() {
-            self.decals.group()
+            read(
+                &self
+                    .drawing_frame
+                    .borrow()
+                    .as_ref()
+                    .expect("prepared frame")
+                    .2,
+            )
         } else {
-            self.committed_frame_group.borrow().0.clone()
+            read(&self.committed_frame_group.borrow())
         }
     }
 
-    /// The frame slot whose uniform the group [`drawing_frame_group`](Self::drawing_frame_group)
-    /// binds, which is the one the dynamic quads' draws bind their frame buffer from.
+    pub(super) fn drawing_frame_binding(&self) -> decals::FrameBinding {
+        self.with_frame_binding(Clone::clone)
+    }
+
+    pub(super) fn drawing_frame_group(&self) -> wgpu::BindGroup {
+        self.with_frame_binding(|binding| binding.group.clone())
+    }
+
+    /// The slot whose frame buffer the dynamic quads bind.
     pub(super) fn drawing_frame_slot(&self) -> usize {
-        if self.drawing_in_transaction() {
-            self.decals.slot
-        } else {
-            self.committed_frame_group.borrow().1
-        }
+        self.with_frame_binding(|binding| binding.slot)
     }
 }
 

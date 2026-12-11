@@ -2,6 +2,16 @@
 
 Every frame the stock renderer draws goes through one executor and one submission. This page describes how a host encodes frames, overlaps them, registers its own features and reads GPU pass timings.
 
+## Local-light measurements
+
+`worldrunner_render_scene::draw::LocalLightFrameStatistics::from_lights` reports submitted, active and dropped records, packed bytes, caller-supplied uploaded bytes and remaining capacity relative to active records. Drop reasons can overlap. `packed_bytes` is the size of the representation, even if the frame did not upload it. A composed frame reports the bytes uploaded to its slot. A raw draw reports the drawn slot’s committed light metadata and zero uploaded bytes.
+
+Call `SceneGpu::begin_local_light_diagnostics` before preparing the frame, passing the device, its adapter and a recording encoder from the submission authority. Keep the returned token and pass it to `finish_local_light_diagnostics` on the same encoder after geometry, before submission. For a `ShadowedScene`, use `scene_mut()` at either end. To abandon an open capture, drop its token or call `cancel_local_light_diagnostics` with the token and encoder. Dropping the recording also disarms the capture for subsequent frames. If a finished recording is discarded, `try_read` returns `LocalLightDiagnosticsError::Discarded` once, then `Ok(None)`. Each capture has its own histogram and readback buffer, so the next frame can be encoded before the earlier report is read.
+
+To include opaque and alpha durations, request `TimingMode::Optional` when creating the device, call `FrameRenderer::configure_timing` with the same mode, and begin timing with the capture's frame ID. Full output composition finishes timing; a geometry-only host calls `finish_timing` itself. After submission, drive the device as usual and pass the matching `FrameTiming` from `take_timings` to the capture's `try_read`. Pass `None` when timings are unavailable or unwanted. The report includes CPU statistics, candidate and survivor histograms, and the optional `Geometry(Opaque)` and `Geometry(TransparentAlpha)` durations. These are durations of whole passes, including the counters' overhead, and can overlap on tile GPUs.
+
+The histograms count fragment shading invocations that reach the local-light function in forward opaque mesh, cards (including relief and cutout), terrain and blended mesh passes. Ordinary unlit frames count in bin 0 for that geometry. Helper lanes do not count. Under forward MSAA the unit is a shading invocation, not a sample. The storage writes can change early-depth rejection, so overdraw and work before a later discard can contribute. The Celestial pass, opaque term replays, prepasses, shadow casters, sky and dedicated unlit draws are excluded. Each histogram has bins 0 through 256. If a bin overflows, the report clamps it to `u32::MAX` and marks the histogram as saturated instead of reporting percentiles. Nonempty unsaturated histograms report exact nearest-rank median, p95 and max. Without an active capture the renderer uses the stock shaders and bindings and allocates no diagnostic buffers or bind groups.
+
 ## Layouts
 
 Use `geometry::VERTEX_STRIDE` and the engine packing helpers rather than hand-written layouts.

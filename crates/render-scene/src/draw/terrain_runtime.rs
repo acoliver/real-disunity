@@ -57,10 +57,17 @@ impl SceneGpu {
         frame: &crate::frame::FrameUniform,
     ) -> Result<(), worldrunner_render_post::FrameError> {
         let selected = self.selected_pipelines(pipelines, frame);
+        self.prepare_terrain_selected(&selected)
+    }
+
+    pub(super) fn prepare_terrain_selected(
+        &self,
+        pipelines: &ScenePipelines,
+    ) -> Result<(), worldrunner_render_post::FrameError> {
         if self.terrain.is_none() {
             return Ok(());
         }
-        self.terrain_pipeline(&selected, ScenePages::prepared_slot)
+        self.terrain_pipeline(pipelines, ScenePages::prepared_slot)
             .map(drop)
             .map_err(
                 |error| worldrunner_render_post::FrameError::FeaturePreparation {

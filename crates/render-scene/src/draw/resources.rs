@@ -416,6 +416,8 @@ impl super::SceneGpu {
         authority: &worldrunner_render_gpu::submission::SubmissionAuthority,
         scene: &worldrunner_render_plan::RenderScene,
     ) -> Result<Self, super::DrawError> {
+        self.blend_summary.extend(scene.resources().materials());
+        self.refresh_blend_summary();
         self.install_terrain_page_policy(device, authority, scene)?;
         self.flush_instances(device, authority)?;
         Ok(self)

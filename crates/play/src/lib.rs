@@ -15,6 +15,7 @@ mod bc7_tables;
 #[cfg(test)]
 mod bc7_tests;
 mod block_texture;
+mod build_stamp;
 mod camera_start;
 mod counts_line;
 mod driver;

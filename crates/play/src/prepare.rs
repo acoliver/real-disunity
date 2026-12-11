@@ -103,13 +103,45 @@ pub(crate) fn bridge_config(root: &Path, output: &Path) -> Result<ManagedHostCon
 
 fn build_bridge(root: &Path, output: &Path) -> Result<PathBuf, PlayError> {
     let bridge = output.join("bridge");
-    dotnet(&[
-        root.join("csharp/Disunity.Play/Disunity.Play.csproj")
-            .as_os_str(),
-        "-o".as_ref(),
-        bridge.as_os_str(),
-    ])?;
+    dotnet_project(
+        root,
+        "csharp/Disunity.Play/Disunity.Play.csproj",
+        &bridge,
+        "Disunity.Play.dll",
+    )?;
     Ok(bridge)
+}
+
+/// Builds an engine-side managed project into `output`, unless the engine's managed sources,
+/// the ABI surface they embed and the build command are unchanged since its last successful
+/// build there.
+pub(crate) fn dotnet_project(
+    root: &Path,
+    project: &str,
+    output: &Path,
+    product: &str,
+) -> Result<(), PlayError> {
+    let csproj = root.join(project);
+    let args = [csproj.as_os_str(), "-o".as_ref(), output.as_os_str()];
+    let command = dotnet_build(&args);
+    let host = host_identity(command.get_program());
+    let mut parts = vec![command.get_program(), host.as_os_str()];
+    parts.extend(command.get_args());
+    let digest = crate::build_stamp::digest(&crate::build_stamp::BuildInputs {
+        dirs: &[root.join("csharp")],
+        files: &[root.join("crates/disunity-ffi/abi/surface.g.txt")],
+        command: &parts,
+    })?;
+    crate::build_stamp::build_unless_current(output, &output.join(product), &digest, || {
+        dotnet(&args)
+    })
+    .map(drop)
+}
+
+/// The host program's modification time, so an SDK replaced in place builds again.
+fn host_identity(program: &std::ffi::OsStr) -> std::ffi::OsString {
+    let modified = std::fs::metadata(program).and_then(|meta| meta.modified());
+    format!("{modified:?}").into()
 }
 
 /// Builds the game's scripts and the bridge, returning the scripts assembly and the bridge

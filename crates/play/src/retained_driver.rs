@@ -44,7 +44,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use worldrunner_camera::{CameraState, ViewConvention, ViewHandedness};
-use worldrunner_disunity_runtime::DisunityHost;
+use worldrunner_disunity_runtime::{DisunityHost, PresentationBase};
 use worldrunner_render_plan::{
     SceneCamera, SceneMesh, SceneTexture, SceneValidationError, simulation::SpriteTextures,
 };
@@ -559,6 +559,7 @@ struct ScreenOffer {
 
 struct PlayerRetainedDriver {
     host: DisunityHost,
+    accepted_base: Option<PresentationBase>,
     launch_start: Option<Instant>,
     viewer_started: Option<Instant>,
     /// The device the window's offscreen work runs on. Declared after `host` so the host is
@@ -608,6 +609,7 @@ impl PlayerRetainedDriver {
             .map_err(|error| PlayError::Invalid(error.to_string()))?;
         Ok(Self {
             host,
+            accepted_base: None,
             launch_start: None,
             viewer_started: None,
             gpu,
@@ -710,10 +712,8 @@ impl PlayerRetainedDriver {
         &mut self,
         viewer: &mut RetainedHost,
         frame: u64,
-    ) -> Result<Option<CaptureCheck>, PlayError> {
-        let presentation = self
-            .host
-            .export_presentation(self.size, FIRST_COVERAGE_TEXTURE)?;
+    ) -> Result<(Option<CaptureCheck>, PresentationBase), PlayError> {
+        let (candidate, disposition) = self.export_candidate()?;
         let objects = self.host.mesh_objects()?;
         let mut ui = self.host.ui_presentation()?;
         self.refresh(&objects, &ui)?;
@@ -763,13 +763,13 @@ impl PlayerRetainedDriver {
                 .map_err(|error| PlayError::Invalid(error.to_string()))?;
         }
         self.light(viewer)?;
-        self.camera(viewer, presentation.camera_state, !objects.is_empty())?;
+        self.camera(viewer, candidate.plan().camera_state, !objects.is_empty())?;
         CpuProfile::detail("work_counters", || {
             format!(
-                "scene_objects_prepared={scene_objects_prepared} scene_object_edits={scene_object_edits}"
+                "scene_objects_prepared={scene_objects_prepared} scene_object_edits={scene_object_edits} presentation={disposition}"
             )
         });
-        Ok(check)
+        Ok((check, candidate))
     }
 
     /// The screen the UI is drawn over, on the player's device.

@@ -6,7 +6,7 @@ mod tests;
 use crate::canvas_geometry::texture_kind;
 use crate::{
     DisunityResult,
-    callbacks::mutate,
+    callbacks::read,
     presentation::{DisunityCoverage, DisunityQuad},
 };
 use worldrunner_world_simulation::ui::{
@@ -157,7 +157,7 @@ pub unsafe extern "C" fn disunity_presentation_ui_count(
     if draws.is_null() || textures.is_null() {
         return DisunityResult::invalid_argument();
     }
-    mutate(world, |s| {
+    read(world, |s| {
         let ui = s
             .ui_presentation
             .as_ref()
@@ -189,7 +189,7 @@ pub unsafe extern "C" fn disunity_presentation_ui_draw(
     if output.is_null() || quad.is_null() {
         return DisunityResult::invalid_argument();
     }
-    mutate(world, |s| {
+    read(world, |s| {
         let ui = s
             .ui_presentation
             .as_ref()
@@ -221,7 +221,7 @@ pub unsafe extern "C" fn disunity_presentation_ui_coverage(
     if output.is_null() || (capacity != 0 && bytes.is_null()) {
         return DisunityResult::invalid_argument();
     }
-    mutate(world, |s| {
+    read(world, |s| {
         let (identity, texture) = s
             .ui_presentation
             .as_ref()

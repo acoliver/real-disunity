@@ -1,5 +1,8 @@
-use super::{CpuProfile, PlayError, PlayerRetainedDriver, RetainedHost, RetainedTick};
+use super::{
+    CpuProfile, FIRST_COVERAGE_TEXTURE, PlayError, PlayerRetainedDriver, RetainedHost, RetainedTick,
+};
 use crate::window_script::Turn;
+use worldrunner_disunity_runtime::{PresentationBase, PresentationExport};
 
 impl PlayerRetainedDriver {
     /// Advances the game one frame and brings the viewer's scene to the frame it shows, unless a
@@ -59,7 +62,25 @@ impl PlayerRetainedDriver {
             eprintln!("[gpu] report after frame {frame}");
             self.gpu.report().print(Some(&before));
         }
-        let check = shown?;
+        let (check, candidate) = shown?;
+        self.accepted_base = Some(candidate);
         self.capture(viewer, frame, check)
+    }
+
+    /// Exports this frame's presentation against the one the viewer last accepted, and names how
+    /// the host answered, for the `presentation=` field of the update's work counters.
+    pub(super) fn export_candidate(
+        &mut self,
+    ) -> Result<(PresentationBase, &'static str), PlayError> {
+        let exported = self.host.export_presentation_from_base(
+            self.size,
+            FIRST_COVERAGE_TEXTURE,
+            self.accepted_base.as_ref(),
+        )?;
+        Ok(match exported {
+            PresentationExport::Same(base) => (base, "same"),
+            PresentationExport::Changed(base) => (base, "changed"),
+            PresentationExport::Full(base) => (base, "full"),
+        })
     }
 }

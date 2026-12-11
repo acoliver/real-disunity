@@ -16,7 +16,7 @@
 //! presentation holds, which a host draws with in a frame of their own.
 use std::{cell::Cell, time::Instant};
 
-use crate::{DisunityResult, callbacks::mutate, errors::AbiError, profile::record_profile};
+use crate::{DisunityResult, callbacks::observe, errors::AbiError, profile::record_profile};
 #[cfg(test)]
 use worldrunner_world_simulation::graphics::snapshot_wire::{self, COMPLETE_TAKE};
 use worldrunner_world_simulation::{
@@ -36,7 +36,7 @@ pub(crate) fn profile_active() -> bool {
 /// Enables graphics timing on the calling thread for this update.
 #[unsafe(no_mangle)]
 pub extern "C" fn disunity_profile_graphics_update(world: u64, frame: u64) -> DisunityResult {
-    mutate(world, |session| {
+    observe(world, |session| {
         PROFILE_FRAME.set(Some(frame));
         PROFILE_WORLD.set(world);
         session.native.enable_graphics_measurements();
@@ -62,7 +62,7 @@ pub(super) fn measured<T>(stage: &str, work: impl FnOnce() -> T) -> T {
 /// Emits buffered profiling records owned by `world` after advance.
 #[unsafe(no_mangle)]
 pub extern "C" fn disunity_profile_graphics_report(world: u64) -> crate::DisunityResult {
-    let result = crate::callbacks::mutate(world, |_| Ok(()));
+    let result = crate::callbacks::observe(world, |_| Ok(()));
     if result.code != 0 {
         return result;
     }
@@ -102,7 +102,7 @@ pub unsafe extern "C" fn disunity_graphics_snapshot(
     if length.is_null() || (capacity > 0 && buffer.is_null()) {
         return DisunityResult::invalid_argument();
     }
-    mutate(world, |s| {
+    observe(world, |s| {
         let held = s.graphics_snapshot.prepare(applied_serial, || {
             take(
                 &mut s.native,

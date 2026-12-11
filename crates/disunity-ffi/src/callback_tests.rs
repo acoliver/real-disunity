@@ -26,6 +26,67 @@ fn drain(world: u64, mut work: DisunityAdvance) {
 }
 
 #[test]
+fn a_suspended_dispatch_never_reuses_a_prepared_frame() {
+    let world = world();
+    let mut request = crate::presentation::DisunityPrepareFromBase {
+        revision: 1,
+        viewport_width: 32,
+        viewport_height: 24,
+        glyph_floor: 12,
+        ..Default::default()
+    };
+    let mut header = crate::presentation::DisunityPresentation::default();
+    assert_eq!(
+        unsafe {
+            crate::presentation::disunity_presentation_prepare_from_base(
+                world,
+                &mut request,
+                &mut header,
+            )
+        }
+        .code,
+        0
+    );
+    let mut work = DisunityAdvance::default();
+    assert_eq!(
+        unsafe { disunity_world_advance(world, 1, 60, &mut work) }.code,
+        0
+    );
+    assert_eq!(work.kind, 1);
+    let mut callback = DisunityCallback::default();
+    assert_eq!(
+        unsafe { disunity_callback_read(world, 42, &mut callback) }.code,
+        0
+    );
+    assert_eq!(
+        unsafe {
+            crate::presentation::disunity_presentation_prepare_from_base(
+                world,
+                &mut request,
+                &mut header,
+            )
+        }
+        .code,
+        0
+    );
+    assert_ne!(request.status, 1);
+    drain(world, work);
+    assert_eq!(
+        unsafe {
+            crate::presentation::disunity_presentation_prepare_from_base(
+                world,
+                &mut request,
+                &mut header,
+            )
+        }
+        .code,
+        0
+    );
+    assert_ne!(request.status, 1);
+    assert_eq!(unsafe { crate::abi::disunity_world_destroy(world) }.code, 0);
+}
+
+#[test]
 fn completion_releases_native_coroutine_bindings_and_payloads() {
     let world = world();
     unsafe {

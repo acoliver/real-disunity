@@ -97,16 +97,18 @@ pub(crate) fn per_run_request(
     if fixed {
         object.insert("fixed_realtime".into(), serde_json::Value::Bool(true));
     } else {
-        object.remove("fixed_realtime");
+        match object.get("fixed_realtime") {
+            None | Some(serde_json::Value::Bool(false)) => return Ok(None),
+            Some(_) => {
+                object.remove("fixed_realtime");
+            }
+        }
     }
     let bytes = serde_json::to_vec(&request).map_err(|error| {
         PlayError::Invalid(format!("player request cannot be encoded: {error}"))
     })?;
-    let parent = request_path
-        .parent()
-        .ok_or_else(|| PlayError::Invalid("player request has no parent directory".into()))?;
-    let mut run_request = tempfile::NamedTempFile::new_in(parent)
-        .map_err(|error| PlayError::Io(parent.to_owned(), error))?;
+    let mut run_request = tempfile::NamedTempFile::new()
+        .map_err(|error| PlayError::Io(request_path.to_owned(), error))?;
     std::io::Write::write_all(&mut run_request, &bytes)
         .map_err(|error| PlayError::Io(run_request.path().to_owned(), error))?;
     Ok(Some(run_request))
@@ -621,27 +623,55 @@ mod tests {
     use super::*;
 
     #[test]
-    fn selecting_fixed_realtime_does_not_change_the_reusable_player_request() {
+    fn ordinary_request_with_no_override_or_false_reuses_the_original_file() {
+        let directory = tempfile::tempdir().unwrap();
+        for body in [
+            r#"{"player":"synthetic"}"#,
+            r#"{"player":"synthetic","fixed_realtime":false}"#,
+        ] {
+            let request = directory.path().join("request.json");
+            std::fs::write(&request, body).unwrap();
+            let original = std::fs::read(&request).unwrap();
+
+            assert!(per_run_request(&request, false).unwrap().is_none());
+            assert_eq!(std::fs::read(&request).unwrap(), original);
+        }
+    }
+
+    #[test]
+    fn fixed_override_is_isolated_and_ordinary_removal_of_true_or_invalid_is_isolated() {
         let directory = tempfile::tempdir().unwrap();
         let request = directory.path().join("request.json");
-        std::fs::write(&request, br#"{"player":"synthetic"}"#).unwrap();
-        let original = std::fs::read(&request).unwrap();
+        let original = br#"{"player":"synthetic","fixed_realtime":false}"#;
+        std::fs::write(&request, original).unwrap();
 
         let fixed = per_run_request(&request, true).unwrap().unwrap();
-        let ordinary = per_run_request(&request, false).unwrap().unwrap();
-
+        let fixed_path = fixed.path().to_owned();
+        let fixed_body: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&fixed_path).unwrap()).unwrap();
+        assert_ne!(fixed_path.parent(), request.parent());
+        assert_eq!(fixed_body["fixed_realtime"], true);
         assert_eq!(std::fs::read(&request).unwrap(), original);
+
+        std::fs::write(&request, br#"{"player":"synthetic","fixed_realtime":true}"#).unwrap();
+        let ordinary = per_run_request(&request, false).unwrap().unwrap();
+        let ordinary_body: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(ordinary.path()).unwrap()).unwrap();
+        assert_ne!(ordinary.path().parent(), request.parent());
+        assert!(ordinary_body.get("fixed_realtime").is_none());
         assert_eq!(
-            serde_json::from_slice::<serde_json::Value>(&std::fs::read(fixed.path()).unwrap())
-                .unwrap()["fixed_realtime"],
+            serde_json::from_slice::<serde_json::Value>(&std::fs::read(&request).unwrap()).unwrap()
+                ["fixed_realtime"],
             true
         );
-        assert!(
-            serde_json::from_slice::<serde_json::Value>(&std::fs::read(ordinary.path()).unwrap())
-                .unwrap()
-                .get("fixed_realtime")
-                .is_none()
-        );
+
+        let invalid = br#"{"player":"synthetic","fixed_realtime":"invalid"}"#;
+        std::fs::write(&request, invalid).unwrap();
+        let ordinary = per_run_request(&request, false).unwrap().unwrap();
+        let ordinary_body: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(ordinary.path()).unwrap()).unwrap();
+        assert!(ordinary_body.get("fixed_realtime").is_none());
+        assert_eq!(std::fs::read(&request).unwrap(), invalid);
     }
 
     fn identity() -> PlayerIdentity {

@@ -128,7 +128,7 @@ pub(super) struct ScreenScene<'a> {
     pub(super) view: &'a SceneView,
     pub(super) targets: &'a Targets,
     /// Local-light capture state; measures only frames that encode the stock scene.
-    pub(super) light: &'a mut super::light_diagnostics::Captures,
+    pub(super) light: &'a mut super::light_diagnostics::LightCaptures,
 }
 
 #[cfg(all(test, feature = "test-support", target_os = "linux"))]
@@ -219,6 +219,7 @@ impl Frames {
                 view,
                 color.size(),
             )?;
+            light.skip_game_screen();
             Some((show, color))
         } else {
             None

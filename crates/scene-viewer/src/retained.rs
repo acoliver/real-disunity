@@ -42,7 +42,7 @@ mod light_diagnostics;
 pub use light_diagnostics::{
     FrameLightDiagnostics, LOCAL_LIGHT_HISTOGRAM_BINS, LocalLightDiagnostics,
     LocalLightDiagnosticsError, LocalLightFrameStatistics, LocalLightHistogram,
-    LocalLightHistogramSummary, MAX_UNTAKEN_LIGHT_DIAGNOSTICS,
+    LocalLightHistogramSummary, MAX_UNTAKEN_LIGHT_DIAGNOSTICS, UnmeasuredFrame,
 };
 mod timing;
 pub use timing::{

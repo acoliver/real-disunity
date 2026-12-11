@@ -1,32 +1,50 @@
 //! Opens and reads local-light captures around the viewer's own frame encode.
 use super::Renderer;
 use crate::RetainedHost;
-use crate::retained::FrameLightDiagnostics;
+use crate::retained::{FrameLightDiagnostics, UnmeasuredFrame};
 use worldrunner_render_scene::draw::{
     LocalLightCapture, LocalLightDiagnosticsError, PendingLocalLightDiagnostics,
 };
 
-/// Per-renderer capture state. `armed` lasts for one frame encode; `opened` reports to the host
-/// that a requested frame was spent, whether it measured or failed.
+/// Per-renderer capture state. `armed` carries the frame id for one encode; `spent` tells the host
+/// the frame used a request, whether it was measured, failed or had nothing to measure.
 #[derive(Debug, Default)]
-pub(super) struct Captures {
+pub(super) struct LightCaptures {
     armed: Option<u64>,
-    opened: bool,
+    spent: bool,
     pending: Vec<(u64, PendingLocalLightDiagnostics)>,
     failed: Vec<(u64, LocalLightDiagnosticsError)>,
+    skipped: Vec<(u64, UnmeasuredFrame)>,
 }
 
-impl Captures {
+impl LightCaptures {
     /// Arms the next encode for `frame_id`, the id its GPU timing will use, if requested.
     pub(super) fn arm(&mut self, requested: bool, frame_id: u64) {
         self.armed = requested.then_some(frame_id);
-        self.opened = false;
+        self.spent = false;
     }
 
-    /// Whether this frame spent one request; disarms for the next frame.
-    pub(super) fn take_opened(&mut self) -> bool {
+    /// Records that a game screen replaced the stock scene this frame.
+    pub(super) fn skip_game_screen(&mut self) {
+        self.skip(UnmeasuredFrame::GameScreen);
+    }
+
+    fn skip(&mut self, reason: UnmeasuredFrame) {
+        if let Some(frame_id) = self.armed.take() {
+            self.spent = true;
+            self.skipped.push((frame_id, reason));
+        }
+    }
+
+    /// Whether this frame spent one request; disarms for the next frame. An encoded frame still
+    /// armed never reached the stock scene passes, which only depth fitting causes. A failed
+    /// encode ends the session, so it spends nothing.
+    pub(super) fn take_spent(&mut self, encoded: bool) -> bool {
+        if encoded {
+            self.skip(UnmeasuredFrame::DepthFitted);
+        }
         self.armed = None;
-        std::mem::take(&mut self.opened)
+        std::mem::take(&mut self.spent)
     }
 
     /// Opens a capture on `encoder` before the scene passes record, if this frame is armed.
@@ -37,7 +55,7 @@ impl Captures {
         encoder: &mut wgpu::CommandEncoder,
     ) -> Option<(u64, LocalLightCapture)> {
         let frame_id = self.armed.take()?;
-        self.opened = true;
+        self.spent = true;
         match resident.scene_mut().begin_local_light_diagnostics(
             context.device(),
             context.adapter(),
@@ -72,12 +90,16 @@ impl Captures {
         }
     }
 
-    /// Hands the host every failure and every finished readback, in that order. Unfinished
-    /// readbacks stay for a later frame.
+    /// Hands the host every failure, unmeasured frame and finished readback. Unfinished readbacks
+    /// stay for a later frame.
     fn collect(&mut self, host: &mut RetainedHost) {
         for (frame_id, error) in self.failed.drain(..) {
             host.light_diagnostics
                 .deliver(FrameLightDiagnostics::Unavailable { frame_id, error });
+        }
+        for (frame_id, reason) in self.skipped.drain(..) {
+            host.light_diagnostics
+                .deliver(FrameLightDiagnostics::Unmeasured { frame_id, reason });
         }
         let mut waiting = Vec::with_capacity(self.pending.len());
         for (frame_id, mut pending) in self.pending.drain(..) {

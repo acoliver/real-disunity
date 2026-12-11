@@ -1,9 +1,11 @@
-//! Opt-in local-light diagnostics for frames the viewer presents.
+//! Opt-in local-light diagnostics for the viewer's own frames.
 //!
-//! A driver asks for the next `n` presented frames. The viewer opens each capture inside its own
-//! frame encode, around the same scene passes the frame draws, and delivers each report under the
-//! frame id that [`super::RetainedHost::take_gpu_timings`] uses. Pair the two by frame id for
-//! opaque and alpha durations. Without a request nothing is armed and the stock path runs.
+//! A driver asks for the next `n` admitted frames, presented or drawn offscreen. Each one yields
+//! exactly one [`FrameLightDiagnostics`] under the frame id that
+//! [`super::RetainedHost::take_gpu_timings`] uses. The viewer opens the capture inside its own
+//! frame encode, around the stock scene passes. Reports carry no pass durations
+//! (`opaque_ns` and `alpha_ns` are `None`); pair them with `take_gpu_timings` by frame id. Capture
+//! recipe samples are not measured and spend nothing. Without a request nothing is armed.
 use std::collections::VecDeque;
 pub use worldrunner_render_scene::draw::{
     LOCAL_LIGHT_HISTOGRAM_BINS, LocalLightDiagnostics, LocalLightDiagnosticsError,
@@ -17,19 +19,33 @@ pub const MAX_UNTAKEN_LIGHT_DIAGNOSTICS: usize = 64;
 #[derive(Debug)]
 pub enum FrameLightDiagnostics {
     Complete(Box<LocalLightDiagnostics>),
-    /// The frame was drawn but not measured: the device lacks writable fragment storage, the
+    /// The capture could not run or be read: the device lacks writable fragment storage, the
     /// submission was discarded, or the readback failed.
     Unavailable {
         frame_id: u64,
         error: LocalLightDiagnosticsError,
     },
+    /// The frame did not encode the stock scene passes the capture measures.
+    Unmeasured {
+        frame_id: u64,
+        reason: UnmeasuredFrame,
+    },
+}
+
+/// Why a requested frame had no stock scene passes to measure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnmeasuredFrame {
+    /// The scene uses depth fitting, so the stock scene is drawn by the fitted shadow path.
+    DepthFitted,
+    /// A game screen replaced the stock scene for this frame.
+    GameScreen,
 }
 
 impl FrameLightDiagnostics {
     pub fn frame_id(&self) -> u64 {
         match self {
             Self::Complete(report) => report.frame_id,
-            Self::Unavailable { frame_id, .. } => *frame_id,
+            Self::Unavailable { frame_id, .. } | Self::Unmeasured { frame_id, .. } => *frame_id,
         }
     }
 }
@@ -42,7 +58,7 @@ pub(crate) struct LightDiagnosticsState {
 }
 
 impl LightDiagnosticsState {
-    pub(crate) fn armed(&self) -> bool {
+    pub(crate) fn has_request(&self) -> bool {
         self.requested > 0
     }
 
@@ -60,13 +76,20 @@ impl LightDiagnosticsState {
 }
 
 impl super::RetainedHost {
-    /// Measures local-light shading on the next `frames` presented frames. A later call replaces
-    /// the remaining count; zero cancels frames not yet drawn.
+    /// Measures local-light shading on the next `frames` admitted frames. Each spends one request
+    /// and yields one outcome, measured or not. A later call replaces the remaining count; zero
+    /// cancels frames not yet drawn.
     pub fn request_local_light_diagnostics(&mut self, frames: u32) {
         self.light_diagnostics.requested = frames;
     }
 
-    /// Every requested frame whose report finished since the previous call, in completion order.
+    /// Requested frames not yet drawn.
+    pub fn pending_local_light_diagnostics(&self) -> u32 {
+        self.light_diagnostics.requested
+    }
+
+    /// Every outcome that became ready since the previous call. Outcomes that need no readback
+    /// can precede earlier frames' reports, so order by `frame_id` when it matters.
     pub fn take_local_light_diagnostics(&mut self) -> Vec<FrameLightDiagnostics> {
         self.light_diagnostics.untaken.drain(..).collect()
     }
@@ -75,6 +98,10 @@ impl super::RetainedHost {
 impl super::RetainedEventHost<'_> {
     pub fn request_local_light_diagnostics(&mut self, frames: u32) {
         self.host.request_local_light_diagnostics(frames);
+    }
+
+    pub fn pending_local_light_diagnostics(&self) -> u32 {
+        self.host.pending_local_light_diagnostics()
     }
 
     pub fn take_local_light_diagnostics(&mut self) -> Vec<FrameLightDiagnostics> {
@@ -96,15 +123,15 @@ mod tests {
     #[test]
     fn requests_count_down_and_zero_disarms() {
         let mut state = LightDiagnosticsState::default();
-        assert!(!state.armed());
+        assert!(!state.has_request());
         state.requested = 2;
-        assert!(state.armed());
+        assert!(state.has_request());
         state.consume();
-        assert!(state.armed());
+        assert!(state.has_request());
         state.consume();
-        assert!(!state.armed());
+        assert!(!state.has_request());
         state.consume();
-        assert!(!state.armed());
+        assert!(!state.has_request());
     }
 
     #[test]

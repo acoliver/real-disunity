@@ -83,7 +83,7 @@ pub(super) struct Renderer {
     game_screen: game_screen::Frames,
     first_drawable_capture: Option<readback::Capture>,
     first_drawable_pending: Option<readback::FirstDrawable>,
-    light_capture: light_diagnostics::Captures,
+    light_capture: light_diagnostics::LightCaptures,
 }
 
 enum Resident {
@@ -341,7 +341,7 @@ impl Renderer {
             .map_or((None, None), |host| host.offscreen.take());
         self.light_capture.arm(
             host.as_deref()
-                .is_some_and(|host| host.light_diagnostics.armed()),
+                .is_some_and(|host| host.light_diagnostics.has_request()),
             self.streaming.captures.next_frame(),
         );
         let prepared = self.encode_prepared(
@@ -357,7 +357,7 @@ impl Renderer {
             #[cfg(all(test, feature = "test-support", target_os = "linux"))]
             &mut evidence,
         );
-        if self.light_capture.take_opened()
+        if self.light_capture.take_spent(prepared.is_ok())
             && let Some(host) = host.as_deref_mut()
         {
             host.light_diagnostics.consume();

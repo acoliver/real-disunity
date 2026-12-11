@@ -1,3 +1,20 @@
+#[test]
+fn retained_terrain_mip_history_is_visible_in_raw_and_load_composed_witnesses() {
+    let _turn = fixture_turn();
+    let (stage, request) = stage_fixture(
+        "retained-terrain-mips.fixture",
+        &serde_json::json!({"entries": [], "assets": []}),
+        Vec::new(),
+    );
+    let (viewer, mut driver, gpu) = start_prepared_fixture(request, stage.path(), &window(&[0]));
+    run_frames(viewer, &mut driver, gpu);
+    let captures = driver.script.finish().unwrap();
+    let composed = capture_of(&captures, 0);
+    assert_eq!(composed.rgb(16, 24), RED, "first mip witness");
+    assert_eq!(composed.rgb(48, 24), BLUE, "second mip witness");
+    assert_eq!(composed.rgb(32, 48), [255, 0, 255], "untouched sentinel");
+}
+
 use super::*;
 use worldrunner_render_program::unity::offscreen::producer::{RasterId, StageId};
 use worldrunner_scene_viewer::entry_observation::{

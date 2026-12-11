@@ -5,7 +5,10 @@ use worldrunner_scene_viewer::cpu_profile::{CpuProfile, UpdateSpans};
 
 const PHASES: [&str; 6] = ["total", "game", "scene", "render", "wait", "other"];
 const ORIGINAL_STAGE_COUNT: usize = 12;
-const STAGES: [(&str, usize); 29] = [
+/// Each span and the phase its exclusive time counts toward. A span's exclusive time leaves out
+/// the spans nested in it, so the parts of `play_scene` (`presentation_export` to
+/// `lights_camera`) count toward the scene phase beside what `play_scene` itself still does.
+const STAGES: [(&str, usize); 35] = [
     ("adapt", 2),
     ("game_loop", 1),
     ("managed_render", 3),
@@ -35,6 +38,12 @@ const STAGES: [(&str, usize); 29] = [
     ("read_resolve", 4),
     ("read_cpu_convert", 4),
     ("settle", 4),
+    ("presentation_export", 2),
+    ("scene_fetch", 2),
+    ("ui_prepare", 2),
+    ("scene_tables", 2),
+    ("ui_update", 2),
+    ("lights_camera", 2),
 ];
 
 pub(super) fn begin() -> CpuProfile {
@@ -209,6 +218,7 @@ mod tests {
             include_str!("offscreen/flush/submission.rs"),
             include_str!("offscreen/flush/synchronous.rs"),
             include_str!("retained_driver.rs"),
+            include_str!("retained_driver/scene_frame.rs"),
             include_str!("retained_driver/step.rs"),
             include_str!("window_script.rs"),
         ];
@@ -420,6 +430,50 @@ mod tests {
         let fields: Vec<_> = line.split_whitespace().collect();
         assert!(fields.contains(&"scene_objects_prepared=0"), "{line}");
         assert!(fields.contains(&"scene_object_edits=0"), "{line}");
+    }
+
+    #[test]
+    fn update_report_splits_play_scene_into_scene_stage_fields() {
+        use worldrunner_scene_viewer::cpu_profile::CpuSpan;
+
+        let row = |stage, ms| CpuSpan {
+            stage,
+            frame: 42,
+            duration: Duration::from_millis(ms),
+            exclusive: Duration::from_millis(ms),
+            detail: None,
+        };
+        let total = Duration::from_millis(70);
+        let (line, phases) = format_update(&UpdateSpans {
+            frame: 42,
+            total,
+            elapsed: total,
+            gap: Duration::ZERO,
+            rows: &[
+                row("play_scene", 10),
+                row("presentation_export", 5),
+                row("scene_fetch", 15),
+                row("ui_prepare", 10),
+                row("scene_tables", 20),
+                row("ui_update", 4),
+                row("lights_camera", 6),
+            ],
+            dropped: 0,
+        });
+        for (name, ms) in [
+            ("presentation_export", 5),
+            ("scene_fetch", 15),
+            ("ui_prepare", 10),
+            ("scene_tables", 20),
+            ("ui_update", 4),
+            ("lights_camera", 6),
+        ] {
+            let field = format!("{name}={:.6}", f64::from(ms) / 1000.0);
+            assert!(line.split_whitespace().any(|word| word == field), "{line}");
+        }
+        // Exclusive times leave out nested spans, so the parts add to play_scene's own 10 ms.
+        assert_eq!(phases[2], Duration::from_millis(70));
+        assert_eq!(phases[0], phases[1..].iter().sum());
     }
 
     #[test]

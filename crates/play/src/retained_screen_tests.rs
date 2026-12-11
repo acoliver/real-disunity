@@ -8,10 +8,10 @@
 
 use super::ui_tests::{fixture_config, fixture_turn};
 use super::*;
-use std::{path::PathBuf, time::Instant};
+use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use worldrunner_render_gpu::submission::SubmissionAuthority;
-use worldrunner_scene_viewer::{RetainedInput, SharedGpu};
+use worldrunner_scene_viewer::{RetainedInput, SharedGpu, WheelDelta};
 
 use crate::GpuLaunch;
 use crate::PreparedPlayer;
@@ -240,6 +240,123 @@ fn first_update_after_resize_flushes_into_resized_screen() {
     assert!(
         screen.submitted(),
         "the managed readback flushed the screen write"
+    );
+}
+
+fn step_frame(
+    viewer: &mut RetainedHost,
+    driver: &mut PlayerRetainedDriver,
+    frame: u64,
+) -> Result<(), PlayError> {
+    driver.step(
+        viewer,
+        &RetainedTick {
+            frame,
+            elapsed: Duration::ZERO,
+            dt: Duration::from_millis(16),
+        },
+    )
+}
+
+#[test]
+fn accepted_prepared_frame_reuses_its_plan_until_resize() {
+    let _turn = fixture_turn();
+    let mut asked = window(&[]);
+    asked.max_frames = Some(6);
+    let (mut viewer, mut driver, _) = start_fixture("idle.fixture", &asked);
+    assert!(
+        driver.accepted_base.is_none(),
+        "startup probe is not accepted"
+    );
+
+    step_frame(&mut viewer, &mut driver, 0).unwrap();
+    step_frame(&mut viewer, &mut driver, 1).unwrap();
+    let before = Arc::clone(
+        driver
+            .accepted_base
+            .as_ref()
+            .expect("frame 1 accepted")
+            .plan(),
+    );
+    step_frame(&mut viewer, &mut driver, 2).unwrap();
+    let consecutive = driver.accepted_base.as_ref().expect("frame 2 accepted");
+    assert!(
+        Arc::ptr_eq(&before, consecutive.plan()),
+        "consecutive real advances reuse the accepted prepared plan"
+    );
+
+    let resized = [SIZE * 2, SIZE];
+    viewer.input(RetainedInput::Resized(resized));
+    assert_eq!(viewer.size(), resized, "resize changes the viewer viewport");
+    step_frame(&mut viewer, &mut driver, 3).unwrap();
+    let replacement = driver
+        .accepted_base
+        .as_ref()
+        .expect("frame 3 at resized viewport accepted");
+    assert_eq!(driver.size, resized, "driver uses the resized viewport");
+    assert!(!Arc::ptr_eq(&before, replacement.plan()));
+    let resized_plan = Arc::clone(replacement.plan());
+    step_frame(&mut viewer, &mut driver, 4).unwrap();
+    assert!(Arc::ptr_eq(
+        &resized_plan,
+        driver
+            .accepted_base
+            .as_ref()
+            .expect("frame 4 accepted")
+            .plan(),
+    ));
+}
+
+#[test]
+fn refused_resized_candidate_keeps_the_old_accepted_base_and_does_not_queue_capture() {
+    let _turn = fixture_turn();
+    let mut asked = window(&[1]);
+    asked.max_frames = Some(3);
+    let (mut viewer, mut driver, _) = start_fixture("screen.fixture", &asked);
+
+    step_frame(&mut viewer, &mut driver, 0).unwrap();
+    let accepted = Arc::clone(
+        driver
+            .accepted_base
+            .as_ref()
+            .expect("frame 0 accepted")
+            .plan(),
+    );
+    let resized = [SIZE * 2, SIZE];
+    viewer.input(RetainedInput::Resized(resized));
+    assert_eq!(
+        viewer.size(),
+        resized,
+        "the candidate uses a distinct viewport"
+    );
+    driver.navigation.accept(
+        &RetainedInput::Wheel(WheelDelta::Lines([0.0, 1.0])),
+        driver.size,
+    );
+    driver.lens.vertical_fov_millidegrees = 0;
+
+    let error = step_frame(&mut viewer, &mut driver, 1)
+        .expect_err("the viewer refuses the invalid camera in the resized candidate");
+    assert!(
+        error.to_string().contains("the camera is not accepted:"),
+        "unexpected refusal: {error}"
+    );
+    assert_eq!(
+        driver.size, resized,
+        "the refused candidate had the new viewport"
+    );
+    assert!(Arc::ptr_eq(
+        &accepted,
+        driver
+            .accepted_base
+            .as_ref()
+            .expect("refusal preserves the prior accepted base")
+            .plan(),
+    ));
+    assert_eq!(
+        driver.script.due_capture(),
+        Some(1),
+        "the refused frame's capture was not queued"
     );
 }
 

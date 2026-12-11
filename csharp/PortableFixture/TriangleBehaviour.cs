@@ -47,6 +47,8 @@ public sealed class TriangleBehaviour(int index) : MonoBehaviour
 
 public sealed class FixtureAsset : ScriptableObject
 {
+    public static int Created { get; private set; }
     public new static int Destroyed { get; private set; }
+    private void Awake() => Created++;
     private void OnDestroy() => Destroyed++;
 }

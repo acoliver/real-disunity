@@ -11,6 +11,35 @@ namespace Disunity.Native
     internal static unsafe partial class NativeBindings
     {
         /// <summary>
+        ///  Reads the world's environment into `output`.
+        ///
+        ///  # Safety
+        ///  `output` must be valid for one write of a `DisunityEnvironment`.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_environment_read", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_environment_read(ulong world, DisunityEnvironment* output);
+        /// <summary>
+        ///  Replaces the world's environment with `input`. A value that is not finite, an intensity below
+        ///  zero, a mode that is none of the listed ones or a texture the world cannot name is refused and
+        ///  the environment stays as it was.
+        ///
+        ///  # Safety
+        ///  `input` must be valid for one read of a `DisunityEnvironment`.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_environment_write", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_environment_write(ulong world, DisunityEnvironment* input);
+        /// <summary>
+        ///  Registers the callback a flush of `world` calls, replacing the one registered before; a null
+        ///  callback removes it. `user` is handed back to the callback unchanged. The callback and what
+        ///  `user` names must stay valid until it is replaced or removed or the world is destroyed.
+        ///
+        ///  # Safety
+        ///  A non-null `callback` is a function with the signature of [`DisunityGpuFlushCallback`] that
+        ///  may be called from any thread that flushes the world, and `user` is whatever it needs.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_gpu_flush_register", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_gpu_flush_register(ulong world, delegate* unmanaged[Cdecl]<ulong, ulong, byte*, uint, uint*, DisunityResult> callback, ulong user);
+        /// <summary>
         ///  Registers the callback that every world created from now on starts with, replacing the default
         ///  registered before; a null callback removes the default. Worlds that exist already keep what
         ///  they have. A host that cannot register on a world before managed code runs in it, because the

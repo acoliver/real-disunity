@@ -566,6 +566,26 @@
       "rets": "DisunityResult"
     },
     {
+      "name": "disunity_input_text_push",
+      "since": "34.0.0",
+      "rets": "DisunityResult"
+    },
+    {
+      "name": "disunity_input_preedit_push",
+      "since": "34.0.0",
+      "rets": "DisunityResult"
+    },
+    {
+      "name": "disunity_input_text_read",
+      "since": "34.0.0",
+      "rets": "DisunityResult"
+    },
+    {
+      "name": "disunity_input_preedit_read",
+      "since": "34.0.0",
+      "rets": "DisunityResult"
+    },
+    {
       "name": "disunity_input_read",
       "since": "2.0.0",
       "rets": "DisunityResult"

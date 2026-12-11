@@ -29,6 +29,7 @@ const ABI_SOURCES: &[&str] = &[
     "src/hierarchy.rs",
     "src/callbacks.rs",
     "src/input.rs",
+    "src/input_text.rs",
     "src/input_axes.rs",
     "src/physics.rs",
     "src/physics_materials.rs",

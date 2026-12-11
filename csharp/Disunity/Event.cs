@@ -2,8 +2,16 @@ namespace UnityEngine;
 
 /// <summary>
 /// An immediate-mode GUI event: a record of the input a handler is told about. The engine draws no OnGUI layer, so
-/// <see cref="current"/> is null, <see cref="PopEvent"/> finds no queued event and <see cref="GetEventCount"/> is 0;
-/// scripts that keep an Event of their own can fill it in and read it back. Using an event makes its
+/// <see cref="current"/> stays null; a script that keeps an Event of its own can fill it in and read it back.
+/// Each frame carries the frame's keyboard events, built once on first use and emptied as they are popped:
+/// one KeyDown per key that went down this frame, in <see cref="Input"/> key order, with keyCode set and
+/// character '\0'; then one KeyDown per UTF-16 char of <see cref="Input.inputString"/> in order, with keyCode
+/// KeyCode.None and character set; then one KeyUp per key released this frame, in the same key order. Every
+/// event's modifiers carry the Shift, Control, Alt and Command modifiers held at that frame, left or right
+/// variant counting. <see cref="PopEvent"/> copies the next queued event into its argument (type, keyCode,
+/// character and modifiers; every other field reads its default) and returns true, and returns false leaving
+/// the argument alone when the queue is empty. <see cref="GetEventCount"/> returns how many events the frame
+/// has not yet popped. With no world loaded there are no events. Using an event makes its
 /// <see cref="type"/> read <see cref="EventType.Used"/> while <see cref="rawType"/> keeps what it was.
 /// </summary>
 public sealed class Event
@@ -59,20 +67,29 @@ public sealed class Event
     /// <summary>The event being handled by OnGUI, which the engine never calls, so always null.</summary>
     public static Event? current => null;
 
-    public static int GetEventCount() => 0;
+    public static int GetEventCount() => KeyEventQueue.Count;
 
-    /// <summary>Takes the next queued event into <paramref name="outEvent"/>; none is ever queued, so false and
-    /// <paramref name="outEvent"/> is left alone.</summary>
+    /// <summary>Copies the frame's next queued keyboard event into <paramref name="outEvent"/> and returns true;
+    /// with an empty queue it returns false and leaves <paramref name="outEvent"/> alone.</summary>
     public static bool PopEvent(Event outEvent)
     {
         ArgumentNullException.ThrowIfNull(outEvent);
-        return false;
+        return KeyEventQueue.Pop(outEvent);
     }
 
     public static Event KeyboardEvent(string key) =>
         throw new NotSupportedException("Event.KeyboardEvent is not supported yet: the engine has no key name parser");
 
     public void Use() => _used = true;
+
+    /// <summary>Takes another event's fields: the keyboard queue's event replaces what this one held, and its
+    /// use flag starts clear.</summary>
+    internal void Replace(Event source)
+    {
+        (_type, _used, mousePosition, delta, button, clickCount, modifiers, pressure, keyCode, character, commandName, displayIndex) =
+            (source._type, false, source.mousePosition, source.delta, source.button, source.clickCount, source.modifiers, source.pressure,
+                source.keyCode, source.character, source.commandName, source.displayIndex);
+    }
 
     public EventType GetTypeForControl(int controlID) => type;
 

@@ -278,7 +278,9 @@
     {"entry":"UiDestroyLifecycleTests.Run","arguments":""},
     {"entry":"ClipDestroyCanvasTests.Run","arguments":""},
     {"entry":"ChildDestroyMessageTests.Run","arguments":""},
-    {"entry":"CleanupDestroyCanvasTests.Run","arguments":""}
+    {"entry":"CleanupDestroyCanvasTests.Run","arguments":""},
+    {"entry":"TextInputTests.Run","arguments":""},
+    {"entry":"KeyEventQueueTests.Run","arguments":""}
   ],
   "cliForms": [
     {"arguments":["<library>"],"selects":"all fullRun tests in listed order","name":null},

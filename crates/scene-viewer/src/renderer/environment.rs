@@ -8,11 +8,7 @@ pub(super) fn install(
     resident: &mut Resident,
     presentation: &mut Presentation,
     effects: Option<&SceneEffects>,
-    reset: bool,
 ) -> Result<(), ViewerError> {
-    if reset {
-        presentation.scheduler.clear_environment(context.device());
-    }
     if let Some(bindings) = bindings(resident, presentation.scheduler.configuration(), effects)? {
         presentation.scheduler.set_scene_environment(
             context.device(),
@@ -59,7 +55,7 @@ pub(super) fn new_resident(
     resident
         .scene_mut()
         .retain_resource_reservation(reservation.resident);
-    install(context, &mut resident, presentation, scene.effects(), false)?;
+    install(context, &mut resident, presentation, scene.effects())?;
     drop(reservation.transient);
     tiers.chosen = chosen;
     Ok(resident)

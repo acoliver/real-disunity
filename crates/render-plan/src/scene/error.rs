@@ -40,6 +40,10 @@ pub enum SceneValidationError {
     },
     #[error("environment specular intensity {observed} exceeds 64000000 millionths")]
     EnvironmentIntensity { observed: u32 },
+    #[error("celestial mesh material {material:?} cannot use alpha blending")]
+    CelestialBlendMaterial { material: super::MaterialHandle },
+    #[error("terrain surface material {material:?} cannot use alpha blending")]
+    TerrainBlendMaterial { material: super::MaterialHandle },
     #[error("unsupported scene input: {part}")]
     UnsupportedInput { part: &'static str },
     #[error("invalid HDR post quantity: {part}")]

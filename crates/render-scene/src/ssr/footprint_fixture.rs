@@ -285,6 +285,7 @@ fn upload_trace(context: &GpuContext, ssr: &Ssr, case: Case) {
 
 fn commit(context: &GpuContext, ssr: &Ssr, target: &wgpu::Texture) {
     let mut feature = ReflectionFeature {
+        before_alpha: false,
         water: None,
         ssr,
         frame: frame(),

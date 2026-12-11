@@ -186,9 +186,12 @@ fn cotangent_frame(normal: vec3<f32>, position: vec3<f32>, uv: vec2<f32>) -> mat
     return mat3x3<f32>(tangent * scale, bitangent * scale, normal);
 }
 
+override SCENE_ADDITIVE_BLEND: bool = false;
+
 fn apply_height_fog(radiance: vec3<f32>, position: vec3<f32>) -> vec3<f32> {
     if frame.sun_direction.w >= 0.0 { return radiance; }
     let transmittance = scene_surface_transmission(position);
+    if SCENE_ADDITIVE_BLEND { return radiance * transmittance; }
     return mix(vec3(frame.ambient_sky.w, frame.ambient_ground.w, frame.grading.w), radiance, transmittance);
 }
 

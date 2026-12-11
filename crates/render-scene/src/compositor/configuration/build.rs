@@ -60,7 +60,7 @@ fn new_renderer(
         overlay: super::super::overlay::OverlayStage::default(),
         procedural: super::super::procedural::Stage::default(),
         output_format: settings.output_format,
-        plan_cache: std::rc::Rc::default(),
+        plan_cache: std::cell::RefCell::default(),
         game: crate::compositor::game::Installed::default(),
         game_camera: super::super::FrameCameraHandle::default(),
         game_terrain: super::super::FrameTerrainHandle::default(),
@@ -70,6 +70,7 @@ fn new_renderer(
         water: None,
         water_state: std::rc::Rc::default(),
         snapshots: None,
+        configured_mesh_alpha: Some(settings.mesh_alpha),
         snapshot_ready: std::rc::Rc::default(),
         frame_slot: 0,
         clear_color: settings.clear_color,
@@ -129,6 +130,15 @@ fn finish_renderer(
         .install(renderer, context, carried.game)?;
     renderer.install_water_bodies(device, context.submission(), settings.water.clone())?;
     ensure_snapshots(renderer, device, settings);
+    if settings.needs_before_alpha_depth() {
+        let banks = renderer
+            .snapshots
+            .as_mut()
+            .expect("reflection snapshot banks");
+        for bank in banks {
+            bank.ensure_before_alpha_depth(device, settings.frame);
+        }
+    }
     renderer.ensure_game_snapshots(device);
     restore_timing(renderer, context, settings.timing, carried.timing)?;
     Ok(())

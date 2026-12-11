@@ -22,7 +22,7 @@ fn empty_scene() -> RenderScene {
 
 /// An orthographic camera over `background` that sees 10 units of height, and, with a `tint`, a
 /// white sprite 4 units wide in the middle of the view.
-fn contribution(
+pub(crate) fn contribution(
     size: [u32; 2],
     background: [f64; 4],
     tint: Option<[f32; 4]>,

@@ -55,6 +55,10 @@ impl SceneGpu {
             self.instances.ready_for(Some(owner)),
             "flush instance updates before drawing"
         );
+        assert!(
+            self.blend_depth_write().is_none(),
+            "blended objects require FrameEncoding::encode_scene"
+        );
         self.drawing_uniform();
         self.dynamic.validate_draw(pipelines);
     }

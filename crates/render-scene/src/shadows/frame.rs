@@ -1,5 +1,5 @@
 use crate::compositor::pass_plan::PassPlanMut;
-use crate::compositor::{ColorDepth, FrameInput, PassPlan};
+use crate::compositor::{ColorDepth, ComposedFrameInput, FrameInput, PassPlan};
 
 use super::{
     BorrowedFeature, CascadeFitting, CasterScene, DirectionalShadowSettings, FrameUniform,
@@ -84,6 +84,7 @@ impl ShadowedScene {
     ) -> Result<(), ShadowError> {
         self.refuse_programs()?;
         let FitInput { scheduler, fitting } = input;
+        scheduler.validate_scene_mesh_alpha(&self.gpu)?;
         let offscreen = crate::compositor::offscreen::take_offscreen(&mut self.gpu, encoder)?;
         self.update_caster_pipelines(context);
         let mut replacement = self.replacement_map(context)?;
@@ -257,6 +258,7 @@ impl ShadowFrameResources<'_> {
             terrain_caster: self.terrain_caster,
             depth_frames: self.depth_frames,
             shadow_groups: &groups,
+            alpha_shadow: &map.group,
             cascades: shadow.cascades,
             refresh: shadow.refresh,
             frame: scene.frame,
@@ -264,7 +266,7 @@ impl ShadowFrameResources<'_> {
             settings: self.settings,
             sampling: self.effects.shadows().sampling(),
         };
-        scheduler.encode_frame(
+        scheduler.encode_authored_frame(
             context.device(),
             encoder,
             PassPlan {
@@ -276,9 +278,12 @@ impl ShadowFrameResources<'_> {
                 declaration: schedule.declaration,
                 prepared: &mut feature,
             }],
-            FrameInput {
-                uniform: scene.frame,
-                shadow: Some(&map.group),
+            &ComposedFrameInput {
+                frame: FrameInput {
+                    uniform: scene.frame,
+                    shadow: Some(&map.group),
+                },
+                mesh_alpha: Some(schedule.mesh_alpha),
             },
         )?;
         Ok(())
@@ -350,6 +355,7 @@ struct ShadowFeature<'a> {
     terrain_caster: &'a terrain_caster::TerrainCaster,
     depth_frames: &'a [(wgpu::Buffer, wgpu::BindGroup)],
     shadow_groups: &'a crate::scene_metadata::receiver::SetTwo,
+    alpha_shadow: &'a wgpu::BindGroup,
     cascades: cascades::CascadeViews,
     refresh: [bool; 4],
     frame: FrameUniform,
@@ -419,6 +425,18 @@ impl worldrunner_render_post::PreparedFeature for ShadowFeature<'_> {
             worldrunner_render_post::PassSlot::ShadowCasters(index) => {
                 self.draw_casters(pass, index);
             }
+            worldrunner_render_post::PassSlot::TransparentAlpha => {
+                pass.set_bind_group(2, self.alpha_shadow, &[]);
+                if self.pipelines.alpha_uses_environment() {
+                    let (_, group) = self
+                        .screen
+                        .as_ref()
+                        .and_then(|screen| screen.forward.as_ref())
+                        .expect("reflection environment");
+                    pass.set_bind_group(3, group, &[]);
+                }
+                self.gpu.draw_blends(pass, self.pipelines);
+            }
             _ => self.draw_color(pass),
         }
     }
@@ -460,7 +478,7 @@ impl ShadowFeature<'_> {
         self.gpu.pass_counters.shadows[index as usize].add_recorded(terrain);
     }
 
-    fn draw_color(&self, pass: &mut wgpu::RenderPass<'_>) {
+    fn bind_receivers(&self, pass: &mut wgpu::RenderPass<'_>) {
         if let Some(screen) = &self.screen {
             pass.set_bind_group(
                 3,
@@ -472,6 +490,10 @@ impl ShadowFeature<'_> {
             );
         }
         pass.set_bind_group(2, &self.shadow_groups.object, &[]);
+    }
+
+    fn draw_color(&self, pass: &mut wgpu::RenderPass<'_>) {
+        self.bind_receivers(pass);
         self.publications.record_color(
             self.gpu,
             self.gpu

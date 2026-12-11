@@ -258,6 +258,22 @@ pub(super) struct Encoding<'a> {
 }
 
 impl Encoding<'_> {
+    pub(super) fn encode_presented(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        output: &wgpu::TextureView,
+        retained: Option<&mut Products>,
+        fitted: bool,
+        drawable_capture: Option<&mut Capture>,
+    ) -> Result<(), ViewerError> {
+        self.presentation.present(encoder, output)?;
+        self.encode(encoder, output, retained, fitted)?;
+        if let Some(capture) = drawable_capture {
+            capture.encode(encoder, output.texture())?;
+        }
+        Ok(())
+    }
+
     pub(super) fn encode(
         &self,
         encoder: &mut wgpu::CommandEncoder,

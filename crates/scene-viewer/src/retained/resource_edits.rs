@@ -7,7 +7,7 @@
 use super::{RetainedHost, RetainedUpdate};
 use crate::ViewerError;
 use worldrunner_render_gpu::configuration::AllocationSet;
-use worldrunner_render_plan::SceneAppend;
+use worldrunner_render_plan::{SceneAlphaMode, SceneAppend, SceneEffects};
 use worldrunner_render_scene::draw::{
     PreparedAppend, PreparedMeshReplacement, PreparedTextureReplacement, ResourceBase,
 };
@@ -139,9 +139,31 @@ impl RetainedHost {
                 Ok(RetainedUpdate::ReplaceTexture { handle, texture })
             }
             RetainedUpdate::ReplaceMesh { handle, mesh } => {
-                scene
+                if scene.effects().is_some_and(SceneEffects::mesh_alpha)
+                    || !scene
+                        .resources()
+                        .materials()
+                        .iter()
+                        .any(|material| matches!(material.alpha_mode(), SceneAlphaMode::Blend(_)))
+                {
+                    scene
+                        .replace_mesh(handle, mesh.clone())
+                        .map_err(|error| invalid(&error))?;
+                    return Ok(RetainedUpdate::ReplaceMesh { handle, mesh });
+                }
+                let mut proposed = scene.clone();
+                proposed
                     .replace_mesh(handle, mesh.clone())
                     .map_err(|error| invalid(&error))?;
+                crate::scene_content::validate_mesh_alpha(
+                    &proposed,
+                    proposed.effects(),
+                    self.objects
+                        .values()
+                        .copied()
+                        .filter(|object| object.mesh() == handle),
+                )?;
+                *scene = proposed;
                 Ok(RetainedUpdate::ReplaceMesh { handle, mesh })
             }
             _ => unreachable!("only resource edits change resources"),

@@ -14,10 +14,14 @@ use super::{
     FeatureDeclaration, FrameError, GamePlace, PassDeclaration, PassEntry, PassSlot, ResourceRef,
 };
 
+pub(crate) const LATE_ALPHA_REFLECTION: FrameError =
+    FrameError::UnsupportedEffect("late reflection resolve with stock mesh alpha");
+
 /// Refuses a frozen plan whose entries are listed in an order the stock passes cannot run in.
 ///
 /// # Errors
-/// [`FrameError::StockOrder`] for a role listed before a role it must follow, and
+/// [`FrameError::UnsupportedEffect`] for a reflection composite into the stock alpha target
+/// after stock mesh alpha, [`FrameError::StockOrder`] for a role listed before a role it must follow, and
 /// [`FrameError::IncompleteDepth`] for a read of the opaque depth before it is complete.
 ///
 /// The depth prefix is the depth/normal prepass and the game's passes after it
@@ -26,6 +30,7 @@ pub(crate) fn validate_stock_order(
     passes: &[PassDeclaration],
     features: &[FeatureDeclaration],
 ) -> Result<(), FrameError> {
+    validate_stock_alpha(passes, features)?;
     validate_role_order(passes)?;
     validate_opaque_depth(passes, features)
 }
@@ -85,11 +90,15 @@ fn prefix_depth_writer(passes: &[PassDeclaration], resource: ResourceRef) -> Opt
 }
 
 fn validate_role_order(passes: &[PassDeclaration]) -> Result<(), FrameError> {
+    let alpha_target = stock_alpha_pass(passes)
+        .and_then(|index| passes[index].color.as_ref().map(|color| color.resource));
     for (index, pass) in passes.iter().enumerate() {
-        if let Some(needs) = passes[index + 1..]
-            .iter()
-            .find(|listed| must_follow(pass.slot, listed.slot))
-        {
+        let scene_resolve = pass.slot == PassSlot::ReflectionResolve
+            && writes_scene_color(pass, passes, alpha_target);
+        if let Some(needs) = passes[index + 1..].iter().find(|listed| {
+            must_follow(pass.slot, listed.slot)
+                || (scene_resolve && listed.slot == PassSlot::Opaque)
+        }) {
             return Err(FrameError::StockOrder {
                 pass: pass.entry(),
                 needs: needs.entry(),
@@ -97,6 +106,72 @@ fn validate_role_order(passes: &[PassDeclaration]) -> Result<(), FrameError> {
         }
     }
     Ok(())
+}
+
+/// Stock alpha identifies the scene target when present; otherwise an opaque colour target
+/// identifies scene composition. A resolve to an independent diagnostic target is not ordered
+/// by this rule and still has to follow its own producers.
+fn writes_scene_color(
+    pass: &PassDeclaration,
+    passes: &[PassDeclaration],
+    alpha_target: Option<ResourceRef>,
+) -> bool {
+    let written = pass.written();
+    let writes = |target| written.iter().any(|(resource, _)| *resource == target);
+    alpha_target.map_or_else(
+        || {
+            passes
+                .iter()
+                .filter(|entry| entry.slot == PassSlot::Opaque)
+                .filter_map(|entry| entry.color.as_ref())
+                .any(|color| writes(color.resource))
+        },
+        writes,
+    )
+}
+
+fn stock_alpha_pass(passes: &[PassDeclaration]) -> Option<usize> {
+    passes
+        .iter()
+        .position(|pass| pass.entry() == PassEntry::STOCK_MESH_ALPHA)
+}
+
+fn validate_stock_alpha(
+    passes: &[PassDeclaration],
+    features: &[FeatureDeclaration],
+) -> Result<(), FrameError> {
+    let Some(alpha) = stock_alpha_pass(passes) else {
+        return Ok(());
+    };
+    let scene_color = passes[alpha].color.as_ref().map(|color| color.resource);
+    if passes[alpha + 1..]
+        .iter()
+        .any(|pass| is_late_reflection_resolve(pass, scene_color, features))
+    {
+        return Err(LATE_ALPHA_REFLECTION);
+    }
+    Ok(())
+}
+
+fn is_late_reflection_resolve(
+    pass: &PassDeclaration,
+    scene_color: Option<ResourceRef>,
+    features: &[FeatureDeclaration],
+) -> bool {
+    scene_color.is_some_and(|scene_color| {
+        pass.written()
+            .iter()
+            .any(|(resource, _)| *resource == scene_color)
+    }) && features
+        .iter()
+        .flat_map(|feature| &feature.passes)
+        .any(|feature| {
+            feature.entry() == pass.entry()
+                && feature
+                    .reads
+                    .iter()
+                    .any(|read| read.name == crate::REFLECTION_RADIANCE)
+        })
 }
 
 fn writes_depth(pass: &PassDeclaration, resource: ResourceRef) -> bool {

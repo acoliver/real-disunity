@@ -29,7 +29,13 @@ public static partial class DisunityHost
             return;
         }
         if (component.Destroyed) return;
-        if (component.Life == ComponentLife.Alive) RequestDestruction(component);
+        if (component.Life == ComponentLife.Alive)
+        {
+            RequestDestruction(component);
+            // The component is on its way out, so the scripts below the object hear of the change now,
+            // whether it is retired at the end of the frame or at once.
+            AnnounceCanvasRemoval(component);
+        }
         if (!immediate) return;
         try { RunCleanupNow(); }
         finally
@@ -49,6 +55,7 @@ public static partial class DisunityHost
     internal static void DestroyObjectNow(GameObject target)
     {
         if (target.IsDestroyed) return;
+        var parent = target.transform.parent?.gameObject;
         var subtree = ComponentQueries.Descendants(target).ToList();
         target.Destroy();
         try { RunCleanupNow(); }
@@ -62,6 +69,18 @@ public static partial class DisunityHost
                 NativeComponents.HideOwnerFromRoster(value);
             }
             ImmediateDestructions++;
+        }
+        ChildDestroyMessages.DestroyedNow(target, parent);
+    }
+
+    // A Canvas or CanvasGroup leaving changes the canvas state the scripts below the object see, so its
+    // object and every descendant are told while the component is being destroyed.
+    private static void AnnounceCanvasRemoval(Component component)
+    {
+        switch (component)
+        {
+            case Canvas canvas: CanvasMessages.Hierarchy(canvas.gameObject); break;
+            case CanvasGroup group: CanvasMessages.Group(group); break;
         }
     }
 

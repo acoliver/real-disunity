@@ -39,15 +39,24 @@ impl SceneGpu {
         &mut self,
         ssr: Option<worldrunner_render_plan::SceneSsr>,
     ) -> Result<(), worldrunner_render_post::FrameError> {
-        if let Some(settings) = &ssr {
+        self.validate_ssr_settings(ssr.as_ref())?;
+        self.ssr = ssr;
+        Ok(())
+    }
+
+    /// Checks whether the resident pipelines can accept the proposed reflection settings.
+    pub fn validate_ssr_settings(
+        &self,
+        ssr: Option<&worldrunner_render_plan::SceneSsr>,
+    ) -> Result<(), worldrunner_render_post::FrameError> {
+        if let Some(settings) = ssr {
             crate::ssr::validate_settings(settings)?;
         }
-        if reflections_enabled(self.ssr.as_ref()) != reflections_enabled(ssr.as_ref()) {
+        if reflections_enabled(self.ssr.as_ref()) != reflections_enabled(ssr) {
             return Err(worldrunner_render_post::FrameError::SsrSettings(
                 "enabling or disabling reflections changes pipelines; rebuild the resident",
             ));
         }
-        self.ssr = ssr;
         Ok(())
     }
 
@@ -147,6 +156,7 @@ impl SceneGpu {
     ) -> Result<InstanceHandle, InstanceError> {
         self.validate_relief_placement(object)?;
         let handle = self.instances.add(object, visible)?;
+        self.adjust_blend_placement(object, true);
         let added = self.caster_bounds(handle);
         self.record_caster_change(None, added);
         Ok(handle)
@@ -165,8 +175,10 @@ impl SceneGpu {
 
     /// Removes a placement without moving surviving batch slots or rewriting bytes.
     pub fn remove_instance(&mut self, handle: InstanceHandle) -> Result<(), InstanceError> {
+        let object = self.instances.get(handle)?.0;
         let removed = self.caster_bounds(handle);
         self.instances.remove(handle)?;
+        self.adjust_blend_placement(object, false);
         self.record_caster_change(removed, None);
         Ok(())
     }
@@ -203,7 +215,6 @@ impl SceneGpu {
         if old.lod_distance_scale_millionths() != object.lod_distance_scale_millionths() {
             self.casters.global();
         } else if old != object {
-            // A changed caster leaves its old shadow in the cascades that hold it.
             let after = self.caster_bounds(handle);
             self.record_caster_change(before, after);
         }
@@ -288,10 +299,10 @@ impl SceneGpu {
 }
 
 impl SceneGpu {
-    /// CPU-only last-colour state. Capture prefixes and resource uploads never own this key.
-    pub(crate) fn instance_history_key(
-        &self,
-    ) -> worldrunner_render_gpu::submission::capture::WriteKey {
+    /// The write key for publishing the last submitted colour draw's instance state.
+    /// Include it in the colour suffix's capture contract. Capture prefixes and resource
+    /// uploads never own this key; [`Self::capture_write_keys`] lists their geometry writes.
+    pub fn instance_history_key(&self) -> worldrunner_render_gpu::submission::capture::WriteKey {
         crate::compositor::publication::key(&self.instance_history)
     }
 

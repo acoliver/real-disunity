@@ -242,3 +242,42 @@ fn replacement_outcomes_arrive_once_before_ticks_and_shutdown() {
     drop(session);
     assert_eq!(driver.0, ["rejected", "tick", "cancelled", "shutdown"]);
 }
+
+#[test]
+fn first_drawable_has_one_terminal_notification_before_shutdown() {
+    use crate::{
+        FirstPresentedDrawableFailure as Failure, FirstPresentedDrawableOutcome as Outcome,
+    };
+
+    for prior_result in [None, Some(Failure::Mapping)] {
+        let mut driver = driver();
+        let events = driver.events.clone();
+        let mut host = host();
+        host.apply(crate::RetainedUpdate::Ui(crate::retained::opaque_overlay()))
+            .unwrap();
+        let generation = host.accepted_generation();
+        host.request_first_presented_drawable(generation).unwrap();
+        if let Some(failure) = prior_result {
+            host.first_drawable_events
+                .push_back(RetainedEvent::FirstPresentedDrawable {
+                    generation,
+                    outcome: Outcome::Failed(failure),
+                });
+        }
+
+        let mut session = Session::new(host, &mut driver);
+        session.shutdown().unwrap();
+        session.shutdown().unwrap();
+        drop(session);
+        assert_eq!(
+            *events.borrow(),
+            [
+                RetainedEvent::FirstPresentedDrawable {
+                    generation,
+                    outcome: Outcome::Failed(prior_result.unwrap_or(Failure::Shutdown)),
+                },
+                RetainedEvent::Shutdown,
+            ]
+        );
+    }
+}

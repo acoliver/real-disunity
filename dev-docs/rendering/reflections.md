@@ -2,6 +2,15 @@
 
 SSR consumes the existing opaque color snapshot as linear HDR radiance, before tone mapping or sRGB encoding. The snapshot carries the radiometric scale used by geometry. In the stock HDR path, post owns exposure and `prepare_uniform` sets geometry exposure to one. A custom geometry-owned exposure path must keep incident radiance and the published environment on the same scale. RGB in the trace and its roughness mips is premultiplied by confidence; alpha stores confidence. Filtering interpolates both together.
 
+With stock mesh alpha, the reflection hierarchy reads the depth after water and before stock alpha.
+The stock builder takes the forward reflection metadata, snapshot sources and resolve target from `Opaque#0`, which shares its main colour and depth with stock alpha.
+Without stock mesh alpha, it takes them from the first authored Opaque entry.
+Only the stock SSR hierarchy, trace, mips and resolve move before alpha; caller reflection entries keep their regular forward positions after their late producers.
+Before beginning a split capture, call `FrameRenderer::capture_effect_keys_for_scene` with the suffix scene to include that snapshot in the suffix write contract.
+Same-frame fitted shadows use the same method.
+A frozen `ScreenSpaceAfterTransparent` entry that reads reflection radiance and writes scene colour must precede the stock mesh alpha entry when it is present.
+This applies to raster attachment and compute storage writes.
+
 `CaptureOutput::Specular` exposes the existing post-decal pixel-centre opaque/masked SSR material plane. RGB stores linear F0 and alpha stores the material roughness channel before the lighting roughness remap and lower clamp. Under `SceneRoughnessRemap::LinearAlpha`, alpha retains the authored GGX alpha channel rather than perceptual roughness; authored zero remains zero. The plane requires SSR, precedes water and transparent surfaces, and has one sample regardless of forward MSAA. `products.specular` contains tightly packed little-endian RGBA16Float bytes in top-left row-major order, with uncovered pixels `(0, 0, 0, 1)`. Capture does not enable SSR, and accumulation is rejected.
 
 `FrameRenderer::set_reflection_environment(device, maps)` accepts submitted `PreparedEnvironmentMaps`, installs the prefiltered cube and integrated BRDF LUT, and selects environment replacement. The configured renderer exposes the same operation. Installed water shares these maps and their BRDF convention. `set_water_environment(maps)` installs only the water maps. Retained scenes use `set_scene_environment(device, maps, consumers)`: Water changes only water, Reflections changes only SSR, and Both uses the shared reflection setter. Consumer changes first clear the previous bindings, so unselected consumers retain empty maps. Resizing retains the map views and selected composition algorithm.

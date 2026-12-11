@@ -79,6 +79,7 @@ pub(super) struct Specialization {
     options: Options,
     cache: Rc<RefCell<BTreeMap<RasterKey, ScenePipelines>>>,
     gather: Rc<RefCell<Option<ScenePipelines>>>,
+    alpha: Rc<RefCell<Option<crate::object::program::Context>>>,
     /// The program runtime every sibling of these pipelines shares, so a terrain pipeline
     /// compiles once per context however many scenes and specializations draw with it.
     family: crate::terrain::program::Family,
@@ -104,6 +105,7 @@ impl Specialization {
             options,
             cache: Rc::default(),
             gather: Rc::default(),
+            alpha: Rc::default(),
             family: family.clone(),
             receivers: Rc::default(),
         }
@@ -116,6 +118,57 @@ impl Specialization {
 }
 
 impl ScenePipelines {
+    pub(crate) fn alpha_context(&self) -> crate::object::program::Context {
+        use crate::object::program::{Context, Description, Entry};
+        let spec = &self.specialization;
+        spec.alpha
+            .borrow_mut()
+            .get_or_insert_with(|| {
+                let shadowed = spec.shadow.object.is_some();
+                let stock = if shadowed {
+                    crate::shadows::SHADOWED_WGSL
+                } else {
+                    crate::shader::ENVIRONMENT_WGSL
+                };
+                let reflection = self.alpha_uses_environment();
+                let mut constants = constants(spec.options.specular).to_vec();
+                raster_constants(&mut constants, spec.options.front_face);
+                Context::new(
+                    Description {
+                        device: spec.device.clone(),
+                        source: if reflection {
+                            crate::ssr::forward::replay_source(stock, false).into()
+                        } else {
+                            stock.into()
+                        },
+                        colors: vec![self.color_format],
+                        samples: self.samples,
+                        front_face: spec.options.front_face,
+                        depth: if self.depth == super::DepthMode::Independent {
+                            self.depth
+                        } else {
+                            super::DepthMode::Shared
+                        },
+                        previous_transforms: false,
+                        constants,
+                        frame: self.frame_layout().clone(),
+                        shadow: shadowed
+                            .then(|| crate::shadows::local_receiver_layout(&spec.device)),
+                        screen: spec.screen.clone().filter(|_| reflection),
+                        entry: Entry::Forward,
+                    },
+                    &spec.family,
+                )
+            })
+            .clone()
+    }
+
+    pub(crate) fn alpha_uses_environment(&self) -> bool {
+        self.specialization
+            .source
+            .contains("fn forward_reflection(")
+    }
+
     /// The receiver sibling for `receiver`. With `card_reject` its relief cards discard whole
     /// quads behind the Opaque depth, which set 2 then binds at (2,5).
     pub(crate) fn for_receiver_gradients(

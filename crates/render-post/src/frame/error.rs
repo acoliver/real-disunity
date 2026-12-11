@@ -3,6 +3,8 @@ use super::{PassEntry, PreparedRefusal, ResourceRef};
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum FrameError {
+    #[error("stock blended meshes require RendererConfiguration::mesh_alpha")]
+    MeshAlphaNotConfigured,
     #[error("streaming terrain already prepared for a different view in this transaction")]
     StreamingSelectionConflict,
     #[error("{feature} preparation failed: {reason}")]

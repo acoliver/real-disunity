@@ -14,6 +14,8 @@ pub enum SceneAlphaMode {
         /// The exact discard threshold in micro-units of unit alpha.
         cutoff_micro: u32,
     },
+    /// Composites the lit surface after the opaque passes.
+    Blend(super::SceneBlend),
 }
 
 impl SceneAlphaMode {
@@ -24,7 +26,7 @@ impl SceneAlphaMode {
     /// Returns [`SceneValidationError`] when a cutoff exceeds unit alpha.
     pub fn validate(&self) -> Result<(), SceneValidationError> {
         match *self {
-            Self::Opaque => Ok(()),
+            Self::Opaque | Self::Blend(_) => Ok(()),
             Self::Mask { cutoff_micro } => {
                 require_unit_range("material alpha cutoff_micro", u64::from(cutoff_micro))
             }

@@ -59,7 +59,7 @@ pub(super) fn paint(
             module: &module,
             vertex_entry: "vs",
             fragment_entry: "fs",
-            format: wgpu::TextureFormat::Rgba16Float,
+            format: target.texture().format(),
             constants: &[],
         },
     );
@@ -246,7 +246,7 @@ fn gpu_fixed_capture_exposure_ignores_metered_scene() {
     }
 }
 #[test]
-fn gpu_bloom_spreads_energy_and_excludes_nonfinite_fireflies() {
+fn gpu_bloom_spreads_energy_and_saturates_positive_overflow() {
     let (device, queue) = crate::gpu_tests::gpu();
     let settings = HdrPostSettings {
         bloom: Some(Bloom {
@@ -301,7 +301,16 @@ fn gpu_bloom_spreads_energy_and_excludes_nonfinite_fireflies() {
     .unwrap()
     .read(&device, &crate::test_authority(&queue), bloom)
     .unwrap();
-    assert!(raw.chunks_exact(8).all(|p| p[..6] == [0; 6]));
+    for channel in 0..3 {
+        let overflow_energy: f64 = raw
+            .chunks_exact(8)
+            .map(|p| crate::tone_map_gpu_tests::half(&p[2 * channel..2 * channel + 2]))
+            .sum();
+        assert!(
+            (overflow_energy - 65_504.0).abs() < 65_504.0 * 5.0 / 1024.0,
+            "channel {channel}: {overflow_energy}"
+        );
+    }
 }
 /// The tone stage stores the FXAA input as `Rgba16Float`, so a flat region differs from the
 /// unfiltered 8-bit output only by that store. Vulkan lets the float conversion round either
@@ -401,8 +410,10 @@ fn gpu_nonfinite_inputs_cannot_poison_histogram_or_bloom() {
         );
         step(&device, &queue, &c, 0, &body, true);
         let bins = buffer(&device, &queue, &c.configured[0].resources.buffers[0]);
-        assert_eq!(&bins[..4], &63_u32.to_le_bytes());
-        assert!(bins[4..].iter().all(|&byte| byte == 0));
+        let overflow = u32::from(bits == 0x7f80_0000);
+        assert_eq!(&bins[..4], &(63 - overflow).to_le_bytes());
+        assert!(bins[4..255 * 4].iter().all(|&byte| byte == 0));
+        assert_eq!(&bins[255 * 4..256 * 4], &overflow.to_le_bytes());
         let history = buffer(&device, &queue, c.factory().exposure_buffer(0).unwrap());
         assert!(f32::from_le_bytes(history[..4].try_into().unwrap()).is_finite());
         let bloom = c.configured[0].resources.textures.last().unwrap();
@@ -410,8 +421,209 @@ fn gpu_nonfinite_inputs_cannot_poison_histogram_or_bloom() {
             .unwrap()
             .read(&device, &crate::test_authority(&queue), bloom)
             .unwrap();
-        assert!(raw.chunks_exact(8).all(|p| p[..6] == [0; 6]));
+        for channel in 0..3 {
+            let values: Vec<_> = raw
+                .chunks_exact(8)
+                .map(|p| crate::tone_map_gpu_tests::half(&p[2 * channel..2 * channel + 2]))
+                .collect();
+            assert!(
+                values
+                    .iter()
+                    .all(|value| value.is_finite() && *value >= 0.0)
+            );
+            assert_eq!(values.iter().any(|&value| value > 0.0), overflow == 1);
+            if overflow == 0 {
+                assert!(values.iter().all(|&value| value == 0.0));
+            }
+        }
     }
+}
+
+// Use the production reader stages directly: the public tone map requires a half-float scene.
+pub(super) struct OverflowReadback(crate::hdr_post::HdrPost, f64, ToneMap);
+
+impl StageFactory for OverflowReadback {
+    fn build(
+        &self,
+        device: &wgpu::Device,
+        targets: &FrameTargets,
+        _: &Resources,
+    ) -> Result<StageSet, PostError> {
+        Ok(self.0.build(
+            device,
+            targets,
+            0,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            self.1,
+            self.2,
+        ))
+    }
+}
+
+impl OverflowReadback {
+    pub(super) fn chain(
+        device: &wgpu::Device,
+        settings: &HdrPostSettings,
+        size: [u32; 2],
+    ) -> PostChain<Self> {
+        Self::with_exposure(device, settings, size, 1.0)
+    }
+
+    fn with_exposure(
+        device: &wgpu::Device,
+        settings: &HdrPostSettings,
+        size: [u32; 2],
+        exposure: f64,
+    ) -> PostChain<Self> {
+        Self::with_curve(device, settings, size, exposure, ToneMap::Reinhard)
+    }
+
+    fn with_curve(
+        device: &wgpu::Device,
+        settings: &HdrPostSettings,
+        size: [u32; 2],
+        exposure: f64,
+        curve: ToneMap,
+    ) -> PostChain<Self> {
+        PostChain::new(
+            device,
+            FrameConfig::new(size, wgpu::TextureFormat::Rgba32Float, 1),
+            Resources::default(),
+            Self(
+                crate::hdr_post::HdrPost::new(device, settings).unwrap(),
+                exposure,
+                curve,
+            ),
+            crate::SceneDepth::Independent,
+        )
+        .unwrap()
+    }
+
+    pub(super) fn step(
+        chain: &PostChain<Self>,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        body: &str,
+    ) -> wgpu::Texture {
+        let out = output(device, chain.targets().config().size);
+        crate::submit_frame(device, queue, |encoder| {
+            paint(device, encoder, chain.targets().resolved(), body);
+            chain.factory().0.prepare(encoder, 0, 0.031, true, 1.0)?;
+            chain.encode(
+                encoder,
+                &out.create_view(&wgpu::TextureViewDescriptor::default()),
+            );
+            Ok::<_, PostError>(())
+        });
+        out
+    }
+}
+
+#[test]
+fn gpu_and_cpu_tone_mapping_agree_on_capped_scene_input() {
+    let (device, queue) = crate::gpu_tests::gpu();
+    let exposure = 1.0 / 65_504.0_f64;
+    let c = OverflowReadback::with_exposure(&device, &HdrPostSettings::default(), [2, 1], exposure);
+    let out = OverflowReadback::step(
+        &c,
+        &device,
+        &queue,
+        "let v=select(80000.0,bitcast<f32>(0x7f800000u),p.x>1.0);return vec4<f32>(v,v,v,1.0);",
+    );
+    let bytes = pixels(&device, &queue, &out);
+    assert_eq!(&bytes[..4], &bytes[4..]);
+    for (pixel, radiance) in bytes.chunks_exact(4).zip([80_000.0, f64::INFINITY]) {
+        let expected = ToneMapOutput::evaluate(radiance, exposure);
+        let encoded = crate::tone_map_gpu_tests::encode(expected) * 255.0;
+        assert!(
+            (f64::from(pixel[0]) - encoded).abs() <= 1.0,
+            "radiance={radiance}, CPU={encoded}, GPU={pixel:?}"
+        );
+    }
+}
+
+#[test]
+fn gpu_bloom_and_histogram_saturate_explicit_hdr_overflow() {
+    let (device, queue) = crate::gpu_tests::gpu();
+    let half_max = crate::bloom_policy::HALF_MAX;
+    let a = AdaptiveExposure {
+        log_range: [-12.0, 18.0],
+        ..adaptive()
+    };
+    let settings = HdrPostSettings {
+        adaptive: Some(a),
+        bloom: Some(Bloom {
+            policies: crate::BloomPolicies::default(),
+            threshold: 0.0,
+            knee: 0.5,
+            intensity: 1.0,
+            levels: 3,
+        }),
+        ..HdrPostSettings::default()
+    };
+    let c = OverflowReadback::chain(&device, &settings, [9, 7]);
+    let center = 3 * 9 + 4;
+    let mut reference = None;
+    for radiance in [half_max, 2.0 * half_max, f32::INFINITY] {
+        // The 32-bit target can hold both excess finite radiance and infinity without blending.
+        let body = format!(
+            "let v=select(0.0,bitcast<f32>({}u),u32(p.x)==4u && u32(p.y)==3u);return vec4<f32>(v,v,v,1.0);",
+            radiance.to_bits()
+        );
+        let display = OverflowReadback::step(&c, &device, &queue, &body);
+        let scene = pixels(&device, &queue, c.targets().texture());
+        assert_eq!(
+            &scene[center * 16..center * 16 + 4],
+            &radiance.to_le_bytes()
+        );
+        assert_saturated_meter(&device, &queue, &c, a.log_range);
+        let bloom = pixels(
+            &device,
+            &queue,
+            c.configured[0].resources.textures.last().unwrap(),
+        );
+        assert!(
+            bloom
+                .chunks_exact(2)
+                .all(|word| crate::tone_map_gpu_tests::half(word).is_finite())
+        );
+        let display = pixels(&device, &queue, &display);
+        assert_eq!(&display[center * 4..center * 4 + 4], &[255; 4]);
+        assert!(
+            display
+                .chunks_exact(4)
+                .enumerate()
+                .any(|(i, p)| i != center && p[0] > 30)
+        );
+        if let Some((ref expected_bloom, ref expected_display)) = reference {
+            assert_eq!(&bloom, expected_bloom, "bloom at {radiance}");
+            assert_eq!(
+                &display, expected_display,
+                "tone mapped output at {radiance}"
+            );
+        } else {
+            reference = Some((bloom, display));
+        }
+    }
+}
+
+fn assert_saturated_meter(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    c: &PostChain<OverflowReadback>,
+    log_range: [f32; 2],
+) {
+    let bins = buffer(device, queue, &c.configured[0].resources.buffers[0]);
+    let mut expected = [0_u32; 256];
+    expected[0] = 62;
+    expected[histogram_bin(crate::bloom_policy::HALF_MAX, log_range)] = 1;
+    assert!(
+        bins.chunks_exact(4)
+            .zip(expected)
+            .all(|(actual, expected)| actual == expected.to_le_bytes())
+    );
+    let history = buffer(device, queue, &c.factory().0.exposure[0]);
+    assert!(f32::from_le_bytes(history[..4].try_into().unwrap()).is_finite());
 }
 
 #[test]
@@ -483,3 +695,9 @@ mod post_regression_tests;
 
 #[path = "timing_identity_tests.rs"]
 mod timing_identity_tests;
+
+#[path = "hdr_compatibility_tests.rs"]
+mod hdr_compatibility_tests;
+
+#[path = "hdr_curve_parity_tests.rs"]
+mod hdr_curve_parity_tests;

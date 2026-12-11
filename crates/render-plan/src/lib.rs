@@ -27,7 +27,6 @@ pub use scene::MeshHandle;
 pub use scene::ROTATION_MICRO_SCALE;
 pub use scene::RenderScene;
 pub use scene::SceneAffineMatrix;
-pub use scene::SceneAlphaMode;
 pub use scene::SceneAmbient;
 pub use scene::SceneAntiAlias;
 pub use scene::SceneAppend;
@@ -107,6 +106,7 @@ pub use scene::TextureFilter;
 pub use scene::TextureHandle;
 pub use scene::TextureSampler;
 pub use scene::TextureWrap;
+pub use scene::{SceneAlphaMode, SceneBlend, SceneBlendKind, SceneBlendSortKey};
 
 pub use scene::SceneSmaaEdgeDetection;
 pub use scene::SceneSmaaPreset;

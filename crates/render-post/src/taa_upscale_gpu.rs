@@ -189,13 +189,20 @@ fn resolve_stage(
         label: Some("temporal upscale"),
         source: wgpu::ShaderSource::Wgsl(
             concat!(
+                include_str!("hdr_input.wgsl"),
                 include_str!("taa_common.wgsl"),
                 include_str!("taa_upscale.wgsl")
             )
             .into(),
         ),
     });
-    let pipeline = pipeline(device, &module, inputs.locks.is_some(), prepared.is_some());
+    let pipeline = pipeline(
+        device,
+        &module,
+        inputs.history[0].format(),
+        inputs.locks.is_some(),
+        prepared.is_some(),
+    );
     let (motion, confidence) = (view(&reconstructed.motion), view(&reconstructed.confidence));
     let zero_mask = view(&zero_mask_texture(device));
     let lock_history = inputs.locks.as_ref().map(|l| view(l.history));
@@ -346,6 +353,7 @@ impl Drop for WithLocks {
 fn pipeline(
     device: &wgpu::Device,
     module: &wgpu::ShaderModule,
+    history_format: wgpu::TextureFormat,
     locks: bool,
     masks: bool,
 ) -> wgpu::RenderPipeline {
@@ -354,13 +362,13 @@ fn pipeline(
         (
             "taa_upscale",
             [("locks", 1.0), masks],
-            vec![Some(FORMAT.into()); 2],
+            vec![Some(history_format.into()), Some(FORMAT.into())],
         )
     } else {
         (
             "taa_upscale_unlocked",
             [("locks", 0.0), masks],
-            vec![Some(FORMAT.into()); 1],
+            vec![Some(history_format.into())],
         )
     };
     crate::fullscreen_pipeline::build(

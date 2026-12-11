@@ -6,7 +6,7 @@ use crate::compositor::{
     forward_order,
     game::reconcile_loads,
     overlay::OverlayStage,
-    pass_plan::{PassPlan, PassPlanMut},
+    pass_plan::{OpaqueRouting, PassPlanMut},
     snapshots::{self, FrameFeatures, SnapshotState},
 };
 use crate::frame::FrameUniform;
@@ -29,7 +29,7 @@ use worldrunner_render_post::{
 /// What the caller authored: the base passes with the views they name, and the declarations of
 /// the features that draw in them.
 pub(crate) struct Authored<'a> {
-    pub passes: &'a [PassDeclaration],
+    pub opaque: OpaqueRouting<'a>,
     pub views: &'a [AttachmentView],
     pub features: &'a [FeatureDeclaration],
 }
@@ -58,6 +58,7 @@ pub(crate) struct Environment<'s> {
     pub slot: usize,
     pub ssao: Option<&'s SceneMetadata>,
     pub ssr: Option<&'s Ssr>,
+    pub raw: bool,
     /// The water the stock passes draw. It is `None` while a game feature draws the water.
     pub water: Option<&'s Water>,
     pub velocity: Option<wgpu::Texture>,
@@ -68,6 +69,21 @@ pub(crate) struct Environment<'s> {
     pub overlay_depth: bool,
     /// Whether a shadow binding accompanies the frame.
     pub shadow: bool,
+}
+
+impl<'s> Environment<'s> {
+    fn reflection(
+        &self,
+        views: &[AttachmentView],
+        opaque: &OpaqueRouting<'_>,
+    ) -> Result<Option<ReflectionFeature<'s>>, FrameError> {
+        let water = self
+            .water
+            .map(|water| crate::ssr::water::Inputs::new(water, self.slot));
+        self.ssr
+            .map(|ssr| ssr.feature(&self.frame, views, self.config, water, opaque.select()?))
+            .transpose()
+    }
 }
 
 /// The state a plan updates: the retained features it plans, the snapshot banks it allocates and
@@ -194,6 +210,7 @@ pub(crate) fn plan_frame<'s>(
                 schedule: &schedule,
                 views: &views,
             },
+            &authored.opaque,
         )?;
         cache.borrow_mut().counters.reused(binding);
         StockFrame {
@@ -255,7 +272,8 @@ pub(super) fn probe(
     Probe {
         key: Key {
             shape: Shape::new(environment, &owned),
-            passes: authored.passes.to_vec(),
+            passes: authored.opaque.passes.to_vec(),
+            mesh_alpha: authored.opaque.mesh_alpha,
             features: authored.features.to_vec(),
             views: authored
                 .views
@@ -296,33 +314,26 @@ fn derive<'s>(
     environment: &Environment<'s>,
     authored: &Authored<'_>,
 ) -> Result<Derived<'s>, FrameError> {
-    let mut passes = authored.passes.to_vec();
+    let mut passes = authored.opaque.passes.to_vec();
     let mut views = authored.views.to_vec();
     let screen = ScreenFeature::installed(environment.ssao, environment.ssr, &environment.frame);
     let mut screen_declaration = screen
         .as_ref()
-        .map(|screen| screen.schedule(&mut passes, &mut views))
+        .map(|screen| screen.schedule(&authored.opaque, PassPlanMut::new(&mut passes, &mut views)))
         .transpose()?;
-    let water = environment
-        .water
-        .map(|water| crate::ssr::water::Inputs::new(water, environment.slot));
-    let reflection = environment
-        .ssr
-        .map(|ssr| {
-            ssr.feature(
-                &environment.frame,
-                PassPlan {
-                    passes: &passes,
-                    views: &views,
-                },
-                environment.config,
-                water,
-            )
-        })
-        .transpose()?;
+    let reflection = environment.reflection(&views, &authored.opaque)?;
+    let pre_alpha = reflection
+        .as_ref()
+        .is_some_and(ReflectionFeature::before_alpha);
     let mut reflection_declaration = reflection
         .as_ref()
-        .map(|reflection| reflection.schedule(&mut passes, &mut views))
+        .map(|reflection| {
+            reflection.schedule(
+                &mut passes,
+                &mut views,
+                authored.opaque.select()?.pass.entry(),
+            )
+        })
         .transpose()?;
     let retained = chain.plan_features(&mut passes, &mut views)?;
     let declared: Vec<&FeatureDeclaration> = authored
@@ -336,11 +347,14 @@ fn derive<'s>(
         SnapshotState {
             banks: snapshots,
             overlay_depth: environment.overlay_depth,
+            before_alpha: pre_alpha,
+            opaque: &authored.opaque,
         },
         SnapshotFrame {
             config: environment.config,
             uniform: &environment.frame,
             slot: environment.slot,
+            raw: environment.raw,
         },
         environment.water.is_some(),
         PassPlanMut::new(&mut passes, &mut views),
@@ -364,18 +378,19 @@ fn derive<'s>(
         PassPlanMut::new(&mut passes, &mut views),
     )?;
     let mut features = authored.features.to_vec();
-    // An Opaque entry may repeat with its own colour layout, so each feature pass takes the
-    // formats of the planned pass for its own entry. A pass with no planned entry is left
-    // for frame validation to report.
-    for declaration in features
-        .iter_mut()
-        .chain(screen_declaration.as_mut())
-        .chain(reflection_declaration.as_mut())
-        .chain(snapshot_declaration.as_mut())
-    {
-        take_planned_colour_layout(declaration, &passes);
-    }
-    forward_order::forward_order(&mut passes);
+    apply_planned_colour_layouts(
+        &mut features,
+        [
+            screen_declaration.as_mut(),
+            reflection_declaration.as_mut(),
+            snapshot_declaration.as_mut(),
+        ],
+        &passes,
+    );
+    forward_order::with_pre_alpha_reflections(
+        &mut passes,
+        reflection_declaration.as_ref().filter(|_| pre_alpha),
+    );
     reconcile_loads(&mut passes);
     Ok(Derived {
         schedule: LogicalSchedule {
@@ -416,6 +431,19 @@ fn schedule_screen_reads(
     crate::ssao::passes::schedule_declared_reads(ssao, plan, screen, others)
 }
 
+fn apply_planned_colour_layouts(
+    features: &mut [FeatureDeclaration],
+    effects: [Option<&mut FeatureDeclaration>; 3],
+    passes: &[PassDeclaration],
+) {
+    // An Opaque entry may repeat with its own colour layout, so each feature pass takes the
+    // formats of the planned pass for its own entry. A pass with no planned entry is left
+    // for frame validation to report.
+    for declaration in features.iter_mut().chain(effects.into_iter().flatten()) {
+        take_planned_colour_layout(declaration, passes);
+    }
+}
+
 fn take_planned_colour_layout(declaration: &mut FeatureDeclaration, passes: &[PassDeclaration]) {
     for pass in &mut declaration.passes {
         if pass.slot != PassSlot::Opaque {
@@ -440,27 +468,12 @@ fn executors<'s>(
     snapshots: &mut Option<[Snapshots; 3]>,
     environment: &Environment<'s>,
     planned: Planned<'_>,
+    opaque: &OpaqueRouting<'_>,
 ) -> Result<Executors<'s>, FrameError> {
     let Planned { schedule, views } = planned;
-    let water = environment
-        .water
-        .map(|water| crate::ssr::water::Inputs::new(water, environment.slot));
     Ok(Executors {
         screen: ScreenFeature::installed(environment.ssao, environment.ssr, &environment.frame),
-        reflection: environment
-            .ssr
-            .map(|ssr| {
-                ssr.feature(
-                    &environment.frame,
-                    PassPlan {
-                        passes: &schedule.passes,
-                        views,
-                    },
-                    environment.config,
-                    water,
-                )
-            })
-            .transpose()?,
+        reflection: environment.reflection(views, opaque)?,
         snapshot: crate::water::planning::snapshot_executor(
             device,
             snapshots,
@@ -468,11 +481,10 @@ fn executors<'s>(
                 config: environment.config,
                 uniform: &environment.frame,
                 slot: environment.slot,
+                raw: environment.raw,
             },
-            PassPlan {
-                passes: &schedule.passes,
-                views,
-            },
+            views,
+            opaque,
             schedule.request,
         )?,
     })

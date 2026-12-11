@@ -71,7 +71,11 @@ fn schedule_water(
             crate::renderer::depth::DepthMode::Independent,
         )
         .unwrap()
-        .schedule(passes, &mut PlanningViews::new(views))
+        .schedule(
+            passes,
+            &mut PlanningViews::new(views),
+            PassEntry::new(PassSlot::Opaque),
+        )
         .unwrap();
 }
 

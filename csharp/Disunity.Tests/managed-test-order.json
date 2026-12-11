@@ -274,7 +274,11 @@
     {"entry":"PresentationReadCacheTests.Run","arguments":""},
     {"entry":"PresentationBatchReadTests.Run","arguments":""},
     {"entry":"ComponentQueryTests.Run","arguments":""},
+    {"entry":"CanvasMessageTests.Run","arguments":""},
     {"entry":"UiDestroyLifecycleTests.Run","arguments":""},
+    {"entry":"ClipDestroyCanvasTests.Run","arguments":""},
+    {"entry":"ChildDestroyMessageTests.Run","arguments":""},
+    {"entry":"CleanupDestroyCanvasTests.Run","arguments":""},
     {"entry":"TextInputTests.Run","arguments":""},
     {"entry":"KeyEventQueueTests.Run","arguments":""}
   ],

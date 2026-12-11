@@ -95,6 +95,7 @@ impl Renderer {
                             context: &self.context,
                             view,
                             targets: &self.presentation.targets,
+                            light: &mut self.light_capture,
                         },
                         encoder,
                         self.presentation.scheduler.encoding(),

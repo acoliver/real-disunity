@@ -36,6 +36,7 @@ impl Renderer {
             streaming: parts.streaming,
             first_drawable_capture: None,
             first_drawable_pending: None,
+            light_capture: super::light_diagnostics::Captures::default(),
         };
         renderer.check_errors()?;
         Ok(renderer)

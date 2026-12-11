@@ -237,3 +237,8 @@ pub use retained::{
     FrameGpuTiming, FrameTiming, GpuTiming, MAX_UNTAKEN_GPU_TIMINGS, PassEntry, PassId, PassSlot,
     PassTiming, StageId,
 };
+pub use retained::{
+    FrameLightDiagnostics, LOCAL_LIGHT_HISTOGRAM_BINS, LocalLightDiagnostics,
+    LocalLightDiagnosticsError, LocalLightFrameStatistics, LocalLightHistogram,
+    LocalLightHistogramSummary, MAX_UNTAKEN_LIGHT_DIAGNOSTICS,
+};

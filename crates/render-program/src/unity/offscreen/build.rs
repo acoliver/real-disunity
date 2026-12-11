@@ -207,12 +207,13 @@ impl OffscreenState {
         let records = self.plan_records(runtime, frame, defaults, selected, &mut storage)?;
         let draws = records.steps.iter().map(steps::Step::planned_draws).sum();
         if let Some(metrics) = metrics {
-            metrics
-                .camera_passes
-                .set(metrics.camera_passes.get() + storage.counts.cameras.len());
-            metrics
-                .planned_draws
-                .set(metrics.planned_draws.get() + draws);
+            let passes = storage.counts.cameras.len();
+            add(&metrics.camera_passes, passes);
+            add(&metrics.planned_draws, draws);
+            // Every record is planned from its inputs until record recipes are retained.
+            add(&metrics.records_rebuilt, frame.records.len());
+            add(&metrics.camera_passes_rebuilt, passes);
+            add(&metrics.draws_rebuilt, draws);
         }
         Ok(PlannedAssembly {
             storage,
@@ -339,4 +340,9 @@ impl OffscreenState {
         self.defaults = Some(defaults);
         Ok(defaults)
     }
+}
+
+/// Adds `count` to an additive build counter.
+fn add(counter: &std::cell::Cell<usize>, count: usize) {
+    counter.set(counter.get() + count);
 }

@@ -452,6 +452,9 @@ fn repeated_records_prepare_each_material_only_once_per_build() {
 #[path = "retained_cold_cases.rs"]
 mod cold_equivalence_cases;
 
+#[path = "retained_recipes.rs"]
+mod recipe_reuse;
+
 fn frame_globals(frame: &mut OffscreenFrame) {
     std::sync::Arc::make_mut(&mut frame.globals)
         .values

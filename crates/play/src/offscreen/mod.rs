@@ -81,6 +81,7 @@ pub(crate) mod raster_origin;
 mod record_names;
 mod record_sets;
 mod records;
+mod render_textures;
 mod report;
 mod screen;
 mod script;

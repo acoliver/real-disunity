@@ -17,7 +17,12 @@
 use std::{cell::Cell, time::Instant};
 
 use crate::{DisunityResult, callbacks::mutate, errors::AbiError, profile::record_profile};
-use worldrunner_world_simulation::graphics::{GraphicsSnapshot, snapshot_wire};
+#[cfg(test)]
+use worldrunner_world_simulation::graphics::snapshot_wire::{self, COMPLETE_TAKE};
+use worldrunner_world_simulation::{
+    World,
+    graphics::{GraphicsSnapshot, MaterialId, RevisionedSnapshot},
+};
 
 thread_local! {
     static PROFILE_FRAME: Cell<Option<u64>> = const { Cell::new(None) };
@@ -39,7 +44,7 @@ pub extern "C" fn disunity_profile_graphics_update(world: u64, frame: u64) -> Di
     })
 }
 
-fn measured<T>(stage: &str, work: impl FnOnce() -> T) -> T {
+pub(super) fn measured<T>(stage: &str, work: impl FnOnce() -> T) -> T {
     let Some(_) = PROFILE_FRAME.get() else {
         return work();
     };
@@ -78,12 +83,18 @@ pub extern "C" fn disunity_profile_graphics_report(world: u64) -> crate::Disunit
 /// session forgets it, and a smaller `capacity` is rejected without copying or dropping
 /// anything, so the host can ask again with room for `length` bytes.
 ///
+///
+/// `applied_serial == 0` requests the packed full format. Other serials request a delta
+/// from the last delivered take when available, or a complete delta otherwise.
+/// `COMPLETE_TAKE` requests a complete delta, replaying the last frozen take if there is one.
+///
 /// # Safety
 /// `buffer` is writable for `capacity` bytes, or null when `capacity` is zero; `length` is
 /// writable for one value.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn disunity_graphics_snapshot(
     world: u64,
+    applied_serial: u64,
     buffer: *mut u8,
     capacity: u32,
     length: *mut u32,
@@ -92,39 +103,16 @@ pub unsafe extern "C" fn disunity_graphics_snapshot(
         return DisunityResult::invalid_argument();
     }
     mutate(world, |s| {
-        if s.graphics_snapshot.is_none() {
-            let snapshot = measured("snapshot_take", || {
-                let mut snapshot = GraphicsSnapshot::take(&mut s.native)?;
-                let ui_materials = s
-                    .ui_presentation
+        let held = s.graphics_snapshot.prepare(applied_serial, || {
+            take(
+                &mut s.native,
+                s.ui_presentation
                     .iter()
                     .flat_map(|plan| &plan.draws)
                     .filter_map(|draw| draw.material)
-                    .map(|material| material.id);
-                snapshot.include_materials(&s.native, ui_materials);
-                Ok::<_, AbiError>(snapshot)
-            })?;
-            if PROFILE_FRAME.get().is_some()
-                && let Some(metrics) = s.native.take_graphics_measurements()
-            {
-                record_profile(
-                    PROFILE_WORLD.get(),
-                    "count",
-                    "renderer_scans",
-                    metrics.renderer_scans as u128,
-                );
-                record_profile(
-                    PROFILE_WORLD.get(),
-                    "count",
-                    "section_rebuilds",
-                    metrics.section_rebuilds.len() as u128,
-                );
-            }
-            let bytes = measured("snapshot_encode", || snapshot_wire::encode(&snapshot))
-                .map_err(|error| AbiError::Message(error.to_string()))?;
-            s.graphics_snapshot = Some(bytes);
-        }
-        let held = s.graphics_snapshot.as_deref().unwrap_or_default();
+                    .map(|material| material.id),
+            )
+        })?;
         let needed = u32::try_from(held.len())
             .map_err(|_| AbiError::Message("the graphics snapshot is over 4 GiB".into()))?;
         unsafe { *length = needed };
@@ -142,11 +130,40 @@ pub unsafe extern "C" fn disunity_graphics_snapshot(
         if PROFILE_FRAME.get().is_some() {
             record_profile(PROFILE_WORLD.get(), "count", "wire_bytes", needed as u128);
         }
-        s.graphics_snapshot = None;
+        s.graphics_snapshot.copied(applied_serial);
         Ok(())
     })
 }
 
+fn take(
+    world: &mut World,
+    materials: impl IntoIterator<Item = MaterialId>,
+) -> Result<RevisionedSnapshot, AbiError> {
+    let snapshot = measured("snapshot_take", || {
+        GraphicsSnapshot::take_revisioned(world, materials)
+    })?;
+    if PROFILE_FRAME.get().is_some()
+        && let Some(metrics) = world.take_graphics_measurements()
+    {
+        record_profile(
+            PROFILE_WORLD.get(),
+            "count",
+            "renderer_scans",
+            metrics.renderer_scans as u128,
+        );
+        record_profile(
+            PROFILE_WORLD.get(),
+            "count",
+            "section_rebuilds",
+            metrics.section_rebuilds.len() as u128,
+        );
+    }
+    Ok(snapshot)
+}
+
+#[cfg(test)]
+#[path = "graphics_snapshot_delta_tests.rs"]
+mod delta_tests;
 #[cfg(test)]
 #[path = "graphics_profile_tests.rs"]
 mod profile_tests;

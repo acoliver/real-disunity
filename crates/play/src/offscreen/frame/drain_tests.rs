@@ -91,7 +91,7 @@ impl Scene {
             })
             .unwrap();
         let mut current = snapshot(&mut self.world);
-        for (i, view) in (0_u8..).zip(&mut current.renderers) {
+        for (i, view) in (0_u8..).zip(current.renderers.make_mut()) {
             view.local_to_world[12] = f32::from(i);
         }
         current

@@ -18,8 +18,8 @@ use std::collections::BTreeMap;
 use glam::{Mat4, Vec3};
 use worldrunner_disunity_runtime::{MeshChannels, MeshRange};
 use worldrunner_world_simulation::graphics::{
-    GraphicsSnapshot, MaterialId, OffscreenWork, RenderTextureId, ShaderProperties, TargetRef,
-    TextureRef, TextureSlot, WorldRenderTexture, WorldSampler, dimension,
+    MaterialId, OffscreenWork, RenderTextureId, ShaderProperties, TargetRef, TextureRef,
+    TextureSlot, WorldRenderTexture, WorldSampler, dimension,
 };
 use worldrunner_world_simulation::ui::{
     UiExtraUv, UiTexture,
@@ -133,10 +133,21 @@ impl UiFrame {
         [self.atlas.width, self.atlas.height]
     }
 
-    /// Registers the atlas without changing the original work ordinals.
-    pub fn register(&self, snapshot: &mut GraphicsSnapshot) {
-        snapshot.render_textures.insert(atlas_id(), self.atlas);
-        snapshot.render_textures.insert(scratch_id(), self.scratch);
+    pub(crate) fn render_texture(&self, id: RenderTextureId) -> Option<&WorldRenderTexture> {
+        match id.to_bits() {
+            ATLAS_BITS => Some(&self.atlas),
+            SCRATCH_BITS => Some(&self.scratch),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn render_texture_ids() -> [RenderTextureId; 2] {
+        [atlas_id(), scratch_id()]
+    }
+
+    #[cfg(test)]
+    pub(super) fn render_textures_mut(&mut self) -> [&mut WorldRenderTexture; 2] {
+        [&mut self.atlas, &mut self.scratch]
     }
 
     pub(super) fn work(&self) -> impl Iterator<Item = &OffscreenWork> {

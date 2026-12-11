@@ -187,8 +187,8 @@ fn records_that_name_what_no_longer_exists_are_skipped_by_reason_and_the_rest_st
     let mut snapshot = snapshot(&mut world);
     // The world keeps a texture its frame's records name until the snapshot, so a snapshot that
     // lacks one comes from elsewhere (the wire); the adapter skips the records that name it.
-    snapshot.render_textures.remove(&gone_target);
-    snapshot.render_textures.remove(&gone_source);
+    snapshot.render_textures.make_mut().remove(&gone_target);
+    snapshot.render_textures.make_mut().remove(&gone_source);
     let adapted = adapt(&snapshot, &available(&snapshot, 1, &[]), &settings());
     let skipped: Vec<_> = adapted
         .report
@@ -425,7 +425,7 @@ fn a_camera_render_the_world_made_no_set_for_is_skipped() {
         .unwrap();
     draw(&mut world, handle, target);
     let mut snapshot = snapshot(&mut world);
-    snapshot.record_sets.clear();
+    snapshot.record_sets.make_mut().clear();
     let adapted = adapt(&snapshot, &available(&snapshot, 1, &[]), &settings());
     assert_eq!(adapted.report.skipped.get(&Skip::StaleCamera), Some(&1));
     assert!(adapted.frame.records.is_empty());

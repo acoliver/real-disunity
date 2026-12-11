@@ -38,6 +38,7 @@ mod resource_edit;
 mod retained;
 mod shared;
 pub(crate) use shared::Shared;
+mod light_diagnostics;
 mod surface_lifecycle;
 mod target;
 pub(crate) mod timing;
@@ -82,6 +83,7 @@ pub(super) struct Renderer {
     game_screen: game_screen::Frames,
     first_drawable_capture: Option<readback::Capture>,
     first_drawable_pending: Option<readback::FirstDrawable>,
+    light_capture: light_diagnostics::LightCaptures,
 }
 
 enum Resident {
@@ -337,6 +339,11 @@ impl Renderer {
         let (offscreen, settlement) = host
             .as_deref_mut()
             .map_or((None, None), |host| host.offscreen.take());
+        self.light_capture.arm(
+            host.as_deref()
+                .is_some_and(|host| host.light_diagnostics.has_request()),
+            self.streaming.captures.next_frame(),
+        );
         let prepared = self.encode_prepared(
             view,
             target::FrameTarget::new(output.as_ref(), &mut drawable),
@@ -350,6 +357,11 @@ impl Renderer {
             #[cfg(all(test, feature = "test-support", target_os = "linux"))]
             &mut evidence,
         );
+        if self.light_capture.take_spent(prepared.is_ok())
+            && let Some(host) = host.as_deref_mut()
+        {
+            host.light_diagnostics.consume();
+        }
         let native_drawable = frame.as_ref().is_some_and(|frame| frame.surface.is_some())
             || drawable
                 .as_ref()

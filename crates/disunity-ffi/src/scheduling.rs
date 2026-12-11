@@ -286,7 +286,7 @@ pub unsafe extern "C" fn disunity_world_advance(
         let elapsed =
             TimeSpan::new(numerator, denominator).map_err(crate::errors::AbiError::from)?;
         crate::commands::flush(session)?;
-        session.graphics_snapshot = None;
+        session.graphics_snapshot.advance();
         session
             .native
             .advance(elapsed)
@@ -303,7 +303,7 @@ pub unsafe extern "C" fn disunity_world_advance_teardown(
 ) -> DisunityResult {
     call(world, output, |session| {
         crate::commands::flush(session)?;
-        session.graphics_snapshot = None;
+        session.graphics_snapshot.advance();
         session
             .native
             .advance_teardown()

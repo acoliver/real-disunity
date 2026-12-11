@@ -345,7 +345,7 @@ fn recorded_array_work_validates_keeps_order_and_leaves_the_initial_globals_alon
         OffscreenWork::SetGlobal(vector_array("_Init", 2))
     );
     assert_eq!(&snapshot.work[1..4], [first, second, third]);
-    let initial = &snapshot.global.unwrap().properties;
+    let initial = &snapshot.global.as_ref().unwrap().properties;
     // The replay starts from the state before the direct write, which is the first record.
     assert_eq!(initial.vector_array("_Init"), None);
     assert_eq!(initial.vector_array("_Ordered"), None);

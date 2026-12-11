@@ -39,6 +39,21 @@ impl<'a> Frame<'a> {
         Ok(Self(entries))
     }
 
+    pub(super) fn from_delta(
+        sections: &'a std::collections::BTreeMap<Tag, super::CachedSection>,
+    ) -> Self {
+        Self(
+            sections
+                .iter()
+                .map(|(&tag, section)| Entry {
+                    tag,
+                    version: section.version,
+                    payload: &section.payload,
+                })
+                .collect(),
+        )
+    }
+
     pub(super) fn require(&self, tag: Tag, supported: u16) -> Result<Reader<'a>, WireError> {
         let index = self
             .0

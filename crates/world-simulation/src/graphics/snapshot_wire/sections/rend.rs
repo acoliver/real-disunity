@@ -1,5 +1,7 @@
 use super::super::codec::MAX_ITEMS;
-use super::{GraphicsSnapshot, Reader, Section, SnapshotWrite, Sections, Tag, Wire, WireError, Writer};
+use super::{
+    GraphicsSnapshot, Reader, Section, Sections, SnapshotWrite, Tag, Wire, WireError, Writer,
+};
 use crate::graphics::{RendererMesh, RendererView};
 
 pub(super) const SECTION: Section = Section::core(*b"REND", 1, write, read);
@@ -39,7 +41,9 @@ fn read(
         let local_to_world = <[f32; 16]>::read(input)?;
         let mesh = match Tag::read(input)? {
             tag if tag == assets.section.tag => super::mesh::read(assets.next(sections, row)?)?,
-            tag if tag == generated.section.tag => super::gmsh::read(generated.next(sections, row)?)?,
+            tag if tag == generated.section.tag => {
+                super::gmsh::read(generated.next(sections, row)?)?
+            }
             tag => return Err(WireError::UnsupportedRequiredSection { tag }),
         };
         rows.push(RendererView {
@@ -58,7 +62,7 @@ fn read(
     }
     assets.finish()?;
     generated.finish()?;
-    snapshot.renderers = rows;
+    snapshot.renderers = rows.into();
     Ok(())
 }
 
@@ -70,7 +74,11 @@ struct Provider<'a> {
 
 impl<'a> Provider<'a> {
     const fn new(section: &'static Section) -> Self {
-        Self { section, input: None, remaining: 0 }
+        Self {
+            section,
+            input: None,
+            remaining: 0,
+        }
     }
 
     fn next(&mut self, sections: &Sections<'a>, index: u32) -> Result<&mut Reader<'a>, WireError> {
@@ -80,7 +88,10 @@ impl<'a> Provider<'a> {
             self.remaining = input.count(MAX_ITEMS)?;
             self.input = Some(input);
         }
-        let input = self.input.as_mut().ok_or(WireError::MissingSection { tag })?;
+        let input = self
+            .input
+            .as_mut()
+            .ok_or(WireError::MissingSection { tag })?;
         if self.remaining == 0 {
             return Err(WireError::InvalidSectionRow { tag, row: index });
         }
@@ -96,7 +107,10 @@ impl<'a> Provider<'a> {
         if let Some(mut input) = self.input {
             if self.remaining != 0 {
                 let row = u32::read(&mut input)?;
-                return Err(WireError::InvalidSectionRow { tag: self.section.tag, row });
+                return Err(WireError::InvalidSectionRow {
+                    tag: self.section.tag,
+                    row,
+                });
             }
             input.finish()?;
         }

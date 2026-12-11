@@ -2,8 +2,10 @@ use super::*;
 use crate::GpuLaunch;
 use crate::ScheduledPointer;
 use crate::gpu_device::{SharedDevice, headless};
+use std::path::Path;
 use std::{path::PathBuf, process::Command, sync::OnceLock, time::Instant};
 use worldrunner_disunity_runtime::ManagedHostConfig;
+use worldrunner_scene_viewer::cpu_profile::CpuProfile;
 use worldrunner_world_simulation::{PointerButton, PointerEvent};
 
 /// The turn of one test that boots the managed host. A process holds one host at a time, so a
@@ -289,4 +291,107 @@ fn retained_play_delivers_mouse_down_to_the_world_pick_fixture() {
         },
     ];
     let _run = play_fixture_with_input("world-pick.fixture", 2, events);
+}
+
+/// The window script's advance, run through the real host under one profiled update, reports the
+/// host's work as its own span: [`WindowScript::advance`] opens `host_advance` around the host's
+/// advance, and the render callback it hands the host opens `managed_render` inside that, both
+/// under the update's `game_loop`. The exclusive contribution of a span counts the nested spans
+/// it covers, so summing the exclusive times of one level of the nesting adds back to the
+/// update's own measured wall.
+#[test]
+fn the_script_advance_through_the_real_host_reports_host_advance_under_the_update() {
+    let _turn = fixture_turn();
+    let window = PlayerWindow {
+        title: "host advance".into(),
+        size: [64, 64],
+        fixed_dt: Some(Duration::from_millis(10)),
+        max_frames: Some(1),
+        capture_frames: BTreeSet::new(),
+        capture_files: Vec::new(),
+        keys: vec![],
+        pointer_events: vec![],
+    };
+    let (mut shared, options) = headless::shared([64, 64]);
+    let gpu = crate::player::window_gpu(
+        Path::new("."),
+        &GpuLaunch::default(),
+        &mut SharedDevice {
+            gpu: &mut shared,
+            options: &options,
+        },
+    )
+    .expect("the test needs a GPU adapter");
+    let mut driver = PlayerRetainedDriver::new(
+        fixture_host("triangle.fixture"),
+        &window,
+        crate::scene_light::SceneLighting::start(&[], viewer_options_camera())
+            .unwrap()
+            .0,
+        gpu,
+        &GpuLaunch::default(),
+    )
+    .unwrap();
+    let scene = SceneTables::initial_scene(None).unwrap();
+    let mut viewer = RetainedHost::new(scene, options).unwrap();
+    // One update, as the window loop makes it: the script decides the frame, and the frame runs
+    // through the driver's own step, which opens `game_loop` around the script's advance. The
+    // profile must be dropped before the host unloads, so the run is closed while it lives.
+    let profile = CpuProfile::begin_updates(|update| {
+        let row = |stage: &str| update.rows.iter().find(|row| row.stage == stage);
+        let host =
+            row("host_advance").unwrap_or_else(|| panic!("no host_advance row: {:?}", update.rows));
+        let rendered = row("managed_render")
+            .unwrap_or_else(|| panic!("no managed_render row: {:?}", update.rows));
+        assert!(
+            matches!(row("game_loop"), Some(loop_row)
+                if loop_row.duration >= host.duration),
+            "host_advance must nest under game_loop: {:?}",
+            update.rows
+        );
+        assert!(
+            host.duration >= rendered.duration,
+            "managed_render must nest inside host_advance: {:?}",
+            update.rows
+        );
+        let host_exclusive = host.exclusive;
+        assert!(
+            host.duration.saturating_sub(host_exclusive) >= rendered.duration,
+            "host_advance exclusive {host_exclusive:?} must leave managed_render {:?} inside it",
+            rendered.duration
+        );
+        // Summing the exclusive times of one level of the nesting must add back to the update's
+        // own measured wall; only small untimed slack may separate them.
+        let outside: Duration = update
+            .rows
+            .iter()
+            .filter(|row| row.stage != "host_advance" && row.stage != "managed_render")
+            .map(|row| row.exclusive)
+            .sum();
+        let covered = outside + host_exclusive + rendered.exclusive;
+        let slack = update.total.saturating_sub(covered);
+        assert!(
+            slack <= update.total / 10 + Duration::from_millis(50),
+            "exclusive contributions do not preserve the total: {covered:?} of {:?}",
+            update.total
+        );
+    })
+    .expect("the test thread owns the CPU profile");
+    CpuProfile::start_updates();
+    CpuProfile::start_update(0);
+    let dt = Duration::from_millis(10);
+    driver
+        .step(
+            &mut viewer,
+            &RetainedTick {
+                frame: 0,
+                elapsed: Duration::ZERO,
+                dt,
+            },
+        )
+        .unwrap();
+    CpuProfile::complete_update();
+    drop(profile);
+    drop(driver);
+    drop(viewer);
 }

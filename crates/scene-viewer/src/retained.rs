@@ -38,6 +38,12 @@ pub use work::{
     CancelToken, WorkCompletion, WorkFailure, WorkQueue, WorkQueueError, WorkSubmitError,
     WorkTicket,
 };
+mod light_diagnostics;
+pub use light_diagnostics::{
+    FrameLightDiagnostics, LOCAL_LIGHT_HISTOGRAM_BINS, LocalLightDiagnostics,
+    LocalLightDiagnosticsError, LocalLightFrameStatistics, LocalLightHistogram,
+    LocalLightHistogramSummary, MAX_UNTAKEN_LIGHT_DIAGNOSTICS, UnmeasuredFrame,
+};
 mod timing;
 pub use timing::{
     FrameGpuTiming, FrameTiming, GpuTiming, MAX_UNTAKEN_GPU_TIMINGS, PassEntry, PassId, PassSlot,
@@ -361,6 +367,7 @@ pub struct RetainedHost {
     timers: timers::Timers,
     audio: AudioService,
     pub(crate) gpu_timing: timing::GpuTimings,
+    pub(crate) light_diagnostics: light_diagnostics::LightDiagnosticsState,
     pub(crate) statistics: Option<RetainedFrameStatistics>,
     pub(crate) captures: capture::Captures,
     pub(crate) first_drawable_generation: Option<u64>,

@@ -353,7 +353,6 @@ mod stored_images {
                 .filter_map(|draw| draw.material)
                 .map(|material| material.id),
         );
-        frame.register(&mut snapshot);
         let mut assets = super::super::stored([]);
         assets.textures.insert(IMAGE, stored);
         let atlas = flush_atlas(frame, snapshot, &assets);

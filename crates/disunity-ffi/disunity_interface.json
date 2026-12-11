@@ -658,6 +658,7 @@
     {
       "name": "disunity_graphics_snapshot",
       "since": "7.0.0",
+      "description": "Takes a frozen graphics frame. Applied serial 0 selects the packed frame; other serials select revisioned delivery.",
       "rets": "DisunityResult"
     },
     {

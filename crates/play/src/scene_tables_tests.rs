@@ -738,3 +738,6 @@ mod lit;
 
 #[path = "scene_tables_tests/substitution.rs"]
 mod substitution;
+
+#[path = "scene_tables_tests/retained.rs"]
+mod retained;

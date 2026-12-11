@@ -20,17 +20,17 @@ use worldrunner_render_program::runtime::BufferHandle;
 use worldrunner_render_program::sampler::SamplerState;
 use worldrunner_world_simulation::graphics::{
     ComputeBufferId, PropertyValue as WorldValue, RenderTextureId, ShaderProperties, TextureRef,
-    WorldRenderTexture,
 };
 
 use super::assets::sampler_of_world;
 use super::defaults::ShaderFill;
 use super::ids;
+use super::render_textures::RenderTextures;
 use super::stand_ins::StandInReason;
 
 /// Which textures a frame can name, and which render textures its properties did.
 pub struct Textures<'a> {
-    render: &'a BTreeMap<RenderTextureId, WorldRenderTexture>,
+    pub(super) render: RenderTextures<'a>,
     stored: &'a BTreeSet<u64>,
     /// The stored textures the host could not upload, by why.
     refused: &'a BTreeMap<u64, StandInReason>,
@@ -48,12 +48,12 @@ pub(super) struct TextureNotes {
 }
 
 impl<'a> Textures<'a> {
-    /// `render` are the live render textures, `stored` the identities of the textures the player
+    /// `render` is the frame's render texture view, `stored` the identities of the textures the player
     /// stored that the frame can read, and `refused` the stored textures the host could not
     /// upload and why, so that a property that names one says so.
     #[must_use]
-    pub fn new(
-        render: &'a BTreeMap<RenderTextureId, WorldRenderTexture>,
+    pub(super) fn with_render(
+        render: RenderTextures<'a>,
         stored: &'a BTreeSet<u64>,
         refused: &'a BTreeMap<u64, StandInReason>,
     ) -> Self {
@@ -65,8 +65,20 @@ impl<'a> Textures<'a> {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn new(
+        render: &'a BTreeMap<
+            RenderTextureId,
+            worldrunner_world_simulation::graphics::WorldRenderTexture,
+        >,
+        stored: &'a BTreeSet<u64>,
+        refused: &'a BTreeMap<u64, StandInReason>,
+    ) -> Self {
+        Self::with_render(RenderTextures::new(render, None), stored, refused)
+    }
+
     pub(super) fn without_notes(&self) -> Self {
-        Self::new(self.render, self.stored, self.refused)
+        Self::with_render(self.render, self.stored, self.refused)
     }
 
     pub(super) fn into_notes(self) -> TextureNotes {
@@ -97,7 +109,7 @@ impl<'a> Textures<'a> {
             | TextureRef::Unsent
             | TextureRef::Global(_)
             | TextureRef::Temporary(_) => None,
-            TextureRef::Render(id) => self.render.get(&id).map(|description| {
+            TextureRef::Render(id) => self.render.get(id).map(|description| {
                 self.notes.used.insert(id);
                 (
                     ids::render_texture(id),

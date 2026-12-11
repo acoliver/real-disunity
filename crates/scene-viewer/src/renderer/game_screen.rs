@@ -123,11 +123,12 @@ pub(super) struct ScreenWork {
     pub(super) misses: ViewMisses,
 }
 
-#[derive(Clone, Copy)]
 pub(super) struct ScreenScene<'a> {
     pub(super) context: &'a GpuContext,
     pub(super) view: &'a SceneView,
     pub(super) targets: &'a Targets,
+    /// Local-light capture state; measures only frames that encode the stock scene.
+    pub(super) light: &'a mut super::light_diagnostics::LightCaptures,
 }
 
 #[cfg(all(test, feature = "test-support", target_os = "linux"))]
@@ -186,6 +187,7 @@ impl Frames {
             context,
             view,
             targets,
+            light,
         } = scene;
         let operations = work.operations;
         let writes = self.writes_offered(operations.as_ref());
@@ -217,6 +219,7 @@ impl Frames {
                 view,
                 color.size(),
             )?;
+            light.skip_game_screen();
             Some((show, color))
         } else {
             None
@@ -233,7 +236,10 @@ impl Frames {
             resident.scene_mut().offer_program_entries(admitted);
         }
         let Some((show, color)) = composite else {
-            return resident.render(context, view, targets, encoder, scheduler);
+            let capture = light.begin(resident, context, encoder);
+            let rendered = resident.render(context, view, targets, encoder, scheduler);
+            light.finish(resident, context.device(), encoder, capture);
+            return rendered;
         };
         let pass = self.pass.as_mut().expect("the pass was built above");
         scheduler.encode_game_screen(

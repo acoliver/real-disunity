@@ -30,12 +30,13 @@ fn draw(material: Option<UiMaterial>) -> UiDraw {
 fn copied(world: u64) -> GraphicsSnapshot {
     let mut length = 0;
     assert_eq!(
-        unsafe { disunity_graphics_snapshot(world, std::ptr::null_mut(), 0, &mut length) }.code,
+        unsafe { disunity_graphics_snapshot(world, 0, std::ptr::null_mut(), 0, &mut length) }.code,
         0
     );
     let mut bytes = vec![0; length as usize];
     assert_eq!(
-        unsafe { disunity_graphics_snapshot(world, bytes.as_mut_ptr(), length, &mut length) }.code,
+        unsafe { disunity_graphics_snapshot(world, 0, bytes.as_mut_ptr(), length, &mut length) }
+            .code,
         0
     );
     snapshot_wire::decode(&bytes).unwrap()

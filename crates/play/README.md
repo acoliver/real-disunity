@@ -560,6 +560,8 @@ as authored offscreen work at their true screen positions in a screen-sized scra
 The screen projection preserves the pixel scale used by material shaders, including SDF text.
 Each run rectangle is copied into its packed slot in a layer atlas that grows up to the device's texture limit.
 The overlay shows the slot where each run sorts.
+The atlas and scratch textures belong to Play’s UI frame. The offscreen adapter looks them up
+alongside the world’s shared render textures without copying the snapshot section.
 The run report counts the draws by shader
 name in one line, `UI draws with a game material by shader (last frame)`. A run is left out only
 when its size cannot be had on the device (a side beyond the texture limit, or a texture

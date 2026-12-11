@@ -173,6 +173,7 @@ fn a_global_written_directly_is_still_set_after_the_work_that_followed_it_is_tak
     let next = GraphicsSnapshot::take(&mut world).unwrap();
     let state = next
         .global
+        .as_ref()
         .expect("a frame with work carries the global state");
     let slot = state
         .properties
@@ -196,9 +197,10 @@ fn a_global_that_only_a_record_set_is_gone_from_the_next_take() {
     world
         .record_offscreen(OffscreenWork::ReleaseTemporary { name_id: 1 })
         .unwrap();
-    let state = GraphicsSnapshot::take(&mut world)
-        .unwrap()
+    let snapshot = GraphicsSnapshot::take(&mut world).unwrap();
+    let state = snapshot
         .global
+        .as_ref()
         .expect("a frame with work carries the global state");
     assert_eq!(state.properties.float("_Recorded"), None);
 }
@@ -445,7 +447,7 @@ fn each_command_kind_round_trips_on_its_own() {
     for record in every_command(id) {
         let snapshot = snapshot_of(std::slice::from_ref(&record), &mut world);
         let back = decode(&encode(&snapshot).unwrap()).unwrap();
-        assert_eq!(back.work, [record]);
+        assert_eq!(back.work.as_slice(), [record]);
     }
 }
 

@@ -55,6 +55,7 @@ impl RetainedHost {
             audio: super::AudioService::default(),
             statistics: None,
             gpu_timing: super::timing::GpuTimings::new(options.gpu_timing),
+            light_diagnostics: super::light_diagnostics::LightDiagnosticsState::default(),
             captures: capture::Captures::default(),
             first_drawable_generation: None,
             first_drawable_events: std::collections::VecDeque::new(),

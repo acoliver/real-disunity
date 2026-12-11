@@ -115,7 +115,7 @@ fn effects_scene() -> RenderScene {
     .unwrap()
 }
 
-fn depth_fitted(effects: SceneEffects) -> SceneEffects {
+pub(super) fn depth_fitted(effects: SceneEffects) -> SceneEffects {
     use worldrunner_render_plan::{SceneDepthAdoption, SceneDepthFitting, SceneDepthSplits};
     effects
         .with_depth_fitting(SceneDepthFitting {

@@ -15,6 +15,8 @@ mod capture_offer;
 #[cfg(feature = "test-support")]
 #[path = "retained_driver/display_capture.rs"]
 pub(crate) mod display_capture;
+#[path = "retained_driver/scene_frame.rs"]
+mod scene_frame;
 #[path = "retained_driver/step.rs"]
 mod step;
 #[cfg(feature = "test-support")]
@@ -75,7 +77,7 @@ use crate::{
     player_ui::{PlayerUi, Screen, graphic_textures},
     scene_census::{SubstitutionCensus, WhiteReason},
     scene_light::{CameraPublication, SceneLighting},
-    scene_tables::{Changes, FrameContent, FrameUpdate, SceneTables, Skipped},
+    scene_tables::{FrameContent, SceneTables, Skipped},
     scene_transform::orbit_limits,
     window_script::{CaptureCheck, CheckedCapture, ScheduledPointer, WindowScript},
 };
@@ -525,11 +527,11 @@ pub(crate) fn viewer_options(window: &PlayerWindow) -> ViewerOptions {
 }
 
 /// Reads the scene contents of a frame from the converted meshes and textures.
-struct Content<'a> {
-    meshes: &'a PlayerMeshes,
-    textures: &'a SpriteTextures,
+pub(super) struct Content<'a> {
+    pub(super) meshes: &'a PlayerMeshes,
+    pub(super) textures: &'a SpriteTextures,
     /// Which textures the managed host stored but could not convert.
-    player_textures: &'a PlayerTextures,
+    pub(super) player_textures: &'a PlayerTextures,
 }
 
 impl FrameContent for Content<'_> {
@@ -707,73 +709,8 @@ impl PlayerRetainedDriver {
         )
     }
 
-    /// Sends the viewer the scene, UI, lights and camera of the frame the game is at.
-    fn show_frame(
-        &mut self,
-        viewer: &mut RetainedHost,
-        frame: u64,
-    ) -> Result<(Option<CaptureCheck>, PresentationBase), PlayError> {
-        let (candidate, disposition) = self.export_candidate()?;
-        let objects = self.host.mesh_objects()?;
-        let mut ui = self.host.ui_presentation()?;
-        self.refresh(&objects, &ui)?;
-        let screen = self.ui_screen();
-        self.ui
-            .prepare(
-                &mut ui,
-                screen,
-                &self.sprites,
-                &self.player_textures,
-                |message| {
-                    eprintln!("{message}");
-                },
-            )
-            .map_err(|error| {
-                PlayError::Invalid(format!("frame {frame}: frame refused: {error}"))
-            })?;
-        // After the meshes are refreshed, as in a headless run, and before the frame's textures
-        // and UI go to the viewer, so texels a readback filled this frame show this frame.
-        let check = self.show_screen(viewer, frame)?;
-        let changes = Changes {
-            meshes: self.meshes.take_changed(),
-            textures: self.player_textures.take_changed(),
-        };
-        let content = Content {
-            meshes: &self.meshes,
-            textures: &self.sprites,
-            player_textures: &self.player_textures,
-        };
-        let update = self.tables.update(&objects, &content, &changes);
-        let scene_objects_prepared = update.prepared_objects;
-        let scene_object_edits = update.edits.len();
-        self.report(&update.skipped);
-        apply(viewer, update)?;
-        self.offer_ui_textures(viewer, &mut ui);
-        if let Some(update) = self.ui.update(
-            ui,
-            screen,
-            &self.sprites,
-            &self.player_textures,
-            |message| {
-                eprintln!("{message}");
-            },
-        )? {
-            viewer
-                .apply(update)
-                .map_err(|error| PlayError::Invalid(error.to_string()))?;
-        }
-        self.light(viewer)?;
-        self.camera(viewer, candidate.plan().camera_state, !objects.is_empty())?;
-        CpuProfile::detail("work_counters", || {
-            format!(
-                "scene_objects_prepared={scene_objects_prepared} scene_object_edits={scene_object_edits} presentation={disposition}"
-            )
-        });
-        Ok((check, candidate))
-    }
-
     /// The screen the UI is drawn over, on the player's device.
-    fn ui_screen(&self) -> Screen {
+    pub(super) fn ui_screen(&self) -> Screen {
         Screen {
             size: self.size,
             max_texture: self.gpu.max_texture_side(),
@@ -855,7 +792,7 @@ impl PlayerRetainedDriver {
 
     /// Offers the viewer the render textures the UI's draws read, as the player's device holds them
     /// now, and takes out the draws whose texture cannot be shown.
-    fn offer_ui_textures(&mut self, viewer: &mut RetainedHost, ui: &mut UiPresentation) {
+    pub(super) fn offer_ui_textures(&mut self, viewer: &mut RetainedHost, ui: &mut UiPresentation) {
         let offers = self.gpu.ui_offers(&self.host, ui);
         let targets = self
             .ui
@@ -864,7 +801,7 @@ impl PlayerRetainedDriver {
     }
 
     /// Sends the viewer new scene effects when the frame's lighting changed.
-    fn light(&mut self, viewer: &mut RetainedHost) -> Result<(), PlayError> {
+    pub(super) fn light(&mut self, viewer: &mut RetainedHost) -> Result<(), PlayError> {
         if let Some(effects) = self
             .lighting
             .update(&self.host.presentation_lights()?)
@@ -893,7 +830,7 @@ impl PlayerRetainedDriver {
         self.meshes.refresh(&self.host, objects)
     }
 
-    fn report(&mut self, skipped: &[Skipped]) {
+    pub(super) fn report(&mut self, skipped: &[Skipped]) {
         for skip in skipped {
             if self.reported.insert(skip.object) {
                 eprintln!(
@@ -906,7 +843,7 @@ impl PlayerRetainedDriver {
 
     /// Points the viewer at the game's camera on every frame that shows objects and presents a
     /// changed camera. Navigation moves only the opening view, before the game presents one.
-    fn camera(
+    pub(super) fn camera(
         &mut self,
         viewer: &mut RetainedHost,
         game: Option<CameraState>,
@@ -941,16 +878,6 @@ impl PlayerRetainedDriver {
                     })
             })
     }
-}
-
-/// Sends the frame's new and changed resources, and then its object edits.
-fn apply(viewer: &mut RetainedHost, update: FrameUpdate) -> Result<(), PlayError> {
-    for update in update.into_updates() {
-        viewer.apply(update).map_err(|error| {
-            PlayError::Invalid(format!("the viewer rejects the frame: {error}"))
-        })?;
-    }
-    Ok(())
 }
 
 impl Drop for PlayerRetainedDriver {

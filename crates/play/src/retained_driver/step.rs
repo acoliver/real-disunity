@@ -72,6 +72,7 @@ impl PlayerRetainedDriver {
     pub(super) fn export_candidate(
         &mut self,
     ) -> Result<(PresentationBase, &'static str), PlayError> {
+        let _span = CpuProfile::span("presentation_export");
         let exported = self.host.export_presentation_from_base(
             self.size,
             FIRST_COVERAGE_TEXTURE,

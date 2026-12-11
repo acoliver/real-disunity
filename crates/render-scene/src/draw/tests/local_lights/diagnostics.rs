@@ -337,7 +337,7 @@ impl<'a> Fixture<'a> {
         .read(
             self.context.device(),
             self.context.submission(),
-            self.target.renderer.targets().scene().texture(),
+            self.target.renderer.targets().texture(),
         )
         .unwrap()
     }

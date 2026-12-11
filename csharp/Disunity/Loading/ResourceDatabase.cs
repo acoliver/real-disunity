@@ -250,9 +250,20 @@ internal sealed partial class ResourceDatabase
         return instance;
     }
 
-    private object Resolve(JsonProperty reference) => reference.Name switch
+    private object Resolve(JsonProperty reference, Type type) => reference.Name switch
     {
-        "$asset" => Asset(reference.Value.GetInt32()),
+        "$asset" => AssetReference(reference.Value.GetInt32(), type),
         var other => throw new SceneLoadException($"resource plans have no {other} references"),
     };
+
+    /// <summary>The asset a reference names, or for a component-typed field the matching component on the
+    /// prefab's root. Without that component the prefab itself is returned, so the binder reports the
+    /// mismatch as a difference and leaves that one field null instead of failing the whole load.</summary>
+    private Object AssetReference(int index, Type type)
+    {
+        var asset = Asset(index);
+        return asset is GameObject prefab && typeof(Component).IsAssignableFrom(type)
+            ? prefab.GetComponent(type) ?? asset
+            : asset;
+    }
 }

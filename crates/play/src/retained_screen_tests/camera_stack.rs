@@ -112,7 +112,7 @@ const SECOND_BASE_ON_SCREEN: [u8; 4] = [0, 0, 254, 255];
 
 fn run_terrain_mip_fixture(file: &str) -> (Vec<Capture>, Observation) {
     let (stage, request) = terrain_mip_fixture(file);
-    run_stack_fixture(stage, request, false, &[0, 1])
+    run_stack_fixture(&stage, request, false, &[0, 1])
 }
 
 #[test]
@@ -457,11 +457,11 @@ fn assert_pixels(capture: &Capture, marker: [u8; 3]) {
 
 fn run_stack(resize: bool) -> (Vec<Capture>, Observation) {
     let (stage, request) = camera_fixture(false);
-    run_stack_fixture(stage, request, resize, &[0, 1, 2, 3, 4])
+    run_stack_fixture(&stage, request, resize, &[0, 1, 2, 3, 4])
 }
 
 fn run_stack_fixture(
-    stage: tempfile::TempDir,
+    stage: &tempfile::TempDir,
     request: PathBuf,
     resize: bool,
     frames: &[u64],

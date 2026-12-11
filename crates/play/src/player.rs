@@ -71,6 +71,9 @@ pub struct PlayerLaunch<'a> {
     pub update_phase_timers: bool,
     pub lifecycle_trace: Option<&'a str>,
     pub read_targets: &'a [TargetRead],
+    /// The seed `UnityEngine.Random` starts from, before any of the player's code runs; without
+    /// one the generator seeds itself as it does in an unseeded run.
+    pub seed: Option<i32>,
 }
 
 /// Selects the clock that matches the driver's existing fixed-step scheduler before player startup.
@@ -460,6 +463,9 @@ fn request_body(
     if let Some(screen) = screen {
         body["screen"] = serde_json::json!(screen);
     }
+    if let Some(seed) = launch.seed {
+        body["seed"] = serde_json::json!(seed);
+    }
     if !plugins.is_empty() {
         body["plugins"] = serde_json::json!(plugins);
     }
@@ -810,6 +816,33 @@ mod tests {
     #[test]
     fn a_headless_request_names_no_screen() {
         assert!(body(&[]).get("screen").is_none());
+    }
+
+    #[test]
+    fn the_request_carries_the_seed_when_the_run_names_one_and_omits_it_otherwise() {
+        let seeded = request_body(
+            Path::new("/games/Game/Game_Data"),
+            [Path::new("p"), Path::new("r"), Path::new("x")],
+            &identity(),
+            PlayerLaunch {
+                seed: Some(7),
+                ..PlayerLaunch::default()
+            },
+            Path::new("/out/callback-cache"),
+        );
+        assert_eq!(seeded["seed"], serde_json::json!(7));
+        assert!(body(&[]).get("seed").is_none());
+        let zero = request_body(
+            Path::new("/games/Game/Game_Data"),
+            [Path::new("p"), Path::new("r"), Path::new("x")],
+            &identity(),
+            PlayerLaunch {
+                seed: Some(0),
+                ..PlayerLaunch::default()
+            },
+            Path::new("/out/callback-cache"),
+        );
+        assert_eq!(zero["seed"], serde_json::json!(0));
     }
 
     #[test]

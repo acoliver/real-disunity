@@ -325,7 +325,11 @@ def build_fixture(fixture_source: Path, engine_reference: Path, output: Path, do
         f"-p:BaseOutputPath={output / 'fixture-build/bin'}/",
         "-p:RestorePackagesPath=/home/acoliver/.nuget/packages", "-o", str(output),
     ]
-    env = {"HOME": os.environ["HOME"], "PATH": f"{dotnet.parent}:/usr/local/bin:/usr/bin:/bin",
+    temporary = project.parent / "tmp"
+    temporary.mkdir(mode=0o700)
+    env = {"HOME": os.environ["HOME"], "TMPDIR": str(temporary),
+           "DOTNET_CLI_HOME": str(project.parent / "dotnet-home"),
+           "PATH": f"{dotnet.parent}:/usr/local/bin:/usr/bin:/bin",
            "DOTNET_ROOT": str(dotnet.parent), "DOTNET_CLI_TELEMETRY_OPTOUT": "1", "DOTNET_NOLOGO": "1",
            "NUGET_PACKAGES": "/home/acoliver/.nuget/packages", "DOTNET_CLI_USE_MSBUILD_SERVER": "0",
            "MSBUILDDISABLENODEREUSE": "1", "UseSharedCompilation": "false"}

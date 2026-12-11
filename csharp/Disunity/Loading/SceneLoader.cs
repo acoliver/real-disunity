@@ -341,19 +341,21 @@ internal sealed partial class SceneLoader(JsonElement plan, SceneLoadOptions opt
     }
 
     /// <summary>The object a plan reference names: <c>{"$object": i}</c> and its kin.</summary>
-    private object Resolve(JsonProperty reference) => reference.Name switch
+    private object Resolve(JsonProperty reference, Type type) => reference.Name switch
     {
         "$object" => objects[reference.Value.GetInt32()],
         "$transform" => objects[reference.Value.GetInt32()].transform,
         "$component" => ComponentReference(reference.Value[0].GetInt32(), reference.Value[1].GetInt32()),
-        "$asset" => PlannedAsset(reference.Value.GetInt32()),
+        "$asset" => PlannedAsset(reference.Value.GetInt32(), type),
         "$sprite" => sprites[reference.Value.GetInt32()],
         "$font" => Font(reference.Value.GetString() ?? ""),
         var other => throw new SceneLoadException($"references {other}, which scripts cannot hold"),
     };
 
     /// <summary>The object built for a planned asset: a resource when this plan is a prefab's, else one of the plan's own assets.</summary>
-    private object PlannedAsset(int index) => options.ResourceAsset is { } resource ? resource(index) : assets[index];
+    private object PlannedAsset(int index) => PlannedAsset(index, typeof(UnityEngine.Object));
+
+    private object PlannedAsset(int index, Type type) => options.ResourceAsset is { } resource ? resource(index, type) : assets[index];
 
     /// <summary>A built component, or for one the player's plan marks Unsupported, a stand-in
     /// the binder turns into a null reference with a difference. Other unbuilt components, such as

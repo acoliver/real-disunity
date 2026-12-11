@@ -18,7 +18,7 @@ use worldrunner_scene_viewer::{
     RetainedCaptureOutcome, RetainedEvent, RetainedEventHost, RetainedHost, RetainedInput,
     RetainedTick,
 };
-use worldrunner_world_simulation::{InputAction, PointerButton, PointerEvent};
+use worldrunner_world_simulation::{InputAction, PointerButton, PointerEvent, TextInput};
 
 #[cfg(feature = "test-support")]
 use crate::AuthoredProducerOutcome;
@@ -183,6 +183,11 @@ impl WindowScript {
     fn push_focus(host: &mut DisunityHost, focused: bool) -> Result<(), PlayError> {
         let at = host.input_time()? + Duration::from_nanos(1);
         Ok(host.push_focus(at, focused)?)
+    }
+
+    fn push_text(host: &mut DisunityHost, text: &TextInput) -> Result<(), PlayError> {
+        let at = host.input_time()? + Duration::from_nanos(1);
+        Ok(host.push_text(at, text)?)
     }
 
     /// What this update does. It holds the game while a capture is outstanding and once the last
@@ -375,14 +380,17 @@ impl WindowScript {
                 {
                     Self::push_key(host, code, *pressed).map_err(|error| error.to_string())?;
                 }
-                match input.simulation_action() {
+                match forwarded(input) {
                     Some(InputAction::Pointer(event)) => {
                         Self::push_pointer(host, event).map_err(|error| error.to_string())?;
                     }
                     Some(InputAction::Focus(focused)) => {
                         Self::push_focus(host, focused).map_err(|error| error.to_string())?;
                     }
-                    _ => {}
+                    Some(InputAction::Text(text)) => {
+                        Self::push_text(host, &text).map_err(|error| error.to_string())?;
+                    }
+                    Some(InputAction::Key(..) | InputAction::Axis(..)) | None => {}
                 }
             }
             RetainedEvent::Presented { .. } => self.close_time(),
@@ -547,3 +555,14 @@ impl WindowScript {
 #[cfg(test)]
 #[path = "window_script_tests.rs"]
 mod tests;
+
+/// The window input Play forwards to the host besides keys, which go through [`WindowScript`]'s key path:
+/// pointer, focus, and committed text and IME composition, so a text field such as a save name can be typed into.
+pub(crate) fn forwarded(input: &RetainedInput) -> Option<InputAction> {
+    input.simulation_action().filter(|action| {
+        matches!(
+            action,
+            InputAction::Pointer(_) | InputAction::Focus(_) | InputAction::Text(_)
+        )
+    })
+}

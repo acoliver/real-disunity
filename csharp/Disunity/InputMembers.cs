@@ -35,13 +35,23 @@ public static partial class Input
         KeyCode.Space, KeyCode.Return, KeyCode.Escape, KeyCode.Backspace, KeyCode.Tab, KeyCode.Delete, KeyCode.Insert,
         KeyCode.Home, KeyCode.End, KeyCode.PageUp, KeyCode.PageDown,
         KeyCode.UpArrow, KeyCode.DownArrow, KeyCode.LeftArrow, KeyCode.RightArrow,
-        KeyCode.LeftShift, KeyCode.LeftControl, KeyCode.LeftAlt, KeyCode.CapsLock, KeyCode.Numlock, KeyCode.ScrollLock, KeyCode.Pause,
+        KeyCode.LeftShift, KeyCode.RightShift, KeyCode.LeftControl, KeyCode.RightControl,
+        KeyCode.LeftAlt, KeyCode.RightAlt, KeyCode.LeftCommand, KeyCode.RightCommand,
+        KeyCode.CapsLock, KeyCode.Numlock, KeyCode.ScrollLock, KeyCode.Pause,
         KeyCode.Minus, KeyCode.Equals, KeyCode.LeftBracket, KeyCode.RightBracket, KeyCode.Backslash, KeyCode.Semicolon,
         KeyCode.Quote, KeyCode.Comma, KeyCode.Period, KeyCode.Slash, KeyCode.BackQuote,
     ];
 
     private static IEnumerable<KeyCode> KeyRange(KeyCode first, KeyCode last) =>
         Enumerable.Range((int)first, (int)last - (int)first + 1).Cast<KeyCode>();
+
+    /// <summary>One native read per key, so a caller that needs held, down and up together pays one read per
+    /// key instead of three. Keys are read in <see cref="AllKeys"/> order.</summary>
+    internal static KeyEdge[] KeyEdges() => AllKeys.Select(key =>
+    {
+        var bits = Input.Read((uint)key).Keys;
+        return new KeyEdge(key, (bits & 1) != 0, (bits & 2) != 0, (bits & 4) != 0);
+    }).ToArray();
 
     private static InputAxisDefinition Axis(string buttonName)
     {
@@ -98,7 +108,10 @@ public static partial class Input
     public static Touch GetTouch(int index) =>
         throw new ArgumentOutOfRangeException(nameof(index), $"Touch {index} does not exist: the desktop host reports no touches");
 
-    public static string compositionString => "";
+    /// <summary>The text the window committed this frame, empty when none.</summary>
+    public static string inputString => Disunity.Hosting.DisunityHost.CommittedText();
+    /// <summary>The IME text being composed this frame, empty when none.</summary>
+    public static string compositionString => Disunity.Hosting.DisunityHost.CompositionText();
     public static IMECompositionMode imeCompositionMode { get; set; } = IMECompositionMode.Auto;
     public static Vector2 compositionCursorPos { get; set; }
 }

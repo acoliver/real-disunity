@@ -63,7 +63,8 @@ pub use windowless::WindowlessRetained;
 pub(crate) use windowless::tests::opaque_overlay;
 #[cfg(test)]
 pub(crate) use windowless::tests::pages::layered_scene;
-#[cfg(test)]
+// Only the Linux-gated renderer tests use this re-export.
+#[cfg(all(test, target_os = "linux"))]
 pub(crate) use windowless::tests::world::contribution as synthetic_world_contribution;
 mod input;
 pub use input::text::TextInput;

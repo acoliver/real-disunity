@@ -16,7 +16,7 @@ UPDATE = re.compile(
 )
 
 
-def run(binary: Path, stage: Path, workspace: Path, output: Path, name: str, delay: int, fixed: bool) -> str:
+def run(binary: Path, libraries: Path, stage: Path, workspace: Path, output: Path, name: str, delay: int, fixed: bool) -> str:
     data = output / f"{name}_Data"
     shutil.copytree(stage, data)
     shutil.copy2(output / "PortableFixture.dll", data / "Managed/PortableFixture.dll")
@@ -29,8 +29,8 @@ def run(binary: Path, stage: Path, workspace: Path, output: Path, name: str, del
         encoding="utf-8",
     )
     target = binary.parent.parent
-    ffi = target / "release/libworldrunner_disunity_ffi.so"
-    audio = target / "release/libworldrunner_silent_wwise.so"
+    ffi = libraries / "libworldrunner_disunity_ffi.so"
+    audio = libraries / "libworldrunner_silent_wwise.so"
     sdk = Path("/home/acoliver/.dotnet")
     icd = Path("/usr/share/vulkan/icd.d/lvp_icd.json")
     for required in (binary, ffi, audio, sdk / "dotnet", icd):
@@ -94,6 +94,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--baseline", type=Path, required=True)
     parser.add_argument("--candidate", type=Path, required=True)
+    parser.add_argument("--libraries", type=Path, required=True)
     parser.add_argument("--stage", type=Path, required=True)
     parser.add_argument("--workspace", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
@@ -111,10 +112,10 @@ def main() -> None:
     if build.returncode:
         raise RuntimeError(f"managed fixture build failed; inspect {args.output / 'managed-build.log'}")
 
-    baseline_plain = run(args.baseline, args.stage, args.workspace, args.output, "baseline-plain", 0, False)
-    baseline_delayed = run(args.baseline, args.stage, args.workspace, args.output, "baseline-delayed", 4000, False)
-    candidate_plain = run(args.candidate, args.stage, args.workspace, args.output, "candidate-plain", 0, True)
-    candidate_delayed = run(args.candidate, args.stage, args.workspace, args.output, "candidate-delayed", 4000, True)
+    baseline_plain = run(args.baseline, args.libraries, args.stage, args.workspace, args.output, "baseline-plain", 0, False)
+    baseline_delayed = run(args.baseline, args.libraries, args.stage, args.workspace, args.output, "baseline-delayed", 4000, False)
+    candidate_plain = run(args.candidate, args.libraries, args.stage, args.workspace, args.output, "candidate-plain", 0, True)
+    candidate_delayed = run(args.candidate, args.libraries, args.stage, args.workspace, args.output, "candidate-delayed", 4000, True)
     base_a = observations(baseline_plain, "baseline-plain")
     base_b = observations(baseline_delayed, "baseline-delayed")
     cand_a = observations(candidate_plain, "candidate-plain")

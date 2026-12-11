@@ -58,7 +58,7 @@ internal static class PlayerCameraPlanTests
         var camera = CameraJson(orthographic: false).TrimEnd().TrimEnd('}') + ""","target_texture":3}""";
         var options = new SceneLoadOptions(typeof(PlayerCameraPlanTests).Assembly, _ => [])
         {
-            ResourceAsset = index => index == 3 ? target : throw new InvalidOperationException($"asset {index} is not planned"),
+            ResourceAsset = (index, _) => index == 3 ? target : throw new InvalidOperationException($"asset {index} is not planned"),
         };
         using var loaded = DisunityHost.LoadScene(Plan(camera), options);
         var drawn = loaded.Objects[0].GetComponent<Camera>()!;

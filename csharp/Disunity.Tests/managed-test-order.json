@@ -281,7 +281,8 @@
     {"entry":"CleanupDestroyCanvasTests.Run","arguments":""},
     {"entry":"TextInputTests.Run","arguments":""},
     {"entry":"KeyEventQueueTests.Run","arguments":""},
-    {"entry":"DestroyDisableOrderTests.Run","arguments":""}
+    {"entry":"DestroyDisableOrderTests.Run","arguments":""},
+    {"entry":"CameraCanvasWorldTests.Run","arguments":""}
   ],
   "cliForms": [
     {"arguments":["<library>"],"selects":"all fullRun tests in listed order","name":null},

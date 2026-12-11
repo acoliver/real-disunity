@@ -11,19 +11,20 @@ use worldrunner_render_post::contracts::{
     AllocationKey, BufferUse, BufferUseKind, RasterId, RasterPass, ResourceUse, TypedOperation,
 };
 
-use crate::ids::{CameraId, MaterialId, MeshId, ShaderId, TextureId};
+use crate::ids::{MaterialId, MeshId, ShaderId, TextureId};
 use crate::layers::{Layers, PropertyLayer};
 use crate::packet::TargetSignature;
 use crate::unity::shader::{PassSelector, ResolveError};
 
+use super::UnmatchedPasses;
 use super::blit_steps::{BlitStep, blit_step, copy_step};
+use super::camera_steps;
 use super::dots::DotsDraw;
 use super::error::{OffscreenError, Refusal};
-use super::frame::{Attachment, Attachments, Camera, CameraUiDraw, OffscreenFrame, Record};
+use super::frame::{CameraUiDraw, GlobalState, OffscreenFrame, Record};
 use super::frame_draws::{CameraDrawIndex, DrawIndex};
-use super::list_steps::{self, Loads, Written};
+use super::list_steps::{self, Written};
 use super::mips;
-use super::pass_report::{pass_report, program_probes};
 use super::plan::{DrawSpec, Services};
 use super::raster::PassRaster;
 use super::readback::TapRead;
@@ -31,7 +32,6 @@ use super::resample::ResampleStep;
 use super::tap;
 use super::tracker::Tracker;
 use super::vertices::PlannedGeometry;
-use super::{CameraCauses, CameraDraws, UnmatchedPasses};
 
 pub(super) struct PlannedSteps {
     pub(super) steps: Vec<Step>,
@@ -82,6 +82,8 @@ impl Step {
 pub(super) struct Globals<'a> {
     pub(super) layer: &'a PropertyLayer,
     pub(super) keywords: &'a [String],
+    /// The state the layer and keywords are of, which a retained recipe keeps to find them again.
+    pub(super) source: &'a Arc<GlobalState>,
 }
 
 /// How the draws of one pass look: which pass of a shader draws, the view's values, the winding,
@@ -124,6 +126,7 @@ pub(super) fn plan_steps(
     let mut globals = Globals {
         layer: &frame.globals.values,
         keywords: &frame.globals.keywords,
+        source: &frame.globals,
     };
     let selected_range = if let Some(index) = selected_record.filter(|&i| i < frame.records.len()) {
         let record = &frame.records[index];
@@ -206,11 +209,12 @@ fn plan_record<'a>(
             *globals = Globals {
                 layer: &state.values,
                 keywords: &state.keywords,
+                source: state,
             };
             return Ok(());
         }
         Record::CameraRender { camera, target } => {
-            camera_step(svc, frame, index, in_force, (*camera, *target))?
+            camera_steps::camera_step(svc, frame, (index, record), in_force, (*camera, *target))?
         }
         Record::Blit {
             source,
@@ -245,98 +249,6 @@ fn plan_record<'a>(
     };
     steps.push(step);
     Ok(())
-}
-
-fn camera_step(
-    svc: &mut Services<'_>,
-    frame: &OffscreenFrame,
-    index: usize,
-    globals: Globals<'_>,
-    (camera_id, target): (CameraId, TextureId),
-) -> Result<Step, OffscreenError> {
-    let camera = frame
-        .cameras
-        .get(&camera_id)
-        .ok_or_else(|| OffscreenError::Unknown(format!("camera {camera_id:?}")))?;
-    require_render_texture(svc, target)?;
-    let signature = svc.signature(target)?;
-    let cells = list_steps::written(svc, &whole_target(target))?;
-    let visible = visible_draws(svc, frame, camera)?;
-    let start = svc.draws.reserve(visible.len());
-    let counted_before = frame
-        .probe
-        .test_targets
-        .contains(&target)
-        .then(|| svc.counts.clone());
-    let unmatched_before = svc.counts.unmatched;
-    let missing_before = svc.counts.missing_texture;
-    let channel_before = svc.counts.missing_channel;
-    let feedback_before = svc.counts.feedback_loop;
-    svc.counts.current = CameraCauses::default();
-    let outer_missing = std::mem::take(svc.missing);
-    svc.probing = frame.probe.targets.contains(&target);
-    let variant = frame.probe.variants.get(&target).copied();
-    svc.constant_fragment = variant.is_some_and(|variant| variant.constant_fragment);
-    let look = Look {
-        camera_ui: None,
-        selector: &camera.pass,
-        values: &camera.values,
-        own: None,
-        front_face: camera.front_face,
-        globals,
-        signature,
-        written: &cells,
-        dots: None,
-    };
-    for visible in visible {
-        if let Some(index) = planned_draw(svc, frame, &look, visible)?
-            && let Some(variant) = variant
-        {
-            let plan = svc.draws.camera[index.0].plan;
-            variant.apply(&mut svc.draws.plan_mut(plan).state);
-        }
-    }
-    let draws = start..svc.draws.camera.len();
-    svc.constant_fragment = false;
-    let probed = std::mem::take(&mut svc.probing);
-    svc.counts.cameras.push(CameraDraws {
-        camera: camera_id,
-        target,
-        drawn: draws.len(),
-        unmatched: svc.counts.unmatched - unmatched_before,
-        missing_texture: svc.counts.missing_texture - missing_before,
-        missing_channel: svc.counts.missing_channel - channel_before,
-        feedback_loop: svc.counts.feedback_loop - feedback_before,
-    });
-    let causes = std::mem::take(&mut svc.counts.current);
-    svc.counts.camera_causes.push(causes);
-    let without_value = std::mem::replace(svc.missing, outer_missing);
-    let mut report = pass_report(
-        (camera_id, target),
-        (&*svc, camera),
-        &svc.draws.camera[draws.clone()],
-        &without_value,
-    );
-    if probed {
-        report.programs = program_probes(svc, &frame.probe, &svc.draws.camera[draws.clone()]);
-    }
-    svc.counts.passes.push(report);
-    svc.missing.extend(without_value);
-    if let Some(before) = counted_before {
-        svc.counts.forget_since(before);
-    }
-    let pass = camera_pass(
-        svc,
-        raster_id("offscreen camera", index),
-        camera,
-        &cells,
-        draws.clone(),
-    )?;
-    Ok(Step::Camera {
-        id: pass.id,
-        pass,
-        draws,
-    })
 }
 
 /// The layers of a camera draw's values, highest first: the names of the places in an
@@ -559,35 +471,6 @@ fn left_out(svc: &mut Services<'_>, shader: ShaderId, selector: &PassSelector) {
     }
 }
 
-/// The material and renderer of every sub-mesh the camera sees, as (material, renderer, slot), in
-/// render queue order. Equal queues keep the renderers' order. Nothing is sorted front to back.
-fn visible_draws(
-    svc: &Services<'_>,
-    frame: &OffscreenFrame,
-    camera: &Camera,
-) -> Result<Vec<(MaterialId, crate::ids::RendererId, usize)>, OffscreenError> {
-    let mut draws = Vec::new();
-    for (renderer_id, renderer) in &frame.renderers {
-        if !camera.draws(*renderer_id, renderer.layer) {
-            continue;
-        }
-        let mesh = svc.meshes.get(renderer.mesh)?;
-        for slot in 0..mesh.sub_meshes.len().min(renderer.materials.len()) {
-            let material_id = renderer.materials[slot];
-            let material = frame
-                .materials
-                .get(&material_id)
-                .ok_or(OffscreenError::UnknownMaterial(material_id))?;
-            draws.push((material.render_queue, material_id, *renderer_id, slot));
-        }
-    }
-    draws.sort_by_key(|draw| draw.0);
-    Ok(draws
-        .into_iter()
-        .map(|(_, material, renderer, slot)| (material, renderer, slot))
-        .collect())
-}
-
 pub(super) fn camera_draw(
     svc: &mut Services<'_>,
     spec: &DrawSpec<'_>,
@@ -616,28 +499,6 @@ pub(super) fn require_render_texture(
         return Err(OffscreenError::NotRenderTexture(id));
     }
     Ok(())
-}
-
-/// The raster pass of a camera: clears or loads its target and depth, and reads every texture its
-/// draws sample.
-fn camera_pass(
-    svc: &mut Services<'_>,
-    id: RasterId,
-    camera: &Camera,
-    cells: &Written,
-    draws: Range<usize>,
-) -> Result<RasterPass, OffscreenError> {
-    let loads = Loads {
-        color: camera.clear_color,
-        depth: camera.clear_depth.then_some(DEPTH_CLEAR),
-    };
-    list_steps::attachments_pass(svc, id, cells, &loads, draws)
-}
-
-/// The color and depth of a render texture at its base level: what a camera renders into.
-fn whole_target(texture: TextureId) -> Attachments {
-    let whole = Some(Attachment { texture, mip: 0 });
-    Attachments::single(whole, whole)
 }
 
 pub(super) fn push_use(uses: &mut Vec<ResourceUse>, usage: ResourceUse) {

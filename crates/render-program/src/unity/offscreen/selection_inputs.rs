@@ -31,6 +31,7 @@ pub(super) struct SelectionInputs {
     last_id: u64,
     defaults: [Option<(TextureId, Option<TextureRevision>)>; 3],
     default_revision: u64,
+    selections: u64,
 }
 
 #[derive(Default, Hash, PartialEq, Eq)]
@@ -57,6 +58,12 @@ impl SelectionInputs {
             self.defaults = revised;
             self.default_revision = advance(self.default_revision);
         }
+    }
+
+    /// A number no other selection of this state has.
+    pub(super) fn next_serial(&mut self) -> u64 {
+        self.selections = advance(self.selections);
+        self.selections
     }
 
     pub(super) fn observe_state_name(&mut self, name: &str) {

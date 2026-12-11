@@ -10,7 +10,7 @@ public sealed class FixedStepReplayFixture : MonoBehaviour
     private const int DelayedFrame = 2;
     private const int FrameCount = 24;
     private const int TargetSize = 32;
-    private static readonly Color32 DrawColor = new(245, 19, 177, 255);
+    private static readonly Color32 DrawColor = new(255, 0, 255, 255);
     private static readonly Color32 Poison = new(3, 5, 7, 255);
     private static readonly Color32[] PoisonPixels = Enumerable.Repeat(Poison, TargetSize * TargetSize).ToArray();
 
@@ -51,7 +51,7 @@ public sealed class FixedStepReplayFixture : MonoBehaviour
         fixture._camera.nearClipPlane = 0.1f;
         fixture._camera.farClipPlane = 10;
         fixture._camera.cullingMask = 1 << spriteObject.layer;
-        fixture._target = new RenderTexture(TargetSize, TargetSize, 0);
+        fixture._target = new RenderTexture(TargetSize, TargetSize, 0, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm);
         fixture._camera.targetTexture = fixture._target;
         fixture._readback = new Texture2D(TargetSize, TargetSize, TextureFormat.RGBA32, false);
         fixture._actualPixels = new Color32[TargetSize * TargetSize];
@@ -80,8 +80,7 @@ public sealed class FixedStepReplayFixture : MonoBehaviour
         var sentinel = new Color32((byte)(32 + frame), (byte)(80 + frame), (byte)(128 + frame), 255);
         DrawAndCheck(frame, sentinel, visible);
         Console.WriteLine(FormattableString.Invariant(
-            $"[fixed-replay] F{frame} realtime={realtime:R} time={Time.time:R} unscaled={Time.unscaledTime:R} " +
-            $"visible={visible} interior={Pixel(frame, 16, 16)} control={Pixel(frame, 2, 2)}"));
+            $"[fixed-replay] F{frame} realtime={realtime:R} time={Time.time:R} unscaled={Time.unscaledTime:R} visible={visible} interior={Pixel(16, 16)} control={Pixel(2, 2)}"));
 
         if (_delayed && frame == DelayedFrame)
         {
@@ -136,13 +135,19 @@ public sealed class FixedStepReplayFixture : MonoBehaviour
         var interior = Pixel(16, 16);
         var control = Pixel(2, 2);
         var expectedInterior = visible ? DrawColor : sentinel;
-        if (!Same(interior, expectedInterior) || !Same(control, sentinel))
+        if (!Same(PixelBytes(16, 16), expectedInterior) || !Same(PixelBytes(2, 2), sentinel))
             throw new InvalidOperationException(
                 $"F{frame} draw evidence interior={interior}, control={control}, " +
                 $"expected interior={expectedInterior}, control={sentinel}");
     }
 
-    private Color32 Pixel(int x, int y) => _actualPixels[y * TargetSize + x];
+    private string Pixel(int x, int y)
+    {
+        var pixel = PixelBytes(x, y);
+        return FormattableString.Invariant($"{pixel.r},{pixel.g},{pixel.b},{pixel.a}");
+    }
+
+    private Color32 PixelBytes(int x, int y) => _actualPixels[y * TargetSize + x];
 
     private static bool Same(Color32 actual, Color32 expected) =>
         actual.r == expected.r && actual.g == expected.g &&

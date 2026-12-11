@@ -349,6 +349,18 @@ impl Context {
             .clone()
     }
 
+    #[cfg(test)]
+    pub(crate) fn has_stock_forward_program(&self, layout: &BindGroupLayout) -> bool {
+        matches!(self.0.description.entry, Entry::Forward)
+            && self.0.description.frame == *layout
+            && !self
+                .0
+                .description
+                .source
+                .contains(crate::draw::local_light_diagnostics::HISTOGRAM_SHADER_MARKER)
+            && !self.0.programs.borrow().is_empty()
+    }
+
     pub(crate) fn id(&self) -> u64 {
         self.0.id
     }

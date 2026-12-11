@@ -1,7 +1,9 @@
 use std::{
     cell::{Cell, RefCell},
+    rc::Rc,
     sync::mpsc,
 };
+use worldrunner_render_gpu::submission::{Publications, TransactionError, TransactionStatus};
 use worldrunner_render_post::{FrameTiming, PassId, PassSlot};
 
 use super::{LocalLightFrameStatistics, SceneGpu};
@@ -9,7 +11,7 @@ use crate::renderer::ScenePipelines;
 
 /// One bin for each possible count, including zero and the full authored light capacity.
 pub const LOCAL_LIGHT_HISTOGRAM_BINS: usize = worldrunner_render_plan::MAXIMUM_LOCAL_LIGHTS + 1;
-pub(crate) const HISTOGRAM_BYTES: u64 = (2 * LOCAL_LIGHT_HISTOGRAM_BINS * 4) as u64;
+pub(crate) const HISTOGRAM_BYTES: u64 = (4 * LOCAL_LIGHT_HISTOGRAM_BINS * 4) as u64;
 pub(crate) const HISTOGRAM_BINDING: u32 = 11;
 pub(crate) const HISTOGRAM_SHADER_MARKER: &str = "fn record_local_light_counts(";
 
@@ -17,6 +19,8 @@ pub(crate) const HISTOGRAM_SHADER_MARKER: &str = "fn record_local_light_counts("
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LocalLightHistogram {
     pub bins: [u32; LOCAL_LIGHT_HISTOGRAM_BINS],
+    /// At least one invocation could not be counted because its bin already held `u32::MAX`.
+    pub saturated: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,8 +31,11 @@ pub struct LocalLightHistogramSummary {
 }
 
 impl LocalLightHistogram {
-    /// Nearest-rank percentiles, including samples in bin zero. No summary for an empty frame.
+    /// Nearest-rank percentiles, including bin zero. No summary for an empty or saturated histogram.
     pub fn summary(&self) -> Option<LocalLightHistogramSummary> {
+        if self.saturated {
+            return None;
+        }
         let max = self.bins.iter().rposition(|&n| n != 0)?;
         let total: u64 = self.bins.iter().copied().map(u64::from).sum();
         let percentile = |rank| {
@@ -65,29 +72,49 @@ pub struct LocalLightDiagnostics {
 pub enum LocalLightDiagnosticsError {
     #[error("a local-light capture is already open for this scene")]
     AlreadyCapturing,
-    #[error("local-light diagnostics require a writable fragment storage buffer")]
+    #[error("local-light diagnostics require a writable fragment storage and binding index 11")]
     Unsupported,
+    #[error(transparent)]
+    Transaction(#[from] TransactionError),
+    #[error("local-light capture does not belong to this scene and recording transaction")]
+    ForeignCapture,
+    #[error("the local-light capture submission was discarded")]
+    Discarded,
     #[error("local-light histogram readback failed: {0}")]
     Map(#[from] wgpu::BufferAsyncError),
     #[error("local-light histogram mapped range is unavailable: {0}")]
     MapRange(#[from] wgpu::MapRangeError),
-    #[error("local-light histogram readback was not submitted or the callback was lost")]
+    #[error("local-light histogram readback callback was lost")]
     Callback,
     #[error("timestamp frame {actual} does not match local-light frame {expected}")]
     TimingFrame { expected: u64, actual: u64 },
 }
 
+/// Owns an open capture. Dropping the token disarms it without touching the scene or encoder.
+#[derive(Debug)]
+#[must_use]
+pub struct LocalLightCapture(Option<Rc<Capture>>);
+
 #[derive(Debug)]
 pub(super) struct Capture {
+    owner: Publications,
     frame_id: u64,
     histogram: wgpu::Buffer,
     cpu: Cell<LocalLightFrameStatistics>,
-    group: RefCell<Option<(usize, wgpu::BindGroup)>>,
+    group: RefCell<Option<DiagnosticBinding>>,
+}
+
+#[derive(Debug)]
+struct DiagnosticBinding {
+    stock: wgpu::BindGroup,
+    layout: wgpu::BindGroupLayout,
+    group: wgpu::BindGroup,
 }
 
 /// The histogram copy for one captured frame. It does not keep the scene or encoder borrowed.
 #[derive(Debug)]
 pub struct PendingLocalLightDiagnostics {
+    owner: Publications,
     frame_id: u64,
     cpu: LocalLightFrameStatistics,
     readback: wgpu::Buffer,
@@ -98,23 +125,30 @@ impl PendingLocalLightDiagnostics {
     /// Reads the result once, without polling or waiting. Drive the device as usual after
     /// submitting the frame. Supply the matching [`FrameTiming`] from `take_timings` to include
     /// durations, or `None` if timestamp collection is unavailable or not required.
+    /// A discarded transaction returns [`LocalLightDiagnosticsError::Discarded`] once,
+    /// then `Ok(None)` on subsequent calls.
     pub fn try_read(
         &mut self,
         timing: Option<&FrameTiming>,
     ) -> Result<Option<LocalLightDiagnostics>, LocalLightDiagnosticsError> {
+        let Some(ready) = &self.ready else {
+            return Ok(None);
+        };
+        if self.owner.status() == TransactionStatus::Cancelled {
+            self.ready = None;
+            return Err(LocalLightDiagnosticsError::Discarded);
+        }
         if let Some(timing) = timing.filter(|timing| timing.frame_id != self.frame_id) {
             return Err(LocalLightDiagnosticsError::TimingFrame {
                 expected: self.frame_id,
                 actual: timing.frame_id,
             });
         }
-        let Some(ready) = &self.ready else {
-            return Ok(None);
-        };
         let result = match ready.try_recv() {
             Ok(result) => result,
             Err(mpsc::TryRecvError::Empty) => return Ok(None),
             Err(mpsc::TryRecvError::Disconnected) => {
+                self.ready = None;
                 return Err(LocalLightDiagnosticsError::Callback);
             }
         };
@@ -124,11 +158,8 @@ impl PendingLocalLightDiagnostics {
         let mut words = mapped
             .chunks_exact(4)
             .map(|bytes| u32::from_le_bytes(bytes.try_into().expect("histogram counter is a u32")));
-        let mut histogram = || LocalLightHistogram {
-            bins: std::array::from_fn(|_| words.next().expect("fixed-size histogram")),
-        };
-        let candidates = histogram();
-        let survivors = histogram();
+        let candidates = read_histogram(&mut words);
+        let survivors = read_histogram(&mut words);
         drop(mapped);
         self.readback.unmap();
         Ok(Some(LocalLightDiagnostics {
@@ -142,6 +173,18 @@ impl PendingLocalLightDiagnostics {
     }
 }
 
+fn read_histogram(words: &mut impl Iterator<Item = u32>) -> LocalLightHistogram {
+    let mut bins = std::array::from_fn(|_| words.next().expect("fixed-size histogram"));
+    let mut saturated = false;
+    for bin in &mut bins {
+        if words.next().expect("fixed-size overflow flags") != 0 {
+            *bin = u32::MAX;
+            saturated = true;
+        }
+    }
+    LocalLightHistogram { bins, saturated }
+}
+
 fn duration(timing: &FrameTiming, slot: PassSlot) -> Option<f64> {
     let mut values = timing.passes.iter().filter_map(|pass| {
         matches!(pass.pass_id, PassId::Geometry(entry) if entry.slot() == slot)
@@ -152,20 +195,22 @@ fn duration(timing: &FrameTiming, slot: PassSlot) -> Option<f64> {
 }
 
 impl SceneGpu {
-    /// Instruments this scene's next forward frame. Call before preparing its geometry, then
-    /// finish the capture on the same encoder before submitting. Use the same `frame_id` for
+    /// Instruments this scene in the supplied recording transaction. Call before geometry
+    /// preparation, passing the adapter that created `device`. Use the same `frame_id` for
     /// [`crate::compositor::FrameRenderer::begin_timing`] if collecting timestamps.
     pub fn begin_local_light_diagnostics(
         &mut self,
         device: &wgpu::Device,
+        adapter: &wgpu::Adapter,
         encoder: &mut wgpu::CommandEncoder,
         frame_id: u64,
-    ) -> Result<(), LocalLightDiagnosticsError> {
-        if self.light_capture.is_some() {
-            return Err(LocalLightDiagnosticsError::AlreadyCapturing);
-        }
-        if device.limits().max_storage_buffers_per_shader_stage < 2 {
+    ) -> Result<LocalLightCapture, LocalLightDiagnosticsError> {
+        if !crate::renderer::local_light_diagnostics::supported(device, adapter) {
             return Err(LocalLightDiagnosticsError::Unsupported);
+        }
+        let owner = Publications::for_encoder(encoder)?;
+        if self.active_light_capture().is_some() {
+            return Err(LocalLightDiagnosticsError::AlreadyCapturing);
         }
         let histogram = buffer(
             device,
@@ -175,24 +220,26 @@ impl SceneGpu {
                 | wgpu::BufferUsages::COPY_DST,
         );
         encoder.clear_buffer(&histogram, 0, None);
-        self.light_capture = Some(Capture {
+        let capture = Rc::new(Capture {
+            owner,
             frame_id,
             histogram,
-            cpu: Cell::new(self.local_lights.statistics(0)),
+            cpu: Cell::default(),
             group: RefCell::default(),
         });
-        Ok(())
+        self.light_capture = Rc::downgrade(&capture);
+        Ok(LocalLightCapture(Some(capture)))
     }
 
-    /// Enqueues a histogram copy and restores stock pipelines for subsequent frames. No copy,
-    /// map, or allocation occurs if the scene was not capturing.
-    #[must_use]
+    /// Enqueues the histogram copy on the originating encoder and consumes the open capture.
+    /// A mismatched token or encoder leaves the capture unchanged.
     pub fn finish_local_light_diagnostics(
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-    ) -> Option<PendingLocalLightDiagnostics> {
-        let capture = self.light_capture.take()?;
+        token: &mut LocalLightCapture,
+    ) -> Result<PendingLocalLightDiagnostics, LocalLightDiagnosticsError> {
+        let capture = self.take_light_capture(encoder, token)?;
         let readback = buffer(
             device,
             "local-light histogram readback",
@@ -203,7 +250,8 @@ impl SceneGpu {
         encoder.map_buffer_on_submit(&readback, wgpu::MapMode::Read, .., move |result| {
             let _ = send.send(result);
         });
-        Some(PendingLocalLightDiagnostics {
+        Ok(PendingLocalLightDiagnostics {
+            owner: capture.owner.clone(),
             frame_id: capture.frame_id,
             cpu: capture.cpu.get(),
             readback,
@@ -211,20 +259,46 @@ impl SceneGpu {
         })
     }
 
-    /// Disarms diagnostics when discarding the frame encoder.
-    pub fn cancel_local_light_diagnostics(&mut self) {
-        self.light_capture = None;
+    /// Disarms the open capture without enqueuing a readback.
+    pub fn cancel_local_light_diagnostics(
+        &mut self,
+        encoder: &wgpu::CommandEncoder,
+        token: &mut LocalLightCapture,
+    ) -> Result<(), LocalLightDiagnosticsError> {
+        self.take_light_capture(encoder, token).map(drop)
+    }
+
+    fn take_light_capture(
+        &mut self,
+        encoder: &wgpu::CommandEncoder,
+        token: &mut LocalLightCapture,
+    ) -> Result<Rc<Capture>, LocalLightDiagnosticsError> {
+        let owner = Publications::for_encoder(encoder)?;
+        if !token.0.as_ref().is_some_and(|capture| {
+            std::ptr::eq(self.light_capture.as_ptr(), Rc::as_ptr(capture))
+                && capture.owner.same_transaction(&owner)
+        }) {
+            return Err(LocalLightDiagnosticsError::ForeignCapture);
+        }
+        self.light_capture = std::rc::Weak::new();
+        Ok(token.0.take().expect("validated capture token"))
+    }
+
+    fn active_light_capture(&self) -> Option<Rc<Capture>> {
+        self.light_capture.upgrade().filter(|capture| {
+            Publications::current().is_some_and(|owner| owner.same_transaction(&capture.owner))
+        })
     }
 
     pub(super) fn record_light_upload(&self, slot: usize) {
-        if let Some(capture) = &self.light_capture {
-            capture.cpu.set(self.local_lights.statistics_for_slot(slot));
+        if let Some(capture) = self.active_light_capture() {
+            let stats = self.local_lights.statistics_for_slot(slot);
+            capture.cpu.set(stats);
         }
     }
 
     pub(super) fn instrument_forward(&self, selected: &ScenePipelines) -> Option<ScenePipelines> {
-        self.light_capture
-            .as_ref()
+        self.active_light_capture()
             .map(|_| selected.local_light_diagnostics_variant())
     }
 
@@ -244,31 +318,80 @@ impl SceneGpu {
         &self,
         pipelines: &ScenePipelines,
     ) -> wgpu::BindGroup {
-        let Some(capture) = &self.light_capture else {
+        let Some(capture) = self.active_light_capture() else {
             return self.drawing_frame_group();
         };
-        let slot = self.drawing_frame_slot();
-        let mut group = capture.group.borrow_mut();
-        if group.as_ref().is_none_or(|(bound, _)| *bound != slot) {
-            *group = Some((
-                slot,
-                self.decals.histogram_group(
-                    pipelines.frame_layout(),
-                    slot,
-                    &self.frame_slots[slot].0,
-                    &capture.histogram,
-                ),
-            ));
+        let stock = self.drawing_frame_binding();
+        if !self.drawing_in_transaction() {
+            capture
+                .cpu
+                .set(self.local_lights.committed_statistics(stock.slot));
         }
-        group.as_ref().expect("diagnostic frame group").1.clone()
+        let layout = pipelines.frame_layout();
+        let mut binding = capture.group.borrow_mut();
+        if binding
+            .as_ref()
+            .is_none_or(|bound| bound.stock != stock.group || bound.layout != *layout)
+        {
+            #[cfg(test)]
+            COUNTS.with(|counts| {
+                let [buffers, groups] = counts.get();
+                counts.set([buffers, groups + 1]);
+            });
+            let group = self.decals.frame_group(
+                layout,
+                &stock,
+                &self.frame_slots[stock.slot].0,
+                Some(&capture.histogram),
+            );
+            *binding = Some(DiagnosticBinding {
+                stock: stock.group,
+                layout: layout.clone(),
+                group,
+            });
+        }
+        binding
+            .as_ref()
+            .expect("diagnostic frame group")
+            .group
+            .clone()
     }
 }
 
 fn buffer(device: &wgpu::Device, label: &str, usage: wgpu::BufferUsages) -> wgpu::Buffer {
+    #[cfg(test)]
+    COUNTS.with(|counts| {
+        let [buffers, groups] = counts.get();
+        counts.set([buffers + 1, groups]);
+    });
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some(label),
         size: HISTOGRAM_BYTES,
         usage,
         mapped_at_creation: false,
     })
+}
+
+#[cfg(test)]
+thread_local! {
+    static COUNTS: Cell<[usize; 2]> = const { Cell::new([0; 2]) };
+}
+
+#[cfg(test)]
+pub(super) fn resource_counts() -> [usize; 2] {
+    COUNTS.with(Cell::get)
+}
+
+#[cfg(test)]
+impl LocalLightCapture {
+    pub(super) fn seed_bin(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        value: u32,
+    ) {
+        let capture = self.0.as_ref().expect("open capture");
+        let (src, offset) = capture.owner.stage_upload(device, &value.to_le_bytes());
+        encoder.copy_buffer_to_buffer(&src, offset, &capture.histogram, 0, 4);
+    }
 }

@@ -44,7 +44,7 @@
 //! Stencil consumption preserves the first primitive at a tied minimum depth.
 
 pub(crate) mod depth;
-mod local_light_diagnostics;
+pub(crate) mod local_light_diagnostics;
 pub(crate) mod overlay;
 mod specular;
 mod terrain_access;

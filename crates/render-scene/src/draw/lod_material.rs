@@ -107,17 +107,7 @@ impl SceneGpu {
             self.instances.ready_for(owner.as_ref()),
             "flush instance updates before drawing"
         );
-        let frame = self
-            .drawing_frame
-            .borrow()
-            .as_ref()
-            .and_then(|(owner, frame)| {
-                worldrunner_render_gpu::submission::Publications::current()
-                    .filter(|current| current.same_transaction(owner))
-                    .map(|_| *frame)
-            })
-            .or_else(|| self.frame.get())
-            .expect("set a frame before drawing");
+        let frame = self.drawing_uniform();
         let published = self.views[selection_reuse::view_index(cascade)]
             .published
             .clone();

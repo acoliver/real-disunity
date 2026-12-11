@@ -1,9 +1,13 @@
 use super::*;
 use crate::compositor::{ColorDepth, PrefixScene};
-use crate::draw::{LOCAL_LIGHT_HISTOGRAM_BINS, LocalLightDiagnostics};
+use crate::draw::{
+    LOCAL_LIGHT_HISTOGRAM_BINS, LocalLightDiagnostics, PendingLocalLightDiagnostics,
+};
 use crate::view::OrthographicLens;
 use worldrunner_render_plan::{SceneBlend, SceneBlendKind};
 use worldrunner_render_post::{FrameConfig, Readback, TimingMode, TimingSupport};
+
+mod transactions;
 
 const EDGE: u32 = 9;
 const MASK: u32 = 1;
@@ -158,19 +162,72 @@ fn gpu_local_light_histograms_match_brute_force_for_opaque_and_alpha() {
 fn gpu_local_light_diagnostics_preserve_native_hdr_bytes() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
-    for alpha in [
+    let mut fixtures: Vec<_> = [
         SceneAlphaMode::Opaque,
         SceneAlphaMode::Mask {
             cutoff_micro: 500_000,
         },
         SceneAlphaMode::Blend(SceneBlend::new(SceneBlendKind::Straight)),
-    ] {
-        let scene = floor(alpha, light_set(lamps()));
-        let (stock, _) = capture(&context, &scene, false);
-        let (instrumented, report) = capture(&context, &scene, true);
-        assert!(report.unwrap().candidates.summary().is_some());
-        assert_eq!(stock, instrumented);
+    ]
+    .into_iter()
+    .map(|alpha| ("mesh", floor(alpha, light_set(lamps())), view()))
+    .collect();
+    for (name, card, card_pose) in super::super::merged_metadata::forward_card_fixtures()
+        .into_iter()
+        .filter(|(name, _, _)| matches!(*name, "flat masked" | "relief opaque"))
+    {
+        fixtures.push((
+            name,
+            card,
+            SceneView::new(card_pose, camera(), view().viewport()).unwrap(),
+        ));
     }
+    for terrain in [false, true] {
+        use super::super::decals;
+        let scene = decals::source(false, terrain)
+            .with_decals(vec![decals::decal()])
+            .unwrap();
+        fixtures.push((
+            if terrain {
+                "terrain decal"
+            } else {
+                "mesh decal"
+            },
+            scene,
+            SceneView::new(pose(), camera(), view().viewport()).unwrap(),
+        ));
+    }
+    for (name, scene, view) in fixtures {
+        let scene = with_fixture_lights(&scene);
+        for samples in crate::msaa_tests::supported_samples(&context) {
+            let mut fixture = Fixture::new(&context, &scene, samples);
+            let frame = FrameUniform::new(&view, scene.effects()).unwrap();
+            let stock = fixture.draw(&frame, None).0;
+            let (instrumented, report) = fixture.draw(&frame, Some(7));
+            assert!(
+                report.unwrap().candidates.summary().is_some(),
+                "{name} at {samples}x"
+            );
+            assert_eq!(stock, instrumented, "{name} at {samples}x");
+        }
+    }
+}
+
+fn with_fixture_lights(scene: &RenderScene) -> RenderScene {
+    scene
+        .with_resources(
+            scene.resources().clone(),
+            scene.geometry().clone(),
+            Some(
+                scene
+                    .effects()
+                    .cloned()
+                    .unwrap_or_else(|| SceneEffects::new(effect_parts()).unwrap()),
+            ),
+        )
+        .unwrap()
+        .with_local_lights(light_set(lamps()))
+        .unwrap()
 }
 
 #[test]
@@ -178,10 +235,125 @@ fn disabled_local_light_diagnostics_keep_the_stock_resources() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let scene = floor(SceneAlphaMode::Opaque, light_set(lamps()));
-    // The frame must validate and draw with the stock bind groups and no capture allocation.
-    let (stock, report) = capture(&context, &scene, false);
+    let mut fixture = Fixture::new(&context, &scene, 1);
+    let before = crate::draw::local_light_diagnostics::resource_counts();
+    let (stock, report) = fixture.draw(&FrameUniform::new(&view(), scene.effects()).unwrap(), None);
     assert!(report.is_none());
     assert!(stock.chunks_exact(8).any(|pixel| pixel[..6] != [0; 6]));
+    assert_eq!(
+        crate::draw::local_light_diagnostics::resource_counts(),
+        before
+    );
+    assert!(fixture.pipelines.used_stock_forward_program());
+}
+
+struct Fixture<'a> {
+    context: &'a GpuContext,
+    pipelines: ScenePipelines,
+    gpu: SceneGpu,
+    target: SceneScheduler,
+}
+
+impl<'a> Fixture<'a> {
+    fn new(context: &'a GpuContext, scene: &RenderScene, samples: u32) -> Self {
+        let device = context.device();
+        let pipelines = ScenePipelines::new(
+            device,
+            ScenePipelineOptions::new(OffscreenTarget::SCENE_FORMAT, samples),
+        )
+        .unwrap();
+        let gpu = upload_scene(device, context.submission(), scene, &pipelines).unwrap();
+        let renderer = crate::compositor::FrameRenderer::hdr(
+            context,
+            [EDGE; 2],
+            COLOR_FORMAT,
+            samples,
+            worldrunner_render_post::ToneMap::Clamp,
+            None,
+        )
+        .unwrap();
+        let (color, depth) = crate::offscreen::scheduler::scene_attachments(&renderer).unwrap();
+        Self {
+            context,
+            pipelines,
+            gpu,
+            target: SceneScheduler {
+                renderer,
+                color,
+                depth,
+            },
+        }
+    }
+
+    fn encode(&mut self, encoder: &mut wgpu::CommandEncoder, frame: &FrameUniform) {
+        self.target
+            .renderer
+            .encoding()
+            .encode_scene(
+                self.context.device(),
+                encoder,
+                PrefixScene {
+                    gpu: &mut self.gpu,
+                    pipelines: &self.pipelines,
+                },
+                ColorDepth {
+                    color: &self.target.color,
+                    depth: &self.target.depth,
+                },
+                *frame,
+            )
+            .unwrap();
+    }
+
+    fn submit(
+        &mut self,
+        frame: &FrameUniform,
+        id: Option<u64>,
+    ) -> Option<PendingLocalLightDiagnostics> {
+        let device = self.context.device();
+        let mut encoder = self.context.submission().begin(device).unwrap();
+        let mut token = id.map(|id| {
+            self.gpu
+                .begin_local_light_diagnostics(device, self.context.adapter(), &mut encoder, id)
+                .unwrap()
+        });
+        self.encode(&mut encoder, frame);
+        let pending = token.as_mut().map(|token| {
+            self.gpu
+                .finish_local_light_diagnostics(device, &mut encoder, token)
+                .unwrap()
+        });
+        encoder.finish().submit().unwrap().index().unwrap();
+        pending
+    }
+
+    fn pixels(&self) -> Vec<u8> {
+        Readback::new(
+            self.context.device(),
+            FrameConfig::new([EDGE; 2], OffscreenTarget::SCENE_FORMAT, 1),
+            1_000_000,
+        )
+        .unwrap()
+        .read(
+            self.context.device(),
+            self.context.submission(),
+            self.target.renderer.targets().scene().texture(),
+        )
+        .unwrap()
+    }
+
+    fn draw(
+        &mut self,
+        frame: &FrameUniform,
+        id: Option<u64>,
+    ) -> (Vec<u8>, Option<LocalLightDiagnostics>) {
+        let pending = self.submit(frame, id);
+        let bytes = self.pixels();
+        (
+            bytes,
+            pending.map(|mut p| p.try_read(None).unwrap().unwrap()),
+        )
+    }
 }
 
 fn capture(
@@ -190,70 +362,43 @@ fn capture(
     enabled: bool,
 ) -> (Vec<u8>, Option<LocalLightDiagnostics>) {
     let view = view();
-    let viewport = view.viewport();
     let device = context.device();
     let authority = context.submission();
-    let pipelines = ScenePipelines::new(
-        device,
-        ScenePipelineOptions::new(OffscreenTarget::SCENE_FORMAT, 1),
-    )
-    .unwrap();
-    let mut gpu = upload_scene(device, authority, scene, &pipelines).unwrap();
-    let mut target = SceneScheduler::new(context, viewport);
+    let mut fixture = Fixture::new(context, scene, 1);
     let timing = enabled
-        && target
+        && fixture
+            .target
             .renderer
             .configure_timing(device, authority, TimingMode::Optional)
             .unwrap()
             == TimingSupport::Supported;
     let mut encoder = authority.begin(device).unwrap();
-    if enabled {
-        gpu.begin_local_light_diagnostics(device, &mut encoder, 7)
-            .unwrap();
-    }
+    let mut token = enabled.then(|| {
+        fixture
+            .gpu
+            .begin_local_light_diagnostics(device, context.adapter(), &mut encoder, 7)
+            .unwrap()
+    });
     if timing {
-        target.renderer.begin_timing(7).unwrap();
+        fixture.target.renderer.begin_timing(7).unwrap();
     }
-    target
-        .renderer
-        .encoding()
-        .encode_scene(
-            device,
-            &mut encoder,
-            PrefixScene {
-                gpu: &mut gpu,
-                pipelines: &pipelines,
-            },
-            ColorDepth {
-                color: &target.color,
-                depth: &target.depth,
-            },
-            FrameUniform::new(&view, scene.effects()).unwrap(),
-        )
-        .unwrap();
+    fixture.encode(
+        &mut encoder,
+        &FrameUniform::new(&view, scene.effects()).unwrap(),
+    );
     if timing {
-        target.renderer.finish_timing(&mut encoder).unwrap();
+        fixture.target.renderer.finish_timing(&mut encoder).unwrap();
     }
-    let before = device.get_internal_counters().hal;
-    let pending = gpu.finish_local_light_diagnostics(device, &mut encoder);
-    if !enabled {
-        let after = device.get_internal_counters().hal;
-        assert_eq!(after.buffers.read(), before.buffers.read());
-        assert_eq!(after.bind_groups.read(), before.bind_groups.read());
-    }
-    assert_eq!(pending.is_some(), enabled);
+    let pending = token.as_mut().map(|token| {
+        fixture
+            .gpu
+            .finish_local_light_diagnostics(device, &mut encoder, token)
+            .unwrap()
+    });
     encoder.finish().submit().unwrap().index().unwrap();
-    let texture = target.renderer.targets().scene().texture();
-    let bytes = Readback::new(
-        device,
-        FrameConfig::new([EDGE; 2], OffscreenTarget::SCENE_FORMAT, 1),
-        1_000_000,
-    )
-    .unwrap()
-    .read(device, authority, texture)
-    .unwrap();
+    let bytes = fixture.pixels();
     let timing = timing.then(|| {
-        crate::test_support::take_timings(device, 1, || target.renderer.take_timings())
+        crate::test_support::take_timings(device, 1, || fixture.target.renderer.take_timings())
             .pop()
             .unwrap()
     });

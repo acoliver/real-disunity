@@ -34,32 +34,46 @@ pub struct LocalLightFrameStatistics {
     pub dropped_zero_energy: usize,
     pub dropped_black: usize,
     pub dropped_zero_mask: usize,
+    /// Remaining packed record capacity relative to `active_records`.
     pub capacity_headroom: usize,
-    pub bytes_repacked: usize,
+    /// Bytes in the packed representation, whether or not it needed an upload.
+    pub packed_bytes: usize,
     pub bytes_uploaded: usize,
 }
 
 impl LocalLightFrameStatistics {
     pub fn from_lights(lights: &SceneLocalLights, bytes_uploaded: usize) -> Self {
-        let mut statistics = Self {
-            submitted_records: lights.as_slice().len(),
+        let mut stats = Self {
             bytes_uploaded,
             ..Self::default()
         };
         for light in lights.as_slice() {
-            let parts = light.parts();
-            statistics.dropped_zero_energy += usize::from(parts.intensity_micro == 0);
-            statistics.dropped_black += usize::from(parts.color.channels() == [0; 3]);
-            statistics.dropped_zero_mask += usize::from(parts.layer_mask == 0);
-            statistics.active_records += usize::from(Light::active(parts).is_some());
+            stats.record(light.parts());
         }
-        statistics.capacity_headroom = MAXIMUM_LOCAL_LIGHTS - statistics.active_records;
-        statistics.bytes_repacked = if statistics.active_records == 0 {
+        stats.finish();
+        stats
+    }
+
+    fn record(&mut self, parts: SceneLocalLightParts) -> bool {
+        let zero_energy = parts.intensity_micro == 0;
+        let black = parts.color.channels() == [0; 3];
+        let zero_mask = parts.layer_mask == 0;
+        let active = !(zero_energy || black || zero_mask);
+        self.submitted_records += 1;
+        self.dropped_zero_energy += usize::from(zero_energy);
+        self.dropped_black += usize::from(black);
+        self.dropped_zero_mask += usize::from(zero_mask);
+        self.active_records += usize::from(active);
+        active
+    }
+
+    fn finish(&mut self) {
+        self.capacity_headroom = MAXIMUM_LOCAL_LIGHTS - self.active_records;
+        self.packed_bytes = if self.active_records == 0 {
             HEADER_BYTES
         } else {
-            HEADER_BYTES + 3 * AXIS_WORDS * 4 + statistics.active_records * RECORD_BYTES
+            HEADER_BYTES + 3 * AXIS_WORDS * 4 + self.active_records * RECORD_BYTES
         };
-        statistics
     }
 }
 
@@ -75,34 +89,46 @@ pub(super) fn buffer(device: &wgpu::Device) -> wgpu::Buffer {
 #[derive(Debug, Default)]
 struct SlotUpload {
     bytes: Option<Rc<[u8]>>,
+    stats: LocalLightFrameStatistics,
 }
 
 #[derive(Debug)]
 pub(super) struct PackedLights {
     bytes: Rc<[u8]>,
-    authored: SceneLocalLights,
+    stats: LocalLightFrameStatistics,
     uploaded: [Rc<RefCell<SlotUpload>>; 3],
 }
 
 impl PackedLights {
     pub(super) fn new(lights: &SceneLocalLights) -> Self {
+        let (bytes, stats) = pack(lights);
         Self {
-            bytes: pack(lights),
-            authored: lights.clone(),
+            bytes,
+            stats,
             uploaded: std::array::from_fn(|_| Rc::new(RefCell::new(SlotUpload::default()))),
         }
     }
 
-    pub(super) fn statistics(&self, bytes_uploaded: usize) -> LocalLightFrameStatistics {
-        LocalLightFrameStatistics::from_lights(&self.authored, bytes_uploaded)
+    pub(super) fn statistics_for_slot(&self, slot: usize) -> LocalLightFrameStatistics {
+        LocalLightFrameStatistics {
+            bytes_uploaded: if self.pending(slot) {
+                self.bytes.len()
+            } else {
+                0
+            },
+            ..self.stats
+        }
     }
 
-    pub(super) fn statistics_for_slot(&self, slot: usize) -> LocalLightFrameStatistics {
-        self.statistics(if self.pending(slot) {
-            self.bytes.len()
-        } else {
-            0
-        })
+    pub(super) fn committed_statistics(&self, slot: usize) -> LocalLightFrameStatistics {
+        self.uploaded[slot].borrow().stats
+    }
+
+    fn upload(&self) -> SlotUpload {
+        SlotUpload {
+            bytes: Some(self.bytes.clone()),
+            stats: self.stats,
+        }
     }
 
     fn pending(&self, slot: usize) -> bool {
@@ -121,7 +147,7 @@ impl PackedLights {
     ) {
         if self.pending(slot) {
             authority.write_buffer(buffer, 0, &self.bytes);
-            self.uploaded[slot].borrow_mut().bytes = Some(self.bytes.clone());
+            *self.uploaded[slot].borrow_mut() = self.upload();
         }
     }
 
@@ -135,9 +161,9 @@ impl PackedLights {
             context.upload_buffer(buffer, 0, &self.bytes);
             let uploaded = &self.uploaded[slot];
             let submitted = uploaded.clone();
-            let bytes = self.bytes.clone();
+            let upload = self.upload();
             crate::compositor::publication::stage(context, uploaded, move || {
-                submitted.borrow_mut().bytes = Some(bytes);
+                *submitted.borrow_mut() = upload;
             });
         }
     }
@@ -155,8 +181,7 @@ impl super::SceneGpu {
     /// Replaces direct local lighting without rebuilding any scene resources.
     /// The next frame that stages this scene uploads the replacement to its own slot.
     pub fn set_local_lights(&mut self, lights: &SceneLocalLights) {
-        self.local_lights.bytes = pack(lights);
-        self.local_lights.authored = lights.clone();
+        (self.local_lights.bytes, self.local_lights.stats) = pack(lights);
     }
 }
 
@@ -168,17 +193,14 @@ struct Light {
 }
 
 impl Light {
-    fn active(parts: SceneLocalLightParts) -> Option<Self> {
-        if parts.intensity_micro == 0 || parts.layer_mask == 0 || parts.color.channels() == [0; 3] {
-            return None;
-        }
-        Some(Self {
+    fn new(parts: SceneLocalLightParts) -> Self {
+        Self {
             parts,
             position: Vec3::from_array(parts.position_millimeters.map(millimeter_to_meter)),
             range: crate::view::meters_scalar(parts.range_millimeters),
             radiance: Vec3::from_array(parts.color.channels().map(unit))
                 * unit(parts.intensity_micro),
-        })
+        }
     }
 
     fn encode(&self, bytes: &mut Vec<u8>) {
@@ -217,14 +239,18 @@ fn cone_chord(millidegrees: u32) -> f32 {
     2.0 * (crate::view::meters_scalar(millidegrees).to_radians() * 0.5).sin()
 }
 
-fn pack(lights: &SceneLocalLights) -> Rc<[u8]> {
+fn pack(lights: &SceneLocalLights) -> (Rc<[u8]>, LocalLightFrameStatistics) {
+    let mut stats = LocalLightFrameStatistics::default();
     let active: Vec<_> = lights
         .as_slice()
         .iter()
-        .filter_map(|light| Light::active(light.parts()))
+        .map(|light| light.parts())
+        .filter(|&parts| stats.record(parts))
+        .map(Light::new)
         .collect();
+    stats.finish();
     if active.is_empty() {
-        return Rc::from([0; HEADER_BYTES]);
+        return (Rc::from([0; HEADER_BYTES]), stats);
     }
     let (origin, max) = active.iter().fold(
         (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
@@ -244,8 +270,7 @@ fn pack(lights: &SceneLocalLights) -> Rc<[u8]> {
             bin_light(&mut bins[axis], index, low[axis], high[axis]);
         }
     }
-    let mut bytes =
-        Vec::with_capacity(HEADER_BYTES + 3 * AXIS_WORDS * 4 + active.len() * RECORD_BYTES);
+    let mut bytes = Vec::with_capacity(stats.packed_bytes);
     push_vec3(&mut bytes, origin);
     let words = u32::try_from(active.len().div_ceil(32)).expect("bounded local light count");
     bytes.extend_from_slice(&words.to_le_bytes());
@@ -255,7 +280,7 @@ fn pack(lights: &SceneLocalLights) -> Rc<[u8]> {
     for light in &active {
         light.encode(&mut bytes);
     }
-    bytes.into()
+    (bytes.into(), stats)
 }
 
 fn bin_light(bins: &mut [u32; AXIS_WORDS], index: usize, low: f32, high: f32) {

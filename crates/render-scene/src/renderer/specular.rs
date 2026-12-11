@@ -3,7 +3,11 @@ use super::ScenePipelines;
 use crate::renderer::ScenePipelineOptions;
 use crate::scene_metadata::receiver::ReceiverLayout;
 use crate::shader::ForwardSources;
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+use std::{
+    cell::{OnceCell, RefCell},
+    collections::BTreeMap,
+    rc::Rc,
+};
 #[cfg(test)]
 mod test_hooks;
 #[cfg(test)]
@@ -43,6 +47,12 @@ pub(crate) fn constants(options: [u32; 7]) -> [(&'static str, f64); 7] {
 
 type RasterKey = ([u32; 7], u8, super::DepthMode);
 
+#[derive(Debug, Default)]
+struct Variants {
+    raster: RefCell<BTreeMap<RasterKey, ScenePipelines>>,
+    diagnostics: OnceCell<Box<ScenePipelines>>,
+}
+
 /// Set 2 of the object and of the terrain pipelines. They differ only when the object source
 /// rejects relief cards against the Opaque depth at (2,5).
 #[derive(Clone, Debug, Default)]
@@ -78,10 +88,9 @@ pub(super) struct Specialization {
     shadow: ShadowLayouts,
     screen: Option<wgpu::BindGroupLayout>,
     options: Options,
-    cache: Rc<RefCell<BTreeMap<RasterKey, ScenePipelines>>>,
+    cache: Rc<Variants>,
     gather: Rc<RefCell<Option<ScenePipelines>>>,
     alpha: Rc<RefCell<Option<crate::object::program::Context>>>,
-    diagnostics: Rc<RefCell<Option<ScenePipelines>>>,
     /// The program runtime every sibling of these pipelines shares, so a terrain pipeline
     /// compiles once per context however many scenes and specializations draw with it.
     family: crate::terrain::program::Family,
@@ -108,7 +117,6 @@ impl Specialization {
             cache: Rc::default(),
             gather: Rc::default(),
             alpha: Rc::default(),
-            diagnostics: Rc::default(),
             family: family.clone(),
             receivers: Rc::default(),
         }
@@ -123,9 +131,9 @@ impl Specialization {
 impl ScenePipelines {
     pub(crate) fn local_light_diagnostics_variant(&self) -> Self {
         let spec = &self.specialization;
-        spec.diagnostics
-            .borrow_mut()
-            .get_or_insert_with(|| {
+        spec.cache
+            .diagnostics
+            .get_or_init(|| {
                 let mut selected = Self::with_constants(
                     &spec.device,
                     super::SceneTarget {
@@ -145,8 +153,9 @@ impl ScenePipelines {
                     &spec.family,
                 );
                 selected.ssao = self.ssao;
-                selected
+                Box::new(selected)
             })
+            .as_ref()
             .clone()
     }
 
@@ -273,6 +282,7 @@ impl ScenePipelines {
             ..spec.options
         };
         spec.cache
+            .raster
             .borrow_mut()
             .entry((
                 options.specular,
@@ -378,6 +388,7 @@ impl ScenePipelines {
             return self.clone();
         }
         spec.cache
+            .raster
             .borrow_mut()
             .entry((
                 options.specular,
@@ -454,7 +465,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(pipelines.specialization.cache.borrow().len(), 11);
+        assert_eq!(pipelines.specialization.cache.raster.borrow().len(), 11);
     }
 }
 
@@ -482,7 +493,7 @@ fn disk_radius_is_part_of_existing_pipeline_cache_key() {
     let wide = pipelines.for_convention(convention(17_453));
     assert_ne!(id(&default), id(&wide));
     assert_eq!(id(&wide), id(&pipelines.for_convention(convention(17_453))));
-    assert_eq!(pipelines.specialization.cache.borrow().len(), 2);
+    assert_eq!(pipelines.specialization.cache.raster.borrow().len(), 2);
 }
 
 #[cfg(test)]
@@ -502,5 +513,5 @@ fn winding_uses_existing_specialization_cache_without_changing_default_pipelines
     assert_eq!(id(&right), id(&pipelines));
     assert_eq!(id(&left), id(&again));
     assert_ne!(id(&left), id(&right));
-    assert_eq!(pipelines.specialization.cache.borrow().len(), 1);
+    assert_eq!(pipelines.specialization.cache.raster.borrow().len(), 1);
 }

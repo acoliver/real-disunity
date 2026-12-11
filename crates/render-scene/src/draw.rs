@@ -58,8 +58,9 @@ pub use decals::validate_decal_materials;
 pub(crate) use lent_meshes::LentLevel;
 pub(crate) use lent_meshes::LentMesh;
 pub use local_light_diagnostics::{
-    LOCAL_LIGHT_HISTOGRAM_BINS, LocalLightDiagnostics, LocalLightDiagnosticsError,
-    LocalLightHistogram, LocalLightHistogramSummary, PendingLocalLightDiagnostics,
+    LOCAL_LIGHT_HISTOGRAM_BINS, LocalLightCapture, LocalLightDiagnostics,
+    LocalLightDiagnosticsError, LocalLightHistogram, LocalLightHistogramSummary,
+    PendingLocalLightDiagnostics,
 };
 pub use local_lights::LocalLightFrameStatistics;
 mod descriptors;
@@ -345,10 +346,10 @@ pub struct SceneGpu {
     frame_buffer: Buffer,
     frame_group: BindGroup,
     local_lights: local_lights::PackedLights,
-    light_capture: Option<local_light_diagnostics::Capture>,
+    light_capture: std::rc::Weak<local_light_diagnostics::Capture>,
     frame_slots: Vec<(Buffer, BindGroup)>,
     /// The committed frame group and the frame slot whose uniform it binds.
-    committed_frame_group: std::rc::Rc<RefCell<(BindGroup, usize)>>,
+    committed_frame_group: std::rc::Rc<RefCell<decals::FrameBinding>>,
     /// What the program runtime draws objects with: the resources each material lends, and the
     /// sets and pipelines prepared from them.
     objects: crate::object::prepared::PreparedObjects,
@@ -363,6 +364,7 @@ pub struct SceneGpu {
         Option<(
             worldrunner_render_gpu::submission::Publications,
             FrameUniform,
+            decals::FrameBinding,
         )>,
     >,
     views: [selection_reuse::View; 5],
@@ -478,6 +480,7 @@ impl SceneGpu {
             effect_statistics: std::rc::Rc::default(),
             resource_counters: statistics::ResourceCounters::new(&prepared),
             decal_counts: std::rc::Rc::default(),
+            committed_frame_group: std::rc::Rc::new(RefCell::new(decals.binding())),
             decals,
             celestial: celestial::upload(device, scene, pipelines, &meshes),
             sky: crate::sky::Sky::upload(device, scene, pipelines, &views, &placeholder_view)?,
@@ -487,12 +490,11 @@ impl SceneGpu {
             ssao: scene.effects().and_then(|effects| effects.ssao()).copied(),
             water: water_bodies(scene),
             water_inputs: crate::water::surface::inputs(scene, &views),
-            committed_frame_group: std::rc::Rc::new(RefCell::new((frame_slots[0].1.clone(), 0))),
             frame_buffer: frame_slots[0].0.clone(),
             frame_group: frame_slots[0].1.clone(),
             frame_slots,
             local_lights: local_lights::PackedLights::new(prepared.scene.local_lights()),
-            light_capture: None,
+            light_capture: std::rc::Weak::new(),
             objects,
             arena,
             meshes,
@@ -537,9 +539,8 @@ impl SceneGpu {
         self.decal_counts
             .set([decals::selected_count(&bytes), self.decals.count()]);
         self.frame.set(Some(frame));
-        *self.committed_frame_group.borrow_mut() = (self.decals.group(), self.decals.slot);
+        *self.committed_frame_group.borrow_mut() = self.decals.binding();
         *self.drawing_frame.borrow_mut() = None;
-        self.record_light_upload(self.decals.slot);
         self.local_lights
             .write(writer, self.decals.slot, self.decals.light_buffer());
         writer.write_buffer(&self.frame_buffer, 0, &frame.to_bytes());
@@ -618,7 +619,7 @@ impl SceneGpu {
         self.drawing_frame
             .borrow()
             .as_ref()
-            .and_then(|(owner, frame)| {
+            .and_then(|(owner, frame, _)| {
                 worldrunner_render_gpu::submission::Publications::current()
                     .filter(|current| current.same_transaction(owner))
                     .map(|_| *frame)

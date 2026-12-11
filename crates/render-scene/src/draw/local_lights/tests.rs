@@ -39,7 +39,7 @@ fn frame_diagnostics_count_dropped_lights_and_capacity_headroom() {
     assert_eq!(stats.dropped_black, 1);
     assert_eq!(stats.dropped_zero_mask, 1);
     assert_eq!(stats.capacity_headroom, MAXIMUM_LOCAL_LIGHTS - 1);
-    assert_eq!(stats.bytes_repacked, 32 + 3 * AXIS_WORDS * 4 + RECORD_BYTES);
+    assert_eq!(stats.packed_bytes, 32 + 3 * AXIS_WORDS * 4 + RECORD_BYTES);
     assert_eq!(stats.bytes_uploaded, 128);
 }
 
@@ -72,7 +72,7 @@ fn sparse_slabs_keep_every_light_in_range_at_edges_and_with_an_outlier() {
         point([30_000, 8_000, 0], 250),
         point([1_021_000, 0, 0], 1_000),
     ];
-    let bytes = pack(&SceneLocalLights::new(authored.to_vec()).unwrap());
+    let (bytes, _) = pack(&SceneLocalLights::new(authored.to_vec()).unwrap());
     assert_eq!(integer(&bytes, 12), 1);
     // The x bounds [-2, 1022] give a first interior slab edge at x = 30 m.
     for (position, expected) in [

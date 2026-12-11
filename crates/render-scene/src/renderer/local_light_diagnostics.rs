@@ -1,6 +1,16 @@
 use crate::draw::local_light_diagnostics::{HISTOGRAM_BINDING, HISTOGRAM_BYTES};
 use crate::shader::rewrite::ShaderRewrite;
 
+pub(crate) fn supported(device: &wgpu::Device, adapter: &wgpu::Adapter) -> bool {
+    let limits = device.limits();
+    limits.max_bindings_per_bind_group > HISTOGRAM_BINDING
+        && limits.max_storage_buffers_per_shader_stage >= 2
+        && adapter
+            .get_downlevel_capabilities()
+            .flags
+            .contains(wgpu::DownlevelFlags::FRAGMENT_WRITABLE_STORAGE)
+}
+
 pub(super) fn frame_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     let mut entries = crate::upload::frame_layout_entries(device);
     entries.push(wgpu::BindGroupLayoutEntry {

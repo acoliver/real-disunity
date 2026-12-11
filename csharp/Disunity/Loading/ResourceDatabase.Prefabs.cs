@@ -38,7 +38,7 @@ internal sealed partial class ResourceDatabase
                 font => throw new NotSupportedException($"Resources: prefab {name} uses the package font {font}, which the engine does not load yet"))
             {
                 Assemblies = _assemblies,
-                ResourceAsset = Asset,
+                ResourceAsset = AssetReference,
             };
             var loaded = new SceneLoader(plan.RootElement, options).LoadTemplates();
             DisunityHost.ResourceTemplates.UnionWith(loaded.TemplateObjects);

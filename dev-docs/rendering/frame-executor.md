@@ -19,6 +19,16 @@ For a custom host, `FrameEncoding::encode_scene` appends a resident scene's stoc
 
 For overlapping frames reserve a `FrameAdmission` slot, select it on the scene and renderer, encode, and submit in preparation order through the same admission authority. Reuse a slot only after completion. Successful feature uploads are committed, so successful encoders must be submitted rather than abandoned. Resize builds replacement resources before publishing them; zero-size surfaces suspend acquisition instead of allocating empty targets.
 
+For drawable readback, record the copy from the acquired surface texture after
+final output in the same submission that will present it. Frame admission and
+`RetainedEvent::Presented` can precede the queue handoff. The submission lane
+reports a successful outcome after it submits the commands and calls present
+with that texture. Deliver drawable pixels only after that outcome and a
+successful buffer map. For RGBA8 output, require a copyable RGBA8 or BGRA8
+surface texture. Remove row padding and reorder BGRA channels without changing
+the surface transfer function. Offscreen frames have no native drawable
+handoff, and a successful handoff does not establish scanout.
+
 For example, this host fragment encodes two admitted frames without waiting for either submission. `context`, `scene`, `pipelines`, `renderer`, `target` and the two `FrameUniform` values are initialized through their public constructors before this fragment. It draws directly into the supplied target attachments, so no separate post-output pass is needed. The target uses independent per-slot readbacks. All queue work for this host must use the same authority; standalone capture conveniences must not submit concurrently outside it.
 
 ```rust

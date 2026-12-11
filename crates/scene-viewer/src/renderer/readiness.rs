@@ -114,7 +114,7 @@ impl Renderer {
     /// requested capture still sees its own generation.
     pub(crate) fn publish_retained(&mut self, host: &mut RetainedHost) -> Result<(), ViewerError> {
         let _span = crate::cpu_profile::CpuProfile::span("viewer_scene");
-        loop {
+        while self.first_drawable_for_frame(host).is_none() {
             let queued = host.readiness.queue.len();
             self.streaming.publish(
                 &self.context,
@@ -123,11 +123,25 @@ impl Renderer {
                 host,
                 self.viewport,
             )?;
+            if let Some(generation) = host.first_drawable_generation
+                && generation != host.readiness.published
+                && !host
+                    .readiness
+                    .queue
+                    .iter()
+                    .any(|entry| entry.generation == generation)
+                && host.readiness.replacement_events.iter().any(|event| {
+                    matches!(event, crate::RetainedEvent::SceneReplacement { generation: refused, outcome: crate::SceneReplacementOutcome::Rejected { .. } | crate::SceneReplacementOutcome::Cancelled } if *refused == generation)
+                })
+            {
+                self.fail_first_drawable(host, crate::FirstPresentedDrawableFailure::Superseded);
+            }
             self.streaming.shadow_policy = host.readiness.shadow_policy;
             if host.readiness.queue.len() == queued {
-                return Ok(());
+                break;
             }
         }
+        Ok(())
     }
 }
 

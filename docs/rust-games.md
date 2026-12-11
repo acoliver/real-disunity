@@ -250,7 +250,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Keyboard, focus and resize events arrive in `RetainedDriver::event` as `RetainedEvent::Input`. Convert the keys you care about into `InputEvent`s and push them before calling `advance`. Call `RetainedEventHost::request_exit` to close the window. The tick's `dt` is the time the window took for the last frame; a replay that needs a fixed step uses its own constant in place of it, and `RetainedHost::request_capture` returns the presented frame as pixels in a `RetainedEvent::Capture`. For UI text, enable the `ui` feature, register a TrueType font in a `FontBook`, add `Canvas`, `RectTransform` and `Text` components, and append `extract_ui` output to the plan with `presentation::extraction::append_ui`.
+Keyboard, focus and resize events arrive in `RetainedDriver::event` as `RetainedEvent::Input`. Convert the keys you care about into `InputEvent`s and push them before calling `advance`. Call `RetainedEventHost::request_exit` to close the window. The tick's `dt` is the time the window took for the last frame; a replay that needs a fixed step uses its own constant in place of it.
+
+`RetainedHost::request_capture` schedules an ordinary capture for a retained generation. The outcome arrives in `RetainedEvent::Capture`. Ordinary captures can also run windowless, so a successful capture alone does not establish that a drawable was handed to the window system.
+
+For the first native drawable of a scene replacement, queue the replacement in `RetainedDriver::update`, read the new `host.accepted_generation()`, and call `host.request_first_presented_drawable(generation)` in that same update. Handle `RetainedEvent::FirstPresentedDrawable` for that generation. Successful completion returns the frame number and pixels after the presenting submission hands off the drawable. Handle a failure without substituting a capture of another frame. See the [scene-viewer capture contract](../crates/scene-viewer/README.md#first-native-drawable-readback) for details.
+
+For UI text, enable the `ui` feature, register a TrueType font in a `FontBook`, add `Canvas`, `RectTransform` and `Text` components, and append `extract_ui` output to the plan with `presentation::extraction::append_ui`.
 
 For a caller-owned immediate overlay without Canvas objects, see
 [Drawing an immediate overlay](immediate-ui.md). It builds a detached presentation

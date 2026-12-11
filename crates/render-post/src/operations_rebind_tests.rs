@@ -27,6 +27,31 @@ fn two_halves(rig: &mut Rig) -> (Vec<TypedOperation>, CheckedDraw) {
 }
 
 #[test]
+fn checked_geometry_preserves_generated_ranges_and_empty_range_controls() {
+    let mut rig = Rig::new();
+    let stream = rig.vertices(&quad([-1.0, 0.0]));
+    let fill = rig.fill([1.0; 4], wgpu::ShaderStages::FRAGMENT);
+    let generated = rig
+        .draw("fs", vec![fill.bindings.clone()], geometry(stream.clone()))
+        .unwrap();
+    let mut empty_geometry = geometry(stream);
+    empty_geometry.elements = 2..2;
+    let empty = rig.draw("fs", vec![fill.bindings], empty_geometry);
+
+    assert_eq!(
+        generated.geometry_ranges(),
+        (false, 0..6, 0..1),
+        "generated vertices remain checked without an index buffer"
+    );
+    assert_eq!(empty.err(), Some(ContractError::Pipeline));
+    assert_eq!(
+        generated.color_target_states().collect::<Vec<_>>(),
+        [Some((wgpu::ColorWrites::ALL, None))]
+    );
+    assert!(!generated.has_indexed_color_write(0));
+}
+
+#[test]
 fn a_rebound_draw_draws_its_own_bindings_and_geometry() {
     let mut rig = Rig::new();
     let (operations, _) = two_halves(&mut rig);

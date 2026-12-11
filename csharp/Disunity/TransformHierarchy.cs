@@ -60,7 +60,12 @@ public partial class Transform
         MarkChanged();
         if (moved) gameObject.SiblingKey = DisunityHost.NextSiblingKey();
         DisunityHost.Drain(work);
-        if (moved) HierarchyMessages.Moved(gameObject, from, parent?.gameObject);
+        if (moved)
+        {
+            HierarchyMessages.Moved(gameObject, from, parent?.gameObject);
+            // The canvas and group messages follow the transform messages, which keep their exact order.
+            Disunity.Hosting.CanvasMessages.Moved(gameObject, from, parent?.gameObject);
+        }
     }
 
     private unsafe DisunityResult NativeParent(ulong target, bool keepWorld, DisunityAdvance* work) =>

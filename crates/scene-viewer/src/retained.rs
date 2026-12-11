@@ -7,7 +7,10 @@ mod camera_tests;
 use crate::{ViewerError, ViewerOptions};
 pub use camera::{CameraContinuity, TemporalHistoryReset};
 use offscreen_slot::OffscreenSlot;
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    time::Duration,
+};
 use worldrunner_render_gpu::flight::CompletionTicket;
 use worldrunner_render_plan::world_procedural::WorldProceduralFrame;
 use worldrunner_render_plan::{RenderScene, SceneCamera, SceneEffects, SceneObject};
@@ -60,6 +63,8 @@ pub use windowless::WindowlessRetained;
 pub(crate) use windowless::tests::opaque_overlay;
 #[cfg(test)]
 pub(crate) use windowless::tests::pages::layered_scene;
+#[cfg(test)]
+pub(crate) use windowless::tests::world::contribution as synthetic_world_contribution;
 mod input;
 pub use input::text::TextInput;
 pub use input::{
@@ -268,6 +273,11 @@ pub enum RetainedEvent {
     Presented {
         frame: u64,
     },
+    /// Completion or one-shot failure for the armed first-drawable readback.
+    FirstPresentedDrawable {
+        generation: u64,
+        outcome: FirstPresentedDrawableOutcome,
+    },
     /// An ordinary desktop frame was submitted offscreen while the surface was occluded.
     /// It updates frame statistics without changing what is displayed or pickable.
     RenderedOffscreen {
@@ -299,6 +309,44 @@ pub trait RetainedDriver {
     }
 }
 
+/// Why a queued-generation first drawable request was rejected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum FirstPresentedDrawableRequestError {
+    #[error("generation {generation} has not been accepted")]
+    UnknownGeneration { generation: u64 },
+    #[error("generation {generation} is older than published generation {published}")]
+    StaleGeneration { generation: u64, published: u64 },
+    #[error("generation {generation} has already been submitted")]
+    AlreadyPresented { generation: u64 },
+    #[error("generation {generation} was superseded by queued generation {by}")]
+    Superseded { generation: u64, by: u64 },
+    #[error("a first drawable request is already outstanding")]
+    AlreadyPending,
+    #[error("the host is exiting")]
+    Exiting,
+}
+
+/// Terminal reason when a requested generation did not produce a drawable readback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FirstPresentedDrawableFailure {
+    Offscreen,
+    UnsupportedTexture,
+    Superseded,
+    Submission,
+    Mapping,
+    Shutdown,
+}
+
+/// Pixels from the first actual native drawable submitted for a queued scene generation.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FirstPresentedDrawableOutcome {
+    Completed {
+        frame: u64,
+        image: worldrunner_render_scene::offscreen::RgbaImage,
+    },
+    Failed(FirstPresentedDrawableFailure),
+}
+
 /// CPU state is available without starting a display or GPU. Edits become visible
 /// in generation order on admitted frames. CPU preparation never waits on the event
 /// thread; GPU allocation/upload uses the existing renderer at publication.
@@ -306,12 +354,16 @@ pub struct RetainedHost {
     clipboard: clipboard::HostClipboard,
     pub(crate) accessibility: accessibility::Accessibility,
     picking: picking::Picking,
+
     work: work::WorkServices,
+
     timers: timers::Timers,
     audio: AudioService,
     pub(crate) gpu_timing: timing::GpuTimings,
     pub(crate) statistics: Option<RetainedFrameStatistics>,
     pub(crate) captures: capture::Captures,
+    pub(crate) first_drawable_generation: Option<u64>,
+    pub(crate) first_drawable_events: VecDeque<RetainedEvent>,
     pub(crate) capture_pool: u64,
     /// The player's queued offscreen work and its observable submission receipt.
     pub(crate) offscreen: OffscreenSlot<PendingOffscreen, CompletionTicket>,
@@ -364,6 +416,47 @@ impl RetainedHost {
             winit::window::WindowLevel::Normal
         };
         self
+    }
+
+    /// Captures one copy of the queued generation's final drawable. Call after accepting
+    /// that generation and before publication. An unsupported or offscreen attempt fails once.
+    pub fn request_first_presented_drawable(
+        &mut self,
+        generation: u64,
+    ) -> Result<(), FirstPresentedDrawableRequestError> {
+        if self.exit {
+            return Err(FirstPresentedDrawableRequestError::Exiting);
+        }
+        if self.first_drawable_generation.is_some() {
+            return Err(FirstPresentedDrawableRequestError::AlreadyPending);
+        }
+        if generation > self.readiness.accepted {
+            return Err(FirstPresentedDrawableRequestError::UnknownGeneration { generation });
+        }
+        if generation < self.readiness.published {
+            return Err(FirstPresentedDrawableRequestError::StaleGeneration {
+                generation,
+                published: self.readiness.published,
+            });
+        }
+        if generation == self.readiness.published {
+            return Err(FirstPresentedDrawableRequestError::AlreadyPresented { generation });
+        }
+        if !self
+            .readiness
+            .queue
+            .iter()
+            .any(|entry| entry.generation == generation)
+        {
+            let by = self
+                .readiness
+                .queue
+                .back()
+                .map_or(self.readiness.accepted, |entry| entry.generation);
+            return Err(FirstPresentedDrawableRequestError::Superseded { generation, by });
+        }
+        self.first_drawable_generation = Some(generation);
+        Ok(())
     }
 
     /// Keeps updates and drawing active at nonzero extent even while the window is occluded.

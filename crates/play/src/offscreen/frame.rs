@@ -325,13 +325,14 @@ pub(super) struct Mapper<'a> {
 impl<'a> Mapper<'a> {
     fn new(
         snapshot: &'a GraphicsSnapshot,
+        render_textures: super::render_textures::RenderTextures<'a>,
         available: &'a Available,
         settings: &'a Settings,
         storage: &'a mut FrameStorage,
         materials: Option<&'a mut MaterialCache>,
     ) -> Self {
-        let mut textures = Textures::new(
-            &snapshot.render_textures,
+        let mut textures = Textures::with_render(
+            render_textures,
             &available.textures,
             &available.refused_textures,
         );

@@ -137,7 +137,7 @@ fn format_update(update: &UpdateSpans<'_>) -> (String, [Duration; PHASES.len()])
     for row in update
         .rows
         .iter()
-        .filter(|row| row.stage == "offscreen_build_metrics")
+        .filter(|row| matches!(row.stage, "offscreen_build_metrics" | "work_counters"))
     {
         if let Some(detail) = &row.detail {
             let _ = write!(line, " {detail}");
@@ -400,6 +400,26 @@ mod tests {
             phases[1..].iter().sum::<Duration>(),
             "{phases:?} {line}"
         );
+    }
+    #[test]
+    fn update_report_includes_scene_work_counters() {
+        let (line, _) = format_update(&UpdateSpans {
+            frame: 42,
+            elapsed: Duration::ZERO,
+            total: Duration::ZERO,
+            gap: Duration::ZERO,
+            rows: &[worldrunner_scene_viewer::cpu_profile::CpuSpan {
+                frame: 42,
+                stage: "work_counters",
+                duration: Duration::ZERO,
+                exclusive: Duration::ZERO,
+                detail: Some("scene_objects_prepared=0 scene_object_edits=0".into()),
+            }],
+            dropped: 0,
+        });
+        let fields: Vec<_> = line.split_whitespace().collect();
+        assert!(fields.contains(&"scene_objects_prepared=0"), "{line}");
+        assert!(fields.contains(&"scene_object_edits=0"), "{line}");
     }
 
     #[test]

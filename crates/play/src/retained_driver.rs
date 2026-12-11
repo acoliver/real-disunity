@@ -740,6 +740,8 @@ impl PlayerRetainedDriver {
             player_textures: &self.player_textures,
         };
         let update = self.tables.update(&objects, &content, &changes);
+        let scene_objects_prepared = update.prepared_objects;
+        let scene_object_edits = update.edits.len();
         self.report(&update.skipped);
         apply(viewer, update)?;
         self.offer_ui_textures(viewer, &mut ui);
@@ -758,6 +760,11 @@ impl PlayerRetainedDriver {
         }
         self.light(viewer)?;
         self.camera(viewer, presentation.camera_state, !objects.is_empty())?;
+        CpuProfile::detail("work_counters", || {
+            format!(
+                "scene_objects_prepared={scene_objects_prepared} scene_object_edits={scene_object_edits}"
+            )
+        });
         Ok(check)
     }
 

@@ -75,6 +75,8 @@ pub struct FrameUpdate {
     pub replaced_meshes: Vec<(MeshHandle, SceneMesh)>,
     pub edits: Vec<SceneObjectEdit>,
     pub skipped: Vec<Skipped>,
+    /// Objects whose view was converted into a retained scene object this update.
+    pub prepared_objects: usize,
 }
 
 impl FrameUpdate {
@@ -116,6 +118,9 @@ pub struct SceneTables {
     pending: SceneAppend,
     /// What the viewer shows for each object identity.
     placed: BTreeMap<u64, (ObjectId, SceneObject)>,
+    /// The last exported view and white-texture reason used to prepare each placed object.
+    object_views: BTreeMap<u64, MeshObjectView>,
+    object_white: BTreeMap<u64, Option<WhiteReason>>,
     next_id: u64,
     /// Meshes and textures the viewer holds whose contents changed since the last send.
     stale: Changes,
@@ -169,6 +174,8 @@ impl SceneTables {
             meshes: 0,
             pending: SceneAppend::default(),
             placed: BTreeMap::new(),
+            object_views: BTreeMap::new(),
+            object_white: BTreeMap::new(),
             next_id: 0,
             stale: Changes::default(),
             census: SubstitutionCensus::default(),
@@ -210,16 +217,40 @@ impl SceneTables {
         let mut resolved = BTreeMap::new();
         let mut skipped = Vec::new();
         let mut census = FrameCensus::default();
+        let live: BTreeSet<_> = objects.iter().map(|view| view.object).collect();
+        self.object_views
+            .retain(|identity, _| live.contains(identity));
+        self.object_white
+            .retain(|identity, _| live.contains(identity));
+        let mut prepared_objects = 0;
         for view in objects {
-            match self.place(view, content, &mut census) {
-                Ok(Some(object)) => {
-                    resolved.insert(view.object, object);
+            let changed_texture = view
+                .slots
+                .iter()
+                .any(|slot| changes.textures.contains(&slot.texture));
+            let reusable = !changed_texture
+                && self.object_views.get(&view.object) == Some(view)
+                && self.placed.contains_key(&view.object);
+            if reusable {
+                let (_, object) = self.placed[&view.object];
+                census.drawn(self.object_white[&view.object]);
+                census.slots_not_drawn(view.slots.len().saturating_sub(1));
+                resolved.insert(view.object, object);
+            } else {
+                prepared_objects += 1;
+                match self.place(view, content, &mut census) {
+                    Ok(Some(object)) => {
+                        resolved.insert(view.object, object);
+                    }
+                    Ok(None) => {}
+                    Err(reason) => skipped.push(Skipped {
+                        object: view.object,
+                        reason,
+                    }),
                 }
-                Ok(None) => {}
-                Err(reason) => skipped.push(Skipped {
-                    object: view.object,
-                    reason,
-                }),
+            }
+            if self.object_views.get(&view.object) != Some(view) {
+                self.object_views.insert(view.object, view.clone());
             }
         }
         self.census.end_frame(census);
@@ -230,6 +261,7 @@ impl SceneTables {
             replaced_meshes: self.replaced_meshes(content),
             edits: self.diff(&resolved),
             skipped,
+            prepared_objects,
         }
     }
 
@@ -305,6 +337,7 @@ impl SceneTables {
         });
         let tint = SceneTint::new(tint).map_err(|error| error.to_string())?;
         census.drawn(white);
+        self.object_white.insert(view.object, white);
         census.slots_not_drawn(view.slots.len().saturating_sub(1));
         Ok(Some(
             SceneObject::new(

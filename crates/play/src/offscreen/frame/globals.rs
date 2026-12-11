@@ -40,9 +40,9 @@ impl GlobalCache {
         textures: &mut Textures<'_>,
     ) -> (ReflectionCube, bool) {
         let rebuild = self.entry.as_ref().is_none_or(|held| {
-            held.global != snapshot.global
-                || held.environment != snapshot.environment
-                || held.lights != snapshot.lights
+            held.global != *snapshot.global
+                || held.environment != *snapshot.environment
+                || held.lights != *snapshot.lights
                 || held.supplied != settings.supplied
                 || !revisions(snapshot, available).eq(held.textures.iter().copied())
         });
@@ -86,9 +86,9 @@ impl Initial {
             .as_ref()
             .map_or_else(Vec::new, |global| global.keywords.clone());
         Self {
-            global: snapshot.global.clone(),
-            environment: snapshot.environment.clone(),
-            lights: snapshot.lights.clone(),
+            global: (*snapshot.global).clone(),
+            environment: (*snapshot.environment).clone(),
+            lights: (*snapshot.lights).clone(),
             supplied: settings.supplied.clone(),
             textures: revisions(snapshot, available).collect(),
             state: Arc::new(GlobalState { values, keywords }),

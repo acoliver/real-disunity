@@ -154,39 +154,16 @@ pub(crate) fn call(
     output: *mut DisunityAdvance,
     f: impl FnOnce(&mut Session) -> Result<Advance, crate::errors::AbiError>,
 ) -> DisunityResult {
-    dispatch(world, output, f, false)
-}
-
-fn schedule(
-    world: u64,
-    output: *mut DisunityAdvance,
-    f: impl FnOnce(&mut Session) -> Result<Advance, crate::errors::AbiError>,
-) -> DisunityResult {
-    dispatch(world, output, f, true)
-}
-
-fn dispatch(
-    world: u64,
-    output: *mut DisunityAdvance,
-    f: impl FnOnce(&mut Session) -> Result<Advance, crate::errors::AbiError>,
-    clean: bool,
-) -> DisunityResult {
     if output.is_null() {
         return DisunityResult::invalid_argument();
     }
     let result = {
         let mut store = lock_store();
-        let session = if clean {
-            store.session_storage_mut(world)
-        } else {
-            store.session_mut(world)
-        };
-        session.and_then(|session| {
+        store.session_mut(world).and_then(|session| {
             let result = finish_dispatch(session, f);
-            if result.is_err()
-                && let Some(stamp) = &mut session.prepared_stamp
-            {
-                stamp.dirty = true;
+            // A failed dispatch can leave the world half changed without feed rows.
+            if result.is_err() {
+                session.prepared_stamp = None;
             }
             result
         })
@@ -315,7 +292,7 @@ pub unsafe extern "C" fn disunity_world_advance(
     denominator: u64,
     output: *mut DisunityAdvance,
 ) -> DisunityResult {
-    schedule(world, output, |session| {
+    call(world, output, |session| {
         let elapsed =
             TimeSpan::new(numerator, denominator).map_err(crate::errors::AbiError::from)?;
         crate::commands::flush(session)?;
@@ -377,7 +354,7 @@ pub unsafe extern "C" fn disunity_world_resume(
             message: message[..end].to_owned(),
         })
     };
-    schedule(world, output, |session| {
+    call(world, output, |session| {
         let native_ticket = *session
             .dispatch
             .tickets

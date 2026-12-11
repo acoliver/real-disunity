@@ -10,7 +10,6 @@ struct Draw { place: vec4<f32> }
 @group(0) @binding(0) var<uniform> material: Material;
 @group(0) @binding(1) var<uniform> draw: Draw;
 @group(0) @binding(2) var albedo: texture_2d<f32>;
-@group(0) @binding(3) var albedo_sampler: sampler;
 struct VOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32> }
 @vertex fn vs_main(@location(0) position: vec3<f32>, @location(1) uv: vec2<f32>) -> VOut {
     var out: VOut;
@@ -37,9 +36,26 @@ struct VOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>
     return textureLoad(albedo, base_texel, 0) * material.tint;
 }";
 
+/// `_Tint`, `_Place` and the albedo texture with no sampler: the fixture's texture passes read
+/// exact texels with `textureLoad`, so their modules bind the texture and no sampler, and every
+/// declared parameter must be in the module's binding table.
+fn texel_load_parameters() -> worldrunner_unity_serialized::shader_parameters::VariantParameters {
+    use worldrunner_unity_serialized::shader_parameters::ResourceKind;
+    let mut parameters = worldrunner_render_program::unity::synthetic::shaders::albedo_parameters();
+    parameters
+        .bindings
+        .retain(|binding| !matches!(binding.kind, ResourceKind::Sampler { .. }));
+    for binding in &mut parameters.bindings {
+        if let ResourceKind::Texture { sampler, .. } = &mut binding.kind {
+            *sampler = None;
+        }
+    }
+    parameters
+}
+
 fn terrain_mip_shader() -> worldrunner_render_program::unity::synthetic::SyntheticShader {
     use worldrunner_render_program::unity::synthetic::shaders::{
-        POSITION_AND_UV, albedo_parameters, no_cull, variant,
+        POSITION_AND_UV, no_cull, tint_parameters, variant,
     };
     use worldrunner_render_program::unity::synthetic::{PassSpec, shader};
 
@@ -51,7 +67,12 @@ fn terrain_mip_shader() -> worldrunner_render_program::unity::synthetic::Synthet
         "fs_lod1_second",
     ]
     .map(|entry| {
-        let mut program = variant(&[], TERRAIN_MIP_SHADER, entry, albedo_parameters());
+        let parameters = if entry == "fs_pattern" {
+            tint_parameters()
+        } else {
+            texel_load_parameters()
+        };
+        let mut program = variant(&[], TERRAIN_MIP_SHADER, entry, parameters);
         program.channels = POSITION_AND_UV.to_vec();
         PassSpec {
             tags: vec![("LIGHTMODE", "Alpha")],

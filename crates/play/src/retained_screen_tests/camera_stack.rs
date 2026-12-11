@@ -84,7 +84,7 @@ fn terrain_mip_fixture(file: &str) -> (tempfile::TempDir, PathBuf) {
 
 fn run_terrain_mip_fixture(file: &str) -> (Vec<Capture>, Observation) {
     let (stage, request) = terrain_mip_fixture(file);
-    run_stack_fixture(stage, request, false)
+    run_stack_fixture(stage, request, false, &[0])
 }
 
 #[test]
@@ -429,25 +429,27 @@ fn assert_pixels(capture: &Capture, marker: [u8; 3]) {
 
 fn run_stack(resize: bool) -> (Vec<Capture>, Observation) {
     let (stage, request) = camera_fixture(false);
-    run_stack_fixture(stage, request, resize)
+    run_stack_fixture(stage, request, resize, &[0, 1, 2, 3, 4])
 }
 
 fn run_stack_fixture(
     stage: tempfile::TempDir,
     request: PathBuf,
     resize: bool,
+    frames: &[u64],
 ) -> (Vec<Capture>, Observation) {
-    let mut settings = window(&[0, 1, 2, 3, 4]);
-    settings.max_frames = Some(5);
+    let last = *frames.last().unwrap();
+    let mut settings = window(frames);
+    settings.max_frames = Some(last + 1);
     let data = stage.path().join("player-data");
     std::fs::create_dir(&data).unwrap();
     std::fs::rename(stage.path().join("Resources"), data.join("Resources")).unwrap();
     let (viewer, mut driver, (gpu, authority)) = start_prepared_fixture(request, &data, &settings);
-    driver.terminal_frame = Some(4);
+    driver.terminal_frame = Some(last);
     let observation = observe(|| {
         let mut run = viewer.windowless(&mut driver, Some(gpu)).unwrap();
         let deadline = Instant::now() + Duration::from_mins(1);
-        for frame in 0..5 {
+        for frame in 0..=last {
             let before = authority.submitted_serial();
             while !run.frame().unwrap() {
                 assert!(Instant::now() < deadline, "frame {frame} was not submitted");
@@ -493,10 +495,13 @@ fn run_stack_fixture(
         .pop()
         .unwrap()
         .terminal;
-    assert_eq!(terminal.frame, 4);
+    assert_eq!(terminal.frame, last);
     assert_eq!(observation.captures.len(), captures.len());
     assert!(
-        observation.captures[4]
+        observation
+            .captures
+            .last()
+            .unwrap()
             .ticket
             .same_callback_owner(&terminal.ticket)
     );

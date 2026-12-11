@@ -1,5 +1,9 @@
 //! Complete prepared observations from the same loaded engine image as C#.
-use crate::{DisunityHost, HostError, native};
+mod base;
+
+use crate::{DisunityHost, HostError, gpu_flush::symbol, native};
+use base::finish_export;
+pub use base::{PresentationBase, PresentationExport};
 use worldrunner_camera::{
     CameraLens, CameraPose, CameraState, ViewConvention, ViewHandedness, Viewport, resolve,
 };
@@ -15,6 +19,15 @@ pub(crate) type Prepare = unsafe extern "C" fn(
     u64,
     *mut native::DisunityPresentation,
 ) -> native::DisunityResult;
+
+pub(crate) type PrepareFromBase = unsafe extern "C" fn(
+    u64,
+    *mut native::DisunityPrepareFromBase,
+    *mut native::DisunityPresentation,
+) -> native::DisunityResult;
+
+pub(crate) type QuadRead =
+    unsafe extern "C" fn(u64, u32, *mut native::DisunityQuad) -> native::DisunityResult;
 
 pub(crate) fn prepare_frame(
     prepare: Prepare,
@@ -36,29 +49,79 @@ impl DisunityHost {
         next_texture: u64,
     ) -> Result<WorldRenderPlan, HostError> {
         let world = self.world.ok_or(HostError::NoWorld)?;
-        type Quad =
-            unsafe extern "C" fn(u64, u32, *mut native::DisunityQuad) -> native::DisunityResult;
-        // All symbols and generated records belong to the image retained by this host.
-        let prepare: Prepare = unsafe {
-            *self
-                ._library
-                .get(b"disunity_presentation_prepare\0")
-                .map_err(|_| HostError::MissingSymbol("disunity_presentation_prepare".into()))?
-        };
-        let quad: Quad = unsafe {
-            *self
-                ._library
-                .get(b"disunity_presentation_quad\0")
-                .map_err(|_| HostError::MissingSymbol("disunity_presentation_quad".into()))?
-        };
-        let coverage: Coverage = unsafe {
-            *self
-                ._library
-                .get(b"disunity_presentation_coverage\0")
-                .map_err(|_| HostError::MissingSymbol("disunity_presentation_coverage".into()))?
-        };
+        let prepare: Prepare = symbol(&self._library, b"disunity_presentation_prepare\0")?;
         let header = prepare_frame(prepare, world, viewport, next_texture, |r| self.check(r))?;
         self.last_mesh_objects = header.mesh_objects;
+        self.read_plan(world, header)
+    }
+
+    /// Prepares one frame against the caller's retained [`PresentationBase`]: the native image
+    /// answers Full, Changed or Same for that exact observation. Same reuses the base's plan
+    /// `Arc` without reading a single native row; Changed and Full copy the authoritative frame
+    /// exactly once and retain the native token. The host keeps no shadow cache; the caller
+    /// alone retains the returned base once its viewer accepts the update.
+    pub fn export_presentation_from_base(
+        &mut self,
+        viewport: [u32; 2],
+        glyph_floor: u64,
+        base: Option<&PresentationBase>,
+    ) -> Result<PresentationExport, HostError> {
+        let world = self.world.ok_or(HostError::NoWorld)?;
+        let (request, header) = self.request_from_base(world, viewport, glyph_floor, base)?;
+        let scope = base::ExportScope {
+            world,
+            viewport,
+            glyph_floor,
+        };
+        let prepared = base::NativePrepared {
+            status: request.status,
+            token: request.token,
+        };
+        let exported = finish_export(scope, prepared, base, || self.read_plan(world, header))?;
+        self.last_mesh_objects = header.mesh_objects;
+        Ok(exported)
+    }
+
+    /// Asks the native image to prepare one frame against the caller's base and returns the
+    /// filled request and the new frame header. All symbols and generated records belong to
+    /// the image retained by this host.
+    fn request_from_base(
+        &self,
+        world: u64,
+        viewport: [u32; 2],
+        glyph_floor: u64,
+        base: Option<&PresentationBase>,
+    ) -> Result<
+        (
+            native::DisunityPrepareFromBase,
+            native::DisunityPresentation,
+        ),
+        HostError,
+    > {
+        let prepare: PrepareFromBase =
+            symbol(&self._library, b"disunity_presentation_prepare_from_base\0")?;
+        let mut request = native::DisunityPrepareFromBase {
+            revision: base::BASE_REVISION,
+            viewport_width: viewport[0],
+            viewport_height: viewport[1],
+            glyph_floor,
+            token: base.map_or(0, PresentationBase::token),
+            status: 0,
+        };
+        let mut header = native::DisunityPresentation::default();
+        self.check(unsafe { prepare(world, &mut request, &mut header) })?;
+        Ok((request, header))
+    }
+
+    /// The one decode the legacy and from-base paths share: camera from the header, then every
+    /// quad and coverage row copied out of the prepared frame exactly once.
+    fn read_plan(
+        &self,
+        world: u64,
+        header: native::DisunityPresentation,
+    ) -> Result<WorldRenderPlan, HostError> {
+        let quad: QuadRead = symbol(&self._library, b"disunity_presentation_quad\0")?;
+        let coverage: Coverage = symbol(&self._library, b"disunity_presentation_coverage\0")?;
         let state = (header.present == 1)
             .then(|| camera_state(header))
             .transpose()?;
@@ -183,6 +246,10 @@ pub(crate) fn read_coverage(
     }
     Ok(textures)
 }
+
+#[cfg(test)]
+#[path = "presentation/base_tests.rs"]
+mod base_tests;
 
 #[cfg(test)]
 mod tests {

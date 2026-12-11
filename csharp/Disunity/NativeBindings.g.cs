@@ -556,6 +556,13 @@ namespace Disunity.Native
         [DllImport(__DllName, EntryPoint = "disunity_presentation_prepare", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_presentation_prepare(ulong world, uint width, uint height, ulong next_texture, DisunityPresentation* output);
         /// <summary>
+        ///  Returns the complete current frame when the supplied base cannot be reused.
+        ///  # Safety
+        ///  `request` and `output` are writable records.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_presentation_prepare_from_base", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_presentation_prepare_from_base(ulong world, DisunityPrepareFromBase* request, DisunityPresentation* output);
+        /// <summary>
         ///  # Safety
         ///  Output is writable for one quad. Index addresses the last prepared frame.
         /// </summary>
@@ -734,11 +741,5 @@ namespace Disunity.Native
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_gameobject_set_active", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_gameobject_set_active(ulong world, ulong @object, uint active, DisunityAdvance* output);
-        /// <summary>
-        ///  # Safety
-        ///  `output` is writable for one flag.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_script_enabled", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_script_enabled(ulong world, ulong identity, uint* output);
     }
 }

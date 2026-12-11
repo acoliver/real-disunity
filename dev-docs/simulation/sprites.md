@@ -14,8 +14,23 @@ Managed applications create immutable descriptors with `DisunityHost.CreateSprit
 
 Mixed hosts call `DisunityHost::export_presentation(viewport, next_texture)` on the same loaded native image. Pass the first unused texture identity above the application's texture table. The engine extracts active sprites, tiles, the selected camera and clear, and Canvas/Text glyphs using that world's own FontBook. Generated bounded copy-outs carry immutable quad observations and linear RGBA coverage. `WorldSceneContribution::new` combines these observations with application texture bytes before ordinary scene preparation. A prepared native frame is replaced by the next extraction and released on world unload. The narrower `export_sprites` API remains available for callers that only need renderer descriptors and matrices.
 
+Call `DisunityHost::export_presentation_from_base` with the last
+`PresentationBase` the viewer accepted, or with `None` for a full export. Keep
+the base returned with `Same`, `Changed` or `Full` only after the viewer accepts
+the corresponding update. If the viewer rejects it, keep the previously
+accepted base. The native token is opaque and applies to one world, viewport
+and glyph texture floor.
+
+`Same` shares the exact plan allocation and skips quad and coverage copy-out.
+`Changed` and `Full` both return a complete plan. `Changed` identifies a
+compatible base with intervening feed changes; `Full` is also used when reuse
+cannot be verified. Mutable world access conservatively prevents `Same`, even
+when the typed feed is quiet. For example, mesh slot extraction also validates
+its cache against a separate material epoch. A repeated read and a read after
+advancing the world therefore have different reuse rules.
+
 Retained managed hosts read `DisunityHost::ui_presentation()` after
-`export_presentation`. Both read the same prepared frame. The UI copy-out uses
+either export call to observe the same prepared frame. The UI copy-out uses
 `DisunityQuad` for pixel corners, image identity, canvas sorting layer and order;
 `DisunityUiDraw` carries graphic/text kind, hierarchy preorder and lower-left
 pixel clip x/y/width/height. Text draws reference the separate R8 coverage table.

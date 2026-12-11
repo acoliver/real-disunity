@@ -1,7 +1,7 @@
 //! Bounded copy-out of native renderer state and its full world matrices.
 use crate::{
     DisunityResult,
-    callbacks::mutate,
+    callbacks::{mutate, read},
     sprites::{DisunitySprite, encode},
 };
 use worldrunner_world_simulation::ComponentDesc;
@@ -114,6 +114,28 @@ pub struct DisunityPresentation {
     pub a: f64,
 }
 #[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DisunityPrepareFromBase {
+    pub revision: u32,
+    pub viewport_width: u32,
+    pub viewport_height: u32,
+    pub glyph_floor: u64,
+    pub token: u64,
+    pub status: u32,
+}
+
+pub(crate) struct PreparedStamp {
+    pub(crate) world: u64,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) glyph_floor: u64,
+    pub(crate) token: u64,
+    pub(crate) cursor: worldrunner_world_simulation::FeedCursor,
+    pub(crate) header: DisunityPresentation,
+    pub(crate) dirty: bool,
+}
+
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DisunityQuad {
     pub texture: u64,
@@ -168,41 +190,159 @@ pub unsafe extern "C" fn disunity_presentation_prepare(
         return DisunityResult::invalid_argument();
     }
     mutate(world, |s| {
-        use worldrunner_world_simulation::{
-            presentation::{
-                extraction::append_ui_from,
-                frame::{PresentationFrame, extract_frame},
-            },
-            ui::append_graphics,
-        };
-
-        let PresentationFrame {
-            mut plan,
-            ui,
-            mesh_objects,
-            lights,
-            render_shadows,
-        } = extract_frame(&mut s.native, &s.fonts, [width, height])
-            .map_err(crate::errors::AbiError::from)?;
-        // Graphics go in first, so the engine's own text of the same sorting key draws over them.
-        append_graphics(&mut plan, &ui.graphics)
-            .map_err(|e| crate::errors::AbiError::from(e.to_string()))?;
-        let next =
-            next_glyph_texture(&plan.quads, next_texture).ok_or("texture identity exhausted")?;
-        append_ui_from(&mut plan, &ui.plan, next)
-            .map_err(|e| crate::errors::AbiError::from(e.to_string()))?;
-        let header = presentation_header(&plan, mesh_objects.len(), [width, height])?;
-        s.presentation = Some(plan);
-        s.ui_presentation = Some(ui.presentation.clone());
-        s.mesh_objects = mesh_objects;
-        s.lights = lights;
-        s.render_shadows = render_shadows;
-        unsafe {
-            *output = header;
-        }
+        let header = extract_prepared(s, width, height, next_texture)?;
+        s.prepared_stamp = None;
+        unsafe { *output = header };
         Ok(())
     })
 }
+
+static NEXT_PREPARED_TOKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn extract_prepared(
+    s: &mut crate::store::Session,
+    width: u32,
+    height: u32,
+    glyph_floor: u64,
+) -> Result<DisunityPresentation, crate::errors::AbiError> {
+    use worldrunner_world_simulation::{
+        presentation::{
+            extraction::append_ui_from,
+            frame::{PresentationFrame, extract_frame},
+        },
+        ui::append_graphics,
+    };
+    let PresentationFrame {
+        mut plan,
+        ui,
+        mesh_objects,
+        lights,
+        render_shadows,
+    } = extract_frame(&mut s.native, &s.fonts, [width, height])
+        .map_err(crate::errors::AbiError::from)?;
+    append_graphics(&mut plan, &ui.graphics)
+        .map_err(|e| crate::errors::AbiError::from(e.to_string()))?;
+    let next = next_glyph_texture(&plan.quads, glyph_floor).ok_or("texture identity exhausted")?;
+    append_ui_from(&mut plan, &ui.plan, next)
+        .map_err(|e| crate::errors::AbiError::from(e.to_string()))?;
+    let header = presentation_header(&plan, mesh_objects.len(), [width, height])?;
+    s.presentation = Some(plan);
+    s.ui_presentation = Some(ui.presentation.clone());
+    s.mesh_objects = mesh_objects;
+    s.lights = lights;
+    s.render_shadows = render_shadows;
+    Ok(header)
+}
+/// Returns the complete current frame when the supplied base cannot be reused.
+/// # Safety
+/// `request` and `output` are writable records.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn disunity_presentation_prepare_from_base(
+    world: u64,
+    request: *mut DisunityPrepareFromBase,
+    output: *mut DisunityPresentation,
+) -> DisunityResult {
+    if request.is_null() || output.is_null() {
+        return DisunityResult::invalid_argument();
+    }
+    let mut input = unsafe { *request };
+    if input.revision != 1 {
+        return DisunityResult::invalid_argument();
+    }
+    let result = {
+        let mut store = crate::lock_store();
+        prepare_from_base(&mut store, world, &mut input, output)
+    };
+    match result {
+        Ok(()) => {
+            unsafe { *request = input };
+            DisunityResult::ok()
+        }
+        Err(error) => crate::abi::translate_error(Some(world), &error),
+    }
+}
+
+fn prepare_from_base(
+    store: &mut crate::store::Store,
+    world: u64,
+    request: &mut DisunityPrepareFromBase,
+    output: *mut DisunityPresentation,
+) -> Result<(), crate::errors::AbiError> {
+    use worldrunner_world_simulation::{ChangeChannels, FeedChanges};
+    let session = store.session(world)?;
+    let in_flight = session
+        .dispatch
+        .tickets
+        .values()
+        .any(|ticket| session.native.callback_pending(*ticket));
+    let stamp = session.prepared_stamp.as_ref();
+    let scope = |stamp: &PreparedStamp| {
+        stamp.world == world
+            && stamp.width == request.viewport_width
+            && stamp.height == request.viewport_height
+            && stamp.glyph_floor == request.glyph_floor
+            && stamp.token == request.token
+    };
+    let changes = stamp.filter(|s| scope(s)).map(|s| {
+        session
+            .native
+            .feed_changes_since(s.cursor, ChangeChannels::ALL)
+    });
+    let unchanged =
+        matches!(changes, Some(FeedChanges::Changes { ref batch, .. }) if batch.is_empty());
+    if let Some(stamp) = stamp.filter(|s| scope(s))
+        && !stamp.dirty
+        && !in_flight
+        && unchanged
+    {
+        request.status = 1;
+        unsafe { *output = stamp.header };
+        return Ok(());
+    }
+    let changed =
+        matches!(changes, Some(FeedChanges::Changes { ref batch, .. }) if !batch.is_empty());
+    let status = if changed { 2 } else { 0 };
+    let next = NEXT_PREPARED_TOKEN
+        .fetch_update(
+            std::sync::atomic::Ordering::Relaxed,
+            std::sync::atomic::Ordering::Relaxed,
+            |token| token.checked_add(1),
+        )
+        .map_err(|_| "prepared token exhausted")?;
+    let session = store.session_mut(world)?;
+    let header = extract_prepared(
+        session,
+        request.viewport_width,
+        request.viewport_height,
+        request.glyph_floor,
+    )?;
+    commit_prepared(session, world, request, next, header, in_flight);
+    request.status = status;
+    unsafe { *output = header };
+    Ok(())
+}
+
+fn commit_prepared(
+    session: &mut crate::store::Session,
+    world: u64,
+    request: &mut DisunityPrepareFromBase,
+    token: u64,
+    header: DisunityPresentation,
+    in_flight: bool,
+) {
+    session.prepared_stamp = Some(PreparedStamp {
+        world,
+        width: request.viewport_width,
+        height: request.viewport_height,
+        glyph_floor: request.glyph_floor,
+        token,
+        cursor: session.native.feed_cursor(),
+        header,
+        dirty: in_flight,
+    });
+    request.token = token;
+}
+
 /// The header of a prepared frame: its size, counts, clear colour and presented camera.
 fn presentation_header(
     plan: &worldrunner_world_simulation::presentation::extraction::WorldRenderPlan,
@@ -283,7 +423,7 @@ pub unsafe extern "C" fn disunity_presentation_quad(
     if output.is_null() {
         return DisunityResult::invalid_argument();
     }
-    mutate(world, |s| {
+    read(world, |s| {
         let q = s
             .presentation
             .as_ref()
@@ -337,7 +477,7 @@ pub unsafe extern "C" fn disunity_presentation_coverage(
     if output.is_null() || (capacity != 0 && bytes.is_null()) {
         return DisunityResult::invalid_argument();
     }
-    mutate(world, |s| {
+    read(world, |s| {
         let (identity, texture) = s
             .presentation
             .as_ref()
@@ -405,7 +545,7 @@ pub unsafe extern "C" fn disunity_presentation_mesh_object(
     if output.is_null() || matrix.is_null() || (capacity != 0 && slots.is_null()) {
         return DisunityResult::invalid_argument();
     }
-    mutate(world, |s| {
+    read(world, |s| {
         let found = s
             .mesh_objects
             .get(index as usize)

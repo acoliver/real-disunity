@@ -271,6 +271,16 @@ pub struct DisunityPresentation {
     pub a: f64,
 }
 #[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DisunityPrepareFromBase {
+    pub revision: u32,
+    pub viewport_width: u32,
+    pub viewport_height: u32,
+    pub glyph_floor: u64,
+    pub token: u64,
+    pub status: u32,
+}
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DisunityQuad {
     pub texture: u64,
@@ -626,25 +636,6 @@ pub struct DisunityMeshSubMesh {
     pub slot: u32,
     pub first_index: u32,
     pub index_count: u32,
-}
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct DisunityMeshChannelsInfo {
-    pub identity: u64,
-    /// The generation of the fixed mesh the channels were stored for, or one more than the held
-    /// channels' when they are stored again without the fixed mesh changing.
-    pub generation: u64,
-    /// Zero when a read names an identity with no stored channels.
-    pub present: u32,
-    /// Nonzero when the stored generation is newer than the one the read passed.
-    pub changed: u32,
-    /// Nonzero when the read copied the buffers.
-    pub copied: u32,
-    pub vertex_count: u32,
-    pub channel_count: u32,
-    pub float_count: u32,
-    pub index_count: u32,
-    pub range_count: u32,
 }
 /// The revision of an ABI surface: the 32-bit FNV-1a hash of its text. Native and managed
 /// consumers hash the same `abi/surface.g.txt`, so none of them stores the number.

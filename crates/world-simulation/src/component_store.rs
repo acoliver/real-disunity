@@ -12,9 +12,9 @@ use std::collections::BTreeMap;
 #[derive(Clone)]
 pub(crate) struct ComponentStore {
     arena: Arena<ComponentSnapshot>,
-    /// How many stored components are cameras. Every insert, replace and removal maintains it,
-    /// so "no cameras exist" costs one comparison instead of a full store scan.
-    cameras: usize,
+    /// The stored components that are cameras. Every insert, replace and removal maintains it,
+    /// so camera questions visit the few cameras instead of scanning the whole store.
+    cameras: std::collections::BTreeSet<Identity>,
     #[cfg(feature = "ui")]
     // Component identity preserves arena slot order and distinguishes pending retirements.
     material_renderers: BTreeMap<MaterialId, BTreeMap<ComponentHandle, ObjectHandle>>,
@@ -24,7 +24,7 @@ impl ComponentStore {
     pub(crate) fn new(limit: u32) -> Self {
         Self {
             arena: Arena::new(limit, LimitKind::Components),
-            cameras: 0,
+            cameras: std::collections::BTreeSet::new(),
             #[cfg(feature = "ui")]
             material_renderers: BTreeMap::new(),
         }
@@ -39,7 +39,9 @@ impl ComponentStore {
         if let Some(material) = world_material(&value.desc) {
             self.bind_renderer(material, value.handle, value.object);
         }
-        self.cameras += usize::from(is_camera(&value.desc));
+        if is_camera(&value.desc) {
+            self.cameras.insert(id);
+        }
         self.arena.insert(id, value);
     }
 
@@ -58,9 +60,9 @@ impl ComponentStore {
         self.arena.check_additional(count)
     }
 
-    /// Whether any stored component is a camera.
-    pub(crate) fn has_camera(&self) -> bool {
-        self.cameras != 0
+    /// The identities of the stored cameras.
+    pub(crate) fn camera_ids(&self) -> impl Iterator<Item = Identity> + '_ {
+        self.cameras.iter().copied()
     }
 
     pub(crate) fn replace_desc(
@@ -72,11 +74,15 @@ impl ComponentStore {
         let was_camera = is_camera(&slot.desc);
         let previous = std::mem::replace(&mut slot.desc, desc.clone());
         let now_camera = is_camera(desc);
-        self.cameras = match (was_camera, now_camera) {
-            (true, true) | (false, false) => self.cameras,
-            (false, true) => self.cameras + 1,
-            (true, false) => self.cameras - 1,
-        };
+        match (was_camera, now_camera) {
+            (false, true) => {
+                self.cameras.insert(id);
+            }
+            (true, false) => {
+                self.cameras.remove(&id);
+            }
+            _ => {}
+        }
         #[cfg(feature = "ui")]
         {
             let (handle, owner) = (slot.handle, slot.object);
@@ -96,21 +102,15 @@ impl ComponentStore {
     pub(crate) fn remove(&mut self, id: Identity) {
         #[cfg(feature = "ui")]
         self.unbind_stored_renderer(id);
-        self.cameras -= usize::from(self.stored_is_camera(id));
+        self.cameras.remove(&id);
         self.arena.remove(id);
     }
 
     pub(crate) fn unwind_insert(&mut self, id: Identity) {
         #[cfg(feature = "ui")]
         self.unbind_stored_renderer(id);
-        self.cameras -= usize::from(self.stored_is_camera(id));
+        self.cameras.remove(&id);
         self.arena.unwind_insert(id);
-    }
-
-    fn stored_is_camera(&self, id: Identity) -> bool {
-        self.arena
-            .get(id)
-            .is_some_and(|component| is_camera(&component.desc))
     }
 
     #[cfg(feature = "ui")]
@@ -215,18 +215,18 @@ mod tests {
             slot: 0,
             generation: 1,
         };
-        assert!(!store.has_camera());
+        assert!(store.camera_ids().next().is_none());
         store.insert(id, snapshot(camera()));
-        assert!(store.has_camera());
+        assert!(store.camera_ids().next().is_some());
         store.replace_desc(id, &light()).unwrap();
         assert!(
-            !store.has_camera(),
+            store.camera_ids().next().is_none(),
             "a camera replaced by a light leaves the count"
         );
         store.insert(id, snapshot(camera()));
-        assert!(store.has_camera());
+        assert!(store.camera_ids().next().is_some());
         store.remove(id);
-        assert!(!store.has_camera());
+        assert!(store.camera_ids().next().is_none());
     }
 
     #[test]
@@ -238,10 +238,10 @@ mod tests {
             generation: 1,
         };
         store.insert(id, snapshot(camera()));
-        assert!(store.has_camera());
+        assert!(store.camera_ids().next().is_some());
         store.unwind_insert(id);
         assert!(
-            !store.has_camera(),
+            store.camera_ids().next().is_none(),
             "unwinding an insert leaves no camera counted"
         );
     }

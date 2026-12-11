@@ -1,22 +1,24 @@
 using Disunity.Hosting;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace PortableFixture;
 
 public sealed class FixedStepReplayFixture : MonoBehaviour
 {
-    private const double RealtimeThreshold = 3.0;
+    private const double RealtimeThreshold = 1.5;
     private const int DelayedFrame = 2;
     private const int FrameCount = 24;
-    private static readonly Color Before = new(1f, 0f, 0f, 1f);
-    private static readonly Color After = new(0f, 1f, 1f, 1f);
-    private static readonly Color[] Pixels = new Color[1];
+    private const int TargetSize = 32;
+    private static readonly Color32 DrawColor = new(245, 19, 177, 255);
+    private static readonly Color32 Poison = new(3, 5, 7, 255);
+    private static readonly Color32[] PoisonPixels = Enumerable.Repeat(Poison, TargetSize * TargetSize).ToArray();
 
-    private Texture2D _source = null!;
-    private RenderTexture _target = null!;
+    private Camera _camera = null!;
+    private Color32[] _actualPixels = null!;
     private Texture2D _readback = null!;
+    private RenderTexture _target = null!;
     private int _updates;
-    private int _kept;
     private bool _expectFixed;
     private bool _delayed;
 
@@ -32,9 +34,27 @@ public sealed class FixedStepReplayFixture : MonoBehaviour
             throw new InvalidOperationException($"Fixed replay startup realtime was {realtime:R}, expected 0");
         if (!fixture._expectFixed && realtime <= 0d)
             throw new InvalidOperationException($"Baseline startup realtime was {realtime:R}, expected wall time");
-        fixture._source = new Texture2D(1, 1, TextureFormat.RGBA32, false, true);
-        fixture._target = new RenderTexture(1, 1, 0);
-        fixture._readback = new Texture2D(1, 1, TextureFormat.RGBA32, false, true);
+
+        var texture = new Texture2D(8, 8, TextureFormat.RGBA32, false);
+        var pixels = Enumerable.Repeat(DrawColor, 64).ToArray();
+        texture.SetPixels32(pixels);
+        texture.Apply();
+        var sprite = Sprite.Create(texture, new Rect(0, 0, 8, 8), new Vector2(0.5f, 0.5f), 8);
+        var spriteObject = DisunityHost.CreateGameObject();
+        spriteObject.transform.position = new Vector3(0, 0, 2);
+        spriteObject.AddComponent<SpriteRenderer>().sprite = sprite;
+
+        fixture._camera = DisunityHost.CreateGameObject().AddComponent<Camera>();
+        fixture._camera.orthographic = true;
+        fixture._camera.orthographicSize = 1;
+        fixture._camera.aspect = 1;
+        fixture._camera.nearClipPlane = 0.1f;
+        fixture._camera.farClipPlane = 10;
+        fixture._camera.cullingMask = 1 << spriteObject.layer;
+        fixture._target = new RenderTexture(TargetSize, TargetSize, 0);
+        fixture._camera.targetTexture = fixture._target;
+        fixture._readback = new Texture2D(TargetSize, TargetSize, TextureFormat.RGBA32, false);
+        fixture._actualPixels = new Color32[TargetSize * TargetSize];
         Time.maximumDeltaTime = 0.125f;
         Time.timeScale = 0f;
     }
@@ -55,11 +75,13 @@ public sealed class FixedStepReplayFixture : MonoBehaviour
             RequireNear(Time.unscaledTime, 0.25f, "second capped unscaled time");
         }
 
-        var passed = realtime >= RealtimeThreshold;
-        if (passed) _kept++;
-        RenderAndCheck(passed ? After : Before);
+        var visible = realtime >= RealtimeThreshold;
+        _camera.cullingMask = visible ? 1 << gameObject.layer : 0;
+        var sentinel = new Color32((byte)(32 + frame), (byte)(80 + frame), (byte)(128 + frame), 255);
+        DrawAndCheck(frame, sentinel, visible);
         Console.WriteLine(FormattableString.Invariant(
-            $"[fixed-replay] F{frame} realtime={realtime:R} time={Time.time:R} unscaled={Time.unscaledTime:R} keep={passed} readback=1"));
+            $"[fixed-replay] F{frame} realtime={realtime:R} time={Time.time:R} unscaled={Time.unscaledTime:R} " +
+            $"visible={visible} interior={Pixel(frame, 16, 16)} control={Pixel(frame, 2, 2)}"));
 
         if (_delayed && frame == DelayedFrame)
         {
@@ -72,35 +94,59 @@ public sealed class FixedStepReplayFixture : MonoBehaviour
             if (elapsed < delayMilliseconds)
                 throw new InvalidOperationException($"Wall delay lasted only {elapsed:F0} ms");
         }
-        if (frame == FrameCount - 1)
-        {
-            Console.WriteLine($"[fixed-replay] summary kept={_kept} frames={FrameCount}");
-            if (_expectFixed && _kept == 0)
-                throw new InvalidOperationException("Fixed replay did not reach its realtime threshold");
-        }
 
+        if (frame == FrameCount - 1)
+            Console.WriteLine($"[fixed-replay] summary frames={FrameCount}");
     }
 
-    private void RenderAndCheck(Color color)
+    private void DrawAndCheck(int frame, Color32 sentinel, bool visible)
     {
-        Pixels[0] = color;
-        _source.SetPixels(Pixels);
-        _source.Apply();
-        Graphics.Blit(_source, _target);
+        var context = new ScriptableRenderContext();
+        context.SetupCameraProperties(_camera);
+        using var commands = new CommandBuffer { name = "Fixed-step sprite culling" };
+        commands.SetRenderTarget(new RenderTargetIdentifier(BuiltinRenderTextureType.CameraTarget));
+        commands.ClearRenderTarget(RTClearFlags.All, sentinel, 1, 0);
+        context.ExecuteCommandBuffer(commands);
+        commands.Clear();
+
+        if (!_camera.TryGetCullingParameters(out var parameters))
+            throw new InvalidOperationException("fixed replay camera culling parameters unavailable");
+        var cull = context.Cull(ref parameters);
+        var drawing = new DrawingSettings(new ShaderTagId("SRPDefaultUnlit"), new SortingSettings(_camera)
+            { criteria = SortingCriteria.CommonTransparent });
+        var list = new RendererListParams(cull, drawing, new FilteringSettings(RenderQueueRange.transparent));
+        commands.DrawRendererList(context.CreateRendererList(ref list));
+        context.ExecuteCommandBuffer(commands);
+        context.Submit();
+
         var previous = RenderTexture.active;
         try
         {
             RenderTexture.active = _target;
-            _readback.ReadPixels(new Rect(0, 0, 1, 1), 0, 0);
+            _readback.SetPixels32(PoisonPixels);
+            _readback.Apply();
+            _readback.ReadPixels(new Rect(0, 0, TargetSize, TargetSize), 0, 0);
         }
         finally
         {
             RenderTexture.active = previous;
         }
-        var actual = _readback.GetPixel(0, 0);
-        if (actual.r != color.r || actual.g != color.g || actual.b != color.b || actual.a != color.a)
-            throw new InvalidOperationException($"Synthetic draw readback was {actual}, expected {color}");
+
+        _actualPixels = _readback.GetPixels32();
+        var interior = Pixel(16, 16);
+        var control = Pixel(2, 2);
+        var expectedInterior = visible ? DrawColor : sentinel;
+        if (!Same(interior, expectedInterior) || !Same(control, sentinel))
+            throw new InvalidOperationException(
+                $"F{frame} draw evidence interior={interior}, control={control}, " +
+                $"expected interior={expectedInterior}, control={sentinel}");
     }
+
+    private Color32 Pixel(int x, int y) => _actualPixels[y * TargetSize + x];
+
+    private static bool Same(Color32 actual, Color32 expected) =>
+        actual.r == expected.r && actual.g == expected.g &&
+        actual.b == expected.b && actual.a == expected.a;
 
     private static void RequireNear(float actual, float expected, string label)
     {

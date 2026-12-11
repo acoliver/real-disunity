@@ -14,6 +14,7 @@ from xml.sax.saxutils import quoteattr
 FRAMES = 24
 THRESHOLD = 1.5
 DELAY_MS = 4000
+DELAY_AFTER_FRAME = 2
 DRAW_PIXEL = (255, 0, 255, 255)
 STARTUP = re.compile(r"^\[fixed-replay\] startup realtime=([0-9.eE+-]+)$", re.MULTILINE)
 UPDATE = re.compile(
@@ -61,6 +62,11 @@ def _finite(value: str, label: str) -> float:
     if not math.isfinite(result):
         raise AssertionError(f"{label} is not finite: {value}")
     return result
+
+
+def _sentinel(frame: int) -> tuple[int, int, int, int]:
+    """The cleared-target readback the fixture writes while the camera is hidden."""
+    return (32 + frame, 80 + frame, 128 + frame, 255)
 
 
 def _cumulative(block: str, pattern: re.Pattern, label: str, name: str, frame: int) -> int:
@@ -175,7 +181,7 @@ def observations(log: str, name: str, *, expect_fixed: bool = False, require_del
         visible = match.group(5) == "True"
         if visible != (realtime >= THRESHOLD):
             raise AssertionError(f"{name} F{frame}: camera visibility did not follow realtime")
-        sentinel = (32 + frame, 80 + frame, 128 + frame, 255)
+        sentinel = _sentinel(frame)
         interior = _pixel(match.group(6), f"{name} F{frame} interior")
         control = _pixel(match.group(7), f"{name} F{frame} control")
         if interior != (DRAW_PIXEL if visible else sentinel) or control != sentinel:
@@ -188,9 +194,11 @@ def observations(log: str, name: str, *, expect_fixed: bool = False, require_del
     if require_delay:
         if len(delays) != 1 or int(delays[0].group(1)) < DELAY_MS:
             raise AssertionError(f"{name}: the requested wall delay was not measured exactly once")
-        if not matches[2].end() < delays[0].start() < delays[0].end() < matches[3].start():
-            raise AssertionError(f"{name}: wall sleep did not occur between F2 and F3")
-        if not expect_fixed and rows[3]["realtime"] - rows[2]["realtime"] < int(delays[0].group(1)) / 1000:
+        if not matches[DELAY_AFTER_FRAME].end() < delays[0].start() < delays[0].end() < matches[DELAY_AFTER_FRAME + 1].start():
+            raise AssertionError(
+                f"{name}: wall sleep did not occur between F{DELAY_AFTER_FRAME} and F{DELAY_AFTER_FRAME + 1}"
+            )
+        if not expect_fixed and rows[DELAY_AFTER_FRAME + 1]["realtime"] - rows[DELAY_AFTER_FRAME]["realtime"] < int(delays[0].group(1)) / 1000:
             raise AssertionError(f"{name}: measured delay is absent from pristine realtime")
     elif delays:
         raise AssertionError(f"{name}: unexpected wall delay in the plain run")
@@ -201,16 +209,22 @@ def compare_pairs(pristine_plain: list[dict], pristine_delayed: list[dict],
                   candidate_plain: list[dict], candidate_delayed: list[dict]) -> None:
     if any(len(rows) != FRAMES for rows in (pristine_plain, pristine_delayed, candidate_plain, candidate_delayed)):
         raise AssertionError("paired replay needs 24 rows from each arm")
-    pristine_list_changed = any(
-        (plain["draw_delta"], plain["tag_delta"]) != (delayed["draw_delta"], delayed["tag_delta"])
-        for plain, delayed in zip(pristine_plain, pristine_delayed, strict=True)
-    )
-    pristine_pixels_changed = any(
-        (plain["visible"], plain["interior"]) != (delayed["visible"], delayed["interior"])
-        for plain, delayed in zip(pristine_plain, pristine_delayed, strict=True)
-    )
-    if not pristine_list_changed or not pristine_pixels_changed:
-        raise AssertionError("pristine wall delay did not change ordered renderer lists and interior pixels")
+    evidence = lambda row: (row["draw_delta"], row["tag_delta"], row["visible"], row["interior"], row["control"])
+    for frame in range(DELAY_AFTER_FRAME + 1):
+        if evidence(pristine_plain[frame]) != evidence(pristine_delayed[frame]):
+            raise AssertionError(
+                f"pristine arms already differ at F{frame}, before the wall delay"
+            )
+    if not any(
+        delayed["draw_delta"] > 0 and delayed["interior"] == DRAW_PIXEL
+        and plain["draw_delta"] == 0 and plain["interior"] == _sentinel(plain["frame"])
+        for plain, delayed in zip(pristine_plain[DELAY_AFTER_FRAME + 1:],
+                                  pristine_delayed[DELAY_AFTER_FRAME + 1:], strict=True)
+    ):
+        raise AssertionError(
+            "pristine wall delay never showed a post-delay frame where the delayed arm "
+            f"had authored draws and magenta pixels while the plain arm stayed cleared"
+        )
     candidate_pixels = lambda result: tuple((row["visible"], row["interior"], row["control"]) for row in result)
     if candidate_pixels(candidate_plain) != candidate_pixels(candidate_delayed):
         raise AssertionError("candidate ordered pixel results changed under wall delay")

@@ -205,6 +205,26 @@ class FixedStepReplayParserTests(unittest.TestCase):
                 pristine_plain, pristine_plain, candidate_plain, candidate_delayed
             )
 
+    def test_pristine_difference_before_wall_pause_cannot_qualify(self):
+        plain = fixed_step_replay.observations(
+            replay_log(fixed=False, realtime_step=0.49), "pristine-plain"
+        )
+        delayed = fixed_step_replay.observations(
+            replay_log(fixed=False, delay=True, realtime_step=0.45),
+            "pristine-delayed", require_delay=True,
+        )
+        self.assertEqual(
+            [i for i, (left, right) in enumerate(zip(plain, delayed, strict=True))
+             if (left["draw_delta"], left["interior"]) != (right["draw_delta"], right["interior"])],
+            [2],
+        )
+        fixed = fixed_step_replay.observations(replay_log(), "candidate-plain", expect_fixed=True)
+        fixed_delayed = fixed_step_replay.observations(
+            replay_log(delay=True), "candidate-delayed", expect_fixed=True, require_delay=True
+        )
+        with self.assertRaisesRegex(AssertionError, "before the wall delay"):
+            fixed_step_replay.compare_pairs(plain, delayed, fixed, fixed_delayed)
+
     def test_synthetic_player_staging_matches_empty_v22_fixture_shape(self):
         scratch = Path(__file__).parent / ".work"
         scratch.mkdir(exist_ok=True)

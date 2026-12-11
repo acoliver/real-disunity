@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import os
 import struct
 import subprocess
@@ -316,8 +317,95 @@ class FixedStepReplayParserTests(unittest.TestCase):
             ]
             result = subprocess.run(command, capture_output=True, text=True, check=False)
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn("--output must not exist", result.stderr)
+            self.assertIn("private SDK homes are not prepared", result.stderr)
             self.assertEqual(marker.read_text(encoding="utf-8"), "untouched")
+
+    def test_sdk_prepare_uses_five_distinct_real_cli_homes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            calls = root / "output/calls.jsonl"
+            dotnet = root / "dotnet"
+            dotnet.write_text(
+                "#!/usr/bin/env python3\nimport json, os, sys\nfrom pathlib import Path\n"
+                "home = Path(os.environ['DOTNET_CLI_HOME'])\n"
+                "with open(home.parents[1] / 'calls.jsonl', 'a') as f: f.write(json.dumps([sys.argv[1:], str(home)]) + '\\n')\n"
+                "(home / '.dotnet').mkdir(exist_ok=True)\n"
+                "(home / '.dotnet' / '8.0.dotnetFirstUseSentinel').write_text('sdk')\n",
+                encoding="utf-8",
+            )
+            dotnet.chmod(0o755)
+            fixed_step_replay.prepare_sdk_homes(root / "output", dotnet)
+            records = [json.loads(line) for line in calls.read_text().splitlines()]
+            homes = [Path(record[1]) for record in records]
+            self.assertEqual(len(records), 5)
+            self.assertEqual({tuple(record[0]) for record in records}, {("build", "--version")})
+            self.assertEqual(len(set(homes)), 5)
+            self.assertTrue(all(home.is_relative_to(root / "output") for home in homes))
+
+    def test_sdk_init_failure_stops_before_any_fixture_or_play_launch(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            calls = root / "output/calls"
+            dotnet = root / "dotnet"
+            dotnet.write_text(
+                "#!/usr/bin/env python3\nimport os, sys\nfrom pathlib import Path\n"
+                "home = Path(os.environ['HOME'])\n"
+                "with open(home.parents[1] / 'calls', 'a') as f: f.write(str(home) + '\\n')\n"
+                "if os.environ['DOTNET_CLI_HOME'].endswith('candidate-delayed'):\n"
+                " print('init failed', file=sys.stderr); raise SystemExit(9)\n"
+                "(home / '.dotnet').mkdir(exist_ok=True)\n"
+                "(home / '.dotnet' / '8.0.dotnetFirstUseSentinel').write_text('sdk')\n",
+                encoding="utf-8",
+            )
+            dotnet.chmod(0o755)
+            output = root / "output"
+            with self.assertRaisesRegex(RuntimeError, "SDK CLI home initialization failed"):
+                fixed_step_replay.prepare_sdk_homes(output, dotnet)
+            self.assertEqual(len(calls.read_text().splitlines()), 5)
+            self.assertFalse((output / "managed-build.log").exists())
+            self.assertFalse((output / "sdk-homes/candidate-delayed/.dotnet").exists())
+
+    def test_prepared_cli_home_is_wired_to_fixture_and_player(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            dotnet = root / "dotnet"
+            dotnet.write_text(
+                "#!/usr/bin/env python3\nimport json, os\nfrom pathlib import Path\n"
+                "Path(os.environ['HOME'], 'envcapture.json').write_text(json.dumps([os.environ['HOME'], os.environ['DOTNET_CLI_HOME']]))\n",
+                encoding="utf-8",
+            )
+            dotnet.chmod(0o755)
+            source = root / "source"
+            (source / "csharp/PortableFixture").mkdir(parents=True)
+            (source / "csharp/PortableFixture/FixedStepReplayFixture.cs").write_text("// fixture\n")
+            engine = root / "engine.dll"
+            engine.write_bytes(b"engine")
+            output = root / "output"
+            cli_home = output / "sdk-homes/fixture"
+            cli_home.mkdir(parents=True)
+            fixed_step_replay.build_fixture(source, engine, output, dotnet, cli_home)
+            self.assertEqual(json.loads((cli_home / "envcapture.json").read_text()), [str(cli_home), str(cli_home)])
+
+            arm = output / "runs/candidate-plain"
+            arm.mkdir(parents=True)
+            libraries = root / "libraries"
+            libraries.mkdir()
+            for name in ("libworldrunner_disunity_ffi.so", "libworldrunner_silent_wwise.so"):
+                (libraries / name).write_bytes(b"library")
+            stage = root / "stage"
+            stage.mkdir()
+            for name in ("globalgamemanagers", "level0"):
+                (stage / name).write_bytes(b"stage")
+            binary = root / "player"
+            binary.write_bytes(b"player")
+            icd = Path("/usr/share/vulkan/icd.d/lvp_icd.json")
+            if not icd.exists():
+                self.skipTest("lavapipe ICD is unavailable")
+            environment = fixed_step_replay._player_environment(
+                binary, libraries, stage, arm, True, 0, dotnet,
+                sdk_home=output / "sdk-homes/candidate-plain",
+            )
+            self.assertEqual(environment["DOTNET_CLI_HOME"], str(output / "sdk-homes/candidate-plain"))
 
 
 if __name__ == "__main__":

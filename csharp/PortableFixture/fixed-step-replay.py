@@ -16,6 +16,13 @@ THRESHOLD = 1.5
 DELAY_MS = 4000
 DELAY_AFTER_FRAME = 2
 DRAW_PIXEL = (255, 0, 255, 255)
+SDK_HOME_NAMES = (
+    "fixture",
+    "baseline-plain",
+    "baseline-delayed",
+    "candidate-plain",
+    "candidate-delayed",
+)
 STARTUP = re.compile(r"^\[fixed-replay\] startup realtime=([0-9.eE+-]+)$", re.MULTILINE)
 UPDATE = re.compile(
     r"^\[fixed-replay\] F(\d+) realtime=([0-9.eE+-]+) time=([0-9.eE+-]+) "
@@ -249,7 +256,7 @@ def compare_pairs(pristine_plain: list[dict], pristine_delayed: list[dict],
 
 
 def _player_environment(binary: Path, libraries: Path, stage: Path, arm: Path, fixed: bool, delay: int,
-                        dotnet: Path) -> dict[str, str]:
+                        dotnet: Path, *, sdk_home: Path) -> dict[str, str]:
     ffi = libraries / "libworldrunner_disunity_ffi.so"
     audio = libraries / "libworldrunner_silent_wwise.so"
     icd = Path("/usr/share/vulkan/icd.d/lvp_icd.json")
@@ -267,7 +274,7 @@ def _player_environment(binary: Path, libraries: Path, stage: Path, arm: Path, f
     env.update(
         HOME=str(home), PATH=f"{dotnet.parent}:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
         CARGO="/bin/false", CARGO_TARGET_DIR=str(target), DISUNITY_FFI_LIBRARY=str(ffi),
-        DOTNET_ROOT=str(dotnet.parent), DOTNET_HOST_PATH=str(dotnet),
+        DOTNET_ROOT=str(dotnet.parent), DOTNET_HOST_PATH=str(dotnet), DOTNET_CLI_HOME=str(sdk_home),
         DOTNET_CLI_TELEMETRY_OPTOUT="1", DOTNET_NOLOGO="1", DOTNET_PerfMapEnabled="0",
         NUGET_PACKAGES="/home/acoliver/.nuget/packages", VK_DRIVER_FILES=str(icd),
         WGPU_BACKEND="vulkan", XDG_RUNTIME_DIR=str(runtime), TMPDIR=str(temporary),
@@ -311,7 +318,10 @@ def run(binary: Path, libraries: Path, stage: Path, workspace: Path, output: Pat
         '"className":"FixedStepReplayFixture","methodName":"Install","loadTypes":0}]}\n',
         encoding="utf-8"
     )
-    env = _player_environment(binary, libraries, data, arm, fixed, delay, dotnet)
+    env = _player_environment(
+        binary, libraries, data, arm, fixed, delay, dotnet,
+        sdk_home=output / "sdk-homes" / name,
+    )
     log = output / f"{name}.log"
     receipt = output / f"{name}.exit"
     try:
@@ -328,7 +338,60 @@ def run(binary: Path, libraries: Path, stage: Path, workspace: Path, output: Pat
     return result.stdout, result.returncode
 
 
-def build_fixture(fixture_source: Path, engine_reference: Path, output: Path, dotnet: Path) -> None:
+def _sdk_home(output: Path, name: str) -> Path:
+    if name not in SDK_HOME_NAMES:
+        raise ValueError(f"unknown SDK home: {name}")
+    return output / "sdk-homes" / name
+
+
+def _has_sdk_first_use_sentinel(sdk_home: Path) -> bool:
+    state = sdk_home / ".dotnet"
+    return state.is_dir() and any(state.glob("*.dotnetFirstUseSentinel"))
+
+
+def _sdk_environment(sdk_home: Path, temporary: Path, dotnet: Path) -> dict[str, str]:
+    return {
+        "HOME": str(sdk_home), "TMPDIR": str(temporary),
+        "DOTNET_CLI_HOME": str(sdk_home),
+        "PATH": f"{dotnet.parent}:/usr/local/bin:/usr/bin:/bin",
+        "DOTNET_ROOT": str(dotnet.parent), "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
+        "DOTNET_NOLOGO": "1", "NUGET_PACKAGES": "/home/acoliver/.nuget/packages",
+    }
+
+
+def prepare_sdk_homes(output: Path, dotnet: Path) -> None:
+    if output.exists():
+        raise ValueError(f"SDK preparation output must not exist: {output}")
+    output.mkdir(parents=True, mode=0o700)
+    for name in SDK_HOME_NAMES:
+        sdk_home = _sdk_home(output, name)
+        temporary = sdk_home / "tmp"
+        temporary.mkdir(parents=True, mode=0o700)
+        result = subprocess.run(
+            [str(dotnet), "build", "--version"], cwd=temporary,
+            env=_sdk_environment(sdk_home, temporary, dotnet),
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False,
+        )
+        if result.returncode:
+            raise RuntimeError(
+                f"SDK CLI home initialization failed for {name} (exit {result.returncode}):\n"
+                f"{result.stdout}"
+            )
+        if not _has_sdk_first_use_sentinel(sdk_home):
+            raise RuntimeError(f"SDK first-use call did not initialize private home for {name}")
+
+
+def validate_sdk_homes(output: Path) -> None:
+    homes = [_sdk_home(output, name) for name in SDK_HOME_NAMES]
+    if len(set(homes)) != len(SDK_HOME_NAMES):
+        raise ValueError("each replay lane requires a distinct private SDK home")
+    missing = [str(home) for home in homes if not _has_sdk_first_use_sentinel(home)]
+    if missing:
+        raise RuntimeError("private SDK homes are not prepared: " + ", ".join(missing))
+
+
+def build_fixture(fixture_source: Path, engine_reference: Path, output: Path,
+                  dotnet: Path, sdk_home: Path) -> None:
     source = (fixture_source / "csharp/PortableFixture/FixedStepReplayFixture.cs").resolve()
     project = output / "fixture-build/PortableFixture.csproj"
     project.parent.mkdir(parents=True)
@@ -353,12 +416,9 @@ def build_fixture(fixture_source: Path, engine_reference: Path, output: Path, do
     ]
     temporary = project.parent / "tmp"
     temporary.mkdir(mode=0o700)
-    env = {"HOME": os.environ["HOME"], "TMPDIR": str(temporary),
-           "DOTNET_CLI_HOME": str(project.parent / "dotnet-home"),
-           "PATH": f"{dotnet.parent}:/usr/local/bin:/usr/bin:/bin",
-           "DOTNET_ROOT": str(dotnet.parent), "DOTNET_CLI_TELEMETRY_OPTOUT": "1", "DOTNET_NOLOGO": "1",
-           "NUGET_PACKAGES": "/home/acoliver/.nuget/packages", "DOTNET_CLI_USE_MSBUILD_SERVER": "0",
-           "MSBUILDDISABLENODEREUSE": "1", "UseSharedCompilation": "false"}
+    env = _sdk_environment(sdk_home, temporary, dotnet)
+    env.update(DOTNET_CLI_USE_MSBUILD_SERVER="0", MSBUILDDISABLENODEREUSE="1",
+               UseSharedCompilation="false")
     result = subprocess.run(command, cwd=fixture_source, env=env, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True, check=False)
     (output / "managed-build.log").write_text(result.stdout, encoding="utf-8")
@@ -368,17 +428,33 @@ def build_fixture(fixture_source: Path, engine_reference: Path, output: Path, do
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--baseline", type=Path, required=True)
-    parser.add_argument("--candidate", type=Path, required=True)
-    parser.add_argument("--baseline-libraries", type=Path, required=True)
-    parser.add_argument("--candidate-libraries", type=Path, required=True)
-    parser.add_argument("--baseline-workspace", type=Path, required=True)
-    parser.add_argument("--candidate-workspace", type=Path, required=True)
-    parser.add_argument("--fixture-source", type=Path, required=True)
-    parser.add_argument("--engine-reference", type=Path, required=True)
+    parser.add_argument("--prepare-sdk-homes", action="store_true")
+    parser.add_argument("--baseline", type=Path)
+    parser.add_argument("--candidate", type=Path)
+    parser.add_argument("--baseline-libraries", type=Path)
+    parser.add_argument("--candidate-libraries", type=Path)
+    parser.add_argument("--baseline-workspace", type=Path)
+    parser.add_argument("--candidate-workspace", type=Path)
+    parser.add_argument("--fixture-source", type=Path)
+    parser.add_argument("--engine-reference", type=Path)
     parser.add_argument("--dotnet", type=Path, required=True, help="absolute offline .NET 8 SDK host")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    if args.prepare_sdk_homes:
+        if not args.output.is_absolute() or not args.dotnet.is_absolute():
+            parser.error("SDK preparation paths must be absolute")
+        try:
+            prepare_sdk_homes(args.output, args.dotnet)
+        except (OSError, RuntimeError, ValueError) as error:
+            parser.error(str(error))
+        return
+    required = (
+        "baseline", "candidate", "baseline_libraries", "candidate_libraries",
+        "baseline_workspace", "candidate_workspace", "fixture_source", "engine_reference",
+    )
+    missing = ["--" + name.replace("_", "-") for name in required if getattr(args, name) is None]
+    if missing:
+        parser.error("runner requires " + ", ".join(missing))
     pinned_paths = (
         args.baseline, args.candidate, args.baseline_libraries, args.candidate_libraries,
         args.baseline_workspace, args.candidate_workspace, args.fixture_source,
@@ -386,11 +462,15 @@ def main() -> None:
     )
     if any(not path.is_absolute() for path in pinned_paths):
         parser.error("all pinned artifact, source and output paths must be absolute")
-    if args.output.exists():
-        parser.error(f"--output must not exist: {args.output}")
-    args.output.mkdir(parents=True)
+    if not args.output.is_dir():
+        parser.error(f"SDK homes must be prepared before runner launch: {args.output}")
+    try:
+        validate_sdk_homes(args.output)
+    except (RuntimeError, ValueError) as error:
+        parser.error(str(error))
     stage = stage_empty_player(args.output)
-    build_fixture(args.fixture_source, args.engine_reference, args.output, args.dotnet)
+    build_fixture(args.fixture_source, args.engine_reference, args.output, args.dotnet,
+                  _sdk_home(args.output, "fixture"))
     arms = (
         ("baseline-plain", args.baseline, args.baseline-workspace, args.baseline-libraries, 0, False),
         ("baseline-delayed", args.baseline, args.baseline-workspace, args.baseline-libraries, DELAY_MS, False),

@@ -103,6 +103,13 @@ fn terrain_mip_fixture(file: &str) -> (tempfile::TempDir, PathBuf) {
     )
 }
 
+// The witnesses hold linear values: a level-1 box average of one red-252 texel in every 2x2 block
+// is 63, and the base texel is 252. The screen is sRGB, so the composed capture shows them encoded:
+// 63 as 136 and 252 as 254.
+const FIRST_MIP_ON_SCREEN: [u8; 4] = [136, 0, 0, 255];
+const SECOND_MIP_ON_SCREEN: [u8; 4] = [0, 0, 136, 255];
+const SECOND_BASE_ON_SCREEN: [u8; 4] = [0, 0, 254, 255];
+
 fn run_terrain_mip_fixture(file: &str) -> (Vec<Capture>, Observation) {
     let (stage, request) = terrain_mip_fixture(file);
     run_stack_fixture(stage, request, false, &[0, 1])
@@ -115,12 +122,12 @@ fn retained_terrain_mip_history_is_visible_in_raw_and_load_composed_witnesses() 
     let composed = capture_of(&captures, 0);
     assert_eq!(
         composed.pixel(16, 32),
-        [63, 0, 0, 255],
+        FIRST_MIP_ON_SCREEN,
         "first generated mip witness"
     );
     assert_eq!(
         composed.pixel(48, 32),
-        [0, 0, 63, 255],
+        SECOND_MIP_ON_SCREEN,
         "second generated mip witness"
     );
     assert_eq!(
@@ -187,7 +194,7 @@ fn retained_terrain_mip_negative_controls_discriminate_the_second_read() {
         let capture = capture_of(&captures, 0);
         assert_eq!(
             capture.pixel(16, 32),
-            [63, 0, 0, 255],
+            FIRST_MIP_ON_SCREEN,
             "{file} preserves the first grab"
         );
         assert_eq!(
@@ -196,9 +203,9 @@ fn retained_terrain_mip_negative_controls_discriminate_the_second_read() {
             "{file} preserves the sentinel"
         );
         let expected_second = if file.contains("no-second-generation") {
-            [63, 0, 0, 255]
+            FIRST_MIP_ON_SCREEN
         } else {
-            [0, 0, 252, 255]
+            SECOND_BASE_ON_SCREEN
         };
         assert_eq!(
             capture.pixel(48, 32),

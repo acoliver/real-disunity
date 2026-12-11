@@ -136,19 +136,11 @@ pub(super) fn camera_step(
     require_render_texture(svc, target)?;
     let signature = svc.signature(target)?;
     let cells = list_steps::written(svc, &whole_target(target))?;
-    let inputs = Inputs {
-        frame,
-        record,
-        camera,
-        globals: globals.source,
-        textures: svc.textures,
-        meshes: svc.meshes,
-    };
-    let reusable = !inputs.probed(target);
+    let reusable = !probed(frame, target);
     let recipe = svc
         .recipes
         .filter(|_| reusable)
-        .and_then(|book| book.matching(index, &inputs));
+        .and_then(|book| book.matching(index, &inputs(svc, frame, record, (camera, globals))));
     let planned;
     let visible: &[VisibleDraw] = if let Some(recipe) = recipe {
         &recipe.draws
@@ -183,14 +175,40 @@ pub(super) fn camera_step(
     if recipe.is_some() {
         svc.fresh.replayed(index, draws.len());
     } else if reusable && svc.fresh.enabled() {
-        svc.fresh
-            .planned(index, CameraRecipe::capture(&inputs, used));
+        let kept = CameraRecipe::capture(&inputs(svc, frame, record, (camera, globals)), used);
+        svc.fresh.planned(index, kept);
     }
     Ok(Step::Camera {
         id: pass.id,
         pass,
         draws,
     })
+}
+
+/// What a camera record's recipe depends on, as the services see it now.
+fn inputs<'a>(
+    svc: &'a Services<'_>,
+    frame: &'a OffscreenFrame,
+    record: &'a Record,
+    (camera, globals): (&'a Camera, Globals<'a>),
+) -> Inputs<'a> {
+    Inputs {
+        frame,
+        record,
+        camera,
+        globals: globals.source,
+        textures: svc.textures,
+        meshes: svc.meshes,
+        state_names: svc.selection_inputs.state_names(),
+    }
+}
+
+/// Whether a probe or a test render looks at `target`, which plans its camera records cold.
+fn probed(frame: &OffscreenFrame, target: TextureId) -> bool {
+    let probe = &frame.probe;
+    probe.targets.contains(&target)
+        || probe.test_targets.contains(&target)
+        || probe.variants.contains_key(&target)
 }
 
 /// The material and renderer of every sub-mesh the camera sees, as (material, renderer, slot), in

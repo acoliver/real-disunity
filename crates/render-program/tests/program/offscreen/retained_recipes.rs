@@ -7,7 +7,10 @@ use worldrunner_render_program::unity::offscreen::BuildMetrics;
 use worldrunner_render_program::unity::offscreen::frame::OffscreenFrame;
 
 use super::super::rig::Rig;
-use super::{change_one_float, cold_uploads, noop, put_albedo, two_passes, uploads};
+use super::{
+    change_one_float, cold_uploads, noop, put_albedo, set_color_mask, two_passes, uploads,
+    with_state_read,
+};
 
 /// Planning work of one build: records, camera passes and draws planned from their inputs.
 #[derive(Debug, PartialEq, Eq)]
@@ -140,4 +143,59 @@ fn a_moved_renderer_plans_only_its_own_draw() {
         }
     );
     assert_eq!(uploads(&mut rig, &frame), cold_uploads(&frame, 255));
+}
+
+#[test]
+fn a_ticking_global_clock_does_not_plan_any_record_again() {
+    let mut rig = noop();
+    let mut frame = two_passes(&mut rig);
+    warmed(&mut rig, &frame);
+    std::sync::Arc::make_mut(&mut frame.globals)
+        .values
+        .values
+        .set("_Time", PropertyValue::Vector([2.0; 4]));
+    let warm = rebuilt(&mut rig, &frame);
+    assert_eq!(
+        warm,
+        Rebuilt {
+            records: 0,
+            passes: 0,
+            draws: 0,
+        }
+    );
+    assert_eq!(uploads(&mut rig, &frame), cold_uploads(&frame, 255));
+}
+
+#[test]
+fn a_changed_global_render_state_value_plans_every_record_and_matches_a_cold_build() {
+    let mut rig = noop();
+    let mut frame = with_state_read(&mut rig);
+    warmed(&mut rig, &frame);
+    set_color_mask(&mut frame, 0.0);
+    let warm = rebuilt(&mut rig, &frame);
+    assert_eq!(
+        warm,
+        Rebuilt {
+            records: 2,
+            passes: 2,
+            draws: 2,
+        }
+    );
+    let mut cold = noop();
+    with_state_read(&mut cold);
+    assert_eq!(uploads(&mut rig, &frame), uploads(&mut cold, &frame));
+}
+
+#[test]
+fn a_build_that_probes_the_target_plans_every_record_and_keeps_nothing_to_replay() {
+    let mut rig = noop();
+    let mut frame = two_passes(&mut rig);
+    warmed(&mut rig, &frame);
+    frame.probe.targets.insert(super::TARGET);
+    let probed = rebuilt(&mut rig, &frame);
+    assert_eq!(probed.records, 1);
+    assert_eq!(probed.draws, 1);
+    frame.probe.targets.clear();
+    let after = rebuilt(&mut rig, &frame);
+    assert_eq!(after.records, 1);
 }

@@ -83,7 +83,7 @@ pub(super) struct Globals<'a> {
     pub(super) layer: &'a PropertyLayer,
     pub(super) keywords: &'a [String],
     /// The state the layer and keywords are of, which a retained recipe keeps to find them again.
-    pub(super) source: &'a Arc<GlobalState>,
+    pub(super) source: &'a GlobalState,
 }
 
 /// How the draws of one pass look: which pass of a shader draws, the view's values, the winding,

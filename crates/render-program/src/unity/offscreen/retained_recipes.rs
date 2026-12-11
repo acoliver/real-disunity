@@ -8,14 +8,19 @@
 //! lists, which belong to its lease and are never kept. The stamp replaces the walk over all
 //! renderers and the check of every selection's reads; binding, constants placement and the
 //! raster pass are still made for each build.
+//!
+//! A recipe holds copies of what it compares and no `Arc` of the frame, so the adapter can still
+//! take back the frame's shared lists to reuse their storage.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
 
 use crate::ids::{MaterialId, MeshId, RendererId, TextureId};
-use crate::layers::PropertyLayer;
+use crate::layers::{PropertyLayer, TextureInput};
+use crate::properties::{PropertyValue, same_reading};
 use crate::resources::BufferHandle;
 use crate::sampler::SamplerState;
+
+use crate::unity::shader::PassSelector;
 
 use super::frame::{Camera, GlobalState, Material, OffscreenFrame, Record, Renderer};
 use super::meshes::MeshTable;
@@ -43,9 +48,11 @@ pub(super) struct Inputs<'a> {
     pub(super) frame: &'a OffscreenFrame,
     pub(super) record: &'a Record,
     pub(super) camera: &'a Camera,
-    pub(super) globals: &'a Arc<GlobalState>,
+    pub(super) globals: &'a GlobalState,
     pub(super) textures: &'a TextureTable,
     pub(super) meshes: &'a MeshTable,
+    /// The names of the render state the shaders read, which only grow.
+    pub(super) state_names: &'a BTreeSet<String>,
 }
 
 impl Inputs<'_> {
@@ -58,14 +65,6 @@ impl Inputs<'_> {
                 .then_some((*id, renderer))
         })
     }
-
-    /// Whether a probe or a test render looks at the record's target, which plans it cold.
-    pub(super) fn probed(&self, target: TextureId) -> bool {
-        let probe = &self.frame.probe;
-        probe.targets.contains(&target)
-            || probe.test_targets.contains(&target)
-            || probe.variants.contains_key(&target)
-    }
 }
 
 /// A camera record's planned draws and the inputs they were planned from.
@@ -76,22 +75,97 @@ pub(super) struct CameraRecipe {
 
 struct CameraStamp {
     key: RecordKey,
-    camera: Camera,
-    globals: Arc<GlobalState>,
+    camera: CameraLook,
+    globals: GlobalsStamp,
     defaults: [Option<(TextureId, Option<TextureRevision>)>; 3],
     renderers: Vec<DrawnRenderer>,
     materials: Vec<(MaterialId, Option<Material>)>,
     textures: Vec<(TextureId, TextureStamp)>,
 }
 
-/// A drawn renderer's fields. The materials list is shared, so equal lists are usually the same
-/// allocation.
+/// The fields of a camera that its draws read. Which renderers it draws is the drawn list.
+struct CameraLook {
+    culling_mask: u32,
+    clear_color: Option<[f64; 4]>,
+    clear_depth: bool,
+    pass: PassSelector,
+    values: PropertyLayer,
+    front_face: wgpu::FrontFace,
+}
+
+impl CameraLook {
+    fn read(camera: &Camera) -> Self {
+        Self {
+            culling_mask: camera.culling_mask,
+            clear_color: camera.clear_color,
+            clear_depth: camera.clear_depth,
+            pass: camera.pass.clone(),
+            values: camera.values.clone(),
+            front_face: camera.front_face,
+        }
+    }
+
+    fn matches(&self, camera: &Camera) -> bool {
+        self.culling_mask == camera.culling_mask
+            && self.clear_color == camera.clear_color
+            && self.clear_depth == camera.clear_depth
+            && self.front_face == camera.front_face
+            && self.pass == camera.pass
+            && self.values == camera.values
+    }
+}
+
+/// What a draw's selection reads of the globals. Constant values are not among them: each build
+/// packs those from the globals it has, so a clock that ticks does not change a recipe.
+struct GlobalsStamp {
+    keywords: Vec<String>,
+    /// The value of each render state name, in name order.
+    state: Vec<Option<PropertyValue>>,
+    textures: BTreeMap<String, TextureInput>,
+    none_textures: BTreeSet<String>,
+    buffers: BTreeMap<String, BufferHandle>,
+    stand_ins: BTreeMap<String, String>,
+}
+
+impl GlobalsStamp {
+    fn read(globals: &GlobalState, names: &BTreeSet<String>) -> Self {
+        let layer = &globals.values;
+        Self {
+            keywords: globals.keywords.clone(),
+            state: names
+                .iter()
+                .map(|name| layer.values.get(name).cloned())
+                .collect(),
+            textures: layer.textures.clone(),
+            none_textures: layer.none_textures.clone(),
+            buffers: layer.buffers.clone(),
+            stand_ins: layer.stand_ins.clone(),
+        }
+    }
+
+    fn matches(&self, globals: &GlobalState, names: &BTreeSet<String>) -> bool {
+        let layer = &globals.values;
+        self.keywords == globals.keywords
+            && self.textures == layer.textures
+            && self.none_textures == layer.none_textures
+            && self.buffers == layer.buffers
+            && self.stand_ins == layer.stand_ins
+            && self.state.len() == names.len()
+            && self
+                .state
+                .iter()
+                .zip(names)
+                .all(|(held, name)| same_reading(held.as_ref(), layer.values.get(name)))
+    }
+}
+
+/// A drawn renderer's fields.
 struct DrawnRenderer {
     id: RendererId,
     mesh: MeshId,
     buffer: Option<BufferHandle>,
     layer: u32,
-    materials: Arc<Vec<MaterialId>>,
+    materials: Vec<MaterialId>,
     block: PropertyLayer,
     slot_blocks: BTreeMap<usize, PropertyLayer>,
     per_draw: PropertyLayer,
@@ -104,7 +178,7 @@ impl DrawnRenderer {
             mesh: renderer.mesh,
             buffer: mesh_buffer(meshes, renderer.mesh),
             layer: renderer.layer,
-            materials: renderer.materials.clone(),
+            materials: renderer.materials.to_vec(),
             block: renderer.block.clone(),
             slot_blocks: renderer.slot_blocks.clone(),
             per_draw: renderer.per_draw.clone(),
@@ -115,8 +189,7 @@ impl DrawnRenderer {
         self.id == id
             && self.mesh == renderer.mesh
             && self.layer == renderer.layer
-            && (Arc::ptr_eq(&self.materials, &renderer.materials)
-                || self.materials == renderer.materials)
+            && self.materials == renderer.materials.as_slice()
             && self.buffer == mesh_buffer(meshes, renderer.mesh)
             && self.per_draw == renderer.per_draw
             && self.block == renderer.block
@@ -155,8 +228,8 @@ fn defaults(
 
 impl CameraStamp {
     fn matches(&self, inputs: &Inputs<'_>) -> bool {
-        self.camera == *inputs.camera
-            && (Arc::ptr_eq(&self.globals, inputs.globals) || self.globals == *inputs.globals)
+        self.camera.matches(inputs.camera)
+            && self.globals.matches(inputs.globals, inputs.state_names)
             && self.key == RecordKey::read(inputs.textures, inputs.frame, inputs.record)
             && self.defaults == defaults(inputs.frame, inputs.textures)
             && self.renderers_match(inputs)
@@ -199,8 +272,8 @@ impl CameraRecipe {
         Self {
             stamp: CameraStamp {
                 key: RecordKey::read(inputs.textures, inputs.frame, inputs.record),
-                camera: inputs.camera.clone(),
-                globals: inputs.globals.clone(),
+                camera: CameraLook::read(inputs.camera),
+                globals: GlobalsStamp::read(inputs.globals, inputs.state_names),
                 defaults: defaults(inputs.frame, inputs.textures),
                 textures: read_textures(inputs, &materials),
                 renderers,

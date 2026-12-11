@@ -387,16 +387,17 @@ fn clearing_emission_color_restores_the_original_material() {
 
 #[test]
 fn emission_color_checks_each_channel_against_its_hdr_bound() {
+    assert!(crate::SceneEmissionColor::new([64_000_000; 3]).is_ok());
     for channel in 0..3 {
         let mut rgb = [0; 3];
-        rgb[channel] = 4_000_001;
+        rgb[channel] = 64_000_001;
         assert_eq!(
             crate::SceneEmissionColor::new(rgb),
             Err(SceneValidationError::RangeViolation {
                 part: "emission colour channel",
                 minimum: 0,
-                maximum: 4_000_000,
-                observed: 4_000_001,
+                maximum: 64_000_000,
+                observed: 64_000_001,
             })
         );
     }

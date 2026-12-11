@@ -52,7 +52,43 @@ fn stock_emissive_strength_folds_into_independent_channels() {
 
 #[test]
 fn stock_emissive_strength_accepts_the_bound() {
-    assert_exact_stock_emission([0.8, 0.25, 0.0], 5.0, Some([4_000_000, 1_250_000, 0]));
+    assert_exact_stock_emission([0.8, 0.25, 0.0], 80.0, Some([64_000_000, 20_000_000, 0]));
+}
+
+#[test]
+fn stock_emissive_strength_accepts_9_16_and_only_clamps_above_64() {
+    let accepted = untextured_emissive_asset([0.8, 0.0, 0.0], 11.45);
+    let (_, strict) = accepted.stock_primitive(0, 0).unwrap();
+    assert_eq!(
+        strict.emission_color().unwrap().channels(),
+        [9_160_000, 0, 0]
+    );
+    let (_, primitive, raw) = accepted.instances().next().unwrap();
+    let (_, lossy, losses) = primitive
+        .clone()
+        .into_stock_with_losses(raw, accepted.white_texture)
+        .unwrap();
+    assert_eq!(
+        lossy.emission_color().unwrap().channels(),
+        [9_160_000, 0, 0]
+    );
+    assert!(losses.is_empty(), "{losses:?}");
+
+    let above = untextured_emissive_asset([1.0, 0.0, 0.0], 64.000_001);
+    assert_eq!(
+        above.stock_primitive(0, 0).unwrap_err().reason,
+        "an effective emission channel exceeds 64.0"
+    );
+    let (_, primitive, raw) = above.instances().next().unwrap();
+    let (_, lossy, losses) = primitive
+        .clone()
+        .into_stock_with_losses(raw, above.white_texture)
+        .unwrap();
+    assert_eq!(
+        lossy.emission_color().unwrap().channels(),
+        [64_000_000, 0, 0]
+    );
+    assert_eq!(losses, [StockLoss::ClampedEmission]);
 }
 
 #[test]
@@ -63,7 +99,7 @@ fn stock_emissive_strength_omits_zero_effective_emission() {
 
 #[test]
 fn stock_emissive_strength_reports_only_the_clamped_effective_channel() {
-    for strength in [5.000_000_125, 6.0] {
+    for strength in [81.0, 82.0] {
         let asset = untextured_emissive_asset([0.8, 0.25, 0.0], strength);
         let err = asset.stock_primitive(0, 0).unwrap_err();
         let (_, p, raw) = asset.instances().next().unwrap();
@@ -74,18 +110,22 @@ fn stock_emissive_strength_reports_only_the_clamped_effective_channel() {
         assert_eq!(
             material.emission_color().unwrap().channels(),
             [
-                4_000_000,
-                if strength > 5.5 { 1_500_000 } else { 1_250_000 },
+                64_000_000,
+                if strength > 81.5 {
+                    20_500_000
+                } else {
+                    20_250_000
+                },
                 0
             ]
         );
         assert_eq!(err.slot, "emissiveStrength");
-        assert_eq!(err.reason, "an effective emission channel exceeds 4.0");
+        assert_eq!(err.reason, "an effective emission channel exceeds 64.0");
         assert_eq!(losses, [StockLoss::ClampedEmission]);
         assert_eq!(losses[0].slot(), err.slot);
         assert_eq!(
             losses[0].to_string(),
-            "emissiveStrength: stock clamps effective emission to 4.0 per channel"
+            "emissiveStrength: stock clamps effective emission to 64.0 per channel"
         );
     }
 }
@@ -131,7 +171,7 @@ fn representable_strength_keeps_the_separate_emissive_texture_loss() {
 
 #[test]
 fn clipped_textured_emission_reports_both_losses() {
-    let asset = textured_emissive_asset(6);
+    let asset = textured_emissive_asset(81);
     let (_, primitive, raw) = asset.instances().next().unwrap();
     let (_, stock, losses) = primitive
         .clone()
@@ -152,7 +192,7 @@ fn clipped_textured_emission_reports_both_losses() {
     );
     assert_eq!(
         stock.emission_color().unwrap().channels(),
-        [4_000_000, 1_500_000, 0]
+        [64_000_000, 20_250_000, 0]
     );
 }
 

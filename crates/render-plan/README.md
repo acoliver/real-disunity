@@ -104,7 +104,7 @@ multiply the selected values. Translucency masks reinterpret selected metalness.
 
 `SceneMaterial::with_emission_color(SceneEmissionColor::new([r, g, b])?)`
 sets an independent linear RGB multiplier in millionths.
-Each channel supports `0..=4_000_000` (0.0 to 4.0 linear); higher values return
+Each channel supports `0..=64_000_000` (0.0 to 64.0 linear); higher values return
 `SceneValidationError::RangeViolation` naming the emission colour channel.
 The colour multiplies the selected self-illumination sample in place of albedo.
 If no emission map or packed emission lane is available, the mask is one and the
@@ -356,8 +356,8 @@ Both stock conversions also check the current values they use, including caller 
   Stock multiplies `emissiveFactor` by `emissiveStrength` and stores the effective RGB in millionths. A nonzero result without a texture produces constant emission. A result that rounds to zero omits emission.
   `StockLoss::ColoredEmission` and `StockLoss::UntexturedEmission` were removed because stock supports coloured and constant emission.
   `StockLoss::TexturedEmission` at `emissiveTexture` means lossy conversion uses only the texture's decoded red channel as a scalar mask for the effective RGB, discarding the green and blue texture channels.
-  `StockLoss::ClampedEmission` at `emissiveStrength` means at least one effective channel exceeded 4.0 and lossy conversion capped it at 4.0.
-  Both losses can apply to the same material. Strict conversion rejects active textured emission and effective channels above 4.0.
+  `StockLoss::ClampedEmission` at `emissiveStrength` means at least one effective channel exceeded 64.0 and lossy conversion capped it at 64.0.
+  Both losses can apply to the same material. Strict conversion rejects active textured emission and effective channels above 64.0.
   Lossy conversion still returns `StockConversionError` for blend, incompatible UV mappings across active stock slots and invalid geometry. A failure during tangent regeneration or application carries the typed loader error.
 - Decoded texture entries do not carry samplers. Each texture binding carries its sampler.
   Stock sampling uses repeat, linear magnification and trilinear minification.
@@ -400,7 +400,7 @@ Separately, the strict entry points return `StockConversionError` for these cond
 - A normal texture would use a generated tangent basis instead of tangents authored in the file. Strict does not check the authoring algorithm.
 - The UV mapping of an active normal texture would require replacing authored tangents.
 - `KHR_materials_clearcoat` has a positive factor.
-- An effective emissive channel (factor times strength) exceeds 4.0. The error names `emissiveStrength`.
+- An effective emissive channel (factor times strength) exceeds 64.0. The error names `emissiveStrength`.
 - `KHR_materials_ior` specifies an IOR other than 1.5.
 - `KHR_materials_sheen` has a positive colour component.
 - `KHR_materials_specular` has a non-unit factor or colour component, or specifies a texture.

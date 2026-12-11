@@ -39,10 +39,10 @@ impl SceneTint {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SceneEmissionColor([u32; 3]);
 impl SceneEmissionColor {
-    /// Inclusive per-channel bound (4.0 linear), in millionths.
-    pub const MAX_CHANNEL_MICRO: u32 = 4_000_000;
+    /// Inclusive per-channel bound (64.0 linear), in millionths.
+    pub const MAX_CHANNEL_MICRO: u32 = 64_000_000;
 
-    /// Returns a range error naming the emission colour channel if it exceeds 4.0.
+    /// Returns a range error naming the emission colour channel if it exceeds 64.0.
     pub fn new(channels: [u32; 3]) -> Result<Self, SceneValidationError> {
         for channel in channels {
             bounded("emission colour channel", channel, Self::MAX_CHANNEL_MICRO)?;

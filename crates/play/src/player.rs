@@ -73,6 +73,47 @@ pub struct PlayerLaunch<'a> {
     pub read_targets: &'a [TargetRead],
 }
 
+/// Selects the clock that matches the driver's existing fixed-step scheduler before player startup.
+pub(crate) fn per_run_request(
+    request_path: &Path,
+    fixed: bool,
+) -> Result<Option<tempfile::NamedTempFile>, PlayError> {
+    if request_path
+        .extension()
+        .is_none_or(|extension| extension != "json")
+    {
+        return Ok(None);
+    }
+    let bytes = std::fs::read(request_path)
+        .map_err(|error| PlayError::Io(request_path.to_owned(), error))?;
+    let mut request: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|error| PlayError::Invalid(format!("player request is invalid: {error}")))?;
+    let object = request
+        .as_object_mut()
+        .ok_or_else(|| PlayError::Invalid("player request must be an object".into()))?;
+    if !object.contains_key("player") {
+        return Ok(None);
+    }
+    if fixed {
+        object.insert("fixed_realtime".into(), serde_json::Value::Bool(true));
+    } else {
+        match object.get("fixed_realtime") {
+            None | Some(serde_json::Value::Bool(false)) => return Ok(None),
+            Some(_) => {
+                object.remove("fixed_realtime");
+            }
+        }
+    }
+    let bytes = serde_json::to_vec(&request).map_err(|error| {
+        PlayError::Invalid(format!("player request cannot be encoded: {error}"))
+    })?;
+    let mut run_request = tempfile::NamedTempFile::new()
+        .map_err(|error| PlayError::Io(request_path.to_owned(), error))?;
+    std::io::Write::write_all(&mut run_request, &bytes)
+        .map_err(|error| PlayError::Io(run_request.path().to_owned(), error))?;
+    Ok(Some(run_request))
+}
+
 /// Writes the script layouts of the player in `data` (its `<Game>_Data` directory), plans
 /// scene file `scene`, reuses or plans the player's resources, and builds the managed bridge,
 /// all into `<target>/play/player`. `launch` says how the player starts.
@@ -491,7 +532,11 @@ pub fn run_player(prepared: &PreparedPlayer, frames: u64, dt: Duration) -> Resul
     // Installed before the scene loads: a script may read a compute buffer back while it does.
     gpu.install(&mut host, false)?;
     gpu.set_screen(prepared.screen);
-    host.run_slice(&prepared.request)?;
+    let request = per_run_request(&prepared.request, true)?;
+    let request_path = request
+        .as_ref()
+        .map_or(prepared.request.as_path(), tempfile::NamedTempFile::path);
+    host.run_slice(request_path)?;
     let nanos = u64::try_from(dt.as_nanos())
         .map_err(|_| PlayError::Invalid("the frame delta is too long".into()))?;
     let mut result = Ok(());
@@ -576,6 +621,58 @@ fn present_meshes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ordinary_request_with_no_override_or_false_reuses_the_original_file() {
+        let directory = tempfile::tempdir().unwrap();
+        for body in [
+            r#"{"player":"synthetic"}"#,
+            r#"{"player":"synthetic","fixed_realtime":false}"#,
+        ] {
+            let request = directory.path().join("request.json");
+            std::fs::write(&request, body).unwrap();
+            let original = std::fs::read(&request).unwrap();
+
+            assert!(per_run_request(&request, false).unwrap().is_none());
+            assert_eq!(std::fs::read(&request).unwrap(), original);
+        }
+    }
+
+    #[test]
+    fn fixed_override_is_isolated_and_ordinary_removal_of_true_or_invalid_is_isolated() {
+        let directory = tempfile::tempdir().unwrap();
+        let request = directory.path().join("request.json");
+        let original = br#"{"player":"synthetic","fixed_realtime":false}"#;
+        std::fs::write(&request, original).unwrap();
+
+        let fixed = per_run_request(&request, true).unwrap().unwrap();
+        let fixed_path = fixed.path().to_owned();
+        let fixed_body: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&fixed_path).unwrap()).unwrap();
+        assert_ne!(fixed_path.parent(), request.parent());
+        assert_eq!(fixed_body["fixed_realtime"], true);
+        assert_eq!(std::fs::read(&request).unwrap(), original);
+
+        std::fs::write(&request, br#"{"player":"synthetic","fixed_realtime":true}"#).unwrap();
+        let ordinary = per_run_request(&request, false).unwrap().unwrap();
+        let ordinary_body: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(ordinary.path()).unwrap()).unwrap();
+        assert_ne!(ordinary.path().parent(), request.parent());
+        assert!(ordinary_body.get("fixed_realtime").is_none());
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&std::fs::read(&request).unwrap()).unwrap()
+                ["fixed_realtime"],
+            true
+        );
+
+        let invalid = br#"{"player":"synthetic","fixed_realtime":"invalid"}"#;
+        std::fs::write(&request, invalid).unwrap();
+        let ordinary = per_run_request(&request, false).unwrap().unwrap();
+        let ordinary_body: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(ordinary.path()).unwrap()).unwrap();
+        assert!(ordinary_body.get("fixed_realtime").is_none());
+        assert_eq!(std::fs::read(&request).unwrap(), invalid);
+    }
 
     fn identity() -> PlayerIdentity {
         PlayerIdentity {

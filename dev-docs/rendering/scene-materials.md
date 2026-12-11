@@ -4,8 +4,9 @@ Scene inputs remain owned CPU data. TextureHandle, MaterialHandle and MeshHandle
 
 SceneMaterial::with_features attaches typed tint, baked/vertex occlusion, wind and layer descriptions without rebuilding the base material. Layer weights and tint/occlusion factors use millionths. Layer references must address the same material table, and nested layers are rejected. SceneObject carries an independent instance tint. SceneMeshLod::with_card extends its existing billboard policy and rejects conflicting orientation policies.
 
-`SceneMaterial::with_emission_color` is independent of tint and other material
-features. The forward mesh, card and celestial paths share the radiance rule, and
+`SceneMaterial::with_emission_color` accepts up to 64.0 linear per channel and is
+independent of tint and other material features. The forward mesh, card and celestial
+paths share the radiance rule, and
 reflection-enabled forward shading keeps emission in scene colour rather than
 its environment-specular payload. The material encoder stores RGB and presence in
 existing uniform bytes. Unmasked shadow casters can share a caster material

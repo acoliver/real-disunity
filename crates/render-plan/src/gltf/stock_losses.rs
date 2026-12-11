@@ -61,7 +61,7 @@ impl StockLoss {
             Self::Sampler { .. } => {
                 "sampler differs from repeat with trilinear minification and linear magnification"
             }
-            Self::ClampedEmission => "stock clamps effective emission to 4.0 per channel",
+            Self::ClampedEmission => "stock clamps effective emission to 64.0 per channel",
             Self::TexturedEmission { .. } => "stock emission uses only the texture’s red channel",
             Self::OcclusionStrength { .. } => "stock samples occlusion at full strength",
             Self::RegeneratedTangents => "stock UV mapping requires replacing authored tangents",

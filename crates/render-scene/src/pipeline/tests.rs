@@ -319,6 +319,7 @@ fn emission_color_uniform_reuses_padding_and_distinguishes_black_from_absent() {
     assert_eq!(&neutral[12..16], &[0; 4]);
     assert_eq!(&neutral[500..512], &[0; 12]);
     for (micro, linear) in [
+        ([9_161_128, 0, 0], [9.161_128_f32, 0.0, 0.0]),
         ([2_500_000, 625_000, 0], [2.5_f32, 0.625, 0.0]),
         ([0; 3], [0.0; 3]),
     ] {

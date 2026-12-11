@@ -101,7 +101,7 @@ def main() -> None:
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     build = subprocess.run(
-        ["dotnet", "build", "csharp/PortableFixture/PortableFixture.csproj", "--no-restore", "--warnaserror", "-o", str(args.output)],
+        ["/home/acoliver/.dotnet/dotnet", "build", "csharp/PortableFixture/PortableFixture.csproj", "--no-restore", "--warnaserror", "-o", str(args.output)],
         cwd=args.workspace,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,

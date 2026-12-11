@@ -64,14 +64,14 @@ internal sealed class RetainedTerrainMipFixture : MonoBehaviour
     {
         commands.SetRenderTarget(_source);
         commands.ClearRenderTarget(false, true, Color.clear);
-        Draw(commands, 0, tint, null, Vector4.one);
+        Draw(commands, 0, tint, null, new Vector4(1f, 1f, 0f, 0f));
     }
 
     private void DrawWitness(CommandBuffer commands, RenderTexture target, RenderTexture source, int pass)
     {
         commands.SetRenderTarget(target);
         commands.ClearRenderTarget(false, true, Color.clear);
-        Draw(commands, pass, Color.white, source, Vector4.one);
+        Draw(commands, pass, Color.white, source, new Vector4(1f, 1f, 0f, 0f));
     }
 
     private void DrawSample(CommandBuffer commands, RenderTexture source, int pass, Vector4 place) =>

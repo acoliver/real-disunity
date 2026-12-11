@@ -173,11 +173,15 @@ fn retained_terrain_mip_negative_controls_discriminate_the_second_read() {
             [255, 0, 255, 255],
             "{file} preserves the sentinel"
         );
-        let second = capture.pixel(48, 32);
-        assert_ne!(
-            second,
-            [0, 0, 63, 255],
-            "{file} must not produce the regenerated LOD1 blue"
+        let expected_second = if file.contains("no-second-generation") {
+            [63, 0, 0, 255]
+        } else {
+            [0, 0, 252, 255]
+        };
+        assert_eq!(
+            capture.pixel(48, 32),
+            expected_second,
+            "{file} second witness"
         );
         assert!(trace.captures[0].ticket.is_complete());
         assert!(
@@ -474,6 +478,12 @@ fn run_stack_fixture(
         report.failures.is_empty(),
         "GPU refusals: {:?}",
         report.failures
+    );
+    assert_eq!(report.refused_works, 0, "GPU work refusals");
+    assert!(
+        report.pixel_reads_refused.is_empty(),
+        "pixel read refusals: {:?}",
+        report.pixel_reads_refused
     );
     let captures = driver.script.finish().unwrap();
     let terminal = driver

@@ -132,7 +132,7 @@ internal static class CameraCanvasWorldTests
         label.offsetMin = new Vector2(2, 3);
         label.offsetMax = new Vector2(-4, -5);
         Canvas.ForceUpdateCanvases();
-        ExpectCorners(camera, label, [new(10, 697), new(10, 709), new(28, 709), new(28, 697)], "nested label");
+        ExpectCorners(camera, label, [new(10, 696), new(10, 709), new(28, 709), new(28, 696)], "nested label");
     }
 
     private static void RoundTrip()

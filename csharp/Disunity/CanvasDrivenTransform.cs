@@ -5,8 +5,8 @@ namespace UnityEngine;
 
 public sealed partial class Canvas
 {
-    /// <summary>Updates the script-visible screen-space plane before UI callbacks. Camera canvases
-    /// keep the authored scale used by graphics that build their meshes in canvas units.</summary>
+    /// <summary>Updates the script-visible pose of each screen-space root before UI callbacks, so world
+    /// queries under the canvas agree with the camera and layout that draw it.</summary>
     internal static void DriveScreenRoots()
     {
         foreach (var canvas in DisunityHost.NativeComponentsOf<Canvas>())
@@ -32,7 +32,7 @@ public sealed partial class Canvas
         DisunityHost.ThrowIfError(NativeBindings.disunity_ui_camera_canvas_pose(DisunityHost.WorldHandle, gameObject.NativeHandle,
             DisunityHost.ViewportWidth, DisunityHost.ViewportHeight, &pose));
         if (pose.sx != 0f)
-            Place(rect, new Vector3(pose.x, pose.y, pose.z), new Quaternion(pose.qx, pose.qy, pose.qz, pose.qw));
+            Drive(rect, new Vector3(pose.x, pose.y, pose.z), new Quaternion(pose.qx, pose.qy, pose.qz, pose.qw), new Vector3(pose.sx, pose.sy, pose.sz));
     }
 
     private static void Drive(RectTransform rect, Vector3 position, Quaternion rotation, Vector3 scale)

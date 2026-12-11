@@ -2,6 +2,16 @@
 
 Every frame the stock renderer draws goes through one executor and one submission. This page describes how a host encodes frames, overlaps them, registers its own features and reads GPU pass timings.
 
+## Local-light measurements
+
+`worldrunner_render_scene::draw::LocalLightFrameStatistics::from_lights` reports submitted, active and dropped records, packed bytes, caller-supplied uploaded bytes and remaining capacity. Drop reasons can overlap. For a rendered frame, the resident scene reports actual per-slot upload bytes, which are zero when the slot already holds the current lights.
+
+Call `SceneGpu::begin_local_light_diagnostics` before preparing the frame, then `finish_local_light_diagnostics` on the same encoder after geometry, before submission. For a `ShadowedScene`, use `scene_mut()` at either end. On a discarded encode, call `cancel_local_light_diagnostics`. Each capture uses its own histogram and staging buffer, so the next frame can be encoded before the earlier readback arrives.
+
+To include opaque and alpha durations, request `TimingMode::Optional` when creating the device, call `FrameRenderer::configure_timing` with the same mode, and begin timing with the capture's frame ID. Full output composition finishes timing; a geometry-only host calls `finish_timing` itself. After submission, drive the device as usual and pass the matching `FrameTiming` from `take_timings` to the capture's `try_read`. Pass `None` when timings are unavailable or unwanted. The report includes CPU statistics, candidate and survivor histograms, and the optional `Geometry(Opaque)` and `Geometry(TransparentAlpha)` durations. These are durations of whole passes, including the counters' overhead, and can overlap on tile GPUs.
+
+The histograms count invocations that reach the local-light function, including zero-light invocations. They measure shading work, so overdraw or work before a later discard can contribute. Each histogram has bins 0 through 256 and reports exact nearest-rank median, p95 and max. Opaque mesh, cards (including relief and cutout), terrain and lit mesh alpha use the diagnostic variant. Prepasses, shadow casters, sky and unlit draws do not. Without an active capture the renderer uses the original shaders and bindings and allocates no diagnostic buffers.
+
 ## Layouts
 
 Use `geometry::VERTEX_STRIDE` and the engine packing helpers rather than hand-written layouts.

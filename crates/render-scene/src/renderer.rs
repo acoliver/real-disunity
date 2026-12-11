@@ -44,6 +44,7 @@
 //! Stencil consumption preserves the first primitive at a tied minimum depth.
 
 pub(crate) mod depth;
+mod local_light_diagnostics;
 pub(crate) mod overlay;
 mod specular;
 mod terrain_access;
@@ -228,6 +229,7 @@ impl ScenePipelines {
                 specular: [0; 7],
                 front_face: FrontFace::Ccw,
                 depth: DepthMode::Independent,
+                local_light_diagnostics: false,
             },
             &crate::terrain::program::Family::default(),
         )
@@ -246,19 +248,33 @@ impl ScenePipelines {
             object: source,
             terrain: terrain_source,
         } = sources;
+        let diagnostic_sources =
+            options
+                .local_light_diagnostics
+                .then(|| crate::shader::ForwardSourceSet {
+                    object: local_light_diagnostics::source(source),
+                    terrain: local_light_diagnostics::source(terrain_source),
+                });
+        let forward = diagnostic_sources
+            .as_ref()
+            .map_or(sources, crate::shader::ForwardSourceSet::as_sources);
         let mut constants = specular::constants(options.specular).to_vec();
         specular::raster_constants(&mut constants, options.front_face);
         let SceneTarget {
             format: color_format,
             samples,
         } = target;
-        let frame_layout = frame_bind_group_layout(device);
+        let frame_layout = if options.local_light_diagnostics {
+            local_light_diagnostics::frame_layout(device)
+        } else {
+            frame_bind_group_layout(device)
+        };
         let material_layout = material_bind_group_layout(device);
         let targets = source_targets(source, color_format);
         let terrain_context = crate::terrain::program::Context::new(
             crate::terrain::program::Description {
                 device: device.clone(),
-                terrain_source: terrain_source.into(),
+                terrain_source: forward.terrain.into(),
                 colors: targets.iter().flatten().map(|t| t.format).collect(),
                 samples,
                 front_face: options.front_face,
@@ -273,7 +289,7 @@ impl ScenePipelines {
         let object_context = crate::object::program::Context::new(
             crate::object::program::Description {
                 device: device.clone(),
-                source: source.into(),
+                source: forward.object.into(),
                 colors: targets.iter().flatten().map(|t| t.format).collect(),
                 samples,
                 front_face: options.front_face,

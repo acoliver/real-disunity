@@ -100,6 +100,7 @@ fn assert_red(rgb: [u8; 3]) {
 fn point_lights_a_dark_floor_only_within_range() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
+
     let scene = floor(
         SceneAlphaMode::Opaque,
         light_set([local([1_000_000, 0, 0])]),
@@ -107,6 +108,24 @@ fn point_lights_a_dark_floor_only_within_range() {
     let image = capture_scene(&context, &scene, &test_view()).unwrap();
     assert_red(pixel(&image, 32, 32));
     assert_eq!(pixel(&image, 47, 32), [0; 3]);
+}
+
+#[test]
+fn cpu_local_light_diagnostics_leave_gpu_pipeline_and_output_unchanged() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let scene = floor(
+        SceneAlphaMode::Opaque,
+        light_set([local([1_000_000, 0, 0])]),
+    );
+    let view = test_view();
+    let before = capture_scene(&context, &scene, &view).unwrap();
+    let _statistics = crate::draw::LocalLightFrameStatistics::from_lights(
+        &light_set([local([1_000_000, 0, 0])]),
+        0,
+    );
+    let after = capture_scene(&context, &scene, &view).unwrap();
+    assert_eq!(before.pixels, after.pixels);
 }
 
 #[test]
@@ -244,3 +263,5 @@ fn resident_light_set_changes_colour_and_can_be_cleared() {
 
 mod linear_hdr;
 mod room;
+
+mod diagnostics;

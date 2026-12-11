@@ -26,6 +26,43 @@ pub(crate) fn zero_buffer(device: &wgpu::Device) -> wgpu::Buffer {
     })
 }
 
+/// CPU measurements for one packed local-light set.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LocalLightFrameStatistics {
+    pub submitted_records: usize,
+    pub active_records: usize,
+    pub dropped_zero_energy: usize,
+    pub dropped_black: usize,
+    pub dropped_zero_mask: usize,
+    pub capacity_headroom: usize,
+    pub bytes_repacked: usize,
+    pub bytes_uploaded: usize,
+}
+
+impl LocalLightFrameStatistics {
+    pub fn from_lights(lights: &SceneLocalLights, bytes_uploaded: usize) -> Self {
+        let mut statistics = Self {
+            submitted_records: lights.as_slice().len(),
+            bytes_uploaded,
+            ..Self::default()
+        };
+        for light in lights.as_slice() {
+            let parts = light.parts();
+            statistics.dropped_zero_energy += usize::from(parts.intensity_micro == 0);
+            statistics.dropped_black += usize::from(parts.color.channels() == [0; 3]);
+            statistics.dropped_zero_mask += usize::from(parts.layer_mask == 0);
+            statistics.active_records += usize::from(Light::active(parts).is_some());
+        }
+        statistics.capacity_headroom = MAXIMUM_LOCAL_LIGHTS - statistics.active_records;
+        statistics.bytes_repacked = if statistics.active_records == 0 {
+            HEADER_BYTES
+        } else {
+            HEADER_BYTES + 3 * AXIS_WORDS * 4 + statistics.active_records * RECORD_BYTES
+        };
+        statistics
+    }
+}
+
 pub(super) fn buffer(device: &wgpu::Device) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("local light records and spatial bins"),
@@ -43,6 +80,7 @@ struct SlotUpload {
 #[derive(Debug)]
 pub(super) struct PackedLights {
     bytes: Rc<[u8]>,
+    authored: SceneLocalLights,
     uploaded: [Rc<RefCell<SlotUpload>>; 3],
 }
 
@@ -50,8 +88,21 @@ impl PackedLights {
     pub(super) fn new(lights: &SceneLocalLights) -> Self {
         Self {
             bytes: pack(lights),
+            authored: lights.clone(),
             uploaded: std::array::from_fn(|_| Rc::new(RefCell::new(SlotUpload::default()))),
         }
+    }
+
+    pub(super) fn statistics(&self, bytes_uploaded: usize) -> LocalLightFrameStatistics {
+        LocalLightFrameStatistics::from_lights(&self.authored, bytes_uploaded)
+    }
+
+    pub(super) fn statistics_for_slot(&self, slot: usize) -> LocalLightFrameStatistics {
+        self.statistics(if self.pending(slot) {
+            self.bytes.len()
+        } else {
+            0
+        })
     }
 
     fn pending(&self, slot: usize) -> bool {
@@ -105,6 +156,7 @@ impl super::SceneGpu {
     /// The next frame that stages this scene uploads the replacement to its own slot.
     pub fn set_local_lights(&mut self, lights: &SceneLocalLights) {
         self.local_lights.bytes = pack(lights);
+        self.local_lights.authored = lights.clone();
     }
 }
 

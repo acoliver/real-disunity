@@ -351,6 +351,7 @@ impl SceneGpu {
             counts.set(count);
             *committed_group.borrow_mut() = (group, slot);
         });
+        self.record_light_upload(slot);
         self.local_lights
             .stage(context, slot, self.decals.light_buffer());
         context.upload_buffer(&self.frame_buffer, 0, &frame.to_bytes());

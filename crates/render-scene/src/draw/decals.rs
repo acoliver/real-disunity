@@ -66,6 +66,7 @@ struct FrameBuffers<'a> {
     decals: &'a wgpu::Buffer,
     previous: &'a wgpu::Buffer,
     local_lights: &'a wgpu::Buffer,
+    histogram: Option<&'a wgpu::Buffer>,
 }
 
 /// Checks only referenced decal materials and borrowed texture descriptors/mip ranges.
@@ -148,6 +149,7 @@ impl Decals {
                         decals,
                         previous,
                         local_lights,
+                        histogram: None,
                     },
                 ),
             })
@@ -260,6 +262,7 @@ impl Decals {
                     decals: &self.buffers[self.slot],
                     previous: &self.previous[self.slot],
                     local_lights: self.light_buffer(),
+                    histogram: None,
                 },
                 &arrays.as_ref().expect("palette arrays").views,
                 &self
@@ -271,6 +274,38 @@ impl Decals {
             palette.materials.clone_from(&self.materials);
         }
         self.bytes(&selected)
+    }
+
+    pub(super) fn histogram_group(
+        &self,
+        layout: &wgpu::BindGroupLayout,
+        slot: usize,
+        frame: &wgpu::Buffer,
+        histogram: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
+        let buffers = FrameBuffers {
+            frame,
+            decals: &self.buffers[slot],
+            previous: &self.previous[slot],
+            local_lights: &self.local_lights[slot],
+            histogram: Some(histogram),
+        };
+        let palettes = self.palettes.borrow();
+        if palettes[slot].materials.is_empty() {
+            return empty_group_with(&self.device, layout, buffers);
+        }
+        let arrays = self.arrays.borrow();
+        group_with(
+            &self.device,
+            layout,
+            buffers,
+            &arrays.as_ref().expect("prepared decal arrays").views,
+            &self
+                .device
+                .create_sampler(&crate::upload::material_sampler_descriptor(
+                    worldrunner_render_plan::TextureAnisotropy::default(),
+                )),
+        )
     }
 
     fn palette_views(&self) -> Vec<wgpu::TextureView> {
@@ -502,6 +537,7 @@ pub(crate) fn empty_group_with_lights(
             decals: &empty_buffer(device),
             previous: &previous_buffer(device),
             local_lights: zero_lights,
+            histogram: None,
         },
     )
 }
@@ -551,6 +587,12 @@ fn group_with(
         binding: super::local_lights::BINDING,
         resource: buffers.local_lights.as_entire_binding(),
     });
+    if let Some(histogram) = buffers.histogram {
+        entries.push(wgpu::BindGroupEntry {
+            binding: super::local_light_diagnostics::HISTOGRAM_BINDING,
+            resource: histogram.as_entire_binding(),
+        });
+    }
     let limits = device.limits();
     let bindings = [2, 4, 5]
         .into_iter()

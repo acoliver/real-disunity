@@ -66,6 +66,7 @@ pub(super) struct Options {
     pub(super) specular: [u32; 7],
     pub(super) front_face: wgpu::FrontFace,
     pub(super) depth: super::DepthMode,
+    pub(super) local_light_diagnostics: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -80,6 +81,7 @@ pub(super) struct Specialization {
     cache: Rc<RefCell<BTreeMap<RasterKey, ScenePipelines>>>,
     gather: Rc<RefCell<Option<ScenePipelines>>>,
     alpha: Rc<RefCell<Option<crate::object::program::Context>>>,
+    diagnostics: Rc<RefCell<Option<ScenePipelines>>>,
     /// The program runtime every sibling of these pipelines shares, so a terrain pipeline
     /// compiles once per context however many scenes and specializations draw with it.
     family: crate::terrain::program::Family,
@@ -106,6 +108,7 @@ impl Specialization {
             cache: Rc::default(),
             gather: Rc::default(),
             alpha: Rc::default(),
+            diagnostics: Rc::default(),
             family: family.clone(),
             receivers: Rc::default(),
         }
@@ -118,6 +121,35 @@ impl Specialization {
 }
 
 impl ScenePipelines {
+    pub(crate) fn local_light_diagnostics_variant(&self) -> Self {
+        let spec = &self.specialization;
+        spec.diagnostics
+            .borrow_mut()
+            .get_or_insert_with(|| {
+                let mut selected = Self::with_constants(
+                    &spec.device,
+                    super::SceneTarget {
+                        format: self.color_format,
+                        samples: self.samples,
+                    },
+                    ForwardSources {
+                        object: &spec.source,
+                        terrain: &spec.terrain,
+                    },
+                    &spec.shadow,
+                    spec.screen.as_ref(),
+                    Options {
+                        local_light_diagnostics: true,
+                        ..spec.options
+                    },
+                    &spec.family,
+                );
+                selected.ssao = self.ssao;
+                selected
+            })
+            .clone()
+    }
+
     pub(crate) fn alpha_context(&self) -> crate::object::program::Context {
         use crate::object::program::{Context, Description, Entry};
         let spec = &self.specialization;
@@ -130,6 +162,11 @@ impl ScenePipelines {
                 } else {
                     crate::shader::ENVIRONMENT_WGSL
                 };
+                let diagnostic = spec
+                    .options
+                    .local_light_diagnostics
+                    .then(|| super::local_light_diagnostics::source(stock));
+                let stock = diagnostic.as_deref().unwrap_or(stock);
                 let reflection = self.alpha_uses_environment();
                 let mut constants = constants(spec.options.specular).to_vec();
                 raster_constants(&mut constants, spec.options.front_face);
@@ -330,12 +367,13 @@ impl ScenePipelines {
         convention: worldrunner_render_plan::SceneSpecularConvention,
         front_face: wgpu::FrontFace,
     ) -> Self {
+        let spec = &self.specialization;
         let options = Options {
             specular: convention.shader_options(),
             front_face,
             depth: self.depth,
+            ..spec.options
         };
-        let spec = &self.specialization;
         if options == spec.options {
             return self.clone();
         }

@@ -196,8 +196,8 @@ pub(crate) fn material_bindings_of(geometry: GeometryLayout) -> Vec<ResourceBind
 
 /// What the shader reads from the frame group, set 0: terrain's bindings and the previous-frame
 /// block that the velocity contexts' vertex stage reads.
-fn object_frame_bindings(limits: &wgpu::Limits) -> ResourceLayout {
-    let mut bindings = frame_bindings(limits).bindings;
+fn object_frame_bindings(limits: &wgpu::Limits, source: &str) -> ResourceLayout {
+    let mut bindings = frame_bindings(limits, source).bindings;
     bindings.push(declare(
         BindingAddress { set: 0, binding: 6 },
         semantic::PREVIOUS_FRAME,
@@ -433,7 +433,7 @@ impl Context {
         let mut sets = vec![ExternalSet {
             set: 0,
             layout: description.frame.clone(),
-            bindings: object_frame_bindings(&description.device.limits()),
+            bindings: object_frame_bindings(&description.device.limits(), &description.source),
         }];
         if let Some(layout) = &self.0.contour_layout {
             sets.push(ExternalSet {

@@ -31,7 +31,11 @@ impl SceneGpu {
         for &(index, material, geometry) in self.drawn_pairs().iter() {
             if let Some(blend) = self.objects.blend(material) {
                 let context = context.get_or_insert_with(|| {
-                    self.selected_pipelines(pipelines, frame).alpha_context()
+                    let selected = self.selected_pipelines(pipelines, frame);
+                    self.instrument_forward(&selected)
+                        .as_ref()
+                        .unwrap_or(&selected)
+                        .alpha_context()
                 });
                 #[cfg(test)]
                 crate::blend_work_tests::BLEND_VARIANT_REQUESTS.with(|n| n.set(n.get() + 1));
@@ -48,13 +52,15 @@ impl SceneGpu {
     }
 
     pub(crate) fn draw_blends(&self, pass: &mut wgpu::RenderPass<'_>, pipelines: &ScenePipelines) {
-        let frame_group = self.drawing_frame_group();
+        let selected = self.selected_pipelines(pipelines, &self.drawing_uniform());
+        let diagnostic = self.instrument_forward(&selected);
+        let pipelines = diagnostic.as_ref().unwrap_or(&selected);
+        let frame_group = self.forward_frame_group(pipelines);
         let view = self.begin_objects(pass, &frame_group, None);
-        let selected = self.selected_pipelines(pipelines, &view.frame);
         let mut scratch = self.sink_scratch.borrow_mut();
         let mut sorted = std::mem::take(&mut scratch.blended_ranges);
         self.sort_blends(&view.selection.ranges, &view.frame, &mut sorted);
-        let context = selected.alpha_context();
+        let context = pipelines.alpha_context();
         let mut sink = PreparedSink::new(pass, &self.objects, &context, &mut scratch);
         sink.recorder.transparent = true;
         let mut drawn = ObjectDraws::new(ObjectRecording::Ranged);

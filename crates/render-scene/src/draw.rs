@@ -51,11 +51,17 @@ mod compaction;
 mod contact;
 mod contours;
 pub(crate) mod decals;
+pub(crate) mod local_light_diagnostics;
 pub(crate) mod local_lights;
 pub(crate) use contours::ContourDraw;
 pub use decals::validate_decal_materials;
 pub(crate) use lent_meshes::LentLevel;
 pub(crate) use lent_meshes::LentMesh;
+pub use local_light_diagnostics::{
+    LOCAL_LIGHT_HISTOGRAM_BINS, LocalLightDiagnostics, LocalLightDiagnosticsError,
+    LocalLightHistogram, LocalLightHistogramSummary, PendingLocalLightDiagnostics,
+};
+pub use local_lights::LocalLightFrameStatistics;
 mod descriptors;
 pub use descriptors::validate_object_placement;
 mod dynamic;
@@ -339,6 +345,7 @@ pub struct SceneGpu {
     frame_buffer: Buffer,
     frame_group: BindGroup,
     local_lights: local_lights::PackedLights,
+    light_capture: Option<local_light_diagnostics::Capture>,
     frame_slots: Vec<(Buffer, BindGroup)>,
     /// The committed frame group and the frame slot whose uniform it binds.
     committed_frame_group: std::rc::Rc<RefCell<(BindGroup, usize)>>,
@@ -466,7 +473,7 @@ impl SceneGpu {
         )?;
         let (decals, frame_slots) =
             decals::Decals::allocate(device, authority, &prepared, pipelines.frame_layout())?;
-        let mut gpu = Self {
+        let gpu = Self {
             pass_counters: pass_statistics::PassCounters::default(),
             effect_statistics: std::rc::Rc::default(),
             resource_counters: statistics::ResourceCounters::new(&prepared),
@@ -485,6 +492,7 @@ impl SceneGpu {
             frame_group: frame_slots[0].1.clone(),
             frame_slots,
             local_lights: local_lights::PackedLights::new(prepared.scene.local_lights()),
+            light_capture: None,
             objects,
             arena,
             meshes,
@@ -520,8 +528,6 @@ impl SceneGpu {
                 material_uniforms,
             },
         };
-        gpu.blend_summary.extend(scene.resources().materials());
-        gpu.refresh_blend_summary();
         gpu.finish_upload(device, authority, scene)
     }
 
@@ -533,6 +539,7 @@ impl SceneGpu {
         self.frame.set(Some(frame));
         *self.committed_frame_group.borrow_mut() = (self.decals.group(), self.decals.slot);
         *self.drawing_frame.borrow_mut() = None;
+        self.record_light_upload(self.decals.slot);
         self.local_lights
             .write(writer, self.decals.slot, self.decals.light_buffer());
         writer.write_buffer(&self.frame_buffer, 0, &frame.to_bytes());
@@ -651,12 +658,20 @@ impl SceneGpu {
         }
         let frame = self.drawing_uniform();
         let selected = self.selected_pipelines(pipelines, &frame);
-        let pipelines = &selected;
         let frame_group = self.drawing_frame_group();
-        let drawn = self.draw_objects_prepared(pass, &frame_group, pipelines.object_context());
-        let (terrain, terrain_bound) = self.draw_terrain_runtime(pass, pipelines, shadow);
+        let diagnostic = (route == Route::Forward)
+            .then(|| self.instrument_forward(&selected))
+            .flatten();
+        let diagnostic_group = diagnostic.as_ref().map(|lit| self.forward_frame_group(lit));
+        let lit = diagnostic.as_ref().unwrap_or(&selected);
+        let drawn = self.draw_objects_prepared(
+            pass,
+            diagnostic_group.as_ref().unwrap_or(&frame_group),
+            lit.object_context(),
+        );
+        let (terrain, terrain_bound) = self.draw_terrain_runtime(pass, lit, shadow);
         let sky_count = if route == Route::Forward {
-            self.draw_forward_tail(pass, &frame_group, pipelines)
+            self.draw_forward_tail(pass, &frame_group, &selected)
         } else {
             DrawCount::default()
         };
@@ -666,8 +681,8 @@ impl SceneGpu {
             sky: sky_count,
             shadows: ReceiverBindings::new(shadow.is_some(), terrain_bound && shadow.is_some()),
             ssao: ReceiverBindings::new(
-                pipelines.has_ao_receiver(),
-                terrain_bound && pipelines.has_ao_receiver(),
+                lit.has_ao_receiver(),
+                terrain_bound && lit.has_ao_receiver(),
             ),
         }
     }

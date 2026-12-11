@@ -184,7 +184,7 @@ A coroutine that yields `WaitForEndOfFrame` resumes once, after every `LateUpdat
   A sprite with no managed texture, such as a sprite of the scene, gets the unit UV (0, 0, 1, 1) for both UVs and zero padding (the engine's choice).
   A null sprite throws `ArgumentNullException`.
 - `Event`: The immediate-mode GUI event record: `type`, `rawType`, `mousePosition`, `delta`, `button`, `clickCount`, `modifiers` (with `shift`, `control`, `alt`, `command`, `capsLock`, `numeric` and `functionKey`), `pressure`, `keyCode`, `character`, `commandName`, `displayIndex`, `isKey`, `isMouse`, `isScrollWheel`, `Use`, `GetTypeForControl`, the copy constructor, `Equals` and `ToString`.
-  The engine draws no OnGUI layer, so `Event.current` is null, `Event.PopEvent` returns false and leaves its argument alone, and `Event.GetEventCount` is 0.
+  The engine draws no OnGUI layer, so `Event.current` is null. With a world loaded, `PopEvent` and `GetEventCount` expose this frame's key-down events, committed text characters, and key-up events; each frame's queue is built on first use and discarded when the frame advances. Key events carry held Shift, Control, Alt and Command modifiers. `PopEvent` copies the next event and leaves its argument untouched when the queue is empty; `GetEventCount` counts events still waiting to be popped. With no world loaded, there are no events.
   After `Use`, `type` reads `Used` and `rawType` keeps the earlier type (the engine's choice); setting `type` clears the use.
   `Event.KeyboardEvent` throws `NotSupportedException`.
   `keyCode` is the engine's `KeyCode`.

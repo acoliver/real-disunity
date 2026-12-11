@@ -3,6 +3,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::managed_revisions::{ManagedRevisions, ReadKind};
 use crate::{ComponentDesc, World};
 
+#[path = "presentation_ui_channel.rs"]
+mod ui_channel;
+
 const CHANGE_LOG_LIMIT: usize = 4096;
 
 /// The presentation dependency category affected by an object mutation.
@@ -238,17 +241,32 @@ pub(crate) fn component_channel(desc: &ComponentDesc) -> Option<ChangeKind> {
 /// A camera anywhere in the world keeps this walk on the rare path; a world without cameras has
 /// no camera in any subtree, so the count answers without touching the store.
 fn camera_in_subtree(world: &World, object: crate::ObjectHandle) -> bool {
-    if !world.component_store().has_camera() {
+    let store = world.component_store();
+    store.camera_ids().any(|id| {
+        store
+            .get(id)
+            .is_some_and(|camera| in_subtree(world, camera.object, object))
+    })
+}
+
+/// Whether `node` is `root` or reaches it through live ancestors, which is the set a descendant
+/// walk from a live `root` finds. Walking up from each camera costs its depth, where walking the
+/// subtree and the component store cost the whole world on every activity or hierarchy event.
+fn in_subtree(world: &World, mut node: crate::ObjectHandle, root: crate::ObjectHandle) -> bool {
+    if node == root {
+        return true;
+    }
+    if !world.object_alive(root) {
         return false;
     }
-    let descendants = world.descendants(&[object]);
-    world
-        .component_store()
-        .iter(world.identity)
-        .any(|(_, component)| {
-            matches!(component.desc, ComponentDesc::Camera(_))
-                && (component.object == object || descendants.contains(&component.object))
-        })
+    while world.object_alive(node) {
+        match world.parent(node) {
+            Ok(Some(parent)) if parent == root => return true,
+            Ok(Some(parent)) => node = parent,
+            _ => return false,
+        }
+    }
+    false
 }
 
 impl World {
@@ -287,7 +305,8 @@ impl World {
         kind: PresentationKind,
         deleted: bool,
     ) {
-        self.record_presentation_event(object, Some(kind), deleted, default_channel(kind));
+        let channel = ui_channel::label(self, object, kind).unwrap_or(default_channel(kind));
+        self.record_presentation_event(object, Some(kind), deleted, channel);
         if matches!(
             kind,
             PresentationKind::Hierarchy | PresentationKind::Activity

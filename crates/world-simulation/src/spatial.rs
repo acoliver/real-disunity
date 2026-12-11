@@ -72,6 +72,11 @@ pub(crate) struct SpatialIndex {
     /// Objects whose indexed position may differ from the grid. None of them is in the grid.
     /// An object here implies its descendants are here too.
     dirty: FxHashSet<ObjectHandle>,
+    /// Per-axis range of the cell coordinates that may hold entries, or `None` when the grid is
+    /// empty. It grows when an entry is placed and may stay too wide after entries leave; a
+    /// refresh that emptied a cell recomputes it exactly.
+    occupied: Option<([f64; 3], [f64; 3])>,
+    occupied_may_be_wide: bool,
 }
 
 impl SpatialIndex {
@@ -83,6 +88,8 @@ impl SpatialIndex {
             parents: FxHashMap::default(),
             children: FxHashMap::default(),
             dirty: FxHashSet::default(),
+            occupied: None,
+            occupied_may_be_wide: false,
         }
     }
 
@@ -145,6 +152,7 @@ impl SpatialIndex {
     fn place(&mut self, handle: ObjectHandle, position: Vec3) {
         self.unplace(handle);
         let cell = self.cell_of(position);
+        self.occupied = Some(widen(self.occupied, cell));
         let entries = self.cells.entry(cell).or_default();
         self.placed.insert(handle, (cell, entries.len()));
         entries.push(Entry { handle, position });
@@ -165,15 +173,35 @@ impl SpatialIndex {
         }
         if entries.is_empty() {
             self.cells.remove(&cell);
+            self.occupied_may_be_wide = true;
         }
+    }
+
+    /// Recomputes the occupied cell range exactly if cells have emptied since the last time.
+    fn tighten_occupied(&mut self) {
+        if !std::mem::take(&mut self.occupied_may_be_wide) {
+            return;
+        }
+        self.occupied = self
+            .cells
+            .keys()
+            .fold(None, |range, &cell| Some(widen(range, cell)));
     }
 
     /// Visits entries in the cells touched by the shape's bounds. Returns true if the range
     /// was broader than the occupied grid and we scanned all its entries instead.
     fn visit_candidates(&self, shape: Shape, mut visit: impl FnMut(&Entry)) -> bool {
         let (low, high) = shape.bounds();
-        let low = low.map(|v| self.axis(v));
-        let high = high.map(|v| self.axis(v));
+        let Some((occupied_low, occupied_high)) = self.occupied else {
+            return false;
+        };
+        // Cells outside the occupied range hold nothing, so clamping keeps the answer exact and
+        // keeps an unbounded axis from looking like a span wider than the grid.
+        let low: [f64; 3] = std::array::from_fn(|i| self.axis(low[i]).max(occupied_low[i]));
+        let high: [f64; 3] = std::array::from_fn(|i| self.axis(high[i]).min(occupied_high[i]));
+        if (0..3).any(|i| low[i] > high[i]) {
+            return false;
+        }
         let span: f64 = (0..3).map(|i| high[i] - low[i] + 1.0).product();
         let occupied = u32::try_from(self.cells.len()).map_or(f64::MAX, f64::from);
         if span > occupied {
@@ -193,6 +221,18 @@ impl SpatialIndex {
             }
         }
         false
+    }
+}
+
+/// The smallest per-axis cell range containing `range` and `cell`.
+fn widen(range: Option<([f64; 3], [f64; 3])>, cell: Cell) -> ([f64; 3], [f64; 3]) {
+    let coordinates = cell.map(f64::from_bits);
+    match range {
+        None => (coordinates, coordinates),
+        Some((low, high)) => (
+            std::array::from_fn(|i| low[i].min(coordinates[i])),
+            std::array::from_fn(|i| high[i].max(coordinates[i])),
+        ),
     }
 }
 
@@ -265,6 +305,7 @@ impl World {
                 }
             }
         }
+        index.tighten_occupied();
         self.spatial = Some(index);
     }
 

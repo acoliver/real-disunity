@@ -1,9 +1,115 @@
 use super::*;
+use crate::assets::{disunity_asset_alive, disunity_asset_create, disunity_asset_destroy};
 use worldrunner_world_simulation::{
     ObjectDesc,
     presentation::{Camera, Sprite, SpritePlacement},
     tilemap::{Tile, TileCell, TileLayout, Tilemap},
 };
+
+#[test]
+fn asset_liveness_observations_preserve_the_accepted_presentation_token() {
+    let world = fixture();
+    assert_eq!(disunity_asset_create(world, 71).code, 0);
+    let mut request = DisunityPrepareFromBase {
+        revision: 1,
+        viewport_width: 80,
+        viewport_height: 40,
+        glyph_floor: 18,
+        ..Default::default()
+    };
+    let mut header = DisunityPresentation::default();
+    assert_eq!(
+        unsafe { disunity_presentation_prepare_from_base(world, &mut request, &mut header) }.code,
+        0
+    );
+    assert_eq!(request.status, 0);
+    let accepted_token = request.token;
+
+    for (identity, expected) in [(71, 1), (72, 0)] {
+        let mut alive = u32::MAX;
+        assert_eq!(
+            unsafe { disunity_asset_alive(world, identity, &mut alive) }.code,
+            0
+        );
+        assert_eq!(alive, expected);
+    }
+
+    assert_eq!(
+        unsafe { disunity_presentation_prepare_from_base(world, &mut request, &mut header) }.code,
+        0
+    );
+    assert_eq!(request.status, 1);
+    assert_eq!(request.token, accepted_token);
+
+    assert_eq!(disunity_asset_create(world, 72).code, 0);
+    assert_eq!(
+        unsafe { disunity_presentation_prepare_from_base(world, &mut request, &mut header) }.code,
+        0
+    );
+    assert_eq!(
+        request.status, 1,
+        "a script asset is not an input of the frame"
+    );
+
+    assert_eq!(disunity_asset_destroy(world, 72).code, 0);
+    assert_eq!(
+        unsafe { disunity_presentation_prepare_from_base(world, &mut request, &mut header) }.code,
+        0
+    );
+    assert_eq!(
+        request.status, 1,
+        "a script asset is not an input of the frame"
+    );
+    crate::store::destroy_world(&mut crate::lock_store(), world).unwrap();
+}
+
+#[test]
+fn prepare_from_base_returns_full_then_same_and_recovers_after_feed_change() {
+    let world = fixture();
+    let mut request = DisunityPrepareFromBase {
+        revision: 1,
+        viewport_width: 80,
+        viewport_height: 40,
+        glyph_floor: 18,
+        ..Default::default()
+    };
+    let mut header = DisunityPresentation::default();
+    assert_eq!(
+        unsafe { disunity_presentation_prepare_from_base(world, &mut request, &mut header) }.code,
+        0
+    );
+    assert_eq!(request.status, 0);
+    assert_ne!(request.token, 0);
+    let mut quad = DisunityQuad::default();
+    assert_eq!(
+        unsafe { disunity_presentation_quad(world, 0, &mut quad) }.code,
+        0
+    );
+    assert_ne!(
+        unsafe { disunity_presentation_quad(world, 99, &mut quad) }.code,
+        0
+    );
+    assert_eq!(
+        unsafe { disunity_presentation_prepare_from_base(world, &mut request, &mut header) }.code,
+        0
+    );
+    assert_eq!(request.status, 1);
+    {
+        let mut store = crate::lock_store();
+        store
+            .session_mut(world)
+            .unwrap()
+            .native
+            .create_object(ObjectDesc::default())
+            .unwrap();
+    }
+    assert_eq!(
+        unsafe { disunity_presentation_prepare_from_base(world, &mut request, &mut header) }.code,
+        0
+    );
+    assert_eq!(request.status, 2);
+    crate::store::destroy_world(&mut crate::lock_store(), world).unwrap();
+}
 
 #[test]
 fn prepared_native_frame_keeps_tiles_camera_clear_and_releases_on_unload() {

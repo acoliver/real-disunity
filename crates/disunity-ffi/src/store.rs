@@ -17,6 +17,10 @@ pub(crate) struct Session {
     pub native: World,
     pub presentation:
         Option<worldrunner_world_simulation::presentation::extraction::WorldRenderPlan>,
+    pub prepared_stamp: Option<crate::presentation::PreparedStamp>,
+    /// How many times a prepare extracted the whole frame, for tests of the partial paths.
+    #[cfg(test)]
+    pub full_extractions: u64,
     pub ui_presentation:
         Option<std::sync::Arc<worldrunner_world_simulation::ui::presentation::UiPresentation>>,
     pub physics_materials:
@@ -142,6 +146,9 @@ pub(crate) fn create_world(store: &mut Store) -> Result<u64, AllocationError> {
         session: Session {
             native,
             presentation: None,
+            prepared_stamp: None,
+            #[cfg(test)]
+            full_extractions: 0,
             ui_presentation: None,
             physics_materials: BTreeMap::new(),
             fonts: worldrunner_world_simulation::ui::FontBook::new(Default::default())

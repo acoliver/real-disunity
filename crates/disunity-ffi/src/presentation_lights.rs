@@ -1,8 +1,6 @@
 //! The lights of the last prepared frame. `disunity_presentation_prepare` takes them with the rest
 //! of the frame, so a host reads one consistent set however the world changes afterwards.
-use crate::{
-    DisunityResult, callbacks::mutate, light::DisunityLight, presentation::DisunityMatrix,
-};
+use crate::{DisunityResult, callbacks::read, light::DisunityLight, presentation::DisunityMatrix};
 use worldrunner_world_simulation::presentation::Light;
 
 /// Writes how many lights the last prepared frame shows. Fails when no frame is prepared.
@@ -17,7 +15,7 @@ pub unsafe extern "C" fn disunity_presentation_light_count(
     if count.is_null() {
         return DisunityResult::invalid_argument();
     }
-    mutate(world, |s| {
+    read(world, |s| {
         if s.presentation.is_none() {
             return Err("presentation is not prepared".into());
         }
@@ -47,7 +45,7 @@ pub unsafe extern "C" fn disunity_presentation_light(
     if output.is_null() || object.is_null() || matrix.is_null() {
         return DisunityResult::invalid_argument();
     }
-    mutate(world, |s| {
+    read(world, |s| {
         if s.presentation.is_none() {
             return Err("presentation is not prepared".into());
         }
@@ -82,7 +80,7 @@ pub unsafe extern "C" fn disunity_presentation_render_shadows(
     if value.is_null() {
         return DisunityResult::invalid_argument();
     }
-    mutate(world, |s| {
+    read(world, |s| {
         if s.presentation.is_none() {
             return Err("presentation is not prepared".into());
         }

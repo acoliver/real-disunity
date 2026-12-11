@@ -207,6 +207,13 @@ internal static class NativeLayouts
         if (Marshal.OffsetOf<DisunityPresentation>("b").ToInt32() != 152) throw new InvalidOperationException("DisunityPresentation.b offset");
         if (Marshal.OffsetOf<DisunityPresentation>("a").ToInt32() != 160) throw new InvalidOperationException("DisunityPresentation.a offset");
         if (Marshal.SizeOf<DisunityPresentation>() != 168 || typeof(DisunityPresentation).GetFields().Length != 24) throw new InvalidOperationException("DisunityPresentation layout");
+        if (Marshal.OffsetOf<DisunityPrepareFromBase>("revision").ToInt32() != 0) throw new InvalidOperationException("DisunityPrepareFromBase.revision offset");
+        if (Marshal.OffsetOf<DisunityPrepareFromBase>("viewport_width").ToInt32() != 4) throw new InvalidOperationException("DisunityPrepareFromBase.viewport_width offset");
+        if (Marshal.OffsetOf<DisunityPrepareFromBase>("viewport_height").ToInt32() != 8) throw new InvalidOperationException("DisunityPrepareFromBase.viewport_height offset");
+        if (Marshal.OffsetOf<DisunityPrepareFromBase>("glyph_floor").ToInt32() != 16) throw new InvalidOperationException("DisunityPrepareFromBase.glyph_floor offset");
+        if (Marshal.OffsetOf<DisunityPrepareFromBase>("token").ToInt32() != 24) throw new InvalidOperationException("DisunityPrepareFromBase.token offset");
+        if (Marshal.OffsetOf<DisunityPrepareFromBase>("status").ToInt32() != 32) throw new InvalidOperationException("DisunityPrepareFromBase.status offset");
+        if (Marshal.SizeOf<DisunityPrepareFromBase>() != 40 || typeof(DisunityPrepareFromBase).GetFields().Length != 6) throw new InvalidOperationException("DisunityPrepareFromBase layout");
         if (Marshal.OffsetOf<DisunityQuad>("texture").ToInt32() != 0) throw new InvalidOperationException("DisunityQuad.texture offset");
         if (Marshal.OffsetOf<DisunityQuad>("textured").ToInt32() != 8) throw new InvalidOperationException("DisunityQuad.textured offset");
         if (Marshal.OffsetOf<DisunityQuad>("overlay").ToInt32() != 12) throw new InvalidOperationException("DisunityQuad.overlay offset");

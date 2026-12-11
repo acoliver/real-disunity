@@ -14,6 +14,9 @@ public static class NativeBridge
     private static string LastError = "";
     private static int DestroyedBefore;
     private static int AssetsBefore;
+    private static int AssetsCreatedBefore;
+    private static bool CadenceFixtureActive;
+    private static bool IdleFixtureActive;
     private static bool AuthoredResourcesLoaded;
 
     [UnmanagedCallersOnly]
@@ -56,14 +59,19 @@ public static class NativeBridge
         {
             var path = Marshal.PtrToStringUTF8(utf8Fixture);
             var kind = path == null ? "" : File.ReadAllText(path).Trim();
-            if (kind != "portable-terrain-fill-v1" && kind is not ("portable-lit-sprites-v1" or "portable-sprites-v1" or "portable-triangle-v1" or "portable-load-failure-v1" or "portable-callback-failure-v1" or "portable-long-failure-v1" or "portable-perspective-v1" or "portable-camera-rect-v1" or "portable-texture-v1" or "portable-atlas-v1" or "portable-mesh-v1" or "portable-compute-v1" or "portable-offscreen-v1" or "portable-retained-ui-v1" or "portable-legacy-text-v1" or "portable-ui-triangle-v1" or "portable-ui-target-v1" or "portable-ui-target-draw-v1" or "portable-pipeline-v1" or "portable-readback-v1" or "portable-screen-v1" or "portable-screen-count-v1" or "portable-screen-refused-v1" or "portable-screen-ui-v1" or "portable-resize-flush-v1" or "portable-authored-lighting-v1" or "portable-camera-canvas-v1" or "portable-camera-canvas-flush-v1" or "portable-camera-canvas-image-v1" or "portable-camera-canvas-conversion-v1" or "portable-camera-canvas-binding-v1" or "portable-camera-canvas-missing-v1" or "portable-camera-canvas-overlay-v1" or "portable-camera-canvas-mask-v1" or "portable-camera-canvas-queue-v1" or "portable-retained-camera-stack-v1" or "portable-retained-camera-stock-v1" or "portable-world-canvas-v1" or "portable-world-sprite-v1" or "portable-authored-flush-v1" or "portable-authored-headless-v1" or "portable-authored-resize-v1" or "portable-pointer-v1" or "portable-world-pick-v1"))
+            if (kind != "portable-terrain-fill-v1" && kind is not ("portable-lit-sprites-v1" or "portable-sprites-v1" or "portable-triangle-v1" or "portable-load-failure-v1" or "portable-callback-failure-v1" or "portable-long-failure-v1" or "portable-perspective-v1" or "portable-camera-rect-v1" or "portable-texture-v1" or "portable-atlas-v1" or "portable-mesh-v1" or "portable-compute-v1" or "portable-offscreen-v1" or "portable-retained-ui-v1" or "portable-legacy-text-v1" or "portable-ui-triangle-v1" or "portable-ui-target-v1" or "portable-ui-target-draw-v1" or "portable-pipeline-v1" or "portable-readback-v1" or "portable-screen-v1" or "portable-screen-count-v1" or "portable-screen-refused-v1" or "portable-screen-ui-v1" or "portable-resize-flush-v1" or "portable-authored-lighting-v1" or "portable-camera-canvas-v1" or "portable-camera-canvas-flush-v1" or "portable-camera-canvas-image-v1" or "portable-camera-canvas-conversion-v1" or "portable-camera-canvas-binding-v1" or "portable-camera-canvas-missing-v1" or "portable-camera-canvas-overlay-v1" or "portable-camera-canvas-mask-v1" or "portable-camera-canvas-queue-v1" or "portable-retained-camera-stack-v1" or "portable-retained-camera-stock-v1" or "portable-world-canvas-v1" or "portable-world-sprite-v1" or "portable-authored-flush-v1" or "portable-authored-headless-v1" or "portable-authored-resize-v1" or "portable-pointer-v1" or "portable-world-pick-v1" or "portable-cadence-idle-v1" or "portable-cadence-move-v1" or "portable-idle-v1"))
             {
                 return -2;
             }
             CatchHardwareFault();
             TriangleBehaviour.FailUpdates = false;
             TriangleBehaviour.LongFailure = kind == "portable-long-failure-v1";
+            var cadenceFixture = kind is "portable-cadence-idle-v1" or "portable-cadence-move-v1";
+            var idleFixture = kind == "portable-idle-v1";
+            CadenceFixtureActive = cadenceFixture;
+            IdleFixtureActive = idleFixture;
             AssetsBefore = FixtureAsset.Destroyed;
+            AssetsCreatedBefore = FixtureAsset.Created;
             DestroyedBefore = TriangleBehaviour.Destroyed;
             DisunityHost.LoadWorld();
             if (kind is "portable-authored-lighting-v1" or "portable-camera-canvas-v1" or "portable-camera-canvas-flush-v1" or "portable-camera-canvas-image-v1" or "portable-camera-canvas-conversion-v1" or "portable-camera-canvas-binding-v1" or "portable-camera-canvas-missing-v1" or "portable-camera-canvas-overlay-v1" or "portable-camera-canvas-mask-v1" or "portable-camera-canvas-queue-v1" or "portable-retained-camera-stack-v1" or "portable-retained-camera-stock-v1" or "portable-world-canvas-v1" or "portable-world-sprite-v1" or "portable-authored-flush-v1" or "portable-authored-headless-v1" or "portable-authored-resize-v1")
@@ -73,8 +81,10 @@ public static class NativeBridge
                 AuthoredResourcesLoaded = true;
             }
             DisunityHost.SetRenderPipeline(null, null);
-            var behaviours = Enumerable.Range(0, 3)
-                .Select(i => DisunityHost.AddComponent(new TriangleBehaviour(i))).ToArray();
+            var behaviours = cadenceFixture || idleFixture
+                ? Array.Empty<TriangleBehaviour>()
+                : Enumerable.Range(0, 3)
+                    .Select(i => DisunityHost.AddComponent(new TriangleBehaviour(i))).ToArray();
             if (kind is "portable-sprites-v1" or "portable-lit-sprites-v1") AddSprites(behaviours, kind);
             if (kind == "portable-sprites-v1") AddCameraUi();
             if (kind == "portable-lit-sprites-v1") SpriteLightPulse.Create();
@@ -105,6 +115,8 @@ public static class NativeBridge
             if (kind == "portable-screen-ui-v1") ScreenUiFixture.Create();
             if (kind == "portable-screen-count-v1") ScreenCountFixture.Create();
             if (kind == "portable-resize-flush-v1") ResizeFlushFixture.Create();
+            if (kind is "portable-cadence-idle-v1" or "portable-cadence-move-v1")
+                CadenceFixture.Create(kind == "portable-cadence-move-v1");
             if (kind == "portable-authored-lighting-v1") AuthoredLightingFixture.Create();
             if (kind is "portable-camera-canvas-v1" or "portable-camera-canvas-flush-v1" or "portable-camera-canvas-image-v1" or "portable-camera-canvas-conversion-v1" or "portable-camera-canvas-binding-v1" or "portable-camera-canvas-missing-v1" or "portable-camera-canvas-overlay-v1" or "portable-camera-canvas-mask-v1" or "portable-camera-canvas-queue-v1")
                 CameraCanvasFixture.Create(kind switch
@@ -134,7 +146,9 @@ public static class NativeBridge
             DisunityHost.Step(0.125f);
             if ((kind is "portable-pointer-v1" or "portable-world-pick-v1" or "portable-terrain-fill-v1") && DisunityHost.ScriptExceptionCount != 0)
                 throw new InvalidOperationException(DisunityHost.FirstScriptException);
-            if (behaviours.Any(b => b.Starts != 1 || b.Updates != 1 || b.LateUpdates != 1)
+            if (cadenceFixture && (behaviours.Length != 0 || FixtureAsset.Created != AssetsCreatedBefore))
+                throw new InvalidOperationException("cadence fixture created triangle callbacks or assets");
+            if ((!cadenceFixture && behaviours.Any(b => b.Starts != 1 || b.Updates != 1 || b.LateUpdates != 1))
                 || Time.Frame != 1 || Time.DeltaTime != 0.125f)
             {
                 throw new InvalidOperationException("all lifecycle phases must run in the first step");
@@ -313,11 +327,13 @@ public static class NativeBridge
         try
         {
             var loaded = DisunityHost.IsLoaded;
-            if (loaded && FixtureAsset.Destroyed != AssetsBefore + 3 && Time.Frame > 1) throw new InvalidOperationException("Rust-driven frame omitted asset teardown");
+            if (loaded && !CadenceFixtureActive && !IdleFixtureActive && FixtureAsset.Destroyed != AssetsBefore + 3 && Time.Frame > 1) throw new InvalidOperationException("Rust-driven frame omitted asset teardown");
             try { DisunityHost.UnloadWorld(); }
             finally { UnloadAuthoredResources(); }
-            if (loaded && FixtureAsset.Destroyed != AssetsBefore + 3) throw new InvalidOperationException("live asset teardown omitted");
-            if (loaded && !TriangleBehaviour.FailUpdates && TriangleBehaviour.Destroyed != DestroyedBefore + 3)
+            if (loaded && CadenceFixtureActive && (FixtureAsset.Created != AssetsCreatedBefore || FixtureAsset.Destroyed != AssetsBefore || TriangleBehaviour.Destroyed != DestroyedBefore))
+                throw new InvalidOperationException("cadence fixture invoked triangle callbacks or created assets");
+            if (loaded && !CadenceFixtureActive && !IdleFixtureActive && FixtureAsset.Destroyed != AssetsBefore + 3) throw new InvalidOperationException("live asset teardown omitted");
+            if (loaded && !CadenceFixtureActive && !IdleFixtureActive && !TriangleBehaviour.FailUpdates && TriangleBehaviour.Destroyed != DestroyedBefore + 3)
                 throw new InvalidOperationException("native image did not remain available through final callbacks");
             return 0;
         }

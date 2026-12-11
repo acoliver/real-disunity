@@ -35,6 +35,7 @@ mod operations;
 mod packed_blocks;
 mod pass_report;
 mod plan;
+mod plan_bindings;
 mod probe;
 mod procedural;
 pub mod producer;

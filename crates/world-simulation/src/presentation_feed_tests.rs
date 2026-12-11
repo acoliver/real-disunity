@@ -685,3 +685,62 @@ mod ui_channels {
         );
     }
 }
+
+/// Old World holds cameras and hundreds of thousands of components, and its loading frames fire
+/// tens of thousands of activity and hierarchy events. Deciding whether an event's subtree holds
+/// a camera must follow the cameras up their parents, never walk the component store.
+#[test]
+fn hierarchy_events_with_a_camera_never_scan_the_component_store() {
+    let mut world = world();
+    let rig = world.create_object(ObjectDesc::default()).unwrap();
+    camera_at(&mut world, rig);
+    let objects: Vec<_> = (0..64)
+        .map(|_| {
+            let object = world.create_object(ObjectDesc::default()).unwrap();
+            world
+                .add_component(
+                    object,
+                    crate::ComponentDesc::Light(crate::presentation::Light::default()),
+                )
+                .unwrap();
+            object
+        })
+        .collect();
+    crate::handles::arena_visits();
+    for &object in &objects {
+        world.set_active(object, false).unwrap();
+        world.set_active(object, true).unwrap();
+        world
+            .set_parent(object, Some(rig), crate::ParentSpace::KeepLocal)
+            .unwrap();
+    }
+    assert_eq!(
+        crate::handles::arena_visits(),
+        0,
+        "events in a world with a camera must not walk the component store"
+    );
+}
+
+/// The companion follows a camera through every ancestor of the event's object.
+#[test]
+fn the_camera_companion_follows_deep_cameras() {
+    let mut world = world();
+    let root = world.create_object(ObjectDesc::default()).unwrap();
+    let mut parent = root;
+    for _ in 0..6 {
+        let child = world.create_object(ObjectDesc::default()).unwrap();
+        world
+            .set_parent(child, Some(parent), crate::ParentSpace::KeepLocal)
+            .unwrap();
+        parent = child;
+    }
+    camera_at(&mut world, parent);
+    let cursor = world.feed_cursor();
+    world.set_active(root, false).unwrap();
+    assert!(
+        camera_feed_rows(&world, cursor)
+            .iter()
+            .any(|change| change.object == root),
+        "a camera six levels down reports the companion"
+    );
+}

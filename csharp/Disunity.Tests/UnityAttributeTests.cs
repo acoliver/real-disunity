@@ -36,6 +36,9 @@ internal static class UnityAttributeTests
         [FormerlySerializedAs("oldSpeed"), FormerlySerializedAs("ancientSpeed")]
         public float speed;
 
+        [Multiline(4)]
+        public string notes = "";
+
         [ContextMenu("Reset speed")]
         public void ResetSpeed() => speed = 0;
 
@@ -173,6 +176,8 @@ internal static class UnityAttributeTests
         Expect.That(range.min == 0 && range.max == 2, "Range bounds");
         Expect.That(attributes.OfType<TooltipAttribute>().Single().tooltip == "units per second", "Tooltip text");
         Expect.That(attributes.OfType<SpaceAttribute>().Single().height == 12 && new SpaceAttribute().height == 8, "Space height and its default");
+        var multiline = typeof(Decorated).GetField("notes")!.GetCustomAttribute<MultilineAttribute>()!;
+        Expect.That(multiline.lines == 4 && new MultilineAttribute().lines == 3, "Multiline line count and its default");
         var lines = attributes.OfType<TextAreaAttribute>().Single();
         Expect.That(lines.minLines == 2 && lines.maxLines == 6 && new TextAreaAttribute().minLines == 3 && new TextAreaAttribute().maxLines == 3, "TextArea line counts and defaults");
         Expect.That(attributes.OfType<DelayedAttribute>().Count() == 1, "Delayed is a property attribute");

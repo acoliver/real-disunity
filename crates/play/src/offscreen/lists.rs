@@ -46,14 +46,12 @@ use worldrunner_world_simulation::shadows::SHADOWS_ONLY;
 use super::bounds::enclosing_sphere;
 use super::bounds::outside_planes;
 use super::bounds::touches_sphere;
-use super::builtins::view_layer;
 use super::frame::LIST_UNTAGGED_LIGHT_MODE;
 use super::frame::Mapper;
 use super::frame::PASS_TAG;
 use super::frame::RendererSkip;
 use super::frame::ShaderInfo;
 use super::frame::Skip;
-use super::frame::fills_target;
 use super::light_data::MainLight;
 use super::light_data::has_layer;
 use super::light_data::item_values;
@@ -247,28 +245,6 @@ impl<'a> Mapper<'a> {
             front_face: IMAGE_FRONT_FACE,
             draws,
         }))])
-    }
-
-    /// The values of the view the draws at this place use, and where its eye is: the camera the
-    /// script set up, with the view and projection it set last, or no values before any setup. A
-    /// camera that draws to a part of its target is not drawn.
-    pub(super) fn current_view(&mut self) -> Result<(Arc<PropertyLayer>, Vec3), Skip> {
-        match &self.script.camera {
-            Some(setup) if !fills_target(setup.viewport) => Err(Skip::PartialViewport),
-            Some(setup) => {
-                let values = view_layer(
-                    &setup.view,
-                    &setup.projection,
-                    self.target_size(),
-                    setup.half_height,
-                    setup.destination,
-                );
-                let eye = setup.view.inverse().w_axis.truncate();
-                self.report.view_layers_built += 1;
-                Ok((Arc::new(values), eye))
-            }
-            None => Ok((Arc::default(), Vec3::ZERO)),
-        }
     }
 
     fn left_out(&mut self, reason: &str, count: usize) {

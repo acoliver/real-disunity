@@ -55,7 +55,7 @@ fn draw(raster: DrawRaster, topology: wgpu::PrimitiveTopology) -> Record {
     Record::Procedural(Arc::new(ProceduralDraw {
         target: whole(TARGET),
         raster,
-        values: PropertyLayer::default(),
+        values: Arc::default(),
         per_draw: PropertyLayer::default(),
         front_face: wgpu::FrontFace::Cw,
         material: MaterialId(1),

@@ -40,6 +40,7 @@ const ZERO: [u8; 4] = [0; 4];
 const READ: u64 = 7;
 
 pub(super) mod atlas_blend;
+mod camera_projection;
 pub(super) mod camera_scratch;
 pub(super) mod clip_rect;
 pub(super) mod colour;

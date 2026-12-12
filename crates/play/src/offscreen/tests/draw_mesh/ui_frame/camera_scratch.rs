@@ -37,7 +37,11 @@ fn setup_camera(world: &mut World, target: TargetRef) -> CanvasCamera {
     ] {
         record(world, work);
     }
-    CanvasCamera { camera, layer: 0 }
+    CanvasCamera {
+        camera,
+        layer: 0,
+        world_per_pixel: 1.,
+    }
 }
 
 #[test]

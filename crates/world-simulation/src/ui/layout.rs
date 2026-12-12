@@ -440,8 +440,11 @@ impl World {
                 screen_corners,
                 pixels_from_world,
                 mode: settings.mode,
-                canvas_camera: self
-                    .canvas_camera(settings.mode, r.root_canvas.unwrap_or(canvas))?,
+                canvas_camera: self.canvas_camera(
+                    settings.mode,
+                    r.root_canvas.unwrap_or(canvas),
+                    viewport,
+                )?,
                 sorting_layer: settings.sorting_layer,
                 sorting_order: settings.sorting_order,
                 hierarchy_order: 0,
@@ -630,8 +633,7 @@ impl World {
                 orthographic_size,
                 plane_distance,
             } => {
-                let unit = 2. * orthographic_size
-                    / f32::from(u16::try_from(viewport.y).expect("bounded viewport"));
+                let unit = camera_plane_unit(orthographic_size, viewport);
                 let xy = (pivot - Vec2::splat(0.5)) * viewport.as_vec2() * unit;
                 self.ui_camera(camera, canvases)?
                     * Mat4::from_translation(xy.extend(plane_distance))
@@ -645,14 +647,21 @@ impl World {
         &self,
         mode: CanvasMode,
         root: ObjectHandle,
+        viewport: UVec2,
     ) -> Result<Option<CanvasCamera>, WorldError> {
-        let CanvasMode::ScreenSpaceCamera { camera, .. } = mode else {
+        let CanvasMode::ScreenSpaceCamera {
+            camera,
+            orthographic_size,
+            ..
+        } = mode
+        else {
             return Ok(None);
         };
         self.camera_owner(camera)?;
         Ok(Some(CanvasCamera {
             camera,
             layer: self.object_layer(root)?,
+            world_per_pixel: camera_plane_unit(orthographic_size, viewport),
         }))
     }
 
@@ -699,4 +708,10 @@ impl World {
         }
         Ok(matrix)
     }
+}
+
+/// World units of a camera canvas plane per viewport pixel: the canvas camera's orthographic
+/// height over the viewport height.
+fn camera_plane_unit(orthographic_size: f32, viewport: UVec2) -> f32 {
+    2. * orthographic_size / f32::from(u16::try_from(viewport.y).expect("bounded viewport"))
 }

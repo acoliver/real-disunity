@@ -11,7 +11,7 @@ pub(super) fn offer_detail(
     after: RuntimeStats,
 ) -> String {
     format!(
-        "offscreen_offer_targets={:.6} offscreen_offer_plan={:.6} offscreen_offer_pack_constants={:.6} offscreen_offer_upload={:.6} offscreen_offer_finish={:.6} blocks_packed={} blocks_reused={} plans_selected={} plans_reused={} lists_replayed={} lists_built={} draws_replayed={} descriptions_rebuilt={} descriptions_reused={} pipelines_built={} pipeline_hit={}",
+        "offscreen_offer_targets={:.6} offscreen_offer_plan={:.6} offscreen_offer_pack_constants={:.6} offscreen_offer_upload={:.6} offscreen_offer_finish={:.6} blocks_packed={} blocks_reused={} plans_selected={} plans_reused={} lists_replayed={} lists_built={} draws_replayed={} recipes_replayed={} recipes_rebuilt={} camera_passes_rebuilt={} descriptions_rebuilt={} descriptions_reused={} pipelines_built={} pipeline_hit={}",
         metrics.targets.get().as_secs_f64(),
         metrics
             .plan
@@ -28,6 +28,9 @@ pub(super) fn offer_detail(
         after.lists_replayed - before.lists_replayed,
         after.lists_built - before.lists_built,
         after.draws_replayed - before.draws_replayed,
+        after.recipes_replayed - before.recipes_replayed,
+        after.recipes_rebuilt - before.recipes_rebuilt,
+        after.camera_passes_rebuilt - before.camera_passes_rebuilt,
         metrics.descriptions_rebuilt.get(),
         metrics.descriptions_reused.get(),
         after.pipelines_built - before.pipelines_built,
@@ -46,6 +49,9 @@ mod tests {
             lists_replayed: 2441,
             lists_built: 3,
             draws_replayed: 2441,
+            recipes_replayed: 17,
+            recipes_rebuilt: 5,
+            camera_passes_rebuilt: 4,
             ..RuntimeStats::default()
         };
         let row = offer_detail(&BuildMetrics::default(), before, after);
@@ -53,6 +59,9 @@ mod tests {
             "lists_replayed=2441",
             "lists_built=3",
             "draws_replayed=2441",
+            "recipes_replayed=17",
+            "recipes_rebuilt=5",
+            "camera_passes_rebuilt=4",
         ] {
             assert!(
                 row.split_whitespace().any(|word| word == field),

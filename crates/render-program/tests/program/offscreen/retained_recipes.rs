@@ -199,3 +199,32 @@ fn a_build_that_probes_the_target_plans_every_record_and_keeps_nothing_to_replay
     let after = rebuilt(&mut rig, &frame);
     assert_eq!(after.records, 1);
 }
+
+#[test]
+fn the_runtime_counts_the_recipes_replayed_and_rebuilt_of_each_build_it_uses() {
+    let mut rig = noop();
+    let mut frame = two_passes(&mut rig);
+    let counted = |rig: &mut Rig, frame: &OffscreenFrame| {
+        let before = rig.runtime.stats();
+        rebuilt(rig, frame);
+        let after = rig.runtime.stats();
+        (
+            after.recipes_replayed - before.recipes_replayed,
+            after.recipes_rebuilt - before.recipes_rebuilt,
+            after.camera_passes_rebuilt - before.camera_passes_rebuilt,
+        )
+    };
+    let records = u64::try_from(frame.records.len()).unwrap();
+    assert_eq!(counted(&mut rig, &frame), (0, records, 2), "cold build");
+    assert_eq!(
+        counted(&mut rig, &frame),
+        (records, 0, 0),
+        "unchanged build"
+    );
+    change_one_float(&mut frame);
+    assert_eq!(
+        counted(&mut rig, &frame),
+        (records - 1, 1, 1),
+        "one changed material"
+    );
+}

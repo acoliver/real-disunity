@@ -8,6 +8,7 @@ use worldrunner_render_post::contracts::AllocationKey;
 use crate::error::ProgramError;
 use crate::ids::TextureId;
 use crate::offscreen::OperationList;
+use crate::stats::Counters;
 
 use super::build_metrics::BuildSpan;
 use super::list_replay::{ListBuild, ListMode};
@@ -23,6 +24,38 @@ struct PlannedAssembly<'a> {
     storage: AssemblyStorage<'a>,
     records: PlannedRecords,
     draws: usize,
+    recipes: RecipeCounts,
+}
+
+/// How many of a build's records and camera passes replayed a retained recipe and how many were
+/// planned from their inputs.
+#[derive(Clone, Copy)]
+struct RecipeCounts {
+    records: usize,
+    /// Records whose recipe was replayed. A record inside a replayed list is counted by the list.
+    replayed: usize,
+    rebuilt: usize,
+    passes: usize,
+    passes_rebuilt: usize,
+}
+
+impl RecipeCounts {
+    fn of(storage: &AssemblyStorage<'_>, records: usize) -> Self {
+        let (replayed, _) = storage.fresh.replayed_counts();
+        let (lists, _) = storage.lists.replayed_counts();
+        let passes = storage.counts.cameras.len();
+        Self {
+            records,
+            replayed,
+            rebuilt: records.saturating_sub(replayed + lists),
+            passes,
+            passes_rebuilt: passes.saturating_sub(replayed),
+        }
+    }
+
+    fn count(self, counters: &Counters) {
+        counters.recipes_counted(self.replayed, self.rebuilt, self.passes_rebuilt);
+    }
 }
 
 /// A frame's operations and the render textures they write. A build yields `None` instead when a replayed list binds a
@@ -277,24 +310,22 @@ impl OffscreenState {
         };
         let records = self.plan_records(runtime, frame, defaults, selected, &mut storage)?;
         let draws = records.steps.iter().map(steps::Step::planned_draws).sum();
+        let recipes = RecipeCounts::of(&storage, frame.records.len());
         if let Some(metrics) = metrics {
-            let passes = storage.counts.cameras.len();
-            add(&metrics.camera_passes, passes);
+            let (_, reused_draws) = storage.fresh.replayed_counts();
+            let (_, list_draws) = storage.lists.replayed_counts();
+            add(&metrics.camera_passes, recipes.passes);
             add(&metrics.planned_draws, draws);
-            let (reused, reused_draws) = storage.fresh.replayed_counts();
-            let (lists, list_draws) = storage.lists.replayed_counts();
-            add(&metrics.records_reused, reused + lists);
-            add(
-                &metrics.records_rebuilt,
-                frame.records.len() - reused - lists,
-            );
-            add(&metrics.camera_passes_rebuilt, passes - reused);
+            add(&metrics.records_reused, recipes.records - recipes.rebuilt);
+            add(&metrics.records_rebuilt, recipes.rebuilt);
+            add(&metrics.camera_passes_rebuilt, recipes.passes_rebuilt);
             add(&metrics.draws_rebuilt, draws - reused_draws - list_draws);
         }
         Ok(PlannedAssembly {
             storage,
             records,
             draws,
+            recipes,
         })
     }
 
@@ -308,6 +339,7 @@ impl OffscreenState {
     ) -> Result<Option<Assembled>, Refusal> {
         let mut storage = planned.storage;
         let records = planned.records;
+        let recipes = planned.recipes;
         let Some(finished) = self.finish_steps(runtime, &mut storage, records.steps)? else {
             return Ok(None);
         };
@@ -332,6 +364,7 @@ impl OffscreenState {
         let written = tracker.written_textures();
         self.recipes.publish(storage.fresh, frame.records.len());
         storage.lists.count(&runtime.counters);
+        recipes.count(&runtime.counters);
         self.lists.publish(
             storage.lists,
             (&operations, upload_count),

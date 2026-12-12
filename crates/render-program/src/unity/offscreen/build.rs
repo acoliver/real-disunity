@@ -8,6 +8,7 @@ use crate::ids::TextureId;
 use crate::offscreen::OperationList;
 
 use super::build_metrics::BuildSpan;
+use super::retained_recipes::Fresh;
 use super::{
     AssemblyStorage, AuthoredProducer, BuildMetrics, ConstantsPlan, DefaultBuffers, DrawCounts,
     Finish, OffscreenError, OffscreenFrame, OffscreenOperations, OffscreenState, PlannedRecords,
@@ -54,7 +55,7 @@ impl OffscreenState {
         frame: &OffscreenFrame,
         metrics: Option<&BuildMetrics>,
     ) -> Result<OffscreenOperations, Refusal> {
-        let (operations, written) = self.assemble(runtime, arena, frame, None, metrics)?;
+        let (operations, written) = self.assemble(runtime, arena, frame, (None, true), metrics)?;
         self.textures.mark_written(written);
         Ok(operations)
     }
@@ -120,7 +121,7 @@ impl OffscreenState {
             .into());
         }
         let (mut operations, written) =
-            self.assemble(runtime, arena, frame, selected.clone(), None)?;
+            self.assemble(runtime, arena, frame, (selected.clone(), false), None)?;
         operations.freeze_terminal(screen)?;
         self.textures.mark_written(written);
         Ok((operations, selected.map(|(_, observation)| observation)))
@@ -153,28 +154,39 @@ impl OffscreenState {
         frame: &OffscreenFrame,
         metrics: Option<&BuildMetrics>,
     ) -> Result<(), OffscreenError> {
-        self.assemble(runtime, arena, frame, None, metrics)
+        self.assemble(runtime, arena, frame, (None, false), metrics)
             .map(|_operations| ())
             .map_err(|refusal| refusal.error)
     }
 
     /// Plans one frame into its operations and the render textures they write, and keeps nothing of
     /// what the frame writes: [`build`](Self::build) counts the writes once the frame is built, and
-    /// [`check`](Self::check) never does.
+    /// [`check`](Self::check) never does. Only a plain build (`reuse`) replays and keeps recipes;
+    /// a check, a terminal capture, a selected producer or a frame with taps plans every record.
     fn assemble(
         &mut self,
         runtime: &mut ProgramRuntime,
         arena: &ProgramArena,
         frame: &OffscreenFrame,
-        selected: Option<(AuthoredProducer, producer::ProducerObservation)>,
+        (selected, reuse): (
+            Option<(AuthoredProducer, producer::ProducerObservation)>,
+            bool,
+        ),
         metrics: Option<&BuildMetrics>,
     ) -> Result<(OffscreenOperations, Vec<TextureId>), Refusal> {
         let targets = BuildSpan::start(metrics.map(|metrics| &metrics.targets));
         let defaults = self.prepare_targets(runtime, arena, frame)?;
         drop(targets);
         let plan = BuildSpan::start(metrics.map(|metrics| &metrics.plan));
-        let planned =
-            self.plan_assembly(runtime, arena, frame, defaults, selected.as_ref(), metrics);
+        let reuse = reuse && selected.is_none() && frame.taps.is_empty();
+        let planned = self.plan_assembly(
+            runtime,
+            arena,
+            frame,
+            defaults,
+            (selected.as_ref(), reuse),
+            metrics,
+        );
         drop(plan);
         let finished = planned
             .and_then(|planned| self.finish_assembly(runtime, arena, frame, selected, planned));
@@ -188,7 +200,10 @@ impl OffscreenState {
         arena: &ProgramArena,
         frame: &OffscreenFrame,
         defaults: DefaultBuffers,
-        selected: Option<&(AuthoredProducer, producer::ProducerObservation)>,
+        (selected, reuse): (
+            Option<&(AuthoredProducer, producer::ProducerObservation)>,
+            bool,
+        ),
         metrics: Option<&'a BuildMetrics>,
     ) -> Result<PlannedAssembly<'a>, Refusal> {
         let alignment = runtime
@@ -203,16 +218,19 @@ impl OffscreenState {
             missing: BTreeSet::new(),
             counts: DrawCounts::default(),
             shares: Vec::new(),
+            fresh: Fresh::new(reuse),
         };
         let records = self.plan_records(runtime, frame, defaults, selected, &mut storage)?;
         let draws = records.steps.iter().map(steps::Step::planned_draws).sum();
         if let Some(metrics) = metrics {
-            metrics
-                .camera_passes
-                .set(metrics.camera_passes.get() + storage.counts.cameras.len());
-            metrics
-                .planned_draws
-                .set(metrics.planned_draws.get() + draws);
+            let passes = storage.counts.cameras.len();
+            add(&metrics.camera_passes, passes);
+            add(&metrics.planned_draws, draws);
+            let (reused, reused_draws) = storage.fresh.replayed_counts();
+            add(&metrics.records_reused, reused);
+            add(&metrics.records_rebuilt, frame.records.len() - reused);
+            add(&metrics.camera_passes_rebuilt, passes - reused);
+            add(&metrics.draws_rebuilt, draws - reused_draws);
         }
         Ok(PlannedAssembly {
             storage,
@@ -246,6 +264,7 @@ impl OffscreenState {
             .counters
             .tracker_views_registered(tracker.registered_views());
         let written = tracker.written_textures();
+        self.recipes.publish(storage.fresh, frame.records.len());
         #[cfg(feature = "test-support")]
         let original_roster = crate::offscreen::OriginalOperationRoster::freeze(
             operations.iter().map(|operation| operation.id),
@@ -339,4 +358,9 @@ impl OffscreenState {
         self.defaults = Some(defaults);
         Ok(defaults)
     }
+}
+
+/// Adds `count` to an additive build counter.
+fn add(counter: &std::cell::Cell<usize>, count: usize) {
+    counter.set(counter.get() + count);
 }

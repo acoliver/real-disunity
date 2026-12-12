@@ -121,7 +121,7 @@ internal sealed partial class SceneLoader(JsonElement plan, SceneLoadOptions opt
             {
                 "PhysicsMaterial2D" => Material(asset),
                 "Script" => Asset(asset),
-                "Font" => PlayerFonts.Build(asset),
+                "Font" => PlayerFonts.Build(asset, options.PlayerFontBytes),
                 "Shader" => PlayerShaders.Build(asset, differences.Add),
                 "ComputeShader" => PlayerComputeShaders.Build(asset),
                 "RenderTexture" => PlayerRenderTextures.Build(asset),
@@ -371,7 +371,11 @@ internal sealed partial class SceneLoader(JsonElement plan, SceneLoadOptions opt
     private Font Font(string name)
     {
         if (!fonts.TryGetValue(name, out var font))
-            fonts[name] = font = DisunityHost.RegisterFont(options.Font(name));
+        {
+            font = DisunityHost.RegisterFont(options.Font(name));
+            if (options.PlayerFontBytes is not null) font.name = name;
+            fonts[name] = font;
+        }
         return font;
     }
 }

@@ -96,8 +96,9 @@ fn encode_frame(context: &GpuContext, resident: &mut ShadowedScene, frame: &mut 
 }
 
 /// Frame 1 selects every view; frame 2 repeats it (every selection reused); frame 3 follows a
-/// moved caster (every view selects again).
-const PINNED: [u64; 3] = [0, 0, 0];
+/// moved caster (every view selects again). Recorded with this test on engine main 320ecd493,
+/// before draws returned their counts, on Metal.
+const PINNED: [u64; 3] = [17_212_720_575_414_274_461; 3];
 
 #[test]
 fn gpu_draw_contract_keeps_each_frames_passes_counts_and_publications() {

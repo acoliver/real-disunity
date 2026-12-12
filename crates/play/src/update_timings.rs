@@ -250,6 +250,53 @@ mod tests {
     }
 
     #[test]
+    fn viewer_render_sub_spans_report_as_render_phase_fields() {
+        use worldrunner_scene_viewer::cpu_profile::CpuSpan;
+
+        let row = |stage, ms, exclusive_ms| CpuSpan {
+            stage,
+            frame: 42,
+            duration: Duration::from_millis(ms),
+            exclusive: Duration::from_millis(exclusive_ms),
+            detail: None,
+        };
+        let total = Duration::from_millis(40);
+        let (line, phases) = format_update(&UpdateSpans {
+            frame: 42,
+            total,
+            elapsed: total,
+            gap: Duration::ZERO,
+            rows: &[
+                row("viewer_render", 30, 10),
+                row("viewer_acquire", 2, 2),
+                row("viewer_offscreen_encode", 6, 6),
+                row("viewer_scene_encode", 8, 8),
+                row("viewer_submit", 2, 2),
+                row("viewer_finish", 2, 2),
+            ],
+            dropped: 0,
+        });
+        for (name, ms) in [
+            ("viewer_render", 10),
+            ("viewer_acquire", 2),
+            ("viewer_offscreen_encode", 6),
+            ("viewer_scene_encode", 8),
+            ("viewer_submit", 2),
+            ("viewer_finish", 2),
+        ] {
+            let field = format!("{name}={:.6}", f64::from(ms) / 1000.0);
+            assert!(
+                line.split_whitespace().any(|word| word == field),
+                "missing {field}: {line}"
+            );
+        }
+        // The sub-spans count to the render phase, and their exclusive times leave viewer_render
+        // whole: 30 ms inclusive splits into 10 exclusive plus 2 + 6 + 8 + 2 + 2.
+        assert_eq!(phases[3], Duration::from_millis(30));
+        assert_eq!(phases[0], phases[1..].iter().sum());
+    }
+
+    #[test]
     fn update_timings_attribute_ordered_graphics_without_double_counting() {
         let profile = CpuProfile::begin_updates(|update| {
             let (line, phases) = format_update(&update);

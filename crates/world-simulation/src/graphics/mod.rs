@@ -391,6 +391,14 @@ impl World {
 pub struct GraphicsMeasurements {
     /// Candidate scans performed since the preceding snapshot.
     pub renderer_scans: u64,
+    /// Renderer sets built from the candidate index since the preceding snapshot.
+    pub render_set_builds: u64,
+    /// Renderer sets served without a build: a repeat of a set the frame already holds, or a set
+    /// kept from an earlier frame.
+    pub render_set_reuses: u64,
+    /// Changes noted that may alter which renderers are drawable, each of which retires every
+    /// kept set.
+    pub drawable_epoch_bumps: u64,
     /// Names of sections rebuilt by the snapshot.
     pub section_rebuilds: Vec<&'static str>,
 }

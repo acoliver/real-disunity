@@ -141,7 +141,7 @@ fn draw(material: u64) -> Record {
     Record::Procedural(Arc::new(ProceduralDraw {
         raster: DrawRaster::default(),
         target: whole(TARGET),
-        values: PropertyLayer::default(),
+        values: Arc::default(),
         per_draw: PropertyLayer::default(),
         front_face: wgpu::FrontFace::Cw,
         material: MaterialId(material),

@@ -370,7 +370,7 @@ fn material_stencil_frame(consume_mark: bool) -> OffscreenFrame {
             camera_ui: None,
             target: target.clone(),
             raster: DrawRaster::default(),
-            values: PropertyLayer::default(),
+            values: Arc::default(),
             front_face: wgpu::FrontFace::Cw,
             draws: vec![ListDraw {
                 renderer: RendererId(id),

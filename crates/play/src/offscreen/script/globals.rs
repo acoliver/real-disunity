@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use worldrunner_render_program::layers::TextureInput;
+use worldrunner_render_program::layers::{PropertyLayer, TextureInput};
 use worldrunner_render_program::unity::offscreen::frame::{GlobalState, Record};
 use worldrunner_world_simulation::graphics::{PropertyValue as WorldValue, TextureRef};
 
@@ -27,15 +27,39 @@ impl Globals {
 }
 
 impl Globals {
-    fn edit(&mut self, _report: &mut crate::offscreen::Report) -> &mut GlobalState {
+    fn edit(&mut self, report: &mut crate::offscreen::Report) -> &mut GlobalState {
         let globals = self;
         globals.dirty = true;
-        #[cfg(test)]
         if Arc::strong_count(&globals.state) > 1 {
-            _report.global_work[1] += 1;
+            report.globals_clones += 1;
+            #[cfg(test)]
+            {
+                report.global_work[1] += 1;
+            }
         }
         Arc::make_mut(&mut globals.state)
     }
+}
+
+/// The values, textures and notes that `layer` holds under `name`.
+fn entry_of(layer: &PropertyLayer, name: &str) -> PropertyLayer {
+    let mut entry = PropertyLayer::default();
+    if let Some(value) = layer.values.get(name) {
+        entry.values.set(name, value.clone());
+    }
+    if let Some(input) = layer.textures.get(name) {
+        entry.textures.insert(name.to_owned(), *input);
+    }
+    if layer.none_textures.contains(name) {
+        entry.none_textures.insert(name.to_owned());
+    }
+    if let Some(reason) = layer.stand_ins.get(name) {
+        entry.stand_ins.insert(name.to_owned(), reason.clone());
+    }
+    if let Some(buffer) = layer.buffers.get(name) {
+        entry.buffers.insert(name.to_owned(), *buffer);
+    }
+    entry
 }
 
 impl Mapper<'_> {
@@ -64,6 +88,9 @@ impl Mapper<'_> {
             self.report.global_reads.set.insert(name.clone());
         }
         let temporary = self.temporary_global(value)?;
+        if self.global_holds(value, temporary.as_ref()) {
+            return Ok(());
+        }
         let globals = self.script.globals.edit(&mut self.report);
         if let Some((name, input)) = temporary {
             globals.values.none_textures.remove(&name);
@@ -74,6 +101,25 @@ impl Mapper<'_> {
         Ok(())
     }
 
+    /// Whether writing `value` would leave the global state as it is. A write that does is left
+    /// out, so it dirties nothing and copies nothing. The write is tried on a copy of what the
+    /// state holds under the value's name, which is all it can change, so the answer follows
+    /// `set_value` exactly, texture resolution and stand-ins included.
+    fn global_holds(
+        &mut self,
+        value: &WorldValue,
+        temporary: Option<&(String, TextureInput)>,
+    ) -> bool {
+        let held = &self.script.globals.state.values;
+        if let Some((name, input)) = temporary {
+            return held.textures.get(name) == Some(input) && !held.none_textures.contains(name);
+        }
+        let before = entry_of(held, value.name());
+        let mut after = before.clone();
+        set_value(&mut after, value, &mut self.textures);
+        after == before
+    }
+
     /// The globals record that carries the changes since the last one, if there are any.
     pub(in crate::offscreen) fn pending_globals(&mut self) -> Option<Record> {
         let globals = &mut self.script.globals;
@@ -81,6 +127,7 @@ impl Mapper<'_> {
             return None;
         }
         globals.dirty = false;
+        self.report.globals_records += 1;
         Some(Record::Globals(Arc::clone(&globals.state)))
     }
 

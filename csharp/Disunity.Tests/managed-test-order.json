@@ -284,7 +284,8 @@
     {"entry":"KeyEventQueueTests.Run","arguments":""},
     {"entry":"DestroyDisableOrderTests.Run","arguments":""},
     {"entry":"CameraCanvasWorldTests.Run","arguments":""},
-    {"entry":"PlayerSeedTests.Run","arguments":""}
+    {"entry":"PlayerSeedTests.Run","arguments":""},
+    {"entry":"BatchCullRunTests.Run","arguments":""}
   ],
   "cliForms": [
     {"arguments":["<library>"],"selects":"all fullRun tests in listed order","name":null},

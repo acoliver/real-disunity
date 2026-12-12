@@ -27,6 +27,7 @@ internal static class PrefabResourceTests
         public PrefabMarker? marker = null;
         public List<GameObject> crates = [];
         public Transform? ownChild = null;
+        public Transform? markedRoot = null;
     }
 
     public sealed class PrefabMarker : MonoBehaviour
@@ -89,6 +90,7 @@ internal static class PrefabResourceTests
         holder["fields"]!["marker"] = new JsonObject { ["$asset"] = 5 };
         holder["fields"]!["crates"] = new JsonArray(new JsonObject { ["$asset"] = 1 }, new JsonObject { ["$asset"] = 5 });
         holder["fields"]!["ownChild"] = new JsonObject { ["$transform"] = 1 };
+        holder["fields"]!["markedRoot"] = new JsonObject { ["$asset"] = 5 };
         Save(directory, 1, PrefabPlan("Crate", Obj("Crate", null, true, crate), Obj("Lid", 0, true)));
         Save(directory, 2, PrefabPlan("Dormant", Obj("Dormant", null, false)));
         var marker = ScriptComponent(typeof(PrefabMarker), new JsonObject { ["value"] = "17" });
@@ -171,6 +173,7 @@ internal static class PrefabResourceTests
         Require(ReferenceEquals(holder.crate, crate), "a GameObject field binds the other prefab root");
         Require(crate is { name: "Crate" } && ReferenceEquals(holder.marker, marked!.GetComponent<PrefabMarker>())
             && holder.marker is { value: 17 }, "external references retain the prefab asset and component");
+        Require(ReferenceEquals(holder.markedRoot, marked!.transform), "a Transform field naming a prefab binds that prefab's root transform");
         Require(holder.crates.Count == 2 && ReferenceEquals(holder.crates[0], crate) && ReferenceEquals(holder.crates[1], marked),
             "a list binds references to multiple prefab assets");
         Require(ReferenceEquals(holder.ownChild, template.transform.GetChild(0)), "an internal reference binds to its prefab hierarchy");

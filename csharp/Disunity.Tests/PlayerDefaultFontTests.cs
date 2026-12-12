@@ -43,7 +43,12 @@ internal static class PlayerDefaultFontTests
         finally
         {
             try { Unload(); }
-            finally { scratch.Delete(recursive: true); }
+            finally
+            {
+                // A player run registers its graphics device; later tests expect the null device.
+                DisunityHost.SetGraphicsDevice(null);
+                scratch.Delete(recursive: true);
+            }
         }
         VerifyPackaging();
         Console.WriteLine("PASS: a built player's zero-length legacy fonts draw with the bridge's bundled Liberation Sans Regular");

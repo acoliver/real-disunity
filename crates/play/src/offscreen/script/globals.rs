@@ -27,12 +27,15 @@ impl Globals {
 }
 
 impl Globals {
-    fn edit(&mut self, _report: &mut crate::offscreen::Report) -> &mut GlobalState {
+    fn edit(&mut self, report: &mut crate::offscreen::Report) -> &mut GlobalState {
         let globals = self;
         globals.dirty = true;
-        #[cfg(test)]
         if Arc::strong_count(&globals.state) > 1 {
-            _report.global_work[1] += 1;
+            report.globals_clones += 1;
+            #[cfg(test)]
+            {
+                report.global_work[1] += 1;
+            }
         }
         Arc::make_mut(&mut globals.state)
     }
@@ -81,6 +84,7 @@ impl Mapper<'_> {
             return None;
         }
         globals.dirty = false;
+        self.report.globals_records += 1;
         Some(Record::Globals(Arc::clone(&globals.state)))
     }
 

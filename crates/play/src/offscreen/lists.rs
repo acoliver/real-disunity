@@ -252,7 +252,7 @@ impl<'a> Mapper<'a> {
     /// The values of the view the draws at this place use, and where its eye is: the camera the
     /// script set up, with the view and projection it set last, or no values before any setup. A
     /// camera that draws to a part of its target is not drawn.
-    pub(super) fn current_view(&self) -> Result<(PropertyLayer, Vec3), Skip> {
+    pub(super) fn current_view(&mut self) -> Result<(Arc<PropertyLayer>, Vec3), Skip> {
         match &self.script.camera {
             Some(setup) if !fills_target(setup.viewport) => Err(Skip::PartialViewport),
             Some(setup) => {
@@ -263,9 +263,11 @@ impl<'a> Mapper<'a> {
                     setup.half_height,
                     setup.destination,
                 );
-                Ok((values, setup.view.inverse().w_axis.truncate()))
+                let eye = setup.view.inverse().w_axis.truncate();
+                self.report.view_layers_built += 1;
+                Ok((Arc::new(values), eye))
             }
-            None => Ok((PropertyLayer::default(), Vec3::ZERO)),
+            None => Ok((Arc::default(), Vec3::ZERO)),
         }
     }
 

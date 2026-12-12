@@ -143,11 +143,12 @@ fn format_update(update: &UpdateSpans<'_>) -> (String, [Duration; PHASES.len()])
         };
         let _ = write!(line, " {name}={:.6}", value.as_secs_f64());
     }
-    for row in update
-        .rows
-        .iter()
-        .filter(|row| matches!(row.stage, "offscreen_build_metrics" | "work_counters"))
-    {
+    for row in update.rows.iter().filter(|row| {
+        matches!(
+            row.stage,
+            "offscreen_build_metrics" | "work_counters" | "mapper_counters"
+        )
+    }) {
         if let Some(detail) = &row.detail {
             let _ = write!(line, " {detail}");
         }
@@ -430,6 +431,32 @@ mod tests {
         let fields: Vec<_> = line.split_whitespace().collect();
         assert!(fields.contains(&"scene_objects_prepared=0"), "{line}");
         assert!(fields.contains(&"scene_object_edits=0"), "{line}");
+    }
+
+    #[test]
+    fn update_report_includes_mapper_counters() {
+        let (line, _) = format_update(&UpdateSpans {
+            frame: 42,
+            elapsed: Duration::ZERO,
+            total: Duration::ZERO,
+            gap: Duration::ZERO,
+            rows: &[worldrunner_scene_viewer::cpu_profile::CpuSpan {
+                frame: 42,
+                stage: "mapper_counters",
+                duration: Duration::ZERO,
+                exclusive: Duration::ZERO,
+                detail: Some("globals_records=1 globals_clones=2 view_layers_built=3".into()),
+            }],
+            dropped: 0,
+        });
+        let fields: Vec<_> = line.split_whitespace().collect();
+        for field in [
+            "globals_records=1",
+            "globals_clones=2",
+            "view_layers_built=3",
+        ] {
+            assert!(fields.contains(&field), "{line}");
+        }
     }
 
     #[test]

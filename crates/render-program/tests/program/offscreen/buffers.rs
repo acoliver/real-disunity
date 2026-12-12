@@ -219,7 +219,7 @@ pub(super) fn frame(
                 camera_ui: None,
                 raster: DrawRaster::default(),
                 target: whole,
-                values: PropertyLayer::default(),
+                values: Arc::default(),
                 front_face: wgpu::FrontFace::Cw,
                 draws: items,
             })),

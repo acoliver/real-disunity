@@ -17,6 +17,11 @@
     <InternalsVisibleTo Include="Disunity.Tests" />
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Assets/LiberationSans-Regular.ttf" />
+    <EmbeddedResource Include="Assets/LiberationSans-OFL-1.1.txt" />
+    <EmbeddedResource Include="Assets/LiberationSans-provenance.txt" />
+  </ItemGroup>
+  <ItemGroup>
     <!-- Mono players reference System.Configuration.ConfigurationManager, which their runtime provides and
          they do not ship (the AWS SDK assemblies are .NET Standard builds that use it). The package's 8.0
          line matches net8.0; it is MIT licensed and part of the .NET runtime's package set. PlayerAssemblies

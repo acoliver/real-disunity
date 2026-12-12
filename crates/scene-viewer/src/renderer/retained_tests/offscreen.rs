@@ -87,7 +87,11 @@ fn rendered_frame_records_offscreen_and_scene_encode_spans_inside_viewer_render(
 
     let spans = recorded_span_names(&mut host, &mut renderer, operations);
 
-    for expected in ["viewer_render", "viewer_offscreen_encode", "viewer_scene_encode"] {
+    for expected in [
+        "viewer_render",
+        "viewer_offscreen_encode",
+        "viewer_scene_encode",
+    ] {
         assert!(
             spans.iter().any(|span| span == expected),
             "missing {expected} in recorded spans: {spans:?}"

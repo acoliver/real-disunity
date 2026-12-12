@@ -9,7 +9,8 @@ const ORIGINAL_STAGE_COUNT: usize = 12;
 /// the spans nested in it, so the parts of `play_scene` (`presentation_export` to
 /// `lights_camera`) count toward the scene phase beside what `play_scene` itself still does.
 /// `presentation_prepare` and `presentation_read` are the two halves of `presentation_export`.
-const STAGES: [(&str, usize); 37] = [
+/// The new render sub-spans stay at the end so the original twelve phase fields keep their place.
+const STAGES: [(&str, usize); 42] = [
     ("adapt", 2),
     ("game_loop", 1),
     ("managed_render", 3),
@@ -47,6 +48,11 @@ const STAGES: [(&str, usize); 37] = [
     ("scene_tables", 2),
     ("ui_update", 2),
     ("lights_camera", 2),
+    ("viewer_acquire", 3),
+    ("viewer_offscreen_encode", 3),
+    ("viewer_scene_encode", 3),
+    ("viewer_submit", 3),
+    ("viewer_finish", 3),
 ];
 
 pub(super) fn begin() -> CpuProfile {

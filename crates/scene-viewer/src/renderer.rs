@@ -261,7 +261,11 @@ impl Renderer {
         } else {
             SurfaceOutput::Drawable
         };
-        let Some(admitted) = self.acquire_render_frame(output)? else {
+        let admitted = {
+            let _acquire = crate::cpu_profile::CpuProfile::span("viewer_acquire");
+            self.acquire_render_frame(output)?
+        };
+        let Some(admitted) = admitted else {
             return Ok(None);
         };
         if host.offscreen.is_none() {
@@ -367,13 +371,16 @@ impl Renderer {
                 .as_ref()
                 .is_some_and(|frame| frame.surface.is_some());
         let windowed = self.window.is_some();
+        let _submit = crate::cpu_profile::CpuProfile::span("viewer_submit");
         let submitted = prepared.and_then(|prepared| {
             self.execution
                 .submit_frame(windowed, admission, frame.or(drawable), prepared)
         });
+        drop(_submit);
         let frame_output = submitted
             .as_ref()
             .map_or(FrameOutput::Presented, |(_, output)| *output);
+        let _finish = crate::cpu_profile::CpuProfile::span("viewer_finish");
         if let (Some(host), Some(generation)) = (host.as_deref_mut(), drawable_generation) {
             self.settle_first_drawable(host, generation, native_drawable, submitted.as_ref());
         }

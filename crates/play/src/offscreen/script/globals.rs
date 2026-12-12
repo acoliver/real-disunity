@@ -57,7 +57,7 @@ fn entry_of(layer: &PropertyLayer, name: &str) -> PropertyLayer {
         entry.stand_ins.insert(name.to_owned(), reason.clone());
     }
     if let Some(buffer) = layer.buffers.get(name) {
-        entry.buffers.insert(name.to_owned(), buffer.clone());
+        entry.buffers.insert(name.to_owned(), *buffer);
     }
     entry
 }

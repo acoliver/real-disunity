@@ -31,7 +31,6 @@ use std::sync::Arc;
 
 use glam::Vec3;
 use worldrunner_render_program::ids::RendererId;
-use worldrunner_render_program::layers::PropertyLayer;
 use worldrunner_render_program::unity::offscreen::frame::DrawList;
 use worldrunner_render_program::unity::offscreen::frame::Instances;
 use worldrunner_render_program::unity::offscreen::frame::ListDraw;

@@ -173,8 +173,19 @@ public sealed partial class Shader : Object
         if (DisunityHost.IsLoaded) WorldGraphics.WriteKeyword(WorldGraphics.ScopeGlobal, WorldGraphics.GlobalTarget, keyword, enabled);
     }
 
+    /// <summary>Drops the texture globals when their world unloads. A global texture names something only that world held: the
+    /// stored bytes of a texture asset or a render texture's world id. Syncing it into the next world would name a texture
+    /// that world does not hold, so the frame would reference a texture the engine cannot find. The other globals outlive the world.</summary>
+    internal static void ForgetWorldTextures()
+    {
+        var store = GlobalStore;
+        store.Textures.Clear();
+        store.Offsets.Clear();
+        store.Scales.Clear();
+    }
+
     /// <summary>Sends the global keywords and properties to the world that was just loaded: they outlive worlds, the world's
-    /// copy does not.</summary>
+    /// copy does not. The texture globals are the exception (see <see cref="ForgetWorldTextures"/>).</summary>
     internal static void SyncGlobalsToWorld()
     {
         var target = WorldGraphics.GlobalTarget;

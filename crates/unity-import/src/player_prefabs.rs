@@ -4,7 +4,9 @@
 
 use std::collections::BTreeMap;
 
-use worldrunner_unity_serialized::{ClassId, classes::GameObject, script_data::ScriptLayouts};
+use worldrunner_unity_serialized::{
+    ClassId, classes::GameObject, object::ObjectReader, script_data::ScriptLayouts,
+};
 
 use crate::{
     PlayerError,
@@ -91,4 +93,25 @@ pub(crate) fn plan_prefab(
 /// Whether the object is a root, for a reference that names a game object.
 pub(crate) fn is_root(files: &mut PlayerFiles, key: &ObjectKey) -> bool {
     matches!(root_transform(files, key), Ok(Some(_)))
+}
+
+/// The root game object of the prefab the component at `key` belongs to; `None` for an object
+/// that is no component of a root, such as a component of a child. Every component starts with
+/// the pointer to its game object, which must list the component.
+pub(crate) fn component_prefab_root(files: &mut PlayerFiles, key: &ObjectKey) -> Option<ObjectKey> {
+    let (path, path_id) = key;
+    let open = files.open_path(path).ok()?;
+    let object = *open.file.object(*path_id)?;
+    let bytes = open.bytes(&object).ok()?;
+    let owner = ObjectReader::new(&bytes, open.file.header.big_endian)
+        .pptr()
+        .ok()
+        .filter(|owner| owner.file_id == 0 && !owner.is_null())?;
+    let game_object: GameObject = open.decode(owner.path_id).ok()?;
+    let lists = game_object
+        .components
+        .iter()
+        .any(|component| component.file_id == 0 && component.path_id == *path_id);
+    let root = (path.clone(), owner.path_id);
+    (lists && is_root(files, &root)).then_some(root)
 }

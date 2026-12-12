@@ -29,7 +29,7 @@ use crate::unity::targets::TextureTarget;
 use worldrunner_unity_serialized::shader_parameters::ResourceKind;
 
 use super::build_metrics::BuildMetrics;
-use super::constants_plan::ConstantsPlan;
+use super::constants_plan::{ConstantsMark, ConstantsPlan};
 use super::counts::DrawCounts;
 use super::defaults::DeclaredInputs;
 use super::defaults::DefaultBuffers;
@@ -40,6 +40,8 @@ use super::error::OffscreenError;
 use super::frame::{Material, UndeclaredTextures};
 use super::frame_draws::{BindingRanges, DrawIndex, DrawMark, FrameDraws};
 use super::keywords::{KeywordSetId, KeywordSets, PreparedKeywords};
+use super::list_effects::Journal;
+use super::list_replay::{ListBook, ListBuild};
 use super::meshes::MeshTable;
 use super::packed_blocks::{GlobalBlocks, GlobalScope};
 use super::probe::CONSTANT_ENTRY;
@@ -59,6 +61,8 @@ use super::vertices::{GeometryDescription, PlannedGeometry};
 
 /// A graphics program with the parts of its parameters every draw of it needs.
 pub(super) struct ProgramEntry {
+    /// The shader, pass and blob the state keeps the program under, which a replaced shader loses.
+    pub(super) key: (ShaderId, usize, u32),
     pub(super) program: GraphicsProgram,
     pub(super) variant: Arc<Variant>,
     /// The pass of the first sub-shader the program is.
@@ -205,6 +209,11 @@ pub(super) struct Services<'a> {
     pub(super) fresh: &'a mut Fresh,
     /// The selection a replayed draw trusts, and the one the draw last planned used.
     pub(super) replay: Replay,
+    /// The lists the last build kept, and what this build replays and keeps of them.
+    pub(super) list_book: Option<&'a ListBook>,
+    pub(super) lists: &'a mut ListBuild,
+    /// What the list being kept imports and writes.
+    pub(super) journal: Journal,
 }
 
 pub(super) type GeometryCache = HashMap<u64, Vec<(Arc<GeometryDescription>, Arc<PlannedGeometry>)>>;
@@ -236,11 +245,11 @@ impl Services<'_> {
         planned
     }
 
-    pub(super) fn draw_mark(&self) -> (usize, DrawMark) {
+    pub(super) fn draw_mark(&self) -> (ConstantsMark, DrawMark) {
         (self.constants.mark(), self.draws.mark())
     }
 
-    pub(super) fn rollback_draw(&mut self, (constants, output): (usize, DrawMark)) {
+    pub(super) fn rollback_draw(&mut self, (constants, output): (ConstantsMark, DrawMark)) {
         self.constants.rollback(constants);
         self.draws.rollback(output);
     }
@@ -383,7 +392,7 @@ impl Services<'_> {
         let entry = if let Some(entry) = self.programs.get(&key) {
             entry.clone()
         } else {
-            let entry = Arc::new(self.runtime_program(&resolved.variant, resolved.pass)?);
+            let entry = Arc::new(self.runtime_program(&resolved.variant, (resolved.pass, key))?);
             self.programs.insert(key, entry.clone());
             self.counts.programs_built += 1;
             entry
@@ -434,7 +443,7 @@ impl Services<'_> {
     fn runtime_program(
         &self,
         variant: &Arc<Variant>,
-        pass: usize,
+        (pass, key): (usize, (ShaderId, usize, u32)),
     ) -> Result<ProgramEntry, OffscreenError> {
         // The device's limit is checked before the program is made, so a refusal names the buffer.
         let vertex_buffers = variant.vertex.buffer_targets()?;
@@ -484,6 +493,7 @@ impl Services<'_> {
             })
             .collect();
         Ok(ProgramEntry {
+            key,
             program,
             variant: variant.clone(),
             pass,
@@ -499,6 +509,15 @@ impl Services<'_> {
     }
 
     pub(super) fn import(
+        &mut self,
+        id: TextureId,
+    ) -> Result<(super::tracker::Imported, Option<SamplerState>), OffscreenError> {
+        let imported = self.import_texture(id)?;
+        self.journal.texture(id, &imported.0);
+        Ok(imported)
+    }
+
+    fn import_texture(
         &mut self,
         id: TextureId,
     ) -> Result<(super::tracker::Imported, Option<SamplerState>), OffscreenError> {

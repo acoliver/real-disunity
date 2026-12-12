@@ -23,6 +23,7 @@ use super::dots::DotsDraw;
 use super::error::{OffscreenError, Refusal};
 use super::frame::{CameraUiDraw, GlobalState, OffscreenFrame, Record};
 use super::frame_draws::{CameraDrawIndex, DrawIndex};
+use super::list_replay::{self, Replayed};
 use super::list_steps::{self, Written};
 use super::mips;
 use super::plan::{DrawSpec, Services};
@@ -64,6 +65,8 @@ pub(super) enum Step {
     Blit(BlitStep),
     Resample(Box<ResampleStep>),
     DepthCopy(Box<super::depth_copy::DepthCopy>),
+    /// A draw list the build before finished and this build proved the same.
+    Replay(Box<Replayed>),
 }
 
 impl Step {
@@ -71,6 +74,7 @@ impl Step {
     pub(super) fn planned_draws(&self) -> usize {
         match self {
             Self::Camera { draws, .. } => draws.len(),
+            Self::Replay(replayed) => replayed.draws,
             Self::Blit(_) => 1,
             Self::Resample(_) | Self::DepthCopy(_) | Self::Ready(_) => 0,
         }
@@ -187,6 +191,10 @@ fn plan_one<'a>(
     globals: &mut Globals<'a>,
     steps: &mut Vec<Step>,
 ) -> Result<(), Refusal> {
+    if let Some(step) = list_replay::replay(svc, frame, (index, record), *globals) {
+        steps.push(step);
+        return Ok(());
+    }
     let key = super::selection::RecordKey::read(svc.textures, frame, record);
     svc.planning().begin_record(index, key);
     let result = plan_record(svc, frame, (index, record), globals, steps);
@@ -242,7 +250,9 @@ fn plan_record<'a>(
                 None => return Ok(()),
             }
         }
-        Record::Draws(list) => list_steps::list_step(svc, frame, index, in_force, list)?,
+        Record::Draws(_) => {
+            list_replay::build(svc, frame, (index, record), (in_force, steps.len()))?
+        }
         Record::Procedural(draw) => {
             super::procedural::procedural_step(svc, frame, index, in_force, draw)?
         }

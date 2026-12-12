@@ -193,6 +193,20 @@ impl Counters {
             .fetch_add(1, Ordering::Relaxed);
     }
 
+    #[cfg(feature = "unity")]
+    pub(crate) fn lists_built(&self, lists: usize) {
+        self.lists_built
+            .fetch_add(u64::try_from(lists).unwrap_or(u64::MAX), Ordering::Relaxed);
+    }
+
+    #[cfg(feature = "unity")]
+    pub(crate) fn lists_replayed(&self, lists: usize, draws: usize) {
+        self.lists_replayed
+            .fetch_add(u64::try_from(lists).unwrap_or(u64::MAX), Ordering::Relaxed);
+        self.draws_replayed
+            .fetch_add(u64::try_from(draws).unwrap_or(u64::MAX), Ordering::Relaxed);
+    }
+
     pub(crate) fn transfer_buffer_built(&self) {
         self.transfer_buffers.fetch_add(1, Ordering::Relaxed);
     }

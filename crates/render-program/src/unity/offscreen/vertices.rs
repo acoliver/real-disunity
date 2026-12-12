@@ -307,13 +307,19 @@ impl GeometryDescription {
     }
 }
 
-fn import(svc: &mut Services<'_>, handle: BufferHandle) -> Result<AllocationKey, OffscreenError> {
+/// Imports a mesh or structured buffer for reading, and holds its storage for the frame.
+pub(super) fn import(
+    svc: &mut Services<'_>,
+    handle: BufferHandle,
+) -> Result<AllocationKey, OffscreenError> {
     svc.shares
         .push(svc.runtime.store.buffer_reservation(handle)?);
     let buffer = svc.runtime.gpu_buffer(handle)?;
-    Ok(svc
+    let key = svc
         .tracker
-        .import_buffer(&buffer, ResourceLifetime::ImportedReadOnly, Some(0))?)
+        .import_buffer(&buffer, ResourceLifetime::ImportedReadOnly, Some(0))?;
+    svc.journal.buffer(handle, key);
+    Ok(key)
 }
 fn record_geometry_view(svc: &Services<'_>, registered: bool) {
     #[cfg(feature = "test-support")]

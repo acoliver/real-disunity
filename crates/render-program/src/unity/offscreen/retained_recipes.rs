@@ -77,7 +77,7 @@ struct CameraStamp {
     key: RecordKey,
     camera: CameraLook,
     globals: GlobalsStamp,
-    defaults: [Option<(TextureId, Option<TextureRevision>)>; 3],
+    defaults: Defaults,
     renderers: Vec<DrawnRenderer>,
     materials: Vec<(MaterialId, Option<Material>)>,
     textures: Vec<(TextureId, TextureStamp)>,
@@ -160,7 +160,7 @@ impl GlobalsStamp {
 }
 
 /// A drawn renderer's fields.
-struct DrawnRenderer {
+pub(super) struct DrawnRenderer {
     id: RendererId,
     mesh: MeshId,
     buffer: Option<BufferHandle>,
@@ -172,7 +172,7 @@ struct DrawnRenderer {
 }
 
 impl DrawnRenderer {
-    fn capture(id: RendererId, renderer: &Renderer, meshes: &MeshTable) -> Self {
+    pub(super) fn capture(id: RendererId, renderer: &Renderer, meshes: &MeshTable) -> Self {
         Self {
             id,
             mesh: renderer.mesh,
@@ -185,7 +185,7 @@ impl DrawnRenderer {
         }
     }
 
-    fn matches(&self, id: RendererId, renderer: &Renderer, meshes: &MeshTable) -> bool {
+    pub(super) fn matches(&self, id: RendererId, renderer: &Renderer, meshes: &MeshTable) -> bool {
         self.id == id
             && self.mesh == renderer.mesh
             && self.layer == renderer.layer
@@ -203,13 +203,13 @@ fn mesh_buffer(meshes: &MeshTable, mesh: MeshId) -> Option<BufferHandle> {
 
 /// A texture's storage, generation and sampler, which decide what a draw that reads it binds.
 #[derive(PartialEq)]
-struct TextureStamp {
+pub(super) struct TextureStamp {
     revision: Option<TextureRevision>,
     sampler: Option<SamplerState>,
 }
 
 impl TextureStamp {
-    fn read(textures: &TextureTable, id: TextureId) -> Self {
+    pub(super) fn read(textures: &TextureTable, id: TextureId) -> Self {
         Self {
             revision: TextureRevision::read(textures, id),
             sampler: textures.get(id).ok().and_then(|info| info.sampler),
@@ -217,10 +217,10 @@ impl TextureStamp {
     }
 }
 
-fn defaults(
-    frame: &OffscreenFrame,
-    textures: &TextureTable,
-) -> [Option<(TextureId, Option<TextureRevision>)>; 3] {
+/// The frame's undeclared texture defaults with their revisions.
+pub(super) type Defaults = [Option<(TextureId, Option<TextureRevision>)>; 3];
+
+pub(super) fn defaults(frame: &OffscreenFrame, textures: &TextureTable) -> Defaults {
     let undeclared = frame.undeclared_textures;
     [undeclared.d2, undeclared.cube, undeclared.d3]
         .map(|id| id.map(|id| (id, TextureRevision::read(textures, id))))

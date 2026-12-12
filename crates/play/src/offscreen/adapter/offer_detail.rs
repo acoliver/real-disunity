@@ -11,7 +11,7 @@ pub(super) fn offer_detail(
     after: RuntimeStats,
 ) -> String {
     format!(
-        "offscreen_offer_targets={:.6} offscreen_offer_plan={:.6} offscreen_offer_pack_constants={:.6} offscreen_offer_upload={:.6} offscreen_offer_finish={:.6} blocks_packed={} blocks_reused={} plans_selected={} plans_reused={} descriptions_rebuilt={} descriptions_reused={} pipelines_built={} pipeline_hit={}",
+        "offscreen_offer_targets={:.6} offscreen_offer_plan={:.6} offscreen_offer_pack_constants={:.6} offscreen_offer_upload={:.6} offscreen_offer_finish={:.6} blocks_packed={} blocks_reused={} plans_selected={} plans_reused={} lists_replayed={} lists_built={} draws_replayed={} descriptions_rebuilt={} descriptions_reused={} pipelines_built={} pipeline_hit={}",
         metrics.targets.get().as_secs_f64(),
         metrics
             .plan
@@ -25,6 +25,9 @@ pub(super) fn offer_detail(
         after.blocks_reused - before.blocks_reused,
         after.plans_selected - before.plans_selected,
         after.plans_reused - before.plans_reused,
+        after.lists_replayed - before.lists_replayed,
+        after.lists_built - before.lists_built,
+        after.draws_replayed - before.draws_replayed,
         metrics.descriptions_rebuilt.get(),
         metrics.descriptions_reused.get(),
         after.pipelines_built - before.pipelines_built,

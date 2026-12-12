@@ -61,6 +61,7 @@ impl Finish<'_> {
                 Step::Blit(blit) => self.blit(blit, frame)?,
                 Step::Resample(resample) => self.resample(&resample)?,
                 Step::DepthCopy(copy) => self.depth_copy(*copy)?,
+                Step::Replay(replayed) => replayed.into_operation(),
             });
         }
         Ok(())

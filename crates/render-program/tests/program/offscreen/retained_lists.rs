@@ -11,7 +11,7 @@ use worldrunner_render_program::layers::PropertyLayer;
 use worldrunner_render_program::properties::PropertyValue;
 use worldrunner_render_program::unity::offscreen::BuildMetrics;
 use worldrunner_render_program::unity::offscreen::frame::{
-    DrawList, DrawRaster, GlobalState, Instances, ListDraw, OffscreenFrame, Record,
+    Clear, DrawList, DrawRaster, GlobalState, Instances, ListDraw, OffscreenFrame, Record,
 };
 use worldrunner_render_program::unity::shader::PassSelector;
 
@@ -364,6 +364,56 @@ fn lists_after_a_list_that_moves_their_constants_rebuild_and_match_a_cold_build(
     assert_eq!(uploads(&mut rig, &frame), cold_uploads(&frame, no_change));
 }
 
+/// The frame's last list with `count` draws of renderer 3, each with a place of its own so that
+/// each packs constants of its own.
+fn crowded(frame: &OffscreenFrame, count: u16) -> Vec<Record> {
+    let mut records = records(frame, 15.0, VIEW_TINT);
+    let Record::Draws(last) = &records[4] else {
+        unreachable!("the last record is a list");
+    };
+    let mut crowd = (**last).clone();
+    crowd.draws = (0..count)
+        .map(|at| ListDraw {
+            per_draw: layer(&[("_Place", [0.25, 1.0, f32::from(at) * 0.01, 0.0])]),
+            ..item(3, alpha())
+        })
+        .collect();
+    records[4] = Record::Draws(Arc::new(crowd));
+    records
+}
+
+#[test]
+fn constants_that_outgrow_their_buffer_rebuild_every_list_once_and_the_next_build_replays_them() {
+    let mut rig = noop();
+    let mut frame = lists_frame(&mut rig);
+    warmed(&mut rig, &frame);
+    frame.records = crowded(&frame, 80);
+    let grown = build(&mut rig, &frame);
+    assert_eq!((grown.replayed, grown.built), (0, 3), "{grown:?}");
+    assert_eq!(uploads(&mut rig, &frame), cold_uploads(&frame, no_change));
+    frame.records = crowded(&frame, 80);
+    let next = build(&mut rig, &frame);
+    assert_eq!((next.replayed, next.built), (3, 0), "{next:?}");
+}
+
+/// The records with a clear of both targets first, so that each frame starts from the same
+/// texels and what it draws is the whole of its image. Without it a texel an earlier frame drew
+/// stays, which every build keeps, replayed or not.
+fn cleared(records: Vec<Record>) -> Vec<Record> {
+    let clear = |texture| Record::Clear {
+        target: whole(texture),
+        clear: Clear {
+            color: Some([0.0; 4]),
+            depth: None,
+            stencil: None,
+        },
+    };
+    [clear(TARGET), clear(OTHER)]
+        .into_iter()
+        .chain(records)
+        .collect()
+}
+
 fn image(rig: &mut Rig, frame: &OffscreenFrame) -> Vec<Vec<u8>> {
     rig.run(frame, &[(TARGET, 0, 0), (OTHER, 0, 0)]).unwrap()
 }
@@ -372,9 +422,10 @@ fn image(rig: &mut Rig, frame: &OffscreenFrame) -> Vec<Vec<u8>> {
 fn a_frame_drawn_from_replayed_lists_has_the_texels_of_one_drawn_from_rebuilt_lists() {
     let mut rig = Rig::new();
     let mut frame = lists_frame(&mut rig);
+    frame.records = cleared(records(&frame, 15.0, VIEW_TINT));
     let first = image(&mut rig, &frame);
     assert!(first[0].iter().any(|byte| *byte != 0), "something is drawn");
-    frame.records = records(&frame, 15.0, VIEW_TINT);
+    frame.records = cleared(records(&frame, 15.0, VIEW_TINT));
     let before = rig.runtime.stats();
     let replayed = image(&mut rig, &frame);
     assert_eq!(
@@ -388,7 +439,7 @@ fn a_frame_drawn_from_replayed_lists_has_the_texels_of_one_drawn_from_rebuilt_li
     assert_eq!(image(&mut cold, &frame), first);
 
     // One list rebuilt and two replayed draw what a cold build of the changed frame draws.
-    frame.records = records(&frame, 0.0, VIEW_TINT);
+    frame.records = cleared(records(&frame, 0.0, VIEW_TINT));
     let before = rig.runtime.stats();
     let mixed = image(&mut rig, &frame);
     let after = rig.runtime.stats();

@@ -93,9 +93,18 @@ impl<F: StageFactory> PostChain<F> {
         borrowed: &mut [crate::BorrowedFeature<'_>],
     ) -> Result<(), crate::FrameError> {
         let declarations = self.declarations(borrowed);
-        self.encode_entries(device, encoder, plan, borrowed, &declarations)
+        self.encode_entries(
+            device,
+            encoder,
+            plan,
+            borrowed,
+            &declarations,
+            super::admitted::Checks::Contract,
+        )
     }
 
+    /// Admits `plan` with `checks`, then prepares and records it. A plan that repeats one the
+    /// chain admitted recently encodes with that admission's compiled plan.
     pub(super) fn encode_entries(
         &mut self,
         device: &wgpu::Device,
@@ -103,8 +112,57 @@ impl<F: StageFactory> PostChain<F> {
         plan: &crate::FramePlan<'_>,
         borrowed: &mut [crate::BorrowedFeature<'_>],
         declarations: &[crate::FeatureDeclaration],
+        checks: super::admitted::Checks,
     ) -> Result<(), crate::FrameError> {
+        let probe = super::admitted::Probe::of(
+            plan,
+            declarations,
+            checks,
+            self.capture_resources.is_some(),
+        );
+        let kept = probe.as_ref().and_then(|probe| self.admitted.find(probe));
+        let (raster, completed) = if let Some(raster) = kept {
+            (raster, self.completed_geometry_prefix(encoder, plan)?)
+        } else {
+            let (raster, completed) =
+                self.admit_entries(device, encoder, plan, declarations, checks)?;
+            let raster = std::rc::Rc::new(raster);
+            if let Some(probe) = &probe {
+                self.admitted.keep(probe, std::rc::Rc::clone(&raster));
+            }
+            (raster, completed)
+        };
+        let compute = self.prepare_features(
+            device,
+            encoder,
+            borrowed,
+            crate::chain::FeaturePreparation {
+                plan,
+                raster: &raster,
+                declarations,
+            },
+            &completed,
+        )?;
+        let drawn = self.record_entries(encoder, plan, &raster, &compute, borrowed, &completed)?;
+        self.finish_feature_draws(device, encoder, borrowed, &completed, drawn)
+    }
+
+    /// Checks `plan` in full and compiles it, taking the geometry prefix it completes after the
+    /// checks that need no registry.
+    fn admit_entries(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &wgpu::CommandEncoder,
+        plan: &crate::FramePlan<'_>,
+        declarations: &[crate::FeatureDeclaration],
+        checks: super::admitted::Checks,
+    ) -> Result<(crate::contracts::StockRaster, Vec<crate::PassEntry>), crate::FrameError> {
+        #[cfg(test)]
+        super::admitted::count_checked();
         let passes = plan.entries.declared();
+        if checks == super::admitted::Checks::StockOrder {
+            crate::frame::validate_stock_order(&passes, declarations)?;
+        }
         let native = validate_entry_inputs(plan, &passes, declarations)?;
         let completed = self.completed_geometry_prefix(encoder, plan)?;
         let mut local_registry = crate::contracts::ResourceRegistry::default();
@@ -132,19 +190,7 @@ impl<F: StageFactory> PostChain<F> {
             )?;
             raster.preflight_programs(plan.entries, encoder)?;
         }
-        let compute = self.prepare_features(
-            device,
-            encoder,
-            borrowed,
-            crate::chain::FeaturePreparation {
-                plan,
-                raster: &raster,
-                declarations,
-            },
-            &completed,
-        )?;
-        let drawn = self.record_entries(encoder, plan, &raster, &compute, borrowed, &completed)?;
-        self.finish_feature_draws(device, encoder, borrowed, &completed, drawn)
+        Ok((raster, completed))
     }
 
     /// Records the frame's entries and returns what each feature's draws returned.

@@ -171,6 +171,19 @@ impl PreparedObjects {
         self.palette.as_ref()
     }
 
+    /// Writes `bytes` at `offset` of the scene palette, ahead of the next submitted frame.
+    ///
+    /// # Panics
+    ///
+    /// When the scene has no palette: only a scene with poses has a pose to write.
+    pub(crate) fn write_palette(&self, offset: u64, bytes: &[u8]) {
+        let palette = self
+            .palette
+            .as_ref()
+            .expect("a scene with poses has a palette");
+        self.authority.write_buffer(palette, offset, bytes);
+    }
+
     /// Lends the scene palette through `table`, so that a skinned program of the material finds
     /// it. A static program does not declare the binding and ignores the entry.
     fn lend(&self, mut table: ImportTable) -> Arc<ImportTable> {

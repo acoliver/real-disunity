@@ -99,6 +99,8 @@ mod terrain_tests;
 
 #[cfg(test)]
 mod batch_tests;
+#[cfg(test)]
+mod skin_pose_tests;
 pub use worldrunner_render_plan::{ObjectId, PickHit};
 mod picking;
 pub use picking::RetainedPickHit;
@@ -136,6 +138,18 @@ pub enum RetainedUpdate {
     /// typed schedule error without an edit index. An empty batch is accepted
     /// without taking a slot.
     Objects(Vec<SceneObjectEdit>),
+    /// Rewrites resident skin poses in place, in order, as one atomic update that takes one
+    /// preparation slot and no scene rebuild. Each pose keeps its joint count; make it with
+    /// [`SceneSkinPose::advanced`](worldrunner_render_plan::SceneSkinPose::advanced) from the
+    /// pose last sent, so skinning sees the motion between the two. If any edit is refused the
+    /// error names its index (`skin pose edit N`) and no pose changes. An empty batch is
+    /// accepted without taking a slot.
+    SkinPoses(
+        Vec<(
+            worldrunner_render_plan::SkinPoseHandle,
+            worldrunner_render_plan::SceneSkinPose,
+        )>,
+    ),
     /// Updates the camera while preserving temporal history.
     Camera {
         pose: CameraPose,
@@ -586,7 +600,17 @@ impl RetainedHost {
     }
 
     fn apply_scene_update(&mut self, update: RetainedUpdate) -> Result<(), ViewerError> {
-        if matches!(&update, RetainedUpdate::Objects(edits) if edits.is_empty()) {
+        if matches!(&update, RetainedUpdate::Objects(edits) if edits.is_empty())
+            || matches!(&update, RetainedUpdate::SkinPoses(poses) if poses.is_empty())
+        {
+            return Ok(());
+        }
+        if let RetainedUpdate::SkinPoses(poses) = &update {
+            let scene = self.scene().with_skin_poses(poses).map_err(|(index, error)| {
+                ViewerError::Driver(format!("skin pose edit {index}: {error}"))
+            })?;
+            self.scene = Some(scene);
+            self.enqueue(update, false);
             return Ok(());
         }
         let single = |edit| [edit];

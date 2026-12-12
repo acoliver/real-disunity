@@ -221,6 +221,26 @@ impl SceneSkinPose {
         Self::new(identity.clone(), identity)
     }
 
+    /// The pose one frame on: `current` becomes the current palette and this pose's current
+    /// palette becomes the previous one, so skinning sees the motion between the two frames.
+    ///
+    /// # Errors
+    ///
+    /// [`SceneValidationError::SkinResourceCount`] when `current` has another joint count.
+    pub fn advanced(&self, current: Vec<SceneAffineMatrix>) -> Result<Self, SceneValidationError> {
+        if current.len() != self.current.len() {
+            return Err(SceneValidationError::SkinResourceCount {
+                part: "advanced skin pose palette",
+                expected: self.current.len(),
+                observed: current.len(),
+            });
+        }
+        Ok(Self {
+            current: current.into_boxed_slice(),
+            previous: self.current.clone(),
+        })
+    }
+
     /// Number of joints in both palettes.
     #[must_use]
     pub fn joint_count(&self) -> usize {
@@ -260,6 +280,34 @@ impl SceneSkinPose {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn moved(millimeters: i64) -> SceneAffineMatrix {
+        SceneAffineMatrix {
+            translation_millimeters: [millimeters, 0, 0],
+            ..SceneAffineMatrix::IDENTITY
+        }
+    }
+
+    #[test]
+    fn an_advanced_pose_keeps_the_old_current_as_previous() {
+        let pose = SceneSkinPose::new(vec![moved(1); 2], vec![moved(0); 2]).unwrap();
+        let next = pose.advanced(vec![moved(2), moved(3)]).unwrap();
+        assert_eq!(next.current(), &[moved(2), moved(3)]);
+        assert_eq!(next.previous(), &[moved(1); 2]);
+    }
+
+    #[test]
+    fn an_advanced_pose_refuses_another_joint_count() {
+        let pose = SceneSkinPose::rest_pose(2).unwrap();
+        assert!(matches!(
+            pose.advanced(vec![moved(2); 3]),
+            Err(SceneValidationError::SkinResourceCount {
+                expected: 2,
+                observed: 3,
+                ..
+            })
+        ));
+    }
 
     #[test]
     fn skeleton_rejects_parent_after_child() {

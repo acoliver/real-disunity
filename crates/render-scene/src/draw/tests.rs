@@ -647,11 +647,22 @@ fn render_from(context: &GpuContext, scene: &RenderScene, pose: CameraPose) -> V
 
 fn render_frame(context: &GpuContext, scene: &RenderScene, frame: &FrameUniform) -> Vec<u8> {
     let device = context.device();
-    let queue = context.submission();
     let pipelines =
         ScenePipelines::new(device, ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
     let gpu = upload_scene(device, context.submission(), scene, &pipelines)
         .expect("the fixture scene uploads");
+    draw_resident(context, &gpu, &pipelines, frame)
+}
+
+/// Draws a scene that is already resident, so a test can change it between frames.
+fn draw_resident(
+    context: &GpuContext,
+    gpu: &SceneGpu,
+    pipelines: &ScenePipelines,
+    frame: &FrameUniform,
+) -> Vec<u8> {
+    let device = context.device();
+    let queue = context.submission();
     gpu.set_frame(queue, *frame);
 
     let color = color_target(device);
@@ -674,7 +685,7 @@ fn render_frame(context: &GpuContext, scene: &RenderScene, frame: &FrameUniform)
     });
 
     let mut encoder = context.submission().begin(device).unwrap();
-    record_scene(&mut encoder, &color_view, &depth_view, &gpu, &pipelines).unwrap();
+    record_scene(&mut encoder, &color_view, &depth_view, gpu, pipelines).unwrap();
     encoder.copy_texture_to_buffer(
         color.as_image_copy(),
         TexelCopyBufferInfo {

@@ -50,6 +50,7 @@ mod celestial;
 mod compaction;
 mod contact;
 mod contours;
+mod skin_poses;
 pub(crate) mod decals;
 pub(crate) mod local_light_diagnostics;
 pub(crate) mod local_lights;
@@ -456,7 +457,8 @@ impl SceneGpu {
             upload_buffer(
                 device,
                 "scene skin palette",
-                BufferUsages::STORAGE,
+                // Written in place when the host updates a pose.
+                BufferUsages::STORAGE | BufferUsages::COPY_DST,
                 prepared.palette.bytes(),
             )
         });

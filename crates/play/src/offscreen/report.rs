@@ -47,6 +47,12 @@ pub struct Report {
     pub(crate) global_work: [usize; 2],
     /// The records the world listed.
     pub records: usize,
+    /// The `Record::Globals` the frame holds.
+    pub globals_records: usize,
+    /// The edits of the global state that copied it because a record still shared it.
+    pub globals_clones: usize,
+    /// The view layers built for draws, lists and procedural draws.
+    pub view_layers_built: usize,
     /// The records of the frame, after a blit of every pass became one for each pass.
     pub built: usize,
     /// The dispatches among the records. They are not frame records; see [`Placed`].

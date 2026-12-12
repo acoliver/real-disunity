@@ -64,6 +64,7 @@ pub struct PlayerLaunch<'a> {
     pub arguments: &'a [String],
     pub screen: Option<[u32; 2]>,
     pub plugins: &'a [PathBuf],
+    pub player_fonts: &'a [(String, PathBuf)],
     pub globals: &'a [SuppliedGlobal],
     pub stand_ins: StandInLook,
     pub report_each_frame: bool,
@@ -468,6 +469,20 @@ fn request_body(
     if !plugins.is_empty() {
         body["plugins"] = serde_json::json!(plugins);
     }
+    if !launch.player_fonts.is_empty() {
+        body["fonts"] = serde_json::Value::Object(
+            launch
+                .player_fonts
+                .iter()
+                .map(|(name, path)| {
+                    (
+                        name.clone(),
+                        serde_json::Value::String(path.to_string_lossy().into_owned()),
+                    )
+                })
+                .collect(),
+        );
+    }
     body
 }
 
@@ -737,6 +752,35 @@ mod tests {
             Some("[player] frame time: first 30ms, mean 20ms, slowest 30ms, 3 frames")
         );
         assert_eq!(frame_time_line(&[]), None);
+    }
+
+    #[test]
+    fn the_request_sends_player_font_paths_as_an_optional_exact_name_map() {
+        let fonts = [
+            (
+                "LegacyRuntime".to_owned(),
+                PathBuf::from("/fonts/legacy.ttf"),
+            ),
+            ("UI Font".to_owned(), PathBuf::from("fonts/ui.ttf")),
+        ];
+        let launch = PlayerLaunch {
+            player_fonts: &fonts,
+            ..PlayerLaunch::default()
+        };
+        let request = request_body(
+            Path::new("/games/Game/Game_Data"),
+            [Path::new("p"), Path::new("r"), Path::new("x")],
+            &identity(),
+            launch,
+            Path::new("/out/callback-cache"),
+        );
+        assert_eq!(
+            request["fonts"],
+            serde_json::json!({
+                "LegacyRuntime": "/fonts/legacy.ttf", "UI Font": "fonts/ui.ttf"
+            })
+        );
+        assert!(body(&[]).get("fonts").is_none());
     }
 
     #[test]

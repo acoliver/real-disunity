@@ -44,7 +44,7 @@ use crate::{
     player_meshes::{DecodedMesh, decode_mesh, plan_mesh},
     player_pipeline::{GraphicsAssets, admit_graphics_assets},
     player_plan::{PlanSource, tag_manager_names},
-    player_prefabs::{is_root, plan_prefab, prefab_name},
+    player_prefabs::{component_prefab_root, is_root, plan_prefab, prefab_name},
     player_primitives::primitive_mesh,
     player_render_textures::{
         decode_render_texture, plan_render_texture, unplanned_reference as unplanned_render_texture,
@@ -366,8 +366,9 @@ impl Registry {
     }
 
     /// The asset index of the object a reference from `owner` names. A texture, sprite or
-    /// atlas or prefab root is planned by being referenced; objects of other classes must be
-    /// planned already. A game object that is not a root has no asset.
+    /// atlas or prefab root is planned by being referenced, and so is a prefab named by a
+    /// component of its root; objects of other classes must be planned already. A game object
+    /// that is not a root has no asset.
     pub(crate) fn asset_index(&mut self, owner: &Path, pptr: PPtr) -> Result<usize, String> {
         let file = self
             .files
@@ -387,13 +388,37 @@ impl Registry {
         if let Some(&index) = self.planned.get(&key) {
             return self.usable(&key, index, pptr);
         }
+        if let Some(root) = self.component_prefab_root(&key, class) {
+            return self.admit_usable(&root, ClassId::GAME_OBJECT, pptr);
+        }
         if class == ClassId::MONO_BEHAVIOUR {
             self.check_script_asset(&key, pptr)?;
         } else if !referenced_on_demand(class) {
             return Err(not_held(pptr));
         }
-        match self.admit(&key, class) {
-            Ok(Some(index)) => self.usable(&key, index, pptr),
+        self.admit_usable(&key, class, pptr)
+    }
+
+    /// The root game object of the prefab the object at `key` is a component of, for an object
+    /// of a class a reference does not plan itself. A component-typed field that names a prefab
+    /// holds a pointer to a component of the prefab's root, so the reference names that prefab.
+    /// A component of a child, or an object that is no component, has none.
+    fn component_prefab_root(&mut self, key: &ObjectKey, class: ClassId) -> Option<ObjectKey> {
+        if referenced_on_demand(class) || self.rejected.contains(key) {
+            return None;
+        }
+        component_prefab_root(&mut self.files, key)
+    }
+
+    /// The asset index of the object at `key` of `class`, admitting it when it is new.
+    fn admit_usable(
+        &mut self,
+        key: &ObjectKey,
+        class: ClassId,
+        pptr: PPtr,
+    ) -> Result<usize, String> {
+        match self.admit(key, class) {
+            Ok(Some(index)) => self.usable(key, index, pptr),
             Ok(None) => Err(not_held(pptr)),
             Err(error) => Err(error.to_string()),
         }

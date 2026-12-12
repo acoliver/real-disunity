@@ -40,7 +40,7 @@ fn rig() -> Rig {
 }
 
 /// One renderer for each quadrant, renderer `n` on layer `n + 1` with a material of its own.
-fn quadrants() -> OffscreenFrame {
+pub(super) fn quadrants() -> OffscreenFrame {
     let mut materials = BTreeMap::new();
     let mut renderers = BTreeMap::new();
     for (index, (place, tint, _)) in QUADRANTS.iter().enumerate() {
@@ -251,7 +251,7 @@ fn a_pass_declares_the_span_it_reads_of_each_buffer_however_many_draws_read_it()
     assert!(span(&many).end > span(&few).end);
 }
 
-fn globals_rig() -> Rig {
+pub(super) fn globals_rig() -> Rig {
     use worldrunner_render_program::unity::synthetic::shaders::{
         TINT, no_cull, tint_parameters, variant,
     };
@@ -299,7 +299,7 @@ fn global_frame() -> OffscreenFrame {
     frame
 }
 
-fn tint(layer: &mut worldrunner_render_program::layers::PropertyLayer, red: f32) {
+pub(super) fn tint(layer: &mut worldrunner_render_program::layers::PropertyLayer, red: f32) {
     use worldrunner_render_program::properties::PropertyValue;
     layer
         .values

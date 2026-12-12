@@ -1,0 +1,3 @@
+Liberation Sans Regular 2.1.5, Ubuntu fonts-liberation 1:2.1.5-3build1.
+Bundled unmodified from /usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf.
+Copyright and reserved font names, with the complete SIL OPEN FONT LICENSE Version 1.1, are in LiberationSans-OFL-1.1.txt.

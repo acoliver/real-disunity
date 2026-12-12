@@ -175,7 +175,11 @@ fn decode_canvas_camera(meta: &native::DisunityUiDraw) -> Result<Option<CanvasCa
                 .ok()
                 .filter(|layer| *layer < 32)
                 .ok_or_else(|| HostError::Managed("invalid UI canvas root layer".into()))?;
-            Ok(Some(CanvasCamera { camera, layer }))
+            Ok(Some(CanvasCamera {
+                camera,
+                layer,
+                world_per_pixel: meta.canvas_world_per_pixel,
+            }))
         }
     }
 }

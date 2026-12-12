@@ -11,7 +11,8 @@ internal static class MenuLabelTraceTests
     public static void Run() => RunCases("MenuLabelTraceTests",
         ("the variable is a comma-separated list of names", ParsesNames),
         ("120 frames after the first match, one line per named object", TracesAfterTheFirstMatch),
-        ("no names, no lines", NoNamesNoLines));
+        ("no names, no lines", NoNamesNoLines),
+        ("a name ending in /* traces every CanvasRenderer under that object, with its path", TracesDescendants));
 
     private static void ParsesNames() =>
         Ensure(UiObjectTrace.Parse(" Text, Title ,,").SequenceEqual(["Text", "Title"]), "names are trimmed and empty entries dropped");
@@ -60,5 +61,22 @@ internal static class MenuLabelTraceTests
         BuildMenu();
         for (var frame = 0; frame < 5; frame++) DisunityHost.Step(0.016f);
         Ensure(lines.Count == 0, "no names listed, so nothing is logged");
+    }
+
+    private static void TracesDescendants()
+    {
+        var lines = new List<string>();
+        UiObjectTrace.Use(["Button/*"], lines.Add);
+        try
+        {
+            BuildMenu();
+            DisunityHost.Step(0.016f);
+            Ensure(lines.Count == 2, $"the button background and its label: {string.Join("|", lines)}");
+            Ensure(lines.Any(line => line.Contains("path=Canvas/Button ") && line.Contains("'Button'")),
+                $"the button's own renderer is traced with its path: {string.Join("|", lines)}");
+            Ensure(lines.Any(line => line.Contains("path=Canvas/Button/Text ") && line.Contains("shader=TextMeshPro/Distance Field")),
+                $"the unnamed-by-the-list label is traced with its path: {string.Join("|", lines)}");
+        }
+        finally { UiObjectTrace.Use([], _ => { }); }
     }
 }

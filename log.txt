@@ -1,0 +1,11 @@
+Hubnot pipeline gate
+Commit b80ccabb16e08c767072a5a267795889126fad5a
+Backend sandbox
+
+[1/5] Whitespace, links and anchors (docs job)
+rd-gate: could not refresh hub main; using the last fetched one
+rd-gate: no base classifier; running the full gate
+rd-gate: commit b80ccabb16e08c767072a5a267795889126fad5a base unknown scope full
+fatal: not a git repository: '/home/acoliver/projects/appaday/gitium/agents/rd-runner/real-disunity/.git'
+
+Step failed: exit status 128

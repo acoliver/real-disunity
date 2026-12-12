@@ -35,10 +35,12 @@ internal sealed partial class ResourceDatabase
         {
             using var plan = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(_directory, asset.Str("plan"))));
             var options = new SceneLoadOptions(typeof(ResourceDatabase).Assembly,
-                font => throw new NotSupportedException($"Resources: prefab {name} uses the package font {font}, which the engine does not load yet"))
+                font => _playerFontBytes?.Invoke(font)
+                    ?? throw new NotSupportedException($"Resources: prefab {name} uses the package font {font}, which the engine does not load yet"))
             {
                 Assemblies = _assemblies,
                 ResourceAsset = AssetReference,
+                PlayerFontBytes = _playerFontBytes,
             };
             var loaded = new SceneLoader(plan.RootElement, options).LoadTemplates();
             DisunityHost.ResourceTemplates.UnionWith(loaded.TemplateObjects);

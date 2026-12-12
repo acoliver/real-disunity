@@ -267,7 +267,7 @@ pub fn blit_layer() -> PropertyLayer {
 }
 
 /// The camera's destination, independent of the intermediate attachments a pipeline binds.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ProjectionTarget {
     Screen,
     Texture,

@@ -17,6 +17,9 @@ pub(crate) struct Session {
     pub native: World,
     pub presentation:
         Option<worldrunner_world_simulation::presentation::extraction::WorldRenderPlan>,
+    /// The last full extraction's world picture before the UI was composed over it, which a
+    /// UI-only prepare composes the new UI over again.
+    pub world_plan: Option<worldrunner_world_simulation::presentation::extraction::WorldRenderPlan>,
     pub prepared_stamp: Option<crate::presentation::PreparedStamp>,
     /// How the last prepare against a base went, kept only while the update is profiled.
     pub prepare_profile: Option<crate::presentation_profile::DisunityPrepareProfile>,
@@ -148,6 +151,7 @@ pub(crate) fn create_world(store: &mut Store) -> Result<u64, AllocationError> {
         session: Session {
             native,
             presentation: None,
+            world_plan: None,
             prepared_stamp: None,
             prepare_profile: None,
             #[cfg(test)]

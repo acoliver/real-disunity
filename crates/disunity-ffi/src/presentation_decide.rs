@@ -1,7 +1,7 @@
 //! What a prepare against a base has to do: reuse the stored frame, rebuild only its UI, or
 //! extract the whole frame.
 use crate::{
-    presentation::{DisunityPrepareFromBase, DisunityPresentation, UiPart},
+    presentation::{DisunityPrepareFromBase, DisunityPresentation},
     presentation_profile::DisunityPrepareProfile,
 };
 
@@ -10,7 +10,7 @@ pub(crate) enum Prepare {
     /// The base still describes the frame.
     Same(DisunityPresentation),
     /// Only UI changed since the base: replace the UI of the stored frame.
-    UiOnly(UiPart),
+    UiOnly,
     /// Extract the whole frame; `changed` when the base matched with changes since.
     Full { changed: bool },
 }
@@ -64,7 +64,7 @@ pub(crate) fn decide(
     let prepare = if reusable && batch.is_empty() {
         Prepare::Same(stamp.header)
     } else if reusable && batch.iter().all(|change| change.kind == ChangeKind::Ui) {
-        Prepare::UiOnly(stamp.ui_part)
+        Prepare::UiOnly
     } else {
         Prepare::Full {
             changed: !batch.is_empty(),

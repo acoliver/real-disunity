@@ -87,6 +87,7 @@ impl Planner<'_> {
             pixel_perfect: view.pixel_perfect,
             sorting_layer_id: view.sorting_layer_id,
             sorting_order: view.sorting_order,
+            override_sorting: view.override_sorting,
             target_display: view.target_display,
         })
     }

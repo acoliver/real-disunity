@@ -40,6 +40,7 @@ use worldrunner_world_simulation::graphics::GraphicsSnapshot;
 
 mod isolation;
 mod meshes;
+mod offer_detail;
 mod reclaim;
 #[cfg(test)]
 mod reclaim_targets_test;
@@ -599,26 +600,7 @@ pub fn build(
     if let (Some(metrics), Some(before)) = (metrics, before) {
         let after = runtime.stats();
         crate::update_timing::Profile::detail("offscreen_build_metrics", || {
-            format!(
-                "offscreen_offer_targets={:.6} offscreen_offer_plan={:.6} offscreen_offer_pack_constants={:.6} offscreen_offer_upload={:.6} offscreen_offer_finish={:.6} blocks_packed={} blocks_reused={} plans_selected={} plans_reused={} descriptions_rebuilt={} descriptions_reused={} pipelines_built={} pipeline_hit={}",
-                metrics.targets.get().as_secs_f64(),
-                metrics
-                    .plan
-                    .get()
-                    .saturating_sub(metrics.pack_constants.get())
-                    .as_secs_f64(),
-                metrics.pack_constants.get().as_secs_f64(),
-                metrics.upload.get().as_secs_f64(),
-                metrics.finish.get().as_secs_f64(),
-                after.blocks_packed - before.blocks_packed,
-                after.blocks_reused - before.blocks_reused,
-                after.plans_selected - before.plans_selected,
-                after.plans_reused - before.plans_reused,
-                metrics.descriptions_rebuilt.get(),
-                metrics.descriptions_reused.get(),
-                after.pipelines_built - before.pipelines_built,
-                after.pipeline_hits - before.pipeline_hits,
-            )
+            offer_detail::offer_detail(&metrics, before, after)
         });
     }
     Ok(operations)

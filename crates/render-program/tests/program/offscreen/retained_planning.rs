@@ -455,6 +455,9 @@ mod cold_equivalence_cases;
 #[path = "retained_recipes.rs"]
 mod recipe_reuse;
 
+#[path = "retained_lists.rs"]
+mod list_reuse;
+
 fn frame_globals(frame: &mut OffscreenFrame) {
     std::sync::Arc::make_mut(&mut frame.globals)
         .values

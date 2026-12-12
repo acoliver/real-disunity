@@ -53,6 +53,13 @@ pub struct RuntimeStats {
     /// Staging buffers made for block-image transfers: one for the first transfer and another
     /// only when a later transfer needs more room than the one held.
     pub transfer_buffers_built: u64,
+    /// Offscreen draw lists replayed whole from the previous build: nothing of them was planned,
+    /// packed or finished again.
+    pub lists_replayed: u64,
+    /// Offscreen draw lists planned from their inputs.
+    pub lists_built: u64,
+    /// Draws inside the lists that replayed.
+    pub draws_replayed: u64,
 }
 
 /// The runtime's counters. They are atomic so that counting needs only a shared reference, as
@@ -81,6 +88,9 @@ pub(crate) struct Counters {
     offscreen_operation_list_growths: AtomicU64,
     offscreen_draw_hits: AtomicU64,
     transfer_buffers: AtomicU64,
+    lists_replayed: AtomicU64,
+    lists_built: AtomicU64,
+    draws_replayed: AtomicU64,
 }
 
 impl Counters {
@@ -215,6 +225,9 @@ impl Counters {
                 .load(Ordering::Relaxed),
             offscreen_draw_hits: self.offscreen_draw_hits.load(Ordering::Relaxed),
             transfer_buffers_built: self.transfer_buffers.load(Ordering::Relaxed),
+            lists_replayed: self.lists_replayed.load(Ordering::Relaxed),
+            lists_built: self.lists_built.load(Ordering::Relaxed),
+            draws_replayed: self.draws_replayed.load(Ordering::Relaxed),
         }
     }
 }

@@ -219,7 +219,11 @@ fn assert_presented_camera(two_cameras: bool) {
     assert_eq!(draws[1].canvas_camera, None, "overlay canvas");
     assert_eq!(
         draws[0].canvas_camera,
-        Some(CanvasCamera { camera, layer: 17 }),
+        Some(CanvasCamera {
+            camera,
+            layer: 17,
+            world_per_pixel: 2. * 3. / 600.,
+        }),
         "nested camera canvas inherits the root layer"
     );
 }

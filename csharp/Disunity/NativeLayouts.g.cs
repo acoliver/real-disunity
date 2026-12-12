@@ -834,7 +834,8 @@ internal static class NativeLayouts
         if (Marshal.OffsetOf<DisunityUiDraw>("corner_3_uv1_y").ToInt32() != 276) throw new InvalidOperationException("DisunityUiDraw.corner_3_uv1_y offset");
         if (Marshal.OffsetOf<DisunityUiDraw>("corner_3_uv1_z").ToInt32() != 280) throw new InvalidOperationException("DisunityUiDraw.corner_3_uv1_z offset");
         if (Marshal.OffsetOf<DisunityUiDraw>("corner_3_uv1_w").ToInt32() != 284) throw new InvalidOperationException("DisunityUiDraw.corner_3_uv1_w offset");
-        if (Marshal.SizeOf<DisunityUiDraw>() != 288 || typeof(DisunityUiDraw).GetFields().Length != 67) throw new InvalidOperationException("DisunityUiDraw layout");
+        if (Marshal.OffsetOf<DisunityUiDraw>("canvas_world_per_pixel").ToInt32() != 288) throw new InvalidOperationException("DisunityUiDraw.canvas_world_per_pixel offset");
+        if (Marshal.SizeOf<DisunityUiDraw>() != 296 || typeof(DisunityUiDraw).GetFields().Length != 68) throw new InvalidOperationException("DisunityUiDraw layout");
         if (Marshal.OffsetOf<DisunityPrepareProfile>("valid").ToInt32() != 0) throw new InvalidOperationException("DisunityPrepareProfile.valid offset");
         if (Marshal.OffsetOf<DisunityPrepareProfile>("decision").ToInt32() != 4) throw new InvalidOperationException("DisunityPrepareProfile.decision offset");
         if (Marshal.OffsetOf<DisunityPrepareProfile>("feed_objects").ToInt32() != 8) throw new InvalidOperationException("DisunityPrepareProfile.feed_objects offset");

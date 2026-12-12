@@ -449,6 +449,9 @@ pub struct DisunityUiDraw {
     pub corner_3_uv1_y: f32,
     pub corner_3_uv1_z: f32,
     pub corner_3_uv1_w: f32,
+    /// World units per viewport pixel of the canvas plane of a camera canvas draw (`2 *
+    /// orthographic size / viewport height`); zero without a canvas camera.
+    pub canvas_world_per_pixel: f32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -95,6 +95,7 @@ fn fully_clipped_camera_draw_needs_no_image_even_in_a_visible_run() {
     let owner = Some(CanvasCamera {
         camera: ComponentHandle::from_identity_parts(1, 1, 1).unwrap(),
         layer: 8,
+        world_per_pixel: 1.,
     });
     let visible = UiDraw {
         canvas_camera: owner,

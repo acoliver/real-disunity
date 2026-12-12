@@ -115,6 +115,11 @@ namespace Disunity.Native
         public float corner_3_uv1_y;
         public float corner_3_uv1_z;
         public float corner_3_uv1_w;
+        /// <summary>
+        ///  World units per viewport pixel of the canvas plane of a camera canvas draw (`2 *
+        ///  orthographic size / viewport height`); zero without a canvas camera.
+        /// </summary>
+        public float canvas_world_per_pixel;
     }
 
     /// <summary>

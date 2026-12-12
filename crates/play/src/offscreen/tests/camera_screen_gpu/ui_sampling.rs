@@ -104,6 +104,7 @@ fn camera_canvas_screen_sampling_keeps_the_top_of_a_camera_texture_at_the_top() 
     sample.canvas_camera = Some(CanvasCamera {
         camera: canvas_camera,
         layer: 0,
+        world_per_pixel: 1.,
     });
     draw_camera_list(&mut world, canvas_camera);
     let plan = UiPresentation {

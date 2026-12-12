@@ -41,10 +41,24 @@ impl UiBlur {
 }
 
 /// Placement data inherited from a root Screen Space - Camera canvas.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CanvasCamera {
     pub camera: ComponentHandle,
     pub layer: u8,
+    /// World units of the canvas plane per viewport pixel: `2 * orthographic size / viewport
+    /// height`, the unit the canvas root's drawn scale is built from.
+    pub world_per_pixel: f32,
+}
+
+impl CanvasCamera {
+    /// A camera canvas plane has a positive, finite size per pixel.
+    pub fn validate(self) -> Result<(), super::UiError> {
+        if self.world_per_pixel.is_finite() && self.world_per_pixel > 0. {
+            Ok(())
+        } else {
+            Err(super::UiError::InvalidCamera)
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -111,6 +125,9 @@ impl UiDraw {
         ) && (self.depth_test || self.material.is_some() || self.triangle_uv.is_some())
         {
             return Err(super::UiError::InvalidImage);
+        }
+        if let Some(owner) = self.canvas_camera {
+            owner.validate()?;
         }
         let paired = matches!(
             (self.kind, self.texture),

@@ -278,7 +278,11 @@ mod stored_images {
                 )
                 .unwrap();
             super::super::globals::draw_list(&mut world, camera, 1);
-            draw.canvas_camera = Some(CanvasCamera { camera, layer: 0 });
+            draw.canvas_camera = Some(CanvasCamera {
+                camera,
+                layer: 0,
+                world_per_pixel: 1.,
+            });
         }
         let mut plan = UiPresentation {
             draws: vec![draw],

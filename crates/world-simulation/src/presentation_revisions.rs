@@ -477,6 +477,7 @@ fn render_component(desc: &ComponentDesc) -> bool {
             | ComponentDesc::Renderer { .. }
             | ComponentDesc::MeshInstance(_)
             | ComponentDesc::Sprite(_)
+            | ComponentDesc::Tilemap(_)
     )
 }
 
@@ -510,7 +511,8 @@ pub(crate) fn pending_subtree_presence(desc: &ComponentDesc) -> u16 {
 }
 
 fn pending_render_presence(desc: &ComponentDesc) -> u16 {
-    // Sprite and canvas views omit pending leaves. A pending canvas group can also change tint.
+    // Sprite, tilemap and canvas views omit pending leaves. A pending canvas group can also
+    // change tint.
     #[cfg(feature = "ui")]
     if matches!(
         desc,
@@ -518,7 +520,10 @@ fn pending_render_presence(desc: &ComponentDesc) -> u16 {
     ) {
         return 1 << PresentationKind::Render as u8;
     }
-    u16::from(matches!(desc, ComponentDesc::Sprite(_))) << PresentationKind::Render as u8
+    u16::from(matches!(
+        desc,
+        ComponentDesc::Sprite(_) | ComponentDesc::Tilemap(_)
+    )) << PresentationKind::Render as u8
 }
 
 fn enabled(desc: &ComponentDesc) -> Option<bool> {

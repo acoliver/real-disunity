@@ -15,6 +15,9 @@ pub(crate) struct ComponentStore {
     /// The stored components that are cameras. Every insert, replace and removal maintains it,
     /// so camera questions visit the few cameras instead of scanning the whole store.
     cameras: std::collections::BTreeSet<Identity>,
+    /// The stored global 2D lights, kept the same way, so lighting reads the few lights instead
+    /// of walking the whole store.
+    global_lights: std::collections::BTreeSet<Identity>,
     #[cfg(feature = "ui")]
     // Component identity preserves arena slot order and distinguishes pending retirements.
     material_renderers: BTreeMap<MaterialId, BTreeMap<ComponentHandle, ObjectHandle>>,
@@ -25,6 +28,7 @@ impl ComponentStore {
         Self {
             arena: Arena::new(limit, LimitKind::Components),
             cameras: std::collections::BTreeSet::new(),
+            global_lights: std::collections::BTreeSet::new(),
             #[cfg(feature = "ui")]
             material_renderers: BTreeMap::new(),
         }
@@ -39,9 +43,13 @@ impl ComponentStore {
         if let Some(material) = world_material(&value.desc) {
             self.bind_renderer(material, value.handle, value.object);
         }
-        if is_camera(&value.desc) {
-            self.cameras.insert(id);
-        }
+        track(&mut self.cameras, id, false, is_camera(&value.desc));
+        track(
+            &mut self.global_lights,
+            id,
+            false,
+            is_global_light(&value.desc),
+        );
         self.arena.insert(id, value);
     }
 
@@ -65,24 +73,25 @@ impl ComponentStore {
         self.cameras.iter().copied()
     }
 
+    /// The identities of the stored global 2D lights, in arena order.
+    pub(crate) fn global_light_ids(&self) -> impl Iterator<Item = Identity> + '_ {
+        self.global_lights.iter().copied()
+    }
+
     pub(crate) fn replace_desc(
         &mut self,
         id: Identity,
         desc: &ComponentDesc,
     ) -> Option<ComponentDesc> {
         let slot = self.arena.get_mut(id)?;
-        let was_camera = is_camera(&slot.desc);
         let previous = std::mem::replace(&mut slot.desc, desc.clone());
-        let now_camera = is_camera(desc);
-        match (was_camera, now_camera) {
-            (false, true) => {
-                self.cameras.insert(id);
-            }
-            (true, false) => {
-                self.cameras.remove(&id);
-            }
-            _ => {}
-        }
+        track(&mut self.cameras, id, is_camera(&previous), is_camera(desc));
+        track(
+            &mut self.global_lights,
+            id,
+            is_global_light(&previous),
+            is_global_light(desc),
+        );
         #[cfg(feature = "ui")]
         {
             let (handle, owner) = (slot.handle, slot.object);
@@ -103,6 +112,7 @@ impl ComponentStore {
         #[cfg(feature = "ui")]
         self.unbind_stored_renderer(id);
         self.cameras.remove(&id);
+        self.global_lights.remove(&id);
         self.arena.remove(id);
     }
 
@@ -110,6 +120,7 @@ impl ComponentStore {
         #[cfg(feature = "ui")]
         self.unbind_stored_renderer(id);
         self.cameras.remove(&id);
+        self.global_lights.remove(&id);
         self.arena.unwind_insert(id);
     }
 
@@ -174,6 +185,23 @@ fn is_camera(desc: &ComponentDesc) -> bool {
     matches!(desc, ComponentDesc::Camera(_))
 }
 
+fn is_global_light(desc: &ComponentDesc) -> bool {
+    matches!(desc, ComponentDesc::GlobalLight2d(_))
+}
+
+/// Keeps `index` holding `id` exactly while the component is of the indexed kind.
+fn track(index: &mut std::collections::BTreeSet<Identity>, id: Identity, was: bool, now: bool) {
+    match (was, now) {
+        (false, true) => {
+            index.insert(id);
+        }
+        (true, false) => {
+            index.remove(&id);
+        }
+        _ => {}
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -227,6 +255,34 @@ mod tests {
         assert!(store.camera_ids().next().is_some());
         store.remove(id);
         assert!(store.camera_ids().next().is_none());
+    }
+
+    fn global_light() -> ComponentDesc {
+        ComponentDesc::GlobalLight2d(crate::presentation::GlobalLight2d::default())
+    }
+
+    #[test]
+    fn the_global_light_index_tracks_insert_replace_remove_and_unwind() {
+        let mut store = ComponentStore::new(16);
+        let id = Identity {
+            world: 1,
+            slot: 0,
+            generation: 1,
+        };
+        assert!(store.global_light_ids().next().is_none());
+        store.insert(id, snapshot(global_light()));
+        assert_eq!(store.global_light_ids().collect::<Vec<_>>(), vec![id]);
+        store.replace_desc(id, &global_light()).unwrap();
+        assert_eq!(store.global_light_ids().count(), 1);
+        store.replace_desc(id, &light()).unwrap();
+        assert!(store.global_light_ids().next().is_none());
+        store.replace_desc(id, &global_light()).unwrap();
+        assert_eq!(store.global_light_ids().count(), 1);
+        store.remove(id);
+        assert!(store.global_light_ids().next().is_none());
+        store.insert(id, snapshot(global_light()));
+        store.unwind_insert(id);
+        assert!(store.global_light_ids().next().is_none());
     }
 
     #[test]

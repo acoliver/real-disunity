@@ -18,6 +18,8 @@ pub(crate) struct Session {
     pub presentation:
         Option<worldrunner_world_simulation::presentation::extraction::WorldRenderPlan>,
     pub prepared_stamp: Option<crate::presentation::PreparedStamp>,
+    /// How the last prepare against a base went, kept only while the update is profiled.
+    pub prepare_profile: Option<crate::presentation_profile::DisunityPrepareProfile>,
     /// How many times a prepare extracted the whole frame, for tests of the partial paths.
     #[cfg(test)]
     pub full_extractions: u64,
@@ -147,6 +149,7 @@ pub(crate) fn create_world(store: &mut Store) -> Result<u64, AllocationError> {
             native,
             presentation: None,
             prepared_stamp: None,
+            prepare_profile: None,
             #[cfg(test)]
             full_extractions: 0,
             ui_presentation: None,

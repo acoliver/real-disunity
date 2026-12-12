@@ -8,7 +8,8 @@ const ORIGINAL_STAGE_COUNT: usize = 12;
 /// Each span and the phase its exclusive time counts toward. A span's exclusive time leaves out
 /// the spans nested in it, so the parts of `play_scene` (`presentation_export` to
 /// `lights_camera`) count toward the scene phase beside what `play_scene` itself still does.
-const STAGES: [(&str, usize); 35] = [
+/// `presentation_prepare` and `presentation_read` are the two halves of `presentation_export`.
+const STAGES: [(&str, usize); 37] = [
     ("adapt", 2),
     ("game_loop", 1),
     ("managed_render", 3),
@@ -39,6 +40,8 @@ const STAGES: [(&str, usize); 35] = [
     ("read_cpu_convert", 4),
     ("settle", 4),
     ("presentation_export", 2),
+    ("presentation_prepare", 2),
+    ("presentation_read", 2),
     ("scene_fetch", 2),
     ("ui_prepare", 2),
     ("scene_tables", 2),
@@ -473,6 +476,55 @@ mod tests {
         }
         // Exclusive times leave out nested spans, so the parts add to play_scene's own 10 ms.
         assert_eq!(phases[2], Duration::from_millis(70));
+        assert_eq!(phases[0], phases[1..].iter().sum());
+    }
+
+    #[test]
+    fn update_report_splits_presentation_export_into_prepare_and_read() {
+        use worldrunner_scene_viewer::cpu_profile::CpuSpan;
+
+        let row = |stage, ms| CpuSpan {
+            stage,
+            frame: 42,
+            duration: Duration::from_millis(ms),
+            exclusive: Duration::from_millis(ms),
+            detail: None,
+        };
+        let counters = "scene_objects_prepared=0 scene_object_edits=0 presentation=changed \
+                        prepare_decision=ui feed_transform=1 feed_ui=2 extract_world=0.000000 \
+                        extract_ui_orders=0.001500 extract_meshes=0.000000 \
+                        extract_lights=0.000000 compose_ui=0.000250";
+        let total = Duration::from_millis(40);
+        let (line, phases) = format_update(&UpdateSpans {
+            frame: 42,
+            total,
+            elapsed: total,
+            gap: Duration::ZERO,
+            rows: &[
+                row("play_scene", 3),
+                row("presentation_export", 2),
+                row("presentation_prepare", 20),
+                row("presentation_read", 9),
+                CpuSpan {
+                    detail: Some(counters.into()),
+                    ..row("work_counters", 0)
+                },
+            ],
+            dropped: 0,
+        });
+        let words: Vec<_> = line.split_whitespace().collect();
+        for field in [
+            "presentation_export=0.002000",
+            "presentation_prepare=0.020000",
+            "presentation_read=0.009000",
+        ] {
+            assert!(words.contains(&field), "missing {field}: {line}");
+        }
+        for field in counters.split_whitespace() {
+            assert!(words.contains(&field), "missing {field}: {line}");
+        }
+        // Both halves are scene work, so the scene phase still adds up to the update.
+        assert_eq!(phases[2], Duration::from_millis(34));
         assert_eq!(phases[0], phases[1..].iter().sum());
     }
 

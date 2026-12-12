@@ -47,6 +47,17 @@ pub(super) struct NativePrepared {
     pub token: u64,
 }
 
+/// A frame the native image has prepared and the caller has not yet copied out: where it was
+/// asked for and the header and reply of the prepare. Pass it to
+/// [`DisunityHost::read_prepared_presentation`](crate::DisunityHost::read_prepared_presentation)
+/// with the same base the prepare was asked against.
+#[derive(Clone, Copy, Debug)]
+pub struct PreparedPresentation {
+    pub(super) scope: ExportScope,
+    pub(super) native: NativePrepared,
+    pub(super) header: crate::native::DisunityPresentation,
+}
+
 /// The disposition and base for one prepared export.
 #[derive(Debug)]
 pub enum PresentationExport {

@@ -448,8 +448,9 @@ impl worldrunner_render_post::PreparedFeature for ShadowFeature<'_> {
                         .expect("reflection environment");
                     pass.set_bind_group(3, group, &[]);
                 }
-                self.gpu.draw_blends(pass, self.pipelines);
-                return worldrunner_render_post::DrawRecord::none();
+                crate::draw::SceneDrawn::Blends {
+                    light_statistics: self.gpu.draw_blends(pass, self.pipelines),
+                }
             }
             _ => self.draw_color(pass),
         };

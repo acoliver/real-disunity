@@ -33,7 +33,10 @@ impl SceneGpu {
             owner.write(scene.instance_history_key())?;
         }
         for &(scene, pipelines) in scenes {
-            scene.draw_color(&mut pass, pipelines, None);
+            let drawn = scene.draw_color(&mut pass, pipelines, None);
+            if let Some(stats) = drawn.light_statistics {
+                scene.record_drawn_light_statistics(stats);
+            }
             scene.stage_instance_history(&owner)?;
         }
         Ok(())

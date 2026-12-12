@@ -100,8 +100,10 @@ impl PreparedFeature for SceneFeature<'_> {
                     }
                     forward
                 });
-            self.gpu.draw_blends(pass, pipelines);
-            return worldrunner_render_post::DrawRecord::none();
+            let light_statistics = self.gpu.draw_blends(pass, pipelines);
+            return worldrunner_render_post::DrawRecord::new(crate::draw::SceneDrawn::Blends {
+                light_statistics,
+            });
         }
         if let Some(screen) = &self.screen {
             if let Some((pipelines, group)) = &screen.forward {

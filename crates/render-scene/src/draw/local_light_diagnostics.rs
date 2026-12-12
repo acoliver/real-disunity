@@ -312,6 +312,24 @@ impl SceneGpu {
         self.prepare_object_context(pipelines.object_context())
     }
 
+    /// The committed frame's local-light statistics, for a forward draw outside the transaction
+    /// that committed the frame while a capture is open. The draw returns them, and the recording
+    /// thread stores them with [`Self::record_drawn_light_statistics`].
+    pub(in crate::draw) fn forward_light_statistics(&self) -> Option<LocalLightFrameStatistics> {
+        self.active_light_capture()?;
+        (!self.drawing_in_transaction()).then(|| {
+            self.local_lights
+                .committed_statistics(self.drawing_frame_slot())
+        })
+    }
+
+    /// Stores statistics a forward draw returned into the open capture of this transaction.
+    pub(crate) fn record_drawn_light_statistics(&self, stats: LocalLightFrameStatistics) {
+        if let Some(capture) = self.active_light_capture() {
+            capture.cpu.store(stats);
+        }
+    }
+
     pub(in crate::draw) fn forward_frame_group(
         &self,
         pipelines: &ScenePipelines,
@@ -320,11 +338,6 @@ impl SceneGpu {
             return self.drawing_frame_group();
         };
         let stock = self.drawing_frame_binding();
-        if !self.drawing_in_transaction() {
-            capture
-                .cpu
-                .store(self.local_lights.committed_statistics(stock.slot));
-        }
         let layout = pipelines.frame_layout();
         let mut binding = capture.group.write();
         if binding

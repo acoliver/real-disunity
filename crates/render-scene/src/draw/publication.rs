@@ -19,6 +19,8 @@ pub(crate) struct ColorDraw {
     pub sky: super::DrawCount,
     pub shadows: super::ReceiverBindings,
     pub ssao: super::ReceiverBindings,
+    /// What an open local-light capture takes from a diagnostic forward draw.
+    pub light_statistics: Option<super::LocalLightFrameStatistics>,
 }
 
 /// What one draw of a scene feature counted, handed back to the feature after recording.
@@ -35,6 +37,10 @@ pub(crate) enum SceneDrawn {
     Colour {
         draw: ColorDraw,
         geometry: Option<super::TerrainGeometryStatistics>,
+    },
+    /// The transparent alpha pass, with what an open local-light capture takes from it.
+    Blends {
+        light_statistics: Option<super::LocalLightFrameStatistics>,
     },
 }
 
@@ -84,6 +90,9 @@ impl DrawPublications {
                 self.selections.push(drawn.selection);
             }
             SceneDrawn::Colour { draw, geometry } => {
+                if let Some(stats) = draw.light_statistics {
+                    scene.record_drawn_light_statistics(stats);
+                }
                 counters.opaque_objects.stage(frame, draw.drawn.objects);
                 self.color_recorded = true;
                 self.geometry = geometry;
@@ -92,6 +101,11 @@ impl DrawPublications {
                 self.effects.shadows.receivers = draw.shadows;
                 self.effects.ssao.receivers = draw.ssao;
                 self.selections.push(draw.drawn.selection);
+            }
+            SceneDrawn::Blends { light_statistics } => {
+                if let Some(stats) = light_statistics {
+                    scene.record_drawn_light_statistics(stats);
+                }
             }
         }
     }

@@ -668,6 +668,9 @@ impl SceneGpu {
             .then(|| self.instrument_forward(&selected))
             .flatten();
         let diagnostic_group = diagnostic.as_ref().map(|lit| self.forward_frame_group(lit));
+        let light_statistics = diagnostic
+            .as_ref()
+            .and_then(|_| self.forward_light_statistics());
         let lit = diagnostic.as_ref().unwrap_or(&selected);
         let drawn = self.draw_objects_prepared(
             pass,
@@ -689,6 +692,7 @@ impl SceneGpu {
                 lit.has_ao_receiver(),
                 terrain_bound && lit.has_ao_receiver(),
             ),
+            light_statistics,
         }
     }
 

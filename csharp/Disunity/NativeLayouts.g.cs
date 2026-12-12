@@ -848,6 +848,9 @@ internal static class NativeLayouts
         if (Marshal.OffsetOf<DisunityPrepareProfile>("meshes_ns").ToInt32() != 48) throw new InvalidOperationException("DisunityPrepareProfile.meshes_ns offset");
         if (Marshal.OffsetOf<DisunityPrepareProfile>("lights_ns").ToInt32() != 56) throw new InvalidOperationException("DisunityPrepareProfile.lights_ns offset");
         if (Marshal.OffsetOf<DisunityPrepareProfile>("compose_ns").ToInt32() != 64) throw new InvalidOperationException("DisunityPrepareProfile.compose_ns offset");
-        if (Marshal.SizeOf<DisunityPrepareProfile>() != 72 || typeof(DisunityPrepareProfile).GetFields().Length != 13) throw new InvalidOperationException("DisunityPrepareProfile layout");
+        if (Marshal.OffsetOf<DisunityPrepareProfile>("ui_sync_ns").ToInt32() != 72) throw new InvalidOperationException("DisunityPrepareProfile.ui_sync_ns offset");
+        if (Marshal.OffsetOf<DisunityPrepareProfile>("ui_refresh_ns").ToInt32() != 80) throw new InvalidOperationException("DisunityPrepareProfile.ui_refresh_ns offset");
+        if (Marshal.OffsetOf<DisunityPrepareProfile>("ui_assemble_ns").ToInt32() != 88) throw new InvalidOperationException("DisunityPrepareProfile.ui_assemble_ns offset");
+        if (Marshal.SizeOf<DisunityPrepareProfile>() != 96 || typeof(DisunityPrepareProfile).GetFields().Length != 16) throw new InvalidOperationException("DisunityPrepareProfile layout");
     }
 }

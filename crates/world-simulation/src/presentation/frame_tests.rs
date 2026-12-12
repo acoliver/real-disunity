@@ -251,3 +251,30 @@ fn a_timed_extraction_returns_the_same_frame_and_times_each_part() {
     assert!(timings.meshes > Duration::ZERO, "{timings:?}");
     assert!(timings.lights > Duration::ZERO, "{timings:?}");
 }
+/// The timed extraction splits its UI time into the prepare phases, so the next run shows the
+/// split: the phases add up to no more than the UI total, and a first prepare times them.
+#[test]
+fn a_timed_extraction_times_the_ui_prepare_phases() {
+    let mut world = World::new(WorldSettings::default()).unwrap();
+    let mut fonts = FontBook::new(UiLimits::default()).unwrap();
+    let font = fonts.register(ui_font::font()).unwrap();
+    let shown = content(&mut world, 1, font);
+    camera(
+        &mut world,
+        true,
+        Camera {
+            culling_mask: 1 << 1,
+            background: [0.25, 0., 0., 1.],
+            ..Default::default()
+        },
+    );
+    let mut timings = FrameTimings::default();
+    let timed = extract_frame_timed(&mut world, &fonts, [80, 60], Some(&mut timings)).unwrap();
+    assert_frame(&timed, shown, 1, [0.25, 0., 0., 1.], timed.render_shadows);
+    let split = timings.ui_sync + timings.ui_refresh + timings.ui_assemble;
+    assert!(split <= timings.ui, "{timings:?}");
+    assert!(
+        split > Duration::ZERO,
+        "the prepare phases were not timed: {timings:?}"
+    );
+}

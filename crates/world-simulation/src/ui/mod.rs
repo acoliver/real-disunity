@@ -18,6 +18,7 @@ use crate::ui_geometry as geometry;
 mod depth;
 pub(crate) mod extraction_cache;
 pub(crate) use depth::CanvasOrders;
+pub(crate) use extraction_cache::PrepareTimes;
 pub use extraction_cache::PreparedUi;
 pub(crate) mod graphics;
 mod group;

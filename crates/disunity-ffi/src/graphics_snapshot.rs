@@ -33,6 +33,11 @@ pub(crate) fn profile_active() -> bool {
     PROFILE_FRAME.get().is_some()
 }
 
+#[cfg(test)]
+pub(crate) fn stop_profile() {
+    PROFILE_FRAME.set(None);
+}
+
 /// Enables graphics timing on the calling thread for this update.
 #[unsafe(no_mangle)]
 pub extern "C" fn disunity_profile_graphics_update(world: u64, frame: u64) -> DisunityResult {

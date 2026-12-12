@@ -288,6 +288,7 @@ public static partial class DisunityHost
                 CurrentScene = null; LoadedScenes.Clear(); UnloadingScenes.Clear(); AxisDefinitions.Clear(); Tracked.Clear(); TrackedByHandle.Clear(); Scripts.Clear(); RectDimensionMessages.Reset(); CanvasMessages.Reset(); ChildDestroyMessages.Reset(); PendingComponents.Clear(); Pending.Clear(); NativeComponents.Clear(); Fonts.Clear(); Assets.Clear(); PhysicsMaterial2D.Clear(); ClearChangedMeshes();
                 var world = WorldHandle;
                 WorldHandle = 0;
+                Shader.ForgetWorldTextures();
                 _listenerDiagnostic = null;
                 UndrawnCalls.Reset();
                 UnityEngine.Rendering.ShadowCasterCache.Reset();

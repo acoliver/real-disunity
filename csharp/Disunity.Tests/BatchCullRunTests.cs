@@ -92,7 +92,7 @@ internal static unsafe class BatchCullRunTests
         }
     }
 
-    [ManagedTest("BatchCullRunTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 275)]
+    [ManagedTest("BatchCullRunTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 276)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

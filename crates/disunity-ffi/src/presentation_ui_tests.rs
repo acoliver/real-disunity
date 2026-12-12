@@ -389,7 +389,7 @@ fn metadata_colors(meta: DisunityUiDraw) -> [[f32; 4]; 4] {
 #[test]
 fn ui_draw_metadata_matches_the_abi_layout() {
     use std::mem::{align_of, offset_of, size_of};
-    assert_eq!(size_of::<DisunityUiDraw>(), 288);
+    assert_eq!(size_of::<DisunityUiDraw>(), 296);
     assert_eq!(align_of::<DisunityUiDraw>(), 8);
     assert_eq!(offset_of!(DisunityUiDraw, distance_mode), 124);
     assert_eq!(offset_of!(DisunityUiDraw, distance_spread), 128);
@@ -405,6 +405,7 @@ fn ui_draw_metadata_matches_the_abi_layout() {
     assert_eq!(offset_of!(DisunityUiDraw, canvas_camera_generation), 188);
     assert_eq!(offset_of!(DisunityUiDraw, corner_0_uv0_z), 192);
     assert_eq!(offset_of!(DisunityUiDraw, corner_3_uv1_w), 284);
+    assert_eq!(offset_of!(DisunityUiDraw, canvas_world_per_pixel), 288);
 }
 
 #[test]
@@ -597,4 +598,19 @@ fn a_target_draw_on_a_text_quad_is_refused() {
     draw.kind = UiDrawKind::Text;
     draw.texture = Some(UiTexture::Target(RenderTextureId::from_bits(5)));
     assert!(validate_draw(&draw, None).is_err());
+}
+
+#[test]
+fn a_camera_canvas_draw_carries_the_world_size_of_a_pixel_on_its_plane() {
+    use worldrunner_world_simulation::{ComponentHandle, ui::presentation::CanvasCamera};
+    let mut draw = snapshot_draw(0, 0);
+    assert_eq!(encode_metadata(&draw).canvas_world_per_pixel, 0.);
+    draw.canvas_camera = Some(CanvasCamera {
+        camera: ComponentHandle::from_identity_parts(1, 1, 1).unwrap(),
+        layer: 5,
+        world_per_pixel: 0.015625,
+    });
+    let meta = encode_metadata(&draw);
+    assert_eq!(meta.canvas_layer, 5);
+    assert_eq!(meta.canvas_world_per_pixel, 0.015625);
 }

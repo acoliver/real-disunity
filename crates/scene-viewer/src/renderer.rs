@@ -371,12 +371,12 @@ impl Renderer {
                 .as_ref()
                 .is_some_and(|frame| frame.surface.is_some());
         let windowed = self.window.is_some();
-        let _submit = crate::cpu_profile::CpuProfile::span("viewer_submit");
+        let submit_span = crate::cpu_profile::CpuProfile::span("viewer_submit");
         let submitted = prepared.and_then(|prepared| {
             self.execution
                 .submit_frame(windowed, admission, frame.or(drawable), prepared)
         });
-        drop(_submit);
+        drop(submit_span);
         let frame_output = submitted
             .as_ref()
             .map_or(FrameOutput::Presented, |(_, output)| *output);

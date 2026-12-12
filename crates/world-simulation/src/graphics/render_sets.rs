@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rustc_hash::FxHashMap;
 
-use super::OffscreenWork;
+use super::{GraphicsMeasurements, OffscreenWork};
 use crate::presentation_revisions::{
     PresentationChanges, PresentationCursor, PresentationKind, PresentationKinds,
 };
@@ -219,6 +219,9 @@ impl LayerCandidates {
     }
 }
 
+/// How many culling masks keep their renderers across frames.
+const MAX_KEPT_MASKS: usize = 64;
+
 /// The sets the frame's camera renders drew with, and which record drew with which.
 #[derive(Clone)]
 pub(crate) struct RenderSets {
@@ -226,9 +229,12 @@ pub(crate) struct RenderSets {
     sets: Vec<Vec<ComponentHandle>>,
     /// The set of the camera render at each index of the frame's work.
     records: BTreeMap<u32, u32>,
-    /// The sets made since the drawable renderers last changed, by culling mask.
+    /// The sets this frame holds, by culling mask.
     by_mask: BTreeMap<u32, u32>,
-    /// The `drawable_epoch` that `by_mask` belongs to.
+    /// The renderers drawable on each culling mask, kept across frames. A frame that needs a
+    /// kept mask gets the same handles in the same order, with no walk of the candidates.
+    kept: BTreeMap<u32, Vec<ComponentHandle>>,
+    /// The `drawable_epoch` that `by_mask` and `kept` belong to.
     epoch: u64,
     candidates: Option<LayerCandidates>,
 }
@@ -245,6 +251,7 @@ impl RenderSets {
             sets: Vec::new(),
             records: BTreeMap::new(),
             by_mask: BTreeMap::new(),
+            kept: BTreeMap::new(),
             epoch: 0,
             candidates: None,
         }
@@ -256,10 +263,25 @@ impl RenderSets {
         set
     }
 
+    /// Ends the frame's sets. The kept renderers stay for the next frame.
     pub(crate) fn clear(&mut self) {
         self.sets.clear();
         self.records.clear();
         self.by_mask.clear();
+    }
+
+    /// Drops every set, kept or held, because the drawable renderers may have changed.
+    fn invalidate(&mut self) {
+        self.by_mask.clear();
+        self.kept.clear();
+    }
+
+    /// Keeps `drawn` for later frames. Masks come from scripts, so the number kept is bounded.
+    fn keep(&mut self, mask: u32, drawn: &[ComponentHandle]) {
+        if self.kept.len() >= MAX_KEPT_MASKS {
+            self.kept.clear();
+        }
+        self.kept.insert(mask, drawn.to_vec());
     }
 }
 
@@ -269,6 +291,9 @@ impl World {
     /// [`ComponentDesc::draw_input`]).
     pub(crate) fn note_drawables_changed(&mut self) {
         self.graphics.drawable_epoch += 1;
+        if let Some(metrics) = &mut self.graphics.graphics_measurements {
+            metrics.drawable_epoch_bumps += 1;
+        }
     }
 
     /// Notes a component going from the draw input `before` to `after` (see
@@ -317,13 +342,14 @@ impl World {
             .insert(index_of(record), set);
     }
 
-    /// The index of the set for `mask`: the one made since the drawable renderers last changed,
-    /// or a new one.
+    /// The index of the set for `mask`: the one this frame already holds, or a new one made from
+    /// the renderers kept since the drawable renderers last changed, or built from the candidates.
     fn set_for(&mut self, mask: u32) -> u32 {
         // A staged capture may see uncommitted data. Keep its set, but never reuse it or
         // advance the committed index: rollback drops the pending ledger events.
         if self.staging.is_some() {
             self.count_renderer_scan();
+            self.count_set(|metrics| &mut metrics.render_set_builds);
             let drawable = self.capture_candidates(
                 self.published_components()
                     .filter(|held| self.layer_admits(mask, held.object))
@@ -334,11 +360,22 @@ impl World {
         self.sync_layer_candidates();
         if self.graphics.render_sets.epoch != self.graphics.drawable_epoch {
             self.graphics.render_sets.epoch = self.graphics.drawable_epoch;
-            self.graphics.render_sets.by_mask.clear();
+            self.graphics.render_sets.invalidate();
         }
         if let Some(set) = self.graphics.render_sets.by_mask.get(&mask) {
-            return *set;
+            let set = *set;
+            self.count_set(|metrics| &mut metrics.render_set_reuses);
+            return set;
         }
+        if let Some(drawn) = self.graphics.render_sets.kept.get(&mask) {
+            let drawn = drawn.clone();
+            let state = &mut self.graphics.render_sets;
+            let set = state.push_set(drawn);
+            state.by_mask.insert(mask, set);
+            self.count_set(|metrics| &mut metrics.render_set_reuses);
+            return set;
+        }
+        self.count_set(|metrics| &mut metrics.render_set_builds);
         let candidates = self
             .graphics
             .render_sets
@@ -347,6 +384,7 @@ impl World {
             .expect("synced index");
         let drawn = self.capture_candidates(candidates.selected(mask));
         let state = &mut self.graphics.render_sets;
+        state.keep(mask, &drawn);
         let set = state.push_set(drawn);
         state.by_mask.insert(mask, set);
         set
@@ -374,7 +412,7 @@ impl World {
                     }
                     // Pending sprites leave sets immediately, unlike pending mesh renderers.
                     if change.kind == PresentationKind::Render && change.deleted {
-                        self.graphics.render_sets.by_mask.clear();
+                        self.graphics.render_sets.invalidate();
                     }
                 }
                 index.refresh(self, dirty);
@@ -386,11 +424,17 @@ impl World {
                 | PresentationChanges::FullResync { cursor },
             ) => {
                 self.count_renderer_scan();
-                self.graphics.render_sets.by_mask.clear();
+                self.graphics.render_sets.invalidate();
                 indexed = Some(LayerCandidates::rebuild(self, cursor));
             }
         }
         self.graphics.render_sets.candidates = indexed;
+    }
+
+    fn count_set(&mut self, counter: impl FnOnce(&mut GraphicsMeasurements) -> &mut u64) {
+        if let Some(metrics) = &mut self.graphics.graphics_measurements {
+            *counter(metrics) += 1;
+        }
     }
 
     fn count_renderer_scan(&mut self) {

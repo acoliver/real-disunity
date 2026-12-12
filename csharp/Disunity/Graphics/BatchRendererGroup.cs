@@ -22,6 +22,10 @@ public sealed class BatchRendererGroup : IDisposable
 
     private static readonly List<BatchRendererGroup> Groups = new();
 
+    /// <summary>The live groups as an array that is replaced, never changed, when a group is made or disposed, so a cull reads it
+    /// without a copy.</summary>
+    private static BatchRendererGroup[] _live = [];
+
     private readonly object _lock = new();
     private readonly Registrations<Mesh> _meshes = new("mesh", "mesh");
     private readonly Registrations<Material> _materials = new("material", "material");
@@ -34,14 +38,15 @@ public sealed class BatchRendererGroup : IDisposable
         ArgumentNullException.ThrowIfNull(cullingCallback);
         CullingCallback = cullingCallback;
         UserContext = userContext;
-        lock (Groups) Groups.Add(this);
+        lock (Groups)
+        {
+            Groups.Add(this);
+            _live = Groups.ToArray();
+        }
     }
 
     /// <summary>The groups that were made and not disposed, in the order they were made.</summary>
-    internal static BatchRendererGroup[] LiveGroups()
-    {
-        lock (Groups) return Groups.ToArray();
-    }
+    internal static BatchRendererGroup[] LiveGroups() => Volatile.Read(ref _live);
 
     internal OnPerformCulling CullingCallback { get; }
     internal IntPtr UserContext { get; }
@@ -109,6 +114,16 @@ public sealed class BatchRendererGroup : IDisposable
         }
     }
 
+    /// <summary>The mesh, material and batch the IDs name, each null when the group does not hold it, read under one lock.</summary>
+    internal (Mesh?, Material?, Batch?) Resolve(BatchMeshID mesh, BatchMaterialID material, BatchID batchID)
+    {
+        lock (_lock)
+        {
+            ThrowIfDisposed();
+            return (_meshes.Get(mesh.value), _materials.Get(material.value), _batches.GetValueOrDefault(batchID.value));
+        }
+    }
+
     internal Batch? GetBatch(BatchID batchID)
     {
         lock (_lock)
@@ -126,12 +141,10 @@ public sealed class BatchRendererGroup : IDisposable
     /// </summary>
     internal BatchCullingOutputDrawCommands InvokeCullingCallback(BatchCullingContext context)
     {
-        lock (_lock) ThrowIfDisposed();
         var drawCommands = new NativeArray<BatchCullingOutputDrawCommands>(1, Allocator.TempJob);
         try
         {
-            CullingCallback(this, context, new BatchCullingOutput { drawCommands = drawCommands }, UserContext).Complete();
-            return drawCommands[0];
+            return InvokeCullingCallback(context, drawCommands);
         }
         finally
         {
@@ -139,16 +152,27 @@ public sealed class BatchRendererGroup : IDisposable
         }
     }
 
-    /// <summary>Runs the callback for a view and reads the draws it wrote, freeing the arrays it allocated. A callback that throws,
-    /// or a group disposed meanwhile, gives no draws; a failure is noted once.</summary>
-    internal IReadOnlyList<BatchDraw> Cull(BatchCullingContext context)
+    /// <summary>Runs the callback with `output`, a one-element array it starts from empty, which the caller owns and may reuse.</summary>
+    private BatchCullingOutputDrawCommands InvokeCullingCallback(BatchCullingContext context, NativeArray<BatchCullingOutputDrawCommands> output)
     {
+        lock (_lock) ThrowIfDisposed();
+        output[0] = default;
+        CullingCallback(this, context, new BatchCullingOutput { drawCommands = output }, UserContext).Complete();
+        return output[0];
+    }
+
+    /// <summary>Runs the callback for a view and appends the draws it wrote to `draws`, freeing the arrays it allocated. A callback
+    /// that throws, or a group disposed meanwhile, adds no draws; a failure is noted once. `output` is a one-element array the
+    /// callback writes to, which the caller may pass to every group in turn.</summary>
+    internal void Cull(BatchCullingContext context, NativeArray<BatchCullingOutputDrawCommands> output, List<BatchDraw> draws)
+    {
+        var start = draws.Count;
         try
         {
-            var commands = InvokeCullingCallback(context);
+            var commands = InvokeCullingCallback(context, output);
             try
             {
-                return BatchOutputReader.Read(this, commands);
+                BatchOutputReader.Read(this, commands, draws);
             }
             finally
             {
@@ -157,12 +181,12 @@ public sealed class BatchRendererGroup : IDisposable
         }
         catch (ObjectDisposedException)
         {
-            return [];
+            draws.RemoveRange(start, draws.Count - start);
         }
         catch (Exception failure)
         {
+            draws.RemoveRange(start, draws.Count - start);
             UndrawnCalls.NoteBatchFailure($"the culling callback threw {failure.GetType().Name}: {failure.Message}");
-            return [];
         }
     }
 
@@ -177,7 +201,11 @@ public sealed class BatchRendererGroup : IDisposable
 
     public void Dispose()
     {
-        lock (Groups) Groups.Remove(this);
+        lock (Groups)
+        {
+            Groups.Remove(this);
+            _live = Groups.ToArray();
+        }
         lock (_lock)
         {
             _disposed = true;

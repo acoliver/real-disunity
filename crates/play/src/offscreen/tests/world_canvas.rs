@@ -407,3 +407,35 @@ fn world_canvas_transparent_sort_preserves_mask_before_its_child() {
         "a canvas child must not be drawn before its mask by distance sorting"
     );
 }
+
+#[test]
+fn world_canvas_vertex_colours_are_bounded_before_packing() {
+    use super::super::ui_mesh::{generated_channels, generated_generation};
+
+    let vertices = [
+        [f32::INFINITY, 2., -1., 2.],
+        [f32::NAN, f32::MAX, 0.5, -3.],
+        [0.5, 0.5, 0.5, f32::NAN],
+    ]
+    .map(|color| UiVertex {
+        position: [0.; 3],
+        normal: [0., 0., -1.],
+        uv: [0.; 2],
+        color,
+        extra_uv: UiExtraUv::default(),
+    });
+    let geometry = UiGeometry::new(vertices.into(), vec![0, 1, 2]).unwrap();
+    let tint = [1., 1., 1., 1.];
+    for colour in [GeneratedColour::CanvasGamma, GeneratedColour::Linear] {
+        let generation = generated_generation(&geometry, tint, colour);
+        let packed = generated_channels(&geometry, tint, colour, generation);
+        let colours = packed.channels.iter().find(|c| c.number == 3).unwrap();
+        for rgba in colours.data.chunks_exact(4) {
+            assert!(rgba.iter().all(|c| c.is_finite() && *c >= 0.), "{rgba:?}");
+            assert!(rgba[3] <= 1., "{rgba:?}");
+        }
+        assert_eq!(colours.data[3].to_bits(), 1_f32.to_bits());
+        assert_eq!(colours.data[7].to_bits(), 0_f32.to_bits());
+        assert_eq!(colours.data[11].to_bits(), 0_f32.to_bits());
+    }
+}

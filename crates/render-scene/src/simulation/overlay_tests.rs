@@ -196,3 +196,67 @@ fn back_buffer_rejects_an_unresolved_mask_identity() {
         }
     ));
 }
+
+#[test]
+fn tint_error_reports_rejected_rgba_at_the_overlay_index() {
+    let good = draw(None, [0., 0., 4., 4.], (0, 0));
+    let mut plan = UiPresentation {
+        draws: vec![good.clone(), good],
+        ..UiPresentation::default()
+    };
+    for tint in [
+        [1., 0., 0.5, 1.25],
+        [-0.1, 1., 0., 0.5],
+        [1., 1., f32::NAN, 1.],
+        [0., f32::INFINITY, 1., 1.],
+    ] {
+        plan.draws[1].color = tint;
+        let error = UiOverlay::from_presentation(&plan, &BTreeMap::new(), &UiLayers::default())
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!("dynamic quad 1 has invalid tint {tint:?}")
+        );
+    }
+}
+
+#[test]
+fn tint_from_canvas_mesh_reaches_player_overlay_with_hdr_rgb_and_bounded_opacity() {
+    use worldrunner_world_simulation::ui::{
+        Canvas, CanvasMode, CanvasRenderer, FontBook, RectTransform, UiGeometry, UiLimits,
+        UiVertex, contribution::extract_ui,
+    };
+    use worldrunner_world_simulation::{ComponentDesc, ObjectDesc, World, WorldSettings};
+
+    let mut world = World::new(WorldSettings::default()).unwrap();
+    let root = world.create_object(ObjectDesc::default()).unwrap();
+    let canvas = Canvas {
+        mode: CanvasMode::ScreenSpaceOverlay,
+        ..Canvas::default()
+    };
+    let vertices = [[0., 0.], [0., 1.], [1., 1.], [1., 0.]].map(|uv| UiVertex {
+        position: [uv[0] * 8., uv[1] * 8., 0.],
+        normal: [0.; 3],
+        uv,
+        color: [1.; 4],
+        extra_uv: Default::default(),
+    });
+    let mesh = UiGeometry::new(vertices.to_vec(), vec![0, 1, 2, 2, 3, 0]).unwrap();
+    let renderer = CanvasRenderer {
+        geometry: Some(mesh.into()),
+        color: [2., -0.25, 0.5, 1.25],
+        ..CanvasRenderer::default()
+    };
+    for desc in [
+        ComponentDesc::RectTransform(RectTransform::default()),
+        ComponentDesc::Canvas(canvas),
+        ComponentDesc::CanvasRenderer(renderer),
+    ] {
+        world.add_component(root, desc).unwrap();
+    }
+    let fonts = FontBook::new(UiLimits::default()).unwrap();
+    let plan = extract_ui(&world, &fonts, VIEWPORT).unwrap();
+    let overlay = UiOverlay::new(plan).unwrap();
+    assert_eq!(overlay.quad_count(), 1);
+    near(&overlay.quads[0].tint, &[2., 0., 0.5, 1.]);
+}

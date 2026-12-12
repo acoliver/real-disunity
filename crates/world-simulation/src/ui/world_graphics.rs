@@ -7,6 +7,7 @@ use rustc_hash::FxHashMap;
 
 use self::order::renderer_hierarchy_order;
 use super::layout::UiPlacement;
+use super::tint::{channel, unit};
 use super::{Canvas, CanvasMode, CanvasRenderer, RectTransform, UiTexture};
 use crate::graphics::{
     GeneratedColour, MAIN_TEXTURE, PropertyValue, RendererMesh, RendererView, ShaderProperties,
@@ -15,8 +16,9 @@ use crate::graphics::{
 use crate::shadows::CASTS_NO_SHADOW;
 use crate::{ComponentSnapshot, ObjectHandle, World, WorldError};
 
+/// The renderer's own alpha as drawn, from 0 to 1. The stored values stay as authored.
 pub(crate) fn alpha(renderer: &CanvasRenderer) -> f32 {
-    renderer.alpha * renderer.color[3]
+    unit(renderer.alpha) * unit(renderer.color[3])
 }
 
 pub(crate) fn has_triangles(renderer: &CanvasRenderer) -> bool {
@@ -91,7 +93,7 @@ impl WorldGraphics {
         renderer: &CanvasRenderer,
     ) -> bool {
         self.node(world, object).is_ok_and(|node| {
-            node.world_root().is_some() && node.enabled && alpha(renderer) * node.alpha > 0.
+            node.world_root().is_some() && node.enabled && alpha(renderer) * unit(node.alpha) > 0.
         })
     }
 
@@ -132,8 +134,13 @@ impl WorldGraphics {
             })
             .transpose()?;
         let property_block = draw_properties(clip, renderer.authored_texture)?;
-        let mut tint = renderer.color;
-        tint[3] = alpha(renderer) * node.alpha;
+        let [r, g, b, _] = renderer.color;
+        let tint = [
+            channel(r),
+            channel(g),
+            channel(b),
+            alpha(renderer) * unit(node.alpha),
+        ];
         let geometry = Arc::clone(renderer.geometry.as_ref().expect("checked triangles"));
         Ok(Some(RendererView {
             local_to_world: leaf_matrix.to_cols_array(),

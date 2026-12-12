@@ -23,6 +23,8 @@ use worldrunner_play::prepare_player;
 use worldrunner_play::run_player;
 use worldrunner_world_simulation::{PointerButton, PointerEvent};
 
+#[cfg(test)]
+mod player_font_tests;
 mod update_timings;
 
 /// The window a player opens in when `--size` is not given.
@@ -38,7 +40,7 @@ const USAGE: &str = "usage: play <snake|pong|breakout> [--size WxH] [--frames N]
             [--move FRAME X Y]... [--click FRAME X Y]... [--wheel FRAME DX DY]...
             [--screen FRAME:FILE.png]... [--stand-ins declared|magenta]
             [--report-each-frame] [--update-phase-timers] [--trace-lifecycle SCRIPT] [--global NAME=v0,v1,v2,v3]...
-            [--read-target FRAME:RECORD:FILE.png]... [--plugins DIRECTORY]...";
+            [--player-font NAME=FILE]... [--read-target FRAME:RECORD:FILE.png]... [--plugins DIRECTORY]...";
 
 #[derive(Default)]
 struct Arguments {
@@ -56,6 +58,8 @@ struct Arguments {
     font: Option<PathBuf>,
     /// Extra native plugin directories for a player, in the order given.
     plugins: Vec<PathBuf>,
+    /// Exact-name font files supplied to a built player, in the order given.
+    player_fonts: Vec<(String, PathBuf)>,
     seed: Option<i32>,
     player: Option<PathBuf>,
     scene: Option<String>,
@@ -199,6 +203,13 @@ fn option(arguments: &mut Arguments, name: &str, value: &str) -> Result<(), Stri
             arguments.reads.push(read);
         }
         "--font" => arguments.font = Some(value.into()),
+        "--player-font" => {
+            let (name, path) = player_font(value)?;
+            if arguments.player_fonts.iter().any(|(held, _)| held == &name) {
+                return Err(format!("--player-font `{value}`: {name} is given twice"));
+            }
+            arguments.player_fonts.push((name, path));
+        }
         "--plugins" => arguments.plugins.push(value.into()),
         "--seed" => arguments.seed = Some(number(value, "--seed")?),
         "--player" => arguments.player = Some(value.into()),
@@ -232,6 +243,21 @@ fn option(arguments: &mut Arguments, name: &str, value: &str) -> Result<(), Stri
         _ => return Err(format!("unknown option {name}")),
     }
     Ok(())
+}
+
+fn player_font(value: &str) -> Result<(String, PathBuf), String> {
+    let (name, path) = value
+        .split_once('=')
+        .ok_or_else(|| format!("--player-font `{value}` is not NAME=FILE"))?;
+    if name.trim().is_empty() || name.chars().any(char::is_control) {
+        return Err(format!(
+            "--player-font `{value}` needs a nonempty font name"
+        ));
+    }
+    if path.trim().is_empty() {
+        return Err(format!("--player-font `{value}` needs a file path"));
+    }
+    Ok((name.to_owned(), PathBuf::from(path)))
 }
 
 fn parse_pointer(
@@ -317,6 +343,7 @@ fn player(
         arguments: &arguments.command_line,
         screen: (windowed || screens || reading).then_some(size),
         plugins: &arguments.plugins,
+        player_fonts: &arguments.player_fonts,
         globals: &arguments.globals,
         stand_ins: arguments.stand_ins,
         report_each_frame: arguments.report_each_frame,
@@ -410,6 +437,13 @@ fn check_plugins(arguments: &Arguments) -> Result<(), String> {
     Ok(())
 }
 
+fn check_player_fonts(arguments: &Arguments) -> Result<(), String> {
+    if arguments.player.is_none() && !arguments.player_fonts.is_empty() {
+        return Err("--player-font applies only to --player".into());
+    }
+    Ok(())
+}
+
 /// `--global` values start the offscreen work of a player's frames, in a window and headless
 /// alike, so it needs a player.
 fn check_globals(arguments: &Arguments) -> Result<(), String> {
@@ -445,6 +479,7 @@ fn play(arguments: Arguments, origin: std::time::Instant) -> Result<(), String> 
     check_plugins(&arguments)?;
     check_screens(&arguments)?;
     check_reads(&arguments)?;
+    check_player_fonts(&arguments)?;
     check_globals(&arguments)?;
     check_pointer_scripts(&arguments)?;
     if let Some(data) = arguments.player.clone() {
@@ -559,410 +594,8 @@ fn main() -> ExitCode {
     }
 }
 #[cfg(test)]
-mod tests {
-
-    use super::parse;
-    use worldrunner_world_simulation::{PointerButton, PointerEvent};
-    #[test]
-    fn lifecycle_trace_selects_a_full_type_and_never_changes_game_arguments() {
-        let arguments = parsed(&[
-            "--player",
-            "Game_Data",
-            "--trace-lifecycle",
-            "NetworkComponent",
-            "--arg",
-            "-userdata",
-        ])
-        .expect("parses");
-        assert_eq!(
-            arguments.lifecycle_trace.as_deref(),
-            Some("NetworkComponent")
-        );
-        assert_eq!(arguments.command_line, ["-userdata"]);
-        for value in ["", " "] {
-            assert!(parsed(&["--player", "Game_Data", "--trace-lifecycle", value]).is_err());
-        }
-        let args = parsed(&[
-            "--player",
-            "Game_Data",
-            "--trace-lifecycle",
-            "Namespace.Type=Nested",
-        ])
-        .expect("full type names may contain punctuation");
-        assert_eq!(
-            args.lifecycle_trace.as_deref(),
-            Some("Namespace.Type=Nested")
-        );
-    }
-
-    fn parsed(args: &[&str]) -> Result<super::Arguments, String> {
-        parse(args.iter().map(|arg| (*arg).to_owned()))
-    }
-
-    #[test]
-    fn a_player_run_takes_a_seed_like_a_game_run_does() {
-        let player = parsed(&["--player", "Game_Data", "--seed", "7"]).expect("parses");
-        assert_eq!(player.seed, Some(7));
-        assert_eq!(
-            player.player.as_deref(),
-            Some(std::path::Path::new("Game_Data"))
-        );
-        // A seed reaches every launch shape of a player run: headless, window and screen.
-        for extra in [
-            &["--frames", "2"][..],
-            &["--size", "64x64"][..],
-            &["--screen", "1:out.png"][..],
-        ] {
-            let mut args = vec!["--player", "Game_Data", "--seed", "7"];
-            args.extend_from_slice(extra);
-            let arguments = parsed(&args).expect("parses");
-            assert_eq!(arguments.seed, Some(7), "{extra:?}");
-            super::check_globals(&arguments).expect("the run is a player run");
-        }
-        let game = parsed(&["snake", "--seed", "7"]).expect("parses");
-        assert_eq!(game.seed, Some(7));
-    }
-
-    #[test]
-    fn a_player_run_still_takes_no_game_name_or_font() {
-        let error = super::player(
-            std::path::Path::new("Game_Data"),
-            &parsed(&["snake", "--seed", "7"]).expect("parses"),
-            std::time::Instant::now(),
-        )
-        .unwrap_err();
-        assert_eq!(error, "--player takes no game name or --font", "{error}");
-        let font = parsed(&["--font", "Arial.ttf"]).expect("parses");
-        let error = super::player(
-            std::path::Path::new("Game_Data"),
-            &font,
-            std::time::Instant::now(),
-        )
-        .unwrap_err();
-        assert_eq!(error, "--player takes no game name or --font", "{error}");
-    }
-
-    #[test]
-    fn repeated_arg_options_keep_their_order_and_take_dashed_values() {
-        let arguments = parsed(&[
-            "--player",
-            "Game_Data",
-            "--arg",
-            "-userdata",
-            "--arg",
-            "/saves",
-            "--arg",
-            "-headless",
-            "--arg",
-            "--flag",
-            "--frames",
-            "3",
-        ])
-        .expect("parses");
-        assert_eq!(
-            arguments.command_line,
-            ["-userdata", "/saves", "-headless", "--flag"]
-        );
-        assert_eq!(arguments.frames, Some(3));
-    }
-
-    #[test]
-    fn stand_ins_look_declared_unless_the_run_says_magenta() {
-        use worldrunner_play::StandInLook;
-        let look = |extra: &[&str]| {
-            let mut args = vec!["--player", "Game_Data"];
-            args.extend_from_slice(extra);
-            parsed(&args).expect("parses").stand_ins
-        };
-        assert_eq!(look(&[]), StandInLook::Declared);
-        assert_eq!(look(&["--stand-ins", "declared"]), StandInLook::Declared);
-        assert_eq!(look(&["--stand-ins", "magenta"]), StandInLook::Magenta);
-        assert!(parsed(&["--player", "Game_Data", "--stand-ins", "pink"]).is_err());
-    }
-
-    #[test]
-    fn the_gpu_storage_budget_has_no_option_because_the_adapter_sets_it() {
-        for value in ["1536", "0", "lots"] {
-            let error = parsed(&["--player", "Game_Data", "--gpu-storage-mb", value])
-                .map(|_| ())
-                .unwrap_err();
-            assert_eq!(error, "unknown option --gpu-storage-mb", "{value}");
-        }
-        assert!(!super::USAGE.contains("gpu-storage"));
-    }
-
-    #[test]
-    fn the_report_after_each_frame_is_a_switch_that_takes_no_value() {
-        let on = parsed(&[
-            "--player",
-            "Game_Data",
-            "--report-each-frame",
-            "--frames",
-            "2",
-        ])
-        .expect("parses");
-        assert!(on.report_each_frame);
-        assert_eq!(on.frames, Some(2));
-        assert!(
-            !parsed(&["--player", "Game_Data"])
-                .expect("parses")
-                .report_each_frame
-        );
-    }
-
-    #[test]
-    fn global_options_supply_named_values_in_the_order_given() {
-        let arguments = parsed(&[
-            "--player",
-            "Game_Data",
-            "--global",
-            "unity_LightData=1,1,1,1",
-            "--global",
-            "_Other=0.5,2",
-        ])
-        .expect("parses");
-        let names: Vec<_> = arguments
-            .globals
-            .iter()
-            .map(worldrunner_play::SuppliedGlobal::name)
-            .collect();
-        assert_eq!(names, ["unity_LightData", "_Other"]);
-        let bits = |index: usize| arguments.globals[index].value().map(f32::to_bits);
-        assert_eq!(bits(0), [1.0_f32; 4].map(f32::to_bits));
-        assert_eq!(bits(1), [0.5_f32, 2.0, 0.0, 0.0].map(f32::to_bits));
-        let none = parsed(&["--player", "Game_Data"]).expect("parses");
-        assert!(none.globals.is_empty());
-    }
-
-    #[test]
-    fn a_malformed_global_option_is_refused_naming_the_option_and_the_value() {
-        for value in [
-            "unity_LightData",
-            "unity_LightData=",
-            "unity_LightData=1,2,3,4,5",
-            "unity_LightData=1,x",
-            "9name=1",
-            "a b=1",
-            "a=nan",
-        ] {
-            let error = parsed(&["--player", "Game_Data", "--global", value])
-                .err()
-                .unwrap_or_else(|| panic!("`{value}` parsed"));
-            assert!(error.starts_with(&format!("--global `{value}`")), "{error}");
-        }
-        let twice = parsed(&["--global", "a=1", "--global", "a=2"])
-            .err()
-            .unwrap();
-        assert!(
-            twice.contains("`a=2`") && twice.contains("given twice"),
-            "{twice}"
-        );
-        assert!(parsed(&["--player", "Game_Data", "--global"]).is_err());
-    }
-
-    #[test]
-    fn a_global_reaches_a_player_that_does_its_offscreen_work_headless_or_in_a_window() {
-        for extra in [
-            &[][..],
-            &["--size", "64x64"][..],
-            &["--key", "1:w:down"][..],
-            &["--capture", "1:out.png"][..],
-        ] {
-            let mut args = vec!["--player", "Game_Data", "--global", "a=1"];
-            args.extend_from_slice(extra);
-            let arguments = parsed(&args).expect("parses");
-            assert_eq!(super::check_globals(&arguments), Ok(()), "{extra:?}");
-        }
-    }
-
-    #[test]
-    fn a_windowed_player_with_a_global_is_not_refused_for_it() {
-        let arguments = parsed(&[
-            "--player",
-            "Game_Data",
-            "--size",
-            "64x64",
-            "--global",
-            "a=1",
-        ])
-        .expect("parses");
-        // The run goes on to read the player's data, which does not exist here; the refusal of
-        // `--global` is not what stops it.
-        let error = super::player(
-            std::path::Path::new("Game_Data"),
-            &arguments,
-            std::time::Instant::now(),
-        )
-        .unwrap_err();
-        assert!(!error.contains("--global"), "{error}");
-    }
-
-    #[test]
-    fn a_global_is_refused_for_a_run_that_is_not_a_player() {
-        for args in [
-            &["snake", "--global", "a=1"][..],
-            &["--global", "a=1"][..],
-            &["pong", "--size", "64x64", "--global", "a=1"][..],
-        ] {
-            let arguments = parsed(args).expect("parses");
-            let error = super::check_globals(&arguments).unwrap_err();
-            assert_eq!(error, "--global applies only to --player", "{args:?}");
-            let error =
-                super::play(parsed(args).expect("parses"), std::time::Instant::now()).unwrap_err();
-            assert_eq!(error, "--global applies only to --player", "{args:?}");
-        }
-        let plain = parsed(&["snake", "--size", "64x64"]).expect("parses");
-        assert_eq!(super::check_globals(&plain), Ok(()));
-    }
-
-    #[test]
-    fn repeated_plugins_options_keep_their_order() {
-        let arguments = parsed(&[
-            "--player",
-            "Game_Data",
-            "--plugins",
-            "/a/Plugins",
-            "--plugins",
-            "b",
-        ])
-        .expect("parses");
-        assert_eq!(
-            arguments.plugins,
-            [
-                std::path::PathBuf::from("/a/Plugins"),
-                std::path::PathBuf::from("b")
-            ]
-        );
-    }
-
-    #[test]
-    fn plugins_needs_a_value() {
-        assert!(parsed(&["--player", "Game_Data", "--plugins"]).is_err());
-    }
-
-    #[test]
-    fn plugins_belong_to_a_player() {
-        let game = parsed(&["snake", "--plugins", "/a"]).expect("parses");
-        assert!(super::check_plugins(&game).is_err());
-        let player = parsed(&["--player", "Game_Data", "--plugins", "/a"]).expect("parses");
-        assert!(super::check_plugins(&player).is_ok());
-        assert!(super::check_plugins(&parsed(&["snake"]).expect("parses")).is_ok());
-    }
-
-    #[test]
-    fn repeated_screen_options_keep_their_frames_and_files_in_order() {
-        let arguments = parsed(&[
-            "--player",
-            "Game_Data",
-            "--screen",
-            "3:a.png",
-            "--screen",
-            "10:dir/b.png",
-        ])
-        .expect("parses");
-        assert_eq!(
-            arguments.screens,
-            [
-                (3, std::path::PathBuf::from("a.png")),
-                (10, std::path::PathBuf::from("dir/b.png"))
-            ]
-        );
-        assert!(parsed(&["--player", "Game_Data", "--screen", "a.png"]).is_err());
-        assert!(parsed(&["--player", "Game_Data", "--screen", "x:a.png"]).is_err());
-    }
-
-    fn checked(args: &[&str]) -> Result<(), String> {
-        super::check_screens(&parsed(args).expect("parses"))
-    }
-
-    #[test]
-    fn click_expands_to_a_move_press_and_next_frame_release() {
-        let arguments = parsed(&["--click", "4", "23", "17", "--frames", "6"]).unwrap();
-        assert_eq!(arguments.pointer_events.len(), 3);
-        assert_eq!(arguments.pointer_events[0].frame, 4);
-        assert_eq!(
-            arguments.pointer_events[0].event,
-            PointerEvent::Moved([23., 17.])
-        );
-        assert_eq!(
-            arguments.pointer_events[1].event,
-            PointerEvent::Button {
-                button: PointerButton::Left,
-                pressed: true
-            }
-        );
-        assert_eq!(arguments.pointer_events[2].frame, 5);
-        assert_eq!(
-            arguments.pointer_events[2].event,
-            PointerEvent::Button {
-                button: PointerButton::Left,
-                pressed: false
-            }
-        );
-        assert!(super::check_pointer_scripts(&arguments).is_ok());
-    }
-
-    #[test]
-    fn move_schedules_only_position_on_its_requested_frame() {
-        let options = parsed(&["--move", "4", "23.5", "17", "--frames", "5"]).unwrap();
-        assert!(super::check_pointer_scripts(&options).is_ok());
-        assert_eq!(options.pointer_events.len(), 1);
-        assert_eq!(options.pointer_events[0].frame, 4);
-        assert_eq!(
-            options.pointer_events[0].event,
-            PointerEvent::Moved([23.5, 17.])
-        );
-    }
-
-    #[test]
-    fn pointer_scripts_reject_bad_coordinates_frames_and_headless_modes() {
-        for args in [
-            &["--move", "0", "-1", "2"][..],
-            &["--move", "0", "2", "NaN"][..],
-            &["--move", "0", "1"][..],
-            &["--move", "3", "1", "1", "--frames", "3"][..],
-            &["--move", "0", "1", "1", "--screen", "0:x.png"][..],
-            &["--click", "0", "-1", "2"][..],
-            &["--click", "0", "NaN", "2"][..],
-            &["--wheel", "0", "Infinity", "1"][..],
-            &["--click", "2", "1", "1", "--frames", "3"][..],
-            &["--wheel", "0", "1", "1", "--read-target", "0:0:x.png"][..],
-            &["--click", "0", "1", "1", "--screen", "0:x.png"][..],
-        ] {
-            assert!(
-                parsed(args).is_err() || {
-                    let options = parsed(args).unwrap();
-                    super::check_pointer_scripts(&options).is_err()
-                        || super::check_screens(&options).is_err()
-                        || super::check_reads(&options).is_err()
-                },
-                "{args:?}"
-            );
-        }
-    }
-    #[test]
-    fn a_screen_belongs_to_a_windowless_player_run() {
-        let screen = ["--player", "Game_Data", "--screen", "0:a.png"];
-        assert!(checked(&screen).is_ok());
-        assert!(checked(&[&screen[..], &["--size", "64x32", "--frames", "2"]].concat()).is_ok());
-        assert!(
-            checked(&["snake", "--screen", "0:a.png"]).is_err(),
-            "not a game's"
-        );
-        for window in [["--capture", "0:w.png"], ["--key", "0:w:down"]] {
-            assert!(
-                checked(&[&screen[..], &window[..]].concat()).is_err(),
-                "{window:?}"
-            );
-        }
-        assert!(checked(&["--player", "Game_Data", "--capture", "0:w.png"]).is_ok());
-    }
-
-    #[test]
-    fn arg_needs_a_value() {
-        assert!(parsed(&["--player", "Game_Data", "--arg"]).is_err());
-    }
-}
+#[path = "main_tests.rs"]
+mod tests;
 
 #[cfg(test)]
 #[path = "main_read_target_tests.rs"]

@@ -53,6 +53,47 @@ pub(super) fn assert_export_from_base(host: &mut DisunityHost, root: &Path) {
     assert_prepared_ui_keeps_base(host, root);
     assert_prepared_meshes_keep_base(host, root);
     assert_base_scope(host, &fixture);
+    assert_prepare_profile(host, &fixture);
+}
+
+/// The split export and the native profile of a prepare: nothing is recorded until the update is
+/// profiled, and then the record names how the prepare went and the feed rows behind it.
+fn assert_prepare_profile(host: &mut DisunityHost, fixture: &Path) {
+    host.run_slice(fixture).unwrap();
+    let prepared = host
+        .prepare_presentation_from_base(SIZE, FIRST_GLYPH, None)
+        .unwrap();
+    assert_eq!(host.presentation_prepare_profile().unwrap(), None);
+    let PresentationExport::Full(initial) =
+        host.read_prepared_presentation(prepared, None).unwrap()
+    else {
+        panic!("a prepare without a base is a full export");
+    };
+
+    host.profile_graphics_update(7).unwrap();
+    host.advance(1, 100).unwrap();
+    let prepared = host
+        .prepare_presentation_from_base(SIZE, FIRST_GLYPH, Some(&initial))
+        .unwrap();
+    let fields = host
+        .presentation_prepare_profile()
+        .unwrap()
+        .expect("a profiled prepare leaves a record")
+        .to_string();
+    let exported = host
+        .read_prepared_presentation(prepared, Some(&initial))
+        .unwrap();
+    let PresentationExport::Changed(_) = exported else {
+        panic!("advancing changes the frame the base describes: {exported:?}");
+    };
+    assert!(fields.starts_with("prepare_decision=changed "), "{fields}");
+    let rows: u32 = fields
+        .split_whitespace()
+        .filter(|field| field.starts_with("feed_"))
+        .map(|field| field.split_once('=').unwrap().1.parse::<u32>().unwrap())
+        .sum();
+    assert!(rows > 0, "the advance left feed rows behind: {fields}");
+    host.unload_slice().unwrap();
 }
 
 fn assert_managed_scheduler_reuses_idle_base(host: &mut DisunityHost, root: &Path) -> bool {

@@ -1,0 +1,30 @@
+# Prepare profile
+
+`disunity_presentation_prepare_profile(world, output)` copies out one
+`DisunityPrepareProfile` describing the world's last
+`disunity_presentation_prepare_from_base`. It is a read; it changes nothing.
+
+The native image records the profile only while the calling thread's update is profiled (after
+`disunity_profile_graphics_update`, the same switch the graphics timings use). A prepare that
+runs unprofiled leaves `valid` at zero, so a normal run reads no clock and counts no feed row.
+Every prepare replaces the stored record, so a later unprofiled prepare also clears it.
+
+Fields of `DisunityPrepareProfile`:
+
+- `valid`: 1 when the last prepare was profiled, otherwise 0 and every other field is 0.
+- `decision`: 0 full (no usable base, the whole frame was extracted), 1 same (the stored frame was
+  reused), 2 changed (the base matched but the feed held rows that need the whole frame again),
+  3 ui (the feed held only UI rows, so only the UI of the stored frame was rebuilt). Values 0, 1
+  and 2 are the prepare's own status; 3 is reported as status 2.
+- `feed_objects`, `feed_transforms`, `feed_renderers`, `feed_lights`, `feed_cameras`, `feed_ui`:
+  the world feed rows since the supplied base, by change kind. They are 0 when the base could not
+  be used, because no delta exists then.
+- `world_ns`, `ui_orders_ns`, `meshes_ns`, `lights_ns`: the time of the parts of the full
+  extraction (world plan, UI preparation, mesh objects, lights and shadow switch). A UI rebuild
+  fills only `ui_orders_ns`; a reuse fills none.
+- `compose_ns`: the time to compose the UI into the world plan (full extraction and UI rebuild).
+
+The managed host reads it through `DisunityHost::presentation_prepare_profile`; Play prints it in
+the work counters of its `[upd]` line. The prepare and the row copy of an export can now be called
+separately (`prepare_presentation_from_base`, `read_prepared_presentation`) so a host can time
+them apart; their combined behavior is unchanged.

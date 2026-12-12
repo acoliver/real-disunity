@@ -16,7 +16,7 @@ impl PlayerRetainedDriver {
         viewer: &mut RetainedHost,
         frame: u64,
     ) -> Result<(Option<CaptureCheck>, PresentationBase), PlayError> {
-        let (candidate, disposition) = self.export_candidate()?;
+        let (candidate, disposition, native) = self.export_candidate()?;
         let (objects, mut ui) = self.fetch_scene()?;
         self.prepare_ui(frame, &mut ui)?;
         let check = self.show_screen(viewer, frame)?;
@@ -24,8 +24,11 @@ impl PlayerRetainedDriver {
         self.update_ui(viewer, &mut ui)?;
         self.lights_camera(viewer, &candidate, objects.is_empty())?;
         CpuProfile::detail("work_counters", || {
+            let native = native
+                .map(|profile| format!(" {profile}"))
+                .unwrap_or_default();
             format!(
-                "scene_objects_prepared={} scene_object_edits={} presentation={disposition}",
+                "scene_objects_prepared={} scene_object_edits={} presentation={disposition}{native}",
                 counters.prepared, counters.edits
             )
         });

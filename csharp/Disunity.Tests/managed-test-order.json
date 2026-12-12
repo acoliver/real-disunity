@@ -146,6 +146,7 @@
     {"entry":"CommandBufferTests.Run","arguments":""},
     {"entry":"CommandBufferExecutionTests.Run","arguments":""},
     {"entry":"CommandBufferPersistentGlobalTests.Run","arguments":""},
+    {"entry":"WorldGlobalTextureTests.Run","arguments":""},
     {"entry":"CommandBufferGlobalReviewTests.Run","arguments":""},
     {"entry":"CommandBufferMeshRefreshTests.Run","arguments":""},
     {"entry":"CommandBufferMeshLifecycleTests.Run","arguments":""},
@@ -282,7 +283,8 @@
     {"entry":"TextInputTests.Run","arguments":""},
     {"entry":"KeyEventQueueTests.Run","arguments":""},
     {"entry":"DestroyDisableOrderTests.Run","arguments":""},
-    {"entry":"CameraCanvasWorldTests.Run","arguments":""}
+    {"entry":"CameraCanvasWorldTests.Run","arguments":""},
+    {"entry":"PlayerSeedTests.Run","arguments":""}
   ],
   "cliForms": [
     {"arguments":["<library>"],"selects":"all fullRun tests in listed order","name":null},

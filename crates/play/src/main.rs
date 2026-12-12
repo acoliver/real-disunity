@@ -295,8 +295,8 @@ fn player(
     arguments: &Arguments,
     origin: std::time::Instant,
 ) -> Result<(), String> {
-    if arguments.game.is_some() || arguments.font.is_some() || arguments.seed.is_some() {
-        return Err("--player takes no game name, --font or --seed".into());
+    if arguments.game.is_some() || arguments.font.is_some() {
+        return Err("--player takes no game name or --font".into());
     }
     let scene = arguments.scene.as_deref().unwrap_or("level0");
     let screens = !arguments.screens.is_empty();
@@ -323,6 +323,7 @@ fn player(
         update_phase_timers: arguments.update_phase_timers,
         lifecycle_trace: arguments.lifecycle_trace.as_deref(),
         read_targets: &arguments.reads,
+        seed: arguments.seed,
     };
     let prepared = worldrunner_play::startup::measure("prepare_player", || {
         prepare_player(data, scene, launch).map_err(|error| error.to_string())
@@ -596,6 +597,49 @@ mod tests {
 
     fn parsed(args: &[&str]) -> Result<super::Arguments, String> {
         parse(args.iter().map(|arg| (*arg).to_owned()))
+    }
+
+    #[test]
+    fn a_player_run_takes_a_seed_like_a_game_run_does() {
+        let player = parsed(&["--player", "Game_Data", "--seed", "7"]).expect("parses");
+        assert_eq!(player.seed, Some(7));
+        assert_eq!(
+            player.player.as_deref(),
+            Some(std::path::Path::new("Game_Data"))
+        );
+        // A seed reaches every launch shape of a player run: headless, window and screen.
+        for extra in [
+            &["--frames", "2"][..],
+            &["--size", "64x64"][..],
+            &["--screen", "1:out.png"][..],
+        ] {
+            let mut args = vec!["--player", "Game_Data", "--seed", "7"];
+            args.extend_from_slice(extra);
+            let arguments = parsed(&args).expect("parses");
+            assert_eq!(arguments.seed, Some(7), "{extra:?}");
+            super::check_globals(&arguments).expect("the run is a player run");
+        }
+        let game = parsed(&["snake", "--seed", "7"]).expect("parses");
+        assert_eq!(game.seed, Some(7));
+    }
+
+    #[test]
+    fn a_player_run_still_takes_no_game_name_or_font() {
+        let error = super::player(
+            std::path::Path::new("Game_Data"),
+            &parsed(&["snake", "--seed", "7"]).expect("parses"),
+            std::time::Instant::now(),
+        )
+        .unwrap_err();
+        assert_eq!(error, "--player takes no game name or --font", "{error}");
+        let font = parsed(&["--font", "Arial.ttf"]).expect("parses");
+        let error = super::player(
+            std::path::Path::new("Game_Data"),
+            &font,
+            std::time::Instant::now(),
+        )
+        .unwrap_err();
+        assert_eq!(error, "--player takes no game name or --font", "{error}");
     }
 
     #[test]

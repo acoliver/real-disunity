@@ -117,4 +117,47 @@ namespace Disunity.Native
         public float corner_3_uv1_w;
     }
 
+    /// <summary>
+    ///  The last prepare-from-base of a world, as `disunity_presentation_prepare_profile` reports it.
+    ///  `valid` is zero when the prepare was not profiled.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct DisunityPrepareProfile
+    {
+        public uint valid;
+        /// <summary>
+        ///  0 full, 1 same, 2 changed (the world picture was extracted again), 3 ui (only the UI was).
+        /// </summary>
+        public uint decision;
+        /// <summary>
+        ///  Feed rows since the supplied base, by kind. All zero when the base could not be used.
+        /// </summary>
+        public uint feed_objects;
+        public uint feed_transforms;
+        public uint feed_renderers;
+        public uint feed_lights;
+        public uint feed_cameras;
+        public uint feed_ui;
+        /// <summary>
+        ///  Nanoseconds in the world plan extraction.
+        /// </summary>
+        public ulong world_ns;
+        /// <summary>
+        ///  Nanoseconds preparing the UI (canvas orders, layout, text).
+        /// </summary>
+        public ulong ui_orders_ns;
+        /// <summary>
+        ///  Nanoseconds extracting mesh objects.
+        /// </summary>
+        public ulong meshes_ns;
+        /// <summary>
+        ///  Nanoseconds extracting lights and the shadow switch.
+        /// </summary>
+        public ulong lights_ns;
+        /// <summary>
+        ///  Nanoseconds composing the UI into the world plan.
+        /// </summary>
+        public ulong compose_ns;
+    }
+
 }

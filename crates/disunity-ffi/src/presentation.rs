@@ -4,6 +4,10 @@ use crate::{
     callbacks::{mutate, read},
     sprites::{DisunitySprite, encode},
 };
+use crate::{
+    presentation_decide::{Decided, Prepare, decide},
+    presentation_profile::{self as profiling, DisunityPrepareProfile, timed_ns},
+};
 use worldrunner_world_simulation::ComponentDesc;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -136,17 +140,6 @@ pub(crate) struct PreparedStamp {
     pub(crate) unfed: worldrunner_world_simulation::UnfedInputs,
     /// Whether a script callback was in flight, so the frame may hold a half-applied change.
     pub(crate) mid_callback: bool,
-    /// Where the UI starts in the stored frame, so a UI-only change can replace just that part.
-    pub(crate) ui_part: UiPart,
-}
-
-/// The UI's share of a prepared frame: the quads after `world_quads` and the glyph textures
-/// `glyph_start..glyph_start + glyph_count`. Everything before them is the world picture.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct UiPart {
-    world_quads: usize,
-    glyph_start: u64,
-    glyph_count: u64,
 }
 
 #[repr(C)]
@@ -204,7 +197,7 @@ pub unsafe extern "C" fn disunity_presentation_prepare(
         return DisunityResult::invalid_argument();
     }
     mutate(world, |s| {
-        let (header, _) = extract_prepared(s, width, height, next_texture)?;
+        let header = extract_prepared(s, width, height, next_texture, None)?;
         s.prepared_stamp = None;
         unsafe { *output = header };
         Ok(())
@@ -218,82 +211,82 @@ fn extract_prepared(
     width: u32,
     height: u32,
     glyph_floor: u64,
-) -> Result<(DisunityPresentation, UiPart), crate::errors::AbiError> {
-    use worldrunner_world_simulation::presentation::frame::{PresentationFrame, extract_frame};
+    mut profile: Option<&mut DisunityPrepareProfile>,
+) -> Result<DisunityPresentation, crate::errors::AbiError> {
+    use worldrunner_world_simulation::presentation::frame::{
+        FrameTimings, PresentationFrame, extract_frame_timed,
+    };
     #[cfg(test)]
     {
         s.full_extractions += 1;
     }
+    let mut timings = profile.is_some().then(FrameTimings::default);
     let PresentationFrame {
         mut plan,
         ui,
         mesh_objects,
         lights,
         render_shadows,
-    } = extract_frame(&mut s.native, &s.fonts, [width, height])
+    } = extract_frame_timed(&mut s.native, &s.fonts, [width, height], timings.as_mut())
         .map_err(crate::errors::AbiError::from)?;
-    let part = compose_ui(&mut plan, &ui, glyph_floor)?;
+    if let Some((profile, timings)) = profile.as_deref_mut().zip(timings) {
+        profile.add_extraction(timings);
+    }
+    let compose = profile.as_mut().map(|p| &mut p.compose_ns);
+    let world_plan = plan.clone();
+    timed_ns(compose, || compose_ui(&mut plan, &ui, glyph_floor))?;
     let header = presentation_header(&plan, mesh_objects.len(), [width, height])?;
+    s.world_plan = Some(world_plan);
     s.presentation = Some(plan);
     s.ui_presentation = Some(ui.presentation.clone());
     s.mesh_objects = mesh_objects;
     s.lights = lights;
     s.render_shadows = render_shadows;
-    Ok((header, part))
+    Ok(header)
 }
 
-/// Appends the UI to a world picture and says where it went.
+/// Appends the UI to a world picture. Non-overlay UI quads sort among the world quads, so the
+/// result cannot be split back into a world part and a UI part.
 fn compose_ui(
     plan: &mut worldrunner_world_simulation::presentation::extraction::WorldRenderPlan,
     ui: &worldrunner_world_simulation::ui::PreparedUi,
     glyph_floor: u64,
-) -> Result<UiPart, crate::errors::AbiError> {
+) -> Result<(), crate::errors::AbiError> {
     use worldrunner_world_simulation::{
         presentation::extraction::append_ui_from, ui::append_graphics,
     };
-    let world_quads = plan.quads.len();
     append_graphics(plan, &ui.graphics)
         .map_err(|e| crate::errors::AbiError::from(e.to_string()))?;
     let glyph_start =
         next_glyph_texture(&plan.quads, glyph_floor).ok_or("texture identity exhausted")?;
     append_ui_from(plan, &ui.plan, glyph_start)
         .map_err(|e| crate::errors::AbiError::from(e.to_string()))?;
-    let glyph_count = ui
-        .plan
-        .texts
-        .iter()
-        .filter(|text| text.texture.is_some())
-        .count();
-    Ok(UiPart {
-        world_quads,
-        glyph_start,
-        glyph_count: u64::try_from(glyph_count).map_err(|_| "glyph count overflow")?,
-    })
+    Ok(())
 }
 
-/// Replaces only the UI of the stored frame. The world picture, meshes, lights and shadow
-/// switch stay as the last full extraction left them.
+/// Replaces only the UI of the stored frame: the UI is composed again over the world plan the
+/// last full extraction stored, which is a copy of the world quads and far cheaper than
+/// extracting them. Meshes, lights and the shadow switch stay as that extraction left them.
 fn rebuild_ui(
     s: &mut crate::store::Session,
-    part: UiPart,
     width: u32,
     height: u32,
     glyph_floor: u64,
-) -> Result<(DisunityPresentation, UiPart), crate::errors::AbiError> {
+    mut profile: Option<&mut DisunityPrepareProfile>,
+) -> Result<DisunityPresentation, crate::errors::AbiError> {
     use worldrunner_world_simulation::presentation::frame::extract_ui_frame;
-    let ui = extract_ui_frame(&mut s.native, &s.fonts, [width, height])
-        .map_err(crate::errors::AbiError::from)?;
-    let plan = s
-        .presentation
-        .as_mut()
-        .ok_or("no prepared frame to reuse")?;
-    plan.quads.truncate(part.world_quads);
-    let glyphs = part.glyph_start..part.glyph_start.saturating_add(part.glyph_count);
-    plan.textures.retain(|id, _| !glyphs.contains(id));
-    let rebuilt = compose_ui(plan, &ui, glyph_floor)?;
-    let header = presentation_header(plan, s.mesh_objects.len(), [width, height])?;
+    let orders = profile.as_mut().map(|p| &mut p.ui_orders_ns);
+    let ui = timed_ns(orders, || {
+        extract_ui_frame(&mut s.native, &s.fonts, [width, height])
+    })
+    .map_err(crate::errors::AbiError::from)?;
+    let mut plan = s.world_plan.clone().ok_or("no prepared frame to reuse")?;
+    let compose = profile.as_mut().map(|p| &mut p.compose_ns);
+    timed_ns(compose, || compose_ui(&mut plan, &ui, glyph_floor))?;
+    let header = presentation_header(&plan, s.mesh_objects.len(), [width, height])?;
+    s.presentation = Some(plan);
     s.ui_presentation = Some(ui.presentation.clone());
-    Ok((header, rebuilt))
+    Ok(header)
 }
 /// Returns the complete current frame when the supplied base cannot be reused.
 /// # Safety
@@ -324,58 +317,14 @@ pub unsafe extern "C" fn disunity_presentation_prepare_from_base(
     }
 }
 
-/// What a prepare against a base has to do.
-enum Prepare {
-    /// The base still describes the frame.
-    Same(DisunityPresentation),
-    /// Only UI changed since the base: replace the UI of the stored frame.
-    UiOnly(UiPart),
-    /// Extract the whole frame; `changed` when the base matched with changes since.
-    Full { changed: bool },
-}
-
-fn decide(
-    session: &crate::store::Session,
-    world: u64,
-    request: &DisunityPrepareFromBase,
-) -> (Prepare, bool) {
-    use worldrunner_world_simulation::{ChangeChannels, ChangeKind, FeedChanges};
-    let in_flight = session
-        .dispatch
-        .tickets
-        .values()
-        .any(|ticket| session.native.callback_pending(*ticket));
-    let Some(stamp) = session.prepared_stamp.as_ref().filter(|stamp| {
-        stamp.world == world
-            && stamp.width == request.viewport_width
-            && stamp.height == request.viewport_height
-            && stamp.glyph_floor == request.glyph_floor
-            && stamp.token == request.token
-    }) else {
-        return (Prepare::Full { changed: false }, in_flight);
-    };
-    let FeedChanges::Changes { batch, .. } = session
-        .native
-        .feed_changes_since(stamp.cursor, ChangeChannels::ALL)
-    else {
-        return (Prepare::Full { changed: false }, in_flight);
-    };
-    // Interpolated poses move with the clock without feed rows, so neither the stored frame
-    // nor its world part can be reused while a body interpolates.
-    let reusable = !in_flight
-        && !stamp.mid_callback
-        && stamp.unfed == session.native.unfed_presentation_inputs()
-        && !session.native.presentation_interpolates();
-    let decision = if reusable && batch.is_empty() {
-        Prepare::Same(stamp.header)
-    } else if reusable && batch.iter().all(|change| change.kind == ChangeKind::Ui) {
-        Prepare::UiOnly(stamp.ui_part)
-    } else {
-        Prepare::Full {
-            changed: !batch.is_empty(),
-        }
-    };
-    (decision, in_flight)
+fn next_token() -> Result<u64, crate::errors::AbiError> {
+    Ok(NEXT_PREPARED_TOKEN
+        .fetch_update(
+            std::sync::atomic::Ordering::Relaxed,
+            std::sync::atomic::Ordering::Relaxed,
+            |token| token.checked_add(1),
+        )
+        .map_err(|_| "prepared token exhausted")?)
 }
 
 fn prepare_from_base(
@@ -384,8 +333,12 @@ fn prepare_from_base(
     request: &mut DisunityPrepareFromBase,
     output: *mut DisunityPresentation,
 ) -> Result<(), crate::errors::AbiError> {
-    let (decision, in_flight) = decide(store.session(world)?, world, request);
-    let (status, ui_only) = match decision {
+    let Decided {
+        prepare,
+        in_flight,
+        mut profile,
+    } = decide(store.session(world)?, world, request);
+    let (status, ui_only) = match prepare {
         Prepare::Same(header) => {
             #[cfg(test)]
             reuse_safety_tests::verify_matches_fresh_extraction(
@@ -393,36 +346,38 @@ fn prepare_from_base(
                 request,
                 &header,
             )?;
+            store.session_mut(world)?.prepare_profile =
+                profile.map(|record| record.decided(profiling::SAME));
             request.status = 1;
             unsafe { *output = header };
             return Ok(());
         }
-        Prepare::UiOnly(part) => (2, Some(part)),
-        Prepare::Full { changed } => (if changed { 2 } else { 0 }, None),
+        Prepare::UiOnly => (2, true),
+        Prepare::Full { changed } => (if changed { 2 } else { 0 }, false),
     };
-    let next = NEXT_PREPARED_TOKEN
-        .fetch_update(
-            std::sync::atomic::Ordering::Relaxed,
-            std::sync::atomic::Ordering::Relaxed,
-            |token| token.checked_add(1),
-        )
-        .map_err(|_| "prepared token exhausted")?;
+    let next = next_token()?;
     let session = store.session_mut(world)?;
     let (width, height, floor) = (
         request.viewport_width,
         request.viewport_height,
         request.glyph_floor,
     );
-    let prepared = match ui_only {
-        Some(part) => rebuild_ui(session, part, width, height, floor),
-        None => extract_prepared(session, width, height, floor),
+    let prepared = if ui_only {
+        rebuild_ui(session, width, height, floor, profile.as_mut())
+    } else {
+        extract_prepared(session, width, height, floor, profile.as_mut())
     };
-    let (header, part) = prepared.inspect_err(|_| session.prepared_stamp = None)?;
+    let header = prepared.inspect_err(|_| {
+        session.prepared_stamp = None;
+        session.prepare_profile = None;
+    })?;
     #[cfg(test)]
-    if ui_only.is_some() {
+    if ui_only {
         reuse_safety_tests::verify_matches_fresh_extraction(session, request, &header)?;
     }
-    commit_prepared(session, world, request, next, (header, part), in_flight);
+    let decision = if ui_only { profiling::UI_ONLY } else { status };
+    session.prepare_profile = profile.map(|record| record.decided(decision));
+    commit_prepared(session, world, request, next, header, in_flight);
     request.status = status;
     unsafe { *output = header };
     Ok(())
@@ -432,7 +387,7 @@ fn commit_prepared(
     world: u64,
     request: &mut DisunityPrepareFromBase,
     token: u64,
-    (header, ui_part): (DisunityPresentation, UiPart),
+    header: DisunityPresentation,
     in_flight: bool,
 ) {
     session.prepared_stamp = Some(PreparedStamp {
@@ -445,7 +400,6 @@ fn commit_prepared(
         header,
         unfed: session.native.unfed_presentation_inputs(),
         mid_callback: in_flight,
-        ui_part,
     });
     request.token = token;
 }
@@ -700,6 +654,10 @@ mod ui_reuse_tests;
 #[cfg(test)]
 #[path = "presentation_interpolation_tests.rs"]
 mod interpolation_tests;
+
+#[cfg(test)]
+#[path = "presentation_profile_tests.rs"]
+mod profile_tests;
 
 #[cfg(test)]
 #[path = "presentation_reuse_safety_tests.rs"]

@@ -64,6 +64,10 @@ pub(super) struct AtlasRun {
     pub(super) owner: Option<CanvasCamera>,
     pub(super) material: MaterialId,
     bounds: [u32; 4],
+    /// World units per pixel of the canvas plane the run's vertices are mapped from; 1 for a
+    /// run with no canvas camera.
+    world_per_pixel: f32,
+    projection: OffscreenWork,
     draws: Vec<OffscreenWork>,
     copy_in: OffscreenWork,
     copy_out: OffscreenWork,
@@ -83,11 +87,15 @@ impl UiFrame {
             let identity = FIRST_MESH + number;
             meshes.insert(identity, mesh_of(plan, run));
             let (copy_in, copy_out) = scratch_copies(run);
+            let owner = plan.draws[run.draws.start].canvas_camera;
+            let world_per_pixel = owner.map_or(1., |owner| owner.world_per_pixel);
             runs.push(AtlasRun {
-                owner: plan.draws[run.draws.start].canvas_camera,
+                owner,
                 material: run.spans[0].material.id,
                 bounds: run.bounds,
-                draws: run_draws(run, identity),
+                world_per_pixel,
+                projection: screen_projection(screen, world_per_pixel),
+                draws: run_draws(run, identity, world_per_pixel),
                 copy_in,
                 copy_out,
             });
@@ -161,15 +169,13 @@ impl UiFrame {
     ) -> impl Iterator<Item = (&'a OffscreenWork, Option<CanvasCamera>)> {
         run_batches(runs).into_iter().flat_map(move |batch| {
             let runs = &runs[batch];
+            let draws = run_inputs(runs);
             // Seed the blend destinations from the atlas, including any earlier batch's writes.
             runs.iter()
                 .map(|run| &run.copy_in)
                 .chain(&self.scratch_setup)
                 .map(|work| (work, None))
-                .chain(
-                    runs.iter()
-                        .flat_map(|run| run.draws.iter().map(|draw| (draw, run.owner))),
-                )
+                .chain(draws)
                 .chain(std::iter::once((&OffscreenWork::DisableScissor, None)))
                 .chain(runs.iter().map(|run| (&run.copy_out, None)))
         })
@@ -222,12 +228,44 @@ fn rectangles_overlap(left: [u32; 4], right: [u32; 4]) -> bool {
         && right_y < left_y.saturating_add(left_height)
 }
 
+/// The draws of `runs` with their owners, each run after the view and projection of its canvas
+/// plane when the plane is not the one the pass was set up with.
+fn run_inputs<'a>(runs: &'a [&AtlasRun]) -> Vec<(&'a OffscreenWork, Option<CanvasCamera>)> {
+    let mut current = 1_f32;
+    let mut work = Vec::new();
+    for run in runs {
+        if run.world_per_pixel.to_bits() != current.to_bits() {
+            work.push((&run.projection, None));
+            current = run.world_per_pixel;
+        }
+        work.extend(run.draws.iter().map(|draw| (draw, run.owner)));
+    }
+    work
+}
+
+/// The depthless view and projection of a scratch pass: screen pixels for an overlay, and for a
+/// camera canvas the orthographic projection of its canvas camera, which gives one world unit
+/// `1 / world_per_pixel` pixels. Vertices are mapped to pixels, so the draw's object-to-world
+/// matrix scales them by `world_per_pixel` and the clip positions are the same either way.
+fn screen_projection(screen: [u32; 2], world_per_pixel: f32) -> OffscreenWork {
+    let [screen_width, screen_height] =
+        screen.map(|side| f32::from(u16::try_from(side).unwrap_or(u16::MAX)));
+    let projection = Mat4::from_translation(Vec3::new(-1.0, -1.0, 0.0))
+        * Mat4::from_scale(Vec3::new(
+            2.0 / (screen_width * world_per_pixel),
+            2.0 / (screen_height * world_per_pixel),
+            0.0,
+        ));
+    OffscreenWork::SetViewProjection {
+        view: Mat4::IDENTITY.to_cols_array(),
+        projection: projection.to_cols_array(),
+    }
+}
+
 /// Sets up a depthless scratch pass in screen coordinates.
 fn scratch_setup(screen: [u32; 2]) -> [OffscreenWork; 3] {
     let [screen_width, screen_height] =
         screen.map(|side| f32::from(u16::try_from(side).unwrap_or(u16::MAX)));
-    let projection = Mat4::from_translation(Vec3::new(-1.0, -1.0, 0.0))
-        * Mat4::from_scale(Vec3::new(2.0 / screen_width, 2.0 / screen_height, 0.0));
     [
         OffscreenWork::SetRenderTarget {
             color: vec![TargetRef::Render(scratch_id())],
@@ -239,14 +277,11 @@ fn scratch_setup(screen: [u32; 2]) -> [OffscreenWork; 3] {
         OffscreenWork::SetViewport {
             rect: [0.0, 0.0, screen_width, screen_height],
         },
-        OffscreenWork::SetViewProjection {
-            view: Mat4::IDENTITY.to_cols_array(),
-            projection: projection.to_cols_array(),
-        },
+        screen_projection(screen, 1.),
     ]
 }
 
-fn run_draws(run: &UiRun, mesh: u64) -> Vec<OffscreenWork> {
+fn run_draws(run: &UiRun, mesh: u64, world_per_pixel: f32) -> Vec<OffscreenWork> {
     let bounds = run
         .bounds
         .map(|value| f32::from(u16::try_from(value).unwrap_or(u16::MAX)));
@@ -257,7 +292,7 @@ fn run_draws(run: &UiRun, mesh: u64) -> Vec<OffscreenWork> {
     for (submesh, span) in (0_u32..).zip(&run.spans) {
         work.push(OffscreenWork::DrawMesh {
             mesh,
-            matrix: Mat4::IDENTITY.to_cols_array(),
+            matrix: Mat4::from_scale(Vec3::splat(world_per_pixel)).to_cols_array(),
             material: span.material.id,
             submesh,
             pass: -1,

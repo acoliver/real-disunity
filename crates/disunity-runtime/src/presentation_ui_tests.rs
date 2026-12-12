@@ -290,3 +290,29 @@ fn a_material_identity_decodes_and_a_generation_without_one_is_rejected() {
     };
     assert!(decode(orphan, quad).is_err());
 }
+
+#[test]
+fn a_camera_canvas_draw_decodes_its_world_size_of_a_pixel_and_rejects_a_bad_one() {
+    let quad = native::DisunityQuad {
+        overlay: 1,
+        ..Default::default()
+    };
+    let camera = |world_per_pixel: f32| native::DisunityUiDraw {
+        canvas_camera_world: 1 << 32,
+        canvas_camera_slot: 1,
+        canvas_camera_generation: 1,
+        canvas_layer: 5,
+        canvas_world_per_pixel: world_per_pixel,
+        ..Default::default()
+    };
+    let owner = decode(camera(0.015625), quad)
+        .unwrap()
+        .canvas_camera
+        .unwrap();
+    assert_eq!((owner.layer, owner.world_per_pixel), (5, 0.015625));
+    for bad in [0., -1., f32::NAN, f32::INFINITY] {
+        assert!(decode(camera(bad), quad).is_err(), "{bad}");
+    }
+    let plain = decode(native::DisunityUiDraw::default(), quad).unwrap();
+    assert_eq!(plain.canvas_camera, None);
+}

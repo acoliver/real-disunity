@@ -159,7 +159,11 @@ fn sampling_frame(
     let sampler = Some(material(world, sample));
     let draws = cameras.iter().zip(0_u16..).map(|(&camera, index)| {
         let mut draw = quad(sampler, None, [2. * f32::from(index), 0., 2., 2.]);
-        draw.canvas_camera = camera.map(|camera| CanvasCamera { camera, layer: 0 });
+        draw.canvas_camera = camera.map(|camera| CanvasCamera {
+            camera,
+            layer: 0,
+            world_per_pixel: 1.,
+        });
         draw
     });
     let (plan, layers) = plan(draws.collect());

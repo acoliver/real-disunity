@@ -412,18 +412,22 @@ fn world_canvas_transparent_sort_preserves_mask_before_its_child() {
 fn world_canvas_vertex_colours_are_bounded_before_packing() {
     use super::super::ui_mesh::{generated_channels, generated_generation};
 
-    let vertices = [
-        [f32::INFINITY, 2., -1., 2.],
-        [f32::NAN, f32::MAX, 0.5, -3.],
-        [0.5, 0.5, 0.5, f32::NAN],
-    ]
-    .map(|color| UiVertex {
+    let vertex = |color| UiVertex {
         position: [0.; 3],
         normal: [0., 0., -1.],
         uv: [0.; 2],
         color,
         extra_uv: UiExtraUv::default(),
-    });
+    };
+    // A NaN vertex colour is refused when the mesh is built, so packing never sees one.
+    let nan: [UiVertex; 3] = std::array::from_fn(|_| vertex([0.5, f32::NAN, 0.5, 1.]));
+    assert!(UiGeometry::new(nan.into(), vec![0, 1, 2]).is_err());
+    let vertices = [
+        [f32::INFINITY, 2., -1., 2.],
+        [f32::NEG_INFINITY, f32::MAX, 0.5, -3.],
+        [0.5, 0.5, 0.5, f32::NEG_INFINITY],
+    ]
+    .map(vertex);
     let geometry = UiGeometry::new(vertices.into(), vec![0, 1, 2]).unwrap();
     let tint = [1., 1., 1., 1.];
     for colour in [GeneratedColour::CanvasGamma, GeneratedColour::Linear] {

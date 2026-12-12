@@ -1,3 +1,4 @@
+mod admitted;
 mod entries;
 pub use entries::encode_program_segment;
 mod frozen;
@@ -132,6 +133,8 @@ pub struct PostChain<F> {
     features: Vec<crate::frame::RegisteredFeature>,
     upload_slots: [Vec<wgpu::Buffer>; 3],
     capture_resources: Option<crate::contracts::ResourceRegistry>,
+    /// The plans recently admitted, which a frame that repeats one encodes without checking.
+    admitted: admitted::AdmittedPlans,
     geometry_prefix: Option<geometry_prefix::GeometryPrefix>,
     /// The declarations [`Self::plan_prefix_features`] planned for the next geometry prefix, by
     /// feature index.
@@ -188,6 +191,7 @@ impl<F: StageFactory> PostChain<F> {
             configured,
             features: Vec::new(),
             capture_resources: None,
+            admitted: admitted::AdmittedPlans::default(),
             geometry_prefix: None,
             planned_prefix: None,
             upload_slots: std::array::from_fn(|_| Vec::new()),
@@ -292,6 +296,8 @@ impl<F: StageFactory> PostChain<F> {
             feature.prepared = None;
         }
         self.geometry_prefix = None;
+        // The frame's textures are replaced with the targets; release the ones kept plans hold.
+        self.admitted.clear();
         self.targets = targets;
         self.configured = configured;
         Ok(())

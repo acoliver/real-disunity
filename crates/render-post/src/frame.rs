@@ -751,6 +751,17 @@ impl AttachmentView {
             (self.texture().height() >> self.resource.mip).max(1),
         ]
     }
+    /// Whether `other` binds what this view binds: the same subresource of the same texture,
+    /// under the same resource and format, with the same declared contents. That is everything
+    /// the frame's checks and its compile read of a view.
+    pub(crate) fn binds_like(&self, other: &Self) -> bool {
+        self.resource == other.resource
+            && self.format == other.format
+            && self.retained == other.retained
+            && self.initialized_allocation == other.initialized_allocation
+            && self.prepared == other.prepared
+            && self.texture() == other.texture()
+    }
     /// Relabels a checked view without changing its selected mip or layer.
     pub fn with_resource(&self, resource: ResourceRef) -> Result<Self, FrameError> {
         if self.resource.mip != resource.mip || self.resource.layer != resource.layer {

@@ -1,10 +1,10 @@
 use super::UiOverlay;
 use std::collections::BTreeMap;
 use worldrunner_world_simulation::graphics::MaterialId;
-use worldrunner_world_simulation::ui::UiTexture;
 use worldrunner_world_simulation::ui::presentation::{
     UiDraw, UiDrawKind, UiLayers, UiMaterial, UiPresentation,
 };
+use worldrunner_world_simulation::ui::{UiExtraUv, UiTexture};
 
 const VIEWPORT: [u32; 2] = [64, 32];
 
@@ -239,7 +239,7 @@ fn tint_from_canvas_mesh_reaches_player_overlay_with_hdr_rgb_and_bounded_opacity
         normal: [0.; 3],
         uv,
         color: [1.; 4],
-        extra_uv: Default::default(),
+        extra_uv: UiExtraUv::default(),
     });
     let mesh = UiGeometry::new(vertices.to_vec(), vec![0, 1, 2, 2, 3, 0]).unwrap();
     let renderer = CanvasRenderer {

@@ -123,7 +123,6 @@ internal static class PlayerRun
         return bytes.ToArray();
     }
 
-    /// <summary>The request's <c>callback_cache</c>: where rewritten game assemblies are kept, or null for none.</summary>
     /// <summary>Seeds <see cref="UnityEngine.Random"/> from the request's <c>seed</c>, when it names
     /// one, before the startup hooks and the scene run, so two runs of one seed draw the same values.
     /// A request without one leaves the generator as it seeded itself.</summary>
@@ -132,6 +131,7 @@ internal static class PlayerRun
         if (request.TryGetProperty("seed", out var seed)) UnityEngine.Random.InitState(seed.GetInt32());
     }
 
+    /// <summary>The request's <c>callback_cache</c>: where rewritten game assemblies are kept, or null for none.</summary>
     private static string? CallbackCache(JsonElement request) =>
         request.TryGetProperty("callback_cache", out var directory) ? directory.GetString() : null;
 

@@ -487,3 +487,81 @@ fn a_ui_plus_sprite_edit_takes_the_full_path() {
     );
     crate::store::destroy_world(&mut crate::lock_store(), world).unwrap();
 }
+
+/// Puts the fixture's canvas in the world and its sprite above the canvas, so the text quads
+/// sort between world quads instead of after them.
+fn move_canvas_into_world_below_the_sprite(world: u64) {
+    native_session(world, |native| {
+        let canvas = native
+            .published_components()
+            .find_map(|component| match &component.desc {
+                ComponentDesc::Canvas(canvas) => Some((component.handle, *canvas)),
+                _ => None,
+            })
+            .expect("the fixture added a canvas");
+        native
+            .set_component(
+                canvas.0,
+                ComponentDesc::Canvas(Canvas {
+                    mode: CanvasMode::WorldSpace,
+                    sorting_order: 0,
+                    ..canvas.1
+                }),
+            )
+            .unwrap();
+    });
+    let handle = sprite_handle(world);
+    native_session(world, |native| {
+        let ComponentDesc::Sprite(renderer) = &native.component(handle).unwrap().desc else {
+            unreachable!("the fixture added a sprite");
+        };
+        native
+            .set_component(
+                handle,
+                ComponentDesc::Sprite(SpriteRenderer {
+                    sorting_order: 5,
+                    ..renderer.clone()
+                }),
+            )
+            .unwrap()
+    });
+}
+
+#[test]
+fn a_ui_only_edit_keeps_world_space_canvas_quads_in_order_with_world_quads() {
+    let world = fixture();
+    move_canvas_into_world_below_the_sprite(world);
+    set_text(world, "A");
+    let mut request = base_request();
+    prepare_from_base(world, &mut request);
+    let base_rows = read_rows(world);
+    assert!(
+        base_rows
+            .quads
+            .iter()
+            .any(|quad| quad.overlay == 0 && quad.textured == 1)
+            && base_rows.quads.len() > 1,
+        "the world-space text draws with the sprite"
+    );
+
+    set_text(world, "AB");
+    let base_count = full_extractions(world);
+    prepare_from_base(world, &mut request);
+    let rebuilt_rows = read_rows(world);
+    assert_eq!(
+        full_extractions(world),
+        base_count,
+        "a text edit is a UI-only rebuild"
+    );
+    assert_ne!(rebuilt_rows, base_rows, "the new text changes the frame");
+
+    let mut fresh = base_request();
+    fresh.token = 0;
+    prepare_from_base(world, &mut fresh);
+    assert_eq!(
+        rebuilt_rows,
+        read_rows(world),
+        "every exported row equals a fresh full prepare"
+    );
+    crate::store::destroy_world(&mut crate::lock_store(), world).unwrap();
+}

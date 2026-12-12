@@ -73,16 +73,20 @@ pub(super) fn presented_render_shadows_in(
     let Some(selected) = screen.selected()? else {
         return Ok(None);
     };
-    Ok(world
-        .published_components()
-        .find_map(|component| match &component.desc {
-            crate::ComponentDesc::UniversalAdditionalCameraData(data)
-                if component.object == selected.component.object =>
-            {
-                data.get(RENDER_SHADOWS)
-            }
-            _ => None,
-        })
+    let Ok(camera) = world.live_object(selected.component.object) else {
+        return Ok(None);
+    };
+    Ok(camera
+        .components
+        .iter()
+        .find_map(
+            |handle| match &world.component_store().get(handle.0)?.desc {
+                crate::ComponentDesc::UniversalAdditionalCameraData(data) => {
+                    data.get(RENDER_SHADOWS)
+                }
+                _ => None,
+            },
+        )
         .map(|value| value != 0))
 }
 

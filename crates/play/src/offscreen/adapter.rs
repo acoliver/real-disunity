@@ -270,6 +270,14 @@ impl OffscreenAdapter {
             Some(&mut self.materials),
         );
         self.variants_made |= !adapted.frame.probe.variants.is_empty();
+        crate::update_timing::Profile::detail("mapper_counters", || {
+            format!(
+                "globals_records={} globals_clones={} view_layers_built={}",
+                adapted.report.globals_records,
+                adapted.report.globals_clones,
+                adapted.report.view_layers_built,
+            )
+        });
         for spec in &adapted.frame.render_textures {
             self.targets.insert(spec.id, self.epoch);
         }

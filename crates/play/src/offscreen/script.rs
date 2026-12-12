@@ -42,6 +42,8 @@ use super::raster::RasterScript;
 
 mod globals;
 use globals::Globals;
+mod view_cache;
+use view_cache::ViewCache;
 
 /// The temporary render textures of a frame: the live one under each property name id, and every
 /// allocation's description. An id is the name id and the number of allocations of that name before
@@ -172,6 +174,7 @@ pub(super) struct Script {
     /// The scissor and the depth bias of the draws that follow.
     pub(super) raster: RasterScript,
     pub(super) camera: Option<CameraSetup>,
+    views: ViewCache,
     globals: Globals,
     pub(super) temporaries: Temporaries,
     /// The renderers each culling record's layer mask kept, as indices into the snapshot's
@@ -198,6 +201,7 @@ impl Script {
             viewport: None,
             raster: RasterScript::default(),
             camera: None,
+            views: ViewCache::default(),
             globals: Globals::new(globals),
             temporaries: Temporaries::default(),
             culls: BTreeMap::new(),

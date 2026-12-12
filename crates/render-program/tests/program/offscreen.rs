@@ -32,6 +32,7 @@ mod retained_planning;
 mod rig;
 mod sampler;
 mod shapes;
+mod shared_view;
 mod source_array;
 mod stand_ins;
 mod stencil;

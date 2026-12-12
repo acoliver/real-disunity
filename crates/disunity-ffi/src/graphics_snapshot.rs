@@ -151,6 +151,13 @@ fn take(
             "renderer_scans",
             metrics.renderer_scans as u128,
         );
+        for (name, count) in [
+            ("render_set_builds", metrics.render_set_builds),
+            ("render_set_reuses", metrics.render_set_reuses),
+            ("drawable_epoch_bumps", metrics.drawable_epoch_bumps),
+        ] {
+            record_profile(PROFILE_WORLD.get(), "count", name, count as u128);
+        }
         record_profile(
             PROFILE_WORLD.get(),
             "count",

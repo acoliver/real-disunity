@@ -18,7 +18,7 @@ internal static class MenuLabelPlanSortingTests
         {"name":"Child","tag":"Untagged","layer":5,"active":true,"parent":0,"template":false,"position":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1],"rect":{{RectJson}},"components":[{{CanvasJson(32761, childOverrides)}}]}]}
         """;
 
-    [ManagedTest("MenuLabelPlanSortingTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 279)]
+    [ManagedTest("MenuLabelPlanSortingTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 280)]
     public static void Run() => RunCases("MenuLabelPlanSortingTests",
         ("an authored override sorting keeps its own order", () => Loads(overrides: true)),
         ("a nested canvas without override sorts with its root", () => Loads(overrides: false)));

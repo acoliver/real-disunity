@@ -7,7 +7,7 @@ using static MenuLabelScene;
 /// after the first match, and nothing without names.</summary>
 internal static class MenuLabelTraceTests
 {
-    [ManagedTest("MenuLabelTraceTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 280)]
+    [ManagedTest("MenuLabelTraceTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 281)]
     public static void Run() => RunCases("MenuLabelTraceTests",
         ("the variable is a comma-separated list of names", ParsesNames),
         ("120 frames after the first match, one line per named object", TracesAfterTheFirstMatch),

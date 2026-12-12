@@ -42,7 +42,7 @@ internal static class MenuLabelRectTests
         return button;
     }
 
-    [ManagedTest("MenuLabelRectTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 277)]
+    [ManagedTest("MenuLabelRectTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 278)]
     public static void Run() => RunCases("MenuLabelRectTests",
         ("activate at 0x0, resize, flush once", ActivateThenResize),
         ("activate at 0x0, flush, resize, flush", FlushBetweenActivationAndResize),

@@ -62,7 +62,7 @@ internal static class MenuLabelDrawTests
         return new Menu(canvas, button, label, driver);
     }
 
-    [ManagedTest("MenuLabelDrawTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 276)]
+    [ManagedTest("MenuLabelDrawTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 277)]
     public static void Run() => RunCases("MenuLabelDrawTests",
         ("tint fade through colour", () => TintFade(alphaChannel: false)),
         ("tint fade through renderer alpha", () => TintFade(alphaChannel: true)),

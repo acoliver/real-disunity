@@ -24,7 +24,7 @@ internal static class MenuLabelOrderTests
         nested.sortingOrder = order;
     }
 
-    [ManagedTest("MenuLabelOrderTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 278)]
+    [ManagedTest("MenuLabelOrderTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 279)]
     public static void Run() => RunCases("MenuLabelOrderTests",
         ("label without a canvas of its own", () => DrawsAfterBackground(menu => { })),
         ("label with a nested canvas that does not override sorting", () => DrawsAfterBackground(menu => NestedCanvas(menu, false, 5))),

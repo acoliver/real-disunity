@@ -9,7 +9,11 @@ fn rejected_camera_placement(create_list: bool) -> String {
     let red = flat(&mut world, [1., 0., 0., 1.]);
     let mut draw = quad(Some(material(&world, red)), None, [0., 0., 8., 8.]);
     set_ui_queue(&mut world, red);
-    draw.canvas_camera = Some(CanvasCamera { camera, layer: 0 });
+    draw.canvas_camera = Some(CanvasCamera {
+        camera,
+        layer: 0,
+        world_per_pixel: 1.,
+    });
     if create_list {
         camera_list(&mut world, camera);
     }

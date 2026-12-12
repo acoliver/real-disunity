@@ -16,6 +16,7 @@ internal sealed partial class SceneLoader
         var canvas = owner.AddComponent<Canvas>();
         canvas.sortingLayerID = value.Int("sorting_layer_id");
         canvas.sortingOrder = value.Int("sorting_order");
+        canvas.overrideSorting = value.Bool("override_sorting");
         var mode = value.Variant<RenderMode>("render_mode");
         var through = value.GetProperty("camera");
         if (mode == RenderMode.ScreenSpaceCamera && through.ValueKind != JsonValueKind.Null)

@@ -164,6 +164,7 @@ pub enum PlanComponent {
         pixel_perfect: bool,
         sorting_layer_id: i64,
         sorting_order: i64,
+        override_sorting: bool,
         target_display: i64,
     },
     Text {

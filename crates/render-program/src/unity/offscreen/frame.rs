@@ -357,8 +357,9 @@ pub struct DrawList {
     /// The raster state of the whole list.
     pub raster: DrawRaster,
     /// The values of the view the list draws with, below the renderer's per-draw values and above
-    /// the renderer's property block.
-    pub values: PropertyLayer,
+    /// the renderer's property block. Lists drawn under one view setup share the allocation, which
+    /// is what lets a build pack the view's global blocks once for all of them.
+    pub values: Arc<PropertyLayer>,
     /// The winding that counts as a front face, in framebuffer space.
     pub front_face: wgpu::FrontFace,
     pub draws: Vec<ListDraw>,
@@ -374,7 +375,7 @@ pub struct ProceduralDraw {
     /// The raster state of the draw.
     pub raster: DrawRaster,
     /// The values of the view the draw uses, as a list's are.
-    pub values: PropertyLayer,
+    pub values: Arc<PropertyLayer>,
     /// The draw's own values, such as its object matrix, below the view's.
     pub per_draw: PropertyLayer,
     /// The winding that counts as a front face, in framebuffer space.

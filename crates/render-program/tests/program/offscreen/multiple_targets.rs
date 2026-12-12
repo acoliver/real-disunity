@@ -66,7 +66,7 @@ fn list(target: Attachments, draws: Vec<ListDraw>) -> Record {
         camera_ui: None,
         raster: DrawRaster::default(),
         target,
-        values: PropertyLayer::default(),
+        values: Arc::default(),
         front_face: wgpu::FrontFace::Cw,
         draws,
     }))

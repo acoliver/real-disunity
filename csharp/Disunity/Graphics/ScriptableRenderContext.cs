@@ -74,7 +74,8 @@ public struct ScriptableRenderContext : IEquatable<ScriptableRenderContext>
         var copy = parameters;
         var lights = VisibleLightSet.Collect(parameters);
         lock (Pending) Pending.Add(() => WorldGraphics.RecordCull(id, copy));
-        var planes = Enumerable.Range(0, parameters.cullingPlaneCount).Select(parameters.GetCullingPlane).ToArray();
+        var planes = new Plane[parameters.cullingPlaneCount];
+        for (var index = 0; index < planes.Length; index++) planes[index] = parameters.GetCullingPlane(index);
         var batches = BatchCull.Run(BatchCullingViewType.Camera, planes, parameters.cullingMask);
         return new CullingResults { Handle = id, Lights = lights, Casters = new ShadowCasterSet(parameters), Batches = batches };
     }
@@ -187,13 +188,13 @@ public struct ScriptableRenderContext : IEquatable<ScriptableRenderContext>
             throw new ArgumentOutOfRangeException(nameof(settings), settings.lightIndex, "ScriptableRenderContext.CreateShadowRendererList: the light index is negative");
         var split = settings.splitData;
         var planes = new float[split.cullingPlaneCount * 4];
-        for (var index = 0; index < split.cullingPlaneCount; index++)
+        var cullingPlanes = new Plane[split.cullingPlaneCount];
+        for (var index = 0; index < cullingPlanes.Length; index++)
         {
-            var plane = split.GetCullingPlane(index);
+            var plane = cullingPlanes[index] = split.GetCullingPlane(index);
             (planes[index * 4], planes[index * 4 + 1], planes[index * 4 + 2], planes[index * 4 + 3]) = (plane.normal.x, plane.normal.y, plane.normal.z, plane.distance);
         }
-        var batches = BatchCull.Run(BatchCullingViewType.Light, Enumerable.Range(0, split.cullingPlaneCount).Select(split.GetCullingPlane).ToArray(),
-            settings.cullingResults.Batches?.LayerMask ?? uint.MaxValue);
+        var batches = BatchCull.Run(BatchCullingViewType.Light, cullingPlanes, settings.cullingResults.Batches?.LayerMask ?? uint.MaxValue);
         SendPending();
         return new RendererList
         {

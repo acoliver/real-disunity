@@ -89,7 +89,7 @@ fn rendered_frame_records_offscreen_and_scene_encode_spans_inside_viewer_render(
 
     for expected in [
         "viewer_render",
-        "viewer_offscreen_encode",
+        "viewer_offscreen_admit",
         "viewer_scene_encode",
     ] {
         assert!(

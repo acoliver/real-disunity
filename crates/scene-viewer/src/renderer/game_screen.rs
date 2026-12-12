@@ -226,7 +226,7 @@ impl Frames {
         };
         // Keep the packet local until the selected frame has finished its preparation.
         if let Some(operations) = operations {
-            let _encode = crate::cpu_profile::CpuProfile::span("viewer_offscreen_encode");
+            let _admit = crate::cpu_profile::CpuProfile::span("viewer_offscreen_admit");
             let admitted = operations
                 .admit(encoder)
                 .map_err(|error| ViewerError::Offscreen(error.to_string()))?;

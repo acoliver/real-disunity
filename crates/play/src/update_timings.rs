@@ -49,7 +49,7 @@ const STAGES: [(&str, usize); 42] = [
     ("ui_update", 2),
     ("lights_camera", 2),
     ("viewer_acquire", 3),
-    ("viewer_offscreen_encode", 3),
+    ("viewer_offscreen_admit", 3),
     ("viewer_scene_encode", 3),
     ("viewer_submit", 3),
     ("viewer_finish", 3),
@@ -275,7 +275,7 @@ mod tests {
             rows: &[
                 row("viewer_render", 30, 10),
                 row("viewer_acquire", 2, 2),
-                row("viewer_offscreen_encode", 6, 6),
+                row("viewer_offscreen_admit", 6, 6),
                 row("viewer_scene_encode", 8, 8),
                 row("viewer_submit", 2, 2),
                 row("viewer_finish", 2, 2),
@@ -285,7 +285,7 @@ mod tests {
         for (name, ms) in [
             ("viewer_render", 10),
             ("viewer_acquire", 2),
-            ("viewer_offscreen_encode", 6),
+            ("viewer_offscreen_admit", 6),
             ("viewer_scene_encode", 8),
             ("viewer_submit", 2),
             ("viewer_finish", 2),

@@ -218,12 +218,15 @@ impl TextureStamp {
 }
 
 /// The frame's undeclared texture defaults with their revisions.
-pub(super) type Defaults = [Option<(TextureId, Option<TextureRevision>)>; 3];
+#[derive(PartialEq)]
+pub(super) struct Defaults([Option<(TextureId, Option<TextureRevision>)>; 3]);
 
 pub(super) fn defaults(frame: &OffscreenFrame, textures: &TextureTable) -> Defaults {
     let undeclared = frame.undeclared_textures;
-    [undeclared.d2, undeclared.cube, undeclared.d3]
-        .map(|id| id.map(|id| (id, TextureRevision::read(textures, id))))
+    Defaults(
+        [undeclared.d2, undeclared.cube, undeclared.d3]
+            .map(|id| id.map(|id| (id, TextureRevision::read(textures, id)))),
+    )
 }
 
 impl CameraStamp {

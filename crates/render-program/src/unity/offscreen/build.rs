@@ -25,10 +25,13 @@ struct PlannedAssembly<'a> {
     draws: usize,
 }
 
-/// A frame's operations and the render textures they write, or `None` when a replayed list binds a
+/// A frame's operations and the render textures they write. A build yields `None` instead when a replayed list binds a
 /// constants buffer this build did not fill, so the frame is to be built again with every list
 /// planned.
-type Assembled = Option<(OffscreenOperations, Vec<TextureId>)>;
+struct Assembled {
+    operations: OffscreenOperations,
+    written: Vec<TextureId>,
+}
 
 /// The operations of a build, how many of them are the constants uploads that come first, and the
 /// constants buffers those uploads fill.
@@ -200,13 +203,13 @@ impl OffscreenState {
         let first =
             self.assemble_once(runtime, arena, frame, (selected, reuse), (mode, metrics))?;
         if let Some(done) = first {
-            return Ok(done);
+            return Ok((done.operations, done.written));
         }
         // Only the constants buffers' growth reaches here: the lists are planned again against the
         // buffers the first attempt made, and kept for the next build.
         let again = (None, reuse);
         match self.assemble_once(runtime, arena, frame, again, (ListMode::Capture, metrics))? {
-            Some(done) => Ok(done),
+            Some(done) => Ok((done.operations, done.written)),
             None => Err(OffscreenError::Refused(
                 "a build that replays no list found one stale".into(),
             )
@@ -224,7 +227,7 @@ impl OffscreenState {
             bool,
         ),
         (mode, metrics): (ListMode, Option<&BuildMetrics>),
-    ) -> Result<Assembled, Refusal> {
+    ) -> Result<Option<Assembled>, Refusal> {
         let targets = BuildSpan::start(metrics.map(|metrics| &metrics.targets));
         let defaults = self.prepare_targets(runtime, arena, frame)?;
         drop(targets);
@@ -302,7 +305,7 @@ impl OffscreenState {
         frame: &OffscreenFrame,
         selected: Option<(AuthoredProducer, producer::ProducerObservation)>,
         planned: PlannedAssembly<'_>,
-    ) -> Result<Assembled, Refusal> {
+    ) -> Result<Option<Assembled>, Refusal> {
         let mut storage = planned.storage;
         let records = planned.records;
         let Some(finished) = self.finish_steps(runtime, &mut storage, records.steps)? else {
@@ -358,7 +361,10 @@ impl OffscreenState {
             #[cfg(feature = "test-support")]
             original_roster,
         };
-        Ok(Some((operations, written)))
+        Ok(Some(Assembled {
+            operations,
+            written,
+        }))
     }
 
     fn finish_steps(

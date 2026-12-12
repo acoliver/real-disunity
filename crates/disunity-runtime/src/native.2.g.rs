@@ -2,6 +2,25 @@
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DisunityMeshChannelsInfo {
+    pub identity: u64,
+    /// The generation of the fixed mesh the channels were stored for, or one more than the held
+    /// channels' when they are stored again without the fixed mesh changing.
+    pub generation: u64,
+    /// Zero when a read names an identity with no stored channels.
+    pub present: u32,
+    /// Nonzero when the stored generation is newer than the one the read passed.
+    pub changed: u32,
+    /// Nonzero when the read copied the buffers.
+    pub copied: u32,
+    pub vertex_count: u32,
+    pub channel_count: u32,
+    pub float_count: u32,
+    pub index_count: u32,
+    pub range_count: u32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DisunityMeshChannel {
     pub number: u32,
     pub dimension: u32,
@@ -430,4 +449,28 @@ pub struct DisunityUiDraw {
     pub corner_3_uv1_y: f32,
     pub corner_3_uv1_z: f32,
     pub corner_3_uv1_w: f32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DisunityPrepareProfile {
+    pub valid: u32,
+    /// 0 full, 1 same, 2 changed (the world picture was extracted again), 3 ui (only the UI was).
+    pub decision: u32,
+    /// Feed rows since the supplied base, by kind. All zero when the base could not be used.
+    pub feed_objects: u32,
+    pub feed_transforms: u32,
+    pub feed_renderers: u32,
+    pub feed_lights: u32,
+    pub feed_cameras: u32,
+    pub feed_ui: u32,
+    /// Nanoseconds in the world plan extraction.
+    pub world_ns: u64,
+    /// Nanoseconds preparing the UI (canvas orders, layout, text).
+    pub ui_orders_ns: u64,
+    /// Nanoseconds extracting mesh objects.
+    pub meshes_ns: u64,
+    /// Nanoseconds extracting lights and the shadow switch.
+    pub lights_ns: u64,
+    /// Nanoseconds composing the UI into the world plan.
+    pub compose_ns: u64,
 }

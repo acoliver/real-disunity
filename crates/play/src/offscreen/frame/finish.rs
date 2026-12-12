@@ -1,8 +1,9 @@
 //! Collects the renderers and texture specifications used by the adapted frame.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
-use worldrunner_render_program::ids::{RendererId, TextureId};
+use worldrunner_render_program::ids::{MaterialId, RendererId, TextureId};
 use worldrunner_render_program::layers::PropertyLayer;
 use worldrunner_render_program::unity::offscreen::frame::{RenderTextureSpec, Renderer};
 use worldrunner_world_simulation::graphics::{RendererView, WorldRenderTexture};
@@ -11,6 +12,7 @@ use super::super::{
     ids,
     properties::{layer, slot_layers},
 };
+use super::drain::Slots;
 use super::skip::texture_kind;
 use super::{Adapted, Mapper, RendererSkip, render_dimension, textures_of};
 
@@ -31,7 +33,7 @@ pub(in crate::offscreen) fn texture_spec(
     }
 }
 
-impl Mapper<'_> {
+impl<'a> Mapper<'a> {
     /// The renderers some camera of the frame can see.
     pub(super) fn renderers(&mut self) {
         let mask = self
@@ -60,23 +62,62 @@ impl Mapper<'_> {
 
     pub(in crate::offscreen) fn renderer(
         &mut self,
-        view: &RendererView,
+        view: &'a RendererView,
     ) -> Result<Renderer, RendererSkip> {
         let mesh = self
-            .available
-            .mesh_identity(view)
+            .renderer_mesh(view)
             .ok_or(RendererSkip::MeshUnavailable)?;
-        if !self.available.meshes.contains(&mesh) {
-            return Err(RendererSkip::MeshUnavailable);
+        let slots = self.renderer_slots(Slots {
+            mesh,
+            materials: &view.materials,
+            queue: view.render_queue,
+        })?;
+        let block = view
+            .property_block
+            .as_ref()
+            .map_or_else(PropertyLayer::default, |block| {
+                layer(block, &mut self.textures)
+            });
+        let slot_blocks = slot_layers(&view.slot_blocks, slots.len(), &mut self.textures);
+        Ok(Renderer {
+            mesh,
+            materials: slots,
+            layer: view.layer,
+            block,
+            slot_blocks,
+            per_draw: self.renderer_draw(
+                &view.local_to_world,
+                view.layer,
+                view.rendering_layer_mask,
+            ),
+        })
+    }
+
+    fn renderer_slots(&mut self, key: Slots<'a>) -> Result<Arc<Vec<MaterialId>>, RendererSkip> {
+        let cache = self.storage.cache_drain();
+        if cache && let Some(known) = self.drain.slots.get(&key) {
+            return known.clone();
         }
+        #[cfg(test)]
+        {
+            self.report.renderer_mappings += 1;
+        }
+        let mapped = self.map_slots(key).map(Arc::new);
+        if cache {
+            self.drain.slots.insert(key, mapped.clone());
+        }
+        mapped
+    }
+
+    fn map_slots(&mut self, key: Slots<'_>) -> Result<Vec<MaterialId>, RendererSkip> {
         // A slot with no material draws nothing, but the frame's slots are positional: a gap
         // before a drawn slot cannot be said, so that renderer is left out. Slots after the last
         // drawn one are simply not listed.
         let mut slots = self.storage.slots.pop().unwrap_or_default();
         let mut gap = false;
         let mut cause = None;
-        for slot in &view.materials {
-            match slot.map(|id| self.material(id, view.render_queue)) {
+        for slot in key.materials {
+            match slot.map(|id| self.material(id, key.queue)) {
                 Some(Ok(_)) if gap => {
                     slots.clear();
                     self.storage.slots.push(slots);
@@ -94,25 +135,7 @@ impl Mapper<'_> {
             self.storage.slots.push(slots);
             return Err(cause.unwrap_or(RendererSkip::NoMaterial));
         }
-        let block = view
-            .property_block
-            .as_ref()
-            .map_or_else(PropertyLayer::default, |block| {
-                layer(block, &mut self.textures)
-            });
-        let slot_blocks = slot_layers(&view.slot_blocks, slots.len(), &mut self.textures);
-        Ok(Renderer {
-            mesh: ids::mesh(mesh),
-            materials: slots,
-            layer: view.layer,
-            block,
-            slot_blocks,
-            per_draw: self.renderer_draw(
-                &view.local_to_world,
-                view.layer,
-                view.rendering_layer_mask,
-            ),
-        })
+        Ok(slots)
     }
 
     pub(in crate::offscreen) fn insert_renderer(&mut self, id: RendererId, renderer: Renderer) {
@@ -151,7 +174,7 @@ impl Mapper<'_> {
             self.frame.render_textures.push(spec);
         }
         for id in used {
-            let texture = &self.snapshot.render_textures[&id];
+            let texture = self.textures.render.get(id).expect("mapped render texture");
             self.note_format(texture.format);
             self.frame
                 .render_textures
@@ -166,7 +189,7 @@ impl Mapper<'_> {
                 .entry(format!("constants filled by {rule}"))
                 .or_default() += count;
         }
-        if let Some(global) = &self.snapshot.global {
+        if let Some(global) = self.snapshot.global.as_ref() {
             for (name, slot) in &global.properties.textures {
                 self.report.global_reads.set.insert(name.clone());
                 let kind = texture_kind(&slot.texture);
@@ -178,11 +201,15 @@ impl Mapper<'_> {
             }
         }
         self.storage.discard_unwritten(&mut self.frame);
+        if self.storage.log_counts {
+            self.log_drain_counts();
+        }
         Adapted {
             frame: self.frame,
             report: self.report,
             placements: self.placements,
             authored_producer: self.authored_producer,
+            record_ordinals: None,
             ui_error: None,
         }
     }

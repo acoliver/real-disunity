@@ -56,6 +56,8 @@ It writes the script layouts of the player's game assemblies with `csharp/Disuni
 The bridge resolves the player's assemblies in its load context, runs the player's startup hooks in Unity's phase order around the scene, loads the scene's plan and the host advances `--frames` frames (one by default) of `--fixed-dt` milliseconds (1/60 s by default).
 `--scene` names the scene file, `level0` by default.
 Each `--arg VALUE` (repeatable; each value is one argument, in order) is part of the player's command line: `Environment.GetCommandLineArgs()` returns the player's executable path first, then the `--arg` values, for example `--arg game.zip --arg -headless` for a game that loads the save named on its command line.
+`--seed N` seeds the game's `UnityEngine.Random` before the player's startup hooks and scene run, so two runs of one seed start from the same generator state; without it the generator seeds itself differently on each run.
+`--trace-lifecycle SCRIPT` adds managed callback begin/outcome rows for every component whose full script type exactly matches `SCRIPT` (ordinal comparison) to standard error, capped at 512 rows. For example, `--trace-lifecycle NetworkComponent`; the option travels in the host's Play request and does not change the player's command line. Each line is limited to 512 characters, and exception text is excluded.
 The executable path is the engine's choice: the data directory's parent joined with the data directory's name without its `_Data` suffix, plus `.exe` for a Windows player.
 The run logs it as `command line: ...`.
 Each step prints a `[player]` line, along with what the plan or the loader leaves out, so the last line before an error is the step that failed, and the error names the hook, component or frame.
@@ -86,6 +88,7 @@ Ordered graphics building, submission, and CPU result application count toward `
 `sync_drain_exclusive` counts toward `render` and excludes time in nested spans.
 `driver_step` counts retained driver setup, diagnostics, and capture bookkeeping toward `scene`.
 `other` is the time outside the named spans, including the unmeasured part of `gap`.
+The parts of the scene step, `presentation_export`, `scene_fetch`, `ui_prepare`, `scene_tables`, `ui_update` and `lights_camera`, nest inside `play_scene` and report their exclusive wall time in the scene phase. `play_scene` keeps only the time outside them and outside `snapshot` and `adapt`.
 
 `[advance-phase]` partitions the host advance into scheduler, dispatch, callback check/resume and trailing render. The `managed_attribution` JSON rows report nested managed timings: `ticks` excludes timed children and `inclusive` includes them. Camera bins use the first and last explicit camera and the first read as boundaries. `[update-views]` counts views the offscreen build cache actually made and reused during advance. `[native-mutate]` samples one in 1024 mutations and separates store-lock acquisition from work under the lock. Managed and native attribution is emitted after advance. Timings are update-thread wall time; CPU reads and polls can include GPU waits. Example: `play --player /path/to/Game_Data --size 1280x720 --update-phase-timers`. For each synchronous drain, `[drain-phase]` lists the drain's spans in order, from its snapshot to the drain end. A synchronous pixel read stages only the requested rectangle for ordinary color formats, and publishes its result before managed code can issue the next blit.
 
@@ -116,6 +119,11 @@ cargo run -p worldrunner-play -- --player OW_Data --frames 43 --size 1920x1080 -
   Run once with any record to find the numbers, then ask for the ones you want.
   The numbering follows the frame path only: a script's flushes build their own, smaller record lists, which are not numbered.
   The numbers stay the same between runs of one player, scene, flags and `--fixed-dt`, and may change with the game or the engine.
+- When target reads select a frame, the run also reports admitted raster rows: color and resolve views, attachment effects, per-draw slot state and a fullscreen row, each with its frame, stage, occurrence, `original-record` and `source-id-trust`. Join a row to the adapted record list by frame and original record only when the row marks that origin as trusted; an untrusted origin leaves the join unresolved.
+  Attachment rows describe load (including clear), store and resolve destination. Draw rows show the checked geometry ranges and, per bound slot, the color write mask and effective blend state. Attachment effects stay separate from draw eligibility.
+  Write eligibility is `true` only for a checked nonempty mask with nonempty element and instance ranges, and `false` only for a checked empty mask or empty range. An absent checked target state prints `write-eligible=unavailable`, `write-mask=unavailable` and `blend=unavailable`: unavailable evidence is unresolved, not false. A disabled blend alone does not make a draw ineligible.
+  A permitted write cannot establish fragment coverage or that any pixel changed. These rows are printed before submission; require a successful capture before treating them as evidence of execution.
+  Standalone copies, resolves and compute writes are outside the raster report. Missing or unavailable rows cannot establish that a texture was unchanged.
 - The read takes the record's target at mip 0, layer 0: the target of a camera render, a blit or a copy, the texture mips are generated for, or the first colour of a clear, a draw list or a procedural draw.
   A read is a copy recorded in the frame's own submission right after the record, so it sees what the records up to that one drew, and the final image of the frame is the same with or without it.
 - Colour goes to `FILE` as an 8-bit RGBA PNG, top row first.
@@ -283,7 +291,12 @@ The same mapping serves the values of a material and of a property block.
 
 `OffscreenHost` is the player's side of a device: the `ProgramRuntime` and its arena (made once), the `OffscreenState`, the `OffscreenAdapter` and a `ComputeAdapter`.
 `ComputeAdapter` asks a `ComputeSupply` for the `StageProgram` of a kernel, the way `ShaderSupply` gives a shader's passes, and keeps it until the shader's generation rises.
-A dispatch is prepared by name: the properties pack into the kernel's constant buffers, the textures the properties name bind to the texture parameters the kernel declares (`StageProgram::texture_targets`), and each compute buffer the dispatch binds is uploaded from the contents the snapshot holds and bound to the storage buffer of the same name (`StageProgram::buffer_targets`).
+A dispatch is prepared by name: the properties pack into the kernel's constant buffers, the textures the properties name bind to the texture parameters the kernel declares (`StageProgram::texture_targets`), and the kernel's named storage buffers bind to game buffers from a pool shared by frame offers and synchronous flushes (`StageProgram::buffer_targets`).
+The pool skips uploads at an unchanged snapshot generation, writes changed data in queue order, and replaces the allocation when the data outgrows it.
+Released storage remains held until the submission authority reports completion.
+A reference to a missing buffer retires it immediately. Since snapshots only include referenced buffers, an unreferenced buffer expires after three idle offers.
+Dispatches and draws in the same flush share GPU writes in command order. After a changed or failed readback, the next offer reconciles the buffer with the CPU snapshot.
+
 A dispatch that cannot run is left out and counted as `dispatch:` and the cause (`StaleShader`, `NoCompiledCode`, `ProgramLayout`, `MissingTexture`, `TextureUnavailable`, `UnboundBuffer`, `StaleBuffer`, `BufferUpload`, `Constants`).
 
 `OffscreenHost::flush` runs a snapshot's work to completion in call order, offscreen records and dispatches alike.
@@ -549,6 +562,8 @@ as authored offscreen work at their true screen positions in a screen-sized scra
 The screen projection preserves the pixel scale used by material shaders, including SDF text.
 Each run rectangle is copied into its packed slot in a layer atlas that grows up to the device's texture limit.
 The overlay shows the slot where each run sorts.
+The atlas and scratch textures belong to Play’s UI frame. The offscreen adapter looks them up
+alongside the world’s shared render textures without copying the snapshot section.
 The run report counts the draws by shader
 name in one line, `UI draws with a game material by shader (last frame)`. A run is left out only
 when its size cannot be had on the device (a side beyond the texture limit, or a texture
@@ -705,6 +720,11 @@ env -u WAYLAND_DISPLAY xvfb-run --auto-servernum cargo test -p worldrunner-play 
 
 The test starts each game in a child process without `WAYLAND_DISPLAY` itself.
 Do the same for the `play` command under `xvfb-run`: with a Wayland session in the environment the window opens there instead, and a window the compositor never shows is never presented.
+
+Set `DISUNITY_OFFSCREEN_ADAPTER_COUNTS=1` to log distinct materials, meshes, and material/shader/pass-selector/mesh/queue keys named by each adapted drain.
+The line also reports how many renderer mesh, ordered slot, and queue combinations were mapped.
+Renderer transforms and property blocks remain independent even when the slot mapping is shared.
+The starting global shader state is shared until an input or a referenced texture changes; ordered writes leave earlier records' state intact.
 
 The offscreen adapter's tests build synthetic worlds and serialized files and need no game data.
 The GPU tests run a camera render, a blit of every pass and a copy through the adapter and render-program on a real adapter and compare predicted pixels; run them on lavapipe with:

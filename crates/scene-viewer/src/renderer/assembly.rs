@@ -34,6 +34,9 @@ impl Renderer {
             frame_time: std::time::Duration::ZERO,
             game_screen: super::game_screen::Frames::default(),
             streaming: parts.streaming,
+            first_drawable_capture: None,
+            first_drawable_pending: None,
+            light_capture: super::light_diagnostics::LightCaptures::default(),
         };
         renderer.check_errors()?;
         Ok(renderer)

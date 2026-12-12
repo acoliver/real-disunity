@@ -6,8 +6,11 @@
 //! interpretation, no `Default`, no fallback, and no data borrowed from a
 //! publication. Every constructor validates its own closure, so an invalid
 //! scene cannot exist.
+mod blend;
+pub use blend::{SceneBlend, SceneBlendKind, SceneBlendSortKey};
 #[cfg(test)]
 mod contour_tests;
+mod material;
 mod material_channels;
 pub use material_channels::{SceneMaterialChannels, TextureChannel};
 mod decal;
@@ -127,6 +130,7 @@ pub use foliage_wind::{
 pub use impostor::{
     SceneAtlasSampling, SceneFadeBand, SceneImpostor, SceneImpostorChannels, SceneImpostorLayout,
 };
+pub use material_features::SceneEmissionColor;
 mod translucency;
 pub use translucency::{SceneTranslucency, SceneTranslucencyParts};
 mod resource;
@@ -376,6 +380,15 @@ impl RenderScene {
                 table_limit(self.geometry.meshes().len(), "meshes")?,
                 table_limit(self.resources.materials().len(), "materials")?,
             )?;
+            for mesh in &atmosphere.meshes {
+                let material = mesh.material;
+                if matches!(
+                    self.resources.materials()[material.raw() as usize].alpha_mode(),
+                    SceneAlphaMode::Blend(_)
+                ) {
+                    return Err(SceneValidationError::CelestialBlendMaterial { material });
+                }
+            }
         }
         let material_limit = table_limit(self.resources.materials().len(), "materials")?;
         let mesh_limit = table_limit(self.geometry.meshes().len(), "meshes")?;
@@ -418,15 +431,24 @@ impl RenderScene {
     fn validate_terrain_materials(&self, material_limit: u64) -> Result<(), SceneValidationError> {
         if let Some(terrain) = &self.terrain {
             for surface in terrain.surfaces() {
+                let material = surface.material();
                 require_handle(
                     "terrain surfaces",
-                    surface.material().raw(),
+                    material.raw(),
                     "material",
                     material_limit,
                 )?;
+                let description = &self.resources.materials()[material.raw() as usize];
+                if matches!(description.alpha_mode(), SceneAlphaMode::Blend(_)) {
+                    return Err(SceneValidationError::TerrainBlendMaterial { material });
+                }
+                if description.emission_color().is_some() {
+                    return Err(SceneValidationError::UnsupportedInput {
+                        part: "terrain material emission colour",
+                    });
+                }
                 if terrain.layered_source().is_none() {
-                    self.resources.materials()[surface.material().raw() as usize]
-                        .require_default_channels("terrain palette")?;
+                    description.require_default_channels("terrain palette")?;
                 }
             }
         }

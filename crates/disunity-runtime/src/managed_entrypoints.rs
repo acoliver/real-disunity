@@ -22,8 +22,7 @@ pub(crate) fn managed_loader(
     let hostfxr = if let Some(hostfxr) = HOSTFXR.get() {
         hostfxr
     } else {
-        let hostfxr = netcorehost::nethost::load_hostfxr()
-            .map_err(|error| HostError::Hostfxr(error.to_string()))?;
+        let hostfxr = crate::hostfxr_path::load_hostfxr()?;
         HOSTFXR.get_or_init(|| hostfxr)
     };
     let context = hostfxr

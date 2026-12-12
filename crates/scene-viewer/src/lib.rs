@@ -43,14 +43,15 @@ pub use retained::{
     AudioCommand, AudioError, AudioReply, AudioService, AudioServiceError, AudioStatus,
     AudioUnavailable, BusConfig, CameraContinuity, CameraShadowPolicy, CancelToken, CaptureJitter,
     CaptureOutput, CaptureRequestError, ClipHandle, CursorError, CursorGrabMode, DuckingDetector,
-    DuckingRule, EnvelopeMode, ExistingVoices, KeyCode, LogicalKey, MAX_HOST_TIMERS, MouseButton,
-    NativeKeyCode, ObjectId, OffscreenOutcome, OffscreenReceipt, PhysicalKey, PickHit,
-    PlaybackOptions, RetainedCaptureObservation, RetainedCaptureOutcome, RetainedCaptureProducts,
-    RetainedCaptureRecipe, RetainedDriver, RetainedEvent, RetainedEventHost, RetainedHost,
-    RetainedInput, RetainedPickHit, RetainedTick, RetainedUpdate, SceneObjectEdit,
-    SceneReplacementOutcome, TemporalHistoryReset, TimerError, TimerHandle, VoiceHandle,
-    WheelDelta, WindowControlError, WindowlessRetained, WorkCompletion, WorkFailure, WorkQueue,
-    WorkQueueError, WorkSubmitError, WorkTicket,
+    DuckingRule, EnvelopeMode, ExistingVoices, FirstPresentedDrawableFailure,
+    FirstPresentedDrawableOutcome, FirstPresentedDrawableRequestError, KeyCode, LogicalKey,
+    MAX_HOST_TIMERS, MouseButton, NativeKeyCode, ObjectId, OffscreenOutcome, OffscreenReceipt,
+    PhysicalKey, PickHit, PlaybackOptions, RetainedCaptureObservation, RetainedCaptureOutcome,
+    RetainedCaptureProducts, RetainedCaptureRecipe, RetainedDriver, RetainedEvent,
+    RetainedEventHost, RetainedHost, RetainedInput, RetainedPickHit, RetainedTick, RetainedUpdate,
+    SceneObjectEdit, SceneReplacementOutcome, TemporalHistoryReset, TimerError, TimerHandle,
+    VoiceHandle, WheelDelta, WindowControlError, WindowlessRetained, WorkCompletion, WorkFailure,
+    WorkQueue, WorkQueueError, WorkSubmitError, WorkTicket,
 };
 #[cfg(feature = "test-support")]
 pub use retained::{DisplayDiagnostic, DisplayDiagnosticError, DisplayDiagnosticSignature};
@@ -235,4 +236,9 @@ pub use retained::{
 pub use retained::{
     FrameGpuTiming, FrameTiming, GpuTiming, MAX_UNTAKEN_GPU_TIMINGS, PassEntry, PassId, PassSlot,
     PassTiming, StageId,
+};
+pub use retained::{
+    FrameLightDiagnostics, LOCAL_LIGHT_HISTOGRAM_BINS, LocalLightDiagnostics,
+    LocalLightDiagnosticsError, LocalLightFrameStatistics, LocalLightHistogram,
+    LocalLightHistogramSummary, MAX_UNTAKEN_LIGHT_DIAGNOSTICS, UnmeasuredFrame,
 };

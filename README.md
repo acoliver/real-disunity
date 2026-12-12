@@ -35,7 +35,7 @@ There are three entry points, and they all share one world implementation.
 
 ## Quick start
 
-You need the Rust toolchain from `rust-toolchain.toml` (rustup installs it automatically), Git, and a Vulkan, Metal or DX12 capable GPU driver. C# work also needs the .NET 8 SDK.
+You need the Rust toolchain from `rust-toolchain.toml` (rustup installs it automatically), Git, and a Vulkan, Metal or DX12 capable GPU driver. C# work, the `play` tool, and full workspace builds also need a [local .NET SDK apphost pack](docs/getting-started.md#prerequisites).
 
 ```sh
 git clone https://github.com/acoliver/real-disunity.git
@@ -49,6 +49,8 @@ cargo xtask ci-cpu
 ```
 
 In the viewer, drag with the left mouse button to orbit, use the wheel to zoom, press R to reset and Escape to quit. [Getting started](docs/getting-started.md) lists the other viewer options and the remaining test commands.
+
+A retained Rust driver can [read back the first native drawable of a queued scene generation](crates/scene-viewer/README.md#first-native-drawable-readback).
 
 ## Architecture
 

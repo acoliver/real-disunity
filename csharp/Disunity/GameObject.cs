@@ -116,6 +116,7 @@ public sealed class GameObject : Object, IDisposable
             return;
         }
         DisunityHost.EnsureLoaded();
+        Disunity.Hosting.ChildDestroyMessages.Destroying(this);
         var result = NativeBindings.disunity_gameobject_destroy(DisunityHost.WorldHandle, _handle);
         DisunityHost.ThrowIfError(result);
     }

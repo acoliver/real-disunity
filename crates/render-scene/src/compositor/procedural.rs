@@ -1,7 +1,8 @@
 //! Transient world triangles in the forward frame's existing transparent-alpha slot.
 mod pipeline;
 
-use super::{FrameInput, FrameRenderer, PassPlan, PassTarget};
+use super::pass_plan::OpaqueRouting;
+use super::{ComposedFrameInput, FrameInput, FrameRenderer, PassPlan, PassTarget};
 use pipeline::{Pipelines, Signature};
 use std::sync::Arc;
 use worldrunner_render_plan::world_procedural::{WorldProceduralFrame, WorldProceduralMaterial};
@@ -70,17 +71,39 @@ impl FrameRenderer {
         features: &mut [BorrowedFeature<'_>],
         input: FrameInput<'_>,
     ) -> Result<(), FrameError> {
+        self.encode_authored_frame(
+            device,
+            encoder,
+            plan,
+            program,
+            features,
+            &ComposedFrameInput {
+                frame: input,
+                mesh_alpha: None,
+            },
+        )
+    }
+
+    pub(crate) fn encode_authored_frame(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        plan: PassPlan<'_>,
+        program: Option<&worldrunner_render_program::offscreen::AdmittedOffscreen>,
+        features: &mut [BorrowedFeature<'_>],
+        input: &ComposedFrameInput<'_>,
+    ) -> Result<(), FrameError> {
         let Some(frame) = self.procedural.frame.clone() else {
-            return self.encode_composed_frame(device, encoder, plan, program, features, &input);
+            return self.encode_composed_frame(device, encoder, plan, program, features, input);
         };
-        let (pass, declaration) = schedule(plan.passes)?;
+        let (pass, declaration) = schedule(&OpaqueRouting::new(plan.passes, input.mesh_alpha))?;
         let mut draw = Feature {
             entry: pass.entry(),
             frame,
             resources: self.procedural.resources.clone(),
             camera: [
-                input.uniform.view_projection,
-                input.uniform.view * input.uniform.view_projection.inverse(),
+                input.frame.uniform.view_projection,
+                input.frame.uniform.view * input.frame.uniform.view_projection.inverse(),
             ],
             slot: self.frame_slot,
             draw: None,
@@ -102,27 +125,29 @@ impl FrameRenderer {
             passes: &passes,
             views: plan.views,
         };
-        self.encode_composed_frame(device, encoder, plan, program, &mut combined, &input)
+        self.encode_composed_frame(device, encoder, plan, program, &mut combined, input)
     }
 }
 
 fn schedule(
-    passes: &[PassDeclaration],
+    routing: &OpaqueRouting<'_>,
 ) -> Result<(PassDeclaration, FeatureDeclaration), FrameError> {
-    let opaque = passes
-        .iter()
-        .find(|pass| pass.slot == PassSlot::Opaque)
-        .ok_or(FrameError::MissingPass(PassEntry::new(PassSlot::Opaque)))?;
+    let opaque = routing.select()?.pass;
+    let passes = routing.passes;
     let slot = PassSlot::TransparentAlpha;
+    let reserved = PassEntry::STOCK_MESH_ALPHA.occurrence();
     let occurrence = passes
         .iter()
-        .filter(|pass| pass.slot == slot)
+        .filter(|pass| pass.slot == slot && pass.occurrence < reserved)
         .map(|pass| pass.occurrence)
         .max()
-        .map_or(Some(0), |last| last.checked_add(1))
-        .ok_or(FrameError::UnsupportedEffect(
-            "no available transparent alpha occurrence",
-        ))?;
+        .map_or(0, |last| last + 1);
+    let occurrence =
+        (occurrence < reserved)
+            .then_some(occurrence)
+            .ok_or(FrameError::UnsupportedEffect(
+                "no available transparent alpha occurrence",
+            ))?;
     let mut pass = PassDeclaration::nth(slot, occurrence);
     let (Some(mut color), Some(mut depth)) = (opaque.color.clone(), opaque.depth.clone()) else {
         return Err(FrameError::AttachmentContract(opaque.entry()));
@@ -284,7 +309,26 @@ mod tests {
         earlier.color = opaque.color.clone();
         earlier.color.as_mut().unwrap().load = AttachmentLoad::Load;
         let mut passes = vec![earlier, opaque];
-        let (pass, feature) = schedule(&passes).unwrap();
+        let (pass, feature) = schedule(&OpaqueRouting::new(&passes, None)).unwrap();
+        let stock = PassEntry::STOCK_MESH_ALPHA;
+        let mut with_stock = passes.clone();
+        let mut alpha = PassDeclaration::nth(stock.slot(), stock.occurrence());
+        alpha.color = pass.color.clone();
+        alpha.depth = pass.depth.clone();
+        with_stock.push(alpha);
+        let (procedural, _) = schedule(&OpaqueRouting::new(&with_stock, None)).unwrap();
+        assert_eq!(procedural.entry(), pass.entry());
+        with_stock.push(procedural);
+        super::super::forward_order::forward_order(&mut with_stock);
+        assert_eq!(with_stock[2].entry(), pass.entry());
+        assert_eq!(with_stock[3].entry(), stock);
+        with_stock.push(PassDeclaration::nth(stock.slot(), stock.occurrence() - 1));
+        assert!(matches!(
+            schedule(&OpaqueRouting::new(&with_stock, None)),
+            Err(FrameError::UnsupportedEffect(
+                "no available transparent alpha occurrence"
+            ))
+        ));
         assert_eq!(pass.entry(), PassEntry::nth(PassSlot::TransparentAlpha, 6));
         assert_eq!(pass.color.as_ref().unwrap().load, AttachmentLoad::Load);
         let depth = pass.depth.as_ref().unwrap();

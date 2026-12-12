@@ -437,7 +437,12 @@ fn tree_walk_shared_levels_and_caster_fit_equal_the_full_scan() {
     instances.impostor_extents[3][1] = 0.75;
     instances.impostor_extents[6] = [0.4, 1.5, 0.2];
     instances.wind_extents[2] = Vec3::new(0.5, 0.25, 0.1);
-    instances.curved_wind[4] = Some(Vec3::new(0.0, 0.0, 0.3));
+    instances.curved_wind[4] = Some(crate::foliage_bend::FoliageBend::plain(
+        Vec3::X,
+        0.5,
+        [2.0, 1.0],
+        Vec3::new(0.0, 0.0, 0.3),
+    ));
     let meshes: Vec<_> = source
         .geometry()
         .meshes()

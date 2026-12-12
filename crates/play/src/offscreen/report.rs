@@ -39,6 +39,12 @@ impl Reclaimed {
 pub struct Report {
     #[cfg(test)]
     pub(crate) material_rebuilds: usize,
+    #[cfg(test)]
+    pub(crate) renderer_mappings: usize,
+    #[cfg(test)]
+    pub(crate) mesh_resolutions: usize,
+    #[cfg(test)]
+    pub(crate) global_work: [usize; 2],
     /// The records the world listed.
     pub records: usize,
     /// The records of the frame, after a blit of every pass became one for each pass.
@@ -47,6 +53,8 @@ pub struct Report {
     pub dispatches: usize,
     /// The record and what it is, for each `--read-target` the frame was asked for.
     pub reads: Vec<(usize, String)>,
+    /// Frame-qualified source record mapping used only by selected target reads.
+    pub(crate) raster_origin: Option<super::raster_origin::OriginContext>,
     pub skipped: BTreeMap<Skip, usize>,
     pub renderers_skipped: BTreeMap<RendererSkip, usize>,
     /// The `GraphicsFormat` codes of the render textures the frame uses.

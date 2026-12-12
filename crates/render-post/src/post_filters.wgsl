@@ -25,7 +25,8 @@ override QUALITY_SCALE_Y: f32 = 1.0;
 @vertex fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
     return vec4<f32>(f32((i << 1u) & 2u) * 2.0 - 1.0, f32(i & 2u) * 2.0 - 1.0, 0.0, 1.0);
 }
-fn clean(v: f32) -> f32 {
+fn clean(input: f32) -> f32 {
+    let v = hdr_input(input);
     let b = bitcast<u32>(v);
     if (b & 0x80000000u) != 0u || (b & 0x7f800000u) == 0x7f800000u { return 0.0; }
     return v;
@@ -90,7 +91,8 @@ fn mapped(r: f32, e: f32) -> f32 {
     return v / (1.0 + v);
 }
 @fragment fn tone(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
-    let c = load(source,vec2<i32>(p.xy));
+    let incoming = load(source,vec2<i32>(p.xy));
+    let c = vec4<f32>(hdr_input_rgb(incoming.rgb), incoming.a);
     var bloom = vec3<f32>(0.0);
     if INTENSITY > 0.0 {
         bloom = load(lower,vec2<i32>(p.xy)).rgb;

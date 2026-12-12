@@ -23,6 +23,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use worldrunner_render_plan::SceneBlendKind;
+
 use wgpu::{BindGroupLayout, Device, FrontFace, ShaderStages, TextureFormat};
 use worldrunner_render_program::binding::{
     BindingAddress, ResourceBinding, ResourceKind, ResourceLayout,
@@ -192,8 +194,8 @@ pub(crate) fn material_bindings_of(geometry: GeometryLayout) -> Vec<ResourceBind
 
 /// What the shader reads from the frame group, set 0: terrain's bindings and the previous-frame
 /// block that the velocity contexts' vertex stage reads.
-fn object_frame_bindings(limits: &wgpu::Limits) -> ResourceLayout {
-    let mut bindings = frame_bindings(limits).bindings;
+fn object_frame_bindings(limits: &wgpu::Limits, source: &str) -> ResourceLayout {
+    let mut bindings = frame_bindings(limits, source).bindings;
     bindings.push(declare(
         BindingAddress { set: 0, binding: 6 },
         semantic::PREVIOUS_FRAME,
@@ -232,6 +234,7 @@ pub(crate) struct Description {
 pub(crate) enum Entry {
     /// The forward pass: the shared vertex entry point and the key's fragment entry point.
     Forward,
+    Blend(SceneBlendKind, bool),
     /// Read-only Equal-depth visible IDs, without stencil ownership or lighting.
     Contour,
     /// The shadow casters: a depth-only pass into a directional map, drawn with the caster entry
@@ -278,6 +281,7 @@ struct ContextState {
     screen: Option<Screen>,
     contour_layout: Option<BindGroupLayout>,
     contour: parking_lot::RwLock<Option<Context>>,
+    blends: parking_lot::RwLock<BTreeMap<(SceneBlendKind, bool), Context>>,
     contour_groups: parking_lot::RwLock<BTreeMap<u8, wgpu::BindGroup>>,
     vertex: parking_lot::RwLock<BTreeMap<GeometryLayout, StageProgram>>,
     programs: parking_lot::RwLock<BTreeMap<(GeometryLayout, FeatureSet), GraphicsProgram>>,
@@ -313,6 +317,7 @@ impl Context {
             contour_layout: matches!(description.entry, Entry::Contour)
                 .then(|| contour::layout(&description.device)),
             contour: parking_lot::RwLock::default(),
+            blends: parking_lot::RwLock::default(),
             contour_groups: parking_lot::RwLock::default(),
             description,
             family: family.clone(),
@@ -326,6 +331,32 @@ impl Context {
     /// the forward pass draws with.
     pub(crate) fn is_caster(&self) -> bool {
         matches!(self.0.description.entry, Entry::Caster(_))
+    }
+
+    pub(crate) fn blend(&self, kind: SceneBlendKind, depth_write: bool) -> Self {
+        self.0
+            .blends
+            .write()
+            .entry((kind, depth_write))
+            .or_insert_with(|| {
+                let mut description = self.0.description.clone();
+                description.entry = Entry::Blend(kind, depth_write);
+                description.colors.truncate(1);
+                Self::new(description, &self.0.family)
+            })
+            .clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_stock_forward_program(&self, layout: &BindGroupLayout) -> bool {
+        matches!(self.0.description.entry, Entry::Forward)
+            && self.0.description.frame == *layout
+            && !self
+                .0
+                .description
+                .source
+                .contains(crate::draw::local_light_diagnostics::HISTOGRAM_SHADER_MARKER)
+            && !self.0.programs.read().is_empty()
     }
 
     pub(crate) fn id(&self) -> u64 {
@@ -395,8 +426,14 @@ impl Context {
                 alpha_to_coverage: key.alpha_to_coverage(description.samples),
             },
         );
-        if matches!(description.entry, Entry::Contour) {
-            state = contour::state(state);
+        match description.entry {
+            Entry::Contour => state = contour::state(state),
+            Entry::Blend(kind, depth_write) => {
+                state.depth.as_mut().expect("blend depth test").write = depth_write;
+                state.colors[0].as_mut().expect("blend colour").blend =
+                    Some(super::blend::blend_state(kind));
+            }
+            _ => {}
         }
         state
     }
@@ -406,7 +443,7 @@ impl Context {
         let mut sets = vec![ExternalSet {
             set: 0,
             layout: description.frame.clone(),
-            bindings: object_frame_bindings(&description.device.limits()),
+            bindings: object_frame_bindings(&description.device.limits(), &description.source),
         }];
         if let Some(layout) = &self.0.contour_layout {
             sets.push(ExternalSet {
@@ -450,7 +487,7 @@ impl Context {
             StageModule {
                 source: StageSource::Wgsl(source),
                 entry_point: match self.0.description.entry {
-                    Entry::Forward | Entry::Contour => VERTEX_ENTRY,
+                    Entry::Forward | Entry::Contour | Entry::Blend(..) => VERTEX_ENTRY,
                     Entry::Caster(_) => CASTER_VERTEX,
                     Entry::Celestial => CELESTIAL_VERTEX,
                 }
@@ -495,12 +532,24 @@ impl Context {
         // stage reads the specialization constants.
         let mut constants = description.constants.clone();
         constants.extend(key.fragment_constants(description.samples));
+        if let Entry::Blend(kind, _) = description.entry {
+            constants.push((
+                "SCENE_ADDITIVE_BLEND",
+                f64::from(kind == SceneBlendKind::Additive),
+            ));
+            constants.push((
+                "SCENE_PREMULTIPLY_BLEND",
+                f64::from(kind == SceneBlendKind::Premultiplied),
+            ));
+        }
         let entry = match (description.entry, key.masked) {
             (Entry::Caster(_), true) => CASTER_MASKED,
             (Entry::Caster(_), false) => CASTER_OPAQUE,
             (Entry::Celestial, true) => CELESTIAL_MASKED,
             (Entry::Celestial, false) => CELESTIAL_OPAQUE,
             (Entry::Forward, _) => key.fragment_entry(),
+            (Entry::Blend(..), _) if key.relief => "fs_relief_blend",
+            (Entry::Blend(..), _) => "fs_blend",
             (Entry::Contour, _) => contour::entry(key),
         };
         let fragment = vertex

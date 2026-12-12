@@ -1,4 +1,9 @@
 //! CPU loading for self-contained glTF 2.0 assets.
+//!
+//! When generating tangents, the loader projects `dP/dU` onto the normal plane.
+//! If the projected tangent cannot be normalized, the corner uses an
+//! orthonormal fallback direction and still uses the computed `dP/dV` to
+//! determine handedness.
 
 mod container;
 mod extensions;

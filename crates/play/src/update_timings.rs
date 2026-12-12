@@ -5,7 +5,11 @@ use worldrunner_scene_viewer::cpu_profile::{CpuProfile, UpdateSpans};
 
 const PHASES: [&str; 6] = ["total", "game", "scene", "render", "wait", "other"];
 const ORIGINAL_STAGE_COUNT: usize = 12;
-const STAGES: [(&str, usize); 28] = [
+/// Each span and the phase its exclusive time counts toward. A span's exclusive time leaves out
+/// the spans nested in it, so the parts of `play_scene` (`presentation_export` to
+/// `lights_camera`) count toward the scene phase beside what `play_scene` itself still does.
+/// `presentation_prepare` and `presentation_read` are the two halves of `presentation_export`.
+const STAGES: [(&str, usize); 37] = [
     ("adapt", 2),
     ("game_loop", 1),
     ("managed_render", 3),
@@ -18,6 +22,7 @@ const STAGES: [(&str, usize); 28] = [
     ("viewer_poll", 4),
     ("viewer_render", 3),
     ("viewer_scene", 2),
+    ("host_advance", 1),
     ("driver_step", 2),
     ("presentation_snapshot", 2),
     ("adapter_mapping", 2),
@@ -34,6 +39,14 @@ const STAGES: [(&str, usize); 28] = [
     ("read_resolve", 4),
     ("read_cpu_convert", 4),
     ("settle", 4),
+    ("presentation_export", 2),
+    ("presentation_prepare", 2),
+    ("presentation_read", 2),
+    ("scene_fetch", 2),
+    ("ui_prepare", 2),
+    ("scene_tables", 2),
+    ("ui_update", 2),
+    ("lights_camera", 2),
 ];
 
 pub(super) fn begin() -> CpuProfile {
@@ -70,6 +83,7 @@ fn format_update(update: &UpdateSpans<'_>) -> (String, [Duration; PHASES.len()])
     let mut meshes = "0";
     let mut screen = false;
     let mut advance = Duration::ZERO;
+    let mut host = Duration::ZERO;
     let mut drains = Duration::ZERO;
     let mut drain_calls = 0;
     for row in update.rows {
@@ -81,6 +95,7 @@ fn format_update(update: &UpdateSpans<'_>) -> (String, [Duration; PHASES.len()])
                 drain_calls += 1;
             }
             "game_loop" => advance += row.duration,
+            "host_advance" => host += row.exclusive,
             _ => {}
         }
         if let Some(index) = STAGES.iter().position(|&(name, _)| name == row.stage) {
@@ -98,7 +113,17 @@ fn format_update(update: &UpdateSpans<'_>) -> (String, [Duration; PHASES.len()])
         update.dropped,
         update.gap.as_secs_f64(),
     );
-    let mut fields = STAGES.into_iter().map(|(name, _)| name).zip(stages);
+    // Before host_advance had its own span, its exclusive work belonged to game_loop.
+    let mut fields = STAGES.into_iter().zip(stages).map(|((name, _), value)| {
+        (
+            name,
+            if name == "game_loop" {
+                value + host
+            } else {
+                value
+            },
+        )
+    });
     for (name, value) in PHASES
         .into_iter()
         .zip(phases)
@@ -124,7 +149,7 @@ fn format_update(update: &UpdateSpans<'_>) -> (String, [Duration; PHASES.len()])
     for row in update
         .rows
         .iter()
-        .filter(|row| row.stage == "offscreen_build_metrics")
+        .filter(|row| matches!(row.stage, "offscreen_build_metrics" | "work_counters"))
     {
         if let Some(detail) = &row.detail {
             let _ = write!(line, " {detail}");
@@ -196,6 +221,7 @@ mod tests {
             include_str!("offscreen/flush/submission.rs"),
             include_str!("offscreen/flush/synchronous.rs"),
             include_str!("retained_driver.rs"),
+            include_str!("retained_driver/scene_frame.rs"),
             include_str!("retained_driver/step.rs"),
             include_str!("window_script.rs"),
         ];
@@ -279,7 +305,7 @@ mod tests {
         });
         assert!(
             line.contains(
-                " viewer_scene=0.000000 advance=0.020000 sync_drain=0.013000 drains=2 driver_step="
+                " viewer_scene=0.000000 advance=0.020000 sync_drain=0.013000 drains=2 host_advance=0.000000 driver_step="
             ),
             "{line}"
         );
@@ -334,6 +360,172 @@ mod tests {
                 "missing {field}: {line}"
             );
         }
+    }
+
+    #[test]
+    fn host_advance_reports_nested_work_without_changing_phase_totals() {
+        use worldrunner_scene_viewer::cpu_profile::CpuSpan;
+
+        let row = |stage, ms, exclusive_ms| CpuSpan {
+            stage,
+            frame: 42,
+            duration: Duration::from_millis(ms),
+            exclusive: Duration::from_millis(exclusive_ms),
+            detail: None,
+        };
+        let total = Duration::from_millis(20);
+        let format = |rows: &[CpuSpan]| {
+            format_update(&UpdateSpans {
+                frame: 42,
+                total,
+                elapsed: total,
+                gap: Duration::ZERO,
+                rows,
+                dropped: 0,
+            })
+        };
+        let (legacy, original_phases) = format(&[
+            row("game_loop", 12, 9),
+            row("snapshot", 1, 1),
+            row("managed_render", 2, 2),
+        ]);
+        let (line, phases) = format(&[
+            row("game_loop", 12, 6),
+            row("host_advance", 6, 3),
+            row("snapshot", 1, 1),
+            row("managed_render", 2, 2),
+        ]);
+        for field in [
+            " advance=0.012000 ",
+            " game_loop=0.009000 ",
+            " game=0.009000 ",
+        ] {
+            assert!(legacy.contains(field), "{legacy}");
+            assert!(line.contains(field), "{line}");
+        }
+        assert_eq!(phases, original_phases);
+        assert!(line.contains(" host_advance=0.003000 "), "{line}");
+        assert!(line.contains(" snapshot=0.001000 "), "{line}");
+        assert!(line.contains(" managed_render=0.002000 "), "{line}");
+        assert_eq!(phases[5], Duration::from_millis(8));
+        assert_eq!(
+            phases[0],
+            phases[1..].iter().sum::<Duration>(),
+            "{phases:?} {line}"
+        );
+    }
+    #[test]
+    fn update_report_includes_scene_work_counters() {
+        let (line, _) = format_update(&UpdateSpans {
+            frame: 42,
+            elapsed: Duration::ZERO,
+            total: Duration::ZERO,
+            gap: Duration::ZERO,
+            rows: &[worldrunner_scene_viewer::cpu_profile::CpuSpan {
+                frame: 42,
+                stage: "work_counters",
+                duration: Duration::ZERO,
+                exclusive: Duration::ZERO,
+                detail: Some("scene_objects_prepared=0 scene_object_edits=0".into()),
+            }],
+            dropped: 0,
+        });
+        let fields: Vec<_> = line.split_whitespace().collect();
+        assert!(fields.contains(&"scene_objects_prepared=0"), "{line}");
+        assert!(fields.contains(&"scene_object_edits=0"), "{line}");
+    }
+
+    #[test]
+    fn update_report_splits_play_scene_into_scene_stage_fields() {
+        use worldrunner_scene_viewer::cpu_profile::CpuSpan;
+
+        let row = |stage, ms| CpuSpan {
+            stage,
+            frame: 42,
+            duration: Duration::from_millis(ms),
+            exclusive: Duration::from_millis(ms),
+            detail: None,
+        };
+        let total = Duration::from_millis(70);
+        let (line, phases) = format_update(&UpdateSpans {
+            frame: 42,
+            total,
+            elapsed: total,
+            gap: Duration::ZERO,
+            rows: &[
+                row("play_scene", 10),
+                row("presentation_export", 5),
+                row("scene_fetch", 15),
+                row("ui_prepare", 10),
+                row("scene_tables", 20),
+                row("ui_update", 4),
+                row("lights_camera", 6),
+            ],
+            dropped: 0,
+        });
+        for (name, ms) in [
+            ("presentation_export", 5),
+            ("scene_fetch", 15),
+            ("ui_prepare", 10),
+            ("scene_tables", 20),
+            ("ui_update", 4),
+            ("lights_camera", 6),
+        ] {
+            let field = format!("{name}={:.6}", f64::from(ms) / 1000.0);
+            assert!(line.split_whitespace().any(|word| word == field), "{line}");
+        }
+        // Exclusive times leave out nested spans, so the parts add to play_scene's own 10 ms.
+        assert_eq!(phases[2], Duration::from_millis(70));
+        assert_eq!(phases[0], phases[1..].iter().sum());
+    }
+
+    #[test]
+    fn update_report_splits_presentation_export_into_prepare_and_read() {
+        use worldrunner_scene_viewer::cpu_profile::CpuSpan;
+
+        let row = |stage, ms| CpuSpan {
+            stage,
+            frame: 42,
+            duration: Duration::from_millis(ms),
+            exclusive: Duration::from_millis(ms),
+            detail: None,
+        };
+        let counters = "scene_objects_prepared=0 scene_object_edits=0 presentation=changed \
+                        prepare_decision=ui feed_transform=1 feed_ui=2 extract_world=0.000000 \
+                        extract_ui_orders=0.001500 extract_meshes=0.000000 \
+                        extract_lights=0.000000 compose_ui=0.000250";
+        let total = Duration::from_millis(40);
+        let (line, phases) = format_update(&UpdateSpans {
+            frame: 42,
+            total,
+            elapsed: total,
+            gap: Duration::ZERO,
+            rows: &[
+                row("play_scene", 3),
+                row("presentation_export", 2),
+                row("presentation_prepare", 20),
+                row("presentation_read", 9),
+                CpuSpan {
+                    detail: Some(counters.into()),
+                    ..row("work_counters", 0)
+                },
+            ],
+            dropped: 0,
+        });
+        let words: Vec<_> = line.split_whitespace().collect();
+        for field in [
+            "presentation_export=0.002000",
+            "presentation_prepare=0.020000",
+            "presentation_read=0.009000",
+        ] {
+            assert!(words.contains(&field), "missing {field}: {line}");
+        }
+        for field in counters.split_whitespace() {
+            assert!(words.contains(&field), "missing {field}: {line}");
+        }
+        // Both halves are scene work, so the scene phase still adds up to the update.
+        assert_eq!(phases[2], Duration::from_millis(34));
+        assert_eq!(phases[0], phases[1..].iter().sum());
     }
 
     #[test]

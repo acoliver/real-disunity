@@ -6,6 +6,8 @@ use worldrunner_render_post::*;
 
 #[path = "frozen_plan/contour.rs"]
 mod contour;
+#[path = "frozen_plan/reflection.rs"]
+mod reflection;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;

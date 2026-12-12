@@ -216,7 +216,7 @@ impl PassWitness<'_> {
         with_active(|active| {
             let result = self
                 .active_pass
-                .borrow_mut()
+                .write()
                 .as_mut()
                 .expect("live overlay pass witness")
                 .draw_token();

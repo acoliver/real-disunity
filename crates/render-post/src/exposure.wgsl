@@ -19,15 +19,16 @@ override BLACK_THRESHOLD: f32 = 0.005;
 override PERCENTILE: f32 = 0.575;
 override KEY_BIAS: f32 = 1.0;
 override ADAPTATION: u32 = 0u;
+// Pixels per side of one histogram workgroup's tile: a multiple of the 16x16 workgroup,
+// supplied by the dispatch so the two cannot disagree.
+override TILE: u32;
 fn finite_positive(v: f32) -> f32 {
     let b = bitcast<u32>(v);
     if (b & 0x80000000u) != 0u || (b & 0x7f800000u) == 0x7f800000u { return 0.0; }
     return v;
 }
-@compute @workgroup_size(8, 8)
-fn histogram(@builtin(global_invocation_id) id: vec3<u32>) {
-    if any(id.xy >= textureDimensions(source)) { return; }
-    let c = textureLoad(source, vec2<i32>(id.xy), 0).rgb;
+fn pixel_bin(input: vec3<f32>) -> u32 {
+    let c = hdr_input_rgb(input);
     let l = dot(vec3<f32>(finite_positive(c.r), finite_positive(c.g), finite_positive(c.b)), vec3<f32>(0.2126, 0.7152, 0.0722));
     if PERCENTILE_METER {
         var bin = 0u;
@@ -35,24 +36,35 @@ fn histogram(@builtin(global_invocation_id) id: vec3<u32>) {
             let t = clamp((log2(l) - LOG_MIN) / (LOG_MAX - LOG_MIN), 0.0, 1.0);
             bin = min(u32(t * 255.0 + 1.0), 255u);
         }
-        atomicAdd(&bins[bin], 1u);
-        return;
+        return bin;
     }
     let t = clamp((log2(max(l, exp2(LOG_MIN))) - LOG_MIN) / (LOG_MAX - LOG_MIN), 0.0, 1.0);
-    atomicAdd(&bins[min(u32(t * 256.0), 255u)], 1u);
+    return min(u32(t * 256.0), 255u);
 }
-fn measured_luminance(total: u32) -> f32 {
-    let rank = u32(f32(total) * PERCENTILE);
-    var cumulative = 0u;
-    var position = 0.0;
-    for (var i = 0u; i < 256u; i++) {
-        let count = atomicLoad(&bins[i]);
-        cumulative += count;
-        if cumulative > rank {
-            position = f32(i) + f32(cumulative - rank) / f32(count);
-            break;
+// Global atomics on 256 bins serialise whole frames of pixels that share a bin (sky, water).
+// Each workgroup counts its tile in workgroup memory and adds every non-zero bin once.
+var<workgroup> tile_bins: array<atomic<u32>, 256>;
+@compute @workgroup_size(16, 16)
+fn histogram(
+    @builtin(workgroup_id) group: vec3<u32>,
+    @builtin(local_invocation_id) local: vec3<u32>,
+    @builtin(local_invocation_index) index: u32,
+) {
+    let size = textureDimensions(source);
+    let origin = group.xy * TILE + local.xy;
+    for (var y = 0u; y < TILE; y += 16u) {
+        for (var x = 0u; x < TILE; x += 16u) {
+            let pixel = origin + vec2<u32>(x, y);
+            if all(pixel < size) {
+                atomicAdd(&tile_bins[pixel_bin(textureLoad(source, pixel, 0).rgb)], 1u);
+            }
         }
     }
+    workgroupBarrier();
+    let count = atomicLoad(&tile_bins[index]);
+    if count != 0u { atomicAdd(&bins[index], count); }
+}
+fn measured_luminance(position: f32) -> f32 {
     return exp2((position - 1.0) / 256.0 * (LOG_MAX - LOG_MIN) + LOG_MIN);
 }
 fn curve_exposure(l: f32) -> f32 {
@@ -60,8 +72,8 @@ fn curve_exposure(l: f32) -> f32 {
     let key = (1.03 - 2.0 / (2.0 + log(l + 1.0) / log(10.0))) * KEY_BIAS;
     return max(key / l, MIN_EXPOSURE);
 }
-fn percentile_step(total: u32) {
-    var l = measured_luminance(total);
+fn percentile_step(position: f32) {
+    var l = measured_luminance(position);
     if ADAPTATION == 1u {
         var previous = exposure.luminance;
         if exposure.luminance_initialized == 0u || frame.reset != 0u { previous = l; }
@@ -84,22 +96,49 @@ fn percentile_step(total: u32) {
     if FIXED_EXPOSURE >= 0.0 { exposure.value = FIXED_EXPOSURE; }
     exposure.initialized = 1u;
 }
-@compute @workgroup_size(1)
-fn reduce() {
-    var total = 0u;
-    for (var i = 0u; i < 256u; i++) { total += atomicLoad(&bins[i]); }
-    if PERCENTILE_METER { percentile_step(total); return; }
+var<workgroup> cumulative: array<u32, 256>;
+var<workgroup> trimmed: array<f32, 256>;
+var<workgroup> percentile_position: f32;
+// One invocation per bin. Counts are integers, so the parallel prefix sum equals a running
+// sum in any order; the trimmed-mean terms are floats and are summed by invocation zero in
+// bin order, so the exposure keeps the rounding of a serial sum.
+@compute @workgroup_size(256)
+fn reduce(@builtin(local_invocation_index) bin: u32) {
+    let count = atomicLoad(&bins[bin]);
+    cumulative[bin] = count;
+    workgroupBarrier();
+    for (var offset = 1u; offset < 256u; offset <<= 1u) {
+        var earlier = 0u;
+        if bin >= offset { earlier = cumulative[bin - offset]; }
+        workgroupBarrier();
+        cumulative[bin] += earlier;
+        workgroupBarrier();
+    }
+    let through = cumulative[bin];
+    let before = through - count;
+    let total = cumulative[255];
+    if PERCENTILE_METER {
+        // Strictly-greater cumulative selection: the one bin whose range holds the rank.
+        let rank = u32(f32(total) * PERCENTILE);
+        if before <= rank && through > rank {
+            percentile_position = f32(bin) + f32(through - rank) / f32(count);
+        }
+        workgroupBarrier();
+        if bin == 0u { percentile_step(percentile_position); }
+        return;
+    }
     let lo = f32(total) * LOW;
     let hi = f32(total) * HIGH;
-    var prefix = 0.0;
+    let prefix = f32(before);
+    trimmed[bin] = max(0.0, min(prefix + f32(count), hi) - max(prefix, lo));
+    workgroupBarrier();
+    if bin != 0u { return; }
     var weighted = 0.0;
     var retained = 0.0;
     for (var i = 0u; i < 256u; i++) {
-        let count = f32(atomicLoad(&bins[i]));
-        let weight = max(0.0, min(prefix + count, hi) - max(prefix, lo));
+        let weight = trimmed[i];
         weighted += weight * (LOG_MIN + (f32(i) + 0.5) * (LOG_MAX - LOG_MIN) / 256.0);
         retained += weight;
-        prefix += count;
     }
     exposure.luminance_initialized = 0u;
     let desired = clamp(KEY / exp2(weighted / max(retained, 0.000001)), MIN_EXPOSURE, MAX_EXPOSURE);

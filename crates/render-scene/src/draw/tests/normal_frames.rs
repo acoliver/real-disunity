@@ -367,3 +367,60 @@ fn sh9_diffuse_produces_the_same_radiance_for_mesh_terrain_and_cards() {
         }
     }
 }
+
+#[test]
+fn stock_reference_uses_the_authored_emission_channel_without_a_color() {
+    use worldrunner_render_plan::{SceneMaterialChannels, TextureChannel};
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let stock = concat!(
+        worldrunner_render_lighting::lighting_wgsl!(),
+        worldrunner_render_post::post_wgsl!(),
+        include_str!("fixtures/stock_lighting.wgsl"),
+        include_str!("../../shader/unshadowed.wgsl"),
+        include_str!("fixtures/stock_environment.wgsl"),
+    );
+    let material = SceneMaterial::new(SceneMaterialParts {
+        albedo: TextureHandle::from_raw(0),
+        normal: None,
+        roughness_metallic: None,
+        ambient_occlusion: None,
+        self_illumination: Some(TextureHandle::from_raw(1)),
+        roughness_micro: 500_000,
+        metalness_micro: 0,
+        alpha_mode: SceneAlphaMode::Opaque,
+        double_sided: true,
+    })
+    .unwrap()
+    .with_channels(SceneMaterialChannels {
+        self_illumination: TextureChannel::G,
+        ..SceneMaterialChannels::default()
+    })
+    .unwrap();
+    let scene = normal_scene([0, 255, 0, 0], None, &material);
+    let layouts =
+        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
+    let gpu = upload_scene(context.device(), context.submission(), &scene, &layouts).unwrap();
+    gpu.set_frame(
+        context.submission(),
+        FrameUniform {
+            background_far_plane_meters: 0.0,
+            sun_irradiance: Vec3::ZERO,
+            ambient_sky: Vec3::ZERO,
+            ambient_ground: Vec3::ZERO,
+            ..frame_from(pose())
+        },
+    );
+    let draw = |source| super::foliage::pass_color(&context, &gpu, &layouts, source, "fs_opaque");
+    let production = draw(crate::shader::ENVIRONMENT_WGSL);
+    let reference = draw(stock);
+    let center = (32 * TARGET as usize + 32) * 4;
+    assert!(
+        production[center] > 100,
+        "green selects the full emission mask"
+    );
+    assert_eq!(
+        &reference[center..center + 4],
+        &production[center..center + 4]
+    );
+}

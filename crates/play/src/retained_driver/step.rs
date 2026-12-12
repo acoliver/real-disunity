@@ -1,5 +1,8 @@
-use super::{CpuProfile, PlayError, PlayerRetainedDriver, RetainedHost, RetainedTick};
+use super::{
+    CpuProfile, FIRST_COVERAGE_TEXTURE, PlayError, PlayerRetainedDriver, RetainedHost, RetainedTick,
+};
 use crate::window_script::Turn;
+use worldrunner_disunity_runtime::{PrepareProfile, PresentationBase, PresentationExport};
 
 impl PlayerRetainedDriver {
     /// Advances the game one frame and brings the viewer's scene to the frame it shows, unless a
@@ -59,7 +62,38 @@ impl PlayerRetainedDriver {
             eprintln!("[gpu] report after frame {frame}");
             self.gpu.report().print(Some(&before));
         }
-        let check = shown?;
+        let (check, candidate) = shown?;
+        self.accepted_base = Some(candidate);
         self.capture(viewer, frame, check)
+    }
+
+    /// Exports this frame's presentation against the one the viewer last accepted, and names how
+    /// the host answered, for the `presentation=` field of the update's work counters. Under the
+    /// update phase timers it also returns the native account of the prepare for those counters.
+    pub(super) fn export_candidate(
+        &mut self,
+    ) -> Result<(PresentationBase, &'static str, Option<PrepareProfile>), PlayError> {
+        let _span = CpuProfile::span("presentation_export");
+        let base = self.accepted_base.as_ref();
+        let prepared = {
+            let _span = CpuProfile::span("presentation_prepare");
+            self.host
+                .prepare_presentation_from_base(self.size, FIRST_COVERAGE_TEXTURE, base)?
+        };
+        let profile = if self.update_phase_timers {
+            self.host.presentation_prepare_profile()?
+        } else {
+            None
+        };
+        let exported = {
+            let _span = CpuProfile::span("presentation_read");
+            self.host.read_prepared_presentation(prepared, base)?
+        };
+        let (base, disposition) = match exported {
+            PresentationExport::Same(base) => (base, "same"),
+            PresentationExport::Changed(base) => (base, "changed"),
+            PresentationExport::Full(base) => (base, "full"),
+        };
+        Ok((base, disposition, profile))
     }
 }

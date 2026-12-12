@@ -18,7 +18,7 @@ use crate::unity::state::RenderState;
 
 /// What a host asks to look at. The names are those its shaders give the draw's object-to-world
 /// matrix and the camera's view-projection matrix, which this crate does not know.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CameraProbe {
     /// The render textures whose camera renders are examined.
     pub targets: BTreeSet<TextureId>,

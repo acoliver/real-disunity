@@ -30,6 +30,7 @@ use worldrunner_render_plan::{
     RenderScene, SceneMaterial, SceneObject, SceneTransform, SceneValidationError,
 };
 
+use crate::foliage_bend::FoliageBend;
 use crate::pipeline::PipelineKey;
 pub(crate) use batch::InstanceBatch;
 pub(crate) use lookup::Ascending;
@@ -131,7 +132,7 @@ pub(crate) struct Instances {
     pub(crate) skin: skin::SkinTables,
     // Per-material tables; only `extend_resources` grows them. Cached placement bounds depend on them.
     pub wind_extents: Vec<glam::Vec3>,
-    pub curved_wind: Vec<Option<glam::Vec3>>,
+    pub curved_wind: Vec<Option<FoliageBend>>,
     pub impostor_extents: Vec<[f32; 3]>,
     pub fades: Vec<fade::Fade>,
     #[cfg(test)]
@@ -404,6 +405,10 @@ impl Instances {
             self.slots.len() - 1
         });
         self.slots[slot].location = Some((key, position));
+        self.batches
+            .get_mut(&key)
+            .expect("live batch")
+            .set_object_id(position, slot);
         if object.contour_id() != 0 {
             self.contour_members
                 .insert((key, position), object.contour_id());
@@ -531,6 +536,7 @@ impl Instances {
             let batch = self.batch_for(new_key);
             let position = batch.add(object, visible);
             batch.history.inherit_visible(position, previous);
+            batch.set_object_id(position, handle.slot);
             self.slots[handle.slot].location = Some((new_key, position));
             (new_key, position)
         };
@@ -585,14 +591,14 @@ fn impostor_extent(material: &SceneMaterial) -> [f32; 3] {
     })
 }
 
-fn wind_bounds(materials: &[SceneMaterial]) -> (Vec<glam::Vec3>, Vec<Option<glam::Vec3>>) {
+fn wind_bounds(materials: &[SceneMaterial]) -> (Vec<glam::Vec3>, Vec<Option<FoliageBend>>) {
     materials
         .iter()
         .map(|material| {
             let wind = material.features().and_then(|features| features.wind);
             (
                 wind.map_or(glam::Vec3::ZERO, crate::pipeline::features::wind_extent),
-                wind.and_then(crate::pipeline::features::foliage_origin),
+                wind.and_then(FoliageBend::of),
             )
         })
         .unzip()

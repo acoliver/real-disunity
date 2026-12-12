@@ -99,12 +99,11 @@ internal static class CanvasRaycastInputTests
         graphic.localScale = new Vector3(2, 3, 1);
         graphic.sizeDelta = new Vector2(80, 40);
         graphic.gameObject.AddComponent<CanvasRenderer>();
-        var scale = graphic.lossyScale.y;
         var size = graphic.rect.size;
         Canvas.ForceUpdateCanvases();
         Expect.Equal(size, graphic.rect.size, "projecting the camera canvas preserves the graphic's local rectangle");
-        Expect.Near(3, scale, "the graphic starts with its authored scale");
-        Expect.Near(scale, graphic.lossyScale.y, "canvas rendering must not rewrite the scale used by graphics rebuilding their meshes");
+        Expect.Equal(new Vector3(2, 3, 1), graphic.localScale, "canvas rendering does not rewrite the graphic's own scale");
+        Expect.Near(3 * root.lossyScale.y, graphic.lossyScale.y, "the graphic's world scale is its own scale on the drawn canvas plane");
     }
 
     private static void CameraCanvasPlane()

@@ -33,7 +33,7 @@ fn scene_emission_sample(input: VertexOutput) -> f32 {
     if (material.texture_flags & FLAG_SELF_ILLUMINATION) == 0u { return 0.0; }
     let footprint = scene_atlas_footprint(self_illumination_texture, input);
     if scene_packed_atlas(input) { return 0.0; }
-    return scene_atlas_sample(self_illumination_texture, input, footprint)[material.scalar_channels[3].x + 0];
+    return scene_atlas_sample(self_illumination_texture, input, footprint)[material.self_illumination_channel];
 }
 fn scene_auxiliary_samples(input: VertexOutput) -> vec2<f32> {
     let occlusion = scene_occlusion_sample(input);
@@ -208,10 +208,9 @@ fn scene_finish_shading(input: VertexOutput, material_surface: SceneObjectMateri
             sunlight_visibility(input.world_position, -normal));
     }
 
-    if (material.texture_flags & FLAG_SELF_ILLUMINATION) != 0u || scene_packed_atlas(input) {
-        // The mask is a single channel, so it carries intensity and not colour;
-        // the emitted hue can only come from the surface's own albedo.
-        colour += albedo_sample.rgb * emission;
+    let packed_emission = scene_packed_atlas(input);
+    if (material.texture_flags & (FLAG_SELF_ILLUMINATION | FLAG_EMISSION_COLOR)) != 0u || packed_emission {
+        colour += scene_emission_radiance(albedo_sample.rgb, emission, packed_emission);
     }
 
     // Emission is summed before exposure so that a glowing surface is scaled by
@@ -275,4 +274,26 @@ fn fs_masked(input: VertexOutput, @builtin(front_facing) front_facing: bool) -> 
     if !scene_alpha_covered(shaded.a,input) { discard; }
     return vec4<f32>(shaded.rgb,coverage_alpha);
     }
+}
+
+override SCENE_PREMULTIPLY_BLEND: bool = false;
+
+fn scene_blend_colour(input: VertexOutput, front_facing: bool, position: vec3<f32>, visible: bool) -> vec4<f32> {
+    // The stock lighting finish limits exposed RGB before it reaches the blend unit.
+    let shaded = shade(input, front_facing, position);
+    scene_apply_coverage(input);
+    let alpha = clamp(shaded.a * input.tint.a, 0.0, 1.0);
+    if !visible || alpha == 0.0 { discard; }
+    return vec4<f32>(shaded.rgb * select(1.0, alpha, SCENE_PREMULTIPLY_BLEND), alpha);
+}
+
+@fragment
+fn fs_blend(input: VertexOutput, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
+    return scene_blend_colour(input, front_facing, scene_relief_position(input), true);
+}
+
+@fragment
+fn fs_relief_blend(input: VertexOutput, @builtin(front_facing) front_facing: bool) -> SceneSurfaceOutput {
+    let depth = scene_relief_depth(input);
+    return SceneSurfaceOutput(scene_blend_colour(input, front_facing, depth.position, depth.visible), depth.value);
 }

@@ -65,6 +65,13 @@ impl World {
         !self.physics.step_poses.is_empty()
     }
 
+    /// True while a body is presented at an interpolated or extrapolated pose. Presented poses
+    /// then move with the clock without writing feed rows, so a frame prepared earlier is stale
+    /// after any advance.
+    pub fn presentation_interpolates(&self) -> bool {
+        self.has_step_poses()
+    }
+
     /// The world matrix carried along with the presentation pose of the nearest body at or
     /// above `object`. A script edit since the last step takes precedence over presentation.
     pub fn presented_matrix(&self, object: ObjectHandle) -> Result<Mat4, WorldError> {

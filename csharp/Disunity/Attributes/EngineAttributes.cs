@@ -25,6 +25,17 @@ namespace UnityEngine
         public readonly string tooltip = tooltip;
     }
 
+    /// <summary>Marks a string field to be edited over several lines; the engine has no inspector, so it only holds the count.</summary>
+    [AttributeUsage(AttributeTargets.Field, Inherited = true, AllowMultiple = false)]
+    public sealed class MultilineAttribute : PropertyAttribute
+    {
+        public readonly int lines;
+
+        public MultilineAttribute() => lines = 3;
+
+        public MultilineAttribute(int lines) => this.lines = lines;
+    }
+
     [AttributeUsage(AttributeTargets.Field, Inherited = true, AllowMultiple = true)]
     public sealed class TextAreaAttribute : PropertyAttribute
     {

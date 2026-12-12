@@ -1,3 +1,4 @@
+use super::Group;
 use std::collections::{BTreeMap, BTreeSet};
 
 use rustc_hash::FxHashSet;
@@ -19,7 +20,7 @@ use crate::{PresentationChanges, PresentationCursor, PresentationKind, Presentat
 pub(in crate::graphics) struct RetainedSnapshot {
     scene: SceneSections,
     resources: ResourceSections,
-    textures: BTreeMap<RenderTextureId, WorldRenderTexture>,
+    textures: super::SharedSection<BTreeMap<RenderTextureId, WorldRenderTexture>>,
     texture_revision: u64,
 }
 
@@ -30,7 +31,7 @@ impl Default for RetainedSnapshot {
 }
 
 impl RetainedSnapshot {
-    pub(in crate::graphics) const fn new() -> Self {
+    pub(in crate::graphics) fn new() -> Self {
         Self {
             scene: SceneSections {
                 cursor: PresentationCursor(0),
@@ -39,7 +40,7 @@ impl RetainedSnapshot {
                 renderers: None,
             },
             resources: ResourceSections::new(),
-            textures: BTreeMap::new(),
+            textures: super::SharedSection::new(BTreeMap::new()),
             texture_revision: 0,
         }
     }
@@ -68,18 +69,18 @@ impl RetainedSnapshot {
         if self.texture_revision == revision {
             return;
         }
-        self.textures
-            .retain(|id, _| world.render_texture(*id).is_ok());
+        let textures = self.textures.make_mut();
+        textures.retain(|id, _| world.render_texture(*id).is_ok());
         for (id, texture) in world.render_textures() {
-            if self
-                .textures
+            if textures
                 .get(&id)
                 .is_none_or(|old| old.generation != texture.generation)
             {
-                self.textures.insert(id, *texture);
+                textures.insert(id, *texture);
             }
         }
         self.texture_revision = revision;
+        world.graphics.snapshot_revisions.changed(Group::Textures);
         rebuilt(world, "textures");
     }
 }
@@ -95,7 +96,7 @@ struct SceneSections {
 #[derive(Clone)]
 struct SceneSection<K, V> {
     key: K,
-    value: V,
+    value: super::SharedSection<V>,
     poses: PoseDependencies,
 }
 
@@ -197,7 +198,7 @@ impl SceneSections {
         world: &mut World,
         work: &[OffscreenWork],
         changes: &[PresentationChange],
-    ) -> &Cameras {
+    ) -> &super::SharedSection<Cameras> {
         let rev = world.presentation_revisions();
         let key: BTreeMap<_, _> = camera_names(work)
             .filter_map(|handle| {
@@ -220,7 +221,12 @@ impl SceneSections {
             let value = camera_views(world, key.keys().copied(), |world, object| {
                 poses.add(world, object);
             });
-            self.cameras = Some(SceneSection { key, value, poses });
+            self.cameras = Some(SceneSection {
+                key,
+                value: value.into(),
+                poses,
+            });
+            world.graphics.snapshot_revisions.changed(Group::Cameras);
             rebuilt(world, "cameras");
         }
         &self
@@ -235,7 +241,7 @@ impl SceneSections {
         world: &mut World,
         has_camera: bool,
         changes: &[PresentationChange],
-    ) -> Result<&Vec<WorldLight>, WorldError> {
+    ) -> Result<&super::SharedSection<Vec<WorldLight>>, WorldError> {
         let rev = world.presentation_revisions();
         let key = LightKey {
             has_camera,
@@ -253,7 +259,12 @@ impl SceneSections {
             } else {
                 Vec::new()
             };
-            self.lights = Some(SceneSection { key, value, poses });
+            self.lights = Some(SceneSection {
+                key,
+                value: value.into(),
+                poses,
+            });
+            world.graphics.snapshot_revisions.changed(Group::Lights);
             rebuilt(world, "lights");
         }
         Ok(&self

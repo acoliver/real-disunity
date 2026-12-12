@@ -82,12 +82,17 @@ impl World {
             return Err(GraphicsError::NotCamera.into());
         };
         let Some(buffers) = buffers else {
-            self.graphics.camera_buffers.remove(&camera);
+            if self.graphics.camera_buffers.remove(&camera).is_some() {
+                *self.camera_selection_cache.borrow_mut() = None;
+                let owner = self.component(camera)?.object;
+                self.note_typed_presentation_event(owner, false, crate::ChangeKind::Camera);
+            }
             return Ok(());
         };
         for texture in buffers.colors().iter().chain(&buffers.depth()) {
             self.render_texture(*texture)?;
         }
+        let changed = self.graphics.camera_buffers.get(&camera) != Some(&buffers);
         settings.target_texture = None;
         self.set_component(camera, ComponentDesc::Camera(settings))?;
         // Entries of cameras that were retired go with the next set, so the table stays as small
@@ -103,6 +108,11 @@ impl World {
             self.graphics.camera_buffers.remove(&held);
         }
         self.graphics.camera_buffers.insert(camera, buffers);
+        if changed {
+            *self.camera_selection_cache.borrow_mut() = None;
+            let owner = self.component(camera)?.object;
+            self.note_typed_presentation_event(owner, false, crate::ChangeKind::Camera);
+        }
         Ok(())
     }
 

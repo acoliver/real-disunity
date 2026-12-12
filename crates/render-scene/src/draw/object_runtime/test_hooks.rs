@@ -18,7 +18,7 @@ impl SceneGpu {
             mask,
             keys: std::collections::BTreeSet::new(),
         };
-        self.record_selection(
+        self.record_selection::<false>(
             &mut sink,
             SelectionView {
                 cascade: None,
@@ -42,7 +42,7 @@ impl SceneGpu {
         let mut scratch = self.sink_scratch.take();
         let mut sink =
             PreparedSink::new(pass, &self.objects, context, &mut scratch).with_mask(mask);
-        let objects = self.record_selection(
+        let objects = self.record_stock_selection(
             &mut sink,
             SelectionView {
                 cascade: None,

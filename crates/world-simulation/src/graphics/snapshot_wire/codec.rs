@@ -293,3 +293,13 @@ macro_rules! wire_id {
 }
 
 pub(super) use {wire_id, wire_struct};
+
+impl<T: Wire> Wire for crate::graphics::SharedSection<T> {
+    fn write(&self, out: &mut Writer) -> Result<(), WireError> {
+        (**self).write(out)
+    }
+
+    fn read(input: &mut Reader<'_>) -> Result<Self, WireError> {
+        T::read(input).map(Into::into)
+    }
+}

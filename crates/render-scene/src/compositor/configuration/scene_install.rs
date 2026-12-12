@@ -11,6 +11,48 @@ pub struct SceneFrameConfiguration {
     pub environment: Option<EnvironmentBindings>,
 }
 
+pub(super) enum Replacement {
+    Retain,
+    Rebind(Option<EnvironmentBindings>),
+    NewScene(SceneFrameConfiguration),
+}
+
+impl Replacement {
+    pub(super) fn keeps_scene(&self) -> bool {
+        !matches!(self, Self::NewScene(_))
+    }
+
+    pub(super) fn budget(&self) -> Option<AllocationBudgetPolicy> {
+        match self {
+            Self::NewScene(scene) => Some(scene.budget),
+            _ => None,
+        }
+    }
+
+    pub(super) fn install(
+        self,
+        device: &wgpu::Device,
+        next: &mut FrameRenderer,
+        settings: &super::RendererConfiguration,
+    ) -> Result<(), PostError> {
+        let bindings = match self {
+            Self::Retain => return Ok(()),
+            Self::Rebind(bindings) => {
+                next.clear_environment(device);
+                if let Some(ssr) = settings.ssr.filter(|ssr| ssr.enabled) {
+                    next.set_reflection_composition(crate::ssr::composition(ssr.composition));
+                }
+                bindings
+            }
+            Self::NewScene(scene) => scene.environment,
+        };
+        if let Some(bindings) = bindings {
+            bindings.install(device, next)?;
+        }
+        Ok(())
+    }
+}
+
 pub struct EnvironmentBindings {
     pub maps: crate::sky::preparation::PreparedEnvironmentMaps,
     pub consumers: SceneEnvironmentConsumers,
@@ -29,7 +71,7 @@ impl EnvironmentBindings {
 }
 
 pub(super) struct FrameContinuity {
-    plan_cache: Arc<parking_lot::RwLock<crate::compositor::stock_plan::PlanCache>>,
+    plan_cache: parking_lot::RwLock<crate::compositor::stock_plan::PlanCache>,
     post_time: Arc<crossbeam_utils::atomic::AtomicCell<f32>>,
     exposure_reset: Arc<crossbeam_utils::atomic::AtomicCell<bool>>,
     elapsed: f32,
@@ -44,7 +86,7 @@ pub(super) struct FrameContinuity {
 impl FrameContinuity {
     pub(super) fn from_renderer(previous: &FrameRenderer) -> Self {
         Self {
-            plan_cache: previous.plan_cache.clone(),
+            plan_cache: parking_lot::RwLock::new(previous.plan_cache.read().next_generation()),
             post_time: previous.post_time.clone(),
             exposure_reset: previous.exposure_reset.clone(),
             elapsed: previous.elapsed_seconds,

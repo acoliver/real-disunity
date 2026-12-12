@@ -29,6 +29,7 @@ const ABI_SOURCES: &[&str] = &[
     "src/hierarchy.rs",
     "src/callbacks.rs",
     "src/input.rs",
+    "src/input_text.rs",
     "src/input_axes.rs",
     "src/physics.rs",
     "src/physics_materials.rs",
@@ -57,6 +58,7 @@ const ABI_SOURCES: &[&str] = &[
     "src/shadow_gather.rs",
     "src/presentation_ui.rs",
     "src/presentation_lights.rs",
+    "src/presentation_profile.rs",
 ];
 
 fn main() {

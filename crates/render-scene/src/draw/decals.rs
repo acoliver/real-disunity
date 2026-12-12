@@ -3,8 +3,11 @@ use super::{
     visibility::{Bounds, Frustum},
 };
 use glam::{Mat4, Vec3};
+use std::sync::Arc;
 use worldrunner_render_gpu::submission::SubmissionAuthority;
-use worldrunner_render_plan::{RenderScene, SceneDecal, SceneDecalAxis, SceneDecalWriteMask};
+use worldrunner_render_plan::{
+    RenderScene, SceneAlphaMode, SceneDecal, SceneDecalAxis, SceneDecalWriteMask,
+};
 
 mod channels;
 mod coverage;
@@ -25,16 +28,32 @@ struct Entry {
     bounds: Bounds,
     surface: [f32; 3],
 }
+/// The stock group's exact inputs. The frame and storage buffers are fixed by slot.
+#[derive(Clone, Debug)]
+pub(super) struct FrameBinding {
+    pub group: wgpu::BindGroup,
+    pub slot: usize,
+    palette: Arc<Palette>,
+}
+
 #[derive(Debug)]
 struct Palette {
     materials: Vec<u32>,
-    group: wgpu::BindGroup,
-}
-#[derive(Debug)]
-struct PaletteArrays {
-    materials: Vec<u32>,
     views: Vec<wgpu::TextureView>,
+    sampler: wgpu::Sampler,
 }
+
+impl Palette {
+    fn empty(device: &wgpu::Device) -> Self {
+        let view = array_view(&empty_texture(device));
+        Self {
+            materials: Vec::new(),
+            views: vec![view; 3 + extra_bindings(&device.limits()).count()],
+            sampler: decal_sampler(device),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct Decals {
     scene: RenderScene,
@@ -42,12 +61,12 @@ pub(super) struct Decals {
     device: wgpu::Device,
     authority: SubmissionAuthority,
     layout: wgpu::BindGroupLayout,
-    palettes: parking_lot::RwLock<Vec<Palette>>,
+    bindings: parking_lot::RwLock<Vec<FrameBinding>>,
     /// Every distinct material any placement names, ascending. The palette holds all of them, so
     /// a camera move that changes which decals are visible never changes the palette.
     materials: Vec<u32>,
     /// The channel arrays built for `materials`, shared by every frame slot's bind group.
-    arrays: parking_lot::RwLock<Option<PaletteArrays>>,
+    palette: parking_lot::RwLock<Arc<Palette>>,
     channels: [ChannelPlan; 3],
     pub buffers: Vec<wgpu::Buffer>,
     /// The previous-frame block of each frame slot, bound beside the frame uniform.
@@ -63,6 +82,7 @@ struct FrameBuffers<'a> {
     decals: &'a wgpu::Buffer,
     previous: &'a wgpu::Buffer,
     local_lights: &'a wgpu::Buffer,
+    histogram: Option<&'a wgpu::Buffer>,
 }
 
 /// Checks only referenced decal materials and borrowed texture descriptors/mip ranges.
@@ -104,9 +124,11 @@ fn validate_material(material: &worldrunner_render_plan::SceneMaterial) -> Resul
     if material.features().is_some()
         || material.impostor().is_some()
         || material.self_illumination().is_some()
+        || material.emission_color().is_some()
         || material.ambient_occlusion().is_some()
         || material.terrain_contact().is_some()
         || material.translucency_micro() != 0
+        || matches!(material.alpha_mode(), SceneAlphaMode::Blend(_))
     {
         return Err(crate::frame::FrameError::UnsupportedEffect(
             "unsupported decal material effect",
@@ -130,22 +152,30 @@ impl Decals {
             .iter()
             .map(|_| super::local_lights::buffer(device))
             .collect();
-        let palettes = slots
+        let palette = Arc::new(Palette::empty(device));
+        let bindings = slots
             .iter()
             .zip(buffers.iter().zip(&previous).zip(&local_lights))
-            .map(|((frame, _), ((decals, previous), local_lights))| Palette {
-                materials: Vec::new(),
-                group: empty_group_with(
-                    device,
-                    layout,
-                    FrameBuffers {
-                        frame,
-                        decals,
-                        previous,
-                        local_lights,
-                    },
-                ),
-            })
+            .enumerate()
+            .map(
+                |(slot, ((frame, _), ((decals, previous), local_lights)))| FrameBinding {
+                    slot,
+                    palette: palette.clone(),
+                    group: group_with(
+                        device,
+                        layout,
+                        FrameBuffers {
+                            frame,
+                            decals,
+                            previous,
+                            local_lights,
+                            histogram: None,
+                        },
+                        &palette.views,
+                        &palette.sampler,
+                    ),
+                },
+            )
             .collect();
         let mut decals = Self {
             scene: prepared.scene.clone(),
@@ -153,9 +183,9 @@ impl Decals {
             device: device.clone(),
             authority: authority.clone(),
             layout: layout.clone(),
-            palettes: parking_lot::RwLock::new(palettes),
+            bindings: parking_lot::RwLock::new(bindings),
             materials: Vec::new(),
-            arrays: parking_lot::RwLock::new(None),
+            palette: parking_lot::RwLock::new(palette),
             channels: Default::default(),
             buffers,
             previous,
@@ -224,8 +254,13 @@ impl Decals {
         &self.local_lights[self.slot]
     }
 
+    #[cfg(test)]
     pub fn group(&self) -> wgpu::BindGroup {
-        self.palettes.read()[self.slot].group.clone()
+        self.binding().group
+    }
+
+    pub fn binding(&self) -> FrameBinding {
+        self.bindings.read()[self.slot].clone()
     }
 
     pub fn prepare(&self, frame: &crate::frame::FrameUniform, buffer: &wgpu::Buffer) -> Vec<u8> {
@@ -234,38 +269,44 @@ impl Decals {
             frame.selection_view_projection(),
             frame.camera_position,
         );
-        let mut palettes = self.palettes.write();
-        let palette = &mut palettes[self.slot];
-        if palette.materials != self.materials {
-            let mut arrays = self.arrays.write();
-            if arrays
-                .as_ref()
-                .is_none_or(|arrays| arrays.materials != self.materials)
-            {
-                *arrays = Some(PaletteArrays {
+        let mut bindings = self.bindings.write();
+        let binding = &mut bindings[self.slot];
+        if binding.palette.materials != self.materials {
+            let mut palette = self.palette.write();
+            if palette.materials != self.materials {
+                *palette = Arc::new(Palette {
                     materials: self.materials.clone(),
                     views: self.palette_views(),
+                    sampler: decal_sampler(&self.device),
                 });
             }
-            palette.group = group_with(
-                &self.device,
-                &self.layout,
-                FrameBuffers {
-                    frame: buffer,
-                    decals: &self.buffers[self.slot],
-                    previous: &self.previous[self.slot],
-                    local_lights: self.light_buffer(),
-                },
-                &arrays.as_ref().expect("palette arrays").views,
-                &self
-                    .device
-                    .create_sampler(&crate::upload::material_sampler_descriptor(
-                        worldrunner_render_plan::TextureAnisotropy::default(),
-                    )),
-            );
-            palette.materials.clone_from(&self.materials);
+            binding.palette = palette.clone();
+            binding.group = self.frame_group(&self.layout, binding, buffer, None);
         }
         self.bytes(&selected)
+    }
+
+    pub(super) fn frame_group(
+        &self,
+        layout: &wgpu::BindGroupLayout,
+        binding: &FrameBinding,
+        frame: &wgpu::Buffer,
+        histogram: Option<&wgpu::Buffer>,
+    ) -> wgpu::BindGroup {
+        let slot = binding.slot;
+        group_with(
+            &self.device,
+            layout,
+            FrameBuffers {
+                frame,
+                decals: &self.buffers[slot],
+                previous: &self.previous[slot],
+                local_lights: &self.local_lights[slot],
+                histogram,
+            },
+            &binding.palette.views,
+            &binding.palette.sampler,
+        )
     }
 
     fn palette_views(&self) -> Vec<wgpu::TextureView> {
@@ -497,6 +538,7 @@ pub(crate) fn empty_group_with_lights(
             decals: &empty_buffer(device),
             previous: &previous_buffer(device),
             local_lights: zero_lights,
+            histogram: None,
         },
     )
 }
@@ -505,18 +547,16 @@ fn empty_group_with(
     layout: &wgpu::BindGroupLayout,
     buffers: FrameBuffers<'_>,
 ) -> wgpu::BindGroup {
-    let view = array_view(&empty_texture(device));
-    let views = vec![view; 3 + extra_bindings(&device.limits()).count()];
-    group_with(
-        device,
-        layout,
-        buffers,
-        &views,
-        &device.create_sampler(&crate::upload::material_sampler_descriptor(
-            worldrunner_render_plan::TextureAnisotropy::default(),
-        )),
-    )
+    let palette = Palette::empty(device);
+    group_with(device, layout, buffers, &palette.views, &palette.sampler)
 }
+
+fn decal_sampler(device: &wgpu::Device) -> wgpu::Sampler {
+    device.create_sampler(&crate::upload::material_sampler_descriptor(
+        worldrunner_render_plan::TextureAnisotropy::default(),
+    ))
+}
+
 fn group_with(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
@@ -546,6 +586,12 @@ fn group_with(
         binding: super::local_lights::BINDING,
         resource: buffers.local_lights.as_entire_binding(),
     });
+    if let Some(histogram) = buffers.histogram {
+        entries.push(wgpu::BindGroupEntry {
+            binding: super::local_light_diagnostics::HISTOGRAM_BINDING,
+            resource: histogram.as_entire_binding(),
+        });
+    }
     let limits = device.limits();
     let bindings = [2, 4, 5]
         .into_iter()

@@ -1,9 +1,18 @@
 //! Reads one presented frame back from the GPU, tightly packed and top row first.
 use super::{ViewerError, Viewport};
+use worldrunner_render_gpu::submission::Submitted;
 use worldrunner_render_post::{FrameConfig, contracts::AsyncReadback};
 use worldrunner_render_scene::offscreen::RgbaImage;
 
 pub(super) const CAPTURE_READBACK_REQUEST_BYTES: u64 = 256 * 1024 * 1024;
+
+pub(super) struct FirstDrawable {
+    pub(super) generation: u64,
+    pub(super) frame: u64,
+    pub(super) submitted: Submitted,
+    pub(super) capture: Capture,
+    pub(super) mapping_started: bool,
+}
 
 pub(super) struct Capture {
     readback: worldrunner_render_post::Readback,
@@ -23,8 +32,18 @@ impl Capture {
         device: &wgpu::Device,
         shape: super::execution::OutputShape,
     ) -> Result<Self, ViewerError> {
-        if !shape.usage.contains(wgpu::TextureUsages::COPY_SRC) {
-            return Err(ViewerError::UnsupportedScene("surface capture copies"));
+        if !shape.usage.contains(wgpu::TextureUsages::COPY_SRC)
+            || !matches!(
+                shape.format,
+                wgpu::TextureFormat::Rgba8Unorm
+                    | wgpu::TextureFormat::Rgba8UnormSrgb
+                    | wgpu::TextureFormat::Bgra8Unorm
+                    | wgpu::TextureFormat::Bgra8UnormSrgb
+            )
+        {
+            return Err(ViewerError::UnsupportedScene(
+                "surface capture requires copyable RGBA8 or BGRA8 output",
+            ));
         }
         let viewport = Viewport {
             width: shape.size[0],

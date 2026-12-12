@@ -39,9 +39,11 @@ pub mod graphics_properties;
 pub mod graphics_readback;
 pub mod graphics_renderer_lists;
 pub mod graphics_snapshot;
+mod graphics_snapshot_delivery;
 pub mod hierarchy;
 pub mod input;
 pub mod input_axes;
+pub mod input_text;
 pub mod light;
 pub mod mesh_channels;
 pub mod mesh_renderer;
@@ -57,7 +59,9 @@ pub mod physics_materials;
 #[cfg(test)]
 mod physics_tests;
 pub mod presentation;
+mod presentation_decide;
 pub mod presentation_lights;
+pub mod presentation_profile;
 #[cfg(test)]
 mod presentation_revisions_tests;
 pub mod presentation_ui;
@@ -69,6 +73,8 @@ pub mod shadows;
 pub mod sorting_group;
 pub mod sprites;
 mod store;
+#[cfg(test)]
+mod text_input_tests;
 pub mod text_style;
 #[cfg(test)]
 mod texture_tests;

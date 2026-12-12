@@ -227,13 +227,18 @@ fn setup(context: &GpuContext, config: FrameConfig) -> (Ssr, wgpu::Texture) {
         view_formats: &[],
     });
     let feature = ReflectionFeature {
+        before_alpha: false,
         water: None,
         ssr: &ssr,
         frame: frame(),
         groups: Vec::new(),
         color: AttachmentView::new(ResourceRef::new("scene color"), &ssr.material).unwrap(),
     };
-    let declaration = feature.schedule(&mut Vec::new(), &mut Vec::new()).unwrap();
+    let opaque = PassDeclaration::new(PassSlot::Opaque);
+    let entry = opaque.entry();
+    let declaration = feature
+        .schedule(&mut vec![opaque], &mut Vec::new(), entry)
+        .unwrap();
     let resolve = declaration
         .passes
         .iter()

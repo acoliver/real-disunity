@@ -17,6 +17,12 @@ pub(crate) struct Session {
     pub native: World,
     pub presentation:
         Option<worldrunner_world_simulation::presentation::extraction::WorldRenderPlan>,
+    pub prepared_stamp: Option<crate::presentation::PreparedStamp>,
+    /// How the last prepare against a base went, kept only while the update is profiled.
+    pub prepare_profile: Option<crate::presentation_profile::DisunityPrepareProfile>,
+    /// How many times a prepare extracted the whole frame, for tests of the partial paths.
+    #[cfg(test)]
+    pub full_extractions: u64,
     pub ui_presentation:
         Option<std::sync::Arc<worldrunner_world_simulation::ui::presentation::UiPresentation>>,
     pub physics_materials:
@@ -43,7 +49,7 @@ pub(crate) struct Session {
     /// call takes as its draw's own block.
     pub draw_block: worldrunner_world_simulation::graphics::ShaderProperties,
     /// The encoded graphics snapshot a size query took and no copy has handed out yet.
-    pub graphics_snapshot: Option<Vec<u8>>,
+    pub graphics_snapshot: crate::graphics_snapshot_delivery::SnapshotDelivery,
     /// The host's GPU flush callback and whether it is running.
     pub gpu_flush: Option<crate::gpu_flush::GpuFlushHook>,
     pub flushing: bool,
@@ -142,6 +148,10 @@ pub(crate) fn create_world(store: &mut Store) -> Result<u64, AllocationError> {
         session: Session {
             native,
             presentation: None,
+            prepared_stamp: None,
+            prepare_profile: None,
+            #[cfg(test)]
+            full_extractions: 0,
             ui_presentation: None,
             physics_materials: BTreeMap::new(),
             fonts: worldrunner_world_simulation::ui::FontBook::new(Default::default())
@@ -160,7 +170,7 @@ pub(crate) fn create_world(store: &mut Store) -> Result<u64, AllocationError> {
             rect_size_snapshot: Vec::new(),
             pending_commands: Vec::new(),
             draw_block: Default::default(),
-            graphics_snapshot: None,
+            graphics_snapshot: Default::default(),
             gpu_flush: store.default_gpu_flush,
             flushing: false,
             last_error: None,

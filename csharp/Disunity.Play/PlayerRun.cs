@@ -53,6 +53,11 @@ internal static class PlayerRun
         PlayerCommandLine.Install(commandLine);
         Log($"command line: {string.Join(' ', commandLine)}");
         DisunityHost.ConfigurePlayer(Environment(data, request));
+        if (request.TryGetProperty("fixed_realtime", out var fixedRealtime) && fixedRealtime.GetBoolean())
+            Time.UseEngineRealtime();
+        if (request.TryGetProperty("lifecycle_trace", out var trace))
+            DisunityHost.ConfigureLifecycleTrace(trace.GetProperty("filter").GetString(), trace.GetProperty("max_rows").GetInt32());
+        Seed(request);
         ApplyQuality(request);
         if (PlayerProjectGraphics.Apply(request) is { } graphics) Log(graphics);
         // The player runs without a window; it reports the renderer's guaranteed limits and the formats it draws into,
@@ -95,6 +100,14 @@ internal static class PlayerRun
     }
 
     /// <summary>The request's <c>callback_cache</c>: where rewritten game assemblies are kept, or null for none.</summary>
+    /// <summary>Seeds <see cref="UnityEngine.Random"/> from the request's <c>seed</c>, when it names
+    /// one, before the startup hooks and the scene run, so two runs of one seed draw the same values.
+    /// A request without one leaves the generator as it seeded itself.</summary>
+    internal static void Seed(JsonElement request)
+    {
+        if (request.TryGetProperty("seed", out var seed)) UnityEngine.Random.InitState(seed.GetInt32());
+    }
+
     private static string? CallbackCache(JsonElement request) =>
         request.TryGetProperty("callback_cache", out var directory) ? directory.GetString() : null;
 

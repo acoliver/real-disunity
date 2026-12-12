@@ -42,17 +42,25 @@ pub use append::PreparedAppend;
 pub use append::PreparedMeshReplacement;
 pub use append::PreparedTextureReplacement;
 pub use append::ResourceBase;
+mod blend_summary;
 mod caster_edits;
 mod celestial;
 mod compaction;
 mod contact;
 mod contours;
 pub(crate) mod decals;
+pub(crate) mod local_light_diagnostics;
 pub(crate) mod local_lights;
 pub(crate) use contours::ContourDraw;
 pub use decals::validate_decal_materials;
 pub(crate) use lent_meshes::LentLevel;
 pub(crate) use lent_meshes::LentMesh;
+pub use local_light_diagnostics::{
+    LOCAL_LIGHT_HISTOGRAM_BINS, LocalLightCapture, LocalLightDiagnostics,
+    LocalLightDiagnosticsError, LocalLightHistogram, LocalLightHistogramSummary,
+    PendingLocalLightDiagnostics,
+};
+pub use local_lights::LocalLightFrameStatistics;
 mod descriptors;
 pub use descriptors::validate_object_placement;
 mod dynamic;
@@ -177,6 +185,15 @@ pub enum DrawError {
     SkinPalette {
         /// Entries the palettes of every pose need.
         entries: u64,
+    },
+    /// A replacement mesh has a material slot outside the resident table.
+    #[error("mesh {mesh} does not fit the resident material table: {source}")]
+    MeshMaterialReference {
+        /// Table index of the mesh.
+        mesh: usize,
+        /// The out-of-range material handle.
+        #[source]
+        source: worldrunner_render_plan::SceneValidationError,
     },
     /// A mesh's skin references do not fit the resident skeleton and pose tables.
     #[error("mesh {mesh} does not fit the resident skin tables: {source}")]
@@ -329,9 +346,10 @@ pub struct SceneGpu {
     frame_buffer: Buffer,
     frame_group: BindGroup,
     local_lights: local_lights::PackedLights,
+    light_capture: std::sync::Weak<local_light_diagnostics::Capture>,
     frame_slots: Vec<(Buffer, BindGroup)>,
     /// The committed frame group and the frame slot whose uniform it binds.
-    committed_frame_group: std::sync::Arc<parking_lot::RwLock<(BindGroup, usize)>>,
+    committed_frame_group: std::sync::Arc<parking_lot::RwLock<decals::FrameBinding>>,
     /// What the program runtime draws objects with: the resources each material lends, and the
     /// sets and pipelines prepared from them.
     objects: crate::object::prepared::PreparedObjects,
@@ -347,12 +365,14 @@ pub struct SceneGpu {
         Option<(
             worldrunner_render_gpu::submission::Publications,
             FrameUniform,
+            decals::FrameBinding,
         )>,
     >,
     views: [selection_reuse::View; 5],
     caster_fits: selection_reuse::CasterFits,
     /// The pairs the batches draw, until a placement or table changes.
     drawn_pair_memo: parking_lot::RwLock<object_runtime::DrawnPairs>,
+    blend_summary: blend_summary::BlendSummary,
     /// What the recording sinks of the scene's passes fill: each recording takes one for itself
     /// and returns it, so a pass reuses the storage an earlier pass grew.
     sink_scratch: object_runtime::ScratchPool,
@@ -464,6 +484,7 @@ impl SceneGpu {
             effect_statistics: std::sync::Arc::default(),
             resource_counters: statistics::ResourceCounters::new(&prepared),
             decal_counts: std::sync::Arc::default(),
+            committed_frame_group: std::sync::Arc::new(parking_lot::RwLock::new(decals.binding())),
             decals,
             celestial: celestial::upload(device, scene, pipelines, &meshes),
             sky: crate::sky::Sky::upload(device, scene, pipelines, &views, &placeholder_view)?,
@@ -473,14 +494,11 @@ impl SceneGpu {
             ssao: scene.effects().and_then(|effects| effects.ssao()).copied(),
             water: water_bodies(scene),
             water_inputs: crate::water::surface::inputs(scene, &views),
-            committed_frame_group: std::sync::Arc::new(parking_lot::RwLock::new((
-                frame_slots[0].1.clone(),
-                0,
-            ))),
             frame_buffer: frame_slots[0].0.clone(),
             frame_group: frame_slots[0].1.clone(),
             frame_slots,
             local_lights: local_lights::PackedLights::new(prepared.scene.local_lights()),
+            light_capture: std::sync::Weak::new(),
             objects,
             arena,
             meshes,
@@ -494,6 +512,7 @@ impl SceneGpu {
             views: Default::default(),
             caster_fits: selection_reuse::CasterFits::default(),
             drawn_pair_memo: parking_lot::RwLock::default(),
+            blend_summary: blend_summary::BlendSummary::default(),
             sink_scratch: object_runtime::ScratchPool::default(),
             placement_rows: parking_lot::RwLock::default(),
             tasks: std::sync::Arc::clone(authority.tasks()),
@@ -524,7 +543,7 @@ impl SceneGpu {
         self.decal_counts
             .store([decals::selected_count(&bytes), self.decals.count()]);
         self.frame.store(Some(frame));
-        *self.committed_frame_group.write() = (self.decals.group(), self.decals.slot);
+        *self.committed_frame_group.write() = self.decals.binding();
         *self.drawing_frame.write() = None;
         self.local_lights
             .write(writer, self.decals.slot, self.decals.light_buffer());
@@ -604,7 +623,7 @@ impl SceneGpu {
         self.drawing_frame
             .read()
             .as_ref()
-            .and_then(|(owner, frame)| {
+            .and_then(|(owner, frame, _)| {
                 worldrunner_render_gpu::submission::Publications::current()
                     .filter(|current| current.same_transaction(owner))
                     .map(|_| *frame)
@@ -644,12 +663,20 @@ impl SceneGpu {
         }
         let frame = self.drawing_uniform();
         let selected = self.selected_pipelines(pipelines, &frame);
-        let pipelines = &selected;
         let frame_group = self.drawing_frame_group();
-        let drawn = self.draw_objects_prepared(pass, &frame_group, pipelines.object_context());
-        let (terrain, terrain_bound) = self.draw_terrain_runtime(pass, pipelines, shadow);
+        let diagnostic = (route == Route::Forward)
+            .then(|| self.instrument_forward(&selected))
+            .flatten();
+        let diagnostic_group = diagnostic.as_ref().map(|lit| self.forward_frame_group(lit));
+        let lit = diagnostic.as_ref().unwrap_or(&selected);
+        let drawn = self.draw_objects_prepared(
+            pass,
+            diagnostic_group.as_ref().unwrap_or(&frame_group),
+            lit.object_context(),
+        );
+        let (terrain, terrain_bound) = self.draw_terrain_runtime(pass, lit, shadow);
         let sky_count = if route == Route::Forward {
-            self.draw_forward_tail(pass, &frame_group, pipelines)
+            self.draw_forward_tail(pass, &frame_group, &selected)
         } else {
             DrawCount::default()
         };
@@ -659,8 +686,8 @@ impl SceneGpu {
             sky: sky_count,
             shadows: ReceiverBindings::new(shadow.is_some(), terrain_bound && shadow.is_some()),
             ssao: ReceiverBindings::new(
-                pipelines.has_ao_receiver(),
-                terrain_bound && pipelines.has_ao_receiver(),
+                lit.has_ao_receiver(),
+                terrain_bound && lit.has_ao_receiver(),
             ),
         }
     }

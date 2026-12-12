@@ -69,6 +69,16 @@ pub(super) fn allocations(settings: &RendererConfiguration, set: &mut Allocation
             crate::water::allocations(water, set);
         }
     }
+    if settings.needs_before_alpha_depth() {
+        let [w, h] = settings.frame.size;
+        set.texture(
+            "reflection depth before mesh alpha",
+            [w, h, 1],
+            wgpu::TextureFormat::R32Float,
+            [1, 1],
+            3,
+        );
+    }
     if settings.ui_depth {
         set.buffer("annotation depth reconstruction", 80, 3);
     }

@@ -31,7 +31,6 @@ use crate::plan_differences::shader_difference_lines;
 use crate::player_meshes::PlayerMeshes;
 use crate::prepare::FIRST_TEXTURE;
 use crate::prepare::bridge_config;
-use crate::prepare::dotnet;
 use crate::prepare::run;
 use crate::prepare::target;
 use crate::prepare::write;
@@ -69,7 +68,52 @@ pub struct PlayerLaunch<'a> {
     pub stand_ins: StandInLook,
     pub report_each_frame: bool,
     pub update_phase_timers: bool,
+    pub lifecycle_trace: Option<&'a str>,
     pub read_targets: &'a [TargetRead],
+    /// The seed `UnityEngine.Random` starts from, before any of the player's code runs; without
+    /// one the generator seeds itself as it does in an unseeded run.
+    pub seed: Option<i32>,
+}
+
+/// Selects the clock that matches the driver's existing fixed-step scheduler before player startup.
+pub(crate) fn per_run_request(
+    request_path: &Path,
+    fixed: bool,
+) -> Result<Option<tempfile::NamedTempFile>, PlayError> {
+    if request_path
+        .extension()
+        .is_none_or(|extension| extension != "json")
+    {
+        return Ok(None);
+    }
+    let bytes = std::fs::read(request_path)
+        .map_err(|error| PlayError::Io(request_path.to_owned(), error))?;
+    let mut request: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|error| PlayError::Invalid(format!("player request is invalid: {error}")))?;
+    let object = request
+        .as_object_mut()
+        .ok_or_else(|| PlayError::Invalid("player request must be an object".into()))?;
+    if !object.contains_key("player") {
+        return Ok(None);
+    }
+    if fixed {
+        object.insert("fixed_realtime".into(), serde_json::Value::Bool(true));
+    } else {
+        match object.get("fixed_realtime") {
+            None | Some(serde_json::Value::Bool(false)) => return Ok(None),
+            Some(_) => {
+                object.remove("fixed_realtime");
+            }
+        }
+    }
+    let bytes = serde_json::to_vec(&request).map_err(|error| {
+        PlayError::Invalid(format!("player request cannot be encoded: {error}"))
+    })?;
+    let mut run_request = tempfile::NamedTempFile::new()
+        .map_err(|error| PlayError::Io(request_path.to_owned(), error))?;
+    std::io::Write::write_all(&mut run_request, &bytes)
+        .map_err(|error| PlayError::Io(run_request.path().to_owned(), error))?;
+    Ok(Some(run_request))
 }
 
 /// Writes the script layouts of the player in `data` (its `<Game>_Data` directory), plans
@@ -220,12 +264,12 @@ fn script_layouts(
 ) -> Result<(String, ScriptLayouts), PlayError> {
     let tool = output.join("layouts-tool");
     crate::startup::measure("layout_build", || {
-        dotnet(&[
-            root.join("csharp/Disunity.Layouts/Disunity.Layouts.csproj")
-                .as_os_str(),
-            "-o".as_ref(),
-            tool.as_os_str(),
-        ])
+        crate::prepare::dotnet_project(
+            root,
+            "csharp/Disunity.Layouts/Disunity.Layouts.csproj",
+            &tool,
+            "Disunity.Layouts.dll",
+        )
     })?;
     let layouts_path = output.join("layouts.json");
     crate::startup::measure("layout_run", || run_layouts(&tool, data, &layouts_path))
@@ -412,8 +456,14 @@ fn request_body(
         "shadow_sampling": true,
         "reversed_z_buffer": true,
     });
+    if let Some(filter) = launch.lifecycle_trace {
+        body["lifecycle_trace"] = serde_json::json!({"filter": filter, "max_rows": 512});
+    }
     if let Some(screen) = screen {
         body["screen"] = serde_json::json!(screen);
+    }
+    if let Some(seed) = launch.seed {
+        body["seed"] = serde_json::json!(seed);
     }
     if !plugins.is_empty() {
         body["plugins"] = serde_json::json!(plugins);
@@ -487,7 +537,11 @@ pub fn run_player(prepared: &PreparedPlayer, frames: u64, dt: Duration) -> Resul
     // Installed before the scene loads: a script may read a compute buffer back while it does.
     gpu.install(&mut host, false)?;
     gpu.set_screen(prepared.screen);
-    host.run_slice(&prepared.request)?;
+    let request = per_run_request(&prepared.request, true)?;
+    let request_path = request
+        .as_ref()
+        .map_or(prepared.request.as_path(), tempfile::NamedTempFile::path);
+    host.run_slice(request_path)?;
     let nanos = u64::try_from(dt.as_nanos())
         .map_err(|_| PlayError::Invalid("the frame delta is too long".into()))?;
     let mut result = Ok(());
@@ -572,6 +626,58 @@ fn present_meshes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ordinary_request_with_no_override_or_false_reuses_the_original_file() {
+        let directory = tempfile::tempdir().unwrap();
+        for body in [
+            r#"{"player":"synthetic"}"#,
+            r#"{"player":"synthetic","fixed_realtime":false}"#,
+        ] {
+            let request = directory.path().join("request.json");
+            std::fs::write(&request, body).unwrap();
+            let original = std::fs::read(&request).unwrap();
+
+            assert!(per_run_request(&request, false).unwrap().is_none());
+            assert_eq!(std::fs::read(&request).unwrap(), original);
+        }
+    }
+
+    #[test]
+    fn fixed_override_is_isolated_and_ordinary_removal_of_true_or_invalid_is_isolated() {
+        let directory = tempfile::tempdir().unwrap();
+        let request = directory.path().join("request.json");
+        let original = br#"{"player":"synthetic","fixed_realtime":false}"#;
+        std::fs::write(&request, original).unwrap();
+
+        let fixed = per_run_request(&request, true).unwrap().unwrap();
+        let fixed_path = fixed.path().to_owned();
+        let fixed_body: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&fixed_path).unwrap()).unwrap();
+        assert_ne!(fixed_path.parent(), request.parent());
+        assert_eq!(fixed_body["fixed_realtime"], true);
+        assert_eq!(std::fs::read(&request).unwrap(), original);
+
+        std::fs::write(&request, br#"{"player":"synthetic","fixed_realtime":true}"#).unwrap();
+        let ordinary = per_run_request(&request, false).unwrap().unwrap();
+        let ordinary_body: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(ordinary.path()).unwrap()).unwrap();
+        assert_ne!(ordinary.path().parent(), request.parent());
+        assert!(ordinary_body.get("fixed_realtime").is_none());
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&std::fs::read(&request).unwrap()).unwrap()
+                ["fixed_realtime"],
+            true
+        );
+
+        let invalid = br#"{"player":"synthetic","fixed_realtime":"invalid"}"#;
+        std::fs::write(&request, invalid).unwrap();
+        let ordinary = per_run_request(&request, false).unwrap().unwrap();
+        let ordinary_body: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(ordinary.path()).unwrap()).unwrap();
+        assert!(ordinary_body.get("fixed_realtime").is_none());
+        assert_eq!(std::fs::read(&request).unwrap(), invalid);
+    }
 
     fn identity() -> PlayerIdentity {
         PlayerIdentity {
@@ -666,6 +772,26 @@ mod tests {
     }
 
     #[test]
+    fn lifecycle_trace_is_sent_in_host_request_without_changing_player_arguments() {
+        let arguments = [String::from("-userdata")];
+        let launch = PlayerLaunch {
+            arguments: &arguments,
+            lifecycle_trace: Some("NetworkComponent"),
+            ..PlayerLaunch::default()
+        };
+        let request = request_body(
+            Path::new("/games/Game/Game_Data"),
+            [Path::new("p"), Path::new("r"), Path::new("x")],
+            &identity(),
+            launch,
+            Path::new("/out/callback-cache"),
+        );
+        assert_eq!(request["lifecycle_trace"]["filter"], "NetworkComponent");
+        assert_eq!(request["lifecycle_trace"]["max_rows"], 512);
+        assert_eq!(request["arguments"], serde_json::json!(["-userdata"]));
+    }
+
+    #[test]
     fn the_request_says_the_device_samples_depth_with_a_comparison() {
         assert_eq!(body(&[])["shadow_sampling"], serde_json::json!(true));
     }
@@ -689,6 +815,33 @@ mod tests {
     #[test]
     fn a_headless_request_names_no_screen() {
         assert!(body(&[]).get("screen").is_none());
+    }
+
+    #[test]
+    fn the_request_carries_the_seed_when_the_run_names_one_and_omits_it_otherwise() {
+        let seeded = request_body(
+            Path::new("/games/Game/Game_Data"),
+            [Path::new("p"), Path::new("r"), Path::new("x")],
+            &identity(),
+            PlayerLaunch {
+                seed: Some(7),
+                ..PlayerLaunch::default()
+            },
+            Path::new("/out/callback-cache"),
+        );
+        assert_eq!(seeded["seed"], serde_json::json!(7));
+        assert!(body(&[]).get("seed").is_none());
+        let zero = request_body(
+            Path::new("/games/Game/Game_Data"),
+            [Path::new("p"), Path::new("r"), Path::new("x")],
+            &identity(),
+            PlayerLaunch {
+                seed: Some(0),
+                ..PlayerLaunch::default()
+            },
+            Path::new("/out/callback-cache"),
+        );
+        assert_eq!(zero["seed"], serde_json::json!(0));
     }
 
     #[test]

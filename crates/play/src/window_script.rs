@@ -18,7 +18,7 @@ use worldrunner_scene_viewer::{
     RetainedCaptureOutcome, RetainedEvent, RetainedEventHost, RetainedHost, RetainedInput,
     RetainedTick,
 };
-use worldrunner_world_simulation::{InputAction, PointerButton, PointerEvent};
+use worldrunner_world_simulation::{InputAction, PointerButton, PointerEvent, TextInput};
 
 #[cfg(feature = "test-support")]
 use crate::AuthoredProducerOutcome;
@@ -185,6 +185,11 @@ impl WindowScript {
         Ok(host.push_focus(at, focused)?)
     }
 
+    fn push_text(host: &mut DisunityHost, text: &TextInput) -> Result<(), PlayError> {
+        let at = host.input_time()? + Duration::from_nanos(1);
+        Ok(host.push_text(at, text)?)
+    }
+
     /// What this update does. It holds the game while a capture is outstanding and once the last
     /// frame is done. Otherwise it is the next game frame, with the keys scheduled for that frame
     /// and the frame's step: the fixed one when the window has it, else the time the viewer took
@@ -240,9 +245,13 @@ impl WindowScript {
         }
         let nanos = u64::try_from(step.as_nanos())
             .map_err(|_| PlayError::Invalid("frame delta too long".into()))?;
-        host.advance_with_render_span(nanos, 1_000_000_000, || {
-            worldrunner_scene_viewer::cpu_profile::CpuProfile::span("managed_render")
-        })?;
+        {
+            let _host_advance =
+                worldrunner_scene_viewer::cpu_profile::CpuProfile::span("host_advance");
+            host.advance_with_render_span(nanos, 1_000_000_000, || {
+                worldrunner_scene_viewer::cpu_profile::CpuProfile::span("managed_render")
+            })?;
+        }
         self.simulated += *step;
         Ok(())
     }
@@ -375,14 +384,17 @@ impl WindowScript {
                 {
                     Self::push_key(host, code, *pressed).map_err(|error| error.to_string())?;
                 }
-                match input.simulation_action() {
+                match forwarded(input) {
                     Some(InputAction::Pointer(event)) => {
                         Self::push_pointer(host, event).map_err(|error| error.to_string())?;
                     }
                     Some(InputAction::Focus(focused)) => {
                         Self::push_focus(host, focused).map_err(|error| error.to_string())?;
                     }
-                    _ => {}
+                    Some(InputAction::Text(text)) => {
+                        Self::push_text(host, &text).map_err(|error| error.to_string())?;
+                    }
+                    Some(InputAction::Key(..) | InputAction::Axis(..)) | None => {}
                 }
             }
             RetainedEvent::Presented { .. } => self.close_time(),
@@ -547,3 +559,14 @@ impl WindowScript {
 #[cfg(test)]
 #[path = "window_script_tests.rs"]
 mod tests;
+
+/// The window input Play forwards to the host besides keys, which go through [`WindowScript`]'s key path:
+/// pointer, focus, and committed text and IME composition, so a text field such as a save name can be typed into.
+pub(crate) fn forwarded(input: &RetainedInput) -> Option<InputAction> {
+    input.simulation_action().filter(|action| {
+        matches!(
+            action,
+            InputAction::Pointer(_) | InputAction::Focus(_) | InputAction::Text(_)
+        )
+    })
+}

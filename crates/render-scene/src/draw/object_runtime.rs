@@ -25,19 +25,18 @@ mod test_hooks;
 use std::sync::Arc;
 
 use wgpu::{Buffer, RenderPipeline};
-use worldrunner_render_program::runtime::{
-    BorrowedGeometry, PassCommands, PreparedPipeline, VertexLayoutSpec,
-};
+use worldrunner_render_program::runtime::{BorrowedGeometry, PassCommands, PreparedPipeline};
 
 use super::compaction::SelectionView;
 use super::lod_material::{BoundState, Draw, DrawSink};
-use super::{DrawnObjects, SceneGpu, ShadowCascade};
+use super::{DrawnObjects, ObjectDraws, SceneGpu, ShadowCascade};
 use crate::object::layout::{GeometryLayout, vertex_layout};
 use crate::object::prepared::PreparedObjects;
 use crate::object::program::Context;
 use grouping::{BufferTable, GroupKey, Grouping, grouped};
 
 mod grouping;
+mod transparent;
 
 /// The buffers the walk has named since the last draw, which the next draw must set.
 #[derive(Clone, Copy, Default)]
@@ -171,6 +170,10 @@ pub(super) struct SinkScratch {
     held: Vec<Held>,
     keys: Vec<GroupKey>,
     grouping: Grouping,
+    blended_ranges: Vec<(
+        worldrunner_render_plan::SceneBlendSortKey,
+        super::visibility::SelectedRange,
+    )>,
 }
 
 impl std::fmt::Debug for SinkScratch {
@@ -254,7 +257,7 @@ struct Recorder<'a, P: ?Sized> {
     pass: Elided<'a, P>,
     objects: &'a PreparedObjects,
     context: &'a Context,
-    layouts: [&'static VertexLayoutSpec; 2],
+    transparent: bool,
     state: BoundState,
     current: Option<Arc<PreparedPipeline>>,
     /// Sends pipeline index `i` to the pipeline of key `i ^ mask`, as the capture tests do for
@@ -282,13 +285,8 @@ impl<'a, P: PassCommands + ?Sized> PreparedSink<'a, P> {
                 },
                 objects,
                 context,
-                layouts: [GeometryLayout::Static, GeometryLayout::Skinned].map(|geometry| {
-                    vertex_layout(
-                        context.previous_transforms() && !geometry.is_skinned(),
-                        geometry,
-                    )
-                }),
                 state: BoundState::default(),
+                transparent: false,
                 current: None,
                 #[cfg(test)]
                 mask: 0,
@@ -306,6 +304,7 @@ impl<'a, P: PassCommands + ?Sized> PreparedSink<'a, P> {
             held,
             keys,
             grouping,
+            ..
         } = &mut *self.scratch;
         let (vertex_ranks, index_ranks, current_ranks) = (
             names.vertex_buffers.ranks(),
@@ -375,15 +374,28 @@ impl<P: PassCommands + ?Sized> Recorder<'_, P> {
         let index = index ^ self.mask;
         let (set_pipeline, set_material) = self.state.bind(index, draw.geometry, draw.material);
         if set_pipeline || set_material {
+            let blend = self.transparent.then(|| {
+                let blend = self
+                    .objects
+                    .blend(draw.material)
+                    .expect("sorted blend material");
+                self.context.blend(blend.kind, blend.depth_write)
+            });
             let pipeline = self
                 .objects
-                .pipeline(self.context, index, draw.material, draw.geometry)
+                .pipeline(
+                    blend.as_ref().unwrap_or(self.context),
+                    index,
+                    draw.material,
+                    draw.geometry,
+                )
                 .expect("the object program prepares against the layouts of its context");
             pipeline.bind(&mut self.pass);
             self.current = Some(pipeline);
         }
         let pipeline = self.current.as_ref().expect("a draw binds its pipeline");
         let skinned = draw.geometry.is_skinned();
+        let previous = self.context.previous_transforms() && !skinned;
         let stream = if skinned {
             // A compacted view names its instances once for groups of both layouts, and a
             // static group before this one never set the skin slot.
@@ -394,7 +406,7 @@ impl<P: PassCommands + ?Sized> Recorder<'_, P> {
                     .as_ref()
                     .expect("a skinned level has a skin stream"),
             )
-        } else if self.context.previous_transforms() {
+        } else if previous {
             Some(
                 instances
                     .previous
@@ -418,7 +430,7 @@ impl<P: PassCommands + ?Sized> Recorder<'_, P> {
         pipeline
             .draw_borrowed(
                 &mut self.pass,
-                self.layouts[usize::from(skinned)],
+                vertex_layout(previous, draw.geometry),
                 buffers,
                 indices,
                 draw.instances,
@@ -455,6 +467,18 @@ impl<P: PassCommands + ?Sized> DrawSink for PreparedSink<'_, P> {
         self.recorder.pass.named.indices = true;
     }
 
+    fn accepts(&self, material: usize) -> bool {
+        #[cfg(test)]
+        crate::blend_work_tests::DRAW_FILTERS.with(|n| n.set(n.get() + 1));
+        if self.recorder.transparent {
+            self.recorder.objects.blend(material).is_some()
+        } else {
+            self.recorder
+                .objects
+                .accepts(self.recorder.context, material)
+        }
+    }
+
     fn draw(&mut self, mut draw: Draw) {
         let recorded =
             self.recorder
@@ -486,7 +510,7 @@ impl SceneGpu {
         let view = self.begin_objects(pass, frame_group, None);
         let mut scratch = self.sink_scratch.take();
         let mut sink = PreparedSink::new(pass, &self.objects, context, &mut scratch);
-        let objects = self.record_selection(
+        let objects = self.record_stock_selection(
             &mut sink,
             SelectionView {
                 cascade: None,
@@ -512,7 +536,7 @@ impl SceneGpu {
         let view = self.begin_objects(pass, frame_group, shadow);
         let mut scratch = self.sink_scratch.take();
         let mut sink = PreparedSink::new(pass, &self.objects, context, &mut scratch);
-        let objects = self.record_selection(
+        let objects = self.record_stock_selection(
             &mut sink,
             SelectionView {
                 cascade: shadow,
@@ -523,6 +547,19 @@ impl SceneGpu {
         sink.finish();
         self.sink_scratch.give(scratch);
         view.drawn(objects)
+    }
+
+    fn record_stock_selection(
+        &self,
+        sink: &mut impl DrawSink,
+        view: SelectionView<'_>,
+        ranges: &[super::visibility::SelectedRange],
+    ) -> ObjectDraws {
+        if self.uses_stock_mesh_alpha() {
+            self.record_selection::<true>(sink, view, ranges)
+        } else {
+            self.record_selection::<false>(sink, view, ranges)
+        }
     }
 
     /// Prepares the pipelines of the pairs of pipeline key and material that the scene's batches
@@ -552,7 +589,7 @@ impl SceneGpu {
         context: &Context,
     ) -> Result<(), worldrunner_render_post::FrameError> {
         self.objects
-            .prepare_pairs(context, &self.drawn_pairs())
+            .prepare_pairs(context, &self.drawn_pairs(), self.uses_stock_mesh_alpha())
             .map_err(
                 |error| worldrunner_render_post::FrameError::FeaturePreparation {
                     feature: "objects",
@@ -588,6 +625,11 @@ impl SceneGpu {
         let pairs: Arc<[_]> = self.collect_drawn_pairs().into_iter().collect();
         held.0 = Some((stamp, pairs.clone()));
         pairs
+    }
+
+    #[cfg(test)]
+    pub(crate) fn drawn_pair_memo_is_cold(&self) -> bool {
+        self.drawn_pair_memo.read().0.is_none()
     }
 
     pub(super) fn collect_drawn_pairs(

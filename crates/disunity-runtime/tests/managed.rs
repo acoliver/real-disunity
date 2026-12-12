@@ -169,6 +169,7 @@ fn explicit_bridge_exports_transforms_and_drains_for_one_hundred_cycles() {
     assert_failed_runs_drain(&mut host, &root);
     assert_lifecycle_soak(&mut host, &fixture);
     assert_managed_lighting(&mut host, &root);
+    presentation_base::assert_export_from_base(&mut host, &root);
     assert_pipeline_renders_after_each_advance(&mut host, &root);
     assert_presentation_cameras(&mut host, &root);
     assert_player_textures(&mut host, &root);
@@ -323,6 +324,8 @@ fn assert_presentation_cameras(host: &mut DisunityHost, root: &Path) {
 
 #[path = "managed/array.rs"]
 mod array;
+#[path = "managed/presentation_base.rs"]
+mod presentation_base;
 
 fn assert_player_textures(host: &mut DisunityHost, root: &Path) {
     use worldrunner_disunity_runtime::{PlayerTexture, TextureDimension};

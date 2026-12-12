@@ -241,6 +241,7 @@ fn world_canvas_lists_bounds_sorting_clip_and_cache() {
 fn check_sort_ties_and_reuse(room: &mut Room, mut tied: GraphicsSnapshot, canvas_mesh: MeshId) {
     let ordinary = tied
         .renderers
+        .make_mut()
         .iter_mut()
         .find(|view| view.layer == 0)
         .unwrap();
@@ -251,6 +252,7 @@ fn check_sort_ties_and_reuse(room: &mut Room, mut tied: GraphicsSnapshot, canvas
         [(MeshId(MESH), 0), (canvas_mesh, 0)]
     );
     tied.renderers
+        .make_mut()
         .iter_mut()
         .find(|view| view.layer == 0)
         .unwrap()

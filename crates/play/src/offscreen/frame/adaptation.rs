@@ -5,13 +5,19 @@ use worldrunner_world_simulation::graphics::{GraphicsSnapshot, OffscreenWork};
 
 use super::materials::MaterialCache;
 use super::{Adapted, Available, FrameStorage, Mapper, Settings};
-use crate::offscreen::{UiBatch, UiFrame};
+use crate::offscreen::{UiBatch, UiFrame, render_textures::RenderTextures};
 
 /// A host snapshot and the optional UI work authored while mapping it.
 pub(crate) struct FrameWork<'a> {
     pub(crate) snapshot: &'a GraphicsSnapshot,
     pub(crate) ui: Option<&'a UiFrame>,
     pub(crate) batch: UiBatch<'a>,
+}
+
+impl<'a> FrameWork<'a> {
+    pub(in crate::offscreen) fn render_textures(&self) -> RenderTextures<'a> {
+        RenderTextures::new(&self.snapshot.render_textures, self.ui)
+    }
 }
 
 impl<'a> From<&'a GraphicsSnapshot> for FrameWork<'a> {
@@ -80,26 +86,26 @@ pub(in crate::offscreen) fn adapt_snapshot(
         work,
         available,
         settings,
-        probe,
-        producer,
+        (probe, producer),
         &mut FrameStorage::default(),
         None,
     )
 }
 
 pub(in crate::offscreen) fn adapt_retained(
-    FrameWork {
-        snapshot,
-        ui,
-        batch,
-    }: FrameWork<'_>,
+    work: FrameWork<'_>,
     available: &Available,
     settings: &Settings,
-    probe: bool,
-    producer: Option<ProducerSelection<'_>>,
+    (probe, producer): (bool, Option<ProducerSelection<'_>>),
     storage: &mut FrameStorage,
     mut materials: Option<&mut MaterialCache>,
 ) -> Adapted {
+    let render_textures = work.render_textures();
+    let FrameWork {
+        snapshot,
+        ui,
+        batch,
+    } = work;
     let producer = producer.or_else(|| {
         settings
             .authored_producer
@@ -109,7 +115,14 @@ pub(in crate::offscreen) fn adapt_retained(
     if let Some(cache) = &mut materials {
         cache.begin_frame(snapshot, &available.default_textures);
     }
-    let mut mapper = Mapper::new(snapshot, available, settings, storage, materials);
+    let mut mapper = Mapper::new(
+        snapshot,
+        render_textures,
+        available,
+        settings,
+        storage,
+        materials,
+    );
     if probe {
         mapper.probe_dispatch_targets();
     }

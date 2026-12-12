@@ -89,6 +89,20 @@ impl PreparedFeature for SceneFeature<'_> {
         if let Some(drawn) = self.draw_metadata(context.slot, pass) {
             return worldrunner_render_post::DrawRecord::new(drawn);
         }
+        if context.slot == PassSlot::TransparentAlpha {
+            let pipelines = self
+                .screen
+                .as_ref()
+                .and_then(|screen| screen.forward.as_ref())
+                .map_or(self.pipelines.as_ref(), |(forward, group)| {
+                    if forward.alpha_uses_environment() {
+                        pass.set_bind_group(3, group, &[]);
+                    }
+                    forward
+                });
+            self.gpu.draw_blends(pass, pipelines);
+            return worldrunner_render_post::DrawRecord::none();
+        }
         if let Some(screen) = &self.screen {
             if let Some((pipelines, group)) = &screen.forward {
                 pass.set_bind_group(3, group, &[]);
@@ -126,29 +140,40 @@ impl SceneFeature<'_> {
     }
 }
 
-/// Prepares the terrain and object pipelines of the passes the scene feature draws them in: the
-/// prepass when the frame has screen-space passes, and the colour pass with the forward
-/// pipelines when those are installed. The celestial bodies' pipelines are prepared too. Preparing is done before the passes open, where a
-/// refusal is still an error.
-pub(super) fn prepare_terrain(
+/// Prepares the terrain and object silhouettes drawn by the metadata prepass.
+pub(super) fn prepare_metadata(
+    gpu: &crate::draw::SceneGpu,
+    frame: &crate::frame::FrameUniform,
+    screen: &crate::scene_metadata::Geometry,
+) -> Result<(), FrameError> {
+    prepare_geometry(gpu, frame, screen.prepass_pipelines())
+}
+
+fn prepare_geometry(
+    gpu: &crate::draw::SceneGpu,
+    frame: &crate::frame::FrameUniform,
+    pipelines: &crate::renderer::ScenePipelines,
+) -> Result<(), FrameError> {
+    gpu.prepare_terrain(pipelines, frame)?;
+    gpu.prepare_objects(pipelines, frame)
+}
+
+/// Prepares the passes of a complete scene before they open, where a refusal is still an error.
+fn prepare_scene_pipelines(
     gpu: &crate::draw::SceneGpu,
     frame: &crate::frame::FrameUniform,
     pipelines: &crate::renderer::ScenePipelines,
     screen: Option<&crate::scene_metadata::Geometry>,
 ) -> Result<(), FrameError> {
     gpu.prepare_celestial(frame)?;
-    let Some(screen) = screen else {
-        gpu.prepare_terrain(pipelines, frame)?;
-        return gpu.prepare_objects(pipelines, frame);
-    };
-    gpu.prepare_terrain(screen.prepass_pipelines(), frame)?;
-    gpu.prepare_objects(screen.prepass_pipelines(), frame)?;
+    if let Some(screen) = screen {
+        prepare_metadata(gpu, frame, screen)?;
+    }
     let colour = screen
-        .forward
-        .as_ref()
+        .and_then(|screen| screen.forward.as_ref())
         .map_or(pipelines, |(forward, _)| forward);
-    gpu.prepare_terrain(colour, frame)?;
-    gpu.prepare_objects(colour, frame)
+    gpu.prepare_forward_geometry(colour, frame)?;
+    gpu.prepare_blends(colour, frame)
 }
 
 /// Adds the velocity attachment, which the main pass clears to zero and never resolves.
@@ -167,6 +192,18 @@ pub(crate) fn declare_velocity(
     Ok(())
 }
 
+impl FrameRenderer {
+    pub(crate) fn validate_scene_mesh_alpha(
+        &self,
+        gpu: &crate::draw::SceneGpu,
+    ) -> Result<(), FrameError> {
+        if self.configured_mesh_alpha == Some(false) && gpu.uses_stock_mesh_alpha() {
+            return Err(FrameError::MeshAlphaNotConfigured);
+        }
+        Ok(())
+    }
+}
+
 /// Checks the screen-space, water and post settings the scene was uploaded with against the
 /// renderer.
 fn validate_effects(
@@ -174,6 +211,7 @@ fn validate_effects(
     gpu: &crate::draw::SceneGpu,
     pipelines: &crate::renderer::ScenePipelines,
 ) -> Result<(), FrameError> {
+    renderer.validate_scene_mesh_alpha(gpu)?;
     renderer.validate_ssao(pipelines, gpu.ssao.as_ref())?;
     renderer.validate_water(&gpu.water)?;
     renderer.validate_ssr(gpu.ssr.as_ref())?;
@@ -216,6 +254,7 @@ fn validate_effects(
 /// )?;
 /// ```
 pub struct StockSceneFeature<'a> {
+    pub(super) mesh_alpha: bool,
     feature: SceneFeature<'a>,
     declaration: FeatureDeclaration,
     passes: Vec<PassDeclaration>,
@@ -382,7 +421,7 @@ fn prepare_scene_draw<'a, 'b>(
     gpu.prepare_sky(device, encoder, &frame)?;
     gpu.prepare_terrain_pages(device, encoder, &frame, color.size())?;
     let screen = renderer.geometry_for_depth(depth_mode);
-    prepare_terrain(gpu, &frame, pipelines, screen.as_ref())?;
+    prepare_scene_pipelines(gpu, &frame, pipelines, screen.as_ref())?;
     Ok(SceneDraw {
         gpu,
         pipelines: selected,
@@ -416,6 +455,7 @@ fn finish_stock_scene<'a>(
     )?;
     let offscreen = draw.offscreen.take();
     Ok(StockSceneFeature {
+        mesh_alpha: plan.mesh_alpha,
         feature: draw.into_feature(contour),
         declaration: plan.declaration,
         passes: plan.passes,

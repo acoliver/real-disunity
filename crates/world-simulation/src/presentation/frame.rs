@@ -5,7 +5,10 @@ use super::light_views::{LightView, extract_lights};
 use super::mesh_objects::{MeshObject, extract_mesh_objects_in};
 use crate::ui::{FontBook, PreparedUi};
 use crate::{World, WorldError};
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 /// Native contributions for a single frame, before host-side composition.
 pub struct PresentationFrame {
@@ -16,28 +19,93 @@ pub struct PresentationFrame {
     pub render_shadows: Option<bool>,
 }
 
+/// Where [`extract_frame_timed`] spent its time, part by part.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FrameTimings {
+    /// The world render plan.
+    pub world: Duration,
+    /// The UI: canvas orders, layout and text.
+    pub ui: Duration,
+    /// The mesh objects.
+    pub meshes: Duration,
+    /// The lights and the shadow switch.
+    pub lights: Duration,
+}
+
+/// Runs `work` and adds its time to `slot` when there is one, so an unmeasured extraction reads
+/// no clock.
+fn timed<T>(slot: Option<&mut Duration>, work: impl FnOnce() -> T) -> T {
+    let Some(slot) = slot else { return work() };
+    let started = Instant::now();
+    let result = work();
+    *slot += started.elapsed();
+    result
+}
+
 /// Extracts all contributions with the same screen camera and viewport.
 pub fn extract_frame(
     world: &mut World,
     fonts: &FontBook,
     viewport: [u32; 2],
 ) -> Result<PresentationFrame, WorldError> {
+    extract_frame_timed(world, fonts, viewport, None)
+}
+
+/// [`extract_frame`], adding the time of each part to `timings` when given.
+pub fn extract_frame_timed(
+    world: &mut World,
+    fonts: &FontBook,
+    viewport: [u32; 2],
+    mut timings: Option<&mut FrameTimings>,
+) -> Result<PresentationFrame, WorldError> {
     world.with_ui_orders(|world, orders| {
         let screen = ScreenCamera::new(world);
-        let plan = extract_world_in(&screen, viewport)?;
-        let ui = orders.prepare(
+        let plan = timed(timings.as_mut().map(|t| &mut t.world), || {
+            extract_world_in(&screen, viewport)
+        })?;
+        let ui = timed(timings.as_mut().map(|t| &mut t.ui), || {
+            orders.prepare(
+                world,
+                fonts,
+                viewport,
+                screen.selected()?.map(|selected| selected.camera),
+            )
+        })?;
+        let mesh_objects = timed(timings.as_mut().map(|t| &mut t.meshes), || {
+            extract_mesh_objects_in(&screen)
+        })?;
+        let (lights, render_shadows) = timed(timings.as_mut().map(|t| &mut t.lights), || {
+            Ok::<_, WorldError>((
+                extract_lights(world)?,
+                presented_render_shadows_in(&screen)?,
+            ))
+        })?;
+        Ok(PresentationFrame {
+            plan,
+            ui,
+            mesh_objects,
+            lights,
+            render_shadows,
+        })
+    })
+}
+
+/// Prepares just the UI with the same screen camera selection [`extract_frame`] uses, for a
+/// frame whose world picture the host already holds.
+#[cfg(feature = "ui")]
+pub fn extract_ui_frame(
+    world: &mut World,
+    fonts: &FontBook,
+    viewport: [u32; 2],
+) -> Result<Arc<PreparedUi>, WorldError> {
+    world.with_ui_orders(|world, orders| {
+        let screen = ScreenCamera::new(world);
+        orders.prepare(
             world,
             fonts,
             viewport,
             screen.selected()?.map(|selected| selected.camera),
-        )?;
-        Ok(PresentationFrame {
-            plan,
-            ui,
-            mesh_objects: extract_mesh_objects_in(&screen)?,
-            lights: extract_lights(world)?,
-            render_shadows: presented_render_shadows_in(&screen)?,
-        })
+        )
     })
 }
 

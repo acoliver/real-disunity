@@ -6,7 +6,7 @@ use worldrunner_render_plan::*;
 #[derive(Clone, Copy, Default)]
 struct Material {
     wind: Vec3,
-    curved: Option<Vec3>,
+    curved: Option<crate::foliage_bend::FoliageBend>,
     /// Shaped radius, relief scale and capture radius, as stored by `Instances`.
     impostor: [f32; 3],
 }
@@ -143,11 +143,46 @@ fn wind_and_shaped_wind_bounds_match_uncached_reference() {
 fn curved_wind_bounds_match_uncached_reference() {
     let curved = Material {
         wind: Vec3::new(0.05, 0.0, 0.4),
-        curved: Some(Vec3::new(0.2, 0.5, 0.1)),
+        curved: Some(crate::foliage_bend::FoliageBend::plain(
+            Vec3::new(0.3, 0.1, 0.0),
+            0.8,
+            [0.4, 0.2],
+            Vec3::new(0.2, 0.5, 0.1),
+        )),
         impostor: [0.5, 0.0, 0.3],
     };
     assert_matches_reference(&mesh(), &[curved]);
     assert_matches_reference(&billboard(), &[curved]);
+}
+
+#[test]
+fn placed_foliage_shape_reaches_cached_bounds() {
+    let bend = crate::foliage_bend::FoliageBend::plain(Vec3::X, 0.8, [0.4, 0.2], Vec3::ZERO);
+    let shape = SceneFoliageWindShape::new([900, 300], 2_500_000).unwrap();
+    let selection = MeshSelection::new(&mesh());
+    let mut instances = instances(&[Material {
+        curved: Some(bend),
+        ..Material::default()
+    }]);
+    for placement in placements() {
+        let handle = instances
+            .add(object(placement).with_foliage_wind_shape(shape), true)
+            .unwrap();
+        let (&key, batch) = instances.batches.iter().next().unwrap();
+        let (slot, _, _) = batch.placements().next().unwrap();
+        placement::refresh(&selection, &instances, key.2, batch);
+        let cached = {
+            let stored = batch.bounds.read();
+            placement::placement(stored.boxes(slot), stored.reliefs(), 1.0)
+        };
+        let shaped = bend.with_shape(Some(shape));
+        let reference =
+            selection.material_bounds(&placement, Vec3::ZERO, Some(shaped), [0.0; 3], 1.0);
+        assert_eq!(bits(cached), bits(reference));
+        let unshaped = selection.material_bounds(&placement, Vec3::ZERO, Some(bend), [0.0; 3], 1.0);
+        assert_ne!(bits(cached), bits(unshaped));
+        instances.remove(handle).unwrap();
+    }
 }
 
 #[test]
@@ -203,7 +238,12 @@ fn slotted_mesh_bounds_match_uncached_reference_across_relief_groups() {
             ..Material::default()
         },
         Material {
-            curved: Some(Vec3::new(0.0, 0.3, 0.0)),
+            curved: Some(crate::foliage_bend::FoliageBend::plain(
+                Vec3::Y,
+                0.6,
+                [0.5, 0.25],
+                Vec3::new(0.0, 0.3, 0.0),
+            )),
             impostor: [0.4, 1.25, 0.1],
             ..Material::default()
         },
@@ -286,7 +326,7 @@ fn affine_visibility_and_caster_bounds_contain_the_stretched_corner() {
     let handle = instances.add(object(transform), true).unwrap();
     let corner = Vec3::new(1.3, 0.2, 0.9);
     let visible = selection.world_bounds(&transform);
-    let caster = super::casters::caster_placement(&instances, &[selection], handle)
+    let caster = super::casters::caster_placement(&instances, &[selection], handle, None)
         .unwrap()
         .bounds;
     for bounds in [visible, caster] {

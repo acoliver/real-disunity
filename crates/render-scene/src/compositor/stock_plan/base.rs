@@ -2,7 +2,8 @@
 //! the celestial pass, with the declaration of the scene feature that draws in them.
 use crate::compositor::{FrameRenderer, SceneFeature, attachment, attachment_resource};
 use worldrunner_render_post::{
-    AttachmentLoad, AttachmentView, FeatureDeclaration, FrameError, PassDeclaration, PassSlot,
+    AttachmentLoad, AttachmentView, FeatureDeclaration, FrameError, PassDeclaration, PassEntry,
+    PassSlot,
 };
 
 /// What the unshadowed base is authored from.
@@ -18,6 +19,7 @@ pub(crate) struct SceneInputs<'a> {
 
 /// The authored base of a scene frame.
 pub(crate) struct Base {
+    pub mesh_alpha: bool,
     pub declaration: FeatureDeclaration,
     pub passes: Vec<PassDeclaration>,
     pub views: Vec<AttachmentView>,
@@ -60,6 +62,10 @@ pub(crate) fn unshadowed(
     ];
     crate::compositor::declare_velocity(&mut opaque, &mut views, velocity)?;
     let mut passes = vec![opaque];
+    let blend_depth_write = gpu.blend_depth_write();
+    if let Some(depth_write) = blend_depth_write {
+        declare_blends(depth_write, &mut passes, &mut declaration, []);
+    }
     gpu.plan_celestial(
         device,
         color.size(),
@@ -68,8 +74,39 @@ pub(crate) fn unshadowed(
         &mut declaration,
     );
     Ok(Base {
+        mesh_alpha: blend_depth_write.is_some(),
         declaration,
         passes,
         views,
     })
+}
+
+pub(super) fn declare_blends(
+    depth_write: bool,
+    passes: &mut Vec<PassDeclaration>,
+    declaration: &mut FeatureDeclaration,
+    reads: impl IntoIterator<Item = worldrunner_render_post::ResourceRef>,
+) {
+    let opaque = passes
+        .iter()
+        .find(|pass| pass.slot == PassSlot::Opaque)
+        .expect("opaque pass");
+    let mut color = opaque.color.clone().expect("opaque colour");
+    color.load = AttachmentLoad::Load;
+    color.store = wgpu::StoreOp::Store;
+    let mut depth = opaque.depth.clone().expect("opaque depth");
+    depth.load = AttachmentLoad::Load;
+    depth.store = wgpu::StoreOp::Store;
+    depth.read_only = !depth_write;
+    let stock = PassEntry::STOCK_MESH_ALPHA;
+    let mut pass = PassDeclaration::nth(stock.slot(), stock.occurrence());
+    let mut feature = worldrunner_render_post::FeaturePass::nth(stock.slot(), stock.occurrence());
+    feature.color_format = Some(color.format);
+    feature.depth_format = Some(depth.format);
+    feature.samples = color.samples;
+    feature.reads.extend(reads);
+    pass.color = Some(color);
+    pass.depth = Some(depth);
+    passes.push(pass);
+    declaration.passes.push(feature);
 }

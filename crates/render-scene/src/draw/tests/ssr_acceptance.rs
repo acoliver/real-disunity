@@ -279,20 +279,6 @@ fn environment_convention(
     directional: bool,
     convention: worldrunner_render_plan::SceneSpecularConvention,
 ) -> crate::sky::preparation::PreparedEnvironmentMaps {
-    let source = context.device().create_texture(&TextureDescriptor {
-        label: Some("acceptance environment"),
-        size: Extent3d {
-            width: 1,
-            height: 1,
-            depth_or_array_layers: 6,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: TextureDimension::D2,
-        format: TextureFormat::Rgba16Float,
-        usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
-        view_formats: &[],
-    });
     let bytes: Vec<_> = [0x3800u16, 0x3400, 0x3000, 0x3c00]
         .into_iter()
         .flat_map(u16::to_le_bytes)
@@ -309,9 +295,31 @@ fn environment_convention(
     } else {
         bytes.repeat(6)
     };
+    prepare_test_environment(context, convention, &faces)
+}
+
+fn prepare_test_environment(
+    context: &GpuContext,
+    convention: worldrunner_render_plan::SceneSpecularConvention,
+    faces: &[u8],
+) -> crate::sky::preparation::PreparedEnvironmentMaps {
+    let source = context.device().create_texture(&TextureDescriptor {
+        label: Some("acceptance environment"),
+        size: Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 6,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: TextureFormat::Rgba16Float,
+        usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
     context.submission().write_texture(
         source.as_image_copy(),
-        &faces,
+        faces,
         TexelCopyBufferLayout {
             offset: 0,
             bytes_per_row: Some(8),
@@ -673,3 +681,14 @@ mod environment_intensity;
 
 #[path = "fog_policy_tests.rs"]
 mod fog_policy_tests;
+
+#[path = "emission_color.rs"]
+mod emission_color;
+
+#[path = "ssr_blend.rs"]
+pub(super) mod blend;
+
+#[test]
+fn scene_blend_alpha_one_covers_water_reflections() {
+    blend::check_blended_reflections();
+}

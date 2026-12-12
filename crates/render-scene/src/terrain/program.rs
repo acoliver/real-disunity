@@ -510,7 +510,7 @@ pub(crate) fn forward_sampled_textures(
     };
     // Object material layout: five surface maps and the fragment relief map.
     let material = terrain.map_or(6, |surface| textures(&material_bindings(surface)).max(6));
-    textures(&frame_bindings(limits).bindings)
+    textures(&frame_bindings(limits, "").bindings)
         + material
         + textures(&shadow_bindings(receiver).bindings)
         + textures(&screen.bindings().bindings)
@@ -628,7 +628,7 @@ impl Context {
         let mut sets = vec![ExternalSet {
             set: 0,
             layout: description.frame.clone(),
-            bindings: frame_bindings(&description.device.limits()),
+            bindings: frame_bindings(&description.device.limits(), &description.terrain_source),
         }];
         if let Some(shadow) = &description.shadow {
             sets.push(ExternalSet {

@@ -23,7 +23,10 @@ pub(crate) fn shader(source: &str) -> std::borrow::Cow<'static, str> {
         den_constant,
     ] = FIT;
     let matrix = matrix_shader();
-    let grading = include_str!("display_grading.wgsl");
+    let grading = concat!(
+        include_str!("display_grading.wgsl"),
+        include_str!("hdr_input.wgsl")
+    );
     format!(
         "const ACES_A: f32 = {num_quadratic};\nconst ACES_B: f32 = {num_linear};\nconst ACES_C: f32 = {den_quadratic};\nconst ACES_D: f32 = {den_linear};\nconst ACES_E: f32 = {den_constant};\n\
          fn aces_fitted(x: f32) -> f32 {{\n\

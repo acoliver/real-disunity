@@ -34,7 +34,7 @@ pub enum PrepareError<E> {
     Preparation(E),
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum SubmitError {
     #[error(transparent)]
     Lease(#[from] LeaseError),

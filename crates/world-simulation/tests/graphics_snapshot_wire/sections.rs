@@ -105,14 +105,14 @@ fn renderer_sets_keep_their_indices_and_invalid_set_indices_are_refused() {
     assert!(!snapshot.record_sets.is_empty());
     assert_eq!(decode(&encode(&snapshot).unwrap()).unwrap(), snapshot);
     let mut invalid = snapshot.clone();
-    invalid.renderer_sets[0] = vec![u32::MAX];
+    invalid.renderer_sets.make_mut()[0] = vec![u32::MAX];
     assert_eq!(
         decode(&encode(&invalid).unwrap()),
         Err(WireError::RendererOutOfRange(u32::MAX))
     );
     let mut invalid = snapshot;
     let work = *invalid.record_sets.keys().next().unwrap();
-    invalid.record_sets.insert(work, u32::MAX);
+    invalid.record_sets.make_mut().insert(work, u32::MAX);
     assert_eq!(
         decode(&encode(&invalid).unwrap()),
         Err(WireError::InvalidRecordSet {
@@ -125,7 +125,8 @@ fn renderer_sets_keep_their_indices_and_invalid_set_indices_are_refused() {
 #[test]
 fn removing_renderer_geometry_providers_does_not_silently_default_meshes() {
     let mut snapshot = full_snapshot();
-    snapshot.renderers[0].mesh = generated_geometry(&snapshot, GeneratedColour::Linear);
+    let geometry = generated_geometry(&snapshot, GeneratedColour::Linear);
+    snapshot.renderers.make_mut()[0].mesh = geometry;
     let parts = sections(&encode(&snapshot).unwrap());
     for tag in [*b"MESH", *b"GMSH"] {
         let missing = frame(
@@ -180,7 +181,8 @@ fn generated_geometry(snapshot: &GraphicsSnapshot, colour: GeneratedColour) -> R
 #[test]
 fn malformed_canvas_payloads_are_rejected_before_use() {
     let mut snapshot = full_snapshot();
-    snapshot.renderers[0].mesh = generated_geometry(&snapshot, GeneratedColour::CanvasGamma);
+    let geometry = generated_geometry(&snapshot, GeneratedColour::CanvasGamma);
+    snapshot.renderers.make_mut()[0].mesh = geometry;
     let parts = sections(&encode(&snapshot).unwrap());
     let payload = &parts
         .iter()
@@ -228,7 +230,7 @@ fn batch_list_draw_and_global_records_replay_in_their_original_order() {
     let material = *snapshot.materials.keys().next().unwrap();
     let buffer = *snapshot.compute_buffers.keys().next().unwrap();
     let list = 0x0102_0304_0506_0708;
-    snapshot.work.extend([
+    snapshot.work.make_mut().extend([
         OffscreenWork::SetGlobalKeyword {
             name: "ORDER_A".into(),
             enabled: true,
@@ -288,7 +290,7 @@ fn referenced_batch_columns_are_required() {
     let mut snapshot = full_snapshot();
     let material = *snapshot.materials.keys().next().unwrap();
     let buffer = *snapshot.compute_buffers.keys().next().unwrap();
-    snapshot.work.push(OffscreenWork::DrawMeshBatch {
+    snapshot.work.make_mut().push(OffscreenWork::DrawMeshBatch {
         mesh: 1,
         material,
         submesh: 0,

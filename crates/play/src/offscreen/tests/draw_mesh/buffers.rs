@@ -25,6 +25,8 @@ use super::{
     stored, target,
 };
 
+mod pool;
+
 const PROPERTIES: &str = "_Properties";
 
 const FIRST: [u8; 4] = [200, 40, 90, 255];
@@ -239,16 +241,19 @@ fn a_frame_binds_the_materials_buffer_and_counts_the_property_of_one_that_is_gon
         let directory = tempfile::tempdir().unwrap();
         let mut host = host(PlayerKernels::new(directory.path()));
 
-        let (operations, report) = host
+        let frame = host
             .frame((&snapshot(&mut world)).into(), &meshes, Settling::Wait, &[])
             .unwrap();
 
-        assert!(operations.is_some(), "destroyed {destroyed}");
+        assert!(frame.built.is_some(), "destroyed {destroyed}");
         let left_out: BTreeMap<_, _> = if destroyed {
             [(PROPERTIES.to_owned(), 1)].into()
         } else {
             BTreeMap::new()
         };
-        assert_eq!(report.missing_buffers, left_out, "destroyed {destroyed}");
+        assert_eq!(
+            frame.report.missing_buffers, left_out,
+            "destroyed {destroyed}"
+        );
     }
 }

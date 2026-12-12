@@ -66,7 +66,7 @@ fn reserve(frame: &mut OffscreenFrame) {
     frame.records.reserve(512);
     frame.render_textures.reserve(512);
     for renderer in frame.renderers.values_mut() {
-        renderer.materials.reserve(512);
+        Arc::get_mut(&mut renderer.materials).unwrap().reserve(512);
     }
     for record in &mut frame.records {
         if let Record::Draws(list) = record {
@@ -190,4 +190,38 @@ fn reused_adapter_keeps_storage_and_matches_cold_structure_and_rgba() {
         second_storage, first_storage,
         "frame 2 must reuse frame 1 allocations"
     );
+}
+
+#[test]
+fn delta_snapshots_match_cold_packed_rgba_before_and_after_a_material_edit() {
+    let mut warm = Rig::new();
+    let mut world = world();
+    let (drawn, unrelated) = (target(&mut world, 8), target(&mut world, 8));
+    let (_, material) = quad(&mut world, [0.0, 1.0, 0.0, 1.0], 0.5);
+    let mut cache = snapshot_wire::SnapshotCache::default();
+    let mut previous = None;
+    let mut images = Vec::new();
+    for serial in 1..=3 {
+        if serial == 3 {
+            vector(&mut world, material, "_Tint", [0.0, 0.0, 1.0, 1.0]);
+        }
+        pipeline(&mut world, drawn, unrelated, [0.0, 0.0, 0.0, 1.0]);
+        let take = GraphicsSnapshot::take_revisioned(&mut world, []).unwrap();
+        let base = previous
+            .as_ref()
+            .map(|revisions| (cache.serial(), revisions));
+        let bytes = snapshot_wire::encode_take(&take, serial, base).unwrap();
+        let delta = cache.apply(&bytes).unwrap();
+        let packed = wire(&take.snapshot);
+        let mut found = adapt(&mut warm, &delta);
+        let mut cold = Rig::new();
+        let mut expected = adapt(&mut cold, &packed);
+        let pixels = rgba(&mut warm, &mut found, drawn);
+        assert_eq!(pixels, rgba(&mut cold, &mut expected, drawn));
+        images.push(pixels);
+        warm.adapter.recycle_frame(found);
+        previous = Some(take.revisions);
+    }
+    assert_eq!(images[0], images[1]);
+    assert_ne!(images[1], images[2]);
 }

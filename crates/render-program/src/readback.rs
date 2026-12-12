@@ -236,6 +236,10 @@ impl LevelCopy {
         })
     }
 
+    /// The physical extent in texels, as the readback tap records it. Its only caller lives in
+    /// `unity::offscreen`, behind the default-off `unity` feature, so a neutral build has no
+    /// reader and the method exists only where one does.
+    #[cfg(feature = "unity")]
     pub(crate) fn extent(self) -> [u32; 2] {
         [self.extent.width, self.extent.height]
     }

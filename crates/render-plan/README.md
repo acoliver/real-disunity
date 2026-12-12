@@ -102,6 +102,18 @@ The default is G/B/R/R. Roughness and metalness share the roughness-metallic map
 the other two selectors address their respective maps. Scalar factors still
 multiply the selected values. Translucency masks reinterpret selected metalness.
 
+`SceneMaterial::with_emission_color(SceneEmissionColor::new([r, g, b])?)`
+sets an independent linear RGB multiplier in millionths.
+Each channel supports `0..=64_000_000` (0.0 to 64.0 linear); higher values return
+`SceneValidationError::RangeViolation` naming the emission colour channel.
+The colour multiplies the selected self-illumination sample in place of albedo.
+If no emission map or packed emission lane is available, the mask is one and the
+colour emits constantly without a texture. Call `material.without_emission_color()`
+to clear the override. An absent colour restores mask times albedo, with no emission
+if there is no mask. An explicit black override suppresses emission even under a
+nonzero mask. Terrain palette materials reject emission colour with
+`SceneValidationError::UnsupportedInput`.
+
 Packed impostors use `SceneImpostor::with_material_channels` independently of
 mesh sampling. Their default is R/G/G/R: roughness and metalness/translucency
 from RT, then occlusion and emission from the ambient-occlusion map. Material-mode
@@ -318,8 +330,15 @@ Both stock conversions also check the current values they use, including caller 
 - UVs and unit tangent frames are dimensionless. The raw UV streams use full precision; stock mesh UVs and tangent lanes use micro-units.
   Authored normals and tangents must form usable directions after quantization. A non-finite frame lane, invalid tangent sign, zero normal, zero tangent or parallel tangent is a typed load error with the mesh, primitive and vertex indices.
   If a primitive omits `NORMAL`, the loader checks the tangent accessor structure, ignores its payload and generates flat normals. Zero-area faces return an error with the mesh, primitive and triangle indices.
-  Generated tangents use an area-weighted per-vertex basis with a five-degree split and a separate frame for each handedness. This basis differs from MikkTSpace.
-  Collapsed UVs use an orthonormal fallback. Generated and regenerated frames must pass the scene frame check after quantization.
+  Generated tangents assign handedness per corner before averaging, using derivatives computed in `f64` from the normal texture's mapped UV edges before stock UV quantization.
+  The corner tangent `T_corner` is `+dP/dU` projected onto the normal plane and normalized. A nonzero computed handedness dot product sets W to the sign of `dot(cross(N, T_corner), -dP/dV)`.
+  If the projected tangent cannot be normalized, the corner uses an orthonormal fallback direction and still uses the computed `dP/dV` to determine handedness.
+  A corner with zero computed derivatives, as with collapsed UVs or a singular UV mapping, contributes the orthonormal fallback direction with W = -1 and its triangle's area as weight. An unreferenced vertex emits that fallback with W = -1.
+  A zero computed handedness dot product gives the corner W = -1 and keeps its direction, whether projected or fallback.
+  A corner joins a group at its vertex if it has the same W as the group's first corner and its direction is within five degrees of that first corner's direction.
+  Each group keeps its W and stores the normalized area-weighted sum of its tangent directions, or the first corner's direction if the sum cannot be normalized.
+  The stored bitangent `cross(N, T) * W` need not point toward decreasing V for every triangle contributing to the average. This basis differs from MikkTSpace.
+  Generated and regenerated frames must pass the scene frame check after quantization.
   `tangents_generated()` reports the loader's choice. Strict conversion rejects a generated basis for a normal map; lossy conversion reports `StockLoss::GeneratedTangents`.
   With a normal map, any UV rotation (including quarter turns) or UV-set change replaces authored tangents. Strict conversion rejects that change; lossy conversion reports `StockLoss::RegeneratedTangents`.
   Offsets and nonzero diagonal scales preserve authored frames. Negative U flips the tangent; a negative determinant flips handedness.
@@ -334,7 +353,11 @@ Both stock conversions also check the current values they use, including caller 
 - An occlusion strength that rounds to zero millionths omits the binding. A strength that rounds to one uses the sample unchanged. Lossy conversion uses full strength for intermediate values because stock does not blend from white toward the sample.
 - `GltfPrimitive::into_stock_with_losses` reports each omitted or approximated feature and slot as `StockLoss`. `GltfPrimitive::into_stock_lossy` reports the same slots as strings.
   Lossy conversion clamps out-of-range normal scales and makes masks with cutoffs above one fully transparent, reporting each adjustment separately.
-  Lossy textured emission uses a single sampled channel to modulate the stock albedo, so it cannot reproduce glTF’s independent RGB emission.
+  Stock multiplies `emissiveFactor` by `emissiveStrength` and stores the effective RGB in millionths. A nonzero result without a texture produces constant emission. A result that rounds to zero omits emission.
+  `StockLoss::ColoredEmission` and `StockLoss::UntexturedEmission` were removed because stock supports coloured and constant emission.
+  `StockLoss::TexturedEmission` at `emissiveTexture` means lossy conversion uses only the texture's decoded red channel as a scalar mask for the effective RGB, discarding the green and blue texture channels.
+  `StockLoss::ClampedEmission` at `emissiveStrength` means at least one effective channel exceeded 64.0 and lossy conversion capped it at 64.0.
+  Both losses can apply to the same material. Strict conversion rejects active textured emission and effective channels above 64.0.
   Lossy conversion still returns `StockConversionError` for blend, incompatible UV mappings across active stock slots and invalid geometry. A failure during tangent regeneration or application carries the typed loader error.
 - Decoded texture entries do not carry samplers. Each texture binding carries its sampler.
   Stock sampling uses repeat, linear magnification and trilinear minification.
@@ -345,7 +368,7 @@ Both stock conversions also check the current values they use, including caller 
 ### Strict stock checks
 
 Strict conversion assumes the renderer’s default ambient-only occlusion policy.
-Stock stores numeric factors in millionths. Range checks use values before rounding, and the mask coverage check compares authored coverage with rounded stock coverage. Occlusion compares rounded strength with zero and one, so `0.99999994` passes strict. Effective emissive channels are rounded before testing zero and greyscale; the emissive strength multiplier, IOR, specular factor and colour, transmission, clearcoat and sheen colour are also compared after rounding. An omitted sampler filter selects the stock default, the mask check covers the texel alphas rather than filtered samples, and the strict tangent check verifies the tangents the file authored rather than the ones an exporter computed.
+Stock stores numeric factors in millionths. Range checks use values before rounding, and the mask coverage check compares authored coverage with rounded stock coverage. Occlusion compares rounded strength with zero and one, so `0.99999994` passes strict. Effective emissive channels are rounded before testing zero; IOR, specular factor and colour, transmission, clearcoat and sheen colour are also compared after rounding. An omitted sampler filter selects the stock default, the mask check covers the texel alphas rather than filtered samples, and the strict tangent check verifies the tangents the file authored rather than the ones an exporter computed.
 
 Both stock conversions validate current factors, including caller edits, before rounding. Invalid values return `StockConversionError` naming the field:
 
@@ -372,14 +395,12 @@ Separately, the strict entry points return `StockConversionError` for these cond
 - The primitive has non-white vertex colours.
 - An active texture binding uses a sampler other than repeat, trilinear minification and linear magnification (including omitted filter defaults).
 - A bound occlusion texture has rounded strength strictly between zero and one.
-- Effective emission is nonzero without an emissive texture.
-- Effective emission is non-grey.
 - An emissive texture is active.
 - A double-sided material has an active normal texture.
 - A normal texture would use a generated tangent basis instead of tangents authored in the file. Strict does not check the authoring algorithm.
 - The UV mapping of an active normal texture would require replacing authored tangents.
 - `KHR_materials_clearcoat` has a positive factor.
-- `KHR_materials_emissive_strength` has a non-unit multiplier with nonzero effective emission.
+- An effective emissive channel (factor times strength) exceeds 64.0. The error names `emissiveStrength`.
 - `KHR_materials_ior` specifies an IOR other than 1.5.
 - `KHR_materials_sheen` has a positive colour component.
 - `KHR_materials_specular` has a non-unit factor or colour component, or specifies a texture.

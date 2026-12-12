@@ -15,16 +15,14 @@ fn vertex(@builtin(vertex_index) index: u32) -> VertexOutput {
     return output;
 }
 // Classify bits before arithmetic: NaN and negative radiance map to zero;
-// positive infinity maps to the curve's limit. Zero exposure always gives zero.
+// positive overflow reads as half-float maximum. Zero exposure always gives zero.
 // WGSL does not guarantee NaN or infinity preservation through texture loads or arithmetic.
 // This policy is verified on Metal and the lavapipe Vulkan CI job, not guaranteed by WGSL.
-fn tone_map(radiance: f32) -> f32 {
+fn tone_map(input: f32) -> f32 {
+    let radiance = hdr_input(input);
     let bits = bitcast<u32>(radiance);
     if EXPOSURE == 0.0 || (bits & 0x80000000u) != 0u || (bits & 0x7fffffffu) > 0x7f800000u {
         return 0.0;
-    }
-    if bits == 0x7f800000u {
-        return 1.0;
     }
     let exposed = radiance * EXPOSURE;
     if bitcast<u32>(exposed) == 0x7f800000u {

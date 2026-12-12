@@ -566,6 +566,26 @@
       "rets": "DisunityResult"
     },
     {
+      "name": "disunity_input_text_push",
+      "since": "34.0.0",
+      "rets": "DisunityResult"
+    },
+    {
+      "name": "disunity_input_preedit_push",
+      "since": "34.0.0",
+      "rets": "DisunityResult"
+    },
+    {
+      "name": "disunity_input_text_read",
+      "since": "34.0.0",
+      "rets": "DisunityResult"
+    },
+    {
+      "name": "disunity_input_preedit_read",
+      "since": "34.0.0",
+      "rets": "DisunityResult"
+    },
+    {
       "name": "disunity_input_read",
       "since": "2.0.0",
       "rets": "DisunityResult"
@@ -638,6 +658,7 @@
     {
       "name": "disunity_graphics_snapshot",
       "since": "7.0.0",
+      "description": "Takes a frozen graphics frame. Applied serial 0 selects the packed frame; other serials select revisioned delivery.",
       "rets": "DisunityResult"
     },
     {
@@ -1093,6 +1114,16 @@
     {
       "name": "disunity_presentation_prepare",
       "since": "2.0.0",
+      "rets": "DisunityResult"
+    },
+    {
+      "name": "disunity_presentation_prepare_from_base",
+      "since": "34.0.0",
+      "rets": "DisunityResult"
+    },
+    {
+      "name": "disunity_presentation_prepare_profile",
+      "since": "34.0.0",
       "rets": "DisunityResult"
     },
     {

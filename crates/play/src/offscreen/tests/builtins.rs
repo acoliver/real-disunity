@@ -184,7 +184,7 @@ fn a_frame_of_a_world_with_a_sun_starts_its_globals_with_the_main_light() {
     );
     // The host's light is the fallback below every global a script sets, so it is in the
     // globals the frame starts from and not in the camera's own values.
-    let globals = &adapted.frame.globals;
+    let globals = &adapted.frame.globals.values;
     assert_close(&vector(globals, MAIN_LIGHT_POSITION), &[0.0, 1.0, 0.0, 0.0]);
     assert_close(&vector(globals, MAIN_LIGHT_COLOR), &[1.0, 1.0, 1.0, 0.0]);
     let camera = &adapted.frame.cameras[&CameraId(0)].values;
@@ -225,7 +225,7 @@ fn unlit_camera_frame(world: &mut worldrunner_world_simulation::World) -> super:
 fn a_frame_with_no_light_starts_its_globals_with_the_default_ambient() {
     let mut world = world();
     let adapted = unlit_camera_frame(&mut world);
-    let globals = &adapted.frame.globals;
+    let globals = &adapted.frame.globals.values;
     for (name, expected) in AMBIENT_DEFAULTS {
         assert_close(&vector(globals, name), &expected);
     }
@@ -246,7 +246,7 @@ fn a_global_the_world_holds_keeps_its_value_and_the_other_ambient_names_get_defa
     // An earlier take ends with the value in the state the frame starts from.
     snapshot(&mut world);
     let adapted = unlit_camera_frame(&mut world);
-    let globals = &adapted.frame.globals;
+    let globals = &adapted.frame.globals.values;
     assert_close(&vector(globals, SH_AR), &[1.0, 2.0, 3.0, 4.0]);
     for (name, expected) in &AMBIENT_DEFAULTS[1..] {
         assert_close(&vector(globals, name), expected);

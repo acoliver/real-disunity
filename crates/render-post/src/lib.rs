@@ -133,6 +133,8 @@ mod taa_gpu_test_support;
 #[cfg(test)]
 mod taa_gpu_tests;
 #[cfg(test)]
+mod taa_hdr_test_input;
+#[cfg(test)]
 mod taa_history_reference;
 mod taa_mask_gpu;
 #[cfg(test)]
@@ -540,3 +542,6 @@ mod fxaa_pc_tests;
 
 #[cfg(test)]
 mod fxaa_pc_reference;
+
+/// Resource name of the stock reflection trace and its filtered radiance levels.
+pub const REFLECTION_RADIANCE: &str = "reflection radiance";

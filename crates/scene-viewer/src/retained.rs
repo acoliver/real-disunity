@@ -7,7 +7,10 @@ mod camera_tests;
 use crate::{ViewerError, ViewerOptions};
 pub use camera::{CameraContinuity, TemporalHistoryReset};
 use offscreen_slot::OffscreenSlot;
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    time::Duration,
+};
 use worldrunner_render_gpu::flight::CompletionTicket;
 use worldrunner_render_plan::world_procedural::WorldProceduralFrame;
 use worldrunner_render_plan::{RenderScene, SceneCamera, SceneEffects, SceneObject};
@@ -35,6 +38,12 @@ pub use work::{
     CancelToken, WorkCompletion, WorkFailure, WorkQueue, WorkQueueError, WorkSubmitError,
     WorkTicket,
 };
+mod light_diagnostics;
+pub use light_diagnostics::{
+    FrameLightDiagnostics, LOCAL_LIGHT_HISTOGRAM_BINS, LocalLightDiagnostics,
+    LocalLightDiagnosticsError, LocalLightFrameStatistics, LocalLightHistogram,
+    LocalLightHistogramSummary, MAX_UNTAKEN_LIGHT_DIAGNOSTICS, UnmeasuredFrame,
+};
 mod timing;
 pub use timing::{
     FrameGpuTiming, FrameTiming, GpuTiming, MAX_UNTAKEN_GPU_TIMINGS, PassEntry, PassId, PassSlot,
@@ -60,6 +69,9 @@ pub use windowless::WindowlessRetained;
 pub(crate) use windowless::tests::opaque_overlay;
 #[cfg(test)]
 pub(crate) use windowless::tests::pages::layered_scene;
+// Only the Linux-gated renderer tests use this re-export.
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use windowless::tests::world::contribution as synthetic_world_contribution;
 mod input;
 pub use input::text::TextInput;
 pub use input::{
@@ -120,7 +132,9 @@ pub enum RetainedUpdate {
     /// Later edits see the effect of earlier ones, so the last edit to an ID wins
     /// and an `Add` after a `Remove` of the same ID is accepted. If any edit is
     /// invalid, the error names its index (`object edit N`) and the host is
-    /// unchanged. An empty batch is accepted without taking a slot.
+    /// unchanged. `FrameError::MeshAlphaNotConfigured` is returned as a
+    /// typed schedule error without an edit index. An empty batch is accepted
+    /// without taking a slot.
     Objects(Vec<SceneObjectEdit>),
     /// Updates the camera while preserving temporal history.
     Camera {
@@ -266,6 +280,11 @@ pub enum RetainedEvent {
     Presented {
         frame: u64,
     },
+    /// Completion or one-shot failure for the armed first-drawable readback.
+    FirstPresentedDrawable {
+        generation: u64,
+        outcome: FirstPresentedDrawableOutcome,
+    },
     /// An ordinary desktop frame was submitted offscreen while the surface was occluded.
     /// It updates frame statistics without changing what is displayed or pickable.
     RenderedOffscreen {
@@ -297,6 +316,44 @@ pub trait RetainedDriver {
     }
 }
 
+/// Why a queued-generation first drawable request was rejected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum FirstPresentedDrawableRequestError {
+    #[error("generation {generation} has not been accepted")]
+    UnknownGeneration { generation: u64 },
+    #[error("generation {generation} is older than published generation {published}")]
+    StaleGeneration { generation: u64, published: u64 },
+    #[error("generation {generation} has already been submitted")]
+    AlreadyPresented { generation: u64 },
+    #[error("generation {generation} was superseded by queued generation {by}")]
+    Superseded { generation: u64, by: u64 },
+    #[error("a first drawable request is already outstanding")]
+    AlreadyPending,
+    #[error("the host is exiting")]
+    Exiting,
+}
+
+/// Terminal reason when a requested generation did not produce a drawable readback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FirstPresentedDrawableFailure {
+    Offscreen,
+    UnsupportedTexture,
+    Superseded,
+    Submission,
+    Mapping,
+    Shutdown,
+}
+
+/// Pixels from the first actual native drawable submitted for a queued scene generation.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FirstPresentedDrawableOutcome {
+    Completed {
+        frame: u64,
+        image: worldrunner_render_scene::offscreen::RgbaImage,
+    },
+    Failed(FirstPresentedDrawableFailure),
+}
+
 /// CPU state is available without starting a display or GPU. Edits become visible
 /// in generation order on admitted frames. CPU preparation never waits on the event
 /// thread; GPU allocation/upload uses the existing renderer at publication.
@@ -304,12 +361,17 @@ pub struct RetainedHost {
     clipboard: clipboard::HostClipboard,
     pub(crate) accessibility: accessibility::Accessibility,
     picking: picking::Picking,
+
     work: work::WorkServices,
+
     timers: timers::Timers,
     audio: AudioService,
     pub(crate) gpu_timing: timing::GpuTimings,
+    pub(crate) light_diagnostics: light_diagnostics::LightDiagnosticsState,
     pub(crate) statistics: Option<RetainedFrameStatistics>,
     pub(crate) captures: capture::Captures,
+    pub(crate) first_drawable_generation: Option<u64>,
+    pub(crate) first_drawable_events: VecDeque<RetainedEvent>,
     pub(crate) capture_pool: u64,
     /// The player's queued offscreen work and its observable submission receipt.
     pub(crate) offscreen: OffscreenSlot<PendingOffscreen, CompletionTicket>,
@@ -362,6 +424,47 @@ impl RetainedHost {
             winit::window::WindowLevel::Normal
         };
         self
+    }
+
+    /// Captures one copy of the queued generation's final drawable. Call after accepting
+    /// that generation and before publication. An unsupported or offscreen attempt fails once.
+    pub fn request_first_presented_drawable(
+        &mut self,
+        generation: u64,
+    ) -> Result<(), FirstPresentedDrawableRequestError> {
+        if self.exit {
+            return Err(FirstPresentedDrawableRequestError::Exiting);
+        }
+        if self.first_drawable_generation.is_some() {
+            return Err(FirstPresentedDrawableRequestError::AlreadyPending);
+        }
+        if generation > self.readiness.accepted {
+            return Err(FirstPresentedDrawableRequestError::UnknownGeneration { generation });
+        }
+        if generation < self.readiness.published {
+            return Err(FirstPresentedDrawableRequestError::StaleGeneration {
+                generation,
+                published: self.readiness.published,
+            });
+        }
+        if generation == self.readiness.published {
+            return Err(FirstPresentedDrawableRequestError::AlreadyPresented { generation });
+        }
+        if !self
+            .readiness
+            .queue
+            .iter()
+            .any(|entry| entry.generation == generation)
+        {
+            let by = self
+                .readiness
+                .queue
+                .back()
+                .map_or(self.readiness.accepted, |entry| entry.generation);
+            return Err(FirstPresentedDrawableRequestError::Superseded { generation, by });
+        }
+        self.first_drawable_generation = Some(generation);
+        Ok(())
     }
 
     /// Keeps updates and drawing active at nonzero extent even while the window is occluded.
@@ -488,11 +591,14 @@ impl RetainedHost {
         }
         let single = |edit| [edit];
         let edited = match &update {
-            RetainedUpdate::Objects(edits) => {
-                Some(self.edit_objects(edits).map_err(|(index, error)| {
-                    ViewerError::Driver(format!("object edit {index}: {error}"))
-                }))
-            }
+            RetainedUpdate::Objects(edits) => Some(self.edit_objects(edits).map_err(
+                |(index, error)| match error {
+                    ViewerError::Schedule(
+                        worldrunner_render_post::FrameError::MeshAlphaNotConfigured,
+                    ) => error,
+                    _ => ViewerError::Driver(format!("object edit {index}: {error}")),
+                },
+            )),
             RetainedUpdate::Add { id, object } => Some(
                 self.edit_objects(&single(SceneObjectEdit::Add {
                     id: *id,
@@ -523,49 +629,40 @@ impl RetainedHost {
 
     /// Settings and resource updates, which read or replace the whole scene.
     fn apply_settings_or_resources(&mut self, update: RetainedUpdate) -> Result<(), ViewerError> {
-        self.materialize_objects()?;
-        let mut effects = self.scene().effects().cloned();
-        let mut replacement = None;
-        let rebuild = match &update {
+        let (scene, rebuild) = match &update {
             RetainedUpdate::Settings(next) => {
+                crate::scene_content::validate_mesh_alpha(
+                    self.scene(),
+                    Some(next),
+                    self.objects.values().copied(),
+                )?;
                 let rebuild = readiness::resource_settings_changed(self.scene().effects(), next);
-                effects = Some(*next.clone());
-                rebuild
+                let scene = self
+                    .scene()
+                    .with_objects_and_effects(
+                        self.objects.values().copied().collect(),
+                        Some(*next.clone()),
+                    )
+                    .map_err(|error| ViewerError::Driver(error.to_string()))?;
+                (scene, rebuild)
             }
-            RetainedUpdate::Resources {
-                resources: next,
-                meshes: next_meshes,
-            } => {
-                replacement = Some((next.clone(), next_meshes.clone()));
-                true
+            RetainedUpdate::Resources { resources, meshes } => {
+                let scene = self.snapshot(
+                    resources.clone(),
+                    meshes.clone(),
+                    &self.objects,
+                    self.scene().effects().cloned(),
+                )?;
+                crate::validate(&scene, &self.options)?;
+                (scene, true)
             }
             _ => unreachable!("object, camera, terrain and decal updates are accepted earlier"),
         };
-        let scene = self.edited_scene(replacement, &self.objects, effects)?;
         worldrunner_render_scene::draw::validate_decal_materials(&scene)?;
         self.scene = Some(scene);
+        self.objects_stale = false;
         self.enqueue(update, rebuild);
         Ok(())
-    }
-
-    fn edited_scene(
-        &self,
-        replacement: Option<(
-            worldrunner_render_plan::SceneResources,
-            Vec<worldrunner_render_plan::SceneMesh>,
-        )>,
-        objects: &BTreeMap<ObjectId, SceneObject>,
-        effects: Option<SceneEffects>,
-    ) -> Result<RenderScene, ViewerError> {
-        if let Some((resources, meshes)) = replacement {
-            let scene = self.snapshot(resources, meshes, objects, effects)?;
-            crate::validate(&scene, &self.options)?;
-            Ok(scene)
-        } else {
-            self.scene()
-                .with_objects_and_effects(objects.values().copied().collect(), effects)
-                .map_err(|error| ViewerError::Driver(error.to_string()))
-        }
     }
 
     fn validate_camera(
@@ -599,6 +696,11 @@ impl RetainedHost {
         }
         worldrunner_render_scene::draw::validate_object_placement(self.scene(), object)
             .map_err(worldrunner_render_scene::draw::InstanceError::from)?;
+        crate::scene_content::validate_mesh_alpha(
+            self.scene(),
+            self.scene().effects(),
+            std::iter::once(object),
+        )?;
         Ok(())
     }
 

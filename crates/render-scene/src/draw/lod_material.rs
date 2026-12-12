@@ -80,6 +80,9 @@ pub(super) trait DrawSink {
     /// The index buffer of the level the next draws read.
     fn indices(&mut self, indices: &Buffer);
     fn draw(&mut self, draw: Draw);
+    fn accepts(&self, _material: usize) -> bool {
+        true
+    }
 }
 
 /// A view's selected objects and the frame they were selected for.
@@ -117,17 +120,7 @@ impl SceneGpu {
             self.instances.ready_for(owner.as_ref()),
             "flush instance updates before drawing"
         );
-        let frame = self
-            .drawing_frame
-            .read()
-            .as_ref()
-            .and_then(|(owner, frame)| {
-                worldrunner_render_gpu::submission::Publications::current()
-                    .filter(|current| current.same_transaction(owner))
-                    .map(|_| *frame)
-            })
-            .or_else(|| self.frame.load())
-            .expect("set a frame before drawing");
+        let frame = self.drawing_uniform();
         let published = self.views[selection_reuse::view_index(cascade)]
             .published
             .clone();
@@ -140,7 +133,7 @@ impl SceneGpu {
         }
     }
 
-    pub(super) fn record_lod_range(
+    pub(super) fn record_lod_range<const FILTER_ALPHA: bool>(
         &self,
         sink: &mut impl DrawSink,
         range: &SelectedRange,
@@ -155,12 +148,12 @@ impl SceneGpu {
                 .as_ref()
                 .map(|stream| stream.buffer.as_deref().expect("flushed skin buffer")),
         );
-        self.record_lod_draws(sink, range, drawn);
+        self.record_lod_draws::<FILTER_ALPHA>(sink, range, drawn);
     }
 
     /// Draws the instances `range.slots` of the buffer the sink already holds as the instances,
     /// counting each draw in `drawn`.
-    pub(super) fn record_lod_draws(
+    pub(super) fn record_lod_draws<const FILTER_ALPHA: bool>(
         &self,
         sink: &mut impl DrawSink,
         range: &SelectedRange,
@@ -169,15 +162,27 @@ impl SceneGpu {
         let (_, mesh, _) = range.key;
         let lod = &self.meshes[mesh].lods[range.lod];
         sink.vertices(lod.vertices.buffer());
-        self.record_lod_slots(sink, range, range.lod, lod.vertices.base_vertex(), drawn);
+        self.record_lod_slots::<FILTER_ALPHA>(
+            sink,
+            range,
+            range.lod,
+            lod.vertices.base_vertex(),
+            drawn,
+        );
         if let Some(vertices) = &lod.transition {
             sink.vertices(vertices.buffer());
             // The complement belongs to the preceding level, including its materials.
-            self.record_lod_slots(sink, range, range.lod - 1, vertices.base_vertex(), drawn);
+            self.record_lod_slots::<FILTER_ALPHA>(
+                sink,
+                range,
+                range.lod - 1,
+                vertices.base_vertex(),
+                drawn,
+            );
         }
     }
 
-    fn record_lod_slots(
+    fn record_lod_slots<const FILTER_ALPHA: bool>(
         &self,
         sink: &mut impl DrawSink,
         range: &SelectedRange,
@@ -193,6 +198,9 @@ impl SceneGpu {
         if let Some(slots) = &self.mesh_selection[mesh].material_slots[level] {
             for slot in slots {
                 let material = slot.material().raw() as usize;
+                if FILTER_ALPHA && !sink.accepts(material) {
+                    continue;
+                }
                 sink.draw(Draw {
                     pipeline: crate::pipeline::with_winding(
                         self.instances.pipelines[material],
@@ -206,7 +214,7 @@ impl SceneGpu {
                 });
                 drawn.draw(self.resource_counters.impostors[material], instances);
             }
-        } else {
+        } else if !FILTER_ALPHA || sink.accepts(material) {
             sink.draw(Draw {
                 pipeline,
                 material,

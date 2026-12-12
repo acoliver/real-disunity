@@ -209,6 +209,53 @@ mod tests {
     use std::sync::atomic::Ordering;
 
     #[test]
+    fn changing_camera_mask_invalidates_camera_read_and_feed_without_layout() {
+        use crate::presentation_revisions::{ChangeChannels, ChangeKind, FeedChanges};
+
+        let mut world = World::new(WorldSettings::default()).unwrap();
+        let revisions = Box::leak(Box::new(PresentationRevisions::new()));
+        world.observe_presentation_revisions(revisions);
+        let object = world.create_object(ObjectDesc::default()).unwrap();
+        let camera = world
+            .add_component(
+                object,
+                ComponentDesc::Camera(crate::presentation::Camera::default()),
+            )
+            .unwrap();
+        let layout_before = revisions.managed.shared[0].load(Ordering::Acquire);
+        let camera_revision = revisions.managed.rows.row(object_stripe_index(object))
+            [ReadKind::Camera as usize]
+            .load(Ordering::Acquire);
+        let cursor = world.feed_cursor();
+
+        world
+            .set_component(
+                camera,
+                ComponentDesc::Camera(crate::presentation::Camera {
+                    culling_mask: 1,
+                    ..Default::default()
+                }),
+            )
+            .unwrap();
+
+        assert_eq!(
+            revisions.managed.shared[0].load(Ordering::Acquire),
+            layout_before,
+            "render-only camera settings do not invalidate rect layout"
+        );
+        assert!(
+            revisions.managed.rows.row(object_stripe_index(object))[ReadKind::Camera as usize]
+                .load(Ordering::Acquire)
+                > camera_revision
+        );
+        assert!(matches!(
+            world.feed_changes_since(cursor, ChangeChannels::CAMERA),
+            FeedChanges::Changes { batch, .. }
+                if batch.len() == 1 && batch[0].kind == ChangeKind::Camera
+        ));
+    }
+
+    #[test]
     fn pending_subtree_destruction_invalidates_the_camera_and_reports_render_changes() {
         use crate::{PresentationChanges, PresentationCursor, PresentationKind, PresentationKinds};
 

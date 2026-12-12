@@ -5,13 +5,17 @@
 //! the framing version and the length of the body. A tagged, length-delimited section owns each
 //! payload and its version. The reader indexes bounded payload slices before decoding them.
 mod array_parts;
+mod cache;
 mod codec;
 mod command_parts;
 mod context_parts;
+mod delta;
 mod environment_parts;
 mod generated_parts;
 mod graphics_parts;
 mod light_parts;
+#[cfg(test)]
+pub(crate) mod payload_counts;
 mod raster_parts;
 mod readback_parts;
 mod renderer_list_parts;
@@ -19,12 +23,18 @@ mod scene_parts;
 mod sections;
 
 use super::{GraphicsSnapshot, OffscreenWork};
+pub use cache::SnapshotCache;
 use codec::{Reader, Wire, Writer};
+pub use delta::{CachedSection, DeltaEntry, DeltaFrame, DeltaKind, apply_delta, encode_delta};
+pub use sections::encode_take;
 
 /// Version of the packed frame envelope. Payload versions belong to each section.
 pub const WIRE_VERSION: u32 = 31;
 /// Most bytes the body of a snapshot holds.
 pub const MAX_SNAPSHOT_BYTES: u32 = 1 << 31;
+
+/// Nonzero ABI request for a complete revisioned take, replaying a rejected delivery.
+pub const COMPLETE_TAKE: u64 = u64::MAX;
 
 const MARKER: [u8; 4] = *b"DGSN";
 
@@ -73,6 +83,8 @@ pub enum WireError {
     AllocationFailed,
     #[error("a renderer set names the renderer {0}, which the snapshot does not list")]
     RendererOutOfRange(u32),
+    #[error("updated table {tag:?} requires an updated owner {owner:?}")]
+    InconsistentSection { tag: [u8; 4], owner: [u8; 4] },
     #[error("invalid indexed generated geometry")]
     InvalidGeneratedGeometry,
 }
@@ -153,6 +165,8 @@ pub fn decode_work(bytes: &[u8]) -> Result<OffscreenWork, WireError> {
     Ok(work)
 }
 
+#[cfg(test)]
+mod delta_tests;
 mod frame;
 #[cfg(test)]
 mod frame_tests;

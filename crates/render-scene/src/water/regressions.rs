@@ -257,17 +257,20 @@ fn assert_only_producer(
     name: &'static str,
 ) {
     let mut snapshots = None;
+    let authored = plan.passes.clone();
+    let opaque = crate::compositor::pass_plan::OpaqueRouting::new(&authored, None);
     let plan = planning::snapshot_feature(
         context.device(),
         &mut snapshots,
         SnapshotFrame {
+            raw: true,
             config,
             uniform: frame,
             slot: 0,
         },
         plan,
-        &[ResourceRef::new(name)],
-        false,
+        &opaque,
+        planning::snapshot_request(&[ResourceRef::new(name)], false, false),
     )
     .unwrap();
     let declaration = plan.drawing.unwrap().declaration;

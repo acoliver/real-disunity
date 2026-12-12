@@ -134,6 +134,9 @@ fn drop_record_refused_alone(
     adapted.report.fail(&kind, note.as_deref(), &error);
     adapted.report.built = adapted.report.built.saturating_sub(1);
     adapted.frame.records.remove(index);
+    if let Some(ordinals) = &mut adapted.record_ordinals {
+        ordinals.remove(index);
+    }
     true
 }
 
@@ -189,10 +192,36 @@ fn drop_unusable_textures(
         .render_textures
         .retain(|spec| !unusable.contains(&spec.id));
     let before = adapted.frame.records.len();
-    adapted
+    let keep: Vec<bool> = adapted
         .frame
         .records
-        .retain(|record| !textures_of(record).iter().any(|id| unusable.contains(id)));
+        .iter()
+        .map(|record| !textures_of(record).iter().any(|id| unusable.contains(id)))
+        .collect();
+    if let Some(ordinals) = &mut adapted.record_ordinals {
+        assert_eq!(
+            ordinals.len(),
+            before,
+            "record origins must align before compaction"
+        );
+    }
+    let mut records = Vec::with_capacity(before);
+    let mut kept_ordinals = Vec::new();
+    for (index, record) in std::mem::take(&mut adapted.frame.records)
+        .into_iter()
+        .enumerate()
+    {
+        if keep[index] {
+            records.push(record);
+            if let Some(ordinals) = &adapted.record_ordinals {
+                kept_ordinals.push(ordinals[index]);
+            }
+        }
+    }
+    adapted.frame.records = records;
+    if let Some(ordinals) = &mut adapted.record_ordinals {
+        *ordinals = kept_ordinals;
+    }
     let dropped = before - adapted.frame.records.len();
     adapted.report.built = adapted.report.built.saturating_sub(dropped);
     if dropped > 0 {
@@ -215,25 +244,29 @@ fn drop_unusable_records(
     arena: &ProgramArena,
     adapted: &mut Adapted,
 ) {
-    probe_records(&mut adapted.frame, |alone, record| {
-        // An isolated camera canvas can lack bindings produced by preceding work. Keep it for
-        // the whole-frame build, where a missing binding refuses the frame.
-        if matches!(record, Record::Draws(list) if list.camera_ui.is_some()) {
-            return true;
-        }
-        let Err(error) = state.check(runtime, arena, alone) else {
-            return true;
-        };
-        let kind = format!("record:{}", record_names::kind(record));
-        let note = record_names::drawn_with(record, alone, state);
-        adapted.report.fail(&kind, note.as_deref(), &error);
-        adapted.report.built = adapted.report.built.saturating_sub(1);
-        false
-    });
+    probe_records(
+        &mut adapted.frame,
+        adapted.record_ordinals.as_mut(),
+        |alone, record| {
+            // An isolated camera canvas may lack bindings from preceding work. Keep it for the whole-frame build.
+            if matches!(record, Record::Draws(list) if list.camera_ui.is_some()) {
+                return true;
+            }
+            let Err(error) = state.check(runtime, arena, alone) else {
+                return true;
+            };
+            let kind = format!("record:{}", record_names::kind(record));
+            let note = record_names::drawn_with(record, alone, state);
+            adapted.report.fail(&kind, note.as_deref(), &error);
+            adapted.report.built = adapted.report.built.saturating_sub(1);
+            false
+        },
+    );
 }
 
 fn probe_records(
     frame: &mut OffscreenFrame,
+    mut ordinals: Option<&mut Vec<usize>>,
     mut keep: impl FnMut(&OffscreenFrame, &Record) -> bool,
 ) {
     let mut records = std::mem::take(&mut frame.records);
@@ -251,9 +284,15 @@ fn probe_records(
             }
         }
         records.swap(index, kept);
+        if let Some(ordinals) = &mut ordinals {
+            ordinals.swap(index, kept);
+        }
         kept += 1;
     }
     records.truncate(kept);
+    if let Some(ordinals) = ordinals {
+        ordinals.truncate(kept);
+    }
     frame.records = records;
 }
 

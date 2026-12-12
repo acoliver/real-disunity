@@ -75,7 +75,7 @@ impl FinalDepth {
     }
     pub fn schedule(
         &self,
-        samples: u32,
+        source: ResourceRef,
         passes: &mut Vec<PassDeclaration>,
         views: &mut Vec<AttachmentView>,
     ) -> Result<Vec<FeaturePass>, FrameError> {
@@ -93,14 +93,11 @@ impl FinalDepth {
                 passes.push(pass);
                 let mut feature = FeaturePass::new(slot);
                 feature.color_format = Some(wgpu::TextureFormat::R32Float);
-                feature.reads = vec![
-                    if index == 0 {
-                        FrameProduct::final_depth(samples)
-                    } else {
-                        FrameProduct::reflection_depth(index - 1, self.samples)
-                    }
-                    .resource(),
-                ];
+                feature.reads = vec![if index == 0 {
+                    source
+                } else {
+                    FrameProduct::reflection_depth(index - 1, self.samples).resource()
+                }];
                 Ok(feature)
             })
             .collect()

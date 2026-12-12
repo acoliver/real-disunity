@@ -87,6 +87,7 @@ mod resources;
 pub(crate) use resources::SHADOW_UNIFORM_BYTES;
 #[cfg(test)]
 pub(crate) use resources::depth_source as caster_source;
+pub(crate) use resources::{SHADOWED_WGSL, layout as local_receiver_layout};
 #[cfg(test)]
 pub(crate) use resources::{depth_source, receiver_sources};
 
@@ -357,6 +358,12 @@ impl ShadowedScene {
     /// fitting is enabled, rendering instead returns [`sdsm::SdsmError::CascadeLayers`]
     /// before encoding. Rebuild the renderer or disable fitting to change layer counts.
     pub fn set_effects(&mut self, effects: &SceneEffects) -> Result<(), ShadowError> {
+        self.validate_effects_update(effects)?;
+        self.install_effects(effects);
+        Ok(())
+    }
+
+    fn validate_effects_update(&self, effects: &SceneEffects) -> Result<(), ShadowError> {
         settings::validate_effects(effects)?;
         if effects.ssao().is_some() != self.pipelines.ssao {
             return Err(FrameError::UnsupportedEffect("SSAO").into());
@@ -374,12 +381,18 @@ impl ShadowedScene {
             )
             .into());
         }
-        self.gpu.set_ssr_settings(effects.ssr().copied())?;
+        self.gpu.validate_ssr_settings(effects.ssr())?;
+        Ok(())
+    }
+
+    fn install_effects(&mut self, effects: &SceneEffects) {
+        self.gpu
+            .set_ssr_settings(effects.ssr().copied())
+            .expect("validated reflection settings");
         if self.effects.shadows() != effects.shadows() {
             self.invalidate_shadows();
         }
         self.effects = effects.clone();
-        Ok(())
     }
 
     fn validate_scheduler(
@@ -481,8 +494,8 @@ impl ShadowedScene {
             gpu.prepare_terrain(screen.prepass_pipelines(), frame)?;
             gpu.prepare_objects(screen.prepass_pipelines(), frame)?;
         }
-        gpu.prepare_terrain(selected, frame)?;
-        gpu.prepare_objects(selected, frame)?;
+        gpu.prepare_forward_geometry(selected, frame)?;
+        gpu.prepare_blends(selected, frame)?;
         gpu.prepare_celestial(frame)?;
         // A frame without shadow passes draws no object casters.
         if let Some(objects) = objects {

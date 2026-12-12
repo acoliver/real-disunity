@@ -374,7 +374,7 @@ impl SceneGpu {
     /// Records a view's selection: one draw per (batch, LOD) group from the view buffer when
     /// it holds exactly this selection, otherwise one draw per selected range. Returns the
     /// draws recorded and which of the two ways recorded them.
-    pub(super) fn record_selection(
+    pub(super) fn record_selection<const FILTER_ALPHA: bool>(
         &self,
         sink: &mut impl super::lod_material::DrawSink,
         view: SelectionView<'_>,
@@ -386,7 +386,7 @@ impl SceneGpu {
         let Some(resident) = compaction.usable(key) else {
             let mut drawn = ObjectDraws::new(ObjectRecording::Ranged);
             for range in ranges {
-                self.record_lod_range(sink, range, &mut drawn);
+                self.record_lod_range::<FILTER_ALPHA>(sink, range, &mut drawn);
             }
             return drawn;
         };
@@ -409,7 +409,7 @@ impl SceneGpu {
             buffers.skin.as_deref().map(|b| &**b),
         );
         for group in resident.groups.iter() {
-            self.record_lod_draws(sink, group, &mut drawn);
+            self.record_lod_draws::<FILTER_ALPHA>(sink, group, &mut drawn);
         }
         drawn
     }

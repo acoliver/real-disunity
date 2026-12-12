@@ -26,7 +26,7 @@ impl MeshSelection {
         &self,
         transform: &SceneTransform,
         wind: Vec3,
-        curved: Option<Vec3>,
+        curved: Option<crate::foliage_bend::FoliageBend>,
         impostor: [f32; 3],
         relief_stretch: f32,
     ) -> Bounds {

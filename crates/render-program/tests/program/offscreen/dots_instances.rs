@@ -260,3 +260,58 @@ fn a_window_the_device_cannot_bind_is_refused_by_name() {
         "{message}"
     );
 }
+
+fn two_batches(rig: &mut Rig, cells: [usize; 2], grow: bool) -> OffscreenFrame {
+    let mut elements = vec![cells[0]];
+    if grow {
+        elements.resize(32, cells[0]);
+    }
+    let first = instance_data(rig, &elements, 4, 0);
+    let second = instance_data(rig, &[cells[1]], 4, 0);
+    dots_frame(
+        rig,
+        dots_shader(4, false),
+        4,
+        vec![dots_item(&first, vec![0]), dots_item(&second, vec![0])],
+    )
+}
+
+fn upload_first(rig: &mut Rig, frame: &mut OffscreenFrame, cells: &[usize]) {
+    let data = instance_data(rig, cells, 4, 0);
+    let worldrunner_render_program::unity::offscreen::frame::Record::Draws(list) =
+        &mut frame.records[1]
+    else {
+        panic!("expected DOTS draw list");
+    };
+    std::sync::Arc::make_mut(list).draws[0] = dots_item(&data, vec![0]);
+}
+
+#[test]
+fn fresh_dots_uploads_reuse_selection_and_only_a_grown_binding_reselects() {
+    let mut rig = Rig::new();
+    let mut frame = two_batches(&mut rig, [0, 3], false);
+    let initial = render(&mut rig, &frame);
+    let before = rig.runtime.stats();
+    upload_first(&mut rig, &mut frame, &[0]);
+    assert_eq!(render(&mut rig, &frame), initial);
+    let after = rig.runtime.stats();
+    assert_eq!(after.plans_selected - before.plans_selected, 0);
+    assert_eq!(after.plans_reused - before.plans_reused, 2);
+
+    upload_first(&mut rig, &mut frame, &[1]);
+    let changed = render(&mut rig, &frame);
+    assert_ne!(changed, initial);
+    assert_eq!(rig.runtime.stats().plans_selected, after.plans_selected);
+    let mut cold = Rig::new();
+    let cold_frame = two_batches(&mut cold, [1, 3], false);
+    assert_eq!(changed, render(&mut cold, &cold_frame));
+
+    let before = rig.runtime.stats();
+    upload_first(&mut rig, &mut frame, &[2; 32]);
+    let grown = render(&mut rig, &frame);
+    let after = rig.runtime.stats();
+    assert_eq!(after.plans_selected - before.plans_selected, 1);
+    assert_eq!(after.plans_reused - before.plans_reused, 1);
+    let cold_frame = two_batches(&mut cold, [2, 3], true);
+    assert_eq!(grown, render(&mut cold, &cold_frame));
+}

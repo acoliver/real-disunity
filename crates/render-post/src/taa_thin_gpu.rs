@@ -30,7 +30,13 @@ pub fn stage(
     });
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some(STAGE),
-        source: wgpu::ShaderSource::Wgsl(include_str!("taa_thin.wgsl").into()),
+        source: wgpu::ShaderSource::Wgsl(
+            concat!(
+                include_str!("hdr_input.wgsl"),
+                include_str!("taa_thin.wgsl")
+            )
+            .into(),
+        ),
     });
     let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some(STAGE),

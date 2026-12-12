@@ -20,7 +20,7 @@ impl SceneGpu {
     ) -> DrawnObjects {
         let view = self.begin_objects(pass, frame_group, cascade);
         let mut sink = FixedSink::new(pass, pipelines, materials);
-        let objects = self.record_selection(
+        let objects = self.record_selection::<false>(
             &mut sink,
             super::super::compaction::SelectionView {
                 cascade,

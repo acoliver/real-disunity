@@ -1,11 +1,6 @@
 //! How a draw's texture slots are bound: the texture each slot reads, the stand-in for a slot no
 //! layer explains, the partially written mip chains that are noted, and the sampler of each slot.
-use std::collections::HashMap;
-
-use worldrunner_render_post::contracts::{
-    CheckedView, ResourceUse, SamplerBinding, Semantic, TextureBinding, TextureBindingKind,
-    TextureRange, UseKind,
-};
+use worldrunner_render_post::contracts::{SamplerBinding, TextureRange};
 
 use crate::layers::TextureInput;
 use crate::layout::Slot;
@@ -13,7 +8,8 @@ use crate::sampler::SamplerState;
 use crate::unity::shader::PassSelector;
 
 use super::error::OffscreenError;
-use super::plan::{DrawPlan, DrawSpec, ProgramEntry, Services};
+use super::plan::{DrawPlan, DrawSpec, ProgramEntry, SamplerSlot, Services};
+use super::sampled_payloads::{SampledKey, SampledPayloadId};
 use super::sampling::{self, Sampled};
 use super::selection::TextureRevision;
 use super::slot_dimension;
@@ -46,6 +42,10 @@ struct SampleDescription {
     dimension: wgpu::TextureViewDimension,
     sample_type: wgpu::TextureSampleType,
     sampler: Sampled,
+    /// The mip and layer counts the import gave when this read was described. A retained read
+    /// is reused only while the texture's current import gives the same counts, so a resize, a
+    /// depth change or a generation change sends the slot through the full describe again.
+    described: (u32, u32),
 }
 
 impl ChosenTexture {
@@ -140,7 +140,7 @@ impl Services<'_> {
         slot: &Slot,
         plan: &mut DrawPlan,
         chosen: &mut ChosenTexture,
-    ) -> Result<Sampled, OffscreenError> {
+    ) -> Result<(SampledPayloadId, Sampled), OffscreenError> {
         let name = &chosen.name;
         let input = chosen.input;
         self.counts.note_texture_lookup(name);
@@ -157,37 +157,51 @@ impl Services<'_> {
             facts.textures.push((name.clone(), input.texture));
         }
         let (imported, own) = self.import(input.texture)?;
+        let counts = (imported.mips, imported.layers);
         let read = match &mut chosen.read {
-            Some(read) => read,
-            empty => empty.insert(self.describe_read(slot, name, input, imported, own)?),
-        };
-        let versions = self.tracker.sampled_levels(input.texture, imported)?;
-        let mut range = read.range.clone();
-        if let Some(versions) = &versions {
-            let mips = u32::try_from(versions.len()).unwrap_or(u32::MAX);
-            range.mips.end = mips;
-            if mips < imported.mips {
-                self.counts.partial_mips += 1;
-                self.note_partial_read(spec, entry, (name, mips, imported.mips));
+            Some(read) if read.described == counts => read,
+            _ => {
+                let described = self.describe_read(slot, name, input, imported, own)?;
+                chosen.read.insert(described)
             }
+        };
+        let key = SampledKey::new(
+            self.tracker,
+            imported.primary,
+            &read.range,
+            read.dimension,
+            read.sample_type,
+            slot,
+        );
+        let id = if let Some(id) = self.draws.sampled.find(&key, self.tracker) {
+            let mips = self.draws.sampled.binding(id).1.view.range().mips.end;
+            self.report_partial_mips(spec, entry, name, mips, imported.mips);
+            id
+        } else {
+            let versions = self.tracker.sampled_levels(input.texture, imported)?;
+            if let Some(versions) = &versions {
+                let mips = u32::try_from(versions.len()).unwrap_or(u32::MAX);
+                self.report_partial_mips(spec, entry, name, mips, imported.mips);
+            }
+            self.draws
+                .sampled
+                .register(key, self.tracker, imported.primary, versions.as_deref())?
+        };
+        Ok((id, read.sampler))
+    }
+
+    fn report_partial_mips(
+        &mut self,
+        spec: &DrawSpec<'_>,
+        entry: &ProgramEntry,
+        name: &str,
+        mips: u32,
+        total: u32,
+    ) {
+        if mips < total {
+            self.counts.partial_mips += 1;
+            self.note_partial_read(spec, entry, (name, mips, total));
         }
-        let version = versions.as_ref().map_or(0, |versions| versions[0]);
-        let view =
-            self.tracker
-                .shared_view(imported.primary, range, version, Some(read.dimension))?;
-        self.register_sampled_uses(plan, read, imported, versions.as_deref(), &view)?;
-        plan.textures.push((
-            slot.set,
-            TextureBinding {
-                binding: slot.binding,
-                visibility: slot.visibility,
-                view,
-                samples: 1,
-                semantic: Semantic::Unspecified,
-                kind: TextureBindingKind::Sampled(read.sample_type),
-            },
-        ));
-        Ok(read.sampler)
     }
 
     fn describe_read(
@@ -227,47 +241,8 @@ impl Services<'_> {
                 state,
                 unfiltered: sample_type == wgpu::TextureSampleType::Float { filterable: false },
             },
+            described: (imported.mips, imported.layers),
         })
-    }
-
-    fn register_sampled_uses(
-        &self,
-        plan: &mut DrawPlan,
-        read: &SampleDescription,
-        imported: Imported,
-        versions: Option<&[u32]>,
-        view: &CheckedView,
-    ) -> Result<(), OffscreenError> {
-        let Some(versions) = versions else {
-            plan.texture_uses
-                .push(ResourceUse::read(view.clone(), UseKind::Sampled));
-            return Ok(());
-        };
-        // One read per run of levels written at the same point; a single run is the view itself.
-        let mut start = 0;
-        while start < versions.len() {
-            let end = versions[start..]
-                .iter()
-                .position(|&version| version != versions[start])
-                .map_or(versions.len(), |offset| start + offset);
-            let used = if start == 0 && end == versions.len() {
-                view.clone()
-            } else {
-                let mut range = read.range.clone();
-                range.mips = u32::try_from(start).unwrap_or(u32::MAX)
-                    ..u32::try_from(end).unwrap_or(u32::MAX);
-                self.tracker.shared_view(
-                    imported.primary,
-                    range,
-                    versions[start],
-                    Some(read.dimension),
-                )?
-            };
-            plan.texture_uses
-                .push(ResourceUse::read(used, UseKind::Sampled));
-            start = end;
-        }
-        Ok(())
     }
 
     /// Counts a read of `texture` (property, levels bound, levels it has) by the pass that made it.
@@ -277,7 +252,7 @@ impl Services<'_> {
         entry: &ProgramEntry,
         (texture, written, total): (&str, u32, u32),
     ) {
-        let (key, tag) = match &spec.selector {
+        let (key, tag) = match spec.selector {
             PassSelector::Index(index) => ("index".to_owned(), Some(index.to_string())),
             PassSelector::Tag { key, .. } | PassSelector::TagWithUntagged { key, .. } => (
                 key.clone(),
@@ -308,20 +283,19 @@ impl Services<'_> {
 
     pub(super) fn bind_sampler(
         &mut self,
-        entry: &ProgramEntry,
+        sampler: &SamplerSlot,
         slot: &Slot,
-        kind: wgpu::SamplerBindingType,
-        (states, any_unfiltered): (&HashMap<(u32, u32), Sampled>, bool),
-        plan: &mut DrawPlan,
+        index: usize,
+        any_unfiltered: bool,
     ) {
-        let at = (slot.set, slot.binding);
-        let name = entry.sampler_names.get(&at).map(String::as_str);
-        let paired = states.get(&at);
+        let kind = sampler.kind;
+        let name = sampler.name.as_deref();
+        let paired = self.draws.sampler_states[index].as_ref();
         if kind == wgpu::SamplerBindingType::Comparison {
             // The runtime cannot create a comparison sampler for a program, so the draw lends
             // one: the shadow-map read of the texture the sampler is paired with.
             let state = sampling::comparison_state(name, paired);
-            plan.samplers.push((
+            self.draws.samplers.push((
                 slot.set,
                 SamplerBinding {
                     binding: slot.binding,
@@ -332,7 +306,7 @@ impl Services<'_> {
             return;
         }
         let state = sampling::sampler_state(kind, name, paired, any_unfiltered);
-        plan.samplers.push((
+        self.draws.samplers.push((
             slot.set,
             SamplerBinding {
                 binding: slot.binding,

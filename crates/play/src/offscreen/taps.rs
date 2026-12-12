@@ -63,6 +63,11 @@ pub(super) fn arrange(adapted: &mut Adapted, reads: &[TargetRead]) {
     let Some(first) = reads.first() else {
         return;
     };
+    adapted.record_ordinals = Some((0..adapted.frame.records.len()).collect());
+    adapted.report.raster_origin = Some(super::raster_origin::OriginContext {
+        frame: first.frame,
+        ordinals: Vec::new(),
+    });
     for (index, record) in adapted.frame.records.iter().enumerate() {
         eprintln!(
             "{}",

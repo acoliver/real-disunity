@@ -12,6 +12,9 @@ use std::collections::BTreeMap;
 #[derive(Clone)]
 pub(crate) struct ComponentStore {
     arena: Arena<ComponentSnapshot>,
+    /// The stored components that are cameras. Every insert, replace and removal maintains it,
+    /// so camera questions visit the few cameras instead of scanning the whole store.
+    cameras: std::collections::BTreeSet<Identity>,
     #[cfg(feature = "ui")]
     // Component identity preserves arena slot order and distinguishes pending retirements.
     material_renderers: BTreeMap<MaterialId, BTreeMap<ComponentHandle, ObjectHandle>>,
@@ -21,6 +24,7 @@ impl ComponentStore {
     pub(crate) fn new(limit: u32) -> Self {
         Self {
             arena: Arena::new(limit, LimitKind::Components),
+            cameras: std::collections::BTreeSet::new(),
             #[cfg(feature = "ui")]
             material_renderers: BTreeMap::new(),
         }
@@ -34,6 +38,9 @@ impl ComponentStore {
         #[cfg(feature = "ui")]
         if let Some(material) = world_material(&value.desc) {
             self.bind_renderer(material, value.handle, value.object);
+        }
+        if is_camera(&value.desc) {
+            self.cameras.insert(id);
         }
         self.arena.insert(id, value);
     }
@@ -53,13 +60,29 @@ impl ComponentStore {
         self.arena.check_additional(count)
     }
 
+    /// The identities of the stored cameras.
+    pub(crate) fn camera_ids(&self) -> impl Iterator<Item = Identity> + '_ {
+        self.cameras.iter().copied()
+    }
+
     pub(crate) fn replace_desc(
         &mut self,
         id: Identity,
-        desc: ComponentDesc,
+        desc: &ComponentDesc,
     ) -> Option<ComponentDesc> {
         let slot = self.arena.get_mut(id)?;
-        let previous = std::mem::replace(&mut slot.desc, desc);
+        let was_camera = is_camera(&slot.desc);
+        let previous = std::mem::replace(&mut slot.desc, desc.clone());
+        let now_camera = is_camera(desc);
+        match (was_camera, now_camera) {
+            (false, true) => {
+                self.cameras.insert(id);
+            }
+            (true, false) => {
+                self.cameras.remove(&id);
+            }
+            _ => {}
+        }
         #[cfg(feature = "ui")]
         {
             let (handle, owner) = (slot.handle, slot.object);
@@ -79,12 +102,14 @@ impl ComponentStore {
     pub(crate) fn remove(&mut self, id: Identity) {
         #[cfg(feature = "ui")]
         self.unbind_stored_renderer(id);
+        self.cameras.remove(&id);
         self.arena.remove(id);
     }
 
     pub(crate) fn unwind_insert(&mut self, id: Identity) {
         #[cfg(feature = "ui")]
         self.unbind_stored_renderer(id);
+        self.cameras.remove(&id);
         self.arena.unwind_insert(id);
     }
 
@@ -142,5 +167,82 @@ fn world_material(desc: &ComponentDesc) -> Option<MaterialId> {
     match desc {
         ComponentDesc::CanvasRenderer(renderer) => renderer.world_material,
         _ => None,
+    }
+}
+
+fn is_camera(desc: &ComponentDesc) -> bool {
+    matches!(desc, ComponentDesc::Camera(_))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::handles::Identity;
+    use crate::world::ComponentSnapshot;
+    use crate::{ComponentHandle, ObjectHandle, presentation::Camera};
+
+    fn snapshot(desc: ComponentDesc) -> ComponentSnapshot {
+        let handle = ComponentHandle(Identity {
+            world: 1,
+            slot: 0,
+            generation: 1,
+        });
+        let object = ObjectHandle(Identity {
+            world: 1,
+            slot: 0,
+            generation: 1,
+        });
+        ComponentSnapshot {
+            handle,
+            object,
+            desc,
+        }
+    }
+
+    fn camera() -> ComponentDesc {
+        ComponentDesc::Camera(Camera::default())
+    }
+
+    fn light() -> ComponentDesc {
+        ComponentDesc::Light(crate::presentation::Light::default())
+    }
+
+    #[test]
+    fn the_camera_count_tracks_insert_replace_and_remove() {
+        let mut store = ComponentStore::new(16);
+        let id = Identity {
+            world: 1,
+            slot: 0,
+            generation: 1,
+        };
+        assert!(store.camera_ids().next().is_none());
+        store.insert(id, snapshot(camera()));
+        assert!(store.camera_ids().next().is_some());
+        store.replace_desc(id, &light()).unwrap();
+        assert!(
+            store.camera_ids().next().is_none(),
+            "a camera replaced by a light leaves the count"
+        );
+        store.insert(id, snapshot(camera()));
+        assert!(store.camera_ids().next().is_some());
+        store.remove(id);
+        assert!(store.camera_ids().next().is_none());
+    }
+
+    #[test]
+    fn the_camera_count_tracks_unwind_of_an_insert() {
+        let mut store = ComponentStore::new(16);
+        let id = Identity {
+            world: 1,
+            slot: 0,
+            generation: 1,
+        };
+        store.insert(id, snapshot(camera()));
+        assert!(store.camera_ids().next().is_some());
+        store.unwind_insert(id);
+        assert!(
+            store.camera_ids().next().is_none(),
+            "unwinding an insert leaves no camera counted"
+        );
     }
 }

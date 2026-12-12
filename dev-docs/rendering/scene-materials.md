@@ -4,6 +4,19 @@ Scene inputs remain owned CPU data. TextureHandle, MaterialHandle and MeshHandle
 
 SceneMaterial::with_features attaches typed tint, baked/vertex occlusion, wind and layer descriptions without rebuilding the base material. Layer weights and tint/occlusion factors use millionths. Layer references must address the same material table, and nested layers are rejected. SceneObject carries an independent instance tint. SceneMeshLod::with_card extends its existing billboard policy and rejects conflicting orientation policies.
 
+`SceneMaterial::with_emission_color` accepts up to 64.0 linear per channel and is
+independent of tint and other material features. The forward mesh, card and celestial
+paths share the radiance rule, and
+reflection-enabled forward shading keeps emission in scene colour rather than
+its environment-specular payload. The material encoder stores RGB and presence in
+existing uniform bytes. Unmasked shadow casters can share a caster material
+when their materials differ only in emission colour.
+Emission colour adds no texture sample, binding or pipeline variant. Explicit
+black returns zero regardless of the mask. For explicit RGB, the WGSL guard
+returns zero if the effective mask value it receives is NaN or infinite. This
+check applies to the value reaching the guard; a nonfinite source texel can
+produce a finite effective mask.
+
 Object and decal placements store a signed, column-major linear basis in
 millionths and a translation in millimetres. Non-uniform scale, shear and
 reflections retain the full basis; singular placements are rejected after
@@ -89,7 +102,7 @@ Transition draws compare one coverage fraction against a shared integer hash of 
 
 Terrain contact blends toward authored constant linear albedo, roughness and metalness using the selected terrain geometry's triangle heights, including shortened final cells. It does not sample the terrain material pages. Contact retains only selected height samples and validates buffer and storage binding limits before allocation. Scenes with no contact material bind a shared inactive 48-byte scene buffer. Arbitrary layers, geometry features on terrain palette materials and authored water refraction bounds remain explicitly rejected before upload.
 
-The existing mesh and billboard vertex transform is reused by forward, shadow and metadata passes. Their masked fragments call one alpha-coverage predicate. Terrain remains opaque. Water writes surface depth and per-sample normal, material and environment-specular receivers in the same raster operation. Dynamic transparent quads remain outside the opaque metadata prepass. Adding a producer requires matching its deformation, coverage and numerical products, rather than substituting metadata from a different geometry path.
+The existing mesh and billboard vertex transform is reused by forward, shadow and metadata passes. Their masked fragments call one alpha-coverage predicate. Terrain remains opaque. Water writes surface depth and per-sample normal, material and environment-specular receivers in the same raster operation. Blended meshes use the existing `TransparentAlpha` slot and do not contribute opaque metadata, snapshots or velocity. Dynamic transparent quads remain outside the opaque metadata prepass. Adding a producer requires matching its deformation, coverage and numerical products, rather than substituting metadata from a different geometry path.
 
 ## Shared products
 

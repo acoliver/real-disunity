@@ -42,12 +42,17 @@ mod managed_revisions;
 mod mesh_instance;
 mod mesh_renderer;
 pub mod physics2d;
+#[cfg(test)]
+mod presentation_feed_tests;
 mod presentation_revisions;
 pub mod shadows;
 pub use presentation_revisions::{
+    ChangeChannels, ChangeKind, ChangeState, FeedChange, FeedChanges, FeedCursor,
     PresentationChanges, PresentationCursor, PresentationKind, PresentationKinds,
     PresentationRevisions,
 };
+mod unfed_inputs;
+pub use unfed_inputs::UnfedInputs;
 mod sorting_group;
 mod spatial;
 pub mod tilemap;

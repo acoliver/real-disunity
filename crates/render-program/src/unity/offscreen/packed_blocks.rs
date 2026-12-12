@@ -13,49 +13,176 @@ use super::plan::ProgramEntry;
 
 #[derive(Default)]
 pub(super) struct PackedBlocks {
-    blocks: HashMap<(u32, u32), Block>,
+    blocks: HashMap<(u32, u32), Arc<Block>>,
 }
 
-struct Block {
+/// The immutable global and view layers used by a draw in this build.
+#[derive(Clone, Copy)]
+pub(super) struct GlobalScope<'a> {
+    pub(super) globals: &'a PropertySet,
+    pub(super) view: Option<&'a PropertySet>,
+}
+
+#[derive(Clone, Copy, Hash, PartialEq, Eq)]
+struct ScopeKey {
+    globals: *const PropertySet,
+    view: Option<*const PropertySet>,
+}
+
+/// Shared `PGlobals` blocks are local to a build. Layout ids cover identical layouts even when different
+/// programs declare them; addresses identify immutable inputs only within this build.
+#[derive(Default)]
+pub(super) struct GlobalBlocks {
+    layout_ids: HashMap<*const BufferLayout, usize>,
+    layouts: Vec<BufferLayout>,
+    blocks: HashMap<(ScopeKey, usize, usize), SharedReads>,
+}
+
+struct SharedReads {
+    first: Arc<Block>,
+    /// When the first draw has an override, the ordinary global/view reads can still share.
+    base: Option<Arc<Block>>,
+}
+
+impl GlobalBlocks {
+    fn layout_id(&mut self, layout: &BufferLayout) -> usize {
+        *self
+            .layout_ids
+            .entry(std::ptr::from_ref(layout))
+            .or_insert_with(|| {
+                self.layouts
+                    .iter()
+                    .position(|held| held == layout)
+                    .unwrap_or_else(|| {
+                        self.layouts.push(layout.clone());
+                        self.layouts.len() - 1
+                    })
+            })
+    }
+
+    pub(super) fn get(
+        &mut self,
+        scope: GlobalScope<'_>,
+        draw: &mut PackedBlocks,
+        (entry, index, min_len): (&Arc<ProgramEntry>, usize, usize),
+        layers: &[&PropertySet],
+        counters: &Counters,
+        metrics: Option<&BuildMetrics>,
+    ) -> Result<Option<Arc<Block>>, ConstantError> {
+        use std::collections::hash_map::Entry;
+
+        let layout = &entry.constants[index].buffer;
+        if !layout
+            .name
+            .resolve(&[])
+            .is_ok_and(|name| name.starts_with("PGlobals"))
+        {
+            return Ok(None);
+        }
+        let key = ScopeKey {
+            globals: std::ptr::from_ref(scope.globals),
+            view: scope.view.map(std::ptr::from_ref),
+        };
+        let layout_id = self.layout_id(layout);
+        let held = match self.blocks.entry((key, layout_id, min_len)) {
+            Entry::Occupied(block) => block.into_mut(),
+            Entry::Vacant(block) => {
+                let first = draw.get((entry, index, min_len), layers, counters, metrics)?;
+                return Ok(Some(
+                    block
+                        .insert(SharedReads {
+                            first: first.clone(),
+                            base: None,
+                        })
+                        .first
+                        .clone(),
+                ));
+            }
+        };
+        if held.first.matches_values(layout, layers) {
+            draw.remember(entry, index, &held.first);
+            counters.blocks_reused();
+            return Ok(Some(held.first.clone()));
+        }
+        if held.base.is_some() {
+            let base = held
+                .base
+                .as_ref()
+                .filter(|base| base.matches_values(layout, layers));
+            if let Some(base) = base {
+                draw.remember(entry, index, base);
+                counters.blocks_reused();
+            }
+            return Ok(base.cloned());
+        }
+        let base = [scope.view.unwrap_or(scope.globals), scope.globals];
+        if !readings(layout, layers)
+            .zip(readings(layout, &base))
+            .all(|(actual, base)| same_reading(actual, base))
+        {
+            return Ok(None);
+        }
+        let base = draw.get((entry, index, min_len), layers, counters, metrics)?;
+        Ok(Some(held.base.insert(base.clone()).clone()))
+    }
+}
+
+pub(super) struct Block {
+    identity: Arc<()>,
     entry: Arc<ProgramEntry>,
     index: usize,
     min_len: usize,
     sources: Vec<Option<PropertyValue>>,
-    packed: PackedConstants,
+    pub(super) packed: PackedConstants,
 }
-
 impl PackedBlocks {
     pub(super) fn get(
         &mut self,
-        entry: &Arc<ProgramEntry>,
-        index: usize,
-        min_len: usize,
+        (entry, index, min_len): (&Arc<ProgramEntry>, usize, usize),
         layers: &[&PropertySet],
         counters: &Counters,
         metrics: Option<&BuildMetrics>,
-    ) -> Result<&PackedConstants, ConstantError> {
+    ) -> Result<&Arc<Block>, ConstantError> {
+        use std::collections::hash_map::Entry;
+
         let target = &entry.constants[index];
-        let key = (target.set, target.binding);
-        let block = self.blocks.entry(key);
-        if let std::collections::hash_map::Entry::Occupied(block) = block {
-            if block.get().matches(entry, index, min_len, layers) {
-                counters.blocks_reused();
-                return Ok(&block.into_mut().packed);
+        let block = match self.blocks.entry((target.set, target.binding)) {
+            Entry::Occupied(held) => {
+                let held = held.into_mut();
+                if held.matches(entry, index, min_len, layers) {
+                    counters.blocks_reused();
+                } else {
+                    *held = Arc::new(Block::pack(
+                        entry, index, min_len, layers, counters, metrics,
+                    )?);
+                }
+                held
             }
-            let block = block.into_mut();
-            *block = Block::pack(entry, index, min_len, layers, counters, metrics)?;
-            return Ok(&block.packed);
-        }
-        Ok(&block
-            .insert_entry(Block::pack(
+            Entry::Vacant(held) => held.insert(Arc::new(Block::pack(
                 entry, index, min_len, layers, counters, metrics,
-            )?)
-            .into_mut()
-            .packed)
+            )?)),
+        };
+        Ok(block)
+    }
+
+    /// Any sharer can seed the next build, even when a record changes draw order.
+    fn remember(&mut self, entry: &ProgramEntry, index: usize, block: &Arc<Block>) {
+        let target = &entry.constants[index];
+        let held = self
+            .blocks
+            .entry((target.set, target.binding))
+            .or_insert_with(|| block.clone());
+        if !Arc::ptr_eq(held, block) {
+            *held = block.clone();
+        }
     }
 }
 
 impl Block {
+    pub(super) fn identity(&self) -> Arc<()> {
+        self.identity.clone()
+    }
+
     fn matches(
         &self,
         entry: &Arc<ProgramEntry>,
@@ -69,9 +196,13 @@ impl Block {
         self.min_len == min_len
             && ((Arc::ptr_eq(entry, &self.entry) && index == self.index)
                 || *buffer == self.entry.constants[self.index].buffer)
-            && readings(buffer, layers)
-                .zip(&self.sources)
-                .all(|(current, retained)| same_reading(current, retained.as_ref()))
+            && self.matches_values(buffer, layers)
+    }
+
+    fn matches_values(&self, buffer: &BufferLayout, layers: &[&PropertySet]) -> bool {
+        readings(buffer, layers)
+            .zip(&self.sources)
+            .all(|(current, retained)| same_reading(current, retained.as_ref()))
     }
 
     fn pack(
@@ -97,6 +228,7 @@ impl Block {
             .map(Option::<&PropertyValue>::cloned)
             .collect();
         Ok(Self {
+            identity: Arc::new(()),
             entry: entry.clone(),
             index,
             min_len,

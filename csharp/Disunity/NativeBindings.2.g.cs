@@ -12,6 +12,12 @@ namespace Disunity.Native
     {
         /// <summary>
         ///  # Safety
+        ///  `output` is writable for one flag.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_script_enabled", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_script_enabled(ulong world, ulong identity, uint* output);
+        /// <summary>
+        ///  # Safety
         ///  `output` is writable for one advance record.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_script_set_enabled", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -73,6 +79,39 @@ namespace Disunity.Native
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_input_read", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_input_read(ulong world, uint phase, uint code, uint* keys, float* axis);
+        /// <summary>
+        ///  Queues one text observation without a cursor. Kinds: 0 enabled, 1 preedit, 2 commit, 3 cancel, 4 disabled.
+        ///  Text is UTF-8 and only a preedit or a commit carries it. The world checks the text's size and drops text while
+        ///  the window is unfocused.
+        ///  # Safety
+        ///  `text` is readable for `length` bytes when `length` is not zero.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_input_text_push", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_input_text_push(ulong world, ulong num, ulong den, uint kind, byte* text, uint length);
+        /// <summary>
+        ///  Queues an IME preedit with its cursor, a start and end UTF-8 byte offset the world checks fall on character
+        ///  boundaries. A null cursor queues the preedit without one.
+        ///  # Safety
+        ///  `text` is readable for `length` bytes when `length` is not zero; `cursor` is null or readable for two u32.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_input_preedit_push", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_input_preedit_push(ulong world, ulong num, ulong den, byte* text, uint length, uint* cursor);
+        /// <summary>
+        ///  Reads the phase's committed text: every commit of the frame, joined in order. No partial copies: a capacity
+        ///  probe returns BUDGET and the required byte count.
+        ///  # Safety
+        ///  `output` is writable for `capacity` bytes and `written` for one u32.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_input_text_read", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_input_text_read(ulong world, uint phase, byte* output, uint capacity, uint* written);
+        /// <summary>
+        ///  Reads the phase's preedit: the last preedit of the frame not followed by a commit, cancel or disable. Copies
+        ///  like [`disunity_input_text_read`].
+        ///  # Safety
+        ///  `output` is writable for `capacity` bytes and `written` for one u32.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_input_preedit_read", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_input_preedit_read(ulong world, uint phase, byte* output, uint capacity, uint* written);
         /// <summary>
         ///  # Safety
         ///  `bytes` spans `length` readable bytes; `config` points to one readable record.
@@ -705,34 +744,5 @@ namespace Disunity.Native
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_compute_dispatch", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_compute_dispatch(ulong world, ulong shader, uint kernel, uint groups_x, uint groups_y, uint groups_z);
-        /// <summary>
-        ///  Reads the world's environment into `output`.
-        ///
-        ///  # Safety
-        ///  `output` must be valid for one write of a `DisunityEnvironment`.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_environment_read", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_environment_read(ulong world, DisunityEnvironment* output);
-        /// <summary>
-        ///  Replaces the world's environment with `input`. A value that is not finite, an intensity below
-        ///  zero, a mode that is none of the listed ones or a texture the world cannot name is refused and
-        ///  the environment stays as it was.
-        ///
-        ///  # Safety
-        ///  `input` must be valid for one read of a `DisunityEnvironment`.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_environment_write", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_environment_write(ulong world, DisunityEnvironment* input);
-        /// <summary>
-        ///  Registers the callback a flush of `world` calls, replacing the one registered before; a null
-        ///  callback removes it. `user` is handed back to the callback unchanged. The callback and what
-        ///  `user` names must stay valid until it is replaced or removed or the world is destroyed.
-        ///
-        ///  # Safety
-        ///  A non-null `callback` is a function with the signature of [`DisunityGpuFlushCallback`] that
-        ///  may be called from any thread that flushes the world, and `user` is whatever it needs.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_gpu_flush_register", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_gpu_flush_register(ulong world, delegate* unmanaged[Cdecl]<ulong, ulong, byte*, uint, uint*, DisunityResult> callback, ulong user);
     }
 }

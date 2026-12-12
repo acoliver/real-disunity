@@ -19,6 +19,7 @@ use crate::geometry::{INSTANCE_BYTES as STRIDE, pack_object};
 #[derive(Debug, Default)]
 pub(crate) struct InstanceBatch {
     placements: Vec<Option<(SceneObject, bool)>>,
+    object_ids: Vec<usize>,
     free: BTreeSet<usize>,
     dirty: BTreeSet<usize>,
     pub bytes: Vec<u8>,
@@ -106,6 +107,7 @@ impl InstanceBatch {
             let position = self.placements.len();
             u32::try_from(position + 1).expect("instance batch exceeds draw range");
             self.placements.push(None);
+            self.object_ids.push(0);
             self.bytes.resize((position + 1) * STRIDE, 0);
             position
         });
@@ -115,6 +117,14 @@ impl InstanceBatch {
         self.history.add(position);
         self.pack(position);
         position
+    }
+
+    pub(super) fn set_object_id(&mut self, position: usize, id: usize) {
+        self.object_ids[position] = id;
+    }
+
+    pub(crate) fn object_id(&self, position: usize) -> u64 {
+        self.object_ids[position] as u64
     }
 
     pub fn get(&self, position: usize) -> (SceneObject, bool) {
@@ -234,7 +244,11 @@ impl InstanceBatch {
     }
 
     pub fn has_instances(&self) -> bool {
-        self.free.len() != self.placements.len()
+        self.occupied() != 0
+    }
+
+    pub fn occupied(&self) -> usize {
+        self.placements.len() - self.free.len()
     }
 
     /// Whether `ready_for` is true for every owner and whatever a transaction has staged: the

@@ -1,5 +1,5 @@
 //! Scheduled opaque reflections with conservative final-scene depth traversal.
-use crate::compositor::pass_plan::PassPlan;
+use crate::compositor::pass_plan::OpaqueSource;
 use crate::frame::metadata::FrameProduct;
 mod final_depth;
 pub(crate) mod forward;
@@ -17,7 +17,7 @@ use crate::{frame::FrameUniform, scene_metadata::SceneMetadata};
 use worldrunner_render_plan::{SceneSsao, SceneSsr};
 use worldrunner_render_post::{
     AttachmentLoad, AttachmentView, FeatureDeclaration, FeaturePass, FrameConfig, FrameError,
-    PassDeclaration, PassSlot, PrepareContext, PreparedFeature, ResourceRef,
+    PassDeclaration, PassEntry, PassSlot, PrepareContext, PreparedFeature, ResourceRef,
 };
 
 pub(crate) fn depth_level_count(settings: &SceneSsr, size: [u32; 2]) -> usize {
@@ -71,7 +71,7 @@ pub(crate) const fn neutral_ao() -> SceneSsao {
 fn resource(index: u32) -> ResourceRef {
     ResourceRef {
         version: index,
-        ..ResourceRef::new("reflection radiance")
+        ..ResourceRef::new(worldrunner_render_post::REFLECTION_RADIANCE)
     }
 }
 #[derive(Debug)]
@@ -288,24 +288,31 @@ impl Ssr {
             .1 = group;
         Ok(replacement)
     }
+    #[cfg(test)]
+    pub(crate) fn test_resolve_pipeline(&self) -> wgpu::RenderPipeline {
+        self.resolve.clone()
+    }
+
     pub fn feature<'a>(
         &'a self,
         frame: &FrameUniform,
-        plan: PassPlan<'_>,
+        views: &[AttachmentView],
         config: FrameConfig,
         mut water: Option<water::Inputs>,
+        source: OpaqueSource<'_>,
     ) -> Result<ReflectionFeature<'a>, FrameError> {
-        let PassPlan { passes, views } = plan;
-        let color = crate::water::planning::opaque_source(passes, views, config, false)?.clone();
+        use crate::water::planning::snapshot_source;
+
+        let color = snapshot_source(source.pass, views, config, false)?.clone();
         if let Some(inputs) = &mut water {
-            inputs.depth =
-                crate::water::planning::opaque_source(passes, views, config, true)?.resource();
+            inputs.depth = snapshot_source(source.pass, views, config, true)?.resource();
         }
         Ok(ReflectionFeature {
             ssr: self,
             water,
             frame: *frame,
             color,
+            before_alpha: source.mesh_alpha,
             groups: Vec::new(),
         })
     }
@@ -315,9 +322,34 @@ pub(crate) struct ReflectionFeature<'a> {
     water: Option<water::Inputs>,
     frame: FrameUniform,
     color: AttachmentView,
+    before_alpha: bool,
     groups: Vec<wgpu::BindGroup>,
 }
+pub(crate) fn receiver_depth(before_alpha: bool, samples: u32) -> ResourceRef {
+    if before_alpha {
+        ResourceRef::new(crate::water::snapshots::BEFORE_ALPHA_DEPTH)
+    } else {
+        FrameProduct::final_depth(samples).resource()
+    }
+}
+
 impl ReflectionFeature<'_> {
+    pub(crate) const fn before_alpha(&self) -> bool {
+        self.before_alpha
+    }
+
+    fn resolve_slot(&self) -> PassSlot {
+        if self.before_alpha {
+            PassSlot::ReflectionResolve
+        } else {
+            PassSlot::ScreenSpaceAfterTransparent
+        }
+    }
+
+    fn receiver_depth(&self) -> ResourceRef {
+        receiver_depth(self.before_alpha, self.color.texture().sample_count())
+    }
+
     fn prepare_trace(&mut self, context: &PrepareContext<'_>) -> Result<(), FrameError> {
         let ssr = self.ssr;
         let snapshot = context.resource(ResourceRef::new("opaque snapshot color"))?;
@@ -404,15 +436,16 @@ impl ReflectionFeature<'_> {
         &self,
         passes: &mut Vec<PassDeclaration>,
         views: &mut Vec<AttachmentView>,
+        opaque: PassEntry,
     ) -> Result<FeatureDeclaration, FrameError> {
         let ssr = self.ssr;
         let mut declaration = FeatureDeclaration {
             passes: Vec::new(),
             effects: vec!["SSR"],
         };
-        forward::schedule(&ssr.forward_products, passes, views)?;
+        forward::schedule(&ssr.forward_products, passes, views, opaque)?;
         declaration.passes.extend(ssr.final_depth.schedule(
-            self.color.texture().sample_count(),
+            self.receiver_depth(),
             passes,
             views,
         )?);
@@ -453,12 +486,12 @@ impl ReflectionFeature<'_> {
             };
             declaration.passes.push(feature);
         }
-        let mut resolve = PassDeclaration::new(PassSlot::ScreenSpaceAfterTransparent);
+        let mut resolve = PassDeclaration::new(self.resolve_slot());
         let mut color = crate::compositor::attachment(self.color.resource(), &self.color, false);
         color.load = AttachmentLoad::Load;
         resolve.color = Some(color);
         passes.push(resolve);
-        let mut feature = FeaturePass::new(PassSlot::ScreenSpaceAfterTransparent);
+        let mut feature = FeaturePass::new(self.resolve_slot());
         feature.samples = self.color.texture().sample_count();
         feature.color_format = Some(wgpu::TextureFormat::Rgba16Float);
         feature.reads = (0..u32::try_from(ssr.reflections.len()).expect("bounded levels"))
@@ -469,7 +502,7 @@ impl ReflectionFeature<'_> {
             FrameProduct::material().resource(),
             FrameProduct::normals().resource(),
             FrameProduct::opaque_depth(self.color.texture().sample_count()).resource(),
-            FrameProduct::final_depth(self.color.texture().sample_count()).resource(),
+            self.receiver_depth(),
         ]);
         if let Some(water) = &self.water {
             feature.reads.extend(water::reads(water.depth));
@@ -485,8 +518,7 @@ impl PreparedFeature for ReflectionFeature<'_> {
         let ssr = self.ssr;
         let opaque_depth = context
             .resource(FrameProduct::opaque_depth(self.color.texture().sample_count()).resource())?;
-        let final_depth = context
-            .resource(FrameProduct::final_depth(self.color.texture().sample_count()).resource())?;
+        let final_depth = context.resource(self.receiver_depth())?;
         self.prepare_trace(context)?;
         let mut resolve_inputs = vec![
             ssr.material
@@ -576,6 +608,8 @@ impl PreparedFeature for ReflectionFeature<'_> {
         context: &worldrunner_render_post::DrawContext,
         pass: &mut wgpu::RenderPass<'_>,
     ) -> worldrunner_render_post::DrawRecord {
+        #[cfg(test)]
+        crate::scene_metadata::record_pass(context.slot);
         let (pipeline, index) = match context.slot {
             PassSlot::ReflectionTrace => (
                 if self.water.is_some() {
@@ -593,7 +627,7 @@ impl PreparedFeature for ReflectionFeature<'_> {
                 },
                 usize::try_from(index).expect("mip index"),
             ),
-            PassSlot::ScreenSpaceAfterTransparent => (
+            PassSlot::ReflectionResolve | PassSlot::ScreenSpaceAfterTransparent => (
                 if self.water.is_some() {
                     &self.ssr.water_resolve
                 } else {

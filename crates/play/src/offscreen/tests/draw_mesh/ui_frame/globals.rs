@@ -303,7 +303,6 @@ fn camera_canvas_uses_the_last_of_two_synchronous_prefixes_once() {
 fn canvas_snapshot(world: &mut World, frame: &UiFrame) -> GraphicsSnapshot {
     let mut snapshot = super::snapshot(world);
     snapshot.include_materials(world, frame.runs.iter().map(|run| run.material));
-    frame.register(&mut snapshot);
     snapshot
 }
 
@@ -347,7 +346,7 @@ fn assert_final_canvas(
         final_batch.report.examples
     );
     let [width, height] = frame.atlas_size();
-    snapshot.work.push(OffscreenWork::ReadPixels {
+    snapshot.work.make_mut().push(OffscreenWork::ReadPixels {
         request: 1,
         texture: atlas_id(),
         x: 0,
@@ -355,7 +354,14 @@ fn assert_final_canvas(
         width,
         height,
     });
-    let atlas_readback = host.flush(&snapshot, assets).unwrap();
+    let atlas_readback = flush_canvas_batch(
+        host,
+        &snapshot,
+        frame,
+        crate::offscreen::UiBatch::Prefix(&mut crate::offscreen::UiProgress::default()),
+        assets,
+    )
+    .unwrap();
     assert_eq!(atlas_readback.pixels.len(), 1);
     let rgba = &atlas_readback.pixels[0].rgba[..4];
     assert_eq!(
@@ -451,7 +457,7 @@ fn camera_canvas_keeps_the_list_texture_through_overwrite_release_and_reuse() {
     );
     assert_eq!(finished.report.built_by_kind["DrawMesh"], 2);
     let [width, height] = frame.atlas_size();
-    suffix.work.push(OffscreenWork::ReadPixels {
+    suffix.work.make_mut().push(OffscreenWork::ReadPixels {
         request: 1,
         texture: atlas_id(),
         x: 0,
@@ -459,7 +465,14 @@ fn camera_canvas_keeps_the_list_texture_through_overwrite_release_and_reuse() {
         width,
         height,
     });
-    let read = host.flush(&suffix, &frame.assets(&assets)).unwrap();
+    let read = flush_canvas_batch(
+        &mut host,
+        &suffix,
+        &frame,
+        UiBatch::Prefix(&mut crate::offscreen::UiProgress::default()),
+        &frame.assets(&assets),
+    )
+    .unwrap();
     assert_eq!(read.pixels.len(), 1);
     let texel =
         |x: usize| std::array::from_fn(|channel| super::byte(read.pixels[0].rgba[4 * x + channel]));
@@ -706,11 +719,15 @@ fn authored_atlas(
         ui: Some(frame),
         batch: crate::offscreen::UiBatch::Whole,
     };
-    let (operations, report) = host
+    let frame_build = host
         .frame(work, &frame.assets(assets), Settling::Wait, &[])
         .unwrap();
-    assert!(report.failures.is_empty(), "{:?}", report.examples);
-    let mut operations = operations.unwrap();
+    assert!(
+        frame_build.report.failures.is_empty(),
+        "{:?}",
+        frame_build.report.examples
+    );
+    let mut operations = frame_build.built.unwrap().operations;
     let read = operations
         .read_back(ids::render_texture(atlas_id()), 0, 0)
         .unwrap();

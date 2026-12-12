@@ -203,17 +203,10 @@ fn game_material_scratch_uses_the_current_screen_on_prepare_and_resize() {
 }
 
 fn assert_scratch_size(player: &PlayerUi, expected: [u32; 2]) {
-    let mut snapshot = worldrunner_world_simulation::graphics::GraphicsSnapshot::default();
-    player
-        .frame()
-        .expect("game material run")
-        .register(&mut snapshot);
-    snapshot
-        .render_textures
-        .remove(&crate::offscreen::atlas_id())
-        .unwrap();
-    assert_eq!(snapshot.render_textures.len(), 1);
-    let scratch = snapshot.render_textures.values().next().unwrap();
+    let frame = player.frame().expect("game material run");
+    let [atlas, scratch] = crate::offscreen::UiFrame::render_texture_ids();
+    assert_eq!(atlas, crate::offscreen::atlas_id());
+    let scratch = frame.render_texture(scratch).unwrap();
     assert_eq!([scratch.width, scratch.height], expected);
 }
 

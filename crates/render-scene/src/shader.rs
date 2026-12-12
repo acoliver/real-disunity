@@ -100,6 +100,7 @@ pub const FLAG_AMBIENT_OCCLUSION: u32 = 4;
 
 /// Bit marking a material that supplies a self-illumination mask.
 pub const FLAG_SELF_ILLUMINATION: u32 = 8;
+pub const FLAG_EMISSION_COLOR: u32 = 16;
 
 /// Returns the fragment entry point a pipeline variant must bind.
 #[must_use]
@@ -169,6 +170,9 @@ mod foliage_reference_tests;
 
 #[cfg(test)]
 mod foliage_model_tests;
+
+#[cfg(test)]
+mod foliage_bend_port_tests;
 
 #[cfg(test)]
 mod impostor_tests;

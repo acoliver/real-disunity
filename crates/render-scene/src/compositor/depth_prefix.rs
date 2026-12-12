@@ -192,13 +192,16 @@ impl FrameRenderer {
     ///
     /// # Errors
     /// `FrameError::UnsupportedEffect("stock depth prefix needs screen-space metadata")` when the
-    /// renderer has none: no SSAO, reflections or depth fitting were configured.
+    /// renderer has none: no SSAO, reflections or depth fitting were configured. A blended
+    /// mesh on a configured renderer without the mesh-alpha capability returns
+    /// [`FrameError::MeshAlphaNotConfigured`].
     pub fn stock_depth_prefix(
         &mut self,
         device: &wgpu::Device,
         scene: PrefixScene<'_>,
     ) -> Result<StockDepthPrefix, FrameError> {
         let PrefixScene { gpu, pipelines } = scene;
+        self.validate_scene_mesh_alpha(gpu)?;
         if self.ssao.is_none() {
             return Err(FrameError::UnsupportedEffect(
                 "stock depth prefix needs screen-space metadata",
@@ -417,7 +420,7 @@ impl FrameRenderer {
         prefix: &StockDepthPrefix,
     ) -> Result<super::SceneFeature<'a>, FrameError> {
         let screen = prefix.source.geometry_for_depth(prefix.depth_mode);
-        super::scene::prepare_terrain(gpu, frame, pipelines, Some(&screen))?;
+        super::scene::prepare_metadata(gpu, frame, &screen)?;
         Ok(super::SceneFeature {
             publications: crate::draw::DrawPublications::default(),
             gpu,
@@ -430,8 +433,10 @@ impl FrameRenderer {
     }
 
     /// The writes of the screen-space, snapshot and game targets a frame's suffix produces, for a
-    /// capture's write contract. Allocates the opaque snapshots a water, reflection or overlay
-    /// frame needs. A game's persistent targets are imported at the initial version the frame
+    /// capture's write contract without stock mesh alpha. Use
+    /// [`Self::capture_effect_keys_for_scene`] when composing a stock scene. This allocates the
+    /// opaque snapshots a water, reflection or overlay frame needs. A game's persistent targets
+    /// are imported at the initial version the frame
     /// imports them at, which is why every capture lists them here, with the publications of
     /// [`Self::capture_write_keys`], rather than as stock textures.
     ///
@@ -441,10 +446,42 @@ impl FrameRenderer {
         &mut self,
         device: &wgpu::Device,
     ) -> Result<Vec<worldrunner_render_gpu::submission::capture::WriteKey>, FrameError> {
+        self.capture_effect_keys_for_suffix(device, false)
+    }
+
+    /// The effect writes of a stock scene suffix, including the pre-alpha reflection depth
+    /// snapshot when needed. Call before beginning the capture, using the same resident scene
+    /// as the suffix.
+    ///
+    /// # Errors
+    /// As [`Self::capture_effect_keys`], or [`FrameError::MeshAlphaNotConfigured`] for a
+    /// blended scene without the configured capability.
+    pub fn capture_effect_keys_for_scene(
+        &mut self,
+        device: &wgpu::Device,
+        scene: &crate::draw::SceneGpu,
+    ) -> Result<Vec<worldrunner_render_gpu::submission::capture::WriteKey>, FrameError> {
+        self.validate_scene_mesh_alpha(scene)?;
+        self.capture_effect_keys_for_suffix(
+            device,
+            self.ssr.is_some() && scene.uses_stock_mesh_alpha(),
+        )
+    }
+
+    fn capture_effect_keys_for_suffix(
+        &mut self,
+        device: &wgpu::Device,
+        stock_mesh_alpha: bool,
+    ) -> Result<Vec<worldrunner_render_gpu::submission::capture::WriteKey>, FrameError> {
         if self.snapshot_readers() && self.snapshots.is_none() {
             self.snapshots = Some(std::array::from_fn(|_| {
                 crate::water::snapshots::Snapshots::new(device, self.targets().config())
             }));
+        }
+        if stock_mesh_alpha && self.configured_mesh_alpha.is_none() {
+            let config = self.targets().config();
+            let banks = self.snapshots.as_mut().expect("reflection snapshot banks");
+            banks[self.frame_slot].ensure_before_alpha_depth(device, config);
         }
         self.ensure_game_snapshots(device);
         let velocity = self.targets().velocity_texture().cloned();
@@ -466,6 +503,9 @@ impl FrameRenderer {
         if let Some(snapshots) = self.snapshots.as_ref().filter(|_| self.snapshots_written()) {
             let snapshot = &snapshots[self.frame_slot];
             textures.extend([&snapshot.color, &snapshot.depth, &snapshot.final_depth]);
+            if stock_mesh_alpha {
+                textures.push(snapshot.before_alpha.as_ref().expect("reflection depth"));
+            }
             textures.extend(snapshot.device_depth.as_ref().map(|depth| &depth.texture));
             textures.extend(
                 snapshot

@@ -188,7 +188,8 @@ fn a_render_texture_destroyed_after_the_environment_named_it_reads_as_a_texture_
     world.set_environment(environment).unwrap();
     world.destroy_render_texture(texture).unwrap();
     frame(&mut world);
-    let held = snapshot(&mut world).environment.reflection.unwrap();
+    let frame = snapshot(&mut world);
+    let held = frame.environment.reflection.as_ref().unwrap();
     assert_eq!(held.custom, TextureRef::Unsent);
     assert_eq!(held.skybox, TextureRef::Asset(BAKED));
 }

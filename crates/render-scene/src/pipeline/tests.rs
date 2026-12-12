@@ -308,3 +308,112 @@ fn ordinary_flat_and_relief_materials_select_their_sampling_family() {
         assert_ne!(flat.index(), relief.index());
     }
 }
+
+#[test]
+fn emission_color_uniform_reuses_padding_and_distinguishes_black_from_absent() {
+    use worldrunner_render_plan::SceneEmissionColor;
+
+    let base = material(SceneAlphaMode::Opaque, false);
+    let neutral = MaterialUniform::from_material(&base).to_bytes();
+    assert_eq!(neutral.len(), 576);
+    assert_eq!(&neutral[12..16], &[0; 4]);
+    assert_eq!(&neutral[500..512], &[0; 12]);
+    for (micro, linear) in [
+        ([9_161_128, 0, 0], [9.161_128_f32, 0.0, 0.0]),
+        ([2_500_000, 625_000, 0], [2.5_f32, 0.625, 0.0]),
+        ([0; 3], [0.0; 3]),
+    ] {
+        let colored = base.with_emission_color(SceneEmissionColor::new(micro).unwrap());
+        let mut expected = neutral;
+        expected[12..16].copy_from_slice(&16_u32.to_le_bytes());
+        for (slot, value) in expected[500..512].chunks_exact_mut(4).zip(linear) {
+            slot.copy_from_slice(&value.to_le_bytes());
+        }
+        assert_eq!(
+            MaterialUniform::from_material(&colored).to_bytes(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn emission_color_presence_ignores_the_stray_texture_flag() {
+    let mut uniform = MaterialUniform::from_material(&material(SceneAlphaMode::Opaque, false));
+    uniform.texture_flags = shader::FLAG_SELF_ILLUMINATION;
+    let neutral = uniform.to_bytes();
+    assert_eq!(neutral.len(), 576);
+    assert_eq!(&neutral[12..16], &[8, 0, 0, 0]);
+    uniform.texture_flags |= shader::FLAG_EMISSION_COLOR;
+    assert_eq!(uniform.to_bytes(), neutral);
+
+    uniform.texture_flags &= !shader::FLAG_EMISSION_COLOR;
+    uniform.emission_color =
+        Some(worldrunner_render_plan::SceneEmissionColor::new([0; 3]).unwrap());
+    let mut explicit_black = neutral;
+    explicit_black[12] |= 16;
+    assert_eq!(uniform.to_bytes(), explicit_black);
+}
+
+#[test]
+fn emission_color_uniform_keeps_literal_selector_and_flag_words() {
+    use worldrunner_render_plan::{
+        SceneEmissionColor, SceneImpostor, SceneImpostorChannels, SceneImpostorLayout,
+        SceneMaterialChannels, TextureChannel,
+    };
+    let atlas = SceneImpostor::new(SceneImpostorLayout::AzimuthElevation, [1, 1], 0, false)
+        .unwrap()
+        .with_channels(SceneImpostorChannels::RoughTranslucencyEmissionOcclusion)
+        .with_material_channels(SceneMaterialChannels {
+            roughness: TextureChannel::A,
+            metalness: TextureChannel::R,
+            ambient_occlusion: TextureChannel::B,
+            self_illumination: TextureChannel::G,
+        })
+        .unwrap();
+    let base = SceneMaterial::new(SceneMaterialParts {
+        albedo: TextureHandle::from_raw(0),
+        normal: None,
+        roughness_metallic: Some(TextureHandle::from_raw(1)),
+        ambient_occlusion: Some(TextureHandle::from_raw(2)),
+        self_illumination: Some(TextureHandle::from_raw(3)),
+        roughness_micro: 1_000_000,
+        metalness_micro: 0,
+        alpha_mode: SceneAlphaMode::Opaque,
+        double_sided: false,
+    })
+    .unwrap()
+    .with_channels(SceneMaterialChannels {
+        self_illumination: TextureChannel::A,
+        ..SceneMaterialChannels::default()
+    })
+    .unwrap()
+    .with_impostor(atlas);
+    let colored =
+        base.with_emission_color(SceneEmissionColor::new([2_500_000, 625_000, 1_000_000]).unwrap());
+    let mesh_selectors = [0; 48];
+    let packed_selectors = [
+        [3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        [255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    ]
+    .concat();
+    for (material, flags, emission_slot) in [
+        (
+            base,
+            [14, 0, 0, 0],
+            [3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        ),
+        (
+            colored,
+            [30, 0, 0, 0],
+            [3, 0, 0, 0, 0, 0, 32, 64, 0, 0, 32, 63, 0, 0, 128, 63],
+        ),
+    ] {
+        let bytes = MaterialUniform::from_material(&material).to_bytes();
+        assert_eq!(&bytes[12..16], &flags);
+        assert_eq!(&bytes[448..496], &mesh_selectors);
+        assert_eq!(&bytes[496..512], &emission_slot);
+        assert_eq!(&bytes[512..576], &packed_selectors);
+    }
+}

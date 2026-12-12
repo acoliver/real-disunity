@@ -75,6 +75,7 @@ pub(super) fn snapshot_bank<'a>(
     snapshots.map_or_else(Vec::new, |snapshots| {
         let snapshot = &snapshots[environment.slot];
         let mut bank = vec![&snapshot.color, &snapshot.depth, &snapshot.final_depth];
+        bank.extend(snapshot.before_alpha.iter());
         bank.extend(snapshot.device_depth.as_ref().map(|depth| &depth.texture));
         bank.extend(
             snapshot

@@ -74,6 +74,6 @@ internal static class FieldBinderHotPathTests
         }
     }
 
-    private static object UnexpectedReference(JsonProperty property) =>
+    private static object UnexpectedReference(JsonProperty property, Type type) =>
         throw new InvalidOperationException($"unexpected reference {property.Name}");
 }

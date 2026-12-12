@@ -112,6 +112,11 @@ fn run_content(
         let _ = proxy.send_event(UserEvent::WorkReady);
     }));
     let result = event_loop.run_app(&mut app).map_err(ViewerError::from);
+    if (app.failure.is_some() || result.is_err())
+        && let Some(renderer) = &mut app.renderer
+    {
+        renderer.settle_drawable_if_device_lost(app.content.host());
+    }
     let shutdown = app.content.shutdown();
     let drain = app.renderer.as_ref().map(Renderer::drain).transpose();
     cleanup(&mut app.renderer);
@@ -122,6 +127,17 @@ fn run_content(
     drain?;
     result?;
     Ok(())
+}
+
+pub(super) fn poll_content(
+    renderer: &mut Renderer,
+    content: &mut dyn Content,
+) -> Result<bool, ViewerError> {
+    if let Err(error) = renderer.poll() {
+        renderer.settle_drawable_if_device_lost(content.host());
+        return Err(error);
+    }
+    content.poll(renderer)
 }
 
 pub(super) fn cleanup(renderer: &mut Option<Renderer>) {
@@ -311,7 +327,7 @@ impl ApplicationHandler<UserEvent> for App<'_> {
             ));
             return;
         };
-        let pending = match renderer.poll().and_then(|()| self.content.poll(renderer)) {
+        let pending = match poll_content(renderer, self.content.as_mut()) {
             Ok(pending) => pending,
             Err(error) => {
                 self.fail(event_loop, error);

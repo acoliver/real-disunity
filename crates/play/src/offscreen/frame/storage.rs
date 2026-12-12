@@ -1,13 +1,16 @@
 //! Storage lent to one mapping pass and returned after the build consumes its input.
 
-use std::collections::HashSet;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Weak};
 
 use worldrunner_render_program::ids::{MaterialId, RendererId};
 use worldrunner_render_program::layers::PropertyLayer;
 use worldrunner_render_program::unity::offscreen::CameraProbe;
-use worldrunner_render_program::unity::offscreen::frame::{ListDraw, OffscreenFrame, Record};
+use worldrunner_render_program::unity::offscreen::frame::{
+    ListDraw, Material, OffscreenFrame, Record,
+};
 
+use super::globals::GlobalCache;
 use super::{Available, Placed};
 
 #[derive(Default)]
@@ -17,20 +20,38 @@ pub(in crate::offscreen) struct FrameStorage {
     // Clear would release every B-tree node. Track writes in this pass and remove any unwritten
     // entries before handing the frame to the builder. Previous values never supply a mapping.
     pub(super) materials_written: HashSet<MaterialId>,
+    pub(super) material_sources: HashMap<MaterialId, Weak<Material>>,
+    pub(super) globals: GlobalCache,
+    pub(super) log_counts: bool,
+    cache: DrainCache,
+    pub(in crate::offscreen) empty_slots: Arc<Vec<MaterialId>>,
     pub(super) renderers_written: HashSet<RendererId>,
     pub(super) slots: Vec<Vec<MaterialId>>,
     pub(in crate::offscreen) draws: Vec<Vec<ListDraw>>,
 }
 
+#[derive(Default)]
+enum DrainCache {
+    #[default]
+    Enabled,
+    #[cfg(test)]
+    Disabled,
+}
+
 impl FrameStorage {
+    pub(in crate::offscreen) fn with_counts(log_counts: bool) -> Self {
+        Self {
+            log_counts,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn begin(&mut self, available: &Available) -> (OffscreenFrame, Vec<Placed>) {
         self.materials_written.clear();
         self.renderers_written.clear();
         let mut frame = self.frame.take().unwrap_or_default();
         frame.blit_mesh = None;
         frame.blit_values = PropertyLayer::default();
-        frame.globals = PropertyLayer::default();
-        frame.global_keywords.clear();
         frame.render_textures.clear();
         frame.cameras.clear();
         frame.later_reads.clear();
@@ -40,7 +61,21 @@ impl FrameStorage {
         (frame, std::mem::take(&mut self.placements))
     }
 
-    pub(super) fn discard_unwritten(&self, frame: &mut OffscreenFrame) {
+    pub(in crate::offscreen) const fn cache_drain(&self) -> bool {
+        matches!(self.cache, DrainCache::Enabled)
+    }
+
+    #[cfg(test)]
+    pub(super) fn uncached() -> Self {
+        Self {
+            cache: DrainCache::Disabled,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn discard_unwritten(&mut self, frame: &mut OffscreenFrame) {
+        self.material_sources
+            .retain(|id, _| self.materials_written.contains(id));
         frame
             .materials
             .retain(|id, _| self.materials_written.contains(id));
@@ -55,8 +90,10 @@ impl FrameStorage {
         mut placements: Vec<Placed>,
     ) {
         for renderer in frame.renderers.values_mut().rev() {
-            let mut slots = std::mem::take(&mut renderer.materials);
-            if slots.capacity() > 0 {
+            let slots = std::mem::replace(&mut renderer.materials, Arc::clone(&self.empty_slots));
+            if let Some(mut slots) = Arc::into_inner(slots)
+                && slots.capacity() > 0
+            {
                 slots.clear();
                 self.slots.push(slots);
             }

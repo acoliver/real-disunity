@@ -20,6 +20,8 @@ use crate::terrain::program::RuntimeTarget;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use worldrunner_render_plan::{SceneAlphaMode, SceneBlend};
+
 use wgpu::{BindGroupLayout, Buffer, Sampler, TextureView};
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_program::binding::EngineSemantic;
@@ -92,6 +94,7 @@ pub(crate) fn imports(
 pub(crate) struct LentMaterial {
     pub(crate) table: ImportTable,
     pub(crate) uniform: [u8; MATERIAL_UNIFORM_BYTES],
+    pub(crate) alpha_mode: SceneAlphaMode,
 }
 
 /// The family, material and set-1 layout a set is made for. Programs whose set-1 slots are
@@ -107,6 +110,7 @@ pub(crate) struct PreparedObjects {
     authority: SubmissionAuthority,
     /// What each material lends. Held by every set and pipeline made from it.
     tables: Vec<Arc<ImportTable>>,
+    alpha_modes: Vec<SceneAlphaMode>,
     /// The bytes of each material's uniform block that a shadow caster reads.
     caster_reads: Vec<Box<[u8]>>,
     /// The material whose group an unmasked caster binds for each material.
@@ -147,6 +151,7 @@ impl PreparedObjects {
         let mut objects = Self {
             authority,
             tables: Vec::new(),
+            alpha_modes: Vec::new(),
             caster_reads: Vec::new(),
             caster_classes: Vec::new(),
             palette,
@@ -179,6 +184,7 @@ impl PreparedObjects {
     /// Adds the materials an append made resident.
     pub(crate) fn extend(&mut self, materials: Vec<LentMaterial>) {
         for material in materials {
+            self.alpha_modes.push(material.alpha_mode);
             self.caster_reads.push(casting::read(&material.uniform));
             let lent = self.lend(material.table);
             self.tables.push(lent);
@@ -225,6 +231,27 @@ impl PreparedObjects {
         )
     }
 
+    pub(crate) fn blend(&self, material: usize) -> Option<SceneBlend> {
+        match self.alpha_modes[material] {
+            SceneAlphaMode::Blend(blend) => Some(blend),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn casts_shadow(&self, material: usize) -> bool {
+        self.blend(material).is_none_or(|blend| blend.cast_shadows)
+    }
+
+    pub(crate) fn accepts(&self, context: &Context, material: usize) -> bool {
+        #[cfg(test)]
+        crate::blend_work_tests::PAIR_FILTERS.with(|n| n.set(n.get() + 1));
+        if context.is_caster() {
+            self.casts_shadow(material)
+        } else {
+            self.blend(material).is_none()
+        }
+    }
+
     /// The prepared pipeline of the pair, made on first use and found in a map afterwards.
     ///
     /// # Errors
@@ -269,6 +296,7 @@ impl PreparedObjects {
         &self,
         context: &Context,
         pairs: &Arc<[Pair]>,
+        filter_alpha: bool,
     ) -> Result<(), ProgramError> {
         let id = context.id();
         if self
@@ -279,9 +307,10 @@ impl PreparedObjects {
         {
             return Ok(());
         }
-        for &(index, material, geometry) in pairs.iter() {
-            let (recorded_index, recorded_material) = self.recorded_as(context, index, material);
-            self.pipeline(context, recorded_index, recorded_material, geometry)?;
+        if filter_alpha {
+            self.prepare_pair_pipelines::<true>(context, pairs)?;
+        } else {
+            self.prepare_pair_pipelines::<false>(context, pairs)?;
         }
         let mut prepared = self.prepared.write();
         prepared.retain(|list| list.id != id && list.context.alive());
@@ -290,6 +319,21 @@ impl PreparedObjects {
             context: context.downgrade(),
             pairs: Arc::clone(pairs),
         });
+        Ok(())
+    }
+
+    fn prepare_pair_pipelines<const FILTER_ALPHA: bool>(
+        &self,
+        context: &Context,
+        pairs: &[Pair],
+    ) -> Result<(), ProgramError> {
+        for &(index, material, geometry) in pairs {
+            if FILTER_ALPHA && !self.accepts(context, material) {
+                continue;
+            }
+            let (index, material) = self.recorded_as(context, index, material);
+            self.pipeline(context, index, material, geometry)?;
+        }
         Ok(())
     }
 

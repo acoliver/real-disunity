@@ -62,6 +62,9 @@ impl SceneGpu {
                     },
                 );
                 for (index, material) in pairs {
+                    if !self.objects.accepts(&context, material) {
+                        continue;
+                    }
                     self.objects
                         .pipeline(&context, index, material, geometry)
                         .map_err(|error| FrameError::FeaturePreparation {
@@ -96,7 +99,7 @@ impl SceneGpu {
                     &mut scratch,
                 );
                 // The camera's compacted instance indices do not address original skin streams.
-                self.record_lod_range(&mut sink, &selected, &mut drawn);
+                self.record_lod_range::<true>(&mut sink, &selected, &mut drawn);
                 sink.finish();
                 self.sink_scratch.give(scratch);
             }

@@ -119,7 +119,7 @@ fn a_blit_and_a_copy_read_and_write_a_temporary_by_its_name_id() {
         target_mip,
     };
     assert_eq!(
-        snapshot(world).work,
+        snapshot(world).work.as_slice(),
         [
             OffscreenWork::Blit {
                 source: TextureRef::Temporary(NAME_ID),

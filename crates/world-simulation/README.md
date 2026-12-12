@@ -232,7 +232,10 @@ The camera section tracks the named cameras' settings and target buffers directl
 Render-only camera settings refresh the snapshot without invalidating rectangle layout.
 When a captured renderer list and its structure stay the same, placement changes refresh only the views that depend on the changed objects.
 Material versions created for individual draws are copied into that take without invalidating the live material cache.
-A take still drains work, record indices and retired textures; the returned snapshot owns its data.
+A take still drains work, record indices and retired textures; the returned snapshot owns shared, copy-on-write sections.
+`GraphicsSnapshot::take_revisioned` freezes the section revisions with the take, including presentation materials and the live and retired texture roster.
+`snapshot_wire::encode_take` uses those revisions to omit unchanged payloads, and `SnapshotCache` applies deltas transactionally while sharing unchanged sections with readers.
+A base-zero delta replaces the cache; a nonzero base must be the last applied take.
 In debug tests, enable `verify-graphics-snapshot` to compare each take against a fresh reconstruction of the same drained frame.
 A renderer in a set whose object or components are gone by then is left out.
 A renderer that is drawable when the snapshot is taken but was not when a record was made is in no set, so no record draws it.

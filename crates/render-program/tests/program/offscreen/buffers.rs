@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use worldrunner_render_program::ids::{MaterialId, RendererId, ShaderId, TextureId};
 use worldrunner_render_program::layers::PropertyLayer;
+use worldrunner_render_program::properties::PropertyValue;
 use worldrunner_render_program::runtime::{
     BoundResource, BufferHandle, DispatchRequest, ProgramRuntime,
 };
@@ -318,6 +319,15 @@ fn a_per_draw_buffer_replaces_the_materials() {
         rig.runtime.stats().plans_selected - before.plans_selected,
         1
     );
+    // A value no shader reads changes the renderer, so the list is planned again, and the plan the
+    // draw selected is reused without comparing what it reads.
+    frame
+        .renderers
+        .get_mut(&RendererId(1))
+        .unwrap()
+        .per_draw
+        .values
+        .set("_Unread", PropertyValue::Float(1.0));
     let metrics = worldrunner_render_program::unity::offscreen::BuildMetrics::default();
     let before = rig.runtime.stats();
     rig.state

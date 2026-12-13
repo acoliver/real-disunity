@@ -227,3 +227,16 @@ fn the_declared_reads_are_revalidated_when_the_list_is_encoded() {
         ContractError::StaleAllocation(_)
     ));
 }
+
+#[test]
+fn detached_consumer_extends_the_target_interval_only() {
+    let rig = Rig::new();
+    let plan = rig
+        .compile(&[rig.copy("copy", 1)], &[rig.sampled(rig.target, 1)])
+        .unwrap();
+    let report = plan.resource_intervals(&rig.registry).unwrap();
+    assert_eq!(report.allocations[&rig.source].last, 0);
+    assert_eq!(report.allocations[&rig.target].last, 1);
+    assert_eq!(report.peak_live, 2);
+    assert_eq!(report.disjoint_locals().count(), 0);
+}

@@ -3,6 +3,7 @@ mod fullscreen;
 mod geometry;
 pub use geometry::{DrawGeometry, IndexBinding};
 mod draws;
+pub mod intervals;
 mod layout_limits;
 mod leases;
 pub use draws::CheckedDraw;

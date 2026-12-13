@@ -292,7 +292,16 @@ their own layout paths.
 
 `presentation::mesh_objects::extract_mesh_objects` and `presentation::frame::extract_frame` share a mesh cache owned by the world.
 The returned meshes are in renderer component slot order, including when a renderer reuses a retired slot.
+`PresentationFrame::mesh_objects` holds an `Arc<MeshObject>` for each visible renderer.
+Frames share unchanged entries, including material slots and property blocks. Refreshing a renderer replaces its entry without changing any frame a caller still holds.
+`extract_mesh_objects` returns owned `MeshObject` values.
 The cache consumes committed presentation changes, expanding transform, hierarchy, activity and rectangle changes to descendants and refreshing skins whose root bone moved or retired.
 Changing the effective screen camera mask or the colour, main texture, or liveness of a material rebuilds the mesh list, as does a cursor older than the change history.
 Extraction during staging or while physics interpolation poses exist reads fresh entries without advancing the committed cache.
 The `verify-mesh-extraction` feature compares the cached entries with a fresh traversal in debug test builds.
+
+## Light presentation extraction
+
+`presentation::light_views::extract_lights` visits the component store's 3D light index in slot order.
+It skips unpublished owners, disabled lights and inactive hierarchies. It reads current light settings and presented transforms on each extraction, including interpolated poses.
+The 2D global light index is separate.

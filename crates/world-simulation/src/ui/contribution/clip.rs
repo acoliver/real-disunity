@@ -23,6 +23,16 @@ impl CanvasClips {
     fn get(&self, object: ObjectHandle) -> Option<[f32; 4]> {
         self.0.get(&object).copied().flatten()
     }
+
+    /// Takes the clip of `object` from its own components alone.
+    fn refresh_object<'a>(
+        &mut self,
+        object: ObjectHandle,
+        components: impl Iterator<Item = &'a crate::ComponentSnapshot>,
+    ) {
+        self.0.remove(&object);
+        self.0.extend(Self::from_components(components).0);
+    }
 }
 
 /// Shared clip lookup and root-canvas map for one UI extraction.
@@ -48,6 +58,15 @@ impl ClipContext {
             clips: CanvasClips::from_components(components),
             roots,
         }
+    }
+
+    /// Takes the clip of `object` from its own published components, leaving every other clip.
+    pub(in crate::ui) fn refresh_object<'a>(
+        &mut self,
+        object: ObjectHandle,
+        components: impl Iterator<Item = &'a crate::ComponentSnapshot>,
+    ) {
+        self.clips.refresh_object(object, components);
     }
 
     /// Root canvas of each canvas, built once for the extraction.

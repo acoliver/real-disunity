@@ -1,13 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 use super::{MeshExtraction, MeshObject, renderers};
+use crate::presentation::dirty_owners::{dirty_owners, owner_components};
 use crate::presentation_revisions::PresentationChange;
 use crate::{
     ComponentHandle, ComponentSnapshot, MeshRenderer, ObjectHandle, PresentationChanges,
-    PresentationCursor, PresentationKind, PresentationKinds, RendererKind, World, WorldError,
+    PresentationCursor, PresentationKinds, RendererKind, WorldError,
 };
 
 /// Observation of committed world state, shared by callers of the immutable extraction API.
@@ -97,7 +98,7 @@ impl CachedMeshes {
         changes: &[PresentationChange],
     ) -> Result<(), WorldError> {
         let mut updates = MeshUpdates::new();
-        for owner in self.dirty_owners(read.world, changes) {
+        for owner in dirty_owners(read.world, changes, |object| self.skin_users.get(&object)) {
             let mut update = OwnerUpdate::default();
             for (component, renderer) in renderers(owner_components(read.world, owner)) {
                 update.read(read, component, renderer)?;
@@ -107,38 +108,6 @@ impl CachedMeshes {
         self.apply(updates);
         self.cursor = cursor;
         Ok(())
-    }
-
-    fn dirty_owners(
-        &self,
-        world: &World,
-        changes: &[PresentationChange],
-    ) -> FxHashSet<ObjectHandle> {
-        use PresentationKind::{Activity, Enabled, Hierarchy, Rect, Render, Transform};
-        let mut pending = Vec::new();
-        let mut dirty = FxHashSet::default();
-        for change in changes {
-            match change.kind {
-                Transform | Hierarchy | Activity | Rect => pending.push(change.object),
-                Enabled | Render => {
-                    dirty.insert(change.object);
-                }
-            }
-        }
-        let mut expanded = FxHashSet::default();
-        while let Some(object) = pending.pop() {
-            if !expanded.insert(object) {
-                continue;
-            }
-            dirty.insert(object);
-            if let Ok(stored) = world.live_object(object) {
-                pending.extend(stored.children.iter().copied());
-            }
-            if let Some(users) = self.skin_users.get(&object) {
-                dirty.extend(users);
-            }
-        }
-        dirty
     }
 
     fn apply(&mut self, updates: MeshUpdates) {
@@ -207,18 +176,4 @@ impl OwnerUpdate {
         }
         Ok(())
     }
-}
-
-fn owner_components(
-    world: &World,
-    owner: ObjectHandle,
-) -> impl Iterator<Item = &ComponentSnapshot> {
-    // A deletion event can describe a component, so only a stale object drops the whole owner.
-    world
-        .live_object(owner)
-        .ok()
-        .filter(|_| !world.is_unpublished(owner))
-        .into_iter()
-        .flat_map(|object| &object.components)
-        .filter_map(|handle| world.component_store().get(handle.0))
 }

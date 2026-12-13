@@ -751,3 +751,6 @@ fn oracle(world: &World) -> Option<ComponentHandle> {
     }
     best.map(|(handle, _)| handle)
 }
+
+#[path = "camera_write_tests.rs"]
+mod write_tests;

@@ -274,12 +274,13 @@ fn rebuild_ui(
     glyph_floor: u64,
     mut profile: Option<&mut DisunityPrepareProfile>,
 ) -> Result<DisunityPresentation, crate::errors::AbiError> {
-    use worldrunner_world_simulation::presentation::frame::extract_ui_frame;
-    let orders = profile.as_mut().map(|p| &mut p.ui_orders_ns);
-    let ui = timed_ns(orders, || {
-        extract_ui_frame(&mut s.native, &s.fonts, [width, height])
-    })
-    .map_err(crate::errors::AbiError::from)?;
+    use worldrunner_world_simulation::presentation::frame::{FrameTimings, extract_ui_frame_timed};
+    let mut timings = profile.is_some().then(FrameTimings::default);
+    let ui = extract_ui_frame_timed(&mut s.native, &s.fonts, [width, height], timings.as_mut())
+        .map_err(crate::errors::AbiError::from)?;
+    if let Some((profile, timings)) = profile.as_deref_mut().zip(timings) {
+        profile.add_extraction(timings);
+    }
     let mut plan = s.world_plan.clone().ok_or("no prepared frame to reuse")?;
     let compose = profile.as_mut().map(|p| &mut p.compose_ns);
     timed_ns(compose, || compose_ui(&mut plan, &ui, glyph_floor))?;

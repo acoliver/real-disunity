@@ -106,7 +106,7 @@ mod tests {
 
     #[test]
     fn shared_endpoint_counts_both_and_only_local_gaps_are_candidates() {
-        let (device, _queue) = wgpu::Device::noop(&Default::default());
+        let (device, _queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
         let mut registry = ResourceRegistry::default();
         let keys = [
             ResourceLifetime::FrameLocal,

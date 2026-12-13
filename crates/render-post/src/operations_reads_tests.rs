@@ -111,6 +111,25 @@ fn a_later_read_of_what_the_list_wrote_is_accepted() {
 }
 
 #[test]
+fn detached_texture_reads_have_an_explicit_dependency_node() {
+    let rig = Rig::new();
+    let packet = rig
+        .compile(
+            &[rig.copy("copy", 1)],
+            &[rig.sampled(rig.target, 1), rig.sampled(rig.untouched, 0)],
+        )
+        .unwrap();
+    let graph = packet.dependency_graph();
+    assert_eq!(graph.hazards.len(), 1);
+    let edge = graph.hazards.first().unwrap();
+    assert_eq!(
+        (edge.from, edge.to, edge.allocation, edge.kind),
+        (0, 1, rig.target, dependencies::Hazard::ReadAfterWrite)
+    );
+    assert!(graph.to_dot().contains("trailing reads"));
+}
+
+#[test]
 fn contents_the_allocation_declares_initialized_can_be_read_without_a_writer() {
     let rig = Rig::new();
     assert!(

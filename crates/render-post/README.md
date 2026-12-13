@@ -125,6 +125,8 @@ Four additions serve a provider that draws with pipelines it did not author here
 - **`TypedWork::Fullscreen { vertices: Some(FullscreenVertices { streams, count }) }`** draws `count` vertices reading the streams, stream `n` in vertex slot `n`. A fullscreen pipeline whose vertex stage has inputs could not be used before, because the operation drew three vertices with no vertex buffer. Each `VertexStream` gives its view, stride and the extent one vertex reads. Streams are checked like those of a draw packet: a vertex buffer usage, four byte alignment, `count` vertices inside the slice (`ContractError::Range`), and a declared `BufferUseKind::Vertex` read in the operation's `buffers` (`ContractError::Binding`). `vertices: None` is the three-vertex draw as before. Tests: `operations_fullscreen_streams_tests`.
 - **`ResourceRegistry::compile_operations_with_reads(device, operations, reads)`** also checks sampled reads that follow the list in work it does not contain, such as the draws of a stock pass that sample what the list rendered. Each read must name the version the list leaves, so a read of something no operation wrote, of a version a later operation replaced or with another access or kind is an error. The encode checks the read views again. Tests: `operations_reads_tests`.
 
+Inspect `packet.dependency_graph().to_dot()` for authored order and resource hazards. This diagnostic runs only on request. See [resource contracts](../../dev-docs/rendering/resource-contracts.md).
+
 ## Stock HDR effects
 
 `ToneMapOutput::with_effects` installs optional adaptive exposure, bloom and

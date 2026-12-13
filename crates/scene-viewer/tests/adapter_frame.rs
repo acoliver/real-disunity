@@ -30,6 +30,9 @@ fn selected_frame() -> FrameSettings {
     }
 }
 
+/// Frames before the first presentation may draw offscreen: the desktop draws offscreen while
+/// its window is occluded, which an unattended run cannot prevent. The settings the adapter
+/// chose must hold for every one of them, and the run ends at the first presented frame.
 #[derive(Default)]
 struct Driver {
     presented: bool,
@@ -37,7 +40,7 @@ struct Driver {
 impl RetainedDriver for Driver {
     fn update(&mut self, host: &mut RetainedHost, tick: &RetainedTick) -> Result<(), String> {
         eprintln!("adapter frame update {}", tick.frame);
-        assert_eq!(tick.frame, 0);
+        assert!(!self.presented, "an update after the presented frame");
         assert_eq!(host.options().frame_profile, selected_frame().frame_profile);
         assert_eq!(
             host.options().presentation_budget,
@@ -51,8 +54,7 @@ impl RetainedDriver for Driver {
         event: &RetainedEvent,
     ) -> Result<(), String> {
         eprintln!("adapter frame event {event:?}");
-        if let RetainedEvent::Presented { frame } = event {
-            assert_eq!(*frame, 0);
+        if let RetainedEvent::Presented { .. } = event {
             let statistics = host.statistics().unwrap();
             assert_eq!(statistics.presentation_budget_bytes, 300 * 1024 * 1024);
             self.presented = true;

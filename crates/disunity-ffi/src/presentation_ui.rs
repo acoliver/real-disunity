@@ -144,6 +144,9 @@ pub struct DisunityUiDraw {
     pub corner_3_uv1_y: f32,
     pub corner_3_uv1_z: f32,
     pub corner_3_uv1_w: f32,
+    /// World units per viewport pixel of the canvas plane of a camera canvas draw (`2 *
+    /// orthographic size / viewport height`); zero without a canvas camera.
+    pub canvas_world_per_pixel: f32,
 }
 
 /// # Safety
@@ -247,6 +250,7 @@ fn encode_metadata(draw: &UiDraw) -> DisunityUiDraw {
         .canvas_camera
         .map_or((0, 0, 0), |owner| owner.camera.identity_parts());
     DisunityUiDraw {
+        canvas_world_per_pixel: draw.canvas_camera.map_or(0., |owner| owner.world_per_pixel),
         canvas_camera_world,
         canvas_camera_slot,
         canvas_camera_generation,

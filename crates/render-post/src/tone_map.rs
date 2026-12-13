@@ -267,6 +267,48 @@ impl ToneMapOutput {
     }
 }
 impl StageFactory for ToneMapOutput {
+    fn build_contours(
+        &self,
+        device: &wgpu::Device,
+        targets: &FrameTargets,
+        _persistent: &Resources,
+        slot: usize,
+        contour: &crate::ContourComposite,
+    ) -> Result<StageSet, PostError> {
+        use wgpu::util::DeviceExt;
+        self.validate_config(device, targets.config())?;
+        if let Some(post) = &self.post {
+            return post.build(
+                device,
+                targets,
+                slot,
+                self.format,
+                (self.exposure, self.tone_map),
+                Some(contour),
+            );
+        }
+        let exposure = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("fixed contour output exposure binding"),
+            contents: &[0; 16],
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let color = crate::scene_color::SceneColor::single(targets.resolved().clone());
+        let scene = crate::hdr_taa::Scene {
+            targets,
+            color: &color,
+            extent: targets.config().size,
+        };
+        let mut set = StageSet::default();
+        crate::post_filters::Filters::new(device, &mut set).build(
+            &scene,
+            &crate::HdrPostSettings::default(),
+            &exposure,
+            (self.format, self.exposure, self.tone_map),
+            Some(contour),
+        )?;
+        set.resources.buffers.push(exposure);
+        Ok(set)
+    }
     fn validate_config(
         &self,
         _: &wgpu::Device,
@@ -312,14 +354,14 @@ impl StageFactory for ToneMapOutput {
     ) -> Result<StageSet, PostError> {
         self.validate_config(device, targets.config())?;
         if let Some(post) = &self.post {
-            Ok(post.build(
+            post.build(
                 device,
                 targets,
                 slot,
                 self.format,
-                self.exposure,
-                self.tone_map,
-            ))
+                (self.exposure, self.tone_map),
+                None,
+            )
         } else {
             self.build(device, targets, persistent)
         }
@@ -332,14 +374,14 @@ impl StageFactory for ToneMapOutput {
     ) -> Result<StageSet, PostError> {
         self.validate_config(device, targets.config())?;
         if let Some(post) = &self.post {
-            return Ok(post.build(
+            return post.build(
                 device,
                 targets,
                 0,
                 self.format,
-                self.exposure,
-                self.tone_map,
-            ));
+                (self.exposure, self.tone_map),
+                None,
+            );
         }
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("fixed exposure and display curve"),

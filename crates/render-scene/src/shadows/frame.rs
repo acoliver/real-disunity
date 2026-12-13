@@ -40,10 +40,9 @@ struct ShadowWorkContext<'a> {
 }
 
 /// The device context and the encoder the schedule's contour planning records against.
-#[derive(Clone, Copy)]
 struct ContextEncoder<'a> {
     context: &'a GpuContext,
-    encoder: &'a wgpu::CommandEncoder,
+    encoder: &'a mut wgpu::CommandEncoder,
 }
 
 /// The scene state a shadow schedule is completed from.

@@ -1512,11 +1512,13 @@ for counting units and identity encoding. Raw and cancelled draws do not publish
 optional styles and a positive reference extent, defaulting to 1920 by 1080.
 Entry zero must be absent. Every nonzero object ID must name a defined style,
 including hidden live placements. Widths and shifts are integer millionths of
-reference pixels in 0 to 32; linear RGB is in 0 to 16, and alpha and strengths
+reference pixels in 0 to 32; display sRGB is in 0 to 16, and alpha and strengths
 are in 0 to 1. Pulse powers are in (0,16] for a nonzero millisecond period;
 period zero is steady and ignores power. These quantities are authored in
-millionths. Fill and blend descriptions are retained CPU state; no contour
-colour composite is applied.
+millionths. Contours composite after tonemapping and grading, before display AA,
+sharpening, upscaling and the output overlay. They do not enter exposure metering,
+bloom or TAA history. See the [post contract](../render-post/README.md#object-contour-composite)
+for the equations, ID majority rule, display transfer and grid mapping.
 
 `SceneGpu::set_instance_object` changes membership without changing the stock
 GPU instance layout. `set_contours` replaces the table atomically and rejects
@@ -1540,14 +1542,15 @@ surfaces write no ID. Coplanar selected and unselected surfaces cannot be
 distinguished by depth alone.
 
 A table without live nonzero IDs prepares no contour pipelines and allocates no
-ID target or pass. Clearing the last ID removes the selected frame slot's target
+ID target, composite resources or pass. Clearing the last ID removes the admitted
+slot's composite schedule immediately and the selected frame slot's target
 on successful submission; abandonment preserves its submitted target. Targets
 are isolated by admitted frame slot and replaced when their extent changes.
 Same-frame shadow depth-fitting captures provision the active slot's target before
 building the capture write contract and declare its physical allocation in the
 suffix. Suffix scheduling reuses that allocation without publishing it early.
 `RendererConfiguration::contour_ids` explicitly reserves the three-slot target
-budget and admits the format/sample combination; it defaults to false. The
+and composite budget and admits the format/sample combination; it defaults to false. The
 unconfigured `FrameRenderer` constructors allocate lazily when membership appears.
 Unsupported format/sample combinations fail instead of reducing MSAA.
 

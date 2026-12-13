@@ -313,6 +313,33 @@ impl StageFactory for CopyOutput {
     ) -> Result<(), PostError> {
         Self::validate_config(self, device, config)
     }
+    /// Copies into a display-linear float intermediate, then composites contours into the output.
+    fn build_contours(
+        &self,
+        device: &wgpu::Device,
+        targets: &FrameTargets,
+        persistent: &Resources,
+        _slot: usize,
+        contour: &crate::ContourComposite,
+    ) -> Result<StageSet, PostError> {
+        self.validate_config(device, targets.config())?;
+        let input = crate::color_texture(
+            device,
+            "contour display input",
+            targets.config().output_extent(),
+            wgpu::TextureFormat::Rgba32Float,
+        );
+        let view = input.create_view(&wgpu::TextureViewDescriptor::default());
+        // The copy pipeline's output format must match the intermediate, so build a float copy.
+        let mut set = Self::new(device, wgpu::TextureFormat::Rgba32Float)
+            .build(device, targets, persistent)?;
+        if let crate::Operation::Fullscreen { target, .. } = &mut set.stages[0].operation {
+            *target = StageTarget::Texture(view.clone());
+        }
+        contour.append(device, &mut set, &view, (self.format, StageTarget::Output))?;
+        set.resources.textures.push(input);
+        Ok(set)
+    }
     fn build(
         &self,
         device: &wgpu::Device,

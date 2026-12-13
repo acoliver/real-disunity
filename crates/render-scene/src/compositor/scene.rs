@@ -430,7 +430,7 @@ fn prepare_scene_draw<'a, 'b>(
 fn finish_stock_scene<'a>(
     renderer: &mut FrameRenderer,
     device: &wgpu::Device,
-    encoder: &wgpu::CommandEncoder,
+    encoder: &mut wgpu::CommandEncoder,
     mut draw: SceneDraw<'a, '_>,
 ) -> Result<StockSceneFeature<'a>, FrameError> {
     let mut plan = declare_scene_passes(renderer, device, &draw)?;

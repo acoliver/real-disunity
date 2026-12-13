@@ -1,8 +1,12 @@
 //! Configured linear post/output chains with canonical targets, history ownership and scheduling.
 //! Shader policy, adaptation rules and LUT data remain caller-authored.
+pub mod contour;
+pub use contour::ContourComposite;
 pub mod allocation;
 #[cfg(test)]
 mod capture_tests;
+#[cfg(test)]
+mod contour_tests;
 pub mod contracts;
 #[cfg(test)]
 mod contracts_tests;

@@ -35,6 +35,7 @@ pub(crate) mod stock;
 #[doc(hidden)]
 pub mod texture_validation_test_support;
 mod transfers;
+pub mod unused;
 mod validation;
 
 use std::ops::Range;

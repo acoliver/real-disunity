@@ -115,6 +115,8 @@ A feature stages the work in `prepare` with `PrepareContext::record_in_compute_p
 
 `contracts::TypedOperation` lists work for the executor: raster passes with checked draw packets (`TypedWork::Draws`), fullscreen draws, compute, resolves and copies. `ResourceRegistry::compile_operations` takes ownership of the operation vector and checks the whole list before anything is encoded: every operation declares its texture and buffer uses, each write takes the next version of the subresource it writes, and each read names the version it reads. A read without a producer, a read of a stale version, overlapping incompatible access, a missing usage flag and a stale or leased-out allocation are `ContractError`s. `CompiledOperations::encode_checked` encodes the list in order and `PassId::Operation` names each operation in the frame's timing.
 
+Call `packet.unused_outputs(&registry, &external_keys)?` before retirement to investigate redundant work. Supply every local key visible outside the packet. See [typed operations](../../dev-docs/rendering/typed-operations.md).
+
 Cloning `CheckedBindings` shares the native group and immutable descriptors, including dynamic offsets and effective buffer ranges.
 Compilation still checks declared uses and versions, and checked encoding still validates live resource identity and leases.
 Buffer version validation reuses range scratch within the ordered list and uses stack endpoints when no earlier write overlaps.

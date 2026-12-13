@@ -4,6 +4,12 @@
 
 Each operation has a semantic `RasterId`, consisting of a `StageId` and authored occurrence. IDs must be unique within the list. `CompiledOperations::encode` accepts an optional `PassTimer`; results use `PassId::Operation` with that identity. Render and compute timestamps use pass boundaries. Copies and uploads use empty compute passes around the transfer when timing is enabled, avoiding a requirement for encoder timestamp support. Existing stock stage identities and stock execution remain unchanged.
 
+## Unused outputs
+
+`CompiledOperations::unused_outputs` walks the packet backward from detached consumers. It reports an operation only when all writes are frame-local, unleased and unobserved. Pass keys for any local targets visible to other packets, callbacks, captures or presentation. A later complete overwrite can hide a result. Partial coverage and storage writes leave possible consumers live. Even a candidate still counts as a reader of its own inputs.
+
+Readbacks remain observable and a raw raster callback suppresses the whole report. The diagnostic does not model every shader side effect or timing boundary. It never skips an operation. Inspect each reported ID before changing the authored schedule.
+
 ## Buffer identity and checked bindings
 
 `import_buffer`, `replace_buffer` and `buffer_view` give buffers the same physical identity, generation, lifetime and logical-version rules as textures. A clone cannot acquire another identity in the same registry. Replacement invalidates old ranges and removes initialized contents. Read-only imports reject writes and replacement. Buffer uses declare byte intervals, access, usage and prior versions. Overlapping writable intervals in one operation fail, while disjoint intervals may be used independently only when their whole-buffer GPU usages are compatible. Writable storage cannot share a pass with uniform, read-only storage, vertex or index usage of the same allocation, even at disjoint offsets. Multiple disjoint writable-storage bindings remain legal. Copies within one backing buffer are rejected because WebGPU forbids them, even when the intervals are disjoint.

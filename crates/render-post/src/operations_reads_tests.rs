@@ -100,6 +100,22 @@ impl Rig {
 }
 
 #[test]
+fn only_the_overwritten_copy_is_unused_with_a_trailing_read() {
+    let rig = Rig::new();
+    let ops = [rig.copy("first", 1), rig.copy("last", 2)];
+    let plan = rig.compile(&ops, &[rig.sampled(rig.target, 2)]).unwrap();
+    assert_eq!(
+        plan.unused_outputs(&rig.registry, &[]).unwrap(),
+        [id("first")]
+    );
+    assert!(
+        plan.unused_outputs(&rig.registry, &[rig.target])
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
 fn a_later_read_of_what_the_list_wrote_is_accepted() {
     let rig = Rig::new();
     let operations = [rig.copy("copy", 1)];

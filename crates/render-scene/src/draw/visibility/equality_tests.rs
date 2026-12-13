@@ -1,7 +1,6 @@
 //! The tree walk, the shared level memo, the cached level inputs, the fade estimate and the
 //! caster fit against a full scan of every slot with the level and fade tests as they were
 //! before those caches.
-use std::cell::RefCell;
 
 use glam::{Mat4, Vec3};
 use worldrunner_render_plan::{
@@ -194,7 +193,7 @@ fn frame_views(
 /// Selects every view of `frame` together, in parallel as the renderer does, and compares
 /// each with the scan.
 fn assert_frame_matches_scan(
-    rows: &RefCell<PlacementRows>,
+    rows: &parking_lot::RwLock<PlacementRows>,
     (instances, fades): (&Instances, &[Fade]),
     meshes: &[MeshSelection],
     frame: &FrameViews,
@@ -214,7 +213,7 @@ fn assert_frame_matches_scan(
 /// The views of `frame`, each with its matrix and its selection, every view selected
 /// together, in parallel as the renderer does.
 fn select_frame(
-    rows: &RefCell<PlacementRows>,
+    rows: &parking_lot::RwLock<PlacementRows>,
     instances: &Instances,
     meshes: &[MeshSelection],
     frame: &FrameViews,
@@ -274,7 +273,7 @@ fn assert_camera_matches_scan(
         meshes,
         frame.eye_millimeters,
         frame.fade_eye,
-        &std::cell::RefCell::default(),
+        &parking_lot::RwLock::default(),
         |placements| {
             for casters_only in [false, true] {
                 let mut selection = Selection {
@@ -432,7 +431,7 @@ fn tree_walk_shared_levels_and_caster_fit_equal_the_full_scan() {
     let fades = reference_fades(&source);
     let materials = source.resources().materials();
     let mut instances = Instances::new(&source);
-    let rows = RefCell::default();
+    let rows = parking_lot::RwLock::default();
     assert!(instances.has_skinned_batches());
     // Relief, wind and curved wind make bounds depend on the material and the view.
     instances.impostor_extents[3][1] = 0.75;
@@ -506,7 +505,7 @@ fn shadow_only_placements_leave_the_cameras_alike_in_the_walk_and_the_full_scan(
     let source = world(3_000, 24, 31);
     let fades = reference_fades(&source);
     let mut instances = Instances::new(&source);
-    let rows = RefCell::default();
+    let rows = parking_lot::RwLock::default();
     let meshes: Vec<_> = source
         .geometry()
         .meshes()
@@ -544,7 +543,7 @@ fn leaf_sizes(instances: &Instances) -> std::collections::BTreeSet<usize> {
     use crate::instances::slot_bounds::Node;
     let mut sizes = std::collections::BTreeSet::new();
     for batch in instances.batches.values() {
-        let bounds = batch.bounds.borrow();
+        let bounds = batch.bounds.read();
         let tree = bounds.tree();
         let mut stack: Vec<usize> = tree.root().into_iter().collect();
         while let Some(index) = stack.pop() {
@@ -575,7 +574,7 @@ fn leaves_of_every_size_around_the_one_by_one_threshold_equal_the_full_scan() {
             .map(MeshSelection::new)
             .collect();
         let mut instances = Instances::new(&source);
-        let rows = RefCell::default();
+        let rows = parking_lot::RwLock::default();
         let mut rng = Rng::new(seed);
         let mut added = Vec::new();
         for round in 0..3_u16 {
@@ -613,7 +612,7 @@ fn rows_and_level_memos_kept_across_many_eyes_and_edits_equal_the_full_scan() {
         .map(MeshSelection::new)
         .collect();
     let mut instances = Instances::new(&source);
-    let rows = RefCell::default();
+    let rows = parking_lot::RwLock::default();
     let mut rng = Rng::new(31);
     let mut added = Vec::new();
     for step in 0..600_u16 {
@@ -646,7 +645,7 @@ fn levels_kept_while_the_eye_strides_past_ceilings_and_jumps_equal_the_full_scan
         .map(MeshSelection::new)
         .collect();
     let mut instances = Instances::new(&source);
-    let rows = RefCell::default();
+    let rows = parking_lot::RwLock::default();
     let mut rng = Rng::new(41);
     let mut added = Vec::new();
     let mut eye = Vec3::new(-300.0, -150.0, 2.0);

@@ -14,10 +14,9 @@ use super::declared_textures::{
     GameTextureDeclaration, TextureIdentity, beyond_limits, refuse, unsampleable, upload,
 };
 use super::level_import::{LevelAccess, import_level};
-use std::cell::{RefCell, RefMut};
 use std::collections::HashMap;
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use worldrunner_render_gpu::census::{ResourceClass, Tracked};
 use worldrunner_render_gpu::configuration::AllocationBudget;
@@ -152,7 +151,7 @@ struct DeclaredBuffer {
 #[derive(Clone)]
 struct DeclaredTexture {
     label: String,
-    texture: Rc<Tracked<wgpu::Texture>>,
+    texture: Arc<Tracked<wgpu::Texture>>,
     view: wgpu::TextureView,
     dimension: wgpu::TextureViewDimension,
     bytes: u64,
@@ -178,10 +177,15 @@ struct Store {
 /// The textures declared shared in one renderer generation, by label, with what their first
 /// declaration declared. Every factory's store of the generation holds the same table.
 #[derive(Clone, Default)]
-pub(crate) struct SharedTextures(Rc<RefCell<HashMap<String, (TextureIdentity, DeclaredTexture)>>>);
+pub(crate) struct SharedTextures(
+    Arc<parking_lot::RwLock<HashMap<String, (TextureIdentity, DeclaredTexture)>>>,
+);
 
 /// Numbers every store, so a handle of one is refused by another.
 static NEXT_STORE: AtomicU64 = AtomicU64::new(1);
+
+/// A game feature holds its resources while any thread records its passes.
+const _: () = worldrunner_render_post::assert_send_sync::<GameResources>();
 
 /// The resources and program runtime of one factory in one renderer generation. Cloning shares
 /// them; they are released when the generation and every feature it built are dropped.
@@ -191,9 +195,9 @@ pub struct GameResources {
     device: wgpu::Device,
     authority: SubmissionAuthority,
     budget: AllocationBudget,
-    store: Rc<RefCell<Store>>,
+    store: Arc<parking_lot::RwLock<Store>>,
     shared: SharedTextures,
-    runtime: Rc<RefCell<ProgramRuntime>>,
+    runtime: Arc<parking_lot::RwLock<ProgramRuntime>>,
 }
 
 impl GameResources {
@@ -210,9 +214,9 @@ impl GameResources {
             device: device.clone(),
             authority: authority.clone(),
             budget,
-            store: Rc::default(),
+            store: Arc::default(),
             shared,
-            runtime: Rc::new(RefCell::new(ProgramRuntime::new(
+            runtime: Arc::new(parking_lot::RwLock::new(ProgramRuntime::new(
                 device.clone(),
                 authority.clone(),
                 budget,
@@ -225,8 +229,8 @@ impl GameResources {
     ///
     /// # Panics
     /// When it is already borrowed.
-    pub fn runtime(&self) -> RefMut<'_, ProgramRuntime> {
-        self.runtime.borrow_mut()
+    pub fn runtime(&self) -> parking_lot::RwLockWriteGuard<'_, ProgramRuntime> {
+        self.runtime.write()
     }
 
     /// Names this factory's store in the engine's records of who holds a shared resource.
@@ -236,7 +240,7 @@ impl GameResources {
 
     /// Bytes of the declared buffers and textures.
     pub fn bytes(&self) -> u64 {
-        self.store.borrow().bytes
+        self.store.read().bytes
     }
 
     /// Admits `bytes` more against the budget, which the program runtime counts too: what the
@@ -245,7 +249,7 @@ impl GameResources {
     pub(super) fn admit(&self, label: &str, bytes: u64) -> Result<ExternalHold, GameResourceError> {
         self.fits(label, bytes)?;
         self.runtime
-            .borrow()
+            .read()
             .hold_external(label, bytes)
             .map_err(|error| refuse(label, &error.to_string()))
     }
@@ -253,7 +257,7 @@ impl GameResources {
     /// Whether `bytes` more fit the budget with everything the runtime's ledger holds, counting
     /// nothing: for staging the runtime admits itself when the frame records it.
     fn fits(&self, label: &str, bytes: u64) -> Result<(), GameResourceError> {
-        let held = self.runtime.borrow().live_bytes();
+        let held = self.runtime.read().live_bytes();
         if held
             .checked_add(bytes)
             .is_none_or(|total| total > self.budget.0)
@@ -299,7 +303,7 @@ impl GameResources {
                 usage: usage | wgpu::BufferUsages::COPY_DST,
             },
         );
-        let mut store = self.store.borrow_mut();
+        let mut store = self.store.write();
         store.bytes += buffer.size();
         store.buffers.push(DeclaredBuffer {
             label: label.to_owned(),
@@ -352,16 +356,16 @@ impl GameResources {
                 "the declaration differs from the shared texture of that label",
             )
         };
-        let existing = self.shared.0.borrow().get(label).cloned();
+        let existing = self.shared.0.read().get(label).cloned();
         let Some((first, declared)) = existing else {
             let (declared, hold) = self.create_texture(declaration)?;
             self.shared
                 .0
-                .borrow_mut()
+                .write()
                 .insert(label.to_owned(), (identity, declared.clone()));
             let texture = self.hold_texture(declared, hold);
             self.store
-                .borrow_mut()
+                .write()
                 .shared
                 .insert(label.to_owned(), texture.index);
             return Ok(texture);
@@ -369,7 +373,7 @@ impl GameResources {
         if first != identity {
             return Err(differs());
         }
-        if let Some(&index) = self.store.borrow().shared.get(label) {
+        if let Some(&index) = self.store.read().shared.get(label) {
             return Ok(GameTexture {
                 store: self.id,
                 index,
@@ -378,7 +382,7 @@ impl GameResources {
         let hold = self.admit(label, declared.bytes)?;
         let texture = self.hold_texture(declared, hold);
         self.store
-            .borrow_mut()
+            .write()
             .shared
             .insert(label.to_owned(), texture.index);
         Ok(texture)
@@ -411,7 +415,7 @@ impl GameResources {
         });
         let declared = DeclaredTexture {
             label: declaration.label.to_owned(),
-            texture: Rc::new(texture),
+            texture: Arc::new(texture),
             view,
             dimension: declaration.dimension,
             bytes,
@@ -422,7 +426,7 @@ impl GameResources {
     /// Holds an admitted texture in this store, counting its bytes, with the hold that keeps
     /// them in the runtime's ledger.
     fn hold_texture(&self, declared: DeclaredTexture, hold: ExternalHold) -> GameTexture {
-        let mut store = self.store.borrow_mut();
+        let mut store = self.store.write();
         store.bytes += declared.bytes;
         store.textures.push(declared);
         store.texture_holds.push(hold);
@@ -434,7 +438,7 @@ impl GameResources {
 
     /// Creates a sampler with `descriptor`. Samplers are not counted against the budget.
     pub fn declare_sampler(&self, descriptor: &wgpu::SamplerDescriptor<'_>) -> GameSampler {
-        let mut store = self.store.borrow_mut();
+        let mut store = self.store.write();
         store.samplers.push(self.device.create_sampler(descriptor));
         GameSampler {
             store: self.id,
@@ -451,7 +455,7 @@ impl GameResources {
         semantic: EngineSemantic,
         buffer: GameBuffer,
     ) -> Result<Import, GameResourceError> {
-        let store = self.store.borrow();
+        let store = self.store.read();
         let declared = self.buffer(&store, buffer)?;
         Ok(Import::buffer(semantic, (*declared.buffer).clone()))
     }
@@ -465,7 +469,7 @@ impl GameResources {
         semantic: EngineSemantic,
         texture: GameTexture,
     ) -> Result<Import, GameResourceError> {
-        let store = self.store.borrow();
+        let store = self.store.read();
         let declared = self.texture(&store, texture)?;
         Ok(Import::texture_view(
             semantic,
@@ -492,7 +496,7 @@ impl GameResources {
         level: GameLevel,
         access: LevelAccess,
     ) -> Result<Import, GameResourceError> {
-        let store = self.store.borrow();
+        let store = self.store.read();
         let declared = self.texture(&store, texture)?;
         import_level(
             &declared.label,
@@ -513,7 +517,7 @@ impl GameResources {
         semantic: EngineSemantic,
         sampler: GameSampler,
     ) -> Result<Import, GameResourceError> {
-        let store = self.store.borrow();
+        let store = self.store.read();
         let declared = store
             .samplers
             .get(self.slot(sampler.store, sampler.index, GameSampler::KIND)?)
@@ -533,7 +537,7 @@ impl GameResources {
         step: wgpu::VertexStepMode,
         attributes: Vec<wgpu::VertexAttribute>,
     ) -> Result<ImportedVertexInput, GameResourceError> {
-        let store = self.store.borrow();
+        let store = self.store.read();
         let declared = self.buffer_as(&store, buffer, GameBufferUsage::Vertex)?;
         Ok(ImportedVertexInput {
             buffer: (*declared.buffer).clone(),
@@ -555,7 +559,7 @@ impl GameResources {
         format: wgpu::IndexFormat,
         range: Range<u32>,
     ) -> Result<ImportedIndices, GameResourceError> {
-        let store = self.store.borrow();
+        let store = self.store.read();
         let declared = self.buffer_as(&store, buffer, GameBufferUsage::Index)?;
         Ok(ImportedIndices {
             buffer: (*declared.buffer).clone(),
@@ -579,7 +583,7 @@ impl GameResources {
         offset: u64,
         bytes: &[u8],
     ) -> Result<(), GameResourceError> {
-        let store = self.store.borrow();
+        let store = self.store.read();
         let declared = self.buffer(&store, buffer)?;
         let len = bytes.len() as u64;
         let size = declared.buffer.size();

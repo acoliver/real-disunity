@@ -49,8 +49,13 @@ impl PreparedFeature for CallerAlpha {
     ) -> Result<(), worldrunner_render_post::FrameError> {
         Ok(())
     }
-    fn draw(&self, context: &DrawContext, _: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        context: &DrawContext,
+        _: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         crate::scene_metadata::record_pass(context.slot);
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 

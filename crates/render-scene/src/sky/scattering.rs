@@ -25,7 +25,7 @@ pub(super) struct Lookup {
     pub view: wgpu::TextureView,
     settings: SceneScattering,
     /// Inputs of the last upload whose transaction was submitted.
-    written: std::rc::Rc<std::cell::Cell<Option<LookupInputs>>>,
+    written: std::sync::Arc<crossbeam_utils::atomic::AtomicCell<Option<LookupInputs>>>,
 }
 impl Lookup {
     pub fn new(device: &wgpu::Device, settings: SceneScattering) -> Self {
@@ -51,7 +51,7 @@ impl Lookup {
                 ..Default::default()
             }),
             settings,
-            written: std::rc::Rc::default(),
+            written: std::sync::Arc::default(),
         }
     }
     /// Encodes the columns when their inputs changed and stages the sky publication,
@@ -60,7 +60,7 @@ impl Lookup {
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        identity: &std::rc::Rc<()>,
+        identity: &std::sync::Arc<()>,
         observer: Observer,
         budget: AllocationBudget,
     ) -> Result<(), PreparationError> {
@@ -68,7 +68,7 @@ impl Lookup {
         let written = self.written.clone();
         crate::compositor::publication::encode(encoder, identity, move || {
             if uploaded.is_some() {
-                written.set(uploaded);
+                written.store(uploaded);
             }
         })?;
         Ok(())
@@ -105,7 +105,7 @@ impl Lookup {
         }
         let elevation = sun.z.clamp(-1.0, 1.0).asin();
         let inputs = [elevation.to_bits(), altitude.to_bits()];
-        if self.written.get() == Some(inputs) {
+        if self.written.load() == Some(inputs) {
             return Ok(None);
         }
         let bytes = pixels(self.settings, elevation, altitude);

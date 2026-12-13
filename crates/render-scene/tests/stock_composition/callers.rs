@@ -1,7 +1,7 @@
 //! The caller's own features: a sampler of the stock outputs in a later entry, and a probe that
 //! joins the stock prefix.
 use super::fixture::SIZE;
-use std::{cell::RefCell, rc::Rc};
+use std::sync::Arc;
 use worldrunner_render_post::{
     AttachmentDeclaration, AttachmentLoad, AttachmentView, DrawContext, FeatureDeclaration,
     FeaturePass, FrameError, PassDeclaration, PassEntry, PassSlot, PrepareContext, PreparedFeature,
@@ -26,8 +26,8 @@ pub struct Sampler {
     layout: wgpu::BindGroupLayout,
     group: Option<wgpu::BindGroup>,
     pub reads: [ResourceRef; 2],
-    seen: Rc<RefCell<Seen>>,
-    pub refuse: Rc<std::cell::Cell<bool>>,
+    seen: Arc<parking_lot::RwLock<Seen>>,
+    pub refuse: Arc<crossbeam_utils::atomic::AtomicCell<bool>>,
 }
 pub const SAMPLER_ENTRY: PassEntry = PassEntry::nth(PassSlot::Opaque, 1);
 const SAMPLER_SHADER: &str = "
@@ -44,7 +44,11 @@ const SAMPLER_SHADER: &str = "
 }
 ";
 impl Sampler {
-    pub fn new(device: &wgpu::Device, reads: [ResourceRef; 2], seen: Rc<RefCell<Seen>>) -> Self {
+    pub fn new(
+        device: &wgpu::Device,
+        reads: [ResourceRef; 2],
+        seen: Arc<parking_lot::RwLock<Seen>>,
+    ) -> Self {
         let entry = |binding, sample_type| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -102,7 +106,7 @@ impl Sampler {
             group: None,
             reads,
             seen,
-            refuse: Rc::default(),
+            refuse: Arc::default(),
         }
     }
 
@@ -135,7 +139,7 @@ impl Sampler {
 }
 impl PreparedFeature for Sampler {
     fn prepare(&mut self, context: &mut PrepareContext<'_>) -> Result<(), FrameError> {
-        if self.refuse.get() {
+        if self.refuse.load() {
             return Err(FrameError::FeaturePreparation {
                 feature: "caller sampler",
                 reason: "the caller refuses this frame".to_string(),
@@ -144,7 +148,7 @@ impl PreparedFeature for Sampler {
         let depth = context.resource(self.reads[0])?.sampled_view();
         let colour = context.resource(self.reads[1])?.sampled_view();
         {
-            let mut seen = self.seen.borrow_mut();
+            let mut seen = self.seen.write();
             seen.depth = Some(depth.texture().clone());
             seen.colour = Some(colour.texture().clone());
             seen.completed = [
@@ -177,7 +181,11 @@ impl PreparedFeature for Sampler {
         );
         Ok(())
     }
-    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        context: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         assert_eq!(
             context.entry, SAMPLER_ENTRY,
             "the caller draws in its own entry"
@@ -185,6 +193,7 @@ impl PreparedFeature for Sampler {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, self.group.as_ref(), &[]);
         pass.draw(0..3, 0..1);
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 
@@ -192,7 +201,7 @@ impl PreparedFeature for Sampler {
 /// the prefix had completed its entry each time it prepared.
 pub struct Probe {
     pub reads: ResourceRef,
-    pub completed: Rc<RefCell<Vec<bool>>>,
+    pub completed: Arc<parking_lot::RwLock<Vec<bool>>>,
 }
 pub const PROBE_ENTRY: PassEntry = PassEntry::nth(PassSlot::DepthPyramid(0), 1);
 impl Probe {
@@ -225,9 +234,15 @@ impl PreparedFeature for Probe {
     fn prepare(&mut self, context: &mut PrepareContext<'_>) -> Result<(), FrameError> {
         context.resource(self.reads)?;
         self.completed
-            .borrow_mut()
+            .write()
             .push(context.completed_in_prefix(PROBE_ENTRY));
         Ok(())
     }
-    fn draw(&self, _: &DrawContext, _: &mut wgpu::RenderPass<'_>) {}
+    fn draw(
+        &self,
+        _: &DrawContext,
+        _: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        worldrunner_render_post::DrawRecord::none()
+    }
 }

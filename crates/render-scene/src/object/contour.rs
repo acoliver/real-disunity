@@ -42,7 +42,7 @@ impl Context {
     pub(crate) fn contour(&self) -> Self {
         self.0
             .contour
-            .borrow_mut()
+            .write()
             .get_or_insert_with(|| {
                 let mut description = self.0.description.clone();
                 assert!(
@@ -68,7 +68,7 @@ impl Context {
         use wgpu::util::DeviceExt;
         self.0
             .contour_groups
-            .borrow_mut()
+            .write()
             .entry(id)
             .or_insert_with(|| {
                 let buffer = self

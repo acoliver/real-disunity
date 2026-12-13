@@ -583,7 +583,7 @@ fn stream_plane_backpressure_defers_depth_change_until_the_slot_is_released() {
             .unwrap();
         settle(&context);
     }
-    assert!(!std::rc::Rc::ptr_eq(&held[0], &held[1]));
+    assert!(!std::sync::Arc::ptr_eq(&held[0], &held[1]));
 
     let configured_depth = presentation.scheduler.configuration().ui_depth;
     host.apply(RetainedUpdate::Ui(std::sync::Arc::new(stream_overlay(

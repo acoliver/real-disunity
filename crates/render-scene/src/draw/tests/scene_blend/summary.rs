@@ -125,7 +125,7 @@ fn scene_blend_opaque_cpu_preparation_measurement() {
 #[test]
 fn scene_blend_invalid_replacement_lod_material_preserves_resident_mesh() {
     use std::error::Error;
-    use std::rc::Rc;
+    use std::sync::Arc;
     use worldrunner_render_plan::SceneValidationError;
 
     let _session = SceneTestSession::acquire();
@@ -178,7 +178,7 @@ fn scene_blend_invalid_replacement_lod_material_preserves_resident_mesh() {
             .and_then(<dyn Error>::downcast_ref::<SceneValidationError>),
         Some(&expected)
     );
-    assert!(Rc::ptr_eq(&meshes, &gpu.lent_meshes()));
+    assert!(Arc::ptr_eq(&meshes, &gpu.lent_meshes()));
     assert_eq!(gpu.meshes[0].lods.len(), 1);
     assert_eq!(gpu.mesh_selection[0].material_slots, slots);
     assert_eq!(gpu.caster_generation(), generation);

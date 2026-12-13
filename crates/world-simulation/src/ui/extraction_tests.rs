@@ -57,6 +57,7 @@ fn prepare(
         let screen = ScreenCamera::new(world);
         orders.prepare(
             world,
+            None,
             fonts,
             size,
             screen.selected()?.map(|selected| selected.camera),
@@ -558,7 +559,7 @@ fn extraction_timing() {
             let start = Instant::now();
             std::hint::black_box(
                 world
-                    .with_ui_orders(|world, orders| orders.prepare(world, &fonts, SIZE, None))
+                    .with_ui_orders(|world, orders| orders.prepare(world, None, &fonts, SIZE, None))
                     .unwrap(),
             );
             start.elapsed().as_secs_f64() * 1e6
@@ -623,3 +624,6 @@ fn full_resync_rebuilds_every_partition_and_matches_full_extraction() {
         .into()
     );
 }
+
+#[path = "extraction_patch_tests.rs"]
+mod patch_tests;

@@ -9,8 +9,7 @@ mod terrain_arrays;
 use self::fill::Fill;
 use super::lent::Lent;
 use super::resources::GameResources;
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::Arc;
 use worldrunner_render_gpu::census::{ResourceClass, Tracked};
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_plan::SceneSpecularConvention;
@@ -104,7 +103,7 @@ struct State {
 pub struct EngineConstants {
     device: wgpu::Device,
     authority: SubmissionAuthority,
-    state: Rc<RefCell<State>>,
+    state: Arc<parking_lot::RwLock<State>>,
     /// The scene the frame in flight lends, which terrain products are built from.
     scene: Lent<SceneSources>,
     /// The factory whose runtime ledger and budget the terrain material arrays are charged to.
@@ -116,7 +115,7 @@ impl EngineConstants {
         Self {
             device: device.clone(),
             authority: authority.clone(),
-            state: Rc::default(),
+            state: Arc::default(),
             scene: Lent::default(),
             charge: None,
         }
@@ -134,14 +133,14 @@ impl EngineConstants {
     /// Records the scene the frame in flight draws, and drops the terrain products built from a
     /// scene that is no longer the one the renderer draws.
     pub(crate) fn publish_scene(&self, sources: SceneSources) {
-        self.state.borrow_mut().terrain.retain_for(&sources);
+        self.state.write().terrain.retain_for(&sources);
         self.scene.publish(sources);
     }
 
     /// The one-texel texture `which` names, for the binding sourced from `semantic`. It is made
     /// on first use and shared after that.
     pub fn placeholder(&self, semantic: EngineSemantic, which: EnginePlaceholder) -> Import {
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state.write();
         let slot = &mut state.placeholders[which.slot()];
         let texture = slot.get_or_insert_with(|| {
             let texture = which.create(&self.device, &self.authority);
@@ -172,7 +171,7 @@ impl EngineConstants {
         semantic: EngineSemantic,
         convention: SceneSpecularConvention,
     ) -> Import {
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state.write();
         let at = state
             .tables
             .iter()

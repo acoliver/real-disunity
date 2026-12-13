@@ -118,6 +118,7 @@ pub struct World {
     /// invalidation publishes when the batch commits.
     pub(crate) staged_camera_selection_changed: bool,
     pub(crate) mesh_objects: crate::presentation::mesh_objects::MeshObjectCache,
+    pub(crate) sprite_quads: crate::presentation::sprite_quads::SpriteQuadCache,
     pub(crate) objects: Arena<Object>,
     pub(crate) lifetime: crate::lifetime::Lifetime,
     pub(crate) lifecycle: crate::lifecycle::Lifecycle,
@@ -200,6 +201,7 @@ impl World {
             camera_selection_cache: std::cell::RefCell::new(None),
             staged_camera_selection_changed: false,
             mesh_objects: crate::presentation::mesh_objects::MeshObjectCache::default(),
+            sprite_quads: crate::presentation::sprite_quads::SpriteQuadCache::default(),
             lifetime: crate::lifetime::Lifetime::default(),
             shadow_roster: crate::shadows::ShadowRoster::default(),
             shadow_mesh_bounds: std::collections::BTreeMap::new(),
@@ -526,12 +528,14 @@ impl World {
             ComponentDesc::Camera(_) | ComponentDesc::UniversalAdditionalCameraData(_)
         );
         self.note_presentation_components(object, revisions, false, channel);
-        if camera {
+        // An identical write changes no observable, so it must not drop the cached camera
+        // selection; every camera mutation reaches the feed only through this `changed` gate.
+        if camera && changed {
             self.note_camera_selection_changed();
         }
     }
 
-    fn note_camera_selection_changed(&mut self) {
+    pub(crate) fn note_camera_selection_changed(&mut self) {
         if self.staging.is_some() {
             self.staged_camera_selection_changed = true;
         } else {

@@ -105,7 +105,7 @@ impl Rig {
             .compaction
             .observed
             .ranged_only
-            .set(ranged_only);
+            .store(ranged_only);
         Self {
             target: OffscreenTarget::new(
                 context.device(),
@@ -164,11 +164,11 @@ impl Rig {
     }
 
     fn staged(&self) -> usize {
-        self.gpu.views[0].compaction.observed.staged.get()
+        self.gpu.views[0].compaction.observed.staged.load()
     }
 
     pub(super) fn compacted_draws(&self) -> usize {
-        self.gpu.views[0].compaction.observed.compacted_draws.get()
+        self.gpu.views[0].compaction.observed.compacted_draws.load()
     }
 
     /// Records the committed camera selection again into a command tally, through the program
@@ -283,23 +283,13 @@ fn a_cancelled_frame_leaves_the_committed_compaction_and_the_next_frame_correct(
     let _session = crate::test_support::SceneTestSession::acquire();
     let mut rig = Rig::new(false);
     let reference = rig.render(&unlit(pose_at(0)));
-    let committed = rig.gpu.views[0]
-        .compaction
-        .committed
-        .borrow()
-        .groups
-        .clone();
+    let committed = rig.gpu.views[0].compaction.committed.read().groups.clone();
     let staged = rig.staged();
     // A different view gathers into the committed buffer inside the cancelled transaction.
     rig.prepare(&unlit(pose_at(2_000))).cancel();
     assert!(rig.staged() > staged);
-    let after = rig.gpu.views[0]
-        .compaction
-        .committed
-        .borrow()
-        .groups
-        .clone();
-    assert!(std::rc::Rc::ptr_eq(&committed, &after));
+    let after = rig.gpu.views[0].compaction.committed.read().groups.clone();
+    assert!(std::sync::Arc::ptr_eq(&committed, &after));
     let staged = rig.staged();
     let again = rig.render(&unlit(pose_at(0)));
     assert_eq!(again.pixels, reference.pixels);

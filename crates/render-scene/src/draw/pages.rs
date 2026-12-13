@@ -13,7 +13,7 @@ impl SceneGpu {
     /// terrain stages no pages.
     pub(super) fn camera_pages(
         &self,
-    ) -> Option<&std::cell::RefCell<crate::terrain::pages::scene::ScenePages>> {
+    ) -> Option<&parking_lot::RwLock<crate::terrain::pages::scene::ScenePages>> {
         if !self.draws_terrain_in_camera_passes() {
             return None;
         }
@@ -55,7 +55,7 @@ impl SceneGpu {
             .as_ref()
             .and_then(|terrain| terrain.pages.as_ref())
         {
-            pages.borrow_mut().clear_capture();
+            pages.write().clear_capture();
         }
     }
 
@@ -67,7 +67,7 @@ impl SceneGpu {
         viewport: [u32; 2],
     ) -> Result<(), FrameError> {
         if let Some(pages) = self.camera_pages() {
-            pages.borrow_mut().prepare_depth_prefix(
+            pages.write().prepare_depth_prefix(
                 device,
                 encoder,
                 frame.selection_view_projection(),
@@ -101,7 +101,7 @@ impl SceneGpu {
             terrain.layered.clone(),
         )?;
         pages.elevation = terrain.page_elevation;
-        terrain.pages = Some(std::cell::RefCell::new(pages));
+        terrain.pages = Some(parking_lot::RwLock::new(pages));
         Ok(())
     }
 
@@ -110,7 +110,7 @@ impl SceneGpu {
         self.terrain
             .as_ref()
             .and_then(|terrain| terrain.pages.as_ref())
-            .is_none_or(|pages| pages.borrow().ready())
+            .is_none_or(|pages| pages.read().ready())
     }
 
     /// Invalidate an edited normalized source footprint before preparing another frame.
@@ -120,7 +120,7 @@ impl SceneGpu {
             .as_ref()
             .and_then(|terrain| terrain.pages.as_ref())
             .expect("material pages enabled");
-        pages.borrow_mut().invalidate(minimum, maximum);
+        pages.write().invalidate(minimum, maximum);
     }
 
     /// Declares the exact camera selection and current source generation for capture.
@@ -130,7 +130,7 @@ impl SceneGpu {
         viewport: [u32; 2],
     ) -> Result<Option<TerrainResidencyRequest>, TerrainResidencyError> {
         self.select_terrain_pages(frame, viewport);
-        Ok(self.camera_pages().map(|pages| pages.borrow().request()))
+        Ok(self.camera_pages().map(|pages| pages.read().request()))
     }
 
     pub fn terrain_residency_ready(
@@ -141,7 +141,7 @@ impl SceneGpu {
             .as_ref()
             .and_then(|terrain| terrain.pages.as_ref())
             .ok_or(TerrainResidencyError::Stale)?
-            .borrow()
+            .read()
             .ready_for(request)
     }
 
@@ -158,12 +158,9 @@ impl SceneGpu {
         viewport: [u32; 2],
     ) -> Result<(), FrameError> {
         if let Some(pages) = self.camera_pages() {
-            pages.borrow_mut().prepare(
-                device,
-                encoder,
-                frame.selection_view_projection(),
-                viewport,
-            )?;
+            pages
+                .write()
+                .prepare(device, encoder, frame.selection_view_projection(), viewport)?;
         }
         Ok(())
     }
@@ -174,7 +171,7 @@ impl SceneGpu {
         viewport: [u32; 2],
     ) {
         if let Some(pages) = self.camera_pages() {
-            let mut pages = pages.borrow_mut();
+            let mut pages = pages.write();
             pages.select(frame.selection_view_projection(), viewport);
         }
     }
@@ -187,6 +184,6 @@ impl SceneGpu {
     }
 
     pub(crate) fn resident_frame(&self) -> crate::frame::FrameUniform {
-        self.frame.get().expect("set a frame before drawing")
+        self.frame.load().expect("set a frame before drawing")
     }
 }

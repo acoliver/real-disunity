@@ -3,8 +3,6 @@
 //! resident textures, lent by handle. The game creates no GPU resource of its own.
 use super::common::{self, texture_binding, uniform_binding};
 use super::fixture::{Rig, SIZE, quad_scene};
-use std::cell::RefCell;
-use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::configuration::AllocationBudget;
@@ -71,7 +69,7 @@ struct Kept {
 
 thread_local! {
     /// Per game (by its target), what it kept on the test's thread.
-    static KEPT: RefCell<Vec<(&'static str, Kept)>> = const { RefCell::new(Vec::new()) };
+    static KEPT: std::cell::RefCell<Vec<(&'static str, Kept)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// Empties [`KEPT`] when dropped, also while a failed assertion unwinds, so the renderer's
@@ -210,7 +208,7 @@ impl GameFeatureFactory for ResourceGame {
             kept.tint = Some(handles.tint);
             kept.scene = Some(context.scene_textures.clone());
         });
-        Ok(Box::new(Game(Rc::new(Parts {
+        Ok(Box::new(Game(Arc::new(Parts {
             out: self.out,
             entry: PassEntry::nth(PassSlot::Game(GamePlace::BeforeOpaque), self.occurrence),
             targets: context.targets.clone(),
@@ -220,8 +218,8 @@ impl GameFeatureFactory for ResourceGame {
             handles,
             seen: self.seen.clone(),
             controls: self.controls.clone(),
-            frames: RefCell::new(0),
-            draw: RefCell::new(None),
+            frames: parking_lot::RwLock::new(0),
+            draw: parking_lot::RwLock::new(None),
         }))))
     }
 }
@@ -236,13 +234,13 @@ struct Parts {
     program: GraphicsProgram,
     seen: Seen,
     controls: Arc<Controls>,
-    frames: RefCell<u32>,
+    frames: parking_lot::RwLock<u32>,
     /// The draw, and the scene texture snapshot it binds.
-    draw: RefCell<Option<(FrameSceneTextures, PreparedProgramDraw)>>,
+    draw: parking_lot::RwLock<Option<(FrameSceneTextures, PreparedProgramDraw)>>,
 }
 
 #[derive(Clone)]
-struct Game(Rc<Parts>);
+struct Game(Arc<Parts>);
 
 impl FrameFeature for Game {
     fn declare(&self) -> FeatureDeclaration {
@@ -327,7 +325,7 @@ impl PreparedFeature for Game {
     fn prepare(&mut self, context: &mut PrepareContext<'_>) -> Result<(), FrameError> {
         let parts = &self.0;
         let frame = {
-            let mut frames = parts.frames.borrow_mut();
+            let mut frames = parts.frames.write();
             *frames += 1;
             *frames
         };
@@ -373,22 +371,27 @@ impl PreparedFeature for Game {
         kept(parts.out, |kept| kept.snapshots.push(textures.clone()));
         let current = parts
             .draw
-            .borrow()
+            .read()
             .as_ref()
             .is_some_and(|(made, _)| made.same_snapshot(&textures));
         if !current {
             let draw = self.prepare_draw(context, &textures)?;
-            *parts.draw.borrow_mut() = Some((textures, draw));
+            *parts.draw.write() = Some((textures, draw));
         }
         Ok(())
     }
 
-    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        context: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         assert_eq!(context.entry, self.0.entry);
-        if let Some((_, draw)) = self.0.draw.borrow().as_ref() {
+        if let Some((_, draw)) = self.0.draw.read().as_ref() {
             worldrunner_render_program::record::ProgramPass::new(pass)
                 .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
         }
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 

@@ -89,7 +89,13 @@ impl PreparedFeature for Silent {
         Ok(())
     }
 
-    fn draw(&self, _context: &DrawContext, _pass: &mut wgpu::RenderPass<'_>) {}
+    fn draw(
+        &self,
+        _context: &DrawContext,
+        _pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        worldrunner_render_post::DrawRecord::none()
+    }
 }
 
 #[derive(Clone)]
@@ -144,7 +150,13 @@ impl PreparedFeature for Prefix {
         Ok(())
     }
 
-    fn draw(&self, _context: &DrawContext, _pass: &mut wgpu::RenderPass<'_>) {}
+    fn draw(
+        &self,
+        _context: &DrawContext,
+        _pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        worldrunner_render_post::DrawRecord::none()
+    }
 }
 
 #[test]

@@ -22,6 +22,10 @@ Fields of `DisunityPrepareProfile`:
 - `world_ns`, `ui_orders_ns`, `meshes_ns`, `lights_ns`: the time of the parts of the full
   extraction (world plan, UI preparation, mesh objects, lights and shadow switch). A UI rebuild
   fills only `ui_orders_ns`; a reuse fills none.
+- `ui_sync_ns`, `ui_refresh_ns`, `ui_assemble_ns`: the parts of `ui_orders_ns` spent syncing the
+  canvas cache with the world's change log, refreshing the changed canvas partitions and
+  assembling the partitions into the frame. Play prints them as `extract_ui_sync`,
+  `extract_ui_refresh` and `extract_ui_assemble`.
 - `compose_ns`: the time to compose the UI into the world plan (full extraction and UI rebuild).
 
 The managed host reads it through `DisunityHost::presentation_prepare_profile`; Play prints it in

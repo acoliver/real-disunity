@@ -1,4 +1,4 @@
-use std::{cell::RefCell, rc::Rc};
+use std::sync::Arc;
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 
 use glam::Vec3;
@@ -88,15 +88,15 @@ pub(super) fn buffer(device: &wgpu::Device) -> wgpu::Buffer {
 
 #[derive(Debug, Default)]
 struct SlotUpload {
-    bytes: Option<Rc<[u8]>>,
+    bytes: Option<Arc<[u8]>>,
     stats: LocalLightFrameStatistics,
 }
 
 #[derive(Debug)]
 pub(super) struct PackedLights {
-    bytes: Rc<[u8]>,
+    bytes: Arc<[u8]>,
     stats: LocalLightFrameStatistics,
-    uploaded: [Rc<RefCell<SlotUpload>>; 3],
+    uploaded: [Arc<parking_lot::RwLock<SlotUpload>>; 3],
 }
 
 impl PackedLights {
@@ -105,7 +105,9 @@ impl PackedLights {
         Self {
             bytes,
             stats,
-            uploaded: std::array::from_fn(|_| Rc::new(RefCell::new(SlotUpload::default()))),
+            uploaded: std::array::from_fn(|_| {
+                Arc::new(parking_lot::RwLock::new(SlotUpload::default()))
+            }),
         }
     }
 
@@ -121,7 +123,7 @@ impl PackedLights {
     }
 
     pub(super) fn committed_statistics(&self, slot: usize) -> LocalLightFrameStatistics {
-        self.uploaded[slot].borrow().stats
+        self.uploaded[slot].read().stats
     }
 
     fn upload(&self) -> SlotUpload {
@@ -133,10 +135,10 @@ impl PackedLights {
 
     fn pending(&self, slot: usize) -> bool {
         self.uploaded[slot]
-            .borrow()
+            .read()
             .bytes
             .as_ref()
-            .is_none_or(|bytes| !Rc::ptr_eq(bytes, &self.bytes))
+            .is_none_or(|bytes| !Arc::ptr_eq(bytes, &self.bytes))
     }
 
     pub(super) fn write(
@@ -147,7 +149,7 @@ impl PackedLights {
     ) {
         if self.pending(slot) {
             authority.write_buffer(buffer, 0, &self.bytes);
-            *self.uploaded[slot].borrow_mut() = self.upload();
+            *self.uploaded[slot].write() = self.upload();
         }
     }
 
@@ -163,7 +165,7 @@ impl PackedLights {
             let submitted = uploaded.clone();
             let upload = self.upload();
             crate::compositor::publication::stage(context, uploaded, move || {
-                *submitted.borrow_mut() = upload;
+                *submitted.write() = upload;
             });
         }
     }
@@ -239,7 +241,7 @@ fn cone_chord(millidegrees: u32) -> f32 {
     2.0 * (crate::view::meters_scalar(millidegrees).to_radians() * 0.5).sin()
 }
 
-fn pack(lights: &SceneLocalLights) -> (Rc<[u8]>, LocalLightFrameStatistics) {
+fn pack(lights: &SceneLocalLights) -> (Arc<[u8]>, LocalLightFrameStatistics) {
     let mut stats = LocalLightFrameStatistics::default();
     let active: Vec<_> = lights
         .as_slice()
@@ -250,7 +252,7 @@ fn pack(lights: &SceneLocalLights) -> (Rc<[u8]>, LocalLightFrameStatistics) {
         .collect();
     stats.finish();
     if active.is_empty() {
-        return (Rc::from([0; HEADER_BYTES]), stats);
+        return (Arc::from([0; HEADER_BYTES]), stats);
     }
     let (origin, max) = active.iter().fold(
         (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),

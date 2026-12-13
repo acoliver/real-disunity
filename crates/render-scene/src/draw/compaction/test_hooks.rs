@@ -6,7 +6,7 @@ impl Compaction {
     /// Capacity in bytes of the committed view buffer.
     pub(crate) fn committed_capacity(&self) -> u64 {
         self.committed
-            .borrow()
+            .read()
             .buffers
             .as_ref()
             .map_or(0, |buffers| buffers.current.size())
@@ -25,8 +25,9 @@ impl SceneGpu {
         let pair = |current: &Buffer, previous: Option<&Buffer>| {
             current.size() + previous.map_or(0, Buffer::size)
         };
-        let size = |buffer: &Option<Rc<Tracked<Buffer>>>| buffer.as_deref().map_or(0, |b| b.size());
-        let committed = self.gather.mirror.committed.borrow();
+        let size =
+            |buffer: &Option<Arc<Tracked<Buffer>>>| buffer.as_deref().map_or(0, |b| b.size());
+        let committed = self.gather.mirror.committed.read();
         let mirror = committed.buffers.as_ref().map_or(0, |buffers| {
             pair(&buffers.current, buffers.previous.as_deref().map(|b| &**b))
         });
@@ -36,7 +37,7 @@ impl SceneGpu {
             .map_or(0, |buffers| size(&buffers.skin));
         let mut views = 0;
         for view in &self.views {
-            let resident = view.compaction.committed.borrow();
+            let resident = view.compaction.committed.read();
             if let Some(buffers) = resident.buffers.as_ref() {
                 views += pair(&buffers.current, buffers.previous.as_deref().map(|b| &**b));
                 skin += size(&buffers.skin);
@@ -45,7 +46,7 @@ impl SceneGpu {
         let runs = self
             .views
             .iter()
-            .map(|view| view.compaction.scratch.borrow().bytes())
+            .map(|view| view.compaction.scratch.read().bytes())
             .sum();
         CompactionBytes {
             mirror,
@@ -57,21 +58,21 @@ impl SceneGpu {
 
     /// The key the committed gather of `view` was staged for, as text.
     pub(crate) fn committed_compaction_key(&self, view: usize) -> Option<String> {
-        let key = self.views[view].compaction.committed.borrow().key;
+        let key = self.views[view].compaction.committed.read().key;
         key.map(|key| format!("{key:?}"))
     }
 
     /// Where the lists a view's gathers reuse live and how much each holds.
     pub(crate) fn scratch_buffers(&self, view: usize) -> Vec<(usize, usize)> {
         let compaction = &self.views[view].compaction;
-        let mut buffers = compaction.workspace.borrow().buffers().to_vec();
-        buffers.push(compaction.scratch.borrow().bytes_buffer());
+        let mut buffers = compaction.workspace.read().buffers().to_vec();
+        buffers.push(compaction.scratch.read().bytes_buffer());
         buffers
     }
 
     /// How many batches `gather_sources` checked one by one.
     pub(crate) fn source_checks(&self) -> usize {
-        self.gather.source_checks.get()
+        self.gather.source_checks.load()
     }
 
     /// How many times the gather mirror checked batch ranges one by one.
@@ -91,7 +92,7 @@ impl SceneGpu {
 
     /// Selected ranges and (batch, LOD) groups of the view's last published selection.
     pub(crate) fn published_ranges_and_groups(&self, view: usize) -> (usize, usize) {
-        let selection = self.views[view].published.borrow();
+        let selection = self.views[view].published.read();
         let groups = Plan::new(&selection.ranges).map_or(0, |plan| plan.groups.len());
         (selection.ranges.len(), groups)
     }
@@ -99,9 +100,9 @@ impl SceneGpu {
     /// The committed view buffers of `view` and, for each range of its last published
     /// selection, the batch buffers and offsets a plain buffer copy of that range would use.
     pub(crate) fn committed_gather(&self, view: usize) -> CommittedGather {
-        let resident = self.views[view].compaction.committed.borrow().clone();
+        let resident = self.views[view].compaction.committed.read().clone();
         let buffers = resident.buffers.expect("committed view buffers");
-        let plan = Plan::new(&self.views[view].published.borrow().ranges).expect("compactable");
+        let plan = Plan::new(&self.views[view].published.read().ranges).expect("compactable");
         let copies = plan
             .copies
             .iter()
@@ -150,11 +151,11 @@ impl SceneGpu {
 #[derive(Debug, Default)]
 pub(crate) struct Observed {
     /// Selected ranges gathered so far.
-    pub staged: std::cell::Cell<usize>,
+    pub staged: crossbeam_utils::atomic::AtomicCell<usize>,
     /// Draws of the view that used the compacted groups.
-    pub compacted_draws: std::cell::Cell<usize>,
+    pub compacted_draws: crossbeam_utils::atomic::AtomicCell<usize>,
     /// Forces the ranged path, as the reference for pixel comparisons.
-    pub ranged_only: std::cell::Cell<bool>,
+    pub ranged_only: crossbeam_utils::atomic::AtomicCell<bool>,
 }
 
 /// Bytes of the committed buffers compaction holds, by kind.

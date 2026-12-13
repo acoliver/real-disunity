@@ -1,5 +1,5 @@
 use super::{PageState, Storage};
-use std::{cell::RefCell, rc::Rc};
+use std::sync::Arc;
 use worldrunner_render_gpu::{
     configuration::{AllocationScope, AllocationSet, ConfigurationError, DriverAllocationError},
     submission::{FrameOwner, SubmissionAuthority},
@@ -115,7 +115,7 @@ pub(super) fn create(
     scope.finish()?;
     Ok(Storage {
         texture,
-        state: Rc::new(RefCell::new(PageState::new(
+        state: Arc::new(parking_lot::RwLock::new(PageState::new(
             slots,
             settings.parts().upload_bytes_per_frame
                 / (settings.page_bytes() / 2 * u64::from(products)),

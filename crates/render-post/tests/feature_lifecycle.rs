@@ -1,10 +1,10 @@
-use std::{cell::Cell, rc::Rc};
+use std::sync::Arc;
 use worldrunner_render_gpu::{device::DeviceRequirements, test_support::TestGpu};
 use worldrunner_render_post::*;
 
 struct Counted {
     samples: u32,
-    counts: Rc<Cell<[u32; 3]>>,
+    counts: Arc<crossbeam_utils::atomic::AtomicCell<[u32; 3]>>,
 }
 impl FrameFeature for Counted {
     fn declare(&self) -> FeatureDeclaration {
@@ -13,8 +13,8 @@ impl FrameFeature for Counted {
         declaration
     }
     fn build(&self, _: &BuildContext<'_>) -> Result<Box<dyn PreparedFeature>, FrameError> {
-        let [build, prepare, draw] = self.counts.get();
-        self.counts.set([build + 1, prepare, draw]);
+        let [build, prepare, draw] = self.counts.load();
+        self.counts.store([build + 1, prepare, draw]);
         Ok(Box::new(Self {
             samples: self.samples,
             counts: self.counts.clone(),
@@ -23,13 +23,18 @@ impl FrameFeature for Counted {
 }
 impl PreparedFeature for Counted {
     fn prepare(&mut self, _: &mut PrepareContext<'_>) -> Result<(), FrameError> {
-        let [build, prepare, draw] = self.counts.get();
-        self.counts.set([build, prepare + 1, draw]);
+        let [build, prepare, draw] = self.counts.load();
+        self.counts.store([build, prepare + 1, draw]);
         Ok(())
     }
-    fn draw(&self, _: &DrawContext, _: &mut wgpu::RenderPass<'_>) {
-        let [build, prepare, draw] = self.counts.get();
-        self.counts.set([build, prepare, draw + 1]);
+    fn draw(
+        &self,
+        _: &DrawContext,
+        _: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        let [build, prepare, draw] = self.counts.load();
+        self.counts.store([build, prepare, draw + 1]);
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 
@@ -46,7 +51,7 @@ fn invalid_feature_contract_is_rejected_before_build_and_after_resize() {
         SceneDepth::Independent,
     )
     .unwrap();
-    let counts = Rc::new(Cell::new([0; 3]));
+    let counts = Arc::new(crossbeam_utils::atomic::AtomicCell::new([0; 3]));
     chain
         .register(
             &device,
@@ -56,10 +61,10 @@ fn invalid_feature_contract_is_rejected_before_build_and_after_resize() {
             }),
         )
         .unwrap();
-    assert_eq!(counts.get(), [0; 3]);
+    assert_eq!(counts.load(), [0; 3]);
     for size in [[8, 8], [16, 16]] {
         chain.resize(&device, size).unwrap();
-        assert_eq!(counts.get(), [0; 3]);
+        assert_eq!(counts.load(), [0; 3]);
         let resource = ResourceRef::new("color");
         let view = AttachmentView::new(resource, chain.targets().texture()).unwrap();
         let mut pass = PassDeclaration::new(PassSlot::Opaque);
@@ -88,7 +93,7 @@ fn invalid_feature_contract_is_rejected_before_build_and_after_resize() {
                 PassSlot::Opaque
             )))
         );
-        assert_eq!(counts.get(), [0; 3]);
+        assert_eq!(counts.load(), [0; 3]);
     }
 }
 

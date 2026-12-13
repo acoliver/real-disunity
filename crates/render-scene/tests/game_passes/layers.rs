@@ -365,7 +365,11 @@ impl PreparedFeature for LayersFrame {
         Ok(())
     }
 
-    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        context: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         let parts = self.parts.lock().unwrap();
         self.knobs
             .lock()
@@ -388,5 +392,6 @@ impl PreparedFeature for LayersFrame {
             worldrunner_render_program::record::ProgramPass::new(pass)
                 .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
         }
+        worldrunner_render_post::DrawRecord::none()
     }
 }

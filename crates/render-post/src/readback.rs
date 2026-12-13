@@ -46,10 +46,10 @@ pub struct Readback {
     format: wgpu::TextureFormat,
     pitch: u32,
     row: usize,
-    pending: std::rc::Rc<std::cell::Cell<bool>>,
+    pending: std::sync::Arc<std::sync::atomic::AtomicBool>,
     encoded_transaction: Option<worldrunner_render_gpu::submission::Publications>,
     #[cfg(feature = "test-support")]
-    terminal_owner: std::cell::RefCell<Option<std::rc::Rc<()>>>,
+    terminal_owner: std::sync::Mutex<Option<std::sync::Arc<()>>>,
 }
 
 impl Readback {
@@ -91,10 +91,10 @@ impl Readback {
             format: config.format,
             pitch: u32::try_from(pitch).map_err(|_| ReadbackError::Limit)?,
             row: usize::try_from(row).map_err(|_| ReadbackError::Limit)?,
-            pending: std::rc::Rc::default(),
+            pending: std::sync::Arc::default(),
             encoded_transaction: None,
             #[cfg(feature = "test-support")]
-            terminal_owner: std::cell::RefCell::new(None),
+            terminal_owner: std::sync::Mutex::new(None),
         })
     }
 
@@ -172,7 +172,7 @@ impl Readback {
             .encoded_transaction
             .as_ref()
             .is_some_and(worldrunner_render_gpu::submission::Publications::capture_retired);
-        if (self.pending.get() && !retired)
+        if (self.pending.load(std::sync::atomic::Ordering::Acquire) && !retired)
             || self
                 .encoded_transaction
                 .as_ref()
@@ -238,14 +238,17 @@ impl Readback {
             paired_terminal::complete_emission(invocation, emission_token);
         }
         let pending = self.pending.clone();
-        if let Err(error) = current.stage_write(self.write_key(), move || pending.set(true)) {
+        if let Err(error) = current.stage_write(self.write_key(), move || {
+            pending.store(true, std::sync::atomic::Ordering::Release);
+        }) {
             paired_terminal::stage_failed();
             return Err(error.into());
         }
         paired_terminal::stage(&current);
         if retired {
             // Retire the old unread copy before replacing its transaction provenance.
-            self.pending.set(false);
+            self.pending
+                .store(false, std::sync::atomic::Ordering::Release);
         }
         self.encoded_transaction = Some(current);
         paired_terminal::commit(
@@ -296,13 +299,14 @@ impl Readback {
         submission: Option<wgpu::SubmissionIndex>,
     ) -> Result<Vec<u8>, ReadbackError> {
         let bytes = read_buffer(device, &self.buffer, submission);
-        self.pending.set(false);
+        self.pending
+            .store(false, std::sync::atomic::Ordering::Release);
         unpad_rows(self.pitch, self.row, self.size[1], &bytes?)
     }
 
     /// Starts a nonblocking map of this slot's submitted copy.
     pub fn begin_async(&self) -> Result<crate::contracts::AsyncReadback, ReadbackError> {
-        if !self.pending.get() {
+        if !self.pending.load(std::sync::atomic::Ordering::Acquire) {
             return Err(ReadbackError::Callback);
         }
         crate::contracts::AsyncReadback::begin(&self.buffer)
@@ -316,7 +320,8 @@ impl Readback {
         let Some(bytes) = mapping.try_read()? else {
             return Ok(None);
         };
-        self.pending.set(false);
+        self.pending
+            .store(false, std::sync::atomic::Ordering::Release);
         Ok(Some(unpad_rows(
             self.pitch,
             self.row,
@@ -364,7 +369,7 @@ impl Readback {
             device_limit,
             transaction,
         )?;
-        *self.terminal_owner.borrow_mut() = Some(observation.owner_token());
+        *self.terminal_owner.lock().unwrap() = Some(observation.owner_token());
         Ok(observation)
     }
 
@@ -374,7 +379,7 @@ impl Readback {
         &self,
         observation: paired_terminal::Observation,
     ) -> Result<paired_terminal::TerminalObservationResult, paired_terminal::Fault> {
-        let owner = self.terminal_owner.borrow();
+        let owner = self.terminal_owner.lock().unwrap();
         let Some(owner) = owner.as_ref() else {
             return Err(paired_terminal::Fault::Foreign);
         };

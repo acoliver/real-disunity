@@ -32,7 +32,7 @@ impl Selection {
             meshes,
             eye_millimeters,
             fade_eye,
-            &RefCell::default(),
+            &parking_lot::RwLock::default(),
             |placements| {
                 placements.select_each(&mut [(matrix, self)], super::super::test_hooks::tasks(), 1);
             },

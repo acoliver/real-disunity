@@ -5,6 +5,6 @@ use super::*;
 impl ReadyMemo {
     /// How many times a check has scanned the batches.
     pub fn scans(&self) -> usize {
-        self.scans.get()
+        self.scans.load()
     }
 }

@@ -316,7 +316,11 @@ impl PreparedFeature for ParticleFrame {
         Ok(())
     }
 
-    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        context: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         let parts = self.parts.lock().unwrap();
         let (_, draw) = parts
             .draws
@@ -326,6 +330,7 @@ impl PreparedFeature for ParticleFrame {
         worldrunner_render_program::record::ProgramPass::new(pass)
             .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
         self.recorded.lock().unwrap().push(context.entry);
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 

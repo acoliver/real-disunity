@@ -5,7 +5,7 @@ use super::*;
 impl Instances {
     /// Makes the next view check every batch's cached bounds, as every view once did.
     pub(crate) fn recheck_bounds(&self) {
-        self.bounds_current.set(None);
+        self.bounds_current.store(None);
     }
 
     /// How many times `ready_for` has scanned the batches rather than reusing a passing scan.

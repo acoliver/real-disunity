@@ -27,7 +27,7 @@ mod test_hooks;
 #[path = "gpu_tests.rs"]
 mod tests;
 
-use std::{cell::OnceCell, sync::Arc};
+use std::sync::Arc;
 use worldrunner_world_simulation::ui::presentation::UiDrawKind;
 
 use wgpu::{
@@ -87,8 +87,8 @@ struct QuadBindings<'a> {
     sampler: &'a Sampler,
     indices: &'a Buffer,
     geometry: &'a DynamicGpu,
-    views: Vec<OnceCell<TextureView>>,
-    fallback_view: OnceCell<TextureView>,
+    views: Vec<std::sync::OnceLock<TextureView>>,
+    fallback_view: std::sync::OnceLock<TextureView>,
     overlay: Option<&'a OverlayStaging<'a>>,
 }
 
@@ -150,7 +150,7 @@ pub(crate) struct DynamicGpu {
     layer: Option<usize>,
     overlay_atlas: Option<Texture>,
     overlay_texture_cache: OverlayTextureCache,
-    stream_slots: Vec<std::rc::Rc<StreamPlaneSet>>,
+    stream_slots: Vec<std::sync::Arc<StreamPlaneSet>>,
     overlay_uniforms: Option<OverlayUniforms>,
 }
 
@@ -270,8 +270,8 @@ impl DynamicGpu {
             sampler: bindings.sampler,
             indices: &indices,
             geometry: self,
-            views: vec![OnceCell::new(); self.textures.len() + self.external.len()],
-            fallback_view: OnceCell::new(),
+            views: vec![std::sync::OnceLock::new(); self.textures.len() + self.external.len()],
+            fallback_view: std::sync::OnceLock::new(),
             overlay: overlay.as_ref(),
         };
         let draws: Vec<_> = ordered

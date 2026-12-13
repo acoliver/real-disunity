@@ -30,6 +30,12 @@ pub struct DisunityPrepareProfile {
     pub lights_ns: u64,
     /// Nanoseconds composing the UI into the world plan.
     pub compose_ns: u64,
+    /// Nanoseconds inside `ui_orders_ns` syncing the UI with the world's change log.
+    pub ui_sync_ns: u64,
+    /// Nanoseconds inside `ui_orders_ns` refreshing the changed canvas partitions.
+    pub ui_refresh_ns: u64,
+    /// Nanoseconds inside `ui_orders_ns` assembling the partitions into the frame.
+    pub ui_assemble_ns: u64,
 }
 
 /// The decisions of [`DisunityPrepareProfile::decision`] a prepare's own status does not say:
@@ -68,6 +74,9 @@ impl DisunityPrepareProfile {
     pub(crate) fn add_extraction(&mut self, timings: FrameTimings) {
         self.world_ns += nanoseconds(timings.world);
         self.ui_orders_ns += nanoseconds(timings.ui);
+        self.ui_sync_ns += nanoseconds(timings.ui_sync);
+        self.ui_refresh_ns += nanoseconds(timings.ui_refresh);
+        self.ui_assemble_ns += nanoseconds(timings.ui_assemble);
         self.meshes_ns += nanoseconds(timings.meshes);
         self.lights_ns += nanoseconds(timings.lights);
     }

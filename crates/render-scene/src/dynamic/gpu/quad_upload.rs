@@ -5,7 +5,7 @@ use crate::geometry::{BILLBOARD_FIXED, pack_model_instance, push_f32, push_vec3}
 use crate::pipeline::MATERIAL_UNIFORM_BYTES;
 use crate::upload::material_group;
 use glam::{Mat4, Quat, Vec3};
-use std::{cell::OnceCell, sync::Arc};
+use std::sync::Arc;
 use wgpu::{
     BindGroup, BindGroupLayout, Buffer, BufferUsages, Device, Sampler, Texture, TextureView,
     TextureViewDescriptor,
@@ -112,7 +112,7 @@ impl QuadDraw {
 }
 
 struct TextureBinding<'a> {
-    view: &'a OnceCell<TextureView>,
+    view: &'a std::sync::OnceLock<TextureView>,
     texture: &'a Texture,
     sampler: &'a Sampler,
     external: bool,

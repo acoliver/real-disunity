@@ -52,18 +52,18 @@ fn cascade(index: u32, shift: f32) -> ShadowCascade {
 }
 
 fn rebuilds(gpu: &SceneGpu) -> usize {
-    gpu.views.iter().map(|view| view.rebuilds.get()).sum()
+    gpu.views.iter().map(|view| view.rebuilds.load()).sum()
 }
 
 /// One frame: draws the camera, then selects the camera and two cascades together as the
 /// shadow feature does, and describes everything it produced.
 fn frame(rig: &mut Rig, classes: &mut Classes, x: i64, cascades: [f32; 2]) -> String {
     let uniform = unlit(pose_at(x));
-    let staged = rig.gpu.views[0].compaction.observed.staged.get();
+    let staged = rig.gpu.views[0].compaction.observed.staged.load();
     let before = rebuilds(&rig.gpu);
     rig.render(&uniform);
     let drawn = rebuilds(&rig.gpu) - before;
-    let staged = rig.gpu.views[0].compaction.observed.staged.get() - staged;
+    let staged = rig.gpu.views[0].compaction.observed.staged.load() - staged;
     let views = [
         None,
         Some(cascade(0, cascades[0])),
@@ -80,10 +80,7 @@ fn frame(rig: &mut Rig, classes: &mut Classes, x: i64, cascades: [f32; 2]) -> St
         let key = format!("{index}{:?}", rig.gpu.selection_key(view, &uniform));
         keys.push(classes.of(key));
     }
-    let groups = format!(
-        "{:?}",
-        rig.gpu.views[0].compaction.committed.borrow().groups
-    );
+    let groups = format!("{:?}", rig.gpu.views[0].compaction.committed.read().groups);
     let key = classes.of(format!("{:?}", rig.gpu.committed_compaction_key(0)));
     format!(
         "drawn {drawn} staged {staged} shadows {shadows} selected {:016x} keys {keys:?} groups {:016x} key {key}",

@@ -40,11 +40,11 @@ impl RefreshCache {
     pub fn publish(
         self,
         encoder: &wgpu::CommandEncoder,
-        destination: &std::rc::Rc<std::cell::RefCell<Self>>,
+        destination: &std::sync::Arc<parking_lot::RwLock<Self>>,
     ) -> Result<(), super::ShadowError> {
         let state = destination.clone();
         crate::compositor::publication::encode(encoder, destination, move || {
-            *state.borrow_mut() = self;
+            *state.write() = self;
         })
         .map_err(worldrunner_render_post::FrameError::from)?;
         Ok(())
@@ -169,27 +169,27 @@ impl super::ShadowedScene {
         // refresh policy through the caster generation, not as a per-frame invalidation.
         // Moved placements invalidate only the cascades they touch. Changes stay pending
         // until a submitted frame has checked them.
-        let committed = self.refresh.borrow().caster_seen;
+        let committed = self.refresh.read().caster_seen;
         self.gpu.forget_caster_changes_through(committed);
-        let mut next = self.refresh.borrow().clone_for_frame(replaced);
+        let mut next = self.refresh.read().clone_for_frame(replaced);
         next.invalidate_touched(&self.gpu);
         next
     }
 
     /// Invalidates every retained cascade on the next submitted frame.
     pub fn invalidate_shadows(&mut self) {
-        self.refresh.borrow_mut().invalidate();
+        self.refresh.write().invalidate();
     }
 
     /// Requests fresh maps for the next submitted capture. Abandoned encoders
     /// leave the request pending. Call before encoding any capture readback.
     pub fn request_shadow_capture(&mut self) {
-        self.refresh.borrow_mut().capture = true;
+        self.refresh.write().capture = true;
     }
 
     /// Evidence for the maps used by receivers in the last submitted frame.
     pub fn cascade_refresh_states(&self) -> [CascadeRefreshState; 4] {
-        self.refresh.borrow().states
+        self.refresh.read().states
     }
 }
 

@@ -8,7 +8,7 @@ const COPY_GROUP: u32 = 0;
 const COPY_BINDING: u32 = 0;
 const COPY_VERTICES: Range<u32> = 0..3;
 const COPY_INSTANCES: Range<u32> = 0..1;
-type CopyObserver = std::rc::Rc<dyn Fn(&CopySource)>;
+type CopyObserver = std::sync::Arc<dyn Fn(&CopySource) + Send + Sync>;
 
 use crate::{
     FrameTargets, FullscreenDescriptor, PostError, Resources, Stage, StageFactory, StageSet,
@@ -102,8 +102,8 @@ impl CopySource {
     }
 
     #[cfg(feature = "test-support")]
-    pub fn set_draw_observer(&mut self, observer: impl Fn(&Self) + 'static) {
-        self.observer = Some(std::rc::Rc::new(observer));
+    pub fn set_draw_observer(&mut self, observer: impl Fn(&Self) + Send + Sync + 'static) {
+        self.observer = Some(std::sync::Arc::new(observer));
     }
 
     pub fn texture(&self) -> Option<&wgpu::Texture> {

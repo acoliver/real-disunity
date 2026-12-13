@@ -1,4 +1,5 @@
 //! Pathless extraction from the sole native world into shared scene geometry.
+use super::sprite_quads::extract_sprite_quads;
 use crate::presentation::CoverageTexture as SceneTexture;
 use crate::presentation::{Camera, Projection, Sprite, sprite_corners};
 use crate::world::ComponentSnapshot;
@@ -48,52 +49,26 @@ pub(super) fn extract_world_in(
         textures: BTreeMap::new(),
     };
     let selected = screen.selected()?;
-    let culling = selected.map(|selected| selected.camera);
-    for component in world.published_components() {
-        if !matches!(
-            component.desc,
-            ComponentDesc::Sprite(_) | ComponentDesc::Tilemap(_) | ComponentDesc::Camera(_)
-        ) {
-            continue;
-        }
-        if !world.active_in_hierarchy(component.object)? {
-            continue;
-        }
+    let mask = selected.map_or(u32::MAX, |selected| selected.camera.culling_mask);
+    result.quads = extract_sprite_quads(world, mask, &lighting)?;
+    if let Some(selected) = selected
+        && world.active_in_hierarchy(selected.component.object)?
+    {
         let basis = view_basis();
-        let matrix = basis * world.presented_matrix(component.object)?;
-        match &component.desc {
-            ComponentDesc::Sprite(renderer)
-                if renderer.enabled && camera_admits(world, culling, component.object)? =>
-            {
-                let mut renderer = renderer.clone();
-                renderer.color = lighting.color(&renderer);
-                if let Some(mut quad) =
-                    extract_sprite(&renderer, world.presented_matrix(component.object)?)
-                {
-                    quad.lighting = renderer.lighting;
-                    result.quads.push(quad);
-                }
-            }
-
-            ComponentDesc::Tilemap(map)
-                if map.enabled && camera_admits(world, culling, component.object)? =>
-            {
-                append_tiles(&mut result.quads, map, matrix, &lighting);
-            }
-            ComponentDesc::Camera(camera)
-                if selected
-                    .is_some_and(|selected| selected.component.handle == component.handle) =>
-            {
-                result.clear = camera.clear_color()?;
-                let state =
-                    camera_state(world, component.object, *camera, matrix, basis, viewport)?;
-                result.camera = Some(resolve(&state).map_err(|_| {
-                    WorldError::InvalidComponent(crate::ComponentError::InvalidPresentation)
-                })?);
-                result.camera_state = Some(state);
-            }
-            _ => {}
-        }
+        let matrix = basis * world.presented_matrix(selected.component.object)?;
+        result.clear = selected.camera.clear_color()?;
+        let state = camera_state(
+            world,
+            selected.component.object,
+            *selected.camera,
+            matrix,
+            basis,
+            viewport,
+        )?;
+        result.camera = Some(resolve(&state).map_err(|_| {
+            WorldError::InvalidComponent(crate::ComponentError::InvalidPresentation)
+        })?);
+        result.camera_state = Some(state);
     }
     result
         .quads
@@ -171,13 +146,24 @@ fn selected_camera(world: &World) -> Result<Option<SelectedCamera<'_>>, WorldErr
     Ok(selected)
 }
 
+/// The stored camera components, in the arena order the published walk reports them. The
+/// camera index of the store keeps this off the whole-store walk.
+fn camera_components(world: &World) -> Vec<&ComponentSnapshot> {
+    world
+        .component_store()
+        .camera_ids()
+        .filter_map(|id| world.component_store().get(id))
+        .filter(|component| !world.is_unpublished(component.object))
+        .collect()
+}
+
 pub(super) fn scan_selected_camera(
     world: &World,
 ) -> Result<Option<SelectedCamera<'_>>, WorldError> {
     #[cfg(all(test, feature = "ui"))]
     CAMERA_SCANS.set(CAMERA_SCANS.get() + 1);
     let mut selected: Option<SelectedCamera<'_>> = None;
-    for component in world.published_components() {
+    for component in camera_components(world) {
         let ComponentDesc::Camera(camera) = &component.desc else {
             continue;
         };
@@ -194,38 +180,15 @@ pub(super) fn scan_selected_camera(
 }
 /// Whether the selected camera's culling mask admits the object's layer; without a camera
 /// nothing is culled.
+#[cfg(feature = "ui")]
 pub(crate) fn camera_admits(
     world: &World,
     camera: Option<&Camera>,
     object: crate::ObjectHandle,
 ) -> Result<bool, WorldError> {
     match camera {
-        Some(camera) => Ok(camera.sees_layer(world.object(object)?.layer)),
+        Some(camera) => Ok(camera.sees_layer(world.object_layer(object)?)),
         None => Ok(true),
-    }
-}
-fn append_tiles(
-    quads: &mut Vec<SpriteQuad>,
-    map: &crate::tilemap::Tilemap,
-    matrix: Mat4,
-    lighting: &super::lighting::GlobalLighting,
-) {
-    for &cell in &map.cells {
-        let tile = map.tile(cell);
-        let Some(sprite) = tile.sprite else {
-            continue;
-        };
-        let color = std::array::from_fn(|i| map.color[i] * tile.color[i]);
-        let mut tile_quad = quad(
-            sprite,
-            matrix * map.tile_matrix(cell),
-            lighting.tint(color, map.lighting, map.sorting_layer),
-            false,
-            false,
-            [map.sorting_layer, map.sorting_order],
-        );
-        tile_quad.lighting = map.lighting;
-        quads.push(tile_quad);
     }
 }
 fn camera_state(
@@ -270,7 +233,7 @@ fn camera_lens(camera: crate::presentation::Camera) -> CameraLens {
         },
     }
 }
-fn quad(
+pub(super) fn quad(
     sprite: Sprite,
     matrix: Mat4,
     color: [f32; 4],

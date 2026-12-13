@@ -12,7 +12,7 @@ impl Streaming {
 
     pub(crate) fn prepared_buffers(&self) -> Vec<wgpu::Buffer> {
         self.drawing
-            .borrow()
+            .read()
             .as_ref()
             .unwrap()
             .residents
@@ -23,10 +23,10 @@ impl Streaming {
 
     /// The vertex buffers of the chunks that are committed or being drawn.
     pub(crate) fn resident_buffers(&self) -> Vec<wgpu::Buffer> {
-        let drawing = self.drawing.borrow();
+        let drawing = self.drawing.read();
         let drawn = drawing.iter().flat_map(|prepared| &prepared.residents);
         self.committed
-            .borrow()
+            .read()
             .iter()
             .chain(drawn)
             .map(|(_, lod)| lod.vertices.clone())
@@ -36,7 +36,7 @@ impl Streaming {
     pub(crate) fn allocation_counts(&self) -> (usize, usize, usize) {
         let pending = self
             .drawing
-            .borrow()
+            .read()
             .as_ref()
             .filter(|prepared| {
                 prepared.owner.status()
@@ -44,10 +44,10 @@ impl Streaming {
             })
             .map_or(0, |prepared| prepared.uploads);
         (
-            self.committed.borrow().len(),
+            self.committed.read().len(),
             pending,
             self.retired
-                .borrow()
+                .read()
                 .iter()
                 .map(|(_, chunks)| chunks.len())
                 .sum(),

@@ -2,7 +2,7 @@
 mod attachment_tests;
 use super::*;
 use crate::{device::GpuContext, frame::metadata::FrameProduct};
-use std::{cell::Cell, rc::Rc};
+use std::sync::Arc;
 use worldrunner_render_gpu::submission::capture::{
     CaptureError, CaptureOutcome, CaptureWrites, WriteKey,
 };
@@ -127,7 +127,7 @@ fn gpu_same_frame_capture_waits_for_metres_before_suffix_and_publishes_on_submit
             |_, _, ()| Ok::<_, SdsmError>(()),
         )
         .unwrap();
-    let published = Rc::new(Cell::new(None));
+    let published = Arc::new(crossbeam_utils::atomic::AtomicCell::new(None));
     let output = published.clone();
     let suffix = prefix
         .submit()
@@ -142,17 +142,17 @@ fn gpu_same_frame_capture_waits_for_metres_before_suffix_and_publishes_on_submit
                     far: 20.0
                 }
             );
-            edits.stage_write(WriteKey::Resident(2), move || output.set(Some(fit)))?;
+            edits.stage_write(WriteKey::Resident(2), move || output.store(Some(fit)))?;
             Ok::<_, SdsmError>(())
         })
         .unwrap();
-    assert_eq!(published.get(), None);
+    assert_eq!(published.load(), None);
     suffix
         .submit()
         .unwrap()
         .finish(context.device(), |_, _| Ok::<_, SdsmError>(()))
         .unwrap();
-    assert!(published.get().is_some());
+    assert!(published.load().is_some());
 }
 
 #[test]

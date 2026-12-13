@@ -16,7 +16,7 @@ use super::offscreen::{AuthoredProgram, take_offscreen};
 use super::{FrameRenderer, GameScreenComposite};
 use crate::draw::SceneGpu;
 #[cfg(feature = "test-support")]
-use std::{cell::RefCell, rc::Rc};
+use std::sync::Arc;
 #[cfg(feature = "test-support")]
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_post::{
@@ -34,7 +34,7 @@ pub struct GameScreenPass {
     declaration: FeatureDeclaration,
     prepared: Box<dyn PreparedFeature>,
     #[cfg(feature = "test-support")]
-    sampling: Rc<RefCell<GameScreenSampling>>,
+    sampling: Arc<parking_lot::RwLock<GameScreenSampling>>,
 }
 
 impl GameScreenPass {
@@ -81,14 +81,14 @@ impl GameScreenPass {
         authority: &SubmissionAuthority,
     ) -> Result<(), SamplingRefusal> {
         self.sampling
-            .borrow_mut()
+            .write()
             .arm(screen, target, authority, self.format)
     }
 
     /// Consumes the observation armed for this pass. Missing preparation or draw fails closed.
     #[cfg(feature = "test-support")]
     pub fn finish_sampling(&mut self) -> Option<Result<(), SamplingRefusal>> {
-        self.sampling.borrow_mut().finish()
+        self.sampling.write().finish()
     }
 }
 
@@ -130,7 +130,7 @@ pub(super) fn encode_game_screen(
     #[cfg(feature = "test-support")]
     let sampling = pass.sampling.clone();
     #[cfg(feature = "test-support")]
-    let attempt = sampling.borrow().begin_attempt();
+    let attempt = sampling.read().begin_attempt();
     let programs = scene.take_programs();
     let offscreen = take_offscreen(scene, encoder)?;
     if programs.is_some() {
@@ -145,7 +145,7 @@ pub(super) fn encode_game_screen(
     }
     #[cfg(feature = "test-support")]
     sampling
-        .borrow_mut()
+        .write()
         .begin(encoder, screen, color, retained, renderer.clear_color);
     let mut opaque = PassDeclaration::new(PassSlot::Opaque);
     opaque.color = Some(renderer.color_attachment(color.resource(), color));
@@ -167,7 +167,7 @@ pub(super) fn encode_game_screen(
     );
     #[cfg(feature = "test-support")]
     {
-        sampling.borrow().returned(result.is_ok(), encoder);
+        sampling.read().returned(result.is_ok(), encoder);
         if let Some(attempt) = attempt {
             attempt.complete();
         }

@@ -102,13 +102,13 @@ fn runs_read_each_selected_range_at_its_batch_base_in_the_mirror() {
 #[test]
 fn the_mirror_is_asked_for_each_batch_once_however_many_ranges_it_holds() {
     let plan = fragmented();
-    let asked = std::cell::Cell::new(0);
+    let asked = crossbeam_utils::atomic::AtomicCell::new(0);
     let runs = plan.runs(|key| {
-        asked.set(asked.get() + 1);
+        asked.store(asked.load() + 1);
         if key == A { 100 } else { 10 }
     });
     assert_eq!(runs.len(), 4);
-    assert_eq!(asked.get(), 2, "batches A and B");
+    assert_eq!(asked.load(), 2, "batches A and B");
 }
 
 #[test]
@@ -328,14 +328,14 @@ fn runs_look_up_each_batch_once_and_still_read_every_record_from_its_own_base() 
     let base = |key: BatchKey| 1_000 * u32::try_from(key.0 + key.1 + key.2).unwrap();
     for seed in 0..32 {
         let plan = Plan::new(&generated(seed, &BATCHES)).unwrap();
-        let lookups = std::cell::Cell::new(0);
+        let lookups = crossbeam_utils::atomic::AtomicCell::new(0);
         let runs = plan.runs(|key| {
-            lookups.set(lookups.get() + 1);
+            lookups.store(lookups.load() + 1);
             base(key)
         });
         let mut distinct: Vec<BatchKey> = plan.copies.iter().map(|copy| copy.key).collect();
         distinct.dedup();
-        assert_eq!(lookups.get(), distinct.len(), "seed {seed}");
+        assert_eq!(lookups.load(), distinct.len(), "seed {seed}");
         let mut read = BTreeMap::new();
         for run in runs {
             for offset in 0..run.count {

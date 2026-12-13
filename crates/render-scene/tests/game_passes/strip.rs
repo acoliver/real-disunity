@@ -573,7 +573,11 @@ impl PreparedFeature for StripFrame {
         Ok(())
     }
 
-    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        context: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         let parts = self.parts.lock().unwrap();
         let draws = parts
             .draws
@@ -596,5 +600,6 @@ impl PreparedFeature for StripFrame {
                 &worldrunner_render_program::record::DrawOffsets::NONE,
             );
         }
+        worldrunner_render_post::DrawRecord::none()
     }
 }

@@ -329,12 +329,14 @@ fn capture(
         (1, wgpu::LoadOp::Clear(CLEARED), depth, shadow),
         |feature, pass| match recorder {
             Recorder::Nothing => {}
-            Recorder::Live => feature.draw(
-                &worldrunner_render_post::DrawContext::new(PassEntry::new(
-                    PassSlot::TransparentWater,
-                )),
-                pass,
-            ),
+            Recorder::Live => {
+                let _ = feature.draw(
+                    &worldrunner_render_post::DrawContext::new(PassEntry::new(
+                        PassSlot::TransparentWater,
+                    )),
+                    pass,
+                );
+            }
         },
     );
     let water = renderer.water.as_ref().unwrap();

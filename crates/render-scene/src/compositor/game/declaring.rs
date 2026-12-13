@@ -32,12 +32,19 @@ impl FrameFeature for Silent {
     }
 }
 
+const _: () = worldrunner_render_post::assert_send_sync::<Silent>();
 impl PreparedFeature for Silent {
     fn prepare(&mut self, _context: &mut PrepareContext<'_>) -> Result<(), FrameError> {
         Ok(())
     }
 
-    fn draw(&self, _context: &DrawContext, _pass: &mut wgpu::RenderPass<'_>) {}
+    fn draw(
+        &self,
+        _context: &DrawContext,
+        _pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        worldrunner_render_post::DrawRecord::none()
+    }
 }
 
 impl GameFeatureFactory for Declaring {

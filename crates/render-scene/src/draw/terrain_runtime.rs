@@ -15,16 +15,12 @@ impl SceneGpu {
         &self,
         pipelines: &ScenePipelines,
         page_slot: impl Fn(&ScenePages) -> Option<usize>,
-    ) -> Result<Option<std::rc::Rc<PreparedPipeline>>, ProgramError> {
+    ) -> Result<Option<std::sync::Arc<PreparedPipeline>>, ProgramError> {
         use crate::terrain::program::Surface;
         let Some(terrain) = &self.terrain else {
             return Ok(None);
         };
-        let slot = match terrain
-            .pages
-            .as_ref()
-            .map(|pages| page_slot(&pages.borrow()))
-        {
+        let slot = match terrain.pages.as_ref().map(|pages| page_slot(&pages.read())) {
             Some(None) => return Ok(None),
             Some(Some(slot)) => Some(slot),
             None => None,
@@ -95,14 +91,14 @@ impl SceneGpu {
     /// Records whether a game feature draws the terrain surface. The renderer sets it from its
     /// game inventory whenever it takes the scene's inputs, so every pass of a frame agrees.
     pub(crate) fn set_terrain_surface_replaced(&self, replaced: bool) {
-        self.terrain_surface_replaced.set(replaced);
+        self.terrain_surface_replaced.store(replaced);
     }
 
     /// Whether the camera passes draw the terrain: the opaque colour pass, the depth prepass,
     /// the metadata prefixes and the capture terms. The shadow casters draw it whatever a game
     /// draws.
     pub(crate) fn draws_terrain_in_camera_passes(&self) -> bool {
-        !self.terrain_surface_replaced.get()
+        !self.terrain_surface_replaced.load()
     }
 
     /// The surface source the scene's terrain is drawn with.
@@ -187,7 +183,7 @@ fn terrain_pages(terrain: &GpuTerrain, slot: Option<usize>) -> crate::terrain::p
         .pages
         .as_ref()
         .expect("a pages surface has pages")
-        .borrow();
+        .read();
     crate::terrain::prepared::Pages {
         texture: pages.cache.texture(),
         view: pages.cache.texture_view(),
@@ -199,10 +195,9 @@ fn terrain_pages(terrain: &GpuTerrain, slot: Option<usize>) -> crate::terrain::p
 /// a draw took it. A terrain that draws nothing counts nowhere.
 #[cfg(test)]
 pub(crate) mod paths {
-    use std::cell::Cell;
 
     thread_local! {
-        static RECORDED: Cell<u64> = const { Cell::new(0) };
+        static RECORDED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     }
 
     pub(crate) fn recorded() -> u64 {

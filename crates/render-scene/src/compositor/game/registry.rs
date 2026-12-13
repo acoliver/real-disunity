@@ -401,6 +401,7 @@ struct RegisteredPrepared {
     store: Arc<TargetStore>,
 }
 
+const _: () = worldrunner_render_post::assert_send_sync::<RegisteredPrepared>();
 impl PreparedFeature for RegisteredPrepared {
     fn prepare(&mut self, context: &mut PrepareContext<'_>) -> Result<(), FrameError> {
         self.prepared.prepare(context)
@@ -418,12 +419,20 @@ impl PreparedFeature for RegisteredPrepared {
         }
     }
 
-    fn finish_draws(&mut self, context: &mut PrepareContext<'_>) {
-        self.prepared.finish_draws(context);
+    fn finish_draws(
+        &mut self,
+        context: &mut PrepareContext<'_>,
+        drawn: worldrunner_render_post::DrawRecords,
+    ) {
+        self.prepared.finish_draws(context, drawn);
     }
 
-    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
-        self.prepared.draw(context, pass);
+    fn draw(
+        &self,
+        context: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        self.prepared.draw(context, pass)
     }
 }
 

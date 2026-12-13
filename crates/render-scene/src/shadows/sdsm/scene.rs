@@ -30,7 +30,7 @@ impl ShadowedScene {
     /// The host resets its own renderer's temporal history.
     pub fn reset_camera_history(&mut self) {
         self.gpu.reset_velocity_history();
-        self.refresh.borrow_mut().invalidate();
+        self.refresh.write().invalidate();
         if let Some(state) = &mut self.depth_fitting {
             state.reset_history();
         }

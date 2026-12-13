@@ -1,6 +1,5 @@
 //! A value one frame lends to the game's features, readable only while that frame is encoded.
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::Arc;
 use worldrunner_render_gpu::submission::Publications;
 use worldrunner_render_post::FrameError;
 
@@ -31,17 +30,17 @@ impl From<FrameInputError> for FrameError {
 
 /// The value the frame in flight published, with the frame it belongs to.
 #[derive(Debug)]
-pub(super) struct Lent<T>(Rc<RefCell<Option<(Publications, T)>>>);
+pub(super) struct Lent<T>(Arc<parking_lot::RwLock<Option<(Publications, T)>>>);
 
 impl<T> Clone for Lent<T> {
     fn clone(&self) -> Self {
-        Self(Rc::clone(&self.0))
+        Self(Arc::clone(&self.0))
     }
 }
 
 impl<T> Default for Lent<T> {
     fn default() -> Self {
-        Self(Rc::default())
+        Self(Arc::default())
     }
 }
 
@@ -49,7 +48,7 @@ impl<T: Clone> Lent<T> {
     /// The value of the frame now being prepared.
     pub(super) fn current(&self) -> Result<T, FrameInputError> {
         let frame = Publications::current().ok_or(FrameInputError::OutsideFrame)?;
-        let mut slot = self.0.borrow_mut();
+        let mut slot = self.0.write();
         if let Some((published, value)) = slot.as_ref() {
             if published.same_frame(&frame) {
                 return Ok(value.clone());
@@ -70,7 +69,7 @@ impl<T: Clone> Lent<T> {
     /// [`Self::publish`] for a value that is computed only when a frame is in scope.
     pub(super) fn publish_with(&self, value: impl FnOnce() -> T) {
         if let Some(frame) = Publications::current() {
-            *self.0.borrow_mut() = Some((frame, value()));
+            *self.0.write() = Some((frame, value()));
         }
     }
 }

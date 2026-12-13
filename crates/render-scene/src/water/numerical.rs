@@ -3,13 +3,19 @@ use crate::compositor::{FrameInput, PassPlan};
 use worldrunner_render_post::{BorrowedFeature, DrawContext, PrepareContext};
 
 struct PerSample(wgpu::RenderPipeline);
+const _: () = worldrunner_render_post::assert_send_sync::<PerSample>();
 impl PreparedFeature for PerSample {
     fn prepare(&mut self, _: &mut PrepareContext<'_>) -> Result<(), FrameError> {
         Ok(())
     }
-    fn draw(&self, _: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        _: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         pass.set_pipeline(&self.0);
         pass.draw(0..3, 0..1);
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 fn per_sample(context: &GpuContext) -> PerSample {

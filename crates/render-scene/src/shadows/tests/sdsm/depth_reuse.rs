@@ -478,7 +478,7 @@ fn gpu_depth_fitting_with_ssao_or_reflections_still_computes_occlusion() {
 /// of each read during preparation and writes nothing to its own output.
 struct DeclaredReader {
     reads: Vec<ResourceRef>,
-    extents: std::rc::Rc<std::cell::RefCell<Vec<[u32; 2]>>>,
+    extents: std::sync::Arc<parking_lot::RwLock<Vec<[u32; 2]>>>,
 }
 impl worldrunner_render_post::PreparedFeature for DeclaredReader {
     fn prepare(
@@ -487,11 +487,17 @@ impl worldrunner_render_post::PreparedFeature for DeclaredReader {
     ) -> Result<(), worldrunner_render_post::FrameError> {
         for &resource in &self.reads {
             let extent = context.resource(resource)?.size();
-            self.extents.borrow_mut().push(extent);
+            self.extents.write().push(extent);
         }
         Ok(())
     }
-    fn draw(&self, _: &worldrunner_render_post::DrawContext, _: &mut wgpu::RenderPass<'_>) {}
+    fn draw(
+        &self,
+        _: &worldrunner_render_post::DrawContext,
+        _: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        worldrunner_render_post::DrawRecord::none()
+    }
 }
 
 /// What one depth-fitting-only `encode_frame` with a declared caller reader produced.
@@ -543,10 +549,10 @@ fn encode_with_declared_reader(context: &GpuContext, reads: &[ResourceRef]) -> D
     let mut pass = FeaturePass::new(PassSlot::ScreenSpaceAfterTransparent);
     pass.color_format = Some(wgpu::TextureFormat::R32Float);
     pass.reads = reads.to_vec();
-    let extents = std::rc::Rc::default();
+    let extents = std::sync::Arc::default();
     let mut reader = DeclaredReader {
         reads: reads.to_vec(),
-        extents: std::rc::Rc::clone(&extents),
+        extents: std::sync::Arc::clone(&extents),
     };
     crate::scene_metadata::EXECUTED_PASSES.with_borrow_mut(Vec::clear);
     let mut encoder = context.submission().begin(context.device()).unwrap();
@@ -572,7 +578,7 @@ fn encode_with_declared_reader(context: &GpuContext, reads: &[ResourceRef]) -> D
     );
     drop(encoder);
     let passes = crate::scene_metadata::EXECUTED_PASSES.with_borrow(Clone::clone);
-    let extents = extents.borrow().clone();
+    let extents = extents.read().clone();
     DeclaredFrame {
         result,
         extents,

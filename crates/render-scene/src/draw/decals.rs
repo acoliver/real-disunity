@@ -3,7 +3,7 @@ use super::{
     visibility::{Bounds, Frustum},
 };
 use glam::{Mat4, Vec3};
-use std::{cell::RefCell, rc::Rc};
+use std::sync::Arc;
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_plan::{
     RenderScene, SceneAlphaMode, SceneDecal, SceneDecalAxis, SceneDecalWriteMask,
@@ -33,7 +33,7 @@ struct Entry {
 pub(super) struct FrameBinding {
     pub group: wgpu::BindGroup,
     pub slot: usize,
-    palette: Rc<Palette>,
+    palette: Arc<Palette>,
 }
 
 #[derive(Debug)]
@@ -61,12 +61,12 @@ pub(super) struct Decals {
     device: wgpu::Device,
     authority: SubmissionAuthority,
     layout: wgpu::BindGroupLayout,
-    bindings: RefCell<Vec<FrameBinding>>,
+    bindings: parking_lot::RwLock<Vec<FrameBinding>>,
     /// Every distinct material any placement names, ascending. The palette holds all of them, so
     /// a camera move that changes which decals are visible never changes the palette.
     materials: Vec<u32>,
     /// The channel arrays built for `materials`, shared by every frame slot's bind group.
-    palette: RefCell<Rc<Palette>>,
+    palette: parking_lot::RwLock<Arc<Palette>>,
     channels: [ChannelPlan; 3],
     pub buffers: Vec<wgpu::Buffer>,
     /// The previous-frame block of each frame slot, bound beside the frame uniform.
@@ -152,7 +152,7 @@ impl Decals {
             .iter()
             .map(|_| super::local_lights::buffer(device))
             .collect();
-        let palette = Rc::new(Palette::empty(device));
+        let palette = Arc::new(Palette::empty(device));
         let bindings = slots
             .iter()
             .zip(buffers.iter().zip(&previous).zip(&local_lights))
@@ -183,9 +183,9 @@ impl Decals {
             device: device.clone(),
             authority: authority.clone(),
             layout: layout.clone(),
-            bindings: RefCell::new(bindings),
+            bindings: parking_lot::RwLock::new(bindings),
             materials: Vec::new(),
-            palette: RefCell::new(palette),
+            palette: parking_lot::RwLock::new(palette),
             channels: Default::default(),
             buffers,
             previous,
@@ -260,7 +260,7 @@ impl Decals {
     }
 
     pub fn binding(&self) -> FrameBinding {
-        self.bindings.borrow()[self.slot].clone()
+        self.bindings.read()[self.slot].clone()
     }
 
     pub fn prepare(&self, frame: &crate::frame::FrameUniform, buffer: &wgpu::Buffer) -> Vec<u8> {
@@ -269,12 +269,12 @@ impl Decals {
             frame.selection_view_projection(),
             frame.camera_position,
         );
-        let mut bindings = self.bindings.borrow_mut();
+        let mut bindings = self.bindings.write();
         let binding = &mut bindings[self.slot];
         if binding.palette.materials != self.materials {
-            let mut palette = self.palette.borrow_mut();
+            let mut palette = self.palette.write();
             if palette.materials != self.materials {
-                *palette = Rc::new(Palette {
+                *palette = Arc::new(Palette {
                     materials: self.materials.clone(),
                     views: self.palette_views(),
                     sampler: decal_sampler(&self.device),

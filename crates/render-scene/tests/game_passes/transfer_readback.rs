@@ -4,8 +4,6 @@
 use super::common::{self, graphics};
 use super::fixture::{Rig, SCENE_FORMAT, SIZE, quad_scene};
 use super::shadowed::{capture_fit, fitted, lit_scene};
-use std::cell::RefCell;
-use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 use worldrunner_render_gpu::configuration::AllocationBudget;
@@ -111,7 +109,7 @@ struct Kept {
 }
 
 thread_local! {
-    static KEPT: RefCell<Kept> = RefCell::new(Kept::default());
+    static KEPT: std::cell::RefCell<Kept> = std::cell::RefCell::new(Kept::default());
 }
 
 /// Empties [`KEPT`] when dropped, also while a failed assertion unwinds, so the renderer's
@@ -532,13 +530,13 @@ struct Pass {
     program: GraphicsProgram,
     /// A level a second pass samples, which draws nothing.
     reads: Option<ResourceRef>,
-    draw: RefCell<Option<PreparedProgramDraw>>,
+    draw: parking_lot::RwLock<Option<PreparedProgramDraw>>,
 }
 
 const ENTRY: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::BeforeOpaque), 0);
 
 #[derive(Clone)]
-struct PassFeature(Rc<Pass>);
+struct PassFeature(Arc<Pass>);
 
 impl FrameFeature for PassFeature {
     fn declare(&self) -> FeatureDeclaration {
@@ -576,7 +574,7 @@ impl FrameFeature for PassFeature {
 impl PreparedFeature for PassFeature {
     fn prepare(&mut self, context: &mut PrepareContext<'_>) -> Result<(), FrameError> {
         let pass = &self.0;
-        if pass.draw.borrow().is_some() {
+        if pass.draw.read().is_some() {
             return Ok(());
         }
         let target = PassTarget::of(context, ENTRY)?;
@@ -608,18 +606,23 @@ impl PreparedFeature for PassFeature {
             )
             .map_err(|error| common::program_error("work", &error))?;
         target.admit("work", &draw)?;
-        *pass.draw.borrow_mut() = Some(draw);
+        *pass.draw.write() = Some(draw);
         Ok(())
     }
 
-    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        context: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         if context.entry != ENTRY {
-            return;
+            return worldrunner_render_post::DrawRecord::none();
         }
-        if let Some(draw) = self.0.draw.borrow().as_ref() {
+        if let Some(draw) = self.0.draw.read().as_ref() {
             worldrunner_render_program::record::ProgramPass::new(pass)
                 .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
         }
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 
@@ -661,7 +664,7 @@ impl GameFeatureFactory for WorkGame {
             kept.resources = Some(resources.clone());
             kept.reads = reads;
         });
-        Ok(Box::new(PassFeature(Rc::new(Pass {
+        Ok(Box::new(PassFeature(Arc::new(Pass {
             targets: context.targets.clone(),
             resources,
             program,
@@ -669,7 +672,7 @@ impl GameFeatureFactory for WorkGame {
                 Ask::Reads(read) => Some(read),
                 _ => None,
             },
-            draw: RefCell::new(None),
+            draw: parking_lot::RwLock::new(None),
         }))))
     }
 }

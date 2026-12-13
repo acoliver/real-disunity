@@ -6,7 +6,11 @@ use crate::{ObjectHandle, World, WorldError};
 use std::collections::BTreeSet;
 
 impl World {
-    fn ui_has(&self, object: ObjectHandle, predicate: impl Fn(ComponentKind) -> bool) -> bool {
+    pub(super) fn ui_has(
+        &self,
+        object: ObjectHandle,
+        predicate: impl Fn(ComponentKind) -> bool,
+    ) -> bool {
         self.live_object(object).is_ok_and(|node| {
             node.components.iter().any(|handle| {
                 self.component_store()

@@ -5,7 +5,7 @@
 use super::{FrameRenderer, attachment};
 use crate::compositor::{FrameInput, PassPlan};
 use crate::{CameraPose, SceneView, Viewport, device::GpuContext, frame::FrameUniform};
-use std::{cell::RefCell, rc::Rc};
+use std::sync::Arc;
 use worldrunner_render_gpu::submission::PrepareError;
 use worldrunner_render_plan::SceneCamera;
 use worldrunner_render_post::{
@@ -18,14 +18,19 @@ const SIZE: u32 = 32;
 const OUTPUT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
 /// Records the entry of every pass it is asked to draw in, and draws nothing.
-struct Recorder(Rc<RefCell<Vec<PassEntry>>>);
+struct Recorder(Arc<parking_lot::RwLock<Vec<PassEntry>>>);
 
 impl PreparedFeature for Recorder {
     fn prepare(&mut self, _: &mut PrepareContext<'_>) -> Result<(), FrameError> {
         Ok(())
     }
-    fn draw(&self, context: &DrawContext, _: &mut wgpu::RenderPass<'_>) {
-        self.0.borrow_mut().push(context.entry);
+    fn draw(
+        &self,
+        context: &DrawContext,
+        _: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        self.0.write().push(context.entry);
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 
@@ -105,7 +110,7 @@ fn encode_two_opaque_entries(
     let mut views = vec![scene, depth, second];
     views.extend(extra_views.into_iter().flatten());
 
-    let draws = Rc::new(RefCell::new(Vec::new()));
+    let draws = Arc::new(parking_lot::RwLock::new(Vec::new()));
     let mut recorder = Recorder(draws.clone());
     let mut features = [BorrowedFeature {
         declaration: FeatureDeclaration {
@@ -140,7 +145,7 @@ fn encode_two_opaque_entries(
             other => panic!("the transaction did not start: {other:?}"),
         })?;
     transaction.submit().unwrap().index().unwrap();
-    Ok(draws.take())
+    Ok(std::mem::take(&mut *draws.write()))
 }
 
 #[test]

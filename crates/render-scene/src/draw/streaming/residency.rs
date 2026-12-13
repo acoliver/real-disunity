@@ -1,7 +1,6 @@
 //! Identifies the resident chunk buffers a frame draws, so a retained shadow cascade can
 //! tell whether the terrain it holds is still the terrain the scene would draw.
 use crate::terrain::streaming::TerrainChunk;
-use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 // One counter for every streaming source, so a replacement source never repeats a
@@ -14,15 +13,15 @@ fn fresh() -> u64 {
 
 #[derive(Debug)]
 pub(super) struct Residency {
-    generation: Cell<u64>,
-    keys: RefCell<Vec<TerrainChunk>>,
+    generation: crossbeam_utils::atomic::AtomicCell<u64>,
+    keys: parking_lot::RwLock<Vec<TerrainChunk>>,
 }
 
 impl Residency {
     pub fn new() -> Self {
         Self {
-            generation: Cell::new(fresh()),
-            keys: RefCell::default(),
+            generation: crossbeam_utils::atomic::AtomicCell::new(fresh()),
+            keys: parking_lot::RwLock::default(),
         }
     }
 
@@ -30,15 +29,15 @@ impl Residency {
     /// chunk buffer starts a new generation.
     pub fn observe(&self, keys: impl Iterator<Item = TerrainChunk>, uploaded: bool) {
         let keys: Vec<_> = keys.collect();
-        if uploaded || *self.keys.borrow() != keys {
-            self.generation.set(fresh());
-            *self.keys.borrow_mut() = keys;
+        if uploaded || *self.keys.read() != keys {
+            self.generation.store(fresh());
+            *self.keys.write() = keys;
         }
     }
 
     /// Strictly increases whenever the drawn chunk buffers change.
     pub fn generation(&self) -> u64 {
-        self.generation.get()
+        self.generation.load()
     }
 }
 

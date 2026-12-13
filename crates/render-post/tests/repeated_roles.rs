@@ -1,6 +1,6 @@
 //! The geometry executor runs the authored list, not the `PassSlot` enum order, and a role
 //! may appear twice. Each feature draws only in the entry it names.
-use std::{cell::RefCell, rc::Rc};
+use std::sync::Arc;
 use worldrunner_render_gpu::{device::DeviceRequirements, test_support::TestGpu};
 use worldrunner_render_post::*;
 
@@ -11,14 +11,14 @@ const SIZE: [u32; 2] = [8, 8];
 struct Fill {
     name: &'static str,
     pipeline: wgpu::RenderPipeline,
-    draws: Rc<RefCell<Vec<(&'static str, PassSlot)>>>,
+    draws: Arc<parking_lot::RwLock<Vec<(&'static str, PassSlot)>>>,
 }
 impl Fill {
     fn new(
         device: &wgpu::Device,
         name: &'static str,
         rgb: [f64; 3],
-        draws: &Rc<RefCell<Vec<(&'static str, PassSlot)>>>,
+        draws: &Arc<parking_lot::RwLock<Vec<(&'static str, PassSlot)>>>,
     ) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("fill"),
@@ -71,10 +71,15 @@ impl PreparedFeature for Fill {
     fn prepare(&mut self, _: &mut PrepareContext<'_>) -> Result<(), FrameError> {
         Ok(())
     }
-    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
-        self.draws.borrow_mut().push((self.name, context.slot));
+    fn draw(
+        &self,
+        context: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        self.draws.write().push((self.name, context.slot));
         pass.set_pipeline(&self.pipeline);
         pass.draw(0..3, 0..1);
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 
@@ -132,7 +137,7 @@ fn passes_run_in_authored_order_and_a_role_can_run_twice() {
         .map(|(entry, resource)| clearing(*entry, resource))
         .collect();
 
-    let draws = Rc::new(RefCell::new(Vec::new()));
+    let draws = Arc::new(parking_lot::RwLock::new(Vec::new()));
     let mut red = Fill::new(&device, "first", [1.0, 0.0, 0.0], &draws);
     let mut blue = Fill::new(&device, "middle", [0.0, 0.0, 1.0], &draws);
     let mut green = Fill::new(&device, "last", [0.0, 1.0, 0.0], &draws);
@@ -177,7 +182,7 @@ fn passes_run_in_authored_order_and_a_role_can_run_twice() {
     let submission = encoder.finish().submit().unwrap();
 
     assert_eq!(
-        *draws.borrow(),
+        *draws.read(),
         [
             ("first", PassSlot::Opaque),
             ("middle", PassSlot::DepthNormalPrepass),
@@ -223,7 +228,7 @@ fn a_repeated_entry_is_refused_before_any_feature_prepares_or_draws() {
         .map(|(resource, texture)| AttachmentView::new(*resource, texture).unwrap())
         .collect();
     let passes = [clearing(entry, resources[0]), clearing(entry, resources[1])];
-    let draws = Rc::new(RefCell::new(Vec::new()));
+    let draws = Arc::new(parking_lot::RwLock::new(Vec::new()));
     let mut fill = Fill::new(&device, "never", [1.0, 0.0, 0.0], &draws);
     let mut encoder = worldrunner_render_gpu::submission::SubmissionAuthority::new(queue.clone())
         .begin(&device)
@@ -244,7 +249,7 @@ fn a_repeated_entry_is_refused_before_any_feature_prepares_or_draws() {
         ),
         Err(FrameError::DuplicatePass(entry))
     );
-    assert!(draws.borrow().is_empty());
+    assert!(draws.read().is_empty());
 }
 
 #[test]
@@ -276,7 +281,7 @@ fn a_prefix_that_encoded_one_entry_of_a_role_does_not_skip_the_next_entry_of_tha
         clearing(first, resources[0]),
         clearing(second, resources[1]),
     ];
-    let draws = Rc::new(RefCell::new(Vec::new()));
+    let draws = Arc::new(parking_lot::RwLock::new(Vec::new()));
     let mut in_prefix = Fill::new(&device, "prefix", [1.0, 0.0, 0.0], &draws);
     let mut skipped = Fill::new(&device, "skipped", [1.0, 0.0, 0.0], &draws);
     let mut in_suffix = Fill::new(&device, "suffix", [0.0, 1.0, 0.0], &draws);
@@ -320,7 +325,7 @@ fn a_prefix_that_encoded_one_entry_of_a_role_does_not_skip_the_next_entry_of_tha
         )
         .unwrap();
     assert_eq!(
-        *draws.borrow(),
+        *draws.read(),
         [("prefix", PassSlot::Opaque), ("suffix", PassSlot::Opaque)],
         "the prefix completed entry 0 of Opaque only"
     );
@@ -328,14 +333,19 @@ fn a_prefix_that_encoded_one_entry_of_a_role_does_not_skip_the_next_entry_of_tha
 
 /// Declared in two entries of one role; records the context each draw receives.
 struct Spy {
-    seen: Rc<RefCell<Vec<(PassSlot, PassEntry)>>>,
+    seen: Arc<parking_lot::RwLock<Vec<(PassSlot, PassEntry)>>>,
 }
 impl PreparedFeature for Spy {
     fn prepare(&mut self, _: &mut PrepareContext<'_>) -> Result<(), FrameError> {
         Ok(())
     }
-    fn draw(&self, context: &DrawContext, _: &mut wgpu::RenderPass<'_>) {
-        self.seen.borrow_mut().push((context.slot, context.entry));
+    fn draw(
+        &self,
+        context: &DrawContext,
+        _: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        self.seen.write().push((context.slot, context.entry));
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 
@@ -368,7 +378,7 @@ fn a_feature_declared_in_two_entries_of_one_role_tells_them_apart() {
         clearing(first, resources[0]),
         clearing(second, resources[1]),
     ];
-    let seen = Rc::new(RefCell::new(Vec::new()));
+    let seen = Arc::new(parking_lot::RwLock::new(Vec::new()));
     let mut spy = Spy { seen: seen.clone() };
     let declaration = FeatureDeclaration {
         passes: [first, second]
@@ -399,7 +409,7 @@ fn a_feature_declared_in_two_entries_of_one_role_tells_them_apart() {
         )
         .unwrap();
     assert_eq!(
-        *seen.borrow(),
+        *seen.read(),
         [(PassSlot::Opaque, first), (PassSlot::Opaque, second)],
         "one draw per entry; the role is shared and the entry differs"
     );

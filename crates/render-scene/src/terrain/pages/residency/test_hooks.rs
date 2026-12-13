@@ -4,6 +4,6 @@ use super::*;
 
 impl ResidentPages {
     pub fn frames_in_flight(&self) -> usize {
-        self.storage().state.borrow().frames_in_flight()
+        self.storage().state.read().frames_in_flight()
     }
 }

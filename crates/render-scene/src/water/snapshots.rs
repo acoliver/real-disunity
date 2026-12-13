@@ -26,6 +26,7 @@ pub(crate) struct SnapshotFeature {
     /// Whether the post-water depth pass also writes the post-water device depth copy.
     pub final_device_depth: bool,
 }
+const _: () = worldrunner_render_post::assert_send_sync::<SnapshotFeature>();
 impl PreparedFeature for SnapshotFeature {
     fn prepare(&mut self, _: &mut PrepareContext<'_>) -> Result<(), FrameError> {
         Ok(())
@@ -42,7 +43,11 @@ impl PreparedFeature for SnapshotFeature {
         .collect();
         context.upload_buffer(&self.snapshots.uniform, 0, &bytes);
     }
-    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        context: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         pass.set_pipeline(self.pipeline(context.slot));
         let source = if context.slot == PassSlot::AfterOpaqueSnapshot {
             &self.color_source
@@ -51,6 +56,7 @@ impl PreparedFeature for SnapshotFeature {
         };
         pass.set_bind_group(0, source.as_ref().expect("scheduled snapshot input"), &[]);
         pass.draw(0..3, 0..1);
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 

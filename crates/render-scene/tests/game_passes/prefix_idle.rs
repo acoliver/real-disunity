@@ -77,11 +77,19 @@ impl PreparedFeature for Counter {
         self.count(1);
     }
 
-    fn finish_draws(&mut self, _context: &mut PrepareContext<'_>) {
+    fn finish_draws(
+        &mut self,
+        _context: &mut PrepareContext<'_>,
+        _drawn: worldrunner_render_post::DrawRecords,
+    ) {
         self.count(2);
     }
 
-    fn draw(&self, _context: &DrawContext, _pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        _context: &DrawContext,
+        _pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         unreachable!("the feature declares no pass")
     }
 }

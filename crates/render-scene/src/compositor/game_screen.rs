@@ -1,6 +1,6 @@
 //! Samples a caller-owned game screen in an authored colour pass.
 #[cfg(feature = "test-support")]
-use std::{cell::RefCell, rc::Rc};
+use std::sync::Arc;
 use worldrunner_render_post::{
     AttachmentView, BuildContext, CopyOutput, CopySource, DrawContext, FeatureDeclaration,
     FeaturePass, FrameError, FrameFeature, PassEntry, PrepareContext, PreparedFeature, ResourceRef,
@@ -23,7 +23,7 @@ pub struct GameScreenComposite {
     entry: PassEntry,
     target_format: wgpu::TextureFormat,
     #[cfg(feature = "test-support")]
-    sampling: Rc<RefCell<GameScreenSampling>>,
+    sampling: Arc<parking_lot::RwLock<GameScreenSampling>>,
 }
 
 impl GameScreenComposite {
@@ -33,12 +33,12 @@ impl GameScreenComposite {
             entry,
             target_format,
             #[cfg(feature = "test-support")]
-            sampling: Rc::new(RefCell::new(GameScreenSampling::new())),
+            sampling: Arc::new(parking_lot::RwLock::new(GameScreenSampling::new())),
         }
     }
 
     #[cfg(feature = "test-support")]
-    pub(super) fn sampling(&self) -> Rc<RefCell<GameScreenSampling>> {
+    pub(super) fn sampling(&self) -> Arc<parking_lot::RwLock<GameScreenSampling>> {
         self.sampling.clone()
     }
 }
@@ -79,15 +79,16 @@ struct PreparedScreen {
     texture: Option<wgpu::Texture>,
     source: Option<CopySource>,
     #[cfg(feature = "test-support")]
-    sampling: Rc<RefCell<GameScreenSampling>>,
+    sampling: Arc<parking_lot::RwLock<GameScreenSampling>>,
 }
 
+const _: () = worldrunner_render_post::assert_send_sync::<PreparedScreen>();
 impl PreparedFeature for PreparedScreen {
     fn prepare(&mut self, context: &mut PrepareContext<'_>) -> Result<(), FrameError> {
         let source = context.resource(self.screen)?;
         #[cfg(feature = "test-support")]
         if let Err(error) = validate_source(source) {
-            self.sampling.borrow_mut().preparation_failed();
+            self.sampling.write().preparation_failed();
             return Err(error);
         }
         #[cfg(not(feature = "test-support"))]
@@ -99,7 +100,7 @@ impl PreparedFeature for PreparedScreen {
                 Ok(source) => source,
                 Err(error) => {
                     #[cfg(feature = "test-support")]
-                    self.sampling.borrow_mut().preparation_failed();
+                    self.sampling.write().preparation_failed();
                     return Err(copy_error(&error));
                 }
             };
@@ -110,16 +111,21 @@ impl PreparedFeature for PreparedScreen {
         let bound = self.source.as_mut().expect("source built on cache miss");
         #[cfg(feature = "test-support")]
         self.sampling
-            .borrow()
+            .read()
             .prepared(context, source, bound, cached);
         Ok(())
     }
 
-    fn draw(&self, _: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        _: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         self.source
             .as_ref()
             .expect("screen prepared before drawing")
             .record(pass);
+        worldrunner_render_post::DrawRecord::none()
     }
 
     #[cfg(feature = "test-support")]
@@ -127,18 +133,19 @@ impl PreparedFeature for PreparedScreen {
         &self,
         context: &DrawContext,
         draw: worldrunner_render_post::StockDraw<'_, '_, '_>,
-    ) {
+    ) -> worldrunner_render_post::DrawRecord {
         let source = self
             .source
             .as_ref()
             .expect("screen prepared before drawing");
-        if self.sampling.borrow().is_armed() {
+        if self.sampling.read().is_armed() {
             let sampling = self.sampling.clone();
             source.record_stock_observed(draw, move |event| {
-                sampling.borrow().drawn(&event);
+                sampling.read().drawn(&event);
             });
+            worldrunner_render_post::DrawRecord::none()
         } else {
-            draw.draw_unobserved(self, context);
+            draw.draw_unobserved(self, context)
         }
     }
 }

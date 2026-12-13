@@ -102,7 +102,9 @@ fn run(terrain: &SceneTerrain, shared: &Shared, done: &mpsc::Sender<Finished>) {
 #[derive(Debug)]
 struct Worker {
     shared: Arc<Shared>,
-    done: mpsc::Receiver<Finished>,
+    /// Behind a lock only so that the scene that owns the worker can be shared; only the
+    /// scene's `&mut` collection takes from it.
+    done: parking_lot::Mutex<mpsc::Receiver<Finished>>,
     thread: Option<JoinHandle<()>>,
 }
 impl Worker {
@@ -117,7 +119,7 @@ impl Worker {
             })?;
         Ok(Self {
             shared,
-            done,
+            done: parking_lot::Mutex::new(done),
             thread: Some(thread),
         })
     }
@@ -180,11 +182,11 @@ impl MeshBuilds {
 
     /// Takes in the meshes the worker finished since the last frame.
     pub fn collect(&mut self) -> Result<(), FrameError> {
-        let Some(worker) = &self.worker else {
+        let Some(worker) = &mut self.worker else {
             return Ok(());
         };
         loop {
-            match worker.done.try_recv() {
+            match worker.done.get_mut().try_recv() {
                 Ok((chunk, built)) => {
                     self.finished.insert(chunk, built);
                 }

@@ -1,5 +1,5 @@
 //! Sparse last-colour transforms, independent of physical resource acknowledgement.
-use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
+use std::{collections::BTreeSet, sync::Arc};
 
 use worldrunner_render_gpu::submission::Publications;
 
@@ -41,7 +41,7 @@ impl State {
 
 #[derive(Debug, Default)]
 pub(crate) struct History {
-    state: Rc<RefCell<State>>,
+    state: Arc<parking_lot::RwLock<State>>,
     prepared: Option<(Publications, Candidate)>,
 }
 
@@ -59,21 +59,21 @@ struct Record {
 /// Immutable sparse bytes chosen during the existing batch upload traversal.
 #[derive(Clone, Debug)]
 pub(crate) struct Candidate {
-    state: Rc<RefCell<State>>,
+    state: Arc<parking_lot::RwLock<State>>,
     serial: u64,
-    records: Rc<[Record]>,
+    records: Arc<[Record]>,
 }
 
 impl History {
     /// Counts this history's changes, past and future, in `total` as well.
     pub fn count_in(&mut self, total: &Tally) {
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state.write();
         total.add(state.version);
         state.total = total.clone();
     }
 
     pub fn add(&mut self, slot: usize) {
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state.write();
         state.changed();
         state.revision += 1;
         let revision = state.revision;
@@ -91,14 +91,14 @@ impl History {
     }
 
     pub(super) fn last_visible(&self, slot: usize) -> Option<Bytes> {
-        let state = self.state.borrow();
+        let state = self.state.read();
         let visible = state.slots[slot].as_ref().expect("live history slot");
         visible.reset.is_none().then_some(visible.visible).flatten()
     }
 
     pub(super) fn inherit_visible(&mut self, slot: usize, prior: Option<Bytes>) {
         if let Some(prior) = prior {
-            let mut state = self.state.borrow_mut();
+            let mut state = self.state.write();
             let visible = state.slots[slot].as_mut().expect("live history slot");
             visible.visible = Some(prior);
             visible.reset = None;
@@ -106,7 +106,7 @@ impl History {
     }
 
     pub fn edit(&mut self, slot: usize) {
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state.write();
         state.changed();
         state.revision += 1;
         let revision = state.revision;
@@ -118,7 +118,7 @@ impl History {
     }
 
     pub fn remove(&mut self, slot: usize) {
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state.write();
         state.changed();
         state.slots[slot] = None;
         state.pending.remove(&slot);
@@ -128,7 +128,7 @@ impl History {
     pub fn reset(&mut self, slots: impl IntoIterator<Item = usize>) {
         for slot in slots {
             self.edit(slot);
-            let mut state = self.state.borrow_mut();
+            let mut state = self.state.write();
             let slot = state.slots[slot].as_mut().expect("live history slot");
             slot.reset = Some(slot.revision);
         }
@@ -138,7 +138,7 @@ impl History {
     /// sets, physical previous bytes, the prepared candidate. Candidates and staged publications
     /// move it too, since they run after the batch's own edits.
     pub fn version(&self) -> u64 {
-        self.state.borrow().version
+        self.state.read().version
     }
 
     /// Lets a publication that runs later record a change to what `ready` reads.
@@ -147,13 +147,13 @@ impl History {
     }
 
     pub fn has_pending(&self) -> bool {
-        let state = self.state.borrow();
+        let state = self.state.read();
         !state.pending.is_empty() || !state.settling.is_empty()
     }
 
     /// Checks only the logical frontier against its immutable upload snapshot and actual bytes.
     pub fn ready(&self, bytes: &[u8], in_frame: bool, previous: bool) -> bool {
-        let state = self.state.borrow();
+        let state = self.state.read();
         state.pending.iter().chain(&state.settling).all(|&index| {
             let slot = state.slots[index].as_ref().expect("live history frontier");
             let Some(record) = self.prepared.as_ref().and_then(|(_, c)| c.record(index)) else {
@@ -186,7 +186,7 @@ impl History {
         owner: &Publications,
     ) -> Candidate {
         let prior = self.prepared.as_ref().filter(|(p, _)| p.same_frame(owner));
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state.write();
         let frontier: BTreeSet<_> = state
             .pending
             .iter()
@@ -233,7 +233,7 @@ impl History {
     ) -> Vec<(u64, Vec<u8>)> {
         let mut uploads = Vec::new();
         if full {
-            let state = self.state.borrow();
+            let state = self.state.read();
             for (slot, current) in bytes.chunks_exact(STRIDE).enumerate() {
                 let previous = candidate
                     .record(slot)
@@ -260,11 +260,11 @@ impl History {
 
 /// Records, from a publication that runs after the batch's own edits, that readiness may have
 /// changed.
-pub(crate) struct Changes(Rc<RefCell<State>>);
+pub(crate) struct Changes(Arc<parking_lot::RwLock<State>>);
 
 impl Changes {
     pub fn record(&self) {
-        self.0.borrow_mut().changed();
+        self.0.write().changed();
     }
 }
 
@@ -311,7 +311,7 @@ impl Candidate {
 
     /// Acknowledges previous bytes only after the upload's actual encoder was enqueued.
     pub fn acknowledge_previous(&self, full: bool) {
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state.write();
         state.changed();
         for record in self
             .records
@@ -329,7 +329,7 @@ impl Candidate {
 
     /// Called exclusively by a submitted final-colour publication.
     pub fn publish(self) {
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state.write();
         state.changed();
         for record in self.records.iter() {
             let Some(slot) = state.slots.get_mut(record.slot).and_then(Option::as_mut) else {

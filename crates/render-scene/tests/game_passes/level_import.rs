@@ -3,8 +3,6 @@
 //! or written.
 use super::common::{self, texture_binding};
 use super::fixture::{Rig, SIZE, quad_scene};
-use std::cell::RefCell;
-use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 use worldrunner_render_gpu::configuration::AllocationBudget;
@@ -94,7 +92,7 @@ struct Asked {
 }
 
 thread_local! {
-    static KEPT: RefCell<Option<Asked>> = const { RefCell::new(None) };
+    static KEPT: std::cell::RefCell<Option<Asked>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Empties [`KEPT`] when dropped, also while a failed assertion unwinds, so the renderer's
@@ -144,11 +142,11 @@ struct Parts {
     kernel: bool,
     /// The pass loads the layer the kernel wrote, instead of a level of the declared array.
     from_kernel: bool,
-    draw: RefCell<Option<PreparedProgramDraw>>,
+    draw: parking_lot::RwLock<Option<PreparedProgramDraw>>,
 }
 
 #[derive(Clone)]
-struct Game(Rc<Parts>);
+struct Game(Arc<Parts>);
 
 impl FrameFeature for Game {
     fn declare(&self) -> FeatureDeclaration {
@@ -211,7 +209,7 @@ fn stage_kernel(context: &mut PrepareContext<'_>, import: &Import) {
 impl PreparedFeature for Game {
     fn prepare(&mut self, context: &mut PrepareContext<'_>) -> Result<(), FrameError> {
         let parts = &self.0;
-        if parts.draw.borrow().is_some() {
+        if parts.draw.read().is_some() {
             return Ok(());
         }
         if parts.kernel {
@@ -273,16 +271,21 @@ impl PreparedFeature for Game {
             )
             .map_err(|error| common::program_error("level", &error))?;
         target.admit("level", &draw)?;
-        *parts.draw.borrow_mut() = Some(draw);
+        *parts.draw.write() = Some(draw);
         Ok(())
     }
 
-    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        context: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         assert_eq!(context.entry, ENTRY);
-        if let Some(draw) = self.0.draw.borrow().as_ref() {
+        if let Some(draw) = self.0.draw.read().as_ref() {
             worldrunner_render_program::record::ProgramPass::new(pass)
                 .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
         }
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 
@@ -359,14 +362,14 @@ impl GameFeatureFactory for LevelGame {
                 sampled,
             });
         });
-        Ok(Box::new(Game(Rc::new(Parts {
+        Ok(Box::new(Game(Arc::new(Parts {
             targets: targets.clone(),
             resources,
             source,
             program,
             kernel: self.kernel,
             from_kernel: self.from_kernel,
-            draw: RefCell::new(None),
+            draw: parking_lot::RwLock::new(None),
         }))))
     }
 }

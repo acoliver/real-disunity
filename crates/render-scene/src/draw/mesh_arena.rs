@@ -27,7 +27,7 @@
 //! * **Appends.** Each append and replacement packs its own chunks, so a single mesh uploaded
 //!   alone fills a chunk of its own, as it filled buffers of its own before.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use wgpu::{Buffer, BufferDescriptor, BufferUsages, Device, IndexFormat};
 use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass, Tracked};
@@ -51,7 +51,7 @@ pub(super) struct Chunk(Tracked<Buffer>);
 /// Where a level's vertices or indices are: a chunk, and the first vertex or index it holds.
 #[derive(Clone, Debug)]
 pub(super) struct Span {
-    chunk: Rc<Chunk>,
+    chunk: Arc<Chunk>,
     first: u32,
 }
 
@@ -229,7 +229,7 @@ impl MeshArena {
                 .map(|&member| requests[member].bytes.len() as u64)
                 .collect();
             let packed = plan(&sizes, self.chunk_bytes);
-            let chunks: Vec<Rc<Chunk>> = packed
+            let chunks: Vec<Arc<Chunk>> = packed
                 .chunk_bytes
                 .iter()
                 .enumerate()
@@ -239,7 +239,7 @@ impl MeshArena {
                         .zip(&packed.places)
                         .filter(|(_, place)| place.0 == chunk)
                         .map(|(&member, place)| (place.1, requests[member].bytes));
-                    Rc::new(build_chunk(device, census, pool, bytes, items))
+                    Arc::new(build_chunk(device, census, pool, bytes, items))
                 })
                 .collect();
             for (&member, &(chunk, offset)) in members.iter().zip(&packed.places) {

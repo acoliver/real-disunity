@@ -4,7 +4,7 @@
 //! not the ones the following frames meet unless the plan is stored for the banks it uses.
 use super::*;
 use crate::compositor::{FrameInput, PassPlan};
-use std::{cell::RefCell, rc::Rc};
+use std::sync::Arc;
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_post::{
     AttachmentLoad, BorrowedFeature, DrawContext, FeatureDeclaration, FrameError, PassDeclaration,
@@ -85,24 +85,35 @@ impl PreparedFeature for Painter {
         Ok(())
     }
 
-    fn draw(&self, _: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        _: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.group, &[]);
         pass.draw(0..3, 0..1);
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 
 /// Records the texture the frame binds the opaque colour snapshot to.
-struct Sampler(Rc<RefCell<Option<wgpu::Texture>>>);
+struct Sampler(Arc<parking_lot::RwLock<Option<wgpu::Texture>>>);
 
 impl PreparedFeature for Sampler {
     fn prepare(&mut self, context: &mut PrepareContext<'_>) -> Result<(), FrameError> {
         let snapshot = context.resource(ResourceRef::new("opaque snapshot color"))?;
-        *self.0.borrow_mut() = Some(snapshot.texture().clone());
+        *self.0.write() = Some(snapshot.texture().clone());
         Ok(())
     }
 
-    fn draw(&self, _: &DrawContext, _: &mut wgpu::RenderPass<'_>) {}
+    fn draw(
+        &self,
+        _: &DrawContext,
+        _: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        worldrunner_render_post::DrawRecord::none()
+    }
 }
 
 fn caller_texture(
@@ -237,7 +248,7 @@ fn gpu_caller_snapshot_reader_without_screen_space_effects_hits_from_the_second_
     ];
     for (index, (red, bits)) in frames.into_iter().enumerate() {
         write_tint(context.submission(), &tint, red);
-        let bound = Rc::new(RefCell::new(None));
+        let bound = Arc::new(parking_lot::RwLock::new(None));
         let mut sampler = Sampler(bound.clone());
         let mut encoder = context.submission().begin(device).unwrap();
         renderer
@@ -274,7 +285,7 @@ fn gpu_caller_snapshot_reader_without_screen_space_effects_hits_from_the_second_
             .expect("the first frame allocated the banks")[0]
             .color
             .clone();
-        let texture = bound.borrow().clone().expect("the caller prepared");
+        let texture = bound.read().clone().expect("the caller prepared");
         assert_eq!(texture, bank, "frame {frame_number} samples the bank");
         assert_eq!(
             readback

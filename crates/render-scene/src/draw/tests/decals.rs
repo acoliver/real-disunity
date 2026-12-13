@@ -498,7 +498,7 @@ fn decal_edits_preserve_resident_terrain_pages() {
         .pages
         .as_ref()
         .unwrap()
-        .borrow()
+        .read()
         .tables[0]
         .clone();
     let d = SceneDecal {
@@ -525,7 +525,7 @@ fn decal_edits_preserve_resident_terrain_pages() {
             .pages
             .as_ref()
             .unwrap()
-            .borrow()
+            .read()
             .tables[0]
     );
 }

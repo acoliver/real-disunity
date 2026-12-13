@@ -1,7 +1,7 @@
 //! The resident scene textures a game's passes sample: the textures the stock renderer uploaded
 //! for the scene the frame draws, lent by scene texture handle so a game never uploads a copy.
 use super::lent::{FrameInputError, Lent};
-use std::rc::Rc;
+use std::sync::Arc;
 use worldrunner_render_plan::TextureHandle;
 use worldrunner_render_program::binding::EngineSemantic;
 use worldrunner_render_program::runtime::Import;
@@ -21,9 +21,9 @@ pub enum FrameSceneTextureError {
 /// frame until the table changes.
 #[derive(Clone, Debug)]
 pub struct FrameSceneTextures {
-    textures: Rc<[wgpu::Texture]>,
+    textures: Arc<[wgpu::Texture]>,
     /// The normal map of each water body the renderer has installed.
-    water_normals: Rc<[Option<TextureHandle>]>,
+    water_normals: Arc<[Option<TextureHandle>]>,
 }
 
 /// Why the installed water's normal map cannot be lent.
@@ -41,8 +41,8 @@ pub enum FrameWaterNormalError {
 
 impl FrameSceneTextures {
     pub(crate) fn new(
-        textures: Rc<[wgpu::Texture]>,
-        water_normals: Rc<[Option<TextureHandle>]>,
+        textures: Arc<[wgpu::Texture]>,
+        water_normals: Arc<[Option<TextureHandle>]>,
     ) -> Self {
         Self {
             textures,
@@ -145,7 +145,7 @@ impl FrameSceneTextures {
     /// Whether `other` is the same snapshot: the same table, so anything built from one binds
     /// the textures the other would. An append or a texture replacement makes a new snapshot.
     pub fn same_snapshot(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.textures, &other.textures)
+        Arc::ptr_eq(&self.textures, &other.textures)
     }
 }
 
@@ -202,9 +202,9 @@ impl crate::compositor::FrameRenderer {
     }
 
     /// The normal map handle of each water body installed on this renderer.
-    fn water_normals(&self) -> Rc<[Option<TextureHandle>]> {
+    fn water_normals(&self) -> Arc<[Option<TextureHandle>]> {
         self.water.as_ref().map_or_else(
-            || Rc::from([]),
+            || Arc::from([]),
             |water| {
                 water
                     .settings
@@ -252,7 +252,7 @@ mod tests {
                 texture(&context, wgpu::TextureDimension::D3),
             ]
             .into(),
-            super::Rc::from([]),
+            super::Arc::from([]),
         );
         let semantic = EngineSemantic::named("scene");
         assert!(

@@ -29,7 +29,7 @@ fn resident_count(gpu: &SceneGpu) -> usize {
         .as_ref()
         .unwrap()
         .committed
-        .borrow()
+        .read()
         .len()
 }
 #[test]
@@ -295,7 +295,7 @@ fn streaming_allows_non_camera_resident_edits_without_replacing_chunks() {
         upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
     let handle = gpu.instance_handles().next().unwrap();
     let object = gpu.instance(handle).unwrap().0;
-    let buffer = streaming(&gpu).committed.borrow()[0].1.vertices.clone();
+    let buffer = streaming(&gpu).committed.read()[0].1.vertices.clone();
     let added = gpu.add_instance(object, false).unwrap();
     gpu.set_instance_transform(handle, *object.transform())
         .unwrap();
@@ -304,7 +304,7 @@ fn streaming_allows_non_camera_resident_edits_without_replacing_chunks() {
     gpu.remove_instance(added).unwrap();
     gpu.set_post_settings(&SceneEffects::new(effect_parts()).unwrap())
         .unwrap();
-    assert_eq!(streaming(&gpu).committed.borrow()[0].1.vertices, buffer);
+    assert_eq!(streaming(&gpu).committed.read()[0].1.vertices, buffer);
     wait(&context);
 }
 

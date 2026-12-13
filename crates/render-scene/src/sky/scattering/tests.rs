@@ -256,11 +256,11 @@ fn fixed_observer_uses_authored_altitude_and_validates_the_atmosphere_boundary()
 fn prepare_frame(lookup: &Lookup, observer: Observer, submit: bool) {
     let context = crate::device::GpuContext::shared_for_test().unwrap();
     let device = context.device();
-    let identity = std::rc::Rc::new(());
+    let identity = std::sync::Arc::new(());
     let transaction = context
         .submission()
         .prepare(device, |encoder, _| {
-            let before = lookup.written.get();
+            let before = lookup.written.load();
             lookup.prepare(
                 device,
                 encoder,
@@ -269,7 +269,7 @@ fn prepare_frame(lookup: &Lookup, observer: Observer, submit: bool) {
                 AllocationBudget(1_000_000),
             )?;
             // Staging never records an upload before submission.
-            assert_eq!(lookup.written.get(), before);
+            assert_eq!(lookup.written.load(), before);
             Ok::<_, PreparationError>(())
         })
         .unwrap();
@@ -350,7 +350,7 @@ fn gpu_unchanged_inputs_reuse_the_submitted_columns_and_cancelled_uploads_are_re
     let elevation = low.sun_direction.z.asin();
     prepare_frame(&lookup, low, true);
     assert_eq!(
-        lookup.written.get(),
+        lookup.written.load(),
         Some([elevation.to_bits(), 0.1_f32.to_bits()])
     );
     assert_eq!(read_lookup(&lookup), pixels(settings(), elevation, 0.1));
@@ -365,7 +365,7 @@ fn gpu_unchanged_inputs_reuse_the_submitted_columns_and_cancelled_uploads_are_re
     };
     prepare_frame(&lookup, high, false);
     assert_eq!(
-        lookup.written.get(),
+        lookup.written.load(),
         Some([elevation.to_bits(), 0.1_f32.to_bits()])
     );
     prepare_frame(&lookup, high, true);
@@ -373,7 +373,7 @@ fn gpu_unchanged_inputs_reuse_the_submitted_columns_and_cancelled_uploads_are_re
     // one ulp away from FRAC_PI_2.
     let zenith = 1.0_f32.asin();
     assert_eq!(
-        lookup.written.get(),
+        lookup.written.load(),
         Some([zenith.to_bits(), 0.1_f32.to_bits()])
     );
     assert_eq!(read_lookup(&lookup), pixels(settings(), zenith, 0.1));

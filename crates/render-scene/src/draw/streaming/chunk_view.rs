@@ -102,7 +102,7 @@ impl Streaming {
             .filter(|owner| owner.status() == TransactionStatus::Preparing)
             .ok_or(TerrainChunkViewError::Unprepared)?;
         {
-            let drawing = self.drawing.borrow();
+            let drawing = self.drawing.read();
             let prepared = drawing
                 .as_ref()
                 .filter(|prepared| owner.same_frame(&prepared.owner))

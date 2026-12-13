@@ -67,7 +67,7 @@ impl FrameRenderer {
     pub(crate) fn remember_taa_block(&self, frame: Option<&FrameUniform>) {
         let view = frame.and_then(|frame| frame.temporal.as_ref());
         let temporal = self.temporal_block(view);
-        let mut history = self.temporal.borrow_mut();
+        let mut history = self.temporal.write();
         let native = view.map(uniform);
         history.pending_taa = native.map(TaaUniform::to_bytes);
         history.pending_camera = native.as_ref().map(TemporalCamera::from);
@@ -82,7 +82,7 @@ impl FrameRenderer {
     ) -> Option<worldrunner_render_post::TemporalBlock> {
         let config = self.targets().config();
         let settings = self.post_requested.resolve.active_taa()?;
-        let jitter = self.temporal.borrow().jitter?;
+        let jitter = self.temporal.read().jitter?;
         self.post_requested
             .reconstructs_temporally(config)
             .then(|| block::temporal_block(config, jitter, settings, view))
@@ -90,7 +90,7 @@ impl FrameRenderer {
 
     /// The block the next output uploads.
     pub(crate) fn taa_block(&self) -> Option<[u8; TAA_UNIFORM_BYTES]> {
-        self.temporal.borrow().pending_taa
+        self.temporal.read().pending_taa
     }
 
     /// The TAA stage reads [`FrameTargets::depth`](worldrunner_render_post::FrameTargets::depth),
@@ -166,10 +166,10 @@ impl FrameRenderer {
         if let Some(block) = self.pending_temporal_block() {
             // The parity of the frames really submitted since the last reset, not of the frames
             // encoded: a cancelled frame must leave the history that the next frame reads alone.
-            factory.select_history_parity(self.temporal.borrow().frame_index % 2 == 1);
-            let camera = self.temporal.borrow().pending_camera;
+            factory.select_history_parity(self.temporal.read().frame_index % 2 == 1);
+            let camera = self.temporal.read().pending_camera;
             #[cfg(test)]
-            let camera = camera.filter(|_| !self.temporal.borrow().camera_term_disabled);
+            let camera = camera.filter(|_| !self.temporal.read().camera_term_disabled);
             factory.prepare_temporal_camera(
                 encoder,
                 self.frame_slot,
@@ -187,7 +187,7 @@ impl FrameRenderer {
     /// the reset block when no frame was encoded since the last reset.
     fn pending_temporal_block(&self) -> Option<worldrunner_render_post::TemporalBlock> {
         self.temporal
-            .borrow()
+            .read()
             .pending_temporal
             .or_else(|| self.temporal_block(None))
     }

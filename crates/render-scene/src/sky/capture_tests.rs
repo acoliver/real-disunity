@@ -297,7 +297,7 @@ pub(super) fn render(
     use worldrunner_render_post::{AttachmentView, ResourceRef};
     let device = context.device();
     if let Some(meshes) = gpu.celestial_meshes() {
-        meshes.recorder.set(recorder);
+        meshes.recorder.store(recorder);
     }
     let color = target(device, wgpu::TextureFormat::Rgba16Float);
     let depth = target(device, wgpu::TextureFormat::Depth32Float);

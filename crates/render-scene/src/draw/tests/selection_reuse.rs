@@ -11,7 +11,7 @@ fn rebuilds_after(
     let rebuilds = |gpu: &SceneGpu| {
         gpu.views
             .iter()
-            .map(|view| view.rebuilds.get())
+            .map(|view| view.rebuilds.load())
             .sum::<usize>()
     };
     let before = rebuilds(gpu);
@@ -88,7 +88,7 @@ fn caster_fits_are_reused_until_a_placement_changes() {
     };
     let fit = gpu.caster_matrix(receiver);
     assert_eq!((fit, gpu.caster_matrix(receiver)), (fresh(&gpu), fit));
-    assert_eq!(gpu.caster_fits.computed.get(), 1);
+    assert_eq!(gpu.caster_fits.computed.load(), 1);
     let handle = gpu.instance_handles().next().unwrap();
     let toward = SceneTransform {
         position_millimeters: [0, 0, 30_000],
@@ -96,7 +96,7 @@ fn caster_fits_are_reused_until_a_placement_changes() {
     };
     gpu.set_instance_transform(handle, toward).unwrap();
     assert_eq!(gpu.caster_matrix(receiver), fresh(&gpu));
-    assert_eq!(gpu.caster_fits.computed.get(), 2);
+    assert_eq!(gpu.caster_fits.computed.load(), 2);
 }
 
 /// Receivers of one frame, each reaching the quad at the origin at a different depth and
@@ -148,7 +148,7 @@ fn cascade_fits_follow_the_receivers_and_placements_frame_after_frame() {
         &pipelines,
     )
     .unwrap();
-    let computed = |gpu: &SceneGpu| gpu.caster_fits.computed.get();
+    let computed = |gpu: &SceneGpu| gpu.caster_fits.computed.load();
     for frame in 0..5 {
         let receivers = receivers(frame);
         let before = computed(&gpu);
@@ -401,12 +401,12 @@ fn passes_share_one_selection_of_a_view_instead_of_copying_it() {
     let first = gpu.select_objects(None, &frame);
     let again = gpu.select_objects(None, &frame);
     assert!(
-        std::rc::Rc::ptr_eq(&first, &again),
+        std::sync::Arc::ptr_eq(&first, &again),
         "an unchanged view lends the selection it built"
     );
     assert!(!first.ranges.is_empty());
     gpu.set_frame(context.submission(), selection_frame(50_000));
     let moved = gpu.select_objects(None, &gpu.drawing_uniform());
-    assert!(!std::rc::Rc::ptr_eq(&first, &moved));
+    assert!(!std::sync::Arc::ptr_eq(&first, &moved));
     assert_ne!(first.stats.drawn_per_lod, moved.stats.drawn_per_lod);
 }

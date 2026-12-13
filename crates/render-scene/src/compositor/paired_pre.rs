@@ -1,5 +1,3 @@
-use std::cell::RefCell;
-
 use worldrunner_render_gpu::submission::{
     Publications, TransactionStatus,
     chronology::{EmissionToken, EventTag, begin_active_emission},
@@ -45,7 +43,7 @@ struct Active {
 }
 
 thread_local! {
-    static PRE: RefCell<Option<Active>> = const { RefCell::new(None) };
+    static PRE: std::cell::RefCell<Option<Active>> = const { std::cell::RefCell::new(None) };
 }
 
 struct Clear;

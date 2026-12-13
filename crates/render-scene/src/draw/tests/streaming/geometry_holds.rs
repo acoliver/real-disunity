@@ -137,7 +137,7 @@ fn walk_with_worker(budget: u32) {
         frame.view_projection = if (index / 3) % 2 == 0 { near } else { far };
         if index % 3 != 0 {
             finish_builds(&gpu);
-            saw_built_unadmitted |= streaming(&gpu).builds.borrow().finished_count() > 0;
+            saw_built_unadmitted |= streaming(&gpu).builds.read().finished_count() > 0;
             check(&gpu, budget, &format!("budget {budget} step {index} built"));
         }
         let prepared = prepare(&context, &gpu, &frame, 0);

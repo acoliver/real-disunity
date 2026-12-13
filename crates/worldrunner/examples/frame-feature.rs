@@ -5,7 +5,7 @@ use worldrunner::scene::{
     gpu,
     plan::SceneCamera,
     post::{
-        AttachmentDeclaration, AttachmentLoad, AttachmentView, BuildContext, DrawContext,
+        self, AttachmentDeclaration, AttachmentLoad, AttachmentView, BuildContext, DrawContext,
         FeatureDeclaration, FeaturePass, FrameConfig, FrameError, FrameFeature, PassDeclaration,
         PassSlot, PrepareContext, PreparedFeature, Readback, ResourceRef, ToneMap,
     },
@@ -40,6 +40,7 @@ struct Prepared {
     read: wgpu::RenderPipeline,
     group: Option<wgpu::BindGroup>,
 }
+const _: () = post::assert_send_sync::<Prepared>();
 impl PreparedFeature for Prepared {
     fn prepare(&mut self, context: &mut PrepareContext<'_>) -> Result<(), FrameError> {
         let snapshot = context.resource(ResourceRef::new("opaque snapshot color"))?;
@@ -57,7 +58,7 @@ impl PreparedFeature for Prepared {
         );
         Ok(())
     }
-    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) -> post::DrawRecord {
         if context.slot == PassSlot::Opaque {
             pass.set_pipeline(&self.paint);
         } else {
@@ -65,6 +66,7 @@ impl PreparedFeature for Prepared {
             pass.set_bind_group(0, self.group.as_ref().unwrap(), &[]);
         }
         pass.draw(0..3, 0..1);
+        post::DrawRecord::none()
     }
 }
 fn pipeline(device: &wgpu::Device, entry: &str, reader: bool) -> wgpu::RenderPipeline {

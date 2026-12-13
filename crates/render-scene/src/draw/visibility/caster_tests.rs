@@ -105,7 +105,7 @@ fn batch_view_flags_refresh_after_object_changes_and_removal() {
             &meshes,
             [0; 3],
             Vec3::ZERO,
-            &std::cell::RefCell::default(),
+            &parking_lot::RwLock::default(),
             |placements| placements.select_each(&mut views, super::test_hooks::tasks(), 1),
         );
     };

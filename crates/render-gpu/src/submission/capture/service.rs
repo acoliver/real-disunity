@@ -3,7 +3,7 @@ use super::{
     SubmissionAuthority, SubmitError, WriteKey, WriteScope,
 };
 use crate::submission::Publications;
-use std::{collections::BTreeSet, rc::Rc};
+use std::collections::BTreeSet;
 
 pub(in crate::submission) struct Cleanup {
     pub(super) submission: crate::submission::Submitted,
@@ -155,7 +155,7 @@ pub(super) fn record<E>(
     prepare: impl FnOnce(&mut wgpu::CommandEncoder, &mut Publications) -> Result<(), E>,
 ) -> Result<PreparedFrame, CaptureError<E>> {
     authority.check_device()?;
-    let scope = Rc::new(WriteScope::new(allowed, active));
+    let scope = Arc::new(WriteScope::new(allowed, active));
     let mut recording = authority.record(device, Some(scope.clone()), false);
     // The callback gets the frame's own write set: its authority, transaction and staging.
     let mut publications = recording.publications();

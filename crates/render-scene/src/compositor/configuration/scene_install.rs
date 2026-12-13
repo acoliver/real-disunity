@@ -1,10 +1,6 @@
 use super::FrameRenderer;
 use super::retained::{ReflectionInputs, retain_reflection_inputs, retain_water_inputs};
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 use worldrunner_render_gpu::configuration::AllocationBudgetPolicy;
 use worldrunner_render_plan::{SceneEnvironmentConsumers, SceneSpecularConvention};
 use worldrunner_render_post::PostError;
@@ -75,9 +71,9 @@ impl EnvironmentBindings {
 }
 
 pub(super) struct FrameContinuity {
-    plan_cache: RefCell<crate::compositor::stock_plan::PlanCache>,
-    post_time: Rc<Cell<f32>>,
-    exposure_reset: Rc<Cell<bool>>,
+    plan_cache: parking_lot::RwLock<crate::compositor::stock_plan::PlanCache>,
+    post_time: Arc<crossbeam_utils::atomic::AtomicCell<f32>>,
+    exposure_reset: Arc<crossbeam_utils::atomic::AtomicCell<bool>>,
     elapsed: f32,
     animation_time: Option<u32>,
     selected_time: Option<Duration>,
@@ -90,7 +86,7 @@ pub(super) struct FrameContinuity {
 impl FrameContinuity {
     pub(super) fn from_renderer(previous: &FrameRenderer) -> Self {
         Self {
-            plan_cache: RefCell::new(previous.plan_cache.borrow().next_generation()),
+            plan_cache: parking_lot::RwLock::new(previous.plan_cache.read().next_generation()),
             post_time: previous.post_time.clone(),
             exposure_reset: previous.exposure_reset.clone(),
             elapsed: previous.elapsed_seconds,

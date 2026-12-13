@@ -3,7 +3,7 @@ use super::camera_data::presented_render_shadows_in;
 use super::extraction::{ScreenCamera, WorldRenderPlan, extract_world_in};
 use super::light_views::{LightView, extract_lights};
 use super::mesh_objects::{MeshObject, extract_mesh_objects_in};
-use crate::ui::{FontBook, PreparedUi};
+use crate::ui::{CanvasOrders, FontBook, PrepareTimes, PreparedUi};
 use crate::{World, WorldError};
 use std::{
     sync::Arc,
@@ -26,6 +26,12 @@ pub struct FrameTimings {
     pub world: Duration,
     /// The UI: canvas orders, layout and text.
     pub ui: Duration,
+    /// The change sync inside `ui`.
+    pub ui_sync: Duration,
+    /// The partition refresh inside `ui`.
+    pub ui_refresh: Duration,
+    /// The assemble inside `ui`.
+    pub ui_assemble: Duration,
     /// The mesh objects.
     pub meshes: Duration,
     /// The lights and the shadow switch.
@@ -63,14 +69,14 @@ pub fn extract_frame_timed(
         let plan = timed(timings.as_mut().map(|t| &mut t.world), || {
             extract_world_in(&screen, viewport)
         })?;
-        let ui = timed(timings.as_mut().map(|t| &mut t.ui), || {
-            orders.prepare(
-                world,
-                fonts,
-                viewport,
-                screen.selected()?.map(|selected| selected.camera),
-            )
-        })?;
+        let ui = prepare_ui(
+            world,
+            orders,
+            &screen,
+            fonts,
+            viewport,
+            timings.as_deref_mut(),
+        )?;
         let mesh_objects = timed(timings.as_mut().map(|t| &mut t.meshes), || {
             extract_mesh_objects_in(&screen)
         })?;
@@ -98,15 +104,50 @@ pub fn extract_ui_frame(
     fonts: &FontBook,
     viewport: [u32; 2],
 ) -> Result<Arc<PreparedUi>, WorldError> {
+    extract_ui_frame_timed(world, fonts, viewport, None)
+}
+
+/// [`extract_ui_frame`], adding the time of the UI prepare and of its phases to `timings` when
+/// given.
+#[cfg(feature = "ui")]
+pub fn extract_ui_frame_timed(
+    world: &mut World,
+    fonts: &FontBook,
+    viewport: [u32; 2],
+    timings: Option<&mut FrameTimings>,
+) -> Result<Arc<PreparedUi>, WorldError> {
     world.with_ui_orders(|world, orders| {
         let screen = ScreenCamera::new(world);
+        prepare_ui(world, orders, &screen, fonts, viewport, timings)
+    })
+}
+
+/// Prepares the UI against the screen camera, adding its time to `timings.ui` and the time of
+/// each prepare phase to the phase slots.
+fn prepare_ui(
+    world: &World,
+    orders: &mut CanvasOrders,
+    screen: &ScreenCamera<'_>,
+    fonts: &FontBook,
+    viewport: [u32; 2],
+    mut timings: Option<&mut FrameTimings>,
+) -> Result<Arc<PreparedUi>, WorldError> {
+    let mut phases = timings.is_some().then(PrepareTimes::default);
+    let ui = timed(timings.as_mut().map(|t| &mut t.ui), || {
         orders.prepare(
             world,
+            phases.as_mut(),
             fonts,
             viewport,
             screen.selected()?.map(|selected| selected.camera),
         )
-    })
+    })?;
+    if let (Some(timings), Some(phases)) = (timings, phases) {
+        timings.ui_sync += phases.sync;
+        timings.ui_refresh += phases.refresh;
+        timings.ui_assemble += phases.assemble;
+    }
+    Ok(ui)
 }
 
 #[cfg(test)]

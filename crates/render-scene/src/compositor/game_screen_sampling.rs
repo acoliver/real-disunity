@@ -1,10 +1,7 @@
 //! Scoped evidence emitted by the original retained `GameScreen` preparation and stock draw.
 
 #[cfg(feature = "test-support")]
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
+use std::sync::Arc;
 #[cfg(feature = "test-support")]
 use worldrunner_render_gpu::submission::{Publications, SubmissionAuthority, TransactionStatus};
 #[cfg(feature = "test-support")]
@@ -60,7 +57,7 @@ struct SamplingState {
     prepared: bool,
     drawn: bool,
     refusal: Option<SamplingRefusal>,
-    phase: Rc<Cell<AttemptPhase>>,
+    phase: Arc<crossbeam_utils::atomic::AtomicCell<AttemptPhase>>,
 }
 
 #[cfg(feature = "test-support")]
@@ -268,12 +265,12 @@ impl SamplingState {
     fn returned(&mut self, result_ok: bool, encoder: &wgpu::CommandEncoder) {
         if !result_ok {
             self.refuse(SamplingRefusal::Omitted);
-            self.phase.set(AttemptPhase::ReturnedErr);
+            self.phase.store(AttemptPhase::ReturnedErr);
             return;
         }
         let Some(begin) = self.begin_witness.as_ref() else {
             self.refuse(SamplingRefusal::ForeignTransaction);
-            self.phase.set(AttemptPhase::ReturnedOk);
+            self.phase.store(AttemptPhase::ReturnedOk);
             return;
         };
         let returned = StockEncoderWitness::for_encoder(encoder).ok();
@@ -288,15 +285,15 @@ impl SamplingState {
         if !matches {
             self.refuse(SamplingRefusal::ForeignTransaction);
         }
-        self.phase.set(AttemptPhase::ReturnedOk);
+        self.phase.store(AttemptPhase::ReturnedOk);
     }
 
     fn finish(self) -> Result<(), SamplingRefusal> {
         if let Some(refusal) = self.refusal {
             return Err(refusal);
         }
-        if self.phase.get() != AttemptPhase::ReturnedOk {
-            return Err(match self.phase.get() {
+        if self.phase.load() != AttemptPhase::ReturnedOk {
+            return Err(match self.phase.load() {
                 AttemptPhase::Aborted => SamplingRefusal::Aborted,
                 _ => SamplingRefusal::Omitted,
             });
@@ -324,7 +321,7 @@ fn same_preparing_root(left: &Publications, right: &Publications) -> bool {
 
 #[cfg(feature = "test-support")]
 pub(crate) struct SamplingAttempt {
-    phase: Rc<Cell<AttemptPhase>>,
+    phase: Arc<crossbeam_utils::atomic::AtomicCell<AttemptPhase>>,
     owner: bool,
 }
 
@@ -338,28 +335,28 @@ impl SamplingAttempt {
 #[cfg(feature = "test-support")]
 impl Drop for SamplingAttempt {
     fn drop(&mut self) {
-        if self.owner && self.phase.get() == AttemptPhase::Active {
-            self.phase.set(AttemptPhase::Aborted);
+        if self.owner && self.phase.load() == AttemptPhase::Active {
+            self.phase.store(AttemptPhase::Aborted);
         }
     }
 }
 
 #[cfg(feature = "test-support")]
 pub(crate) struct GameScreenSampling {
-    state: RefCell<Option<SamplingState>>,
+    state: parking_lot::RwLock<Option<SamplingState>>,
 }
 
 #[cfg(feature = "test-support")]
 impl GameScreenSampling {
     pub(crate) const fn new() -> Self {
         Self {
-            state: RefCell::new(None),
+            state: parking_lot::RwLock::new(None),
         }
     }
 
     #[cfg(feature = "test-support")]
     pub(crate) fn is_armed(&self) -> bool {
-        self.state.borrow().is_some()
+        self.state.read().is_some()
     }
 
     #[cfg(feature = "test-support")]
@@ -390,20 +387,22 @@ impl GameScreenSampling {
             prepared: false,
             drawn: false,
             refusal: None,
-            phase: Rc::new(Cell::new(AttemptPhase::Armed)),
+            phase: Arc::new(crossbeam_utils::atomic::AtomicCell::new(
+                AttemptPhase::Armed,
+            )),
         });
         Ok(())
     }
 
     #[cfg(feature = "test-support")]
     pub(crate) fn begin_attempt(&self) -> Option<SamplingAttempt> {
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state.write();
         let state = state.as_mut()?;
-        if state.phase.get() != AttemptPhase::Armed {
+        if state.phase.load() != AttemptPhase::Armed {
             state.refuse(SamplingRefusal::DuplicateAttempt);
             return None;
         }
-        state.phase.set(AttemptPhase::Active);
+        state.phase.store(AttemptPhase::Active);
         Some(SamplingAttempt {
             phase: state.phase.clone(),
             owner: true,
@@ -432,28 +431,28 @@ impl GameScreenSampling {
         source: &CopySource,
         cached: bool,
     ) {
-        if let Some(state) = self.state.borrow_mut().as_mut() {
+        if let Some(state) = self.state.write().as_mut() {
             state.prepared(context, view, source, cached);
         }
     }
 
     #[cfg(feature = "test-support")]
     pub(crate) fn preparation_failed(&self) {
-        if let Some(state) = self.state.borrow_mut().as_mut() {
+        if let Some(state) = self.state.write().as_mut() {
             state.refuse(SamplingRefusal::Omitted);
         }
     }
 
     #[cfg(feature = "test-support")]
     pub(crate) fn drawn(&self, event: &StockCopyDraw<'_>) {
-        if let Some(state) = self.state.borrow_mut().as_mut() {
+        if let Some(state) = self.state.write().as_mut() {
             state.drawn(event);
         }
     }
 
     #[cfg(feature = "test-support")]
     pub(crate) fn returned(&self, result_ok: bool, encoder: &wgpu::CommandEncoder) {
-        if let Some(state) = self.state.borrow_mut().as_mut() {
+        if let Some(state) = self.state.write().as_mut() {
             state.returned(result_ok, encoder);
         }
     }

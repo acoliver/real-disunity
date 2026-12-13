@@ -16,7 +16,7 @@ pub(crate) struct SkinTables {
     skeleton_joints: Vec<u32>,
     /// For each mesh, the skeleton of each skinned level. Empty for a rigid mesh.
     mesh_skeletons: Vec<Vec<SkeletonHandle>>,
-    poses: std::rc::Rc<[PoseRange]>,
+    poses: std::sync::Arc<[PoseRange]>,
     /// How far each pose can carry a point, indexed like `poses`.
     reaches: Vec<PoseReach>,
 }
@@ -152,7 +152,7 @@ impl SkinTables {
         self.poses[index]
     }
 
-    pub(crate) fn pose_ranges(&self) -> std::rc::Rc<[PoseRange]> {
+    pub(crate) fn pose_ranges(&self) -> std::sync::Arc<[PoseRange]> {
         self.poses.clone()
     }
 

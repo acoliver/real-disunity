@@ -34,7 +34,7 @@ fn snapshot_outputs_cannot_be_reopened_for_writing() {
 
 use super::*;
 use crate::compositor::{FrameInput, PassPlan};
-use std::{cell::Cell, rc::Rc};
+use std::sync::Arc;
 use worldrunner_render_post::{
     BuildContext, DrawContext, FrameFeature, PlanningViews, PrepareContext, validate_frame,
 };
@@ -42,7 +42,7 @@ use worldrunner_render_post::{
 struct Reader {
     samples: u32,
     resource: ResourceRef,
-    prepared: Rc<Cell<u32>>,
+    prepared: Arc<crossbeam_utils::atomic::AtomicCell<u32>>,
 }
 impl FrameFeature for Reader {
     fn declare(&self) -> FeatureDeclaration {
@@ -77,15 +77,22 @@ impl FrameFeature for Reader {
         }))
     }
 }
+const _: () = worldrunner_render_post::assert_send_sync::<Reader>();
 impl PreparedFeature for Reader {
     fn prepare(&mut self, context: &mut PrepareContext<'_>) -> Result<(), FrameError> {
         let input = context.resource(self.resource)?;
         assert_eq!(input.size(), [32, 32]);
         assert_eq!(input.view().texture().sample_count(), 1);
-        self.prepared.set(self.prepared.get() + 1);
+        self.prepared.store(self.prepared.load() + 1);
         Ok(())
     }
-    fn draw(&self, _: &DrawContext, _: &mut wgpu::RenderPass<'_>) {}
+    fn draw(
+        &self,
+        _: &DrawContext,
+        _: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        worldrunner_render_post::DrawRecord::none()
+    }
 }
 
 #[test]
@@ -128,7 +135,7 @@ fn independent_snapshot_reader_and_post_water_depth_at_every_supported_sample_co
             renderer.opaque_snapshot().is_none(),
             "no reader means no snapshot passes"
         );
-        let prepared = Rc::new(Cell::new(0));
+        let prepared = Arc::new(crossbeam_utils::atomic::AtomicCell::new(0));
         renderer
             .register(
                 context.device(),
@@ -160,7 +167,7 @@ fn independent_snapshot_reader_and_post_water_depth_at_every_supported_sample_co
             .flat_map(u16::to_le_bytes)
             .collect();
         assert!(bytes.chunks_exact(8).all(|pixel| pixel == expected));
-        assert_eq!(prepared.get(), 1);
+        assert_eq!(prepared.load(), 1);
         assert_water_metadata(
             &context,
             &mut renderer,
@@ -171,7 +178,7 @@ fn independent_snapshot_reader_and_post_water_depth_at_every_supported_sample_co
             &frame,
             samples,
         );
-        assert_eq!(prepared.get(), 2);
+        assert_eq!(prepared.load(), 2);
         assert_eq!(read(&context, snapshot.texture()), bytes_for_color(0x3400));
     }
 }
@@ -188,7 +195,7 @@ fn assert_water_metadata(
             Box::new(Reader {
                 samples,
                 resource: ResourceRef::new("post-water depth"),
-                prepared: Rc::new(Cell::new(0)),
+                prepared: Arc::new(crossbeam_utils::atomic::AtomicCell::new(0)),
             }),
         )
         .unwrap();
@@ -226,7 +233,7 @@ fn missing_snapshot_version_fails_before_retained_preparation() {
         None,
     )
     .unwrap();
-    let prepared = Rc::new(Cell::new(0));
+    let prepared = Arc::new(crossbeam_utils::atomic::AtomicCell::new(0));
     let resource = ResourceRef {
         version: 1,
         ..ResourceRef::new("opaque snapshot depth")
@@ -278,7 +285,7 @@ fn missing_snapshot_version_fails_before_retained_preparation() {
         },
     );
     assert_eq!(result, Err(FrameError::MissingProducer(resource)));
-    assert_eq!(prepared.get(), 0);
+    assert_eq!(prepared.load(), 0);
 }
 
 #[test]

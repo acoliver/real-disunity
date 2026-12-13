@@ -1,6 +1,6 @@
 //! Scoped test-support observation of the original display overlay encoder.
 
-use std::{cell::RefCell, ops::Range};
+use std::ops::Range;
 
 use worldrunner_render_gpu::submission::chronology::{
     ActiveOverlayPass, EmissionToken, begin_active_overlay_pass,
@@ -88,7 +88,7 @@ struct Active {
 }
 
 thread_local! {
-    static ACTIVE: RefCell<Option<Active>> = const { RefCell::new(None) };
+    static ACTIVE: std::cell::RefCell<Option<Active>> = const { std::cell::RefCell::new(None) };
 }
 
 struct Scope;
@@ -186,7 +186,7 @@ impl Encoding {
         })?;
         Ok(PassWitness {
             _encoding: self,
-            active_pass: RefCell::new(Some(active_pass)),
+            active_pass: parking_lot::RwLock::new(Some(active_pass)),
         })
     }
 
@@ -208,7 +208,7 @@ impl Drop for Encoding {
 /// Passed only by the original overlay stage after authenticating its encoder and descriptor.
 pub(crate) struct PassWitness<'a> {
     _encoding: &'a Encoding,
-    active_pass: RefCell<Option<ActiveOverlayPass>>,
+    active_pass: parking_lot::RwLock<Option<ActiveOverlayPass>>,
 }
 
 impl PassWitness<'_> {
@@ -216,7 +216,7 @@ impl PassWitness<'_> {
         with_active(|active| {
             let result = self
                 .active_pass
-                .borrow_mut()
+                .write()
                 .as_mut()
                 .expect("live overlay pass witness")
                 .draw_token();

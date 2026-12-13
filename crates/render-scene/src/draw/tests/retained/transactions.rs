@@ -310,7 +310,7 @@ fn abandoned_standalone_draw_does_not_publish_selection() {
         Err(TransactionError::Missing)
     );
     assert_eq!(gpu.view_stats(), before);
-    assert!(gpu.views[0].published.borrow().ranges.is_empty());
+    assert!(gpu.views[0].published.read().ranges.is_empty());
     drop(encoder);
     let unrelated = context
         .submission()
@@ -328,7 +328,7 @@ fn abandoned_standalone_draw_does_not_publish_selection() {
     assert_eq!(gpu.shadow_view_stats().considered, 0);
     target.render(&context, &mut gpu, &pipelines).unwrap();
     assert_eq!(gpu.view_stats().considered, 2);
-    assert!(!gpu.views[0].published.borrow().ranges.is_empty());
+    assert!(!gpu.views[0].published.read().ranges.is_empty());
 }
 
 #[test]
@@ -375,7 +375,7 @@ fn foreign_raw_draw_does_not_publish_with_another_encoders_submission() {
     drop(foreign);
     submit_wait(&context, prepared);
     assert_eq!(gpu.view_stats(), before);
-    assert!(gpu.views[0].published.borrow().ranges.is_empty());
+    assert!(gpu.views[0].published.read().ranges.is_empty());
     assert_eq!(gpu.shadow_view_stats().considered, 0);
     assert!(
         gpu.instances
@@ -385,7 +385,7 @@ fn foreign_raw_draw_does_not_publish_with_another_encoders_submission() {
     );
     target.render(&context, &mut gpu, &pipelines).unwrap();
     assert_eq!(gpu.view_stats().considered, 2);
-    assert!(!gpu.views[0].published.borrow().ranges.is_empty());
+    assert!(!gpu.views[0].published.read().ranges.is_empty());
 }
 
 fn submit_wait(context: &GpuContext, prepared: PreparedFrame) {

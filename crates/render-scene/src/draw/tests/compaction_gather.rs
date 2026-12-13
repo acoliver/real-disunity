@@ -179,7 +179,7 @@ fn gpu_gather_matches_plain_copies_of_a_fragmented_selection() {
             .unwrap()
             .index()
             .unwrap();
-        assert!(gpu.views[0].compaction.observed.compacted_draws.get() > 0);
+        assert!(gpu.views[0].compaction.observed.compacted_draws.load() > 0);
         assert_gather_matches_copies(&context, &gpu, false);
     }
 }

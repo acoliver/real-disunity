@@ -3,8 +3,6 @@
 //! all its mips as a one-layer array, and the plain 2D import is refused at that binding.
 use super::common::{self, array_binding};
 use super::fixture::{Rig, SIZE, quad_scene_with};
-use std::cell::RefCell;
-use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_plan::{SceneTexture, TexelFormat, TextureColorSpace, TextureHandle};
@@ -105,7 +103,7 @@ impl GameFeatureFactory for ArrayGame {
             contents: &corners,
         })?;
         let nearest = resources.declare_sampler(&wgpu::SamplerDescriptor::default());
-        Ok(Box::new(Game(Rc::new(Parts {
+        Ok(Box::new(Game(Arc::new(Parts {
             entry: PassEntry::nth(PassSlot::Game(GamePlace::BeforeOpaque), 0),
             targets: context.targets.clone(),
             scene: context.scene_textures.clone(),
@@ -114,7 +112,7 @@ impl GameFeatureFactory for ArrayGame {
             vertices,
             nearest,
             refusals: self.refusals.clone(),
-            draw: RefCell::new(None),
+            draw: parking_lot::RwLock::new(None),
         }))))
     }
 }
@@ -151,11 +149,11 @@ struct Parts {
     nearest: GameSampler,
     program: GraphicsProgram,
     refusals: Arc<Mutex<Refusals>>,
-    draw: RefCell<Option<PreparedProgramDraw>>,
+    draw: parking_lot::RwLock<Option<PreparedProgramDraw>>,
 }
 
 #[derive(Clone)]
-struct Game(Rc<Parts>);
+struct Game(Arc<Parts>);
 
 impl FrameFeature for Game {
     fn declare(&self) -> FeatureDeclaration {
@@ -244,7 +242,7 @@ impl Game {
 
 impl PreparedFeature for Game {
     fn prepare(&mut self, context: &mut PrepareContext<'_>) -> Result<(), FrameError> {
-        if self.0.draw.borrow().is_some() {
+        if self.0.draw.read().is_some() {
             return Ok(());
         }
         let textures = self.0.scene.current()?;
@@ -254,16 +252,21 @@ impl PreparedFeature for Game {
             .prepare_draw(context, array)
             .map_err(|error| common::program_error("array game", &error))?;
         PassTarget::of(context, self.0.entry)?.admit("array game", &draw)?;
-        *self.0.draw.borrow_mut() = Some(draw);
+        *self.0.draw.write() = Some(draw);
         Ok(())
     }
 
-    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        context: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         assert_eq!(context.entry, self.0.entry);
-        if let Some(draw) = self.0.draw.borrow().as_ref() {
+        if let Some(draw) = self.0.draw.read().as_ref() {
             worldrunner_render_program::record::ProgramPass::new(pass)
                 .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
         }
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 

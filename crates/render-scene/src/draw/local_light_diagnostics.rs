@@ -1,8 +1,6 @@
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-    sync::mpsc,
-};
+#[cfg(test)]
+use std::cell::Cell;
+use std::sync::{Arc, mpsc};
 use worldrunner_render_gpu::submission::{Publications, TransactionError, TransactionStatus};
 use worldrunner_render_post::{FrameTiming, PassId, PassSlot};
 
@@ -93,15 +91,15 @@ pub enum LocalLightDiagnosticsError {
 /// Owns an open capture. Dropping the token disarms it without touching the scene or encoder.
 #[derive(Debug)]
 #[must_use]
-pub struct LocalLightCapture(Option<Rc<Capture>>);
+pub struct LocalLightCapture(Option<Arc<Capture>>);
 
 #[derive(Debug)]
 pub(super) struct Capture {
     owner: Publications,
     frame_id: u64,
     histogram: wgpu::Buffer,
-    cpu: Cell<LocalLightFrameStatistics>,
-    group: RefCell<Option<DiagnosticBinding>>,
+    cpu: crossbeam_utils::atomic::AtomicCell<LocalLightFrameStatistics>,
+    group: parking_lot::RwLock<Option<DiagnosticBinding>>,
 }
 
 #[derive(Debug)]
@@ -220,14 +218,14 @@ impl SceneGpu {
                 | wgpu::BufferUsages::COPY_DST,
         );
         encoder.clear_buffer(&histogram, 0, None);
-        let capture = Rc::new(Capture {
+        let capture = Arc::new(Capture {
             owner,
             frame_id,
             histogram,
-            cpu: Cell::default(),
-            group: RefCell::default(),
+            cpu: crossbeam_utils::atomic::AtomicCell::default(),
+            group: parking_lot::RwLock::default(),
         });
-        self.light_capture = Rc::downgrade(&capture);
+        self.light_capture = Arc::downgrade(&capture);
         Ok(LocalLightCapture(Some(capture)))
     }
 
@@ -253,7 +251,7 @@ impl SceneGpu {
         Ok(PendingLocalLightDiagnostics {
             owner: capture.owner.clone(),
             frame_id: capture.frame_id,
-            cpu: capture.cpu.get(),
+            cpu: capture.cpu.load(),
             readback,
             ready: Some(ready),
         })
@@ -272,19 +270,19 @@ impl SceneGpu {
         &mut self,
         encoder: &wgpu::CommandEncoder,
         token: &mut LocalLightCapture,
-    ) -> Result<Rc<Capture>, LocalLightDiagnosticsError> {
+    ) -> Result<Arc<Capture>, LocalLightDiagnosticsError> {
         let owner = Publications::for_encoder(encoder)?;
         if !token.0.as_ref().is_some_and(|capture| {
-            std::ptr::eq(self.light_capture.as_ptr(), Rc::as_ptr(capture))
+            std::ptr::eq(self.light_capture.as_ptr(), Arc::as_ptr(capture))
                 && capture.owner.same_transaction(&owner)
         }) {
             return Err(LocalLightDiagnosticsError::ForeignCapture);
         }
-        self.light_capture = std::rc::Weak::new();
+        self.light_capture = std::sync::Weak::new();
         Ok(token.0.take().expect("validated capture token"))
     }
 
-    fn active_light_capture(&self) -> Option<Rc<Capture>> {
+    fn active_light_capture(&self) -> Option<Arc<Capture>> {
         self.light_capture.upgrade().filter(|capture| {
             Publications::current().is_some_and(|owner| owner.same_transaction(&capture.owner))
         })
@@ -293,7 +291,7 @@ impl SceneGpu {
     pub(super) fn record_light_upload(&self, slot: usize) {
         if let Some(capture) = self.active_light_capture() {
             let stats = self.local_lights.statistics_for_slot(slot);
-            capture.cpu.set(stats);
+            capture.cpu.store(stats);
         }
     }
 
@@ -314,6 +312,24 @@ impl SceneGpu {
         self.prepare_object_context(pipelines.object_context())
     }
 
+    /// The committed frame's local-light statistics, for a forward draw outside the transaction
+    /// that committed the frame while a capture is open. The draw returns them, and the recording
+    /// thread stores them with [`Self::record_drawn_light_statistics`].
+    pub(in crate::draw) fn forward_light_statistics(&self) -> Option<LocalLightFrameStatistics> {
+        self.active_light_capture()?;
+        (!self.drawing_in_transaction()).then(|| {
+            self.local_lights
+                .committed_statistics(self.drawing_frame_slot())
+        })
+    }
+
+    /// Stores statistics a forward draw returned into the open capture of this transaction.
+    pub(crate) fn record_drawn_light_statistics(&self, stats: LocalLightFrameStatistics) {
+        if let Some(capture) = self.active_light_capture() {
+            capture.cpu.store(stats);
+        }
+    }
+
     pub(in crate::draw) fn forward_frame_group(
         &self,
         pipelines: &ScenePipelines,
@@ -322,13 +338,8 @@ impl SceneGpu {
             return self.drawing_frame_group();
         };
         let stock = self.drawing_frame_binding();
-        if !self.drawing_in_transaction() {
-            capture
-                .cpu
-                .set(self.local_lights.committed_statistics(stock.slot));
-        }
         let layout = pipelines.frame_layout();
-        let mut binding = capture.group.borrow_mut();
+        let mut binding = capture.group.write();
         if binding
             .as_ref()
             .is_none_or(|bound| bound.stock != stock.group || bound.layout != *layout)

@@ -38,7 +38,8 @@ impl fmt::Display for PrepareProfile {
             out,
             "prepare_decision={} feed_object={} feed_transform={} feed_renderer={} \
              feed_light={} feed_camera={} feed_ui={} extract_world={:.6} \
-             extract_ui_orders={:.6} extract_meshes={:.6} extract_lights={:.6} \
+             extract_ui_orders={:.6} extract_ui_sync={:.6} extract_ui_refresh={:.6} \
+             extract_ui_assemble={:.6} extract_meshes={:.6} extract_lights={:.6} \
              compose_ui={:.6}",
             DECISIONS[record.decision as usize],
             record.feed_objects,
@@ -49,6 +50,9 @@ impl fmt::Display for PrepareProfile {
             record.feed_ui,
             seconds(record.world_ns),
             seconds(record.ui_orders_ns),
+            seconds(record.ui_sync_ns),
+            seconds(record.ui_refresh_ns),
+            seconds(record.ui_assemble_ns),
             seconds(record.meshes_ns),
             seconds(record.lights_ns),
             seconds(record.compose_ns),
@@ -81,6 +85,9 @@ mod tests {
             feed_ui: 2,
             ui_orders_ns: 1_500_000,
             compose_ns: 250_000,
+            ui_sync_ns: 100_000,
+            ui_refresh_ns: 1_000_000,
+            ui_assemble_ns: 300_000,
             ..Default::default()
         }
     }
@@ -92,6 +99,7 @@ mod tests {
             profile.to_string(),
             "prepare_decision=ui feed_object=0 feed_transform=4 feed_renderer=0 feed_light=0 \
              feed_camera=0 feed_ui=2 extract_world=0.000000 extract_ui_orders=0.001500 \
+             extract_ui_sync=0.000100 extract_ui_refresh=0.001000 extract_ui_assemble=0.000300 \
              extract_meshes=0.000000 extract_lights=0.000000 compose_ui=0.000250"
         );
     }

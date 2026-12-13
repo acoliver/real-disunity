@@ -147,10 +147,16 @@ fn assert_matches_fresh(warm: &Instances, fresh: &RenderScene, frame: &FrameView
         .map(MeshSelection::new)
         .collect();
     let summaries = |instances: &Instances| -> Vec<Summary> {
-        select_frame(&RefCell::default(), instances, &meshes, frame, None)
-            .iter()
-            .map(|(_, _, selection)| summary(selection))
-            .collect()
+        select_frame(
+            &parking_lot::RwLock::default(),
+            instances,
+            &meshes,
+            frame,
+            None,
+        )
+        .iter()
+        .map(|(_, _, selection)| summary(selection))
+        .collect()
     };
     let selected = summaries(warm);
     assert_eq!(
@@ -160,7 +166,13 @@ fn assert_matches_fresh(warm: &Instances, fresh: &RenderScene, frame: &FrameView
         frame.eye_millimeters
     );
     let fades = reference_fades(fresh);
-    assert_frame_matches_scan(&RefCell::default(), (warm, &fades), &meshes, frame, None);
+    assert_frame_matches_scan(
+        &parking_lot::RwLock::default(),
+        (warm, &fades),
+        &meshes,
+        frame,
+        None,
+    );
     selected
 }
 

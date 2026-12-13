@@ -4,7 +4,7 @@ use super::overlay_indexed;
 use super::{Draw, PassWitness};
 use super::{DynamicGpu, QuadDraw, RenderPass, set_scissor, stream_images::StreamPlaneSet};
 use crate::upload::MATERIAL_GROUP;
-use std::{ops::Range, rc::Rc};
+use std::{ops::Range, sync::Arc};
 use worldrunner_world_simulation::ui::presentation::{UiBlur, UiDrawKind};
 
 #[derive(Clone, Copy)]
@@ -95,7 +95,7 @@ fn record_overlay_item(
     draw: &QuadDraw,
     pipelines: OverlayPipelines<'_>,
     viewport: [u32; 2],
-    stream_slots: &[Rc<StreamPlaneSet>],
+    stream_slots: &[Arc<StreamPlaneSet>],
     #[cfg(all(feature = "test-support", target_os = "linux"))] witness: Option<&PassWitness<'_>>,
 ) -> Option<bool> {
     // The applied scissor is recorded by the Linux witness or the cross-platform test recorder.

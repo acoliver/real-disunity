@@ -20,8 +20,7 @@ use crate::water::planning::SnapshotRequest;
 use crate::water::snapshots::{
     COLOR, DEVICE_DEPTH, LINEAR_DEPTH, POST_WATER_DEPTH, POST_WATER_DEVICE_DEPTH,
 };
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::Arc;
 use worldrunner_render_gpu::submission::Publications;
 use worldrunner_render_post::{FrameError, ResourceRef};
 
@@ -238,7 +237,7 @@ struct Published {
 /// [`GamePlace::AfterOpaqueSnapshots`](worldrunner_render_post::GamePlace::AfterOpaqueSnapshots)
 /// keeps it ahead of the transparent passes.
 #[derive(Clone, Debug, Default)]
-pub struct FrameSnapshotHandle(Rc<RefCell<Option<Published>>>);
+pub struct FrameSnapshotHandle(Arc<parking_lot::RwLock<Option<Published>>>);
 
 impl FrameSnapshotHandle {
     /// The snapshots of the frame now being encoded.
@@ -249,7 +248,7 @@ impl FrameSnapshotHandle {
     /// the only publication belongs to an earlier frame.
     pub fn current(&self) -> Result<FrameSnapshots, FrameSnapshotError> {
         let frame = Publications::current().ok_or(FrameSnapshotError::OutsideFrame)?;
-        let mut slot = self.0.borrow_mut();
+        let mut slot = self.0.write();
         if let Some(published) = slot.as_ref() {
             if published.frame.same_frame(&frame) {
                 return Ok(published.snapshots.clone());
@@ -264,7 +263,7 @@ impl FrameSnapshotHandle {
     /// transaction in scope publishes nothing.
     pub(crate) fn publish(&self, snapshots: FrameSnapshots) {
         if let Some(frame) = Publications::current() {
-            *self.0.borrow_mut() = Some(Published { frame, snapshots });
+            *self.0.write() = Some(Published { frame, snapshots });
         }
     }
 }

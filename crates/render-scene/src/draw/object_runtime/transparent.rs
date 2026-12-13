@@ -2,9 +2,9 @@ use worldrunner_render_plan::SceneBlendSortKey;
 use worldrunner_render_post::FrameError;
 
 use super::{Named, PreparedSink, SceneGpu};
-use crate::draw::ObjectRecording;
 use crate::draw::pass_statistics::ObjectDraws;
 use crate::draw::visibility::SelectedRange;
+use crate::draw::{LocalLightFrameStatistics, ObjectRecording};
 use crate::frame::FrameUniform;
 use crate::renderer::ScenePipelines;
 
@@ -51,13 +51,20 @@ impl SceneGpu {
         Ok(())
     }
 
-    pub(crate) fn draw_blends(&self, pass: &mut wgpu::RenderPass<'_>, pipelines: &ScenePipelines) {
+    /// Records the blended objects back to front. Returns the local-light statistics an open
+    /// capture takes from this draw, for the recording thread to store.
+    pub(crate) fn draw_blends(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        pipelines: &ScenePipelines,
+    ) -> Option<LocalLightFrameStatistics> {
         let selected = self.selected_pipelines(pipelines, &self.drawing_uniform());
         let diagnostic = self.instrument_forward(&selected);
         let pipelines = diagnostic.as_ref().unwrap_or(&selected);
         let frame_group = self.forward_frame_group(pipelines);
+        let light_statistics = self.forward_light_statistics();
         let view = self.begin_objects(pass, &frame_group, None);
-        let mut scratch = self.sink_scratch.borrow_mut();
+        let mut scratch = self.sink_scratch.take();
         let mut sorted = std::mem::take(&mut scratch.blended_ranges);
         self.sort_blends(&view.selection.ranges, &view.frame, &mut sorted);
         let context = pipelines.alpha_context();
@@ -70,6 +77,8 @@ impl SceneGpu {
         sink.finish_in_order();
         sorted.clear();
         scratch.blended_ranges = sorted;
+        self.sink_scratch.give(scratch);
+        light_statistics
     }
 
     fn range_has_blend(&self, range: &SelectedRange) -> bool {
@@ -105,7 +114,7 @@ impl SceneGpu {
             .filter(|range| self.range_has_blend(range))
         {
             let batch = &self.instances.batches[&range.key];
-            let bounds = batch.bounds.borrow();
+            let bounds = batch.bounds.read();
             for slot in range.slots.clone() {
                 let (center, half) =
                     placement(bounds.boxes(slot as usize), bounds.reliefs(), stretch).center_half();

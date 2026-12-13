@@ -9,7 +9,6 @@
 //! selects.
 #[cfg(test)]
 mod test_hooks;
-use std::cell::Cell;
 
 use super::Instances;
 
@@ -24,10 +23,10 @@ struct At {
 #[derive(Debug, Default)]
 pub(super) struct FlushedMemo {
     /// What the last scan found, and where.
-    found: Cell<Option<(At, bool)>>,
+    found: crossbeam_utils::atomic::AtomicCell<Option<(At, bool)>>,
     /// How many times the batches were scanned.
     #[cfg(test)]
-    scans: Cell<usize>,
+    scans: crossbeam_utils::atomic::AtomicCell<usize>,
 }
 
 impl Instances {
@@ -44,14 +43,14 @@ impl Instances {
                 .values()
                 .all(|batch| batch.is_flushed(previous))
         };
-        if let Some((_, flushed)) = self.flushed.found.get().filter(|(found, _)| *found == at) {
+        if let Some((_, flushed)) = self.flushed.found.load().filter(|(found, _)| *found == at) {
             debug_assert_eq!(flushed, scan());
             return flushed;
         }
         #[cfg(test)]
-        self.flushed.scans.set(self.flushed.scans.get() + 1);
+        self.flushed.scans.store(self.flushed.scans.load() + 1);
         let flushed = scan();
-        self.flushed.found.set(Some((at, flushed)));
+        self.flushed.found.store(Some((at, flushed)));
         flushed
     }
 }

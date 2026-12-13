@@ -16,7 +16,6 @@
 
 #[cfg(test)]
 mod test_hooks;
-use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
 use worldrunner_render_gpu::submission::{Publications, TransactionStatus};
@@ -26,11 +25,11 @@ use super::{BatchKey, InstanceBatch};
 
 #[derive(Debug, Default)]
 pub(super) struct ReadyMemo {
-    passed: RefCell<Option<Passed>>,
+    passed: parking_lot::RwLock<Option<Passed>>,
     /// The stamp at which a scan found every batch idle, which is ready for any owner.
-    idle: Cell<Option<Stamp>>,
+    idle: crossbeam_utils::atomic::AtomicCell<Option<Stamp>>,
     #[cfg(test)]
-    scans: std::cell::Cell<usize>,
+    scans: crossbeam_utils::atomic::AtomicCell<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,23 +95,23 @@ impl ReadyMemo {
     ) -> bool {
         let stamp = Stamp::of_totals(totals);
         debug_assert_eq!(stamp, Stamp::of(batches));
-        if self.idle.get() == Some(stamp)
+        if self.idle.load() == Some(stamp)
             || self
                 .passed
-                .borrow()
+                .read()
                 .as_ref()
                 .is_some_and(|passed| passed.answers(owner, stamp))
         {
             return true;
         }
         #[cfg(test)]
-        self.scans.set(self.scans.get() + 1);
+        self.scans.store(self.scans.load() + 1);
         let ready = batches.values().all(|batch| batch.ready_for(owner));
         if ready {
             if batches.values().all(InstanceBatch::is_idle) {
-                self.idle.set(Some(stamp));
+                self.idle.store(Some(stamp));
             }
-            *self.passed.borrow_mut() = Some(Passed {
+            *self.passed.write() = Some(Passed {
                 owner: owner.map(|owner| (owner.clone(), owner.status())),
                 stamp,
             });

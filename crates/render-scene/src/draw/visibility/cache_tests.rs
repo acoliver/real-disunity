@@ -79,7 +79,7 @@ fn assert_matches_reference(mesh: &SceneMesh, materials: &[Material]) {
         let (&key, batch) = instances.batches.iter().next().unwrap();
         let (slot, _, _) = batch.placements().next().unwrap();
         placement::refresh(&selection, &instances, key.2, batch);
-        let cached = batch.bounds.borrow();
+        let cached = batch.bounds.read();
         for stretch in [1.37, 0.0, 1.0, 1.37] {
             assert_eq!(
                 bits(placement::placement(
@@ -172,7 +172,7 @@ fn placed_foliage_shape_reaches_cached_bounds() {
         let (slot, _, _) = batch.placements().next().unwrap();
         placement::refresh(&selection, &instances, key.2, batch);
         let cached = {
-            let stored = batch.bounds.borrow();
+            let stored = batch.bounds.read();
             placement::placement(stored.boxes(slot), stored.reliefs(), 1.0)
         };
         let shaped = bend.with_shape(Some(shape));
@@ -253,7 +253,7 @@ fn slotted_mesh_bounds_match_uncached_reference_across_relief_groups() {
 
 fn cached(instances: &Instances) -> bool {
     let batch = instances.batches.values().next().unwrap();
-    batch.bounds.borrow().is_cached(0)
+    batch.bounds.read().is_cached(0)
 }
 
 fn selected(instances: &Instances, meshes: &[MeshSelection]) -> bool {

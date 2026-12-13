@@ -1,7 +1,7 @@
 //! The resident scene meshes as a game's passes are lent them.
 use super::SceneGpu;
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 use wgpu::Buffer;
 use worldrunner_render_plan::MaterialHandle;
 
@@ -47,10 +47,10 @@ impl SceneGpu {
         )
     }
 
-    pub(crate) fn lent_meshes(&self) -> Rc<[LentMesh]> {
+    pub(crate) fn lent_meshes(&self) -> Arc<[LentMesh]> {
         self.retained
             .lent_meshes
-            .borrow_mut()
+            .write()
             .get_or_insert_with(|| {
                 self.meshes
                     .iter()

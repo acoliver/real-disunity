@@ -7,7 +7,7 @@ impl Family {
     pub(crate) fn object_stats(&self) -> RuntimeStats {
         self.0
             .objects
-            .borrow()
+            .read()
             .as_ref()
             .map_or_else(RuntimeStats::default, ProgramRuntime::stats)
     }

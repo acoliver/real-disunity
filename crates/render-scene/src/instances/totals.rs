@@ -5,19 +5,19 @@
 //! for each ask costs more than the rest of an unchanged frame's check, so each batch also
 //! raises the scene's tally by the amount it raises its own counter, and the tally equals the
 //! sum at every moment.
-use std::{cell::Cell, rc::Rc};
+use std::sync::Arc;
 
 /// One counter shared by every batch of a scene, which each batch raises with its own.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Tally(Rc<Cell<u64>>);
+pub(crate) struct Tally(Arc<crossbeam_utils::atomic::AtomicCell<u64>>);
 
 impl Tally {
     pub fn add(&self, amount: u64) {
-        self.0.set(self.0.get() + amount);
+        self.0.store(self.0.load() + amount);
     }
 
     pub fn get(&self) -> u64 {
-        self.0.get()
+        self.0.load()
     }
 }
 

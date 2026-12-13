@@ -5,7 +5,6 @@
 //! every receiver lies inside the slice, so only the slice's projection along the light is ever
 //! read. A caster whose light-space footprint misses that projection cannot darken a sampled
 //! texel, and caster selection skips it. The map matrix is unchanged, so edges do not swim.
-use std::cell::{Cell, RefCell};
 
 use glam::{Mat4, Vec2, Vec3};
 
@@ -262,8 +261,8 @@ fn convex_hull(mut points: Vec<Vec2>) -> Vec<Vec2> {
 /// The slice hull a cascade's selection culls against, for one map matrix.
 #[derive(Debug, Default)]
 pub(super) struct CascadeSlice {
-    current: RefCell<Option<([u32; 16], SliceHull)>>,
-    generation: Cell<u64>,
+    current: parking_lot::RwLock<Option<([u32; 16], SliceHull)>>,
+    generation: crossbeam_utils::atomic::AtomicCell<u64>,
 }
 
 impl CascadeSlice {
@@ -271,20 +270,20 @@ impl CascadeSlice {
     pub fn for_matrix(&self, matrix: Mat4) -> Option<(SliceHull, u64)> {
         let bits = matrix.to_cols_array().map(f32::to_bits);
         self.current
-            .borrow()
+            .read()
             .as_ref()
             .filter(|(stored, _)| *stored == bits)
-            .map(|(_, hull)| (hull.clone(), self.generation.get()))
+            .map(|(_, hull)| (hull.clone(), self.generation.load()))
     }
 
     /// The generation `for_matrix` returns with its hull, without copying the hull.
     pub fn generation_for(&self, matrix: Mat4) -> Option<u64> {
         let bits = matrix.to_cols_array().map(f32::to_bits);
         self.current
-            .borrow()
+            .read()
             .as_ref()
             .filter(|(stored, _)| *stored == bits)
-            .map(|_| self.generation.get())
+            .map(|_| self.generation.load())
     }
 }
 
@@ -295,7 +294,7 @@ pub(super) mod reference;
 thread_local! {
     /// Draws every caster in each cascade map, for comparison against slice culling. Refresh
     /// decisions still track the slices, so both paths retain and refresh the same maps.
-    pub(crate) static UNCULLED: Cell<bool> = const { Cell::new(false) };
+    pub(crate) static UNCULLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 impl SceneGpu {
@@ -313,7 +312,7 @@ impl SceneGpu {
     ) -> Option<SliceHull> {
         let slice = &self.views[index + 1].slice;
         let Some(required) = required else {
-            *slice.current.borrow_mut() = None;
+            *slice.current.write() = None;
             return None;
         };
         if let Some((stored, _)) = slice
@@ -323,9 +322,8 @@ impl SceneGpu {
             return Some(stored);
         }
         let hull = required.grown(slack);
-        *slice.current.borrow_mut() =
-            Some((matrix.to_cols_array().map(f32::to_bits), hull.clone()));
-        slice.generation.set(slice.generation.get() + 1);
+        *slice.current.write() = Some((matrix.to_cols_array().map(f32::to_bits), hull.clone()));
+        slice.generation.store(slice.generation.load() + 1);
         Some(hull)
     }
 }
@@ -535,8 +533,8 @@ mod tests {
         let slice = CascadeSlice::default();
         let matrix = Mat4::from_scale(Vec3::splat(0.5));
         assert_eq!(slice.generation_for(matrix), None);
-        *slice.current.borrow_mut() = Some((matrix.to_cols_array().map(f32::to_bits), square(0.5)));
-        slice.generation.set(7);
+        *slice.current.write() = Some((matrix.to_cols_array().map(f32::to_bits), square(0.5)));
+        slice.generation.store(7);
         for probe in [matrix, Mat4::IDENTITY] {
             assert_eq!(
                 slice.generation_for(probe),
@@ -591,15 +589,15 @@ mod tests {
             slice.generation_for(matrix)
         };
         assert_eq!(agree(&slice, matrix), None);
-        *slice.current.borrow_mut() = Some((matrix.to_cols_array().map(f32::to_bits), square(0.5)));
-        slice.generation.set(3);
+        *slice.current.write() = Some((matrix.to_cols_array().map(f32::to_bits), square(0.5)));
+        slice.generation.store(3);
         assert_eq!(agree(&slice, matrix), Some(3));
         assert_eq!(agree(&slice, other), None);
         // One bit of one element is a different matrix.
         let mut nudged = matrix.to_cols_array();
         nudged[12] = nudged[12].next_up();
         assert_eq!(agree(&slice, Mat4::from_cols_array(&nudged)), None);
-        slice.generation.set(4);
+        slice.generation.store(4);
         assert_eq!(agree(&slice, matrix), Some(4));
     }
 }

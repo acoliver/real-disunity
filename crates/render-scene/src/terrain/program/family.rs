@@ -2,8 +2,7 @@
 
 #[cfg(test)]
 mod test_hooks;
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use wgpu::Device;
@@ -18,13 +17,13 @@ use worldrunner_render_program::runtime::{ProgramRuntime, RuntimeStats};
 /// submission authority, and counts nothing against a budget: the resources it draws with are
 /// lent by the scene, which has its own accounting.
 #[derive(Clone, Default)]
-pub(crate) struct Family(Rc<FamilyState>);
+pub(crate) struct Family(Arc<FamilyState>);
 
 struct FamilyState {
     id: u64,
-    runtime: RefCell<Option<ProgramRuntime>>,
+    runtime: parking_lot::RwLock<Option<ProgramRuntime>>,
     /// The runtime of the objects, apart from the terrain's so that each counts what it builds.
-    objects: RefCell<Option<ProgramRuntime>>,
+    objects: parking_lot::RwLock<Option<ProgramRuntime>>,
 }
 
 static FAMILIES: AtomicU64 = AtomicU64::new(0);
@@ -33,8 +32,8 @@ impl Default for FamilyState {
     fn default() -> Self {
         Self {
             id: FAMILIES.fetch_add(1, Ordering::Relaxed),
-            runtime: RefCell::default(),
-            objects: RefCell::default(),
+            runtime: parking_lot::RwLock::default(),
+            objects: parking_lot::RwLock::default(),
         }
     }
 }
@@ -48,7 +47,7 @@ pub(crate) struct RuntimeTarget<'a> {
 
 /// A family that does not keep its runtime alive.
 #[derive(Clone, Debug)]
-pub(crate) struct WeakFamily(std::rc::Weak<FamilyState>);
+pub(crate) struct WeakFamily(std::sync::Weak<FamilyState>);
 
 impl WeakFamily {
     pub(crate) fn alive(&self) -> bool {
@@ -71,14 +70,14 @@ impl Family {
     }
 
     pub(crate) fn downgrade(&self) -> WeakFamily {
-        WeakFamily(Rc::downgrade(&self.0))
+        WeakFamily(Arc::downgrade(&self.0))
     }
 
     /// What the runtime has built so far.
     pub(crate) fn stats(&self) -> RuntimeStats {
         self.0
             .runtime
-            .borrow()
+            .read()
             .as_ref()
             .map_or_else(RuntimeStats::default, ProgramRuntime::stats)
     }
@@ -104,11 +103,11 @@ impl Family {
     }
 
     fn run<R>(
-        slot: &RefCell<Option<ProgramRuntime>>,
+        slot: &parking_lot::RwLock<Option<ProgramRuntime>>,
         RuntimeTarget { device, authority }: RuntimeTarget<'_>,
         build: impl FnOnce(&mut ProgramRuntime) -> R,
     ) -> R {
-        let mut runtime = slot.borrow_mut();
+        let mut runtime = slot.write();
         let runtime = runtime.get_or_insert_with(|| {
             ProgramRuntime::new(device.clone(), authority.clone(), AllocationBudget(0))
         });

@@ -83,6 +83,11 @@ fn a_transform_edit_and_a_text_edit_are_counted_by_kind() {
         "no base, so no feed rows to count"
     );
     assert!(first.world_ns > 0 && first.ui_orders_ns > 0 && first.compose_ns > 0);
+    assert!(
+        first.ui_refresh_ns > 0 && first.ui_assemble_ns > 0,
+        "the first prepare refreshed and assembled the UI: {first:?}"
+    );
+    assert!(first.ui_sync_ns + first.ui_refresh_ns + first.ui_assemble_ns <= first.ui_orders_ns);
 
     move_sprite(world);
     set_text(world, "AB");
@@ -114,6 +119,13 @@ fn a_text_only_edit_reports_ui_and_times_only_the_ui_parts() {
     assert_eq!(record.decision, UI);
     assert_eq!(feed_rows(&record), [0, 0, 0, 0, 0, 1]);
     assert!(record.ui_orders_ns > 0 && record.compose_ns > 0);
+    assert!(
+        record.ui_refresh_ns > 0 && record.ui_assemble_ns > 0,
+        "a UI-only rebuild splits its UI time too: {record:?}"
+    );
+    assert!(
+        record.ui_sync_ns + record.ui_refresh_ns + record.ui_assemble_ns <= record.ui_orders_ns
+    );
     assert_eq!(
         (record.world_ns, record.meshes_ns, record.lights_ns),
         (0, 0, 0),
@@ -139,9 +151,10 @@ fn an_untouched_world_reports_same_with_no_rows_and_no_extraction_time() {
             record.ui_orders_ns,
             record.meshes_ns,
             record.lights_ns,
-            record.compose_ns
+            record.compose_ns,
+            record.ui_sync_ns + record.ui_refresh_ns + record.ui_assemble_ns
         ),
-        (0, 0, 0, 0, 0)
+        (0, 0, 0, 0, 0, 0)
     );
     finish(world);
 }

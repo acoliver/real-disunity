@@ -102,7 +102,13 @@ impl PreparedFeature for ClearsFrame {
                 .stage_write(WriteKey::Resident(1), || {});
         }
     }
-    fn draw(&self, _context: &DrawContext, _pass: &mut wgpu::RenderPass<'_>) {}
+    fn draw(
+        &self,
+        _context: &DrawContext,
+        _pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        worldrunner_render_post::DrawRecord::none()
+    }
 }
 
 fn scratch() -> TargetDeclaration {

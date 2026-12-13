@@ -325,7 +325,7 @@ fn complete(
     texels: &[u8],
     row: usize,
 ) {
-    let mut store = resources.store.borrow_mut();
+    let mut store = resources.store.write();
     let slot = &mut store.work.windows[0].slots[slot];
     let SlotState::Queued(request) = std::mem::replace(&mut slot.state, SlotState::Taken) else {
         panic!("the slot holds a queued window");
@@ -360,7 +360,7 @@ fn slots_are_reused_and_answers_come_in_the_order_asked_with_their_frame() {
         .unwrap();
     let held = resources.runtime().live_bytes();
     let buffers = |resources: &GameResources| -> Vec<wgpu::Buffer> {
-        let store = resources.store.borrow();
+        let store = resources.store.read();
         store.work.windows[0]
             .slots
             .iter()

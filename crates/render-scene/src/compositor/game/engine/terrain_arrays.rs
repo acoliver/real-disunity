@@ -221,7 +221,7 @@ impl EngineConstants {
             .terrain
             .as_deref()
             .ok_or(TerrainMaterialArrayError::NoTerrain)?;
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state.write();
         let arrays = &mut state.terrain.arrays;
         let at = if let Some(at) = arrays
             .iter()

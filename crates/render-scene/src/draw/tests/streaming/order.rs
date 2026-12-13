@@ -57,7 +57,7 @@ fn settle(context: &GpuContext, gpu: &SceneGpu, delay: usize) -> Vec<usize> {
 fn keys(gpu: &SceneGpu) -> Vec<TerrainChunk> {
     streaming(gpu)
         .committed
-        .borrow()
+        .read()
         .iter()
         .map(|(key, _)| *key)
         .collect()

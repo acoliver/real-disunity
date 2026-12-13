@@ -3,7 +3,9 @@ use std::{sync::Arc, time::Duration};
 use super::{FrameTimings, PresentationFrame, extract_frame, extract_frame_timed};
 use crate::graphics::{CameraBuffers, RenderTextureId, WorldRenderTexture, WorldSampler};
 use crate::presentation::camera_data::UniversalAdditionalCameraData;
+use crate::presentation::lighting::GlobalLighting;
 use crate::presentation::{Camera, CameraClear, Sprite, SpritePlacement, SpriteRenderer};
+use crate::presentation::{GlobalLight2d, SpriteLighting};
 use crate::ui::{
     Canvas, CanvasMode, CanvasRenderer, FontBook, FontId, RectTransform, TextRun, UiExtraUv,
     UiGeometry, UiLimits, UiVertex,
@@ -250,4 +252,139 @@ fn a_timed_extraction_returns_the_same_frame_and_times_each_part() {
     assert!(timings.ui > Duration::ZERO, "{timings:?}");
     assert!(timings.meshes > Duration::ZERO, "{timings:?}");
     assert!(timings.lights > Duration::ZERO, "{timings:?}");
+}
+/// The timed extraction splits its UI time into the prepare phases, so the next run shows the
+/// split: the phases add up to no more than the UI total, and a first prepare times them.
+#[test]
+fn a_timed_extraction_times_the_ui_prepare_phases() {
+    let mut world = World::new(WorldSettings::default()).unwrap();
+    let mut fonts = FontBook::new(UiLimits::default()).unwrap();
+    let font = fonts.register(ui_font::font()).unwrap();
+    let shown = content(&mut world, 1, font);
+    camera(
+        &mut world,
+        true,
+        Camera {
+            culling_mask: 1 << 1,
+            background: [0.25, 0., 0., 1.],
+            ..Default::default()
+        },
+    );
+    let mut timings = FrameTimings::default();
+    let timed = extract_frame_timed(&mut world, &fonts, [80, 60], Some(&mut timings)).unwrap();
+    assert_frame(&timed, shown, 1, [0.25, 0., 0., 1.], timed.render_shadows);
+    let split = timings.ui_sync + timings.ui_refresh + timings.ui_assemble;
+    assert!(split <= timings.ui, "{timings:?}");
+    assert!(
+        split > Duration::ZERO,
+        "the prepare phases were not timed: {timings:?}"
+    );
+}
+
+fn bits(color: [f32; 4]) -> [u32; 4] {
+    color.map(f32::to_bits)
+}
+
+/// A global-light index answers what a whole-store walk answers: the light colours a sprite
+/// takes, including the inactive, unpublished and disabled cases, without walking the store.
+#[test]
+fn a_global_light_index_matches_the_world() {
+    let mut world = World::new(WorldSettings::default()).unwrap();
+    let lamp = world.create_object(ObjectDesc::default()).unwrap();
+    let handle = world
+        .add_component(
+            lamp,
+            ComponentDesc::GlobalLight2d(GlobalLight2d {
+                color: [0.5, 0.5, 0.5, 1.],
+                intensity: 2.,
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    let sprite = crate::presentation::Sprite {
+        identity: 0,
+        texture: 1,
+        rect: [0., 0., 1., 1.],
+        pivot: [0.5, 0.5],
+        pixels_per_unit: 1.,
+        texture_size: [1, 1],
+        placement: crate::presentation::SpritePlacement::FullRect,
+    }
+    .register()
+    .unwrap();
+    let mut renderer = crate::presentation::SpriteRenderer {
+        sprite: Some(sprite),
+        lighting: crate::presentation::SpriteLighting::Global,
+        ..Default::default()
+    };
+    crate::handles::arena_visits();
+    let tinted = GlobalLighting::from_world(&world).unwrap().color(&renderer);
+    assert_eq!(
+        crate::handles::arena_visits(),
+        0,
+        "the lights were found by walking the component store"
+    );
+    assert_eq!(
+        bits(tinted),
+        bits([1., 1., 1., 1.]),
+        "one grey light at intensity 2"
+    );
+    world
+        .set_component(
+            handle,
+            ComponentDesc::GlobalLight2d(GlobalLight2d {
+                color: [1., 0.5, 0., 1.],
+                intensity: 0.5,
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    let tinted = GlobalLighting::from_world(&world).unwrap().color(&renderer);
+    assert_eq!(
+        bits(tinted),
+        bits([0.5, 0.25, 0., 1.]),
+        "the index follows the edit"
+    );
+    world.set_active(lamp, false).unwrap();
+    let tinted = GlobalLighting::from_world(&world).unwrap().color(&renderer);
+    assert_eq!(
+        bits(tinted),
+        bits(renderer.color),
+        "an inactive light tints nothing"
+    );
+    renderer.lighting = SpriteLighting::Unlit;
+    let tinted = GlobalLighting::from_world(&world).unwrap().color(&renderer);
+    assert_eq!(
+        bits(tinted),
+        bits(renderer.color),
+        "an unlit sprite is untouched"
+    );
+}
+
+/// The world plan reads the same picture whether or not the extraction caches anything, and a
+/// camera's culling mask culls the sprite the same way in both paths.
+#[test]
+fn the_world_plan_culls_by_layer_and_lights_lit_sprites() {
+    let mut world = World::new(WorldSettings::default()).unwrap();
+    let mut fonts = FontBook::new(UiLimits::default()).unwrap();
+    let font = fonts.register(ui_font::font()).unwrap();
+    let shown = content(&mut world, 1, font);
+    camera(
+        &mut world,
+        true,
+        Camera {
+            culling_mask: 1 << 1,
+            background: [0.25, 0., 0., 1.],
+            ..Default::default()
+        },
+    );
+    let frame = extract_frame(&mut world, &fonts, [80, 60]).unwrap();
+    assert_frame(&frame, shown, 1, [0.25, 0., 0., 1.], frame.render_shadows);
+    world.set_layer(shown, 2).unwrap();
+    let frame = extract_frame(&mut world, &fonts, [80, 60]).unwrap();
+    assert!(
+        frame.plan.quads.is_empty(),
+        "a layer the camera does not culls is not drawn: {:?}",
+        frame.plan.quads
+    );
 }

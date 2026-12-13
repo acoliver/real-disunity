@@ -8,7 +8,6 @@
 //! passed at. A view that selects only remembered keys finds the state up to date without
 //! checking any of them again, and a view that selects some other batch as well checks only that
 //! batch.
-use std::cell::RefCell;
 
 use super::Halves;
 use crate::instances::BatchKey;
@@ -26,15 +25,21 @@ struct Checked {
 ///
 /// A copy of a state keeps what it remembers: the copy is made to add ranges or to give a batch
 /// a new range, and a batch whose range moved is forgotten with [`Verified::forget`].
-#[derive(Clone, Debug, Default)]
-pub(super) struct Verified(RefCell<Option<Checked>>);
+#[derive(Debug, Default)]
+pub(super) struct Verified(parking_lot::RwLock<Option<Checked>>);
+
+impl Clone for Verified {
+    fn clone(&self) -> Self {
+        Self(parking_lot::RwLock::new(self.0.read().clone()))
+    }
+}
 
 impl Verified {
     /// The keys of `keys`, which the caller lists in ascending order, that did not hold their
     /// content at `content` with `halves`: all of them unless the figures match. A list in
     /// another order reports keys that are remembered, which is only a recheck.
     pub fn missing(&self, content: u64, halves: Halves, keys: &[BatchKey]) -> Vec<BatchKey> {
-        let checked = self.0.borrow();
+        let checked = self.0.read();
         let Some(checked) = checked
             .as_ref()
             .filter(|checked| checked.content == content && checked.halves == halves)
@@ -54,7 +59,7 @@ impl Verified {
     /// Remembers that every key in `keys` held its content at `content` with `halves`, in
     /// addition to the keys already remembered for the same figures.
     pub fn remember(&self, content: u64, halves: Halves, keys: &[BatchKey]) {
-        let mut slot = self.0.borrow_mut();
+        let mut slot = self.0.write();
         let mut all: Vec<BatchKey> = match slot.take() {
             Some(checked) if checked.content == content && checked.halves == halves => checked.keys,
             _ => Vec::new(),
@@ -73,7 +78,7 @@ impl Verified {
 
     /// Stops remembering `key`, whose range no longer holds what it held.
     pub fn forget(&self, key: BatchKey) {
-        let mut slot = self.0.borrow_mut();
+        let mut slot = self.0.write();
         if let Some(checked) = slot.as_mut()
             && let Ok(index) = checked.keys.binary_search(&key)
         {

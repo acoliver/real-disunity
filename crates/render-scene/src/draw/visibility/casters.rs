@@ -1,6 +1,5 @@
 //! Shadow caster bounds, and the depth fit that extends a cascade toward the light over its
 //! casters.
-use std::cell::Ref;
 use std::collections::BinaryHeap;
 
 use glam::{Mat4, Vec3};
@@ -146,7 +145,7 @@ impl<'a> CasterScan<'a> {
                     };
                     Some(Casters {
                         placements: batch.slots(),
-                        bounds: batch.bounds.borrow(),
+                        bounds: batch.bounds.read(),
                         filtered,
                     })
                 })
@@ -190,7 +189,7 @@ fn collect_roots(casters: &[Casters<'_>], roots: &mut Vec<Root>) -> Option<Bound
 /// One batch's placements and refreshed bounds.
 struct Casters<'a> {
     placements: &'a [Option<(SceneObject, bool)>],
-    bounds: Ref<'a, SlotBounds>,
+    bounds: parking_lot::RwLockReadGuard<'a, SlotBounds>,
     filtered: Option<FilteredBounds<'a>>,
 }
 
@@ -355,7 +354,6 @@ pub(super) fn caster_near(bounds: Bounds, receiver: Mat4) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
     use worldrunner_render_plan::{MaterialHandle, MeshHandle, SceneTransform};
 
     /// One batch whose casters have exactly `boxes` as bounds.
@@ -376,18 +374,21 @@ mod tests {
         );
         (
             vec![Some((object, true)); boxes.len()],
-            RefCell::new(bounds),
+            parking_lot::RwLock::new(bounds),
         )
     }
 
-    type TestBatch = (Vec<Option<(SceneObject, bool)>>, RefCell<SlotBounds>);
+    type TestBatch = (
+        Vec<Option<(SceneObject, bool)>>,
+        parking_lot::RwLock<SlotBounds>,
+    );
 
     fn casters_of<'a>(batches: &[&'a TestBatch]) -> Vec<Casters<'a>> {
         batches
             .iter()
             .map(|&(placements, bounds)| Casters {
                 placements,
-                bounds: bounds.borrow(),
+                bounds: bounds.read(),
                 filtered: None,
             })
             .collect()

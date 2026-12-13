@@ -57,7 +57,7 @@ fn current(selection: &MeshSelection, instances: &Instances) -> bool {
 
 fn stored_reliefs(instances: &Instances) -> Vec<u32> {
     let batch = instances.batches.values().next().unwrap();
-    batch.bounds.borrow().reliefs().to_vec()
+    batch.bounds.read().reliefs().to_vec()
 }
 
 /// The distinct relief bits the batch's materials make, in material order.
@@ -111,7 +111,7 @@ fn a_changed_relief_scale_refills_the_boxes_to_match_the_reference() {
 
     let placed = transform([0; 3]);
     let batch = instances.batches.values().next().unwrap();
-    let cached = batch.bounds.borrow();
+    let cached = batch.bounds.read();
     assert_eq!(
         cached.reliefs(),
         [0.0_f32, 0.5, 2.0].map(f32::to_bits).as_slice()
@@ -181,7 +181,7 @@ fn a_changed_fade_reference_refills_the_inputs() {
     warm(&selection, &mut instances);
     let references = |instances: &Instances| {
         let batch = instances.batches.values().next().unwrap();
-        batch.bounds.borrow().inputs(0).references.to_vec()
+        batch.bounds.read().inputs(0).references.to_vec()
     };
     assert_eq!(references(&instances).len(), 1);
     assert!(current(&selection, &instances));

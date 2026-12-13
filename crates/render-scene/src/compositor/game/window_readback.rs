@@ -507,7 +507,7 @@ impl GameResources {
                 state: SlotState::Free,
             })
             .collect();
-        let mut store = self.store.borrow_mut();
+        let mut store = self.store.write();
         let windows = &mut store.work.windows;
         windows.push(WindowRing {
             target,
@@ -543,7 +543,7 @@ impl GameResources {
         request: &GameWindowRequest,
     ) -> Result<(), GameResourceError> {
         let index = self.slot(ring.store, ring.index, GameWindowReadback::KIND)?;
-        let mut store = self.store.borrow_mut();
+        let mut store = self.store.write();
         let work = &mut store.work;
         let window = work
             .windows
@@ -588,7 +588,7 @@ impl GameResources {
         ring: GameWindowReadback,
     ) -> Result<Option<GameWindowRead>, GameResourceError> {
         let index = self.slot(ring.store, ring.index, GameWindowReadback::KIND)?;
-        let mut store = self.store.borrow_mut();
+        let mut store = self.store.write();
         let window = store
             .work
             .windows
@@ -611,7 +611,7 @@ impl GameResources {
         ring: u32,
         slot: u32,
     ) -> Work {
-        let mut store = self.store.borrow_mut();
+        let mut store = self.store.write();
         store.work.windows[ring as usize].record(encoder, frame, slot as usize);
         Work::Window { ring, slot }
     }

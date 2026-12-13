@@ -20,7 +20,7 @@ pub(super) struct Capture {
     #[cfg(feature = "test-support")]
     recorded: Option<(
         worldrunner_render_gpu::submission::Publications,
-        std::rc::Rc<std::cell::Cell<u64>>,
+        std::sync::Arc<std::sync::atomic::AtomicU64>,
     )>,
     viewport: Viewport,
     format: wgpu::TextureFormat,
@@ -104,15 +104,18 @@ impl Capture {
     }
     #[cfg(feature = "test-support")]
     fn record_composed_copy(&mut self, encoder: &wgpu::CommandEncoder) {
-        use std::{cell::Cell, rc::Rc};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicU64, Ordering},
+        };
         use worldrunner_render_gpu::submission::Publications;
         self.recorded = None;
         if crate::entry_observation::observing()
             && let Ok(mut frame) = Publications::for_encoder(encoder)
         {
-            let serial = Rc::new(Cell::new(0));
+            let serial = Arc::new(AtomicU64::new(0));
             let (authority, stamp) = (frame.authority().clone(), serial.clone());
-            frame.stage(move || stamp.set(authority.submitted_serial()));
+            frame.stage(move || stamp.store(authority.submitted_serial(), Ordering::Release));
             self.recorded = Some((frame, serial));
         }
     }
@@ -124,7 +127,7 @@ impl Capture {
         if let Some((frame, serial)) = &self.recorded {
             crate::entry_observation::composed_capture(crate::entry_observation::ComposedCapture {
                 frame: frame.clone(),
-                serial: serial.get(),
+                serial: serial.load(std::sync::atomic::Ordering::Acquire),
                 ticket: ticket.clone(),
             });
         }

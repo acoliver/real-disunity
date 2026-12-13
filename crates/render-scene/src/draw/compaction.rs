@@ -20,8 +20,7 @@
 //!
 //! The view buffers, the mirror and the run lists count as instance bytes in the scene's memory
 //! census, like the batch buffers they gather from.
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use wgpu::Buffer;
 use worldrunner_render_gpu::census::MemoryCensus;
@@ -69,7 +68,7 @@ pub(super) struct Key {
 
 /// A view buffer; the committed and in-transaction states share it, and it stays counted until
 /// the last of them drops.
-type ViewBuffer = Rc<Tracked<Buffer>>;
+type ViewBuffer = Arc<Tracked<Buffer>>;
 
 #[derive(Clone, Debug)]
 struct Buffers {
@@ -109,7 +108,7 @@ impl Buffers {
             "view instance buffer of {capacity} bytes exceeds the device's storage binding limit"
         );
         let create = |label, size| {
-            Rc::new(census.create_buffer(
+            Arc::new(census.create_buffer(
                 device,
                 ResourceClass::Instance,
                 &wgpu::BufferDescriptor {
@@ -145,7 +144,7 @@ pub(super) struct Resident {
     key: Option<Key>,
     buffers: Option<Buffers>,
     /// Ranges of the view buffer, one per (batch, LOD) in batch and LOD order.
-    pub groups: Rc<[SelectedRange]>,
+    pub groups: Arc<[SelectedRange]>,
 }
 
 #[derive(Debug)]
@@ -157,11 +156,11 @@ struct Prepared {
 /// Committed and in-transaction compaction of one view, like terrain streaming's residents.
 #[derive(Debug, Default)]
 pub(super) struct Compaction {
-    pub committed: Rc<RefCell<Resident>>,
-    drawing: RefCell<Option<Prepared>>,
-    scratch: RefCell<gather::Scratch>,
+    pub committed: Arc<parking_lot::RwLock<Resident>>,
+    drawing: parking_lot::RwLock<Option<Prepared>>,
+    scratch: parking_lot::RwLock<gather::Scratch>,
     /// The plan and run lists of the view's last gather, built again by each one.
-    workspace: RefCell<Workspace>,
+    workspace: parking_lot::RwLock<Workspace>,
     #[cfg(test)]
     pub observed: Observed,
 }
@@ -171,18 +170,18 @@ impl Compaction {
     /// otherwise the committed state.
     fn state_in(&self, transaction: Option<&Publications>) -> Resident {
         self.drawing
-            .borrow()
+            .read()
             .as_ref()
             .filter(|prepared| transaction.is_some_and(|t| t.same_transaction(&prepared.owner)))
             .map_or_else(
-                || self.committed.borrow().clone(),
+                || self.committed.read().clone(),
                 |prepared| prepared.resident.clone(),
             )
     }
 
     fn usable(&self, key: Key) -> Option<Resident> {
         #[cfg(test)]
-        if self.observed.ranged_only.get() {
+        if self.observed.ranged_only.load() {
             return None;
         }
         let resident = self.state_in(Publications::current().as_ref());
@@ -257,7 +256,7 @@ impl SceneGpu {
             return;
         }
         let selection = self.select_objects(cascade, frame);
-        let mut work = compaction.workspace.borrow_mut();
+        let mut work = compaction.workspace.write();
         if !work.arrange(&selection.ranges) || !self.gather_sources(work.keys(), key.previous) {
             return;
         }
@@ -278,7 +277,7 @@ impl SceneGpu {
             compaction
                 .observed
                 .staged
-                .set(compaction.observed.staged.get() + work.plan().copies.len());
+                .store(compaction.observed.staged.load() + work.plan().copies.len());
             Some(buffers)
         } else {
             return;
@@ -288,13 +287,13 @@ impl SceneGpu {
             buffers,
             groups: work.plan().groups.as_slice().into(),
         };
-        *compaction.drawing.borrow_mut() = Some(Prepared {
+        *compaction.drawing.write() = Some(Prepared {
             owner,
             resident: resident.clone(),
         });
         let committed = compaction.committed.clone();
         crate::compositor::publication::stage(context, &committed.clone(), move || {
-            *committed.borrow_mut() = resident;
+            *committed.write() = resident;
         });
     }
 
@@ -312,7 +311,7 @@ impl SceneGpu {
             #[cfg(test)]
             self.gather
                 .source_checks
-                .set(self.gather.source_checks.get() + 1);
+                .store(self.gather.source_checks.load() + 1);
             batches
                 .get(key)
                 .is_some_and(|batch| batch.is_flushed(previous))
@@ -395,7 +394,7 @@ impl SceneGpu {
         compaction
             .observed
             .compacted_draws
-            .set(compaction.observed.compacted_draws.get() + 1);
+            .store(compaction.observed.compacted_draws.load() + 1);
         let mut drawn = ObjectDraws::new(ObjectRecording::Compacted);
         let Some(buffers) = resident
             .buffers

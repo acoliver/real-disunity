@@ -142,7 +142,7 @@ pub(super) fn is_current(
     batch: &InstanceBatch,
 ) -> bool {
     let materials = || drawn_materials(mesh, material);
-    batch.bounds.borrow().is_current(
+    batch.bounds.read().is_current(
         materials().map(|m| relief_bits(instances, m)),
         mesh.levels(),
         materials().filter_map(|m| measured_reference(instances, m)),
@@ -169,7 +169,7 @@ pub(super) fn refresh(
         return;
     }
     let shape = BatchShape::new(mesh, instances, material);
-    batch.bounds.borrow_mut().refresh(
+    batch.bounds.write().refresh(
         shape.reliefs(),
         &shape.levels,
         batch

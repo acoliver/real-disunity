@@ -1,11 +1,10 @@
-use std::cell::RefCell;
 #[cfg(test)]
 use std::marker::PhantomData;
 #[cfg(test)]
-use std::rc::Rc;
+use std::sync::Arc;
 
 thread_local! {
-    static ACTIVE: RefCell<Option<Vec<IndexedCommand>>> = const { RefCell::new(None) };
+    static ACTIVE: std::cell::RefCell<Option<Vec<IndexedCommand>>> = const { std::cell::RefCell::new(None) };
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,7 +17,7 @@ pub struct IndexedCommand {
 
 #[cfg(test)]
 pub(crate) struct Scope {
-    _not_send: PhantomData<Rc<()>>,
+    _not_send: PhantomData<Arc<()>>,
 }
 
 #[cfg(test)]

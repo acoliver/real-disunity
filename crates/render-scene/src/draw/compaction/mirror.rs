@@ -18,7 +18,7 @@
 //! Its buffers count as instance bytes in the scene's memory census until the last state that
 //! holds them (committed or in a transaction) drops.
 use std::collections::BTreeMap;
-use std::{cell::RefCell, rc::Rc};
+use std::sync::Arc;
 
 use wgpu::Buffer;
 use worldrunner_render_gpu::census::{ResourceClass, Tracked};
@@ -146,10 +146,10 @@ pub(super) struct Halves {
 /// once a gather needed skin descriptors.
 #[derive(Clone, Debug)]
 pub(super) struct Buffers {
-    pub current: Rc<Tracked<Buffer>>,
-    pub previous: Option<Rc<Tracked<Buffer>>>,
+    pub current: Arc<Tracked<Buffer>>,
+    pub previous: Option<Arc<Tracked<Buffer>>>,
     /// One 16-byte descriptor per record, at the record's index.
-    pub skin: Option<Rc<Tracked<Buffer>>>,
+    pub skin: Option<Arc<Tracked<Buffer>>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -183,14 +183,14 @@ impl State {
 /// never edited, once it is committed or staged for publication.
 #[derive(Debug, Default)]
 pub(super) struct Mirror {
-    pub committed: Rc<RefCell<Rc<State>>>,
-    drawing: RefCell<Option<(Publications, Rc<State>)>>,
+    pub committed: Arc<parking_lot::RwLock<Arc<State>>>,
+    drawing: parking_lot::RwLock<Option<(Publications, Arc<State>)>>,
     /// How many times `prepare` checked batch ranges one by one.
     #[cfg(test)]
-    scans: std::cell::Cell<usize>,
+    scans: crossbeam_utils::atomic::AtomicCell<usize>,
     /// How many batch ranges those checks started from: the keys the state was not known to hold.
     #[cfg(test)]
-    checked: std::cell::Cell<usize>,
+    checked: crossbeam_utils::atomic::AtomicCell<usize>,
 }
 
 /// Records a batch's buffer can hold.
@@ -199,14 +199,14 @@ fn reserved(buffer: &Buffer) -> u32 {
 }
 
 impl Mirror {
-    fn state_in(&self, transaction: &Publications) -> Rc<State> {
+    fn state_in(&self, transaction: &Publications) -> Arc<State> {
         self.drawing
-            .borrow()
+            .read()
             .as_ref()
             .filter(|(owner, _)| owner.same_transaction(transaction))
             .map_or_else(
-                || Rc::clone(&self.committed.borrow()),
-                |(_, state)| Rc::clone(state),
+                || Arc::clone(&self.committed.read()),
+                |(_, state)| Arc::clone(state),
             )
     }
 
@@ -224,7 +224,7 @@ impl Mirror {
         keys: &[BatchKey],
         halves: Halves,
         generation: u64,
-    ) -> Rc<State> {
+    ) -> Arc<State> {
         debug_assert_eq!(generation, instances.content_generation());
         let owner = context.publications();
         let found = self.state_in(&owner);
@@ -234,8 +234,8 @@ impl Mirror {
         } else {
             #[cfg(test)]
             {
-                self.scans.set(self.scans.get() + 1);
-                self.checked.set(self.checked.get() + unremembered.len());
+                self.scans.store(self.scans.load() + 1);
+                self.checked.store(self.checked.load() + unremembered.len());
             }
             Self::brought_up_to_date(
                 context,
@@ -247,11 +247,11 @@ impl Mirror {
                 generation,
             )
         };
-        *self.drawing.borrow_mut() = Some((owner, Rc::clone(&state)));
+        *self.drawing.write() = Some((owner, Arc::clone(&state)));
         let committed = self.committed.clone();
-        let published = Rc::clone(&state);
+        let published = Arc::clone(&state);
         crate::compositor::publication::stage(context, &committed.clone(), move || {
-            *committed.borrow_mut() = published;
+            *committed.write() = published;
         });
         state
     }
@@ -260,13 +260,13 @@ impl Mirror {
     /// the keys `found` was not known to hold; a relayout leaves it holding none of them.
     fn brought_up_to_date(
         context: &mut PrepareContext<'_>,
-        found: Rc<State>,
+        found: Arc<State>,
         instances: &Instances,
         keys: &[BatchKey],
         unremembered: &[BatchKey],
         halves: Halves,
         generation: u64,
-    ) -> Rc<State> {
+    ) -> Arc<State> {
         let mut state = Self::laid_out(
             context.device(),
             found,
@@ -290,7 +290,7 @@ impl Mirror {
         for (key, batch, wanted) in outdated {
             // The state is shared with the committed one and with earlier publications, so
             // the first edit of a transaction copies it.
-            let editable = Rc::make_mut(&mut state);
+            let editable = Arc::make_mut(&mut state);
             Self::refresh(context, editable, key, batch, wanted);
         }
         state.verified.remember(generation, halves, &unchecked);
@@ -301,12 +301,12 @@ impl Mirror {
     /// or, when the mirror is full or lacks a half, a packed relayout in new buffers.
     fn laid_out(
         device: &wgpu::Device,
-        state: Rc<State>,
+        state: Arc<State>,
         instances: &Instances,
         keys: &[BatchKey],
         unremembered: &[BatchKey],
         halves: Halves,
-    ) -> Rc<State> {
+    ) -> Arc<State> {
         let batches = &instances.batches;
         let halves_exist = state.buffers.as_ref().is_some_and(|buffers| {
             (!halves.previous || buffers.previous.is_some())
@@ -339,10 +339,10 @@ impl Mirror {
             .sum();
         let room = u64::from(state.layout.capacity - state.layout.end);
         if !halves_exist || needed > room {
-            return Rc::new(Self::allocate(device, &state, instances, keys, halves));
+            return Arc::new(Self::allocate(device, &state, instances, keys, halves));
         }
         let mut state = state;
-        let editable = Rc::make_mut(&mut state);
+        let editable = Arc::make_mut(&mut state);
         for (key, records) in outgrown {
             // A batch that moved to the end holds nothing at its new range yet.
             if editable.layout.extents.contains_key(&key) {
@@ -382,7 +382,7 @@ impl Mirror {
             "gather mirror of {bytes} bytes exceeds the device's storage buffer limits"
         );
         let create = |label, size| {
-            Rc::new(instances.census.create_buffer(
+            Arc::new(instances.census.create_buffer(
                 device,
                 ResourceClass::Instance,
                 &wgpu::BufferDescriptor {

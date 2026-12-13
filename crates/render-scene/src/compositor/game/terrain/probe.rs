@@ -2,8 +2,6 @@
 use super::{FrameTerrainError, FrameTerrainHandle};
 use crate::compositor::{FrameRenderer, GameBuild, GameFeatureFactory, GamePasses};
 use crate::draw::TerrainChunkDraw;
-use std::cell::RefCell;
-use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::submission::Publications;
 use worldrunner_render_post::{
@@ -15,16 +13,18 @@ use worldrunner_render_post::{
 #[derive(Debug)]
 pub(crate) struct Published {
     pub(crate) owner: Publications,
-    pub(crate) lent: Result<Option<Rc<[TerrainChunkDraw]>>, FrameTerrainError>,
+    pub(crate) lent: Result<Option<Arc<[TerrainChunkDraw]>>, FrameTerrainError>,
 }
 
 thread_local! {
-    static PUBLISHED: RefCell<Vec<Published>> = const { RefCell::new(Vec::new()) };
+    static PUBLISHED: std::cell::RefCell<Vec<Published>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// Records `lent` as the publication of the frame in scope. The handle calls it only while it
 /// publishes, which it does only inside a frame.
-pub(super) fn record_publication(lent: &Result<Option<Rc<[TerrainChunkDraw]>>, FrameTerrainError>) {
+pub(super) fn record_publication(
+    lent: &Result<Option<Arc<[TerrainChunkDraw]>>, FrameTerrainError>,
+) {
     let owner = Publications::current().expect("the terrain is published only inside a frame");
     PUBLISHED.with(|log| {
         log.borrow_mut().push(Published {
@@ -111,6 +111,7 @@ impl FrameFeature for ProbeFeature {
     }
 }
 
+const _: () = worldrunner_render_post::assert_send_sync::<ProbeFeature>();
 impl PreparedFeature for ProbeFeature {
     fn prepare(&mut self, _context: &mut PrepareContext<'_>) -> Result<(), FrameError> {
         let answer = self
@@ -121,5 +122,11 @@ impl PreparedFeature for ProbeFeature {
         Ok(())
     }
 
-    fn draw(&self, _context: &DrawContext, _pass: &mut wgpu::RenderPass<'_>) {}
+    fn draw(
+        &self,
+        _context: &DrawContext,
+        _pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        worldrunner_render_post::DrawRecord::none()
+    }
 }

@@ -49,7 +49,7 @@ impl FrameRenderer {
     /// Whether the allocated snapshot banks are written: a reader above, or a caller feature that
     /// asked for a snapshot in a frame this renderer has already planned.
     pub(super) fn snapshots_written(&self) -> bool {
-        self.snapshot_readers() || self.snapshot_ready.borrow().iter().any(|ready| ready.any())
+        self.snapshot_readers() || self.snapshot_ready.read().iter().any(|ready| ready.any())
     }
 
     /// Submitted per-sample water receivers: view normal and water flag (alpha),
@@ -60,7 +60,7 @@ impl FrameRenderer {
         &self,
     ) -> Option<(wgpu::TextureView, wgpu::TextureView, wgpu::TextureView)> {
         self.stock_water()
-            .filter(|_| self.snapshot_ready.borrow()[self.frame_slot].final_depth)
+            .filter(|_| self.snapshot_ready.read()[self.frame_slot].final_depth)
             .map(|water| {
                 let [normal, material, specular] = &water.receivers[self.frame_slot];
                 (

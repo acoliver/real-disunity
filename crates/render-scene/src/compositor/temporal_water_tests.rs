@@ -101,10 +101,15 @@ impl PreparedFeature for SceneDraw<'_> {
         Ok(())
     }
     fn commit(&mut self, _: &mut PrepareContext<'_>) {}
-    fn draw(&self, _: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        _: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         pass.set_pipeline(&self.scene.pipeline);
         pass.set_bind_group(0, &self.group, &[]);
         pass.draw(0..15, 0..1);
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 

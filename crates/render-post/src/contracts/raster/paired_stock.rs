@@ -30,7 +30,8 @@ impl<'a> OpenedRaster<'a> {
 #[cfg(feature = "test-support")]
 pub struct StockEncoderWitness {
     publications: worldrunner_render_gpu::submission::Publications,
-    encoder_slot: *const (),
+    /// The address of the encoder, as an identity only.
+    encoder_slot: usize,
 }
 
 #[cfg(feature = "test-support")]
@@ -40,7 +41,7 @@ impl StockEncoderWitness {
     ) -> Result<Self, worldrunner_render_gpu::submission::TransactionError> {
         Ok(Self {
             publications: worldrunner_render_gpu::submission::Publications::for_encoder(encoder)?,
-            encoder_slot: std::ptr::from_ref(encoder).cast(),
+            encoder_slot: std::ptr::from_ref(encoder).addr(),
         })
     }
 
@@ -87,8 +88,8 @@ impl<'draw, 'opened, 'pass> StockDraw<'draw, 'opened, 'pass> {
         self,
         feature: &F,
         context: &crate::DrawContext,
-    ) {
-        feature.draw(context, self.pass);
+    ) -> crate::DrawRecord {
+        feature.draw(context, self.pass)
     }
 
     pub(crate) fn pass_mut(&mut self) -> &mut wgpu::RenderPass<'pass> {

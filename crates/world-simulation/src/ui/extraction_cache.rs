@@ -1,6 +1,7 @@
 //! The canvas order cache also owns default-layout presentation fragments.
 mod inputs;
 mod output;
+mod patch;
 
 use super::contribution::clip::ClipContext;
 use super::contribution::{ExtractionRows, UiRenderPlan};
@@ -13,6 +14,7 @@ use crate::presentation_revisions::{
 use crate::{ComponentHandle, ObjectHandle, World, WorldError};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 pub(crate) const ROWS: u8 = 1;
 pub(crate) const LAYOUT: u8 = ROWS | 2;
@@ -34,6 +36,9 @@ pub struct PreparedUi {
 pub(crate) struct CanvasOrders {
     partitions: BTreeMap<ObjectHandle, Partition>,
     dirty: BTreeMap<ObjectHandle, u8>,
+    /// Leaf objects whose rows alone are stale, per partition; a partition with flags in
+    /// `dirty` rebuilds them anyway.
+    dirty_objects: BTreeMap<ObjectHandle, BTreeSet<ObjectHandle>>,
     discover: BTreeSet<ObjectHandle>,
     ancestors: Reverse<ObjectHandle>,
     cameras: Reverse<ComponentHandle>,
@@ -66,31 +71,59 @@ struct Dependencies {
     cameras: BTreeSet<ComponentHandle>,
 }
 
+/// The time one prepare spends in each phase, for the profile record.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PrepareTimes {
+    pub(crate) sync: Duration,
+    pub(crate) refresh: Duration,
+    pub(crate) assemble: Duration,
+}
+
+/// Runs `work` and adds its time to the slot `phase` picks when times are kept, so an unprofiled
+/// prepare reads no clock.
+fn timed<T>(
+    times: &mut Option<&mut PrepareTimes>,
+    phase: fn(&mut PrepareTimes) -> &mut Duration,
+    work: impl FnOnce() -> T,
+) -> T {
+    let Some(times) = times.as_deref_mut() else {
+        return work();
+    };
+    let started = Instant::now();
+    let result = work();
+    *phase(times) += started.elapsed();
+    result
+}
+
 impl CanvasOrders {
     pub(crate) fn prepare(
         &mut self,
         world: &World,
+        mut times: Option<&mut PrepareTimes>,
         fonts: &FontBook,
         viewport: [u32; 2],
         camera: Option<&Camera>,
     ) -> Result<Arc<PreparedUi>, WorldError> {
         super::layout::check_viewport(viewport.into())?;
-        self.sync_changes(world);
+        timed(&mut times, |t| &mut t.sync, || self.sync_changes(world));
         self.discover(world)?;
         self.note_frame_inputs(fonts, viewport, camera);
         if self.dirty.is_empty()
+            && self.dirty_objects.is_empty()
             && let Some(snapshot) = &self.snapshot
         {
             return Ok(snapshot.clone());
         }
         self.snapshot = None;
-        for root in self.dirty.keys().copied().collect::<Vec<_>>() {
-            self.refresh(world, fonts, viewport, camera, root)?;
-        }
-        let snapshot = Arc::new(output::assemble(
-            &self.partitions,
-            viewport,
-            fonts.limits(),
+        timed(
+            &mut times,
+            |t| &mut t.refresh,
+            || self.refresh_dirty(world, fonts, viewport, camera),
+        )?;
+        let snapshot = Arc::new(timed(
+            &mut times,
+            |t| &mut t.assemble,
+            || output::assemble(&self.partitions, viewport, fonts.limits()),
         )?);
         self.snapshot = Some(snapshot.clone());
         Ok(snapshot)
@@ -116,19 +149,23 @@ impl CanvasOrders {
                         PresentationKind::Render if change.deleted => CONTEXT,
                         PresentationKind::Render => GROUPS | ROWS | CLIPS,
                     };
+                    let patch_root = (change.kind == PresentationKind::Render && !change.deleted)
+                        .then(|| self.patchable_root(world, change.object))
+                        .flatten();
                     let old_roots = self
                         .ancestors
                         .get(&change.object)
                         .cloned()
                         .unwrap_or_default();
                     for root in old_roots {
-                        self.mark(root, flags);
+                        self.mark_render(root, flags, change.object, patch_root);
                     }
                     if !world.object_alive(change.object) {
                         self.partitions.remove(&change.object);
                         self.dirty.remove(&change.object);
+                        self.dirty_objects.remove(&change.object);
                     } else if let Some(root) = world.ui_partition_key(change.object) {
-                        self.mark(root, flags);
+                        self.mark_render(root, flags, change.object, patch_root);
                     }
                     if change.kind == PresentationKind::Hierarchy || change.deleted {
                         self.discover.insert(change.object);
@@ -199,10 +236,10 @@ impl CanvasOrders {
             return Ok(relative(&order, object, nearest));
         }
         let partition = self.partitions.entry(root).or_default();
-        let flags = self.dirty.entry(root).or_default();
-        if partition.nodes.is_empty() || *flags & 16 != 0 {
+        let flags = self.dirty.get(&root).copied().unwrap_or_default();
+        if partition.nodes.is_empty() || flags & 16 != 0 {
             partition.build_topology(world, root)?;
-            *flags = (*flags & !16) | CONTEXT;
+            self.dirty.insert(root, (flags & !16) | CONTEXT);
         }
         Ok(relative(&partition.preorder, object, nearest))
     }

@@ -92,8 +92,13 @@ impl World {
         for texture in buffers.colors().iter().chain(&buffers.depth()) {
             self.render_texture(*texture)?;
         }
-        let changed = self.graphics.camera_buffers.get(&camera) != Some(&buffers);
+        let buffers_changed = self.graphics.camera_buffers.get(&camera) != Some(&buffers);
+        // Writing the camera's own settings clears its target texture, so an identical buffer
+        // write of a target camera still changes the settings; compare after the clear.
+        let settings_before = self.component(camera)?.desc.clone();
         settings.target_texture = None;
+        let settings_changed = ComponentDesc::Camera(settings) != settings_before;
+        let changed = buffers_changed || settings_changed;
         self.set_component(camera, ComponentDesc::Camera(settings))?;
         // Entries of cameras that were retired go with the next set, so the table stays as small
         // as the cameras scripts have used.
@@ -109,7 +114,7 @@ impl World {
         }
         self.graphics.camera_buffers.insert(camera, buffers);
         if changed {
-            *self.camera_selection_cache.borrow_mut() = None;
+            self.note_camera_selection_changed();
             let owner = self.component(camera)?.object;
             self.note_typed_presentation_event(owner, false, crate::ChangeKind::Camera);
         }

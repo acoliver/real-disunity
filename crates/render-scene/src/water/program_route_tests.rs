@@ -68,7 +68,7 @@ fn each_feature_prepares_one_draw_per_body_and_reuses_built_programs() {
     let renderer = installed(&context, vec![settings(), second_body]);
     let water = renderer.water.as_ref().unwrap();
     assert!(water.bodies.iter().all(|body| body.vertices != 0));
-    let stats = || water.programs.borrow().runtime().stats();
+    let stats = || water.programs.read().runtime().stats();
     let before = stats();
     let encoder = context.submission().begin(context.device()).unwrap();
     let first = water
@@ -81,7 +81,7 @@ fn each_feature_prepares_one_draw_per_body_and_reuses_built_programs() {
     );
     assert_eq!(after_first.draws_prepared - before.draws_prepared, 2);
     assert_eq!(
-        water.programs.borrow().built(),
+        water.programs.read().built(),
         1,
         "both bodies share one key"
     );
@@ -111,7 +111,7 @@ fn programs_carry_the_override_constants_of_both_stages() {
     let context = GpuContext::shared_for_test().unwrap();
     let renderer = installed(&context, vec![settings()]);
     let water = renderer.water.as_ref().unwrap();
-    let mut programs = water.programs.borrow_mut();
+    let mut programs = water.programs.write();
     // The runtime holds overrides ordered by name, so both sides are compared in that order.
     let held = |overrides: &[(String, f64)]| {
         let mut sorted: Vec<_> = overrides

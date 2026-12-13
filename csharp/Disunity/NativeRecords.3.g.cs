@@ -163,6 +163,18 @@ namespace Disunity.Native
         ///  Nanoseconds composing the UI into the world plan.
         /// </summary>
         public ulong compose_ns;
+        /// <summary>
+        ///  Nanoseconds inside `ui_orders_ns` syncing the UI with the world's change log.
+        /// </summary>
+        public ulong ui_sync_ns;
+        /// <summary>
+        ///  Nanoseconds inside `ui_orders_ns` refreshing the changed canvas partitions.
+        /// </summary>
+        public ulong ui_refresh_ns;
+        /// <summary>
+        ///  Nanoseconds inside `ui_orders_ns` assembling the partitions into the frame.
+        /// </summary>
+        public ulong ui_assemble_ns;
     }
 
 }

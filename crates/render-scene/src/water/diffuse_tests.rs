@@ -101,7 +101,7 @@ fn water_diffuse_conventions_have_distinct_reused_pipelines() {
     let shadow = crate::dynamic::capture_tests::shadow_fixture::groups(&context);
     let encoder = context.submission().begin(context.device()).unwrap();
     let gpu = &*encoder;
-    let built = || water.programs.borrow().built();
+    let built = || water.programs.read().built();
     let feature = |frame: &FrameUniform, shadow| {
         water
             .feature(gpu, frame, 0.0, 0, shadow, DepthMode::Independent)

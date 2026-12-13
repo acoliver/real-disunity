@@ -4,7 +4,6 @@ use glam::UVec2;
 use std::{
     collections::{BTreeMap, BTreeSet},
     num::NonZeroU64,
-    rc::Rc,
     sync::{Arc, Weak},
 };
 use wgpu as gpu;
@@ -27,7 +26,7 @@ struct StreamEntry {
 
 #[derive(Debug)]
 struct StreamSlot {
-    planes: Rc<StreamPlaneSet>,
+    planes: Arc<StreamPlaneSet>,
     revision: NonZeroU64,
     source: [Weak<Vec<u8>>; 3],
     first_submit_after_write: u64,
@@ -124,7 +123,7 @@ impl StreamResidency {
     pub(super) fn plan<'a>(
         &self,
         frames: &'a [UiStreamFrame],
-        exclusive: Option<&[Rc<StreamPlaneSet>]>,
+        exclusive: Option<&[Arc<StreamPlaneSet>]>,
     ) -> Result<StreamPlan<'a>, DynamicError> {
         let slots = frames
             .iter()
@@ -139,7 +138,7 @@ impl StreamResidency {
         Ok(StreamPlan { frames, slots })
     }
 
-    pub(super) fn stage(&mut self, plan: StreamPlan<'_>) -> Vec<Rc<StreamPlaneSet>> {
+    pub(super) fn stage(&mut self, plan: StreamPlan<'_>) -> Vec<Arc<StreamPlaneSet>> {
         if plan.slots.is_empty() {
             return Vec::new();
         }
@@ -164,7 +163,7 @@ impl StreamResidency {
                     SlotChoice::Write(index) => {
                         let cell = &mut entry.slots[index];
                         let planes = cell.take().map_or_else(
-                            || Rc::new(bindings.allocate(&self.device, frame.size())),
+                            || Arc::new(bindings.allocate(&self.device, frame.size())),
                             |old| old.planes,
                         );
                         planes.write(&self.authority, frame);
@@ -199,7 +198,7 @@ impl StreamResidency {
                 .slots
                 .iter()
                 .flatten()
-                .any(|slot| Rc::strong_count(&slot.planes) > 1);
+                .any(|slot| Arc::strong_count(&slot.planes) > 1);
             for cell in &mut entry.slots {
                 if let Some(slot) = cell {
                     if installed {
@@ -230,21 +229,21 @@ impl StreamEntry {
     fn select(
         &self,
         frame: &UiStreamFrame,
-        exclusive: &[Rc<StreamPlaneSet>],
+        exclusive: &[Arc<StreamPlaneSet>],
     ) -> Result<SlotChoice, DynamicError> {
         if let Some(index) = self.exact(frame) {
             return Ok(SlotChoice::Exact(index));
         }
         let current = self.slots.iter().position(|slot| {
             slot.as_ref().is_some_and(|slot| {
-                Rc::strong_count(&slot.planes) == 2
-                    && exclusive.iter().any(|set| Rc::ptr_eq(set, &slot.planes))
+                Arc::strong_count(&slot.planes) == 2
+                    && exclusive.iter().any(|set| Arc::ptr_eq(set, &slot.planes))
             })
         });
         let spare = || {
             self.slots.iter().position(|slot| {
                 slot.as_ref()
-                    .is_some_and(|slot| Rc::strong_count(&slot.planes) == 1)
+                    .is_some_and(|slot| Arc::strong_count(&slot.planes) == 1)
             })
         };
         current

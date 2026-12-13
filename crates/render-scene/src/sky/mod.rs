@@ -1,7 +1,7 @@
 //! Opt-in atmospheric background in the existing opaque scene pass.
 //! All directions are scene Z-up; the shared frame owns exposure and solar direction.
 use glam::Vec3;
-use std::{cell::RefCell, collections::BTreeMap};
+use std::collections::BTreeMap;
 use wgpu::util::DeviceExt;
 use worldrunner_render_plan::{SceneAtmosphere, SceneCelestialDisc};
 
@@ -160,7 +160,7 @@ pub(crate) fn pipeline(
 
 #[derive(Debug)]
 pub(crate) struct Sky {
-    variants: RefCell<BTreeMap<Variant, wgpu::RenderPipeline>>,
+    variants: parking_lot::RwLock<BTreeMap<Variant, wgpu::RenderPipeline>>,
     /// The variant `new` built first, which the test draw uses.
     #[cfg(test)]
     background: Variant,
@@ -169,7 +169,7 @@ pub(crate) struct Sky {
     target: ColorTarget,
     groups: Vec<wgpu::BindGroup>,
     lookup: Option<scattering::Lookup>,
-    identity: std::rc::Rc<()>,
+    identity: std::sync::Arc<()>,
 }
 impl Sky {
     pub fn upload(
@@ -268,7 +268,7 @@ impl Sky {
             })
             .collect();
         Self {
-            variants: RefCell::new(BTreeMap::from([(variant, pipeline)])),
+            variants: parking_lot::RwLock::new(BTreeMap::from([(variant, pipeline)])),
             #[cfg(test)]
             background: variant,
             device: device.clone(),
@@ -276,7 +276,7 @@ impl Sky {
             target,
             groups,
             lookup,
-            identity: std::rc::Rc::new(()),
+            identity: std::sync::Arc::new(()),
         }
     }
     pub fn prepare(
@@ -318,7 +318,7 @@ impl Sky {
         variant: Variant,
     ) -> crate::draw::DrawCount {
         let mut count = crate::draw::DrawCount::default();
-        let mut variants = self.variants.borrow_mut();
+        let mut variants = self.variants.write();
         let pipeline = variants
             .entry(variant)
             .or_insert_with(|| pipeline(&self.device, &self.frame_layout, self.target, variant).0);

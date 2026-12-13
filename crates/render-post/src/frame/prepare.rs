@@ -103,7 +103,7 @@ impl<'a> PrepareContext<'a> {
         self.publications.clone()
     }
     /// Stages an infallible resident edit in the active prepared frame.
-    pub fn publish(&mut self, publish: impl FnOnce() + 'static) {
+    pub fn publish(&mut self, publish: impl FnOnce() + Send + 'static) {
         self.publications.stage(publish);
     }
     pub(crate) fn set_views(&mut self, views: &[AttachmentView]) {

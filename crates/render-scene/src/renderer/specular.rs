@@ -3,11 +3,7 @@ use super::ScenePipelines;
 use crate::renderer::ScenePipelineOptions;
 use crate::scene_metadata::receiver::ReceiverLayout;
 use crate::shader::ForwardSources;
-use std::{
-    cell::{OnceCell, RefCell},
-    collections::BTreeMap,
-    rc::Rc,
-};
+use std::{collections::BTreeMap, sync::Arc};
 #[cfg(test)]
 mod test_hooks;
 #[cfg(test)]
@@ -49,8 +45,8 @@ type RasterKey = ([u32; 7], u8, super::DepthMode);
 
 #[derive(Debug, Default)]
 struct Variants {
-    raster: RefCell<BTreeMap<RasterKey, ScenePipelines>>,
-    diagnostics: OnceCell<Box<ScenePipelines>>,
+    raster: parking_lot::RwLock<BTreeMap<RasterKey, ScenePipelines>>,
+    diagnostics: std::sync::OnceLock<Box<ScenePipelines>>,
 }
 
 /// Set 2 of the object and of the terrain pipelines. They differ only when the object source
@@ -82,20 +78,20 @@ pub(super) struct Options {
 #[derive(Clone, Debug)]
 pub(super) struct Specialization {
     device: wgpu::Device,
-    source: Rc<str>,
-    unlit: Rc<str>,
-    terrain: Rc<str>,
+    source: Arc<str>,
+    unlit: Arc<str>,
+    terrain: Arc<str>,
     shadow: ShadowLayouts,
     screen: Option<wgpu::BindGroupLayout>,
     options: Options,
-    cache: Rc<Variants>,
-    gather: Rc<RefCell<Option<ScenePipelines>>>,
-    alpha: Rc<RefCell<Option<crate::object::program::Context>>>,
+    cache: Arc<Variants>,
+    gather: Arc<parking_lot::RwLock<Option<ScenePipelines>>>,
+    alpha: Arc<parking_lot::RwLock<Option<crate::object::program::Context>>>,
     /// The program runtime every sibling of these pipelines shares, so a terrain pipeline
     /// compiles once per context however many scenes and specializations draw with it.
     family: crate::terrain::program::Family,
     /// Receiver siblings, keyed by layout and by whether relief cards reject hidden fragments.
-    receivers: Rc<RefCell<BTreeMap<(ReceiverLayout, bool), ScenePipelines>>>,
+    receivers: Arc<parking_lot::RwLock<BTreeMap<(ReceiverLayout, bool), ScenePipelines>>>,
 }
 impl Specialization {
     pub fn new(
@@ -114,11 +110,11 @@ impl Specialization {
             shadow: shadow.clone(),
             screen: screen.cloned(),
             options,
-            cache: Rc::default(),
-            gather: Rc::default(),
-            alpha: Rc::default(),
+            cache: Arc::default(),
+            gather: Arc::default(),
+            alpha: Arc::default(),
             family: family.clone(),
-            receivers: Rc::default(),
+            receivers: Arc::default(),
         }
     }
 }
@@ -163,7 +159,7 @@ impl ScenePipelines {
         use crate::object::program::{Context, Description, Entry};
         let spec = &self.specialization;
         spec.alpha
-            .borrow_mut()
+            .write()
             .get_or_insert_with(|| {
                 let shadowed = spec.shadow.object.is_some();
                 let stock = if shadowed {
@@ -225,7 +221,7 @@ impl ScenePipelines {
         use crate::scene_metadata::receiver as metadata;
         let spec = &self.specialization;
         spec.receivers
-            .borrow_mut()
+            .write()
             .entry((receiver, card_reject))
             .or_insert_with(|| {
                 let source = if card_reject {
@@ -283,7 +279,7 @@ impl ScenePipelines {
         };
         spec.cache
             .raster
-            .borrow_mut()
+            .write()
             .entry((
                 options.specular,
                 u8::from(options.front_face == wgpu::FrontFace::Cw),
@@ -327,7 +323,7 @@ impl ScenePipelines {
             return self.clone();
         }
         spec.gather
-            .borrow_mut()
+            .write()
             .get_or_insert_with(|| {
                 let source = crate::ssao::receiver::source(&spec.source, receiver);
                 let terrain = crate::ssao::receiver::source(&spec.terrain, receiver);
@@ -389,7 +385,7 @@ impl ScenePipelines {
         }
         spec.cache
             .raster
-            .borrow_mut()
+            .write()
             .entry((
                 options.specular,
                 u8::from(front_face == wgpu::FrontFace::Cw),
@@ -465,7 +461,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(pipelines.specialization.cache.raster.borrow().len(), 11);
+        assert_eq!(pipelines.specialization.cache.raster.read().len(), 11);
     }
 }
 
@@ -493,7 +489,7 @@ fn disk_radius_is_part_of_existing_pipeline_cache_key() {
     let wide = pipelines.for_convention(convention(17_453));
     assert_ne!(id(&default), id(&wide));
     assert_eq!(id(&wide), id(&pipelines.for_convention(convention(17_453))));
-    assert_eq!(pipelines.specialization.cache.raster.borrow().len(), 2);
+    assert_eq!(pipelines.specialization.cache.raster.read().len(), 2);
 }
 
 #[cfg(test)]
@@ -513,5 +509,5 @@ fn winding_uses_existing_specialization_cache_without_changing_default_pipelines
     assert_eq!(id(&right), id(&pipelines));
     assert_eq!(id(&left), id(&again));
     assert_ne!(id(&left), id(&right));
-    assert_eq!(pipelines.specialization.cache.raster.borrow().len(), 1);
+    assert_eq!(pipelines.specialization.cache.raster.read().len(), 1);
 }

@@ -476,4 +476,10 @@ pub struct DisunityPrepareProfile {
     pub lights_ns: u64,
     /// Nanoseconds composing the UI into the world plan.
     pub compose_ns: u64,
+    /// Nanoseconds inside `ui_orders_ns` syncing the UI with the world's change log.
+    pub ui_sync_ns: u64,
+    /// Nanoseconds inside `ui_orders_ns` refreshing the changed canvas partitions.
+    pub ui_refresh_ns: u64,
+    /// Nanoseconds inside `ui_orders_ns` assembling the partitions into the frame.
+    pub ui_assemble_ns: u64,
 }

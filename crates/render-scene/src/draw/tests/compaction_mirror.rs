@@ -49,10 +49,10 @@ fn a_moving_view_over_unchanged_placements_leaves_the_committed_mirror_unchanged
     let settled = rig.gpu.committed_mirror();
     assert!(settled.batches() >= 2, "{settled:?}");
     for x in [1_000, 2_000, -1_500] {
-        let gathered = rig.gpu.views[0].compaction.observed.staged.get();
+        let gathered = rig.gpu.views[0].compaction.observed.staged.load();
         rig.render(&unlit(pose_at(x)));
         assert!(
-            rig.gpu.views[0].compaction.observed.staged.get() > gathered,
+            rig.gpu.views[0].compaction.observed.staged.load() > gathered,
             "the moved view gathered again"
         );
         assert_eq!(rig.gpu.committed_mirror(), settled);

@@ -21,7 +21,7 @@ fn gpu_public_split_capture_completes_the_first_blended_reflection_frame() {
     let mut frame = Frame::from_scene(&blended_reflection_scene());
     assert!(frame.gpu.uses_stock_mesh_alpha());
     assert_eq!(frame.gpu.statistics().passes, PassDrawStatistics::default());
-    let seen = Rc::new(RefCell::new(Seen::default()));
+    let seen = Arc::new(parking_lot::RwLock::new(Seen::default()));
     let mut sampler = frame.sampler(&seen);
 
     frame.settle();

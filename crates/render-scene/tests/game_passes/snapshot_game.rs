@@ -2,7 +2,6 @@
 //! and the readbacks its tests share.
 use super::common::{self, texture_binding};
 use super::fixture::{Rig, SIZE};
-use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_post::{
@@ -91,7 +90,7 @@ pub const LATE_COLOR_PASS: PassEntry =
 pub const OPAQUE_FILL_PASS: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::AfterOpaque), 0);
 
 thread_local! {
-    static BUILT: RefCell<Option<FrameSnapshotHandle>> = const { RefCell::new(None) };
+    static BUILT: std::cell::RefCell<Option<FrameSnapshotHandle>> = const { std::cell::RefCell::new(None) };
 }
 
 /// The handle the game was given by the renderer that was built last on this thread.
@@ -511,7 +510,11 @@ impl PreparedFeature for SnapFrame {
         Ok(())
     }
 
-    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        context: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         let parts = self.parts.lock().unwrap();
         let (_, draw) = parts
             .draws
@@ -521,6 +524,7 @@ impl PreparedFeature for SnapFrame {
         worldrunner_render_program::record::ProgramPass::new(pass)
             .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
         self.game.seen.lock().unwrap().recorded.push(context.entry);
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 

@@ -26,11 +26,16 @@ impl PreparedFeature for Caller {
         Ok(())
     }
 
-    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        context: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         assert_eq!(context.entry, CALLER);
         pass.set_scissor_rect(54, 30, 4, 4);
         // The fixture's far blue patch lies entirely outside this scissor.
         self.0.record(pass);
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 

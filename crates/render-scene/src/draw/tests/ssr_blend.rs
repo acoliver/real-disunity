@@ -522,5 +522,11 @@ impl worldrunner_render_post::PreparedFeature for AuxiliaryOpaque {
     ) -> Result<(), worldrunner_render_post::FrameError> {
         Ok(())
     }
-    fn draw(&self, _: &worldrunner_render_post::DrawContext, _: &mut wgpu::RenderPass<'_>) {}
+    fn draw(
+        &self,
+        _: &worldrunner_render_post::DrawContext,
+        _: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        worldrunner_render_post::DrawRecord::none()
+    }
 }

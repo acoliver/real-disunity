@@ -10,7 +10,8 @@ pub(super) mod paired_map;
 /// Dropping an unfinished readback unmaps it without waiting for GPU completion.
 pub struct AsyncReadback {
     buffer: wgpu::Buffer,
-    pending: Option<Receiver<Result<(), wgpu::BufferAsyncError>>>,
+    /// Behind a lock only so that a readback can be shared; only `&mut` reads take from it.
+    pending: Option<std::sync::Mutex<Receiver<Result<(), wgpu::BufferAsyncError>>>>,
     #[cfg(feature = "test-support")]
     read_owner: Option<paired_map::ReadOwner>,
 }
@@ -29,17 +30,21 @@ impl AsyncReadback {
             });
         Ok(Self {
             buffer: buffer.clone(),
-            pending: Some(receive),
+            pending: Some(std::sync::Mutex::new(receive)),
             #[cfg(feature = "test-support")]
             read_owner: paired_map::begun(buffer),
         })
     }
     /// Returns immediately. None means the host has not received completion yet.
     pub fn try_read(&mut self) -> Result<Option<Vec<u8>>, ReadbackError> {
-        let Some(receiver) = &self.pending else {
+        let Some(receiver) = &mut self.pending else {
             return Ok(None);
         };
-        match receiver.try_recv() {
+        let outcome = receiver
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .try_recv();
+        match outcome {
             Err(TryRecvError::Empty) => Ok(None),
             Err(TryRecvError::Disconnected) => {
                 #[cfg(feature = "test-support")]

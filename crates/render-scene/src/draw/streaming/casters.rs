@@ -228,8 +228,8 @@ impl super::Streaming {
             uploads_per_frame: policy.uploads_per_frame() as usize,
             maximum_resident: policy.maximum_resident_chunks() as usize,
         };
-        let mut builds = self.builds.borrow_mut();
-        let mut casters = self.casters.borrow_mut();
+        let mut builds = self.builds.write();
+        let mut casters = self.casters.write();
         casters.prepare(context, &frame, &mut builds)?;
         #[cfg(test)]
         if super::meshes::awaiting_builds() {
@@ -258,7 +258,7 @@ impl super::Streaming {
             return None;
         }
         let scene = self.scene.terrain().expect("terrain");
-        let casters = self.casters.borrow();
+        let casters = self.casters.read();
         let chunks = casters.drawn(index as usize)?;
         self.with_residents(
             worldrunner_render_gpu::submission::Publications::current().as_ref(),

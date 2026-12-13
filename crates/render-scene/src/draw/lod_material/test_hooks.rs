@@ -28,7 +28,7 @@ impl SceneGpu {
             },
             &view.selection.ranges,
         );
-        self.end_objects(view, cascade, objects)
+        view.drawn(objects)
     }
 }
 

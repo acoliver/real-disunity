@@ -145,3 +145,19 @@ fn every_pool_thread_runs_at_user_interactive_qos() {
     names.sort();
     assert_eq!(names, ["render task 0", "render task 1", "render task 2"]);
 }
+
+#[test]
+fn a_render_task_thread_has_no_transaction_to_look_up() {
+    let tasks = RenderTasks::new(2);
+    assert!(!on_render_task());
+    assert!(crate::submission::Publications::current().is_none());
+    let looked_up = tasks.run_indexed(4, 2, |_| {
+        let on_task = on_render_task();
+        let lookup = std::panic::catch_unwind(crate::submission::Publications::current);
+        (on_task, lookup.is_err())
+    });
+    assert_eq!(looked_up, vec![(true, true); 4]);
+    // The caller keeps its own lookup after the pool has run.
+    assert!(!on_render_task());
+    assert!(crate::submission::Publications::current().is_none());
+}

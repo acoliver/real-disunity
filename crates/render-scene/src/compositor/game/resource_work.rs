@@ -175,7 +175,7 @@ impl GameResources {
         source: &BlockSource,
         destination: GameBlockDestination,
     ) -> Result<(), GameResourceError> {
-        let mut store = self.store.borrow_mut();
+        let mut store = self.store.write();
         let declared = self.texture(&store, destination.texture)?;
         let texture = (*declared.texture).clone();
         let label = declared.label.clone();
@@ -232,7 +232,7 @@ impl GameResources {
         level: GameLevel,
     ) -> Result<GameReadback, GameResourceError> {
         let (label, texture) = {
-            let store = self.store.borrow();
+            let store = self.store.read();
             let declared = self.texture(&store, texture)?;
             (declared.label.clone(), (*declared.texture).clone())
         };
@@ -275,7 +275,7 @@ impl GameResources {
                     reason: reason(error),
                 })?;
         self.fits(&label, bytes)?;
-        let mut store = self.store.borrow_mut();
+        let mut store = self.store.write();
         let work = &mut store.work;
         let index = work.next_read;
         work.next_read = index.checked_add(1).expect("fewer than 2^32 readbacks");
@@ -306,7 +306,7 @@ impl GameResources {
         readback: GameReadback,
     ) -> Result<Option<TargetImage>, GameResourceError> {
         self.slot(readback.store, readback.index, GameReadback::KIND)?;
-        let mut store = self.store.borrow_mut();
+        let mut store = self.store.write();
         let reads = &mut store.work.reads;
         let Some(read) = reads.get_mut(&readback.index) else {
             return Err(GameResourceError::Readback {
@@ -362,7 +362,7 @@ impl GameResources {
     pub(crate) fn record_work(&self, encoder: &mut wgpu::CommandEncoder) -> Result<(), FrameError> {
         let frame = Publications::for_encoder(encoder)?;
         let queued = {
-            let mut store = self.store.borrow_mut();
+            let mut store = self.store.write();
             store.work.requeue_cancelled();
             std::mem::take(&mut store.work.queued)
         };
@@ -373,7 +373,7 @@ impl GameResources {
                     label,
                     source,
                     destination,
-                } => Self::record_transfer(&self.runtime.borrow(), encoder, &source, &destination)
+                } => Self::record_transfer(&self.runtime.read(), encoder, &source, &destination)
                     .map(|()| {
                         Some(Work::Transfer {
                             label: label.clone(),
@@ -391,15 +391,10 @@ impl GameResources {
                 }
             };
             match recorded {
-                Ok(Some(work)) => self
-                    .store
-                    .borrow_mut()
-                    .work
-                    .recorded
-                    .push((frame.clone(), work)),
+                Ok(Some(work)) => self.store.write().work.recorded.push((frame.clone(), work)),
                 Ok(None) => {}
                 Err(error) => {
-                    self.store.borrow_mut().work.queued.extend(queued);
+                    self.store.write().work.queued.extend(queued);
                     return Err(error.into());
                 }
             }
@@ -429,7 +424,7 @@ impl GameResources {
         index: u32,
     ) -> Option<Work> {
         let (label, queued) = {
-            let mut store = self.store.borrow_mut();
+            let mut store = self.store.write();
             let read = store
                 .work
                 .reads
@@ -447,7 +442,7 @@ impl GameResources {
             .and_then(|bytes| self.fits(&label, bytes).map_err(|error| error.to_string()))
             .and_then(|()| {
                 self.runtime
-                    .borrow()
+                    .read()
                     .read_lent_texture(encoder, &texture, level)
                     .map_err(reason)
             })
@@ -459,7 +454,7 @@ impl GameResources {
             });
         let recorded = matches!(state, ReadState::Recorded { .. });
         self.store
-            .borrow_mut()
+            .write()
             .work
             .reads
             .get_mut(&index)

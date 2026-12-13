@@ -11,16 +11,16 @@ impl Snapshot {
 
 impl Mirror {
     pub fn scans(&self) -> usize {
-        self.scans.get()
+        self.scans.load()
     }
 
     pub fn checked(&self) -> usize {
-        self.checked.get()
+        self.checked.load()
     }
 
     pub fn snapshot(&self) -> Snapshot {
-        let committed = Rc::clone(&self.committed.borrow());
-        let identity = |buffer: &Rc<Tracked<Buffer>>| Rc::as_ptr(buffer) as usize;
+        let committed = Arc::clone(&self.committed.read());
+        let identity = |buffer: &Arc<Tracked<Buffer>>| Arc::as_ptr(buffer) as usize;
         Snapshot {
             layout: committed.layout.clone(),
             held: committed.held.clone(),

@@ -6,7 +6,7 @@
 //! attachments select. It is a function of the allocations the frame is bound to, so each
 //! schedule keeps the tables it has been resolved to in this generation, selected by [`Identity`].
 use super::shape::{Identity, Shape};
-use std::rc::Rc;
+use std::sync::Arc;
 use worldrunner_render_post::{AttachmentView, FeatureDeclaration, PassDeclaration, ResourceRef};
 
 /// Distinct schedules kept. A frame that alternates between a few cascade refresh patterns or
@@ -41,12 +41,12 @@ pub(super) struct Probe {
 struct Binding {
     serial: u64,
     identity: Identity,
-    views: Rc<Vec<AttachmentView>>,
+    views: Arc<Vec<AttachmentView>>,
 }
 
 struct Entry<T> {
     key: Key,
-    schedule: Rc<T>,
+    schedule: Arc<T>,
     bindings: Vec<Binding>,
 }
 
@@ -54,8 +54,8 @@ struct Entry<T> {
 pub(super) enum Lookup<T> {
     /// A schedule and a binding table for these allocations.
     Bound {
-        schedule: Rc<T>,
-        views: Rc<Vec<AttachmentView>>,
+        schedule: Arc<T>,
+        views: Arc<Vec<AttachmentView>>,
         binding: u64,
     },
     /// A schedule that has not been resolved to these allocations.
@@ -191,8 +191,8 @@ impl<T: PartialEq> Slots<T> {
         probe: Probe,
         schedule: T,
         views: Vec<AttachmentView>,
-    ) -> (Rc<T>, Rc<Vec<AttachmentView>>) {
-        let views = Rc::new(views);
+    ) -> (Arc<T>, Arc<Vec<AttachmentView>>) {
+        let views = Arc::new(views);
         counters.resolved();
         let binding = Binding {
             serial: counters.serial,
@@ -205,7 +205,7 @@ impl<T: PartialEq> Slots<T> {
             if *entry.schedule != schedule {
                 // The key did not decide the schedule; what it missed is now part of the entry.
                 counters.statistics.rebuilds += 1;
-                entry.schedule = Rc::new(schedule);
+                entry.schedule = Arc::new(schedule);
                 entry.bindings.clear();
             }
             entry.bindings.insert(0, binding);
@@ -213,7 +213,7 @@ impl<T: PartialEq> Slots<T> {
             return (entry.schedule.clone(), views);
         }
         counters.statistics.rebuilds += 1;
-        let schedule = Rc::new(schedule);
+        let schedule = Arc::new(schedule);
         self.entries.insert(
             0,
             Entry {
@@ -231,7 +231,7 @@ impl<T: PartialEq> Slots<T> {
 impl PlanCache {
     /// Observes the lifetime of the resolved table that owns an attachment for `texture`
     /// without taking another strong reference to the table or the texture.
-    fn observe_binding(&self, texture: &wgpu::Texture) -> std::rc::Weak<Vec<AttachmentView>> {
+    fn observe_binding(&self, texture: &wgpu::Texture) -> std::sync::Weak<Vec<AttachmentView>> {
         let binding = self
             .frames
             .entries
@@ -239,7 +239,7 @@ impl PlanCache {
             .flat_map(|entry| &entry.bindings)
             .find(|binding| binding.views.iter().any(|view| view.texture() == texture))
             .expect("warmed binding owns the snapshot texture");
-        Rc::downgrade(&binding.views)
+        Arc::downgrade(&binding.views)
     }
 }
 
@@ -248,7 +248,7 @@ impl super::super::FrameRenderer {
     pub(crate) fn observe_stock_binding(
         &self,
         texture: &wgpu::Texture,
-    ) -> std::rc::Weak<Vec<AttachmentView>> {
-        self.plan_cache.borrow().observe_binding(texture)
+    ) -> std::sync::Weak<Vec<AttachmentView>> {
+        self.plan_cache.read().observe_binding(texture)
     }
 }

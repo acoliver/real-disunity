@@ -214,7 +214,7 @@ pub(super) fn capture(
             gpu.record_selection::<false>(&mut sink, view(shadow), &selected.ranges)
                 .total()
         } else {
-            let mut scratch = gpu.sink_scratch.borrow_mut();
+            let mut scratch = gpu.sink_scratch.take();
             let mut sink = PreparedSink::new(
                 &mut pass,
                 &gpu.objects,
@@ -225,6 +225,7 @@ pub(super) fn capture(
                 .record_selection::<false>(&mut sink, view(None), &selected.ranges)
                 .total();
             sink.finish();
+            gpu.sink_scratch.give(scratch);
             total
         }
     };

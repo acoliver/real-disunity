@@ -74,7 +74,7 @@ impl DrawSource {
     }
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 enum RecordKind {
     Camera(CameraId, Option<(u32, wgpu::FrontFace)>),
     List(wgpu::FrontFace),
@@ -84,7 +84,7 @@ enum RecordKind {
     Other,
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 pub(super) struct RecordKey {
     kind: RecordKind,
     /// Color order, then depth. Keep the depth separate from the color list.
@@ -259,9 +259,6 @@ pub(super) struct Selection {
     pub(super) geometry: Option<Arc<GeometryDescription>>,
     pub(super) reads_described: bool,
     pub(super) key: SelectionKey,
-    /// Names this selection among all the state made, so a retained recipe can tell the selection
-    /// it was planned with from one made since.
-    pub(super) serial: u64,
     /// Whether this selection has passed full binding application and can replay its retained
     /// state, texture-read descriptions, storage ranges and packed uniform blocks.
     pub(super) applied: bool,
@@ -285,13 +282,6 @@ impl Selection {
         spec: &DrawSpec<'_>,
         inputs: InputStamp,
     ) -> bool {
-        self.matches_identity(svc, spec)
-            && (self.key.inputs == inputs || self.reads_match(svc, spec))
-    }
-
-    /// Whether the selection is still of this program, source, mesh, selector and keywords,
-    /// whatever the layers hold. A retained recipe that proved the layers unchanged needs no more.
-    pub(super) fn matches_identity(&self, svc: &Services<'_>, spec: &DrawSpec<'_>) -> bool {
         let key = &self.key;
         key.program.0 == spec.shader
             && key.constant_fragment == svc.constant_fragment
@@ -301,6 +291,7 @@ impl Selection {
             && key.keywords == spec.keywords
             // `add_shader` removes the program entry; an old entry can never validate again.
             && svc.programs.get(&key.program).is_some_and(|entry| Arc::ptr_eq(entry, &self.entry))
+            && (key.inputs == inputs || self.reads_match(svc, spec))
     }
 
     /// A layer generation can change without changing this program's effective reads.

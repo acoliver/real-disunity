@@ -62,6 +62,43 @@ fn render_frame(host: &mut RetainedHost, renderer: &mut Renderer) {
     }
 }
 
+/// Renders one frame with offscreen operations while recording CPU spans, and returns the span
+/// names in the order they closed.
+fn recorded_span_names(
+    host: &mut RetainedHost,
+    renderer: &mut Renderer,
+    operations: PendingOffscreen,
+) -> Vec<String> {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let profile = crate::cpu_profile::CpuProfile::begin().unwrap();
+    host.offer_program_entries(operations);
+    render_frame(host, renderer);
+    let (rows, _) = profile.finish();
+    rows.into_iter().map(|row| row.stage.to_owned()).collect()
+}
+
+#[test]
+fn rendered_frame_records_offscreen_and_scene_encode_spans_inside_viewer_render() {
+    let mut host = RetainedHost::new(crate::tests::scene(false), crate::tests::options()).unwrap();
+    let mut renderer = pollster::block_on(Renderer::windowless(&mut host, None)).unwrap();
+    let device = renderer.context.device().clone();
+    let authority = renderer.context.submission().clone();
+    let (operations, _image, _runtime) = clearing_operations(&device, &authority);
+
+    let spans = recorded_span_names(&mut host, &mut renderer, operations);
+
+    for expected in [
+        "viewer_render",
+        "viewer_offscreen_admit",
+        "viewer_scene_encode",
+    ] {
+        assert!(
+            spans.iter().any(|span| span == expected),
+            "missing {expected} in recorded spans: {spans:?}"
+        );
+    }
+}
+
 /// The player's runtime on `device` and `authority` and its arena, as `PlayerGpu::on` makes them.
 fn runtime_on(
     device: &wgpu::Device,

@@ -174,6 +174,7 @@ pub(crate) fn plan_canvas(
         pixel_perfect: canvas.pixel_perfect.enabled,
         sorting_layer_id: canvas.sorting.layer_id.into(),
         sorting_order: canvas.sorting.order.into(),
+        override_sorting: canvas.sorting.override_parent,
         target_display: canvas.target_display.into(),
     })
 }

@@ -65,7 +65,7 @@ fn camera_data(id: u64, stack: &str, camera_type: u32) -> String {
     )
 }
 
-const CANVAS: &str = "--- !u!223 &30\nCanvas:\n  m_GameObject: {fileID: 1}\n  m_RenderMode: 1\n  m_Camera: {fileID: 2}\n  m_PlaneDistance: 10\n  m_PixelPerfect: 1\n  m_SortingOrder: 3\n";
+const CANVAS: &str = "--- !u!223 &30\nCanvas:\n  m_GameObject: {fileID: 1}\n  m_RenderMode: 1\n  m_Camera: {fileID: 2}\n  m_PlaneDistance: 10\n  m_PixelPerfect: 1\n  m_SortingOrder: 3\n  m_OverrideSorting: 1\n";
 const RECT: &str = "--- !u!224 &31\nRectTransform:\n  m_GameObject: {fileID: 1}\n  m_Children: []\n  m_Father: {fileID: 0}\n  m_AnchorMin: {x: 0.25, y: 0.5}\n  m_AnchorMax: {x: 0.75, y: 0.5}\n  m_AnchoredPosition: {x: 4, y: -8}\n  m_SizeDelta: {x: 100, y: 50}\n";
 
 fn scene(objects: &[String]) -> (Fixture, Scene) {
@@ -94,6 +94,7 @@ fn canvases_rect_transforms_and_scalers_read_their_layout() {
     assert_eq!(canvas.render_mode, RenderMode::ScreenSpaceCamera);
     assert_eq!(canvas.camera, Some(id(&scene, 2)));
     assert!(canvas.pixel_perfect);
+    assert!(canvas.override_sorting, "m_OverrideSorting is planned");
     assert_eq!(
         (canvas.plane_distance.to_bits(), canvas.sorting_order),
         (10.0_f64.to_bits(), 3)

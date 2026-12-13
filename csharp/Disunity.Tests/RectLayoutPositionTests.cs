@@ -59,7 +59,7 @@ internal static class RectLayoutPositionTests
             {"scene":"level0","assets":[],"sprites":[],"textures":[],"fonts":[],"axes":[],"differences":[],"objects":[
             {"name":"Overlay","tag":"Untagged","layer":5,"active":true,"parent":null,"template":false,"position":[400,300,0],"rotation":[0,0,0,1],"scale":[1,1,1],
              "rect":{"anchor_min":[0,0],"anchor_max":[0,0],"pivot":[0.5,0.5],"size_delta":[800,600],"anchored_position":[400,300]},"components":[
-            {"type":"Canvas","render_mode":"ScreenSpaceOverlay","camera":null,"plane_distance":100,"pixel_perfect":false,"sorting_layer_id":0,"sorting_order":0,"target_display":0}]},
+            {"type":"Canvas","render_mode":"ScreenSpaceOverlay","camera":null,"plane_distance":100,"pixel_perfect":false,"sorting_layer_id":0,"sorting_order":0,"override_sorting":false,"target_display":0}]},
             {"name":"Score","tag":"Untagged","layer":5,"active":true,"parent":0,"template":false,"position":[-999,999,4],"rotation":[0,0,0,1],"scale":[1,1,1],
              "rect":{"anchor_min":[0.5,1],"anchor_max":[0.5,1],"pivot":[0.5,1],"size_delta":[100,30],"anchored_position":[-120,-12]},"components":[]},
             {"name":"Plain","tag":"Untagged","layer":0,"active":true,"parent":null,"template":false,"position":[10,0,0],"rotation":[0,0,0,1],"scale":[1,1,1],"rect":null,"components":[]},

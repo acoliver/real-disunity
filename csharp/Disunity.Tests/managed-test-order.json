@@ -286,7 +286,12 @@
     {"entry":"DestroyDisableOrderTests.Run","arguments":""},
     {"entry":"CameraCanvasWorldTests.Run","arguments":""},
     {"entry":"PlayerSeedTests.Run","arguments":""},
-    {"entry":"BatchCullRunTests.Run","arguments":""}
+    {"entry":"BatchCullRunTests.Run","arguments":""},
+    {"entry":"MenuLabelDrawTests.Run","arguments":""},
+    {"entry":"MenuLabelRectTests.Run","arguments":""},
+    {"entry":"MenuLabelOrderTests.Run","arguments":""},
+    {"entry":"MenuLabelPlanSortingTests.Run","arguments":""},
+    {"entry":"MenuLabelTraceTests.Run","arguments":""}
   ],
   "cliForms": [
     {"arguments":["<library>"],"selects":"all fullRun tests in listed order","name":null},

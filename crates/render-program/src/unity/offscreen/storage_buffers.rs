@@ -199,6 +199,7 @@ impl Services<'_> {
         let key =
             self.tracker
                 .import_buffer(&buffer, ResourceLifetime::ImportedReadOnly, Some(0))?;
+        self.journal.buffer(handle, key);
         let view = self
             .tracker
             .buffer_view(key, range, self.tracker.buffer_version(key))?;

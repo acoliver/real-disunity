@@ -800,3 +800,5 @@ fn a_target_graphic_adds_no_sprite_quad() {
 
 #[path = "ui_graphics/canvas_camera.rs"]
 mod canvas_camera;
+#[path = "ui_graphics/tint.rs"]
+mod tint;

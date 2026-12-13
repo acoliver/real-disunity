@@ -254,6 +254,26 @@ impl GeometryDescription {
             && self.instances == other.instances
     }
 
+    /// Imports again the buffers a cached registration of this recipe imported, so the list being
+    /// kept journals them. Nothing is done when no list is being kept.
+    pub(super) fn note_imports(&self, svc: &mut Services<'_>) -> Result<(), OffscreenError> {
+        if !svc.journal.is_recording() {
+            return Ok(());
+        }
+        let mut seen: Vec<BufferHandle> = Vec::new();
+        let handles = self
+            .mesh
+            .into_iter()
+            .chain(self.inputs.iter().map(|input| input.buffer));
+        for handle in handles {
+            if !seen.contains(&handle) {
+                seen.push(handle);
+                import(svc, handle)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn register(
         &self,
         svc: &mut Services<'_>,
@@ -307,13 +327,19 @@ impl GeometryDescription {
     }
 }
 
-fn import(svc: &mut Services<'_>, handle: BufferHandle) -> Result<AllocationKey, OffscreenError> {
+/// Imports a mesh or structured buffer for reading, and holds its storage for the frame.
+pub(super) fn import(
+    svc: &mut Services<'_>,
+    handle: BufferHandle,
+) -> Result<AllocationKey, OffscreenError> {
     svc.shares
         .push(svc.runtime.store.buffer_reservation(handle)?);
     let buffer = svc.runtime.gpu_buffer(handle)?;
-    Ok(svc
+    let key = svc
         .tracker
-        .import_buffer(&buffer, ResourceLifetime::ImportedReadOnly, Some(0))?)
+        .import_buffer(&buffer, ResourceLifetime::ImportedReadOnly, Some(0))?;
+    svc.journal.buffer(handle, key);
+    Ok(key)
 }
 fn record_geometry_view(svc: &Services<'_>, registered: bool) {
     #[cfg(feature = "test-support")]

@@ -451,3 +451,40 @@ fn world_canvas_snapshot_keeps_root_translation_under_a_plain_parent() {
         .unwrap();
     assert_eq!(layout.rect(leaf).unwrap().local_to_world, expected);
 }
+
+#[test]
+fn world_canvas_tints_are_clamped_for_hostile_authoring_and_the_renderer_keeps_its_values() {
+    let (mut world, scene) = scene();
+    let hostile = CanvasRenderer {
+        color: [-1., f32::NAN, 3., 9.],
+        alpha: 7.,
+        ..scene.ui.clone()
+    };
+    world
+        .set_component(scene.draw, ComponentDesc::CanvasRenderer(hostile.clone()))
+        .unwrap();
+    cull(&mut world, 1, MASK);
+    let frame = snapshot(&mut world);
+    for snapshot in [frame.clone(), decode(&encode(&frame).unwrap()).unwrap()] {
+        let tint = snapshot
+            .renderers
+            .iter()
+            .find_map(|view| match &view.mesh {
+                RendererMesh::Generated {
+                    component, tint, ..
+                } if *component == scene.draw => Some(*tint),
+                _ => None,
+            })
+            .expect("the world leaf is drawn");
+        assert_eq!(tint.map(f32::to_bits), [0., 0., 3., 0.5].map(f32::to_bits));
+    }
+    let ComponentDesc::CanvasRenderer(kept) = world.component(scene.draw).unwrap().desc.clone()
+    else {
+        panic!("expected a canvas renderer")
+    };
+    assert_eq!(
+        kept.color.map(f32::to_bits),
+        hostile.color.map(f32::to_bits)
+    );
+    assert_eq!(kept.alpha.to_bits(), 7_f32.to_bits());
+}

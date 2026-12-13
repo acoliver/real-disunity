@@ -7,6 +7,7 @@ use crate::presentation::extraction::{
 };
 use crate::ui::clip::{CanvasClip, Clipped};
 use crate::ui::group::{effective_alpha, groups_by_object};
+use crate::ui::tint::{channel, modulate, unit};
 use crate::ui::{CanvasRenderer, RectLayout, UiLayout, UiMaterial, UiTexture};
 use crate::{ComponentDesc, ObjectHandle, World, WorldError};
 use std::collections::{BTreeMap, BTreeSet};
@@ -100,7 +101,9 @@ pub(super) fn extract_graphic<'a>(
     let ComponentDesc::CanvasRenderer(renderer) = &component.desc else {
         return Ok(None);
     };
-    let alpha = renderer.alpha * effective_alpha(world, groups, component.object)?;
+    // Stored alphas stay as authored; the alpha drawn is clamped to 0 through 1 here, so a
+    // product that is NaN or not above zero draws nothing.
+    let alpha = unit(renderer.alpha) * unit(effective_alpha(world, groups, component.object)?);
     let overlay = rect.on_screen();
     if renderer.flags.cull
         || alpha <= 0.
@@ -123,10 +126,10 @@ fn graphic(
 ) -> Option<UiGraphic> {
     let found = renderer.geometry.as_ref()?.quads();
     let tint = [
-        renderer.color[0],
-        renderer.color[1],
-        renderer.color[2],
-        renderer.color[3] * alpha,
+        channel(renderer.color[0]),
+        channel(renderer.color[1]),
+        channel(renderer.color[2]),
+        unit(renderer.color[3]) * alpha,
     ];
     let quads = found
         .quads
@@ -145,7 +148,7 @@ fn graphic(
             Some(UiGraphicQuad {
                 corners: world.map(|p| rect.drawn_world_point(p).to_array()),
                 uv_rect,
-                color: std::array::from_fn(|i| tint[i] * quad.color[i]),
+                color: modulate(tint, quad.color),
                 extra_uv,
             })
         })
@@ -165,7 +168,7 @@ fn graphic(
             .map(|vertices| {
                 vertices.map(|mut v| {
                     v.position = rect.drawn_point(glam::Vec3::from(v.position)).to_array();
-                    v.color = std::array::from_fn(|i| tint[i] * v.color[i]);
+                    v.color = modulate(tint, v.color);
                     v
                 })
             })

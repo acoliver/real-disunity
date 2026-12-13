@@ -31,7 +31,6 @@ pub(super) struct SelectionInputs {
     last_id: u64,
     defaults: [Option<(TextureId, Option<TextureRevision>)>; 3],
     default_revision: u64,
-    selections: u64,
 }
 
 #[derive(Default, Hash, PartialEq, Eq)]
@@ -63,12 +62,6 @@ impl SelectionInputs {
     /// The names of the render state any shader reads, which only grow.
     pub(super) fn state_names(&self) -> &BTreeSet<String> {
         &self.state_names
-    }
-
-    /// A number no other selection of this state has.
-    pub(super) fn next_serial(&mut self) -> u64 {
-        self.selections = advance(self.selections);
-        self.selections
     }
 
     pub(super) fn observe_state_name(&mut self, name: &str) {

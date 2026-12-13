@@ -93,8 +93,9 @@ pub(super) fn canvas_colour_to_linear(vertex: [f32; 4], tint: [f32; 4]) -> [f32;
     ]
 }
 
+/// Vertex colour times the renderer tint, bounded to what the renderer accepts.
 fn modulate(vertex: [f32; 4], tint: [f32; 4]) -> [f32; 4] {
-    std::array::from_fn(|channel| vertex[channel] * tint[channel])
+    worldrunner_world_simulation::ui::tint::modulate(tint, vertex)
 }
 
 pub(super) fn generated_generation(

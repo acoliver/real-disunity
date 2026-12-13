@@ -511,8 +511,7 @@ pub(crate) fn pending_subtree_presence(desc: &ComponentDesc) -> u16 {
 }
 
 fn pending_render_presence(desc: &ComponentDesc) -> u16 {
-    // Sprite, tilemap and canvas views omit pending leaves. A pending canvas group can also
-    // change tint.
+    // Sprite, tilemap and canvas views omit pending leaves. A pending canvas group can change tint.
     #[cfg(feature = "ui")]
     if matches!(
         desc,

@@ -33,6 +33,7 @@ public static partial class DisunityHost
     public static void RenderFrame()
     {
         using var timing = UpdateTiming.Measure("trailing_render_frame");
+        UiObjectTrace.Frame();
         if (_faulted || RenderPipelineManager.currentPipeline is not { } pipeline || _renderFailures.Stopped) return;
         try
         {

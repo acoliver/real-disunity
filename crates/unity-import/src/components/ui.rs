@@ -26,6 +26,8 @@ pub struct Canvas {
     pub pixel_perfect: bool,
     pub sorting_layer_id: i64,
     pub sorting_order: i64,
+    /// Whether a nested canvas sorts by its own layer and order instead of its parent's.
+    pub override_sorting: bool,
     pub target_display: i64,
 }
 
@@ -171,6 +173,11 @@ impl Scene {
                 id,
                 "m_SortingOrder",
                 integer(fields, "m_SortingOrder", 0),
+            )?,
+            override_sorting: self.field(
+                id,
+                "m_OverrideSorting",
+                flag(fields, "m_OverrideSorting", false),
             )?,
             target_display: self.field(
                 id,

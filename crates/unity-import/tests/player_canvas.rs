@@ -45,6 +45,7 @@ struct CanvasFields {
     pixel_perfect: bool,
     sorting_layer_id: i32,
     sorting_order: i16,
+    override_sorting: bool,
     target_display: u8,
 }
 
@@ -52,7 +53,12 @@ fn canvas_bytes(canvas: &CanvasFields) -> Vec<u8> {
     let mut w = ObjectWriter::new(false);
     w.pptr(ptr(0, 2)).u8(1).align().i32(canvas.render_mode);
     w.pptr(canvas.camera).f32(canvas.plane_distance);
-    w.bytes(&[u8::from(canvas.pixel_perfect), 1, 0, 0]);
+    w.bytes(&[
+        u8::from(canvas.pixel_perfect),
+        1,
+        u8::from(canvas.override_sorting),
+        0,
+    ]);
     w.f32(0.0).u8(0).align().i32(0).i32(0);
     w.i32(canvas.sorting_layer_id).i16(canvas.sorting_order);
     w.u8(canvas.target_display);
@@ -118,6 +124,7 @@ fn overlay() -> CanvasFields {
         pixel_perfect: false,
         sorting_layer_id: 0,
         sorting_order: 0,
+        override_sorting: false,
         target_display: 0,
     }
 }
@@ -139,8 +146,40 @@ fn plans_a_canvas_with_its_mode_sorting_and_pixel_settings() {
         json!([{
             "type": "Canvas", "render_mode": "WorldSpace", "camera": null,
             "plane_distance": 12.5, "pixel_perfect": true,
-            "sorting_layer_id": 934_472_021, "sorting_order": -7, "target_display": 1
+            "sorting_layer_id": 934_472_021, "sorting_order": -7,
+            "override_sorting": false, "target_display": 1
         }])
+    );
+}
+
+#[test]
+fn a_nested_canvas_keeps_the_override_sorting_its_scene_authored() {
+    let canvas = CanvasFields {
+        sorting_order: 32_761,
+        override_sorting: true,
+        ..overlay()
+    };
+    let components = plan_canvases(&canvas, false);
+    let [
+        PlanComponent::Canvas {
+            override_sorting, ..
+        },
+        ..,
+    ] = &components[..]
+    else {
+        panic!("the object has a canvas: {components:?}")
+    };
+    assert!(
+        *override_sorting,
+        "the authored override sorting is planned"
+    );
+    let value = serde_json::to_value(&components).unwrap();
+    assert_eq!(value[0]["override_sorting"], json!(true));
+    assert_eq!(value[0]["sorting_order"], json!(32_761));
+    let without = plan_canvases(&overlay(), false);
+    assert_eq!(
+        serde_json::to_value(&without).unwrap()[0]["override_sorting"],
+        json!(false)
     );
 }
 

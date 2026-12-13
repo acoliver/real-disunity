@@ -127,7 +127,11 @@ fn camera_owner(world: &mut World) -> CanvasCamera {
     let camera = world
         .add_component(object, ComponentDesc::Camera(Camera::default()))
         .unwrap();
-    CanvasCamera { camera, layer: 0 }
+    CanvasCamera {
+        camera,
+        layer: 0,
+        world_per_pixel: 1.,
+    }
 }
 
 fn canvas(world: &mut World, tint: [f32; 4]) -> UiDraw {

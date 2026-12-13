@@ -88,10 +88,10 @@ internal static class CanvasMemberTests
             {"scene":"level0","assets":[],"sprites":[],"textures":[],"fonts":[],"axes":[],"differences":[],"sorting_layers":[{"name":"Default","id":0}],"objects":[
             {"name":"Overlay","tag":"Untagged","layer":5,"active":true,"parent":null,"template":false,"position":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1],
              "rect":{"anchor_min":[0,0],"anchor_max":[1,1],"pivot":[0.5,0.5],"size_delta":[0,0],"anchored_position":[0,0]},"components":[
-            {"type":"Canvas","render_mode":"ScreenSpaceOverlay","camera":null,"plane_distance":100,"pixel_perfect":false,"sorting_layer_id":0,"sorting_order":0,"target_display":0}]},
+            {"type":"Canvas","render_mode":"ScreenSpaceOverlay","camera":null,"plane_distance":100,"pixel_perfect":false,"sorting_layer_id":0,"sorting_order":0,"override_sorting":false,"target_display":0}]},
             {"name":"World","tag":"Untagged","layer":5,"active":true,"parent":null,"template":false,"position":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1],
              "rect":{"anchor_min":[0,0],"anchor_max":[1,1],"pivot":[0.5,0.5],"size_delta":[0,0],"anchored_position":[0,0]},"components":[
-            {"type":"Canvas","render_mode":"WorldSpace","camera":null,"plane_distance":100,"pixel_perfect":false,"sorting_layer_id":0,"sorting_order":0,"target_display":0}]}]}
+            {"type":"Canvas","render_mode":"WorldSpace","camera":null,"plane_distance":100,"pixel_perfect":false,"sorting_layer_id":0,"sorting_order":0,"override_sorting":false,"target_display":0}]}]}
             """;
         using var loaded = DisunityHost.LoadScene(plan, new SceneLoadOptions(typeof(CanvasMemberTests).Assembly, _ => []));
         Expect.Equal(RenderMode.ScreenSpaceOverlay, loaded.Objects[0].GetComponent<Canvas>()!.renderMode, "a serialized overlay canvas stays an overlay");

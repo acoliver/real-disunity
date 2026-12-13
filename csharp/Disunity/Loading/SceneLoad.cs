@@ -12,6 +12,9 @@ public sealed record SceneLoadOptions(Assembly Scripts, Func<string, byte[]> Fon
 {
     internal bool Startup { get; init; }
 
+    /// <summary>Bytes for an exact-name built-player font when its plan has no embedded range.</summary>
+    internal Func<string, byte[]?>? PlayerFontBytes { get; init; }
+
     public ulong FirstTextureIdentity { get; init; } = 1;
 
     /// <summary>The assembly with a given name, for scripts a player's plan names by assembly

@@ -33,14 +33,17 @@ internal sealed partial class ResourceDatabase
     // The player's input axes, absent from plans of projects without an input manager.
     private readonly JsonElement? _axes;
     private readonly Func<string, Assembly> _assemblies;
+    private readonly Func<string, byte[]?>? _playerFontBytes;
     private readonly Dictionary<int, Object> _built = new();
     // Script assets created by the load in progress, in creation order, waiting to activate.
     private readonly List<(int Index, ScriptableObject Asset)> _binding = new();
 
-    public ResourceDatabase(string planPath, Func<string, Assembly> assemblies, bool startup = false)
+    public ResourceDatabase(string planPath, Func<string, Assembly> assemblies, bool startup = false,
+        Func<string, byte[]?>? playerFontBytes = null)
     {
         _directory = Path.GetDirectoryName(Path.GetFullPath(planPath))!;
         _assemblies = assemblies;
+        _playerFontBytes = playerFontBytes;
         var start = Stopwatch.GetTimestamp();
         using var plan = JsonDocument.Parse(File.ReadAllBytes(planPath));
         if (startup) HostingStartup.Report("resource_parse", start);
@@ -194,7 +197,7 @@ internal sealed partial class ResourceDatabase
         return asset.Str("type") switch
         {
             "TextAsset" => _built[index] = Text(asset),
-            "Font" => _built[index] = PlayerFonts.Build(asset),
+            "Font" => _built[index] = PlayerFonts.Build(asset, _playerFontBytes),
             "Texture2D" => _built[index] = Texture(asset),
             "Texture2DArray" => _built[index] = TextureArray(asset),
             "Cubemap" => _built[index] = Cube(asset),

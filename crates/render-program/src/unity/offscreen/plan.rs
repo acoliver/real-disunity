@@ -29,7 +29,7 @@ use crate::unity::targets::TextureTarget;
 use worldrunner_unity_serialized::shader_parameters::ResourceKind;
 
 use super::build_metrics::BuildMetrics;
-use super::constants_plan::ConstantsPlan;
+use super::constants_plan::{ConstantsMark, ConstantsPlan};
 use super::counts::DrawCounts;
 use super::defaults::DeclaredInputs;
 use super::defaults::DefaultBuffers;
@@ -40,12 +40,13 @@ use super::error::OffscreenError;
 use super::frame::{Material, UndeclaredTextures};
 use super::frame_draws::{BindingRanges, DrawIndex, DrawMark, FrameDraws};
 use super::keywords::{KeywordSetId, KeywordSets, PreparedKeywords};
+use super::list_effects::Journal;
+use super::list_replay::{ListBook, ListBuild};
 use super::meshes::MeshTable;
 use super::packed_blocks::{GlobalBlocks, GlobalScope};
 use super::probe::CONSTANT_ENTRY;
 use super::probe::CONSTANT_FRAGMENT;
 use super::probe::DrawFacts;
-use super::retained_recipes::{Fresh, RecipeBook, Replay};
 use super::selection::{
     DrawSource, RetainedDraw, RetainedPlanning, Selection, SelectionKey, mesh_revision,
 };
@@ -59,6 +60,8 @@ use super::vertices::{GeometryDescription, PlannedGeometry};
 
 /// A graphics program with the parts of its parameters every draw of it needs.
 pub(super) struct ProgramEntry {
+    /// The shader, pass and blob the state keeps the program under, which a replaced shader loses.
+    pub(super) key: (ShaderId, usize, u32),
     pub(super) program: GraphicsProgram,
     pub(super) variant: Arc<Variant>,
     /// The pass of the first sub-shader the program is.
@@ -199,12 +202,11 @@ pub(super) struct Services<'a> {
     pub(super) constant_fragment: bool,
     /// Current-lease geometry payloads shared by equivalent draw recipes.
     pub(super) geometry_cache: GeometryCache,
-    /// The camera recipes earlier builds kept, or none when this build plans everything.
-    pub(super) recipes: Option<&'a RecipeBook>,
-    /// What this build replayed and the recipes it made, which are kept once it succeeds.
-    pub(super) fresh: &'a mut Fresh,
-    /// The selection a replayed draw trusts, and the one the draw last planned used.
-    pub(super) replay: Replay,
+    /// The lists the last build kept, and what this build replays and keeps of them.
+    pub(super) list_book: Option<&'a ListBook>,
+    pub(super) lists: &'a mut ListBuild,
+    /// What the list being kept imports and writes.
+    pub(super) journal: Journal,
 }
 
 pub(super) type GeometryCache = HashMap<u64, Vec<(Arc<GeometryDescription>, Arc<PlannedGeometry>)>>;
@@ -236,11 +238,11 @@ impl Services<'_> {
         planned
     }
 
-    pub(super) fn draw_mark(&self) -> (usize, DrawMark) {
+    pub(super) fn draw_mark(&self) -> (ConstantsMark, DrawMark) {
         (self.constants.mark(), self.draws.mark())
     }
 
-    pub(super) fn rollback_draw(&mut self, (constants, output): (usize, DrawMark)) {
+    pub(super) fn rollback_draw(&mut self, (constants, output): (ConstantsMark, DrawMark)) {
         self.constants.rollback(constants);
         self.draws.rollback(output);
     }
@@ -256,15 +258,23 @@ impl Services<'_> {
         spec: &DrawSpec<'_>,
         retained: &mut RetainedDraw,
     ) -> Result<(DrawIndex, Arc<PlannedGeometry>), OffscreenError> {
-        let trusted = self.replay.trusted.take();
+        let inputs = self.selection_inputs.stamp(
+            spec.layers.as_slice(),
+            matches!(spec.source, DrawSource::Blit(..)),
+            spec.dots.map(DotsDraw::size_class),
+            self.textures,
+        );
         let selected = match &mut retained.selection {
-            Some(held) if trusted == Some(held.serial) && held.matches_identity(self, spec) => {
+            Some(held) if held.matches(self, spec, inputs) => {
                 self.runtime.counters.plans_reused();
+                held.key.inputs = inputs;
                 held
             }
-            selection => self.selected(spec, selection)?,
+            selection => {
+                self.runtime.counters.plans_selected();
+                selection.insert(self.select(spec, inputs)?)
+            }
         };
-        self.replay.used = Some(selected.serial);
         let plan = self.apply(spec, selected, &mut retained.blocks)?;
         if !std::mem::replace(&mut selected.reads_described, true) {
             self.runtime.counters.reads_described(1);
@@ -303,42 +313,22 @@ impl Services<'_> {
         Ok((self.draws.push_plan(plan), geometry))
     }
 
-    /// The retained selection when its inputs still match, else a new one.
-    fn selected<'s>(
-        &mut self,
-        spec: &DrawSpec<'_>,
-        selection: &'s mut Option<Selection>,
-    ) -> Result<&'s mut Selection, OffscreenError> {
-        let inputs = self.selection_inputs.stamp(
-            spec.layers.as_slice(),
-            matches!(spec.source, DrawSource::Blit(..)),
-            spec.dots.map(DotsDraw::size_class),
-            self.textures,
-        );
-        if selection
-            .as_ref()
-            .is_some_and(|held| held.matches(self, spec, inputs))
-        {
-            self.runtime.counters.plans_reused();
-            let held = selection.as_mut().expect("a matching selection");
-            held.key.inputs = inputs;
-            return Ok(held);
-        }
-        self.runtime.counters.plans_selected();
-        Ok(selection.insert(self.select(spec, inputs)?))
-    }
-
     fn register_geometry(
         &mut self,
         description: &Arc<GeometryDescription>,
     ) -> Result<Arc<PlannedGeometry>, OffscreenError> {
         let key = description.cache_key;
-        if let Some((_, planned)) = self.geometry_cache.get(&key).and_then(|candidates| {
+        let hit = self.geometry_cache.get(&key).and_then(|candidates| {
             candidates
                 .iter()
                 .find(|(cached, _)| cached.same_recipe(description))
-        }) {
-            return Ok(planned.clone());
+                .map(|(_, planned)| Arc::clone(planned))
+        });
+        if let Some(planned) = hit {
+            // A list that shares another list's geometry still reads its buffers, so a replay of
+            // it must import them even when the list that first registered them is rebuilt.
+            description.note_imports(self)?;
+            return Ok(planned);
         }
         #[cfg(feature = "test-support")]
         if let Some(metrics) = self.metrics {
@@ -383,7 +373,7 @@ impl Services<'_> {
         let entry = if let Some(entry) = self.programs.get(&key) {
             entry.clone()
         } else {
-            let entry = Arc::new(self.runtime_program(&resolved.variant, resolved.pass)?);
+            let entry = Arc::new(self.runtime_program(&resolved.variant, (resolved.pass, key))?);
             self.programs.insert(key, entry.clone());
             self.counts.programs_built += 1;
             entry
@@ -417,7 +407,6 @@ impl Services<'_> {
             geometry: None,
             reads_described: false,
             applied: false,
-            serial: self.selection_inputs.next_serial(),
             key: SelectionKey {
                 program: key,
                 constant_fragment: self.constant_fragment,
@@ -434,7 +423,7 @@ impl Services<'_> {
     fn runtime_program(
         &self,
         variant: &Arc<Variant>,
-        pass: usize,
+        (pass, key): (usize, (ShaderId, usize, u32)),
     ) -> Result<ProgramEntry, OffscreenError> {
         // The device's limit is checked before the program is made, so a refusal names the buffer.
         let vertex_buffers = variant.vertex.buffer_targets()?;
@@ -484,6 +473,7 @@ impl Services<'_> {
             })
             .collect();
         Ok(ProgramEntry {
+            key,
             program,
             variant: variant.clone(),
             pass,
@@ -499,6 +489,15 @@ impl Services<'_> {
     }
 
     pub(super) fn import(
+        &mut self,
+        id: TextureId,
+    ) -> Result<(super::tracker::Imported, Option<SamplerState>), OffscreenError> {
+        let imported = self.import_texture(id)?;
+        self.journal.texture(id, &imported.0);
+        Ok(imported)
+    }
+
+    fn import_texture(
         &mut self,
         id: TextureId,
     ) -> Result<(super::tracker::Imported, Option<SamplerState>), OffscreenError> {

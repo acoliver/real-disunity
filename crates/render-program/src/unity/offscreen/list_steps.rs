@@ -320,7 +320,9 @@ fn write_attachment(
     key: AllocationKey,
 ) -> Result<(worldrunner_render_post::contracts::CheckedView, u32), OffscreenError> {
     let range = &attachment.range;
-    let (before, after) = svc.tracker.write(key, range.mips.start, range.layers.start);
+    let cell = (range.mips.start, range.layers.start);
+    let (before, after) = svc.tracker.write(key, cell.0, cell.1);
+    svc.journal.write(key, cell, before);
     let view = svc.tracker.shared_view(key, range.clone(), after, None)?;
     Ok((view, before))
 }

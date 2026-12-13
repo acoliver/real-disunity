@@ -15,6 +15,7 @@ mod build_metrics;
 mod camera_steps;
 mod constants_plan;
 mod counts;
+mod counts_absorb;
 mod defaults;
 mod depth_copy;
 mod depth_range;
@@ -28,6 +29,9 @@ mod format;
 pub mod frame;
 mod frame_draws;
 mod keywords;
+mod list_effects;
+mod list_replay;
+mod list_stamp;
 mod list_steps;
 mod meshes;
 mod mips;
@@ -42,7 +46,6 @@ pub mod producer;
 mod raster;
 mod readback;
 mod resample;
-mod retained_recipes;
 mod sampled_payloads;
 mod sampling;
 mod selection;
@@ -147,8 +150,8 @@ pub struct OffscreenState {
     planning: selection::RetainedPlanning,
     keyword_sets: keywords::KeywordSets,
     selection_inputs: selection_inputs::SelectionInputs,
-    /// The camera recipes the last successful build kept.
-    recipes: retained_recipes::RecipeBook,
+    /// The draw lists the last successful build kept.
+    lists: list_replay::ListBook,
 }
 
 /// The most bytes a constants buffer holds unless the host sets less. A frame with more constants
@@ -162,7 +165,7 @@ struct AssemblyStorage<'a> {
     missing: BTreeSet<String>,
     counts: DrawCounts,
     shares: Vec<Arc<Reservation>>,
-    fresh: retained_recipes::Fresh,
+    lists: list_replay::ListBuild,
 }
 
 impl OffscreenState {
@@ -188,7 +191,7 @@ impl OffscreenState {
             planning: selection::RetainedPlanning::default(),
             keyword_sets: keywords::KeywordSets::default(),
             selection_inputs: selection_inputs::SelectionInputs::default(),
-            recipes: retained_recipes::RecipeBook::default(),
+            lists: list_replay::ListBook::default(),
         }
     }
 
@@ -419,9 +422,9 @@ impl OffscreenState {
             probing: false,
             constant_fragment: false,
             geometry_cache: HashMap::new(),
-            recipes: storage.fresh.enabled().then_some(&self.recipes),
-            fresh: &mut storage.fresh,
-            replay: retained_recipes::Replay::default(),
+            list_book: Some(&self.lists),
+            lists: &mut storage.lists,
+            journal: list_effects::Journal::default(),
         };
         // A 3D texture is for kernels; only a record that names it is refused.
         for spec in &frame.render_textures {

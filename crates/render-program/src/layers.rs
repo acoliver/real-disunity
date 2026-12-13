@@ -36,6 +36,19 @@ pub struct PropertyLayer {
     pub stand_ins: BTreeMap<String, String>,
 }
 
+impl PropertyLayer {
+    /// Equality for retained work: values compare by [`PropertySet::same_bits`], so a sign-only
+    /// edit of a zero or a NaN payload counts as a change. The other fields have no floats.
+    #[cfg(feature = "unity")]
+    pub(crate) fn same_bits(&self, other: &Self) -> bool {
+        self.values.same_bits(&other.values)
+            && self.textures == other.textures
+            && self.none_textures == other.none_textures
+            && self.buffers == other.buffers
+            && self.stand_ins == other.stand_ins
+    }
+}
+
 /// The layers a draw reads, highest first. A draw reads the caller's per-draw values, the
 /// renderer's property block, the material and the globals, in that order, and a caller may put
 /// more layers of its own among them. The first layer that has a name wins. The crate names no

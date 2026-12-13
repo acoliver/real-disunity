@@ -239,6 +239,11 @@ The tests are in `src/draw/tests/program_frame*`. `player_program_and_scene_gpu_
 
 ## Dynamic quads on the program runtime
 
+Quad tints use finite, nonnegative RGB (including values above one) and opacity
+in `[0, 1]`. Canvas extraction supplies a drawable tint without changing the
+colour a script reads back. The renderer still rejects invalid submissions
+and reports the quad index and the four rejected channels.
+
 `SceneGpu::set_dynamic_quads` and `SceneGpu::set_dynamic_contribution` reject
 `DynamicQuad::corner_colors: Some(_)` with `DynamicError::CornerColorsRequireRetainedUi`
 before allocating contribution resources, regardless of the quad's `overlay` flag.

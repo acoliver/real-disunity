@@ -76,6 +76,23 @@ impl ScenePalette {
         Ok(Self { bytes })
     }
 
+    /// The byte offset and bytes that put `pose` at `range` of the palette buffer: its current
+    /// palette then its previous one, as [`Self::new`] lays them out. `range` is the pose's
+    /// range from [`Self::ranges_of`], and `pose` has the joint count `range` was made for.
+    pub(crate) fn write_of(range: PoseRange, pose: &SceneSkinPose) -> (u64, Vec<u8>) {
+        assert_eq!(
+            pose.joint_count(),
+            range.joints as usize,
+            "a pose write keeps the joint count of its range"
+        );
+        let mut bytes = Vec::with_capacity(
+            usize::try_from(2 * u64::from(range.joints) * PALETTE_ENTRY_BYTES).unwrap_or(0),
+        );
+        extend_palette(&mut bytes, pose.current());
+        extend_palette(&mut bytes, pose.previous());
+        (u64::from(range.current) * PALETTE_ENTRY_BYTES, bytes)
+    }
+
     /// Whether there are no entries, so there is nothing to bind.
     pub(crate) fn is_empty(&self) -> bool {
         self.bytes.is_empty()
@@ -143,6 +160,24 @@ mod tests {
         let metres: Vec<f32> = (0..6).map(|entry| entry_x(&palette, entry)).collect();
         assert_eq!(metres, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
         assert_eq!(palette.bytes().len() as u64, 6 * PALETTE_ENTRY_BYTES);
+    }
+
+    #[test]
+    fn a_pose_write_covers_only_its_range() {
+        let before = [
+            pose(&[1_000, 2_000], &[3_000, 4_000]),
+            pose(&[5_000], &[6_000]),
+        ];
+        let advanced = before[1].advanced(vec![shifted(7_000)]).unwrap();
+        let after = [before[0].clone(), advanced.clone()];
+        let range = ScenePalette::ranges_of(&before).unwrap()[1];
+        let (offset, bytes) = ScenePalette::write_of(range, &advanced);
+        let mut written = ScenePalette::new(&before).unwrap().bytes().to_vec();
+        let start = usize::try_from(offset).unwrap();
+        written[start..start + bytes.len()].copy_from_slice(&bytes);
+        assert_eq!(written, ScenePalette::new(&after).unwrap().bytes());
+        assert_eq!(offset, 4 * PALETTE_ENTRY_BYTES);
+        assert_eq!(bytes.len() as u64, 2 * PALETTE_ENTRY_BYTES);
     }
 
     #[test]

@@ -351,6 +351,29 @@ impl Instances {
         }
     }
 
+    /// Takes `pose` as the palettes of `handle` and discards the cached bounds of every batch
+    /// with a placement in that pose, whose reach the pose sets. Returns the pose's palette
+    /// range for the buffer write.
+    pub(crate) fn set_skin_pose(
+        &mut self,
+        handle: worldrunner_render_plan::SkinPoseHandle,
+        pose: &worldrunner_render_plan::SceneSkinPose,
+    ) -> crate::skinning::PoseRange {
+        let range = self.skin.set_pose(handle, pose);
+        self.tables += 1;
+        for batch in self.batches.values_mut() {
+            let posed = batch
+                .slots()
+                .iter()
+                .flatten()
+                .any(|(object, _)| object.skin_pose() == Some(handle));
+            if posed {
+                batch.forget_bounds();
+            }
+        }
+        range
+    }
+
     /// Keeps previous-frame transforms for velocity pipelines.
     pub fn tracking_previous(mut self, track: bool) -> Self {
         self.track_previous = track;

@@ -22,6 +22,15 @@ public static partial class DisunityHost
 
     public static void ConfigureNativeLibrary(string path) => NativeLibrary.Configure(path);
 
+    // Rust configures the bridge once per host boot. The CLR survives that host, and a
+    // single host can reload its world many times without starting another session.
+    internal static void BeginBridgeSession(string path)
+    {
+        if (IsLoaded) throw new InvalidOperationException("cannot start a bridge session with a loaded world");
+        ConfigureNativeLibrary(path);
+        Shader.ResetSessionGlobals();
+    }
+
     /// <summary>The directory of the configured engine library, where the engine's substitute
     /// native libraries are, or null before <see cref="ConfigureNativeLibrary"/>.</summary>
     public static string? NativeLibraryDirectory => NativeLibrary.LibraryDirectory;

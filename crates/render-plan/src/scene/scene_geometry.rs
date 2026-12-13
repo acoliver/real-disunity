@@ -60,6 +60,39 @@ impl SceneGeometry {
         &self.skin_poses
     }
 
+    /// Replaces the pose `handle` names with `pose`, which keeps its joint count.
+    ///
+    /// # Errors
+    ///
+    /// [`SceneValidationError::HandleOutOfRange`] for a handle beyond the pose table, and
+    /// [`SceneValidationError::SkinResourceCount`] when `pose` has another joint count than the
+    /// pose it replaces, which would move every later pose's palette.
+    pub fn set_skin_pose(
+        &mut self,
+        handle: super::SkinPoseHandle,
+        pose: SceneSkinPose,
+    ) -> Result<(), SceneValidationError> {
+        let limit = self.skin_poses.len() as u64;
+        let slot = self.skin_poses.get_mut(handle.raw() as usize).ok_or(
+            SceneValidationError::HandleOutOfRange {
+                part: "skin pose update",
+                resource: "skin pose",
+                handle: handle.raw(),
+                limit,
+            },
+        )?;
+        pose.validate()?;
+        if pose.joint_count() != slot.joint_count() {
+            return Err(SceneValidationError::SkinResourceCount {
+                part: "skin pose update",
+                expected: slot.joint_count(),
+                observed: pose.joint_count(),
+            });
+        }
+        *slot = pose;
+        Ok(())
+    }
+
     /// Returns the ordered objects in authored draw order.
     #[must_use]
     pub fn objects(&self) -> &[SceneObject] {
@@ -233,6 +266,46 @@ mod tests {
 
     fn influence(joints: [u8; 4], weights: [u8; 4]) -> SceneSkinInfluence {
         SceneSkinInfluence { joints, weights }
+    }
+
+    #[test]
+    fn a_set_skin_pose_replaces_only_that_pose_and_refuses_bad_handles_and_counts() {
+        let all = influence([0, 0, 0, 0], [255, 0, 0, 0]);
+        let mut geometry =
+            geometry(skin_lod(all), Some(SkinPoseHandle::from_raw(0)), 1, 1).expect("geometry");
+        let moved = SceneAffineMatrix {
+            translation_millimeters: [7, 0, 0],
+            ..SceneAffineMatrix::IDENTITY
+        };
+        let next = geometry.skin_poses()[0]
+            .advanced(vec![moved])
+            .expect("one joint");
+        geometry
+            .set_skin_pose(SkinPoseHandle::from_raw(0), next.clone())
+            .expect("pose 0 exists");
+        assert_eq!(geometry.skin_poses(), &[next]);
+        assert!(matches!(
+            geometry.set_skin_pose(
+                SkinPoseHandle::from_raw(1),
+                SceneSkinPose::rest_pose(1).expect("pose")
+            ),
+            Err(SceneValidationError::HandleOutOfRange {
+                handle: 1,
+                limit: 1,
+                ..
+            })
+        ));
+        assert!(matches!(
+            geometry.set_skin_pose(
+                SkinPoseHandle::from_raw(0),
+                SceneSkinPose::rest_pose(2).expect("pose")
+            ),
+            Err(SceneValidationError::SkinResourceCount {
+                expected: 1,
+                observed: 2,
+                ..
+            })
+        ));
     }
 
     #[test]

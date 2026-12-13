@@ -24,7 +24,7 @@ public static class NativeBridge
     {
         try
         {
-            DisunityHost.ConfigureNativeLibrary(Marshal.PtrToStringUTF8(utf8Path)
+            DisunityHost.BeginBridgeSession(Marshal.PtrToStringUTF8(utf8Path)
                 ?? throw new ArgumentException("native library path is required"));
             return 0;
         }

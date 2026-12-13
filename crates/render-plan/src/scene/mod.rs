@@ -257,6 +257,33 @@ impl RenderScene {
         Ok(scene)
     }
 
+    /// The scene with each `(handle, pose)` taking the place of that pose, in order. Meshes,
+    /// resources, objects and terrain are shared.
+    ///
+    /// # Errors
+    ///
+    /// The index of the first refused edit and why: a handle beyond the pose table or a pose
+    /// with another joint count (see [`SceneGeometry::set_skin_pose`]).
+    pub fn with_skin_poses(
+        &self,
+        poses: &[(SkinPoseHandle, SceneSkinPose)],
+    ) -> Result<Self, (usize, SceneValidationError)> {
+        let mut geometry = self.geometry.clone();
+        for (index, (handle, pose)) in poses.iter().enumerate() {
+            geometry
+                .set_skin_pose(*handle, pose.clone())
+                .map_err(|error| (index, error))?;
+        }
+        Ok(Self {
+            decals: self.decals.clone(),
+            local_lights: self.local_lights.clone(),
+            resources: self.resources.clone(),
+            geometry,
+            terrain: self.terrain.clone(),
+            effects: self.effects.clone(),
+        })
+    }
+
     /// Replaces resource tables while retaining the immutable terrain allocation.
     ///
     /// # Errors

@@ -80,6 +80,11 @@ impl Objects {
                         apply_edit(handles, gpu, edit)?;
                     }
                 }
+                RetainedUpdate::SkinPoses(poses) => {
+                    let poses: Vec<_> =
+                        poses.iter().map(|(handle, pose)| (*handle, pose)).collect();
+                    gpu.write_skin_poses(&poses);
+                }
                 RetainedUpdate::Settings(settings) => effects = Some(*settings),
                 RetainedUpdate::LocalLights(lights) => gpu.set_local_lights(&lights),
                 RetainedUpdate::Camera { .. }

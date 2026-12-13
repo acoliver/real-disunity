@@ -1,6 +1,8 @@
 using System.Runtime.InteropServices;
 using UnityEngine;
 using Disunity.Hosting;
+using Disunity.Play;
+using UnityEngine.Rendering;
 using PortableFixture;
 
 internal static class LifecycleTests
@@ -220,5 +222,48 @@ internal static class LifecycleTests
             System.Runtime.InteropServices.NativeLibrary.Free(image);
         }
         Console.WriteLine("PASS: external behaviour commands apply in the same step; Start runs once");
+        ShaderGlobalsBelongToTheBridgeSession(nativePath);
+        Console.WriteLine("PASS: command globals survive a world reload and end with the bridge session");
+    }
+
+    private static unsafe void ShaderGlobalsBelongToTheBridgeSession(string nativePath)
+    {
+        const string tint = "_BridgeTint", keyword = "BRIDGE_SESSION";
+        const uint global = 1, link = 1, hasVector = 4;
+        var tintId = Shader.PropertyToID(tint);
+        var blue = new Vector4(0, 0, 1, 1);
+        delegate* unmanaged<nint, int> configure = &PlayBridge.ConfigureNativeLibrary;
+        delegate* unmanaged<int> unload = &PlayBridge.Unload;
+        var path = Marshal.StringToCoTaskMemUTF8(nativePath);
+        try
+        {
+            for (var session = 1; session <= 2; session++)
+            {
+                Expect.Equal(0, configure(path), "configure the play bridge");
+                DisunityHost.LoadWorld();
+                try
+                {
+                    Expect.Equal(tintId, Shader.PropertyToID(tint), "property IDs outlive bridge sessions");
+                    Expect.Equal(new Vector4(), Shader.GetGlobalVector(tintId), $"session {session} starts without the previous tint");
+                    Expect.That(!Shader.IsKeywordEnabled(keyword), "new session starts without the previous keyword");
+                    Expect.That((WorldGraphicsTests.Read(global, link, tint).present & hasVector) == 0, "no inherited world tint");
+                    Expect.That(!WorldGraphicsTests.KeywordOn(global, link, keyword), "no inherited world keyword");
+                    using (var commands = new CommandBuffer())
+                    {
+                        commands.SetGlobalVector(tintId, blue);
+                        commands.EnableShaderKeyword(keyword);
+                        Graphics.ExecuteCommandBuffer(commands);
+                    }
+                    DisunityHost.UnloadWorld();
+                    DisunityHost.LoadWorld();
+                    Expect.Equal(blue, Shader.GetGlobalVector(tint), "ordinary reload keeps the tint");
+                    Expect.That(Shader.IsKeywordEnabled(keyword), "ordinary reload keeps the keyword");
+                    Expect.Near(1f, WorldGraphicsTests.Read(global, link, tint).vector_z, "reloaded world holds blue");
+                    Expect.That(WorldGraphicsTests.KeywordOn(global, link, keyword), "reloaded world holds the keyword");
+                }
+                finally { Expect.Equal(0, unload(), "unload the play bridge"); }
+            }
+        }
+        finally { Marshal.FreeCoTaskMem(path); }
     }
 }

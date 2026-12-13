@@ -7,6 +7,11 @@ use std::sync::Arc;
 use super::build_metrics::BuildMetrics;
 use super::error::OffscreenError;
 
+mod segment;
+
+pub(super) use segment::Segment;
+use segment::{BlockEvent, BlockKind};
+
 /// The sizes a frame's constants must stay within.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ConstantsLimits {
@@ -43,6 +48,13 @@ struct LivePlacement {
     serial: u64,
 }
 
+/// Where a plan stands, to give back to [`ConstantsPlan::rollback`].
+#[derive(Clone, Copy)]
+pub(super) struct ConstantsMark {
+    journal: usize,
+    log: usize,
+}
+
 struct IdentityMemo {
     _identity: Arc<()>,
     hash: blake3::Hash,
@@ -66,6 +78,8 @@ pub(super) struct ConstantsPlan {
     /// The blocks pushed and the ones that took an earlier slice, draws left out later included.
     blocks: usize,
     shared_blocks: usize,
+    /// The blocks pushed while a segment is being noted.
+    log: Option<Vec<BlockEvent>>,
 }
 
 impl ConstantsPlan {
@@ -81,6 +95,7 @@ impl ConstantsPlan {
             journal: Vec::new(),
             blocks: 0,
             shared_blocks: 0,
+            log: None,
         }
     }
 
@@ -106,14 +121,20 @@ impl ConstantsPlan {
     }
 
     /// Where the next draw's constants start, to give back to [`rollback`](Self::rollback).
-    pub(super) fn mark(&self) -> usize {
-        self.journal.len()
+    pub(super) fn mark(&self) -> ConstantsMark {
+        ConstantsMark {
+            journal: self.journal.len(),
+            log: self.log.as_ref().map_or(0, Vec::len),
+        }
     }
 
     /// Takes back the blocks pushed since `mark`, for a draw that was left out after packing them.
     /// A block that shared an earlier slice put nothing in, so only the bytes it added go.
-    pub(super) fn rollback(&mut self, mark: usize) {
-        while self.journal.len() > mark {
+    pub(super) fn rollback(&mut self, mark: ConstantsMark) {
+        if let Some(log) = &mut self.log {
+            log.truncate(mark.log);
+        }
+        while self.journal.len() > mark.journal {
             let Some(placed) = self.journal.pop() else {
                 break;
             };
@@ -162,25 +183,28 @@ impl ConstantsPlan {
         let identity = identity.map(|identity| (Arc::as_ptr(&identity) as usize, identity));
         let key = identity.as_ref().map(|(key, _)| *key);
         let memo = key.and_then(|key| self.identities.get(&key));
-        if let Some(placement) = memo.map(|memo| memo.placement)
+        if let Some(memo) = memo
             && self
                 .journal
-                .get(placement.journal)
-                .is_some_and(|p| p.serial == placement.serial)
+                .get(memo.placement.journal)
+                .is_some_and(|p| p.serial == memo.placement.serial)
         {
             self.shared_blocks += 1;
-            return Ok(placement.at);
+            let at = memo.placement.at;
+            Self::note(&mut self.log, (BlockKind::Shared, memo.hash, at), slice);
+            return Ok(at);
         }
         let hash = memo.map_or_else(|| hash_bytes(slice, metrics), |memo| memo.hash);
-        let placement = if let Some(&same) = self.shared.get(&hash)
+        let (placement, kind) = if let Some(&same) = self.shared.get(&hash)
             && same.len == slice.len()
             && self.bytes_at(same.at, same.len) == Some(slice)
         {
             self.shared_blocks += 1;
-            same
+            (same, BlockKind::Shared)
         } else {
-            self.place(slice, hash, metrics)?
+            (self.place(slice, hash, metrics)?, BlockKind::New)
         };
+        Self::note(&mut self.log, (kind, hash, placement.at), slice);
         if let Some((key, identity)) = identity {
             self.identities.insert(
                 key,
@@ -192,6 +216,22 @@ impl ConstantsPlan {
             );
         }
         Ok(placement.at)
+    }
+
+    /// Notes a block that stayed in the plan, while a segment is being noted.
+    fn note(
+        log: &mut Option<Vec<BlockEvent>>,
+        (kind, hash, at): (BlockKind, blake3::Hash, Placement),
+        slice: &[u8],
+    ) {
+        if let Some(log) = log {
+            log.push(BlockEvent {
+                kind,
+                hash,
+                at,
+                bytes: slice.into(),
+            });
+        }
     }
 
     fn place(

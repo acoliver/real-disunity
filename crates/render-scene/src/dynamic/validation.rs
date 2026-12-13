@@ -79,7 +79,10 @@ pub(crate) fn validate_quad(
         .all(|value| value.is_finite() && value >= 0.)
         || quad.tint[3] > 1.
     {
-        return Err(invalid("tint"));
+        return Err(DynamicError::InvalidTint {
+            index,
+            tint: quad.tint,
+        });
     }
     if quad.texture.is_some_and(|texture| texture >= texture_count) {
         return Err(invalid("texture"));

@@ -146,6 +146,14 @@ pub enum DynamicError {
         /// Rejected field.
         field: &'static str,
     },
+    /// A dynamic quad has an invalid colour or opacity.
+    #[error("dynamic quad {index} has invalid tint {tint:?}")]
+    InvalidTint {
+        /// Submission index.
+        index: usize,
+        /// Rejected RGBA channels.
+        tint: [f32; 4],
+    },
     /// Corner colours were submitted to a scene setter instead of the retained UI overlay.
     #[error("dynamic quad {index} corner colours require the retained UI overlay path")]
     CornerColorsRequireRetainedUi {

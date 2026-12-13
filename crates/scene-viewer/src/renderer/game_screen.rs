@@ -226,6 +226,7 @@ impl Frames {
         };
         // Keep the packet local until the selected frame has finished its preparation.
         if let Some(operations) = operations {
+            let _admit = crate::cpu_profile::CpuProfile::span("viewer_offscreen_admit");
             let admitted = operations
                 .admit(encoder)
                 .map_err(|error| ViewerError::Offscreen(error.to_string()))?;
@@ -236,11 +237,13 @@ impl Frames {
             resident.scene_mut().offer_program_entries(admitted);
         }
         let Some((show, color)) = composite else {
+            let _encode = crate::cpu_profile::CpuProfile::span("viewer_scene_encode");
             let capture = light.begin(resident, context, encoder);
             let rendered = resident.render(context, view, targets, encoder, scheduler);
             light.finish(resident, context.device(), encoder, capture);
             return rendered;
         };
+        let _encode = crate::cpu_profile::CpuProfile::span("viewer_scene_encode");
         let pass = self.pass.as_mut().expect("the pass was built above");
         scheduler.encode_game_screen(
             context.device(),

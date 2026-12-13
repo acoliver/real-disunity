@@ -22,14 +22,12 @@ pub struct BuildMetrics {
     pub pipeline_prototype_misses: Cell<usize>,
     pub descriptions_rebuilt: Cell<usize>,
     pub descriptions_reused: Cell<usize>,
-    /// Frame records planned from their inputs; a retained record recipe replayed does not count.
-    pub records_rebuilt: Cell<usize>,
-    /// Frame records whose retained recipe was replayed without planning them again.
+    /// Frame records planned from their inputs; a replayed list does not count.
+    pub records_planned: Cell<usize>,
+    /// Frame records that are draw lists replayed whole, without planning them again.
     pub records_reused: Cell<usize>,
-    /// Camera passes planned from their inputs; a replayed retained pass does not count.
-    pub camera_passes_rebuilt: Cell<usize>,
-    /// Draws planned from their inputs; draws inside a replayed recipe do not count.
-    pub draws_rebuilt: Cell<usize>,
+    /// Draws planned from their inputs; draws inside a replayed list do not count.
+    pub draws_planned: Cell<usize>,
     /// Individual state and binding comparisons during selection validation.
     #[cfg(feature = "test-support")]
     pub selection_read_comparisons: Cell<usize>,

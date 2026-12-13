@@ -2,13 +2,16 @@
 //! that refused it, and checking it, which counts nothing.
 
 use std::collections::BTreeSet;
+use std::time::Duration;
+
+use worldrunner_render_post::contracts::AllocationKey;
 
 use crate::error::ProgramError;
 use crate::ids::TextureId;
 use crate::offscreen::OperationList;
 
 use super::build_metrics::BuildSpan;
-use super::retained_recipes::Fresh;
+use super::list_replay::{ListBuild, ListMode};
 use super::{
     AssemblyStorage, AuthoredProducer, BuildMetrics, ConstantsPlan, DefaultBuffers, DrawCounts,
     Finish, OffscreenError, OffscreenFrame, OffscreenOperations, OffscreenState, PlannedRecords,
@@ -20,6 +23,28 @@ struct PlannedAssembly<'a> {
     storage: AssemblyStorage<'a>,
     records: PlannedRecords,
     draws: usize,
+}
+
+/// A frame's operations and the render textures they write.
+struct Assembled {
+    operations: OffscreenOperations,
+    written: Vec<TextureId>,
+}
+
+/// What a discarded attempt built that the state keeps: the programs stay in the state, so the
+/// attempt that follows it finds them made and would otherwise report none.
+#[derive(Clone, Copy, Default)]
+struct Carried {
+    programs: usize,
+    time: Duration,
+}
+
+/// The operations of a build, how many of them are the constants uploads that come first, and the
+/// constants buffers those uploads fill.
+struct Finished {
+    operations: OperationList,
+    uploads: usize,
+    constants: Vec<AllocationKey>,
 }
 
 impl OffscreenState {
@@ -161,8 +186,8 @@ impl OffscreenState {
 
     /// Plans one frame into its operations and the render textures they write, and keeps nothing of
     /// what the frame writes: [`build`](Self::build) counts the writes once the frame is built, and
-    /// [`check`](Self::check) never does. Only a plain build (`reuse`) replays and keeps recipes;
-    /// a check, a terminal capture, a selected producer or a frame with taps plans every record.
+    /// [`check`](Self::check) never does. Only a plain build (`reuse`) replays and keeps lists; a
+    /// check, a terminal capture, a selected producer or a frame with taps plans every record.
     fn assemble(
         &mut self,
         runtime: &mut ProgramRuntime,
@@ -174,22 +199,70 @@ impl OffscreenState {
         ),
         metrics: Option<&BuildMetrics>,
     ) -> Result<(OffscreenOperations, Vec<TextureId>), Refusal> {
+        let reuse = reuse && selected.is_none() && frame.taps.is_empty();
+        let mode = if reuse {
+            ListMode::Replay
+        } else {
+            ListMode::Off
+        };
+        // A stale attempt writes the programs and their time it kept into `carried`, so the retry
+        // counts them once, in the final lists.
+        let mut carried = Carried::default();
+        let first = self.assemble_once(
+            runtime,
+            arena,
+            frame,
+            selected,
+            (mode, metrics, &mut carried),
+        )?;
+        if let Some(done) = first {
+            return Ok((done.operations, done.written));
+        }
+        // Only the constants buffers' growth reaches here: the lists are planned again against the
+        // buffers the first attempt made, and kept for the next build.
+        let retry = (ListMode::Capture, metrics, &mut carried);
+        match self.assemble_once(runtime, arena, frame, None, retry)? {
+            Some(done) => Ok((done.operations, done.written)),
+            None => Err(OffscreenError::Refused(
+                "a build that replays no list found one stale".into(),
+            )
+            .into()),
+        }
+    }
+
+    /// Plans and finishes one attempt. `None` means the attempt found a stale replayed list:
+    /// `carried` then holds the programs and their time the state keeps, and the caller builds the
+    /// frame again with every list planned.
+    fn assemble_once(
+        &mut self,
+        runtime: &mut ProgramRuntime,
+        arena: &ProgramArena,
+        frame: &OffscreenFrame,
+        selected: Option<(AuthoredProducer, producer::ProducerObservation)>,
+        (mode, metrics, carried): (ListMode, Option<&BuildMetrics>, &mut Carried),
+    ) -> Result<Option<Assembled>, Refusal> {
         let targets = BuildSpan::start(metrics.map(|metrics| &metrics.targets));
         let defaults = self.prepare_targets(runtime, arena, frame)?;
         drop(targets);
         let plan = BuildSpan::start(metrics.map(|metrics| &metrics.plan));
-        let reuse = reuse && selected.is_none() && frame.taps.is_empty();
-        let planned = self.plan_assembly(
-            runtime,
-            arena,
-            frame,
-            defaults,
-            (selected.as_ref(), reuse),
-            metrics,
-        );
+        let planned = self
+            .plan_assembly(
+                runtime,
+                arena,
+                frame,
+                defaults,
+                (selected.as_ref(), mode),
+                metrics,
+            )
+            .map(|mut planned| {
+                planned.storage.counts.programs_built += carried.programs;
+                planned.storage.counts.program_time += carried.time;
+                planned
+            });
         drop(plan);
-        let finished = planned
-            .and_then(|planned| self.finish_assembly(runtime, arena, frame, selected, planned));
+        let finished = planned.and_then(|planned| {
+            self.finish_assembly(runtime, arena, frame, selected, (planned, carried))
+        });
         self.frame_draws.clear();
         finished
     }
@@ -200,9 +273,9 @@ impl OffscreenState {
         arena: &ProgramArena,
         frame: &OffscreenFrame,
         defaults: DefaultBuffers,
-        (selected, reuse): (
+        (selected, mode): (
             Option<&(AuthoredProducer, producer::ProducerObservation)>,
-            bool,
+            ListMode,
         ),
         metrics: Option<&'a BuildMetrics>,
     ) -> Result<PlannedAssembly<'a>, Refusal> {
@@ -211,6 +284,7 @@ impl OffscreenState {
             .limits()
             .min_uniform_buffer_offset_alignment;
         let lease = arena.lease();
+        self.lists.begin(&lease);
         let mut storage = AssemblyStorage {
             metrics,
             tracker: Tracker::reusing_keys(lease.clone(), self.finish_cache.begin(&lease)),
@@ -218,19 +292,17 @@ impl OffscreenState {
             missing: BTreeSet::new(),
             counts: DrawCounts::default(),
             shares: Vec::new(),
-            fresh: Fresh::new(reuse),
+            lists: ListBuild::new(mode),
         };
         let records = self.plan_records(runtime, frame, defaults, selected, &mut storage)?;
         let draws = records.steps.iter().map(steps::Step::planned_draws).sum();
         if let Some(metrics) = metrics {
-            let passes = storage.counts.cameras.len();
-            add(&metrics.camera_passes, passes);
+            let (lists, list_draws) = storage.lists.replayed_counts();
+            add(&metrics.camera_passes, storage.counts.cameras.len());
             add(&metrics.planned_draws, draws);
-            let (reused, reused_draws) = storage.fresh.replayed_counts();
-            add(&metrics.records_reused, reused);
-            add(&metrics.records_rebuilt, frame.records.len() - reused);
-            add(&metrics.camera_passes_rebuilt, passes - reused);
-            add(&metrics.draws_rebuilt, draws - reused_draws);
+            add(&metrics.records_reused, lists);
+            add(&metrics.records_planned, frame.records.len() - lists);
+            add(&metrics.draws_planned, draws - list_draws);
         }
         Ok(PlannedAssembly {
             storage,
@@ -245,11 +317,22 @@ impl OffscreenState {
         arena: &ProgramArena,
         frame: &OffscreenFrame,
         selected: Option<(AuthoredProducer, producer::ProducerObservation)>,
-        planned: PlannedAssembly<'_>,
-    ) -> Result<(OffscreenOperations, Vec<TextureId>), Refusal> {
+        (planned, carried): (PlannedAssembly<'_>, &mut Carried),
+    ) -> Result<Option<Assembled>, Refusal> {
         let mut storage = planned.storage;
         let records = planned.records;
-        let (operations, upload_count) = self.finish_steps(runtime, &mut storage, records.steps)?;
+        let Some(finished) = self.finish_steps(runtime, &mut storage, records.steps)? else {
+            *carried = Carried {
+                programs: storage.counts.programs_built,
+                time: storage.counts.program_time,
+            };
+            return Ok(None);
+        };
+        let Finished {
+            operations,
+            uploads: upload_count,
+            constants,
+        } = finished;
         let _finish_span = BuildSpan::start(storage.metrics.map(|metrics| &metrics.finish));
         let tracker = storage.tracker;
         let producer = make_producer_plan(
@@ -264,7 +347,12 @@ impl OffscreenState {
             .counters
             .tracker_views_registered(tracker.registered_views());
         let written = tracker.written_textures();
-        self.recipes.publish(storage.fresh, frame.records.len());
+        storage.lists.count(&runtime.counters);
+        self.lists.publish(
+            storage.lists,
+            (&operations, upload_count),
+            (&constants, frame.records.len()),
+        );
         #[cfg(feature = "test-support")]
         let original_roster = crate::offscreen::OriginalOperationRoster::freeze(
             operations.iter().map(|operation| operation.id),
@@ -289,7 +377,10 @@ impl OffscreenState {
             #[cfg(feature = "test-support")]
             original_roster,
         };
-        Ok((operations, written))
+        Ok(Some(Assembled {
+            operations,
+            written,
+        }))
     }
 
     fn finish_steps(
@@ -297,7 +388,7 @@ impl OffscreenState {
         runtime: &mut ProgramRuntime,
         storage: &mut AssemblyStorage<'_>,
         steps: Vec<steps::Step>,
-    ) -> Result<(OperationList, usize), OffscreenError> {
+    ) -> Result<Option<Finished>, OffscreenError> {
         let metrics = storage.metrics;
         let upload_span = BuildSpan::start(metrics.map(|metrics| &metrics.upload));
         let uploads = self.upload_constants(
@@ -313,7 +404,7 @@ impl OffscreenState {
         if operations.capacity() != capacity {
             runtime.counters.offscreen_operation_list_grew();
         }
-        let constants_keys = uploads
+        let constants_keys: Vec<AllocationKey> = uploads
             .into_iter()
             .map(|(key, upload)| {
                 operations.push(upload);
@@ -321,6 +412,15 @@ impl OffscreenState {
             })
             .collect();
         drop(upload_span);
+        let stale = steps
+            .iter()
+            .any(|step| matches!(step, steps::Step::Replay(replayed) if replayed.is_stale(&constants_keys)));
+        if stale {
+            self.finish_cache
+                .end(storage.tracker.registry.finish_imports());
+            return Ok(None);
+        }
+        let constants = constants_keys.clone();
         let _finish_span = BuildSpan::start(metrics.map(|metrics| &metrics.finish));
         let mut finish = Finish {
             metrics,
@@ -335,7 +435,11 @@ impl OffscreenState {
         self.finish_cache
             .end(storage.tracker.registry.finish_imports());
         finished?;
-        Ok((operations, upload_count))
+        Ok(Some(Finished {
+            operations,
+            uploads: upload_count,
+            constants,
+        }))
     }
 
     fn prepare_targets(

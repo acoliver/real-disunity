@@ -1,20 +1,19 @@
-//! The step of a camera render record: the sub-meshes its camera sees, planned from the frame or
-//! replayed from the recipe an earlier build kept, and the raster pass over their draws.
+//! The step of a camera render record: the sub-meshes its camera sees, planned from the frame, and
+//! the raster pass over their draws.
 
 use std::collections::BTreeSet;
 use std::ops::Range;
 
 use worldrunner_render_post::contracts::{RasterId, RasterPass};
 
-use crate::ids::{CameraId, TextureId};
+use crate::ids::{CameraId, MaterialId, RendererId, TextureId};
 
 use super::counts::DrawCounts;
 use super::error::OffscreenError;
-use super::frame::{Attachment, Attachments, Camera, OffscreenFrame, Record};
+use super::frame::{Attachment, Attachments, Camera, OffscreenFrame};
 use super::list_steps::{self, Loads, Written};
 use super::pass_report::{pass_report, program_probes};
 use super::plan::Services;
-use super::retained_recipes::{CameraRecipe, Inputs, VisibleDraw};
 use super::steps::{
     DEPTH_CLEAR, Globals, Look, Step, planned_draw, raster_id, require_render_texture,
 };
@@ -96,36 +95,13 @@ impl Scope {
     }
 }
 
-/// Plans each of `visible`, trusting the selection a recipe kept for a draw, and returns what the
-/// plan of each draw used.
-fn plan_visible(
-    svc: &mut Services<'_>,
-    frame: &OffscreenFrame,
-    look: &Look<'_>,
-    visible: &[VisibleDraw],
-    variant: Option<StateVariant>,
-) -> Result<Vec<VisibleDraw>, OffscreenError> {
-    let mut used = Vec::with_capacity(visible.len());
-    for kept in visible {
-        svc.replay.trusted = kept.selection;
-        svc.replay.used = None;
-        let planned = planned_draw(svc, frame, look, kept.draw)?;
-        if let (Some(index), Some(variant)) = (planned, variant) {
-            let plan = svc.draws.camera[index.0].plan;
-            variant.apply(&mut svc.draws.plan_mut(plan).state);
-        }
-        used.push(VisibleDraw {
-            draw: kept.draw,
-            selection: svc.replay.used.take(),
-        });
-    }
-    Ok(used)
-}
+/// The sub-mesh of a camera's draw as (material, renderer, slot).
+type VisibleDraw = (MaterialId, RendererId, usize);
 
 pub(super) fn camera_step(
     svc: &mut Services<'_>,
     frame: &OffscreenFrame,
-    (index, record): (usize, &Record),
+    index: usize,
     globals: Globals<'_>,
     (camera_id, target): (CameraId, TextureId),
 ) -> Result<Step, OffscreenError> {
@@ -136,18 +112,7 @@ pub(super) fn camera_step(
     require_render_texture(svc, target)?;
     let signature = svc.signature(target)?;
     let cells = list_steps::written(svc, &whole_target(target))?;
-    let reusable = !probed(frame, target);
-    let recipe = svc
-        .recipes
-        .filter(|_| reusable)
-        .and_then(|book| book.matching(index, &inputs(svc, frame, record, (camera, globals))));
-    let planned;
-    let visible: &[VisibleDraw] = if let Some(recipe) = recipe {
-        &recipe.draws
-    } else {
-        planned = visible_draws(svc, frame, camera)?;
-        &planned
-    };
+    let visible = visible_draws(svc, frame, camera)?;
     let start = svc.draws.reserve(visible.len());
     let scope = Scope::open(svc, frame, target);
     let look = Look {
@@ -162,7 +127,12 @@ pub(super) fn camera_step(
         dots: None,
     };
     let variant = scope.variant;
-    let used = plan_visible(svc, frame, &look, visible, variant)?;
+    for draw in visible {
+        if let (Some(planned), Some(variant)) = (planned_draw(svc, frame, &look, draw)?, variant) {
+            let plan = svc.draws.camera[planned.0].plan;
+            variant.apply(&mut svc.draws.plan_mut(plan).state);
+        }
+    }
     let draws = start..svc.draws.camera.len();
     scope.close(svc, frame, (camera_id, camera, target), &draws);
     let pass = camera_pass(
@@ -172,43 +142,11 @@ pub(super) fn camera_step(
         &cells,
         draws.clone(),
     )?;
-    if recipe.is_some() {
-        svc.fresh.replayed(index, draws.len());
-    } else if reusable && svc.fresh.enabled() {
-        let kept = CameraRecipe::capture(&inputs(svc, frame, record, (camera, globals)), used);
-        svc.fresh.planned(index, kept);
-    }
     Ok(Step::Camera {
         id: pass.id,
         pass,
         draws,
     })
-}
-
-/// What a camera record's recipe depends on, as the services see it now.
-fn inputs<'a>(
-    svc: &'a Services<'_>,
-    frame: &'a OffscreenFrame,
-    record: &'a Record,
-    (camera, globals): (&'a Camera, Globals<'a>),
-) -> Inputs<'a> {
-    Inputs {
-        frame,
-        record,
-        camera,
-        globals: globals.source,
-        textures: svc.textures,
-        meshes: svc.meshes,
-        state_names: svc.selection_inputs.state_names(),
-    }
-}
-
-/// Whether a probe or a test render looks at `target`, which plans its camera records cold.
-fn probed(frame: &OffscreenFrame, target: TextureId) -> bool {
-    let probe = &frame.probe;
-    probe.targets.contains(&target)
-        || probe.test_targets.contains(&target)
-        || probe.variants.contains_key(&target)
 }
 
 /// The material and renderer of every sub-mesh the camera sees, as (material, renderer, slot), in
@@ -236,10 +174,7 @@ fn visible_draws(
     draws.sort_by_key(|draw| draw.0);
     Ok(draws
         .into_iter()
-        .map(|(_, material, renderer, slot)| VisibleDraw {
-            draw: (material, renderer, slot),
-            selection: None,
-        })
+        .map(|(_, material, renderer, slot)| (material, renderer, slot))
         .collect())
 }
 

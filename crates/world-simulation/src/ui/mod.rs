@@ -30,6 +30,7 @@ mod material;
 mod positioning;
 pub mod presentation;
 mod scroll;
+pub mod tint;
 pub(crate) mod world_graphics;
 pub use interaction::{
     UiAccessAction, UiAccessRequest, UiAnnouncement, UiNodeId, UiRole, UiSemanticNode,

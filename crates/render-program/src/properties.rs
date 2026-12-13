@@ -86,6 +86,18 @@ impl PropertySet {
         self.values.is_empty()
     }
 
+    /// Equality for retained work: the same names with values that agree by
+    /// [`PropertyValue::same_bits`].
+    #[cfg(feature = "unity")]
+    pub(crate) fn same_bits(&self, other: &Self) -> bool {
+        self.values.len() == other.values.len()
+            && self
+                .values
+                .iter()
+                .zip(&other.values)
+                .all(|((a_name, a), (b_name, b))| a_name == b_name && a.same_bits(b))
+    }
+
     /// The values in name order.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &PropertyValue)> {
         self.values

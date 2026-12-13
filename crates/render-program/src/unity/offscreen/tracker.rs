@@ -46,6 +46,26 @@ struct BufferViewKey {
 #[derive(Clone, Copy, Hash, PartialEq, Eq)]
 pub(super) struct TextureAllocation(usize);
 
+/// What a build has written to one allocation: how many writes it took, and the version of each
+/// cell it wrote. Two allocations in the same state give the same versions to the same writes.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(super) struct WrittenState {
+    counter: u32,
+    cells: BTreeMap<(u32, u32), u32>,
+}
+
+impl WrittenState {
+    /// Takes back a write of `cell` that found it at version `before`.
+    pub(super) fn undo(&mut self, cell: (u32, u32), before: u32) {
+        self.counter = self.counter.saturating_sub(1);
+        if before == 0 {
+            self.cells.remove(&cell);
+        } else {
+            self.cells.insert(cell, before);
+        }
+    }
+}
+
 pub(super) struct Tracker {
     pub(super) registry: ResourceRegistry,
     lease: FrameLease,
@@ -156,6 +176,18 @@ impl Tracker {
         self.textures.insert(id, imported);
         self.primaries.insert(id, texture.clone());
         Ok(imported)
+    }
+
+    /// What the build has written to the allocation `key` so far.
+    pub(super) fn written_state(&self, key: AllocationKey) -> WrittenState {
+        WrittenState {
+            counter: self.counters.get(&key).copied().unwrap_or(0),
+            cells: self
+                .cells
+                .range((key, 0, 0)..=(key, u32::MAX, u32::MAX))
+                .map(|(&(_, mip, layer), &version)| ((mip, layer), version))
+                .collect(),
+        }
     }
 
     pub(super) fn texture_generation(&self, key: AllocationKey) -> u64 {

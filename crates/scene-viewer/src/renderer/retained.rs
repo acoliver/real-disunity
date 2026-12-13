@@ -81,7 +81,8 @@ impl Objects {
                     }
                 }
                 RetainedUpdate::SkinPoses(poses) => {
-                    let poses: Vec<_> = poses.iter().map(|(handle, pose)| (*handle, pose)).collect();
+                    let poses: Vec<_> =
+                        poses.iter().map(|(handle, pose)| (*handle, pose)).collect();
                     gpu.write_skin_poses(&poses);
                 }
                 RetainedUpdate::Settings(settings) => effects = Some(*settings),

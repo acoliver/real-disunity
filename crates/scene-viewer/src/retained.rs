@@ -606,9 +606,12 @@ impl RetainedHost {
             return Ok(());
         }
         if let RetainedUpdate::SkinPoses(poses) = &update {
-            let scene = self.scene().with_skin_poses(poses).map_err(|(index, error)| {
-                ViewerError::Driver(format!("skin pose edit {index}: {error}"))
-            })?;
+            let scene = self
+                .scene()
+                .with_skin_poses(poses)
+                .map_err(|(index, error)| {
+                    ViewerError::Driver(format!("skin pose edit {index}: {error}"))
+                })?;
             self.scene = Some(scene);
             self.enqueue(update, false);
             return Ok(());

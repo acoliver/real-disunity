@@ -254,6 +254,26 @@ impl GeometryDescription {
             && self.instances == other.instances
     }
 
+    /// Imports again the buffers a cached registration of this recipe imported, so the list being
+    /// kept journals them. Nothing is done when no list is being kept.
+    pub(super) fn note_imports(&self, svc: &mut Services<'_>) -> Result<(), OffscreenError> {
+        if !svc.journal.is_recording() {
+            return Ok(());
+        }
+        let mut seen: Vec<BufferHandle> = Vec::new();
+        let handles = self
+            .mesh
+            .into_iter()
+            .chain(self.inputs.iter().map(|input| input.buffer));
+        for handle in handles {
+            if !seen.contains(&handle) {
+                seen.push(handle);
+                import(svc, handle)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn register(
         &self,
         svc: &mut Services<'_>,

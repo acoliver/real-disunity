@@ -86,7 +86,7 @@ impl Step {
 pub(super) struct Globals<'a> {
     pub(super) layer: &'a PropertyLayer,
     pub(super) keywords: &'a [String],
-    /// The state the layer and keywords are of, which a retained recipe keeps to find them again.
+    /// The state the layer and keywords are of, which a retained list compares to find them again.
     pub(super) source: &'a GlobalState,
 }
 
@@ -222,7 +222,7 @@ fn plan_record<'a>(
             return Ok(());
         }
         Record::CameraRender { camera, target } => {
-            camera_steps::camera_step(svc, frame, (index, record), in_force, (*camera, *target))?
+            camera_steps::camera_step(svc, frame, index, in_force, (*camera, *target))?
         }
         Record::Blit {
             source,

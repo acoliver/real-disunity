@@ -60,13 +60,6 @@ pub struct RuntimeStats {
     pub lists_built: u64,
     /// Draws inside the lists that replayed.
     pub draws_replayed: u64,
-    /// Records whose retained recipe was replayed. Records inside a replayed list are counted by
-    /// `lists_replayed` instead.
-    pub recipes_replayed: u64,
-    /// Records planned from their inputs.
-    pub recipes_rebuilt: u64,
-    /// Camera passes planned from their inputs.
-    pub camera_passes_rebuilt: u64,
 }
 
 /// The runtime's counters. They are atomic so that counting needs only a shared reference, as
@@ -98,9 +91,6 @@ pub(crate) struct Counters {
     lists_replayed: AtomicU64,
     lists_built: AtomicU64,
     draws_replayed: AtomicU64,
-    recipes_replayed: AtomicU64,
-    recipes_rebuilt: AtomicU64,
-    camera_passes_rebuilt: AtomicU64,
 }
 
 impl Counters {
@@ -217,16 +207,6 @@ impl Counters {
             .fetch_add(u64::try_from(draws).unwrap_or(u64::MAX), Ordering::Relaxed);
     }
 
-    #[cfg(feature = "unity")]
-    pub(crate) fn recipes_counted(&self, replayed: usize, rebuilt: usize, passes_rebuilt: usize) {
-        let count = |counter: &AtomicU64, value: usize| {
-            counter.fetch_add(u64::try_from(value).unwrap_or(u64::MAX), Ordering::Relaxed);
-        };
-        count(&self.recipes_replayed, replayed);
-        count(&self.recipes_rebuilt, rebuilt);
-        count(&self.camera_passes_rebuilt, passes_rebuilt);
-    }
-
     pub(crate) fn transfer_buffer_built(&self) {
         self.transfer_buffers.fetch_add(1, Ordering::Relaxed);
     }
@@ -262,9 +242,6 @@ impl Counters {
             lists_replayed: self.lists_replayed.load(Ordering::Relaxed),
             lists_built: self.lists_built.load(Ordering::Relaxed),
             draws_replayed: self.draws_replayed.load(Ordering::Relaxed),
-            recipes_replayed: self.recipes_replayed.load(Ordering::Relaxed),
-            recipes_rebuilt: self.recipes_rebuilt.load(Ordering::Relaxed),
-            camera_passes_rebuilt: self.camera_passes_rebuilt.load(Ordering::Relaxed),
         }
     }
 }

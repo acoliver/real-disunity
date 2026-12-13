@@ -47,7 +47,6 @@ use super::packed_blocks::{GlobalBlocks, GlobalScope};
 use super::probe::CONSTANT_ENTRY;
 use super::probe::CONSTANT_FRAGMENT;
 use super::probe::DrawFacts;
-use super::retained_recipes::{Fresh, RecipeBook, Replay};
 use super::selection::{
     DrawSource, RetainedDraw, RetainedPlanning, Selection, SelectionKey, mesh_revision,
 };
@@ -203,12 +202,6 @@ pub(super) struct Services<'a> {
     pub(super) constant_fragment: bool,
     /// Current-lease geometry payloads shared by equivalent draw recipes.
     pub(super) geometry_cache: GeometryCache,
-    /// The camera recipes earlier builds kept, or none when this build plans everything.
-    pub(super) recipes: Option<&'a RecipeBook>,
-    /// What this build replayed and the recipes it made, which are kept once it succeeds.
-    pub(super) fresh: &'a mut Fresh,
-    /// The selection a replayed draw trusts, and the one the draw last planned used.
-    pub(super) replay: Replay,
     /// The lists the last build kept, and what this build replays and keeps of them.
     pub(super) list_book: Option<&'a ListBook>,
     pub(super) lists: &'a mut ListBuild,
@@ -265,15 +258,23 @@ impl Services<'_> {
         spec: &DrawSpec<'_>,
         retained: &mut RetainedDraw,
     ) -> Result<(DrawIndex, Arc<PlannedGeometry>), OffscreenError> {
-        let trusted = self.replay.trusted.take();
+        let inputs = self.selection_inputs.stamp(
+            spec.layers.as_slice(),
+            matches!(spec.source, DrawSource::Blit(..)),
+            spec.dots.map(DotsDraw::size_class),
+            self.textures,
+        );
         let selected = match &mut retained.selection {
-            Some(held) if trusted == Some(held.serial) && held.matches_identity(self, spec) => {
+            Some(held) if held.matches(self, spec, inputs) => {
                 self.runtime.counters.plans_reused();
+                held.key.inputs = inputs;
                 held
             }
-            selection => self.selected(spec, selection)?,
+            selection => {
+                self.runtime.counters.plans_selected();
+                selection.insert(self.select(spec, inputs)?)
+            }
         };
-        self.replay.used = Some(selected.serial);
         let plan = self.apply(spec, selected, &mut retained.blocks)?;
         if !std::mem::replace(&mut selected.reads_described, true) {
             self.runtime.counters.reads_described(1);
@@ -312,42 +313,22 @@ impl Services<'_> {
         Ok((self.draws.push_plan(plan), geometry))
     }
 
-    /// The retained selection when its inputs still match, else a new one.
-    fn selected<'s>(
-        &mut self,
-        spec: &DrawSpec<'_>,
-        selection: &'s mut Option<Selection>,
-    ) -> Result<&'s mut Selection, OffscreenError> {
-        let inputs = self.selection_inputs.stamp(
-            spec.layers.as_slice(),
-            matches!(spec.source, DrawSource::Blit(..)),
-            spec.dots.map(DotsDraw::size_class),
-            self.textures,
-        );
-        if selection
-            .as_ref()
-            .is_some_and(|held| held.matches(self, spec, inputs))
-        {
-            self.runtime.counters.plans_reused();
-            let held = selection.as_mut().expect("a matching selection");
-            held.key.inputs = inputs;
-            return Ok(held);
-        }
-        self.runtime.counters.plans_selected();
-        Ok(selection.insert(self.select(spec, inputs)?))
-    }
-
     fn register_geometry(
         &mut self,
         description: &Arc<GeometryDescription>,
     ) -> Result<Arc<PlannedGeometry>, OffscreenError> {
         let key = description.cache_key;
-        if let Some((_, planned)) = self.geometry_cache.get(&key).and_then(|candidates| {
+        let hit = self.geometry_cache.get(&key).and_then(|candidates| {
             candidates
                 .iter()
                 .find(|(cached, _)| cached.same_recipe(description))
-        }) {
-            return Ok(planned.clone());
+                .map(|(_, planned)| Arc::clone(planned))
+        });
+        if let Some(planned) = hit {
+            // A list that shares another list's geometry still reads its buffers, so a replay of
+            // it must import them even when the list that first registered them is rebuilt.
+            description.note_imports(self)?;
+            return Ok(planned);
         }
         #[cfg(feature = "test-support")]
         if let Some(metrics) = self.metrics {
@@ -426,7 +407,6 @@ impl Services<'_> {
             geometry: None,
             reads_described: false,
             applied: false,
-            serial: self.selection_inputs.next_serial(),
             key: SelectionKey {
                 program: key,
                 constant_fragment: self.constant_fragment,

@@ -7,17 +7,18 @@
 //! materials are shared by many lists, so each is copied once for a build and each pair of a copy
 //! and the frame's value is compared once for a build.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
-use crate::ids::{MaterialId, ShaderId, TextureId};
+use crate::ids::{MaterialId, MeshId, RendererId, ShaderId, TextureId};
 use crate::layers::PropertyLayer;
+use crate::resources::BufferHandle;
+use crate::sampler::SamplerState;
 
 use super::frame::{GlobalState, ListDraw, Material, OffscreenFrame, Record, Renderer};
 use super::meshes::MeshTable;
 use super::plan::ProgramEntry;
-use super::retained_recipes::{Defaults, DrawnRenderer, TextureStamp, defaults};
-use super::selection::RecordKey;
+use super::selection::{RecordKey, TextureRevision};
 use super::textures::TextureTable;
 
 /// What a build's state offers to compare a stamp with.
@@ -59,13 +60,118 @@ impl Interned {
         Arc::clone(copy)
     }
 
-    /// Whether `held` equals `frame`, compared once for the pair in a build.
-    fn agrees<T: PartialEq>(&mut self, held: &T, frame: &T) -> bool {
+    /// Whether `held` and `frame` agree by `same`, compared once for the pair in a build.
+    fn agrees<T>(&mut self, held: &T, frame: &T, same: impl FnOnce(&T, &T) -> bool) -> bool {
         *self
             .verdicts
             .entry((address(frame), address(held)))
-            .or_insert_with(|| held == frame)
+            .or_insert_with(|| same(held, frame))
     }
+}
+
+/// Whether two global states are equal, comparing every property value by its bits.
+fn same_globals(a: &GlobalState, b: &GlobalState) -> bool {
+    a.keywords == b.keywords && a.values.same_bits(&b.values)
+}
+
+/// Whether two materials are equal, comparing every property value by its bits.
+fn same_material(a: &Material, b: &Material) -> bool {
+    a.shader == b.shader
+        && a.keywords == b.keywords
+        && a.render_queue == b.render_queue
+        && a.properties.same_bits(&b.properties)
+        && a.fallback.same_bits(&b.fallback)
+        && a.below_globals.same_bits(&b.below_globals)
+}
+
+fn same_slot_blocks(
+    a: &BTreeMap<usize, PropertyLayer>,
+    b: &BTreeMap<usize, PropertyLayer>,
+) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .zip(b)
+            .all(|((a_slot, a), (b_slot, b))| a_slot == b_slot && a.same_bits(b))
+}
+
+/// Whether two list draws are equal, comparing the values of their layers by their bits.
+fn same_draw(a: &ListDraw, b: &ListDraw) -> bool {
+    a.renderer == b.renderer
+        && a.slot == b.slot
+        && a.material == b.material
+        && a.pass == b.pass
+        && a.instances == b.instances
+        && a.per_draw.same_bits(&b.per_draw)
+}
+
+/// A drawn renderer's fields.
+struct DrawnRenderer {
+    id: RendererId,
+    mesh: MeshId,
+    buffer: Option<BufferHandle>,
+    layer: u32,
+    materials: Vec<MaterialId>,
+    block: PropertyLayer,
+    slot_blocks: BTreeMap<usize, PropertyLayer>,
+    per_draw: PropertyLayer,
+}
+
+impl DrawnRenderer {
+    fn capture(id: RendererId, renderer: &Renderer, meshes: &MeshTable) -> Self {
+        Self {
+            id,
+            mesh: renderer.mesh,
+            buffer: mesh_buffer(meshes, renderer.mesh),
+            layer: renderer.layer,
+            materials: renderer.materials.to_vec(),
+            block: renderer.block.clone(),
+            slot_blocks: renderer.slot_blocks.clone(),
+            per_draw: renderer.per_draw.clone(),
+        }
+    }
+
+    fn matches(&self, id: RendererId, renderer: &Renderer, meshes: &MeshTable) -> bool {
+        self.id == id
+            && self.mesh == renderer.mesh
+            && self.layer == renderer.layer
+            && self.materials == renderer.materials.as_slice()
+            && self.buffer == mesh_buffer(meshes, renderer.mesh)
+            && self.per_draw.same_bits(&renderer.per_draw)
+            && self.block.same_bits(&renderer.block)
+            && same_slot_blocks(&self.slot_blocks, &renderer.slot_blocks)
+    }
+}
+
+fn mesh_buffer(meshes: &MeshTable, mesh: MeshId) -> Option<BufferHandle> {
+    meshes.get(mesh).ok().map(|info| info.buffer)
+}
+
+/// A texture's storage, generation and sampler, which decide what a draw that reads it binds.
+#[derive(PartialEq)]
+struct TextureStamp {
+    revision: Option<TextureRevision>,
+    sampler: Option<SamplerState>,
+}
+
+impl TextureStamp {
+    fn read(textures: &TextureTable, id: TextureId) -> Self {
+        Self {
+            revision: TextureRevision::read(textures, id),
+            sampler: textures.get(id).ok().and_then(|info| info.sampler),
+        }
+    }
+}
+
+/// The frame's undeclared texture defaults with their revisions.
+#[derive(PartialEq)]
+struct Defaults([Option<(TextureId, Option<TextureRevision>)>; 3]);
+
+fn defaults(frame: &OffscreenFrame, textures: &TextureTable) -> Defaults {
+    let undeclared = frame.undeclared_textures;
+    Defaults(
+        [undeclared.d2, undeclared.cube, undeclared.d3]
+            .map(|id| id.map(|id| (id, TextureRevision::read(textures, id)))),
+    )
 }
 
 /// A texture's revisions, and whether no frame has written it, which decides a stand-in.
@@ -169,7 +275,7 @@ impl ListStamp {
             return false;
         };
         self.same_list(list, memo)
-            && memo.agrees(&*self.globals, globals)
+            && memo.agrees(&*self.globals, globals, same_globals)
             && self.state_names == env.state_names
             && self.record == RecordKey::read(env.textures, env.frame, record)
             && self.draws_match(env, memo, list)
@@ -182,9 +288,14 @@ impl ListStamp {
             && held.target == list.target
             && held.raster == list.raster
             && held.front_face == list.front_face
-            && held.draws == list.draws
+            && held.draws.len() == list.draws.len()
+            && held
+                .draws
+                .iter()
+                .zip(&list.draws)
+                .all(|(a, b)| same_draw(a, b))
             && (Arc::ptr_eq(&held.values, &list.values)
-                || memo.agrees(&*held.values, &*list.values))
+                || memo.agrees(&*held.values, &*list.values, PropertyLayer::same_bits))
     }
 
     fn draws_match(
@@ -199,7 +310,9 @@ impl ListStamp {
             };
             let material = match (&held.material, material_of(env.frame, renderer, item)) {
                 (None, None) => true,
-                (Some((id, held)), Some((now, frame))) => *id == now && memo.agrees(&**held, frame),
+                (Some((id, held)), Some((now, frame))) => {
+                    *id == now && memo.agrees(&**held, frame, same_material)
+                }
                 _ => false,
             };
             material

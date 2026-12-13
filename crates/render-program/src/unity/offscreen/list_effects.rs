@@ -75,6 +75,10 @@ impl Journal {
         self.events.clear();
     }
 
+    pub(super) fn is_recording(&self) -> bool {
+        self.recording
+    }
+
     pub(super) fn stop(&mut self) -> Vec<Event> {
         self.recording = false;
         std::mem::take(&mut self.events)

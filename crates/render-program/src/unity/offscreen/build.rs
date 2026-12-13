@@ -2,17 +2,16 @@
 //! that refused it, and checking it, which counts nothing.
 
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 use worldrunner_render_post::contracts::AllocationKey;
 
 use crate::error::ProgramError;
 use crate::ids::TextureId;
 use crate::offscreen::OperationList;
-use crate::stats::Counters;
 
 use super::build_metrics::BuildSpan;
 use super::list_replay::{ListBuild, ListMode};
-use super::retained_recipes::Fresh;
 use super::{
     AssemblyStorage, AuthoredProducer, BuildMetrics, ConstantsPlan, DefaultBuffers, DrawCounts,
     Finish, OffscreenError, OffscreenFrame, OffscreenOperations, OffscreenState, PlannedRecords,
@@ -24,46 +23,20 @@ struct PlannedAssembly<'a> {
     storage: AssemblyStorage<'a>,
     records: PlannedRecords,
     draws: usize,
-    recipes: RecipeCounts,
 }
 
-/// How many of a build's records and camera passes replayed a retained recipe and how many were
-/// planned from their inputs.
-#[derive(Clone, Copy)]
-struct RecipeCounts {
-    records: usize,
-    /// Records whose recipe was replayed. A record inside a replayed list is counted by the list.
-    replayed: usize,
-    rebuilt: usize,
-    passes: usize,
-    passes_rebuilt: usize,
-}
-
-impl RecipeCounts {
-    fn of(storage: &AssemblyStorage<'_>, records: usize) -> Self {
-        let (replayed, _) = storage.fresh.replayed_counts();
-        let (lists, _) = storage.lists.replayed_counts();
-        let passes = storage.counts.cameras.len();
-        Self {
-            records,
-            replayed,
-            rebuilt: records.saturating_sub(replayed + lists),
-            passes,
-            passes_rebuilt: passes.saturating_sub(replayed),
-        }
-    }
-
-    fn count(self, counters: &Counters) {
-        counters.recipes_counted(self.replayed, self.rebuilt, self.passes_rebuilt);
-    }
-}
-
-/// A frame's operations and the render textures they write. A build yields `None` instead when a replayed list binds a
-/// constants buffer this build did not fill, so the frame is to be built again with every list
-/// planned.
+/// A frame's operations and the render textures they write.
 struct Assembled {
     operations: OffscreenOperations,
     written: Vec<TextureId>,
+}
+
+/// What a discarded attempt built that the state keeps: the programs stay in the state, so the
+/// attempt that follows it finds them made and would otherwise report none.
+#[derive(Clone, Copy, Default)]
+struct Carried {
+    programs: usize,
+    time: Duration,
 }
 
 /// The operations of a build, how many of them are the constants uploads that come first, and the
@@ -213,9 +186,8 @@ impl OffscreenState {
 
     /// Plans one frame into its operations and the render textures they write, and keeps nothing of
     /// what the frame writes: [`build`](Self::build) counts the writes once the frame is built, and
-    /// [`check`](Self::check) never does. Only a plain build (`reuse`) replays and keeps recipes
-    /// and lists; a check, a terminal capture, a selected producer or a frame with taps plans every
-    /// record.
+    /// [`check`](Self::check) never does. Only a plain build (`reuse`) replays and keeps lists; a
+    /// check, a terminal capture, a selected producer or a frame with taps plans every record.
     fn assemble(
         &mut self,
         runtime: &mut ProgramRuntime,
@@ -233,15 +205,23 @@ impl OffscreenState {
         } else {
             ListMode::Off
         };
-        let first =
-            self.assemble_once(runtime, arena, frame, (selected, reuse), (mode, metrics))?;
+        // A stale attempt writes the programs and their time it kept into `carried`, so the retry
+        // counts them once, in the final lists.
+        let mut carried = Carried::default();
+        let first = self.assemble_once(
+            runtime,
+            arena,
+            frame,
+            selected,
+            (mode, metrics, &mut carried),
+        )?;
         if let Some(done) = first {
             return Ok((done.operations, done.written));
         }
         // Only the constants buffers' growth reaches here: the lists are planned again against the
         // buffers the first attempt made, and kept for the next build.
-        let again = (None, reuse);
-        match self.assemble_once(runtime, arena, frame, again, (ListMode::Capture, metrics))? {
+        let retry = (ListMode::Capture, metrics, &mut carried);
+        match self.assemble_once(runtime, arena, frame, None, retry)? {
             Some(done) => Ok((done.operations, done.written)),
             None => Err(OffscreenError::Refused(
                 "a build that replays no list found one stale".into(),
@@ -250,32 +230,39 @@ impl OffscreenState {
         }
     }
 
+    /// Plans and finishes one attempt. `None` means the attempt found a stale replayed list:
+    /// `carried` then holds the programs and their time the state keeps, and the caller builds the
+    /// frame again with every list planned.
     fn assemble_once(
         &mut self,
         runtime: &mut ProgramRuntime,
         arena: &ProgramArena,
         frame: &OffscreenFrame,
-        (selected, reuse): (
-            Option<(AuthoredProducer, producer::ProducerObservation)>,
-            bool,
-        ),
-        (mode, metrics): (ListMode, Option<&BuildMetrics>),
+        selected: Option<(AuthoredProducer, producer::ProducerObservation)>,
+        (mode, metrics, carried): (ListMode, Option<&BuildMetrics>, &mut Carried),
     ) -> Result<Option<Assembled>, Refusal> {
         let targets = BuildSpan::start(metrics.map(|metrics| &metrics.targets));
         let defaults = self.prepare_targets(runtime, arena, frame)?;
         drop(targets);
         let plan = BuildSpan::start(metrics.map(|metrics| &metrics.plan));
-        let planned = self.plan_assembly(
-            runtime,
-            arena,
-            frame,
-            defaults,
-            (selected.as_ref(), (reuse, mode)),
-            metrics,
-        );
+        let planned = self
+            .plan_assembly(
+                runtime,
+                arena,
+                frame,
+                defaults,
+                (selected.as_ref(), mode),
+                metrics,
+            )
+            .map(|mut planned| {
+                planned.storage.counts.programs_built += carried.programs;
+                planned.storage.counts.program_time += carried.time;
+                planned
+            });
         drop(plan);
-        let finished = planned
-            .and_then(|planned| self.finish_assembly(runtime, arena, frame, selected, planned));
+        let finished = planned.and_then(|planned| {
+            self.finish_assembly(runtime, arena, frame, selected, (planned, carried))
+        });
         self.frame_draws.clear();
         finished
     }
@@ -286,9 +273,9 @@ impl OffscreenState {
         arena: &ProgramArena,
         frame: &OffscreenFrame,
         defaults: DefaultBuffers,
-        (selected, (reuse, mode)): (
+        (selected, mode): (
             Option<&(AuthoredProducer, producer::ProducerObservation)>,
-            (bool, ListMode),
+            ListMode,
         ),
         metrics: Option<&'a BuildMetrics>,
     ) -> Result<PlannedAssembly<'a>, Refusal> {
@@ -305,27 +292,22 @@ impl OffscreenState {
             missing: BTreeSet::new(),
             counts: DrawCounts::default(),
             shares: Vec::new(),
-            fresh: Fresh::new(reuse),
             lists: ListBuild::new(mode),
         };
         let records = self.plan_records(runtime, frame, defaults, selected, &mut storage)?;
         let draws = records.steps.iter().map(steps::Step::planned_draws).sum();
-        let recipes = RecipeCounts::of(&storage, frame.records.len());
         if let Some(metrics) = metrics {
-            let (_, reused_draws) = storage.fresh.replayed_counts();
-            let (_, list_draws) = storage.lists.replayed_counts();
-            add(&metrics.camera_passes, recipes.passes);
+            let (lists, list_draws) = storage.lists.replayed_counts();
+            add(&metrics.camera_passes, storage.counts.cameras.len());
             add(&metrics.planned_draws, draws);
-            add(&metrics.records_reused, recipes.records - recipes.rebuilt);
-            add(&metrics.records_rebuilt, recipes.rebuilt);
-            add(&metrics.camera_passes_rebuilt, recipes.passes_rebuilt);
-            add(&metrics.draws_rebuilt, draws - reused_draws - list_draws);
+            add(&metrics.records_reused, lists);
+            add(&metrics.records_planned, frame.records.len() - lists);
+            add(&metrics.draws_planned, draws - list_draws);
         }
         Ok(PlannedAssembly {
             storage,
             records,
             draws,
-            recipes,
         })
     }
 
@@ -335,12 +317,15 @@ impl OffscreenState {
         arena: &ProgramArena,
         frame: &OffscreenFrame,
         selected: Option<(AuthoredProducer, producer::ProducerObservation)>,
-        planned: PlannedAssembly<'_>,
+        (planned, carried): (PlannedAssembly<'_>, &mut Carried),
     ) -> Result<Option<Assembled>, Refusal> {
         let mut storage = planned.storage;
         let records = planned.records;
-        let recipes = planned.recipes;
         let Some(finished) = self.finish_steps(runtime, &mut storage, records.steps)? else {
+            *carried = Carried {
+                programs: storage.counts.programs_built,
+                time: storage.counts.program_time,
+            };
             return Ok(None);
         };
         let Finished {
@@ -362,9 +347,7 @@ impl OffscreenState {
             .counters
             .tracker_views_registered(tracker.registered_views());
         let written = tracker.written_textures();
-        self.recipes.publish(storage.fresh, frame.records.len());
         storage.lists.count(&runtime.counters);
-        recipes.count(&runtime.counters);
         self.lists.publish(
             storage.lists,
             (&operations, upload_count),

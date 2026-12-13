@@ -452,8 +452,8 @@ fn repeated_records_prepare_each_material_only_once_per_build() {
 #[path = "retained_cold_cases.rs"]
 mod cold_equivalence_cases;
 
-#[path = "retained_recipes.rs"]
-mod recipe_reuse;
+#[path = "retained_camera.rs"]
+mod camera_planning;
 
 #[path = "retained_lists.rs"]
 mod list_reuse;

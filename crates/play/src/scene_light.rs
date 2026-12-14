@@ -16,7 +16,7 @@ use worldrunner_render_plan::{
 };
 use worldrunner_render_scene::CameraPose;
 use worldrunner_render_scene::shadows::{CascadeRefreshPolicy, DirectionalShadowSettings};
-use worldrunner_scene_viewer::CameraShadowPolicy;
+use worldrunner_scene_viewer::{CameraShadowPolicy, RetainedEvent};
 use worldrunner_world_simulation::presentation::{LightKind, LightSettings, LightShadowMode};
 
 use crate::player_meshes::round_to_i64;
@@ -126,11 +126,18 @@ pub(crate) fn lit_effects(sun: SceneSun, camera: SceneCamera) -> Result<SceneEff
     .map_err(|error| format!("the lit scene effects: {error}"))
 }
 
-/// The lighting Play has given the viewer, kept so that a frame sends new scene effects only
-/// when its lighting changes.
+enum LightingOffer {
+    Sent,
+    Refused,
+    Retry,
+}
+
+/// The last lighting offered, including a refused offer so an unchanged frame can draw.
 pub(crate) struct SceneLighting {
     camera: SceneCamera,
     sent: Option<SceneEffects>,
+    offer: LightingOffer,
+    resend_camera: bool,
     /// Whether the viewer started with shadow resources, which it cannot add later.
     shadowed: bool,
     /// The camera shadow policy the viewer last accepted.
@@ -148,6 +155,8 @@ impl SceneLighting {
         let mut lighting = Self {
             camera,
             sent: None,
+            offer: LightingOffer::Sent,
+            resend_camera: false,
             shadowed: shadows.is_some(),
             policy: None,
         };
@@ -155,14 +164,40 @@ impl SceneLighting {
         Ok((lighting, shadows))
     }
 
+    /// A resize changes the presentation peak. Reconsider a previously refused offer once.
+    pub(crate) fn allocation_changed(&mut self) {
+        if matches!(self.offer, LightingOffer::Refused) {
+            self.offer = LightingOffer::Retry;
+        }
+    }
+
+    /// A queued lighting change and the camera sent after it never reached publication.
+    /// Resend the camera independently so a persistent budget limit cannot stall it.
+    pub(crate) fn refusal(&mut self, event: &RetainedEvent) -> Option<String> {
+        let RetainedEvent::SettingsRefused {
+            generation,
+            required,
+            budget,
+        } = event
+        else {
+            return None;
+        };
+        self.offer = LightingOffer::Refused;
+        self.resend_camera = true;
+        self.policy = None;
+        Some(format!(
+            "viewer refused settings generation {generation}: requires {required} bytes, budget is {budget} bytes"
+        ))
+    }
+
     /// The scene effects the viewer was last given, none while no frame has been lit.
     pub(crate) fn effects(&self) -> Option<&SceneEffects> {
         self.sent.as_ref()
     }
 
-    /// The scene effects to send for a frame's lights, or none when they are the ones the
-    /// viewer already has. Once a frame has been lit, a frame without a directional light keeps
-    /// the last sun's direction with no irradiance, so the ambient light stays.
+    /// Reconsider a refused offer when lighting or presentation size changes.
+    /// When the directional light disappears, keep its direction without irradiance
+    /// so the ambient light stays.
     pub(crate) fn update(
         &mut self,
         lights: &[PresentationLight],
@@ -176,9 +211,10 @@ impl SceneLighting {
             (None, None) => return Ok(None),
         };
         let effects = lit_effects(sun, self.camera)?;
-        if self.sent.as_ref() == Some(&effects) {
+        if !matches!(self.offer, LightingOffer::Retry) && self.sent.as_ref() == Some(&effects) {
             return Ok(None);
         }
+        self.offer = LightingOffer::Sent;
         self.sent = Some(effects.clone());
         Ok(Some(effects))
     }
@@ -231,11 +267,14 @@ impl CameraPublication {
         apply: impl FnOnce(CameraPose, Option<CameraShadowPolicy>) -> Result<(), E>,
     ) -> Result<(), E> {
         let policy = lighting.camera_policy(render_shadows);
-        let Some(pose) = moved.or(policy.map(|_| self.pose)) else {
+        let Some(pose) =
+            moved.or((policy.is_some() || lighting.resend_camera).then_some(self.pose))
+        else {
             return Ok(());
         };
         apply(pose, policy)?;
         self.pose = pose;
+        lighting.resend_camera = false;
         if let Some(policy) = policy {
             lighting.published(policy);
         }

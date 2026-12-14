@@ -57,12 +57,7 @@ fn updates_after_a_capture_request_leave_the_game_alone_until_the_capture_arrive
     assert_eq!(held, [Turn::Held, Turn::Held]);
     assert_eq!(script.advanced(), 2, "the held updates are not game frames");
     script
-        .delivered(
-            7,
-            &RetainedCaptureOutcome::Cancelled,
-            #[cfg(feature = "test-support")]
-            0,
-        )
+        .delivered(7, &RetainedCaptureOutcome::Cancelled, 0)
         .unwrap();
     assert_eq!(frame_of(&script.next(&tick(4, 10))), Some(2));
 }
@@ -86,12 +81,7 @@ fn a_scheduled_key_arrives_at_its_game_frame_however_many_updates_were_held() {
         );
     }
     script
-        .delivered(
-            1,
-            &RetainedCaptureOutcome::Cancelled,
-            #[cfg(feature = "test-support")]
-            0,
-        )
+        .delivered(1, &RetainedCaptureOutcome::Cancelled, 0)
         .unwrap();
     let second = script.next(&tick(4, 10));
     let third = script.next(&tick(5, 10));
@@ -109,6 +99,27 @@ fn a_scheduled_key_arrives_at_its_game_frame_however_many_updates_were_held() {
 }
 
 #[test]
+fn a_settings_refusal_reports_only_the_discarded_capture_at_finish() {
+    let mut script = WindowScript::new(&window(3, &[0, 1], &[]));
+    script.next(&tick(0, 10));
+    script.requested(1, 0);
+    script.requested(2, 1);
+    script.settings_refused(4);
+    for (id, generation) in [(1, 3), (2, 5)] {
+        script
+            .delivered(id, &RetainedCaptureOutcome::Cancelled, generation)
+            .unwrap();
+    }
+    assert_eq!(frame_of(&script.next(&tick(1, 10))), Some(1));
+    let message = script.finish().unwrap_err().to_string();
+    assert!(
+        message.contains("frame 1") && message.contains("cancelled"),
+        "{message}"
+    );
+    assert!(!message.contains("frame 0"), "{message}");
+}
+
+#[test]
 fn the_run_is_finished_after_the_last_game_frame_once_every_capture_arrived() {
     let mut script = WindowScript::new(&window(2, &[1], &[]));
     assert!(!script.finished());
@@ -122,12 +133,7 @@ fn the_run_is_finished_after_the_last_game_frame_once_every_capture_arrived() {
     );
 
     script
-        .delivered(
-            3,
-            &RetainedCaptureOutcome::Cancelled,
-            #[cfg(feature = "test-support")]
-            0,
-        )
+        .delivered(3, &RetainedCaptureOutcome::Cancelled, 0)
         .unwrap();
 
     assert!(script.finished());
@@ -145,12 +151,7 @@ fn a_cancelled_capture_releases_the_hold_without_keeping_a_frame() {
     assert_eq!(script.next(&tick(1, 10)), Turn::Held);
 
     script
-        .delivered(
-            5,
-            &RetainedCaptureOutcome::Cancelled,
-            #[cfg(feature = "test-support")]
-            0,
-        )
+        .delivered(5, &RetainedCaptureOutcome::Cancelled, 0)
         .unwrap();
 
     assert_eq!(frame_of(&script.next(&tick(2, 10))), Some(1));
@@ -176,12 +177,7 @@ fn without_a_fixed_step_the_first_game_frame_takes_none_and_later_ones_the_time_
     script.requested(1, 0);
     assert_eq!(script.next(&tick(1, 17)), Turn::Held);
     script
-        .delivered(
-            1,
-            &RetainedCaptureOutcome::Cancelled,
-            #[cfg(feature = "test-support")]
-            0,
-        )
+        .delivered(1, &RetainedCaptureOutcome::Cancelled, 0)
         .unwrap();
     let second = script.next(&tick(2, 18));
 
@@ -226,12 +222,7 @@ fn a_capture_that_has_not_arrived_in_the_limit_names_its_frame() {
 
     assert_eq!(script.overdue(Duration::from_millis(1)), Some(2));
     script
-        .delivered(
-            9,
-            &RetainedCaptureOutcome::Cancelled,
-            #[cfg(feature = "test-support")]
-            0,
-        )
+        .delivered(9, &RetainedCaptureOutcome::Cancelled, 0)
         .unwrap();
     assert_eq!(script.overdue(Duration::from_millis(1)), None, "it arrived");
 }
@@ -280,14 +271,7 @@ fn a_delivered_capture_is_in_every_file_asked_for_its_frame_while_the_run_goes_o
     assert_eq!(script.due_capture(), Some(1));
     script.requested(3, 1);
 
-    script
-        .delivered(
-            3,
-            &completed(),
-            #[cfg(feature = "test-support")]
-            0,
-        )
-        .unwrap();
+    script.delivered(3, &completed(), 0).unwrap();
 
     assert!(!script.finished(), "frame 4 is still to come");
     assert!(first.exists() && second.exists(), "the delivered frame");
@@ -317,14 +301,7 @@ fn a_requested_file_whose_frame_never_arrived_fails_the_run_naming_it() {
     let mut script = WindowScript::new(&open);
     script.next(&tick(0, 10));
     script.requested(1, 0);
-    script
-        .delivered(
-            1,
-            &completed(),
-            #[cfg(feature = "test-support")]
-            0,
-        )
-        .unwrap();
+    script.delivered(1, &completed(), 0).unwrap();
 
     let error = script.finish().unwrap_err().to_string();
 
@@ -379,12 +356,7 @@ fn completed_png_is_not_written_when_a_request_local_check_fails() {
             None,
         );
 
-        let delivery = script.delivered(
-            1,
-            &completed(),
-            #[cfg(feature = "test-support")]
-            0,
-        );
+        let delivery = script.delivered(1, &completed(), 0);
 
         assert!(called.get(), "{reason} check must run at delivery");
         assert!(
@@ -422,22 +394,10 @@ fn an_enqueued_request_does_not_validate_another_requests_png() {
         None,
     );
 
-    script
-        .delivered(
-            2,
-            &completed(),
-            #[cfg(feature = "test-support")]
-            0,
-        )
-        .unwrap();
+    script.delivered(2, &completed(), 0).unwrap();
     assert!(accepted.exists());
     assert!(!calls.get());
-    let failed = script.delivered(
-        1,
-        &completed(),
-        #[cfg(feature = "test-support")]
-        0,
-    );
+    let failed = script.delivered(1, &completed(), 0);
     assert!(!rejected.exists());
     assert!(failed.is_err());
     assert_eq!(script.captures.len(), 1);
@@ -469,12 +429,7 @@ fn a_cancelled_capture_drops_its_check_without_writing_a_file() {
     );
 
     script
-        .delivered(
-            3,
-            &RetainedCaptureOutcome::Cancelled,
-            #[cfg(feature = "test-support")]
-            0,
-        )
+        .delivered(3, &RetainedCaptureOutcome::Cancelled, 0)
         .unwrap();
 
     assert!(!called.get(), "cancellation must release without checking");
@@ -499,14 +454,7 @@ fn an_unknown_delivery_does_not_run_or_release_another_requests_check() {
         None,
     );
 
-    script
-        .delivered(
-            99,
-            &completed(),
-            #[cfg(feature = "test-support")]
-            0,
-        )
-        .unwrap();
+    script.delivered(99, &completed(), 0).unwrap();
 
     assert!(!called.get());
     assert!(!original.exists());

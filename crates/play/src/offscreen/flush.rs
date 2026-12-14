@@ -53,6 +53,8 @@ use super::taps;
 use super::trace::WorkTrace;
 use super::{AuthoredProducerRequest, FrameWork};
 
+#[cfg(test)]
+mod budget_submission;
 mod parts;
 mod screen_view;
 mod submission;

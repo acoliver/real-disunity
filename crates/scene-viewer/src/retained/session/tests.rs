@@ -141,6 +141,51 @@ fn input_callback_error_is_available_without_a_redraw() {
 }
 
 #[test]
+fn refused_settings_report_once_without_submitting_or_stalling_the_next_tick() {
+    use worldrunner_render_gpu::configuration::ConfigurationError;
+
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let mut driver = Consumer(events.clone());
+    let mut host = RetainedHost::new(crate::tests::scene(false), crate::tests::options()).unwrap();
+    host.request_capture(0).unwrap();
+    let mut session = Session::new(host, &mut driver);
+    session.tick().unwrap();
+    let refused = || {
+        ViewerError::Configuration(ConfigurationError::Budget {
+            required: 269_247_480,
+            budget: 268_615_936,
+        })
+    };
+    session.host.readiness.refused_settings = Some(7);
+    assert!(session.frame_output(Err(refused())).unwrap().is_none());
+    assert!(!session.pending);
+    assert_eq!(session.frame, 0);
+    assert!(session.host.statistics().is_none());
+    assert_eq!(session.host.captures.waiting.len(), 1);
+    session.tick().unwrap();
+    assert!(session.pending);
+    assert!(matches!(
+        session.frame_output(Err(refused())),
+        Err(ViewerError::Configuration(ConfigurationError::Budget {
+            required: 269_247_480,
+            budget: 268_615_936,
+        }))
+    ));
+    assert!(matches!(
+        session.frame_output(Ok(Some(FrameOutput::Offscreen))),
+        Ok(Some(FrameOutput::Offscreen))
+    ));
+    assert_eq!(
+        *events.borrow(),
+        [RetainedEvent::SettingsRefused {
+            generation: 7,
+            required: 269_247_480,
+            budget: 268_615_936,
+        }]
+    );
+}
+
+#[test]
 fn shutdown_delivers_cancellation_for_waiting_and_dispatched_requests() {
     let events = Rc::new(RefCell::new(Vec::new()));
     let mut driver = Consumer(events.clone());

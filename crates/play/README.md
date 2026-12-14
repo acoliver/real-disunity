@@ -213,6 +213,10 @@ The viewer samples the screen in its opaque pass and draws the UI over it in the
 A windowless run that asks for a frame no work had drawn the screen by fails with `no screen image after frame N`: the viewer would show its stock scene in the screen's place, which is not a frame of the game.
 A window shows the stock scene until the game draws.
 
+With `test-support`, `play_player_windowless_paired_diagnostic` compares two stages of a frame listed in `PlayerWindow::capture_frames` or `PlayerWindow::capture_files`.
+Pass two distinct `[x, y]` points from the top left, first the suspect pixel and then a control. Play matches the completed display capture to the original submission and reads its staged game screen on the same device, without requesting another capture or rendering again.
+The result includes the ordinary captures and `PairedCaptureEvidence`. Compare `terminal_rgba8_srgb[i]` (the screen before the viewer draws UI) with `display.display_composite_srgb8[i]` (the displayed RGB) at the same index. Play accounts for the screen's bottom-first storage. Use `play_player_windowless_display_diagnostic` instead if you need to keep the unresolved terminal image.
+
 The run prints `[player] ran N frames` and `[player] frame time: first X, mean Y, slowest Z, N frames` as a headless run does.
 The time of a game frame runs from its update to its presented frame, or to its capture when it asked for one, and the viewer overlaps the GPU's work with the next update, so it is not the time of a submit-and-wait run.
 

@@ -75,8 +75,9 @@ pub use prepare::{Prepared, prepare};
 pub use retained_driver::{
     AuthoredProducerOutcome, DisplayCaptureEvidence, DisplayCompositeReceipt,
     DisplayDeliveredEvidence, DisplayDeliveryState, DisplayOfferEvidence, DisplayOfferState,
-    DisplayStagesEvidence, DisplaySubmittedEvidence, play_player_windowless_authored_producer,
-    play_player_windowless_display_diagnostic,
+    DisplayStagesEvidence, DisplaySubmittedEvidence, PairedCaptureEvidence,
+    play_player_windowless_authored_producer, play_player_windowless_display_diagnostic,
+    play_player_windowless_paired_diagnostic,
 };
 pub use retained_driver::{
     PlayerWindow, ScheduledKey, TerminalCapture, play_player_window, play_player_windowless,

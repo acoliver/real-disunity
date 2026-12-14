@@ -763,6 +763,12 @@ impl PlayerGpu {
             .ok()
     }
 
+    /// Keep the originating device alive to map the selected screen after Play finishes.
+    #[cfg(feature = "test-support")]
+    pub(crate) fn capture_device(&self) -> wgpu::Device {
+        self.device.clone()
+    }
+
     #[cfg(test)]
     pub(crate) fn capture_camera_target(&self, frame: u64) -> crate::Capture {
         let image = self.offscreen.borrow_mut().read_screen(frame).unwrap();

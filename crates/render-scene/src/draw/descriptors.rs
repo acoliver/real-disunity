@@ -70,6 +70,8 @@ pub(crate) fn validate(scene: &RenderScene) -> Result<(), FrameError> {
                 || material.terrain_contact().is_some()
                 || material.surface_shading()
                     != worldrunner_render_plan::SceneSurfaceShading::Standard
+                || material.specular_micro()
+                    != worldrunner_render_plan::SceneMaterial::DEFAULT_SPECULAR_MICRO
             {
                 return Err(FrameError::UnsupportedEffect(
                     "terrain material surface features",

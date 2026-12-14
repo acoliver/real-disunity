@@ -5,9 +5,10 @@
 //! a GPU attached.
 
 use super::{
-    ENVIRONMENT_WGSL, FLAG_AMBIENT_OCCLUSION, FLAG_EMISSION_COLOR, FLAG_NORMAL, FLAG_ROUGH_METAL,
-    FLAG_SELF_ILLUMINATION, FLAG_SPECULAR_DISABLED, MASKED_ENTRY_POINT, OPAQUE_ENTRY_POINT,
-    TERRAIN_FRAGMENT_ENTRY_POINT, TERRAIN_VERTEX_ENTRY_POINT, TERRAIN_WGSL, VERTEX_ENTRY_POINT,
+    ENVIRONMENT_WGSL, FLAG_AMBIENT_OCCLUSION, FLAG_DIELECTRIC_SPECULAR, FLAG_EMISSION_COLOR,
+    FLAG_NORMAL, FLAG_ROUGH_METAL, FLAG_SELF_ILLUMINATION, FLAG_SPECULAR_DISABLED,
+    MASKED_ENTRY_POINT, OPAQUE_ENTRY_POINT, TERRAIN_FRAGMENT_ENTRY_POINT,
+    TERRAIN_VERTEX_ENTRY_POINT, TERRAIN_WGSL, VERTEX_ENTRY_POINT,
 };
 use crate::terrain_uniform::TERRAIN_UNIFORM_BYTES;
 use naga::valid::{Capabilities, ValidationFlags, Validator};
@@ -102,7 +103,8 @@ fn block_contains_kill(block: &naga::Block) -> bool {
 #[test]
 fn the_texture_flags_are_distinct_single_bits() {
     // These are combined with bitwise or, so a duplicated or multi-bit value
-    // would silently enable one channel whenever another was requested.
+    // would silently enable one channel whenever another was requested. The
+    // specular value rides above them, so every flag must sit below its shift.
     let flags = [
         FLAG_NORMAL,
         FLAG_ROUGH_METAL,
@@ -110,10 +112,20 @@ fn the_texture_flags_are_distinct_single_bits() {
         FLAG_SELF_ILLUMINATION,
         FLAG_EMISSION_COLOR,
         FLAG_SPECULAR_DISABLED,
+        FLAG_DIELECTRIC_SPECULAR,
     ];
     for flag in flags {
         assert_eq!(flag.count_ones(), 1, "flag {flag} must be a single bit");
+        assert!(
+            flag < 1 << super::SPECULAR_SHIFT,
+            "flag {flag} overlaps the specular value"
+        );
     }
+    assert!(
+        1_000_000_u32
+            .checked_shl(super::SPECULAR_SHIFT)
+            .is_some_and(|v| v >> super::SPECULAR_SHIFT == 1_000_000)
+    );
     let combined = flags
         .iter()
         .fold(0u32, |accumulator, flag| accumulator | flag);
@@ -135,6 +147,8 @@ fn the_shader_flags_match_the_wgsl_constants() {
         ("FLAG_SELF_ILLUMINATION", FLAG_SELF_ILLUMINATION),
         ("FLAG_EMISSION_COLOR", FLAG_EMISSION_COLOR),
         ("FLAG_SPECULAR_DISABLED", FLAG_SPECULAR_DISABLED),
+        ("FLAG_DIELECTRIC_SPECULAR", FLAG_DIELECTRIC_SPECULAR),
+        ("SPECULAR_SHIFT", super::SPECULAR_SHIFT),
     ] {
         let declaration = format!("const {name}: u32 = {value}u;");
         assert!(

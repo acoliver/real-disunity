@@ -120,6 +120,14 @@ fn scene_material_specular_disabled() -> bool {
     return (material.texture_flags & FLAG_SPECULAR_DISABLED) != 0u;
 }
 
+// This fragment's dielectric reflectance at normal incidence: Godot's 0.16 * SPECULAR^2
+// for a material that sets its level, and the stock constant otherwise.
+fn scene_material_dielectric_f0() -> vec3<f32> {
+    if (material.texture_flags & FLAG_DIELECTRIC_SPECULAR) == 0u { return DIELECTRIC_F0; }
+    let specular = f32(material.texture_flags >> SPECULAR_SHIFT) / 1000000.0;
+    return vec3<f32>(0.16 * specular * specular);
+}
+
 // Sun light transmitted through the surface from behind. `visibility` is the sun
 // visibility of the far side.
 fn scene_record_transmission(normal: vec3<f32>, albedo: vec3<f32>, record: SceneLightingRecord,
@@ -206,7 +214,7 @@ fn scene_finish_shading(input: VertexOutput, material_surface: SceneObjectMateri
             input.world_position,
             normal,
             albedo_sample.rgb,
-            vec3<f32>(roughness, metalness, ambient_occlusion), DIELECTRIC_F0,
+            vec3<f32>(roughness, metalness, ambient_occlusion), scene_material_dielectric_f0(),
         );
     }
 
@@ -214,7 +222,7 @@ fn scene_finish_shading(input: VertexOutput, material_surface: SceneObjectMateri
     if scene_material_specular_disabled() {
         colour += scene_local_lambert_radiance(input.world_position, normal, albedo_sample.rgb, metalness, input.coverage_and_mask.y);
     } else {
-        colour += scene_local_radiance(input.world_position, normal, albedo_sample.rgb, vec2<f32>(roughness, metalness), input.coverage_and_mask.y);
+        colour += scene_local_radiance_with_f0(input.world_position, normal, albedo_sample.rgb, vec2<f32>(roughness, metalness), scene_material_dielectric_f0(), input.coverage_and_mask.y);
     }
     let record = scene_material_lighting_record();
     if scene_material_scatters() {

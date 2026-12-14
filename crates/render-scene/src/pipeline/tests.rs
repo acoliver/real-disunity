@@ -409,3 +409,57 @@ fn lambert_shading_keeps_the_pipeline_key() {
         }
     }
 }
+
+#[test]
+fn default_specular_keeps_the_stock_uniform_bytes() {
+    let base = material(SceneAlphaMode::Opaque, false);
+    let stock = MaterialUniform::from_material(&base).to_bytes();
+    let explicit = base
+        .with_specular_micro(worldrunner_render_plan::SceneMaterial::DEFAULT_SPECULAR_MICRO)
+        .unwrap();
+    assert_eq!(MaterialUniform::from_material(&explicit).to_bytes(), stock);
+}
+
+#[test]
+fn specular_level_sets_its_bit_and_rides_above_the_texture_flags() {
+    let base = material(SceneAlphaMode::Opaque, false);
+    let stock = MaterialUniform::from_material(&base).to_bytes();
+    let stock_flags = u32::from_le_bytes(stock[12..16].try_into().unwrap());
+    for micro in [0_u32, 200_000, 320_000, 1_000_000] {
+        let bytes =
+            MaterialUniform::from_material(&base.with_specular_micro(micro).unwrap()).to_bytes();
+        let mut expected = stock;
+        let flags =
+            stock_flags | shader::FLAG_DIELECTRIC_SPECULAR | (micro << shader::SPECULAR_SHIFT);
+        expected[12..16].copy_from_slice(&flags.to_le_bytes());
+        assert_eq!(bytes, expected, "specular {micro}");
+        let read = u32::from_le_bytes(bytes[12..16].try_into().unwrap());
+        assert_eq!(read >> shader::SPECULAR_SHIFT, micro);
+    }
+}
+
+#[test]
+fn specular_bits_are_owned_by_the_material_level() {
+    let mut uniform = MaterialUniform::from_material(&material(SceneAlphaMode::Opaque, false));
+    uniform.texture_flags = shader::FLAG_SELF_ILLUMINATION;
+    let standard = uniform.to_bytes();
+    uniform.texture_flags |= shader::FLAG_DIELECTRIC_SPECULAR | (123 << shader::SPECULAR_SHIFT);
+    assert_eq!(uniform.to_bytes(), standard);
+}
+
+#[test]
+fn specular_level_keeps_the_pipeline_key() {
+    for alpha_mode in [
+        SceneAlphaMode::Opaque,
+        SceneAlphaMode::Blend(worldrunner_render_plan::SceneBlend::new(
+            worldrunner_render_plan::SceneBlendKind::Straight,
+        )),
+    ] {
+        let base = material(alpha_mode, false);
+        assert_eq!(
+            PipelineKey::from_material(&base),
+            PipelineKey::from_material(&base.with_specular_micro(320_000).unwrap()),
+            "{alpha_mode:?}"
+        );
+    }
+}

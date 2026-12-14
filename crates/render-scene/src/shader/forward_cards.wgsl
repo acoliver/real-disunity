@@ -105,7 +105,7 @@ fn scene_card_finish_shading(input: VertexOutput, surface: SceneShadingSurface, 
             input.world_position,
             normal,
             albedo_sample.rgb,
-            vec3<f32>(roughness, metalness, ambient_occlusion), DIELECTRIC_F0,
+            vec3<f32>(roughness, metalness, ambient_occlusion), scene_material_dielectric_f0(),
             SceneSurfaceVisibility(raw, raw, direct_sunlight_visibility(raw), 1.0),
         );
     }
@@ -114,7 +114,7 @@ fn scene_card_finish_shading(input: VertexOutput, surface: SceneShadingSurface, 
     if scene_material_specular_disabled() {
         colour += scene_local_lambert_radiance(input.world_position, normal, albedo_sample.rgb, metalness, input.coverage_and_mask.y);
     } else {
-        colour += scene_local_radiance(input.world_position, normal, albedo_sample.rgb, vec2<f32>(roughness, metalness), input.coverage_and_mask.y);
+        colour += scene_local_radiance_with_f0(input.world_position, normal, albedo_sample.rgb, vec2<f32>(roughness, metalness), scene_material_dielectric_f0(), input.coverage_and_mask.y);
     }
     let record = scene_material_lighting_record();
     if scene_material_scatters() {

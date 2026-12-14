@@ -58,6 +58,11 @@ fn scene_one_local_light(surface: SceneLocalSurface, light: SceneLocalLight, rec
 }
 
 fn scene_local_radiance(position: vec3<f32>, normal: vec3<f32>, albedo: vec3<f32>, properties: vec2<f32>, mask: u32) -> vec3<f32> {
+    return scene_local_radiance_with_f0(position, normal, albedo, properties, DIELECTRIC_F0, mask);
+}
+
+// The stock walker with the dielectric reflectance supplied by the caller's material.
+fn scene_local_radiance_with_f0(position: vec3<f32>, normal: vec3<f32>, albedo: vec3<f32>, properties: vec2<f32>, dielectric_f0: vec3<f32>, mask: u32) -> vec3<f32> {
     let words = scene_local_lights.words;
     if words == 0u || mask == 0u || frame.grading.y != 0.0 { return vec3<f32>(0.0); }
     let index = vec3<u32>(clamp((position - scene_local_lights.origin) * scene_local_lights.scale, vec3<f32>(0.0), vec3<f32>(31.0)));
@@ -65,7 +70,7 @@ fn scene_local_radiance(position: vec3<f32>, normal: vec3<f32>, albedo: vec3<f32
     let to_eye = frame.camera_position.xyz - position;
     let view = to_eye / max(length(to_eye), 1e-8);
     let surface = SceneLocalSurface(position, normal, view, albedo * (1.0 - properties.y),
-        scene_material_f0(albedo, properties.y, DIELECTRIC_F0), scene_roughness(properties.x),
+        scene_material_f0(albedo, properties.y, dielectric_f0), scene_roughness(properties.x),
         clamp(dot(normal, view), 1e-4, 1.0));
     var radiance = vec3<f32>(0.0);
     for (var word = 0u; word < words; word++) {

@@ -282,6 +282,28 @@ fn alpha_factor_is_unit_by_default_and_rejects_out_of_range_inputs() {
 }
 
 #[test]
+fn specular_defaults_to_godots_half_and_rejects_out_of_range_inputs() {
+    let base = SceneMaterial::new(material_parts()).unwrap();
+    assert_eq!(base.specular_micro(), 500_000);
+    assert_eq!(base.specular_micro(), SceneMaterial::DEFAULT_SPECULAR_MICRO);
+    assert_eq!(base, base.with_specular_micro(500_000).unwrap());
+    for micro in [0, 320_000, 1_000_000] {
+        let set = base.with_specular_micro(micro).unwrap();
+        assert_eq!(set.specular_micro(), micro);
+        assert_eq!(set.roughness_micro(), base.roughness_micro());
+        assert_eq!(set.alpha_factor_micro(), base.alpha_factor_micro());
+    }
+    assert_ne!(base, base.with_specular_micro(320_000).unwrap());
+    assert!(matches!(
+        base.with_specular_micro(1_000_001),
+        Err(SceneValidationError::RangeViolation {
+            observed: 1_000_001,
+            ..
+        })
+    ));
+}
+
+#[test]
 fn surface_shading_defaults_to_standard_and_is_part_of_equality() {
     use crate::SceneSurfaceShading;
     let base = SceneMaterial::new(material_parts()).unwrap();

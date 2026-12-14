@@ -77,6 +77,7 @@ pub struct SceneMaterial {
     alpha_factor_micro: u32,
     translucency_micro: u32,
     surface_shading: super::SceneSurfaceShading,
+    specular_micro: u32,
     terrain_contact: Option<super::SceneTerrainContact>,
     features: Option<super::SceneMaterialFeatures>,
     emission_color: Option<SceneEmissionColor>,
@@ -245,6 +246,22 @@ impl SceneMaterial {
         self.surface_shading
     }
 
+    /// Godot's `SPECULAR`, `0.5` unless a material says otherwise: the dielectric
+    /// reflectance at normal incidence is `0.16 * specular^2`, so the default is the
+    /// usual 4%.
+    pub const DEFAULT_SPECULAR_MICRO: u32 = 500_000;
+
+    /// Sets the dielectric specular level in micro units of Godot's `SPECULAR`
+    /// (0 to 1). Metals still take their reflectance from the albedo.
+    pub fn with_specular_micro(mut self, micro: u32) -> Result<Self, SceneValidationError> {
+        require_unit_range("material specular", u64::from(micro))?;
+        self.specular_micro = micro;
+        Ok(self)
+    }
+    pub const fn specular_micro(&self) -> u32 {
+        self.specular_micro
+    }
+
     /// Attaches typed inputs without changing any base material channel.
     pub fn with_features(
         mut self,
@@ -282,6 +299,7 @@ impl SceneMaterial {
             alpha_factor_micro: 1_000_000,
             translucency_micro: 0,
             surface_shading: super::SceneSurfaceShading::default(),
+            specular_micro: Self::DEFAULT_SPECULAR_MICRO,
             terrain_contact: None,
             features: None,
             emission_color: None,

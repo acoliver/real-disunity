@@ -173,6 +173,7 @@ pub struct MaterialUniform {
     pub alpha_factor_micro: u32,
     pub translucency_micro: u32,
     pub surface_shading: worldrunner_render_plan::SceneSurfaceShading,
+    pub specular_micro: u32,
     pub terrain_contact: Option<worldrunner_render_plan::SceneTerrainContact>,
     /// Alpha below which a masked fragment is discarded, in micro units.
     ///
@@ -189,9 +190,10 @@ pub struct MaterialUniform {
     /// the surface to nothing rather than leave it unoccluded. So presence is
     /// stated here instead of inferred there.
     ///
-    /// Two non-texture bits are owned by [`Self::to_bytes`]: bit 4 encodes the
-    /// presence of `emission_color` and bit 5 the `surface_shading` choice. A
-    /// stray copy of either in this field is stripped before encoding.
+    /// Non-texture bits are owned by [`Self::to_bytes`]: bit 4 encodes the
+    /// presence of `emission_color`, bit 5 the `surface_shading` choice, bit 6 a
+    /// non-default `specular_micro` and the bits from 12 up its value. A stray copy
+    /// of any of them in this field is stripped before encoding.
     pub texture_flags: u32,
     /// Independent emission colour and the sole source of the encoded presence bit.
     pub emission_color: Option<worldrunner_render_plan::SceneEmissionColor>,
@@ -232,6 +234,7 @@ impl MaterialUniform {
             alpha_factor_micro: material.alpha_factor_micro(),
             translucency_micro: material.translucency_micro(),
             surface_shading: material.surface_shading(),
+            specular_micro: material.specular_micro(),
             terrain_contact: material.terrain_contact(),
             alpha_cutoff_micro,
             roughness_micro: material.roughness_micro(),
@@ -260,8 +263,11 @@ impl MaterialUniform {
         bytes[0..4].copy_from_slice(&alpha_cutoff.to_le_bytes());
         bytes[4..8].copy_from_slice(&roughness.to_le_bytes());
         bytes[8..12].copy_from_slice(&metalness.to_le_bytes());
-        let mut flags =
-            self.texture_flags & !(shader::FLAG_EMISSION_COLOR | shader::FLAG_SPECULAR_DISABLED);
+        let owned = shader::FLAG_EMISSION_COLOR
+            | shader::FLAG_SPECULAR_DISABLED
+            | shader::FLAG_DIELECTRIC_SPECULAR
+            | (u32::MAX << shader::SPECULAR_SHIFT);
+        let mut flags = self.texture_flags & !owned;
         if let Some(color) = self.emission_color {
             flags |= shader::FLAG_EMISSION_COLOR;
             for (slot, channel) in bytes[500..512].chunks_exact_mut(4).zip(color.channels()) {
@@ -272,6 +278,11 @@ impl MaterialUniform {
             == worldrunner_render_plan::SceneSurfaceShading::LambertWithoutSpecular
         {
             flags |= shader::FLAG_SPECULAR_DISABLED;
+        }
+        // The default level keeps the stock bytes; others ride above the texture bits.
+        if self.specular_micro != worldrunner_render_plan::SceneMaterial::DEFAULT_SPECULAR_MICRO {
+            flags |=
+                shader::FLAG_DIELECTRIC_SPECULAR | (self.specular_micro << shader::SPECULAR_SHIFT);
         }
         bytes[12..16].copy_from_slice(&flags.to_le_bytes());
         features::encode(&mut bytes, self.features.as_ref());

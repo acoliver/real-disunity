@@ -205,6 +205,50 @@ impl SceneTables {
         })
     }
 
+    /// A settings refusal drops a suffix of appends but may also undo replacements
+    /// anywhere in the surviving prefix. The player has already consumed those changes.
+    pub(crate) fn rebase(
+        &mut self,
+        resources: &SceneResources,
+        meshes: &[SceneMesh],
+        objects: impl Iterator<Item = (ObjectId, SceneObject)>,
+        content: &impl FrameContent,
+    ) -> Vec<SceneObjectEdit> {
+        self.meshes = u32::try_from(meshes.len()).expect("mesh handles fit in u32");
+        self.textures =
+            u32::try_from(resources.textures().len()).expect("texture handles fit in u32");
+        self.materials =
+            u32::try_from(resources.materials().len()).expect("material handles fit in u32");
+        self.mesh_index.retain(|_, index| *index < self.meshes);
+        self.texture_index.retain(|_, index| *index < self.textures);
+        self.material_index
+            .retain(|texture, index| *texture < self.textures && *index < self.materials);
+        for (&identity, &index) in &self.mesh_index {
+            if content.mesh(identity) != meshes.get(index as usize) {
+                self.stale.meshes.insert(identity);
+            }
+        }
+        for (&identity, &index) in &self.texture_index {
+            if content.texture(identity) != resources.textures().get(index as usize) {
+                self.stale.textures.insert(identity);
+            }
+        }
+
+        // An object removed in the discarded suffix has lost its player identity.
+        // Remove that restored ID before adding any live objects under fresh IDs.
+        self.object_views.clear();
+        self.object_white.clear();
+        let mut restored: BTreeMap<_, _> = objects.collect();
+        self.placed.retain(|_, (id, held)| {
+            let Some(object) = restored.remove(id) else {
+                return false;
+            };
+            *held = object;
+            true
+        });
+        restored.into_keys().map(SceneObjectEdit::Remove).collect()
+    }
+
     /// The edits that turn the viewer's scene into the one `objects` list, reading the contents
     /// of new or changed meshes and textures from `content`.
     ///

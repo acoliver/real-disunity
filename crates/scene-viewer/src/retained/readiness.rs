@@ -38,6 +38,8 @@ impl SceneReadiness {
 
 pub(crate) struct Preparation {
     pub generation: u64,
+    /// The scene immediately before a settings edit, moved here until it publishes.
+    pub(super) before_settings: Option<Box<RenderScene>>,
     pub pick_scene: Option<Arc<RenderScene>>,
     pub update: QueuedUpdate,
     pub scene: Option<mpsc::Receiver<Result<PreparedScene, ViewerError>>>,
@@ -77,6 +79,7 @@ pub(crate) struct Readiness {
     pub ready: u64,
     pub published: u64,
     pub metadata: SceneReadiness,
+    pub(crate) refused_settings: Option<u64>,
     pub(crate) replacement_events: VecDeque<RetainedEvent>,
     pub(crate) overlay: Option<Arc<worldrunner_render_scene::simulation::UiOverlay>>,
     pub page_wait: bool,
@@ -361,6 +364,7 @@ impl RetainedHost {
             receive
         });
         self.readiness.queue.push_back(Preparation {
+            before_settings: None,
             generation,
             pick_scene,
             metadata,
@@ -420,5 +424,121 @@ pub(super) fn resource_settings_changed(a: Option<&SceneEffects>, b: &SceneEffec
     })
 }
 
+impl RetainedHost {
+    /// Only a settings head has a saved scene. Earlier generations have published by now,
+    /// so picking owns the matching object table and readiness owns the matching camera.
+    pub(crate) fn reject_settings(&mut self, error: &ViewerError) -> bool {
+        use worldrunner_render_gpu::configuration::ConfigurationError;
+        if !matches!(
+            error,
+            ViewerError::Configuration(ConfigurationError::Budget { .. })
+        ) {
+            return false;
+        }
+        let Some(front) = self.readiness.queue.front_mut() else {
+            return false;
+        };
+        let Some(scene) = front.before_settings.take() else {
+            return false;
+        };
+        let first = front.generation;
+        self.decals = front
+            .decal_ids
+            .iter()
+            .copied()
+            .zip(scene.decals().iter().copied())
+            .collect();
+        self.scene = Some(*scene);
+        self.objects.clone_from(self.picking.published_objects());
+        self.objects_stale = true;
+        (
+            self.options.pose,
+            self.options.camera,
+            self.options.camera_convention,
+        ) = self.readiness.camera;
+        self.cancel_preparations();
+        self.captures.cancel_from(first);
+        self.offscreen.cancel_pending();
+        if let Some(generation) = self.first_drawable_generation
+            && generation >= first
+        {
+            self.first_drawable_events
+                .push_back(RetainedEvent::FirstPresentedDrawable {
+                    generation,
+                    outcome: crate::FirstPresentedDrawableOutcome::Failed(
+                        crate::FirstPresentedDrawableFailure::Superseded,
+                    ),
+                });
+        }
+        self.readiness.refused_settings = Some(first);
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests;
+
+#[cfg(feature = "test-support")]
+impl RetainedHost {
+    /// Publish one generation while leaving later settings queued for a possible refusal.
+    pub fn publish_next_edit_for_test(&mut self) {
+        self.publish_front();
+    }
+
+    /// Publish accepted edits through the normal CPU object and overlay tables without a renderer.
+    pub fn publish_edits_for_test(&mut self) {
+        while !self.readiness.queue.is_empty() {
+            self.publish_next_edit_for_test();
+        }
+    }
+
+    /// Refuse a queued settings head at the allocation boundary and deliver the driver's event.
+    pub fn refuse_settings_for_test(&mut self, driver: &mut dyn super::RetainedDriver) {
+        use worldrunner_render_gpu::configuration::{
+            AllocationBudget, AllocationBudgetPolicy, ConfigurationError,
+        };
+        let error = AllocationBudgetPolicy::Fixed(AllocationBudget(268_615_936))
+            .resolve(269_247_480)
+            .unwrap_err();
+        let error = ViewerError::Configuration(error);
+        assert!(self.reject_settings(&error));
+        let ViewerError::Configuration(ConfigurationError::Budget { required, budget }) = error
+        else {
+            unreachable!();
+        };
+        let generation = self.readiness.refused_settings.take().unwrap();
+        driver
+            .event(
+                &mut super::RetainedEventHost { host: self },
+                &RetainedEvent::SettingsRefused {
+                    generation,
+                    required,
+                    budget,
+                },
+            )
+            .unwrap();
+    }
+
+    /// Snapshot the accepted edits, including object changes still awaiting publication.
+    pub fn accepted_scene_for_test(&self) -> RenderScene {
+        self.scene_with_objects_for_test(&self.objects)
+    }
+
+    /// The visible CPU scene after publication or rollback, including incremental object edits.
+    pub fn published_scene_for_test(&self) -> RenderScene {
+        assert!(self.readiness.queue.is_empty());
+        self.scene_with_objects_for_test(self.picking.published_objects())
+    }
+
+    fn scene_with_objects_for_test(
+        &self,
+        objects: &BTreeMap<ObjectId, SceneObject>,
+    ) -> RenderScene {
+        self.scene()
+            .with_objects_and_effects(
+                objects.values().copied().collect(),
+                self.scene().effects().cloned(),
+            )
+            .unwrap()
+    }
+}

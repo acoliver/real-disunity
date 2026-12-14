@@ -6,6 +6,8 @@ use crate::retained_driver::{
     PlayerRetainedDriver, RetainedHost, SceneLighting, SceneTables, viewer_options,
 };
 use std::{path::Path, sync::Arc, time::Duration};
+use worldrunner_render_plan::{RenderScene, SceneDirection, SceneSun};
+use worldrunner_scene_viewer::RetainedUpdate;
 use worldrunner_world_simulation::{PointerEvent, PointerWheel};
 
 fn start() -> (RetainedHost, PlayerRetainedDriver) {
@@ -158,4 +160,89 @@ fn stable_rows_skip_tables_until_texels_change_or_the_base_is_lost() {
     assert_eq!(driver.tables.reconciliations, calls + 2);
     step_frame(&mut viewer, &mut driver, 5).unwrap();
     assert_eq!(driver.tables.reconciliations, calls + 2);
+}
+
+fn queue_settings(viewer: &mut RetainedHost, irradiance_micro: u64) {
+    let sun = SceneSun {
+        direction: SceneDirection::new([0, 0, 1_000_000]).unwrap(),
+        irradiance_micro,
+    };
+    let effects = crate::scene_light::lit_effects(sun, viewer.options().camera).unwrap();
+    viewer
+        .apply(RetainedUpdate::Settings(Box::new(effects)))
+        .unwrap();
+}
+
+fn live_mesh(scene: &RenderScene, indices: &[u32]) -> usize {
+    let geometry = scene.geometry();
+    assert_eq!(geometry.objects().len(), 1);
+    let handle = geometry.objects()[0].mesh().raw() as usize;
+    assert_eq!(geometry.meshes()[handle].lods()[0].indices(), indices);
+    handle
+}
+
+#[test]
+fn failed_conversion_removes_the_draw_even_after_settings_rollback() {
+    let _turn = fixture_turn();
+    let (mut viewer, mut driver) = start();
+    step_frame(&mut viewer, &mut driver, 0).unwrap();
+    viewer.publish_edits_for_test();
+    let rows = Arc::clone(driver.accepted_base.as_ref().unwrap().objects_for_test());
+    let (id, original) = viewer.objects().next().unwrap();
+    let mesh = rows[0].mesh;
+    queue_settings(&mut viewer, 1_000_000);
+    wheel(&mut driver, 7.);
+    step_frame(&mut viewer, &mut driver, 1).unwrap();
+    let broken = driver.host.player_mesh(mesh, 0).unwrap().unwrap();
+    assert!(!broken.indices.is_empty());
+    assert!(matches!(
+        crate::player_meshes::player_scene_mesh(&broken),
+        Err(crate::player_meshes::MeshConversionError::OutOfRange(_))
+    ));
+    assert!(Arc::ptr_eq(
+        &rows,
+        driver.accepted_base.as_ref().unwrap().objects_for_test()
+    ));
+    assert!(driver.meshes.get(mesh).is_none());
+    assert!(
+        viewer.object(id).is_none(),
+        "invalid conversion retained a draw"
+    );
+    viewer.refuse_settings_for_test(&mut driver);
+    assert_eq!(viewer.object(id), Some(original));
+    let calls = driver.tables.reconciliations;
+    for (retry, frame) in (2..=3).enumerate() {
+        step_frame(&mut viewer, &mut driver, frame).unwrap();
+        viewer.publish_edits_for_test();
+        assert!(
+            driver
+                .host
+                .player_mesh(mesh, broken.generation)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(driver.tables.reconciliations, calls + retry + 1);
+        assert!(
+            viewer.object(id).is_none(),
+            "rollback restored the stale viewer object despite reconciliation"
+        );
+        assert!(
+            viewer
+                .published_scene_for_test()
+                .geometry()
+                .objects()
+                .is_empty()
+        );
+    }
+    assert_eq!(driver.tables.reconciliations, calls + 2);
+    wheel(&mut driver, 2.);
+    step_frame(&mut viewer, &mut driver, 4).unwrap();
+    viewer.publish_edits_for_test();
+    let recovered = viewer.published_scene_for_test();
+    let handle = live_mesh(&recovered, &broken.indices);
+    assert_eq!(handle, original.mesh().raw() as usize);
+    assert_eq!(
+        recovered.geometry().meshes()[handle].lods()[0].vertices()[0].position_millimeters[0],
+        -18_000
+    );
 }

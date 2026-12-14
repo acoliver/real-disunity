@@ -145,7 +145,22 @@ impl PlayerRetainedDriver {
             textures: &self.sprites,
             player_textures: &self.player_textures,
         };
-        let update = self.tables.update(objects, &content, &changes);
+        // Without an accepted base the viewer holds either the empty opening scene or
+        // the prefix restored after settings refusal. Its handles precede our next append.
+        let mut removals = Vec::new();
+        if self.accepted_base.is_none() {
+            let (resources, meshes) = viewer.resource_tables().ok_or_else(|| {
+                PlayError::Invalid("the viewer has no scene resource tables".into())
+            })?;
+            removals = self
+                .tables
+                .rebase(resources, meshes, viewer.objects(), &content);
+        }
+        let mut update = self.tables.update(objects, &content, &changes);
+        if !removals.is_empty() {
+            removals.append(&mut update.edits);
+            update.edits = removals;
+        }
         let counters = WorkCounters {
             prepared: update.prepared_objects,
             edits: update.edits.len(),

@@ -678,6 +678,9 @@ This does not change how the admitted frame retains resources through submission
 Neither consumer needs the adapter feature in production.
 `ids`, `layers` and `sampler` (mesh, texture and shader ids, property layers and sampler states) are neutral too.
 
+For a standalone target diagnostic, call `OffscreenOperations::diagnostic_external_keys` before admission to include the staging buffers that the host reads after submission.
+An export or terminal capture makes that list incomplete. In that case the method returns `None` and the caller must withhold the unused-output count.
+
 A build makes the texture view of a range, version and view dimension of an allocation once and gives every later draw that binds it a clone (`OffscreenOperations::view_counts` counts the views made and the views reused).
 The cache belongs to the build's tracker and goes with it, and its key holds the allocation's generation, so a view never outlives the allocation or survives a replacement of its storage; a write of a texture takes a new version, so draws after the write get a view of their own.
 `OffscreenOperations::planned_draws` is the number of draws the build held planned, and `OffscreenFrame::planned_draw_bound` is the most a record plans, which a host uses to build a frame in parts of a bounded number of draws.
@@ -695,7 +698,9 @@ Diagnostic `check` and `check_measured` calls leave all three totals unchanged.
 Retained draw selection compares interned keyword sets; each material's keywords are combined with an active global keyword layer once per build.
 Each immutable property layer is prepared once per build for fixed-function state and resource bindings.
 Unchanged input generations skip per-binding validation; a changed generation checks the effective reads so that shadowed and unused changes preserve the selection.
-A DOTS storage slot retains the window's size class, and every build binds and validates the current batch's buffer and exact window.
+A DOTS storage slot retains the window's size class for draw selection. Planning binds the current buffer and validates the exact window.
+Whole-list replay requires the same buffer handle, byte range, metadata and ordered visible indices. It reimports each buffer the draws used and checks its allocation and version.
+A complete batch list keeps its record index even when the scissor clips every draw. A changed scissor or batch sends the list back through planning.
 Draws with the same PGlobals layout, global layer and view can share packed constants when their effective property readings agree.
 Each sharer retains the packed block for the next build, and one pack supplies the shared block when its effective readings change.
 Other blocks, including object constants, reuse their retained bytes when the layout and the properties they read are unchanged.

@@ -13,6 +13,8 @@ mod paired_delivery_original;
 #[cfg(test)]
 pub(crate) mod pointer_tests;
 #[cfg(test)]
+mod refusal_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod text_tests;
@@ -210,6 +212,33 @@ impl<'a> Session<'a> {
     #[cfg(all(test, feature = "test-support", target_os = "linux"))]
     pub(crate) fn paired_delivery_finish(&self) -> bool {
         self.paired_delivery.finish()
+    }
+
+    fn frame_output(
+        &mut self,
+        result: Result<Option<FrameOutput>, ViewerError>,
+    ) -> Result<Option<FrameOutput>, ViewerError> {
+        use worldrunner_render_gpu::configuration::ConfigurationError;
+
+        match (self.host.readiness.refused_settings.take(), result) {
+            (
+                Some(generation),
+                Err(ViewerError::Configuration(ConfigurationError::Budget { required, budget })),
+            ) => {
+                // No frame was submitted. Let the next tick offer a replacement rather than
+                // retrying the discarded update or counting the previous image as new.
+                self.pending = false;
+                crate::cpu_profile::CpuProfile::abandon_update();
+                self.notify(&RetainedEvent::SettingsRefused {
+                    generation,
+                    required,
+                    budget,
+                })
+                .map_err(ViewerError::Driver)?;
+                Ok(None)
+            }
+            (_, result) => result,
+        }
     }
 
     fn take_notification(&mut self) -> Option<RetainedEvent> {
@@ -432,7 +461,8 @@ impl Content for Session<'_> {
             return Err(ViewerError::Driver(error));
         }
         if !self.pending {
-            self.tick()?;
+            use crate::cpu_profile::CpuProfile;
+            CpuProfile::with_tick(renderer.flight(), || self.tick())?;
             if !self.pending {
                 return Ok(true);
             }
@@ -442,6 +472,7 @@ impl Content for Session<'_> {
             .render_clock()
             .unwrap_or(self.host.options.render_clock);
         renderer.set_clock(clock);
+        self.host.readiness.refused_settings = None;
         #[cfg(all(test, feature = "test-support", target_os = "linux"))]
         let frame_drawn = {
             let original = self.paired_original.take();
@@ -452,25 +483,23 @@ impl Content for Session<'_> {
                     renderer.render_retained_paired_delivery(
                         &mut self.host,
                         HostDispatch::Guarded(&guarded),
-                    )?
+                    )
                 }
                 (HostDispatch::Guarded(_), None) => {
                     return Err(ViewerError::Driver(
                         "paired delivery lock has no armed original guard".into(),
                     ));
                 }
-                (dispatch, _) => {
-                    renderer.render_retained_paired_delivery(&mut self.host, dispatch)?
-                }
+                (dispatch, _) => renderer.render_retained_paired_delivery(&mut self.host, dispatch),
             };
-            if frame_drawn.is_none() {
+            if matches!(frame_drawn, Ok(None)) {
                 self.paired_original = original;
             }
             frame_drawn
         };
         #[cfg(not(all(test, feature = "test-support", target_os = "linux")))]
-        let frame_drawn = renderer.render_retained(&mut self.host)?;
-        if let Some(output) = frame_drawn {
+        let frame_drawn = renderer.render_retained(&mut self.host);
+        if let Some(output) = self.frame_output(frame_drawn)? {
             self.frame = renderer.submitted_frame();
             self.host.statistics = Some(super::RetainedFrameStatistics {
                 frame: self.frame,

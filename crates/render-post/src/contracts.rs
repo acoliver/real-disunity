@@ -3,6 +3,7 @@ mod fullscreen;
 mod geometry;
 pub use geometry::{DrawGeometry, IndexBinding};
 mod draws;
+pub mod intervals;
 mod layout_limits;
 mod leases;
 pub use draws::CheckedDraw;
@@ -18,6 +19,7 @@ mod buffer_bindings;
 mod buffer_scopes;
 mod buffers;
 mod declared_texture;
+pub mod dependencies;
 #[cfg(test)]
 mod layout_cost_tests;
 mod operation_validation;
@@ -35,6 +37,7 @@ pub(crate) mod stock;
 #[doc(hidden)]
 pub mod texture_validation_test_support;
 mod transfers;
+pub mod unused;
 mod validation;
 
 use std::ops::Range;

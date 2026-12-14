@@ -1,10 +1,13 @@
 use super::*;
+use crate::offscreen::{AssetError, Assets};
 use crate::player_textures::FIRST_PLAYER_TEXTURE;
+use worldrunner_disunity_runtime::{MeshChannels, PlayerTexture};
 use worldrunner_render_plan::{
     SceneTexture, TexelFormat, TextureColorSpace, TextureFilter, TextureSampler, TextureWrap,
 };
 use worldrunner_render_scene::simulation::UiTarget;
 use worldrunner_world_simulation::graphics::MaterialId;
+use worldrunner_world_simulation::presentation::CoverageTexture;
 use worldrunner_world_simulation::ui::presentation::{UiDraw, UiMaterial};
 
 fn draw(order: i32, hierarchy: usize, clip_rect: [u32; 4]) -> UiDraw {
@@ -163,7 +166,7 @@ fn material_draw(material: UiMaterial, rect: [f32; 4]) -> UiDraw {
     let [x, y, width, height] = rect;
     UiDraw {
         material: Some(material),
-        texture: Some(UiTexture::Image(1 << 40)),
+        texture: Some(UiTexture::Image(FIRST_PLAYER_TEXTURE)),
         corners: [
             [x, y, 0.],
             [x + width, y, 0.],
@@ -419,4 +422,196 @@ fn a_render_texture_draw_with_a_game_material_is_left_out_before_its_offer() {
     assert!(shown.is_empty(), "a left-out draw binds no texture");
     assert_eq!(lines.len(), 1);
     assert!(lines[0].contains("Game/Silhouette") && lines[0].contains("is left out"));
+}
+
+#[test]
+fn unchanged_material_runs_keep_prepared_draws_until_a_clip_edit() {
+    let material = game_material();
+    let mut plan = UiPresentation {
+        draws: vec![UiDraw {
+            material: Some(material),
+            ..draw(7, 2, [0, 0, 64, 64])
+        }],
+        shaders: BTreeMap::from([(material, "Game/Filters".to_owned())]),
+        ..Default::default()
+    };
+    let mut player = PlayerUi::default();
+    let textures = SpriteTextures::default();
+    let images = PlayerTextures::default();
+    let screen = screen(64, 4096);
+    let prepare = |player: &mut PlayerUi, plan: &UiPresentation| {
+        player
+            .prepare(&mut plan.clone(), screen, &textures, &images, |line| {
+                panic!("{line}")
+            })
+            .unwrap();
+        player.prepared.as_ref().unwrap().0.draws.as_ptr()
+    };
+    let before = prepare(&mut player, &plan);
+    assert_eq!(before, prepare(&mut player, &plan));
+    assert_scratch_size(&player, screen.size);
+    plan.draws[0].clip_rect = [9, 9, 12, 12];
+    prepare(&mut player, &plan);
+    assert_eq!(
+        player.prepared.as_ref().unwrap().0.draws[0].clip_rect,
+        [9, 9, 12, 12]
+    );
+}
+
+/// One default draw and one game-material quad, plus a coverage atlas keyed 3 the text draw
+/// samples, for the reuse tests.
+fn covered_plan() -> UiPresentation {
+    let mut plan = UiPresentation {
+        draws: vec![
+            draw(-3, 1, [0, 0, 64, 64]),
+            material_draw(game_material(), [8., 8., 16., 16.]),
+        ],
+        shaders: BTreeMap::from([(game_material(), "Game/Silhouette".to_owned())]),
+        ..Default::default()
+    };
+    plan.draws[0].kind = UiDrawKind::Text;
+    plan.draws[0].texture = Some(UiTexture::Coverage(3));
+    plan.coverage.insert(3, coverage(255));
+    plan
+}
+
+fn coverage(value: u8) -> CoverageTexture {
+    CoverageTexture {
+        width: 1,
+        height: 1,
+        bytes: [value].into(),
+    }
+}
+
+/// The host answers nothing, so only the frame's own meshes can come back.
+struct NoAssets;
+
+impl Assets for NoAssets {
+    fn mesh(&self, _: u64, _: u64) -> Result<Option<MeshChannels>, AssetError> {
+        Ok(None)
+    }
+
+    fn texture(&self, _: u64, _: u64) -> Result<Option<PlayerTexture>, AssetError> {
+        Ok(None)
+    }
+
+    fn sampler(
+        &self,
+        _: u64,
+    ) -> Result<Option<worldrunner_disunity_runtime::TextureSampler>, AssetError> {
+        Ok(None)
+    }
+}
+
+/// Sprite textures holding the one white image the material draws read, so `prepare` keeps them.
+fn sprite_textures() -> SpriteTextures {
+    let mut textures = SpriteTextures::default();
+    textures.textures.insert(
+        FIRST_PLAYER_TEXTURE,
+        SceneTexture::Texels {
+            format: TexelFormat::Rgba8Unorm,
+            color_space: TextureColorSpace::Linear,
+            width: 1,
+            height: 1,
+            mips: 1,
+            bytes: vec![255; 4].into(),
+        },
+    );
+    textures
+}
+
+#[test]
+fn a_signed_zero_extra_uv_change_rebuilds_the_cached_mesh_channel_and_generation() {
+    let mut plan = covered_plan();
+    plan.draws.remove(0);
+    plan.coverage.clear();
+    let mut ui = PlayerUi::default();
+    let (textures, images) = (sprite_textures(), PlayerTextures::default());
+    let viewport = screen(64, 4096);
+    ui.prepare(&mut plan, viewport, &textures, &images, |line| {
+        panic!("{line}")
+    })
+    .unwrap();
+    let before = run_mesh(&ui);
+    assert_eq!(
+        uv1_bits(&before),
+        [0; 16],
+        "the quad sets none of the second set"
+    );
+
+    plan.draws[0].extra_uv[0].uv1[0] = -0.0;
+    ui.prepare(&mut plan, viewport, &textures, &images, |line| {
+        panic!("{line}")
+    })
+    .unwrap();
+    let after = run_mesh(&ui);
+    assert_eq!(
+        uv1_bits(&after)[0],
+        (-0.0_f32).to_bits(),
+        "the -0.0 bit reached the cached channel 5"
+    );
+    assert_ne!(
+        after.generation, before.generation,
+        "the mesh generation changed"
+    );
+}
+
+/// The floats of the mesh's channel 5 (the second texture-coordinate set), as bit patterns.
+fn uv1_bits(mesh: &MeshChannels) -> Vec<u32> {
+    mesh.channels
+        .iter()
+        .find(|channel| channel.number == 5)
+        .expect("the mesh holds channel 5")
+        .data
+        .iter()
+        .map(|value| value.to_bits())
+        .collect()
+}
+
+/// The mesh of the frame's first run, as its assets answer for an unknown generation. `UiFrame`
+/// numbers its run meshes from `1 << 62`.
+fn run_mesh(ui: &PlayerUi) -> MeshChannels {
+    frame_assets(ui)
+        .mesh(1 << 62, 0)
+        .unwrap()
+        .expect("the run mesh")
+}
+
+/// The frame's assets with a host that stores nothing.
+fn frame_assets(ui: &PlayerUi) -> crate::offscreen::UiAssets<'_> {
+    ui.frame().expect("the plan has runs").assets(&NoAssets)
+}
+
+#[test]
+fn a_coverage_only_change_refreshes_the_overlay_once_and_then_skips() {
+    let mut plan = covered_plan();
+    let mut ui = PlayerUi::default();
+    let (textures, images) = (sprite_textures(), PlayerTextures::default());
+    let viewport = screen(64, 4096);
+    let update = |ui: &mut PlayerUi, plan: UiPresentation| {
+        ui.update(plan, viewport, &textures, &images, |line| panic!("{line}"))
+            .unwrap()
+    };
+
+    let Some(RetainedUpdate::Ui(first)) = update(&mut ui, plan.clone()) else {
+        panic!("the first update builds the overlay");
+    };
+    assert!(first.quad_count() >= 2, "the text draw and the run");
+    let mesh = run_mesh(&ui);
+    let layers = ui.layers.clone();
+    assert_eq!(
+        ui.frames, 1,
+        "the first update packs layers and builds the frame"
+    );
+
+    plan.coverage.insert(3, coverage(128));
+    assert!(
+        update(&mut ui, plan.clone()).is_some(),
+        "the coverage refreshes"
+    );
+    assert!(update(&mut ui, plan).is_none(), "then the repeat skips");
+    assert_eq!(ui.updates, 2, "one overlay for each coverage");
+    assert_eq!(ui.frames, 1, "no layer was repacked and no frame rebuilt");
+    assert_eq!(run_mesh(&ui), mesh, "the run mesh is the first one");
+    assert_eq!(ui.layers, layers, "the layers are the first ones");
 }

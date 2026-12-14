@@ -113,7 +113,11 @@ A feature stages the work in `prepare` with `PrepareContext::record_in_compute_p
 
 ## Typed operations
 
+Call `CompiledOperations::resource_intervals` with the current registry to inspect first and last uses, peak simultaneous allocation count and disjoint frame-local pairs. See [typed operations](../../dev-docs/rendering/typed-operations.md).
+
 `contracts::TypedOperation` lists work for the executor: raster passes with checked draw packets (`TypedWork::Draws`), fullscreen draws, compute, resolves and copies. `ResourceRegistry::compile_operations` takes ownership of the operation vector and checks the whole list before anything is encoded: every operation declares its texture and buffer uses, each write takes the next version of the subresource it writes, and each read names the version it reads. A read without a producer, a read of a stale version, overlapping incompatible access, a missing usage flag and a stale or leased-out allocation are `ContractError`s. `CompiledOperations::encode_checked` encodes the list in order and `PassId::Operation` names each operation in the frame's timing.
+
+Call `packet.unused_outputs(&registry, &external_keys)?` before retirement to investigate redundant work. Supply every local key visible outside the packet. See [typed operations](../../dev-docs/rendering/typed-operations.md).
 
 Cloning `CheckedBindings` shares the native group and immutable descriptors, including dynamic offsets and effective buffer ranges.
 Compilation still checks declared uses and versions, and checked encoding still validates live resource identity and leases.
@@ -124,6 +128,8 @@ Four additions serve a provider that draws with pipelines it did not author here
 - **`CheckedDraw::rebind(bindings, geometry)`** makes another draw of a draw's pipeline. `CheckedDraw::with_geometry` creates the pipeline every time, which a provider that draws hundreds of meshes with a few programs cannot afford. The new bind groups must have the same layout entries in the same order, the geometry the same number of vertex streams, and a strip topology keeps requiring the pipeline's index format. Ranges and counts are checked as for a new draw. A mismatch is `ContractError::Pipeline`, a range past a buffer `ContractError::Range`. Tests: `operations_rebind_tests`.
 - **`TypedWork::Fullscreen { vertices: Some(FullscreenVertices { streams, count }) }`** draws `count` vertices reading the streams, stream `n` in vertex slot `n`. A fullscreen pipeline whose vertex stage has inputs could not be used before, because the operation drew three vertices with no vertex buffer. Each `VertexStream` gives its view, stride and the extent one vertex reads. Streams are checked like those of a draw packet: a vertex buffer usage, four byte alignment, `count` vertices inside the slice (`ContractError::Range`), and a declared `BufferUseKind::Vertex` read in the operation's `buffers` (`ContractError::Binding`). `vertices: None` is the three-vertex draw as before. Tests: `operations_fullscreen_streams_tests`.
 - **`ResourceRegistry::compile_operations_with_reads(device, operations, reads)`** also checks sampled reads that follow the list in work it does not contain, such as the draws of a stock pass that sample what the list rendered. Each read must name the version the list leaves, so a read of something no operation wrote, of a version a later operation replaced or with another access or kind is an error. The encode checks the read views again. Tests: `operations_reads_tests`.
+
+Inspect `packet.dependency_graph().to_dot()` for authored order and resource hazards. This diagnostic runs only on request. See [resource contracts](../../dev-docs/rendering/resource-contracts.md).
 
 ## Object contour composite
 

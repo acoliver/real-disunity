@@ -429,11 +429,11 @@ fn alpha_settings_use_the_configuration_budget_before_publication() {
     let ready = fixture.host.ready_generation();
     let next = scene.effects().unwrap().clone().with_mesh_alpha(true);
     let budget = fixture.presentation.scheduler.budget().0;
-    fixture
-        .host
-        .apply(RetainedUpdate::Settings(Box::new(next)))
-        .unwrap();
     for _ in 0..2 {
+        fixture
+            .host
+            .apply(RetainedUpdate::Settings(Box::new(next.clone())))
+            .unwrap();
         let result = fixture.publish();
         assert!(
             matches!(result,
@@ -441,6 +441,8 @@ fn alpha_settings_use_the_configuration_budget_before_publication() {
             if (r, b) == (budget + 64 * 64 * 4 * 3, budget)),
             "{result:?}"
         );
+        assert_eq!(fixture.host.preparations_in_flight(), 0);
+        assert_eq!(fixture.host.scene().effects(), scene.effects());
         assert_eq!(fixture.presentation.scheduler.generation(), before);
         assert!(!fixture.presentation.scheduler.configuration().mesh_alpha);
         assert_eq!(fixture.host.ready_generation(), ready);

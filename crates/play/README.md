@@ -210,6 +210,11 @@ The path is `PlayerLaunch::globals` to `PreparedPlayer::globals` to `PlayerGpu::
 The loop calls `WindowlessRetained::frame` and `poll` until the script closes the session, and fails when no frame is submitted for five minutes or a capture does not arrive in that time.
 
 The viewer holds the presentation allocations of a player's scene to `PRESENTATION_BUDGET` (`retained_driver.rs`): the scene's live allocation peak plus 64 MiB, rounded up to 64 MiB, capped at 2 GiB. A scene above the cap is refused with the viewer's typed budget error. Old World's RomeTurn42 with its units and animals drawn needs 1,115,354,872 bytes, over the viewer's fixed 1 GiB default.
+If the viewer later refuses queued settings, Play reports their generation, required peak and actual budget in bytes.
+The last published scene stays available. Play sends the camera again on the next update and offers new lighting when it changes.
+A resize changes the presentation peak, so Play also tries the refused lighting again at the new size.
+When the run ends, Play names requested frames lost to refused settings, including captures requested only in memory.
+
 The viewer renders at a fixed time (`RenderClock::Fixed`), so a frame does not depend on the wall clock.
 
 Frame N is the image after game frame N.

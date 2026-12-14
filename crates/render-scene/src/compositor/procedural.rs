@@ -310,6 +310,16 @@ mod tests {
         earlier.color.as_mut().unwrap().load = AttachmentLoad::Load;
         let mut passes = vec![earlier, opaque];
         let (pass, feature) = schedule(&OpaqueRouting::new(&passes, None)).unwrap();
+        let mut auxiliary = passes[1].clone();
+        auxiliary.occurrence = 1;
+        auxiliary.color.as_mut().unwrap().resource = ResourceRef::new("auxiliary color");
+        auxiliary.depth.as_mut().unwrap().resource = ResourceRef::new("auxiliary depth");
+        let mut with_auxiliary = passes.clone();
+        with_auxiliary.insert(0, auxiliary);
+        let (routed, inputs) = schedule(&OpaqueRouting::new(&with_auxiliary, Some(false))).unwrap();
+        assert_eq!(routed.color, pass.color);
+        assert_eq!(routed.depth, pass.depth);
+        assert_eq!(inputs.passes[0].reads, feature.passes[0].reads);
         let stock = PassEntry::STOCK_MESH_ALPHA;
         let mut with_stock = passes.clone();
         let mut alpha = PassDeclaration::nth(stock.slot(), stock.occurrence());

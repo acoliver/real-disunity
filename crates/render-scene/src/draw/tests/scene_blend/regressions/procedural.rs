@@ -64,7 +64,7 @@ fn procedural_alpha_uses_stock_color_and_depth_with_an_auxiliary_opaque_first() 
     let pipelines =
         ScenePipelines::new(device, ScenePipelineOptions::new(SCENE_FORMAT, 1)).unwrap();
     let green = wgpu::Color::GREEN;
-    for (mesh_alpha, with_depth) in [(true, true), (true, false), (false, true)] {
+    for (mesh_alpha, with_depth) in [(true, true), (true, false), (false, true), (false, false)] {
         let surfaces = [
             opaque(BLUE, 0),
             blend(BLUE, 2_000, SceneBlendKind::Straight),
@@ -104,14 +104,9 @@ fn procedural_alpha_uses_stock_color_and_depth_with_an_auxiliary_opaque_first() 
         let stock = read_center(&context, renderer.targets().texture());
         let auxiliary = read_center(&context, views[0].texture());
         let alpha = 128.0 / 255.0;
-        let (stock_expected, aux_expected) = if mesh_alpha {
-            (
-                [alpha * 0.5, 0.0, 1.0 - alpha * 0.5, 1.0],
-                [0.0, 1.0, 0.0, 1.0],
-            )
-        } else {
-            ([0.0, 0.0, 1.0, 1.0], [alpha, 1.0 - alpha, 0.0, 1.0])
-        };
+        let red = if mesh_alpha { alpha * 0.5 } else { alpha };
+        let stock_expected = [red, 0.0, 1.0 - red, 1.0];
+        let aux_expected = [0.0, 1.0, 0.0, 1.0];
         for (label, pixel, expected) in [
             ("stock", stock, stock_expected),
             ("auxiliary", auxiliary, aux_expected),

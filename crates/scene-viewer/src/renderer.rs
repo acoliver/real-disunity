@@ -239,11 +239,10 @@ impl Renderer {
         self.check_errors()
     }
 
-    /// Observe the oldest outstanding submission without waiting or polling the device.
-    pub(crate) fn prior_submission(
-        &self,
-    ) -> Option<worldrunner_render_gpu::flight::CompletionTicket> {
-        self.execution.flight().oldest_incomplete()
+    /// The frames in flight, whose oldest incomplete submission the CPU profile observes without
+    /// waiting or polling the device.
+    pub(crate) fn flight(&self) -> &worldrunner_render_gpu::flight::FrameAdmission {
+        self.execution.flight()
     }
 
     /// Whether a frame would be admitted now. Completed submissions retire only when the device

@@ -155,7 +155,11 @@ fn format_update(update: &UpdateSpans<'_>) -> (String, [Duration; PHASES.len()])
     for row in update.rows.iter().filter(|row| {
         matches!(
             row.stage,
-            "offscreen_build_metrics" | "work_counters" | "mapper_counters" | "prior_submission"
+            "offscreen_build_metrics"
+                | "work_counters"
+                | "mapper_counters"
+                | "prior_submission"
+                | "budget_submission"
         )
     }) {
         if let Some(detail) = &row.detail {
@@ -227,19 +231,25 @@ mod tests {
             exclusive: Duration::ZERO,
             detail: Some("prior_submission=completed_during_tick".to_string()),
         };
+        let budget = CpuSpan {
+            stage: "budget_submission",
+            detail: Some("budget_submission=still_pending".to_string()),
+            ..row
+        };
         let total = Duration::from_millis(2);
         let (line, phases) = format_update(&UpdateSpans {
             frame: 8,
             elapsed: total,
             total,
             gap: Duration::ZERO,
-            rows: &[row],
+            rows: &[row, budget],
             dropped: 0,
         });
         assert!(
             line.contains(" prior_submission=completed_during_tick"),
             "{line}"
         );
+        assert!(line.contains(" budget_submission=still_pending"), "{line}");
         assert_eq!(phases[5], total);
     }
 

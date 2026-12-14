@@ -459,11 +459,7 @@ impl Content for Session<'_> {
         }
         if !self.pending {
             use crate::cpu_profile::CpuProfile;
-            let prior = CpuProfile::tracking_updates().then(|| renderer.prior_submission());
-            self.tick()?;
-            if let Some(ticket) = prior {
-                CpuProfile::prior_submission(ticket.map(|pending| pending.is_complete()));
-            }
+            CpuProfile::with_tick(renderer.flight(), || self.tick())?;
             if !self.pending {
                 return Ok(true);
             }

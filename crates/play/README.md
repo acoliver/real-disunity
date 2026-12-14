@@ -751,3 +751,17 @@ VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json WGPU_BACKEND=vulkan cargo t
 Each test predicts the 8-bit texels from the matrices, colours and blend factors.
 MeshUnavailable, EmptyMesh, NoSuchSubmesh, NoSuchPass and UnboundTarget are checked by name.
 Reclamation tests also check that a mesh named only by DrawMesh stays resident, that eviction removes its metadata, and that a later draw reloads it.
+
+## Comparing update intervals
+
+Run Play with `--update-phase-timers` and redirect stderr to one log per run.
+From the repository root, run `python3 crates/play/tools/update_window.py play.log 99 387` for updates 99 through 387, inclusive.
+Repeat for a steady interval and compare the phase sums, medians and nearest-rank p90 values in milliseconds.
+Only the five entries in `phases_ms` partition submission time.
+The `game` phase includes host and script execution and cannot identify individual gameplay systems.
+The `host_ms` scheduler and dispatch measurements overlap the phase breakdown.
+Likewise, `gap` and synchronous drains in `details_ms` overlap other measurements.
+Repeated build counters are summed within each update.
+The report names dropped frames and excludes them from all statistics.
+Missing or duplicate updates invalidate the range.
+A range of submitted updates does not measure the time from input to returned control.

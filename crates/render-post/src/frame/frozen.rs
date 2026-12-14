@@ -93,11 +93,10 @@ fn validate_role_order(passes: &[PassDeclaration]) -> Result<(), FrameError> {
     let targets = scene_colors(passes);
     for (index, pass) in passes.iter().enumerate() {
         let scene_resolve = pass.slot == PassSlot::ReflectionResolve
-            && targets.clone().any(|target| {
-                pass.written()
-                    .iter()
-                    .any(|(resource, _)| *resource == target)
-            });
+            && pass
+                .written()
+                .iter()
+                .any(|(resource, _)| targets.clone().any(|target| target == *resource));
         if let Some(needs) = passes[index + 1..].iter().find(|listed| {
             must_follow(pass.slot, listed.slot)
                 || (scene_resolve && listed.slot == PassSlot::Opaque)

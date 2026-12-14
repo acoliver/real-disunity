@@ -1,4 +1,4 @@
-//! The scene colour finished by a BeforePost pass may still be read back.
+//! The scene colour finished by a `BeforePost` pass may still be read back.
 use super::{AllocationKey, FrameError, PassDeclaration, PassEntry, ResourceRef, TextureRange};
 use crate::{GamePlace, PassSlot};
 

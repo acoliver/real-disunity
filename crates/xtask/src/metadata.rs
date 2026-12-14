@@ -105,6 +105,15 @@ pub fn facade_graph(root: &Path) -> Result<Metadata, String> {
         ),
     )?;
     probe.write("src/lib.rs", "pub use worldrunner::*;\n")?;
+    // Start from the workspace's cached versions, including releases that Cargo
+    // can still consume from a lock but will no longer select from the index.
+    // Cargo may prune unrelated packages and add the consumer in this copy only.
+    let lock = root.join("Cargo.lock");
+    match std::fs::read_to_string(&lock) {
+        Ok(contents) => probe.write("Cargo.lock", &contents)?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("cannot read {}: {error}", lock.display())),
+    }
     // A separate consumer avoids workspace-wide feature unification enabling graphics.
     read(probe.path(), &["--offline", "--no-default-features"])
 }

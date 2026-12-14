@@ -337,7 +337,7 @@ fn refused_resized_candidate_keeps_the_old_accepted_base_and_does_not_queue_capt
         &RetainedInput::Wheel(WheelDelta::Lines([0.0, 1.0])),
         driver.size,
     );
-    driver.lens.vertical_fov_millidegrees = 0;
+    driver.publication.invalidate_lens_for_test();
 
     let error = step_frame(&mut viewer, &mut driver, 1)
         .expect_err("the viewer refuses the invalid camera in the resized candidate");

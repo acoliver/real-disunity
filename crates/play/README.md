@@ -647,15 +647,17 @@ The renderer's
 explicit-texture overlay API still rejects unresolved identities.
 Ordinary 2D scene quads and world-space UI remain outside this retained path.
 
-The window opens at a fixed default view, which mouse navigation can move.
-On the first frame
-that shows mesh objects and presents a perspective camera it shows the game camera, and from
-then on it follows that camera: a frame whose camera pose or lens changed sends it to the
-viewer, and the game moves the view, as in its own player.
-While frames with objects present
-no camera, or one the viewer cannot draw (an orthographic one, for example), the window keeps
-its view and tries again on the next such frame, and the driver names each reason once on
-stderr.
+The window opens at a fixed view. Mouse navigation moves this view until the first frame
+that shows mesh objects and presents a usable perspective camera. Once the window follows
+the game camera, frames without mesh objects keep the last visible pose and lens.
+
+If the viewer refuses a settings change, it also discards camera changes queued behind it.
+Play retries the game view on the next frame with mesh objects, even if the camera has
+stayed still. If the lens cannot fit the active shadow cascades, the viewer keeps its
+previous view until it can accept matching lighting settings.
+
+A missing or unsupported camera, such as an orthographic camera, leaves the view in place.
+Play reports each reason once on stderr and tries again on the next frame with mesh objects.
 
 ### Render textures in the UI
 
@@ -745,9 +747,9 @@ irradiance limit, the fixed shadow settings, when a frame sends new effects, whi
 policy a camera's `renderShadows` publishes and, through sequences of frames, the pose it is
 published at, from the window's opening pose, and that a camera the viewer refuses is sent
 again.
-`camera_start` unit tests pin when the window starts at a game camera that appears late or
-after a refused one, that it follows the camera as it moves and sends an unchanged one once,
-and that each reason it waits is reported once.
+`camera_start` tests check that empty frames keep the opening view, the first frame with mesh
+objects adopts the game's pose and lens, and following resumes after an empty frame. They also
+cover late or refused cameras, lens changes, unchanged views and reporting each reason once.
 `scene_tables::tests::lit` starts the viewer as `play_player_window` does and checks on a GPU
 adapter that a shadow-casting sun draws into the shadow cascades, that no sun, or a sun
 without shadows, draws none, and that a camera with `renderShadows` off stops the started

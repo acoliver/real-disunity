@@ -35,12 +35,12 @@ impl CameraStart {
     /// shows the game's camera when the game presents one the viewer can draw and it differs from
     /// the one shown; an unchanged camera sends nothing. A missing or refused camera keeps the view
     /// the window has and is tried again on the next frame.
-    pub(crate) fn next(&mut self, shows_objects: bool, game: Option<&CameraState>) -> StartStep {
+    pub(crate) fn next(&mut self, mesh_count: usize, game: Option<&CameraState>) -> StartStep {
         let quiet = StartStep {
             start: None,
             note: None,
         };
-        if !shows_objects {
+        if mesh_count == 0 {
             return quiet;
         }
         let reason = match game.map(scene_camera) {

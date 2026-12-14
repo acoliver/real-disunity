@@ -19,7 +19,7 @@ public sealed class RetainedUiFixture : MonoBehaviour
         camera.transform.position = new Vector3(0, 0, -10);
         camera.orthographic = false;
         camera.fieldOfView = 90;
-        var (mesh, material) = Background();
+        var (mesh, material, renderer) = Background();
         var canvas = DisunityHost.CreateGameObject();
         var root = canvas.AddComponent<RectTransform>();
         var screen = canvas.AddComponent<Canvas>();
@@ -85,6 +85,15 @@ public sealed class RetainedUiFixture : MonoBehaviour
                 mesh.normals = [Vector3.back, Vector3.back, Vector3.back, Vector3.back];
                 mesh.triangles = [0, 3, 2];
             }
+            if (wheel == 9)
+            {
+                renderer.enabled = false;
+                camera.transform.position = new Vector3(4, 3, -12);
+                camera.fieldOfView = 55;
+                camera.nearClipPlane = 0.5f;
+                camera.farClipPlane = 120;
+            }
+            if (wheel == 10) renderer.enabled = true;
         };
     }
 
@@ -100,7 +109,7 @@ public sealed class RetainedUiFixture : MonoBehaviour
         }
     }
 
-    private static (Mesh, Material) Background()
+    private static (Mesh, Material, MeshRenderer) Background()
     {
         var shown = DisunityHost.CreateGameObject();
         var mesh = new Mesh
@@ -111,8 +120,9 @@ public sealed class RetainedUiFixture : MonoBehaviour
         shown.AddComponent<MeshFilter>().sharedMesh = mesh;
         var material = new Material(DisunityHost.RegisterShader("Fixture/Plain"));
         material.SetColor("_Color", new Color(1, 0, 0, 1));
-        shown.AddComponent<MeshRenderer>().sharedMaterial = material;
-        return (mesh, material);
+        var renderer = shown.AddComponent<MeshRenderer>();
+        renderer.sharedMaterial = material;
+        return (mesh, material, renderer);
     }
 
     private static RectTransform Rectangle(Transform? parent, float size)

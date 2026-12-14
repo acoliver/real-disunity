@@ -6,7 +6,9 @@ use crate::retained_driver::{
     PlayerRetainedDriver, RetainedHost, SceneLighting, SceneTables, viewer_options,
 };
 use std::{path::Path, sync::Arc, time::Duration};
-use worldrunner_render_plan::{RenderScene, SceneDirection, SceneSun};
+use worldrunner_camera::{CameraState, ViewConvention, ViewHandedness};
+use worldrunner_render_plan::{RenderScene, SceneCamera, SceneDirection, SceneSun};
+use worldrunner_render_scene::{CameraPose, SceneView, Viewport};
 use worldrunner_scene_viewer::RetainedUpdate;
 use worldrunner_world_simulation::{PointerEvent, PointerWheel};
 
@@ -38,6 +40,240 @@ fn wheel(driver: &mut PlayerRetainedDriver, x: f64) {
         .host
         .push_pointer(at, PointerEvent::Wheel(PointerWheel::Lines([x, 0.])))
         .unwrap();
+}
+
+#[test]
+fn retained_camera_adopts_lens_and_pose_only_with_mesh_objects() {
+    let _turn = fixture_turn();
+    let (mut viewer, mut driver) = start();
+    // The view basis maps game (x, y, z) to (x, -z, y).
+    let populated = publish_camera_frame(&mut viewer, &mut driver, 0, 1);
+    assert_eq!(
+        populated,
+        fixture_view([0, 10_000, 0], [0, 0, 0], 90_000, [10, 1_000_000]),
+        "the first populated frame publishes the game's lens and pose"
+    );
+    let initial_camera = game_camera(&driver);
+
+    wheel(&mut driver, 9.);
+    let empty = publish_camera_frame(&mut viewer, &mut driver, 1, 0);
+    let moved_camera = game_camera(&driver);
+    assert_ne!(moved_camera.pose, initial_camera.pose, "game pose changed");
+    assert_ne!(moved_camera.lens, initial_camera.lens, "game lens changed");
+    assert_eq!(empty, populated, "empty rows preserve the visible camera");
+
+    wheel(&mut driver, 10.);
+    let repopulated = publish_camera_frame(&mut viewer, &mut driver, 2, 1);
+    assert_eq!(game_camera(&driver), moved_camera, "only the mesh returned");
+    assert_eq!(
+        repopulated,
+        fixture_view(
+            [4_000, 12_000, 3_000],
+            [4_000, 2_000, 3_000],
+            55_000,
+            [500, 120_000],
+        ),
+        "the returning mesh publishes the lens and pose first exported on the empty frame"
+    );
+
+    let stable = publish_camera_frame(&mut viewer, &mut driver, 3, 1);
+    assert_eq!(stable, repopulated, "the unchanged frame keeps the view");
+}
+
+fn refuse_game_camera(
+    viewer: &mut RetainedHost,
+    driver: &mut PlayerRetainedDriver,
+) -> (SceneView, CameraState) {
+    let initial = publish_camera_frame(viewer, driver, 0, 1);
+    wheel(driver, 9.);
+    assert_eq!(publish_camera_frame(viewer, driver, 1, 0), initial);
+    let requested = game_camera(driver);
+
+    queue_settings(viewer, 1_000_000);
+    wheel(driver, 10.);
+    step_frame(viewer, driver, 2).unwrap();
+    assert_eq!(viewer.objects().count(), 1);
+    assert_eq!(game_camera(driver), requested);
+    viewer.refuse_settings_for_test(driver);
+    assert!(driver.accepted_base.is_none());
+    assert_eq!(viewer.objects().count(), 0);
+    assert_eq!(viewer.view().unwrap().unwrap(), initial);
+
+    (initial, requested)
+}
+
+#[test]
+fn unchanged_populated_retry_recovers_the_refused_game_camera() {
+    let _turn = fixture_turn();
+    let (mut viewer, mut driver) = start();
+    let (_, requested) = refuse_game_camera(&mut viewer, &mut driver);
+
+    // No input or camera edit tells the driver to send this view again.
+    let recovered = publish_camera_frame(&mut viewer, &mut driver, 3, 1);
+    assert_eq!(game_camera(&driver), requested);
+    assert_eq!(
+        recovered,
+        fixture_view(
+            [4_000, 12_000, 3_000],
+            [4_000, 2_000, 3_000],
+            55_000,
+            [500, 120_000]
+        )
+    );
+    assert_eq!(
+        publish_camera_frame(&mut viewer, &mut driver, 4, 1),
+        recovered
+    );
+}
+
+#[test]
+fn camera_retry_after_settings_refusal_waits_for_a_populated_frame() {
+    check_delayed_camera_retry(false);
+}
+
+#[test]
+fn resizing_an_empty_retry_keeps_the_published_camera() {
+    check_delayed_camera_retry(true);
+}
+
+fn check_delayed_camera_retry(resize: bool) {
+    use worldrunner_scene_viewer::RetainedInput;
+
+    let _turn = fixture_turn();
+    let (mut viewer, mut driver) = start();
+    let (initial, requested) = refuse_game_camera(&mut viewer, &mut driver);
+
+    // The renderer disappears again before the refused view can be published.
+    let original = viewer.size();
+    if resize {
+        viewer.input(RetainedInput::Resized([original[0] * 2, original[1]]));
+    }
+    let retained = viewer.view().unwrap().unwrap();
+    assert_eq!(retained.eye_millimeters(), initial.eye_millimeters());
+    assert_eq!(
+        retained.clip_distances_meters().map(f32::to_bits),
+        initial.clip_distances_meters().map(f32::to_bits)
+    );
+    wheel(&mut driver, 9.);
+    assert_eq!(
+        publish_camera_frame(&mut viewer, &mut driver, 3, 0),
+        retained,
+        "the empty retry must retain the published camera"
+    );
+    let [width, height] = viewer.size();
+    assert_eq!(
+        game_camera(&driver),
+        CameraState {
+            viewport: worldrunner_camera::Viewport { width, height },
+            ..requested
+        }
+    );
+    if resize {
+        assert_eq!(driver.size, [original[0] * 2, original[1]]);
+        viewer.input(RetainedInput::Resized(original));
+    }
+    wheel(&mut driver, 10.);
+    let recovered = publish_camera_frame(&mut viewer, &mut driver, 4, 1);
+    assert_eq!(game_camera(&driver), requested);
+    assert_eq!(
+        recovered,
+        fixture_view(
+            [4_000, 12_000, 3_000],
+            [4_000, 2_000, 3_000],
+            55_000,
+            [500, 120_000],
+        ),
+        "the next populated frame must adopt the refused view"
+    );
+    assert_eq!(
+        publish_camera_frame(&mut viewer, &mut driver, 5, 1),
+        recovered
+    );
+}
+
+#[test]
+fn empty_frames_allow_opening_navigation_until_game_camera_adoption() {
+    use worldrunner_scene_viewer::{RetainedInput, WheelDelta};
+
+    let _turn = fixture_turn();
+    let (mut viewer, mut driver) = start();
+    let opening = viewer.view().unwrap().unwrap();
+    let zoom = RetainedInput::Wheel(WheelDelta::Lines([0.0, 1.0]));
+    driver.navigation.accept(&zoom, driver.size);
+    wheel(&mut driver, 9.);
+    let navigated = publish_camera_frame(&mut viewer, &mut driver, 0, 0);
+    let game = fixture_view(
+        [4_000, 12_000, 3_000],
+        [4_000, 2_000, 3_000],
+        55_000,
+        [500, 120_000],
+    );
+    assert_ne!(navigated, opening, "zoom changes the opening view");
+    assert_ne!(navigated, game, "the game has no objects yet");
+    assert_eq!(
+        publish_camera_frame(&mut viewer, &mut driver, 1, 0),
+        navigated
+    );
+    wheel(&mut driver, 10.);
+    assert_eq!(publish_camera_frame(&mut viewer, &mut driver, 2, 1), game);
+    driver.navigation.accept(&zoom, driver.size);
+    wheel(&mut driver, 9.);
+    assert_eq!(publish_camera_frame(&mut viewer, &mut driver, 3, 0), game);
+    wheel(&mut driver, 10.);
+    assert_eq!(publish_camera_frame(&mut viewer, &mut driver, 4, 1), game);
+}
+
+fn publish_camera_frame(
+    viewer: &mut RetainedHost,
+    driver: &mut PlayerRetainedDriver,
+    frame: u64,
+    objects: usize,
+) -> SceneView {
+    step_frame(viewer, driver, frame).unwrap();
+    let base = driver.accepted_base.as_ref().unwrap();
+    assert_eq!(base.objects_for_test().len(), objects, "frame {frame} rows");
+    viewer.publish_edits_for_test();
+    let scene = viewer.published_scene_for_test();
+    assert_eq!(
+        scene.geometry().objects().len(),
+        objects,
+        "frame {frame} draws"
+    );
+    viewer.view().unwrap().unwrap()
+}
+
+fn game_camera(driver: &PlayerRetainedDriver) -> CameraState {
+    let base = driver.accepted_base.as_ref().unwrap();
+    base.plan()
+        .camera_state
+        .expect("the fixture exports a camera")
+}
+
+fn fixture_view(
+    eye_millimeters: [i64; 3],
+    target_millimeters: [i64; 3],
+    vertical_fov_millidegrees: u32,
+    [near_plane_millimeters, far_plane_millimeters]: [u32; 2],
+) -> SceneView {
+    SceneView::with_convention(
+        CameraPose {
+            eye_millimeters,
+            target_millimeters,
+        },
+        SceneCamera {
+            vertical_fov_millidegrees,
+            near_plane_millimeters,
+            far_plane_millimeters,
+        },
+        Viewport {
+            width: super::SIZE,
+            height: super::SIZE,
+        },
+        ViewConvention {
+            handedness: ViewHandedness::DirectXLeftHanded,
+        },
+    )
+    .unwrap()
 }
 
 #[test]

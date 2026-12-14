@@ -49,16 +49,16 @@ fn orthographic() -> CameraState {
 fn a_camera_the_game_presents_a_frame_late_still_starts_the_window() {
     let mut start = CameraStart::default();
     assert_eq!(
-        start.next(false, Some(&perspective(1.0))).start,
+        start.next(0, Some(&perspective(1.0))).start,
         None,
         "no objects yet"
     );
-    let missing = start.next(true, None);
+    let missing = start.next(1, None);
     assert_eq!(missing.start, None);
     assert!(missing.note.is_some_and(|note| note.contains("no camera")));
     let camera = perspective(2.0);
     assert_eq!(
-        start.next(true, Some(&camera)).start,
+        start.next(1, Some(&camera)).start,
         Some(scene_camera(&camera).unwrap()),
         "the next frame with objects starts at the camera that has appeared"
     );
@@ -67,21 +67,21 @@ fn a_camera_the_game_presents_a_frame_late_still_starts_the_window() {
 #[test]
 fn a_refused_camera_is_reported_and_a_usable_one_starts_the_window() {
     let mut start = CameraStart::default();
-    let refused = start.next(true, Some(&orthographic()));
+    let refused = start.next(1, Some(&orthographic()));
     assert_eq!(refused.start, None);
     assert!(refused.note.is_some_and(|note| note.contains("not shown")));
-    assert!(start.next(true, Some(&perspective(1.0))).start.is_some());
+    assert!(start.next(1, Some(&perspective(1.0))).start.is_some());
 }
 
 #[test]
 fn the_window_follows_the_game_camera_as_it_moves() {
     let mut start = CameraStart::default();
     assert!(!start.following(), "navigation owns the opening view");
-    assert!(start.next(true, Some(&perspective(1.0))).start.is_some());
+    assert!(start.next(1, Some(&perspective(1.0))).start.is_some());
     assert!(start.following());
     let moved = perspective(9.0);
     assert_eq!(
-        start.next(true, Some(&moved)).start,
+        start.next(1, Some(&moved)).start,
         Some(scene_camera(&moved).unwrap()),
         "a moved game camera is shown"
     );
@@ -90,7 +90,7 @@ fn the_window_follows_the_game_camera_as_it_moves() {
 #[test]
 fn a_changed_lens_alone_is_shown() {
     let mut start = CameraStart::default();
-    assert!(start.next(true, Some(&perspective(1.0))).start.is_some());
+    assert!(start.next(1, Some(&perspective(1.0))).start.is_some());
     let wider = state(
         1.0,
         CameraLens::Perspective {
@@ -100,7 +100,7 @@ fn a_changed_lens_alone_is_shown() {
         },
     );
     assert_eq!(
-        start.next(true, Some(&wider)).start,
+        start.next(1, Some(&wider)).start,
         Some(scene_camera(&wider).unwrap())
     );
 }
@@ -108,24 +108,20 @@ fn a_changed_lens_alone_is_shown() {
 #[test]
 fn an_unchanged_game_camera_is_sent_once() {
     let mut start = CameraStart::default();
-    assert!(start.next(true, Some(&perspective(1.0))).start.is_some());
+    assert!(start.next(1, Some(&perspective(1.0))).start.is_some());
     let quiet = StartStep {
         start: None,
         note: None,
     };
-    assert_eq!(start.next(true, Some(&perspective(1.0))), quiet);
-    assert_eq!(
-        start.next(false, Some(&perspective(5.0))),
-        quiet,
-        "no objects"
-    );
+    assert_eq!(start.next(1, Some(&perspective(1.0))), quiet);
+    assert_eq!(start.next(0, Some(&perspective(5.0))), quiet, "no objects");
 }
 
 #[test]
 fn a_camera_that_goes_missing_keeps_the_last_one_shown() {
     let mut start = CameraStart::default();
-    assert!(start.next(true, Some(&perspective(1.0))).start.is_some());
-    let missing = start.next(true, None);
+    assert!(start.next(1, Some(&perspective(1.0))).start.is_some());
+    let missing = start.next(1, None);
     assert_eq!(missing.start, None);
     assert!(
         missing
@@ -134,7 +130,7 @@ fn a_camera_that_goes_missing_keeps_the_last_one_shown() {
     );
     assert!(start.following(), "the game still owns the view");
     assert!(
-        start.next(true, Some(&perspective(1.0))).start.is_none(),
+        start.next(1, Some(&perspective(1.0))).start.is_none(),
         "the camera that returns unchanged is already shown"
     );
 }
@@ -144,9 +140,54 @@ fn each_reason_the_window_keeps_its_view_is_reported_once() {
     let mut start = CameraStart::default();
     let notes: Vec<_> = [None, None, Some(orthographic()), Some(orthographic()), None]
         .iter()
-        .filter_map(|game| start.next(true, game.as_ref()).note)
+        .filter_map(|game| start.next(1, game.as_ref()).note)
         .collect();
     assert_eq!(notes.len(), 3, "missing, refused, missing again: {notes:?}");
     assert!(notes[0].contains("no camera") && notes[2].contains("no camera"));
     assert!(notes[1].contains("not shown"));
+}
+
+#[test]
+fn the_first_populated_frame_adopts_the_authored_pose_and_lens() {
+    let mut start = CameraStart::default();
+    let authored = perspective(7.5);
+    let quiet = StartStep {
+        start: None,
+        note: None,
+    };
+    assert_eq!(start.next(0, Some(&authored)), quiet);
+    assert!(!start.following(), "navigation still owns the opening view");
+
+    let first = start.next(2, Some(&authored));
+    assert_eq!(first.note, None);
+    let (pose, lens) = first.start.expect("the first frame with mesh objects");
+    assert_eq!(pose.eye_millimeters, [7_500, -10_000, 5_000]);
+    assert_eq!(pose.target_millimeters, [7_500, 0, 5_000]);
+    assert_eq!(lens.vertical_fov_millidegrees, 57_296);
+    assert_eq!(lens.near_plane_millimeters, 300);
+    assert_eq!(lens.far_plane_millimeters, 1_000_000);
+    assert!(start.following());
+    assert_eq!(start.next(2, Some(&authored)), quiet);
+}
+
+#[test]
+fn empty_frames_leave_a_camera_move_for_the_next_populated_frame() {
+    let mut start = CameraStart::default();
+    let first = perspective(2.0);
+    let moved = perspective(9.0);
+    let quiet = StartStep {
+        start: None,
+        note: None,
+    };
+    assert_eq!(
+        start.next(1, Some(&first)).start,
+        Some(scene_camera(&first).unwrap())
+    );
+    assert_eq!(start.next(0, Some(&moved)), quiet);
+    assert!(start.following());
+    assert_eq!(
+        start.next(1, Some(&moved)).start,
+        Some(scene_camera(&moved).unwrap())
+    );
+    assert_eq!(start.next(1, Some(&moved)), quiet);
 }

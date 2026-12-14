@@ -53,7 +53,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use worldrunner_camera::{CameraState, ViewConvention, ViewHandedness};
+use worldrunner_camera::CameraState;
 use worldrunner_disunity_runtime::DisunityHost;
 use worldrunner_render_plan::{
     SceneCamera, SceneMesh, SceneTexture, SceneValidationError, simulation::SpriteTextures,
@@ -64,10 +64,9 @@ use worldrunner_render_program::{offscreen::PendingOffscreen, unity::offscreen::
 use worldrunner_render_scene::CameraPose;
 use worldrunner_scene_viewer::cpu_profile::CpuProfile;
 use worldrunner_scene_viewer::{
-    CameraContinuity, CapturePoolPolicy, FrameProfile, OrbitNavigation, PresentMode,
-    PresentationBudgetPolicy, RenderClock, RetainedDriver, RetainedEvent, RetainedEventHost,
-    RetainedHost, RetainedTick, RetainedUpdate, SharedGpu, ViewerError, ViewerOptions, ViewerStart,
-    WindowMode, WindowSizeUnit,
+    CapturePoolPolicy, FrameProfile, OrbitNavigation, PresentMode, PresentationBudgetPolicy,
+    RenderClock, RetainedDriver, RetainedEvent, RetainedEventHost, RetainedHost, RetainedTick,
+    RetainedUpdate, SharedGpu, ViewerError, ViewerOptions, ViewerStart, WindowMode, WindowSizeUnit,
 };
 use worldrunner_world_simulation::ui::presentation::UiPresentation;
 
@@ -84,14 +83,10 @@ use crate::{
     player_textures::PlayerTextures,
     player_ui::{PlayerUi, Screen, graphic_textures},
     scene_census::{SubstitutionCensus, WhiteReason},
-    scene_light::{CameraPublication, SceneLighting},
+    scene_light::{CameraPublication, FrameCamera, LEFT_HANDED, SceneLighting},
     scene_tables::{FrameContent, SceneTables, Skipped},
     scene_transform::orbit_limits,
     window_script::{CaptureCheck, CheckedCapture, ScheduledPointer, WindowScript},
-};
-
-const LEFT_HANDED: ViewConvention = ViewConvention {
-    handedness: ViewHandedness::DirectXLeftHanded,
 };
 
 /// One key press or release, delivered to the game before it advances to game frame `frame`.
@@ -619,10 +614,8 @@ struct PlayerRetainedDriver {
     sprites: SpriteTextures,
     navigation: OrbitNavigation,
     lighting: SceneLighting,
-    lens: SceneCamera,
     /// The game's camera the window follows.
     start: CameraStart,
-    /// The camera last accepted by the viewer, from the pose it opens with.
     publication: CameraPublication,
     script: WindowScript,
     size: [u32; 2],
@@ -650,9 +643,10 @@ impl PlayerRetainedDriver {
         diagnostics: &crate::gpu_player::GpuLaunch,
     ) -> Result<Self, PlayError> {
         // The opening view can be orbited until the game presents a camera, which then owns it.
+        let options = viewer_options(window);
         let mut navigation = OrbitNavigation::default();
         navigation
-            .start(viewer_options(window).pose, orbit_limits())
+            .start(options.pose, orbit_limits())
             .map_err(|error| PlayError::Invalid(error.to_string()))?;
         Ok(Self {
             host,
@@ -669,9 +663,8 @@ impl PlayerRetainedDriver {
             sprites: SpriteTextures::default(),
             navigation,
             lighting,
-            lens: viewer_options(window).camera,
             start: CameraStart::default(),
-            publication: CameraPublication::new(viewer_options(window).pose),
+            publication: CameraPublication::new((options.pose, options.camera)),
             script: WindowScript::new(window),
             size: window.size,
             reported: BTreeSet::new(),
@@ -858,20 +851,6 @@ impl PlayerRetainedDriver {
         viewer.show_ui_textures(targets);
     }
 
-    /// Sends the viewer new scene effects when the frame's lighting changed.
-    pub(super) fn light(&mut self, viewer: &mut RetainedHost) -> Result<(), PlayError> {
-        if let Some(effects) = self
-            .lighting
-            .update(&self.host.presentation_lights()?)
-            .map_err(PlayError::Invalid)?
-        {
-            viewer
-                .apply(RetainedUpdate::Settings(Box::new(effects)))
-                .map_err(|error| viewer_budget_error("the lighting update", error))?;
-        }
-        Ok(())
-    }
-
     fn refresh(
         &mut self,
         objects: &[worldrunner_disunity_runtime::MeshObjectView],
@@ -899,42 +878,44 @@ impl PlayerRetainedDriver {
         }
     }
 
-    /// Points the viewer at the game's camera on every frame that shows objects and presents a
-    /// changed camera. Navigation moves only the opening view, before the game presents one.
-    pub(super) fn camera(
+    /// Selects the view before offering the frame's lighting and camera to the viewer.
+    pub(super) fn light_and_camera(
         &mut self,
         viewer: &mut RetainedHost,
         game: Option<CameraState>,
-        shows_objects: bool,
+        mesh_count: usize,
     ) -> Result<(), PlayError> {
-        let step = self.start.next(shows_objects, game.as_ref());
+        let step = self.start.next(mesh_count, game.as_ref());
         if let Some(note) = step.note {
             eprintln!("{note}");
         }
-        let moved = match step.start {
-            Some((pose, lens)) => {
-                self.lens = lens;
-                Some(pose)
-            }
-            None if self.start.following() => None,
-            None => self.navigation.take_moved(),
+        let camera = if !self.start.following() {
+            let moved = self
+                .navigation
+                .take_moved()
+                .map(|pose| (pose, self.publication.lens()));
+            FrameCamera::Follow(moved)
+        } else if mesh_count == 0 {
+            FrameCamera::Retain
+        } else {
+            FrameCamera::Follow(step.start)
         };
-        let render_shadows = self.host.presentation_render_shadows()?;
-        let lens = self.lens;
-        self.publication
-            .publish(&mut self.lighting, moved, render_shadows, |pose, policy| {
-                viewer
-                    .apply(RetainedUpdate::camera_with_shadow_policy(
-                        pose,
-                        lens,
-                        LEFT_HANDED,
-                        CameraContinuity::Continuous,
-                        policy,
-                    ))
-                    .map_err(|error| {
+        self.publication.offer_frame(
+            &mut self.lighting,
+            &self.host.presentation_lights()?,
+            camera,
+            self.host.presentation_render_shadows()?,
+            |update| {
+                let settings = matches!(&update, RetainedUpdate::Settings(_));
+                viewer.apply(update).map_err(|error| {
+                    if settings {
+                        viewer_budget_error("the lighting update", error)
+                    } else {
                         PlayError::Invalid(format!("the camera is not accepted: {error}"))
-                    })
-            })
+                    }
+                })
+            },
+        )
     }
 }
 
@@ -962,7 +943,9 @@ impl RetainedDriver for PlayerRetainedDriver {
         ) {
             CpuProfile::complete_update();
         }
-        if let Some(message) = self.lighting.refusal(event) {
+        if let Some(message) = self.publication.observe(&mut self.lighting, event, || {
+            viewer.retained_camera_and_effects()
+        }) {
             self.accepted_base = None;
             eprintln!("{message}");
         }

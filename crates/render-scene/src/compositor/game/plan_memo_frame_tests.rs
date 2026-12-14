@@ -105,6 +105,21 @@ fn opaque() -> PassDeclaration {
     pass
 }
 
+/// One declaration exactly as the binding table holds it: its resource, the declared contents
+/// (kept, initialized allocation), and the texture it selects, comparable across plans.
+fn row(view: &AttachmentView) -> (ResourceRef, bool, bool, wgpu::Texture) {
+    (
+        view.resource(),
+        view.retained(),
+        view.allocation_initialized(),
+        view.texture().clone(),
+    )
+}
+
+pub(super) fn rows(views: &[AttachmentView]) -> Vec<(ResourceRef, bool, bool, wgpu::Texture)> {
+    views.iter().map(row).collect()
+}
+
 /// The producer: fills the index, planned only while no submitted frame has written it.
 fn fill() -> GamePassSpec {
     GamePassSpec::new(GamePlace::BeforeOpaque, 0).writing([ColorOutput::Target(INDEX)])
@@ -129,17 +144,7 @@ impl Planned {
     /// What the binding table holds, comparable across plans: each view's resource, whether
     /// it declares kept contents or an initialized allocation, and its texture.
     fn table(&self) -> Vec<(ResourceRef, bool, bool, wgpu::Texture)> {
-        self.views
-            .iter()
-            .map(|view| {
-                (
-                    view.resource(),
-                    view.retained(),
-                    view.allocation_initialized(),
-                    view.texture().clone(),
-                )
-            })
-            .collect()
+        rows(&self.views)
     }
 }
 
@@ -181,7 +186,7 @@ fn memoized(rig: &Rig, specs: &[GamePassSpec]) -> Planned {
 fn fresh(rig: &Rig, specs: &[GamePassSpec]) -> Planned {
     plan_frame(rig, specs, |targets, spec, passes, views| {
         targets
-            .plan_pass_uncached(spec, passes)?
+            .plan_pass_uncached(spec, targets.source_pass(spec, passes)?)?
             .place(passes, views)
     })
 }
@@ -251,6 +256,42 @@ fn frame(rig: &Rig, specs: &[GamePassSpec], name: &str) -> u64 {
 }
 
 #[test]
+fn a_cached_draw_loads_only_when_an_earlier_pass_writes_the_frame() {
+    let rig = Rig::new();
+    rig.submit_index_write();
+    let earlier = GamePassSpec::new(GamePlace::BeforeOpaque, 0)
+        .writing([ColorOutput::Frame])
+        .with_depth(DepthAccess::ReadWrite);
+    // Only the preceding writer changes. Reconciliation must not modify the cached declaration.
+    for (has_writer, expected) in [(false, 1), (true, 1), (false, 0), (true, 0)] {
+        let specs = if has_writer {
+            vec![earlier.clone(), draw()]
+        } else {
+            vec![draw()]
+        };
+        let before = rig.targets.plan_computations();
+        let planned = memoized(&rig, &specs);
+        assert_eq!(rig.targets.plan_computations() - before, expected);
+        let walk = fresh(&rig, &specs);
+        assert_eq!(planned.passes, walk.passes);
+        assert_eq!(planned.features, walk.features);
+        assert_eq!(planned.table(), walk.table());
+        let reader = &planned.passes[usize::from(has_writer)];
+        assert_eq!(reader.entry(), draw().entry());
+        let color = reader.color.as_ref().unwrap().load;
+        let depth = reader.depth.as_ref().unwrap().load;
+        if has_writer {
+            assert_eq!(color, AttachmentLoad::Load);
+            assert_eq!(depth, AttachmentLoad::Load);
+        } else {
+            assert_eq!(color, AttachmentLoad::ClearColor(wgpu::Color::BLACK));
+            assert_eq!(depth, AttachmentLoad::ClearDepth(1.0));
+        }
+        assert_eq!(schedule(&rig, &planned), Ok(()));
+    }
+}
+
+#[test]
 fn a_reader_planned_from_the_memo_after_its_producer_left_the_frame_schedules() {
     let rig = Rig::new();
     // Frame 1: nothing has written the index, so the frame fills it before drawing with it.
@@ -260,4 +301,50 @@ fn a_reader_planned_from_the_memo_after_its_producer_left_the_frame_schedules() 
     assert_eq!(frame(&rig, &[draw()], "frame 2"), 1);
     // Frame 3: nothing changed, so the draw is the memo's plan of frame 2.
     assert_eq!(frame(&rig, &[draw()], "frame 3"), 0, "frame 3 replanned");
+}
+
+#[test]
+fn a_retained_read_matches_the_uncached_walk_to_the_last_entry() {
+    let rig = Rig::new();
+    // Frame 1 fills the index and draws with it; frame 2 reads what it left.
+    assert_eq!(frame(&rig, &[fill(), draw()], "frame 1"), 2);
+    rig.submit_index_write();
+    assert_eq!(frame(&rig, &[draw()], "frame 2"), 1);
+    // The warm frame is the memo's own, row by row against the uncached walk.
+    let before = rig.targets.plan_computations();
+    let warm = memoized(&rig, &[draw()]);
+    assert_eq!(rig.targets.plan_computations(), before, "frame 3 replanned");
+    let walk = fresh(&rig, &[draw()]);
+    assert_eq!(warm.features, walk.features, "the feature passes");
+    assert_eq!(warm.passes, walk.passes, "the pass list");
+    assert_eq!(rows(&warm.views), rows(&walk.views), "the binding table");
+    let index = warm
+        .views
+        .iter()
+        .find(|view| view.resource() == INDEX)
+        .expect("the warm frame binds the index");
+    assert!(index.retained(), "a submitted write is declared kept");
+    assert_eq!(
+        index.texture(),
+        &rig.targets.texture(INDEX.name).unwrap(),
+        "the view selects the target's own texture"
+    );
+}
+
+#[test]
+fn an_unchanged_store_replaces_nothing_and_recomputes_nothing() {
+    let rig = Rig::new();
+    // The first frame's tables and views, then the same frame again: every row identical.
+    let first = memoized(&rig, &[fill(), draw()]);
+    let second = memoized(&rig, &[fill(), draw()]);
+    assert_eq!(rows(&first.views), rows(&second.views));
+    assert_eq!(first.features, second.features);
+    assert_eq!(first.passes, second.passes);
+    let walk = fresh(&rig, &[fill(), draw()]);
+    assert_eq!(rows(&first.views), rows(&walk.views));
+    assert_eq!(
+        rig.targets.plan_computations(),
+        2,
+        "the second frame computed nothing"
+    );
 }

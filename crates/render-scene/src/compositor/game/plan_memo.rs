@@ -21,12 +21,9 @@
 //! - The frame's pass list, as the entries it lists. The walk places the pass it plans in the
 //!   frame's place and orders it against the entries already listed, so the entries decide the
 //!   plan's place: a plan of one list is not a plan of another.
-//! - The source pass of the place, by its slot and occurrence and its colour and depth
-//!   attachment declarations. The walk reads exactly that one pass from the list: the slot names
-//!   the source (the depth/normal prepass after the depth prepass, Opaque everywhere else), and
-//!   the plan copies the source's colour and depth declarations into its own. What the other
-//!   listed passes attach and load belongs to the frame's ordering and load reconciliation,
-//!   which run over the list after every plan and read the passes as they are then.
+//! - The selected source: the depth/normal prepass for the prefix, the scene Opaque
+//!   otherwise. Selection checks stock alpha against Opaque even on a memo hit. Other
+//!   passes' loads belong to the frame's load reconciliation, which runs after planning.
 //! - The targets: each backing of the generation's store, in order, by its declaration (name,
 //!   format, layers, mips, lifetime, usage) and the extent it resolved to, which follows a frame
 //!   resize, and the written state the frame's queries answer with: the frame's start flags of
@@ -52,8 +49,8 @@ use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 use worldrunner_render_post::{
-    AttachmentDeclaration, AttachmentLoad, FeaturePass, FrameError, GamePlace, PassDeclaration,
-    PassEntry, PassSlot, PlanningViews, ResourceRef,
+    AttachmentDeclaration, AttachmentLoad, FeaturePass, FrameError, PassDeclaration, PassEntry,
+    PassSlot, PlanningViews, ResourceRef,
 };
 
 /// The cheap per-key hasher of one frame's plan keys, on the reasoning of
@@ -119,9 +116,8 @@ type WrittenState = Vec<(usize, Vec<bool>)>;
 struct Key {
     /// The frame's pass list as entries, in order.
     list: Vec<PassEntry>,
-    /// The source pass of the place: the one pass whose attachments the walk reads, and
-    /// `None` when the frame lists none, which the walk refuses by the slot's name.
-    source: Option<PassShape>,
+    /// The selected source whose attachments the plan uses.
+    source: PassShape,
     /// The declared targets of the generation, in store order.
     targets: Vec<TargetShape>,
     /// The persistent backings' written state, in store order.
@@ -137,6 +133,8 @@ struct PassShape {
     slot: PassSlot,
     occurrence: u32,
     color: Option<AttachmentShape>,
+    // A prefix pass can name any prepass colour product, including reflection material.
+    additional_colors: Vec<AttachmentShape>,
     depth: Option<AttachmentShape>,
 }
 
@@ -223,12 +221,12 @@ impl Key {
         targets: &GameTargets,
         written: WrittenState,
         passes: &[PassDeclaration],
-        source: Option<PassShape>,
+        source: &PassDeclaration,
         spec: &GamePassSpec,
     ) -> Self {
         Self {
             list: passes.iter().map(PassDeclaration::entry).collect(),
-            source,
+            source: PassShape::of(source),
             targets: targets.store().backing_shapes(),
             written,
             snapshots: targets.snapshot_reads(),
@@ -243,6 +241,14 @@ impl PassShape {
             slot: pass.slot,
             occurrence: pass.occurrence,
             color: pass.color.as_ref().map(AttachmentShape::of),
+            additional_colors: if pass.slot == PassSlot::DepthNormalPrepass {
+                pass.additional_colors
+                    .iter()
+                    .map(AttachmentShape::of)
+                    .collect()
+            } else {
+                Vec::new()
+            },
             depth: pass.depth.as_ref().map(AttachmentShape::of),
         }
     }
@@ -321,25 +327,10 @@ pub(super) fn plan_pass(
     passes: &mut Vec<PassDeclaration>,
     views: &mut PlanningViews<'_>,
 ) -> Result<FeaturePass, FrameError> {
-    let written = targets.written_state();
+    // Validate the source before lookup and use that same declaration on a miss.
+    let source = targets.source_pass(spec, passes)?;
+    let key = Key::of(targets, targets.written_state(), passes, source, spec);
     let memo = targets.plan_memo();
-    // The key holds the list's entries and the source pass, the two things the walk reads of
-    // the list; the other passes' attachments belong to the frame's load reconciliation, which
-    // runs over the list after every plan.
-    let source = match spec.place {
-        GamePlace::AfterDepthPrepass => PassSlot::DepthNormalPrepass,
-        _ => PassSlot::Opaque,
-    };
-    let key = Key::of(
-        targets,
-        written,
-        passes,
-        passes
-            .iter()
-            .find(|pass| pass.slot == source)
-            .map(PassShape::of),
-        spec,
-    );
     let hit = memo
         .entries
         .lock()
@@ -349,7 +340,7 @@ pub(super) fn plan_pass(
     if let Some(planned) = hit {
         return planned.place(passes, views);
     }
-    let planned = targets.plan_pass_uncached(spec, passes)?;
+    let planned = targets.plan_pass_uncached(spec, source)?;
     memo.insert(key, planned.clone());
     planned.place(passes, views)
 }

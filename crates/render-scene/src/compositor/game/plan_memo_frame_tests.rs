@@ -181,7 +181,7 @@ fn memoized(rig: &Rig, specs: &[GamePassSpec]) -> Planned {
 fn fresh(rig: &Rig, specs: &[GamePassSpec]) -> Planned {
     plan_frame(rig, specs, |targets, spec, passes, views| {
         targets
-            .plan_pass_uncached(spec, passes)?
+            .plan_pass_uncached(spec, targets.source_pass(spec, passes)?)?
             .place(passes, views)
     })
 }

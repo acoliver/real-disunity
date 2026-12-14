@@ -433,17 +433,17 @@ mod tests {
             Renderer {
                 mesh: MeshId(2),
                 layer: 1,
-                materials: Default::default(),
-                block: Default::default(),
-                slot_blocks: Default::default(),
-                per_draw: Default::default(),
+                materials: std::sync::Arc::default(),
+                block: worldrunner_render_program::layers::PropertyLayer::default(),
+                slot_blocks: std::collections::BTreeMap::new(),
+                per_draw: worldrunner_render_program::layers::PropertyLayer::default(),
             },
         );
         frame.taps.push(0);
         let original = std::ptr::from_ref(&frame.renderers[&id]);
-        let segment = vec![Record::Globals(Default::default())];
+        let segment = vec![Record::Globals(std::sync::Arc::default())];
         let result = with_segment(&mut frame, segment.clone(), |part| {
-            assert!(std::ptr::eq(original, &part.frame.renderers[&id]));
+            assert_eq!(original, std::ptr::from_ref(&part.frame.renderers[&id]));
             assert_eq!(part.frame.records, segment);
             part.frame.taps.clear();
             part.frame.records.clear();
@@ -454,7 +454,7 @@ mod tests {
         assert!(frame.records.is_empty());
         with_segment(&mut frame, segment, |part| {
             assert_eq!(part.frame.taps, [0]);
-            assert!(std::ptr::eq(original, &part.frame.renderers[&id]));
+            assert_eq!(original, std::ptr::from_ref(&part.frame.renderers[&id]));
         });
     }
 }

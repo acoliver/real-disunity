@@ -184,6 +184,7 @@ fn authored_uploads_are_observed_between_copies_without_waiting() {
     let ids: Vec<_> = ops.iter().map(|op| op.id).collect();
     let compiled = registry.compile_operations(&device, ops).unwrap();
     assert_eq!(compiled.ids().collect::<Vec<_>>(), ids);
+    assert!(compiled.unused_outputs(&registry, &[]).unwrap().is_empty());
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     compiled
         .encode(&registry, &mut encoder, None, |_, _| {})

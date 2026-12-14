@@ -44,6 +44,10 @@ impl Picking {
         self.presented = None;
     }
 
+    pub(super) fn published_objects(&self) -> &BTreeMap<ObjectId, SceneObject> {
+        &self.objects
+    }
+
     fn publish(&mut self, update: RetainedUpdate, scene: Option<Arc<RenderScene>>) {
         if scene.is_some() {
             self.scene = scene;

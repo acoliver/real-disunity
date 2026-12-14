@@ -8,7 +8,7 @@ internal static class ReviewRegressionTests
         public static Vector3 Seen;
         private void Awake() => Seen = transform.position;
     }
-    [ManagedTest("ReviewRegressionTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 5)]
+    [ManagedTest("ReviewRegressionTests.Run", Library = LibraryUse.Before, TypedGraphics = true, InFullRun = true, Order = 5)]
     public static void Run()
     {
         WorldPosition();
@@ -284,7 +284,7 @@ internal static class ReviewRegressionTests
     }
     private static void AssemblyReferences()
     {
-        var path = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../UnityConsumer/bin/Debug/net8.0/UnityConsumer.dll"));
+        var path = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(typeof(ReviewRegressionTests).Assembly.Location)!, "../../../../UnityConsumer/bin/Debug/net8.0/UnityConsumer.dll"));
         var consumer = System.Reflection.Assembly.LoadFile(path);
         var custom = consumer.GetReferencedAssemblies().Where(a => !a.Name!.StartsWith("System.") && a.Name != "netstandard").ToArray();
         Require(custom.Length == 1 && custom[0].Name == "Disunity.Engine", "B9 built consumer references one Unity API assembly");

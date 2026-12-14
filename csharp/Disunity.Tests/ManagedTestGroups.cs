@@ -39,7 +39,7 @@ internal static class ManagedTestGroups
     [ManagedTest("player-scene-sprites", Library = LibraryUse.After, Members = new string[] {"PlayerSceneSpriteTests.Run"})]
     internal static void PlayerSceneSprites() => PlayerSceneSpriteTests.Run();
 
-    [ManagedTest("brg-split-visibility", Library = LibraryUse.Before, Members = new string[] {"BatchRendererGroupDrawTests.Run"})]
+    [ManagedTest("brg-split-visibility", Library = LibraryUse.Before, TypedGraphics = true, Members = new string[] {"BatchRendererGroupDrawTests.Run"})]
     internal static void BrgSplitVisibility() => BatchRendererGroupDrawTests.Run();
 
     [ManagedTest("camera-registry", Library = LibraryUse.Before, Members = new string[] {"CameraRegistryTests.Run"})]

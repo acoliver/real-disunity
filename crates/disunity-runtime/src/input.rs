@@ -15,14 +15,7 @@ impl DisunityHost {
     ) -> Result<(), HostError> {
         let world = self.world.ok_or(HostError::NoWorld)?;
         type Push = unsafe extern "C" fn(u64, u64, u64, u32, u32, f32) -> native::DisunityResult;
-        // The image stays loaded for the host's lifetime; its scalar ABI is generated.
-
-        let push: Push = unsafe {
-            *self
-                ._library
-                .get(b"disunity_input_push\0")
-                .map_err(|_| HostError::MissingSymbol("disunity_input_push".into()))?
-        };
+        let push: Push = crate::ffi::input::disunity_input_push;
         let nanos = u64::try_from(timestamp.as_nanos()).map_err(|_| HostError::Abi(2))?;
         let value = if pressed { 1.0 } else { 0.0 };
         let result = unsafe { push(world, nanos, 1_000_000_000, 0, u32::from(key), value) };
@@ -39,12 +32,7 @@ impl DisunityHost {
     pub fn push_focus(&mut self, timestamp: Duration, focused: bool) -> Result<(), HostError> {
         let world = self.world.ok_or(HostError::NoWorld)?;
         type Push = unsafe extern "C" fn(u64, u64, u64, u32, u32, f32) -> native::DisunityResult;
-        let push: Push = unsafe {
-            *self
-                ._library
-                .get(b"disunity_input_push\0")
-                .map_err(|_| HostError::MissingSymbol("disunity_input_push".into()))?
-        };
+        let push: Push = crate::ffi::input::disunity_input_push;
         let nanos = u64::try_from(timestamp.as_nanos()).map_err(|_| HostError::Abi(2))?;
         let result = unsafe { push(world, nanos, 1_000_000_000, 2, 0, f32::from(focused)) };
         if result.code == 0 {
@@ -66,12 +54,7 @@ impl DisunityHost {
         let world = self.world.ok_or(HostError::NoWorld)?;
         type Push =
             unsafe extern "C" fn(u64, u64, u64, u32, u32, f64, f64) -> native::DisunityResult;
-        let push: Push = unsafe {
-            *self
-                ._library
-                .get(b"disunity_input_pointer_push\0")
-                .map_err(|_| HostError::MissingSymbol("disunity_input_pointer_push".into()))?
-        };
+        let push: Push = crate::ffi::input::disunity_input_pointer_push;
         let nanos = u64::try_from(timestamp.as_nanos()).map_err(|_| HostError::Abi(2))?;
         let result = unsafe { push(world, nanos, 1_000_000_000, kind, code, x, y) };
         if result.code == 0 {
@@ -143,7 +126,7 @@ impl DisunityHost {
                     *const u8,
                     u32,
                 ) -> native::DisunityResult;
-                let push: Push = unsafe { *self.symbol(b"disunity_input_text_push\0")? };
+                let push: Push = crate::ffi::input_text::disunity_input_text_push;
                 let length = u32::try_from(text.len()).map_err(|_| HostError::Abi(2))?;
                 unsafe { push(world, nanos, 1_000_000_000, kind, text.as_ptr(), length) }
             }
@@ -156,7 +139,7 @@ impl DisunityHost {
                     u32,
                     *const u32,
                 ) -> native::DisunityResult;
-                let push: Push = unsafe { *self.symbol(b"disunity_input_preedit_push\0")? };
+                let push: Push = crate::ffi::input_text::disunity_input_preedit_push;
                 let length = u32::try_from(text.len()).map_err(|_| HostError::Abi(2))?;
                 let cursor = cursor
                     .as_ref()
@@ -170,13 +153,6 @@ impl DisunityHost {
         } else {
             Err(self.native_error(result))
         }
-    }
-
-    /// Looks up an export of the loaded engine library by its NUL-terminated name.
-    unsafe fn symbol<T>(&self, name: &[u8]) -> Result<libloading::Symbol<'_, T>, HostError> {
-        unsafe { self._library.get(name) }.map_err(|_| {
-            HostError::MissingSymbol(String::from_utf8_lossy(&name[..name.len() - 1]).into_owned())
-        })
     }
 }
 
@@ -197,12 +173,7 @@ impl DisunityHost {
         let world = self.world.ok_or(HostError::NoWorld)?;
         type Clock =
             unsafe extern "C" fn(u64, *mut native::DisunityClock) -> native::DisunityResult;
-        let clock: Clock = unsafe {
-            *self
-                ._library
-                .get(b"disunity_world_clock\0")
-                .map_err(|_| HostError::MissingSymbol("disunity_world_clock".into()))?
-        };
+        let clock: Clock = crate::ffi::scheduling::disunity_world_clock;
         let mut value = native::DisunityClock::default();
         let result = unsafe { clock(world, &mut value) };
         if result.code != 0 {

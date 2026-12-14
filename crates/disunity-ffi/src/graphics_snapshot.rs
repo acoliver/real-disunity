@@ -1,28 +1,19 @@
-//! The frame's graphics snapshot, handed to a host as bytes.
+//! One graphics extraction, with independent delivery for callers of the C ABI.
 //!
-//! The host asks for the snapshot's size and then copies it out, as for the engine's other
-//! variable-length results. The first call takes the world's pending offscreen work with the
-//! materials, shaders, cameras, renderers and compute resources that work can reach, encodes it
-//! (see `worldrunner_world_simulation::graphics::snapshot_wire`) and keeps the bytes in the
-//! session; the call that copies hands them out and forgets them. The size query alone never
-//! drains: asking twice returns the same size, and work recorded after the first query waits for
-//! the next snapshot. A snapshot nobody copied is dropped when the world advances, as the
-//! world's own pending work is.
-//!
-//! This is the one reader of the frame's offscreen work: the records, the material copies they
-//! name, the global state they replay from and the values each dispatch ran with.
-//!
-//! The snapshot also copies the materials, shaders and buffers of the UI draws the session's last
-//! presentation holds, which a host draws with in a frame of their own.
+//! The linked Rust host takes shared values and releases the store lock before drawing. The C
+//! ABI freezes the same kind of take in the session for size/copy, delta delivery and replay.
+//! A typed take drains only the world's live work; it never reads or replaces a pending copy.
 use std::{cell::Cell, time::Instant};
 
 use crate::{DisunityResult, callbacks::observe, errors::AbiError, profile::record_profile};
-#[cfg(test)]
-use worldrunner_world_simulation::graphics::snapshot_wire::{self, COMPLETE_TAKE};
 use worldrunner_world_simulation::{
-    World,
-    graphics::{GraphicsSnapshot, MaterialId, RevisionedSnapshot},
+    World, WorldError,
+    graphics::{GraphicsSnapshot, MaterialId, snapshot_wire},
+    ui::presentation::UiPresentation,
 };
+
+#[cfg(test)]
+use snapshot_wire::COMPLETE_TAKE;
 
 thread_local! {
     static PROFILE_FRAME: Cell<Option<u64>> = const { Cell::new(None) };
@@ -109,14 +100,10 @@ pub unsafe extern "C" fn disunity_graphics_snapshot(
     }
     observe(world, |s| {
         let held = s.graphics_snapshot.prepare(applied_serial, || {
-            take(
-                &mut s.native,
-                s.ui_presentation
-                    .iter()
-                    .flat_map(|plan| &plan.draws)
-                    .filter_map(|draw| draw.material)
-                    .map(|material| material.id),
-            )
+            let materials = ui_materials(s.ui_presentation.as_deref());
+            profiled_take(&mut s.native, |world| {
+                GraphicsSnapshot::take_revisioned(world, materials)
+            })
         })?;
         let needed = u32::try_from(held.len())
             .map_err(|_| AbiError::Message("the graphics snapshot is over 4 GiB".into()))?;
@@ -140,13 +127,44 @@ pub unsafe extern "C" fn disunity_graphics_snapshot(
     })
 }
 
-fn take(
-    world: &mut World,
-    materials: impl IntoIterator<Item = MaterialId>,
-) -> Result<RevisionedSnapshot, AbiError> {
-    let snapshot = measured("snapshot_take", || {
-        GraphicsSnapshot::take_revisioned(world, materials)
+/// Takes the graphics snapshot of `world` as a value, for a host that runs in this image. It drains
+/// the frame's work exactly as the observation copy does, and reads the same tables and UI
+/// materials. The store lock is held for the take only, so the host draws from the result with the
+/// ABI free to run, and it should drop the snapshot before the world next advances so that the
+/// world mutates its tables in place.
+///
+/// The error comes back as the return value and is not left in the session's last error: the
+/// caller is a Rust host that has no managed error read to serve, unlike the ABI calls.
+///
+/// # Errors
+/// Fails when `world` is not a live world, when the world refuses to describe an object it listed,
+/// or when the take names a renderer or record set it does not list.
+pub fn take_graphics_snapshot(world: u64) -> Result<GraphicsSnapshot, AbiError> {
+    let mut store = crate::lock_store();
+    let session = store.session_mut(world)?;
+    let materials = ui_materials(session.ui_presentation.as_deref());
+    let taken = profiled_take(&mut session.native, |world| {
+        GraphicsSnapshot::take_with_materials(world, materials)
     })?;
+    snapshot_wire::check_renderer_sets(&taken)
+        .map_err(|error| AbiError::Message(error.to_string()))?;
+    Ok(taken)
+}
+
+/// The materials of the UI draws the session's last presentation holds, which the snapshot copies.
+fn ui_materials(presentation: Option<&UiPresentation>) -> impl Iterator<Item = MaterialId> + '_ {
+    presentation
+        .into_iter()
+        .flat_map(|plan| &plan.draws)
+        .filter_map(|draw| draw.material)
+        .map(|material| material.id)
+}
+
+fn profiled_take<T>(
+    world: &mut World,
+    take: impl FnOnce(&mut World) -> Result<T, WorldError>,
+) -> Result<T, AbiError> {
+    let taken = measured("snapshot_take", || take(world))?;
     if PROFILE_FRAME.get().is_some()
         && let Some(metrics) = world.take_graphics_measurements()
     {
@@ -169,8 +187,25 @@ fn take(
             "section_rebuilds",
             metrics.section_rebuilds.len() as u128,
         );
+        for (phase, ns) in metrics.phases() {
+            record_profile(
+                PROFILE_WORLD.get(),
+                "phase",
+                &format!("take_{}", phase.name()),
+                u128::from(ns),
+            );
+        }
+        for (name, bytes) in [
+            ("take_cbuf_bytes_cloned", metrics.cbuf_bytes_cloned),
+            (
+                "take_renderer_vec_cow_bytes",
+                metrics.renderer_vec_cow_bytes,
+            ),
+        ] {
+            record_profile(PROFILE_WORLD.get(), "count", name, u128::from(bytes));
+        }
     }
-    Ok(snapshot)
+    Ok(taken)
 }
 
 #[cfg(test)]

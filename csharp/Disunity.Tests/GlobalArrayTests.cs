@@ -11,7 +11,7 @@ using static GraphicsTestSupport;
 /// work receive, read back from the native snapshot and the work detail the way a host reads them.</summary>
 internal static unsafe class GlobalArrayTests
 {
-    [ManagedTest("GlobalArrayTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 147)]
+    [ManagedTest("GlobalArrayTests.Run", Library = LibraryUse.Before, TypedGraphics = true, InFullRun = true, Order = 147)]
     public static void Run()
     {
         DisunityHost.LoadWorld();
@@ -97,23 +97,23 @@ internal static unsafe class GlobalArrayTests
     private static string MatrixLine(string name, Matrix4x4[] values) => $"SetGlobal {name}=matrices [{values.Length}] {string.Join(" ", values.Select(m => Element(Columns(m))))}";
 
     /// <summary>Records a command so the frame has work, which makes the next snapshot carry the global state.</summary>
-    private static void Trigger() => CommandWireReader.AppendMarker();
+    private static void Trigger() => GraphicsProbe.AppendMarker();
 
     /// <summary>Ends the take the global writes so far belong to. The world orders a direct write among the take's records and
     /// replays the take from the state before its first write, so a check of the global state alone settles first and the next take
     /// starts from a state that holds the values; the ordered copies are checked on their own.</summary>
-    private static void Settle() => CommandWireReader.Take();
+    private static void Settle() => GraphicsProbe.Take();
 
     /// <summary>The native snapshot of the frame, which also drains the frame's work.</summary>
-    internal static byte[] Snapshot() => CommandWireReader.Snapshot(DisunityHost.WorldHandle);
+    internal static byte[] Snapshot() => PublicGraphicsSnapshotBytes.Snapshot(DisunityHost.WorldHandle);
 
-    internal static int Count(byte[] frame, byte[] needle) => CommandWireReader.Count(frame, "GLOB", needle);
+    internal static int Count(byte[] frame, byte[] needle) => PublicGraphicsSnapshotBytes.Count(frame, "GLOB", needle);
 
-    private static int CountWork(byte[] frame, byte[] needle) => CommandWireReader.Count(frame, "WORK", needle);
+    private static int CountWork(byte[] frame, byte[] needle) => PublicGraphicsSnapshotBytes.Count(frame, "WORK", needle);
 
     private static bool InWork(byte[] frame, byte[] entry, byte propertyTag)
     {
-        var work = CommandWireReader.SectionBytes(frame, "WORK");
+        var work = PublicGraphicsSnapshotBytes.SectionBytes(frame, "WORK");
         var at = work.AsSpan().IndexOf(entry);
         return at >= 2 && work[at - 2] == 6 && work[at - 1] == propertyTag;
     }
@@ -242,20 +242,20 @@ internal static unsafe class GlobalArrayTests
     {
         var (vectors, matrices) = (Vectors(3, 2f), Matrices(2, 2f));
         var expected = ExpectedLines(vectors, matrices);
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         var buffer = RecordEveryOverload(vectors, matrices);
-        Ensure(buffer.commandCount == 8 && CommandWireReader.Take().Length == 0, "recording sends the world nothing");
+        Ensure(buffer.commandCount == 8 && GraphicsProbe.Take().Length == 0, "recording sends the world nothing");
         Ensure(Shader.GetGlobalVectorArray("_GaCbVec") == null, "recording sets no global");
         Graphics.ExecuteCommandBuffer(buffer);
-        var first = CommandWireReader.TakeOrdered();
+        var first = GraphicsProbe.TakeOrdered();
         Ensure(first.SequenceEqual(expected), $"the world received:\n{string.Join("\n", first)}\nexpected:\n{string.Join("\n", expected)}");
         Graphics.ExecuteCommandBuffer(buffer);
-        Ensure(CommandWireReader.TakeOrdered().SequenceEqual(expected), "executing an unchanged buffer again delivers the same records again");
+        Ensure(GraphicsProbe.TakeOrdered().SequenceEqual(expected), "executing an unchanged buffer again delivers the same records again");
 
         Ensure(Shader.GetGlobalVectorArray("_GaCbVec")!.SequenceEqual(vectors) && Shader.GetGlobalMatrixArray("_GaCbMat")!.SequenceEqual(matrices), "a command buffer array is a managed global once the buffer ran");
         Ensure(Shader.GetGlobalVectorArray("_GaCbVecId")!.Length == 1 && Shader.GetGlobalMatrixArray("_GaCbMatId")!.Length == 1, "the last array set under a name is the one held");
         Graphics.ExecuteCommandBuffer(buffer);
-        CommandWireReader.AppendMarker();
+        GraphicsProbe.AppendMarker();
         var snapshot = Snapshot();
         Ensure(InWork(snapshot, VectorEntry("_GaCbVec", vectors), 5) && InWork(snapshot, MatrixEntry("_GaCbMat", matrices), 6), "the ordered records are work");
         Ensure(Count(snapshot, VectorEntry("_GaCbVec", vectors)) == 1 && CountWork(snapshot, VectorEntry("_GaCbVec", vectors)) == 1,
@@ -275,9 +275,9 @@ internal static unsafe class GlobalArrayTests
         vectors[0] = Vector4.zero;
         vectorList.Clear();
         matrices[0] = Matrix4x4.zero;
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         Graphics.ExecuteCommandBuffer(buffer);
-        var sent = CommandWireReader.TakeOrdered();
+        var sent = GraphicsProbe.TakeOrdered();
         Ensure(sent.SequenceEqual([VectorLine("_GaSnapList", heldVectors), VectorLine("_GaSnapVec", heldVectors), MatrixLine("_GaSnapMat", heldMatrices)]),
             $"the call's values were sent:\n{string.Join("\n", sent)}");
 
@@ -287,7 +287,7 @@ internal static unsafe class GlobalArrayTests
         buffer.SetGlobalVectorArray("_GaSnapVec", Vectors(1, 99f));
         buffer.Release();
         context.Submit();
-        var queued = CommandWireReader.TakeOrdered();
+        var queued = GraphicsProbe.TakeOrdered();
         Ensure(queued.SequenceEqual(sent), $"commands queued before Clear, a new record and Release are still sent as they were:\n{string.Join("\n", queued)}");
     }
 
@@ -296,14 +296,14 @@ internal static unsafe class GlobalArrayTests
         var (vectors, matrices) = (Vectors(2, 4f), Matrices(1, 4f));
         var buffer = RecordEveryOverload(vectors, matrices);
         new ScriptableRenderContext().Submit();
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         Graphics.ExecuteCommandBuffer(buffer);
-        var direct = CommandWireReader.TakeOrdered();
+        var direct = GraphicsProbe.TakeOrdered();
         var context = new ScriptableRenderContext();
         context.ExecuteCommandBuffer(buffer);
-        Ensure(ScriptableRenderContext.PendingCount == 8 && CommandWireReader.Take().Length == 0, "the context holds all eight array commands until Submit");
+        Ensure(ScriptableRenderContext.PendingCount == 8 && GraphicsProbe.Take().Length == 0, "the context holds all eight array commands until Submit");
         context.Submit();
-        Ensure(CommandWireReader.TakeOrdered().SequenceEqual(direct) && direct.Length == 6, "Submit sends the same records as Graphics.ExecuteCommandBuffer: one for each of the six names");
+        Ensure(GraphicsProbe.TakeOrdered().SequenceEqual(direct) && direct.Length == 6, "Submit sends the same records as Graphics.ExecuteCommandBuffer: one for each of the six names");
         buffer.Release();
     }
 

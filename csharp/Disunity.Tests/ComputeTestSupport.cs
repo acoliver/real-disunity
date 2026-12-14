@@ -57,16 +57,15 @@ internal static unsafe class ComputeTestSupport
         }
         catch (Exception error)
         {
-            var text = Encoding.UTF8.GetBytes(error.Message);
-            for (var i = 0; i < text.Length && i < capacity; i++) message[i] = text[i];
-            *length = (uint)Math.Min(text.Length, (int)capacity);
+            GraphicsProbe.CaptureFlushFailure(error);
+            *length = 0;
             return new DisunityResult { code = 3 };
         }
     }
 
     private static void ExecuteDispatches(ulong world)
     {
-        foreach (var record in CommandWireReader.Work(world).Where(record => record.Tag == 3))
+        foreach (var record in GraphicsProbe.Work(world).Where(record => record.Tag == 3))
         {
             Executed.Add((record.Shader, record.Kernel, record.Groups[0], record.Groups[1], record.Groups[2]));
             BindingNames.AddRange(record.Bindings.Select(entry => entry.Name));
@@ -80,7 +79,7 @@ internal static unsafe class ComputeTestSupport
 
     private static void StateKernelSizes(ulong world)
     {
-        foreach (var record in CommandWireReader.Work(world).Where(record => record.Tag == 3))
+        foreach (var record in GraphicsProbe.Work(world).Where(record => record.Tag == 3))
             DisunityHost.ThrowIfError(NativeBindings.disunity_compute_kernel_size_write(world, record.Shader, record.Kernel, 8, 4, 2));
     }
 

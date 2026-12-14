@@ -8,7 +8,7 @@ using static GraphicsTestSupport;
 /// and the indexed DrawProcedural members name themselves and record nothing, through a real world and the public execution paths.</summary>
 internal static class CommandBufferCameraTests
 {
-    [ManagedTest("CommandBufferCameraTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 145)]
+    [ManagedTest("CommandBufferCameraTests.Run", Library = LibraryUse.Before, TypedGraphics = true, InFullRun = true, Order = 145)]
     public static void Run()
     {
         DisunityHost.LoadWorld();
@@ -63,15 +63,15 @@ internal static class CommandBufferCameraTests
         var view = camera.worldToCameraMatrix;
         var projection = camera.projectionMatrix;
         Ensure(!Columns(view).SequenceEqual(Columns(projection)), "the view and the projection differ, so a swap would show");
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         var buffer = new CommandBuffer();
         buffer.SetupCameraProperties(camera);
         camera.transform.position = new Vector3(9f, 9f, 9f);
         camera.fieldOfView = 80f;
         Ensure(buffer.commandCount == 1, "one command is recorded");
-        Ensure(CommandWireReader.Take().Length == 0, "nothing reaches the world before the buffer runs");
+        Ensure(GraphicsProbe.Take().Length == 0, "nothing reaches the world before the buffer runs");
         Graphics.ExecuteCommandBuffer(buffer);
-        var taken = CommandWireReader.Take();
+        var taken = GraphicsProbe.Take();
         Ensure(taken.Length == 1 && taken[0].StartsWith("SetupCamera bind=False ", StringComparison.Ordinal), $"one view and projection record: {string.Join(" | ", taken)}");
         Ensure(Recorded(taken[0], "view").SequenceEqual(Columns(view)), $"the view as it was when called: {taken[0]}");
         Ensure(Recorded(taken[0], "projection").SequenceEqual(Columns(projection)), $"the projection as it was when called: {taken[0]}");
@@ -102,9 +102,9 @@ internal static class CommandBufferCameraTests
         buffer.SetupCameraProperties(camera);
         Ensure(buffer.commandCount == 2, "the target and the setup are two commands");
         new ScriptableRenderContext().Submit();
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         Graphics.ExecuteCommandBuffer(buffer);
-        var direct = CommandWireReader.Take();
+        var direct = GraphicsProbe.Take();
         Ensure(direct.Length == 2, $"two records: {string.Join(" | ", direct)}");
         Ensure(direct[0] == $"SetRenderTarget colors=[Render:{bound.WorldId}] depth=- mip=0 face=-1 slice=0", $"the bound target: {direct[0]}");
         Ensure(direct[1].StartsWith("SetupCamera bind=False ", StringComparison.Ordinal), $"the setup must preserve attachments: {direct[1]}");
@@ -112,9 +112,9 @@ internal static class CommandBufferCameraTests
             "the camera's own target is recorded as destination metadata");
         var context = new ScriptableRenderContext();
         context.ExecuteCommandBuffer(buffer);
-        Ensure(ScriptableRenderContext.PendingCount == 2 && CommandWireReader.Take().Length == 0, "the context holds both commands until Submit");
+        Ensure(ScriptableRenderContext.PendingCount == 2 && GraphicsProbe.Take().Length == 0, "the context holds both commands until Submit");
         context.Submit();
-        Ensure(CommandWireReader.Take().SequenceEqual(direct), "Submit sends the same two records as Graphics.ExecuteCommandBuffer");
+        Ensure(GraphicsProbe.Take().SequenceEqual(direct), "Submit sends the same two records as Graphics.ExecuteCommandBuffer");
         buffer.Release();
     }
 
@@ -163,7 +163,7 @@ internal static class CommandBufferCameraTests
         Shader.SetGlobalMatrixArray(matrixId, matrices);
         var buffer = new CommandBuffer();
         new ScriptableRenderContext().Submit();
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         foreach (var mode in new[] { "values", "null", "empty" })
             foreach (var (member, call) in ArrayCalls(buffer, mode).Where(entry => entry.Member == nameof(CommandBuffer.SetGlobalFloatArray)))
                 Throws<NotSupportedException>(call, $"{member} with {mode}", $"CommandBuffer.{member}", "cannot record this member yet");
@@ -171,11 +171,11 @@ internal static class CommandBufferCameraTests
         Ensure(Shader.GetGlobalVectorArray(vectorId)!.SequenceEqual(vectors)
             && Shader.GetGlobalMatrixArray(matrixId)!.SequenceEqual(matrices), "the shaders' global arrays are unchanged");
         Graphics.ExecuteCommandBuffer(buffer);
-        Ensure(CommandWireReader.Take().Length == 0, "executing the buffer sends the world nothing");
+        Ensure(GraphicsProbe.Take().Length == 0, "executing the buffer sends the world nothing");
         var context = new ScriptableRenderContext();
         context.ExecuteCommandBuffer(buffer);
         context.Submit();
-        Ensure(ScriptableRenderContext.PendingCount == 0 && CommandWireReader.Take().Length == 0, "submitting a context sends the world nothing");
+        Ensure(ScriptableRenderContext.PendingCount == 0 && GraphicsProbe.Take().Length == 0, "submitting a context sends the world nothing");
         Shader.Globals.VectorArrays.Remove(vectorId);
         Shader.Globals.MatrixArrays.Remove(matrixId);
         buffer.Release();
@@ -205,7 +205,7 @@ internal static class CommandBufferCameraTests
         foreach (var call in calls) Throws<NotSupportedException>(call, "DrawProcedural with an index buffer", "CommandBuffer.DrawProcedural with an index buffer", "cannot record this member yet");
         Ensure(buffer.commandCount == 0, "an indexed procedural draw records nothing");
         Graphics.ExecuteCommandBuffer(buffer);
-        Ensure(CommandWireReader.Take().Length == 0, "executing the buffer sends the world nothing");
+        Ensure(GraphicsProbe.Take().Length == 0, "executing the buffer sends the world nothing");
         buffer.Release();
         Throws<ObjectDisposedException>(calls[0], "a released buffer", "CommandBuffer");
     }

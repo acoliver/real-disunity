@@ -3,6 +3,9 @@
 //! The world stores the shaders and buffers and records each dispatch with a snapshot of the
 //! values it runs with; it runs nothing. A host executes the dispatch, writes the results into
 //! the buffer's contents and the world hands them to whoever reads the buffer.
+use std::ops::{Deref, DerefMut};
+use std::sync::Arc;
+
 use super::properties::{check_name, upsert};
 use super::{
     ComputeBufferId, ComputeShaderId, GraphicsError, OffscreenWork, PropertyValue,
@@ -45,6 +48,59 @@ pub struct WorldComputeShader {
     pub generation: u64,
 }
 
+/// The bytes of a compute buffer. Copies of a buffer, such as the world's own and the ones in
+/// graphics snapshots, read the same bytes until one of them is written, and a write copies them
+/// then, so a snapshot already taken never changes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ComputeContents(Arc<Vec<u8>>);
+
+impl ComputeContents {
+    /// Whether another buffer reads these bytes, so a write to this one copies them first.
+    #[must_use]
+    pub fn is_shared(&self) -> bool {
+        Arc::strong_count(&self.0) > 1
+    }
+
+    /// Whether both buffers read the very same bytes.
+    #[must_use]
+    pub fn ptr_eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl From<Vec<u8>> for ComputeContents {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self(Arc::new(bytes))
+    }
+}
+
+impl Deref for ComputeContents {
+    type Target = Vec<u8>;
+
+    fn deref(&self) -> &Vec<u8> {
+        &self.0
+    }
+}
+
+/// Writing through a shared buffer copies the bytes first.
+impl DerefMut for ComputeContents {
+    fn deref_mut(&mut self) -> &mut Vec<u8> {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
+impl PartialEq<Vec<u8>> for ComputeContents {
+    fn eq(&self, other: &Vec<u8>) -> bool {
+        *self.0 == *other
+    }
+}
+
+impl PartialEq<ComputeContents> for Vec<u8> {
+    fn eq(&self, other: &ComputeContents) -> bool {
+        *self == *other.0
+    }
+}
+
 /// A buffer of `count` elements of `stride` bytes. `kind` is the engine's buffer type value.
 /// `contents` always holds `count * stride` bytes. Every write raises `generation`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,7 +108,7 @@ pub struct WorldComputeBuffer {
     pub count: u32,
     pub stride: u32,
     pub kind: u32,
-    pub contents: Vec<u8>,
+    pub contents: ComputeContents,
     pub generation: u64,
 }
 
@@ -355,7 +411,7 @@ impl World {
             count,
             stride,
             kind,
-            contents: vec![0; length],
+            contents: vec![0; length].into(),
             generation: 1,
         })?;
         self.graphics.compute_bytes += bytes;
@@ -407,8 +463,18 @@ impl World {
             .checked_add(bytes.len())
             .filter(|&end| end <= buffer.contents.len())
             .ok_or(GraphicsError::ComputeRange)?;
-        buffer.contents[byte_offset..end].copy_from_slice(bytes);
+        // A buffer a snapshot or the retained tables still read is copied here, once, so they keep
+        // the bytes they were taken with.
+        let copied =
+            (buffer.contents.is_shared() && !bytes.is_empty()).then(|| buffer.contents.len());
+        if !bytes.is_empty() {
+            buffer.contents[byte_offset..end].copy_from_slice(bytes);
+        }
         buffer.generation += 1;
+        if let Some(copied) = copied {
+            self.graphics
+                .count_buffer_bytes(u64::try_from(copied).unwrap_or(u64::MAX));
+        }
         Ok(())
     }
 }

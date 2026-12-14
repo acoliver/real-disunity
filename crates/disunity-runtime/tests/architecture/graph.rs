@@ -32,12 +32,13 @@ fn runtime_graph(graph: &Value) -> Result<(), String> {
         .collect();
     let mut pending = vec![*root];
     let mut seen = BTreeSet::new();
+    let mut images = 0;
     while let Some(id) = pending.pop() {
         if !seen.insert(id) {
             continue;
         }
         if packages[id] == "worldrunner-disunity-ffi" {
-            return Err("runtime statically links the FFI image".into());
+            images += 1;
         }
         pending.extend(
             nodes[id]["deps"]
@@ -54,7 +55,11 @@ fn runtime_graph(graph: &Value) -> Result<(), String> {
                 .map(|edge| edge["pkg"].as_str().unwrap()),
         );
     }
-    Ok(())
+    match images {
+        1 => Ok(()),
+        0 => Err("runtime does not link the FFI image its host process runs".into()),
+        _ => Err("runtime links more than one FFI image".into()),
+    }
 }
 pub fn assert_runtime_graph(root: &Path) {
     let graph = output(
@@ -94,9 +99,11 @@ pub fn assert_managed_graph(root: &Path) {
     managed_graph(&graph).unwrap();
 }
 #[test]
-fn aliased_resolved_dependency_is_rejected() {
+fn an_aliased_resolved_dependency_is_the_one_image() {
     let graph = serde_json::json!({"packages":[{"id":"host","name":"worldrunner-disunity-runtime"},{"id":"image","name":"worldrunner-disunity-ffi"}],"resolve":{"nodes":[{"id":"host","deps":[{"name":"hidden_alias","pkg":"image","dep_kinds":[{"kind":null}]}]},{"id":"image","deps":[]}]}});
-    assert!(runtime_graph(&graph).is_err());
+    assert!(runtime_graph(&graph).is_ok());
+    let without = serde_json::json!({"packages":[{"id":"host","name":"worldrunner-disunity-runtime"}],"resolve":{"nodes":[{"id":"host","deps":[]}]}});
+    assert!(runtime_graph(&without).is_err());
 }
 #[test]
 fn a_consumer_reference_other_than_the_engine_is_rejected() {
@@ -117,7 +124,7 @@ fn fixture(name: &str) -> std::path::PathBuf {
     root
 }
 #[test]
-fn cargo_metadata_rejects_an_actual_aliased_image() {
+fn cargo_metadata_resolves_an_actual_aliased_image() {
     let root = fixture("alias");
     for (name, manifest) in [
         (
@@ -138,7 +145,7 @@ fn cargo_metadata_rejects_an_actual_aliased_image() {
             .args(["metadata", "--offline", "--format-version", "1"])
             .current_dir(root.join("host")),
     );
-    assert!(runtime_graph(&graph).is_err());
+    assert!(runtime_graph(&graph).is_ok());
 }
 #[test]
 fn evaluated_imported_reference_is_rejected() {

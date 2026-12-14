@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::resources::renderer_materials;
-use super::{GraphicsSnapshot, RendererBuilder, RendererViews, rebuilt};
-use crate::graphics::MaterialId;
+use super::{GraphicsSnapshot, RendererBuilder, RendererView, RendererViews, rebuilt};
+use crate::graphics::{MaterialId, TakePhase};
 use crate::presentation_revisions::{ACTIVITY, ENABLED, HIERARCHY, PresentationChange};
 use crate::{ComponentDesc, ComponentHandle, ObjectHandle, PresentationKind, World, WorldError};
 
@@ -15,6 +15,8 @@ struct RendererRevisions {
     drawable: u64,
     material_membership: u64,
     sprite_shader: u64,
+    /// Layout bumps that name no object in the change ledger.
+    unattributed: u64,
 }
 
 impl RendererRevisions {
@@ -29,13 +31,35 @@ impl RendererRevisions {
             drawable: world.graphics.drawable_epoch,
             material_membership: world.graphics.material_membership,
             sprite_shader: world.graphics.shader_revision,
+            unattributed: world.graphics.unattributed_layout,
         }
     }
+
+    fn layout_matches(&self, now: &Self) -> bool {
+        self.layout == now.layout && self.drawable == now.drawable
+    }
+
+    fn resources_match(&self, now: &Self) -> bool {
+        self.material_membership == now.material_membership
+            && self.sprite_shader == now.sprite_shader
+    }
+}
+
+/// The captured renderers an edit leaves to re-read.
+#[derive(Default)]
+struct Dirty {
+    /// Renderers whose placement or description may differ.
+    stale: FxHashSet<ComponentHandle>,
+    /// The part of `stale` whose own description may differ, so its links may have moved.
+    restyled: FxHashSet<ComponentHandle>,
 }
 
 #[derive(Clone, Default)]
 struct RendererDependencies {
     by_object: FxHashMap<ObjectHandle, Vec<ComponentHandle>>,
+    /// Whether a captured renderer is a canvas leaf. Its view reads the whole canvas, so such a
+    /// table keeps every global revision check and rebuilds on any render edit.
+    canvas: bool,
 }
 
 impl RendererDependencies {
@@ -45,6 +69,10 @@ impl RendererDependencies {
             let Ok(component) = world.component(handle) else {
                 continue;
             };
+            #[cfg(feature = "ui")]
+            if matches!(component.desc, ComponentDesc::CanvasRenderer(_)) {
+                dependencies.canvas = true;
+            }
             dependencies.add(world, handle, component.object);
             if let ComponentDesc::MeshRenderer(renderer) = &component.desc
                 && let Some(root) = renderer.skin.root
@@ -67,24 +95,66 @@ impl RendererDependencies {
         }
     }
 
-    fn dirty_placements(&self, changes: &[PresentationChange]) -> FxHashSet<ComponentHandle> {
-        changes
-            .iter()
-            .filter(|change| {
-                matches!(
-                    change.kind,
-                    PresentationKind::Transform | PresentationKind::Rect
-                )
-            })
-            .filter_map(|change| self.by_object.get(&change.object))
-            .flatten()
-            .copied()
-            .collect()
+    /// Links `handle` to the chain of its skin root, which an edit may have changed. A link to
+    /// the previous root stays: it only makes a later move of that bone re-read the renderer.
+    /// The renderer's own chain cannot have changed without a hierarchy revision.
+    fn relink(&mut self, world: &World, handle: ComponentHandle) {
+        let Ok(component) = world.component(handle) else {
+            return;
+        };
+        let ComponentDesc::MeshRenderer(renderer) = &component.desc else {
+            return;
+        };
+        let Some(root) = renderer.skin.root else {
+            return;
+        };
+        let mut node = Some(root.bone);
+        while let Some(object) = node {
+            let handles = self.by_object.entry(object).or_default();
+            if handles.contains(&handle) {
+                break;
+            }
+            handles.push(handle);
+            node = world.parent(object).ok().flatten();
+        }
+    }
+
+    /// The renderers a placement, rect or, when `with_render`, render change may have altered.
+    fn dirty(&self, changes: &[PresentationChange], with_render: bool) -> Dirty {
+        let mut dirty = Dirty::default();
+        for change in changes {
+            let restyle = match change.kind {
+                PresentationKind::Transform | PresentationKind::Rect => false,
+                PresentationKind::Render if with_render => true,
+                _ => continue,
+            };
+            let Some(handles) = self.by_object.get(&change.object) else {
+                continue;
+            };
+            dirty.stale.extend(handles);
+            if restyle {
+                dirty.restyled.extend(handles);
+            }
+        }
+        dirty
     }
 
     fn shape_changed(&self, changes: &[PresentationChange]) -> bool {
         changes.iter().any(|change| {
             change.kind == PresentationKind::Render && self.by_object.contains_key(&change.object)
+        })
+    }
+
+    /// Whether a hierarchy, activity or enabled change names an object a view reads: a captured
+    /// renderer's object, an ancestor of one, or a skin root's chain.
+    fn layout_changed(&self, changes: &[PresentationChange]) -> bool {
+        changes.iter().any(|change| {
+            matches!(
+                change.kind,
+                PresentationKind::Hierarchy
+                    | PresentationKind::Activity
+                    | PresentationKind::Enabled
+            ) && self.by_object.contains_key(&change.object)
         })
     }
 }
@@ -106,15 +176,29 @@ impl RetainedRenderers {
         handles: &[Vec<ComponentHandle>],
         changes: &[PresentationChange],
     ) -> Result<(), WorldError> {
+        let started = world.graphics.phase_start();
         let interpolating = world.has_step_poses() && handles.iter().any(|set| !set.is_empty());
-        if !interpolating
-            && let Some(held) = cache
-            && held.can_refresh(world, handles, changes)
-            && held.refresh(world, changes)?
-        {
-            return Ok(());
+        let can_refresh = !interpolating
+            && cache
+                .as_ref()
+                .is_some_and(|held| held.can_refresh(world, handles, changes));
+        world.graphics.phase_end(TakePhase::RendererScan, started);
+        if can_refresh && let Some(held) = cache {
+            let started = world.graphics.phase_start();
+            let refreshed = held.refresh(world, changes);
+            world
+                .graphics
+                .phase_end(TakePhase::RendererRefresh, started);
+            if refreshed? {
+                return Ok(());
+            }
         }
-        *cache = Some(Self::read(world, handles, interpolating)?);
+        let started = world.graphics.phase_start();
+        let read = Self::read(world, handles, interpolating);
+        world
+            .graphics
+            .phase_end(TakePhase::RendererRebuild, started);
+        *cache = Some(read?);
         world.graphics.snapshot_revisions.changed(Group::Renderers);
         rebuilt(world, "renderers");
         Ok(())
@@ -142,15 +226,38 @@ impl RetainedRenderers {
         })
     }
 
+    /// Whether the table can serve this take by re-reading entries. The captured sets must be the
+    /// same lists. A table with a canvas leaf also needs every revision unchanged and no render
+    /// change below it.
+    ///
+    /// Otherwise a view reads its renderer's description, its object's layer, its placement and
+    /// its materials. A change to the description or layer records a render change on the
+    /// renderer's object; one to a placement a transform or rect change on that object or an
+    /// ancestor. Those changes are re-read from the ledger, which names every object a revision
+    /// bump concerns: hierarchy, activity and enabled bumps record a change of that kind, or for
+    /// a layer a render change, on their object; only the counted unattributed bumps record none.
+    /// The drawable epoch bumps with the same changes, and with a change to which renderers are
+    /// drawable, which the equal captured sets already exclude. A bump therefore needs a rebuild
+    /// only when a hierarchy, activity or enabled change names an object the views read.
+    /// Material and sprite shader revisions stay exact, because a destroyed material or shader
+    /// reaches views without a change on any object.
     fn can_refresh(
         &self,
         world: &World,
         handles: &[Vec<ComponentHandle>],
         changes: &[PresentationChange],
     ) -> bool {
-        self.handles.as_deref() == Some(handles)
-            && self.revisions == RendererRevisions::read(world)
-            && !self.dependencies.shape_changed(changes)
+        if self.handles.as_deref() != Some(handles) {
+            return false;
+        }
+        let now = RendererRevisions::read(world);
+        if self.dependencies.canvas {
+            return self.revisions == now && !self.dependencies.shape_changed(changes);
+        }
+        self.revisions.resources_match(&now)
+            && (self.revisions.layout_matches(&now)
+                || (self.revisions.unattributed == now.unattributed
+                    && !self.dependencies.layout_changed(changes)))
     }
 
     fn refresh(
@@ -158,22 +265,43 @@ impl RetainedRenderers {
         world: &mut World,
         changes: &[PresentationChange],
     ) -> Result<bool, WorldError> {
-        let dirty = self.dependencies.dirty_placements(changes);
-        if dirty.is_empty() {
-            return Ok(true);
-        }
+        let dirty = self.dependencies.dirty(changes, !self.dependencies.canvas);
         let mut reader = RendererBuilder::new(0);
-        for handle in dirty {
+        let mut materials_changed = false;
+        for &handle in &dirty.stale {
             let (Some(index), Some(view)) =
                 (self.indices[&handle], reader.read_view(world, handle)?)
             else {
-                // Canvas placement can change whether a captured leaf is representable.
+                // Canvas placement can change whether a captured leaf is representable, and a
+                // renderer that gains or loses its view moves every later index.
                 return Ok(false);
             };
-            self.views.views.make_mut()[index as usize] = view;
+            if world.graphics.measuring() && self.views.views.is_shared() {
+                let bytes = self.views.views.len() * std::mem::size_of::<RendererView>();
+                world
+                    .graphics
+                    .count_renderer_cow_bytes(u64::try_from(bytes).unwrap_or(u64::MAX));
+            }
+            let held = &mut self.views.views.make_mut()[index as usize];
+            materials_changed |= held.materials != view.materials;
+            *held = view;
         }
-        world.graphics.snapshot_revisions.changed(Group::Renderers);
-        rebuilt(world, "renderer entries");
+        if materials_changed {
+            self.materials = renderer_materials(&self.views.views).collect();
+        }
+        for handle in dirty.restyled {
+            self.dependencies.relink(world, handle);
+        }
+        // The revisions this table was checked against are now what it reflects. The resource
+        // revisions stay: a view read may have created a material, which the next take notices.
+        let now = RendererRevisions::read(world);
+        self.revisions.layout = now.layout;
+        self.revisions.drawable = now.drawable;
+        self.revisions.unattributed = now.unattributed;
+        if !dirty.stale.is_empty() {
+            world.graphics.snapshot_revisions.changed(Group::Renderers);
+            rebuilt(world, "renderer entries");
+        }
         Ok(true)
     }
 

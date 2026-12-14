@@ -15,7 +15,7 @@ internal static unsafe partial class ReadPixelsTests
             DisunityHost.ThrowIfError(NativeBindings.disunity_render_texture_pixels_write(world, request, pixels, (uint)_pattern.Length));
     }
 
-    [ManagedTest("texture-bulk-parity", Library = LibraryUse.Before, Early = true)]
+    [ManagedTest("texture-bulk-parity", Library = LibraryUse.Before, TypedGraphics = true, Early = true)]
     public static void RunBulkParity()
     {
         DisunityHost.LoadWorld();

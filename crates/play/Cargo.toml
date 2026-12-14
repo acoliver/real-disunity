@@ -34,9 +34,13 @@ worldrunner-unity-serialized = { path = "../unity-serialized" }
 worldrunner-world-simulation = { path = "../world-simulation" }
 
 [dev-dependencies]
+worldrunner-disunity-ffi = { path = "../disunity-ffi" }
 worldrunner-render-gpu = { path = "../render-gpu", features = ["test-support"] }
 worldrunner-render-program = { path = "../render-program", features = ["unity", "test-support"] }
 worldrunner-scene-viewer = { path = "../scene-viewer", features = ["test-support"] }
+# The one engine image runs the world in test builds, so the mesh-extraction cross-check the
+# fixture library used to enable applies to the test executable itself.
+worldrunner-world-simulation = { path = "../world-simulation", features = ["verify-mesh-extraction"] }
 
 [[bin]]
 name = "play"

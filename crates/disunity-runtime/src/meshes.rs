@@ -75,13 +75,7 @@ impl DisunityHost {
         known_generation: u64,
     ) -> Result<Option<PlayerMesh>, HostError> {
         let world = self.world.ok_or(HostError::NoWorld)?;
-        // The symbol belongs to the image this host retains.
-        let read: Read = unsafe {
-            *self
-                ._library
-                .get(b"disunity_mesh_read\0")
-                .map_err(|_| HostError::MissingSymbol("disunity_mesh_read".into()))?
-        };
+        let read: Read = crate::ffi::meshes::disunity_mesh_read;
         let mut info = native::DisunityMeshInfo {
             generation: known_generation,
             ..Default::default()
@@ -122,12 +116,7 @@ impl DisunityHost {
     /// The mesh renderers the last call of `export_presentation` shows, in the world's order.
     pub fn mesh_objects(&self) -> Result<Vec<MeshObjectView>, HostError> {
         let world = self.world.ok_or(HostError::NoWorld)?;
-        let read: ObjectRead = unsafe {
-            *self
-                ._library
-                .get(b"disunity_presentation_mesh_object\0")
-                .map_err(|_| HostError::MissingSymbol("disunity_presentation_mesh_object".into()))?
-        };
+        let read: ObjectRead = crate::ffi::presentation::disunity_presentation_mesh_object;
         let mut views = Vec::new();
         for index in 0..self.last_mesh_objects {
             views.push(self.mesh_object(world, read, index)?);

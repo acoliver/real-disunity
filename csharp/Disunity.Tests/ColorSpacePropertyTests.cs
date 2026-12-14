@@ -14,7 +14,7 @@ internal static unsafe class ColorSpacePropertyTests
     private const uint MaterialScope = 0, GlobalScope = 1, BlockScope = 2;
     private static readonly Color Authored = new(0.533f, 0.051f, 0.337f, 0.6f);
 
-    [ManagedTest("ColorSpacePropertyTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 161)]
+    [ManagedTest("ColorSpacePropertyTests.Run", Library = LibraryUse.Before, TypedGraphics = true, InFullRun = true, Order = 161)]
 
     public static void Run()
     {
@@ -149,7 +149,7 @@ internal static unsafe class ColorSpacePropertyTests
         var buffer = new CommandBuffer();
         buffer.SetGlobalVector("_ColorSpaceBufferVec", vector);
         Graphics.ExecuteCommandBuffer(buffer);
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         Ensure(Shader.GetGlobalVector("_ColorSpaceBufferVec") == vector, "a command buffer vector is stored as set");
     }
 
@@ -200,7 +200,7 @@ internal static unsafe class ColorSpacePropertyTests
         buffer.SetGlobalColor("_ColorSpaceBuffer", Authored);
         buffer.SetGlobalColor(Shader.PropertyToID("_ColorSpaceBufferById"), Authored);
         Graphics.ExecuteCommandBuffer(buffer);
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         SameColor(Linear(Authored), Shader.GetGlobalVector("_ColorSpaceBuffer"), "a command buffer color is stored linear, once");
         SameColor(Authored, Shader.GetGlobalColor("_ColorSpaceBuffer"), "GetGlobalColor returns the color a command buffer set");
         SameColor(Authored, Shader.GetGlobalColor("_ColorSpaceBufferById"), "GetGlobalColor returns the color a command buffer set by ID");

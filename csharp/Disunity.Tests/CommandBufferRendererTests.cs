@@ -7,7 +7,7 @@ using UnityEngine.Rendering;
 /// DrawMesh would. Only a MeshRenderer is drawn; what cannot be drawn is refused by name.</summary>
 internal static class CommandBufferRendererTests
 {
-    [ManagedTest("CommandBufferRendererTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 141)]
+    [ManagedTest("CommandBufferRendererTests.Run", Library = LibraryUse.Before, TypedGraphics = true, InFullRun = true, Order = 141)]
     public static void Run()
     {
         DisunityHost.LoadWorld();
@@ -36,9 +36,9 @@ internal static class CommandBufferRendererTests
 
     private static string[] Execute(CommandBuffer buffer)
     {
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         Graphics.ExecuteCommandBuffer(buffer);
-        return CommandWireReader.Take();
+        return GraphicsProbe.Take();
     }
 
     private static string Line(MeshRenderer renderer, Material material, string matrix, (int SubMesh, int Pass) at, string block) =>
@@ -103,7 +103,7 @@ internal static class CommandBufferRendererTests
         outside.DrawRenderer(Renderer(1), material, 1);
         var lost = Expect.Catch<ArgumentException>(() => Graphics.ExecuteCommandBuffer(outside), "a sub-mesh the mesh does not have");
         Expect.That(lost.Message.Contains("CommandBuffer.DrawRenderer: sub-mesh 1", StringComparison.Ordinal), lost.Message);
-        Expect.Equal(0, CommandWireReader.Take().Length, "a refused run records nothing");
+        Expect.Equal(0, GraphicsProbe.Take().Length, "a refused run records nothing");
         var released = new CommandBuffer();
         released.Release();
         Expect.Throws<ObjectDisposedException>(() => released.DrawRenderer(Renderer(1), material), "a released buffer");

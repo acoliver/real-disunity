@@ -11,7 +11,7 @@ impl StoredAssetReader for GpuFlush<'_> {
     ) -> Result<Option<MeshChannels>, HostError> {
         crate::mesh_channels::read_channels(
             self.world,
-            self.calls.mesh_channels,
+            crate::ffi::mesh_channels::disunity_mesh_channels_read,
             identity,
             known_generation,
             |result| self.check(result),
@@ -25,7 +25,7 @@ impl StoredAssetReader for GpuFlush<'_> {
     ) -> Result<Option<PlayerTexture>, HostError> {
         crate::textures::read_texture(
             self.world,
-            self.calls.texture,
+            crate::ffi::textures::disunity_texture_read,
             identity,
             known_generation,
             |result| self.check(result),
@@ -33,8 +33,11 @@ impl StoredAssetReader for GpuFlush<'_> {
     }
 
     fn texture_sampler(&self, identity: u64) -> Result<Option<TextureSampler>, HostError> {
-        crate::textures::read_sampler(self.world, self.calls.sampler, identity, |result| {
-            self.check(result)
-        })
+        crate::textures::read_sampler(
+            self.world,
+            crate::ffi::textures::disunity_texture_sampler_read,
+            identity,
+            |result| self.check(result),
+        )
     }
 }

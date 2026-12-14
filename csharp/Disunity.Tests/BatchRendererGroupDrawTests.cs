@@ -97,7 +97,7 @@ internal static unsafe class BatchRendererGroupDrawTests
         }
     }
 
-    [ManagedTest("BatchRendererGroupDrawTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 108)]
+    [ManagedTest("BatchRendererGroupDrawTests.Run", Library = LibraryUse.Before, TypedGraphics = true, InFullRun = true, Order = 108)]
 
     public static void Run()
     {
@@ -161,7 +161,7 @@ internal static unsafe class BatchRendererGroupDrawTests
         foreach (var list in lists) buffer.DrawRendererList(list);
         context.ExecuteCommandBuffer(buffer);
         context.Submit();
-        return CommandWireReader.TakeOrdered().Where(line => line.StartsWith("DrawMeshBatch", StringComparison.Ordinal)).ToArray();
+        return GraphicsProbe.TakeOrdered().Where(line => line.StartsWith("DrawMeshBatch", StringComparison.Ordinal)).ToArray();
     }
 
     private static RendererList DrawList(ScriptableRenderContext context, CullingResults culling, FilteringSettings filtering, params string[] tags)
@@ -175,7 +175,7 @@ internal static unsafe class BatchRendererGroupDrawTests
         using var group = new Group(2000);
         group.Emitter.Runs = [(0, 3), (3, 1)];
         group.Emitter.Visible = [5, 1, 2, 7];
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         var context = default(ScriptableRenderContext);
         var parameters = CameraParameters();
         var culling = context.Cull(ref parameters);
@@ -196,7 +196,7 @@ internal static unsafe class BatchRendererGroupDrawTests
         group.Emitter.Visible = [0];
         var material = group.Materials[0];
         var materialId = material.WorldLink.Id;
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         var context = default(ScriptableRenderContext);
         var parameters = CameraParameters();
         var culling = context.Cull(ref parameters);
@@ -210,7 +210,7 @@ internal static unsafe class BatchRendererGroupDrawTests
             context.ExecuteCommandBuffer(buffer);
             context.Submit();
             buffer.Release();
-            var work = CommandWireReader.TakeOrdered();
+            var work = GraphicsProbe.TakeOrdered();
             var draw = Array.IndexOf(work, group.Line(0, "0", "UniversalForward"));
             Expect.That(draw >= 0, "BRG draws the registered material by its live native handle");
             Expect.That(WorldGraphicsTests.KeywordOn(WorldGraphics.ScopeMaterial, materialId, local), "late material keyword is enabled on the draw's native material");
@@ -229,7 +229,7 @@ internal static unsafe class BatchRendererGroupDrawTests
         group.Emitter.Runs = [(0, 1)];
         group.Emitter.Visible = [5];
         group.Emitter.Layer = 17;
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         var context = default(ScriptableRenderContext);
         var parameters = CameraParameters();
         var culling = context.Cull(ref parameters);
@@ -241,7 +241,7 @@ internal static unsafe class BatchRendererGroupDrawTests
     private static void ACallbackThatEmitsNothingGivesNoDraw()
     {
         var group = new Group(2000);
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         var context = default(ScriptableRenderContext);
         var parameters = CameraParameters();
         var culling = context.Cull(ref parameters);
@@ -275,7 +275,7 @@ internal static unsafe class BatchRendererGroupDrawTests
         using var group = new Group(2000);
         group.Emitter.Runs = [(0, 2)];
         group.Emitter.Visible = [4, 6];
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         var context = default(ScriptableRenderContext);
         var parameters = CameraParameters();
         var culling = context.Cull(ref parameters);
@@ -312,7 +312,7 @@ internal static unsafe class BatchRendererGroupDrawTests
         group.Emitter.Runs = [(0, 1), (1, 2)];
         group.Emitter.Visible = [8, 9, 10];
         group.Emitter.RangeLayers = 0x3;
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         var context = default(ScriptableRenderContext);
         var parameters = CameraParameters();
         var culling = context.Cull(ref parameters);
@@ -331,7 +331,7 @@ internal static unsafe class BatchRendererGroupDrawTests
         group.Emitter.Runs = [(0, 2)];
         group.Emitter.Visible = [4, 6];
         group.Emitter.BeforeEmit = brg => brg.RemoveBatch(default);
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         var context = default(ScriptableRenderContext);
         var parameters = CameraParameters();
         var culling = context.Cull(ref parameters);
@@ -346,7 +346,7 @@ internal static unsafe class BatchRendererGroupDrawTests
         group.Emitter.Visible = [20, 21];
         group.Emitter.SplitMasks = [0b10, 0b01];
         group.Emitter.Flags = BatchDrawCommandFlags.HasMotion;
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         var context = default(ScriptableRenderContext);
         var parameters = CameraParameters();
         var culling = context.Cull(ref parameters);
@@ -380,7 +380,7 @@ internal static unsafe class BatchRendererGroupDrawTests
         {
             if (group.Emitter.Calls == 1) throw new InvalidOperationException("first call fails");
         };
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         var context = default(ScriptableRenderContext);
         var parameters = CameraParameters();
         var first = context.Cull(ref parameters);

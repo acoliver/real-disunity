@@ -4,9 +4,7 @@
 mod tests;
 
 use crate::{
-    DisunityHost, HostError,
-    gpu_flush::symbol,
-    native,
+    DisunityHost, HostError, native,
     presentation::{decode_quad, read_coverage},
 };
 use std::collections::BTreeMap;
@@ -42,11 +40,11 @@ impl DisunityHost {
     /// 2D conversion. Preparation and unload replace/release the snapshot with the scene frame.
     pub fn ui_presentation(&self) -> Result<UiPresentation, HostError> {
         let world = self.world.ok_or(HostError::NoWorld)?;
-        let count = symbol(&self._library, b"disunity_presentation_ui_count\0")?;
-        let draw = symbol(&self._library, b"disunity_presentation_ui_draw\0")?;
-        let coverage = symbol(&self._library, b"disunity_presentation_ui_coverage\0")?;
-        let material = symbol(&self._library, b"disunity_material_read\0")?;
-        let shader = symbol(&self._library, b"disunity_shader_read\0")?;
+        let count = crate::ffi::presentation_ui::disunity_presentation_ui_count;
+        let draw = crate::ffi::presentation_ui::disunity_presentation_ui_draw;
+        let coverage = crate::ffi::presentation_ui::disunity_presentation_ui_coverage;
+        let material = crate::ffi::graphics::disunity_material_read;
+        let shader = crate::ffi::graphics::disunity_shader_read;
         let (mut plan, textures) = read_draws(world, count, draw, |r| self.check(r))?;
         plan.coverage =
             read_coverage(world, textures, coverage).map_err(|failed| self.native_error(failed))?;
@@ -67,7 +65,7 @@ impl DisunityHost {
             *mut native::DisunityRenderTexture,
         ) -> native::DisunityResult;
         let world = self.world.ok_or(HostError::NoWorld)?;
-        let read: Read = symbol(&self._library, b"disunity_render_texture_read\0")?;
+        let read: Read = crate::ffi::graphics::disunity_render_texture_read;
         let mut texture = native::DisunityRenderTexture::default();
         self.check(unsafe { read(world, id, &mut texture) })?;
         Ok(texture)

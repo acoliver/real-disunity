@@ -32,6 +32,7 @@ mod slab;
 pub mod snapshot;
 pub mod snapshot_wire;
 mod sprite_view;
+mod take_phases;
 
 pub use crate::ui_geometry::{
     GeometryQuad, GeometryQuads, MAX_UI_INDICES, MAX_UI_VERTICES, UiExtraUv, UiGeometry, UiVertex,
@@ -40,8 +41,8 @@ pub use active_pass::ActivePass;
 pub use camera_buffers::CameraBuffers;
 pub use commands::{MAX_COLOR_TARGETS, TargetRef};
 pub use compute::{
-    ComputeBindings, ComputeKernel, MAX_COMPUTE_BUFFER_BYTES, MAX_COMPUTE_TOTAL_BYTES,
-    WorldComputeBuffer, WorldComputeShader,
+    ComputeBindings, ComputeContents, ComputeKernel, MAX_COMPUTE_BUFFER_BYTES,
+    MAX_COMPUTE_TOTAL_BYTES, WorldComputeBuffer, WorldComputeShader,
 };
 pub use context::MAX_CULL_PLANES;
 pub use draw_batch::{DrawBatch, MAX_BATCH_PASS_TAGS, MAX_BATCH_VISIBLE};
@@ -59,6 +60,7 @@ pub use snapshot::{
     CameraView, GeneratedColour, GraphicsSnapshot, RendererMesh, RendererView, RevisionedSnapshot,
     SectionRevisions, SharedSection, WorldLight,
 };
+pub use take_phases::TakePhase;
 
 use slab::Slab;
 
@@ -271,9 +273,18 @@ pub(crate) struct GraphicsState {
     /// Counts the changes that may alter which renderers are drawable; a set made at one count
     /// serves every record until the count moves.
     drawable_epoch: u64,
+    /// Counts the layout revision bumps that carry no change-ledger entry, so a retained
+    /// reader cannot tell which object they concern.
+    unattributed_layout: u64,
 }
 
 impl GraphicsState {
+    /// Notes a hierarchy or enabled revision bump that records no presentation change for an
+    /// object. A retained renderer table treats the next take as unable to localize it.
+    pub(crate) fn note_unattributed_layout(&mut self) {
+        self.unattributed_layout += 1;
+    }
+
     /// Drops the offscreen work of the previous frame that nobody took.
     pub(crate) fn begin_frame(&mut self) {
         self.offscreen.clear();
@@ -323,6 +334,7 @@ impl GraphicsState {
             camera_buffers: std::collections::BTreeMap::new(),
             render_sets: render_sets::RenderSets::new(),
             drawable_epoch: 0,
+            unattributed_layout: 0,
         }
     }
 }
@@ -401,6 +413,15 @@ pub struct GraphicsMeasurements {
     pub drawable_epoch_bumps: u64,
     /// Names of sections rebuilt by the snapshot.
     pub section_rebuilds: Vec<&'static str>,
+    /// Nanoseconds each phase of the snapshot take spent since the preceding snapshot, indexed by
+    /// [`TakePhase`]; read them through [`GraphicsMeasurements::phases`].
+    pub(crate) phase_ns: [u64; TakePhase::COUNT],
+    /// Bytes of compute buffer contents copied because a write found them still read by a
+    /// retained table or a snapshot. A take shares the world's contents and copies none.
+    pub cbuf_bytes_cloned: u64,
+    /// Bytes of the renderer table (its views at their own size, not what they own) that a take
+    /// copied because the previous snapshot still held the table.
+    pub renderer_vec_cow_bytes: u64,
 }
 
 impl crate::World {

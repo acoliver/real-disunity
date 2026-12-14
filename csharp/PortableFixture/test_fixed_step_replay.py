@@ -268,6 +268,7 @@ class FixedStepReplayParserTests(unittest.TestCase):
                 "import os\n"
                 "print('FIXTURE_ENV_HOME=' + os.environ['HOME'])\n"
                 "print('FIXTURE_ENV_TARGET=' + os.environ['CARGO_TARGET_DIR'])\n"
+                "print('FIXTURE_ENV_FFI=' + os.environ['DISUNITY_FFI_LIBRARY'])\n"
                 "print('FIXTURE_ENV_FIXED=' + os.environ['FIXED_REPLAY_EXPECT_FIXED'])\n"
                 "print('FIXTURE_ENV_CARGO=' + os.environ['CARGO'])\n"
                 "print('FIXTURE_ENV_DELAY=' + os.environ['FIXED_REPLAY_DELAY_MS'])\n"
@@ -294,6 +295,7 @@ class FixedStepReplayParserTests(unittest.TestCase):
             self.assertEqual((output / "baseline-plain.exit").read_text(), "17\n")
             self.assertIn(f"FIXTURE_ENV_HOME={arm / 'home'}", arm_log)
             self.assertIn(f"FIXTURE_ENV_TARGET={arm / 'target'}", arm_log)
+            self.assertIn(f"FIXTURE_ENV_FFI={libraries / 'libworldrunner_disunity_ffi.so'}", arm_log)
             self.assertIn("FIXTURE_ENV_FIXED=0", arm_log)
             self.assertIn("FIXTURE_ENV_CARGO=/bin/false", arm_log)
             self.assertIn("FIXTURE_ENV_DELAY=0", arm_log)
@@ -419,21 +421,28 @@ class FixedStepReplayParserTests(unittest.TestCase):
             arm.mkdir(parents=True)
             libraries = root / "libraries"
             libraries.mkdir()
-            for name in ("libworldrunner_disunity_ffi.so", "libworldrunner_silent_wwise.so"):
-                (libraries / name).write_bytes(b"library")
+            (libraries / "libworldrunner_silent_wwise.so").write_bytes(b"audio")
             stage = root / "stage"
             stage.mkdir()
             for name in ("globalgamemanagers", "level0"):
                 (stage / name).write_bytes(b"stage")
-            binary = root / "player"
+            binary = libraries / "player"
             binary.write_bytes(b"player")
             icd = Path("/usr/share/vulkan/icd.d/lvp_icd.json")
             if not icd.exists():
                 self.skipTest("lavapipe ICD is unavailable")
+            misplaced = root / "another-player"
+            misplaced.write_bytes(b"player")
+            with self.assertRaisesRegex(ValueError, "beside the candidate"):
+                fixed_step_replay._player_environment(
+                    misplaced, libraries, stage, arm, True, 0, dotnet,
+                    sdk_home=output / "sdk-homes/candidate-plain",
+                )
             environment = fixed_step_replay._player_environment(
                 binary, libraries, stage, arm, True, 0, dotnet,
                 sdk_home=output / "sdk-homes/candidate-plain",
             )
+            self.assertNotIn("DISUNITY_FFI_LIBRARY", environment)
             self.assertEqual(environment["DOTNET_CLI_HOME"], str(output / "sdk-homes/candidate-plain"))
 
 

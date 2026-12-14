@@ -56,18 +56,6 @@ fn setup() -> (ManagedHostConfig, PathBuf) {
         .canonicalize()
         .unwrap();
     run(
-        Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
-            .args([
-                "build",
-                "--locked",
-                "--jobs",
-                "2",
-                "-p",
-                "worldrunner-disunity-ffi",
-            ])
-            .current_dir(&root),
-    );
-    run(
         Command::new(std::env::var_os("DOTNET_HOST_PATH").unwrap_or_else(|| "dotnet".into()))
             .args(["build", "--warnaserror"])
             .arg(root.join("csharp/PortableFixture/PortableFixture.csproj")),
@@ -81,11 +69,6 @@ fn setup() -> (ManagedHostConfig, PathBuf) {
     };
     let managed = root.join("csharp/PortableFixture/bin/Debug/net8.0");
     let config = ManagedHostConfig {
-        ffi_library: target.join("debug").join(format!(
-            "{}worldrunner_disunity_ffi{}",
-            std::env::consts::DLL_PREFIX,
-            std::env::consts::DLL_SUFFIX
-        )),
         runtime_config: managed.join("PortableFixture.runtimeconfig.json"),
         assembly: managed.join("PortableFixture.dll"),
         bridge_type: "PortableFixture.NativeBridge, PortableFixture".into(),

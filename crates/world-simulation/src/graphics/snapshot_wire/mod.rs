@@ -1,4 +1,4 @@
-//! A byte encoding of a [`GraphicsSnapshot`], for a host whose world lives in another image.
+//! The public full and delta encodings of a [`GraphicsSnapshot`].
 //!
 //! The engine image takes the snapshot from its world and [`encode`]s it; the host [`decode`]s it
 //! and has the same values, floats included bit for bit. The bytes start with a four byte marker,
@@ -115,7 +115,11 @@ pub fn decode(bytes: &[u8]) -> Result<GraphicsSnapshot, WireError> {
     Ok(snapshot)
 }
 
-fn check_renderer_sets(snapshot: &GraphicsSnapshot) -> Result<(), WireError> {
+/// Checks renderer indices and record-set mappings in a decoded or typed snapshot.
+///
+/// # Errors
+/// [`WireError::RendererOutOfRange`] or [`WireError::InvalidRecordSet`].
+pub fn check_renderer_sets(snapshot: &GraphicsSnapshot) -> Result<(), WireError> {
     let listed = snapshot.renderers.len();
     let outside = snapshot
         .renderer_sets

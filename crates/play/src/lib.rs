@@ -28,6 +28,8 @@ mod keys;
 #[cfg(test)]
 mod managed_array_tests;
 pub mod offscreen;
+#[cfg(test)]
+mod one_image_tests;
 mod plan_differences;
 mod player;
 #[doc(hidden)]
@@ -41,6 +43,8 @@ mod player_ui;
 mod player_ui_materials;
 mod prepare;
 mod retained_driver;
+#[cfg(test)]
+mod retained_globals_tests;
 mod scene_census;
 mod scene_light;
 mod scene_tables;
@@ -71,8 +75,9 @@ pub use prepare::{Prepared, prepare};
 pub use retained_driver::{
     AuthoredProducerOutcome, DisplayCaptureEvidence, DisplayCompositeReceipt,
     DisplayDeliveredEvidence, DisplayDeliveryState, DisplayOfferEvidence, DisplayOfferState,
-    DisplayStagesEvidence, DisplaySubmittedEvidence, play_player_windowless_authored_producer,
-    play_player_windowless_display_diagnostic,
+    DisplayStagesEvidence, DisplaySubmittedEvidence, PairedCaptureEvidence,
+    play_player_windowless_authored_producer, play_player_windowless_display_diagnostic,
+    play_player_windowless_paired_diagnostic,
 };
 pub use retained_driver::{
     PlayerWindow, ScheduledKey, TerminalCapture, play_player_window, play_player_windowless,

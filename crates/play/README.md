@@ -37,7 +37,7 @@ interactive run without those flags takes input from the window and cancels held
 input on focus loss. Both use the same world input queue.
 Pong's left paddle uses W and S, and Breakout's paddle uses A and D.
 
-The engine library is found through `DISUNITY_FFI_LIBRARY` or beside the `play` executable, where `cargo build -p worldrunner-disunity-ffi` puts it.
+The `play` executable is the engine: it links `disunity-ffi` and exports the ABI, and the managed side binds to those exports in the same process, so there is no separate engine library to build or find. Linking uses `-rdynamic` on Linux and `-Wl,-export_dynamic` on macOS (`crates/play/build.rs`). On Windows MSVC the `disunity-ffi` object that the executable links carries one `/EXPORT:name` linker directive per ABI function, so the build script passes nothing there.
 Builds go to `target/play/<game>`.
 The command needs the .NET 8 SDK and system Git, and network access the first time a game is fetched.
 
@@ -85,6 +85,10 @@ See "Player native plugins" in `docs/unity-projects.md`.
 `--report-each-frame` prints the GPU report after every game frame of a run, in a window or not, not only at the end (the counts are the run's so far, except the stand-in census, which is the frame's own).
 
 `--update-phase-timers` is off by default. For a windowed `--player` run, `[upd]` reports phase wall time per submitted update. `advance` is inclusive of dispatch, synchronous drains and managed rendering; `sync_drain` and `drains` give inclusive drain time and count. `total` runs from the previous submission, `gap` is time before the update, and `screen=current` means the submission wrote the game screen. `[upd-summary]` reports midpoint median and nearest-rank p90 by phase. Updates marked `dropped` are excluded from the summary.
+
+Each offscreen build can append a group of counters to `[upd]`, including builds during synchronous drains.
+For a complete update, sum `lists_replayed` and `lists_built` across all groups on that line. `[drain-phase]` repeats the drain details.
+These counters count `Draws` records, including lowered mesh draws. Diagnostic checks during recovery add no lists. The successful rebuild contributes its lists even though `offscreen_offer_plan` and `offscreen_offer_finish` cover only the initial attempt. Use `build` for the time including recovery.
 
 The ordered graphics fields appended to `[upd]` report exclusive wall time in seconds.
 Ordered graphics building, submission, and CPU result application count toward `render`; snapshot and adapter work count toward `scene`, and read resolution and settling count toward `wait`.
@@ -209,6 +213,10 @@ The viewer samples the screen in its opaque pass and draws the UI over it in the
 A windowless run that asks for a frame no work had drawn the screen by fails with `no screen image after frame N`: the viewer would show its stock scene in the screen's place, which is not a frame of the game.
 A window shows the stock scene until the game draws.
 
+With `test-support`, `play_player_windowless_paired_diagnostic` compares two stages of a frame listed in `PlayerWindow::capture_frames` or `PlayerWindow::capture_files`.
+Pass two distinct `[x, y]` points from the top left, first the suspect pixel and then a control. Play matches the completed display capture to the original submission and reads its staged game screen on the same device, without requesting another capture or rendering again.
+The result includes the ordinary captures and `PairedCaptureEvidence`. Compare `terminal_rgba8_srgb[i]` (the screen before the viewer draws UI) with `display.display_composite_srgb8[i]` (the displayed RGB) at the same index. Play accounts for the screen's bottom-first storage. Use `play_player_windowless_display_diagnostic` instead if you need to keep the unresolved terminal image.
+
 The run prints `[player] ran N frames` and `[player] frame time: first X, mean Y, slowest Z, N frames` as a headless run does.
 The time of a game frame runs from its update to its presented frame, or to its capture when it asked for one, and the viewer overlaps the GPU's work with the next update, so it is not the time of a submit-and-wait run.
 
@@ -218,7 +226,10 @@ The time of a game frame runs from its update to its presented frame, or to its 
 It is in `play` because it needs the world's types (`world-simulation`), the importer's readers for the player's serialized files (`unity-import`, a Tool crate) and render-program; `scene-viewer`, the one Host crate, may not depend on the importer.
 
 - `GraphicsSnapshot`: `worldrunner_world_simulation::graphics::GraphicsSnapshot` holds what the frame's records reach: the cameras they name with their pose, the renderers those cameras may draw (every layer a camera's mask admits, not only the screen camera's), the set of renderers each camera render drew when the script called it (`renderer_sets`; an object a script switched on only around `Camera.Render` is in its set though it is inactive when the snapshot is taken), the materials and shaders of those renderers and of the blits, the render textures with their samplers, the global state, and the compute shaders and buffers the dispatches name.
-  `DisunityHost::graphics_snapshot()` drains it once per call, and `GpuFlush::snapshot()` does the same inside a flush; a frame with no work gives a snapshot with no records that still lists every live render texture, because the host gives back the render textures a snapshot omits.
+  `DisunityHost::graphics_snapshot()` takes it directly from the engine image's world without serialization, and `GpuFlush::snapshot()` does the same inside a flush.
+  Each call drains pending work.
+  Both callers share the world's retained global section when replay starts from the same live global generation; an edit leaves held snapshots unchanged.
+  A frame with no work still lists every live render texture, because the host gives back the render textures a snapshot omits.
 - `OffscreenAdapter::adapt`: Loads each shader (`ShaderLoader`, or any `ShaderSupply`), uploads the meshes and stored textures the frame names through `Assets` (implemented for `DisunityHost`), and maps the snapshot with `adapt`.
   A mesh keeps its vertex channels under the numbers the host stored them with (0 position, 1 normal, 2 tangent, 3 colour, 4 to 11 texture coordinate sets 0 to 7; 12 blend weights and 13 blend indices of a skinned mesh), each as 1 to 4 floats, and its ranges become the sub-meshes by range number; a range that draws and is not triangles refuses the mesh by the name of its topology (`QuadTopology`, `LineTopology`, `LineStripTopology`, `PointTopology`).
   A stored 2D texture uploads all its stored mip levels in its sRGB or linear format, using native blocks where supported and decoding each level to RGBA8 where needed and supported.

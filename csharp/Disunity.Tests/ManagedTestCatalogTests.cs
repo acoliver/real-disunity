@@ -9,7 +9,7 @@ internal static class ManagedTestCatalogTests
     [ManagedTest("--verify-managed-test-catalog", Library = LibraryUse.None, Early = true)]
     public static void Run()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "managed-test-order.json");
+        var path = Path.Combine(Path.GetDirectoryName(typeof(ManagedTestCatalogTests).Assembly.Location)!, "managed-test-order.json");
         var fixture = JsonSerializer.Deserialize<Fixture>(File.ReadAllText(path),
             new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
             ?? throw new InvalidOperationException("managed test fixture is empty");

@@ -93,13 +93,8 @@ impl StoredAssetReader for DisunityHost {
         known_generation: u64,
     ) -> Result<Option<crate::MeshChannels>, HostError> {
         let world = self.world.ok_or(HostError::NoWorld)?;
-        // The symbol belongs to the image this host retains.
-        let read: crate::mesh_channels::Read = unsafe {
-            *self
-                ._library
-                .get(b"disunity_mesh_channels_read\0")
-                .map_err(|_| HostError::MissingSymbol("disunity_mesh_channels_read".into()))?
-        };
+        let read: crate::mesh_channels::Read =
+            crate::ffi::mesh_channels::disunity_mesh_channels_read;
         crate::mesh_channels::read_channels(world, read, identity, known_generation, |result| {
             self.check(result)
         })
@@ -111,13 +106,7 @@ impl StoredAssetReader for DisunityHost {
         known_generation: u64,
     ) -> Result<Option<PlayerTexture>, HostError> {
         let world = self.world.ok_or(HostError::NoWorld)?;
-        // The symbol belongs to the image this host retains.
-        let read: Read = unsafe {
-            *self
-                ._library
-                .get(b"disunity_texture_read\0")
-                .map_err(|_| HostError::MissingSymbol("disunity_texture_read".into()))?
-        };
+        let read: Read = crate::ffi::textures::disunity_texture_read;
         read_texture(world, read, identity, known_generation, |result| {
             self.check(result)
         })
@@ -125,13 +114,7 @@ impl StoredAssetReader for DisunityHost {
 
     fn texture_sampler(&self, identity: u64) -> Result<Option<TextureSampler>, HostError> {
         let world = self.world.ok_or(HostError::NoWorld)?;
-        // The symbol belongs to the image this host retains.
-        let read: SamplerRead = unsafe {
-            *self
-                ._library
-                .get(b"disunity_texture_sampler_read\0")
-                .map_err(|_| HostError::MissingSymbol("disunity_texture_sampler_read".into()))?
-        };
+        let read: SamplerRead = crate::ffi::textures::disunity_texture_sampler_read;
         read_sampler(world, read, identity, |result| self.check(result))
     }
 }

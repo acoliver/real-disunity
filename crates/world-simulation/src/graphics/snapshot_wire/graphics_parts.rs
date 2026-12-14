@@ -162,7 +162,7 @@ impl Wire for WorldComputeBuffer {
             count,
             stride,
             kind,
-            contents: read_bytes(input, limit)?,
+            contents: read_bytes(input, limit)?.into(),
             generation,
         })
     }

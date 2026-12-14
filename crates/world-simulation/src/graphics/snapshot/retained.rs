@@ -10,7 +10,7 @@ use super::{
     camera_views, light_views, rebuilt,
 };
 use crate::graphics::{
-    CameraBuffers, MaterialId, OffscreenWork, RenderTextureId, WorldRenderTexture,
+    CameraBuffers, MaterialId, OffscreenWork, RenderTextureId, TakePhase, WorldRenderTexture,
 };
 use crate::presentation_revisions::{ACTIVITY, ENABLED, HIERARCHY, PresentationChange, TRANSFORM};
 use crate::{ComponentHandle, ObjectHandle, World, WorldError};
@@ -19,7 +19,7 @@ use crate::{PresentationChanges, PresentationCursor, PresentationKind, Presentat
 #[derive(Clone)]
 pub(in crate::graphics) struct RetainedSnapshot {
     scene: SceneSections,
-    resources: ResourceSections,
+    pub(super) resources: ResourceSections,
     textures: super::SharedSection<BTreeMap<RenderTextureId, WorldRenderTexture>>,
     texture_revision: u64,
 }
@@ -50,11 +50,13 @@ impl RetainedSnapshot {
         world: &mut World,
         frame: &Frame,
     ) -> Result<GraphicsSnapshot, WorldError> {
+        let textures = world.graphics.phase_start();
         self.update_textures(world);
         let mut snapshot = GraphicsSnapshot {
             render_textures: self.textures.clone(),
             ..Default::default()
         };
+        world.graphics.phase_end(TakePhase::Textures, textures);
         if !frame.work.is_empty() {
             let materials = self.scene.copy_into(world, frame, &mut snapshot)?;
             self.resources
@@ -166,18 +168,27 @@ impl SceneSections {
         frame: &Frame,
         snapshot: &mut GraphicsSnapshot,
     ) -> Result<&BTreeSet<MaterialId>, WorldError> {
+        let started = world.graphics.phase_start();
         let (cursor, changes) = self.changes(world);
+        world.graphics.phase_end(TakePhase::Changes, started);
+        let started = world.graphics.phase_start();
         let cameras = self.cameras(world, &frame.work, &changes);
         snapshot.cameras.clone_from(cameras);
-        let lights = self.lights(world, !snapshot.cameras.is_empty(), &changes)?;
-        snapshot.lights.clone_from(lights);
+        world.graphics.phase_end(TakePhase::Cameras, started);
+        let started = world.graphics.phase_start();
+        let lights = self.lights(world, !snapshot.cameras.is_empty(), &changes);
+        world.graphics.phase_end(TakePhase::Lights, started);
+        snapshot.lights.clone_from(lights?);
         RetainedRenderers::update(&mut self.renderers, world, &frame.captured.sets, &changes)?;
         self.cursor = cursor;
+        let started = world.graphics.phase_start();
         let drawn = &self
             .renderers
             .as_ref()
             .expect("renderer section was updated");
-        Ok(drawn.copy_into(snapshot))
+        let materials = drawn.copy_into(snapshot);
+        world.graphics.phase_end(TakePhase::CopyRenderers, started);
+        Ok(materials)
     }
 
     fn changes(&mut self, world: &World) -> (PresentationCursor, Vec<PresentationChange>) {

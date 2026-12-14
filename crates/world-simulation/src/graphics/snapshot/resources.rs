@@ -1,11 +1,11 @@
 use super::Group;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Frame, GraphicsSnapshot, RendererView, rebuilt};
+use super::{Frame, GraphicsSnapshot, RendererView, SharedSection, rebuilt};
 use crate::World;
 use crate::graphics::{
     ComputeBufferId, ComputeShaderId, Environment, GlobalShaderState, MaterialId, OffscreenWork,
-    ShaderId, WorldComputeBuffer, WorldComputeShader, WorldMaterial, WorldShader,
+    ShaderId, TakePhase, WorldComputeBuffer, WorldComputeShader, WorldMaterial, WorldShader,
 };
 
 pub(super) fn material_names(work: &[OffscreenWork]) -> impl Iterator<Item = MaterialId> + '_ {
@@ -124,7 +124,7 @@ impl ComputeNames {
 
 #[derive(Clone, Default)]
 pub(super) struct Compute {
-    pub(super) shaders: BTreeMap<ComputeShaderId, WorldComputeShader>,
+    pub(super) shaders: super::SharedSection<BTreeMap<ComputeShaderId, WorldComputeShader>>,
     pub(super) buffers: BTreeMap<ComputeBufferId, WorldComputeBuffer>,
 }
 
@@ -173,9 +173,12 @@ pub(super) struct ResourceSections {
     buffers: Buffers,
     compute_key: Option<ComputeKey>,
     compute: Compute,
-    global: Option<GlobalShaderState>,
+    /// The buffers of `buffers` and of `compute`, which every snapshot of the frame shares until
+    /// either changes. A buffer's contents are the world's own bytes, so this copies none.
+    table: super::SharedSection<Buffers>,
+    global: SharedSection<Option<GlobalShaderState>>,
     environment_key: (u64, Option<[bool; 2]>),
-    environment: Environment,
+    environment: super::SharedSection<Environment>,
 }
 
 impl ResourceSections {
@@ -191,13 +194,11 @@ impl ResourceSections {
             buffer_key: Vec::new(),
             buffers: BTreeMap::new(),
             compute_key: None,
-            compute: Compute {
-                shaders: BTreeMap::new(),
-                buffers: BTreeMap::new(),
-            },
-            global: None,
+            compute: Compute::default(),
+            table: super::SharedSection::default(),
+            global: super::SharedSection::default(),
             environment_key: (0, None),
-            environment: Environment::new(),
+            environment: Environment::new().into(),
         }
     }
 
@@ -208,28 +209,39 @@ impl ResourceSections {
         renderer_names: &BTreeSet<MaterialId>,
         snapshot: &mut GraphicsSnapshot,
     ) {
+        let started = world.graphics.phase_start();
         self.update_materials(world, frame, renderer_names);
-        self.update_buffers(world);
-        self.update_compute(world, &frame.work);
-        self.update_lighting_state(world, frame.start.as_ref(), snapshot);
+        world.graphics.phase_end(TakePhase::Materials, started);
+        let started = world.graphics.phase_start();
+        let bound_changed = self.update_buffers(world);
+        world.graphics.phase_end(TakePhase::Buffers, started);
+        let started = world.graphics.phase_start();
+        let compute_changed = self.update_compute(world, &frame.work);
+        world.graphics.phase_end(TakePhase::Compute, started);
+        if bound_changed || compute_changed {
+            self.table = self.merged_buffers().into();
+        }
+        let started = world.graphics.phase_start();
+        // A cleared replay start can differ from the live state at the same generation.
+        // Frame::attach_to moves replay starts without consulting the live cache.
+        if frame.start.is_none() {
+            let (global, refreshed) = self.live_globals(world.global_shader_state());
+            snapshot.global = global;
+            if refreshed {
+                rebuilt(world, "globals");
+            }
+        }
+        self.update_environment(world, snapshot);
+        world
+            .graphics
+            .phase_end(TakePhase::GlobalEnvironment, started);
+        let started = world.graphics.phase_start();
         snapshot.shaders.clone_from(&self.selected.shaders);
         snapshot.materials.clone_from(&self.selected.materials);
-        snapshot
-            .compute_shaders
-            .make_mut()
-            .clone_from(&self.compute.shaders);
-        snapshot
-            .compute_buffers
-            .make_mut()
-            .clone_from(&self.buffers);
-        snapshot.compute_buffers.make_mut().extend(
-            self.compute
-                .buffers
-                .iter()
-                .filter(|(id, _)| !self.buffers.contains_key(id))
-                .map(|(&id, value)| (id, value.clone())),
-        );
+        snapshot.compute_shaders.clone_from(&self.compute.shaders);
+        snapshot.compute_buffers.clone_from(&self.table);
         copy_frame_materials(world, &frame.copies, snapshot);
+        world.graphics.phase_end(TakePhase::CopyResources, started);
     }
 
     fn update_materials(
@@ -294,54 +306,62 @@ impl ResourceSections {
         }
     }
 
-    fn update_buffers(&mut self, world: &mut World) {
-        let key = buffer_key(world, &self.bound_buffers);
-        if self.buffer_key != key {
-            self.buffers = read_buffers(world, &self.bound_buffers);
-            self.buffer_key = key;
-            rebuilt(world, "material buffers");
+    /// Every buffer the selected materials bind or a dispatch names. Both were read from the world
+    /// in this take, so a buffer both name is the same copy.
+    fn merged_buffers(&self) -> Buffers {
+        let mut table = self.buffers.clone();
+        for (&id, buffer) in &self.compute.buffers {
+            table.entry(id).or_insert_with(|| buffer.clone());
         }
+        table
     }
 
-    fn update_compute(&mut self, world: &mut World, work: &[OffscreenWork]) {
+    fn update_buffers(&mut self, world: &mut World) -> bool {
+        let key = buffer_key(world, &self.bound_buffers);
+        if self.buffer_key == key {
+            return false;
+        }
+        self.buffers = read_buffers(world, &self.bound_buffers);
+        self.buffer_key = key;
+        rebuilt(world, "material buffers");
+        true
+    }
+
+    fn update_compute(&mut self, world: &mut World, work: &[OffscreenWork]) -> bool {
         // Dispatch payloads stay in work. Only the resources they reach affect these descriptions.
         let names = ComputeNames::from_work(work);
         let key = names.key(world);
-        if self.compute_key.as_ref() != Some(&key) {
-            self.compute = names.read(world);
-            self.compute_key = Some(key);
-            world
-                .graphics
-                .snapshot_revisions
-                .changed(Group::ComputeShaders);
-            rebuilt(world, "compute");
+        if self.compute_key.as_ref() == Some(&key) {
+            return false;
         }
+        self.compute = names.read(world);
+        self.compute_key = Some(key);
+        world
+            .graphics
+            .snapshot_revisions
+            .changed(Group::ComputeShaders);
+        rebuilt(world, "compute");
+        true
     }
 
-    fn update_lighting_state(
+    pub(super) fn live_globals(
         &mut self,
-        world: &mut World,
-        start: Option<&GlobalShaderState>,
-        snapshot: &mut GraphicsSnapshot,
-    ) {
-        // A cleared replay start can differ from the live state at the same generation.
-        if let Some(start) = start {
-            snapshot.global = Some(start.clone()).into();
-        } else {
-            let live = world.global_shader_state();
-            if self
-                .global
-                .as_ref()
-                .is_none_or(|held| held.generation != live.generation)
-            {
-                self.global = Some(live.clone());
-                rebuilt(world, "globals");
-            }
-            snapshot.global.make_mut().clone_from(&self.global);
+        live: &GlobalShaderState,
+    ) -> (SharedSection<Option<GlobalShaderState>>, bool) {
+        let refreshed = self
+            .global
+            .as_ref()
+            .is_none_or(|held| held.generation != live.generation);
+        if refreshed {
+            self.global = Some(live.clone()).into();
         }
+        (self.global.clone(), refreshed)
+    }
+
+    fn update_environment(&mut self, world: &mut World, snapshot: &mut GraphicsSnapshot) {
         let key = world.environment_key();
         if self.environment_key != key {
-            self.environment = world.live_environment();
+            self.environment = world.live_environment().into();
             self.environment_key = key;
             world
                 .graphics
@@ -349,10 +369,7 @@ impl ResourceSections {
                 .changed(Group::Environment);
             rebuilt(world, "environment");
         }
-        snapshot
-            .environment
-            .make_mut()
-            .clone_from(&self.environment);
+        snapshot.environment.clone_from(&self.environment);
     }
 }
 
@@ -367,15 +384,16 @@ fn copy_frame_materials(
 ) {
     // The draw records alone own these IDs. The next take can never name these versions.
     for (&id, material) in versions {
-        if let Ok(shader) = world.shader(material.shader) {
+        if !snapshot.shaders.contains_key(&material.shader)
+            && let Ok(shader) = world.shader(material.shader)
+        {
             snapshot
                 .shaders
                 .make_mut()
-                .entry(material.shader)
-                .or_insert_with(|| shader.clone());
+                .insert(material.shader, shader.clone());
         }
         for buffer in material_buffers(material) {
-            super::copy_buffer(snapshot.compute_buffers.make_mut(), world, buffer);
+            super::copy_buffer(&mut snapshot.compute_buffers, world, buffer);
         }
         snapshot.materials.make_mut().insert(id, material.clone());
     }

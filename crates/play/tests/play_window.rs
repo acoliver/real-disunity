@@ -36,12 +36,10 @@ mod scenarios {
             }
             return;
         }
-        let library = engine_library();
         for case in ["player-pointer", "pong", "breakout", "snake"] {
             let status = Command::new(std::env::current_exe().unwrap())
                 .arg(format!("--case={case}"))
                 .env_remove("WAYLAND_DISPLAY")
-                .env("DISUNITY_FFI_LIBRARY", &library)
                 .status()
                 .unwrap();
             assert!(status.success(), "{case} failed: {status}");
@@ -50,37 +48,6 @@ mod scenarios {
 
     fn workspace() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-    }
-
-    /// Builds the engine library the games load, as the managed tests do.
-    fn engine_library() -> PathBuf {
-        let root = workspace();
-        let status = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
-            .args([
-                "build",
-                "--locked",
-                "--quiet",
-                "--jobs",
-                "2",
-                "-p",
-                "worldrunner-disunity-ffi",
-            ])
-            .current_dir(&root)
-            .status()
-            .unwrap();
-        assert!(status.success(), "building the engine library failed");
-        let target =
-            std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
-        let target = if target.is_absolute() {
-            target
-        } else {
-            root.join(target)
-        };
-        target.join("debug").join(format!(
-            "{}worldrunner_disunity_ffi{}",
-            std::env::consts::DLL_PREFIX,
-            std::env::consts::DLL_SUFFIX
-        ))
     }
 
     fn key(frame: u64, name: &str, pressed: bool) -> ScheduledKey {

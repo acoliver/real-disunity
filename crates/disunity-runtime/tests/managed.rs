@@ -26,7 +26,6 @@ fn run(command: &mut Command) {
 #[test]
 fn missing_explicit_artifacts_fail_without_claiming_the_runtime() {
     let config = ManagedHostConfig {
-        ffi_library: workspace().join("missing-engine-library"),
         runtime_config: workspace().join("missing-runtime-config"),
         assembly: workspace().join("missing-managed-assembly"),
         bridge_type: "PortableFixture.NativeBridge, PortableFixture".into(),
@@ -54,34 +53,23 @@ fn build_fixture(root: &Path) -> ManagedHostConfig {
             ])
             .current_dir(root),
     );
-    let target =
-        std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
-    let target = if target.is_absolute() {
-        target
-    } else {
-        root.join(target)
-    };
-    let name = format!(
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map_or_else(|| root.join("target"), |dir| root.join(dir));
+    let library = format!(
         "{}worldrunner_disunity_ffi{}",
         std::env::consts::DLL_PREFIX,
         std::env::consts::DLL_SUFFIX
     );
     let dotnet = std::env::var_os("DOTNET_HOST_PATH").unwrap_or_else(|| "dotnet".into());
+    // The console build also produces its PortableFixture project reference.
     run(Command::new(&dotnet)
         .args(["build", "--warnaserror"])
-        .arg(root.join("csharp/UnityConsumer/UnityConsumer.csproj")));
+        .arg(root.join("csharp/Disunity.Tests/Disunity.Tests.csproj")));
     run(Command::new(&dotnet)
-        .args(["run", "--project"])
-        .arg(root.join("csharp/Disunity.Tests/Disunity.Tests.csproj"))
-        .arg("-p:TreatWarningsAsErrors=true")
-        .arg("--")
-        .arg(target.join("debug").join(&name)));
-    run(Command::new(&dotnet)
-        .args(["build", "--warnaserror"])
-        .arg(root.join("csharp/PortableFixture/PortableFixture.csproj")));
+        .arg(root.join("csharp/Disunity.Tests/bin/Debug/net8.0/Disunity.Tests.dll"))
+        .arg(target.join("debug").join(library)));
     let managed = root.join("csharp/PortableFixture/bin/Debug/net8.0");
     ManagedHostConfig {
-        ffi_library: target.join("debug").join(name),
         runtime_config: managed.join("PortableFixture.runtimeconfig.json"),
         assembly: managed.join("PortableFixture.dll"),
         bridge_type: "PortableFixture.NativeBridge, PortableFixture".into(),
@@ -133,16 +121,8 @@ fn assert_lifecycle_soak(host: &mut DisunityHost, fixture: &Path) {
     );
 }
 
-fn assert_failed_boots_release_the_claim(root: &Path, config: &ManagedHostConfig) {
+fn assert_failed_boots_release_the_claim(config: &ManagedHostConfig) {
     let mut invalid = config.clone();
-    invalid.ffi_library = root.join("missing-engine-library");
-    for _ in 0..2 {
-        assert!(matches!(
-            DisunityHost::boot(&invalid),
-            Err(HostError::FfiNotFound(_))
-        ));
-    }
-    invalid = config.clone();
     invalid.bridge_type = "PortableFixture.MissingBridge, PortableFixture".into();
     assert!(matches!(
         DisunityHost::boot(&invalid),
@@ -154,7 +134,7 @@ fn assert_failed_boots_release_the_claim(root: &Path, config: &ManagedHostConfig
 fn explicit_bridge_exports_transforms_and_drains_for_one_hundred_cycles() {
     let root = workspace();
     let config = build_fixture(&root);
-    assert_failed_boots_release_the_claim(&root, &config);
+    assert_failed_boots_release_the_claim(&config);
     let mut host = DisunityHost::boot(&config).expect("explicit host boots after failed boots");
     assert!(matches!(
         DisunityHost::boot(&config),

@@ -65,10 +65,19 @@ impl GpuFlush<'_> {
     /// A shader by id.
     pub fn shader(&self, id: u64) -> Result<GpuShader, HostError> {
         let mut info = native::DisunityShaderInfo::default();
-        let probe = unsafe { (self.calls.shader)(self.world, id, &mut info, std::ptr::null_mut()) };
+        let probe = unsafe {
+            crate::ffi::graphics::disunity_shader_read(
+                self.world,
+                id,
+                &mut info,
+                std::ptr::null_mut(),
+            )
+        };
         self.check(probe)?;
         let mut text = vec![0_u8; info.text_capacity as usize];
-        let read = unsafe { (self.calls.shader)(self.world, id, &mut info, text.as_mut_ptr()) };
+        let read = unsafe {
+            crate::ffi::graphics::disunity_shader_read(self.world, id, &mut info, text.as_mut_ptr())
+        };
         self.check(read)?;
         let name_end = info.name_length as usize;
         let file_end = name_end + info.file_length as usize;
@@ -84,7 +93,8 @@ impl GpuFlush<'_> {
     /// A material's shader, queue, keyword and disabled pass counts and generation.
     pub fn material(&self, id: u64) -> Result<native::DisunityMaterialInfo, HostError> {
         let mut info = native::DisunityMaterialInfo::default();
-        let read = unsafe { (self.calls.material)(self.world, id, &mut info) };
+        let read =
+            unsafe { crate::ffi::graphics::disunity_material_read(self.world, id, &mut info) };
         self.check(read)?;
         Ok(info)
     }
@@ -92,7 +102,9 @@ impl GpuFlush<'_> {
     /// A render texture's description and generation.
     pub fn render_texture(&self, id: u64) -> Result<native::DisunityRenderTexture, HostError> {
         let mut texture = native::DisunityRenderTexture::default();
-        let read = unsafe { (self.calls.render_texture)(self.world, id, &mut texture) };
+        let read = unsafe {
+            crate::ffi::graphics::disunity_render_texture_read(self.world, id, &mut texture)
+        };
         self.check(read)?;
         Ok(texture)
     }
@@ -107,7 +119,7 @@ impl GpuFlush<'_> {
         let (scope, target) = scope.parts();
         let mut read = native::DisunityPropertyRead::default();
         let result = unsafe {
-            (self.calls.property)(
+            crate::ffi::graphics_properties::disunity_shader_property_read(
                 self.world,
                 scope,
                 target,
@@ -125,7 +137,7 @@ impl GpuFlush<'_> {
         let (scope, target) = scope.parts();
         let mut enabled = 0_u32;
         let result = unsafe {
-            (self.calls.keyword)(
+            crate::ffi::graphics_properties::disunity_shader_keyword_read(
                 self.world,
                 scope,
                 target,
@@ -142,7 +154,7 @@ impl GpuFlush<'_> {
     pub fn compute_shader(&self, id: u64) -> Result<GpuComputeShader, HostError> {
         let mut info = native::DisunityComputeShaderInfo::default();
         let probe = unsafe {
-            (self.calls.compute_shader)(
+            crate::ffi::compute::disunity_compute_shader_read(
                 self.world,
                 id,
                 &mut info,
@@ -155,7 +167,7 @@ impl GpuFlush<'_> {
             vec![native::DisunityComputeKernel::default(); info.kernel_count as usize];
         let mut text = vec![0_u8; info.text_length as usize];
         let read = unsafe {
-            (self.calls.compute_shader)(
+            crate::ffi::compute::disunity_compute_shader_read(
                 self.world,
                 id,
                 &mut info,
@@ -194,16 +206,17 @@ impl GpuFlush<'_> {
         kernel: u32,
         size: [u32; 3],
     ) -> Result<(), HostError> {
-        let result = unsafe {
-            (self.calls.kernel_size)(self.world, shader, kernel, size[0], size[1], size[2])
-        };
+        let result = crate::ffi::compute::disunity_compute_kernel_size_write(
+            self.world, shader, kernel, size[0], size[1], size[2],
+        );
         self.check(result)
     }
 
     /// A compute buffer's shape and generation.
     pub fn compute_buffer(&self, id: u64) -> Result<GpuComputeBuffer, HostError> {
         let mut info = native::DisunityComputeBufferInfo::default();
-        let read = unsafe { (self.calls.buffer_info)(self.world, id, &mut info) };
+        let read =
+            unsafe { crate::ffi::compute::disunity_compute_buffer_info(self.world, id, &mut info) };
         self.check(read)?;
         Ok(GpuComputeBuffer {
             count: info.count,
@@ -223,8 +236,15 @@ impl GpuFlush<'_> {
     ) -> Result<(), HostError> {
         let count = u32::try_from(bytes.len())
             .map_err(|_| HostError::Managed("a buffer write is at most 4 GiB".into()))?;
-        let result =
-            unsafe { (self.calls.buffer_write)(self.world, id, offset, bytes.as_ptr(), count) };
+        let result = unsafe {
+            crate::ffi::compute::disunity_compute_buffer_write(
+                self.world,
+                id,
+                offset,
+                bytes.as_ptr(),
+                count,
+            )
+        };
         self.check(result)
     }
 
@@ -235,8 +255,14 @@ impl GpuFlush<'_> {
     pub fn write_texture_pixels(&mut self, request: u64, rgba: &[f32]) -> Result<(), HostError> {
         let count = u32::try_from(rgba.len())
             .map_err(|_| HostError::Managed("a pixel read is at most 2^32 floats".into()))?;
-        let result =
-            unsafe { (self.calls.pixels_write)(self.world, request, rgba.as_ptr(), count) };
+        let result = unsafe {
+            crate::ffi::graphics_readback::disunity_render_texture_pixels_write(
+                self.world,
+                request,
+                rgba.as_ptr(),
+                count,
+            )
+        };
         self.check(result)
     }
 }

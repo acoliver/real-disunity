@@ -144,7 +144,6 @@ impl PlayerGpu {
         let snapshot = {
             let _phase = crate::update_timing::Profile::span("presentation_snapshot");
             let _span = worldrunner_scene_viewer::cpu_profile::CpuProfile::span("snapshot");
-            // The host advances the applied serial only after its section cache accepts the take.
             host.graphics_snapshot()?
         };
         let host_work_count = snapshot.work.len();

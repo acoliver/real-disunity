@@ -27,12 +27,20 @@ use super::steps::{Globals, Step};
 /// What a build does with the lists it plans.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ListMode {
-    /// Plans every list and keeps nothing: a check, a probe, a terminal capture, a tap.
+    /// Plans every list and keeps nothing: a terminal capture or a build with taps.
     Off,
+    /// Plans every list and discards the resulting operations after diagnosis.
+    Check,
     /// Plans every list and keeps what planning left.
     Capture,
     /// Replays the lists that replay and plans the rest, keeping what planning them left.
     Replay,
+}
+
+impl ListMode {
+    fn retains_lists(self) -> bool {
+        matches!(self, Self::Capture | Self::Replay)
+    }
 }
 
 /// What the last build kept of one list.
@@ -75,7 +83,7 @@ impl ListBook {
         (operations, uploads): (&[TypedOperation], usize),
         (constants, records): (&[AllocationKey], usize),
     ) {
-        if build.mode == ListMode::Off {
+        if !build.mode.retains_lists() {
             return;
         }
         let mut next: Vec<Option<ListEntry>> = (0..records).map(|_| None).collect();
@@ -144,8 +152,11 @@ impl ListBuild {
         (self.replayed.len(), self.replayed_draws)
     }
 
-    /// Counts what the build replayed and planned, once the build is the one that is used.
+    /// Counts what the finished build replayed and planned, excluding diagnostic checks.
     pub(super) fn count(&self, counters: &Counters) {
+        if self.mode == ListMode::Check {
+            return;
+        }
         counters.lists_built(self.built);
         counters.lists_replayed(self.replayed.len(), self.replayed_draws);
     }
@@ -255,7 +266,7 @@ pub(super) fn build(
         .draws
         .iter()
         .any(|item| matches!(item.instances, Instances::Dots(_)));
-    if svc.lists.mode == ListMode::Off || dots {
+    if !svc.lists.mode.retains_lists() || dots {
         return list_steps::list_step(svc, frame, index, globals, list);
     }
     let scope = Scope::open(svc);
@@ -320,4 +331,58 @@ fn programs_of(svc: &Services<'_>, draws: &Range<usize>) -> Vec<Arc<ProgramEntry
         }
     }
     programs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Counters, ListBuild, ListMode};
+
+    fn lists(mode: ListMode, built: usize, replayed_draws: &[usize]) -> ListBuild {
+        let mut tally = ListBuild::new(mode);
+        tally.built = built;
+        tally.replayed.extend(0..replayed_draws.len());
+        tally.replayed_draws = replayed_draws.iter().sum();
+        tally
+    }
+
+    fn totals(counters: &Counters) -> (u64, u64, u64) {
+        let stats = counters.snapshot();
+        (
+            stats.lists_built,
+            stats.lists_replayed,
+            stats.draws_replayed,
+        )
+    }
+
+    #[test]
+    fn successful_checks_do_not_count_toward_recovery_build() {
+        let counters = Counters::default();
+        lists(ListMode::Replay, 5, &[3, 4]).count(&counters);
+        let before = totals(&counters);
+
+        lists(ListMode::Check, 2, &[]).count(&counters);
+        let after_one = totals(&counters);
+        lists(ListMode::Check, 4, &[]).count(&counters);
+        let after_two = totals(&counters);
+
+        lists(ListMode::Replay, 3, &[5]).count(&counters);
+        let recovered = totals(&counters);
+        lists(ListMode::Off, 2, &[]).count(&counters);
+        let nonretained = totals(&counters);
+
+        assert_eq!(
+            [before, after_one, after_two, recovered, nonretained],
+            [(5, 2, 7), (5, 2, 7), (5, 2, 7), (8, 3, 12), (10, 3, 12)]
+        );
+    }
+
+    #[test]
+    fn successful_capture_retry_counts_rebuilt_lists() {
+        let counters = Counters::default();
+        lists(ListMode::Replay, 3, &[2]).count(&counters);
+
+        // A stale attempt never reaches the tally. The successful retry rebuilds every list.
+        lists(ListMode::Capture, 4, &[]).count(&counters);
+        assert_eq!(totals(&counters), (7, 1, 2));
+    }
 }

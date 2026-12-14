@@ -15,6 +15,11 @@ mod capture_offer;
 #[cfg(feature = "test-support")]
 #[path = "retained_driver/display_capture.rs"]
 pub(crate) mod display_capture;
+#[cfg(feature = "test-support")]
+#[path = "retained_driver/paired_capture.rs"]
+mod paired_capture;
+#[cfg(feature = "test-support")]
+pub use paired_capture::{PairedCaptureEvidence, play_player_windowless_paired_diagnostic};
 #[path = "retained_driver/scene_frame.rs"]
 mod scene_frame;
 #[path = "retained_driver/step.rs"]
@@ -250,19 +255,14 @@ pub fn play_player_windowless_display_diagnostic(
     frame: u64,
     points: [[u32; 2]; 2],
 ) -> Result<(Vec<Capture>, TerminalCapture, DisplayCaptureEvidence), PlayError> {
-    let run = play_player_windowless_inner(
+    let mut run = play_player_windowless_inner(
         prepared,
         window,
         Some(frame),
         Some(WindowlessDiagnostic::Display(points)),
     )?;
-    let terminal = run.terminal.ok_or_else(|| missing_terminal(frame))?;
-    let display = run.display.ok_or_else(|| {
-        PlayError::Invalid(format!(
-            "display diagnostic for frame {frame} was not delivered"
-        ))
-    })?;
-    Ok((run.captures, terminal.terminal, display))
+    let (terminal, display) = run.take_display(frame)?;
+    Ok((run.captures, terminal, display))
 }
 
 /// Runs a windowless play and returns the terminal GPU submission for one selected frame.
@@ -323,12 +323,34 @@ struct WindowlessCaptures {
     terminal: Option<CheckedCapture>,
     #[cfg(feature = "test-support")]
     display: Option<DisplayCaptureEvidence>,
+    #[cfg(feature = "test-support")]
+    paired_device: Option<wgpu::Device>,
+}
+
+#[cfg(feature = "test-support")]
+impl WindowlessCaptures {
+    fn take_display(
+        &mut self,
+        frame: u64,
+    ) -> Result<(TerminalCapture, DisplayCaptureEvidence), PlayError> {
+        let terminal = self
+            .terminal
+            .take()
+            .ok_or_else(|| missing_terminal(frame))?;
+        let display = self.display.take().ok_or_else(|| {
+            PlayError::Invalid(format!(
+                "display diagnostic for frame {frame} was not delivered"
+            ))
+        })?;
+        Ok((terminal.terminal, display))
+    }
 }
 
 #[cfg(feature = "test-support")]
 #[derive(Clone, Copy)]
 enum WindowlessDiagnostic<'a> {
     Display([[u32; 2]; 2]),
+    Paired([[u32; 2]; 2]),
     Producer(&'a AuthoredProducerRequest),
 }
 
@@ -363,7 +385,7 @@ fn play_player_windowless_inner(
     driver.terminal_frame = terminal_frame;
     #[cfg(feature = "test-support")]
     match diagnostic {
-        Some(WindowlessDiagnostic::Display(points)) => {
+        Some(WindowlessDiagnostic::Display(points) | WindowlessDiagnostic::Paired(points)) => {
             driver.display_request = Some(crate::window_script::DisplayRequest {
                 points,
                 extent: window.size,
@@ -383,11 +405,16 @@ fn play_player_windowless_inner(
         .find(|capture| Some(capture.terminal.frame) == terminal_frame);
     #[cfg(feature = "test-support")]
     let display = driver.script.take_display_evidence();
+    #[cfg(feature = "test-support")]
+    let paired_device = matches!(diagnostic, Some(WindowlessDiagnostic::Paired(_)))
+        .then(|| driver.gpu.capture_device());
     finish(driver, ran).map(|captures| WindowlessCaptures {
         captures,
         terminal,
         #[cfg(feature = "test-support")]
         display,
+        #[cfg(feature = "test-support")]
+        paired_device,
     })
 }
 

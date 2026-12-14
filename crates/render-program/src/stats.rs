@@ -54,11 +54,12 @@ pub struct RuntimeStats {
     /// only when a later transfer needs more room than the one held.
     pub transfer_buffers_built: u64,
     /// Offscreen draw lists replayed whole from the previous build: nothing of them was planned,
-    /// packed or finished again.
+    /// packed or finished again. Diagnostic offscreen checks add nothing to this total.
     pub lists_replayed: u64,
-    /// Offscreen draw lists planned from their inputs.
+    /// Offscreen draw lists planned from their inputs in finished build assemblies, excluding
+    /// diagnostic checks.
     pub lists_built: u64,
-    /// Draws inside the lists that replayed.
+    /// Draws inside the lists counted by [`Self::lists_replayed`].
     pub draws_replayed: u64,
 }
 

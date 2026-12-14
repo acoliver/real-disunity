@@ -1,5 +1,5 @@
 //! Producer-owned revisions. The wire encoder does not inspect section content to decide Same.
-use super::{Frame, GraphicsSnapshot, MaterialId, World, WorldError};
+use super::{ComputeBufferId, Frame, GraphicsSnapshot, MaterialId, World, WorldError};
 
 #[derive(Clone, Copy)]
 pub(super) enum Group {
@@ -9,6 +9,8 @@ pub(super) enum Group {
     Materials,
     Textures,
     ComputeShaders,
+    ComputeBuffers,
+    Globals,
     Environment,
     Batches,
     Lists,
@@ -30,6 +32,8 @@ impl SectionRevisions {
             b"MATL" | b"SHDR" => Group::Materials,
             b"RTEX" => Group::Textures,
             b"CSHD" => Group::ComputeShaders,
+            b"CBUF" => Group::ComputeBuffers,
+            b"GLOB" => Group::Globals,
             b"ENVR" => Group::Environment,
             b"BATC" | b"BFLG" | b"BLST" | b"BLYR" | b"BSPL" => Group::Batches,
             b"LIST" => Group::Lists,
@@ -64,6 +68,8 @@ pub(in crate::graphics) struct SnapshotRevisions {
     had_retired: bool,
     had_batches: bool,
     had_lists: bool,
+    idle_global_generation: Option<u64>,
+    idle_compute_buffer_keys: Vec<(ComputeBufferId, u64)>,
     presentation: Vec<(MaterialId, u64)>,
     presentation_shader_revision: u64,
 }
@@ -78,6 +84,8 @@ impl SnapshotRevisions {
             had_retired: false,
             had_batches: false,
             had_lists: false,
+            idle_global_generation: None,
+            idle_compute_buffer_keys: Vec::new(),
             presentation: Vec::new(),
             presentation_shader_revision: 0,
         }
@@ -127,6 +135,9 @@ impl SnapshotRevisions {
         }
         self.had_lists = lists;
         if !frame.work.is_empty() {
+            // Clearing globals can change the replay start without changing its generation.
+            self.changed(Group::Globals);
+            self.changed(Group::ComputeBuffers);
             self.changed(Group::PerTake);
         }
     }
@@ -137,6 +148,38 @@ impl SnapshotRevisions {
 
     pub(super) fn changed(&mut self, group: Group) {
         self.sections.0[group as usize] = self.clock;
+    }
+
+    fn idle_globals(&mut self, snapshot: &GraphicsSnapshot) {
+        if self.mode != TakeMode::Idle {
+            return;
+        }
+        let generation = snapshot.global.as_ref().map(|state| state.generation);
+        if self.idle_global_generation != generation {
+            self.changed(Group::Globals);
+            self.idle_global_generation = generation;
+        }
+    }
+
+    fn idle_compute_buffers(&mut self, snapshot: &GraphicsSnapshot) {
+        if self.mode != TakeMode::Idle {
+            return;
+        }
+        // Presentation selects the final map; buffers can change without a material edit.
+        let keys = snapshot
+            .compute_buffers
+            .iter()
+            .map(|(&id, buffer)| (id, buffer.generation));
+        if self
+            .idle_compute_buffer_keys
+            .iter()
+            .copied()
+            .ne(keys.clone())
+        {
+            self.idle_compute_buffer_keys.clear();
+            self.idle_compute_buffer_keys.extend(keys);
+            self.changed(Group::ComputeBuffers);
+        }
     }
 
     fn presentation(&mut self, mut key: Vec<(MaterialId, u64)>, shader_revision: u64) {
@@ -166,17 +209,18 @@ impl GraphicsSnapshot {
         world: &mut World,
         ids: impl IntoIterator<Item = MaterialId>,
     ) -> Result<RevisionedSnapshot, WorldError> {
-        let mut snapshot = Self::take(world)?;
         let mut key = Vec::new();
-        snapshot.add_materials(world, ids, |id, generation| key.push((id, generation)));
+        let snapshot = Self::take_tracking_materials(world, ids, |id, generation| {
+            key.push((id, generation));
+        })?;
         let shader_revision = world.graphics.shader_revision;
-        world
-            .graphics
-            .snapshot_revisions
-            .presentation(key, shader_revision);
+        let revisions = &mut world.graphics.snapshot_revisions;
+        revisions.presentation(key, shader_revision);
+        revisions.idle_globals(&snapshot);
+        revisions.idle_compute_buffers(&snapshot);
         Ok(RevisionedSnapshot {
             snapshot,
-            revisions: world.graphics.snapshot_revisions.sections,
+            revisions: revisions.sections,
         })
     }
 }

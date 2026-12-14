@@ -8,7 +8,7 @@ using static GraphicsTestSupport;
 /// list the way a host takes it.</summary>
 internal static class CommandBufferExecutionTests
 {
-    [ManagedTest("CommandBufferExecutionTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 134)]
+    [ManagedTest("CommandBufferExecutionTests.Run", Library = LibraryUse.Before, TypedGraphics = true, InFullRun = true, Order = 134)]
     public static void Run()
     {
         DisunityHost.LoadWorld();
@@ -66,9 +66,9 @@ internal static class CommandBufferExecutionTests
         }
     }
 
-    private static string[] Taken() => CommandWireReader.Take();
+    private static string[] Taken() => GraphicsProbe.Take();
 
-    private static string[] TakenOrdered() => CommandWireReader.TakeOrdered();
+    private static string[] TakenOrdered() => GraphicsProbe.TakeOrdered();
 
     private static RenderTexture Target(int size = 16, int depth = 0)
     {

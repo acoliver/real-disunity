@@ -59,7 +59,7 @@ internal static class PipelineRenderTests
         protected override RenderPipeline CreatePipeline() => Pipeline;
     }
 
-    [ManagedTest("PipelineRenderTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 214)]
+    [ManagedTest("PipelineRenderTests.Run", Library = LibraryUse.Before, TypedGraphics = true, InFullRun = true, Order = 214)]
 
     public static void Run()
     {
@@ -198,10 +198,10 @@ internal static class PipelineRenderTests
         var camera = NewCamera(0);
         var target = new RenderTexture(16, 16, 0);
         camera.targetTexture = target;
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         DisunityHost.Step(0.016f);
         camera.Render();
-        var recorded = CommandWireReader.Work(DisunityHost.WorldHandle);
+        var recorded = GraphicsProbe.Work(DisunityHost.WorldHandle);
         Expect.That(recorded.Length == 1 && recorded[0].Tag == 0 && recorded[0].Target == target.WorldId, "without a pipeline Camera.Render records a CameraRender");
         DestroyCameras(camera);
     }
@@ -213,12 +213,12 @@ internal static class PipelineRenderTests
         var target = new RenderTexture(16, 16, 0);
         camera.targetTexture = target;
         var pipeline = Install();
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         pipeline.Calls.Clear();
         camera.Render();
         Expect.Equal(1, pipeline.Calls.Count, "Camera.Render calls Render once");
         Expect.Sequence(new[] { camera }, pipeline.Calls[0], "with only that camera, whatever other cameras exist");
-        Expect.Equal(0, CommandWireReader.Take().Length, "no CameraRender is recorded");
+        Expect.Equal(0, GraphicsProbe.Take().Length, "no CameraRender is recorded");
         other.Render();
         Expect.Sequence(new[] { other }, pipeline.Calls[1], "a camera without a target texture renders through it too");
         Remove();
@@ -234,11 +234,11 @@ internal static class PipelineRenderTests
         asset.Pipeline.Intermediate = intermediate;
         DisunityHost.SetRenderPipeline(asset, null);
         DisunityHost.Step(0.016f);
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         camera.targetTexture = destination;
         camera.Render();
         Expect.That(camera.targetTexture == null, "the pipeline clears targetTexture before executing the buffer");
-        var records = CommandWireReader.Take();
+        var records = GraphicsProbe.Take();
         Expect.Equal(2, records.Length, "one camera setup and one attachment bind");
         Expect.That(records[0].StartsWith("SetupCamera bind=False ", StringComparison.Ordinal)
             && records[0].Contains($"target=Render:{destination.WorldId} ", StringComparison.Ordinal),

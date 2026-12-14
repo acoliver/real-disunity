@@ -222,6 +222,19 @@ impl CpuProfile {
         });
     }
 
+    /// Abandon the active update without delivering it, clearing rows and gap.
+    /// Used when a settings update is refused and no frame was submitted.
+    pub(crate) fn abandon_update() {
+        ACTIVE.with_borrow_mut(|active| {
+            if let Some(records) = active.as_mut()
+                && let Some(updates) = &mut records.updates
+                && updates.gap.take().is_some()
+            {
+                records.clear_rows();
+            }
+        });
+    }
+
     /// Correlate subsequent spans with the supplied update identity.
     pub fn frame(frame: u64) {
         ACTIVE.with_borrow_mut(|active| {

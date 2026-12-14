@@ -17,7 +17,7 @@ use worldrunner_scene_viewer::RetainedUpdate;
 use worldrunner_world_simulation::graphics::RenderTextureId;
 use worldrunner_world_simulation::ui::{
     UiTexture,
-    presentation::{UiDrawKind, UiLayers, UiPresentation},
+    presentation::{UiDraw, UiDrawKind, UiLayers, UiPresentation},
 };
 
 /// The textures the UI's graphics draw, by identity.
@@ -59,6 +59,9 @@ pub(crate) struct PlayerUi {
     gone: BTreeSet<RenderTextureId>,
     #[cfg(test)]
     pub(crate) updates: u64,
+    /// The times the layers were packed and the UI frame built.
+    #[cfg(test)]
+    pub(crate) frames: u64,
 }
 
 impl PlayerUi {
@@ -140,7 +143,7 @@ impl PlayerUi {
         if self
             .prepared
             .as_ref()
-            .is_some_and(|(held, viewport)| *viewport == screen && held == plan)
+            .is_some_and(|(held, viewport)| *viewport == screen && same_preparation(held, plan))
         {
             return;
         }
@@ -148,6 +151,10 @@ impl PlayerUi {
         self.materials.name_too_large(plan, &self.layers, report);
         self.frame = UiFrame::new(plan, &self.layers, screen.size);
         self.prepared = Some((plan.clone(), screen));
+        #[cfg(test)]
+        {
+            self.frames += 1;
+        }
     }
 
     /// Keeps the draws of the render textures `offers` answer for, leaves out the others and
@@ -239,6 +246,55 @@ impl PlayerUi {
             false
         });
     }
+}
+
+/// Whether the frame prepared from `held` also draws `plan`: the same draws with every float
+/// equal bit for bit, so a sign of zero counts, and the same streams and shader names. Glyph
+/// coverage stays out because the frame never bakes its bytes. `update` still compares it, so a
+/// coverage change refreshes the overlay without repacking layers or rebuilding the frame.
+fn same_preparation(held: &UiPresentation, plan: &UiPresentation) -> bool {
+    held.draws.len() == plan.draws.len()
+        && held
+            .draws
+            .iter()
+            .zip(&plan.draws)
+            .all(|(old, new)| old == new && float_bits(old).eq(float_bits(new)))
+        && held.streams == plan.streams
+        && held.shaders == plan.shaders
+}
+
+/// The bit patterns of every float of `draw`.
+fn float_bits(draw: &UiDraw) -> impl Iterator<Item = u32> + '_ {
+    let blur = match draw.kind {
+        UiDrawKind::BackBuffer(blur) => Some([blur.radius_px, blur.scale.x, blur.scale.y]),
+        _ => None,
+    };
+    let distance = draw.distance_field.map(|style| {
+        let [r, g, b, a] = style.effect_color;
+        [style.spread_px, style.radius_px, r, g, b, a]
+    });
+    draw.corners
+        .iter()
+        .flatten()
+        .chain(&draw.uv_rect)
+        .chain(&draw.color)
+        .chain([&draw.desaturation, &draw.gamma])
+        .chain(
+            draw.extra_uv
+                .iter()
+                .flat_map(|extra| extra.uv0_zw.iter().chain(&extra.uv1)),
+        )
+        .chain(draw.triangle_uv.iter().flatten().flatten())
+        .chain(draw.corner_colors.iter().flatten().flatten())
+        .chain(
+            draw.canvas_camera
+                .iter()
+                .map(|owner| &owner.world_per_pixel),
+        )
+        .copied()
+        .chain(blur.into_iter().flatten())
+        .chain(distance.into_iter().flatten())
+        .map(f32::to_bits)
 }
 
 fn clip_camera_draws(plan: &mut UiPresentation, screen: Screen) {

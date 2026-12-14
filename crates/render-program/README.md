@@ -689,6 +689,9 @@ The packing counters count newly packed uniform blocks, and the prototype counte
 
 The `RuntimeStats` counters `lists_built`, `lists_replayed` and `draws_replayed` tally the attempt that finishes offscreen build assembly, even when no `BuildMetrics` accumulator is supplied.
 `lists_built` includes lists planned for tapped and terminal builds, including builds that observe a selected producer.
+An unchanged shared draw list skips the comparison of its own draw values.
+Replay still checks external dependencies once per distinct renderer, slot and material override in the list, including mesh and texture revisions.
+Separately allocated lists compare the ordered draws and their property values before using those dependency checks.
 When replay is stale, only the successful retry contributes to these list counters.
 Diagnostic `check` and `check_measured` calls leave all three totals unchanged.
 

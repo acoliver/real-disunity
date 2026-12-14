@@ -76,3 +76,9 @@ The application already knows where its dependencies, diagnostic boundaries and 
 [Filament FrameGraph](https://google.github.io/filament/notes/framegraph.html) uses declared reads and writes to compile a graph and manage resource lifetimes. These contracts use explicit resource access without implementing a graph compiler. [Bevy's per-view post-processing example](https://github.com/bevyengine/bevy/blob/v0.17.2/examples/shader_advanced/custom_post_processing.rs) separates graph ordering from view-owned targets and bindings; its resource queries do not provide the same exhaustive access validation.
 
 The raster-only entry point retains its existing contract. [Typed operations](typed-operations.md) extend the same registry and validator to mixed raster, fullscreen, compute, upload, copy and readback lists, including checked buffer bindings and dynamic offsets. Sampler registration, pipeline registration and submission ownership remain separate work. Supplied cascade matrices are supported; generic caster collection remains deferred.
+
+## Inspecting operation dependencies
+
+Call `CompiledOperations::dependency_graph()` before retirement. The order edges link consecutive operations, including a final synthetic consumer for detached reads if present. DOT output draws those edges dashed. Solid edges name the hazard and physical allocation ID and generation. A read/write access can participate in more than one hazard.
+
+The graph compares all earlier overlapping uses of each key, including transitive conflicts across intervening writes. Buffer ranges are half-open. Texture ranges use the same mip, layer and aspect overlap rules as validation. Repeated conflicts of one kind on one key between the same operations collapse into one edge. This can cost quadratic time on heavily shared keys. Use it for inspection, never as a liveness proof or permission to reorder work.

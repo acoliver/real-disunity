@@ -4,6 +4,12 @@
 
 Each operation has a semantic `RasterId`, consisting of a `StageId` and authored occurrence. IDs must be unique within the list. `CompiledOperations::encode` accepts an optional `PassTimer`; results use `PassId::Operation` with that identity. Render and compute timestamps use pass boundaries. Copies and uploads use empty compute passes around the transfer when timing is enabled, avoiding a requirement for encoder timestamp support. Existing stock stage identities and stock execution remain unchanged.
 
+## Unused outputs
+
+`CompiledOperations::unused_outputs` walks the packet backward from detached consumers. It reports an operation only when all writes are frame-local, unleased and unobserved. Pass keys for any local targets visible to other packets, callbacks, captures or presentation. A later complete overwrite can hide a result. Partial coverage and storage writes leave possible consumers live. Even a candidate still counts as a reader of its own inputs.
+
+Readbacks remain observable and a raw raster callback suppresses the whole report. The diagnostic does not model every shader side effect or timing boundary. It never skips an operation. Inspect each reported ID before changing the authored schedule.
+
 ## Buffer identity and checked bindings
 
 `import_buffer`, `replace_buffer` and `buffer_view` give buffers the same physical identity, generation, lifetime and logical-version rules as textures. A clone cannot acquire another identity in the same registry. Replacement invalidates old ranges and removes initialized contents. Read-only imports reject writes and replacement. Buffer uses declare byte intervals, access, usage and prior versions. Overlapping writable intervals in one operation fail, while disjoint intervals may be used independently only when their whole-buffer GPU usages are compatible. Writable storage cannot share a pass with uniform, read-only storage, vertex or index usage of the same allocation, even at disjoint offsets. Multiple disjoint writable-storage bindings remain legal. Copies within one backing buffer are rejected because WebGPU forbids them, even when the intervals are disjoint.
@@ -39,3 +45,9 @@ Play's test-support `play_player_windowless_authored_producer` selects one zero-
 The observation uses the verified ordinary-to-admitted map to prove a nonempty indexed draw with a nonzero slot write mask and a checked `Store` of one single-sample color cell. It reports the allocation ID and generation, mip, layer, aspect and build-local version. The first later event is an ordinary indexed copy that reads the entire cell at that exact version, or a write that overlaps the physical cell. An overlapping write counts through a different allocation key on the same native texture, including when it discards the result. A write wins if the same operation also has an exact copy source. The event has its own typed ID and both operation positions. Inserted diagnostics, detached reads and terminal staging are excluded.
 
 Existing build, admission, receipt and missing-image errors take precedence. Play releases the diagnostic with the original image and enqueue ticket. Adaptation refusal, producer refusal, `MissingObservation` and `UnsettledObservation` preserve the original capture. Enqueue does not establish GPU completion, mapping, or pixel contents. The focused CPU tests cover adaptation, value-only resolution and release using a mock receipt. The checked GPU projection is a separate admission step.
+
+## Allocation intervals
+
+Before retiring a packet, call `packet.resource_intervals(&registry)?`. The report groups all versions and subranges of a physical key. Each interval includes both endpoints. Index zero is the first operation and index `packet.operations().len()` represents all trailing reads. The registry supplies lifetimes and rejects stale views. The peak counts spans in this packet, independent of allocation size and residency outside the packet.
+
+`disjoint_locals()` enumerates nonoverlapping pairs of frame-local textures or buffers on demand. Treat them as candidates only. Check descriptor compatibility, initial contents, uses outside the packet and in-flight owners before sharing storage. No analysis runs during normal encoding.

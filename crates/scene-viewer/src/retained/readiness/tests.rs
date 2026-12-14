@@ -111,3 +111,78 @@ fn zero_preparation_limit_is_rejected() {
 }
 
 mod scene_replacement;
+
+#[test]
+fn budget_refusal_drops_the_settings_suffix_and_allows_a_fresh_publication() {
+    use crate::{
+        FirstPresentedDrawableFailure, FirstPresentedDrawableOutcome, RetainedCaptureOutcome,
+    };
+    use worldrunner_render_gpu::configuration::{
+        AllocationBudget, AllocationBudgetPolicy, ConfigurationError,
+    };
+    use worldrunner_render_plan::SceneSsr;
+
+    for rebuild in [false, true] {
+        let mut host = host(6);
+        let scene = host.scene().clone();
+        let object = host.object(ObjectId(0)).unwrap();
+        let effects = scene
+            .effects()
+            .unwrap()
+            .clone()
+            .with_ssr(SceneSsr {
+                enabled: rebuild,
+                ..Default::default()
+            })
+            .unwrap();
+        host.apply(camera()).unwrap();
+        host.apply(RetainedUpdate::Settings(Box::new(effects)))
+            .unwrap();
+        host.apply(RetainedUpdate::Remove(ObjectId(0))).unwrap();
+        host.publish_front();
+        assert_eq!(host.readiness.queue[0].scene.is_some(), rebuild);
+        let id = host.request_capture(3).unwrap();
+        host.request_first_presented_drawable(2).unwrap();
+        let refused = AllocationBudgetPolicy::Fixed(AllocationBudget(268_615_936))
+            .resolve(269_247_480)
+            .unwrap_err();
+        let error = ViewerError::Configuration(refused);
+        assert!(host.reject_settings(&error));
+        assert!(matches!(
+            error,
+            ViewerError::Configuration(ConfigurationError::Budget {
+                required: 269_247_480,
+                budget: 268_615_936
+            })
+        ));
+        assert_eq!(host.readiness.refused_settings, Some(2));
+        assert_eq!(host.preparations_in_flight(), 0);
+        assert_eq!(host.ready_generation(), 1);
+        assert_eq!(host.scene(), &scene);
+        assert_eq!(host.object(ObjectId(0)), Some(object));
+        assert_eq!(
+            host.captures.take_event(),
+            Some(RetainedEvent::Capture {
+                id,
+                generation: 3,
+                outcome: RetainedCaptureOutcome::Cancelled,
+            })
+        );
+        assert!(host.captures.take_event().is_none());
+        assert_eq!(
+            host.first_drawable_events.pop_front(),
+            Some(RetainedEvent::FirstPresentedDrawable {
+                generation: 2,
+                outcome: FirstPresentedDrawableOutcome::Failed(
+                    FirstPresentedDrawableFailure::Superseded
+                ),
+            })
+        );
+        assert!(host.request_capture(3).is_err());
+        host.apply(RetainedUpdate::Remove(ObjectId(0))).unwrap();
+        assert!(!host.reject_settings(&error));
+        host.publish_front();
+        assert_eq!(host.ready_generation(), 4);
+        assert_eq!(host.object(ObjectId(0)), None);
+    }
+}

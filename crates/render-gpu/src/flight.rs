@@ -267,6 +267,19 @@ impl FrameAdmission {
             .map(|pending| pending.ticket.clone())
     }
 
+    /// The first incomplete submission in submission order, chosen in one pass under the queue
+    /// lock without retiring, waiting or polling. A ticket that completes after the choice still
+    /// reads as complete; a later one is never hidden behind it.
+    pub fn oldest_incomplete(&self) -> Option<CompletionTicket> {
+        self.state
+            .lock()
+            .unwrap()
+            .pending
+            .iter()
+            .find(|pending| !pending.ticket.is_complete())
+            .map(|pending| pending.ticket.clone())
+    }
+
     /// Whether `try_acquire` would admit a frame now, after retiring completed submissions.
     pub fn has_free_slot(&self) -> bool {
         self.retire();
@@ -366,6 +379,38 @@ mod tests {
         b.wait(&device).unwrap();
         done_b.recv().unwrap().store(true, Ordering::Release);
         drop(third);
+        assert!(flight.is_idle());
+    }
+
+    #[test]
+    fn the_prior_submission_is_the_first_incomplete_ticket_in_one_selection() {
+        let (device, queue) = crate::test_support::fresh_device();
+        let authority = crate::submission::SubmissionAuthority::new(queue.clone());
+        let flight = FrameAdmission::new(2).unwrap();
+        let mut tickets = Vec::new();
+        for _ in 0..2 {
+            let mut admission = flight.try_acquire().unwrap();
+            let prepared = authority.prepare(&device, |_, _| Ok::<_, ()>(())).unwrap();
+            let submitted = prepared.enqueue(None, None).unwrap();
+            let completed = Arc::<AtomicBool>::default();
+            let ticket = flight.track(&mut admission, submitted, Arc::clone(&completed));
+            tickets.push((ticket, completed));
+        }
+        let [(a, done_a), (b, done_b)] = <[_; 2]>::try_from(tickets).ok().unwrap();
+        let selected = |flight: &FrameAdmission| flight.oldest_incomplete().map(|t| t.completed);
+        assert!(Arc::ptr_eq(&selected(&flight).unwrap(), &done_a));
+
+        // A completes after `oldest` retired the queue but before its status is read: the
+        // two-step selection reports nothing pending although B still is.
+        let front = flight.oldest();
+        done_a.store(true, Ordering::Release);
+        assert!(front.is_some_and(|ticket| ticket.is_complete()));
+        assert!(Arc::ptr_eq(&selected(&flight).unwrap(), &done_b));
+
+        done_b.store(true, Ordering::Release);
+        assert!(selected(&flight).is_none());
+        a.wait(&device).unwrap();
+        b.wait(&device).unwrap();
         assert!(flight.is_idle());
     }
 }

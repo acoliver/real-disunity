@@ -18,6 +18,9 @@ pub(crate) mod display_capture;
 #[cfg(feature = "test-support")]
 #[path = "retained_driver/paired_capture.rs"]
 mod paired_capture;
+#[cfg(test)]
+#[path = "viewer_budget_tests.rs"]
+mod viewer_budget_tests;
 #[cfg(feature = "test-support")]
 pub use paired_capture::{PairedCaptureEvidence, play_player_windowless_paired_diagnostic};
 #[path = "retained_driver/scene_frame.rs"]
@@ -447,6 +450,19 @@ fn run_windowless(
     Ok(())
 }
 
+/// Formats a viewer configuration error, naming the actual limit and required bytes on a budget
+/// refusal.
+fn viewer_budget_error(what: &str, error: ViewerError) -> PlayError {
+    match error {
+        ViewerError::Configuration(
+            worldrunner_render_gpu::configuration::ConfigurationError::Budget { required, budget },
+        ) => PlayError::Invalid(format!(
+            "{what}: the viewer's budget is {budget} bytes and the scene requires {required}"
+        )),
+        other => PlayError::Invalid(other.to_string()),
+    }
+}
+
 /// Reports what the run did, then gives its captures or the reason it failed.
 fn finish(
     mut driver: PlayerRetainedDriver,
@@ -745,7 +761,11 @@ impl PlayerRetainedDriver {
     }
 
     fn resize_screen(&mut self, size: [u32; 2]) {
-        self.size = size.map(|side| side.max(1));
+        let size = size.map(|side| side.max(1));
+        if self.size != size {
+            self.lighting.allocation_changed();
+        }
+        self.size = size;
         self.gpu.set_screen(Some(self.size));
     }
 
@@ -836,7 +856,7 @@ impl PlayerRetainedDriver {
         {
             viewer
                 .apply(RetainedUpdate::Settings(Box::new(effects)))
-                .map_err(|error| PlayError::Invalid(error.to_string()))?;
+                .map_err(|error| viewer_budget_error("the lighting update", error))?;
         }
         Ok(())
     }
@@ -930,6 +950,10 @@ impl RetainedDriver for PlayerRetainedDriver {
             RetainedEvent::Presented { .. } | RetainedEvent::RenderedOffscreen { .. }
         ) {
             CpuProfile::complete_update();
+        }
+        if let Some(message) = self.lighting.refusal(event) {
+            self.accepted_base = None;
+            eprintln!("{message}");
         }
         if let RetainedEvent::Input(input) = event {
             self.navigation.accept(input, self.size);

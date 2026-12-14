@@ -678,6 +678,9 @@ This does not change how the admitted frame retains resources through submission
 Neither consumer needs the adapter feature in production.
 `ids`, `layers` and `sampler` (mesh, texture and shader ids, property layers and sampler states) are neutral too.
 
+For a standalone target diagnostic, call `OffscreenOperations::diagnostic_external_keys` before admission to include the staging buffers that the host reads after submission.
+An export or terminal capture makes that list incomplete. In that case the method returns `None` and the caller must withhold the unused-output count.
+
 A build makes the texture view of a range, version and view dimension of an allocation once and gives every later draw that binds it a clone (`OffscreenOperations::view_counts` counts the views made and the views reused).
 The cache belongs to the build's tracker and goes with it, and its key holds the allocation's generation, so a view never outlives the allocation or survives a replacement of its storage; a write of a texture takes a new version, so draws after the write get a view of their own.
 `OffscreenOperations::planned_draws` is the number of draws the build held planned, and `OffscreenFrame::planned_draw_bound` is the most a record plans, which a host uses to build a frame in parts of a bounded number of draws.

@@ -517,11 +517,16 @@ pub(super) fn configure_effects(
         Resident::Shadowed(scene) => scene.reconfigure_effects(effects, replace_scheduler)?,
         Resident::Plain(plain) => {
             plain.gpu.validate_ssr_settings(effects.ssr())?;
+            plain.gpu.validate_contours(effects.contours())?;
             replace_scheduler()?;
             plain
                 .gpu
                 .set_ssr_settings(effects.ssr().copied())
                 .expect("validated reflection settings");
+            plain
+                .gpu
+                .set_contours(effects.contours().clone())
+                .expect("validated contour styles");
             plain
                 .gpu
                 .set_post_settings(effects)
@@ -547,6 +552,7 @@ pub(super) fn preflight_effects(
     settings.ssao = effects.ssao().copied();
     settings.ssr = effects.ssr().copied();
     settings.mesh_alpha = effects.mesh_alpha();
+    settings.contour_ids = crate::presentation::reserves_contour_ids(Some(effects));
     settings.depth_fitting = effects.depth_fitting().copied();
     settings.water = effects.water_bodies().to_vec();
     settings.exposure = f64::from(effects.grading().exposure_micro) / 1_000_000.0;

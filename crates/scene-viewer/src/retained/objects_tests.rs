@@ -1,7 +1,10 @@
 use super::*;
 use crate::RetainedUpdate;
 use std::time::Duration;
-use worldrunner_render_plan::{MaterialHandle, MeshHandle, SceneObject, SceneTransform};
+use worldrunner_render_plan::{
+    MaterialHandle, MeshHandle, SceneContourStyle, SceneContours, SceneEffects, SceneObject,
+    SceneTransform,
+};
 
 fn host() -> RetainedHost {
     RetainedHost::with_preparation_limit(
@@ -274,4 +277,97 @@ fn refusing_blended_resources_leaves_stale_objects_unmaterialized() {
     assert_eq!(host.accepted_generation(), before.3);
     assert_eq!(host.ready_generation(), before.4);
     assert_eq!(host.preparations_in_flight(), before.5);
+}
+
+fn styled(host: &RetainedHost, defined: &[u8]) -> Box<SceneEffects> {
+    let mut styles = vec![None; 256];
+    for &id in defined {
+        styles[usize::from(id)] = Some(SceneContourStyle::default());
+    }
+    Box::new(
+        host.scene()
+            .effects()
+            .unwrap()
+            .clone()
+            .with_contours(SceneContours::new([1920, 1080], styles).unwrap())
+            .unwrap(),
+    )
+}
+
+fn member_edits(id: u8) -> [RetainedUpdate; 3] {
+    let member = object_at(1).with_contour_id(id);
+    [
+        RetainedUpdate::Add {
+            id: ObjectId(5),
+            object: member,
+        },
+        RetainedUpdate::Replace {
+            id: ObjectId(0),
+            object: member,
+        },
+        RetainedUpdate::Objects(vec![SceneObjectEdit::Add {
+            id: ObjectId(5),
+            object: member,
+        }]),
+    ]
+}
+
+fn accepted(host: &RetainedHost) -> (Vec<(ObjectId, SceneObject)>, u64, usize, bool) {
+    (
+        host.objects().collect(),
+        host.accepted_generation(),
+        host.preparations_in_flight(),
+        host.objects_stale,
+    )
+}
+
+#[test]
+fn contour_member_edits_require_an_accepted_style() {
+    let mut host = host();
+    let before = accepted(&host);
+    for edit in member_edits(1) {
+        assert!(host.apply(edit).is_err());
+        assert_eq!(accepted(&host), before);
+    }
+
+    host.apply(RetainedUpdate::Settings(styled(&host, &[1])))
+        .unwrap();
+    for edit in member_edits(2) {
+        assert!(host.apply(edit).is_err());
+    }
+    assert_eq!(host.accepted_generation(), before.1 + 1);
+    for edit in member_edits(1) {
+        let mut accepting = host_with_styles();
+        accepting.apply(edit).unwrap();
+        assert_eq!(accepting.preparations_in_flight(), 2);
+    }
+
+    host.apply(RetainedUpdate::Replace {
+        id: ObjectId(0),
+        object: object_at(1).with_contour_id(1),
+    })
+    .unwrap();
+    let live = accepted(&host);
+    let effects = host.scene().effects().cloned();
+    assert!(
+        host.apply(RetainedUpdate::Settings(styled(&host, &[])))
+            .is_err()
+    );
+    assert_eq!(accepted(&host), live);
+    assert_eq!(host.scene().effects().cloned(), effects);
+
+    host.apply(RetainedUpdate::Replace {
+        id: ObjectId(0),
+        object: object_at(1),
+    })
+    .unwrap();
+    host.apply(RetainedUpdate::Settings(styled(&host, &[])))
+        .unwrap();
+}
+
+fn host_with_styles() -> RetainedHost {
+    let mut host = host();
+    host.apply(RetainedUpdate::Settings(styled(&host, &[1])))
+        .unwrap();
+    host
 }

@@ -71,6 +71,7 @@ fn configure_hdr(
         .unwrap_or_default();
     settings.ssao = effects.and_then(|effects| effects.ssao()).copied();
     settings.mesh_alpha = effects.is_some_and(worldrunner_render_plan::SceneEffects::mesh_alpha);
+    settings.contour_ids = super::reserves_contour_ids(effects);
     settings.ssr = effects.and_then(|effects| effects.ssr()).copied();
     settings.depth_fitting = effects.and_then(|effects| effects.depth_fitting()).copied();
     settings.water = effects.map_or_else(Vec::new, |effects| effects.water_bodies().to_vec());

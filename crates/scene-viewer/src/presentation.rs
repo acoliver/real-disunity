@@ -30,6 +30,8 @@ pub(crate) mod fixtures;
 use crate::ViewerError;
 pub(crate) mod planning;
 mod setup;
+#[cfg(test)]
+mod setup_tests;
 
 #[cfg(test)]
 use worldrunner_render_gpu::configuration::AllocationBudget;
@@ -55,6 +57,14 @@ pub(crate) fn receiver_reservation(
         Some(settings) if settings.normal_bias_meters == 0.0 => ReceiverGradientReservation::Front,
         Some(_) => ReceiverGradientReservation::Opposing,
     }
+}
+
+/// Whether the style table defines any contour, which reserves ID targets for every frame slot.
+/// Reservation depends on the table alone; membership decides whether the passes run.
+pub(crate) fn reserves_contour_ids(
+    effects: Option<&worldrunner_render_plan::SceneEffects>,
+) -> bool {
+    effects.is_some_and(|effects| effects.contours().styles().iter().any(Option::is_some))
 }
 
 impl PresentationPolicy {

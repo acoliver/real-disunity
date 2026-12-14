@@ -18,11 +18,9 @@ pub(crate) fn fixture_turn() -> std::sync::MutexGuard<'static, ()> {
 }
 
 /// The configuration that boots the portable fixture's managed assembly. The first call in a test
-/// process builds the fixture and resolves its native library. Later calls return the same files and build
-/// nothing. The CLR lives as long as the process and keeps calling the FFI image it loaded first,
-/// while a cargo build replaces the library file even when nothing compiles (on macOS a new
-/// inode), so a host booted after a second build would load a second image whose store holds none
-/// of the worlds the managed side made. Take [`fixture_turn`] first.
+/// process builds the fixture. Later calls return the same files and build nothing. The engine
+/// image is this test executable itself, so every host booted in the process shares one store
+/// with the CLR. Take [`fixture_turn`] first.
 pub(crate) fn fixture_config() -> ManagedHostConfig {
     static CONFIG: OnceLock<ManagedHostConfig> = OnceLock::new();
     CONFIG.get_or_init(build_fixture).clone()
@@ -30,8 +28,6 @@ pub(crate) fn fixture_config() -> ManagedHostConfig {
 
 fn build_fixture() -> ManagedHostConfig {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let ffi_library = std::env::var_os("DISUNITY_FFI_LIBRARY")
-        .map_or_else(|| build_fixture_library(&root), PathBuf::from);
     let project = root.join("csharp/PortableFixture/PortableFixture.csproj");
     let status = Command::new("dotnet")
         .args(["build", "-warnaserror"])
@@ -41,34 +37,10 @@ fn build_fixture() -> ManagedHostConfig {
     assert!(status.success());
     let managed = root.join("csharp/PortableFixture/bin/Debug/net8.0");
     ManagedHostConfig {
-        ffi_library,
         runtime_config: managed.join("PortableFixture.runtimeconfig.json"),
         assembly: managed.join("PortableFixture.dll"),
         bridge_type: "PortableFixture.NativeBridge, PortableFixture".into(),
     }
-}
-
-fn build_fixture_library(root: &std::path::Path) -> PathBuf {
-    let status = Command::new(env!("CARGO"))
-        .args([
-            "build",
-            "--locked",
-            "-p",
-            "worldrunner-disunity-ffi",
-            "--features",
-            "worldrunner-world-simulation/verify-mesh-extraction",
-        ])
-        .current_dir(root)
-        .status()
-        .unwrap();
-    assert!(status.success());
-    let target =
-        std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
-    root.join(target).join("debug").join(format!(
-        "{}worldrunner_disunity_ffi{}",
-        std::env::consts::DLL_PREFIX,
-        std::env::consts::DLL_SUFFIX,
-    ))
 }
 
 /// A host booted on the portable fixture's managed assembly, with no slice loaded. Take

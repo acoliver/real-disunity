@@ -257,10 +257,16 @@ def compare_pairs(pristine_plain: list[dict], pristine_delayed: list[dict],
 
 def _player_environment(binary: Path, libraries: Path, stage: Path, arm: Path, fixed: bool, delay: int,
                         dotnet: Path, *, sdk_home: Path) -> dict[str, str]:
+    # Only the pinned wall-clock baseline predates the single-image player.
+    if fixed and binary.resolve().parent != libraries.resolve():
+        raise ValueError("plugin libraries must be beside the candidate player")
     ffi = libraries / "libworldrunner_disunity_ffi.so"
     audio = libraries / "libworldrunner_silent_wwise.so"
     icd = Path("/usr/share/vulkan/icd.d/lvp_icd.json")
-    for required in (binary, ffi, audio, dotnet, icd, stage / "globalgamemanagers", stage / "level0"):
+    inputs = [binary, audio, dotnet, icd, stage / "globalgamemanagers", stage / "level0"]
+    if not fixed:
+        inputs.append(ffi)
+    for required in inputs:
         if not required.is_file() or not os.access(required, os.R_OK):
             raise FileNotFoundError(f"missing pinned replay input: {required}")
     home = arm / "home"
@@ -273,7 +279,7 @@ def _player_environment(binary: Path, libraries: Path, stage: Path, arm: Path, f
            if key in ("LANG", "LOGNAME", "USER") or key.startswith("LC_")}
     env.update(
         HOME=str(home), PATH=f"{dotnet.parent}:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
-        CARGO="/bin/false", CARGO_TARGET_DIR=str(target), DISUNITY_FFI_LIBRARY=str(ffi),
+        CARGO="/bin/false", CARGO_TARGET_DIR=str(target),
         DOTNET_ROOT=str(dotnet.parent), DOTNET_HOST_PATH=str(dotnet), DOTNET_CLI_HOME=str(sdk_home),
         DOTNET_CLI_TELEMETRY_OPTOUT="1", DOTNET_NOLOGO="1", DOTNET_PerfMapEnabled="0",
         VK_DRIVER_FILES=str(icd),
@@ -281,6 +287,8 @@ def _player_environment(binary: Path, libraries: Path, stage: Path, arm: Path, f
         DOTNET_CLI_USE_MSBUILD_SERVER="0", MSBUILDDISABLENODEREUSE="1", UseSharedCompilation="false",
         FIXED_REPLAY_EXPECT_FIXED="1" if fixed else "0", FIXED_REPLAY_DELAY_MS=str(delay),
     )
+    if not fixed:
+        env["DISUNITY_FFI_LIBRARY"] = str(ffi)
     env.update(_offline_restore(sdk_home))
     return env
 

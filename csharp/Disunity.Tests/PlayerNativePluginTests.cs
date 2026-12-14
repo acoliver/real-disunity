@@ -37,7 +37,7 @@ internal static class PlayerNativePluginTests
 
     public static void RunImport()
     {
-        var substitutes = DisunityHost.NativeLibraryDirectory ?? throw new InvalidOperationException("the engine library is configured");
+        var substitutes = GraphicsTestHost.NativeArtifactDirectory ?? DisunityHost.NativeLibraryDirectory ?? throw new InvalidOperationException("the engine library is configured");
         var data = Directory.CreateTempSubdirectory("player-data");
         try
         {

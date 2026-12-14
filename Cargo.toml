@@ -26,7 +26,6 @@ sha2 = "0.10.9"
 tempfile = "3.27.0"
 thiserror = "2.0.17"
 libc = "0.2"
-libloading = "0.8"
 netcorehost = { version = "0.22", default-features = false, features = ["net8_0"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.22", features = ["env-filter", "fmt"] }

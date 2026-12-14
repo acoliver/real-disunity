@@ -7,7 +7,7 @@ using UnityEngine.Rendering;
 /// culling result in the world's offscreen list and returns a handle to it.</summary>
 internal static class CullingTests
 {
-    [ManagedTest("CullingTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 219)]
+    [ManagedTest("CullingTests.Run", Library = LibraryUse.Before, TypedGraphics = true, InFullRun = true, Order = 219)]
     public static void Run()
     {
         DisunityHost.LoadWorld();
@@ -140,7 +140,7 @@ internal static class CullingTests
         first.cullingMask = 0x105;
         first.TryGetCullingParameters(out var one);
         second.TryGetCullingParameters(out var two);
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         var context = default(ScriptableRenderContext);
         var a = context.Cull(ref one);
         var b = context.Cull(ref one);
@@ -149,9 +149,9 @@ internal static class CullingTests
         Expect.That(default(CullingResults) != a, "a handle is not the empty result");
         Expect.Equal(0, a.visibleLights.Length, "a world with no lights has no visible lights");
         Expect.Equal(0, a.visibleReflectionProbes.Length, "and no probes");
-        Expect.Equal(0, CommandWireReader.Take().Length, "nothing reaches the world before Submit");
+        Expect.Equal(0, GraphicsProbe.Take().Length, "nothing reaches the world before Submit");
         context.Submit();
-        var taken = CommandWireReader.Take();
+        var taken = GraphicsProbe.Take();
         Expect.Equal(3, taken.Length, "three culling results in call order");
         Expect.That(taken.All(t => t.StartsWith("Cull id=", StringComparison.Ordinal)), $"culling results: {string.Join("|", taken)}");
         var expected = GeometryUtility.CalculateFrustumPlanes(first);

@@ -4,11 +4,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{DisunityAdvance, DisunityHost, HostError, gpu_flush::symbol, native::DisunityResult};
+use crate::{DisunityAdvance, DisunityHost, HostError};
 
 thread_local! {
     static UPDATE: RefCell<Option<UpdateProfile>> = const { RefCell::new(None) };
-    static DECODES: RefCell<Vec<(u64, Duration)>> = const { RefCell::new(Vec::new()) };
 }
 
 struct UpdateProfile {
@@ -86,10 +85,6 @@ impl AdvanceTimings {
     }
 }
 
-pub(crate) fn record_decode(frame: u64, duration: Duration) {
-    DECODES.with_borrow_mut(|rows| rows.push((frame, duration)));
-}
-
 impl DisunityHost {
     /// Starts on the host thread before that update's timed advance.
     pub fn begin_update_timings(&self, frame: u64) {
@@ -116,18 +111,16 @@ impl DisunityHost {
         {
             timings.emit(frame);
         }
-        DECODES.with_borrow_mut(|rows| {
-            for (frame, duration) in rows.drain(..) {
-                eprintln!(
-                    "[native-phase] f{frame} snapshot_decode ns={}",
-                    duration.as_nanos()
-                );
-            }
-        });
+        self.report_graphics_profile()
+    }
+
+    /// Emits the native profiling records buffered since the last report: the snapshot take of the
+    /// frame just shown, which happens after the update's own report, and the presentation work
+    /// around it. Called once the frame is done, so the last frame of a run is reported too and
+    /// the output is outside the update's timed spans.
+    pub fn report_graphics_profile(&self) -> Result<(), HostError> {
         let world = self.world.ok_or(HostError::NoWorld)?;
-        let report: unsafe extern "C" fn(u64) -> DisunityResult =
-            symbol(&self._library, b"disunity_profile_graphics_report\0")?;
-        let result = unsafe { report(world) };
+        let result = crate::ffi::graphics_snapshot::disunity_profile_graphics_report(world);
         if result.code == 0 {
             Ok(())
         } else {
@@ -154,7 +147,7 @@ impl DisunityHost {
         let mut profile = AdvanceTimings::current();
         let mut work = DisunityAdvance::default();
         let mut result = profile.run(Phase::Scheduler, || unsafe {
-            (self.advance)(world, numerator, denominator, &mut work)
+            crate::ffi::scheduling::disunity_world_advance(world, numerator, denominator, &mut work)
         });
         let mut failure = None;
         while result.code == 0 && work.kind == 1 {
@@ -169,15 +162,15 @@ impl DisunityHost {
             if failure.is_none() && code != 0 {
                 failure = Some(message.clone());
             }
-            result = profile.run(Phase::Check, || unsafe {
-                (self.callback_check)(world, work.ticket)
+            result = profile.run(Phase::Check, || {
+                crate::ffi::scheduling::disunity_callback_check(world, work.ticket)
             });
             if result.code != 0 {
                 break;
             }
             let length = u32::try_from(message.len()).map_err(|_| HostError::Abi(2))?;
             result = profile.run(Phase::Resume, || unsafe {
-                (self.resume)(
+                crate::ffi::scheduling::disunity_world_resume(
                     world,
                     work.ticket,
                     u32::from(code != 0),

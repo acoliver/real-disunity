@@ -9,6 +9,10 @@ impl<T> SharedSection<T> {
     pub(super) fn new(value: T) -> Self {
         Self(Arc::new(value))
     }
+    /// Whether another snapshot or cache holds this section, so an edit would copy it.
+    pub(super) fn is_shared(&self) -> bool {
+        Arc::strong_count(&self.0) > 1
+    }
     /// Whether both snapshots share this decoded section.
     pub fn ptr_eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)

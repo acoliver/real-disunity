@@ -273,6 +273,7 @@ impl World {
         if changed {
             self.note_managed_change(object, crate::managed_revisions::ReadKind::Enabled);
             self.note_presentation_change(crate::presentation_revisions::ENABLED);
+            self.graphics.note_unattributed_layout();
         }
         self.refresh_lifecycle(&[object], mutation);
         Ok(mutation)

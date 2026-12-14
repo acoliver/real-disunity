@@ -11,7 +11,7 @@ using UnityEngine.Rendering;
 /// spelled in the order the world holds them, not derived with the engine's own conversion.</summary>
 internal static unsafe class CommandBufferMeshArrayTests
 {
-    [ManagedTest("CommandBufferMeshArrayTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 148)]
+    [ManagedTest("CommandBufferMeshArrayTests.Run", Library = LibraryUse.Before, TypedGraphics = true, InFullRun = true, Order = 148)]
     public static void Run()
     {
         DisunityHost.LoadWorld();
@@ -137,7 +137,7 @@ internal static unsafe class CommandBufferMeshArrayTests
     private static string[] Execute(Scene scene) => CommandBufferMeshRefreshTests.Execute(scene.Buffer);
 
     private static void ExpectNoWork(string when) =>
-        Expect.That(CommandWireReader.Take().Length == 0, $"{when}: the world received work");
+        Expect.That(GraphicsProbe.Take().Length == 0, $"{when}: the world received work");
 
     /// <summary>The host's stored positions, tangents and generations of one mesh. The fixed mesh and its channels are stored
     /// together, so they carry one generation.</summary>
@@ -161,7 +161,7 @@ internal static unsafe class CommandBufferMeshArrayTests
 
     private static void ExecuteRefreshesBothDrawnMeshesOnceBetweenArrayRecords()
     {
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         using var scene = new Scene();
         ExpectNoWork("recording the arrays and draws and setting static arrays");
         var first = Execute(scene);
@@ -189,7 +189,7 @@ internal static unsafe class CommandBufferMeshArrayTests
 
     private static void SubmitRefreshesBothDrawnMeshesOnceBetweenArrayRecords()
     {
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         ScriptableRenderContext.DiscardPending();
         using var scene = new Scene();
         var first = Execute(scene);
@@ -207,7 +207,7 @@ internal static unsafe class CommandBufferMeshArrayTests
         scene.A.vertices = Corners(0, 7);
         scene.B.vertices = Corners(2, 11);
         new ScriptableRenderContext().Submit();
-        var submitted = CommandWireReader.Take();
+        var submitted = GraphicsProbe.Take();
         Expect.Sequence(first, submitted, "Submit sends the same records, naming the same meshes");
         Expect.Sequence(scene.Expected(), submitted, "Submit preserves literal array order and column-major draw matrices");
         var (a1, b1) = (new Content(Flat(0, 7), TangentsA1), new Content(Flat(2, 11), TangentsB0));
@@ -234,31 +234,34 @@ internal static unsafe class CommandBufferMeshArrayTests
     /// <summary>The native snapshot of the frame after recording a command so the frame has work. It drains the frame's work.
     /// The world orders a direct global write ahead of the next record, so the drain before the command drops the ordered copies
     /// of the arrays and the snapshot shows the global state alone.</summary>
-    private static byte[] Snapshot()
+    private static (GraphicsProbe.Frame Typed, byte[] Bytes) Snapshot()
     {
-        CommandWireReader.Take();
-        CommandWireReader.AppendMarker();
-        return CommandWireReader.Snapshot(DisunityHost.WorldHandle);
+        GraphicsProbe.Take();
+        GraphicsProbe.AppendMarker();
+        var typed = GraphicsProbe.Observe(GraphicsProbe.Sections.Globals);
+        GraphicsProbe.AppendMarker();
+        return (typed, GlobalArrayTests.Snapshot());
     }
 
-    private static int Count(byte[] frame, byte[] needle) => CommandWireReader.Count(frame, "GLOB", needle);
+    private static void ExpectGlobal((GraphicsProbe.Frame Typed, byte[] Bytes) snapshot,
+        string name, float[] values, int width, int count, string message)
+    {
+        var kind = width == 4 ? 6u : 7u;
+        var expected = values.Select(BitConverter.SingleToInt32Bits);
+        Expect.Equal(count, snapshot.Typed.Globals.Count(value => value.Kind == kind && value.Name == name &&
+            value.Floats.Select(BitConverter.SingleToInt32Bits).SequenceEqual(expected)), message);
+        Expect.Equal(count, GlobalArrayTests.Count(snapshot.Bytes, Entry(name, values, width)), message);
+    }
 
-    /// <summary>The world's initial global state holds each static array once, and the arrays the buffer set last under its two
-    /// names: the buffer's arrays are global state as soon as it has run, in the managed store and in the world.</summary>
+    /// <summary>The static arrays and the final arrays set by the buffer occur once per name.</summary>
     private static void ExpectInitialGlobals(string when, bool late)
     {
         var snapshot = Snapshot();
-        Expect.That(Count(snapshot, Entry("_MaStaticVec", StaticVectors, 4)) == 1, $"{when}: the static vectors are in the global state once");
-        Expect.That(Count(snapshot, Entry("_MaStaticMat", StaticMatrices, 16)) == 1, $"{when}: the static matrices are in the global state once");
-        Expect.That(Count(snapshot, Entry("_MaLateVec", LateVectors, 4)) == (late ? 1 : 0), $"{when}: the vectors set while no world was loaded are {(late ? "" : "not ")}in the global state");
-        Expect.That(Count(snapshot, Entry("_MaVec", LastVectors, 4)) == 1 && Count(snapshot, Entry("_MaMat", LastMatrices, 16)) == 1,
-            $"{when}: the arrays the buffer set last are in the global state once");
-    }
-
-    private static ulong MaterialOf(string drawRecord)
-    {
-        var from = drawRecord.IndexOf("material=", StringComparison.Ordinal) + "material=".Length;
-        return ulong.Parse(drawRecord[from..drawRecord.IndexOf(' ', from)]);
+        ExpectGlobal(snapshot, "_MaStaticVec", StaticVectors, 4, 1, $"{when}: the static vectors are in the global state once");
+        ExpectGlobal(snapshot, "_MaStaticMat", StaticMatrices, 16, 1, $"{when}: the static matrices are in the global state once");
+        ExpectGlobal(snapshot, "_MaLateVec", LateVectors, 4, late ? 1 : 0, $"{when}: the vectors set while no world was loaded are {(late ? "" : "not ")}in the global state");
+        ExpectGlobal(snapshot, "_MaVec", LastVectors, 4, 1, $"{when}: the final vectors are in the global state once");
+        ExpectGlobal(snapshot, "_MaMat", LastMatrices, 16, 1, $"{when}: the final matrices are in the global state once");
     }
 
     private static DisunityMaterialInfo MaterialInfo(ulong material)
@@ -269,9 +272,10 @@ internal static unsafe class CommandBufferMeshArrayTests
     }
 
     /// <summary>The two draws name materials the loaded world holds, with the shader and render queue the managed materials have.</summary>
-    private static void ExpectMaterialsBound(Scene scene, string[] records)
+    private static void ExpectMaterialsBound(Scene scene, ManagedWork[] records)
     {
-        var (idA, idB) = (MaterialOf(records[2]), MaterialOf(records[5]));
+        Expect.That(records[2].Tag == 16 && records[5].Tag == 16, "the third and sixth records are mesh draws");
+        var (idA, idB) = (records[2].Material, records[5].Material);
         var shader = scene.MaterialA.shader.WorldLink.Id;
         Expect.That(idA != idB && scene.MaterialA.WorldLink.IsCurrent && scene.MaterialB.WorldLink.IsCurrent, "the two materials are two resources of the loaded world");
         var (infoA, infoB) = (MaterialInfo(idA), MaterialInfo(idB));
@@ -281,7 +285,7 @@ internal static unsafe class CommandBufferMeshArrayTests
 
     private static void ArraysMeshesAndMaterialsAreRestoredTogetherInANewWorld()
     {
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         ScriptableRenderContext.DiscardPending();
         using var scene = new Scene();
         ExpectInitialGlobals("before the world is replaced", late: false);
@@ -298,11 +302,13 @@ internal static unsafe class CommandBufferMeshArrayTests
         Expect.That(DisunityHost.WorldHandle != before, "the world loaded next is a different world");
         Expect.That(PlayerMeshStoreTests.Read(scene.IdA).Info.present == 0 && PlayerMeshStoreTests.Read(scene.IdB).Info.present == 0, "the new world holds neither mesh yet");
         ExpectInitialGlobals("in the new world", late: true);
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
 
-        var reloaded = Execute(scene);
+        Graphics.ExecuteCommandBuffer(scene.Buffer);
+        var reloadedWork = GraphicsProbe.Work(DisunityHost.WorldHandle);
+        var reloaded = GraphicsProbe.Describe(reloadedWork);
         Expect.Sequence(scene.Expected(), reloaded, "the surviving buffer sends the same arrays and draws, naming the same meshes, in the new world");
-        ExpectMaterialsBound(scene, reloaded);
+        ExpectMaterialsBound(scene, reloadedWork);
         var (a1, b1) = (new Content(Flat(0, 8), TangentsA0), new Content(Flat(2, 10), TangentsB1));
         ExpectBoth(scene, "in the new world after the first execution", 1, a1, b1);
         DisunityHost.StoreChangedMeshes();
@@ -315,7 +321,7 @@ internal static unsafe class CommandBufferMeshArrayTests
         scene.B.tangents = ToVectors(TangentsB0);
         ExpectNoWork("queueing and editing after queueing the buffer in the new world");
         new ScriptableRenderContext().Submit();
-        Expect.Sequence(reloaded, CommandWireReader.Take(), "Submit in the new world sends the same records");
+        Expect.Sequence(reloaded, GraphicsProbe.Take(), "Submit in the new world sends the same records");
         var (a2, b2) = (new Content(Flat(0, 9), TangentsA2), new Content(Flat(2, 11), TangentsB0));
         ExpectBoth(scene, "in the new world after Submit", 2, a2, b2);
         DisunityHost.StoreChangedMeshes();

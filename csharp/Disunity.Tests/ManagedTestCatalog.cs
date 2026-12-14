@@ -17,6 +17,7 @@ internal sealed class ManagedTestAttribute(string name) : Attribute
     public bool InFullRun { get; init; }
     public bool Early { get; init; }
     public bool Prelude { get; init; }
+    public bool TypedGraphics { get; init; }
     public int Order { get; init; }
     public string[] Members { get; init; } = [];
 }
@@ -55,10 +56,22 @@ internal static class ManagedTestCatalog
     public static void RunFull(string library)
     {
         DisunityHost.ConfigureNativeLibrary(library);
-        foreach (var test in Discover().Where(test => test.Metadata.InFullRun))
+        if (!GraphicsProbe.IsHosted)
+        {
+            AbiRevisionTests.RunAgainstNative();
+            LifecycleTests.Run(library);
+            Console.WriteLine("PASS: shared-library managed ABI and lifecycle");
+            GraphicsTestHost.Launch(null);
+            return;
+        }
+
+        var tests = Discover().Where(test => test.Metadata.InFullRun).ToArray();
+        Expect.That(tests.Length > 0, "the full managed test catalog is nonempty");
+        foreach (var test in tests)
         {
             Invoke(test, library);
         }
+        Console.WriteLine($"PASS: full managed catalog completed ({tests.Length} entries)");
     }
 
     public static bool TryRunArguments(string[] arguments, bool early)
@@ -104,11 +117,21 @@ internal static class ManagedTestCatalog
 
     private static void RunNamed(ManagedTest test, string? library)
     {
+        if (test.Metadata.TypedGraphics && !GraphicsProbe.IsHosted)
+        {
+            if (!File.Exists(library))
+                throw new FileNotFoundException("explicit native library path required", library);
+            GraphicsTestHost.Launch(test.Metadata.Name);
+            return;
+        }
+
         if (library is not null)
         {
             DisunityHost.ConfigureNativeLibrary(library);
         }
         Invoke(test, library);
+        if (test.Metadata.TypedGraphics)
+            Console.WriteLine($"PASS: typed managed selector {test.Metadata.Name} completed");
     }
 
     private static void Invoke(ManagedTest test, string? library)
@@ -123,6 +146,10 @@ internal static class ManagedTestCatalog
         {
             ExceptionDispatchInfo.Capture(exception.InnerException).Throw();
             throw;
+        }
+        finally
+        {
+            GraphicsProbe.ThrowFlushFailure();
         }
     }
 

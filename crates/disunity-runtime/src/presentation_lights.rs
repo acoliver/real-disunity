@@ -1,5 +1,5 @@
 //! The lights the last prepared frame shows, read from the same native image.
-use crate::{DisunityHost, HostError, gpu_flush::symbol, meshes::matrix_array, native};
+use crate::{DisunityHost, HostError, meshes::matrix_array, native};
 use worldrunner_world_simulation::presentation::{
     LightBakeType, LightKind, LightSettings, LightShadowMode,
 };
@@ -29,8 +29,8 @@ impl DisunityHost {
     /// before the first frame is prepared.
     pub fn presentation_lights(&self) -> Result<Vec<PresentationLight>, HostError> {
         let world = self.world.ok_or(HostError::NoWorld)?;
-        let count: Count = symbol(&self._library, b"disunity_presentation_light_count\0")?;
-        let read: Read = symbol(&self._library, b"disunity_presentation_light\0")?;
+        let count: Count = crate::ffi::presentation_lights::disunity_presentation_light_count;
+        let read: Read = crate::ffi::presentation_lights::disunity_presentation_light;
         let mut total = 0;
         self.check(unsafe { count(world, &mut total) })?;
         (0..total)
@@ -55,7 +55,7 @@ impl DisunityHost {
     /// first frame is prepared.
     pub fn presentation_render_shadows(&self) -> Result<Option<bool>, HostError> {
         let world = self.world.ok_or(HostError::NoWorld)?;
-        let read: Count = symbol(&self._library, b"disunity_presentation_render_shadows\0")?;
+        let read: Count = crate::ffi::presentation_lights::disunity_presentation_render_shadows;
         let mut value = u32::MAX;
         self.check(unsafe { read(world, &mut value) })?;
         render_shadows(value)

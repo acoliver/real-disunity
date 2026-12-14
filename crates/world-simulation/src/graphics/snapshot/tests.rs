@@ -1,4 +1,8 @@
 mod delta_chain;
+mod global_sections;
+mod retained_edits;
+mod shared_buffers;
+mod typed_take;
 
 use super::*;
 use crate::graphics::environment::{Ambient, Reflection};

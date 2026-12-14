@@ -6,7 +6,7 @@ using UnityEngine.Rendering;
 /// turning it on is refused by name, since the engine draws solid triangles only.</summary>
 internal static class CommandBufferWireframeTests
 {
-    [ManagedTest("CommandBufferWireframeTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 142)]
+    [ManagedTest("CommandBufferWireframeTests.Run", Library = LibraryUse.Before, TypedGraphics = true, InFullRun = true, Order = 142)]
     public static void Run()
     {
         DisunityHost.LoadWorld();
@@ -18,9 +18,9 @@ internal static class CommandBufferWireframeTests
             buffer.SetWireframe(false);
             buffer.SetRenderTarget(target);
             buffer.SetWireframe(false);
-            CommandWireReader.Take();
+            GraphicsProbe.Take();
             Graphics.ExecuteCommandBuffer(buffer);
-            var taken = CommandWireReader.Take();
+            var taken = GraphicsProbe.Take();
             Expect.Sequence(new[] { "SetRenderTarget" }, taken.Select(line => line.Split(' ')[0]),
                 "SetWireframe(false) records nothing around the target");
             var refused = Expect.Catch<NotSupportedException>(() => buffer.SetWireframe(true), "wireframe on");

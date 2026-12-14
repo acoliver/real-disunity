@@ -44,6 +44,7 @@ fn main() {
         nethost_discovery::discover_nethost(rid, &roots).unwrap_or_else(|error| panic!("{error}"))
     });
     stage_archive(&archive);
+    export_dynamic_symbols(&os);
     let linker_name = if os == "windows" {
         "libnethost"
     } else {
@@ -59,6 +60,20 @@ fn main() {
     println!("cargo:rerun-if-changed={}", archive.display());
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/nethost_discovery.rs");
+}
+
+/// The executable that boots a managed host is the engine image: the managed side binds its
+/// imports to the executable's own `disunity_*` functions, so the executable must export them.
+/// Link arguments do not reach dependents; every executable that boots a host (`play`,
+/// `worldrunner` and this crate's tests) repeats this in its own build script. A Windows MSVC
+/// executable needs no flag: the linker directives that export each function are carried by the
+/// `disunity-ffi` object it links.
+fn export_dynamic_symbols(os: &str) {
+    match os {
+        "linux" => println!("cargo:rustc-link-arg=-rdynamic"),
+        "macos" => println!("cargo:rustc-link-arg=-Wl,-export_dynamic"),
+        _ => {}
+    }
 }
 
 fn stage_archive(archive: &std::path::Path) {

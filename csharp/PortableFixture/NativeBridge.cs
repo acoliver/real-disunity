@@ -59,7 +59,7 @@ public static class NativeBridge
         {
             var path = Marshal.PtrToStringUTF8(utf8Fixture);
             var kind = path == null ? "" : File.ReadAllText(path).Trim();
-            if (kind != "portable-terrain-fill-v1" && kind is not ("portable-lit-sprites-v1" or "portable-sprites-v1" or "portable-triangle-v1" or "portable-load-failure-v1" or "portable-callback-failure-v1" or "portable-long-failure-v1" or "portable-perspective-v1" or "portable-camera-rect-v1" or "portable-texture-v1" or "portable-atlas-v1" or "portable-mesh-v1" or "portable-compute-v1" or "portable-offscreen-v1" or "portable-retained-ui-v1" or "portable-legacy-text-v1" or "portable-ui-triangle-v1" or "portable-ui-target-v1" or "portable-ui-target-draw-v1" or "portable-pipeline-v1" or "portable-readback-v1" or "portable-screen-v1" or "portable-screen-count-v1" or "portable-screen-refused-v1" or "portable-screen-ui-v1" or "portable-resize-flush-v1" or "portable-authored-lighting-v1" or "portable-camera-canvas-v1" or "portable-camera-canvas-flush-v1" or "portable-camera-canvas-image-v1" or "portable-camera-canvas-conversion-v1" or "portable-camera-canvas-binding-v1" or "portable-camera-canvas-missing-v1" or "portable-camera-canvas-overlay-v1" or "portable-camera-canvas-mask-v1" or "portable-camera-canvas-queue-v1" or "portable-retained-camera-stack-v1" or "portable-retained-camera-stock-v1" or "portable-retained-terrain-mips-v1" or "portable-retained-terrain-mips-no-second-generation-v1" or "portable-retained-terrain-mips-base-only-v1" or "portable-world-canvas-v1" or "portable-world-sprite-v1" or "portable-authored-flush-v1" or "portable-authored-headless-v1" or "portable-authored-resize-v1" or "portable-pointer-v1" or "portable-world-pick-v1" or "portable-cadence-idle-v1" or "portable-cadence-move-v1" or "portable-idle-v1"))
+            if (kind != "portable-terrain-fill-v1" && kind is not ("portable-lit-sprites-v1" or "portable-sprites-v1" or "portable-triangle-v1" or "portable-load-failure-v1" or "portable-callback-failure-v1" or "portable-long-failure-v1" or "portable-perspective-v1" or "portable-camera-rect-v1" or "portable-texture-v1" or "portable-atlas-v1" or "portable-mesh-v1" or "portable-compute-v1" or "portable-offscreen-v1" or "portable-retained-ui-v1" or "portable-legacy-text-v1" or "portable-ui-triangle-v1" or "portable-ui-target-v1" or "portable-ui-target-draw-v1" or "portable-pipeline-v1" or "portable-readback-v1" or "portable-screen-v1" or "portable-screen-count-v1" or "portable-screen-refused-v1" or "portable-screen-ui-v1" or "portable-resize-flush-v1" or "portable-authored-lighting-v1" or "portable-camera-canvas-v1" or "portable-camera-canvas-flush-v1" or "portable-camera-canvas-image-v1" or "portable-camera-canvas-conversion-v1" or "portable-camera-canvas-binding-v1" or "portable-camera-canvas-missing-v1" or "portable-camera-canvas-overlay-v1" or "portable-camera-canvas-mask-v1" or "portable-camera-canvas-queue-v1" or "portable-retained-camera-stack-v1" or "portable-retained-camera-stock-v1" or "portable-retained-terrain-mips-v1" or "portable-retained-terrain-mips-no-second-generation-v1" or "portable-retained-terrain-mips-base-only-v1" or "portable-world-canvas-v1" or "portable-world-sprite-v1" or "portable-authored-flush-v1" or "portable-authored-headless-v1" or "portable-authored-resize-v1" or "portable-pointer-v1" or "portable-world-pick-v1" or "portable-cadence-idle-v1" or "portable-cadence-move-v1" or "portable-idle-v1" or "portable-next-take-v1" or "portable-flush-recovery-v1" or "portable-retained-globals-v1"))
             {
                 return -2;
             }
@@ -99,6 +99,9 @@ public static class NativeBridge
                 AddCompute();
             }
             if (kind == "portable-offscreen-v1") OffscreenPass.Create();
+            if (kind == "portable-next-take-v1") NextTakeFixture.Create();
+            if (kind == "portable-retained-globals-v1") RetainedGlobalsFixture.Create();
+            if (kind == "portable-flush-recovery-v1") FlushRecoveryFixture.Run();
             if (kind == "portable-terrain-fill-v1") TerrainFillFixture.Create();
             if (kind == "portable-retained-ui-v1") RetainedUiFixture.Create();
             if (kind is "portable-pointer-v1" or "portable-world-pick-v1") DisunityHost.SetScreen(64, 64, 96f, 60f);
@@ -316,6 +319,23 @@ public static class NativeBridge
         var text = DisunityHost.CreateText(label, DisunityHost.RegisterFont(SyntheticFont.Bytes()));
         text.text = "AB";
         text.fontSize = 12;
+    }
+
+    /// <summary>
+    /// Whether the main program, which is the engine image when the host is an executable that links
+    /// the engine, exports <paramref name="utf8Name"/>: the lookup the engine's imports bind through.
+    /// Returns 1 if it does, 0 if it does not and -1 on a failure.
+    /// </summary>
+    [UnmanagedCallersOnly]
+    public static int MainProgramExport(nint utf8Name)
+    {
+        try
+        {
+            var name = Marshal.PtrToStringUTF8(utf8Name) ?? throw new ArgumentException("an export name is required");
+            return System.Runtime.InteropServices.NativeLibrary.TryGetExport(
+                System.Runtime.InteropServices.NativeLibrary.GetMainProgramHandle(), name, out _) ? 1 : 0;
+        }
+        catch (Exception error) { LastError = error.ToString(); return -1; }
     }
 
     [UnmanagedCallersOnly]

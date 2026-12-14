@@ -276,3 +276,74 @@ fn bad_arguments_are_refused_and_drain_nothing() {
     }
     assert_eq!(passes(&snapshot(world)), [1]);
 }
+
+/// Runs each step in two worlds and checks, after every step, that the typed take of one equals the
+/// full bytes of the other: the in-process value describes the frame the byte path would have sent.
+fn assert_typed_take_matches_bytes(steps: &[fn(u64)]) {
+    let (typed, bytes) = (new_world(), new_world());
+    for step in steps {
+        step(typed);
+        step(bytes);
+        let taken = take_graphics_snapshot(typed).unwrap();
+        assert_eq!(taken, snapshot(bytes));
+    }
+}
+
+fn blit_into_new_target(world: u64, pass: i32) {
+    let target = render_texture(world);
+    blit(world, target, pass);
+}
+
+#[test]
+fn the_typed_take_equals_the_decoded_bytes_of_the_same_scene_after_each_change() {
+    let steps: [fn(u64); 5] = [
+        |world| blit_into_new_target(world, 1),
+        |world| blit_into_new_target(world, -1),
+        |world| {
+            render_texture(world);
+        },
+        dispatch_with_buffer,
+        |_| {},
+    ];
+    assert_typed_take_matches_bytes(&steps);
+}
+
+#[test]
+fn the_typed_take_drains_the_records_once_as_the_byte_path_does() {
+    let world = new_world();
+    let target = render_texture(world);
+    blit(world, target, 1);
+    assert_eq!(passes(&take_graphics_snapshot(world).unwrap()), [1]);
+    assert!(take_graphics_snapshot(world).unwrap().work.is_empty());
+    assert!(snapshot(world).work.is_empty());
+}
+
+#[test]
+fn records_split_between_a_typed_take_and_a_pending_size_query_are_each_delivered_once() {
+    let world = new_world();
+    let target = render_texture(world);
+    blit(world, target, 1);
+    let length = query(world);
+    blit(world, target, 2);
+    assert_eq!(passes(&take_graphics_snapshot(world).unwrap()), [2]);
+    let (result, bytes, written) = copy(world, length);
+    assert_eq!((result.code, written), (0, length));
+    assert_eq!(passes(&snapshot_wire::decode(&bytes).unwrap()), [1]);
+    assert!(snapshot(world).work.is_empty());
+}
+
+#[test]
+fn a_typed_take_of_an_unknown_or_destroyed_world_is_refused_and_drains_nothing() {
+    let world = new_world();
+    let target = render_texture(world);
+    blit(world, target, 1);
+    assert!(take_graphics_snapshot(world + 1000).is_err());
+    let stale = new_world();
+    unsafe { assert_eq!(disunity_world_destroy(stale).code, 0) };
+    let error = take_graphics_snapshot(stale).unwrap_err();
+    assert_eq!(error.to_string(), "world handle is stale");
+    let mut length = 0;
+    let abi = unsafe { disunity_graphics_snapshot(stale, 0, std::ptr::null_mut(), 0, &mut length) };
+    assert_ne!(abi.code, 0, "the ABI refuses the same handle");
+    assert_eq!(passes(&take_graphics_snapshot(world).unwrap()), [1]);
+}

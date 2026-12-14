@@ -2,7 +2,7 @@
 use std::fmt;
 
 use super::PrepareProfileCall;
-use crate::{DisunityHost, HostError, gpu_flush::symbol, native};
+use crate::{DisunityHost, HostError, native};
 
 const DECISIONS: [&str; 4] = ["full", "same", "changed", "ui"];
 
@@ -66,7 +66,7 @@ impl DisunityHost {
     pub fn presentation_prepare_profile(&self) -> Result<Option<PrepareProfile>, HostError> {
         let world = self.world.ok_or(HostError::NoWorld)?;
         let read: PrepareProfileCall =
-            symbol(&self._library, b"disunity_presentation_prepare_profile\0")?;
+            crate::ffi::presentation_profile::disunity_presentation_prepare_profile;
         let mut record = native::DisunityPrepareProfile::default();
         self.check(unsafe { read(world, &mut record) })?;
         PrepareProfile::decode(record)

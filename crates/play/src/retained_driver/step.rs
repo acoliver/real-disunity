@@ -18,7 +18,7 @@ impl PlayerRetainedDriver {
             return self.check_waiting();
         };
         CpuProfile::start_update(frame);
-        let _driver = CpuProfile::span("driver_step");
+        let driver = CpuProfile::span("driver_step");
         self.resize_screen(viewer.size());
         self.host.set_screen(self.size[0], self.size[1])?;
         if let Some(start) = self.viewer_started.take() {
@@ -64,7 +64,14 @@ impl PlayerRetainedDriver {
         }
         let (check, candidate) = shown?;
         self.accepted_base = Some(candidate);
-        self.capture(viewer, frame, check)
+        let captured = self.capture(viewer, frame, check);
+        drop(driver);
+        if self.update_phase_timers {
+            // The take of this frame's snapshot is recorded during `show_frame`, after the update's
+            // report; emitting it here, outside the timed spans, also reports a run's last frame.
+            self.host.report_graphics_profile()?;
+        }
+        captured
     }
 
     /// Exports this frame's presentation against the one the viewer last accepted, and names how

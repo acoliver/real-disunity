@@ -12,7 +12,7 @@ internal static class CommandBufferInstancedIndirectTests
     private const string Member = "CommandBuffer.DrawMeshInstancedIndirect";
     private const string Identity = "(1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1)";
 
-    [ManagedTest("CommandBufferInstancedIndirectTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 143)]
+    [ManagedTest("CommandBufferInstancedIndirectTests.Run", Library = LibraryUse.Before, TypedGraphics = true, InFullRun = true, Order = 143)]
 
     public static void Run()
     {
@@ -59,9 +59,9 @@ internal static class CommandBufferInstancedIndirectTests
 
     private static string[] Execute(CommandBuffer buffer)
     {
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         Graphics.ExecuteCommandBuffer(buffer);
-        return CommandWireReader.Take();
+        return GraphicsProbe.Take();
     }
 
     private static void TheInstanceCountOfTheArgsIsRecorded()
@@ -201,10 +201,10 @@ internal static class CommandBufferInstancedIndirectTests
             var changed = (int[])good.Clone();
             changed[index] = value;
             args.SetData(changed);
-            CommandWireReader.Take();
+            GraphicsProbe.Take();
             var error = Expect.Catch<NotSupportedException>(() => Graphics.ExecuteCommandBuffer(buffer), $"a changed {field}");
             Ensure(error.Message.Contains(Member) && error.Message.Contains(field), $"the refusal names the member and the {field}: {error.Message}");
-            Ensure(CommandWireReader.Take().Length == 0, $"a changed {field} records nothing");
+            Ensure(GraphicsProbe.Take().Length == 0, $"a changed {field} records nothing");
             args.SetData(good);
             Expect.Sequence(new[] { Line(mesh, material, " instances=3", submesh: 1, pass: 0) }, Execute(buffer),
                 $"the same buffer draws once the {field} is the sub-mesh's again");
@@ -222,10 +222,10 @@ internal static class CommandBufferInstancedIndirectTests
         Expect.Sequence(new[] { Line(mesh, material, " instances=8") }, Execute(buffer), "before a kernel binds the buffer");
         var shader = ComputeTestSupport.Planned(ComputeTestSupport.TerrainPlan);
         shader.SetBuffer(0, "_Args", args);
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         var error = Expect.Catch<NotSupportedException>(() => Graphics.ExecuteCommandBuffer(buffer), "a buffer a kernel binds");
         Ensure(error.Message.Contains(Member) && error.Message.Contains("GPU"), $"the refusal names the member and the GPU: {error.Message}");
-        Ensure(CommandWireReader.Take().Length == 0, "a refused draw records nothing");
+        Ensure(GraphicsProbe.Take().Length == 0, "a refused draw records nothing");
         args.Release();
         Console.WriteLine("PASS: DrawMeshInstancedIndirect refuses args in a buffer a compute kernel is bound to, since the CPU copy may not be current");
     }

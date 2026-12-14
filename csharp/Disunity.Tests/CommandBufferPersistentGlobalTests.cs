@@ -14,7 +14,7 @@ internal static unsafe class CommandBufferPersistentGlobalTests
     private const uint HasFloat = 1, HasInt = 2, HasVector = 4, HasMatrix = 8, HasTexture = 16;
     private const uint KindAsset = 1, KindRender = 2;
 
-    [ManagedTest("CommandBufferPersistentGlobalTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 135)]
+    [ManagedTest("CommandBufferPersistentGlobalTests.Run", Library = LibraryUse.Before, TypedGraphics = true, InFullRun = true, Order = 135)]
 
     public static void Run()
     {
@@ -72,7 +72,7 @@ internal static unsafe class CommandBufferPersistentGlobalTests
     private static void RunAndLetTheTakeEnd(CommandBuffer buffer)
     {
         Graphics.ExecuteCommandBuffer(buffer);
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
     }
 
     private static void ATextureGlobalOutlivesTheBufferAndItsTake()
@@ -82,7 +82,7 @@ internal static unsafe class CommandBufferPersistentGlobalTests
         buffer.SetGlobalTexture("_GrabT", new RenderTargetIdentifier(target));
         buffer.SetGlobalTexture(Shader.PropertyToID("_GrabById"), new RenderTargetIdentifier(target));
         buffer.SetGlobalTexture("_GrabPlain", new RenderTargetIdentifier(plain));
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         Expect.That(Shader.GetGlobalTexture("_GrabT") is null, "nothing is set before the buffer runs");
         RunAndLetTheTakeEnd(buffer);
         Expect.That(ReferenceEquals(Shader.GetGlobalTexture("_GrabT"), target), "Shader.GetGlobalTexture reads the render texture a buffer set");
@@ -121,7 +121,7 @@ internal static unsafe class CommandBufferPersistentGlobalTests
         var buffer = new CommandBuffer();
         buffer.Blit(new RenderTargetIdentifier(cube), target);
         buffer.CopyTexture(new RenderTargetIdentifier(array), 2, 0, target, 0, 0);
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         Graphics.ExecuteCommandBuffer(buffer);
         var id = target.WorldId;
         var expected = new[]
@@ -129,7 +129,7 @@ internal static unsafe class CommandBufferPersistentGlobalTests
             $"Blit source={KindAsset}:{cube.RendererIdentity} target={id} material=0 pass=-1",
             $"Copy source={KindAsset}:{array.RendererIdentity}[2,0] target={id}[0,0]",
         };
-        var taken = CommandWireReader.Take();
+        var taken = GraphicsProbe.Take();
         Expect.That(taken.SequenceEqual(expected), $"records:\n  {string.Join("\n  ", taken)}\nexpected\n  {string.Join("\n  ", expected)}");
         var empty = new CommandBuffer();
         empty.Blit(new RenderTargetIdentifier(new Texture2D(0, 0)), target);
@@ -137,7 +137,7 @@ internal static unsafe class CommandBufferPersistentGlobalTests
         var emptyCopy = new CommandBuffer();
         emptyCopy.CopyTexture(new RenderTargetIdentifier(new Texture2D(0, 0)), 0, 0, target, 0, 0);
         Throws<NotSupportedException>(() => Graphics.ExecuteCommandBuffer(emptyCopy), "a copy of a texture the world cannot send", "CommandBuffer.CopyTexture", "Texture2D");
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
     }
 
     private static void ALayeredTextureIsNeverARenderTarget()
@@ -213,7 +213,7 @@ internal static unsafe class CommandBufferPersistentGlobalTests
         buffer.SetGlobalVectorArray("_PgVecs", vectors);
         buffer.SetGlobalMatrixArray(Shader.PropertyToID("_PgMats"), new List<Matrix4x4>(matrices));
         RunAndLetTheTakeEnd(buffer);
-        CommandWireReader.AppendMarker();
+        GraphicsProbe.AppendMarker();
         var snapshot = GlobalArrayTests.Snapshot();
         Expect.That(Shader.GetGlobalVectorArray("_PgVecs") is { } held && held.SequenceEqual(vectors), "the managed store holds the vector array");
         Expect.That(Shader.GetGlobalMatrixArray("_PgMats") is { } heldMatrices && heldMatrices.SequenceEqual(matrices), "the managed store holds the matrix array");
@@ -226,9 +226,9 @@ internal static unsafe class CommandBufferPersistentGlobalTests
         var id = Shader.PropertyToID("_PgTempRt");
         var buffer = new CommandBuffer();
         buffer.SetGlobalTexture("_PgTemp", new RenderTargetIdentifier(id));
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         Graphics.ExecuteCommandBuffer(buffer);
-        var taken = CommandWireReader.Take();
+        var taken = GraphicsProbe.Take();
         Expect.Equal(1, taken.Length, "the temporary global is one ordered record");
         Expect.That(taken[0].StartsWith($"SetGlobal _PgTemp=texture temporary:{id} ", StringComparison.Ordinal), $"the record names the temporary, got {taken[0]}");
         Expect.That(Shader.GetGlobalTexture("_PgTemp") is null, "no managed texture holds a temporary");
@@ -245,9 +245,9 @@ internal static unsafe class CommandBufferPersistentGlobalTests
         buffer.EnableShaderKeyword("PERSIST_ORDER");
         buffer.ReleaseTemporaryRT(second);
         buffer.DisableShaderKeyword("PERSIST_ORDER");
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         Graphics.ExecuteCommandBuffer(buffer);
-        var taken = CommandWireReader.TakeOrdered();
+        var taken = GraphicsProbe.TakeOrdered();
         var expected = new[]
         {
             "SetGlobal _PgOrder=float (1)", $"Release {first}", "SetGlobal _PgOrder=float (2)", "Keyword PERSIST_ORDER=True", $"Release {second}", "Keyword PERSIST_ORDER=False",
@@ -274,7 +274,7 @@ internal static unsafe class CommandBufferPersistentGlobalTests
         Expect.That(Shader.GetGlobalFloat("_PgLazy") == 7f && ReferenceEquals(Shader.GetGlobalTexture("_PgLazyT"), target) && Shader.IsKeywordEnabled("PERSIST_LAZY"),
             "Submit runs the queued buffer and sets the globals");
         Expect.That(Read("_PgLazyT").texture == target.WorldId && WorldGraphicsTests.KeywordOn(Global, GlobalLink, "PERSIST_LAZY"), "and the world holds them");
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
     }
 
     private static void ADestroyedTextureThrowsWhenTheBufferRuns()
@@ -285,6 +285,6 @@ internal static unsafe class CommandBufferPersistentGlobalTests
         UnityEngine.Object.DestroyImmediate(target);
         Throws<InvalidOperationException>(() => Graphics.ExecuteCommandBuffer(buffer), "a render texture destroyed after recording");
         Expect.That(Shader.GetGlobalTexture("_PgGone") is null && (Read("_PgGone").present & HasTexture) == 0, "nothing was set");
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
     }
 }

@@ -1,8 +1,7 @@
 //! What the world holds for one frame of offscreen work, copied out of it.
 //!
-//! The adapter maps this plain data, so it does not need the world while it works, and a host
-//! whose world lives in another image can fill the same fields. [`GraphicsSnapshot::take`] reads
-//! them from a world in this process and drains the frame's records.
+//! [`GraphicsSnapshot::take`] drains the frame's records and freezes the sections they name.
+//! The adapter can read the resulting value after the host releases the world lock.
 //!
 //! The renderers are the ones the frame's camera renders and culls drew when the script called
 //! them (see `render_sets`), listed without the presented camera's culling: the presentation's own
@@ -24,7 +23,7 @@ use super::render_sets::{CapturedSets, index_of};
 
 use super::{
     CameraBuffers, ComputeBufferId, ComputeShaderId, Environment, GlobalShaderState, MaterialId,
-    OffscreenWork, RenderTextureId, ShaderId, ShaderProperties, WorldComputeBuffer,
+    OffscreenWork, RenderTextureId, ShaderId, ShaderProperties, TakePhase, WorldComputeBuffer,
     WorldComputeShader, WorldMaterial, WorldRenderTexture, WorldShader,
 };
 use crate::presentation::{Camera, LightSettings};
@@ -34,9 +33,12 @@ mod renderers;
 mod resources;
 mod revisions;
 mod shared;
+use revisions::Group;
 pub(super) use revisions::SnapshotRevisions;
 pub use revisions::{RevisionedSnapshot, SectionRevisions};
 pub use shared::SharedSection;
+#[cfg(test)]
+mod phase_tests;
 mod retained;
 #[cfg(test)]
 mod tests;
@@ -44,7 +46,6 @@ mod tests;
 #[cfg(any(test, all(debug_assertions, feature = "verify-graphics-snapshot")))]
 use resources::{ComputeNames, material_names, read_materials, renderer_materials};
 pub(super) use retained::RetainedSnapshot;
-use revisions::Group;
 
 fn rebuilt(world: &mut World, section: &'static str) {
     #[cfg(test)]
@@ -188,7 +189,10 @@ impl GraphicsSnapshot {
     /// # Errors
     /// Fails when the world refuses to describe an object it listed.
     pub fn take(world: &mut World) -> Result<Self, WorldError> {
+        let total = world.graphics.phase_start();
+        let drain = world.graphics.phase_start();
         let frame = Frame::drain(world);
+        world.graphics.phase_end(TakePhase::Drain, drain);
         world
             .graphics
             .snapshot_revisions
@@ -212,12 +216,19 @@ impl GraphicsSnapshot {
             frame.copy_into(&mut fresh);
             fresh
         };
+        let attach = world.graphics.phase_start();
         frame.attach_to(&mut snapshot);
+        world.graphics.phase_end(TakePhase::Attach, attach);
         #[cfg(any(test, all(debug_assertions, feature = "verify-graphics-snapshot")))]
-        assert_eq!(
-            snapshot, fresh,
-            "retained graphics snapshot differs from fresh"
-        );
+        {
+            assert_eq!(
+                snapshot, fresh,
+                "retained graphics snapshot differs from fresh"
+            );
+            super::snapshot_wire::check_renderer_sets(&snapshot)
+                .expect("graphics snapshot names a renderer or record set it does not list");
+        }
+        world.graphics.phase_end(TakePhase::Total, total);
         Ok(snapshot)
     }
 
@@ -256,7 +267,47 @@ impl GraphicsSnapshot {
         snapshot.copy_material_buffers(world);
         let compute = ComputeNames::from_work(&frame.work).read(world);
         snapshot.compute_buffers.make_mut().extend(compute.buffers);
-        snapshot.compute_shaders = compute.shaders.into();
+        snapshot.compute_shaders = compute.shaders;
+        Ok(snapshot)
+    }
+
+    /// Takes the frame as [`Self::take`] does and adds the materials `ids` name, for a host that
+    /// draws with them in a frame whose records do not name them, such as the UI's own draws. The
+    /// time of adding them is measured as [`TakePhase::UiMaterials`], outside the take's total.
+    ///
+    /// # Errors
+    /// As [`Self::take`].
+    pub fn take_with_materials(
+        world: &mut World,
+        ids: impl IntoIterator<Item = MaterialId>,
+    ) -> Result<Self, WorldError> {
+        Self::take_tracking_materials(world, ids, |_, _| {})
+    }
+
+    fn take_tracking_materials(
+        world: &mut World,
+        ids: impl IntoIterator<Item = MaterialId>,
+        added_material: impl FnMut(MaterialId, u64),
+    ) -> Result<Self, WorldError> {
+        let mut snapshot = Self::take(world)?;
+        let started = world.graphics.phase_start();
+        if snapshot.add_materials(world, ids, added_material) && snapshot.global.is_none() {
+            snapshot.global = if world.staging.is_some() {
+                Some(world.global_shader_state().clone()).into()
+            } else {
+                let graphics = &mut world.graphics;
+                let (section, refreshed) = graphics
+                    .retained_snapshot
+                    .resources
+                    .live_globals(&graphics.global);
+                if refreshed {
+                    rebuilt(world, "globals");
+                }
+                section
+            };
+            snapshot.environment = world.live_environment().into();
+        }
+        world.graphics.phase_end(TakePhase::UiMaterials, started);
         Ok(snapshot)
     }
 
@@ -266,7 +317,10 @@ impl GraphicsSnapshot {
     /// material or shader is left out. When something is added to a snapshot of a frame with no
     /// work, the global state and the environment are the world's now.
     pub fn include_materials(&mut self, world: &World, ids: impl IntoIterator<Item = MaterialId>) {
-        self.add_materials(world, ids, |_, _| {});
+        if self.add_materials(world, ids, |_, _| {}) && self.global.is_none() {
+            self.global = Some(world.global_shader_state().clone()).into();
+            self.environment = world.live_environment().into();
+        }
     }
 
     fn add_materials(
@@ -274,7 +328,7 @@ impl GraphicsSnapshot {
         world: &World,
         ids: impl IntoIterator<Item = MaterialId>,
         mut added_material: impl FnMut(MaterialId, u64),
-    ) {
+    ) -> bool {
         let mut added = false;
         for id in ids {
             if self.materials.contains_key(&id) {
@@ -283,7 +337,9 @@ impl GraphicsSnapshot {
             let Ok(material) = world.material(id) else {
                 continue;
             };
-            if let Ok(shader) = world.shader(material.shader) {
+            if !self.shaders.contains_key(&material.shader)
+                && let Ok(shader) = world.shader(material.shader)
+            {
                 self.shaders
                     .make_mut()
                     .insert(material.shader, shader.clone());
@@ -292,14 +348,10 @@ impl GraphicsSnapshot {
             self.materials.make_mut().insert(id, material.clone());
             added = true;
         }
-        if !added {
-            return;
+        if added {
+            self.copy_material_buffers(world);
         }
-        if self.global.is_none() {
-            self.global = Some(world.global_shader_state().clone()).into();
-            self.environment = world.live_environment().into();
-        }
-        self.copy_material_buffers(world);
+        added
     }
 
     /// The buffers the copied materials bind. A destroyed buffer is left out; the material keeps
@@ -311,15 +363,16 @@ impl GraphicsSnapshot {
             .flat_map(|material| material.buffers.iter().map(|(_, buffer)| *buffer))
             .collect();
         for buffer in bound {
-            copy_buffer(self.compute_buffers.make_mut(), world, buffer);
+            copy_buffer(&mut self.compute_buffers, world, buffer);
         }
     }
 }
 
-/// Copies a buffer into `copied` once, whichever kind of record names it. A destroyed buffer is
-/// left out.
+/// Adds a buffer to `copied` once, whichever kind of record names it, sharing the world's bytes. A
+/// destroyed buffer is left out. A buffer the table already holds does not touch the table, so a
+/// snapshot that shares it keeps sharing it.
 fn copy_buffer(
-    copied: &mut BTreeMap<ComputeBufferId, WorldComputeBuffer>,
+    copied: &mut SharedSection<BTreeMap<ComputeBufferId, WorldComputeBuffer>>,
     world: &World,
     id: ComputeBufferId,
 ) {
@@ -327,7 +380,7 @@ fn copy_buffer(
         return;
     }
     if let Ok(held) = world.compute_buffer(id) {
-        copied.insert(id, held.clone());
+        copied.make_mut().insert(id, held.clone());
     }
 }
 
@@ -586,6 +639,9 @@ impl Frame {
         }
         if !self.work.is_empty() {
             snapshot.record_sets = self.captured.records.into();
+            if self.start.is_some() {
+                snapshot.global = self.start.into();
+            }
         }
         snapshot.work = self.work.into();
     }

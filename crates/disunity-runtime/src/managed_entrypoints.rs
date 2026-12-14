@@ -50,6 +50,8 @@ pub(crate) struct ManagedBridge {
     pub render_frame: Option<unsafe extern "system" fn() -> i32>,
     pub update_timings: Option<(BeginUpdateTimings, EndUpdateTimings)>,
     pub set_screen: Option<unsafe extern "system" fn(u32, u32) -> i32>,
+    /// Looks a name up in the main program's export table; a bridge without it cannot answer.
+    pub main_program_export: Option<unsafe extern "system" fn(*const c_char) -> i32>,
     configure: unsafe extern "system" fn(*const c_char) -> i32,
 }
 
@@ -107,6 +109,13 @@ impl ManagedBridge {
                 )
                 .ok()
                 .map(|function| *function),
+            main_program_export: loader
+                .get_function_with_unmanaged_callers_only::<unsafe extern "system" fn(*const c_char) -> i32>(
+                    &bridge_type,
+                    &pdcstring(OsStr::new("MainProgramExport"))?,
+                )
+                .ok()
+                .map(|function| *function),
             configure: bind!(
                 "ConfigureNativeLibrary",
                 unsafe extern "system" fn(*const c_char) -> i32
@@ -129,13 +138,15 @@ impl ManagedBridge {
         Ok(begin.ok().zip(end.ok()).map(|(begin, end)| (*begin, *end)))
     }
 
-    pub fn configure(&self, config: &ManagedHostConfig) -> Result<(), HostError> {
-        let native_path = config
-            .ffi_library
-            .canonicalize()
-            .map_err(|error| HostError::FfiNotFound(error.to_string()))?;
+    /// Tells the managed engine which image holds the engine's exports: the running executable,
+    /// whose own exports its imports bind to. Its directory is also where native plugin
+    /// substitutes are looked up.
+    pub fn configure(&self) -> Result<(), HostError> {
+        let native_path = std::env::current_exe()
+            .and_then(|exe| exe.canonicalize())
+            .map_err(|error| HostError::EngineImage(error.to_string()))?;
         let native_path = CString::new(native_path.to_string_lossy().as_bytes())
-            .map_err(|error| HostError::FfiNotFound(error.to_string()))?;
+            .map_err(|error| HostError::EngineImage(error.to_string()))?;
         // SAFETY: the configured bridge follows the documented unmanaged contract.
         let code = unsafe { (self.configure)(native_path.as_ptr()) };
         if code != 0 {

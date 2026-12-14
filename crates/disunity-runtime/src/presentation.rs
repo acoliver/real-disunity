@@ -2,7 +2,7 @@
 mod base;
 mod profile;
 
-use crate::{DisunityHost, HostError, gpu_flush::symbol, native};
+use crate::{DisunityHost, HostError, native};
 use base::finish_export;
 pub use base::{PreparedPresentation, PresentationBase, PresentationExport};
 pub use profile::PrepareProfile;
@@ -54,7 +54,7 @@ impl DisunityHost {
         next_texture: u64,
     ) -> Result<WorldRenderPlan, HostError> {
         let world = self.world.ok_or(HostError::NoWorld)?;
-        let prepare: Prepare = symbol(&self._library, b"disunity_presentation_prepare\0")?;
+        let prepare: Prepare = crate::ffi::presentation::disunity_presentation_prepare;
         let header = prepare_frame(prepare, world, viewport, next_texture, |r| self.check(r))?;
         self.last_mesh_objects = header.mesh_objects;
         self.read_plan(world, header)
@@ -117,8 +117,7 @@ impl DisunityHost {
     }
 
     /// Asks the native image to prepare one frame against the caller's base and returns the
-    /// filled request and the new frame header. All symbols and generated records belong to
-    /// the image retained by this host.
+    /// filled request and the new frame header.
     fn request_from_base(
         &self,
         world: u64,
@@ -133,7 +132,7 @@ impl DisunityHost {
         HostError,
     > {
         let prepare: PrepareFromBase =
-            symbol(&self._library, b"disunity_presentation_prepare_from_base\0")?;
+            crate::ffi::presentation::disunity_presentation_prepare_from_base;
         let mut request = native::DisunityPrepareFromBase {
             revision: base::BASE_REVISION,
             viewport_width: viewport[0],
@@ -154,8 +153,8 @@ impl DisunityHost {
         world: u64,
         header: native::DisunityPresentation,
     ) -> Result<WorldRenderPlan, HostError> {
-        let quad: QuadRead = symbol(&self._library, b"disunity_presentation_quad\0")?;
-        let coverage: Coverage = symbol(&self._library, b"disunity_presentation_coverage\0")?;
+        let quad: QuadRead = crate::ffi::presentation::disunity_presentation_quad;
+        let coverage: Coverage = crate::ffi::presentation::disunity_presentation_coverage;
         let state = (header.present == 1)
             .then(|| camera_state(header))
             .transpose()?;

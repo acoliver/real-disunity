@@ -7,7 +7,7 @@ using UnityEngine.Rendering;
 /// bindings and clears recorded through SetRenderTarget and ClearRenderTarget.</summary>
 internal static class CommandBufferRenderPassTests
 {
-    [ManagedTest("CommandBufferRenderPassTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 149)]
+    [ManagedTest("CommandBufferRenderPassTests.Run", Library = LibraryUse.Before, TypedGraphics = true, InFullRun = true, Order = 149)]
     public static void Run()
     {
         DisunityHost.LoadWorld();
@@ -53,9 +53,9 @@ internal static class CommandBufferRenderPassTests
 
     private static string[] Run(CommandBuffer buffer)
     {
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         Graphics.ExecuteCommandBuffer(buffer);
-        return CommandWireReader.Take();
+        return GraphicsProbe.Take();
     }
 
     private static void PassesBindAndClearAsTheirAttachmentsSay()

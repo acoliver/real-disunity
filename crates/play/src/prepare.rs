@@ -54,7 +54,7 @@ pub fn prepare(game: Game, font: Option<&Path>, seed: Option<i32>) -> Result<Pre
         body["seed"] = seed.into();
     }
     write(&request, body.to_string().as_bytes())?;
-    let config = config(&bridge)?;
+    let config = config(&bridge);
     Ok(Prepared {
         game,
         config,
@@ -82,23 +82,21 @@ fn fonts(
 }
 
 /// The host configuration for the bridge built into `bridge`.
-fn config(bridge: &Path) -> Result<ManagedHostConfig, PlayError> {
-    Ok(ManagedHostConfig {
-        ffi_library: native_library()?,
+fn config(bridge: &Path) -> ManagedHostConfig {
+    ManagedHostConfig {
         runtime_config: bridge.join("Disunity.Play.runtimeconfig.json"),
         assembly: bridge.join("Disunity.Play.dll"),
         bridge_type: "Disunity.Play.PlayBridge, Disunity.Play".into(),
-    })
+    }
 }
 
 /// Builds the bridge into `<output>/bridge` and returns the host configuration for it. A
 /// built player may import native libraries it does not ship for this platform, so the
-/// engine's substitutes are built beside the engine library first.
+/// engine's substitutes are built beside this executable, the engine image, first.
 pub(crate) fn bridge_config(root: &Path, output: &Path) -> Result<ManagedHostConfig, PlayError> {
     let bridge = build_bridge(root, output)?;
-    let config = config(&bridge)?;
-    ensure_substitutes(root, &config.ffi_library)?;
-    Ok(config)
+    ensure_substitutes(root)?;
+    Ok(config(&bridge))
 }
 
 fn build_bridge(root: &Path, output: &Path) -> Result<PathBuf, PlayError> {
@@ -281,51 +279,40 @@ fn substitute_build(root: &Path, directory: &Path) -> Command {
     command
 }
 
-/// Makes sure the engine's substitute native libraries sit beside `ffi_library`, building the
-/// silent Wwise library into its profile directory when it is not there. A player that
-/// ships no `AkSoundEngine` library for this platform loads it from there.
-fn ensure_substitutes(root: &Path, ffi_library: &Path) -> Result<(), PlayError> {
-    let directory = ffi_library.parent().unwrap_or(root);
+/// Makes sure the engine's substitute native libraries sit beside this executable, which is the
+/// engine image, building the silent Wwise library into its Cargo profile directory when it is
+/// not there. A player that ships no `AkSoundEngine` library for this platform loads it from
+/// there. A test executable lives in the profile's `deps` directory, so the library built into
+/// the profile directory is copied beside it.
+fn ensure_substitutes(root: &Path) -> Result<(), PlayError> {
+    let exe = std::env::current_exe()
+        .map_err(|error| PlayError::Io("current executable".into(), error))?;
+    let directory = exe.parent().unwrap_or(root);
     let library = directory.join(silent_wwise_name());
     if library.is_file() {
         return Ok(());
     }
-    run(&mut substitute_build(root, directory))?;
+    let profile = if directory.file_name().is_some_and(|name| name == "deps") {
+        directory.parent().unwrap_or(directory)
+    } else {
+        directory
+    };
+    run(&mut substitute_build(root, profile))?;
+    let built = profile.join(silent_wwise_name());
+    if built != library && built.is_file() {
+        std::fs::copy(&built, &library).map_err(|error| PlayError::Io(library.clone(), error))?;
+    }
     if library.is_file() {
         Ok(())
     } else {
         Err(PlayError::Invalid(format!(
-            "{} not found beside the engine library after building worldrunner-silent-wwise; \
-             build it into {} or put the engine library in a Cargo profile directory",
+            "{} not found beside {} after building worldrunner-silent-wwise; \
+             build it into {} or run from a Cargo profile directory",
             library.display(),
-            directory.display()
+            exe.display(),
+            profile.display()
         )))
     }
-}
-
-/// The engine library: `DISUNITY_FFI_LIBRARY`, or the one Cargo built beside this program.
-fn native_library() -> Result<PathBuf, PlayError> {
-    if let Some(path) = std::env::var_os("DISUNITY_FFI_LIBRARY") {
-        return Ok(PathBuf::from(path));
-    }
-    let name = format!(
-        "{}worldrunner_disunity_ffi{}",
-        std::env::consts::DLL_PREFIX,
-        std::env::consts::DLL_SUFFIX
-    );
-    let exe = std::env::current_exe()
-        .map_err(|error| PlayError::Io("current executable".into(), error))?;
-    exe.ancestors()
-        .skip(1)
-        .take(2)
-        .map(|directory| directory.join(&name))
-        .find(|path| path.is_file())
-        .ok_or_else(|| {
-            PlayError::Invalid(format!(
-                "{name} not found beside {}; build it with `cargo build -p worldrunner-disunity-ffi` or set DISUNITY_FFI_LIBRARY",
-                exe.display()
-            ))
-        })
 }
 
 #[cfg(test)]
@@ -342,9 +329,9 @@ mod tests {
     }
 
     #[test]
-    fn the_substitute_builds_into_the_engine_library_target_directory() {
+    fn the_substitute_builds_into_the_executable_target_directory() {
         // A caller (a test, the gate) may point CARGO_TARGET_DIR elsewhere for the player's
-        // own output; the substitute must still land beside the engine library.
+        // own output; the substitute must still land in the profile directory of this executable.
         let command = substitute_build(Path::new("/repo"), Path::new("/gate/target/release"));
         let target = command
             .get_envs()

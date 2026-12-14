@@ -3,7 +3,7 @@ mod graph;
 use std::path::Path;
 
 #[test]
-fn runtime_loads_the_one_native_image_instead_of_linking_it() {
+fn runtime_links_the_one_native_image_it_runs_on() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     graph::assert_runtime_graph(&root);
 }

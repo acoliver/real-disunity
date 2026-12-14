@@ -1,19 +1,16 @@
-using Disunity.Hosting;
-using Disunity.Native;
-
-internal static unsafe partial class CommandWireReader
+internal static partial class CommandWireReader
 {
     private const ushort WorkSectionVersion = 3;
     private const byte SectionReference = byte.MaxValue;
 
-    internal static WorkRecord[] Work(ReadOnlyMemory<byte> frame)
+    internal static WireFixtureWork[] Work(ReadOnlyMemory<byte> frame)
     {
         var envelope = SnapshotEnvelope.Read(frame);
         var dependencies = ReadDependencies(envelope);
         RequireDependencies(envelope, dependencies, "DEPS");
         RequireDependencies(envelope, dependencies, "WORK");
         var work = new Cursor(envelope.Require("WORK", WorkSectionVersion).Payload);
-        var records = new WorkRecord[work.Count()];
+        var records = new WireFixtureWork[work.Count()];
         var tables = new WorkTables(envelope, dependencies);
         for (var index = 0; index < records.Length; index++)
         {
@@ -30,40 +27,19 @@ internal static unsafe partial class CommandWireReader
         return records;
     }
 
-    internal static byte[] Snapshot(ulong world)
-    {
-        uint length;
-        DisunityHost.ThrowIfError(NativeBindings.disunity_graphics_snapshot(world, 0, null, 0, &length));
-        var bytes = new byte[length];
-        fixed (byte* pointer = bytes)
-            DisunityHost.ThrowIfError(NativeBindings.disunity_graphics_snapshot(world, 0, pointer, length, &length));
-        return bytes;
-    }
-
-    internal static int Count(byte[] frame, string tag, ReadOnlySpan<byte> value)
-    {
-        var section = SnapshotEnvelope.Read(frame).Require(tag, SectionVersion(tag)).Payload.Span;
-        var count = 0;
-        for (var offset = 0; offset + value.Length <= section.Length; offset++)
-            if (section.Slice(offset, value.Length).SequenceEqual(value)) count++;
-        return count;
-    }
-
-    internal static byte[] SectionBytes(byte[] frame, string tag) => SnapshotEnvelope.Read(frame).Require(tag, SectionVersion(tag)).Payload.ToArray();
-
     private sealed class WorkTables(SnapshotEnvelope envelope, (string Owner, string Required)[] dependencies)
     {
         private Table? _batches, _lists;
         private BatchColumns? _columns;
 
-        internal WorkRecord Read(string tag, uint row) => tag switch
+        internal WireFixtureWork Read(string tag, uint row) => tag switch
         {
             "BATC" => Batch(row),
             "LIST" => List(row),
             _ => throw SectionError(SnapshotSectionError.UnsupportedRequiredSection, tag, $"unsupported work provider {tag}"),
         };
 
-        private WorkRecord Batch(uint row)
+        private WireFixtureWork Batch(uint row)
         {
             if (_batches is null)
             {
@@ -73,7 +49,7 @@ internal static unsafe partial class CommandWireReader
             return BatchWithColumns(ReadBatch(_batches.Next(row)), _columns!, (int)row);
         }
 
-        private WorkRecord List(uint row)
+        private WireFixtureWork List(uint row)
         {
             _lists ??= Open("LIST");
             var input = _lists.Next(row);
@@ -114,10 +90,10 @@ internal static unsafe partial class CommandWireReader
         }
     }
 
-    private static WorkRecord SectionRowError(string tag, uint row) =>
+    private static WireFixtureWork SectionRowError(string tag, uint row) =>
         throw SectionError(SnapshotSectionError.InvalidSectionRow, tag, $"invalid section row {row}");
 
-    private static WorkRecord ReadBatch(Cursor input)
+    private static WireFixtureWork ReadBatch(Cursor input)
     {
         var mesh = input.U64();
         var material = input.U64();
@@ -130,7 +106,7 @@ internal static unsafe partial class CommandWireReader
         var visible = string.Join(",", input.List(input.U32));
         var tags = string.Join(",", input.List(input.Text));
         var line = $"DrawMeshBatch mesh={mesh} material={material} submesh={submesh} pass={pass} buffer={buffer} window={offset}+{size} metadata=[{metadata}] visible=[{visible}] tags=[{tags}]";
-        return new WorkRecord { Tag = 23, Line = line };
+        return new WireFixtureWork(23, line);
     }
 
     private static BatchColumns ReadBatchColumns(SnapshotEnvelope envelope, int rows)
@@ -165,9 +141,8 @@ internal static unsafe partial class CommandWireReader
         return values;
     }
 
-    private static WorkRecord BatchWithColumns(WorkRecord batch, BatchColumns columns, int row) => new()
+    private static WireFixtureWork BatchWithColumns(WireFixtureWork batch, BatchColumns columns, int row) => batch with
     {
-        Tag = batch.Tag,
         BatchList = columns.Lists[row],
         Line = $"{batch.Line} layer={columns.Layers[row]} split={columns.SplitVisibility[row]} flags={columns.Flags[row]}"
     };

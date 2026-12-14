@@ -182,7 +182,9 @@ internal static class LifecycleTests
     public static void Run(string nativePath)
     {
         DisunityHost.ConfigureNativeLibrary(nativePath);
-        var image = System.Runtime.InteropServices.NativeLibrary.Load(nativePath);
+        var inProcess = nativePath == Environment.ProcessPath;
+        var image = inProcess ? System.Runtime.InteropServices.NativeLibrary.GetMainProgramHandle()
+            : System.Runtime.InteropServices.NativeLibrary.Load(nativePath);
         var buffer = Marshal.AllocHGlobal(32);
         try
         {
@@ -219,7 +221,7 @@ internal static class LifecycleTests
         {
             DisunityHost.UnloadWorld();
             Marshal.FreeHGlobal(buffer);
-            System.Runtime.InteropServices.NativeLibrary.Free(image);
+            if (!inProcess) System.Runtime.InteropServices.NativeLibrary.Free(image);
         }
         Console.WriteLine("PASS: external behaviour commands apply in the same step; Start runs once");
         ShaderGlobalsBelongToTheBridgeSession(nativePath);

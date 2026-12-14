@@ -14,12 +14,7 @@ impl DisunityHost {
             *mut u32,
         ) -> native::DisunityResult;
         // The image stays loaded for the host's lifetime; its scalar ABI is generated.
-        let export: Export = unsafe {
-            *self
-                ._library
-                .get(b"disunity_world_export_sprites\0")
-                .map_err(|_| HostError::MissingSymbol("disunity_world_export_sprites".into()))?
-        };
+        let export: Export = crate::ffi::presentation::disunity_world_export_sprites;
         let mut count = 0;
         let result = unsafe {
             export(

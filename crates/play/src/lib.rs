@@ -28,6 +28,8 @@ mod keys;
 #[cfg(test)]
 mod managed_array_tests;
 pub mod offscreen;
+#[cfg(test)]
+mod one_image_tests;
 mod plan_differences;
 mod player;
 #[doc(hidden)]
@@ -41,6 +43,8 @@ mod player_ui;
 mod player_ui_materials;
 mod prepare;
 mod retained_driver;
+#[cfg(test)]
+mod retained_globals_tests;
 mod scene_census;
 mod scene_light;
 mod scene_tables;

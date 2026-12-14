@@ -10,7 +10,7 @@ using static CommandBufferMeshRefreshTests;
 /// failure is not lost, and a filter or a buffer does not publish anything for an assignment or a draw it refuses.</summary>
 internal static class CommandBufferMeshFailureTests
 {
-    [ManagedTest("CommandBufferMeshFailureTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 139)]
+    [ManagedTest("CommandBufferMeshFailureTests.Run", Library = LibraryUse.Before, TypedGraphics = true, InFullRun = true, Order = 139)]
     public static void Run()
     {
         DisunityHost.LoadWorld();
@@ -213,16 +213,16 @@ internal static class CommandBufferMeshFailureTests
         Execute(buffer);
         var identity = mesh.RendererIdentity;
         mesh.vertices = Corners(5);
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         new ScriptableRenderContext().ExecuteCommandBuffer(buffer);
         mesh.subMeshCount = 1;
         Expect.Throws<ArgumentException>(() => new ScriptableRenderContext().Submit(), "a sub-mesh lost after its buffer was queued on a context");
-        Expect.That(CommandWireReader.Take().Length == 0, "the refused draw records nothing");
+        Expect.That(GraphicsProbe.Take().Length == 0, "the refused draw records nothing");
         Expect.That(Generation(identity) == 1 && StoredZ(identity) == 0, "the refused draw did not store the mesh's edits");
         mesh.subMeshCount = 2;
         new ScriptableRenderContext().ExecuteCommandBuffer(buffer);
         new ScriptableRenderContext().Submit();
-        var records = CommandWireReader.Take();
+        var records = GraphicsProbe.Take();
         Expect.That(records.Length == 1 && records[0].StartsWith($"DrawMesh mesh={identity} "), "once the sub-mesh is back Submit draws the mesh");
         Expect.That(StoredZ(identity) == 5 && Generation(identity) == 2, "and stores the pending edits once");
         Console.WriteLine("PASS: a sub-mesh lost after its buffer was queued on a context is refused at Submit, with nothing stored");

@@ -12,9 +12,10 @@ internal static unsafe partial class ReadPixelsTests
     private enum Mode { Answer, Silent, Fail, Pattern }
 
     private static Mode _mode;
+    private static readonly List<ulong> RequestIds = [];
     private static readonly List<(ulong Texture, uint X, uint Y, uint Width, uint Height)> Requests = [];
 
-    [ManagedTest("ReadPixelsTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 240)]
+    [ManagedTest("ReadPixelsTests.Run", Library = LibraryUse.Before, TypedGraphics = true, InFullRun = true, Order = 240)]
 
     public static void Run()
     {
@@ -66,9 +67,25 @@ internal static unsafe partial class ReadPixelsTests
             *length = 1;
             return new DisunityResult { code = 3 };
         }
-        foreach (var record in CommandWireReader.Work(world).Where(record => record.Tag == 12))
+        try
+        {
+            AnswerReads(world);
+            return default;
+        }
+        catch (Exception error)
+        {
+            GraphicsProbe.CaptureFlushFailure(error);
+            *length = 0;
+            return new DisunityResult { code = 3 };
+        }
+    }
+
+    private static void AnswerReads(ulong world)
+    {
+        foreach (var record in GraphicsProbe.Work(world).Where(record => record.Tag == 12))
         {
             var (request, texture) = (record.Request, record.Target);
+            RequestIds.Add(request);
             var (x, y, width, height) = (record.X, record.Y, record.Width, record.Height);
             Requests.Add((texture, x, y, width, height));
             if (_mode == Mode.Silent) continue;
@@ -88,7 +105,6 @@ internal static unsafe partial class ReadPixelsTests
             fixed (float* pointer = floats)
                 DisunityHost.ThrowIfError(NativeBindings.disunity_render_texture_pixels_write(world, request, pointer, (uint)floats.Length));
         }
-        return default;
     }
 
     private static Texture2D Filled(int width, int height, bool mips = false)
@@ -105,6 +121,7 @@ internal static unsafe partial class ReadPixelsTests
     {
         _mode = mode;
         Requests.Clear();
+        RequestIds.Clear();
         Register();
     }
 
@@ -137,6 +154,9 @@ internal static unsafe partial class ReadPixelsTests
         target.ReadPixels(new Rect(0, 0, 8, 6), 0, 0, false);
         Ensure(Requests[1] == (source.WorldId, 0, 0, 8, 6), $"a full read: {Requests[1]}");
         Near(Expected(7, 5), target.GetPixel(7, 5), 1e-6f, "the far corner");
+        Ensure(RequestIds.Count == 2 && RequestIds[0] != 0 && RequestIds[1] != 0 && RequestIds[0] != RequestIds[1],
+            "successive synchronous reads were answered under two distinct native request IDs");
+        Ensure(GraphicsProbe.Work(DisunityHost.WorldHandle).Length == 0, "the flush drained both reads once");
     }
 
     private static void DestinationIsClipped()
@@ -151,10 +171,12 @@ internal static unsafe partial class ReadPixelsTests
         Near(Expected(2, 2), target.GetPixel(9, 7), 1e-6f, "the last texel inside");
         Near(Color.magenta, target.GetPixel(7, 6), 1e-6f, "left of the block");
         Requests.Clear();
+        RequestIds.Clear();
         target.ReadPixels(new Rect(2, 1, 4, 3), -1, -1);
         Ensure(Requests[0] == (source.WorldId, 3, 2, 3, 2), $"a negative destination drops the first column and row: {Requests[0]}");
         Near(Expected(3, 2), target.GetPixel(0, 0), 1e-6f, "the texel at the origin");
         Requests.Clear();
+        RequestIds.Clear();
         target.ReadPixels(new Rect(0, 0, 2, 2), 10, 0);
         target.ReadPixels(new Rect(0, 0, 2, 2), 0, -2);
         Ensure(Requests.Count == 0, "a destination wholly outside requests nothing");
@@ -194,7 +216,7 @@ internal static unsafe partial class ReadPixelsTests
         var source = new RenderTexture(8, 6, 0);
         RenderTexture.active = source;
         var target = Filled(8, 6);
-        CommandWireReader.Work(DisunityHost.WorldHandle);
+        GraphicsProbe.Work(DisunityHost.WorldHandle);
         var outside = new[]
         {
             new Rect(-1, 0, 2, 2), new Rect(0, -1, 2, 2), new Rect(7, 0, 2, 1), new Rect(0, 5, 1, 2), new Rect(0, 0, 9, 1),
@@ -206,7 +228,7 @@ internal static unsafe partial class ReadPixelsTests
         unreadable.Apply(false, true);
         Throws<UnityException>(() => unreadable.ReadPixels(new Rect(0, 0, 2, 2), 0, 0), "unreadable", "ReadPixels");
         Ensure(Requests.Count == 0, "no bad call reached the host");
-        Ensure(CommandWireReader.Work(DisunityHost.WorldHandle).Length == 0, "no bad call recorded work");
+        Ensure(GraphicsProbe.Work(DisunityHost.WorldHandle).Length == 0, "no bad call recorded work");
     }
 
     private static void MipsFollowWhenAsked()

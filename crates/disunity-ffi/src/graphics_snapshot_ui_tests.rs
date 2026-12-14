@@ -317,3 +317,52 @@ fn a_snapshot_without_ui_draws_that_name_a_material_copies_none() {
     assert!(snapshot.global.is_none());
     crate::store::destroy_world(&mut crate::lock_store(), world).unwrap();
 }
+
+/// A shader, a compute buffer bound to a material of it, and a UI draw that names the material.
+fn ui_scene_with_buffer(world: u64) {
+    let mut store = crate::lock_store();
+    let session = store.session_mut(world).unwrap();
+    let shader = session
+        .native
+        .create_shader(WorldShader {
+            name: "Game/Panel".into(),
+            source: Some(ShaderSource {
+                file: "panel.assets".into(),
+                path_id: 1,
+            }),
+        })
+        .unwrap();
+    let buffer = session.native.create_compute_buffer(4, 4, 0).unwrap();
+    let material = session.native.create_material(shader).unwrap();
+    session
+        .native
+        .set_material_buffer(material, "_Data".into(), Some(buffer))
+        .unwrap();
+    session.ui_presentation = Some(
+        UiPresentation {
+            draws: vec![draw(Some(UiMaterial {
+                id: material,
+                generation: 1,
+            }))],
+            ..UiPresentation::default()
+        }
+        .into(),
+    );
+}
+
+#[test]
+fn the_typed_take_names_the_ui_materials_shaders_and_buffers_as_the_byte_path_does() {
+    let typed = crate::store::create_world(&mut crate::lock_store()).unwrap();
+    let bytes = crate::store::create_world(&mut crate::lock_store()).unwrap();
+    ui_scene_with_buffer(typed);
+    ui_scene_with_buffer(bytes);
+
+    let taken = take_graphics_snapshot(typed).unwrap();
+
+    assert_eq!(taken, copied(bytes));
+    assert!(!taken.materials.is_empty());
+    assert!(!taken.shaders.is_empty());
+    assert!(!taken.compute_buffers.is_empty());
+    crate::store::destroy_world(&mut crate::lock_store(), typed).unwrap();
+    crate::store::destroy_world(&mut crate::lock_store(), bytes).unwrap();
+}

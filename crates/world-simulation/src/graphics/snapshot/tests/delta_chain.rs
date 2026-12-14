@@ -124,3 +124,50 @@ fn heavy_payloads(frame: &DeltaFrame) -> usize {
         matches!(entry, DeltaEntry::Full { tag, .. } if matches!(tag, b"MATL" | b"REND"))
     }).count()
 }
+
+#[test]
+fn idle_ui_delta_delivers_edited_and_removed_globals() {
+    let mut scene = Scene::new();
+    let panel = scene.material;
+    let mut cache = SnapshotCache::default();
+    let mut base = None;
+    for (write, expected) in [
+        (Some(3.), Some(3.)),
+        (Some(7.), Some(7.)),
+        (None, Some(7.)),
+        (None, None),
+        (None, Some(7.)),
+    ] {
+        if let Some(value) = write {
+            scene
+                .world
+                .set_global_property(PropertyValue::Float("_Gain".into(), value))
+                .unwrap();
+        }
+        let ids = expected.map(|_| panel);
+        let take = GraphicsSnapshot::take_revisioned(&mut scene.world, ids).unwrap();
+        assert!(take.snapshot.work.is_empty());
+        let serial = cache.serial();
+        let bytes =
+            wire::encode_take(&take, serial + 1, base.as_ref().map(|r| (serial, r))).unwrap();
+        let decoded = cache.apply(&bytes).unwrap();
+        assert_eq!(
+            decoded
+                .global
+                .as_ref()
+                .and_then(|g| g.properties.float("_Gain")),
+            expected,
+            "idle UI delta {}",
+            serial + 1
+        );
+        assert_eq!(decoded, take.snapshot);
+        if serial == 2 {
+            assert_eq!(
+                take.revisions.for_tag(*b"GLOB"),
+                base.unwrap().for_tag(*b"GLOB"),
+                "unchanged idle globals"
+            );
+        }
+        base = Some(take.revisions);
+    }
+}

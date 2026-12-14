@@ -1,6 +1,6 @@
 use super::*;
 use std::ffi::CString;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 fn dotnet(arguments: &[&str], root: &Path) {
@@ -54,7 +54,6 @@ fn managed_owned_reads_use_the_real_native_worker() {
         assembly: directory.join("Disunity.Tests.dll"),
         runtime_config: directory.join("Disunity.Tests.runtimeconfig.json"),
         bridge_type: "AsyncReadOwnedTests, Disunity.Tests".into(),
-        ffi_library: PathBuf::new(),
     };
     let loader = crate::managed_entrypoints::managed_loader(&config).unwrap();
     let name = |text: &str| PdCString::from_os_str(OsStr::new(text)).unwrap();

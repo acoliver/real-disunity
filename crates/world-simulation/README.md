@@ -205,7 +205,9 @@ choice of activity or peak detection; interpolation mode is a separate choice.
 
 A script sets values on a material, draws with it, sets others and draws again, but the world holds one state per material and a host replays the frame from a snapshot taken at the flush. A blit, a mesh draw or a procedural draw (`Blit` with a material, `DrawMesh`, `DrawProcedural`) therefore reads the material as it stood when the script recorded it. The record names the material by its own id while the material still holds that state. The first `edit_material` (or `set_material_buffer`) after such draws copies the state they saw and renames them to the copy, under a `MaterialId` of generation 0, which no slot of the world has and which is never reused in the world's life. Several edits between two draws make one copy, and a frame whose draws saw one state of each material makes none and names its materials as before. Every change a material takes is covered: values of every kind, textures, keywords, passes, the render queue, the shader and bound buffers.
 
-`GraphicsSnapshot::take` puts each copy in `materials` under its own id, with its shader and buffers, next to the live materials, so a host maps a copy like any other material and the wire encoding carries it unchanged. `World::take_offscreen` returns the copies with the work, each under the id the records name. A buffer binding in a copy names the compute buffer, and the buffer's contents are the ones the snapshot copies, as before. The records of a camera render and a renderer list read the renderers' materials as the snapshot holds them, not as of the record. A material destroyed after a draw leaves the draw naming the destroyed id, which a host skips as stale, whether or not the script edited the material first.
+`GraphicsSnapshot::take` puts each copy in `materials` under its own id, with its shader and buffers, next to the live materials. A host maps a copy like any other material. `World::take_offscreen` returns the copies with the work, each under the id the records name. Camera renders and renderer lists read the renderers' materials at the time of the take. A material destroyed after a draw leaves the draw naming the destroyed id, which a host skips as stale, whether or not the script edited the material first.
+
+A draw freezes the buffer **binding** when recorded. The take captures the buffer **contents**. Materials, UI draws, batches and dispatches that name the same live buffer share its bytes. A later write to a buffer still held by the retained table or a snapshot gives the world its own writable copy. Older snapshots keep their bytes and generation, even if the world destroys the buffer.
 
 With `ui` enabled, material changes invalidate only the owners of stored `CanvasRenderer` components bound to that material, in component slot order.
 Shader changes visit the shader's materials in material slot order and apply the same rule to each material.
@@ -230,17 +232,27 @@ Editing a component advances it only when what the component contributes to draw
 The world retains derived snapshot sections between takes and invalidates them from presentation changes, captured handles and graphics resource generations.
 The camera section tracks the named cameras' settings and target buffers directly, along with pose changes on their objects and ancestors.
 Render-only camera settings refresh the snapshot without invalidating rectangle layout.
-When a captured renderer list and its structure stay the same, placement changes refresh only the views that depend on the changed objects.
+When the captured lists stay the same, a placement change refreshes the views that depend on the changed object. For mesh and sprite lists, changes to renderer descriptions also refresh the affected entries. A material slot edit updates the set of materials the views reach.
+A changed list, missing change history, affected hierarchy change or unattributed layout change forces a rebuild. Lists containing canvas leaves keep the stricter layout and renderer checks.
 Material versions created for individual draws are copied into that take without invalidating the live material cache.
 A take still drains work, record indices and retired textures; the returned snapshot owns shared, copy-on-write sections.
-`GraphicsSnapshot::take_revisioned` freezes the section revisions with the take, including presentation materials and the live and retired texture roster.
-`snapshot_wire::encode_take` uses those revisions to omit unchanged payloads, and `SnapshotCache` applies deltas transactionally while sharing unchanged sections with readers.
-A base-zero delta replaces the cache; a nonzero base must be the last applied take.
+`GraphicsSnapshot::take_with_materials` also includes the materials, shaders and buffers bound by UI draws.
+For a take with work, the snapshot owns the saved global replay start when there is one.
+Clearing global properties can leave that start with the same generation as an earlier live state, so replay starts stay separate from the live cache.
+Takes that need live globals, including idle takes with UI materials, share the retained section until the live generation changes. Staged takes bypass the retained cache.
+Play and synchronous GPU flushes read this typed value directly.
+Frames and synchronous flushes with offscreen work share the retained environment section.
+An environment write or destruction of a render texture named by the reflection replaces that section for subsequent takes.
+Earlier snapshots keep their environment, and subsequent snapshots mark a destroyed reflection texture as unsent.
+`GraphicsSnapshot::take_revisioned` freezes section revisions for the public delta channel, including presentation materials and the texture roster.
+`encode_take` omits unchanged payloads, and `SnapshotCache` applies deltas transactionally while sharing unchanged sections with readers.
+A base-zero delta replaces the cache; a nonzero base must be the last applied take. The serial-zero ABI request still returns the full packed encoding.
+`snapshot_wire::check_renderer_sets` validates renderer indices and record mappings for both typed takes and decoded observations.
 In debug tests, enable `verify-graphics-snapshot` to compare each take against a fresh reconstruction of the same drained frame.
 A renderer in a set whose object or components are gone by then is left out.
 A renderer that is drawable when the snapshot is taken but was not when a record was made is in no set, so no record draws it.
 The world makes a set for every cull and for every camera render whose camera it can read; a record with none draws nothing.
-`snapshot_wire::decode` refuses a set that names a renderer past the end of `renderers` with `WireError::RendererOutOfRange`. No encoder writes such a snapshot, so the wire version is unchanged.
+`snapshot_wire::decode` and `check_renderer_sets` refuse a set that names a renderer past the end of `renderers` with `WireError::RendererOutOfRange`. No encoder writes such a snapshot, so the wire version is unchanged.
 
 The limits: a renderer's pose, materials and property block are read when the snapshot is taken, not when the record is made, and the camera's mask and settings are read then too, except that the mask at the call decides the set's layers.
 A script that edits a renderer's material between two camera renders of one frame sees the later value in both.
@@ -258,6 +270,9 @@ A `CanvasRenderer` stores its colour and alpha as authored (only a NaN alpha is 
 `CanvasRenderer.graphic_texture` serves stock presentation; `authored_texture` holds only the explicit image or render texture for the authored route. The ABI validates and writes the two refs together. The snapshot adds an explicit authored texture to the renderer property block under `_MainTex`, sharing the existing block with `_ClipRect` when both are set. Without an explicit texture, the block has no `_MainTex` entry and the live material is unchanged.
 
 The world keeps one global shader state (`global_shader_state`) and one list of offscreen work for each frame. A direct write (`set_global_property`, `set_global_keyword`) changes the state at once, so reads see it. A host replays the frame's work in order, so a draw would see only the last value of a global that a script changed between two records. The world therefore keeps the names written directly since the previous record. When any record is appended (`record_offscreen`, a readback or renderer list request, or a command), the world first appends an `OffscreenWork::SetGlobal` for each noted value and an `OffscreenWork::SetGlobalKeyword` for each noted keyword, holding the state's value at that point; several writes to one name between two records give one record with the last value. A name set as two kinds, such as a float and a vector, is two values. A record refused for any reason leaves the noted names for the next one. `take_offscreen` appends the names written after the last record in the same way, so every write of a take is a record, and it returns, with the work and the material copies, the global state the records replay from: the state as it was before the take's first write, which the world copies when that write happens (`None` when the take wrote nothing and the state itself is the start; `GraphicsSnapshot::global` holds whichever applies). A draw before the first write of a name in the take therefore reads what the previous take left, and a draw before a trailing write reads the value it was recorded with. A take with no record has nothing to order its writes with: it drops them and the next take starts from the state that holds them, and a new frame (`begin_frame`) drops the work nobody took and the copy with it. The managed engine sets the globals of an executed command buffer with these direct writes, so they outlive the buffer and the take that ran it. The one global the ABI records instead of writing is a texture set to a temporary render texture, which has no identity beyond its take (`disunity_offscreen_set_global_texture`); that `OffscreenWork::SetGlobal` is not folded into the state and is gone when the work is taken.
+
+Takes that replay from the same live global generation share one immutable global section.
+A take with a recorded starting state uses that state separately; refreshing the live section after an edit leaves earlier snapshots unchanged.
 
 One limit remains. A `clear_global_properties` removes values from the state, and the work list has no record that removes one, so a cleared name is not ordered: the world removes it from the take's starting copy as well, and a host reads its absence from the first record of the take on.
 

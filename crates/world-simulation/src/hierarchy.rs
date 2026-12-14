@@ -80,6 +80,7 @@ impl World {
             self.note_managed_change(parent, ReadKind::Children);
         }
         self.note_presentation_change(HIERARCHY);
+        self.graphics.note_unattributed_layout();
         Ok(())
     }
 

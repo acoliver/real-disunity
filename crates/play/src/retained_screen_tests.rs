@@ -26,6 +26,8 @@ mod camera_stack;
 mod mesh_reuse;
 #[path = "retained_screen_tests/offscreen_refusal.rs"]
 mod offscreen_refusal;
+#[path = "retained_screen_tests/settings.rs"]
+mod settings;
 #[path = "retained_screen_tests/world_canvas.rs"]
 mod world_canvas;
 #[path = "retained_screen_tests/world_sprite.rs"]
@@ -54,7 +56,7 @@ const SIZE: u32 = 64;
 const FRAMES: u64 = 4;
 const YELLOW: [u8; 3] = [255, 255, 0];
 
-fn window(capture_frames: &[u64]) -> PlayerWindow {
+pub(super) fn window(capture_frames: &[u64]) -> PlayerWindow {
     PlayerWindow {
         title: "windowless screen".into(),
         size: [SIZE, SIZE],

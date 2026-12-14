@@ -743,3 +743,48 @@ fn retrying_a_discarded_overlay_resends_once_without_repacking_the_frame() {
         assert_eq!(viewer.published_ui_quads_for_test() + 1, original);
     }
 }
+
+#[test]
+fn text_only_change_shares_recovered_rows_while_the_game_view_is_pending() {
+    let _turn = fixture_turn();
+    let (mut viewer, mut driver) = start();
+    let (visible, requested) = refuse_game_camera(&mut viewer, &mut driver);
+    wheel(&mut driver, 13.);
+    assert_eq!(
+        publish_camera_frame(&mut viewer, &mut driver, 3, 1),
+        visible
+    );
+    let quads = viewer.published_ui_quads_for_test();
+    assert!(quads > 1);
+    let accepted = driver.accepted_base.as_ref().unwrap();
+    let rows = Arc::clone(accepted.objects_for_test());
+    let plan = Arc::clone(accepted.plan());
+    let reconciliations = driver.tables.reconciliations;
+
+    wheel(&mut driver, 1.);
+    assert_eq!(
+        publish_camera_frame(&mut viewer, &mut driver, 4, 1),
+        visible
+    );
+    assert_eq!(viewer.published_ui_quads_for_test() + 1, quads);
+    let edited = driver.accepted_base.as_ref().unwrap();
+    assert!(!Arc::ptr_eq(&plan, edited.plan()));
+    let shared = Arc::ptr_eq(&rows, edited.objects_for_test());
+    let after_edit = driver.tables.reconciliations;
+
+    wheel(&mut driver, 14.);
+    let recovered = publish_camera_frame(&mut viewer, &mut driver, 5, 1);
+    assert_eq!(game_camera(&driver), requested);
+    assert_eq!(
+        recovered,
+        fixture_view(
+            [4_000, 12_000, 3_000],
+            [4_000, 2_000, 3_000],
+            55_000,
+            [500, 120_000]
+        )
+    );
+    assert_eq!(viewer.published_ui_quads_for_test() + 1, quads);
+    assert!(shared, "text-only edit copied the recovered mesh rows");
+    assert_eq!(after_edit, reconciliations);
+}

@@ -51,6 +51,8 @@ public sealed class RetainedUiFixture : MonoBehaviour
         // Drive same-ID asset edits independently of the renderer slot.
         canvas.AddComponent<RetainedUiFixture>()._edit = wheel =>
         {
+            if (wheel == 1) text.text = "";
+            if (wheel == 4) text.text = "A";
             if (wheel == 13) camera.orthographic = true;
             if (wheel == 14) camera.orthographic = false;
             if (wheel == 2 || wheel == 13)

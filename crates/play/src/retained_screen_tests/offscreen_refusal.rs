@@ -17,7 +17,7 @@ use worldrunner_scene_viewer::{OffscreenOutcome, OffscreenReceipt};
 #[test]
 fn offscreen_refusal_preserves_the_queued_pair_and_recovers_on_explicit_advance() {
     let _turn = fixture_turn();
-    let (mut viewer, mut driver) = driver_and_viewer();
+    let (mut viewer, mut driver) = driver_and_viewer("lit-sprites.fixture");
     let refused = seed_and_refuse(&mut viewer, &mut driver);
     let scene = driver.accepted_base.as_ref().unwrap();
     let accepted = Arc::clone(scene.plan());
@@ -38,7 +38,7 @@ fn offscreen_refusal_preserves_the_queued_pair_and_recovers_on_explicit_advance(
 #[test]
 fn idle_advance_after_refusal_accepts_the_scene_and_keeps_the_queued_pair() {
     let _turn = fixture_turn();
-    let (mut viewer, mut driver) = driver_and_viewer();
+    let (mut viewer, mut driver) = driver_and_viewer("lit-sprites.fixture");
     let refused = seed_and_refuse(&mut viewer, &mut driver);
     let scene = driver.accepted_base.as_ref().unwrap();
     let accepted = Arc::clone(scene.plan());
@@ -72,6 +72,89 @@ fn idle_advance_after_refusal_accepts_the_scene_and_keeps_the_queued_pair() {
     assert_matches_fresh(&mut driver);
 }
 
+#[test]
+fn typed_mesh_recovers_on_the_next_valid_pair() {
+    check_mesh_recovery(false);
+}
+
+#[test]
+fn typed_mesh_recovers_on_idle_then_shares_the_accepted_rows() {
+    check_mesh_recovery(true);
+}
+
+fn check_mesh_recovery(idle: bool) {
+    let _turn = fixture_turn();
+    let (mut viewer, mut driver) = driver_and_viewer("next-take.fixture");
+    let refused = seed_and_refuse(&mut viewer, &mut driver);
+    let rows = Arc::clone(driver.accepted_base.as_ref().unwrap().objects_for_test());
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].slots.len(), 1);
+    assert_eq!(rows[0].local_to_world[12..15], [0., 0., 0.]);
+    // The injected pair supplied the budget failure. The managed camera's typed take
+    // still describes the edit that failed to reach the viewer.
+    let snapshot = driver.host.graphics_snapshot().unwrap();
+    assert_eq!(snapshot.record_renderers(0), Some([0].as_slice()));
+    let [mesh] = snapshot.renderers.as_slice() else {
+        panic!("expected one managed renderer")
+    };
+    assert_eq!(mesh.local_to_world[12..15], [-3., 0., 4.]);
+    if idle {
+        step_frame(&mut viewer, &mut driver, 2).unwrap();
+        assert_eq!(
+            inspect_pending(viewer.queued_offscreen_for_test().unwrap()),
+            refused.baseline
+        );
+        let moved = Arc::clone(driver.accepted_base.as_ref().unwrap().objects_for_test());
+        advance_valid_pair(&mut viewer, &mut driver, &refused, 3);
+        assert!(Arc::ptr_eq(
+            &moved,
+            driver.accepted_base.as_ref().unwrap().objects_for_test()
+        ));
+    } else {
+        advance_valid_pair(&mut viewer, &mut driver, &refused, 2);
+    }
+    let recovered = driver.accepted_base.as_ref().unwrap().objects_for_test();
+    assert!(!Arc::ptr_eq(&rows, recovered));
+    assert_eq!(recovered.len(), 1);
+    assert_eq!(recovered[0].object, rows[0].object);
+    assert_eq!(recovered[0].mesh, rows[0].mesh);
+    assert_eq!(recovered[0].slots, rows[0].slots);
+    // Mesh presentation maps each native column (x, y, z, w) to (x, -z, y, w).
+    let mut presented = mesh.local_to_world;
+    for column in presented.chunks_exact_mut(4) {
+        column.swap(1, 2);
+        column[1] = -column[1];
+    }
+    assert_eq!(recovered[0].local_to_world[12..15], [-3., -4., 0.]);
+    assert_eq!(recovered[0].local_to_world.as_slice(), presented.as_slice());
+    assert_matches_fresh(&mut driver);
+}
+
+fn edit_scene(driver: &mut PlayerRetainedDriver) {
+    use worldrunner_world_simulation::{PointerEvent, PointerWheel};
+    let rows = driver.accepted_base.as_ref().unwrap().objects_for_test();
+    if rows.is_empty() {
+        let sprite = driver
+            .host
+            .export_objects()
+            .unwrap()
+            .into_iter()
+            .find(|object| object.material_slot == 1)
+            .expect("the second fixture sprite");
+        driver
+            .host
+            .set_position(sprite.object, [11., 2., 3.])
+            .unwrap();
+    } else {
+        assert_eq!(rows[0].local_to_world[12..15], [0., 0., 0.]);
+        let at = driver.host.input_time().unwrap() + std::time::Duration::from_nanos(1);
+        driver
+            .host
+            .push_pointer(at, PointerEvent::Wheel(PointerWheel::Lines([-3., 0.75])))
+            .unwrap();
+    }
+}
+
 struct Refusal {
     earlier: OffscreenReceipt,
     baseline: Packet,
@@ -99,6 +182,7 @@ fn seed_and_refuse(viewer: &mut RetainedHost, driver: &mut PlayerRetainedDriver)
     assert!(matches!(earlier.outcome(), OffscreenOutcome::Pending));
 
     let seeded = frame_counts(driver);
+    edit_scene(driver);
     let error = refuse_edited_pair(viewer, driver, pair, budget);
     let retained = driver.accepted_base.as_ref().unwrap();
     assert!(Arc::ptr_eq(&accepted, retained.plan()));
@@ -145,7 +229,7 @@ fn advance_valid_pair(
     assert_packet_matches_cold(viewer, refused.offset);
 }
 
-fn assert_matches_fresh(driver: &mut PlayerRetainedDriver) {
+pub(super) fn assert_matches_fresh(driver: &mut PlayerRetainedDriver) {
     let recovered = driver.accepted_base.as_ref().unwrap();
     // The fresh export may invalidate prepared tokens. Leave it until after the last Advance.
     let fresh = driver
@@ -174,18 +258,6 @@ fn refuse_edited_pair(
     mut pair: Pair,
     budget: u64,
 ) -> String {
-    // Move a fixture sprite so the refused candidate differs at the same export scope.
-    let sprite = driver
-        .host
-        .export_objects()
-        .unwrap()
-        .into_iter()
-        .find(|object| object.material_slot == 1)
-        .expect("the second fixture sprite");
-    driver
-        .host
-        .set_position(sprite.object, [11., 2., 3.])
-        .unwrap();
     driver.gpu.test_offscreen().set_constants_total_limit(BLOCK);
     pair.set_second(REFUSED_SECOND);
     pair.record();
@@ -238,11 +310,11 @@ fn assert_single_refusal(driver: &PlayerRetainedDriver, error: &str) {
     assert_eq!(report.refused_works, 1);
 }
 
-fn driver_and_viewer() -> (RetainedHost, PlayerRetainedDriver) {
-    // Use the portable sprites for real presentation changes, without a GPU flush hook.
+fn driver_and_viewer(fixture: &str) -> (RetainedHost, PlayerRetainedDriver) {
     let mut host = booted_fixture_host();
     let request = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../csharp/PortableFixture/lit-sprites.fixture");
+        .join("../../csharp/PortableFixture")
+        .join(fixture);
     host.run_slice(&request).unwrap();
     let window = window(&[]);
     let options = viewer_options(&window);
@@ -265,7 +337,7 @@ fn mesh_row_counter_reports_only_reuse_of_the_accepted_allocation() {
     use crate::update_timing::Profile;
 
     let _turn = fixture_turn();
-    let (mut viewer, mut driver) = driver_and_viewer();
+    let (mut viewer, mut driver) = driver_and_viewer("lit-sprites.fixture");
     for (frame, expected) in [(0, false), (1, true), (2, false)] {
         if frame == 2 {
             let sprite = driver.host.export_objects().unwrap()[0].object;
@@ -293,4 +365,123 @@ fn mesh_row_counter_reports_only_reuse_of_the_accepted_allocation() {
             .collect();
         assert_eq!(flags, [expected.to_string()], "frame {frame}");
     }
+}
+
+#[test]
+fn refused_managed_take_stays_drained_through_idle_and_fresh_input() {
+    use worldrunner_world_simulation::{PointerEvent, PointerWheel};
+
+    let _turn = fixture_turn();
+    let (mut viewer, mut driver) = driver_and_viewer("next-take.fixture");
+    advance_idle(&mut viewer, &mut driver);
+    let accepted = driver.accepted_base.as_ref().unwrap();
+    let plan = Arc::clone(accepted.plan());
+    let rows = Arc::clone(accepted.objects_for_test());
+    let seed = offer(&driver.gpu, &mut Pair::new(BASELINE));
+    let baseline = inspect_pending(&seed);
+    let earlier = viewer.offer_program_entries(seed);
+    let (frames, work) = frame_counts(&driver);
+
+    // Occupy the remaining storage for one update. Leave the real managed host
+    // installed so only the driver can take the wheel's camera and blit.
+    let pressure = {
+        let mut offscreen = driver.gpu.test_offscreen();
+        let runtime = offscreen.runtime_mut();
+        let free = usize::try_from(runtime.budget().0 - runtime.live_bytes()).unwrap();
+        runtime
+            .create_buffer("viewer refusal", &vec![0; free])
+            .unwrap()
+    };
+    edit_scene(&mut driver);
+    let error = step_frame(&mut viewer, &mut driver, 1).unwrap_err();
+    assert!(
+        matches!(&error, PlayError::Invalid(reason) if reason.starts_with("frame 1: frame refused by the GPU: rendertexture:Program/OverBudget:")),
+        "{error}"
+    );
+    let kept = driver.accepted_base.as_ref().unwrap();
+    assert!(Arc::ptr_eq(&plan, kept.plan()));
+    assert!(Arc::ptr_eq(&rows, kept.objects_for_test()));
+    assert_eq!(frame_counts(&driver), (frames + 1, work + 1));
+    {
+        let report = driver.gpu.report();
+        let trace = report.work.last().unwrap();
+        // Both input records reached the adapter. Neither survived storage admission.
+        assert_eq!(
+            (trace.records, trace.built, trace.camera_renders),
+            (2, 0, 0)
+        );
+        assert_eq!(trace.phases.refusals, 1);
+    }
+    assert_eq!(
+        inspect_pending(viewer.queued_offscreen_for_test().unwrap()),
+        baseline
+    );
+    assert!(matches!(earlier.outcome(), OffscreenOutcome::Pending));
+
+    assert!(
+        driver
+            .gpu
+            .test_offscreen()
+            .runtime_mut()
+            .release_buffer(pressure)
+            .unwrap()
+    );
+    step_frame(&mut viewer, &mut driver, 2).unwrap();
+    assert_eq!(
+        frame_counts(&driver),
+        (frames + 2, work + 1),
+        "idle replayed refused work"
+    );
+    assert_eq!(
+        inspect_pending(viewer.queued_offscreen_for_test().unwrap()),
+        baseline
+    );
+    assert!(matches!(earlier.outcome(), OffscreenOutcome::Pending));
+    let moved = driver.accepted_base.as_ref().unwrap().objects_for_test();
+    assert_eq!(moved[0].local_to_world[12..15], [-3., -4., 0.]);
+
+    let at = driver.host.input_time().unwrap() + std::time::Duration::from_nanos(1);
+    driver
+        .host
+        .push_pointer(at, PointerEvent::Wheel(PointerWheel::Lines([2., 0.25])))
+        .unwrap();
+    step_frame(&mut viewer, &mut driver, 3).unwrap();
+    assert_eq!(frame_counts(&driver), (frames + 3, work + 2));
+    assert!(matches!(earlier.outcome(), OffscreenOutcome::Replaced));
+    assert_fresh_pair(&viewer, &driver);
+    let drained = driver.host.graphics_snapshot().unwrap();
+    assert!(drained.work.is_empty() && drained.record_sets.is_empty());
+    assert_matches_fresh(&mut driver);
+}
+
+fn assert_fresh_pair(viewer: &RetainedHost, driver: &PlayerRetainedDriver) {
+    use worldrunner_render_post::contracts::TypedWork;
+
+    let queued = viewer.queued_offscreen_for_test().unwrap();
+    let [camera, blit] = queued.operations_for_test() else {
+        panic!("expected only the fresh camera and blit");
+    };
+    assert_eq!(camera.id.stage.name, "offscreen camera");
+    assert_eq!(blit.id.stage.name, "offscreen blit");
+    let TypedWork::Fullscreen { pass, .. } = &blit.work else {
+        panic!("expected the fixture's resampling blit");
+    };
+    let [Some(color)] = pass.colors.as_slice() else {
+        panic!("expected a single destination");
+    };
+    // NextTakeFixture chooses a 32-wide texture for the refused negative wheel
+    // and a 16-wide texture for the fresh positive wheel.
+    assert_eq!(color.view.view().texture().width(), 16);
+    assert_eq!(
+        driver.gpu.test_offscreen().authority().submitted_serial(),
+        0
+    );
+
+    let report = driver.gpu.report();
+    let trace = report.work.last().unwrap();
+    assert_eq!(
+        (trace.records, trace.built, trace.camera_renders),
+        (2, 2, 1),
+        "{trace:?}"
+    );
 }

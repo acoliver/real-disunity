@@ -44,7 +44,15 @@ impl SceneBase {
                 })?;
                 (base, Arc::clone(&prior.objects), "same")
             }
-            PresentationExport::Changed(base) => (base, Arc::new(read()?), "changed"),
+            PresentationExport::Changed(base) => {
+                let objects = match accepted {
+                    Some(prior) if base.shares_mesh_views_with(&prior.base) => {
+                        Arc::clone(&prior.objects)
+                    }
+                    _ => Arc::new(read()?),
+                };
+                (base, objects, "changed")
+            }
             PresentationExport::Full(base) => (base, Arc::new(read()?), "full"),
         };
         Ok((Self { base, objects }, disposition))

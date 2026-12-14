@@ -29,11 +29,13 @@ If either the accepted frame or the current frame uses an interpolated pose,
 the native host extracts the world again, even for an empty feed or a UI-only
 edit. The first settled frame can serve as the base for the next update.
 
-Play retains the mesh views and material slots with the accepted base.
-On `Same` the scene fetch shares those rows. `Full` and `Changed` read new
-rows, which replace the accepted views only if the viewer accepts the update.
-Play still reads UI and checks mesh and texture generations every frame. An
-asset can change without changing the identity stored in a mesh view.
+Play retains mesh views and material slots with the accepted base. `Same`
+shares those rows. For `Changed`, `candidate.shares_mesh_views_with(accepted)`
+lets Play reuse them when native preparation rebuilt only the UI. A full
+extraction requires fresh rows even if the disposition is `Changed` and the
+row count is unchanged. Play reads UI and checks mesh and texture generations
+every frame. The viewer must accept the update before Play replaces the base
+and its rows together.
 
 Retained managed hosts read `DisunityHost::ui_presentation()` after
 either export call to observe the same prepared frame. The UI copy-out uses

@@ -302,22 +302,34 @@ pub unsafe extern "C" fn disunity_presentation_prepare_from_base(
         return DisunityResult::invalid_argument();
     }
     let mut input = unsafe { *request };
-    if input.revision != 1 {
-        return DisunityResult::invalid_argument();
-    }
-    let result = {
-        let mut store = crate::lock_store();
-        prepare_from_base(&mut store, world, &mut input, output)
-    };
-    match result {
-        Ok(()) => {
-            unsafe { *request = input };
+    let mut header = DisunityPresentation::default();
+    match prepare_with_mesh_reuse(world, &mut input, &mut header) {
+        Ok(_) => {
+            unsafe {
+                output.write(header);
+                request.write(input);
+            }
             DisunityResult::ok()
         }
-        Err(error) => crate::abi::translate_error(Some(world), &error),
+        Err(error) => error,
     }
 }
 
+/// Prepares the frame and reports whether the previous frame's mesh data was reused.
+pub fn prepare_with_mesh_reuse(
+    world: u64,
+    request: &mut DisunityPrepareFromBase,
+    output: &mut DisunityPresentation,
+) -> Result<bool, DisunityResult> {
+    if request.revision != 1 {
+        return Err(DisunityResult::invalid_argument());
+    }
+    let result = {
+        let mut store = crate::lock_store();
+        prepare_from_base(&mut store, world, request, output)
+    };
+    result.map_err(|error| crate::abi::translate_error(Some(world), &error))
+}
 fn next_token() -> Result<u64, crate::errors::AbiError> {
     Ok(NEXT_PREPARED_TOKEN
         .fetch_update(
@@ -332,8 +344,8 @@ fn prepare_from_base(
     store: &mut crate::store::Store,
     world: u64,
     request: &mut DisunityPrepareFromBase,
-    output: *mut DisunityPresentation,
-) -> Result<(), crate::errors::AbiError> {
+    output: &mut DisunityPresentation,
+) -> Result<bool, crate::errors::AbiError> {
     let Decided {
         prepare,
         in_flight,
@@ -350,8 +362,8 @@ fn prepare_from_base(
             store.session_mut(world)?.prepare_profile =
                 profile.map(|record| record.decided(profiling::SAME));
             request.status = 1;
-            unsafe { *output = header };
-            return Ok(());
+            *output = header;
+            return Ok(true);
         }
         Prepare::UiOnly => (2, true),
         Prepare::Full { changed } => (if changed { 2 } else { 0 }, false),
@@ -380,8 +392,8 @@ fn prepare_from_base(
     session.prepare_profile = profile.map(|record| record.decided(decision));
     commit_prepared(session, world, request, next, header, in_flight);
     request.status = status;
-    unsafe { *output = header };
-    Ok(())
+    *output = header;
+    Ok(ui_only)
 }
 fn commit_prepared(
     session: &mut crate::store::Session,

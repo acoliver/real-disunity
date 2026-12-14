@@ -280,6 +280,7 @@ impl SceneTables {
                 .slots
                 .iter()
                 .any(|slot| changes.textures.contains(&slot.texture));
+            // A cleared mesh keeps its handle, so the handle alone is not proof of content.
             let reusable = !changed_texture
                 && self.object_views.get(&view.object) == Some(view)
                 && self.placed.contains_key(&view.object)
@@ -491,6 +492,15 @@ impl SceneTables {
             }
         }
         edits
+    }
+}
+
+#[cfg(test)]
+impl SceneTables {
+    /// The viewer ID Play currently associates with this renderer.
+    #[must_use]
+    pub(crate) fn placed_id(&self, identity: u64) -> Option<ObjectId> {
+        self.placed.get(&identity).map(|&(id, _)| id)
     }
 }
 

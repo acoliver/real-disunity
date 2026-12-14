@@ -90,6 +90,15 @@ Each offscreen build can append a group of counters to `[upd]`, including builds
 For a complete update, sum `lists_replayed` and `lists_built` across all groups on that line. `[drain-phase]` repeats the drain details.
 These counters count `Draws` records, including lowered mesh draws. Diagnostic checks during recovery add no lists. The successful rebuild contributes its lists even though `offscreen_offer_plan` and `offscreen_offer_finish` cover only the initial attempt. Use `build` for the time including recovery.
 
+`replay_sync` identifies the current build: 0 for an ordinary frame, 1 for a synchronous segment. Check each group before summing:
+
+- `replay_eligible + replay_disabled = lists_replayed + lists_built`. Eligible lists attempted a lookup, including misses.
+- `lists_built` equals `replay_disabled` plus all `replay_missing_*`, `replay_stamp_*` and `replay_effects` counts.
+
+`replay_missing_none`, `replay_missing_ordinary` and `replay_missing_sync` count missing record indices by the last build that published retained lists in this arena.
+A missing entry after a synchronous build alone cannot establish that the preceding frame had a reusable entry there.
+For a present entry, only the first differing stamp input counts. `replay_effects` counts matching stamps whose effects could not be applied.
+
 The ordered graphics fields appended to `[upd]` report exclusive wall time in seconds.
 Ordered graphics building, submission, and CPU result application count toward `render`; snapshot and adapter work count toward `scene`, and read resolution and settling count toward `wait`.
 `sync_drain_exclusive` counts toward `render` and excludes time in nested spans.

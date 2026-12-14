@@ -489,3 +489,6 @@ fn rejects_a_wrong_original_to_admitted_position() {
     ));
     assert_eq!(rig.authority.submitted_serial(), serial);
 }
+
+#[path = "replay_metrics_test.rs"]
+mod replay_metrics_test;

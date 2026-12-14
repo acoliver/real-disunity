@@ -22,7 +22,7 @@ pub(crate) struct Session {
     pub world_plan: Option<worldrunner_world_simulation::presentation::extraction::WorldRenderPlan>,
     pub prepared_stamp: Option<crate::presentation::PreparedStamp>,
     /// How the last prepare against a base went, kept only while the update is profiled.
-    pub prepare_profile: Option<crate::presentation_profile::DisunityPrepareProfile>,
+    pub prepare_profile: Option<crate::presentation_profile::PrepareProfile>,
     /// How many times a prepare extracted the whole frame, for tests of the partial paths.
     #[cfg(test)]
     pub full_extractions: u64,

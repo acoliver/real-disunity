@@ -7,19 +7,23 @@ import re
 from statistics import median
 
 PHASES = ("game", "scene", "render", "wait", "other")
-DETAILS = ("gap", "advance", "sync_drain", "build", "snapshot", "scene_fetch",
-           "presentation_prepare", "scene_tables", "ui_prepare", "ui_update",
-           "adapter_mapping", "managed_render", "viewer_submit", "read_resolve")
+DETAILS = ("gap", "advance", "sync_drain", "sync_drain_exclusive", "build", "snapshot",
+           "scene_fetch", "presentation_prepare", "scene_tables", "ui_prepare",
+           "ui_update", "adapter_mapping", "managed_render", "viewer_submit", "read_resolve")
 COUNTERS = ("drains", "lists_replayed", "lists_built", "draws_replayed", "draws_planned")
-HOST = ("scheduler", "dispatch", "check", "resume", "render_frame")
+HOST_STAGES = ("scheduler", "dispatch", "check", "resume", "render_frame")
+HOST_FIELDS = HOST_STAGES + ("total_inclusive", "remainder")
 UPDATE = re.compile(r"\[upd\] F(\d+) (.*)")
-ADVANCE = re.compile(r"\[advance-phase\] f(\d+) (\w+) calls=\d+ ns=(\d+)")
+ADVANCE = re.compile(r"\[advance-phase\] f(\d+)\b(.*)")
+ADVANCE_STAGE = re.compile(r"(\w+) calls=\d+ ns=(\d+)")
+ADVANCE_FOOTER = re.compile(r"total ns=(\d+) remainder_ns=(\d+)")
 
 
 def stats(values):
     ordered = sorted(values)
     return {"samples": len(ordered), "sum": math.fsum(ordered),
-            "median": median(ordered), "p90": ordered[-1 - len(ordered) // 10]}
+            "median": median(ordered) if ordered else None,
+            "p90": ordered[-1 - len(ordered) // 10] if ordered else None}
 
 
 def fields(line):
@@ -42,9 +46,21 @@ def fields(line):
     return values
 
 
-def summarize(lines, first, last):
-    if first < 0 or last < first:
-        raise ValueError("expected 0 <= first <= last")
+def record_host(row, frame, line):
+    text = line.strip()
+    if match := ADVANCE_FOOTER.fullmatch(text):
+        if "total_inclusive" in row:
+            raise ValueError(f"duplicate host footer at F{frame}")
+        row["total_inclusive"] = int(match[1]) / 1_000_000
+        row["remainder"] = int(match[2]) / 1_000_000
+    elif (match := ADVANCE_STAGE.fullmatch(text)) and match[1] in HOST_STAGES:
+        stage = match[1]
+        if stage in row:
+            raise ValueError(f"duplicate host stage {stage} at F{frame}")
+        row[stage] = int(match[2]) / 1_000_000
+
+
+def read_window(lines, first, last):
     updates, host = {}, {}
     for line in lines:
         match = UPDATE.search(line) or ADVANCE.search(line)
@@ -54,20 +70,24 @@ def summarize(lines, first, last):
         if not first <= frame <= last:
             continue
         if match.re is ADVANCE:
-            stage = match[2]
-            if stage in host.setdefault(frame, {}):
-                raise ValueError(f"duplicate host stage {stage} at F{frame}")
-            host[frame][stage] = int(match[3]) / 1_000_000
+            record_host(host.setdefault(frame, {}), frame, match[2])
         else:
             if frame in updates:
                 raise ValueError(f"duplicate update F{frame}")
             updates[frame] = fields(match[2])
+    return updates, host
+
+
+def summarize(lines, first, last):
+    if first < 0 or last < first:
+        raise ValueError("expected 0 <= first <= last")
+    updates, host = read_window(lines, first, last)
     if len(updates) != last - first + 1:
         raise ValueError(f"incomplete range F{first}..F{last} ({len(updates)} updates)")
     dropped = sorted(frame for frame, row in updates.items() if row["dropped"])
     kept = {frame: row for frame, row in updates.items() if not row["dropped"]}
-    if not kept:
-        raise ValueError("no complete updates")
+    incomplete_host = {frame for frame, row in host.items() if len(row) != len(HOST_FIELDS)}
+    kept_host = [row for frame, row in host.items() if frame in kept and frame not in incomplete_host]
 
     def group(rows, keys):
         return {key: stats(samples) for key in keys
@@ -75,10 +95,12 @@ def summarize(lines, first, last):
 
     return {
         "first": first, "last": last, "included": len(kept), "dropped_frames": dropped,
+        "elapsed_ms": math.fsum(row["total"] for row in updates.values()),
         "update_ms": stats(row["total"] for row in kept.values()),
         "phases_ms": group(kept.values(), PHASES),
         "details_ms": group(kept.values(), DETAILS),
-        "host_ms": group([host[f] for f in kept if f in host], HOST),
+        "host_ms": group(kept_host, HOST_FIELDS),
+        "host_incomplete_frames": sorted(incomplete_host),
         "counters": {key: sum(row.get(key, 0) for row in kept.values())
                      for key in COUNTERS if any(key in row for row in kept.values())},
     }

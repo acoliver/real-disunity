@@ -1,6 +1,5 @@
 //! A command buffer's viewport: recorded in call order with the frame's other work, refused when a
-//! component is not finite or a size is negative, and carried by the wire.
-use worldrunner_world_simulation::graphics::snapshot_wire::{decode_work, encode_work};
+//! component is not finite or a size is negative, and preserved by a typed take.
 use worldrunner_world_simulation::graphics::{
     GraphicsError, OffscreenWork, RenderTextureId, WorldRenderTexture, WorldSampler,
 };
@@ -74,16 +73,6 @@ fn a_negative_origin_and_a_zero_size_are_recorded() {
         .record_offscreen(viewport([-8.0, -8.0, 0.0, 0.0]))
         .unwrap();
     assert_eq!(world.offscreen_work().len(), 1);
-}
-
-#[test]
-fn the_wire_carries_the_rectangle_under_tag_eighteen() {
-    let record = viewport([-1.5, 2.0, 640.0, 0.25]);
-    let bytes = encode_work(&record).unwrap();
-    assert_eq!(bytes[0], 18);
-    assert_eq!(bytes.len(), 1 + 4 * 4);
-    assert_eq!(decode_work(&bytes).unwrap(), record);
-    assert!(decode_work(&bytes[..bytes.len() - 1]).is_err());
 }
 
 #[test]

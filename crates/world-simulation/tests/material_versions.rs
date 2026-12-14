@@ -2,7 +2,6 @@
 //! whatever the script changes on the material afterwards. A host replays the frame's work from
 //! the snapshot taken at the flush, so the snapshot has to hold the material as each record saw
 //! it, for blits, mesh draws and procedural draws and for every kind of material change.
-use worldrunner_world_simulation::graphics::snapshot_wire::{decode, encode};
 use worldrunner_world_simulation::graphics::{
     ComputeBufferId, DrawTopology, GraphicsSnapshot, MaterialEdit, MaterialId, OffscreenWork,
     PropertyValue, RenderTextureId, ShaderId, TargetRef, TextureRef, TextureSlot,
@@ -357,24 +356,6 @@ fn a_material_destroyed_after_a_draw_is_stale_for_the_draw_as_before() {
     let snapshot = GraphicsSnapshot::take(&mut world).unwrap();
     assert!(draws(&snapshot).iter().all(|work| named(work) == material));
     assert!(snapshot.materials.is_empty());
-}
-
-#[test]
-fn a_snapshot_with_a_material_as_each_draw_saw_it_round_trips_through_the_wire() {
-    let mut world = world();
-    let shader = shader(&mut world, "Custom/Draw");
-    let material = world.create_material(shader).unwrap();
-    let (source, target) = (render_texture(&mut world), render_texture(&mut world));
-    for texture_of in [source, target] {
-        world
-            .edit_material(material, texture("_PrimaryTex", texture_of))
-            .unwrap();
-        world
-            .record_offscreen(blit(source, target, material))
-            .unwrap();
-    }
-    let snapshot = GraphicsSnapshot::take(&mut world).unwrap();
-    assert_eq!(decode(&encode(&snapshot).unwrap()).unwrap(), snapshot);
 }
 
 #[test]

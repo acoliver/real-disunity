@@ -772,22 +772,15 @@ Which renderers a camera render draws is fixed at the call, but their poses, mat
 A culling (`Cull`, which a render pipeline makes inside `Camera.Render`) has a set in the same way, with its own culling mask, so the renderer list a pipeline draws from its result holds the renderers that were drawable when it culled.
 A renderer that is drawable only after a record was made is in no set of it, and a record with no set draws nothing.
 A skinned mesh renderer is in no set because skinned meshes are not drawn yet. The snapshot's `skinned_not_drawn` counts the enabled skinned renderers on active objects that the frame's camera renders and culls admit by layer, each once for the frame, and the player reports them as `SkinnedNotDrawn` among its skipped renderers.
-The [sectioned encoding](../crates/disunity-ffi/abi/graphics-snapshot-sections.md) uses framing version 31 (`WIRE_VERSION`).
-Renderer views carry indexed generated geometry for world-space canvases and sprite renderers, with separate tags for gamma-encoded and linear colours.
+Renderer views carry indexed generated geometry for world-space canvases and sprite renderers, with separate representations for gamma-encoded and linear colours.
 Each batch draw carries its split visibility mask and flags along with its layer and renderer-list handle.
 
 - A host whose world is in its own process calls `GraphicsSnapshot::take(&mut World)`.
 - A host that runs on the engine image calls `DisunityHost::graphics_snapshot()`, and a GPU flush handler calls `GpuFlush::snapshot()`.
-  Both call `worldrunner_disunity_ffi::graphics_snapshot::take_graphics_snapshot(world)`, which takes the snapshot from the image's own world as a `GraphicsSnapshot` value, the materials, shaders and buffers of the UI draws included, with no wire.
+  Both call `worldrunner_disunity_ffi::graphics_snapshot::take_graphics_snapshot(world)`, which takes the snapshot from the image's own world as a `GraphicsSnapshot` value, including the materials, shaders and buffers named by the UI draws.
   Both drain the pending work, so a second call returns only work recorded after the first, and a frame with no work gives a snapshot with no records that still lists every live render texture, because the host gives back the render textures a snapshot omits.
   The take refuses a snapshot whose renderer sets or record sets name a renderer or set it does not list.
   The host should drop the snapshot before the world next advances, so the world changes its tables in place instead of copying a section the host still holds.
-- External callers use `disunity_graphics_snapshot(world, applied_serial, buffer, capacity, length)`.
-  Serial zero requests packed `DGSN`; a nonzero serial requests a [revisioned `DGSD` frame](../crates/disunity-ffi/abi/graphics-snapshot-delta.md).
-  A size query freezes the take. A copy can encode that same take against a different delivered base.
-  A buffer that is too small fails without discarding the take, and work recorded later is available to the next extraction.
-  Only a successful copy publishes a delta base. An uncollected size query is dropped on advance and invalidates that base.
-  The linked host's typed take leaves a pending public copy intact.
 
 ## Jobs and native containers
 

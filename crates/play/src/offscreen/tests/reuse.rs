@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use worldrunner_render_program::unity::offscreen::frame::{OffscreenFrame, Record};
 use worldrunner_world_simulation::graphics::{
-    GraphicsSnapshot, MaterialId, PropertyValue, RenderTextureId, ShaderProperties, snapshot_wire,
+    GraphicsSnapshot, MaterialId, PropertyValue, RenderTextureId, ShaderProperties,
 };
 use worldrunner_world_simulation::{MeshRenderer, ObjectHandle, World};
 
@@ -143,10 +143,6 @@ fn compare(rig: &mut Rig, input: &GraphicsSnapshot, drawn: RenderTextureId) -> (
     (found, bytes)
 }
 
-fn wire(input: &GraphicsSnapshot) -> GraphicsSnapshot {
-    snapshot_wire::decode(&snapshot_wire::encode(input).unwrap()).unwrap()
-}
-
 #[test]
 fn reused_adapter_keeps_storage_and_matches_cold_structure_and_rgba() {
     let mut rig = Rig::new();
@@ -156,7 +152,7 @@ fn reused_adapter_keeps_storage_and_matches_cold_structure_and_rgba() {
     let (removed, old_material) = quad(&mut world, [1.0, 0.0, 0.0, 1.0], -0.5);
     let (_, changed_material) = quad(&mut world, [0.0, 1.0, 0.0, 1.0], 0.5);
     pipeline(&mut world, drawn, unrelated, clear);
-    let input = wire(&snapshot(&mut world));
+    let input = snapshot(&mut world);
     let (mut first, before) = compare(&mut rig, &input, drawn);
     reserve(&mut first.frame);
     let first_storage = storage(&first.frame);
@@ -171,7 +167,7 @@ fn reused_adapter_keeps_storage_and_matches_cold_structure_and_rgba() {
     vector(&mut world, changed_material, "_Tint", [0.0, 0.0, 1.0, 1.0]);
     let (_, added_material) = quad(&mut world, [1.0, 1.0, 0.0, 1.0], -0.5);
     pipeline(&mut world, drawn, unrelated, clear);
-    let input = wire(&snapshot(&mut world));
+    let input = snapshot(&mut world);
     let (third, changed) = compare(&mut rig, &input, drawn);
     assert!(
         !third
@@ -193,7 +189,7 @@ fn reused_adapter_keeps_storage_and_matches_cold_structure_and_rgba() {
 }
 
 #[test]
-fn typed_snapshots_match_cold_packed_rgba_before_and_after_a_material_edit() {
+fn typed_snapshots_match_cold_rgba_before_and_after_a_material_edit() {
     let mut warm = Rig::new();
     let mut world = world();
     let (drawn, unrelated) = (target(&mut world, 8), target(&mut world, 8));
@@ -205,10 +201,9 @@ fn typed_snapshots_match_cold_packed_rgba_before_and_after_a_material_edit() {
         }
         pipeline(&mut world, drawn, unrelated, [0.0, 0.0, 0.0, 1.0]);
         let typed = GraphicsSnapshot::take_with_materials(&mut world, []).unwrap();
-        let packed = wire(&typed);
         let mut found = adapt(&mut warm, &typed);
         let mut cold = Rig::new();
-        let mut expected = adapt(&mut cold, &packed);
+        let mut expected = adapt(&mut cold, &typed);
         let pixels = rgba(&mut warm, &mut found, drawn);
         assert_eq!(pixels, rgba(&mut cold, &mut expected, drawn));
         images.push(pixels);

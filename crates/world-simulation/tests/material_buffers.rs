@@ -1,7 +1,6 @@
 //! Structured buffers bound to a material by property name: stored by the world, refused when
 //! they name nothing alive, copied once into the snapshot of a frame that draws the material, and
-//! carried by the snapshot's wire encoding.
-use worldrunner_world_simulation::graphics::snapshot_wire::{decode, encode};
+//! included in the typed snapshot.
 use worldrunner_world_simulation::graphics::{
     ComputeBufferId, DrawTopology, GraphicsError, GraphicsSnapshot, MaterialEdit, MaterialId,
     OffscreenWork, WorldShader,
@@ -206,20 +205,4 @@ fn a_destroyed_buffer_is_left_out_and_a_material_nothing_draws_copies_none() {
         "the record keeps the stale binding for the host to skip"
     );
     assert!(!snapshot.materials.contains_key(&idle));
-}
-
-#[test]
-fn the_wire_carries_material_buffers_with_their_contents() {
-    let mut world = world();
-    let material = material(&mut world);
-    let bound = buffer(&mut world, 0x33);
-    world
-        .set_material_buffer(material, "_Properties".into(), Some(bound))
-        .unwrap();
-    world.record_offscreen(draw_mesh(material, 5)).unwrap();
-    let snapshot = GraphicsSnapshot::take(&mut world).unwrap();
-    let back = decode(&encode(&snapshot).unwrap()).unwrap();
-    assert_eq!(back, snapshot);
-    assert_eq!(back.materials[&material].buffers.len(), 1);
-    assert_eq!(back.compute_buffers[&bound].contents, vec![0x33; 16]);
 }

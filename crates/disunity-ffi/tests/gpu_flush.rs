@@ -3,9 +3,6 @@
 use std::sync::mpsc;
 use std::time::Duration;
 
-#[path = "common/frame.rs"]
-mod frame;
-
 use worldrunner_disunity_ffi::{
     abi::*,
     buffers::*,
@@ -132,8 +129,7 @@ fn write_message(text: &str, message: *mut u8, capacity: u32, length: *mut u32) 
     }
 }
 
-/// Plays the host executor using the public byte snapshot. It grows the kernel size and fills the
-/// bound buffer with the dispatch's group count through the ABI on the world being flushed.
+/// Takes the work in-process and executes it without holding the store lock.
 unsafe extern "C" fn executor(
     world: u64,
     user: u64,
@@ -151,22 +147,6 @@ unsafe extern "C" fn executor(
             detail: 0,
         };
     }
-    state.nested = Some(disunity_gpu_flush(world).code);
-    execute(world, state, frame::snapshot(world).work)
-}
-
-/// The same host executor, with its work taken in-process: a Rust host calls `take_graphics_snapshot`
-/// from inside the flush and then runs the records it gets.
-unsafe extern "C" fn typed_executor(
-    world: u64,
-    user: u64,
-    message: *mut u8,
-    capacity: u32,
-    length: *mut u32,
-) -> DisunityResult {
-    let state = probe(user);
-    state.calls += 1;
-    state.world = world;
     state.nested = Some(disunity_gpu_flush(world).code);
     match take_graphics_snapshot(world) {
         Ok(snapshot) => execute(world, state, snapshot.work),
@@ -235,12 +215,8 @@ fn assert_one_dispatch(taken: &[OffscreenWork], compute: u64) {
 }
 
 fn register(world: u64, state: &mut Probe) {
-    register_with(world, executor, state);
-}
-
-fn register_with(world: u64, callback: DisunityGpuFlushCallback, state: &mut Probe) {
     let result = unsafe {
-        disunity_gpu_flush_register(world, Some(callback), std::ptr::from_mut(state) as u64)
+        disunity_gpu_flush_register(world, Some(executor), std::ptr::from_mut(state) as u64)
     };
     assert_eq!(result.code, 0);
 }
@@ -414,7 +390,7 @@ fn a_typed_take_inside_the_flush_drains_each_frames_work_once() {
         buffer: id,
         ..Default::default()
     };
-    register_with(world, typed_executor, &mut state);
+    register(world, &mut state);
 
     advance(world);
     dispatch(world, compute, id);
@@ -444,5 +420,5 @@ fn a_typed_take_inside_the_flush_drains_each_frames_work_once() {
         })
         .collect();
     assert_eq!(dispatched, [(compute, 0, [3, 1, 1]); 2]);
-    assert!(frame::snapshot(world).work.is_empty());
+    assert!(take_graphics_snapshot(world).unwrap().work.is_empty());
 }

@@ -1,6 +1,5 @@
 //! A command buffer's view and projection change: recorded in call order with the frame's other
-//! work, refused when a matrix holds a value that is not finite, and carried by the wire.
-use worldrunner_world_simulation::graphics::snapshot_wire::{decode_work, encode_work};
+//! work, refused when a matrix holds a value that is not finite, and preserved by a typed take.
 use worldrunner_world_simulation::graphics::{
     GraphicsError, OffscreenWork, RenderTextureId, WorldRenderTexture, WorldSampler,
 };
@@ -64,16 +63,6 @@ fn a_matrix_value_that_is_not_finite_is_refused_in_either_matrix() {
         );
     }
     assert!(world.offscreen_work().is_empty());
-}
-
-#[test]
-fn the_wire_carries_both_matrices_under_tag_fifteen() {
-    let record = view_projection(matrix(-1.5), matrix(7.0));
-    let bytes = encode_work(&record).unwrap();
-    assert_eq!(bytes[0], 15);
-    assert_eq!(bytes.len(), 1 + 2 * 16 * 4);
-    assert_eq!(decode_work(&bytes).unwrap(), record);
-    assert!(decode_work(&bytes[..bytes.len() - 1]).is_err());
 }
 
 #[test]

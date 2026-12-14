@@ -238,3 +238,49 @@ fn full(host: &mut DisunityHost, base: Option<&PresentationBase>) -> Presentatio
     };
     prepared
 }
+
+pub(super) fn assert_ui_samples_the_drawn_render_target(host: &mut DisunityHost, root: &Path) {
+    use worldrunner_world_simulation::graphics::{OffscreenWork, TargetRef};
+    use worldrunner_world_simulation::ui::UiTexture;
+
+    host.run_slice(&root.join("csharp/PortableFixture/ui-target-draw.fixture"))
+        .unwrap();
+    for _ in 0..2 {
+        host.export_presentation([64, 64], 8).unwrap();
+        let frame = host.graphics_snapshot().unwrap();
+        let [
+            OffscreenWork::SetRenderTarget { color, mip: 0, .. },
+            OffscreenWork::ClearRenderTarget {
+                color: true,
+                depth: true,
+                value,
+                ..
+            },
+        ] = frame.work.as_slice()
+        else {
+            panic!("expected a target bind and clear: {:?}", frame.work);
+        };
+        let [TargetRef::Render(target)] = color.as_slice() else {
+            panic!("expected one render texture: {color:?}");
+        };
+        assert_eq!(*value, [1., 1., 0., 1.]);
+        let texture = &frame.render_textures[target];
+        assert_eq!((texture.width, texture.height), (8, 8));
+        let ui = host.ui_presentation().unwrap();
+        assert_eq!(ui.draws.len(), 1);
+        assert_eq!(ui.draws[0].texture, Some(UiTexture::Target(*target)));
+        let mut corners = ui.draws[0]
+            .corners
+            .map(|[x, y, _]| [x.to_bits(), y.to_bits()]);
+        corners.sort_unstable();
+        assert_eq!(
+            corners,
+            [[16_f32, 16_f32], [16., 48.], [48., 16.], [48., 48.]]
+                .map(|corner| corner.map(f32::to_bits))
+        );
+        assert!(host.graphics_snapshot().unwrap().work.is_empty());
+        host.advance(1, 100).unwrap();
+    }
+    assert!(host.graphics_snapshot().unwrap().work.is_empty());
+    host.unload_slice().unwrap();
+}

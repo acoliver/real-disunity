@@ -455,7 +455,10 @@ and its own timing slot. Its input is the display-referred image between tone ma
 output, so the same intermediate rules apply: a resolve that feeds CAS writes an `Rgba16Float`
 texture, and so does tone mapping when the resolve is `None`. The FXAA, SMAA and CMAA2 intermediates
 are unchanged when CAS is off. With an upscale, CAS writes an `Rgba16Float` texture that the
-upscale reads. The allocation budget counts that one extra intermediate.
+upscale reads. With active FXAA, CAS and spatial upscaling, FXAA finishes reading the
+tone target before CAS overwrites it. Each frame slot retains two render-sized half-float
+textures for this sequence. The budget counts those two once each. Native RCAS, temporal
+reconstruction and other resolves keep their existing allocations.
 
 For each pixel the filter reads itself and its four neighbours. The green channel gives the local
 minimum and maximum; the headroom to black or white divided by the maximum, square-rooted, is the

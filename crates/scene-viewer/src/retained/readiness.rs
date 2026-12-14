@@ -541,4 +541,16 @@ impl RetainedHost {
             )
             .unwrap()
     }
+
+    /// Retain the published HUD across a refusal, even when the new HUD has as many quads.
+    pub fn published_overlay_for_test(
+        &self,
+    ) -> Option<&Arc<worldrunner_render_scene::simulation::UiOverlay>> {
+        self.readiness.overlay.as_ref()
+    }
+
+    pub fn published_ui_quads_for_test(&self) -> usize {
+        self.published_overlay_for_test()
+            .map_or(0, |overlay| overlay.quad_count())
+    }
 }

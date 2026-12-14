@@ -80,6 +80,61 @@ fn retained_camera_adopts_lens_and_pose_only_with_mesh_objects() {
     assert_eq!(stable, repopulated, "the unchanged frame keeps the view");
 }
 
+#[test]
+fn repaired_geometry_and_a_usable_camera_must_arrive_together_after_refusal() {
+    let _turn = fixture_turn();
+    let (mut viewer, mut driver) = start();
+    let (visible, requested) = refuse_game_camera(&mut viewer, &mut driver);
+
+    // Keep one renderer listed. Its mesh fails conversion while the camera is valid.
+    wheel(&mut driver, 7.);
+    step_frame(&mut viewer, &mut driver, 3).unwrap();
+    viewer.publish_edits_for_test();
+    assert_eq!(
+        driver
+            .accepted_base
+            .as_ref()
+            .unwrap()
+            .objects_for_test()
+            .len(),
+        1
+    );
+    assert!(
+        viewer
+            .published_scene_for_test()
+            .geometry()
+            .objects()
+            .is_empty()
+    );
+    assert_eq!(game_camera(&driver), requested);
+    let no_draw = viewer.view().unwrap().unwrap();
+
+    // Repair that mesh but temporarily switch to an unsupported projection.
+    wheel(&mut driver, 13.);
+    let no_lens = publish_camera_frame(&mut viewer, &mut driver, 4, 1);
+    assert!(matches!(
+        game_camera(&driver).lens,
+        worldrunner_camera::CameraLens::Orthographic { .. }
+    ));
+    wheel(&mut driver, 14.);
+    let recovered = publish_camera_frame(&mut viewer, &mut driver, 5, 1);
+    assert_eq!(game_camera(&driver), requested);
+    assert_eq!(
+        recovered,
+        fixture_view(
+            [4_000, 12_000, 3_000],
+            [4_000, 2_000, 3_000],
+            55_000,
+            [500, 120_000]
+        )
+    );
+    assert_eq!(
+        [no_draw, no_lens],
+        [visible, visible],
+        "eligibility must hold on the same frame"
+    );
+}
+
 fn refuse_game_camera(
     viewer: &mut RetainedHost,
     driver: &mut PlayerRetainedDriver,
@@ -109,6 +164,55 @@ fn unchanged_populated_retry_recovers_the_refused_game_camera() {
     let (_, requested) = refuse_game_camera(&mut viewer, &mut driver);
 
     // No input or camera edit tells the driver to send this view again.
+    let recovered = publish_camera_frame(&mut viewer, &mut driver, 3, 1);
+    assert_eq!(game_camera(&driver), requested);
+    assert_eq!(
+        recovered,
+        fixture_view(
+            [4_000, 12_000, 3_000],
+            [4_000, 2_000, 3_000],
+            55_000,
+            [500, 120_000]
+        )
+    );
+    assert_eq!(
+        publish_camera_frame(&mut viewer, &mut driver, 4, 1),
+        recovered
+    );
+}
+
+#[test]
+fn missing_camera_keeps_the_visible_view_until_the_same_camera_returns() {
+    check_unavailable_retry(None);
+}
+
+#[test]
+fn orthographic_camera_keeps_the_visible_view_until_perspective_returns() {
+    check_unavailable_retry(Some(worldrunner_camera::CameraLens::Orthographic {
+        half_height_meters: 5.0,
+        near_meters: 0.5,
+        far_meters: 120.0,
+    }));
+}
+
+fn check_unavailable_retry(lens: Option<worldrunner_camera::CameraLens>) {
+    let _turn = fixture_turn();
+    let (mut viewer, mut driver) = start();
+    let (visible, requested) = refuse_game_camera(&mut viewer, &mut driver);
+    let unavailable = lens.map(|lens| CameraState { lens, ..requested });
+
+    // Exercise both the first diagnostic and the quiet repeat with a drawable scene.
+    for _ in 0..2 {
+        driver
+            .light_and_camera(&mut viewer, unavailable, 1)
+            .unwrap();
+        viewer.publish_edits_for_test();
+        assert_eq!(
+            viewer.view().unwrap().unwrap(),
+            visible,
+            "unavailable camera must retain the published view"
+        );
+    }
     let recovered = publish_camera_frame(&mut viewer, &mut driver, 3, 1);
     assert_eq!(game_camera(&driver), requested);
     assert_eq!(
@@ -481,4 +585,161 @@ fn failed_conversion_removes_the_draw_even_after_settings_rollback() {
         recovered.geometry().meshes()[handle].lods()[0].vertices()[0].position_millimeters[0],
         -18_000
     );
+}
+
+#[test]
+fn a_listed_empty_mesh_does_not_take_over_opening_navigation() {
+    use worldrunner_scene_viewer::{RetainedInput, WheelDelta};
+
+    let _turn = fixture_turn();
+    let (mut viewer, mut driver) = start();
+    let opening = viewer.view().unwrap().unwrap();
+    wheel(&mut driver, 5.);
+    assert_eq!(publish_without_draws(&mut viewer, &mut driver, 0), opening);
+    let zoom = RetainedInput::Wheel(WheelDelta::Lines([0., 1.]));
+    driver.navigation.accept(&zoom, driver.size);
+    let moved = publish_without_draws(&mut viewer, &mut driver, 1);
+    assert_ne!(moved, opening);
+    wheel(&mut driver, 6.);
+    assert_eq!(
+        publish_camera_frame(&mut viewer, &mut driver, 2, 1),
+        fixture_view([0, 10_000, 0], [0, 0, 0], 90_000, [10, 1_000_000]),
+    );
+}
+
+#[test]
+fn a_listed_failed_mesh_keeps_the_refused_view_pending_until_repaired() {
+    let _turn = fixture_turn();
+    let (mut viewer, mut driver) = start();
+    let (visible, requested) = refuse_game_camera(&mut viewer, &mut driver);
+    wheel(&mut driver, 7.);
+    for frame in 3..=4 {
+        let view = publish_without_draws(&mut viewer, &mut driver, frame);
+        assert_eq!(game_camera(&driver), requested);
+        assert_eq!(
+            view, visible,
+            "the listed mesh still has no drawable geometry"
+        );
+    }
+    wheel(&mut driver, 2.);
+    let recovered = publish_camera_frame(&mut viewer, &mut driver, 5, 1);
+    assert_eq!(game_camera(&driver), requested);
+    assert_eq!(
+        recovered,
+        fixture_view(
+            [4_000, 12_000, 3_000],
+            [4_000, 2_000, 3_000],
+            55_000,
+            [500, 120_000]
+        ),
+    );
+}
+
+fn publish_without_draws(
+    viewer: &mut RetainedHost,
+    driver: &mut PlayerRetainedDriver,
+    frame: u64,
+) -> SceneView {
+    step_frame(viewer, driver, frame).unwrap();
+    assert_eq!(
+        driver
+            .accepted_base
+            .as_ref()
+            .unwrap()
+            .objects_for_test()
+            .len(),
+        1
+    );
+    viewer.publish_edits_for_test();
+    assert!(
+        viewer
+            .published_scene_for_test()
+            .geometry()
+            .objects()
+            .is_empty()
+    );
+    viewer.view().unwrap().unwrap()
+}
+
+#[test]
+fn discarded_text_edit_recovers_while_the_game_camera_waits_for_geometry() {
+    let _turn = fixture_turn();
+    let (mut viewer, mut driver) = start();
+    let visible = publish_camera_frame(&mut viewer, &mut driver, 0, 1);
+    let original_quads = viewer.published_ui_quads_for_test();
+    assert!(original_quads > 1);
+    wheel(&mut driver, 9.);
+    assert_eq!(
+        publish_camera_frame(&mut viewer, &mut driver, 1, 0),
+        visible
+    );
+    let requested = game_camera(&driver);
+    queue_settings(&mut viewer, 1_000_000);
+    // The renderer returns and the label disappears in the same discarded update.
+    wheel(&mut driver, 15.);
+    step_frame(&mut viewer, &mut driver, 2).unwrap();
+    assert_eq!(viewer.objects().count(), 1);
+    assert_eq!(game_camera(&driver), requested);
+    viewer.refuse_settings_for_test(&mut driver);
+    assert_eq!(viewer.published_ui_quads_for_test(), original_quads);
+    assert_eq!(viewer.view().unwrap().unwrap(), visible);
+    assert_eq!(viewer.objects().count(), 0);
+
+    wheel(&mut driver, 7.);
+    let no_draw = publish_without_draws(&mut viewer, &mut driver, 3);
+    let retry_quads = viewer.published_ui_quads_for_test();
+    wheel(&mut driver, 13.);
+    let no_lens = publish_camera_frame(&mut viewer, &mut driver, 4, 1);
+    let repaired_quads = viewer.published_ui_quads_for_test();
+    wheel(&mut driver, 14.);
+    let recovered = publish_camera_frame(&mut viewer, &mut driver, 5, 1);
+    assert_eq!([no_draw, no_lens], [visible, visible]);
+    assert_eq!(game_camera(&driver), requested);
+    assert_eq!(
+        recovered,
+        fixture_view(
+            [4_000, 12_000, 3_000],
+            [4_000, 2_000, 3_000],
+            55_000,
+            [500, 120_000]
+        ),
+    );
+    assert_eq!(repaired_quads, original_quads);
+    assert_eq!(viewer.published_ui_quads_for_test(), original_quads);
+    assert_eq!(
+        retry_quads + 1,
+        original_quads,
+        "the discarded label removal must reach the viewer before camera recovery"
+    );
+}
+
+#[test]
+fn retrying_a_discarded_overlay_resends_once_without_repacking_the_frame() {
+    let _turn = fixture_turn();
+    let (mut viewer, mut driver) = start();
+    let visible = publish_camera_frame(&mut viewer, &mut driver, 0, 1);
+    let original = viewer.published_ui_quads_for_test();
+    assert!(original > 1);
+    queue_settings(&mut viewer, 1_000_000);
+    wheel(&mut driver, 15.);
+    step_frame(&mut viewer, &mut driver, 1).unwrap();
+    let (updates, frames) = (driver.ui.updates, driver.ui.frames);
+    viewer.refuse_settings_for_test(&mut driver);
+    assert_eq!(viewer.published_ui_quads_for_test(), original);
+    for frame in 2..=3 {
+        assert_eq!(
+            publish_camera_frame(&mut viewer, &mut driver, frame, 1),
+            visible
+        );
+        assert_eq!(
+            driver.ui.frames, frames,
+            "retry must reuse the prepared frame"
+        );
+        assert_eq!(
+            driver.ui.updates,
+            updates + 1,
+            "resend the discarded overlay exactly once"
+        );
+        assert_eq!(viewer.published_ui_quads_for_test() + 1, original);
+    }
 }

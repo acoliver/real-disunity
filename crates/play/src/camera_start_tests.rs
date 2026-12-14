@@ -110,11 +110,19 @@ fn an_unchanged_game_camera_is_sent_once() {
     let mut start = CameraStart::default();
     assert!(start.next(1, Some(&perspective(1.0))).start.is_some());
     let quiet = StartStep {
+        usable: true,
         start: None,
         note: None,
     };
     assert_eq!(start.next(1, Some(&perspective(1.0))), quiet);
-    assert_eq!(start.next(0, Some(&perspective(5.0))), quiet, "no objects");
+    assert_eq!(
+        start.next(0, Some(&perspective(5.0))),
+        StartStep {
+            usable: false,
+            ..quiet
+        },
+        "no objects"
+    );
 }
 
 #[test]
@@ -136,6 +144,39 @@ fn a_camera_that_goes_missing_keeps_the_last_one_shown() {
 }
 
 #[test]
+fn an_unavailable_camera_stays_unusable_until_the_same_camera_returns() {
+    let mut start = CameraStart::default();
+    let camera = perspective(1.0);
+    let adopted = start.next(1, Some(&camera));
+    assert!(adopted.usable);
+    assert_eq!(adopted.start, Some(scene_camera(&camera).unwrap()));
+
+    for unavailable in [None, Some(orthographic())] {
+        let first = start.next(1, unavailable.as_ref());
+        assert!(!first.usable);
+        assert_eq!(first.start, None);
+        assert!(first.note.is_some());
+        assert_eq!(
+            start.next(1, unavailable.as_ref()),
+            StartStep {
+                usable: false,
+                start: None,
+                note: None,
+            }
+        );
+        assert!(start.following(), "the game still owns the view");
+        assert_eq!(
+            start.next(1, Some(&camera)),
+            StartStep {
+                usable: true,
+                start: None,
+                note: None,
+            }
+        );
+    }
+}
+
+#[test]
 fn each_reason_the_window_keeps_its_view_is_reported_once() {
     let mut start = CameraStart::default();
     let notes: Vec<_> = [None, None, Some(orthographic()), Some(orthographic()), None]
@@ -152,6 +193,7 @@ fn the_first_populated_frame_adopts_the_authored_pose_and_lens() {
     let mut start = CameraStart::default();
     let authored = perspective(7.5);
     let quiet = StartStep {
+        usable: false,
         start: None,
         note: None,
     };
@@ -167,7 +209,13 @@ fn the_first_populated_frame_adopts_the_authored_pose_and_lens() {
     assert_eq!(lens.near_plane_millimeters, 300);
     assert_eq!(lens.far_plane_millimeters, 1_000_000);
     assert!(start.following());
-    assert_eq!(start.next(2, Some(&authored)), quiet);
+    assert_eq!(
+        start.next(2, Some(&authored)),
+        StartStep {
+            usable: true,
+            ..quiet
+        }
+    );
 }
 
 #[test]
@@ -176,6 +224,7 @@ fn empty_frames_leave_a_camera_move_for_the_next_populated_frame() {
     let first = perspective(2.0);
     let moved = perspective(9.0);
     let quiet = StartStep {
+        usable: false,
         start: None,
         note: None,
     };
@@ -189,5 +238,11 @@ fn empty_frames_leave_a_camera_move_for_the_next_populated_frame() {
         start.next(1, Some(&moved)).start,
         Some(scene_camera(&moved).unwrap())
     );
-    assert_eq!(start.next(1, Some(&moved)), quiet);
+    assert_eq!(
+        start.next(1, Some(&moved)),
+        StartStep {
+            usable: true,
+            ..quiet
+        }
+    );
 }

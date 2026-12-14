@@ -69,7 +69,7 @@ impl PlayerRetainedDriver {
             .is_some_and(|prior| Arc::ptr_eq(&prior.objects, &candidate.objects));
         let counters = self.scene_tables(viewer, &candidate.objects, reused)?;
         self.update_ui(viewer, &mut ui)?;
-        self.lights_camera(viewer, &candidate, candidate.objects.len())?;
+        self.lights_camera(viewer, &candidate)?;
         CpuProfile::detail("work_counters", || {
             let native = native
                 .map(|profile| format!(" {profile}"))
@@ -202,10 +202,13 @@ impl PlayerRetainedDriver {
         &mut self,
         viewer: &mut RetainedHost,
         candidate: &SceneBase,
-        mesh_count: usize,
     ) -> Result<(), PlayError> {
         let _span = CpuProfile::span("lights_camera");
-        self.light_and_camera(viewer, candidate.plan().camera_state, mesh_count)
+        self.light_and_camera(
+            viewer,
+            candidate.plan().camera_state,
+            self.tables.census().drawn,
+        )
     }
 }
 

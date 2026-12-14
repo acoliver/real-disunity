@@ -217,7 +217,8 @@ The loop calls `WindowlessRetained::frame` and `poll` until the script closes th
 
 The viewer holds the presentation allocations of a player's scene to `PRESENTATION_BUDGET` (`retained_driver.rs`): the scene's live allocation peak plus 64 MiB, rounded up to 64 MiB, capped at 2 GiB. A scene above the cap is refused with the viewer's typed budget error. Old World's RomeTurn42 with its units and animals drawn needs 1,115,354,872 bytes, over the viewer's fixed 1 GiB default.
 If the viewer later refuses queued settings, Play reports their generation, required peak and actual budget in bytes.
-The last published scene stays available. Play sends the camera again on the next update and offers new lighting when it changes.
+The last published scene stays available. On the next update Play resends the UI overlay, even if the camera still has to wait for drawable geometry or a usable lens.
+If the UI plan and viewport are unchanged, Play reuses the prepared frame. Play offers new lighting when it changes.
 A resize changes the presentation peak, so Play also tries the refused lighting again at the new size.
 When the run ends, Play names requested frames lost to refused settings, including captures requested only in memory.
 
@@ -647,17 +648,19 @@ The renderer's
 explicit-texture overlay API still rejects unresolved identities.
 Ordinary 2D scene quads and world-space UI remain outside this retained path.
 
-The window opens at a fixed view. Mouse navigation moves this view until the first frame
-that shows mesh objects and presents a usable perspective camera. Once the window follows
-the game camera, frames without mesh objects keep the last visible pose and lens.
+Mouse navigation moves the opening view until a frame both places a mesh object in the
+scene and presents a usable perspective camera. A listed renderer with an empty mesh or
+failed mesh conversion cannot start camera tracking.
+
+Once Play follows the game camera, a frame without drawable mesh objects or without a
+usable camera keeps the last visible pose and lens. On frames with objects, Play reports
+a missing or unsupported camera, such as an orthographic camera, on stderr once per change
+of reason.
 
 If the viewer refuses a settings change, it also discards camera changes queued behind it.
-Play retries the game view on the next frame with mesh objects, even if the camera has
-stayed still. If the lens cannot fit the active shadow cascades, the viewer keeps its
-previous view until it can accept matching lighting settings.
-
-A missing or unsupported camera, such as an orthographic camera, leaves the view in place.
-Play reports each reason once on stderr and tries again on the next frame with mesh objects.
+Play retries when a drawable mesh and a usable camera appear in the same frame, even if
+the camera has stayed still. If the lens cannot fit the active shadow cascades, the viewer
+keeps its previous view until it can accept matching lighting settings.
 
 ### Render textures in the UI
 

@@ -895,7 +895,7 @@ impl PlayerRetainedDriver {
                 .take_moved()
                 .map(|pose| (pose, self.publication.lens()));
             FrameCamera::Follow(moved)
-        } else if mesh_count == 0 {
+        } else if !step.usable {
             FrameCamera::Retain
         } else {
             FrameCamera::Follow(step.start)
@@ -947,6 +947,7 @@ impl RetainedDriver for PlayerRetainedDriver {
             viewer.retained_camera_and_effects()
         }) {
             self.accepted_base = None;
+            self.ui.invalidate_overlay();
             eprintln!("{message}");
         }
         if let RetainedEvent::Input(input) = event {

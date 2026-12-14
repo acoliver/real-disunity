@@ -51,7 +51,9 @@ public sealed class RetainedUiFixture : MonoBehaviour
         // Drive same-ID asset edits independently of the renderer slot.
         canvas.AddComponent<RetainedUiFixture>()._edit = wheel =>
         {
-            if (wheel == 2)
+            if (wheel == 13) camera.orthographic = true;
+            if (wheel == 14) camera.orthographic = false;
+            if (wheel == 2 || wheel == 13)
             {
                 text.text = "A";
                 var vertices = mesh.vertices;
@@ -94,6 +96,11 @@ public sealed class RetainedUiFixture : MonoBehaviour
                 camera.farClipPlane = 120;
             }
             if (wheel == 10) renderer.enabled = true;
+            if (wheel == 15)
+            {
+                renderer.enabled = true;
+                text.text = "";
+            }
         };
     }
 

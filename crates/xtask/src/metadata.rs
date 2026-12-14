@@ -68,7 +68,11 @@ pub struct Edge {
 }
 
 pub fn read(root: &Path, args: &[&str]) -> Result<Metadata, String> {
-    let output = Command::new("cargo")
+    read_with_cargo(root, args, Command::new("cargo"))
+}
+
+fn read_with_cargo(root: &Path, args: &[&str], mut cargo: Command) -> Result<Metadata, String> {
+    let output = cargo
         .args(["metadata", "--format-version", "1"])
         .args(args)
         .current_dir(root)
@@ -95,6 +99,10 @@ pub fn canonical(path: &Path) -> Result<PathBuf, String> {
 }
 
 pub fn facade_graph(root: &Path) -> Result<Metadata, String> {
+    facade_graph_with_cargo(root, Command::new("cargo"))
+}
+
+fn facade_graph_with_cargo(root: &Path, cargo: Command) -> Result<Metadata, String> {
     let probe = crate::scratch::Directory::new("facade-graph")?;
     let path = canonical(&root.join("crates/worldrunner"))?;
     let path = toml::Value::String(path.to_string_lossy().into_owned());
@@ -115,5 +123,8 @@ pub fn facade_graph(root: &Path) -> Result<Metadata, String> {
         Err(error) => return Err(format!("cannot read {}: {error}", lock.display())),
     }
     // A separate consumer avoids workspace-wide feature unification enabling graphics.
-    read(probe.path(), &["--offline", "--no-default-features"])
+    read_with_cargo(probe.path(), &["--offline", "--no-default-features"], cargo)
 }
+
+#[cfg(test)]
+mod tests;

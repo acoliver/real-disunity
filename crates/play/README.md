@@ -575,6 +575,10 @@ other than `UI/Default`) is drawn by that shader: the player records the runs of
 as authored offscreen work at their true screen positions in a screen-sized scratch texture.
 The screen projection preserves the pixel scale used by material shaders, including SDF text.
 Each run rectangle is copied into its packed slot in a layer atlas that grows up to the device's texture limit.
+Play reuses packed layers and the prepared material runs while the admitted draws, screen size
+and texture limit agree. It compares shader inputs bit for bit, including the sign of zero.
+A change to glyph coverage alone updates the overlay without repacking layers or rebuilding runs.
+Play records game shader work on every frame and checks image generations before reusing the overlay.
 The overlay shows the slot where each run sorts.
 The atlas and scratch textures belong to Play’s UI frame. The offscreen adapter looks them up
 alongside the world’s shared render textures without copying the snapshot section.

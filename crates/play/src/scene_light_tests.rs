@@ -184,6 +184,44 @@ fn a_shadow_casting_sun_lights_the_first_frame_and_starts_shadows() {
 }
 
 #[test]
+fn rejected_lighting_reports_the_peak_and_allows_resubmitting_the_same_light_and_camera() {
+    let lights = presented(&[(sun(1.0), Quat::IDENTITY)]);
+    let (mut lighting, _) = SceneLighting::start(&lights, lens()).unwrap();
+    let brighter = presented(&[(sun(2.0), Quat::IDENTITY)]);
+    let effects = lighting.update(&brighter).unwrap().unwrap();
+    lighting.published(CameraShadowPolicy::Disabled);
+    assert!(
+        lighting
+            .refusal(&RetainedEvent::Presented { frame: 1 })
+            .is_none()
+    );
+    assert!(lighting.update(&brighter).unwrap().is_none());
+    let message = lighting.refusal(&RetainedEvent::SettingsRefused {
+        generation: 4,
+        required: 269_247_480,
+        budget: 268_615_936,
+    });
+    assert_eq!(
+        message.as_deref(),
+        Some(
+            "viewer refused settings generation 4: requires 269247480 bytes, budget is 268615936 bytes"
+        )
+    );
+    assert_eq!(lighting.update(&brighter).unwrap(), Some(effects));
+    assert_eq!(
+        lighting.camera_policy(Some(false)),
+        Some(CameraShadowPolicy::Disabled)
+    );
+    let mut camera = CameraPublication::new(pose(2));
+    assert_eq!(
+        frame(&mut camera, &mut lighting, None, None),
+        Some((pose(2), None))
+    );
+    assert_eq!(frame(&mut camera, &mut lighting, None, None), None);
+    assert!(lighting.update(&brighter).unwrap().is_none());
+}
+
+#[test]
 fn a_changed_light_sends_new_effects_once() {
     let lights = presented(&[(sun(1.0), Quat::IDENTITY)]);
     let (mut lighting, _) = SceneLighting::start(&lights, lens()).unwrap();

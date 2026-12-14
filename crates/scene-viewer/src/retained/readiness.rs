@@ -38,6 +38,8 @@ impl SceneReadiness {
 
 pub(crate) struct Preparation {
     pub generation: u64,
+    /// The scene immediately before a settings edit, moved here until it publishes.
+    pub(super) before_settings: Option<Box<RenderScene>>,
     pub pick_scene: Option<Arc<RenderScene>>,
     pub update: QueuedUpdate,
     pub scene: Option<mpsc::Receiver<Result<PreparedScene, ViewerError>>>,
@@ -77,6 +79,7 @@ pub(crate) struct Readiness {
     pub ready: u64,
     pub published: u64,
     pub metadata: SceneReadiness,
+    pub(crate) refused_settings: Option<u64>,
     pub(crate) replacement_events: VecDeque<RetainedEvent>,
     pub(crate) overlay: Option<Arc<worldrunner_render_scene::simulation::UiOverlay>>,
     pub page_wait: bool,
@@ -361,6 +364,7 @@ impl RetainedHost {
             receive
         });
         self.readiness.queue.push_back(Preparation {
+            before_settings: None,
             generation,
             pick_scene,
             metadata,
@@ -418,6 +422,56 @@ pub(super) fn resource_settings_changed(a: Option<&SceneEffects>, b: &SceneEffec
             || a.atmosphere() != b.atmosphere()
             || a.sky() != b.sky()
     })
+}
+
+impl RetainedHost {
+    /// Only a settings head has a saved scene. Earlier generations have published by now,
+    /// so picking owns the matching object table and readiness owns the matching camera.
+    pub(crate) fn reject_settings(&mut self, error: &ViewerError) -> bool {
+        use worldrunner_render_gpu::configuration::ConfigurationError;
+        if !matches!(
+            error,
+            ViewerError::Configuration(ConfigurationError::Budget { .. })
+        ) {
+            return false;
+        }
+        let Some(front) = self.readiness.queue.front_mut() else {
+            return false;
+        };
+        let Some(scene) = front.before_settings.take() else {
+            return false;
+        };
+        let first = front.generation;
+        self.decals = front
+            .decal_ids
+            .iter()
+            .copied()
+            .zip(scene.decals().iter().copied())
+            .collect();
+        self.scene = Some(*scene);
+        self.objects.clone_from(self.picking.published_objects());
+        self.objects_stale = true;
+        (
+            self.options.pose,
+            self.options.camera,
+            self.options.camera_convention,
+        ) = self.readiness.camera;
+        self.cancel_preparations();
+        self.captures.cancel_from(first);
+        if let Some(generation) = self.first_drawable_generation
+            && generation >= first
+        {
+            self.first_drawable_events
+                .push_back(RetainedEvent::FirstPresentedDrawable {
+                    generation,
+                    outcome: crate::FirstPresentedDrawableOutcome::Failed(
+                        crate::FirstPresentedDrawableFailure::Superseded,
+                    ),
+                });
+        }
+        self.readiness.refused_settings = Some(first);
+        true
+    }
 }
 
 #[cfg(test)]

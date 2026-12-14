@@ -16,7 +16,7 @@ use worldrunner_render_plan::{
 };
 use worldrunner_render_scene::CameraPose;
 use worldrunner_render_scene::shadows::{CascadeRefreshPolicy, DirectionalShadowSettings};
-use worldrunner_scene_viewer::CameraShadowPolicy;
+use worldrunner_scene_viewer::{CameraShadowPolicy, RetainedEvent};
 use worldrunner_world_simulation::presentation::{LightKind, LightSettings, LightShadowMode};
 
 use crate::player_meshes::round_to_i64;
@@ -131,6 +131,8 @@ pub(crate) fn lit_effects(sun: SceneSun, camera: SceneCamera) -> Result<SceneEff
 pub(crate) struct SceneLighting {
     camera: SceneCamera,
     sent: Option<SceneEffects>,
+    resend_effects: bool,
+    resend_camera: bool,
     /// Whether the viewer started with shadow resources, which it cannot add later.
     shadowed: bool,
     /// The camera shadow policy the viewer last accepted.
@@ -148,11 +150,32 @@ impl SceneLighting {
         let mut lighting = Self {
             camera,
             sent: None,
+            resend_effects: false,
+            resend_camera: false,
             shadowed: shadows.is_some(),
             policy: None,
         };
         lighting.update(lights)?;
         Ok((lighting, shadows))
+    }
+
+    /// A queued lighting change and the camera sent after it never reached publication.
+    /// Keep the last sun direction for an unlit frame, but offer its effects again.
+    pub(crate) fn refusal(&mut self, event: &RetainedEvent) -> Option<String> {
+        let RetainedEvent::SettingsRefused {
+            generation,
+            required,
+            budget,
+        } = event
+        else {
+            return None;
+        };
+        self.resend_effects = true;
+        self.resend_camera = true;
+        self.policy = None;
+        Some(format!(
+            "viewer refused settings generation {generation}: requires {required} bytes, budget is {budget} bytes"
+        ))
     }
 
     /// The scene effects the viewer was last given, none while no frame has been lit.
@@ -176,9 +199,10 @@ impl SceneLighting {
             (None, None) => return Ok(None),
         };
         let effects = lit_effects(sun, self.camera)?;
-        if self.sent.as_ref() == Some(&effects) {
+        if !self.resend_effects && self.sent.as_ref() == Some(&effects) {
             return Ok(None);
         }
+        self.resend_effects = false;
         self.sent = Some(effects.clone());
         Ok(Some(effects))
     }
@@ -231,11 +255,14 @@ impl CameraPublication {
         apply: impl FnOnce(CameraPose, Option<CameraShadowPolicy>) -> Result<(), E>,
     ) -> Result<(), E> {
         let policy = lighting.camera_policy(render_shadows);
-        let Some(pose) = moved.or(policy.map(|_| self.pose)) else {
+        let Some(pose) =
+            moved.or((policy.is_some() || lighting.resend_camera).then_some(self.pose))
+        else {
             return Ok(());
         };
         apply(pose, policy)?;
         self.pose = pose;
+        lighting.resend_camera = false;
         if let Some(policy) = policy {
             lighting.published(policy);
         }

@@ -83,11 +83,15 @@ impl Rig {
 
     /// Copies the source into the target, taking the target to `version`.
     fn copy(&self, name: &'static str, version: u32) -> TypedOperation {
+        self.copy_to(name, self.target, version)
+    }
+
+    fn copy_to(&self, name: &'static str, target: AllocationKey, version: u32) -> TypedOperation {
         TypedOperation::new(
             id(name),
             TypedWork::CopyTexture {
                 source: TextureCopy::whole(self.view(self.source, 0)),
-                destination: TextureCopy::whole(self.view(self.target, version)),
+                destination: TextureCopy::whole(self.view(target, version)),
             },
         )
     }
@@ -305,6 +309,50 @@ fn noop_reports_reject_a_wrong_registry() {
 }
 
 #[test]
+fn noop_disjoint_intervals_exclude_leases_from_either_side() {
+    use worldrunner_render_gpu::submission::{FrameOwner, SubmissionAuthority};
+
+    let mut rig = Rig::noop();
+    let authority = SubmissionAuthority::new(rig.queue.clone());
+    let owner = FrameOwner::new((), &authority);
+    let leased = rig
+        .registry
+        .import_leased(
+            &texture(&rig.device, wgpu::TextureUsages::COPY_DST),
+            &owner.lease(),
+            Semantic::Unspecified,
+            None,
+        )
+        .unwrap();
+    let scratch = rig
+        .registry
+        .import(
+            &texture(&rig.device, wgpu::TextureUsages::COPY_DST),
+            ResourceLifetime::FrameLocal,
+            Semantic::Unspecified,
+            None,
+            &[],
+        )
+        .unwrap();
+    let ops = [
+        rig.copy("first scratch", 1),
+        rig.copy_to("leased", leased, 1),
+        rig.copy_to("last scratch", scratch, 1),
+    ];
+    let plan = rig.compile(&ops, &[]).unwrap();
+    let report = plan.resource_intervals(&rig.registry).unwrap();
+    assert!(rig.target < leased && leased < scratch);
+    for (index, key) in [rig.target, leased, scratch].into_iter().enumerate() {
+        let span = report.allocations[&key];
+        assert_eq!((span.first, span.last), (index, index));
+    }
+    assert_eq!(
+        report.disjoint_locals().collect::<Vec<_>>(),
+        [(rig.target, scratch)]
+    );
+}
+
+#[test]
 fn noop_live_and_expired_lease_gate_the_reports() {
     use worldrunner_render_gpu::submission::{FrameOwner, LeaseError, SubmissionAuthority};
 
@@ -317,16 +365,26 @@ fn noop_live_and_expired_lease_gate_the_reports() {
         .import_leased(&leased, &owner.lease(), Semantic::Unspecified, None)
         .unwrap();
     rig.target = key;
-    let plan = rig.compile(&[rig.copy("leased", 1)], &[]).unwrap();
+    let ops = [
+        rig.copy("first leased write", 1),
+        rig.copy("second leased write", 2),
+    ];
+    let plan = rig.compile(&ops, &[]).unwrap();
     assert!(plan.resource_intervals(&rig.registry).is_ok());
     assert!(plan.unused_outputs(&rig.registry, &[]).unwrap().is_empty());
+    let dot = plan.dependency_graph().to_dot();
+    assert!(dot.contains(&format!(
+        "WriteAfterWrite {}@{}",
+        key.id(),
+        key.generation()
+    )));
     owner.retire().unwrap();
     let report = plan.resource_intervals(&rig.registry).unwrap_err();
     let unused = plan.unused_outputs(&rig.registry, &[]).unwrap_err();
     for error in [report, unused] {
         assert!(matches!(error, ContractError::Lease(LeaseError::Expired)));
     }
-    assert_eq!(plan.dependency_graph().operations, [id("leased")]);
+    assert_eq!(plan.dependency_graph().to_dot(), dot);
 }
 
 #[test]

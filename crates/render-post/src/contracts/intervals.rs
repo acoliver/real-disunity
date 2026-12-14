@@ -15,6 +15,14 @@ pub struct Interval {
     pub last: usize,
     pub kind: Kind,
     pub lifetime: ResourceLifetime,
+    /// The registry entry carried a live frame lease when this report was built.
+    pub leased: bool,
+}
+
+impl Interval {
+    fn is_unleased_local(&self) -> bool {
+        self.lifetime == ResourceLifetime::FrameLocal && !self.leased
+    }
 }
 
 #[derive(Debug, Default)]
@@ -30,6 +38,7 @@ impl Intervals {
         key: AllocationKey,
         kind: Kind,
         lifetime: ResourceLifetime,
+        leased: bool,
         index: usize,
     ) {
         self.allocations
@@ -40,21 +49,23 @@ impl Intervals {
                 last: index,
                 kind,
                 lifetime,
+                leased,
             });
     }
 
-    /// Disjoint frame-local pairs of the same kind, in key order. The caller must still
+    /// Disjoint unleased frame-local pairs of the same kind, in key order. A lease
+    /// protects its allocation beyond the declared span. The caller must still
     /// establish compatible descriptors, initialization, external uses and completion.
     pub fn disjoint_locals(&self) -> impl Iterator<Item = (AllocationKey, AllocationKey)> + '_ {
         use std::ops::Bound::{Excluded, Unbounded};
         self.allocations
             .iter()
-            .filter(|(_, a)| a.lifetime == ResourceLifetime::FrameLocal)
+            .filter(|(_, a)| a.is_unleased_local())
             .flat_map(|(&key, a)| {
                 self.allocations
                     .range((Excluded(key), Unbounded))
                     .filter_map(move |(&other, b)| {
-                        (b.lifetime == ResourceLifetime::FrameLocal
+                        (b.is_unleased_local()
                             && a.kind == b.kind
                             && (a.last < b.first || b.last < a.first))
                             .then_some((key, other))
@@ -77,12 +88,18 @@ impl CompiledOperations {
                 .unwrap_or((self.trailing_reads(), &[]));
             for usage in textures {
                 let entry = registry.checked_view(&usage.view)?;
-                report.observe(entry.key, Kind::Texture, entry.lifetime, index);
+                report.observe(
+                    entry.key,
+                    Kind::Texture,
+                    entry.lifetime,
+                    entry.lease.is_some(),
+                    index,
+                );
             }
             for usage in buffers {
                 registry.check_buffer(&usage.view)?;
                 let entry = registry.buffer_allocation(usage.view.allocation())?;
-                report.observe(entry.key, Kind::Buffer, entry.lifetime, index);
+                report.observe(entry.key, Kind::Buffer, entry.lifetime, false, index);
             }
         }
         let mut events = vec![(0usize, 0usize); end + 1];

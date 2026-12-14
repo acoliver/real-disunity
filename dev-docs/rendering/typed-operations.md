@@ -48,6 +48,6 @@ Existing build, admission, receipt and missing-image errors take precedence. Pla
 
 ## Allocation intervals
 
-Before retiring a packet, call `packet.resource_intervals(&registry)?`. The report groups all versions and subranges of a physical key. Each interval includes both endpoints. Index zero is the first operation and index `packet.operations().len()` represents all trailing reads. The registry supplies lifetimes and rejects stale views. The peak counts spans in this packet, independent of allocation size and residency outside the packet.
+Before retiring a packet, call `packet.resource_intervals(&registry)?`. The report groups all versions and subranges of a physical key. Each interval includes both endpoints. Index zero is the first operation and index `packet.operations().len()` represents all trailing reads. The registry supplies lifetimes and lease status and rejects stale views and expired leases. The peak counts declared spans in this packet, independent of allocation size and residency outside the packet.
 
-`disjoint_locals()` enumerates nonoverlapping pairs of frame-local textures or buffers on demand. Treat them as candidates only. Check descriptor compatibility, initial contents, uses outside the packet and in-flight owners before sharing storage. No analysis runs during normal encoding.
+`disjoint_locals()` enumerates nonoverlapping pairs of unleased frame-local textures or buffers on demand. A lease protects the allocation beyond its declared span. Treat the reported pairs as candidates only. Check descriptor compatibility, initial contents, uses outside the packet and in-flight owners before sharing storage. No analysis runs during normal encoding.

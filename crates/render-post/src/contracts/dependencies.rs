@@ -34,6 +34,10 @@ impl DependencyGraph {
         (1..self.operations.len() + usize::from(self.trailing_reads)).map(|i| (i - 1, i))
     }
 
+    /// Renders authored order and hazards between declared packet accesses as DOT.
+    /// Accesses to leased resources can appear, but the graph has no registry or lease
+    /// state and cannot validate leases. It does not show undeclared external reads
+    /// or shader side effects.
     pub fn to_dot(&self) -> String {
         let mut dot = String::from("digraph operations {\n");
         for (index, id) in self.operations.iter().enumerate() {

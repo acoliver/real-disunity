@@ -79,6 +79,8 @@ The raster-only entry point retains its existing contract. [Typed operations](ty
 
 ## Inspecting operation dependencies
 
-Call `CompiledOperations::dependency_graph()` before retirement. The order edges link consecutive operations, including a final synthetic consumer for detached reads if present. DOT output draws those edges dashed. Solid edges name the hazard and physical allocation ID and generation. A read/write access can participate in more than one hazard.
+The order edges from `CompiledOperations::dependency_graph()` link consecutive operations, including a final synthetic consumer for detached reads if present. DOT output draws those edges dashed. Solid edges name the hazard and physical allocation ID and generation. A read/write access can participate in more than one hazard.
+
+The graph uses only the packet's authored order and declared accesses. Declared accesses to leased resources can produce hazard edges. The graph does not consult the registry and cannot validate leases. It does not show undeclared external reads or shader side effects.
 
 The graph compares all earlier overlapping uses of each key, including transitive conflicts across intervening writes. Buffer ranges are half-open. Texture ranges use the same mip, layer and aspect overlap rules as validation. Repeated conflicts of one kind on one key between the same operations collapse into one edge. This can cost quadratic time on heavily shared keys. Use it for inspection, never as a liveness proof or permission to reorder work.

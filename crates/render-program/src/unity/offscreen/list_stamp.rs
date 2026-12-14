@@ -381,7 +381,7 @@ fn texture_ids(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::unity::offscreen::frame::{DrawList, Instances};
+    use crate::unity::offscreen::frame::{Attachments, DrawList, DrawRaster, Instances};
     use crate::unity::shader::PassSelector;
 
     #[test]
@@ -401,8 +401,8 @@ mod tests {
         );
         let mut record = Record::Draws(Arc::new(DrawList {
             camera_ui: None,
-            target: Default::default(),
-            raster: Default::default(),
+            target: Attachments::default(),
+            raster: DrawRaster::default(),
             values: Arc::default(),
             front_face: wgpu::FrontFace::Ccw,
             draws: (0..4)

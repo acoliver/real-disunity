@@ -259,3 +259,38 @@ fn driver_and_viewer() -> (RetainedHost, PlayerRetainedDriver) {
     .unwrap();
     (viewer, driver)
 }
+
+#[test]
+fn mesh_row_counter_reports_only_reuse_of_the_accepted_allocation() {
+    use crate::update_timing::Profile;
+
+    let _turn = fixture_turn();
+    let (mut viewer, mut driver) = driver_and_viewer();
+    for (frame, expected) in [(0, false), (1, true), (2, false)] {
+        if frame == 2 {
+            let sprite = driver.host.export_objects().unwrap()[0].object;
+            driver.host.set_position(sprite, [11., 2., 3.]).unwrap();
+        }
+        let prior = driver
+            .accepted_base
+            .as_ref()
+            .map(|base| Arc::clone(base.objects_for_test()));
+        let profile = Profile::frame_profile(frame).unwrap();
+        step_frame(&mut viewer, &mut driver, frame).unwrap();
+        let (rows, dropped) = profile.finish();
+        assert_eq!(dropped, 0);
+        let current = driver.accepted_base.as_ref().unwrap().objects_for_test();
+        assert_eq!(
+            prior.is_some_and(|rows| Arc::ptr_eq(&rows, current)),
+            expected
+        );
+        let flags: Vec<_> = rows
+            .iter()
+            .filter(|row| row.stage == "work_counters")
+            .filter_map(|row| row.detail.as_deref())
+            .flat_map(str::split_whitespace)
+            .filter_map(|word| word.strip_prefix("mesh_rows_reused="))
+            .collect();
+        assert_eq!(flags, [expected.to_string()], "frame {frame}");
+    }
+}

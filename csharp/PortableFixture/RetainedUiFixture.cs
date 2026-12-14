@@ -3,15 +3,23 @@ using UnityEngine;
 
 namespace PortableFixture;
 
-internal static class RetainedUiFixture
+public sealed class RetainedUiFixture : MonoBehaviour
 {
+    private Action<float> _edit = null!;
+
+    private void Update()
+    {
+        var wheel = Input.mouseScrollDelta.x;
+        if (wheel != 0) _edit(wheel);
+    }
+
     internal static void Create()
     {
         var camera = DisunityHost.CreateGameObject().AddComponent<Camera>();
         camera.transform.position = new Vector3(0, 0, -10);
         camera.orthographic = false;
         camera.fieldOfView = 90;
-        Background();
+        var (mesh, material) = Background();
         var canvas = DisunityHost.CreateGameObject();
         var root = canvas.AddComponent<RectTransform>();
         var screen = canvas.AddComponent<Canvas>();
@@ -20,7 +28,7 @@ internal static class RetainedUiFixture
         // Allocate the front child first: hierarchy, not identity, must determine overlap.
         var front = Rectangle(null, 32);
         var back = Rectangle(root, 48);
-        Graphic(back, new Color(0, 0, 1, 1));
+        Graphic(back, new Color(0, 0, 1, 1), out var image);
         var label = Rectangle(back, 32);
         var text = DisunityHost.CreateText(label.gameObject,
             DisunityHost.RegisterFont(SyntheticFont.Bytes()));
@@ -39,6 +47,45 @@ internal static class RetainedUiFixture
         spatial.gameObject.AddComponent<Canvas>().renderMode = RenderMode.WorldSpace;
         Graphic(Rectangle(spatial, 8), new Color(1, 0, 1, 1));
         UnavailableGraphics(root);
+
+        // Drive same-ID asset edits independently of the renderer slot.
+        canvas.AddComponent<RetainedUiFixture>()._edit = wheel =>
+        {
+            if (wheel == 2)
+            {
+                text.text = "A";
+                var vertices = mesh.vertices;
+                vertices[0].x = -18;
+                mesh.vertices = vertices;
+                image.SetPixel(0, 0, Color.white);
+                image.Apply();
+            }
+            if (wheel == 3)
+            {
+                text.text = "";
+                material.mainTexture = image;
+            }
+            // Keep the renderer enabled and the same mesh bound across both stores.
+            if (wheel == 5) mesh.subMeshCount = 0;
+            if (wheel == 7)
+            {
+                // Finite and nonempty, but outside the scene's millimetre range.
+                var vertices = mesh.vertices;
+                vertices[0].x = 1e30f;
+                mesh.vertices = vertices;
+            }
+            if (wheel == 8)
+            {
+                image.SetPixel(0, 0, Color.white);
+                image.Apply();
+            }
+            if (wheel == 6)
+            {
+                // Vertex 1 has no adjacent face to supply a normal after the edit.
+                mesh.normals = [Vector3.back, Vector3.back, Vector3.back, Vector3.back];
+                mesh.triangles = [0, 3, 2];
+            }
+        };
     }
 
     private static void UnavailableGraphics(Transform root)
@@ -53,17 +100,19 @@ internal static class RetainedUiFixture
         }
     }
 
-    private static void Background()
+    private static (Mesh, Material) Background()
     {
         var shown = DisunityHost.CreateGameObject();
-        shown.AddComponent<MeshFilter>().sharedMesh = new Mesh
+        var mesh = new Mesh
         {
             vertices = [new(-20, -20, 0), new(20, -20, 0), new(20, 20, 0), new(-20, 20, 0)],
             triangles = [0, 2, 1, 0, 3, 2],
         };
+        shown.AddComponent<MeshFilter>().sharedMesh = mesh;
         var material = new Material(DisunityHost.RegisterShader("Fixture/Plain"));
         material.SetColor("_Color", new Color(1, 0, 0, 1));
         shown.AddComponent<MeshRenderer>().sharedMaterial = material;
+        return (mesh, material);
     }
 
     private static RectTransform Rectangle(Transform? parent, float size)
@@ -74,7 +123,9 @@ internal static class RetainedUiFixture
         return rect;
     }
 
-    private static CanvasRenderer Graphic(RectTransform rect, Color color)
+    private static CanvasRenderer Graphic(RectTransform rect, Color color) => Graphic(rect, color, out _);
+
+    private static CanvasRenderer Graphic(RectTransform rect, Color color, out Texture2D texture)
     {
         var half = rect.sizeDelta.x / 2;
         var mesh = new Mesh
@@ -84,7 +135,7 @@ internal static class RetainedUiFixture
             uv = [new(0, 1), new(1, 1), new(1, 0), new(0, 0)],
             triangles = [0, 1, 2, 0, 2, 3],
         };
-        var texture = new Texture2D(1, 1, TextureFormat.RGBA32, false, true);
+        texture = new Texture2D(1, 1, TextureFormat.RGBA32, false, true);
         texture.SetPixel(0, 0, color);
         texture.Apply();
         var renderer = rect.gameObject.AddComponent<CanvasRenderer>();

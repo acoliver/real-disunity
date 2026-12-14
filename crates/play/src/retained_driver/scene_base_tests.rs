@@ -1,4 +1,4 @@
-use super::SceneBase;
+use super::{Changes, SceneBase, can_skip_tables};
 use crate::driver::FIRST_COVERAGE_TEXTURE;
 use crate::retained_driver::ui_tests::{booted_fixture_host, fixture_turn};
 use std::{path::Path, sync::Arc};
@@ -34,7 +34,17 @@ fn same_shares_accepted_slots_and_a_rejected_edit_recovers_with_fresh_rows() {
     host.set_position(renderer, [2., 0., 0.]).unwrap();
     let first = fetch(&mut host, None, "full");
     let accepted = fetch(&mut host, Some(&first), "same");
-    assert!(Arc::ptr_eq(&first.objects, &accepted.objects));
+    let reused = Arc::ptr_eq(&first.objects, &accepted.objects);
+    assert!(reused);
+    let mut changes = Changes::default();
+    let rows = &accepted.objects;
+    assert!(can_skip_tables(reused, &changes, 1, rows.len()));
+    assert!(!can_skip_tables(reused, &changes, 0, rows.len()));
+    changes.meshes.insert(rows[0].mesh);
+    assert!(!can_skip_tables(reused, &changes, 1, rows.len()));
+    changes.meshes.clear();
+    changes.textures.insert(12);
+    assert!(!can_skip_tables(reused, &changes, 1, rows.len()));
 
     host.set_position(renderer, [-3., 0., 0.]).unwrap();
     let rejected = fetch(&mut host, Some(&accepted), "changed");

@@ -63,7 +63,11 @@ impl PlayerRetainedDriver {
         let (candidate, mut ui, disposition) = self.fetch_scene(export)?;
         self.prepare_ui(frame, &mut ui)?;
         let check = self.show_screen(viewer, frame)?;
-        let counters = self.scene_tables(viewer, &candidate.objects)?;
+        let reused = self
+            .accepted_base
+            .as_ref()
+            .is_some_and(|prior| Arc::ptr_eq(&prior.objects, &candidate.objects));
+        let counters = self.scene_tables(viewer, &candidate.objects, reused)?;
         self.update_ui(viewer, &mut ui)?;
         self.lights_camera(viewer, &candidate, candidate.objects.is_empty())?;
         CpuProfile::detail("work_counters", || {
@@ -71,7 +75,7 @@ impl PlayerRetainedDriver {
                 .map(|profile| format!(" {profile}"))
                 .unwrap_or_default();
             format!(
-                "scene_objects_prepared={} scene_object_edits={} presentation={disposition}{native}",
+                "scene_objects_prepared={} scene_object_edits={} presentation={disposition} mesh_rows_reused={reused}{native}",
                 counters.prepared, counters.edits
             )
         });
@@ -121,12 +125,21 @@ impl PlayerRetainedDriver {
         &mut self,
         viewer: &mut RetainedHost,
         objects: &[MeshObjectView],
+        reused: bool,
     ) -> Result<WorkCounters, PlayError> {
         let _span = CpuProfile::span("scene_tables");
         let changes = Changes {
             meshes: self.meshes.take_changed(),
             textures: self.player_textures.take_changed(),
         };
+        // Consume changes only after the screen offer succeeds. A discarded base
+        // cannot skip reconciliation, even if all generations stayed the same.
+        if can_skip_tables(reused, &changes, self.tables.census().drawn, objects.len()) {
+            return Ok(WorkCounters {
+                prepared: 0,
+                edits: 0,
+            });
+        }
         let content = Content {
             meshes: &self.meshes,
             textures: &self.sprites,
@@ -180,6 +193,11 @@ impl PlayerRetainedDriver {
         self.light(viewer)?;
         self.camera(viewer, candidate.plan().camera_state, shows_objects)
     }
+}
+
+// Missing meshes can arrive independently of a change to the presentation.
+fn can_skip_tables(reused: bool, changes: &Changes, drawn: usize, listed: usize) -> bool {
+    reused && drawn == listed && changes.meshes.is_empty() && changes.textures.is_empty()
 }
 
 /// The scene counts the update's work counters report.

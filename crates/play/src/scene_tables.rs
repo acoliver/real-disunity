@@ -125,6 +125,8 @@ pub struct SceneTables {
     /// Meshes and textures the viewer holds whose contents changed since the last send.
     stale: Changes,
     census: SubstitutionCensus,
+    #[cfg(test)]
+    pub(crate) reconciliations: usize,
 }
 
 fn white_texture() -> SceneTexture {
@@ -179,6 +181,8 @@ impl SceneTables {
             next_id: 0,
             stale: Changes::default(),
             census: SubstitutionCensus::default(),
+            #[cfg(test)]
+            reconciliations: 0,
         })
     }
 
@@ -213,6 +217,10 @@ impl SceneTables {
         content: &impl FrameContent,
         changes: &Changes,
     ) -> FrameUpdate {
+        #[cfg(test)]
+        {
+            self.reconciliations += 1;
+        }
         self.note_changes(changes);
         let mut resolved = BTreeMap::new();
         let mut skipped = Vec::new();
@@ -230,7 +238,8 @@ impl SceneTables {
                 .any(|slot| changes.textures.contains(&slot.texture));
             let reusable = !changed_texture
                 && self.object_views.get(&view.object) == Some(view)
-                && self.placed.contains_key(&view.object);
+                && self.placed.contains_key(&view.object)
+                && content.mesh(view.mesh).is_some();
             if reusable {
                 let (_, object) = self.placed[&view.object];
                 census.drawn(self.object_white[&view.object]);
@@ -351,16 +360,14 @@ impl SceneTables {
 
     /// The mesh handle of player mesh `identity`, or why the renderer cannot be shown.
     fn mesh_handle(&mut self, identity: u64, content: &impl FrameContent) -> Result<u32, LeftOut> {
+        // A handle survives eviction so a later upload can replace the same slot.
+        let mesh = content.mesh(identity).ok_or(LeftOut::MeshNotArrived)?;
         if let Some(index) = self.mesh_index.get(&identity) {
             return Ok(*index);
         }
-        let mesh = content
-            .mesh(identity)
-            .ok_or(LeftOut::MeshNotArrived)?
-            .clone();
         let index = self.meshes;
         self.meshes = index.checked_add(1).ok_or(LeftOut::MeshHandleOverflow)?;
-        self.pending.meshes.push(mesh);
+        self.pending.meshes.push(mesh.clone());
         self.mesh_index.insert(identity, index);
         Ok(index)
     }

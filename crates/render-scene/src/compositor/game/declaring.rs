@@ -1,7 +1,12 @@
 //! A game that declares which stock surfaces it draws and records nothing, for tests of what
 //! the declaration takes out of the stock frame.
+use super::{GameBuffer, GameBufferDeclaration, GameBufferUsage, GameResourceError, GameResources};
 use super::{GameBuild, GameFeatureFactory, GamePasses, StockReplacement};
-use std::sync::Arc;
+use crate::compositor::{ConfiguredFrameRenderer, RendererConfiguration};
+use crate::device::GpuContext;
+use std::sync::{Arc, Mutex};
+use worldrunner_render_gpu::configuration::{AllocationBudget, ConfigurationError};
+use worldrunner_render_post::ToneMap;
 use worldrunner_render_post::{
     BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, PassDeclaration,
     PlanningViews, PrepareContext, PreparedFeature,
@@ -64,4 +69,78 @@ impl GameFeatureFactory for Declaring {
 /// An inventory of one game that draws `replaces` and nothing else.
 pub(crate) fn declaring_stock(replaces: StockReplacement) -> GamePasses {
     GamePasses::new().with(Arc::new(Declaring(replaces)))
+}
+
+#[derive(Default)]
+struct Recorder {
+    builds: Mutex<Vec<(GameResources, GameBuffer)>>,
+}
+
+impl GameFeatureFactory for Recorder {
+    fn name(&self) -> &'static str {
+        "generation recorder"
+    }
+
+    fn resource_budget(&self) -> AllocationBudget {
+        AllocationBudget(16)
+    }
+
+    fn build(&self, context: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {
+        let tint = context.resources.declare_buffer(&GameBufferDeclaration {
+            label: "recorder.tint",
+            usage: GameBufferUsage::Uniform,
+            contents: &[0; 16],
+        })?;
+        self.builds
+            .lock()
+            .unwrap()
+            .push((context.resources.clone(), tint));
+        Ok(Box::new(Silent))
+    }
+}
+
+#[test]
+fn factory_resources_keep_their_generation_across_renderer_replacement() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = GpuContext::shared_for_test().unwrap();
+    let recorder = Arc::new(Recorder::default());
+    let mut settings =
+        RendererConfiguration::new([5, 3], wgpu::TextureFormat::Rgba8UnormSrgb, ToneMap::Clamp);
+    settings.game_passes = GamePasses::new().with(recorder.clone());
+    let mut replacement = settings.clone();
+    replacement.frame.size = [7, 3];
+    let limits = context.device().limits();
+    let budget = AllocationBudget(replacement.allocations().validate(&limits).unwrap());
+    let mut renderer = ConfiguredFrameRenderer::new(&context, settings.clone(), budget).unwrap();
+    assert_eq!(renderer.generation(), 0);
+    let tint = || worldrunner_render_program::binding::EngineSemantic::named("recorder.tint");
+    let (first, handle) = recorder.builds.lock().unwrap()[0].clone();
+    assert_eq!(first.renderer_generation(), Some(0));
+    assert!(first.import_buffer(tint(), handle).is_ok());
+    let mut too_big = settings;
+    too_big.frame.size = [100, 100];
+    assert!(matches!(
+        renderer.reconfigure(&context, too_big),
+        Err(ConfigurationError::Budget { .. })
+    ));
+    assert_eq!(renderer.generation(), 0);
+    assert_eq!(first.renderer_generation(), Some(0));
+    assert_eq!(recorder.builds.lock().unwrap().len(), 1);
+    renderer.reconfigure(&context, replacement).unwrap();
+    assert_eq!(recorder.builds.lock().unwrap().len(), 2);
+    assert_eq!(renderer.generation(), 1);
+    let (second, second_handle) = recorder.builds.lock().unwrap().pop().unwrap();
+    assert_eq!(second.renderer_generation(), Some(1));
+    assert_ne!(second_handle, handle, "the new generation declared its own");
+    assert_eq!(
+        first.renderer_generation(),
+        Some(0),
+        "the retained generation keeps its own"
+    );
+    assert!(second.import_buffer(tint(), second_handle).is_ok());
+    assert!(first.import_buffer(tint(), handle).is_ok());
+    assert!(matches!(
+        second.import_buffer(tint(), handle),
+        Err(GameResourceError::Foreign("game buffer"))
+    ));
 }

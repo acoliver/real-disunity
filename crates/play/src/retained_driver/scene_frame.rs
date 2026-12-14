@@ -17,10 +17,14 @@ impl PlayerRetainedDriver {
         frame: u64,
     ) -> Result<(Option<CaptureCheck>, PresentationBase), PlayError> {
         let (candidate, disposition, native) = self.export_candidate()?;
-        let (objects, mut ui) = self.fetch_scene()?;
+        let same = self
+            .accepted_base
+            .as_ref()
+            .is_some_and(|base| std::sync::Arc::ptr_eq(base.plan(), candidate.plan()));
+        let (objects, mut ui, reused) = self.fetch_scene(same)?;
         self.prepare_ui(frame, &mut ui)?;
         let check = self.show_screen(viewer, frame)?;
-        let counters = self.scene_tables(viewer, &objects)?;
+        let counters = self.scene_tables(viewer, &objects, reused)?;
         self.update_ui(viewer, &mut ui)?;
         self.lights_camera(viewer, &candidate, objects.is_empty())?;
         CpuProfile::detail("work_counters", || {
@@ -28,21 +32,28 @@ impl PlayerRetainedDriver {
                 .map(|profile| format!(" {profile}"))
                 .unwrap_or_default();
             format!(
-                "scene_objects_prepared={} scene_object_edits={} presentation={disposition}{native}",
+                "scene_objects_prepared={} scene_object_edits={} presentation={disposition} mesh_rows_reused={reused}{native}",
                 counters.prepared, counters.edits
             )
         });
+        self.accepted_objects = Some(objects);
         Ok((check, candidate))
     }
 
     /// Reads the scene's mesh objects and UI presentation from the host and refreshes the
     /// meshes and textures they show.
-    fn fetch_scene(&mut self) -> Result<(Vec<MeshObjectView>, UiPresentation), PlayError> {
+    fn fetch_scene(
+        &mut self,
+        same: bool,
+    ) -> Result<(Vec<MeshObjectView>, UiPresentation, bool), PlayError> {
         let _span = CpuProfile::span("scene_fetch");
-        let objects = self.host.mesh_objects()?;
+        // Taking the cache leaves a failed candidate with no rows to reuse on retry.
+        let (objects, reused) = mesh_rows(self.accepted_objects.take(), same, || {
+            Ok(self.host.mesh_objects()?)
+        })?;
         let ui = self.host.ui_presentation()?;
         self.refresh(&objects, &ui)?;
-        Ok((objects, ui))
+        Ok((objects, ui, reused))
     }
 
     /// Leaves out the UI's draws that cannot be drawn now and stages the frame the player
@@ -73,12 +84,19 @@ impl PlayerRetainedDriver {
         &mut self,
         viewer: &mut RetainedHost,
         objects: &[MeshObjectView],
+        reused: bool,
     ) -> Result<WorkCounters, PlayError> {
         let _span = CpuProfile::span("scene_tables");
         let changes = Changes {
             meshes: self.meshes.take_changed(),
             textures: self.player_textures.take_changed(),
         };
+        if can_skip_tables(reused, &changes, self.tables.census().drawn, objects.len()) {
+            return Ok(WorkCounters {
+                prepared: 0,
+                edits: 0,
+            });
+        }
         let content = Content {
             meshes: &self.meshes,
             textures: &self.sprites,
@@ -148,4 +166,51 @@ fn apply(viewer: &mut RetainedHost, update: FrameUpdate) -> Result<(), PlayError
         })?;
     }
     Ok(())
+}
+
+fn mesh_rows(
+    accepted: Option<Vec<MeshObjectView>>,
+    same: bool,
+    read: impl FnOnce() -> Result<Vec<MeshObjectView>, PlayError>,
+) -> Result<(Vec<MeshObjectView>, bool), PlayError> {
+    match accepted {
+        Some(rows) if same => Ok((rows, true)),
+        _ => Ok((read()?, false)),
+    }
+}
+
+// Missing meshes can arrive independently of a change to the presentation.
+fn can_skip_tables(reused: bool, changes: &Changes, drawn: usize, listed: usize) -> bool {
+    reused && drawn == listed && changes.meshes.is_empty() && changes.textures.is_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stable_rows_skip_host_reads_but_resource_changes_still_reach_tables() {
+        let rows = vec![MeshObjectView {
+            object: 4,
+            mesh: 7,
+            local_to_world: [0.; 16],
+            slots: Vec::new(),
+        }];
+        let (rows, reused) =
+            mesh_rows(Some(rows), true, || panic!("read accepted rows again")).unwrap();
+        assert_eq!(rows[0].mesh, 7);
+        let mut changes = Changes::default();
+        assert!(can_skip_tables(reused, &changes, 1, rows.len()));
+        assert!(!can_skip_tables(reused, &changes, 0, rows.len()));
+        changes.meshes.insert(7);
+        assert!(!can_skip_tables(reused, &changes, 1, rows.len()));
+        changes.meshes.clear();
+        changes.textures.insert(12);
+        assert!(!can_skip_tables(reused, &changes, 1, rows.len()));
+        let (new, reused) = mesh_rows(Some(rows), false, || Ok(Vec::new())).unwrap();
+        assert!(new.is_empty());
+        assert!(!reused);
+        let (_, reused) = mesh_rows(None, true, || Ok(Vec::new())).unwrap();
+        assert!(!reused);
+    }
 }

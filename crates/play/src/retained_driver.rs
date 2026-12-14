@@ -589,6 +589,7 @@ struct ScreenOffer {
 struct PlayerRetainedDriver {
     host: DisunityHost,
     accepted_base: Option<PresentationBase>,
+    accepted_objects: Option<Vec<worldrunner_disunity_runtime::MeshObjectView>>,
     launch_start: Option<Instant>,
     viewer_started: Option<Instant>,
     /// The device the window's offscreen work runs on. Declared after `host` so the host is
@@ -639,6 +640,7 @@ impl PlayerRetainedDriver {
         Ok(Self {
             host,
             accepted_base: None,
+            accepted_objects: None,
             launch_start: None,
             viewer_started: None,
             gpu,

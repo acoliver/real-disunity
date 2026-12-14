@@ -687,6 +687,11 @@ Without an accumulator, the calls skip these diagnostic clocks and counters.
 `plan` includes `pack_constants`; subtract the latter when reporting exclusive times.
 The packing counters count newly packed uniform blocks, and the prototype counters count camera pipeline lookups that could not reuse a complete checked draw.
 
+The `RuntimeStats` counters `lists_built`, `lists_replayed` and `draws_replayed` tally the attempt that finishes offscreen build assembly, even when no `BuildMetrics` accumulator is supplied.
+`lists_built` includes lists planned for tapped and terminal builds, including builds that observe a selected producer.
+When replay is stale, only the successful retry contributes to these list counters.
+Diagnostic `check` and `check_measured` calls leave all three totals unchanged.
+
 Retained draw selection compares interned keyword sets; each material's keywords are combined with an active global keyword layer once per build.
 Each immutable property layer is prepared once per build for fixed-function state and resource bindings.
 Unchanged input generations skip per-binding validation; a changed generation checks the effective reads so that shadowed and unused changes preserve the selection.

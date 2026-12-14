@@ -1,5 +1,5 @@
 //! The two ways to plan a frame: building it, which counts what it writes and names the record
-//! that refused it, and checking it, which counts nothing.
+//! that refused it, and checking it, which records neither writes nor draw-list totals.
 
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -80,7 +80,8 @@ impl OffscreenState {
         frame: &OffscreenFrame,
         metrics: Option<&BuildMetrics>,
     ) -> Result<OffscreenOperations, Refusal> {
-        let (operations, written) = self.assemble(runtime, arena, frame, (None, true), metrics)?;
+        let (operations, written) =
+            self.assemble(runtime, arena, frame, (None, ListMode::Replay), metrics)?;
         self.textures.mark_written(written);
         Ok(operations)
     }
@@ -145,17 +146,22 @@ impl OffscreenState {
             )
             .into());
         }
-        let (mut operations, written) =
-            self.assemble(runtime, arena, frame, (selected.clone(), false), None)?;
+        let (mut operations, written) = self.assemble(
+            runtime,
+            arena,
+            frame,
+            (selected.clone(), ListMode::Off),
+            None,
+        )?;
         operations.freeze_terminal(screen)?;
         self.textures.mark_written(written);
         Ok((operations, selected.map(|(_, observation)| observation)))
     }
 
     /// Plans one frame as [`build`](Self::build) does and gives the operations up. The render
-    /// textures the frame would write do not count as written, because nothing of this frame is
-    /// run: a host builds the parts of a refused frame this way to find the one at fault, and the
-    /// frame it then runs is the one that counts.
+    /// textures the frame would write do not count as written, and runtime draw-list totals stay
+    /// unchanged. A host checks parts of a refused frame this way to find the one at fault before
+    /// building the frame it will run.
     ///
     /// # Errors
     /// The errors of [`build`](Self::build), without the record.
@@ -179,31 +185,30 @@ impl OffscreenState {
         frame: &OffscreenFrame,
         metrics: Option<&BuildMetrics>,
     ) -> Result<(), OffscreenError> {
-        self.assemble(runtime, arena, frame, (None, false), metrics)
+        self.assemble(runtime, arena, frame, (None, ListMode::Check), metrics)
             .map(|_operations| ())
             .map_err(|refusal| refusal.error)
     }
 
     /// Plans one frame into its operations and the render textures they write, and keeps nothing of
     /// what the frame writes: [`build`](Self::build) counts the writes once the frame is built, and
-    /// [`check`](Self::check) never does. Only a plain build (`reuse`) replays and keeps lists; a
+    /// [`check`](Self::check) never does. Only a plain build replays and keeps lists; a
     /// check, a terminal capture, a selected producer or a frame with taps plans every record.
     fn assemble(
         &mut self,
         runtime: &mut ProgramRuntime,
         arena: &ProgramArena,
         frame: &OffscreenFrame,
-        (selected, reuse): (
+        (selected, mode): (
             Option<(AuthoredProducer, producer::ProducerObservation)>,
-            bool,
+            ListMode,
         ),
         metrics: Option<&BuildMetrics>,
     ) -> Result<(OffscreenOperations, Vec<TextureId>), Refusal> {
-        let reuse = reuse && selected.is_none() && frame.taps.is_empty();
-        let mode = if reuse {
-            ListMode::Replay
-        } else {
+        let mode = if mode == ListMode::Replay && !frame.taps.is_empty() {
             ListMode::Off
+        } else {
+            mode
         };
         // A stale attempt writes the programs and their time it kept into `carried`, so the retry
         // counts them once, in the final lists.

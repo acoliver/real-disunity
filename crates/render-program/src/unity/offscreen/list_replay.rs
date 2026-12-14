@@ -17,7 +17,7 @@ use crate::stats::Counters;
 
 use super::counts::DrawCounts;
 use super::error::OffscreenError;
-use super::frame::{Instances, OffscreenFrame, Record};
+use super::frame::{OffscreenFrame, Record};
 use super::list_effects::{Closed, Effects};
 use super::list_stamp::{Env, Interned, ListStamp};
 use super::list_steps;
@@ -262,11 +262,7 @@ pub(super) fn build(
         return Err(OffscreenError::Unknown("a draw list".to_owned()));
     };
     svc.lists.built += 1;
-    let dots = list
-        .draws
-        .iter()
-        .any(|item| matches!(item.instances, Instances::Dots(_)));
-    if !svc.lists.mode.retains_lists() || dots {
+    if !svc.lists.mode.retains_lists() {
         return list_steps::list_step(svc, frame, index, globals, list);
     }
     let scope = Scope::open(svc);

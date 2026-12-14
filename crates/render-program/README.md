@@ -695,7 +695,9 @@ Diagnostic `check` and `check_measured` calls leave all three totals unchanged.
 Retained draw selection compares interned keyword sets; each material's keywords are combined with an active global keyword layer once per build.
 Each immutable property layer is prepared once per build for fixed-function state and resource bindings.
 Unchanged input generations skip per-binding validation; a changed generation checks the effective reads so that shadowed and unused changes preserve the selection.
-A DOTS storage slot retains the window's size class, and every build binds and validates the current batch's buffer and exact window.
+A DOTS storage slot retains the window's size class for draw selection. Planning binds the current buffer and validates the exact window.
+Whole-list replay requires the same buffer handle, byte range, metadata and ordered visible indices. It reimports each buffer the draws used and checks its allocation and version.
+A complete batch list keeps its record index even when the scissor clips every draw. A changed scissor or batch sends the list back through planning.
 Draws with the same PGlobals layout, global layer and view can share packed constants when their effective property readings agree.
 Each sharer retains the packed block for the next build, and one pack supplies the shared block when its effective readings change.
 Other blocks, including object constants, reuse their retained bytes when the layout and the properties they read are unchanged.

@@ -37,6 +37,12 @@ pub(super) fn rebuild_without_unusable_parts(
     adapted.frame.taps.clear();
     adapted.report.reads.clear();
     let over_budget = is_over_budget(&first.error);
+    // Observe the original refusal through recovery, never the individual probes.
+    let _observation = if over_budget {
+        crate::update_timing::Profile::budget_recovery()
+    } else {
+        None
+    };
     if over_budget && adapted.report.holdings.is_empty() {
         adapted.report.holdings = holdings::describe(runtime);
     }

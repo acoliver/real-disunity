@@ -239,6 +239,12 @@ impl Renderer {
         self.check_errors()
     }
 
+    /// The frames in flight, whose oldest incomplete submission the CPU profile observes without
+    /// waiting or polling the device.
+    pub(crate) fn flight(&self) -> &worldrunner_render_gpu::flight::FrameAdmission {
+        self.execution.flight()
+    }
+
     /// Whether a frame would be admitted now. Completed submissions retire only when the device
     /// is polled, so call this after [`Self::poll`].
     pub(crate) fn frame_slot_free(&self) -> bool {

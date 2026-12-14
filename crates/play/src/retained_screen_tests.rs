@@ -22,6 +22,8 @@ use crate::player::window_gpu;
 mod camera_canvas;
 #[path = "retained_screen_tests/camera_stack.rs"]
 mod camera_stack;
+#[path = "retained_screen_tests/offscreen_refusal.rs"]
+mod offscreen_refusal;
 #[path = "retained_screen_tests/world_canvas.rs"]
 mod world_canvas;
 #[path = "retained_screen_tests/world_sprite.rs"]

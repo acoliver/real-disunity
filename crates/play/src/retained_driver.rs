@@ -51,7 +51,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use worldrunner_camera::{CameraState, ViewConvention, ViewHandedness};
-use worldrunner_disunity_runtime::{DisunityHost, PresentationBase};
+use worldrunner_disunity_runtime::DisunityHost;
 use worldrunner_render_plan::{
     SceneCamera, SceneMesh, SceneTexture, SceneValidationError, simulation::SpriteTextures,
 };
@@ -588,12 +588,14 @@ struct ScreenOffer {
 
 struct PlayerRetainedDriver {
     host: DisunityHost,
-    accepted_base: Option<PresentationBase>,
+    accepted_base: Option<scene_frame::SceneBase>,
     launch_start: Option<Instant>,
     viewer_started: Option<Instant>,
     /// The device the window's offscreen work runs on. Declared after `host` so the host is
     /// dropped first.
     gpu: PlayerGpu,
+    #[cfg(test)]
+    test_frame_input: Option<crate::offscreen::tests::viewer_refusal::Pair>,
     tables: SceneTables,
     meshes: PlayerMeshes,
     player_textures: PlayerTextures,
@@ -642,6 +644,8 @@ impl PlayerRetainedDriver {
             launch_start: None,
             viewer_started: None,
             gpu,
+            #[cfg(test)]
+            test_frame_input: None,
             tables: SceneTables::new().map_err(|error| scene_error("the tables", &error))?,
             meshes: PlayerMeshes::default(),
             player_textures: PlayerTextures::default(),
@@ -785,9 +789,16 @@ impl PlayerRetainedDriver {
     fn screen_offer(&mut self, frame: u64) -> Result<Option<ScreenOffer>, PlayError> {
         let ui = self.ui.frame();
         if self.terminal_frame != Some(frame) {
+            #[cfg(not(test))]
+            let host = &mut self.host;
+            #[cfg(test)]
+            let host: &mut dyn crate::gpu_player::TestFrameHost = match &mut self.test_frame_input {
+                Some(input) => input,
+                None => &mut self.host,
+            };
             return Ok(self
                 .gpu
-                .frame_for_viewer(&mut self.host, ui)?
+                .frame_for_viewer(host, ui)?
                 .map(|operations| ScreenOffer {
                     operations,
                     image: None,

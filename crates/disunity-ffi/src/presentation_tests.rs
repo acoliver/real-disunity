@@ -327,6 +327,57 @@ mod mesh_objects {
     }
 
     #[test]
+    fn one_read_preserves_prepared_mesh_order_slots_and_edits() {
+        use crate::store::STORE_LOCKS;
+        use worldrunner_world_simulation::DrawnMaterial;
+
+        let world = world_with_mesh_object();
+        prepare(world);
+        let tint = DrawnMaterial {
+            color: [0.2, 0.4, 0.6, 0.8],
+            texture: (1 << 40) + 9,
+        };
+        let (first, second) = {
+            let mut store = crate::lock_store();
+            let session = store.session_mut(world).unwrap();
+            let other = session.native.create_object(ObjectDesc::default()).unwrap();
+            session.objects.insert(3, other);
+            let mut row = session.mesh_objects[0].clone();
+            session.mesh_objects[0].slots[1] = tint;
+            row.object = other;
+            row.local_to_world[12] = -4.;
+            row.slots.clear();
+            let matrices = (session.mesh_objects[0].local_to_world, row.local_to_world);
+            session.mesh_objects.push(row);
+            matrices
+        };
+        let before = STORE_LOCKS.get();
+        let rows = prepared_mesh_objects(world, 2).unwrap();
+        let reads = STORE_LOCKS.get() - before;
+        assert_eq!((rows[0].object, rows[1].object), (7, 3));
+        assert_eq!((rows[0].mesh, rows[1].mesh), (MESH, MESH));
+        assert_eq!(
+            (rows[0].local_to_world, rows[1].local_to_world),
+            (first, second)
+        );
+        assert_eq!(rows[0].slots, [DrawnMaterial::default(), tint]);
+        assert!(rows[1].slots.is_empty());
+        assert_eq!(prepared_mesh_objects(world, 1).unwrap(), rows[..1]);
+        let error = prepared_mesh_objects(world, 3).unwrap_err();
+        let message = crate::store::last_error(world).unwrap().unwrap();
+        assert_eq!(error, mesh_object(world, 2, 0).0);
+        assert_eq!(crate::store::last_error(world).unwrap(), Some(message));
+        prepare(world);
+        let fresh = prepared_mesh_objects(world, 1).unwrap();
+        assert_eq!(fresh[0].slots, [DrawnMaterial::default(); 2]);
+        assert_eq!(rows[0].slots[1], tint);
+        let before = STORE_LOCKS.get();
+        assert!(prepared_mesh_objects(world, 0).unwrap().is_empty());
+        assert_eq!(STORE_LOCKS.get(), before);
+        assert_eq!(reads, 1, "one session read for all prepared rows");
+    }
+
+    #[test]
     fn a_prepared_frame_lists_its_mesh_objects_with_matrix_and_slots() {
         let world = world_with_mesh_object();
         assert_eq!(prepare(world).mesh_objects, 1);

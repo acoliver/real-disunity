@@ -37,6 +37,8 @@ use worldrunner_scene_viewer::GameScreen;
 
 mod flush;
 mod frame;
+#[cfg(test)]
+pub(crate) use frame::TestFrameHost;
 mod refusal;
 mod ui_offer;
 pub(crate) use ui_offer::UiOffer;
@@ -767,6 +769,11 @@ impl PlayerGpu {
     #[cfg(feature = "test-support")]
     pub(crate) fn capture_device(&self) -> wgpu::Device {
         self.device.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_offscreen(&self) -> std::cell::RefMut<'_, OffscreenHost> {
+        self.offscreen.borrow_mut()
     }
 
     #[cfg(test)]

@@ -806,6 +806,12 @@ impl RetainedHost {
         self.offscreen.offer(operations).into_public()
     }
 
+    /// Borrows the packet awaiting a viewer frame without taking or settling its offer.
+    #[cfg(feature = "test-support")]
+    pub fn queued_offscreen_for_test(&self) -> Option<&PendingOffscreen> {
+        self.offscreen.as_ref()
+    }
+
     /// Offers the game's own screen, or withdraws it with `None`, for the frames the viewer renders
     /// next. While a screen with contents is offered a frame shows it in place of the stock scene
     /// and the UI draws over it, with no copy through the CPU. A screen has contents once an

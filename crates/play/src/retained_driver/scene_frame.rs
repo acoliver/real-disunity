@@ -5,8 +5,51 @@
 use super::{Content, CpuProfile, PlayError, PlayerRetainedDriver, RetainedHost};
 use crate::scene_tables::{Changes, FrameUpdate};
 use crate::window_script::CaptureCheck;
-use worldrunner_disunity_runtime::{MeshObjectView, PresentationBase};
+use std::sync::Arc;
+use worldrunner_disunity_runtime::{
+    HostError, MeshObjectView, PresentationBase, PresentationExport,
+};
+use worldrunner_world_simulation::presentation::extraction::WorldRenderPlan;
 use worldrunner_world_simulation::ui::presentation::UiPresentation;
+
+#[cfg(test)]
+#[path = "scene_base_tests.rs"]
+mod tests;
+
+/// A candidate carries its own rows until the viewer accepts the whole frame in `step`.
+pub(super) struct SceneBase {
+    pub(super) base: PresentationBase,
+    objects: Arc<Vec<MeshObjectView>>,
+}
+
+impl SceneBase {
+    pub(super) fn plan(&self) -> &Arc<WorldRenderPlan> {
+        self.base.plan()
+    }
+
+    #[cfg(test)]
+    pub(super) fn objects_for_test(&self) -> &Arc<Vec<MeshObjectView>> {
+        &self.objects
+    }
+
+    fn from_export(
+        export: PresentationExport,
+        accepted: Option<&Self>,
+        read: impl FnOnce() -> Result<Vec<MeshObjectView>, HostError>,
+    ) -> Result<(Self, &'static str), PlayError> {
+        let (base, objects, disposition) = match export {
+            PresentationExport::Same(base) => {
+                let prior = accepted.ok_or_else(|| {
+                    PlayError::Invalid("Same presentation without an accepted scene".into())
+                })?;
+                (base, Arc::clone(&prior.objects), "same")
+            }
+            PresentationExport::Changed(base) => (base, Arc::new(read()?), "changed"),
+            PresentationExport::Full(base) => (base, Arc::new(read()?), "full"),
+        };
+        Ok((Self { base, objects }, disposition))
+    }
+}
 
 impl PlayerRetainedDriver {
     /// Sends the viewer the scene, UI, lights and camera of the frame the game is at. Each part
@@ -15,14 +58,14 @@ impl PlayerRetainedDriver {
         &mut self,
         viewer: &mut RetainedHost,
         frame: u64,
-    ) -> Result<(Option<CaptureCheck>, PresentationBase), PlayError> {
-        let (candidate, disposition, native) = self.export_candidate()?;
-        let (objects, mut ui) = self.fetch_scene()?;
+    ) -> Result<(Option<CaptureCheck>, SceneBase), PlayError> {
+        let (export, native) = self.export_candidate()?;
+        let (candidate, mut ui, disposition) = self.fetch_scene(export)?;
         self.prepare_ui(frame, &mut ui)?;
         let check = self.show_screen(viewer, frame)?;
-        let counters = self.scene_tables(viewer, &objects)?;
+        let counters = self.scene_tables(viewer, &candidate.objects)?;
         self.update_ui(viewer, &mut ui)?;
-        self.lights_camera(viewer, &candidate, objects.is_empty())?;
+        self.lights_camera(viewer, &candidate, candidate.objects.is_empty())?;
         CpuProfile::detail("work_counters", || {
             let native = native
                 .map(|profile| format!(" {profile}"))
@@ -35,14 +78,19 @@ impl PlayerRetainedDriver {
         Ok((check, candidate))
     }
 
-    /// Reads the scene's mesh objects and UI presentation from the host and refreshes the
-    /// meshes and textures they show.
-    fn fetch_scene(&mut self) -> Result<(Vec<MeshObjectView>, UiPresentation), PlayError> {
+    /// Asset generations can advance even when the renderer rows are unchanged.
+    fn fetch_scene(
+        &mut self,
+        export: PresentationExport,
+    ) -> Result<(SceneBase, UiPresentation, &'static str), PlayError> {
         let _span = CpuProfile::span("scene_fetch");
-        let objects = self.host.mesh_objects()?;
+        let (candidate, disposition) =
+            SceneBase::from_export(export, self.accepted_base.as_ref(), || {
+                self.host.mesh_objects()
+            })?;
         let ui = self.host.ui_presentation()?;
-        self.refresh(&objects, &ui)?;
-        Ok((objects, ui))
+        self.refresh(&candidate.objects, &ui)?;
+        Ok((candidate, ui, disposition))
     }
 
     /// Leaves out the UI's draws that cannot be drawn now and stages the frame the player
@@ -125,7 +173,7 @@ impl PlayerRetainedDriver {
     fn lights_camera(
         &mut self,
         viewer: &mut RetainedHost,
-        candidate: &PresentationBase,
+        candidate: &SceneBase,
         shows_objects: bool,
     ) -> Result<(), PlayError> {
         let _span = CpuProfile::span("lights_camera");

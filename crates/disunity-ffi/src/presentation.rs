@@ -138,8 +138,8 @@ pub(crate) struct PreparedStamp {
     pub(crate) header: DisunityPresentation,
     /// The prepared frame's inputs the world feed does not record, as they were after extraction.
     pub(crate) unfed: worldrunner_world_simulation::UnfedInputs,
-    /// Whether a script callback was in flight, so the frame may hold a half-applied change.
-    pub(crate) mid_callback: bool,
+    /// A callback or a clock-dependent pose can leave this frame stale without a feed row.
+    pub(crate) transient: bool,
 }
 
 #[repr(C)]
@@ -400,7 +400,7 @@ fn commit_prepared(
         cursor: session.native.feed_cursor(),
         header,
         unfed: session.native.unfed_presentation_inputs(),
-        mid_callback: in_flight,
+        transient: in_flight || session.native.presentation_interpolates(),
     });
     request.token = token;
 }
@@ -642,6 +642,54 @@ pub unsafe extern "C" fn disunity_presentation_mesh_object(
         }
         Ok(())
     })
+}
+
+/// The color and texture drawn by one material slot.
+pub use worldrunner_world_simulation::DrawnMaterial as MeshSlot;
+
+/// One mesh renderer the last prepared frame shows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MeshObjectView {
+    pub object: u64,
+    /// The renderer identity of the mesh contents, the one `disunity_mesh_read` takes.
+    pub mesh: u64,
+    /// Column-major matrix from the mesh's own coordinates to the frame's view basis.
+    pub local_to_world: [f32; 16],
+    pub slots: Vec<MeshSlot>,
+}
+
+/// The first `count` mesh renderers of the last prepared frame, in the frame's order, copied out
+/// under one session read. `count` of zero returns no rows without reading the session.
+pub fn prepared_mesh_objects(
+    world: u64,
+    count: u32,
+) -> Result<Vec<MeshObjectView>, DisunityResult> {
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    let mut views = Vec::new();
+    let status = read(world, |s| {
+        let rows = s
+            .mesh_objects
+            .get(..count as usize)
+            .ok_or("presentation mesh object index out of range")?;
+        views.reserve(rows.len());
+        for found in rows {
+            u32::try_from(found.slots.len()).map_err(|_| "mesh object slot count overflow")?;
+            views.push(MeshObjectView {
+                object: s.objects.id_of(found.object).unwrap_or(0),
+                mesh: found.mesh,
+                local_to_world: found.local_to_world,
+                slots: found.slots.clone(),
+            });
+        }
+        Ok(())
+    });
+    if status.code == 0 {
+        Ok(views)
+    } else {
+        Err(status)
+    }
 }
 
 #[cfg(test)]

@@ -24,10 +24,16 @@ and glyph texture floor.
 `Same` shares the exact plan allocation and skips quad and coverage copy-out.
 `Changed` and `Full` both return a complete plan. `Changed` identifies a
 compatible base with intervening feed changes; `Full` is also used when reuse
-cannot be verified. Mutable world access conservatively prevents `Same`, even
-when the typed feed is quiet. For example, mesh slot extraction also validates
-its cache against a separate material epoch. A repeated read and a read after
-advancing the world therefore have different reuse rules.
+cannot be verified. Mesh slot extraction checks a separate material epoch.
+If either the accepted frame or the current frame uses an interpolated pose,
+the native host extracts the world again, even for an empty feed or a UI-only
+edit. The first settled frame can serve as the base for the next update.
+
+Play retains the mesh views and material slots with the accepted base.
+On `Same` the scene fetch shares those rows. `Full` and `Changed` read new
+rows, which replace the accepted views only if the viewer accepts the update.
+Play still reads UI and checks mesh and texture generations every frame. An
+asset can change without changing the identity stored in a mesh view.
 
 Retained managed hosts read `DisunityHost::ui_presentation()` after
 either export call to observe the same prepared frame. The UI copy-out uses

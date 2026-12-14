@@ -90,6 +90,14 @@ Each offscreen build can append a group of counters to `[upd]`, including builds
 For a complete update, sum `lists_replayed` and `lists_built` across all groups on that line. `[drain-phase]` repeats the drain details.
 These counters count `Draws` records, including lowered mesh draws. Diagnostic checks during recovery add no lists. The successful rebuild contributes its lists even though `offscreen_offer_plan` and `offscreen_offer_finish` cover only the initial attempt. Use `build` for the time including recovery.
 
+For a windowed retained update, `prior_submission` follows the oldest incomplete frame ticket at tick entry.
+Its values are `none_pending`, `completed_during_tick` and `still_pending`.
+On the first offscreen build that enters `OverBudget` recovery during that tick,
+`budget_submission` independently follows the oldest incomplete ticket at refusal until recovery returns.
+It reports `none_pending`, `completed_during_recovery` or `still_pending` once, including on retry failure.
+Only submitted updates emit `[upd]`. Completion reflects callback observation and depends on device polling.
+Neither sample waits or polls the device, measures GPU execution time or contributes to phase totals.
+
 The ordered graphics fields appended to `[upd]` report exclusive wall time in seconds.
 Ordered graphics building, submission, and CPU result application count toward `render`; snapshot and adapter work count toward `scene`, and read resolution and settling count toward `wait`.
 `sync_drain_exclusive` counts toward `render` and excludes time in nested spans.
@@ -203,6 +211,11 @@ The path is `PlayerLaunch::globals` to `PreparedPlayer::globals` to `PlayerGpu::
 The loop calls `WindowlessRetained::frame` and `poll` until the script closes the session, and fails when no frame is submitted for five minutes or a capture does not arrive in that time.
 
 The viewer holds the presentation allocations of a player's scene to `PRESENTATION_BUDGET` (`retained_driver.rs`): the scene's live allocation peak plus 64 MiB, rounded up to 64 MiB, capped at 2 GiB. A scene above the cap is refused with the viewer's typed budget error. Old World's RomeTurn42 with its units and animals drawn needs 1,115,354,872 bytes, over the viewer's fixed 1 GiB default.
+If the viewer later refuses queued settings, Play reports their generation, required peak and actual budget in bytes.
+The last published scene stays available. Play sends the camera again on the next update and offers new lighting when it changes.
+A resize changes the presentation peak, so Play also tries the refused lighting again at the new size.
+When the run ends, Play names requested frames lost to refused settings, including captures requested only in memory.
+
 The viewer renders at a fixed time (`RenderClock::Fixed`), so a frame does not depend on the wall clock.
 
 Frame N is the image after game frame N.

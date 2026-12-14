@@ -1,3 +1,6 @@
+#[path = "camera_split.rs"]
+mod camera_split;
+
 use super::*;
 use crate::shader_fixture::{SHADER_FILE, executable_shader, write_objects};
 use worldrunner_render_program::unity::synthetic::shaders::{

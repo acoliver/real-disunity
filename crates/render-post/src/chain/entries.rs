@@ -9,8 +9,14 @@ pub fn encode_program_segment(
     if let crate::FrameEntries::Mixed { imports, .. } = schedule {
         registry.join(imports.registry)?;
     }
-    let raster =
-        crate::contracts::stock::compile_entries(device, schedule, &[], &[], &mut registry)?;
+    let raster = crate::contracts::stock::compile_entries(
+        device,
+        super::Checks::Contract,
+        schedule,
+        &[],
+        &[],
+        &mut registry,
+    )?;
     raster.preflight_programs(schedule, encoder)?;
     record_schedule(
         schedule,
@@ -175,6 +181,7 @@ impl<F: StageFactory> PostChain<F> {
         }
         let raster = crate::contracts::stock::compile_entries(
             device,
+            checks,
             plan.entries,
             plan.views,
             declarations,

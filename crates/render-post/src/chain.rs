@@ -1,4 +1,5 @@
 mod admitted;
+pub(crate) use admitted::Checks;
 mod entries;
 pub use entries::encode_program_segment;
 mod frozen;

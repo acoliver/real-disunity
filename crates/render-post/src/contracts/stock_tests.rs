@@ -106,6 +106,7 @@ fn transfer_reads_the_declared_writer_at_its_position_and_feeds_a_declared_reade
     let compile = |entries| {
         compile_entries(
             &device,
+            Checks::Contract,
             FrameEntries::Mixed {
                 entries,
                 imports: ProgramImports {
@@ -159,6 +160,7 @@ fn authored_packet_upload_stages_once_for_both_recording_surfaces() {
     let mut joined = registry.clone();
     let raster = compile_entries(
         &device,
+        Checks::Contract,
         FrameEntries::Mixed {
             entries: &entries,
             imports: ProgramImports {
@@ -540,6 +542,7 @@ fn frozen_stock_alpha_allows_later_native_writer_of_a_reflection_trace_input() {
     crate::frame::validate_stock_order(&schedule.declared(), &features).unwrap();
     compile_entries(
         &fixture.device,
+        Checks::Contract,
         schedule,
         &views,
         &features,
@@ -591,6 +594,7 @@ impl RetainedResolve {
         resolve.reads.push(self.radiance);
         compile_entries(
             &self.device,
+            Checks::Contract,
             entries,
             &self.views,
             &[FeatureDeclaration {

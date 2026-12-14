@@ -105,3 +105,59 @@ fn independent_before_post_output_does_not_protect_scene_colour() {
     order.check(2, PROGRAM, KEY, &CELL).unwrap();
     order.check(2, PROGRAM, OTHER, &CELL).unwrap();
 }
+
+#[test]
+fn native_writes_after_multiple_outputs_protect_only_the_stock_colour() {
+    let stock = raster(PassEntry::new(PassSlot::Opaque), COLOR);
+    let auxiliary = raster(PassEntry::nth(PassSlot::Opaque, 1), AUX);
+    let mut last = raster(FINAL, AUX);
+    last.additional_colors.push(stock.color.clone().unwrap());
+    let mut passes = [auxiliary, stock, last];
+    for _ in 0..2 {
+        assert_protected(&passes);
+        resolve(&passes).check(3, PROGRAM, OTHER, &CELL).unwrap();
+        passes.swap(0, 1);
+    }
+}
+
+#[test]
+fn an_auxiliary_only_finish_matters_only_when_it_aliases_the_scene() {
+    let mut passes = [
+        raster(PassEntry::nth(PassSlot::Opaque, 1), AUX),
+        raster(PassEntry::new(PassSlot::Opaque), COLOR),
+        raster(FINAL, AUX),
+    ];
+    let order = resolve(&passes);
+    order.check(3, PROGRAM, KEY, &CELL).unwrap();
+    order.check(3, PROGRAM, OTHER, &CELL).unwrap();
+    passes[2] = raster(FINAL, ResourceRef::new("scene alias"));
+    assert_protected(&passes);
+}
+
+#[test]
+fn a_lone_custom_opaque_still_identifies_the_scene_colour() {
+    assert_protected(&[
+        raster(PassEntry::nth(PassSlot::Opaque, 7), COLOR),
+        raster(FINAL, COLOR),
+    ]);
+}
+
+#[test]
+fn depth_only_stock_opaque_does_not_promote_an_auxiliary_colour() {
+    let mut stock = PassDeclaration::new(PassSlot::Opaque);
+    stock.depth = Some(AttachmentDeclaration {
+        resource: ResourceRef::new("depth"),
+        format: wgpu::TextureFormat::Depth32Float,
+        size: [4, 4],
+        samples: 1,
+        read_only: false,
+        load: AttachmentLoad::ClearDepth(1.0),
+        store: wgpu::StoreOp::Store,
+    });
+    let passes = [
+        raster(PassEntry::nth(PassSlot::Opaque, 1), AUX),
+        stock,
+        raster(FINAL, AUX),
+    ];
+    resolve(&passes).check(3, PROGRAM, OTHER, &CELL).unwrap();
+}

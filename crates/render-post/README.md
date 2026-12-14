@@ -70,6 +70,7 @@ Each pass is one *entry*, `PassEntry { slot, occurrence }`. `PassSlot` is the ro
 
 Transparent entries (`TransparentWater` and `TransparentAlpha`) follow the same authored order, so water and alpha features in separate entries, or two water bodies in `TransparentWater` and `TransparentWater#1`, draw in the order the frame lists them. Each transparent entry holds at most one transparent feature: the executor does not sort packets across features inside one entry, and a second feature there fails as `FrameError::TransparentOrdering(entry)`. A later water entry refracts the snapshot taken before it, so listing another `AfterOpaqueSnapshot` between two water entries is how the second shows the first.
 
+In a frozen mixed plan, a native operation after `BeforePost` can read the finished scene colour but cannot overwrite it. If `BeforePost` also writes an auxiliary output, native operations may still write that output when it uses a separate subresource.
 
 In a frozen plan with the stock mesh alpha pass, a later pass or typed program operation cannot both read reflection radiance and write the colour target the stock alpha pass drew into.
 This returns `FrameError::UnsupportedEffect("late reflection resolve with stock mesh alpha")`.

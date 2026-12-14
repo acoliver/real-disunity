@@ -170,7 +170,11 @@ Violations return `FrameError::StockOrder` naming the two entries.
 A pass that samples Opaque's depth or tests it through a read-only attachment must follow the completed depth prefix for that resource or the last Opaque entry that writes it.
 In a mixed plan the same rule applies to native reads. Loading a writable depth attachment continues the depth pass and still requires a valid earlier version. The executor checks the allocation and the depth subresource at the operation's position in the authored list.
 For example, without a depth prefix, copying the depth between two Opaque writers fails with `FrameError::IncompleteDepth` even if the first writer stored a readable version. The error identifies the `GameProgram` occurrence and the depth resource. A copy from a separate texture, mip or layer can still run there.
-Once a `BeforePost` pass writes the scene colour, a native operation can read it back but cannot overwrite it. A conflicting write returns `FrameError::StockOrder` naming the `BeforePost` pass and the native operation. Independent offscreen writes remain in their authored positions.
+
+The stock builder places offscreen program operations before the feature passes. A caller supplying `FrameEntries::Mixed` to `FrameRenderer::encode_frozen` can place an operation after `BeforePost`. It can read back the scene colour that `BeforePost` wrote. Overwriting that colour returns `FrameError::StockOrder` naming both entries.
+
+Stock mesh alpha identifies the scene colour. Without it, `Opaque#0` identifies the scene colour even when an auxiliary Opaque entry appears first. If `BeforePost` writes both colours, a native copy may still write the separate auxiliary texture. A second name for the same allocation, mip and layer still refers to the protected colour.
+
 With the stock mesh alpha pass present, a later stock pass, caller raster or compute pass, or native program operation that both reads reflection radiance and writes the colour target stock alpha drew into returns `FrameError::UnsupportedEffect("late reflection resolve with stock mesh alpha")`.
 The caller owns the remaining order, including the placement of depth snapshots and later passes that only read the radiance or only write the alpha target.
 The stock builder satisfies these checks by construction.

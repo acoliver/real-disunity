@@ -17,7 +17,10 @@ impl NativeBeforePost {
         allocation: impl Fn(ResourceRef) -> Result<AllocationKey, FrameError>,
     ) -> Result<Self, FrameError> {
         let mut finished = Vec::new();
-        let targets = crate::frame::scene_colors(passes);
+        let stock = passes
+            .iter()
+            .find(|pass| pass.entry() == PassEntry::new(PassSlot::Opaque));
+        let targets = crate::frame::scene_colors(passes, stock);
         for (index, pass) in passes.iter().enumerate() {
             if pass.slot != PassSlot::Game(GamePlace::BeforePost) {
                 continue;

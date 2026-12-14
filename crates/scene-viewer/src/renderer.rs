@@ -243,10 +243,7 @@ impl Renderer {
     pub(crate) fn prior_submission(
         &self,
     ) -> Option<worldrunner_render_gpu::flight::CompletionTicket> {
-        self.execution
-            .flight()
-            .oldest()
-            .filter(|ticket| !ticket.is_complete())
+        self.execution.flight().oldest_incomplete()
     }
 
     /// Whether a frame would be admitted now. Completed submissions retire only when the device

@@ -420,3 +420,37 @@ fn a_render_texture_draw_with_a_game_material_is_left_out_before_its_offer() {
     assert_eq!(lines.len(), 1);
     assert!(lines[0].contains("Game/Silhouette") && lines[0].contains("is left out"));
 }
+
+#[test]
+fn unchanged_material_runs_keep_prepared_draws_until_a_clip_edit() {
+    let material = game_material();
+    let mut plan = UiPresentation {
+        draws: vec![UiDraw {
+            material: Some(material),
+            ..draw(7, 2, [0, 0, 64, 64])
+        }],
+        shaders: BTreeMap::from([(material, "Game/Filters".to_owned())]),
+        ..Default::default()
+    };
+    let mut player = PlayerUi::default();
+    let textures = SpriteTextures::default();
+    let images = PlayerTextures::default();
+    let screen = screen(64, 4096);
+    let prepare = |player: &mut PlayerUi, plan: &UiPresentation| {
+        player
+            .prepare(&mut plan.clone(), screen, &textures, &images, |line| {
+                panic!("{line}")
+            })
+            .unwrap();
+        player.prepared.as_ref().unwrap().0.draws.as_ptr()
+    };
+    let before = prepare(&mut player, &plan);
+    assert_eq!(before, prepare(&mut player, &plan));
+    assert_scratch_size(&player, screen.size);
+    plan.draws[0].clip_rect = [9, 9, 12, 12];
+    prepare(&mut player, &plan);
+    assert_eq!(
+        player.prepared.as_ref().unwrap().0.draws[0].clip_rect,
+        [9, 9, 12, 12]
+    );
+}

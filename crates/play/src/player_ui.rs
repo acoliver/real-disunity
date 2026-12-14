@@ -52,6 +52,7 @@ pub(crate) struct PlayerUi {
     materials: GameMaterials,
     /// The plan the UI frame was built from, and the frame.
     prepared: Option<(UiPresentation, Screen)>,
+    layers: UiLayers,
     frame: Option<UiFrame>,
     /// The render textures the last offer could not give, whose draws the next preparation leaves
     /// out at once so the frame's runs match the overlay's.
@@ -82,8 +83,7 @@ impl PlayerUi {
         self.materials.admit(plan, &mut report);
         check_camera_images(plan, textures, player)?;
         self.available(plan, textures, player, &mut report);
-        let layers = screen.layers(plan);
-        self.stage_frame(plan, &layers, screen, report);
+        self.stage_frame(plan, screen, report);
         Ok(())
     }
 
@@ -101,16 +101,7 @@ impl PlayerUi {
         clip_camera_draws(&mut plan, screen);
         self.materials.admit(&mut plan, &mut report);
         self.available(&mut plan, textures, player, &mut report);
-        let layers = screen.layers(&plan);
-        if !self
-            .prepared
-            .as_ref()
-            .is_some_and(|(prepared, prepared_screen)| {
-                *prepared == plan && *prepared_screen == screen
-            })
-        {
-            self.stage_frame(&plan, &layers, screen, report);
-        }
+        self.stage_frame(&plan, screen, report);
         let generations = graphic_textures(&plan)
             .map(|id| (id, player.generation(id)))
             .collect();
@@ -120,8 +111,8 @@ impl PlayerUi {
         {
             return Ok(None);
         }
-        let overlay =
-            UiOverlay::from_presentation(&plan, &textures.textures, &layers).map_err(|error| {
+        let overlay = UiOverlay::from_presentation(&plan, &textures.textures, &self.layers)
+            .map_err(|error| {
                 PlayError::Invalid(format!("the player UI cannot be drawn: {error}"))
             })?;
         self.plan = Some(plan);
@@ -145,15 +136,17 @@ impl PlayerUi {
         self.materials.by_shader()
     }
 
-    fn stage_frame(
-        &mut self,
-        plan: &UiPresentation,
-        layers: &UiLayers,
-        screen: Screen,
-        report: impl FnMut(String),
-    ) {
-        self.materials.name_too_large(plan, layers, report);
-        self.frame = UiFrame::new(plan, layers, screen.size);
+    fn stage_frame(&mut self, plan: &UiPresentation, screen: Screen, report: impl FnMut(String)) {
+        if self
+            .prepared
+            .as_ref()
+            .is_some_and(|(held, viewport)| *viewport == screen && held == plan)
+        {
+            return;
+        }
+        self.layers = screen.layers(plan);
+        self.materials.name_too_large(plan, &self.layers, report);
+        self.frame = UiFrame::new(plan, &self.layers, screen.size);
         self.prepared = Some((plan.clone(), screen));
     }
 

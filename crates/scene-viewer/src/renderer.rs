@@ -239,6 +239,16 @@ impl Renderer {
         self.check_errors()
     }
 
+    /// Observe the oldest outstanding submission without waiting or polling the device.
+    pub(crate) fn prior_submission(
+        &self,
+    ) -> Option<worldrunner_render_gpu::flight::CompletionTicket> {
+        self.execution
+            .flight()
+            .oldest()
+            .filter(|ticket| !ticket.is_complete())
+    }
+
     /// Whether a frame would be admitted now. Completed submissions retire only when the device
     /// is polled, so call this after [`Self::poll`].
     pub(crate) fn frame_slot_free(&self) -> bool {

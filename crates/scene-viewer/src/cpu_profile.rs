@@ -86,6 +86,32 @@ impl CpuProfile {
         ACTIVE.with_borrow(Option::is_some)
     }
 
+    pub(crate) fn tracking_updates() -> bool {
+        ACTIVE.with_borrow(|active| {
+            active
+                .as_ref()
+                .is_some_and(|records| records.updates.is_some())
+        })
+    }
+
+    /// A held capture can run a viewer tick without starting a game update.
+    pub(crate) fn prior_submission(completed: Option<bool>) {
+        let advancing = ACTIVE.with_borrow(|active| {
+            active
+                .as_ref()
+                .and_then(|records| records.updates.as_ref())
+                .is_some_and(|updates| updates.gap.is_some())
+        });
+        if advancing {
+            let status = match completed {
+                None => "none_pending",
+                Some(true) => "completed_during_tick",
+                Some(false) => "still_pending",
+            };
+            Self::detail("prior_submission", || format!("prior_submission={status}"));
+        }
+    }
+
     /// Stream each completed update to `emit`. Its rows are reused on the next update.
     pub fn begin_updates(emit: impl FnMut(UpdateSpans<'_>) + 'static) -> Option<Self> {
         let profile = Self::begin()?;
@@ -258,6 +284,32 @@ impl Drop for Span {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_advancing_ticks_report_their_own_prior_submission() {
+        assert!(!CpuProfile::tracking_updates());
+        let profile = CpuProfile::begin_updates(|update| {
+            let expected = match update.frame {
+                1 => "prior_submission=none_pending",
+                2 => "prior_submission=completed_during_tick",
+                3 => "prior_submission=still_pending",
+                _ => unreachable!(),
+            };
+            assert_eq!(update.rows.len(), 1);
+            assert_eq!(update.rows[0].detail.as_deref(), Some(expected));
+            assert_eq!(update.rows[0].duration, Duration::ZERO);
+        })
+        .unwrap();
+        CpuProfile::start_updates();
+        assert!(CpuProfile::tracking_updates());
+        for (frame, status) in [(1, None), (2, Some(true)), (3, Some(false))] {
+            CpuProfile::prior_submission(Some(false));
+            CpuProfile::start_update(frame);
+            CpuProfile::prior_submission(status);
+            CpuProfile::complete_update();
+        }
+        drop(profile);
+    }
 
     #[test]
     fn spans_are_opt_in_correlated_and_bounded() {

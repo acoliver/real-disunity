@@ -90,6 +90,13 @@ Each offscreen build can append a group of counters to `[upd]`, including builds
 For a complete update, sum `lists_replayed` and `lists_built` across all groups on that line. `[drain-phase]` repeats the drain details.
 These counters count `Draws` records, including lowered mesh draws. Diagnostic checks during recovery add no lists. The successful rebuild contributes its lists even though `offscreen_offer_plan` and `offscreen_offer_finish` cover only the initial attempt. Use `build` for the time including recovery.
 
+For a windowed retained update, `prior_submission` samples the oldest outstanding frame ticket before the driver tick and checks that same ticket on return.
+The tick includes game advancement and presentation preparation.
+The field reports `none_pending`, `completed_during_tick` or `still_pending`.
+Completion means the callback was observed, which depends on device polling.
+The sample adds no GPU wait or device poll and provides no GPU execution time.
+A pending ticket alone cannot prove that the GPU was executing commands during simulation.
+
 The ordered graphics fields appended to `[upd]` report exclusive wall time in seconds.
 Ordered graphics building, submission, and CPU result application count toward `render`; snapshot and adapter work count toward `scene`, and read resolution and settling count toward `wait`.
 `sync_drain_exclusive` counts toward `render` and excludes time in nested spans.

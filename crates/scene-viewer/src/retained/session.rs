@@ -432,7 +432,12 @@ impl Content for Session<'_> {
             return Err(ViewerError::Driver(error));
         }
         if !self.pending {
+            use crate::cpu_profile::CpuProfile;
+            let prior = CpuProfile::tracking_updates().then(|| renderer.prior_submission());
             self.tick()?;
+            if let Some(ticket) = prior {
+                CpuProfile::prior_submission(ticket.map(|pending| pending.is_complete()));
+            }
             if !self.pending {
                 return Ok(true);
             }

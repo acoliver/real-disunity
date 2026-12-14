@@ -83,6 +83,94 @@ fn spec() -> GamePassSpec {
         .with_depth(DepthAccess::ReadWrite)
 }
 
+/// The depth-prefix place, which only the depth-prefix feature's `GameTargets` plans.
+const AFTER_PREPASS: GamePlace = GamePlace::AfterDepthPrepass;
+const NORMALS: ResourceRef = ResourceRef::new("prepass normals");
+const MATERIAL: ResourceRef = ResourceRef::new("prepass material");
+
+fn prefix_targets() -> GameTargets {
+    GameTargets::for_depth_prefix(Arc::new(TargetStore::default()))
+}
+
+/// The stock depth/normal prepass: its colour is the product a pass at the place loads and
+/// stores, and its depth is the one the pass completes.
+fn prepass() -> PassDeclaration {
+    let mut pass = PassDeclaration::new(PassSlot::DepthNormalPrepass);
+    pass.color = Some(AttachmentDeclaration {
+        resource: NORMALS,
+        format: wgpu::TextureFormat::Rgba16Float,
+        size: SIZE,
+        samples: 1,
+        load: AttachmentLoad::ClearColor(wgpu::Color::BLACK),
+        store: wgpu::StoreOp::Store,
+        read_only: false,
+    });
+    pass.depth = Some(AttachmentDeclaration {
+        resource: ResourceRef::new("scene depth"),
+        format: wgpu::TextureFormat::Depth32FloatStencil8,
+        size: SIZE,
+        samples: 1,
+        load: AttachmentLoad::ClearDepth(1.0),
+        store: wgpu::StoreOp::Store,
+        read_only: false,
+    });
+    pass
+}
+
+fn prefix_spec() -> GamePassSpec {
+    GamePassSpec::new(AFTER_PREPASS, 0)
+        .writing([ColorOutput::Prepass(NORMALS)])
+        .with_depth(DepthAccess::ReadWrite)
+}
+
+/// Plans the depth-prefix pass through the memo and places what it places.
+fn place_prefix(
+    targets: &GameTargets,
+    spec: &GamePassSpec,
+    passes: &mut Vec<PassDeclaration>,
+) -> Result<FeaturePass, FrameError> {
+    let mut ordered = Vec::new();
+    targets.plan_pass(spec, passes, &mut PlanningViews::new(&mut ordered))
+}
+
+#[test]
+fn changing_sampled_layers_replaces_the_plan_for_one_occurrence() {
+    let (device, _queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let pages = TargetDeclaration::new("atlas", COLOR, TargetExtent::Fixed(SIZE))
+        .layers(128)
+        .mips(4)
+        .persistent();
+    let targets = GameTargets::new(Arc::new(TargetStore::build(&device, None, &[pages], SIZE)));
+    let passes = [opaque()];
+    let backing = targets.store().backing("atlas").unwrap();
+    backing.record(&[super::targets::SubresourceWrite {
+        layer: 1,
+        mip: 2,
+        stored: true,
+    }]);
+    let mut transitions = 0;
+    for layer in (0..128).chain((0..127).rev()) {
+        let page = ResourceRef {
+            layer,
+            ..ResourceRef::new("atlas")
+        };
+        let draw = spec().reading([page]);
+        let fresh = layer_plan(&targets, &draw, &passes, false).unwrap();
+        assert_eq!(layer_plan(&targets, &draw, &passes, true).unwrap(), fresh);
+        assert_eq!(
+            fresh.0.reads,
+            (0..4)
+                .map(|mip| ResourceRef { mip, ..page })
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(fresh.2.len(), 4);
+        assert_eq!(layer_plan(&targets, &draw, &passes, true).unwrap(), fresh);
+        transitions += 1;
+    }
+    assert_eq!(targets.plan_memo().retained_plans(), 1);
+    assert_eq!(targets.plan_computations(), transitions);
+}
+
 #[test]
 fn a_second_frame_that_changes_nothing_replans_nothing() {
     let targets = targets(false);
@@ -132,16 +220,13 @@ fn a_changed_source_attachment_replans_the_pass() {
 }
 
 #[test]
-fn a_changed_pass_list_replans_the_pass() {
+fn an_unrelated_pass_does_not_invalidate_the_source() {
     let targets = targets(false);
-    let passes = [opaque()];
-    plan(&targets, &spec(), &passes).unwrap();
+    let first = plan(&targets, &spec(), &[opaque()]).unwrap();
     let computed = targets.plan_computations();
-    // The key holds the list's entries, so a list that holds one more pass plans again.
-    let mut longer = vec![opaque()];
-    longer.push(PassDeclaration::new(PassSlot::ContourIds));
-    plan(&targets, &spec(), &longer).unwrap();
-    assert_eq!(targets.plan_computations(), computed + 1);
+    let longer = [opaque(), PassDeclaration::new(PassSlot::ContourIds)];
+    assert_eq!(plan(&targets, &spec(), &longer).unwrap(), first);
+    assert_eq!(targets.plan_computations(), computed);
 }
 
 #[test]
@@ -287,4 +372,288 @@ fn the_memo_keeps_a_plan_beyond_one_frame_and_returns_to_it() {
     assert_eq!(first, again);
     assert_eq!(second.0, plan(&targets, &other, &passes).unwrap().0);
     assert_eq!(targets.plan_computations(), computed, "neither replanned");
+}
+
+#[test]
+fn prefix_and_full_frame_reuse_both_occurrences() {
+    let targets = prefix_targets();
+    let mut second = prefix_spec();
+    second.occurrence = 1;
+    for _ in 0..2 {
+        for mut passes in [vec![prepass()], vec![prepass(), opaque()]] {
+            for spec in [prefix_spec(), second.clone()] {
+                place_prefix(&targets, &spec, &mut passes).unwrap();
+                assert_eq!(passes.last().unwrap().occurrence, spec.occurrence);
+            }
+            assert_eq!(targets.plan_computations(), 2);
+            assert_eq!(targets.plan_memo().retained_plans(), 2);
+        }
+    }
+}
+
+#[test]
+fn a_removed_additional_product_misses_the_warm_plan_and_refuses_by_its_name() {
+    let targets = prefix_targets();
+    let spec = GamePassSpec::new(AFTER_PREPASS, 0)
+        .writing([
+            ColorOutput::Prepass(NORMALS),
+            ColorOutput::Prepass(MATERIAL),
+        ])
+        .with_depth(DepthAccess::ReadWrite);
+    let mut full = prepass();
+    full.additional_colors.push(AttachmentDeclaration {
+        resource: MATERIAL,
+        format: wgpu::TextureFormat::Rgba16Float,
+        size: SIZE,
+        samples: 1,
+        load: AttachmentLoad::ClearColor(wgpu::Color::BLACK),
+        store: wgpu::StoreOp::Store,
+        read_only: false,
+    });
+    let passes = [full, opaque()];
+
+    plan(&targets, &spec, &passes).unwrap();
+    let computed = targets.plan_computations();
+    for _ in 0..2 {
+        assert!(matches!(plan(&targets, &spec, &[prepass(), opaque()]),
+            Err(FrameError::AttachmentView(resource)) if resource == MATERIAL));
+        assert_eq!(targets.plan_computations(), computed);
+    }
+    plan(&targets, &spec, &passes).unwrap();
+    assert_eq!(targets.plan_computations(), computed);
+}
+
+#[test]
+fn the_warm_cache_refuses_the_wrong_context_of_one_occurrence() {
+    // One memo, one occurrence planned by each context: the depth-prefix feature warms the
+    // place after the prepass, and the ordinary feature must not be served it. The wrong
+    // context is refused and computes nothing, and the warm feature still hits afterwards.
+    let (device, _queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let store = Arc::new(TargetStore::build(
+        &device,
+        None,
+        &[TargetDeclaration::new("memo kept", COLOR, TargetExtent::Fixed(SIZE)).persistent()],
+        SIZE,
+    ));
+    let ordinary = GameTargets::new(store.clone());
+    let prefix = GameTargets::for_depth_prefix(store);
+
+    let mut listed = vec![prepass()];
+    place_prefix(&prefix, &prefix_spec(), &mut listed).unwrap();
+    let computed = prefix.plan_computations();
+    assert!(matches!(
+        plan(&ordinary, &prefix_spec(), &[prepass()]),
+        Err(FrameError::UnsupportedEffect(_))
+    ));
+    assert_eq!(
+        ordinary.plan_computations(),
+        computed,
+        "the wrong context computes nothing"
+    );
+    let mut again = vec![prepass()];
+    place_prefix(&prefix, &prefix_spec(), &mut again).unwrap();
+    assert_eq!(
+        prefix.plan_computations(),
+        computed,
+        "the warm plan still hits"
+    );
+
+    // The other direction: the ordinary feature warms its place, and the depth-prefix feature
+    // plans the same spec and list against the same memo.
+    let listed = [opaque()];
+    plan(&ordinary, &spec(), &listed).unwrap();
+    let computed = ordinary.plan_computations();
+    let retained = ordinary.plan_memo().retained_plans();
+    assert!(matches!(
+        plan(&prefix, &spec(), &listed),
+        Err(FrameError::UnsupportedEffect(_))
+    ));
+    assert_eq!(
+        prefix.plan_computations(),
+        computed,
+        "the wrong context computes nothing"
+    );
+    assert_eq!(
+        ordinary.plan_memo().retained_plans(),
+        retained,
+        "the refusal leaves the memo as it was"
+    );
+}
+
+#[test]
+fn a_frame_without_the_place_source_misses_the_warm_prefix_plan() {
+    let targets = prefix_targets();
+    let spec = prefix_spec();
+    let mut with_prepass = vec![prepass()];
+    let first = place_prefix(&targets, &spec, &mut with_prepass).unwrap();
+    let computed = targets.plan_computations();
+
+    let mut without = vec![opaque()];
+    assert!(matches!(
+        place_prefix(&targets, &spec, &mut without),
+        Err(FrameError::MissingPass(_))
+    ));
+    assert_eq!(without.len(), 1, "a refusal adds no pass");
+    assert_eq!(targets.plan_computations(), computed);
+    let mut back = vec![prepass()];
+    assert_eq!(place_prefix(&targets, &spec, &mut back).unwrap(), first);
+    assert_eq!(targets.plan_computations(), computed);
+    assert_eq!(targets.plan_memo().retained_plans(), 1);
+}
+
+type Binding = (ResourceRef, bool, bool, wgpu::Texture);
+
+fn layer_plan(
+    targets: &GameTargets,
+    spec: &GamePassSpec,
+    passes: &[PassDeclaration],
+    cached: bool,
+) -> Result<(FeaturePass, Vec<PassDeclaration>, Vec<Binding>), FrameError> {
+    let mut list = passes.to_vec();
+    let mut ordered = Vec::new();
+    let mut views = PlanningViews::new(&mut ordered);
+    let feature = if cached {
+        targets.plan_pass(spec, &mut list, &mut views)?
+    } else {
+        targets
+            .plan_pass_uncached(spec, targets.source_pass(spec, passes)?)?
+            .place(&mut list, &mut views)?
+    };
+    Ok((feature, list, super::plan_memo_frame_tests::rows(&ordered)))
+}
+
+#[test]
+fn a_changed_frame_store_reaches_the_placed_declaration() {
+    let targets = targets(false);
+    let mut source = opaque();
+    for store in [
+        wgpu::StoreOp::Store,
+        wgpu::StoreOp::Discard,
+        wgpu::StoreOp::Store,
+    ] {
+        source.color.as_mut().unwrap().store = store;
+        let (_, output, _) = plan(&targets, &spec(), std::slice::from_ref(&source)).unwrap();
+        assert_eq!(output.color.unwrap().store, store);
+    }
+}
+
+#[test]
+fn clear_colours_one_bit_apart_reach_the_placed_declaration() {
+    let targets = targets(false);
+    let mut source = opaque();
+    let half = 0.5_f64.to_bits();
+    for bits in [half, half + 1, half] {
+        let color = wgpu::Color {
+            r: f64::from_bits(bits),
+            ..wgpu::Color::BLACK
+        };
+        source.color.as_mut().unwrap().load = AttachmentLoad::ClearColor(color);
+        let (_, output, _) = plan(&targets, &spec(), std::slice::from_ref(&source)).unwrap();
+        let AttachmentLoad::ClearColor(placed) = output.color.unwrap().load else {
+            panic!("frame clear was lost");
+        };
+        assert_eq!(placed.r.to_bits(), bits);
+    }
+}
+
+#[test]
+fn historical_occurrences_do_not_displace_a_frequently_reused_plan() {
+    let targets = targets(false);
+    let passes = [opaque()];
+    let stable = spec();
+    let first = plan(&targets, &stable, &passes).unwrap();
+    for occurrence in 1..=4096 {
+        let mut transient = spec();
+        transient.occurrence = occurrence;
+        let placed = plan(&targets, &transient, &passes).unwrap();
+        assert_eq!(placed.1.occurrence, occurrence);
+        assert_eq!(plan(&targets, &stable, &passes).unwrap(), first);
+    }
+    assert_eq!(targets.plan_memo().retained_plans(), 1024);
+    assert_eq!(targets.plan_computations(), 4097);
+    // A retired ID is still valid. Replanning it cannot return the current occupant's plan.
+    let mut retired = spec();
+    retired.occurrence = 1;
+    assert_eq!(plan(&targets, &retired, &passes).unwrap().1.occurrence, 1);
+    assert_eq!(targets.plan_computations(), 4098);
+}
+
+#[test]
+fn revisiting_two_draws_reuses_both_plans_and_every_submitted_mip() {
+    use super::targets::{FrameEffect, SubresourceWrite};
+    use worldrunner_render_gpu::submission::SubmissionAuthority;
+
+    let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let authority = SubmissionAuthority::new(queue);
+    let pages = TargetDeclaration::new("atlas", COLOR, TargetExtent::Fixed(SIZE))
+        .layers(3)
+        .mips(4)
+        .persistent();
+    let store = Arc::new(TargetStore::build(&device, None, &[pages], SIZE));
+    let targets = GameTargets::for_depth_prefix(store.clone());
+    let producer = GameTargets::new(store);
+    let publish = |layer, submit| {
+        let prepared = authority
+            .prepare(&device, |_, frame| {
+                FrameEffect {
+                    backing: Arc::clone(producer.store().backing("atlas").unwrap()),
+                    written: (0..4)
+                        .map(|mip| SubresourceWrite {
+                            layer,
+                            mip,
+                            stored: true,
+                        })
+                        .collect(),
+                }
+                .stage(frame);
+                Ok::<_, FrameError>(())
+            })
+            .unwrap();
+        if submit {
+            prepared.submit().unwrap().index().unwrap();
+        } else {
+            drop(prepared);
+        }
+    };
+    // Both banks read layer zero. Only the other layer changes at the edge.
+    let draw = |bank| {
+        let mut draw = prefix_spec();
+        draw.occurrence = bank;
+        let layers = [0, bank + 1];
+        let draw = draw.reading(layers.map(|layer| ResourceRef {
+            layer,
+            ..ResourceRef::new("atlas")
+        }));
+        let passes = [prepass()];
+        let cached = layer_plan(&targets, &draw, &passes, true).unwrap();
+        assert_eq!(cached, layer_plan(&targets, &draw, &passes, false).unwrap());
+        assert_eq!(cached.2.len(), 8);
+        for layer in layers {
+            for mip in 0..4 {
+                assert!(targets.is_mip_written("atlas", layer, mip));
+                assert!(cached.2.iter().any(|(r, kept, _, _)| {
+                    r.name == "atlas" && r.layer == layer && r.mip == mip && *kept
+                }));
+            }
+        }
+    };
+    publish(0, true);
+    publish(1, true);
+    draw(0);
+    publish(2, false);
+    assert!(!targets.is_written("atlas", 2));
+    draw(0);
+    assert_eq!(targets.plan_computations(), 1);
+    publish(2, true);
+    // The changed written state may invalidate the initial draw. Warm both banks
+    // before measuring revisits with unchanged declarations and published state.
+    draw(1);
+    draw(0);
+    let warmed = targets.plan_computations();
+    for bank in [1, 0].into_iter().cycle().take(64) {
+        publish(bank + 1, true);
+        draw(bank);
+        assert_eq!(targets.plan_computations(), warmed);
+        assert_eq!(targets.plan_memo().retained_plans(), 2);
+    }
 }

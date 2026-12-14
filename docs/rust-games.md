@@ -268,6 +268,15 @@ for the existing retained compositor.
 
 The viewer example in `crates/worldrunner/examples/scene-viewer.rs` builds a scene with meshes, terrain, water and shadows from code, and orbits it with `OrbitNavigation`. It is the best reference for the scene API. [Rendering features](rendering.md) lists what a scene can turn on.
 
+### Change effects within the presentation budget
+
+`viewer.apply(RetainedUpdate::Settings(...))` queues a settings change.
+The viewer checks the memory needed to keep the current scene while preparing its replacement.
+If that peak exceeds `ViewerOptions::presentation_budget`, the last published scene stays available.
+Your driver receives `RetainedEvent::SettingsRefused` with the refused generation, required bytes and budget in bytes.
+The viewer skips that submission. `WindowlessRetained::frame` returns `Ok(false)` and the next frame can run another update.
+Base your next edit on that scene and resubmit any changes that depended on the refused settings.
+
 ### Set a material's emission colour
 
 Use `material.with_emission_color(SceneEmissionColor::new([2_500_000, 625_000, 0])?)`

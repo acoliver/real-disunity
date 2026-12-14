@@ -19,6 +19,8 @@ use super::{
     atlas_id, flush_atlas, frame_snapshot, host, material, plan, quad, set_ui_queue, stored, world,
 };
 
+mod snapshot_collision;
+
 const BLACK: [u8; 4] = [0, 0, 0, 255];
 
 pub(in super::super) fn sampling_passes() -> SyntheticShader {

@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use worldrunner_render_post::contracts::TypedWork;
+use worldrunner_render_post::contracts::{CheckedDraw, TypedWork};
 use worldrunner_render_program::ids::{MaterialId, MeshId, RendererId, TextureId};
 use worldrunner_render_program::layers::{PropertyLayer, TextureInput};
 use worldrunner_render_program::unity::offscreen::frame::{
@@ -20,16 +20,11 @@ use worldrunner_render_program::unity::synthetic::shaders::quad;
 
 use super::super::camera::{TARGET, alpha};
 use super::super::rig::{Rig, layer, source};
-use super::{halves, noop, put_albedo};
+use super::{halves, noop};
 
-/// The texture the earlier pass of the shared key reads, and the material albedo every draw of
-/// the renderer samples.
 const FIRST: TextureId = TextureId(12);
-/// The albedo only the later pass of the shared key reads. Its storage is the case A change.
 const SECOND: TextureId = TextureId(13);
-/// The albedo only the overriding draw (material 3) reads. Its storage is the case D change.
 const THIRD: TextureId = TextureId(14);
-/// The albedo only the slot-1 draw reads. Its storage is the case C change.
 const FOURTH: TextureId = TextureId(15);
 const PLACE: [f32; 4] = [1.0, 1.0, 0.0, 0.0];
 /// The later pass of the shared key, the pass that samples the albedo.
@@ -58,8 +53,7 @@ fn draw(renderer: RendererId, slot: usize, albedo: TextureId, pass: PassSelector
 
 /// The one list of the frame: an overriding draw of material 3 reading THIRD, the earlier pass
 /// of the shared key (renderer 1, slot 0, no override) reading FIRST, the later pass of the
-/// shared key reading SECOND, and the slot-1 pass of the two slot mesh reading FOURTH. Only the
-/// later pass samples `_Albedo`, so only it and the slot-1 and overriding draws are drawn.
+/// shared key reading SECOND, and the slot-1 pass of the two-slot mesh reading FOURTH.
 fn shared_list() -> Record {
     let target = Attachments::single(
         Some(Attachment {
@@ -120,7 +114,9 @@ fn two_slot_mesh() -> Mesh {
 /// shared list after a clear of the target.
 fn shared_frame(rig: &mut Rig) -> OffscreenFrame {
     let mut frame = halves(rig, 0);
-    frame.renderers.get_mut(&RendererId(1)).unwrap().mesh = MeshId(5);
+    let renderer = frame.renderers.get_mut(&RendererId(1)).unwrap();
+    renderer.mesh = MeshId(5);
+    renderer.materials = vec![MaterialId(1), MaterialId(2)].into();
     let mut over = frame.materials[&MaterialId(1)].clone();
     over.properties = PropertyLayer::default();
     frame.materials.insert(MaterialId(3), over);
@@ -144,7 +140,6 @@ fn shared_frame(rig: &mut Rig) -> OffscreenFrame {
             .set_texture(&mut rig.runtime, &source(id.0, [1, 1], vec![255; 4]))
             .unwrap();
     }
-    put_albedo(rig, 255);
     rig.state
         .set_mesh(&mut rig.runtime, MeshId(5), &two_slot_mesh())
         .unwrap();
@@ -159,20 +154,30 @@ struct Build {
     replayed: u64,
     uploads: Vec<Vec<u8>>,
     lists: Vec<ListDraws>,
+    geometry: Vec<(bool, std::ops::Range<u32>, std::ops::Range<u32>)>,
 }
 
 fn build(rig: &mut Rig, frame: &OffscreenFrame) -> Build {
     let before = rig.runtime.stats();
     let operations = rig.build(frame).unwrap();
     let stats = rig.runtime.stats();
-    let build = Build {
+    Build {
         built: stats.lists_built - before.lists_built,
         replayed: stats.lists_replayed - before.lists_replayed,
         uploads: upload_bytes(&operations),
         lists: operations.list_draws(),
-    };
-    drop(operations);
-    build
+        geometry: operations
+            .operations()
+            .iter()
+            .filter_map(|op| match &op.work {
+                TypedWork::Draws { draws, .. } => {
+                    Some(draws.iter().map(CheckedDraw::geometry_ranges))
+                }
+                _ => None,
+            })
+            .flatten()
+            .collect(),
+    }
 }
 
 fn upload_bytes(operations: &OffscreenOperations) -> Vec<Vec<u8>> {
@@ -186,11 +191,11 @@ fn upload_bytes(operations: &OffscreenOperations) -> Vec<Vec<u8>> {
         .collect()
 }
 
-/// The one list report the fixture's frame makes: the three drawn passes and no draw left out.
+/// The one list report the fixture's frame makes: both shared passes, the override and slot 1.
 fn list_report() -> ListDraws {
     ListDraws {
         target: TARGET,
-        drawn: 3,
+        drawn: 4,
         unmatched: 0,
         missing_texture: 0,
         missing_channel: 0,
@@ -204,8 +209,10 @@ fn warmed(rig: &mut Rig, frame: &OffscreenFrame) {
     let cold = build(rig, frame);
     assert_eq!((cold.built, cold.replayed), (1, 0), "{cold:?}");
     assert_eq!(cold.lists, vec![list_report()], "{cold:?}");
+    assert_eq!(cold.geometry.len(), 4);
     let replayed = build(rig, frame);
     assert_eq!((replayed.built, replayed.replayed), (0, 1), "{replayed:?}");
+    assert_eq!(replayed.geometry, cold.geometry);
     assert_eq!(replayed.uploads, cold.uploads, "{replayed:?}");
 }
 
@@ -223,11 +230,7 @@ fn changes(changed: impl Fn(&mut Rig, &mut OffscreenFrame)) {
     let warm = build(&mut rig, &frame);
     assert_eq!((warm.built, warm.replayed), (1, 0), "{warm:?}");
     assert_eq!(warm.lists, vec![list_report()], "{warm:?}");
-    let expected = upload_bytes(&fresh.build(&cold_frame).unwrap());
-    assert_eq!(
-        warm.uploads, expected,
-        "the rebuilt list matches the cold build"
-    );
+    assert_eq!(warm, build(&mut fresh, &cold_frame), "rebuilt vs cold");
 }
 
 /// Re-uploads the source texture `id` with a new size and content, leaving the frame's list

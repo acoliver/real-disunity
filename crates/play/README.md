@@ -90,6 +90,14 @@ Each offscreen build can append a group of counters to `[upd]`, including builds
 For a complete update, sum `lists_replayed` and `lists_built` across all groups on that line. `[drain-phase]` repeats the drain details.
 These counters count `Draws` records, including lowered mesh draws. Diagnostic checks during recovery add no lists. The successful rebuild contributes its lists even though `offscreen_offer_plan` and `offscreen_offer_finish` cover only the initial attempt. Use `build` for the time including recovery.
 
+For a windowed retained update, `prior_submission` follows the oldest incomplete frame ticket at tick entry.
+Its values are `none_pending`, `completed_during_tick` and `still_pending`.
+On the first offscreen build that enters `OverBudget` recovery during that tick,
+`budget_submission` independently follows the oldest incomplete ticket at refusal until recovery returns.
+It reports `none_pending`, `completed_during_recovery` or `still_pending` once, including on retry failure.
+Only submitted updates emit `[upd]`. Completion reflects callback observation and depends on device polling.
+Neither sample waits or polls the device, measures GPU execution time or contributes to phase totals.
+
 The ordered graphics fields appended to `[upd]` report exclusive wall time in seconds.
 Ordered graphics building, submission, and CPU result application count toward `render`; snapshot and adapter work count toward `scene`, and read resolution and settling count toward `wait`.
 `sync_drain_exclusive` counts toward `render` and excludes time in nested spans.
@@ -133,6 +141,9 @@ cargo run -p worldrunner-play -- --player OW_Data --frames 43 --size 1920x1080 -
   Write eligibility is `true` only for a checked nonempty mask with nonempty element and instance ranges, and `false` only for a checked empty mask or empty range. An absent checked target state prints `write-eligible=unavailable`, `write-mask=unavailable` and `blend=unavailable`: unavailable evidence is unresolved, not false. A disabled blend alone does not make a draw ineligible.
   A permitted write cannot establish fragment coverage or that any pixel changed. These rows are printed before submission; require a successful capture before treating them as evidence of execution.
   Standalone copies, resolves and compute writes are outside the raster report. Missing or unavailable rows cannot establish that a texture was unchanged.
+- For the selected standalone frame, `[gpu] frame=F admitted packet` lines describe the declared work before submission. Match the stage, level and occurrence to `op`, the zero-based position in the full packet. Detached reads share the `trailing-consumer` position after the last operation.
+  For each allocation, `first` and `last` include both endpoints. `peak` counts simultaneous allocation spans. Each `hazard` names the two positions and the allocation they share. These observations do not establish that storage can be reused.
+  `unused` counts candidate producers whose outputs have no declared consumer. The report protects readback destinations and leased resources. A raw raster callback, incomplete export information or a failed check makes the count unavailable. The report never skips or reorders work.
 - The read takes the record's target at mip 0, layer 0: the target of a camera render, a blit or a copy, the texture mips are generated for, or the first colour of a clear, a draw list or a procedural draw.
   A read is a copy recorded in the frame's own submission right after the record, so it sees what the records up to that one drew, and the final image of the frame is the same with or without it.
 - Colour goes to `FILE` as an 8-bit RGBA PNG, top row first.
@@ -588,6 +599,10 @@ other than `UI/Default`) is drawn by that shader: the player records the runs of
 as authored offscreen work at their true screen positions in a screen-sized scratch texture.
 The screen projection preserves the pixel scale used by material shaders, including SDF text.
 Each run rectangle is copied into its packed slot in a layer atlas that grows up to the device's texture limit.
+Play reuses packed layers and the prepared material runs while the admitted draws, screen size
+and texture limit agree. It compares shader inputs bit for bit, including the sign of zero.
+A change to glyph coverage alone updates the overlay without repacking layers or rebuilding runs.
+Play records game shader work on every frame and checks image generations before reusing the overlay.
 The overlay shows the slot where each run sorts.
 The atlas and scratch textures belong to Play’s UI frame. The offscreen adapter looks them up
 alongside the world’s shared render textures without copying the snapshot section.

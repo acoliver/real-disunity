@@ -13,6 +13,8 @@ mod paired_delivery_original;
 #[cfg(test)]
 pub(crate) mod pointer_tests;
 #[cfg(test)]
+mod refusal_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod text_tests;
@@ -226,6 +228,7 @@ impl<'a> Session<'a> {
                 // No frame was submitted. Let the next tick offer a replacement rather than
                 // retrying the discarded update or counting the previous image as new.
                 self.pending = false;
+                crate::cpu_profile::CpuProfile::abandon_update();
                 self.notify(&RetainedEvent::SettingsRefused {
                     generation,
                     required,
@@ -458,7 +461,8 @@ impl Content for Session<'_> {
             return Err(ViewerError::Driver(error));
         }
         if !self.pending {
-            self.tick()?;
+            use crate::cpu_profile::CpuProfile;
+            CpuProfile::with_tick(renderer.flight(), || self.tick())?;
             if !self.pending {
                 return Ok(true);
             }

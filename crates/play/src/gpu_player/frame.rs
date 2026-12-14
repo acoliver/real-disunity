@@ -371,6 +371,9 @@ impl PlayerGpu {
             .authority
             .begin(&self.device)
             .map_err(|error| error.to_string())?;
+        let external = frame_reads
+            .origin
+            .and_then(|_| operations.diagnostic_external_keys());
         let admitted = operations
             .admit(&frame)
             .map_err(|error| error.to_string())?;
@@ -379,6 +382,7 @@ impl PlayerGpu {
                 &admitted,
                 context,
                 frame_reads.candidates,
+                external.as_deref(),
             );
         }
         let prepared = admitted

@@ -86,6 +86,10 @@ See "Player native plugins" in `docs/unity-projects.md`.
 
 `--update-phase-timers` is off by default. For a windowed `--player` run, `[upd]` reports phase wall time per submitted update. `advance` is inclusive of dispatch, synchronous drains and managed rendering; `sync_drain` and `drains` give inclusive drain time and count. `total` runs from the previous submission, `gap` is time before the update, and `screen=current` means the submission wrote the game screen. `[upd-summary]` reports midpoint median and nearest-rank p90 by phase. Updates marked `dropped` are excluded from the summary.
 
+Each offscreen build can append a group of counters to `[upd]`, including builds during synchronous drains.
+For a complete update, sum `lists_replayed` and `lists_built` across all groups on that line. `[drain-phase]` repeats the drain details.
+These counters count `Draws` records, including lowered mesh draws. Diagnostic checks during recovery add no lists. The successful rebuild contributes its lists even though `offscreen_offer_plan` and `offscreen_offer_finish` cover only the initial attempt. Use `build` for the time including recovery.
+
 The ordered graphics fields appended to `[upd]` report exclusive wall time in seconds.
 Ordered graphics building, submission, and CPU result application count toward `render`; snapshot and adapter work count toward `scene`, and read resolution and settling count toward `wait`.
 `sync_drain_exclusive` counts toward `render` and excludes time in nested spans.

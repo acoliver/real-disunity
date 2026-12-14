@@ -126,12 +126,17 @@ pub(crate) fn lit_effects(sun: SceneSun, camera: SceneCamera) -> Result<SceneEff
     .map_err(|error| format!("the lit scene effects: {error}"))
 }
 
-/// The lighting Play has given the viewer, kept so that a frame sends new scene effects only
-/// when its lighting changes.
+enum LightingOffer {
+    Sent,
+    Refused,
+    Retry,
+}
+
+/// The last lighting offered, including a refused offer so an unchanged frame can draw.
 pub(crate) struct SceneLighting {
     camera: SceneCamera,
     sent: Option<SceneEffects>,
-    resend_effects: bool,
+    offer: LightingOffer,
     resend_camera: bool,
     /// Whether the viewer started with shadow resources, which it cannot add later.
     shadowed: bool,
@@ -150,7 +155,7 @@ impl SceneLighting {
         let mut lighting = Self {
             camera,
             sent: None,
-            resend_effects: false,
+            offer: LightingOffer::Sent,
             resend_camera: false,
             shadowed: shadows.is_some(),
             policy: None,
@@ -159,8 +164,15 @@ impl SceneLighting {
         Ok((lighting, shadows))
     }
 
+    /// A resize changes the presentation peak. Reconsider a previously refused offer once.
+    pub(crate) fn allocation_changed(&mut self) {
+        if matches!(self.offer, LightingOffer::Refused) {
+            self.offer = LightingOffer::Retry;
+        }
+    }
+
     /// A queued lighting change and the camera sent after it never reached publication.
-    /// Keep the last sun direction for an unlit frame, but offer its effects again.
+    /// Resend the camera independently so a persistent budget limit cannot stall it.
     pub(crate) fn refusal(&mut self, event: &RetainedEvent) -> Option<String> {
         let RetainedEvent::SettingsRefused {
             generation,
@@ -170,7 +182,7 @@ impl SceneLighting {
         else {
             return None;
         };
-        self.resend_effects = true;
+        self.offer = LightingOffer::Refused;
         self.resend_camera = true;
         self.policy = None;
         Some(format!(
@@ -183,9 +195,9 @@ impl SceneLighting {
         self.sent.as_ref()
     }
 
-    /// The scene effects to send for a frame's lights, or none when they are the ones the
-    /// viewer already has. Once a frame has been lit, a frame without a directional light keeps
-    /// the last sun's direction with no irradiance, so the ambient light stays.
+    /// Reconsider a refused offer when lighting or presentation size changes.
+    /// When the directional light disappears, keep its direction without irradiance
+    /// so the ambient light stays.
     pub(crate) fn update(
         &mut self,
         lights: &[PresentationLight],
@@ -199,10 +211,10 @@ impl SceneLighting {
             (None, None) => return Ok(None),
         };
         let effects = lit_effects(sun, self.camera)?;
-        if !self.resend_effects && self.sent.as_ref() == Some(&effects) {
+        if !matches!(self.offer, LightingOffer::Retry) && self.sent.as_ref() == Some(&effects) {
             return Ok(None);
         }
-        self.resend_effects = false;
+        self.offer = LightingOffer::Sent;
         self.sent = Some(effects.clone());
         Ok(Some(effects))
     }

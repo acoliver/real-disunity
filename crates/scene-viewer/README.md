@@ -873,6 +873,7 @@ packet. Each offer is taken at most once.
 Call `OffscreenReceipt::outcome()` to check the offer without waiting. It stays
 `Pending` across preflight deferrals and refusals, becomes `Replaced` if a newer
 offer supersedes untaken work, or becomes `Cancelled` if the work is abandoned.
+A settings budget refusal abandons the pending packet and leaves the slot open for another offer.
 A failure after the viewer takes the packet settles it as `Refused(reason)` and
 still returns the original viewer error through the render path. A successful
 submit settles the receipt as `Enqueued(ticket)` with the exact

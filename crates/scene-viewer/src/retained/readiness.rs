@@ -458,6 +458,7 @@ impl RetainedHost {
         ) = self.readiness.camera;
         self.cancel_preparations();
         self.captures.cancel_from(first);
+        self.offscreen.cancel_pending();
         if let Some(generation) = self.first_drawable_generation
             && generation >= first
         {

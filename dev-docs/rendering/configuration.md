@@ -79,6 +79,7 @@ For a settings edit that `apply` accepts and queues, the renderer configuration 
 If the replacement peak exceeds the presentation budget, the viewer discards the refused settings and queued edits based on them.
 The last published generation remains drawable and supplies the base for the next edit.
 The session delivers `RetainedEvent::SettingsRefused` before any capture cancellations for the discarded edits.
+The viewer cancels the pending offscreen packet and its receipt. The next frame can offer another packet.
 The refused attempt advances neither the submitted frame count nor its statistics.
 Play reports the required peak and the limit that refused it, in bytes.
 For a derived budget, this limit can differ from the effective budget reported for the last successful frame.

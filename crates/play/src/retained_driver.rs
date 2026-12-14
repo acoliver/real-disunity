@@ -761,7 +761,11 @@ impl PlayerRetainedDriver {
     }
 
     fn resize_screen(&mut self, size: [u32; 2]) {
-        self.size = size.map(|side| side.max(1));
+        let size = size.map(|side| side.max(1));
+        if self.size != size {
+            self.lighting.allocation_changed();
+        }
+        self.size = size;
         self.gpu.set_screen(Some(self.size));
     }
 

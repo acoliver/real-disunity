@@ -207,7 +207,12 @@ fn rejected_lighting_reports_the_peak_and_allows_resubmitting_the_same_light_and
             "viewer refused settings generation 4: requires 269247480 bytes, budget is 268615936 bytes"
         )
     );
-    assert_eq!(lighting.update(&brighter).unwrap(), Some(effects));
+    for _ in 0..3 {
+        assert!(
+            lighting.update(&brighter).unwrap().is_none(),
+            "let the previous scene draw"
+        );
+    }
     assert_eq!(
         lighting.camera_policy(Some(false)),
         Some(CameraShadowPolicy::Disabled)
@@ -218,7 +223,21 @@ fn rejected_lighting_reports_the_peak_and_allows_resubmitting_the_same_light_and
         Some((pose(2), None))
     );
     assert_eq!(frame(&mut camera, &mut lighting, None, None), None);
+    lighting.allocation_changed();
+    assert_eq!(lighting.update(&brighter).unwrap(), Some(effects));
+    lighting.allocation_changed();
     assert!(lighting.update(&brighter).unwrap().is_none());
+    lighting
+        .refusal(&RetainedEvent::SettingsRefused {
+            generation: 6,
+            required: 269_247_480,
+            budget: 268_615_936,
+        })
+        .unwrap();
+    assert!(
+        lighting.update(&lights).unwrap().is_some(),
+        "a changed light needs no resize"
+    );
 }
 
 #[test]

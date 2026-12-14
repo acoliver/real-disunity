@@ -31,9 +31,10 @@ impl Pending {
             // Cancellation delivery must not publish a second result.
             return;
         }
+        let sample = self.image.sample(self.completion.frame, 0, &self.ticket);
         if host.captures.recipes.contains_key(&self.id) {
             host.captures
-                .complete_recipe(self.id, &self.completion, products);
+                .complete_recipe(self.id, &self.completion, sample, products);
             return;
         }
         let image = products.srgb8.expect("plain capture");
@@ -63,6 +64,7 @@ impl Pending {
             self.id,
             self.generation,
             &self.completion,
+            sample,
             image,
             #[cfg(feature = "test-support")]
             display_diagnostic,
@@ -222,12 +224,12 @@ impl Captures {
             return Ok(());
         }
         if let Some(active) = &mut self.active
-            && active.collect(host)?
+            && let Some(sample) = active.collect(host)?
         {
             self.active
                 .take()
                 .expect("completed accumulation")
-                .finish(host);
+                .finish(host, sample);
         }
         let mut index = 0;
         while index < self.pending.len() {

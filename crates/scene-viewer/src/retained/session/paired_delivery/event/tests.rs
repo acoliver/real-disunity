@@ -25,6 +25,13 @@ fn complete(e: &ExpectedPending) -> RetainedCaptureOutcome {
     RetainedCaptureOutcome::Completed {
         frame: e.frame,
         observation: Box::new(RetainedCaptureObservation {
+            final_sample: crate::RetainedCaptureSample {
+                frame: 0,
+                ordinal: 0,
+                renderer_generation: 0,
+                scene_submission: 1,
+                submission: 1,
+            },
             generation: e.generation,
             scene: e.scene,
             temporal_history_reset: e.history,

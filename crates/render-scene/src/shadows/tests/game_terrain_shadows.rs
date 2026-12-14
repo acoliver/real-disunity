@@ -463,6 +463,7 @@ fn run(replaces: StockReplacement) -> Outcome {
                 &mut scheduler,
             )
             .expect("the frame renders without refusal")
+            .fit
             .expect("the capture fitted");
         context.submission().wait_submitted().unwrap();
         context

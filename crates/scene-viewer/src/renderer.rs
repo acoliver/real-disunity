@@ -705,24 +705,24 @@ impl Resident {
         targets: &crate::presentation::Targets,
         mut scheduler: worldrunner_render_scene::compositor::FrameEncoding<'_>,
         frame: worldrunner_render_scene::shadows::sdsm::HostFrame<'_>,
-    ) -> Result<bool, ViewerError> {
+    ) -> Result<Option<worldrunner_render_gpu::submission::Submitted>, ViewerError> {
         let Self::Shadowed(scene) = self else {
-            return Ok(false);
+            return Ok(None);
         };
         if scene.depth_fitting_settings().is_none() {
-            return Ok(false);
+            return Ok(None);
         }
         let (color, depth) = targets
             .scene_attachments()
             .map_err(worldrunner_render_scene::shadows::ShadowError::from)?;
-        scheduler.render_depth_fitted(
+        let rendered = scheduler.render_depth_fitted(
             context,
             view,
             worldrunner_render_scene::compositor::ColorDepth { color, depth },
             frame,
             scene,
         )?;
-        Ok(true)
+        Ok(Some(rendered.scene))
     }
     fn render(
         &mut self,

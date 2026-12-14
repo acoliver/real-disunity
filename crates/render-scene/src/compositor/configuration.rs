@@ -537,6 +537,7 @@ impl ConfiguredFrameRenderer {
             worldrunner_render_gpu::census::ResourceClass::RenderTarget,
             &context.device().limits(),
         );
+        install_game_generation(&state);
         Ok(Self {
             state,
             settings,
@@ -701,6 +702,7 @@ impl ConfiguredFrameRenderer {
             policy,
             allocate,
         )?;
+        install_game_generation(&self.state);
         self.history = history_output(self.state.current());
         self.settings = settings;
         Ok(())
@@ -710,6 +712,14 @@ impl ConfiguredFrameRenderer {
         self.state.current_mut().select_frame_slot(slot);
     }
 }
+// Only a successful installation gives the factories their generation. Neither another
+// configuration on the same queue nor a rejected replacement can change it.
+fn install_game_generation(state: &Configuration<FrameRenderer>) {
+    for resources in &state.current().game.resources {
+        resources.install_generation(state.generation());
+    }
+}
+
 fn history_output(renderer: &FrameRenderer) -> ToneMapOutput {
     renderer.chain.factory().clone()
 }

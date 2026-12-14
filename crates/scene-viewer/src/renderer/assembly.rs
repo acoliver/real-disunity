@@ -47,7 +47,7 @@ impl Renderer {
         view: &SceneView,
         capture_requested: bool,
         retained: Option<&capture::Products>,
-    ) -> Result<bool, ViewerError> {
+    ) -> Result<Option<worldrunner_render_gpu::submission::Submitted>, ViewerError> {
         self.resident.render_depth_fitted(
             &self.context,
             view,

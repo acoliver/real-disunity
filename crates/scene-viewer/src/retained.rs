@@ -82,7 +82,7 @@ mod capture;
 pub(crate) use capture::{CaptureCompletion, ao_format, ao_format_from_settings};
 pub use capture::{
     CaptureJitter, CaptureOutput, CaptureRequestError, RetainedCaptureObservation,
-    RetainedCaptureOutcome, RetainedCaptureProducts, RetainedCaptureRecipe,
+    RetainedCaptureOutcome, RetainedCaptureProducts, RetainedCaptureRecipe, RetainedCaptureSample,
 };
 #[cfg(feature = "test-support")]
 pub use capture::{DisplayDiagnostic, DisplayDiagnosticError, DisplayDiagnosticSignature};

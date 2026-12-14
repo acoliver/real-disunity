@@ -9,11 +9,26 @@ use std::collections::{BTreeMap, VecDeque};
 use worldrunner_render_gpu::flight::CompletionTicket;
 use worldrunner_render_scene::offscreen::RgbaImage;
 
+/// The final mapped sample of an image, in its capture's generation and submission lane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RetainedCaptureSample {
+    pub frame: u64,
+    /// Zero-based temporal sample. Warm-up frames contribute no samples.
+    pub ordinal: u32,
+    /// Renderer configuration used for this sample, independent of requested scene generation.
+    pub renderer_generation: u64,
+    /// Serial of the scene draw in the same submission authority as the image.
+    pub scene_submission: u64,
+    /// Serial of the transaction that supplied the sample's image.
+    pub submission: u64,
+}
+
 /// Statistics frozen when the capture's source frame was encoded and submitted.
 /// Accumulated recipes identify the first sample after warmup, rather than an aggregate.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(not(feature = "test-support"), derive(Copy))]
 pub struct RetainedCaptureObservation {
+    pub final_sample: RetainedCaptureSample,
     pub generation: u64,
     pub scene: super::statistics::SceneStatistics,
     pub temporal_history_reset: super::TemporalHistoryReset,
@@ -303,6 +318,7 @@ impl Captures {
         id: u64,
         generation: u64,
         completion: &CaptureCompletion,
+        final_sample: RetainedCaptureSample,
         image: RgbaImage,
         #[cfg(feature = "test-support")] display_diagnostic: Option<DisplayDiagnostic>,
     ) {
@@ -314,6 +330,7 @@ impl Captures {
                 time: completion.time,
                 image,
                 observation: Box::new(RetainedCaptureObservation {
+                    final_sample,
                     generation,
                     scene: completion.scene,
                     temporal_history_reset: completion.temporal_history_reset,
@@ -346,6 +363,7 @@ impl Captures {
         &mut self,
         id: u64,
         completion: &CaptureCompletion,
+        final_sample: RetainedCaptureSample,
         products: RetainedCaptureProducts,
     ) {
         let generation = self.outstanding[&id];
@@ -357,6 +375,7 @@ impl Captures {
                 time: completion.time,
                 products: Box::new(products),
                 observation: Box::new(RetainedCaptureObservation {
+                    final_sample,
                     generation,
                     scene: completion.scene,
                     temporal_history_reset: completion.temporal_history_reset,

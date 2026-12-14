@@ -172,6 +172,7 @@ pub struct MaterialUniform {
     pub normal_scale_micro: u32,
     pub alpha_factor_micro: u32,
     pub translucency_micro: u32,
+    pub surface_shading: worldrunner_render_plan::SceneSurfaceShading,
     pub terrain_contact: Option<worldrunner_render_plan::SceneTerrainContact>,
     /// Alpha below which a masked fragment is discarded, in micro units.
     ///
@@ -187,6 +188,10 @@ pub struct MaterialUniform {
     /// samples as opaque black: an absent ambient-occlusion map would darken
     /// the surface to nothing rather than leave it unoccluded. So presence is
     /// stated here instead of inferred there.
+    ///
+    /// Two non-texture bits are owned by [`Self::to_bytes`]: bit 4 encodes the
+    /// presence of `emission_color` and bit 5 the `surface_shading` choice. A
+    /// stray copy of either in this field is stripped before encoding.
     pub texture_flags: u32,
     /// Independent emission colour and the sole source of the encoded presence bit.
     pub emission_color: Option<worldrunner_render_plan::SceneEmissionColor>,
@@ -226,6 +231,7 @@ impl MaterialUniform {
             normal_scale_micro: material.normal_scale_micro(),
             alpha_factor_micro: material.alpha_factor_micro(),
             translucency_micro: material.translucency_micro(),
+            surface_shading: material.surface_shading(),
             terrain_contact: material.terrain_contact(),
             alpha_cutoff_micro,
             roughness_micro: material.roughness_micro(),
@@ -254,12 +260,18 @@ impl MaterialUniform {
         bytes[0..4].copy_from_slice(&alpha_cutoff.to_le_bytes());
         bytes[4..8].copy_from_slice(&roughness.to_le_bytes());
         bytes[8..12].copy_from_slice(&metalness.to_le_bytes());
-        let mut flags = self.texture_flags & !shader::FLAG_EMISSION_COLOR;
+        let mut flags =
+            self.texture_flags & !(shader::FLAG_EMISSION_COLOR | shader::FLAG_SPECULAR_DISABLED);
         if let Some(color) = self.emission_color {
             flags |= shader::FLAG_EMISSION_COLOR;
             for (slot, channel) in bytes[500..512].chunks_exact_mut(4).zip(color.channels()) {
                 slot.copy_from_slice(&(channel as f32 / MICRO_SCALE).to_le_bytes());
             }
+        }
+        if self.surface_shading
+            == worldrunner_render_plan::SceneSurfaceShading::LambertWithoutSpecular
+        {
+            flags |= shader::FLAG_SPECULAR_DISABLED;
         }
         bytes[12..16].copy_from_slice(&flags.to_le_bytes());
         features::encode(&mut bytes, self.features.as_ref());

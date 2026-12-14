@@ -47,19 +47,31 @@ pub(crate) fn source(source: String, lighting: SceneCelestialLighting) -> String
         (
             "let diffuse = scene_direct_diffuse_brdf(diffuse_colour, fresnel);",
             "let diffuse = scene_direct_diffuse_brdf(diffuse_colour, fresnel) * CELESTIAL_DIRECT_DIFFUSE;",
+            1,
         ),
         (
             "let irradiance = scene_diffuse_environment(normal, frame.ambient_ground.rgb, frame.ambient_sky.rgb);",
             "let irradiance = scene_diffuse_environment(normal, frame.ambient_ground.rgb, frame.ambient_sky.rgb) * CELESTIAL_ENVIRONMENT;",
+            1,
+        ),
+        (
+            "let lambert_brdf = scene_lambert_brdf(lambert_colour);",
+            "let lambert_brdf = scene_lambert_brdf(lambert_colour) * CELESTIAL_DIRECT_DIFFUSE;",
+            1,
+        ),
+        (
+            "let lambert_irradiance = scene_diffuse_environment(normal, frame.ambient_ground.rgb, frame.ambient_sky.rgb);",
+            "let lambert_irradiance = scene_diffuse_environment(normal, frame.ambient_ground.rgb, frame.ambient_sky.rgb) * CELESTIAL_ENVIRONMENT;",
+            1,
         ),
         (
             "colour += scene_emission_radiance(albedo_sample.rgb, emission, packed_emission);",
             "colour += scene_emission_radiance(albedo_sample.rgb, emission, packed_emission) * CELESTIAL_EMISSION;",
+            2,
         ),
     ];
     let mut source = source;
-    for (index, (old, new)) in replacements.into_iter().enumerate() {
-        let count = if index == 2 { 2 } else { 1 };
+    for (old, new, count) in replacements {
         source = source.anchored("sky::lighting::source", count, old, new);
     }
     for name in NAMES {
@@ -115,6 +127,21 @@ mod tests {
                 .count(),
             2,
         );
+        assert_eq!(
+            modified
+                .matches("let lambert_brdf = scene_lambert_brdf(lambert_colour) * CELESTIAL_DIRECT_DIFFUSE;")
+                .count(),
+            1,
+        );
+        assert_eq!(
+            modified
+                .matches("let lambert_irradiance = scene_diffuse_environment(normal, frame.ambient_ground.rgb, frame.ambient_sky.rgb) * CELESTIAL_ENVIRONMENT;")
+                .count(),
+            1,
+        );
+        // The stock and Lambert uses of each scale, plus its override declaration.
+        assert_eq!(modified.matches("CELESTIAL_DIRECT_DIFFUSE").count(), 3);
+        assert_eq!(modified.matches("CELESTIAL_ENVIRONMENT").count(), 3);
         let module = naga::front::wgsl::parse_str(&modified).unwrap();
         naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(),

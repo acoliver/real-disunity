@@ -66,7 +66,11 @@ pub(crate) fn validate(scene: &RenderScene) -> Result<(), FrameError> {
             if let Some(features) = material.features() {
                 validate_terrain_material(features)?;
             }
-            if material.translucency_micro() != 0 || material.terrain_contact().is_some() {
+            if material.translucency_micro() != 0
+                || material.terrain_contact().is_some()
+                || material.surface_shading()
+                    != worldrunner_render_plan::SceneSurfaceShading::Standard
+            {
                 return Err(FrameError::UnsupportedEffect(
                     "terrain material surface features",
                 ));

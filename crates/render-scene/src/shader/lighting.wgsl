@@ -262,6 +262,34 @@ fn scene_specular_brdf(dots: vec4<f32>, roughness: f32, fresnel: vec3<f32>) -> v
         * rd_visibility(dots.x, dots.y, roughness, SCENE_SPECULAR_VISIBILITY);
 }
 
+// Godot diffuse_lambert: the diffuse lobe carries no Fresnel weight.
+fn scene_lambert_brdf(diffuse_colour: vec3<f32>) -> vec3<f32> {
+    if SCENE_DIRECT_DIFFUSE != 0u { return diffuse_colour; }
+    return diffuse_colour / PI;
+}
+// Sun and ambient diffuse for specular_disabled materials: no GGX, disk highlight or
+// environment reflection, so SSR forward publications keep their zero defaults.
+fn scene_lambert_lighting(world_position: vec3<f32>, normal: vec3<f32>, albedo: vec3<f32>,
+    properties: vec3<f32>, visibility: SceneSurfaceVisibility) -> SceneSurfaceLight {
+    if frame.grading.y != 0.0 { return SceneSurfaceLight(albedo, albedo, vec3<f32>(0.0), vec3<f32>(0.0), albedo, vec3<f32>(0.0), vec3<f32>(0.0)); }
+    let lambert_light = rd_toward_light(frame.sun_direction.xyz, false);
+    let lambert_no_l = clamp(dot(normal, lambert_light), 0.0, 1.0);
+    let lambert_colour = albedo * (1.0 - properties.y);
+    let lambert_occlusion = properties.z;
+    let lambert_ao = scene_ao(lambert_occlusion, world_position, lambert_no_l,
+        scene_surface_ambient_visibility(world_position, normal, visibility.ambient));
+    var lambert_diffuse_ao = 1.0;
+    if SCENE_SPECULAR_OCCLUSION != 0u { lambert_diffuse_ao = lambert_ao; }
+    let lambert_brdf = scene_lambert_brdf(lambert_colour);
+    let lambert_direct = lambert_brdf * lambert_diffuse_ao * frame.sun_irradiance.rgb * lambert_no_l * visibility.diffuse;
+    let lambert_irradiance = scene_diffuse_environment(normal, frame.ambient_ground.rgb, frame.ambient_sky.rgb);
+    var lambert_ambient = lambert_irradiance * lambert_colour * lambert_occlusion * scene_screen_ao(world_position);
+    if SCENE_SPECULAR_OCCLUSION != 0u { lambert_ambient = lambert_irradiance * lambert_colour * lambert_ao; }
+    let lambert_radiance = lambert_direct + lambert_ambient;
+    return SceneSurfaceLight(lambert_radiance, lambert_radiance, vec3<f32>(0.0),
+        lambert_direct, lambert_ambient, vec3<f32>(0.0), vec3<f32>(0.0));
+}
+
 // Environment coordinates are shared by forward shading and receiver publication.
 fn scene_environment_roughness(value: f32) -> f32 {
     if SCENE_ROUGHNESS_REMAP == 0u { return scene_roughness(value); }

@@ -282,6 +282,40 @@ fn alpha_factor_is_unit_by_default_and_rejects_out_of_range_inputs() {
 }
 
 #[test]
+fn surface_shading_defaults_to_standard_and_is_part_of_equality() {
+    use crate::SceneSurfaceShading;
+    let base = SceneMaterial::new(material_parts()).unwrap();
+    assert_eq!(base.surface_shading(), SceneSurfaceShading::Standard);
+    let lambert = base.with_surface_shading(SceneSurfaceShading::LambertWithoutSpecular);
+    assert_eq!(
+        lambert.surface_shading(),
+        SceneSurfaceShading::LambertWithoutSpecular
+    );
+    assert_eq!(
+        lambert
+            .with_surface_shading(SceneSurfaceShading::Standard)
+            .surface_shading(),
+        SceneSurfaceShading::Standard
+    );
+    assert_ne!(base, lambert);
+    assert_eq!(
+        base,
+        base.with_surface_shading(SceneSurfaceShading::Standard)
+    );
+    // The shading choice must not disturb the other authored state.
+    let with_alpha = lambert.with_alpha_factor(500_000).unwrap();
+    assert_eq!(
+        with_alpha.surface_shading(),
+        SceneSurfaceShading::LambertWithoutSpecular
+    );
+    assert_eq!(with_alpha.alpha_factor_micro(), 500_000);
+    assert_eq!(with_alpha.roughness_micro(), 1_000_000);
+    assert_eq!(with_alpha.metalness_micro(), 0);
+    assert_eq!(with_alpha.alpha_mode(), SceneAlphaMode::Opaque);
+    assert!(!with_alpha.double_sided());
+}
+
+#[test]
 fn threshold_policy_validates_texture_shape_format_and_handles() {
     use crate::{SceneFadeCoverage, SceneFadeQuantization};
     let material = SceneMaterial::new(material_parts()).unwrap();

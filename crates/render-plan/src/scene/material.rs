@@ -76,6 +76,7 @@ pub struct SceneMaterial {
     normal_scale_micro: u32,
     alpha_factor_micro: u32,
     translucency_micro: u32,
+    surface_shading: super::SceneSurfaceShading,
     terrain_contact: Option<super::SceneTerrainContact>,
     features: Option<super::SceneMaterialFeatures>,
     emission_color: Option<SceneEmissionColor>,
@@ -234,6 +235,16 @@ impl SceneMaterial {
         self.terrain_contact
     }
 
+    /// Selects the reflectance model. Defaults to [`super::SceneSurfaceShading::Standard`].
+    #[must_use]
+    pub const fn with_surface_shading(mut self, shading: super::SceneSurfaceShading) -> Self {
+        self.surface_shading = shading;
+        self
+    }
+    pub const fn surface_shading(&self) -> super::SceneSurfaceShading {
+        self.surface_shading
+    }
+
     /// Attaches typed inputs without changing any base material channel.
     pub fn with_features(
         mut self,
@@ -270,6 +281,7 @@ impl SceneMaterial {
             normal_scale_micro: 1_000_000,
             alpha_factor_micro: 1_000_000,
             translucency_micro: 0,
+            surface_shading: super::SceneSurfaceShading::default(),
             terrain_contact: None,
             features: None,
             emission_color: None,

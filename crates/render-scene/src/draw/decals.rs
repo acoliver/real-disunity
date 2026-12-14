@@ -128,6 +128,7 @@ fn validate_material(material: &worldrunner_render_plan::SceneMaterial) -> Resul
         || material.ambient_occlusion().is_some()
         || material.terrain_contact().is_some()
         || material.translucency_micro() != 0
+        || material.surface_shading() != worldrunner_render_plan::SceneSurfaceShading::Standard
         || matches!(material.alpha_mode(), SceneAlphaMode::Blend(_))
     {
         return Err(crate::frame::FrameError::UnsupportedEffect(

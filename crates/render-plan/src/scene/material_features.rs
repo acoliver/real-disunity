@@ -333,3 +333,15 @@ pub enum SceneNormalY {
     Up,
     Down,
 }
+
+/// How sun, local and environment light reflect from the surface.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SceneSurfaceShading {
+    /// Fresnel-weighted diffuse, GGX specular, environment and screen-space reflection.
+    #[default]
+    Standard,
+    /// Godot `render_mode diffuse_lambert, specular_disabled`: albedo * (1 - metalness) / pi
+    /// diffuse with no Fresnel weight, and no direct, environment or screen-space specular.
+    /// Ambient diffuse, emission, back-scattering and transmission are unchanged.
+    LambertWithoutSpecular,
+}

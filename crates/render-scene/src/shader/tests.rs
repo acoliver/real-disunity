@@ -6,8 +6,8 @@
 
 use super::{
     ENVIRONMENT_WGSL, FLAG_AMBIENT_OCCLUSION, FLAG_EMISSION_COLOR, FLAG_NORMAL, FLAG_ROUGH_METAL,
-    FLAG_SELF_ILLUMINATION, MASKED_ENTRY_POINT, OPAQUE_ENTRY_POINT, TERRAIN_FRAGMENT_ENTRY_POINT,
-    TERRAIN_VERTEX_ENTRY_POINT, TERRAIN_WGSL, VERTEX_ENTRY_POINT,
+    FLAG_SELF_ILLUMINATION, FLAG_SPECULAR_DISABLED, MASKED_ENTRY_POINT, OPAQUE_ENTRY_POINT,
+    TERRAIN_FRAGMENT_ENTRY_POINT, TERRAIN_VERTEX_ENTRY_POINT, TERRAIN_WGSL, VERTEX_ENTRY_POINT,
 };
 use crate::terrain_uniform::TERRAIN_UNIFORM_BYTES;
 use naga::valid::{Capabilities, ValidationFlags, Validator};
@@ -109,6 +109,7 @@ fn the_texture_flags_are_distinct_single_bits() {
         FLAG_AMBIENT_OCCLUSION,
         FLAG_SELF_ILLUMINATION,
         FLAG_EMISSION_COLOR,
+        FLAG_SPECULAR_DISABLED,
     ];
     for flag in flags {
         assert_eq!(flag.count_ones(), 1, "flag {flag} must be a single bit");
@@ -133,6 +134,7 @@ fn the_shader_flags_match_the_wgsl_constants() {
         ("FLAG_AMBIENT_OCCLUSION", FLAG_AMBIENT_OCCLUSION),
         ("FLAG_SELF_ILLUMINATION", FLAG_SELF_ILLUMINATION),
         ("FLAG_EMISSION_COLOR", FLAG_EMISSION_COLOR),
+        ("FLAG_SPECULAR_DISABLED", FLAG_SPECULAR_DISABLED),
     ] {
         let declaration = format!("const {name}: u32 = {value}u;");
         assert!(

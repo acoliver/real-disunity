@@ -101,6 +101,8 @@ pub const FLAG_AMBIENT_OCCLUSION: u32 = 4;
 /// Bit marking a material that supplies a self-illumination mask.
 pub const FLAG_SELF_ILLUMINATION: u32 = 8;
 pub const FLAG_EMISSION_COLOR: u32 = 16;
+/// Bit marking a material shaded as Lambert with no specular term.
+pub const FLAG_SPECULAR_DISABLED: u32 = 32;
 
 /// Returns the fragment entry point a pipeline variant must bind.
 #[must_use]
@@ -192,6 +194,9 @@ mod decal_tests;
 
 #[cfg(test)]
 mod lighting_terms_tests;
+
+#[cfg(test)]
+mod lambert_lighting_tests;
 
 #[cfg(test)]
 mod impostor_uniformity_tests;

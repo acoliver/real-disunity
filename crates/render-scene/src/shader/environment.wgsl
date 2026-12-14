@@ -113,6 +113,13 @@ fn scene_material_transmits() -> bool {
     return (bitcast<f32>(material.geometry_flags.y) != 0.0) & (frame.grading.y == 0.0);
 }
 
+// Whether this fragment's material shades as Lambert with the specular term removed.
+// An argument-free accessor of the material uniform, which the uniformity checks read
+// as uniform like the accessors above.
+fn scene_material_specular_disabled() -> bool {
+    return (material.texture_flags & FLAG_SPECULAR_DISABLED) != 0u;
+}
+
 // Sun light transmitted through the surface from behind. `visibility` is the sun
 // visibility of the far side.
 fn scene_record_transmission(normal: vec3<f32>, albedo: vec3<f32>, record: SceneLightingRecord,
@@ -189,15 +196,26 @@ fn scene_finish_shading(input: VertexOutput, material_surface: SceneObjectMateri
     let ambient_occlusion = material_surface.surface.properties.z;
     let masked_amount = material_surface.masked_amount;
     let emission = material_surface.emission;
-    let lighting = scene_surface_lighting(
-        input.world_position,
-        normal,
-        albedo_sample.rgb,
-        vec3<f32>(roughness, metalness, ambient_occlusion), DIELECTRIC_F0,
-    );
+    var lighting: SceneSurfaceLight;
+    if scene_material_specular_disabled() {
+        let raw = raw_sunlight_visibility(input.world_position, normal);
+        lighting = scene_lambert_lighting(input.world_position, normal, albedo_sample.rgb,
+            vec3<f32>(roughness, metalness, ambient_occlusion), SceneSurfaceVisibility(raw, raw, direct_sunlight_visibility(raw), 1.0));
+    } else {
+        lighting = scene_surface_lighting(
+            input.world_position,
+            normal,
+            albedo_sample.rgb,
+            vec3<f32>(roughness, metalness, ambient_occlusion), DIELECTRIC_F0,
+        );
+    }
 
     var colour = lighting.color;
-    colour += scene_local_radiance(input.world_position, normal, albedo_sample.rgb, vec2<f32>(roughness, metalness), input.coverage_and_mask.y);
+    if scene_material_specular_disabled() {
+        colour += scene_local_lambert_radiance(input.world_position, normal, albedo_sample.rgb, metalness, input.coverage_and_mask.y);
+    } else {
+        colour += scene_local_radiance(input.world_position, normal, albedo_sample.rgb, vec2<f32>(roughness, metalness), input.coverage_and_mask.y);
+    }
     let record = scene_material_lighting_record();
     if scene_material_scatters() {
         colour += scene_record_scattering(input.world_position, normal, albedo_sample.rgb, record,

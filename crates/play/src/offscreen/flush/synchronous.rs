@@ -419,6 +419,10 @@ fn with_segment<T>(
 }
 
 #[cfg(test)]
+#[path = "../tests/flush/segment_recovery.rs"]
+mod segment_recovery;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use worldrunner_render_program::ids::{MeshId, RendererId};

@@ -45,7 +45,7 @@ mod device;
 pub(super) use device::{Gpu, gpu, gpu_with_budget, on_device};
 
 pub(super) const MESH: u64 = (1 << 41) + 1;
-pub(super) const SIDE: u32 = 4;
+pub(in crate::offscreen) const SIDE: u32 = 4;
 const RED: [u8; 4] = [255, 0, 0, 255];
 const BLUE: [u8; 4] = [0, 0, 255, 255];
 const CYAN: [u8; 4] = [0, 255, 255, 255];
@@ -198,7 +198,7 @@ fn gradient_passes() -> SyntheticShader {
 }
 
 /// One quad of two triangles over clip space at depth 0.5, as the managed engine would store it.
-pub(super) struct Quad;
+pub(in crate::offscreen) struct Quad;
 
 impl Assets for Quad {
     fn mesh(&self, identity: u64, known: u64) -> Result<Option<MeshChannels>, AssetError> {
@@ -366,7 +366,12 @@ pub(super) fn shader(
         .unwrap()
 }
 
-pub(super) fn vector(world: &mut World, material: MaterialId, name: &str, value: [f32; 4]) {
+pub(in crate::offscreen) fn vector(
+    world: &mut World,
+    material: MaterialId,
+    name: &str,
+    value: [f32; 4],
+) {
     world
         .edit_material(
             material,
@@ -375,7 +380,7 @@ pub(super) fn vector(world: &mut World, material: MaterialId, name: &str, value:
         .unwrap();
 }
 
-pub(super) fn target(world: &mut World, format: u32) -> RenderTextureId {
+pub(in crate::offscreen) fn target(world: &mut World, format: u32) -> RenderTextureId {
     target_with_mips(world, format, 1)
 }
 

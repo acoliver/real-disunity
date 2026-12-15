@@ -2,6 +2,9 @@ use super::*;
 use crate::contracts::{ResourceLifetime, Semantic, TextureCopy, TypedOperation, TypedWork};
 use crate::{FrameEntries, PassEntry, PassSlot, ProgramImports};
 
+#[path = "stock_upload_tests.rs"]
+mod upload_tests;
+
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const SOURCE: ResourceRef = ResourceRef::new("mixed source");
 const DESTINATION: ResourceRef = ResourceRef::new("mixed destination");
@@ -121,6 +124,10 @@ fn transfer_reads_the_declared_writer_at_its_position_and_feeds_a_declared_reade
         )
     };
     let compiled = compile(&correct).unwrap();
+    assert!(matches!(
+        compiled.passes.as_slice(),
+        [StockPass::Raster(_), StockPass::Program(_), StockPass::Raster(_)]
+    ));
     let sampled = compiled.sampled_views();
     assert_eq!(sampled.len(), 1);
     assert_eq!(sampled[0].allocation(), destination_copy.view.allocation());
@@ -216,6 +223,47 @@ fn compute_operation(device: &wgpu::Device, ordinal: u32, workgroups: [u32; 3]) 
             workgroups,
         },
     )
+}
+
+#[test]
+fn stock_program_storage_does_not_allocate_once_per_admitted_compute_operation() {
+    let (device, _) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let operation = compute_operation(&device, 0, [1, 1, 1]);
+    let registry = ResourceRegistry::default();
+    let compile_count = |count: u32| {
+        let operations = (0..count)
+            .map(|index| {
+                let mut operation = operation.clone();
+                operation.id.occurrence = index;
+                operation
+            })
+            .collect();
+        registry
+            .clone()
+            .compile_operations(&device, operations)
+            .unwrap()
+    };
+    let [small, large] = [4, 128].map(compile_count);
+    let compile = |packet: &crate::contracts::CompiledOperations| {
+        let entries = FrameEntries::ProgramThenFeatures {
+            packet,
+            registry: &registry,
+            passes: &[],
+        };
+        let mut registry = registry.clone();
+        compile_entries(&device, &entries.project(), &[], &[], &mut registry).unwrap()
+    };
+
+    // Populate packet staging and other lazy paths before comparing native schedule growth.
+    drop(compile(&small));
+    drop(compile(&large));
+    let small_allocations = allocation_counter::measure(|| drop(compile(&small))).count_total;
+    let large_allocations = allocation_counter::measure(|| drop(compile(&large))).count_total;
+
+    assert!(
+        large_allocations <= small_allocations,
+        "program compilation allocations should not grow per operation: small={small_allocations}, large={large_allocations}"
+    );
 }
 
 #[test]

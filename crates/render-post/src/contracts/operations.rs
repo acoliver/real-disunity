@@ -1,3 +1,8 @@
+#[cfg(test)]
+thread_local! {
+    static STAGED_POINTER_ENTRIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 mod program_entry;
 pub(super) use program_entry::ProgramEntry;
 
@@ -332,7 +337,7 @@ impl CompiledOperations {
         &self.reads
     }
 
-    fn upload_buffers(&self) -> &[Option<wgpu::Buffer>] {
+    pub(super) fn upload_buffers(&self) -> &[Option<wgpu::Buffer>] {
         self.staging
             .get_or_init(|| stage_uploads(&self.device, &self.operations))
     }
@@ -344,7 +349,17 @@ impl CompiledOperations {
         self.operations
             .iter()
             .zip(self.upload_buffers())
-            .filter_map(|(op, staging)| Some((std::ptr::from_ref(op), staging.as_ref()?)))
+            .filter_map(|(op, staging)| {
+                let staging = staging.as_ref()?;
+                #[cfg(test)]
+                STAGED_POINTER_ENTRIES.set(STAGED_POINTER_ENTRIES.get() + 1);
+                Some((std::ptr::from_ref(op), staging))
+            })
+    }
+
+    #[cfg(test)]
+    pub(super) fn take_staged_pointer_entries() -> usize {
+        STAGED_POINTER_ENTRIES.replace(0)
     }
 
     /// Validated accesses for one typed operation. Detached later reads have no operation index.

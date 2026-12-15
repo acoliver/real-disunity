@@ -1,9 +1,10 @@
 use worldrunner_render_gpu::configuration::{AllocationBudget, AllocationSet, Configuration};
 use worldrunner_render_gpu::submission::SubmissionAuthority;
-use worldrunner_render_post::AttachmentLoad;
 use worldrunner_render_post::contracts::{
-    AccessMode, BufferUseKind, CompiledOperations, RasterId, TypedOperation, TypedWork, UseKind,
+    AccessMode, AllocationKey, BufferUseKind, CompiledOperations, RasterId, TypedOperation,
+    TypedWork, UseKind,
 };
+use worldrunner_render_post::{AttachmentLoad, ResourceRef};
 
 use super::frame::{
     Attachment, Attachments, Clear, OffscreenFrame, Record, RenderDimension, RenderTextureSpec,
@@ -489,3 +490,70 @@ fn rejects_a_wrong_original_to_admitted_position() {
     ));
     assert_eq!(rig.authority.submitted_serial(), serial);
 }
+
+fn stage_read(
+    operations: &mut OffscreenOperations,
+    texture: TextureId,
+) -> (AllocationKey, AllocationKey) {
+    operations.read_back(texture, 0, 0).expect("stage readback");
+    let TypedWork::ReadbackTexture {
+        source,
+        destination,
+        ..
+    } = &operations.operations().last().unwrap().work
+    else {
+        panic!("read_back must append a texture readback");
+    };
+    assert_eq!(
+        source.view.view().texture(),
+        operations.tracker.primary_texture(texture).unwrap()
+    );
+    (source.view.allocation(), destination.allocation())
+}
+
+#[test]
+fn diagnostic_external_keys_list_only_staging_destinations() {
+    let mut rig = Rig::new();
+    let mut operations = rig
+        .state
+        .build(&mut rig.runtime, &rig.arena, &two_clear_frame())
+        .unwrap();
+    assert_eq!(operations.diagnostic_external_keys(), Some(Vec::new()));
+    let (screen, first) = stage_read(&mut operations, SCREEN);
+    let (other, second) = stage_read(&mut operations, OTHER);
+    let keys = operations
+        .diagnostic_external_keys()
+        .expect("standalone reads");
+    assert_ne!(first, second);
+    assert_eq!(keys, [first, second]);
+    assert!(!keys.contains(&screen));
+    assert!(!keys.contains(&other));
+}
+
+#[test]
+fn diagnostic_external_keys_are_unavailable_after_export() {
+    let mut rig = Rig::new();
+    let mut operations = rig
+        .state
+        .build(&mut rig.runtime, &rig.arena, &two_clear_frame())
+        .unwrap();
+    let resource = ResourceRef::new("export");
+    operations
+        .export(SCREEN, 0, 0, resource)
+        .expect("export written screen");
+    assert!(operations.exports(resource));
+    assert_eq!(operations.diagnostic_external_keys(), None);
+}
+
+#[test]
+fn diagnostic_external_keys_stay_unavailable_after_taking_the_terminal_image() {
+    let mut rig = Rig::new();
+    let mut operations = rig.build_terminal();
+    assert!(operations.exports.is_empty());
+    assert_eq!(operations.diagnostic_external_keys(), None);
+    assert!(operations.take_terminal_image().is_some());
+    assert_eq!(operations.diagnostic_external_keys(), None);
+}
+
+#[path = "replay_metrics_test.rs"]
+mod replay_metrics_test;

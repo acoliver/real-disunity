@@ -1,4 +1,3 @@
-use super::Group;
 use std::collections::BTreeSet;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -199,7 +198,6 @@ impl RetainedRenderers {
             .graphics
             .phase_end(TakePhase::RendererRebuild, started);
         *cache = Some(read?);
-        world.graphics.snapshot_revisions.changed(Group::Renderers);
         rebuilt(world, "renderers");
         Ok(())
     }
@@ -299,7 +297,6 @@ impl RetainedRenderers {
         self.revisions.drawable = now.drawable;
         self.revisions.unattributed = now.unattributed;
         if !dirty.stale.is_empty() {
-            world.graphics.snapshot_revisions.changed(Group::Renderers);
             rebuilt(world, "renderer entries");
         }
         Ok(true)

@@ -517,11 +517,16 @@ pub(super) fn configure_effects(
         Resident::Shadowed(scene) => scene.reconfigure_effects(effects, replace_scheduler)?,
         Resident::Plain(plain) => {
             plain.gpu.validate_ssr_settings(effects.ssr())?;
+            plain.gpu.validate_contours(effects.contours())?;
             replace_scheduler()?;
             plain
                 .gpu
                 .set_ssr_settings(effects.ssr().copied())
                 .expect("validated reflection settings");
+            plain
+                .gpu
+                .set_contours(effects.contours().clone())
+                .expect("validated contour styles");
             plain
                 .gpu
                 .set_post_settings(effects)
@@ -538,7 +543,14 @@ pub(super) fn preflight_effects(
     presentation: &super::Presentation,
     effects: &SceneEffects,
 ) -> Result<worldrunner_render_scene::compositor::RendererConfiguration, ViewerError> {
-    let mut settings = presentation.scheduler.configuration().clone();
+    effects_configuration(presentation.scheduler.configuration().clone(), effects)
+}
+
+/// `settings` with everything the scene's effects decide replaced.
+pub(super) fn effects_configuration(
+    mut settings: worldrunner_render_scene::compositor::RendererConfiguration,
+    effects: &SceneEffects,
+) -> Result<worldrunner_render_scene::compositor::RendererConfiguration, ViewerError> {
     let upscale = settings.post.upscale;
     let native_rcas = settings.post.native_rcas;
     settings.post = worldrunner_render_scene::post_settings(effects)?;
@@ -547,6 +559,7 @@ pub(super) fn preflight_effects(
     settings.ssao = effects.ssao().copied();
     settings.ssr = effects.ssr().copied();
     settings.mesh_alpha = effects.mesh_alpha();
+    settings.contour_ids = effects.contours().defines_styles();
     settings.depth_fitting = effects.depth_fitting().copied();
     settings.water = effects.water_bodies().to_vec();
     settings.exposure = f64::from(effects.grading().exposure_micro) / 1_000_000.0;

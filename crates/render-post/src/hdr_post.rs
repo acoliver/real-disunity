@@ -151,6 +151,16 @@ impl HdrPostSettings {
             _ => self.resolve.display_format(),
         }
     }
+    /// The spatial upscale reads CAS at render extent in the same half-float
+    /// format as the FXAA input. Native RCAS needs a different format.
+    pub(crate) fn reuse_tone_for_cas(self, config: crate::FrameConfig) -> bool {
+        self.resolve.active_fxaa().is_some()
+            && self.sharpen.is_some()
+            && self.upscale.is_some()
+            && config.size != config.output_extent()
+            && !self.reconstructs_temporally(config)
+    }
+
     pub fn enabled(self) -> bool {
         self.grading != crate::ColorGrading::default()
             || self.tone_map.is_some()
@@ -313,9 +323,9 @@ impl HdrPost {
         targets: &FrameTargets,
         slot: usize,
         format: wgpu::TextureFormat,
-        fixed_exposure: f64,
-        tone_map: crate::ToneMap,
-    ) -> StageSet {
+        display: (f64, crate::ToneMap),
+        contour: Option<&crate::ContourComposite>,
+    ) -> Result<StageSet, PostError> {
         let mut set = StageSet::default();
         let exposure = &self.exposure[slot];
         let color = self.settings.resolve.active_taa().map_or_else(
@@ -356,11 +366,10 @@ impl HdrPost {
             &scene,
             &self.settings,
             exposure,
-            format,
-            fixed_exposure,
-            tone_map,
-        );
-        set
+            (format, display.0, display.1),
+            contour,
+        )?;
+        Ok(set)
     }
 
     fn meter(

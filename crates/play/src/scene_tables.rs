@@ -125,6 +125,8 @@ pub struct SceneTables {
     /// Meshes and textures the viewer holds whose contents changed since the last send.
     stale: Changes,
     census: SubstitutionCensus,
+    #[cfg(test)]
+    pub(crate) reconciliations: usize,
 }
 
 fn white_texture() -> SceneTexture {
@@ -179,6 +181,8 @@ impl SceneTables {
             next_id: 0,
             stale: Changes::default(),
             census: SubstitutionCensus::default(),
+            #[cfg(test)]
+            reconciliations: 0,
         })
     }
 
@@ -201,6 +205,50 @@ impl SceneTables {
         })
     }
 
+    /// A settings refusal drops a suffix of appends but may also undo replacements
+    /// anywhere in the surviving prefix. The player has already consumed those changes.
+    pub(crate) fn rebase(
+        &mut self,
+        resources: &SceneResources,
+        meshes: &[SceneMesh],
+        objects: impl Iterator<Item = (ObjectId, SceneObject)>,
+        content: &impl FrameContent,
+    ) -> Vec<SceneObjectEdit> {
+        self.meshes = u32::try_from(meshes.len()).expect("mesh handles fit in u32");
+        self.textures =
+            u32::try_from(resources.textures().len()).expect("texture handles fit in u32");
+        self.materials =
+            u32::try_from(resources.materials().len()).expect("material handles fit in u32");
+        self.mesh_index.retain(|_, index| *index < self.meshes);
+        self.texture_index.retain(|_, index| *index < self.textures);
+        self.material_index
+            .retain(|texture, index| *texture < self.textures && *index < self.materials);
+        for (&identity, &index) in &self.mesh_index {
+            if content.mesh(identity) != meshes.get(index as usize) {
+                self.stale.meshes.insert(identity);
+            }
+        }
+        for (&identity, &index) in &self.texture_index {
+            if content.texture(identity) != resources.textures().get(index as usize) {
+                self.stale.textures.insert(identity);
+            }
+        }
+
+        // An object removed in the discarded suffix has lost its player identity.
+        // Remove that restored ID before adding any live objects under fresh IDs.
+        self.object_views.clear();
+        self.object_white.clear();
+        let mut restored: BTreeMap<_, _> = objects.collect();
+        self.placed.retain(|_, (id, held)| {
+            let Some(object) = restored.remove(id) else {
+                return false;
+            };
+            *held = object;
+            true
+        });
+        restored.into_keys().map(SceneObjectEdit::Remove).collect()
+    }
+
     /// The edits that turn the viewer's scene into the one `objects` list, reading the contents
     /// of new or changed meshes and textures from `content`.
     ///
@@ -213,6 +261,10 @@ impl SceneTables {
         content: &impl FrameContent,
         changes: &Changes,
     ) -> FrameUpdate {
+        #[cfg(test)]
+        {
+            self.reconciliations += 1;
+        }
         self.note_changes(changes);
         let mut resolved = BTreeMap::new();
         let mut skipped = Vec::new();
@@ -228,9 +280,11 @@ impl SceneTables {
                 .slots
                 .iter()
                 .any(|slot| changes.textures.contains(&slot.texture));
+            // A cleared mesh keeps its handle, so the handle alone is not proof of content.
             let reusable = !changed_texture
                 && self.object_views.get(&view.object) == Some(view)
-                && self.placed.contains_key(&view.object);
+                && self.placed.contains_key(&view.object)
+                && content.mesh(view.mesh).is_some();
             if reusable {
                 let (_, object) = self.placed[&view.object];
                 census.drawn(self.object_white[&view.object]);
@@ -351,16 +405,14 @@ impl SceneTables {
 
     /// The mesh handle of player mesh `identity`, or why the renderer cannot be shown.
     fn mesh_handle(&mut self, identity: u64, content: &impl FrameContent) -> Result<u32, LeftOut> {
+        // A handle survives eviction so a later upload can replace the same slot.
+        let mesh = content.mesh(identity).ok_or(LeftOut::MeshNotArrived)?;
         if let Some(index) = self.mesh_index.get(&identity) {
             return Ok(*index);
         }
-        let mesh = content
-            .mesh(identity)
-            .ok_or(LeftOut::MeshNotArrived)?
-            .clone();
         let index = self.meshes;
         self.meshes = index.checked_add(1).ok_or(LeftOut::MeshHandleOverflow)?;
-        self.pending.meshes.push(mesh);
+        self.pending.meshes.push(mesh.clone());
         self.mesh_index.insert(identity, index);
         Ok(index)
     }
@@ -440,6 +492,15 @@ impl SceneTables {
             }
         }
         edits
+    }
+}
+
+#[cfg(test)]
+impl SceneTables {
+    /// The viewer ID Play currently associates with this renderer.
+    #[must_use]
+    pub(crate) fn placed_id(&self, identity: u64) -> Option<ObjectId> {
+        self.placed.get(&identity).map(|&(id, _)| id)
     }
 }
 

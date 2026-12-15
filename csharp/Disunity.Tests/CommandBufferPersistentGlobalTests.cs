@@ -18,7 +18,7 @@ internal static unsafe class CommandBufferPersistentGlobalTests
 
     public static void Run()
     {
-        DisunityHost.LoadWorld();
+        GraphicsSnapshotFixture.LoadWorld();
         try
         {
             ATextureGlobalOutlivesTheBufferAndItsTake();
@@ -47,7 +47,7 @@ internal static unsafe class CommandBufferPersistentGlobalTests
         finally
         {
             ForgetTextureGlobals();
-            DisunityHost.UnloadWorld();
+            GraphicsSnapshotFixture.UnloadWorld();
         }
     }
 
@@ -214,11 +214,10 @@ internal static unsafe class CommandBufferPersistentGlobalTests
         buffer.SetGlobalMatrixArray(Shader.PropertyToID("_PgMats"), new List<Matrix4x4>(matrices));
         RunAndLetTheTakeEnd(buffer);
         GraphicsProbe.AppendMarker();
-        var snapshot = GlobalArrayTests.Snapshot();
+        GraphicsSnapshotFixture.Capture();
         Expect.That(Shader.GetGlobalVectorArray("_PgVecs") is { } held && held.SequenceEqual(vectors), "the managed store holds the vector array");
         Expect.That(Shader.GetGlobalMatrixArray("_PgMats") is { } heldMatrices && heldMatrices.SequenceEqual(matrices), "the managed store holds the matrix array");
-        Expect.That(GlobalArrayTests.Count(snapshot, GlobalArrayTests.VectorEntry("_PgVecs", vectors)) == 1, "the snapshot's global state holds the vector array");
-        Expect.That(GlobalArrayTests.Count(snapshot, GlobalArrayTests.MatrixEntry("_PgMats", matrices)) == 1, "the snapshot's global state holds the matrix array");
+        GraphicsSnapshotFixture.Check("persistent-arrays");
     }
 
     private static void ATemporaryGlobalStaysRecordedWork()

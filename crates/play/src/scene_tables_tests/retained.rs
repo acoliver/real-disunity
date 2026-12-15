@@ -90,3 +90,92 @@ fn a_visibility_edit_removes_only_the_missing_object() {
     assert_eq!(edit.prepared_objects, 0);
     assert!(matches!(edit.edits.as_slice(), [SceneObjectEdit::Remove(id)] if *id == ObjectId(0)));
 }
+
+#[test]
+fn clearing_a_shared_mesh_removes_only_its_draws_until_replacement() {
+    use crate::scene_census::LeftOut;
+
+    let mut tables = SceneTables::new().unwrap();
+    let mut shown = content(&[100, 101]);
+    let objects = [
+        object(1, 100, at(0., 0., 0.)),
+        object(2, 101, at(1., 0., 0.)),
+        object(3, 101, at(2., 0., 0.)),
+    ];
+    let first = update(&mut tables, &objects, &shown);
+    let ids = adds(&first);
+    let handle = mesh_of(&first, ids[1]);
+    assert_eq!(mesh_of(&first, ids[2]), handle);
+    assert_ne!(mesh_of(&first, ids[0]), handle);
+
+    // PlayerMeshes drops empty generations without reporting replacement data.
+    shown.meshes.remove(&101);
+    let cleared = update(&mut tables, &objects, &shown);
+    assert_eq!(removes(&cleared), ids[1..]);
+    assert_eq!(cleared.edits.len(), 2);
+    assert!(sends_no_resources(&cleared));
+    assert!(cleared.skipped.is_empty());
+    assert!(
+        cleared.prepared_objects <= 2,
+        "the unrelated draw stays cached"
+    );
+    assert_eq!(tables.census().drawn, 1);
+    assert_eq!(tables.census().left_out[&LeftOut::MeshNotArrived], 2);
+
+    let empty = update(&mut tables, &objects, &shown);
+    assert!(empty.edits.is_empty());
+    assert!(sends_no_resources(&empty));
+    assert_eq!(tables.census().drawn, 1);
+    assert_eq!(tables.census().left_out[&LeftOut::MeshNotArrived], 2);
+
+    shown.meshes.insert(101, mesh(3000));
+    let mut changed = Changes::default();
+    changed.meshes.insert(101);
+    let restored = tables.update(&objects, &shown, &changed);
+    assert_eq!(restored.prepared_objects, 2);
+    assert_eq!(tables.census().drawn, 3);
+    assert!(tables.census().left_out.is_empty());
+    assert_restored_draws(restored, handle, &shown.meshes[&101]);
+}
+
+fn assert_restored_draws(restored: FrameUpdate, handle: u32, expected: &SceneMesh) {
+    use worldrunner_scene_viewer::RetainedUpdate;
+
+    let updates = restored.into_updates();
+    let [
+        RetainedUpdate::ReplaceMesh {
+            handle: replaced,
+            mesh,
+        },
+        RetainedUpdate::Objects(edits),
+    ] = updates.as_slice()
+    else {
+        panic!("expected a single mesh replacement before the object edits: {updates:?}");
+    };
+    assert_eq!(replaced.raw(), handle);
+    assert_eq!(mesh, expected);
+    assert_eq!(edits.len(), 2);
+    for edit in edits {
+        assert!(
+            matches!(edit, SceneObjectEdit::Add { object, .. } if object.mesh().raw() == handle)
+        );
+    }
+}
+
+#[test]
+fn moving_an_object_while_clearing_its_mesh_removes_the_old_draw() {
+    let mut tables = SceneTables::new().unwrap();
+    let mut shown = content(&[100]);
+    let before = [object(7, 100, at(0., 0., 0.))];
+    let id = adds(&update(&mut tables, &before, &shown))[0];
+    shown.meshes.remove(&100);
+    let moved = [object(7, 100, at(5., 0., 0.))];
+    let cleared = update(&mut tables, &moved, &shown);
+    assert_eq!(removes(&cleared), [id]);
+    assert_eq!(cleared.edits.len(), 1);
+    assert!(sends_no_resources(&cleared));
+    let mut fresh = SceneTables::new().unwrap();
+    update(&mut fresh, &moved, &shown);
+    assert_eq!(tables.census().drawn, fresh.census().drawn);
+    assert_eq!(tables.census().left_out, fresh.census().left_out);
+}

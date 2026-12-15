@@ -1,8 +1,8 @@
 //! Renderer lists: the records a script's culling result produces, their validation, the draw
-//! record that names a list, and the bytes that carry them.
-use worldrunner_world_simulation::graphics::snapshot_wire::{WireError, decode_work, encode_work};
+//! record that names a list, and the typed frame that carries them.
 use worldrunner_world_simulation::graphics::{
-    GraphicsError, MAX_NAME_BYTES, MaterialId, OffscreenWork, RendererListDesc, WorldShader,
+    DrawBatch, GraphicsError, GraphicsSnapshot, MAX_NAME_BYTES, MaterialId, OffscreenWork,
+    RendererListDesc, WorldShader,
 };
 use worldrunner_world_simulation::presentation::Camera;
 use worldrunner_world_simulation::{
@@ -412,79 +412,103 @@ fn a_list_of_an_earlier_frame_cannot_be_drawn() {
 }
 
 #[test]
-fn both_kinds_and_the_draw_survive_the_wire() {
-    let material = material(&mut world());
-    let records = [
-        OffscreenWork::CreateRendererList {
-            id: 5,
-            desc: draw(2),
-        },
-        OffscreenWork::CreateRendererList {
-            id: u64::MAX,
-            desc: with_draw(|desc| {
-                if let RendererListDesc::Draw {
-                    override_material,
-                    override_pass,
-                    ..
-                } = desc
-                {
-                    *override_material = Some(material);
-                    *override_pass = 3;
-                }
-            }),
-        },
-        OffscreenWork::CreateRendererList {
-            id: 6,
-            desc: shadow(2),
-        },
-        OffscreenWork::CreateRendererList {
-            id: 7,
-            desc: RendererListDesc::Shadow {
-                cull: 1,
-                light_index: 0,
-                planes: Vec::new(),
-                sphere: [-0.0, f32::MIN_POSITIVE, 1.0e30, 2.0],
-                objects_filter: 0,
-                projection: 0,
-                use_rendering_layer_mask_test: false,
-            },
-        },
-        OffscreenWork::DrawRendererList { list: 6 },
-    ];
-    for record in records {
-        let bytes = encode_work(&record).unwrap();
-        assert_eq!(decode_work(&bytes).unwrap(), record);
-        let mut longer = bytes.clone();
-        longer.push(0);
-        assert_eq!(decode_work(&longer), Err(WireError::TrailingBytes));
-        for cut in 0..bytes.len() {
-            assert!(decode_work(&bytes[..cut]).is_err());
+fn a_take_keeps_list_descriptions_and_draws_in_order() {
+    let mut world = world();
+    let material = material(&mut world);
+    cull(&mut world, 1);
+    let direct = draw(1);
+    let overlaid = with_draw(|desc| {
+        if let RendererListDesc::Draw {
+            override_material,
+            override_pass,
+            ..
+        } = desc
+        {
+            *override_material = Some(material);
+            *override_pass = 3;
         }
+    });
+    let shadow = RendererListDesc::Shadow {
+        cull: 1,
+        light_index: 0,
+        planes: Vec::new(),
+        sphere: [-0.0, f32::MIN_POSITIVE, 1.0e30, 2.0],
+        objects_filter: 0,
+        projection: 0,
+        use_rendering_layer_mask_test: false,
+    };
+    let mut expected = Vec::new();
+    for desc in [direct, overlaid, shadow] {
+        let id = world.create_renderer_list(desc.clone()).unwrap();
+        expected.push(OffscreenWork::CreateRendererList { id, desc });
+        let draw = OffscreenWork::DrawRendererList { list: id };
+        world.record_offscreen(draw.clone()).unwrap();
+        expected.push(draw);
     }
+    let taken = GraphicsSnapshot::take(&mut world).unwrap();
+    assert_eq!(taken.work[1..], expected);
+    let OffscreenWork::CreateRendererList {
+        desc: RendererListDesc::Shadow { sphere, .. },
+        ..
+    } = &taken.work[5]
+    else {
+        panic!("expected a shadow list");
+    };
+    assert_eq!(
+        sphere.map(f32::to_bits),
+        [-0.0_f32, f32::MIN_POSITIVE, 1.0e30, 2.0].map(f32::to_bits)
+    );
 }
 
 #[test]
-fn the_wire_refuses_lists_over_the_limits() {
-    let too_many_tags = OffscreenWork::CreateRendererList {
-        id: 1,
-        desc: set_tags((0..17).map(|n| format!("t{n}")).collect()),
+fn a_take_keeps_global_commands_and_batches_in_renderer_list_order() {
+    let mut world = world();
+    cull(&mut world, 1);
+    let material = material(&mut world);
+    let buffer = world.create_compute_buffer(4, 4, 0).unwrap();
+    let first = OffscreenWork::SetGlobalKeyword {
+        name: "ORDER_A".into(),
+        enabled: true,
     };
-    assert!(encode_work(&too_many_tags).is_err());
-    let too_many_planes = OffscreenWork::CreateRendererList {
-        id: 1,
-        desc: with_shadow(|desc| {
-            if let RendererListDesc::Shadow { planes, .. } = desc {
-                *planes = vec![[0.0; 4]; 11];
-            }
-        }),
+    world.record_offscreen(first.clone()).unwrap();
+    let desc = draw(1);
+    let list = world.create_renderer_list(desc.clone()).unwrap();
+    let batch = OffscreenWork::DrawMeshBatch {
+        mesh: (1 << 41) + 9,
+        material,
+        submesh: 2,
+        pass: -1,
+        batch: DrawBatch {
+            buffer,
+            offset: 0,
+            size: 16,
+            metadata: vec![("_Color".into(), 0x1234)],
+            visible: vec![2, 0],
+            pass_tags: vec!["UniversalForward".into()],
+            layer: 4,
+            list,
+            split_visibility_mask: 3,
+            flags: 7,
+        },
     };
-    assert!(encode_work(&too_many_planes).is_err());
-    // A variant tag of the list record that no encoder writes is refused.
-    let mut bytes = encode_work(&OffscreenWork::CreateRendererList {
-        id: 1,
-        desc: shadow(1),
-    })
-    .unwrap();
-    bytes[9] = 9;
-    assert!(matches!(decode_work(&bytes), Err(WireError::UnknownTag(9))));
+    let draw = OffscreenWork::DrawRendererList { list };
+    let closing_keyword = OffscreenWork::SetGlobalKeyword {
+        name: "ORDER_B".into(),
+        enabled: false,
+    };
+    for record in [&batch, &draw, &closing_keyword] {
+        world.record_offscreen(record.clone()).unwrap();
+    }
+    let taken = GraphicsSnapshot::take(&mut world).unwrap();
+    assert_eq!(
+        taken.work[1..],
+        [
+            first,
+            OffscreenWork::CreateRendererList { id: list, desc },
+            batch,
+            draw,
+            closing_keyword
+        ]
+    );
+    assert_eq!(taken.compute_buffers[&buffer].contents.len(), 16);
 }

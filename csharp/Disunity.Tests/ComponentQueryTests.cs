@@ -49,7 +49,7 @@ internal static class ComponentQueryTests
         Expect.That(ReferenceEquals(owner.GetComponentInChildren<OtherMarker>(true), other), "children query includes root");
         Expect.That(ReferenceEquals(child.GetComponentInParent<BaseMarker>(true), derived), "parent query includes ancestors");
         owner.SetActive(false);
-        Expect.That(owner.GetComponentsInChildren<OtherMarker>().Length == 0, "children excludes inactive root by default");
+        Expect.That(owner.GetComponentsInChildren<OtherMarker>().Length == 1, "children counts the inactive caller's own components by default");
         Expect.That(owner.GetComponentsInChildren<OtherMarker>(true).Length == 1, "children includes inactive root when requested");
         Expect.That(child.GetComponentInParent<BaseMarker>() is null, "parents excludes inactive ancestor by default");
         Expect.That(ReferenceEquals(child.GetComponentInParent<BaseMarker>(true), derived), "parents includes inactive ancestor when requested");

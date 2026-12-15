@@ -244,15 +244,12 @@ Play and synchronous GPU flushes read this typed value directly.
 Frames and synchronous flushes with offscreen work share the retained environment section.
 An environment write or destruction of a render texture named by the reflection replaces that section for subsequent takes.
 Earlier snapshots keep their environment, and subsequent snapshots mark a destroyed reflection texture as unsent.
-`GraphicsSnapshot::take_revisioned` freezes section revisions for the public delta channel, including presentation materials and the texture roster.
-`encode_take` omits unchanged payloads, and `SnapshotCache` applies deltas transactionally while sharing unchanged sections with readers.
-A base-zero delta replaces the cache; a nonzero base must be the last applied take. The serial-zero ABI request still returns the full packed encoding.
-`snapshot_wire::check_renderer_sets` validates renderer indices and record mappings for both typed takes and decoded observations.
+`graphics::check_renderer_sets` validates renderer indices and record mappings in a typed snapshot.
 In debug tests, enable `verify-graphics-snapshot` to compare each take against a fresh reconstruction of the same drained frame.
 A renderer in a set whose object or components are gone by then is left out.
 A renderer that is drawable when the snapshot is taken but was not when a record was made is in no set, so no record draws it.
 The world makes a set for every cull and for every camera render whose camera it can read; a record with none draws nothing.
-`snapshot_wire::decode` and `check_renderer_sets` refuse a set that names a renderer past the end of `renderers` with `WireError::RendererOutOfRange`. No encoder writes such a snapshot, so the wire version is unchanged.
+Validation rejects references to unlisted renderers or sets, and mappings whose record is not a camera render or cull.
 
 The limits: a renderer's pose, materials and property block are read when the snapshot is taken, not when the record is made, and the camera's mask and settings are read then too, except that the mask at the call decides the set's layers.
 A script that edits a renderer's material between two camera renders of one frame sees the later value in both.
@@ -283,6 +280,8 @@ its default layout. It consumes `World::changes_since` for hierarchy, activity,
 enabled, rectangle, transform and render changes, mapping changed objects to the
 affected canvas partitions. Text, canvas renderer/group, and referenced material or
 shader edits publish render changes. A history gap triggers a full rebuild.
+In a warm partition, in-place text and canvas renderer edits and referenced material or shader edits can refresh just the owner's rows and local clip, including on canvas and canvas group hosts.
+Canvas and group input changes still invalidate shared inputs for affected descendants; unclassified render edits on these hosts still refresh the partition.
 Unchanged warm frames reuse the snapshot. Detached UI and legacy graphics share extracted rows;
 legacy projection and glyph texture numbering still belong to each frame. Callers
 supplying `UiLayoutRules`, and graphics drawn through an authored camera, keep
@@ -292,7 +291,16 @@ their own layout paths.
 
 `presentation::mesh_objects::extract_mesh_objects` and `presentation::frame::extract_frame` share a mesh cache owned by the world.
 The returned meshes are in renderer component slot order, including when a renderer reuses a retired slot.
+`PresentationFrame::mesh_objects` holds an `Arc<MeshObject>` for each visible renderer.
+Frames share unchanged entries, including material slots and property blocks. Refreshing a renderer replaces its entry without changing any frame a caller still holds.
+`extract_mesh_objects` returns owned `MeshObject` values.
 The cache consumes committed presentation changes, expanding transform, hierarchy, activity and rectangle changes to descendants and refreshing skins whose root bone moved or retired.
 Changing the effective screen camera mask or the colour, main texture, or liveness of a material rebuilds the mesh list, as does a cursor older than the change history.
 Extraction during staging or while physics interpolation poses exist reads fresh entries without advancing the committed cache.
 The `verify-mesh-extraction` feature compares the cached entries with a fresh traversal in debug test builds.
+
+## Light presentation extraction
+
+`presentation::light_views::extract_lights` visits the component store's 3D light index in slot order.
+It skips unpublished owners, disabled lights and inactive hierarchies. It reads current light settings and presented transforms on each extraction, including interpolated poses.
+The 2D global light index is separate.

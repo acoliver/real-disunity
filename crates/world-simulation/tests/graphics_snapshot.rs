@@ -1,7 +1,6 @@
 //! What the graphics snapshot copies out of a world.
 
 use glam::{Quat, Vec3};
-use worldrunner_world_simulation::graphics::snapshot_wire::{decode, encode};
 use worldrunner_world_simulation::graphics::{
     ComputeKernel, MaterialEdit, OffscreenWork, PropertyValue, RendererMesh, ShaderSource,
     TargetRef, TextureRef, WorldComputeShader,
@@ -53,7 +52,6 @@ fn a_frame_with_no_work_still_lists_every_live_render_texture() {
         idle.render_textures[&kept],
         *world.render_texture(kept).unwrap()
     );
-    assert_eq!(decode(&encode(&idle).unwrap()).unwrap(), idle);
 }
 
 #[test]
@@ -407,17 +405,6 @@ fn a_frame_without_camera_work_copies_no_lights() {
 }
 
 #[test]
-fn lights_round_trip_through_the_byte_encoding_exactly() {
-    let mut world = rendering_world();
-    for kind in [LightKind::Directional, LightKind::Tube, LightKind::Spot] {
-        light(&mut world, true, settings(kind), Vec3::new(0.5, -0.0, 9.0));
-    }
-    let taken = snapshot(&mut world);
-    assert_eq!(taken.lights.len(), 3);
-    assert_eq!(decode(&encode(&taken).unwrap()).unwrap(), taken);
-}
-
-#[test]
 fn a_frame_with_no_work_copies_the_materials_it_is_asked_to_include() {
     let mut world = world();
     let shader = shader(&mut world, "Game/Panel");
@@ -434,7 +421,6 @@ fn a_frame_with_no_work_copies_the_materials_it_is_asked_to_include() {
         idle.global.is_some(),
         "the draws that read the material start from the world's globals"
     );
-    assert_eq!(decode(&encode(&idle).unwrap()).unwrap(), idle);
 }
 
 #[test]

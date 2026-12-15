@@ -50,10 +50,11 @@ pub(super) fn assert_export_from_base(host: &mut DisunityHost, root: &Path) {
         !idle_was_full,
         "idle managed Update observed pointer input without changing presentation; expected Same, got Full"
     );
-    assert_prepared_ui_keeps_base(host, root);
     assert_prepared_meshes_keep_base(host, root);
     assert_base_scope(host, &fixture);
+    // Profiling stays enabled on this thread. Check the unprofiled case first.
     assert_prepare_profile(host, &fixture);
+    assert_prepared_ui_keeps_base(host, root);
 }
 
 /// The split export and the native profile of a prepare: nothing is recorded until the update is
@@ -163,6 +164,7 @@ fn assert_prepared_ui_keeps_base(host: &mut DisunityHost, root: &Path) {
     let size = [64, 64];
     host.run_slice(&root.join("csharp/PortableFixture/retained-ui.fixture"))
         .unwrap();
+    host.profile_graphics_update(1).unwrap();
     let PresentationExport::Full(prepared) = host
         .export_presentation_from_base(size, FIRST_GLYPH, None)
         .unwrap()
@@ -170,10 +172,13 @@ fn assert_prepared_ui_keeps_base(host: &mut DisunityHost, root: &Path) {
         panic!("the first UI export needs a full frame");
     };
 
+    // The front overlay, underlay and world-space canvas are separate roots.
+    assert_ui_counts(host, [0, 3, 0]);
     let ui = host.ui_presentation().unwrap();
     assert_eq!(ui.draws.len(), 7);
     assert_eq!(ui.coverage.len(), 1);
 
+    host.profile_graphics_update(2).unwrap();
     let PresentationExport::Same(same) = host
         .export_presentation_from_base(size, FIRST_GLYPH, Some(&prepared))
         .unwrap()
@@ -181,7 +186,27 @@ fn assert_prepared_ui_keeps_base(host: &mut DisunityHost, root: &Path) {
         panic!("reading prepared UI and glyph coverage keeps the applied base current");
     };
     assert!(Arc::ptr_eq(same.plan(), prepared.plan()));
+    assert_ui_counts(host, [0; 3]);
     host.unload_slice().unwrap();
+}
+
+fn assert_ui_counts(host: &DisunityHost, expected: [u64; 3]) {
+    let profile = host
+        .presentation_prepare_profile()
+        .unwrap()
+        .unwrap()
+        .to_string();
+    for (key, count) in ["ui_leaf_patches", "ui_whole_refreshes", "ui_fallbacks"]
+        .into_iter()
+        .zip(expected)
+    {
+        let values: Vec<_> = profile
+            .split_whitespace()
+            .filter_map(|field| field.split_once('='))
+            .filter_map(|(name, value)| (name == key).then_some(value))
+            .collect();
+        assert_eq!(values, [count.to_string()], "{key} in {profile}");
+    }
 }
 
 fn assert_prepared_meshes_keep_base(host: &mut DisunityHost, root: &Path) {
@@ -237,4 +262,50 @@ fn full(host: &mut DisunityHost, base: Option<&PresentationBase>) -> Presentatio
         panic!("an absent, displaced, or wrong-world base needs a full export");
     };
     prepared
+}
+
+pub(super) fn assert_ui_samples_the_drawn_render_target(host: &mut DisunityHost, root: &Path) {
+    use worldrunner_world_simulation::graphics::{OffscreenWork, TargetRef};
+    use worldrunner_world_simulation::ui::UiTexture;
+
+    host.run_slice(&root.join("csharp/PortableFixture/ui-target-draw.fixture"))
+        .unwrap();
+    for _ in 0..2 {
+        host.export_presentation([64, 64], 8).unwrap();
+        let frame = host.graphics_snapshot().unwrap();
+        let [
+            OffscreenWork::SetRenderTarget { color, mip: 0, .. },
+            OffscreenWork::ClearRenderTarget {
+                color: true,
+                depth: true,
+                value,
+                ..
+            },
+        ] = frame.work.as_slice()
+        else {
+            panic!("expected a target bind and clear: {:?}", frame.work);
+        };
+        let [TargetRef::Render(target)] = color.as_slice() else {
+            panic!("expected one render texture: {color:?}");
+        };
+        assert_eq!(*value, [1., 1., 0., 1.]);
+        let texture = &frame.render_textures[target];
+        assert_eq!((texture.width, texture.height), (8, 8));
+        let ui = host.ui_presentation().unwrap();
+        assert_eq!(ui.draws.len(), 1);
+        assert_eq!(ui.draws[0].texture, Some(UiTexture::Target(*target)));
+        let mut corners = ui.draws[0]
+            .corners
+            .map(|[x, y, _]| [x.to_bits(), y.to_bits()]);
+        corners.sort_unstable();
+        assert_eq!(
+            corners,
+            [[16_f32, 16_f32], [16., 48.], [48., 16.], [48., 48.]]
+                .map(|corner| corner.map(f32::to_bits))
+        );
+        assert!(host.graphics_snapshot().unwrap().work.is_empty());
+        host.advance(1, 100).unwrap();
+    }
+    assert!(host.graphics_snapshot().unwrap().work.is_empty());
+    host.unload_slice().unwrap();
 }

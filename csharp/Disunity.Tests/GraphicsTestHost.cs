@@ -59,11 +59,14 @@ internal static unsafe class GraphicsTestHost
     }
 
     [UnmanagedCallersOnly]
-    internal static int Run(delegate* unmanaged[Cdecl]<ulong, uint, nint, delegate* unmanaged[Cdecl]<nint, uint, void*, int>, int> take, nint selector, nint artifacts)
+    internal static int Run(delegate* unmanaged[Cdecl]<ulong, uint, nint, delegate* unmanaged[Cdecl]<nint, uint, void*, int>, int> take,
+        delegate* unmanaged[Cdecl]<nint, nint, ulong, ulong, int> checkpoint, nint context, nint selector, nint artifacts)
     {
         try
         {
             GraphicsProbe.TakeFromHost = take;
+            GraphicsSnapshotFixture.Checkpoint = checkpoint;
+            GraphicsSnapshotFixture.Context = context;
             NativeArtifactDirectory = Marshal.PtrToStringUTF8(artifacts);
             AssemblyLoadContext.Default.Resolving += ResolveHostedAssembly;
             var image = Environment.ProcessPath ?? throw new InvalidOperationException("missing test executable path");
@@ -87,6 +90,8 @@ internal static unsafe class GraphicsTestHost
             AssemblyLoadContext.Default.Resolving -= ResolveHostedAssembly;
             NativeArtifactDirectory = null;
             GraphicsProbe.TakeFromHost = null;
+            GraphicsSnapshotFixture.Checkpoint = null;
+            GraphicsSnapshotFixture.Context = 0;
         }
     }
 

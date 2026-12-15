@@ -1,4 +1,7 @@
 mod admitted;
+pub(crate) use admitted::Checks;
+#[path = "chain_contours.rs"]
+mod contours;
 mod entries;
 pub use entries::encode_program_segment;
 mod frozen;
@@ -10,8 +13,9 @@ use crate::{FrameConfig, FrameTargets, PostError};
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 
 #[derive(Clone, Copy)]
-pub(crate) struct FeaturePreparation<'a, 'frame> {
-    pub plan: &'a crate::FramePlan<'frame>,
+pub(crate) struct FeaturePreparation<'a> {
+    pub views: &'a [crate::AttachmentView],
+    pub passes: &'a [crate::PassDeclaration],
     pub raster: &'a crate::contracts::StockRaster,
     pub declarations: &'a [crate::FeatureDeclaration],
 }
@@ -101,6 +105,20 @@ pub trait StageFactory {
         self.build(device, targets, persistent)
     }
 
+    /// Builds the same schedule with a display-space contour between grading and display filters.
+    fn build_contours(
+        &self,
+        _device: &wgpu::Device,
+        _targets: &FrameTargets,
+        _persistent: &Resources,
+        _slot: usize,
+        _contour: &crate::ContourComposite,
+    ) -> Result<StageSet, PostError> {
+        Err(PostError::UnsupportedProfile(
+            "factory has no contour insertion point",
+        ))
+    }
+
     fn build(
         &self,
         device: &wgpu::Device,
@@ -130,6 +148,7 @@ pub struct PostChain<F> {
     persistent: Resources,
     factory: F,
     configured: Vec<StageSet>,
+    contours: [Option<crate::ContourComposite>; 3],
     features: Vec<crate::frame::RegisteredFeature>,
     upload_slots: [Vec<wgpu::Buffer>; 3],
     capture_resources: Option<crate::contracts::ResourceRegistry>,
@@ -189,6 +208,7 @@ impl<F: StageFactory> PostChain<F> {
             persistent,
             factory,
             configured,
+            contours: Default::default(),
             features: Vec::new(),
             capture_resources: None,
             admitted: admitted::AdmittedPlans::default(),
@@ -300,6 +320,7 @@ impl<F: StageFactory> PostChain<F> {
         self.admitted.clear();
         self.targets = targets;
         self.configured = configured;
+        self.contours = Default::default();
         Ok(())
     }
 
@@ -429,6 +450,7 @@ impl<F: StageFactory> PostChain<F> {
         self.geometry_prefix = None;
         self.factory = factory;
         self.configured = configured;
+        self.contours = Default::default();
         Ok(())
     }
 }
@@ -491,11 +513,12 @@ impl<F: StageFactory> PostChain<F> {
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         borrowed: &mut [crate::BorrowedFeature<'_>],
-        preparation: crate::chain::FeaturePreparation<'_, '_>,
+        preparation: crate::chain::FeaturePreparation<'_>,
         completed: &[crate::PassEntry],
     ) -> Result<crate::frame::ComputeStaging, crate::FrameError> {
         let crate::chain::FeaturePreparation {
-            plan,
+            views,
+            passes,
             raster,
             declarations,
         } = preparation;
@@ -522,7 +545,7 @@ impl<F: StageFactory> PostChain<F> {
             }
         }
         let mut context = crate::PrepareContext::new(device, encoder)?;
-        context.open_preparation_of(plan, completed, raster);
+        context.open_preparation_of(views, passes, completed, raster);
         context.open_compute_passes(declarations);
         for feature in borrowed.iter_mut() {
             feature.prepared.prepare(&mut context)?;
@@ -561,17 +584,19 @@ impl<F: StageFactory> PostChain<F> {
         borrowed: &mut [crate::BorrowedFeature<'_>],
     ) -> Result<(), crate::FrameError> {
         self.geometry_prefix = None;
-        if matches!(plan.entries, crate::FrameEntries::Mixed { .. }) {
+        let crate::FrameEntries::Declared(passes) = plan.entries else {
             return Err(crate::FrameError::UnsupportedEffect(
                 "native work in a geometry prefix",
             ));
-        }
+        };
         let parked = self.park_non_prefix_features();
         let result = self.encode_geometry(device, encoder, plan, borrowed);
         self.restore_parked_features(parked);
         if result.is_ok() {
             let frame = worldrunner_render_gpu::submission::Publications::for_encoder(encoder)?;
-            self.geometry_prefix = Some(geometry_prefix::GeometryPrefix::new(frame, plan));
+            self.geometry_prefix = Some(geometry_prefix::GeometryPrefix::new(
+                frame, passes, plan.views,
+            ));
         }
         result
     }

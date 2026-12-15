@@ -1,8 +1,5 @@
-//! The work a scriptable render context records: culling results, validation, call order and the
-//! bytes that carry it.
-use worldrunner_world_simulation::graphics::snapshot_wire::{
-    WIRE_VERSION, WireError, decode, decode_work, encode, encode_work,
-};
+//! The work a scriptable render context records: culling results, validation, call order and
+//! typed snapshot data.
 use worldrunner_world_simulation::graphics::{
     GraphicsError, GraphicsSnapshot, MAX_CULL_PLANES, OffscreenWork, RenderTextureId, TargetRef,
     WorldRenderTexture, WorldSampler,
@@ -190,16 +187,13 @@ fn snapshot_of(records: &[OffscreenWork], world: &mut World) -> GraphicsSnapshot
 }
 
 #[test]
-fn the_wire_version_is_thirty_one_and_every_context_record_round_trips() {
-    assert_eq!(WIRE_VERSION, 31);
+fn every_context_record_is_taken_in_call_order() {
     let mut world = world();
     let camera = camera(&mut world);
     let id = texture(&mut world);
     let records = every_context_record(camera, id);
     let snapshot = snapshot_of(&records, &mut world);
     assert_eq!(snapshot.work, records);
-    let back = decode(&encode(&snapshot).unwrap()).unwrap();
-    assert_eq!(back, snapshot);
 }
 
 #[test]
@@ -208,49 +202,19 @@ fn a_culling_result_keeps_the_bits_of_its_planes() {
     let camera = camera(&mut world);
     let odd = vec![[-0.0, 1.0e-38, 0.1, 123_456.79]];
     let record = cull(u64::MAX, camera, odd.clone());
-    let bytes = encode_work(&record).unwrap();
+    let snapshot = snapshot_of(&[record], &mut world);
     let OffscreenWork::Cull {
         id,
         planes,
         culling_mask,
         options,
         ..
-    } = decode_work(&bytes).unwrap()
+    } = &snapshot.work[0]
     else {
         panic!("expected a culling result");
     };
-    assert_eq!((id, culling_mask, options), (u64::MAX, 0x8000_0101, 5));
+    assert_eq!((*id, *culling_mask, *options), (u64::MAX, 0x8000_0101, 5));
     assert_eq!(planes[0].map(f32::to_bits), odd[0].map(f32::to_bits));
-}
-
-#[test]
-fn one_context_record_round_trips_without_a_snapshot_around_it() {
-    let mut world = world();
-    let camera = camera(&mut world);
-    let id = texture(&mut world);
-    for record in every_context_record(camera, id) {
-        let bytes = encode_work(&record).unwrap();
-        assert_eq!(decode_work(&bytes).unwrap(), record);
-        assert_eq!(
-            decode_work(&bytes[..bytes.len() - 1]),
-            Err(WireError::Truncated)
-        );
-        let mut longer = bytes;
-        longer.push(0);
-        assert_eq!(decode_work(&longer), Err(WireError::TrailingBytes));
-    }
-}
-
-#[test]
-fn a_plane_count_over_the_limit_is_refused_when_decoding() {
-    let mut world = world();
-    let camera = camera(&mut world);
-    let bytes = encode_work(&cull(1, camera, planes(1))).unwrap();
-    // The count of planes is the u32 that precedes the plane floats and the options.
-    let count_at = bytes.len() - 4 - 16 - 4;
-    let mut huge = bytes;
-    huge[count_at..count_at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
-    assert_eq!(decode_work(&huge), Err(WireError::TooLong));
 }
 
 #[test]
@@ -336,10 +300,10 @@ fn camera_setup_keeps_the_bits_of_its_matrices() {
         buffers: None,
         bind_targets: true,
     };
-    let back = decode_work(&encode_work(&record).unwrap()).unwrap();
+    let snapshot = snapshot_of(&[record], &mut world);
     let OffscreenWork::SetupCamera {
         view, projection, ..
-    } = back
+    } = &snapshot.work[0]
     else {
         panic!("expected a camera setup");
     };

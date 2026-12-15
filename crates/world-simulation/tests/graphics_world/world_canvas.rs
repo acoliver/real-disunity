@@ -1,5 +1,5 @@
+use super::MESH;
 use super::graphics_world::{camera, material, object, renderer, shader, snapshot, world};
-use super::{MESH, decode, encode};
 use glam::{Mat4, Quat, Vec2, Vec3};
 use std::sync::Arc;
 use worldrunner_world_simulation::graphics::{
@@ -283,26 +283,23 @@ fn assert_view(frame: &GraphicsSnapshot, draw: ComponentHandle, mat: MaterialId)
         view.property_block.as_ref().unwrap().vector("_ClipRect"),
         Some([2., -1., 4., 1.])
     );
-    assert_eq!(decode(&encode(frame).unwrap()).unwrap(), *frame);
 
-    for snapshot in [frame.clone(), decode(&encode(frame).unwrap()).unwrap()] {
-        let RendererMesh::Generated {
-            component,
-            geometry: data,
-            tint,
-            ..
-        } = &snapshot.renderers[1].mesh
-        else {
-            panic!("expected a canvas leaf")
-        };
-        assert_eq!(*component, draw);
-        assert_eq!(
-            tint.map(f32::to_bits),
-            [0.5_f32, 1., 1., 0.25].map(f32::to_bits)
-        );
-        assert_eq!(data.vertices(), geometry(9.).vertices());
-        assert_eq!(data.indices(), [2, 1, 0]);
-    }
+    let RendererMesh::Generated {
+        component,
+        geometry: data,
+        tint,
+        ..
+    } = &frame.renderers[1].mesh
+    else {
+        panic!("expected a canvas leaf")
+    };
+    assert_eq!(*component, draw);
+    assert_eq!(
+        tint.map(f32::to_bits),
+        [0.5_f32, 1., 1., 0.25].map(f32::to_bits)
+    );
+    assert_eq!(data.vertices(), geometry(9.).vertices());
+    assert_eq!(data.indices(), [2, 1, 0]);
 }
 
 #[test]
@@ -317,7 +314,6 @@ fn unsupported_relative_clip_skips_only_its_leaf() {
     assert_eq!(recorded(&frame, 0), [0]);
     assert_eq!(recorded(&frame, 1), [0]);
     assert_eq!(frame.canvas_unsupported_clips, 1);
-    assert_eq!(decode(&encode(&frame).unwrap()).unwrap(), frame);
 }
 
 fn change_membership(
@@ -465,19 +461,18 @@ fn world_canvas_tints_are_clamped_for_hostile_authoring_and_the_renderer_keeps_i
         .unwrap();
     cull(&mut world, 1, MASK);
     let frame = snapshot(&mut world);
-    for snapshot in [frame.clone(), decode(&encode(&frame).unwrap()).unwrap()] {
-        let tint = snapshot
-            .renderers
-            .iter()
-            .find_map(|view| match &view.mesh {
-                RendererMesh::Generated {
-                    component, tint, ..
-                } if *component == scene.draw => Some(*tint),
-                _ => None,
-            })
-            .expect("the world leaf is drawn");
-        assert_eq!(tint.map(f32::to_bits), [0., 0., 3., 0.5].map(f32::to_bits));
-    }
+    let tint = frame
+        .renderers
+        .iter()
+        .find_map(|view| match &view.mesh {
+            RendererMesh::Generated {
+                component, tint, ..
+            } if *component == scene.draw => Some(*tint),
+            _ => None,
+        })
+        .expect("the world leaf is drawn");
+    assert_eq!(tint.map(f32::to_bits), [0., 0., 3., 0.5].map(f32::to_bits));
+
     let ComponentDesc::CanvasRenderer(kept) = world.component(scene.draw).unwrap().desc.clone()
     else {
         panic!("expected a canvas renderer")

@@ -124,3 +124,90 @@ fn bodies_without_interpolation_still_reuse_the_frame_after_an_advance_without_a
     assert_eq!(status, 1);
     assert_eq!(reused, fresh);
 }
+
+fn moving_ui_fixture() -> (u64, u64) {
+    let world = ui_reuse_tests::fixture();
+    let sprite = ui_reuse_tests::sprite_handle(world);
+    let mut store = crate::lock_store();
+    let id = store.allocate_handle().unwrap();
+    let session = store.session_mut(world).unwrap();
+    let owner = session.native.component(sprite).unwrap().object;
+    let handle = session
+        .native
+        .add_component(
+            owner,
+            ComponentDesc::Body2d(Body2d {
+                velocity: Vec2::new(10., 0.),
+                gravity_scale: 0.,
+                interpolation: Interpolation::Interpolate,
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    session.dispatch.components.insert(id, handle);
+    (world, id)
+}
+
+fn end_interpolation(world: u64, body: u64) {
+    use crate::physics::{
+        DisunityBody2d, disunity_body_interpolation_write, disunity_body_read, disunity_body_write,
+    };
+    let mut settings = DisunityBody2d::default();
+    assert_eq!(
+        unsafe { disunity_body_read(world, body, &mut settings) }.code,
+        0
+    );
+    assert_eq!(disunity_body_interpolation_write(world, body, 0).code, 0);
+    settings.enabled = 0;
+    assert_eq!(
+        unsafe { disunity_body_write(world, body, &settings) }.code,
+        0
+    );
+    advance(world, 1, 50);
+}
+
+fn check_settled_frame(edit_ui: bool) {
+    use super::ui_reuse_tests::{
+        base_request, full_extractions, native_session, prepare_from_base, read_rows, set_text,
+    };
+    let (world, body) = moving_ui_fixture();
+    advance(world, 3, 100);
+    let mut request = base_request();
+    prepare_from_base(world, &mut request);
+    let blended = corners(world);
+    let cursor = native_session(world, |w| {
+        assert!(w.presentation_interpolates());
+        w.feed_cursor()
+    });
+    end_interpolation(world, body);
+    native_session(world, |w| {
+        assert!(!w.presentation_interpolates());
+        assert_eq!(w.feed_cursor(), cursor);
+    });
+    if edit_ui {
+        set_text(world, "AB");
+    }
+    let count = full_extractions(world);
+    prepare_from_base(world, &mut request);
+    assert_eq!(full_extractions(world), count + 1);
+    assert_eq!(request.status, if edit_ui { 2 } else { 0 });
+    assert_ne!(corners(world), blended);
+    let settled = read_rows(world);
+    let token = request.token;
+    prepare_from_base(world, &mut request);
+    assert_eq!((request.status, request.token), (1, token));
+    assert_eq!(full_extractions(world), count + 1);
+    prepare_from_base(world, &mut base_request());
+    assert_eq!(read_rows(world), settled);
+    crate::store::destroy_world(&mut crate::lock_store(), world).unwrap();
+}
+
+#[test]
+fn a_blended_frame_cannot_be_reused_after_interpolation_ends() {
+    check_settled_frame(false);
+}
+
+#[test]
+fn a_ui_edit_cannot_keep_a_blended_world_after_interpolation_ends() {
+    check_settled_frame(true);
+}

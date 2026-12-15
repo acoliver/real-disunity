@@ -260,12 +260,9 @@ def _player_environment(binary: Path, libraries: Path, stage: Path, arm: Path, f
     # Only the pinned wall-clock baseline predates the single-image player.
     if fixed and binary.resolve().parent != libraries.resolve():
         raise ValueError("plugin libraries must be beside the candidate player")
-    ffi = libraries / "libworldrunner_disunity_ffi.so"
     audio = libraries / "libworldrunner_silent_wwise.so"
     icd = Path("/usr/share/vulkan/icd.d/lvp_icd.json")
     inputs = [binary, audio, dotnet, icd, stage / "globalgamemanagers", stage / "level0"]
-    if not fixed:
-        inputs.append(ffi)
     for required in inputs:
         if not required.is_file() or not os.access(required, os.R_OK):
             raise FileNotFoundError(f"missing pinned replay input: {required}")
@@ -287,8 +284,6 @@ def _player_environment(binary: Path, libraries: Path, stage: Path, arm: Path, f
         DOTNET_CLI_USE_MSBUILD_SERVER="0", MSBUILDDISABLENODEREUSE="1", UseSharedCompilation="false",
         FIXED_REPLAY_EXPECT_FIXED="1" if fixed else "0", FIXED_REPLAY_DELAY_MS=str(delay),
     )
-    if not fixed:
-        env["DISUNITY_FFI_LIBRARY"] = str(ffi)
     env.update(_offline_restore(sdk_home))
     return env
 

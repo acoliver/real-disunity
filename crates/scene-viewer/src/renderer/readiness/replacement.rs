@@ -14,12 +14,7 @@ impl Streaming {
         viewport: Viewport,
     ) -> Result<(), ViewerError> {
         if let Err(error) = self.try_replacement(context, resident, presentation, host, viewport) {
-            let serial = context.submission().submitted_serial();
-            if let Some(pending) = self.preparing.take() {
-                self.retired.push_back((serial, pending.resident));
-                self.retired_reservations
-                    .push_back((serial, vec![pending.transient]));
-            }
+            self.retire_candidate(context.submission().submitted_serial());
             context
                 .submission()
                 .check_device()

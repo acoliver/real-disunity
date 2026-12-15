@@ -527,7 +527,7 @@ fn ssr_intensity(renderer: &FrameRenderer) -> u32 {
 }
 
 #[test]
-fn contour_id_reservation_is_opt_in_and_counts_three_multisampled_slots() {
+fn contour_reservation_counts_three_slots_of_ids_and_composite_resources() {
     let limits = wgpu::Limits::default();
     for samples in [1, 4] {
         let mut settings = RendererConfiguration::new(
@@ -540,7 +540,9 @@ fn contour_id_reservation_is_opt_in_and_counts_three_multisampled_slots() {
         let disabled = settings.allocations().validate(&limits).unwrap();
         settings.contour_ids = true;
         let enabled = settings.allocations().validate(&limits).unwrap();
-        assert_eq!(enabled - disabled, 32 * 24 * u64::from(samples) * 3);
+        let ids = 32 * 24 * u64::from(samples) * 3;
+        let composite = (32 * 24 * 16 + 96 * 256 + 32 + 32 + 16) * 3;
+        assert_eq!(enabled - disabled, ids + composite);
         settings.contour_ids = false;
         assert_eq!(settings.allocations().validate(&limits).unwrap(), disabled);
     }

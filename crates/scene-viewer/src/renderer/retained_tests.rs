@@ -1,4 +1,5 @@
 mod capture_offscreen;
+pub(crate) mod contour_ids;
 mod generation_boundaries;
 pub(crate) mod offscreen;
 pub(crate) mod resource_budget;

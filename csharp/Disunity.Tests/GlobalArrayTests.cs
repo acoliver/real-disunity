@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Globalization;
 using System.Text;
 using Disunity.Hosting;
@@ -14,7 +13,7 @@ internal static unsafe class GlobalArrayTests
     [ManagedTest("GlobalArrayTests.Run", Library = LibraryUse.Before, TypedGraphics = true, InFullRun = true, Order = 147)]
     public static void Run()
     {
-        DisunityHost.LoadWorld();
+        GraphicsSnapshotFixture.LoadWorld();
         try
         {
             StaticArraysReachTheWorldInElementOrder();
@@ -36,7 +35,7 @@ internal static unsafe class GlobalArrayTests
         }
         finally
         {
-            DisunityHost.UnloadWorld();
+            GraphicsSnapshotFixture.UnloadWorld();
         }
         NativeRefusalLeavesNoManagedCopy();
         Console.WriteLine("PASS: a native refusal of a valid static array (the world's list of that kind is full at 1024 names) throws a capacity error and leaves the stored vectors and matrices and the world as they were");
@@ -71,25 +70,6 @@ internal static unsafe class GlobalArrayTests
         return values;
     }
 
-    private static byte[] Entry(string name, IEnumerable<float[]> elements)
-    {
-        var list = elements.ToArray();
-        using var stream = new MemoryStream();
-        using var writer = new BinaryWriter(stream);
-        var bytes = Encoding.UTF8.GetBytes(name);
-        writer.Write((uint)bytes.Length);
-        writer.Write(bytes);
-        writer.Write((uint)list.Length);
-        foreach (var element in list)
-            foreach (var value in element) writer.Write(value);
-        writer.Flush();
-        return stream.ToArray();
-    }
-
-    internal static byte[] VectorEntry(string name, Vector4[] values) => Entry(name, values.Select(Floats));
-
-    internal static byte[] MatrixEntry(string name, Matrix4x4[] values) => Entry(name, values.Select(Columns));
-
     private static string Element(float[] floats) => "(" + string.Join(" ", floats.Select(f => f.ToString("R", Invariant))) + ")";
 
     private static string VectorLine(string name, Vector4[] values) => $"SetGlobal {name}=vectors [{values.Length}] {string.Join(" ", values.Select(v => Element(Floats(v))))}";
@@ -104,20 +84,6 @@ internal static unsafe class GlobalArrayTests
     /// starts from a state that holds the values; the ordered copies are checked on their own.</summary>
     private static void Settle() => GraphicsProbe.Take();
 
-    /// <summary>The native snapshot of the frame, which also drains the frame's work.</summary>
-    internal static byte[] Snapshot() => PublicGraphicsSnapshotBytes.Snapshot(DisunityHost.WorldHandle);
-
-    internal static int Count(byte[] frame, byte[] needle) => PublicGraphicsSnapshotBytes.Count(frame, "GLOB", needle);
-
-    private static int CountWork(byte[] frame, byte[] needle) => PublicGraphicsSnapshotBytes.Count(frame, "WORK", needle);
-
-    private static bool InWork(byte[] frame, byte[] entry, byte propertyTag)
-    {
-        var work = PublicGraphicsSnapshotBytes.SectionBytes(frame, "WORK");
-        var at = work.AsSpan().IndexOf(entry);
-        return at >= 2 && work[at - 2] == 6 && work[at - 1] == propertyTag;
-    }
-
     private static void StaticArraysReachTheWorldInElementOrder()
     {
         var vectors = Vectors(3, 1f);
@@ -125,20 +91,14 @@ internal static unsafe class GlobalArrayTests
         Shader.SetGlobalVectorArray("_GaVec", vectors);
         Shader.SetGlobalMatrixArray("_GaMat", matrices);
         Trigger();
-        var snapshot = Snapshot();
-        Ensure(CountWork(snapshot, VectorEntry("_GaVec", vectors)) == 1, "the vectors reach the world once, in element order, as ordered work: the replay starts from the state before the write");
-        Ensure(CountWork(snapshot, MatrixEntry("_GaMat", matrices)) == 1, "the matrices reach the world once, column by column, as ordered work");
-        Ensure(InWork(snapshot, VectorEntry("_GaVec", vectors), 5) && InWork(snapshot, MatrixEntry("_GaMat", matrices), 6), "a static setter's value is ordered ahead of the next record");
-        var rowMajor = Entry("_GaMat", matrices.Select(m => Enumerable.Range(0, 16).Select(i => m[i / 4, i % 4]).ToArray()));
-        Ensure(CountWork(snapshot, rowMajor) == 0 && Count(snapshot, rowMajor) == 0, "the transposed order is not what the world holds");
+        CaptureAndCheck("static-arrays");
         Ensure(Shader.GetGlobalVectorArray("_GaVec")!.SequenceEqual(vectors) && Shader.GetGlobalMatrixArray("_GaMat")!.SequenceEqual(matrices), "the arrays read back");
 
         var replacement = Vectors(1, 50f);
         Shader.SetGlobalVectorArray(Shader.PropertyToID("_GaVec"), new List<Vector4>(replacement));
         Settle();
         Trigger();
-        snapshot = Snapshot();
-        Ensure(Count(snapshot, VectorEntry("_GaVec", replacement)) == 1 && Count(snapshot, VectorEntry("_GaVec", vectors)) == 0, "a shorter array replaces the longer one without a tail");
+        CaptureAndCheck("shorter-array");
     }
 
     private static void StaticArraysAreCopiedAndRefusedWithoutChange()
@@ -153,8 +113,7 @@ internal static unsafe class GlobalArrayTests
         Shader.GetGlobalVectorArray("_GaCopyVec")![1] = Vector4.zero;
         Settle();
         Trigger();
-        var snapshot = Snapshot();
-        Ensure(Count(snapshot, VectorEntry("_GaCopyVec", expectedVectors)) == 1 && Count(snapshot, MatrixEntry("_GaCopyMat", expectedMatrices)) == 1, "the world holds the values of the call");
+        CaptureAndCheck("copied-arrays");
         Ensure(Shader.GetGlobalVectorArray("_GaCopyVec")!.SequenceEqual(expectedVectors), "the stored copy is unchanged by the source and by a read");
 
         var bad = new (string What, Action Call, Type Error)[]
@@ -177,9 +136,7 @@ internal static unsafe class GlobalArrayTests
         Shader.SetGlobalMatrixArray(new string('n', 256), Matrices(1, 1f));
         Settle();
         Trigger();
-        var after = Snapshot();
-        Ensure(Count(after, VectorEntry("_GaCopyVec", expectedVectors)) == 1 && Count(after, MatrixEntry("_GaCopyMat", expectedMatrices)) == 1, "every refusal left the world and the stored arrays as they were");
-        Ensure(Count(after, VectorEntry("_GaMax", Vectors(1023, 1f))) == 1, "1023 elements are accepted");
+        CaptureAndCheck("validated-arrays");
     }
 
     private static Matrix4x4 WithElement(float value)
@@ -256,10 +213,7 @@ internal static unsafe class GlobalArrayTests
         Ensure(Shader.GetGlobalVectorArray("_GaCbVecId")!.Length == 1 && Shader.GetGlobalMatrixArray("_GaCbMatId")!.Length == 1, "the last array set under a name is the one held");
         Graphics.ExecuteCommandBuffer(buffer);
         GraphicsProbe.AppendMarker();
-        var snapshot = Snapshot();
-        Ensure(InWork(snapshot, VectorEntry("_GaCbVec", vectors), 5) && InWork(snapshot, MatrixEntry("_GaCbMat", matrices), 6), "the ordered records are work");
-        Ensure(Count(snapshot, VectorEntry("_GaCbVec", vectors)) == 1 && CountWork(snapshot, VectorEntry("_GaCbVec", vectors)) == 1,
-            "the global state and ordered work each hold the array once");
+        CaptureAndCheck("command-arrays");
         buffer.Release();
     }
 
@@ -353,12 +307,7 @@ internal static unsafe class GlobalArrayTests
     private const string CapacityRefusal = "a set of properties holds at most 1024 values of one kind";
 
     /// <summary>A stored vector array and matrix array, by name, that a refusal must leave as they were.</summary>
-    private sealed record Sentinels(string VectorName, Vector4[] VectorValues, string MatrixName, Matrix4x4[] MatrixValues)
-    {
-        public byte[] VectorBytes => VectorEntry(VectorName, VectorValues);
-
-        public byte[] MatrixBytes => MatrixEntry(MatrixName, MatrixValues);
-    }
+    private sealed record Sentinels(string VectorName, Vector4[] VectorValues, string MatrixName, Matrix4x4[] MatrixValues);
 
     private static void StaticArraysRefuseAnUnregisteredId()
     {
@@ -366,9 +315,10 @@ internal static unsafe class GlobalArrayTests
         Shader.SetGlobalVectorArray("_GaUnregVec", vectors);
         Shader.SetGlobalMatrixArray("_GaUnregMat", matrices);
         var held = new Sentinels("_GaUnregVec", vectors, "_GaUnregMat", matrices);
-        var before = NativeArrays(held);
+        CaptureState("unregistered-sentinels");
+        GraphicsSnapshotFixture.Check("remember");
         RefuseUnregisteredId("a loaded world");
-        SentinelsAreUnchanged(held, before, "a loaded world");
+        SentinelsAreUnchanged(held, "a loaded world");
     }
 
     /// <summary>Calls all four static array setters with valid values under an id no name was registered for. Each must throw
@@ -401,18 +351,17 @@ internal static unsafe class GlobalArrayTests
         Ensure(!Shader.Globals.VectorArrays.ContainsKey(UnregisteredId) && !Shader.Globals.MatrixArrays.ContainsKey(UnregisteredId), $"{stage}: the global store holds no entry under a refused id");
     }
 
-    /// <summary>The global vector and matrix arrays of a snapshot: how many names each list holds and the bytes of both lists.</summary>
-    private sealed record ArrayLists(int VectorCount, int MatrixCount, byte[] Bytes);
+    private static void CaptureAndCheck(string checkpoint)
+    {
+        GraphicsSnapshotFixture.Capture();
+        GraphicsSnapshotFixture.Check(checkpoint);
+    }
 
-    private static bool SameLists(ArrayLists expected, ArrayLists actual) =>
-        expected.VectorCount == actual.VectorCount && expected.MatrixCount == actual.MatrixCount && expected.Bytes.SequenceEqual(actual.Bytes);
-
-    /// <summary>The world's global vector and matrix arrays now, read from a snapshot of a frame that has work.</summary>
-    private static ArrayLists NativeArrays(Sentinels held)
+    private static void CaptureState(string checkpoint)
     {
         Settle();
         Trigger();
-        return GlobalArrayLists(Snapshot(), held.VectorBytes, held.MatrixBytes);
+        CaptureAndCheck(checkpoint);
     }
 
     private static void SentinelsAreStored(Sentinels held, string when)
@@ -422,77 +371,10 @@ internal static unsafe class GlobalArrayTests
     }
 
     /// <summary>The stored sentinels and the world's global arrays, names and values of both kinds, are what they were.</summary>
-    private static void SentinelsAreUnchanged(Sentinels held, ArrayLists before, string when)
+    private static void SentinelsAreUnchanged(Sentinels held, string when)
     {
         SentinelsAreStored(held, when);
-        Ensure(SameLists(before, NativeArrays(held)), $"{when}: the world's global vector or matrix arrays changed");
-    }
-
-    /// <summary>Finds the one place in the snapshot that reads as the global state's vector array list followed by its matrix
-    /// array list, which are the last two lists of its properties. The lists must hold the anchor entries, which the caller set
-    /// as global arrays, so no other bytes can pass for them.</summary>
-    private static ArrayLists GlobalArrayLists(byte[] snapshot, byte[] vectorAnchor, byte[] matrixAnchor)
-    {
-        ArrayLists? found = null;
-        for (var start = 0; start < snapshot.Length; start++)
-        {
-            if (TryReadLists(snapshot, start, vectorAnchor, matrixAnchor) is not { } lists) continue;
-            Ensure(found is null, $"the snapshot reads as global array lists at two places, one of them at byte {start}");
-            found = lists;
-        }
-        return found ?? throw new InvalidOperationException("the snapshot holds no global array lists with the anchor entries");
-    }
-
-    private static ArrayLists? TryReadLists(byte[] bytes, int start, byte[] vectorAnchor, byte[] matrixAnchor)
-    {
-        var at = start;
-        if (!TryReadList(bytes, ref at, 4, vectorAnchor, out var vectors) || !TryReadList(bytes, ref at, 16, matrixAnchor, out var matrices)) return null;
-        return new ArrayLists(vectors, matrices, bytes[start..at]);
-    }
-
-    /// <summary>Reads a list of named arrays at <paramref name="at"/>: an entry count, then each entry's name length, name,
-    /// element count and floats of <paramref name="width"/> to an element, names strictly ascending by bytes. It succeeds
-    /// only for a well-formed list that holds the anchor entry.</summary>
-    private static bool TryReadList(byte[] bytes, ref int at, int width, byte[] anchor, out int entries)
-    {
-        entries = 0;
-        if (!TryReadInt(bytes, ref at, out var count) || count < 1 || count > MaxNativeNames) return false;
-        var (anchored, previousAt, previousLength) = (false, 0, 0);
-        for (var index = 0; index < count; index++)
-        {
-            var begin = at;
-            if (!TryReadEntry(bytes, ref at, width, out var nameAt, out var nameLength)) return false;
-            var name = new ReadOnlySpan<byte>(bytes, nameAt, nameLength);
-            if (index > 0 && new ReadOnlySpan<byte>(bytes, previousAt, previousLength).SequenceCompareTo(name) >= 0) return false;
-            (previousAt, previousLength) = (nameAt, nameLength);
-            anchored |= new ReadOnlySpan<byte>(bytes, begin, at - begin).SequenceEqual(new ReadOnlySpan<byte>(anchor));
-        }
-        entries = count;
-        return anchored;
-    }
-
-    private static bool TryReadEntry(byte[] bytes, ref int at, int width, out int nameAt, out int nameLength)
-    {
-        (nameAt, nameLength) = (0, 0);
-        if (!TryReadInt(bytes, ref at, out var length) || length < 1 || length > 256 || at + length > bytes.Length) return false;
-        (nameAt, nameLength) = (at, length);
-        at += length;
-        if (!TryReadInt(bytes, ref at, out var elements) || elements < 1 || elements > 1023) return false;
-        var payload = elements * width * 4;
-        if (at + payload > bytes.Length) return false;
-        for (var offset = 0; offset < payload; offset += 4)
-            if (!float.IsFinite(BinaryPrimitives.ReadSingleLittleEndian(bytes.AsSpan(at + offset, 4)))) return false;
-        at += payload;
-        return true;
-    }
-
-    private static bool TryReadInt(byte[] bytes, ref int at, out int value)
-    {
-        value = 0;
-        if (at + 4 > bytes.Length) return false;
-        value = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(at, 4));
-        at += 4;
-        return true;
+        CaptureState("same-arrays");
     }
 
     private static string FillerName(bool matrices, int index) => $"_GaFill{(matrices ? 'M' : 'V')}{index:D4}";
@@ -528,42 +410,39 @@ internal static unsafe class GlobalArrayTests
 
     private static void NativeRefusalLeavesNoManagedCopy()
     {
-        DisunityHost.LoadWorld();
+        GraphicsSnapshotFixture.LoadWorld();
         try
         {
             var (kept, keptMatrices) = (Vectors(2, 21f), Matrices(2, 21f));
             Shader.SetGlobalVectorArray("_GaKeptVec", kept);
             Shader.SetGlobalMatrixArray("_GaKeptMat", keptMatrices);
             var held = new Sentinels("_GaKeptVec", kept, "_GaKeptMat", keptMatrices);
-            var existing = NativeArrays(held);
+            CaptureState("capacity-sentinels");
+            GraphicsSnapshotFixture.Check("remember");
             var (filledVectors, filledMatrices) = (FillNativeArrays(matrices: false), FillNativeArrays(matrices: true));
-            Ensure(existing.VectorCount + filledVectors == MaxNativeNames && existing.MatrixCount + filledMatrices == MaxNativeNames,
-                $"the world's lists are full: {existing.VectorCount} existing + {filledVectors} new vectors and {existing.MatrixCount} existing + {filledMatrices} new matrices, each of {MaxNativeNames}");
-            var full = NativeArrays(held);
-            Ensure(full.VectorCount == MaxNativeNames && full.MatrixCount == MaxNativeNames, $"the snapshot holds {full.VectorCount} vector and {full.MatrixCount} matrix names, each of {MaxNativeNames}");
-            Ensure(full.Bytes.AsSpan().IndexOf(Encoding.UTF8.GetBytes(FillerName(matrices: false, filledVectors))) < 0
-                && full.Bytes.AsSpan().IndexOf(Encoding.UTF8.GetBytes(FillerName(matrices: true, filledMatrices))) < 0,
-                "the name the full list refused is not in the world");
-            RefusedArraysPastTheLimitLeaveTheSentinels(held, full);
+            GraphicsSnapshotFixture.Check("array-counts", (ulong)filledVectors, (ulong)filledMatrices);
+            Settle();
+            Trigger();
+            GraphicsSnapshotFixture.Capture();
+            GraphicsSnapshotFixture.Check("full-arrays", (ulong)filledVectors, (ulong)filledMatrices);
+            GraphicsSnapshotFixture.Check("remember");
+            RefusedArraysPastTheLimitLeaveTheSentinels(held);
             Ensure(Shader.GetGlobalVectorArray("_GaOverVec") == null && Shader.GetGlobalMatrixArray("_GaOverMat") == null, "a refused array is not stored");
             Ensure(Shader.GetGlobalVectorArray("_GaKeptVec")!.SequenceEqual(kept) && Shader.GetGlobalMatrixArray("_GaKeptMat")!.SequenceEqual(keptMatrices), "an earlier vector and matrix array are as they were");
 
-            Settle();
-            Trigger();
-            var snapshot = Snapshot();
-            Ensure(Count(snapshot, Encoding.UTF8.GetBytes("_GaOverVec")) == 0 && Count(snapshot, Encoding.UTF8.GetBytes("_GaOverMat")) == 0, "the world holds neither refused name");
-            Ensure(Count(snapshot, VectorEntry("_GaKeptVec", kept)) == 1 && Count(snapshot, MatrixEntry("_GaKeptMat", keptMatrices)) == 1, "the world still holds the earlier vectors and matrices");
+            CaptureState("same-arrays");
+            GraphicsSnapshotFixture.Check("full-arrays", (ulong)filledVectors, (ulong)filledMatrices);
         }
         finally
         {
-            DisunityHost.UnloadWorld();
+            GraphicsSnapshotFixture.UnloadWorld();
         }
     }
 
     /// <summary>Calls every static array setter with valid values under a new name or id while the world's list of that kind is
     /// full. Each must throw the capacity error, and after each the stored sentinels and the world's global arrays, matrices
     /// included, are what they were.</summary>
-    private static void RefusedArraysPastTheLimitLeaveTheSentinels(Sentinels held, ArrayLists full)
+    private static void RefusedArraysPastTheLimitLeaveTheSentinels(Sentinels held)
     {
         var (vectors, matrices) = (Vectors(3, 31f), Matrices(3, 31f));
         var refused = new (string What, Action Call)[]
@@ -577,7 +456,7 @@ internal static unsafe class GlobalArrayTests
         {
             Throws<DisunityException>(call, $"a {what} past the world's limit", "InvalidArgument", CapacityRefusal);
             Ensure(Shader.GetGlobalVectorArray("_GaOverVec") == null && Shader.GetGlobalMatrixArray("_GaOverMat") == null, $"a refused {what} is not stored");
-            SentinelsAreUnchanged(held, full, $"after a refused {what}");
+            SentinelsAreUnchanged(held, $"after a refused {what}");
         }
     }
 
@@ -589,7 +468,6 @@ internal static unsafe class GlobalArrayTests
         var held = new Sentinels("_GaPreVec", vectors, "_GaPreMat", matrices);
         var material = new Material(Material.SpriteLit);
         material.SetVectorArray("_GaMaterialVec", Vectors(1, 1f));
-        ArrayLists? firstLoad = null;
         for (var load = 0; load < 3; load++)
         {
             if (load > 0)
@@ -597,25 +475,18 @@ internal static unsafe class GlobalArrayTests
                 RefuseUnregisteredId($"before load {load}, with no world loaded");
                 SentinelsAreStored(held, $"before load {load}, after the refusals with no world loaded");
             }
-            DisunityHost.LoadWorld();
+            GraphicsSnapshotFixture.LoadWorld();
             try
             {
-                Settle();
-                Trigger();
-                var snapshot = Snapshot();
-                Ensure(Count(snapshot, VectorEntry("_GaPreVec", vectors)) == 1, $"load {load}: the vectors set before the load are in the global state");
-                Ensure(Count(snapshot, MatrixEntry("_GaPreMat", matrices)) == 1, $"load {load}: the matrices set before the load are in the global state");
-                Ensure(Count(snapshot, VectorEntry("_GaMaterialVec", Vectors(1, 1f))) == 0, $"load {load}: a material's array is not sent");
-                var lists = GlobalArrayLists(snapshot, held.VectorBytes, held.MatrixBytes);
-                firstLoad ??= lists;
-                Ensure(SameLists(firstLoad, lists), $"load {load}: the global arrays are those of the first load, so a refused id sent nothing");
+                CaptureState("reloaded-arrays");
+                GraphicsSnapshotFixture.Check(load == 0 ? "remember" : "same-arrays");
                 NothingIsStoredUnderTheUnregisteredId($"load {load}");
                 RefuseUnregisteredId($"load {load}, with a world loaded");
-                SentinelsAreUnchanged(held, lists, $"load {load}, after the refusals with a world loaded");
+                SentinelsAreUnchanged(held, $"load {load}, after the refusals with a world loaded");
             }
             finally
             {
-                DisunityHost.UnloadWorld();
+                GraphicsSnapshotFixture.UnloadWorld();
             }
         }
     }

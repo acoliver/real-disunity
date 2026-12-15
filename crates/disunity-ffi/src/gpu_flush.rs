@@ -2,11 +2,10 @@
 //! offscreen work, dispatches included, and the managed engine calls the flush when a script
 //! reads a result back.
 //!
-//! The callback runs with no world lock or borrow held. It can call the ABI on the world being
-//! flushed: take the pending work with `take_graphics_snapshot` (or, from managed code reading
-//! bytes, `disunity_graphics_snapshot`), which carries each dispatch with the values it ran with,
-//! and write the results into compute buffers. A flush started from
-//! inside the callback is refused.
+//! The callback runs with no world lock or borrow held. The linked Rust host takes the pending work
+//! with [`crate::graphics_snapshot::take_graphics_snapshot`], which carries each dispatch with the
+//! values it ran with. The host can call the ABI to write the results into compute buffers. A
+//! flush started inside the callback is refused.
 use crate::{DisunityResult, abi::translate_error, lock_store};
 
 /// The host's flush: called with the world and the `user` word it was registered with, it fills

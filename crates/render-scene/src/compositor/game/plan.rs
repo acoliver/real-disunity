@@ -59,7 +59,8 @@ pub enum DepthAccess {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct GamePassSpec {
     pub place: GamePlace,
-    /// Tells apart the game's passes in one place; they run in this order.
+    /// Tells apart the game's passes in one place; they run in this order. Stable IDs let the
+    /// target store reuse recent plans across frames, even when other passes are omitted.
     pub occurrence: u32,
     /// The colour attachments in location order. The first is the pass's colour, the rest its
     /// additional colours.
@@ -218,7 +219,7 @@ impl GameTargets {
     }
 
     /// The planning walk itself, which [`Self::plan_pass`] runs only when its memo holds no plan
-    /// for this exact spec, pass list and target state. It changes nothing: what it returns is
+    /// for this spec, source attachments and target state. It changes nothing: what it returns is
     /// placed in the frame by [`PlannedPass::place`].
     pub(super) fn plan_pass_uncached(
         &self,

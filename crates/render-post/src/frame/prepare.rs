@@ -60,7 +60,7 @@ pub struct PrepareContext<'a> {
     pub(super) staged: Vec<Staged>,
     pub(super) views: Vec<AttachmentView>,
     resource_index: PlanMap<ResourceRef, usize>,
-    pub(super) passes: Vec<PassDeclaration>,
+    pub(super) passes: &'a [PassDeclaration],
     pub(super) completed: Vec<PassEntry>,
     /// Whether features are preparing, the only time prepared commands may be staged.
     pub(super) preparing: bool,
@@ -84,7 +84,7 @@ impl<'a> PrepareContext<'a> {
             staged: Vec::new(),
             views: Vec::new(),
             resource_index: PlanMap::default(),
-            passes: Vec::new(),
+            passes: &[],
             completed: Vec::new(),
             preparing: false,
             prepared_written: Vec::new(),
@@ -115,8 +115,8 @@ impl<'a> PrepareContext<'a> {
         }
         self.resource_index = resource_index;
     }
-    pub(crate) fn set_passes(&mut self, passes: &[PassDeclaration]) {
-        self.passes = passes.to_vec();
+    pub(crate) fn set_passes(&mut self, passes: &'a [PassDeclaration]) {
+        self.passes = passes;
     }
     /// Frame-local checked inputs, available only after full plan validation.
     pub fn resource(&self, resource: ResourceRef) -> Result<&AttachmentView, FrameError> {

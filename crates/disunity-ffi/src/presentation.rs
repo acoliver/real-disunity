@@ -6,7 +6,7 @@ use crate::{
 };
 use crate::{
     presentation_decide::{Decided, Prepare, decide},
-    presentation_profile::{self as profiling, DisunityPrepareProfile, timed_ns},
+    presentation_profile::{self as profiling, PrepareProfile, timed_ns},
 };
 use worldrunner_world_simulation::ComponentDesc;
 #[repr(C)]
@@ -211,7 +211,7 @@ fn extract_prepared(
     width: u32,
     height: u32,
     glyph_floor: u64,
-    mut profile: Option<&mut DisunityPrepareProfile>,
+    mut profile: Option<&mut PrepareProfile>,
 ) -> Result<DisunityPresentation, crate::errors::AbiError> {
     use worldrunner_world_simulation::presentation::frame::{
         FrameTimings, PresentationFrame, extract_frame_timed,
@@ -232,7 +232,7 @@ fn extract_prepared(
     if let Some((profile, timings)) = profile.as_deref_mut().zip(timings) {
         profile.add_extraction(timings);
     }
-    let compose = profile.as_mut().map(|p| &mut p.compose_ns);
+    let compose = profile.as_mut().map(|p| &mut p.record.compose_ns);
     let world_plan = plan.clone();
     timed_ns(compose, || compose_ui(&mut plan, &ui, glyph_floor))?;
     let header = presentation_header(&plan, mesh_objects.len(), [width, height])?;
@@ -272,7 +272,7 @@ fn rebuild_ui(
     width: u32,
     height: u32,
     glyph_floor: u64,
-    mut profile: Option<&mut DisunityPrepareProfile>,
+    mut profile: Option<&mut PrepareProfile>,
 ) -> Result<DisunityPresentation, crate::errors::AbiError> {
     use worldrunner_world_simulation::presentation::frame::{FrameTimings, extract_ui_frame_timed};
     let mut timings = profile.is_some().then(FrameTimings::default);
@@ -282,7 +282,7 @@ fn rebuild_ui(
         profile.add_extraction(timings);
     }
     let mut plan = s.world_plan.clone().ok_or("no prepared frame to reuse")?;
-    let compose = profile.as_mut().map(|p| &mut p.compose_ns);
+    let compose = profile.as_mut().map(|p| &mut p.record.compose_ns);
     timed_ns(compose, || compose_ui(&mut plan, &ui, glyph_floor))?;
     let header = presentation_header(&plan, s.mesh_objects.len(), [width, height])?;
     s.presentation = Some(plan);

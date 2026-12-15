@@ -554,3 +554,6 @@ fn diagnostic_external_keys_stay_unavailable_after_taking_the_terminal_image() {
     assert!(operations.take_terminal_image().is_some());
     assert_eq!(operations.diagnostic_external_keys(), None);
 }
+
+#[path = "replay_metrics_test.rs"]
+mod replay_metrics_test;

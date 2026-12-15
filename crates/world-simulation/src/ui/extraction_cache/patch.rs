@@ -1,7 +1,7 @@
 //! Row patching for a Render change on a leaf object: its rows are rebuilt alone, because
 //! nothing it holds can change the groups, clips of other objects, layout or topology of the
 //! partition.
-use super::{CanvasOrders, Partition};
+use super::{CanvasOrders, Partition, UiRefreshCounts};
 use crate::presentation::Camera;
 use crate::ui::FontBook;
 use crate::ui::contribution::{ExtractionRows, partition_rows};
@@ -57,10 +57,14 @@ impl CanvasOrders {
         fonts: &FontBook,
         viewport: [u32; 2],
         camera: Option<&Camera>,
+        mut counts: Option<&mut UiRefreshCounts>,
     ) -> Result<(), crate::WorldError> {
         for root in self.dirty.keys().copied().collect::<Vec<_>>() {
             self.dirty_objects.remove(&root);
             self.refresh(world, fonts, viewport, camera, root)?;
+            if let Some(counts) = counts.as_deref_mut() {
+                counts.whole_refreshes += 1;
+            }
         }
         while let Some(root) = self.dirty_objects.keys().next().copied() {
             let objects = self.dirty_objects.remove(&root).unwrap_or_default();
@@ -68,9 +72,17 @@ impl CanvasOrders {
                 .partitions
                 .get_mut(&root)
                 .is_some_and(|partition| partition.refresh_objects(world, fonts, camera, &objects));
-            if !patched {
+            if patched {
+                if let Some(counts) = counts.as_deref_mut() {
+                    counts.leaf_patches += objects.len() as u64;
+                }
+            } else {
                 self.mark(root, super::GROUPS | super::CLIPS);
                 self.refresh(world, fonts, viewport, camera, root)?;
+                if let Some(counts) = counts.as_deref_mut() {
+                    counts.whole_refreshes += 1;
+                    counts.fallbacks += 1;
+                }
             }
         }
         Ok(())

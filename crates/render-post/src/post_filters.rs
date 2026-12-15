@@ -44,10 +44,10 @@ impl<'a> Filters<'a> {
         scene: &Scene<'_>,
         settings: &HdrPostSettings,
         exposure: &wgpu::Buffer,
-        output_format: wgpu::TextureFormat,
-        fixed_exposure: f64,
-        tone_map: crate::ToneMap,
-    ) {
+        output: (wgpu::TextureFormat, f64, crate::ToneMap),
+        contour: Option<&crate::ContourComposite>,
+    ) -> Result<(), crate::PostError> {
+        let (output_format, fixed_exposure, tone_map) = output;
         let targets = scene.targets;
         let bloom = self.bloom_source(scene, settings, exposure, fixed_exposure);
         let constants = tone_constants(settings, fixed_exposure, tone_map);
@@ -65,9 +65,10 @@ impl<'a> Filters<'a> {
         } else {
             settings.display_format()
         };
-        let ldr =
-            (resolved || settings.sharpen.is_some() || upscale.is_some() || native_rcas.is_some())
-                .then(|| self.display_texture(scene.extent, display_format));
+        let later_requested =
+            resolved || settings.sharpen.is_some() || upscale.is_some() || native_rcas.is_some();
+        let ldr = (later_requested || contour.is_some())
+            .then(|| self.display_texture(scene.extent, display_format));
         self.pass(FilterPass {
             entry: "tone",
             level: 0,
@@ -87,7 +88,33 @@ impl<'a> Filters<'a> {
             upscale,
             native_rcas,
         };
-        self.finish(targets, later, ldr.as_ref(), output_format);
+        let composited = if let Some(contour) = contour {
+            let view = later_requested.then(|| self.display_texture(scene.extent, display_format));
+            let target = view
+                .as_ref()
+                .map_or(StageTarget::Output, |v| StageTarget::Texture(v.clone()));
+            let format = if later_requested {
+                display_format
+            } else {
+                output_format
+            };
+            contour.append(
+                self.device,
+                self.set,
+                ldr.as_ref().expect("contour tone input"),
+                (format, target),
+            )?;
+            view
+        } else {
+            None
+        };
+        self.finish(
+            targets,
+            later,
+            composited.as_ref().or(ldr.as_ref()),
+            output_format,
+        );
+        Ok(())
     }
     /// Resolve, sharpen and upscale, in that order. Each stage reads the one before it and
     /// the last writes the output; an intermediate exists only between two scheduled stages.

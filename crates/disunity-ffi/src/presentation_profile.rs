@@ -3,7 +3,10 @@
 //! while the host profiles the update, so a normal run pays nothing.
 use crate::{DisunityResult, callbacks::read};
 use std::time::Instant;
-use worldrunner_world_simulation::{ChangeKind, FeedChange, presentation::frame::FrameTimings};
+use worldrunner_world_simulation::{
+    ChangeKind, FeedChange,
+    presentation::frame::{FrameTimings, UiRefreshCounts},
+};
 
 /// The last prepare-from-base of a world, as `disunity_presentation_prepare_profile` reports it.
 /// `valid` is zero when the prepare was not profiled.
@@ -43,10 +46,17 @@ pub struct DisunityPrepareProfile {
 pub(crate) const SAME: u32 = 1;
 pub(crate) const UI_ONLY: u32 = 3;
 
-impl DisunityPrepareProfile {
+/// Rust callers receive the work counts with the same prepare's fixed-layout C record.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PrepareProfile {
+    pub record: DisunityPrepareProfile,
+    pub ui_counts: UiRefreshCounts,
+}
+
+impl PrepareProfile {
     /// A record of a prepare that found no usable base, or whose feed holds `changes`.
     pub(crate) fn counting(changes: &[FeedChange]) -> Self {
-        let mut record = Self::default();
+        let mut record = DisunityPrepareProfile::default();
         for change in changes {
             let row = match change.kind {
                 ChangeKind::Object => &mut record.feed_objects,
@@ -58,27 +68,30 @@ impl DisunityPrepareProfile {
             };
             *row = row.saturating_add(1);
         }
-        record
-    }
-
-    /// The record of a finished prepare that went the way `decision` says.
-    pub(crate) fn decided(self, decision: u32) -> Self {
         Self {
-            valid: 1,
-            decision,
-            ..self
+            record,
+            ..Self::default()
         }
     }
 
-    /// Adds the time of each part of a full extraction.
+    /// The record of a finished prepare that went the way `decision` says.
+    pub(crate) fn decided(mut self, decision: u32) -> Self {
+        self.record.valid = 1;
+        self.record.decision = decision;
+        self
+    }
+
+    /// Adds the work and time of a full or UI-only extraction.
     pub(crate) fn add_extraction(&mut self, timings: FrameTimings) {
-        self.world_ns += nanoseconds(timings.world);
-        self.ui_orders_ns += nanoseconds(timings.ui);
-        self.ui_sync_ns += nanoseconds(timings.ui_sync);
-        self.ui_refresh_ns += nanoseconds(timings.ui_refresh);
-        self.ui_assemble_ns += nanoseconds(timings.ui_assemble);
-        self.meshes_ns += nanoseconds(timings.meshes);
-        self.lights_ns += nanoseconds(timings.lights);
+        self.ui_counts += timings.ui_counts;
+        let record = &mut self.record;
+        record.world_ns += nanoseconds(timings.world);
+        record.ui_orders_ns += nanoseconds(timings.ui);
+        record.ui_sync_ns += nanoseconds(timings.ui_sync);
+        record.ui_refresh_ns += nanoseconds(timings.ui_refresh);
+        record.ui_assemble_ns += nanoseconds(timings.ui_assemble);
+        record.meshes_ns += nanoseconds(timings.meshes);
+        record.lights_ns += nanoseconds(timings.lights);
     }
 }
 
@@ -96,6 +109,14 @@ pub(crate) fn timed_ns<T>(slot: Option<&mut u64>, work: impl FnOnce() -> T) -> T
     result
 }
 
+/// Reads the C record and UI counts together under the session lock.
+pub fn read_prepare_profile(world: u64, output: &mut PrepareProfile) -> DisunityResult {
+    read(world, |s| {
+        *output = s.prepare_profile.unwrap_or_default();
+        Ok(())
+    })
+}
+
 /// Copies out the profile of the world's last prepare-from-base.
 ///
 /// # Safety
@@ -109,7 +130,7 @@ pub unsafe extern "C" fn disunity_presentation_prepare_profile(
         return DisunityResult::invalid_argument();
     }
     read(world, |s| {
-        unsafe { *output = s.prepare_profile.unwrap_or_default() };
+        unsafe { *output = s.prepare_profile.unwrap_or_default().record };
         Ok(())
     })
 }

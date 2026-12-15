@@ -10,6 +10,7 @@ use worldrunner_render_post::{AttachmentView, ResourceRef, ToneMap};
 
 mod blend_tests;
 mod capture_tests;
+mod composite_tests;
 mod retained_tests;
 
 const SIZE: [u32; 2] = [32, 24];

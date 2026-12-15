@@ -6,7 +6,10 @@ use super::ui_reuse_tests::{
 };
 use crate::{
     graphics_snapshot::{disunity_profile_graphics_update, stop_profile},
-    presentation_profile::{DisunityPrepareProfile, disunity_presentation_prepare_profile},
+    presentation_profile::{
+        DisunityPrepareProfile, PrepareProfile, disunity_presentation_prepare_profile,
+        read_prepare_profile,
+    },
 };
 use worldrunner_world_simulation::LocalTransform;
 
@@ -35,6 +38,15 @@ fn profile(world: u64) -> DisunityPrepareProfile {
     let result = unsafe { disunity_presentation_prepare_profile(world, &mut record) };
     assert_eq!(result.code, 0);
     record
+}
+
+fn ui_counts(world: u64) -> [u64; 3] {
+    assert_eq!(size_of::<DisunityPrepareProfile>(), 96);
+    let mut typed = PrepareProfile::default();
+    assert_eq!(read_prepare_profile(world, &mut typed).code, 0);
+    assert_eq!(typed.record, profile(world));
+    let c = typed.ui_counts;
+    [c.leaf_patches, c.whole_refreshes, c.fallbacks]
 }
 
 fn feed_rows(record: &DisunityPrepareProfile) -> [u32; 6] {
@@ -75,6 +87,7 @@ fn a_transform_edit_and_a_text_edit_are_counted_by_kind() {
     let mut request = base_request();
     prepare_from_base(world, &mut request);
     let first = profile(world);
+    assert_eq!(ui_counts(world), [0, 1, 0]);
     assert_eq!(first.valid, 1);
     assert_eq!(first.decision, FULL, "no base: the full extraction runs");
     assert_eq!(
@@ -95,6 +108,7 @@ fn a_transform_edit_and_a_text_edit_are_counted_by_kind() {
     let second = profile(world);
     assert_eq!(second.valid, 1);
     assert_eq!(second.decision, CHANGED);
+    assert_eq!(ui_counts(world), [0, 1, 0]);
     assert_eq!(
         feed_rows(&second),
         [0, 1, 0, 0, 0, 1],
@@ -117,6 +131,8 @@ fn a_text_only_edit_reports_ui_and_times_only_the_ui_parts() {
     prepare_from_base(world, &mut request);
     let record = profile(world);
     assert_eq!(record.decision, UI);
+    // The text owner has a CanvasGroup, so the edit refreshes the partition.
+    assert_eq!(ui_counts(world), [0, 1, 0]);
     assert_eq!(feed_rows(&record), [0, 0, 0, 0, 0, 1]);
     assert!(record.ui_orders_ns > 0 && record.compose_ns > 0);
     assert!(
@@ -144,6 +160,7 @@ fn an_untouched_world_reports_same_with_no_rows_and_no_extraction_time() {
     let record = profile(world);
     assert_eq!(record.valid, 1);
     assert_eq!(record.decision, SAME);
+    assert_eq!(ui_counts(world), [0; 3]);
     assert_eq!(feed_rows(&record), [0; 6]);
     assert_eq!(
         (
@@ -168,12 +185,14 @@ fn a_prepare_that_is_not_profiled_leaves_no_record() {
 
     {
         let _profiling = profiling(world);
-        move_sprite(world);
+        set_text(world, "AB");
         prepare_from_base(world, &mut request);
         assert_eq!(profile(world).valid, 1);
+        assert_eq!(ui_counts(world), [0, 1, 0]);
     }
     move_sprite(world);
     prepare_from_base(world, &mut request);
+    assert_eq!(ui_counts(world), [0; 3]);
     assert_eq!(
         profile(world),
         DisunityPrepareProfile::default(),

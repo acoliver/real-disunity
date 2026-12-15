@@ -1,7 +1,11 @@
-use std::{collections::BTreeMap, sync::Mutex};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
 
 use worldrunner_world_simulation::{
     ObjectDesc, ObjectHandle, PresentationRevisions, World, WorldSettings,
+    presentation::mesh_objects::MeshObject,
 };
 
 use crate::DisunityCommand;
@@ -22,7 +26,7 @@ pub(crate) struct Session {
     pub world_plan: Option<worldrunner_world_simulation::presentation::extraction::WorldRenderPlan>,
     pub prepared_stamp: Option<crate::presentation::PreparedStamp>,
     /// How the last prepare against a base went, kept only while the update is profiled.
-    pub prepare_profile: Option<crate::presentation_profile::DisunityPrepareProfile>,
+    pub prepare_profile: Option<crate::presentation_profile::PrepareProfile>,
     /// How many times a prepare extracted the whole frame, for tests of the partial paths.
     #[cfg(test)]
     pub full_extractions: u64,
@@ -35,7 +39,7 @@ pub(crate) struct Session {
     pub textures: crate::textures::TextureStore,
     pub meshes: crate::meshes::MeshStore,
     /// The mesh renderers the last prepared frame shows.
-    pub mesh_objects: Vec<worldrunner_world_simulation::presentation::mesh_objects::MeshObject>,
+    pub mesh_objects: Vec<Arc<MeshObject>>,
     /// The lights the last prepared frame shows.
     pub lights: Vec<worldrunner_world_simulation::presentation::light_views::LightView>,
     /// The renderShadows setting of the camera the last prepared frame presents, none when it

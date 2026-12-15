@@ -342,13 +342,13 @@ mod mesh_objects {
             let session = store.session_mut(world).unwrap();
             let other = session.native.create_object(ObjectDesc::default()).unwrap();
             session.objects.insert(3, other);
-            let mut row = session.mesh_objects[0].clone();
-            session.mesh_objects[0].slots[1] = tint;
+            let mut row = session.mesh_objects[0].as_ref().clone();
+            std::sync::Arc::make_mut(&mut session.mesh_objects[0]).slots[1] = tint;
             row.object = other;
             row.local_to_world[12] = -4.;
             row.slots.clear();
             let matrices = (session.mesh_objects[0].local_to_world, row.local_to_world);
-            session.mesh_objects.push(row);
+            session.mesh_objects.push(std::sync::Arc::new(row));
             matrices
         };
         let before = STORE_LOCKS.get();

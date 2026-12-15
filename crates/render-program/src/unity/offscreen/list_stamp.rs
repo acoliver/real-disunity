@@ -214,6 +214,17 @@ fn sub_mesh_of(meshes: &MeshTable, renderer: &Renderer, slot: usize) -> Option<(
     Some((sub.first, sub.count, sub.base_vertex))
 }
 
+/// The first dependency of a retained list that no longer matches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum StampMismatch {
+    List,
+    Globals,
+    StateNames,
+    Record,
+    Draws,
+    World,
+}
+
 pub(super) struct ListStamp {
     record: RecordKey,
     list: super::frame::DrawList,
@@ -263,23 +274,35 @@ impl ListStamp {
         })
     }
 
-    /// Whether the list `record` holds, planned under `globals`, is the list this stamp was made
-    /// of, with everything it reads equal.
-    pub(super) fn matches(
+    /// Checks the list under `globals`, stopping at its first differing dependency.
+    pub(super) fn validate(
         &self,
         env: &Env<'_>,
         memo: &mut Interned,
         (record, globals): (&Record, &GlobalState),
-    ) -> bool {
+    ) -> Result<(), StampMismatch> {
         let Record::Draws(list) = record else {
-            return false;
+            return Err(StampMismatch::List);
         };
-        self.same_list(list, memo)
-            && memo.agrees(&*self.globals, globals, same_globals)
-            && self.state_names == env.state_names
-            && self.record == RecordKey::read(env.textures, env.frame, record)
-            && self.draws_match(env, memo, list)
-            && self.world_matches(env)
+        if !self.same_list(list, memo) {
+            return Err(StampMismatch::List);
+        }
+        if !memo.agrees(&*self.globals, globals, same_globals) {
+            return Err(StampMismatch::Globals);
+        }
+        if self.state_names != env.state_names {
+            return Err(StampMismatch::StateNames);
+        }
+        if self.record != RecordKey::read(env.textures, env.frame, record) {
+            return Err(StampMismatch::Record);
+        }
+        if !self.draws_match(env, memo, list) {
+            return Err(StampMismatch::Draws);
+        }
+        if !self.world_matches(env) {
+            return Err(StampMismatch::World);
+        }
+        Ok(())
     }
 
     fn same_list(&self, list: &super::frame::DrawList, memo: &mut Interned) -> bool {

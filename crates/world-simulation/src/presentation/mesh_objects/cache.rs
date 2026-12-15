@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use rustc_hash::FxHashMap;
 
@@ -28,7 +28,7 @@ struct CachedMeshes {
     mask: u32,
     material_epoch: u64,
     // Component handles sort by arena slot within a world, including after slot reuse.
-    visible: BTreeMap<ComponentHandle, MeshObject>,
+    visible: BTreeMap<ComponentHandle, Arc<MeshObject>>,
     owners: FxHashMap<ObjectHandle, MeshOwner>,
     skin_users: FxHashMap<ObjectHandle, BTreeSet<ObjectHandle>>,
 }
@@ -43,7 +43,7 @@ type MeshUpdates = BTreeMap<ObjectHandle, OwnerUpdate>;
 
 #[derive(Default)]
 struct OwnerUpdate {
-    visible: Vec<(ComponentHandle, MeshObject)>,
+    visible: Vec<(ComponentHandle, Arc<MeshObject>)>,
     skin_roots: BTreeSet<ObjectHandle>,
 }
 
@@ -51,7 +51,7 @@ impl MeshObjectCache {
     pub(super) fn extract(
         &self,
         read: &mut MeshExtraction<'_>,
-    ) -> Result<Vec<MeshObject>, WorldError> {
+    ) -> Result<Vec<Arc<MeshObject>>, WorldError> {
         let mut cache = self.0.lock().expect("mesh extraction cache lock poisoned");
         if let Some(cached) = cache.as_mut()
             && cached.mask == read.mask
@@ -153,7 +153,7 @@ impl CachedMeshes {
         );
     }
 
-    fn output(&self) -> Vec<MeshObject> {
+    fn output(&self) -> Vec<Arc<MeshObject>> {
         self.visible.values().cloned().collect()
     }
 }
@@ -172,7 +172,7 @@ impl OwnerUpdate {
             self.skin_roots.insert(root.bone);
         }
         if let Some(mesh) = read.entry(component.object, renderer)? {
-            self.visible.push((component.handle, mesh));
+            self.visible.push((component.handle, Arc::new(mesh)));
         }
         Ok(())
     }

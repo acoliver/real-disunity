@@ -4,14 +4,16 @@ use std::ops::Range;
 use std::time::Instant;
 
 use crate::offscreen::render_textures::RenderTextures;
+use worldrunner_render_program::unity::offscreen::BuildKind;
 use worldrunner_render_program::unity::offscreen::frame::{OffscreenFrame, Record};
 use worldrunner_world_simulation::graphics::{GraphicsSnapshot, OffscreenWork};
 
 use super::{
     AdaptInputs, Assets, BufferWrite, DispatchTrace, FlushError, FlushOutcome, FrameWork, Gpu,
     OffscreenError, OffscreenHost, OffscreenOperations, PixelAnswer, Prepared, Probe, Report,
-    Settling, Wanted, build, ids, parts, writes_screen,
+    Settling, Wanted, ids, parts, writes_screen,
 };
+use crate::offscreen::adapter::build_for;
 use crate::offscreen::compute::ComputeDispatch;
 use crate::offscreen::frame::{Adapted, is_test_render};
 use crate::offscreen::pass_notes;
@@ -274,7 +276,13 @@ impl OffscreenHost {
         report: &mut Report,
     ) -> Result<(OffscreenOperations, usize, bool), FlushError> {
         with_segment(frame, segment, |part| {
-            let built = build(&mut self.state, &mut self.runtime, &self.arena, part);
+            let built = build_for(
+                &mut self.state,
+                &mut self.runtime,
+                &self.arena,
+                part,
+                BuildKind::Sync,
+            );
             // A refused segment still contributes its diagnostics.
             let kept = part
                 .frame
@@ -462,3 +470,7 @@ mod tests {
         });
     }
 }
+
+#[cfg(test)]
+#[path = "replay_metrics_test.rs"]
+mod replay_metrics_test;

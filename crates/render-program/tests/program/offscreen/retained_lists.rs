@@ -784,3 +784,6 @@ fn lists_replay_while_a_camera_record_beside_them_plans_its_draws_as_a_cold_buil
     lists_frame(&mut fresh);
     assert_eq!(uploads(&mut rig, &frame), uploads(&mut fresh, &frame));
 }
+
+#[path = "retained_batches.rs"]
+mod batches;

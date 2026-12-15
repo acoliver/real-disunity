@@ -15,7 +15,7 @@ use worldrunner_render_program::unity::offscreen::frame::{
     ChannelFormat, Mesh, MeshChannel, MeshIndices, OffscreenFrame, SubMesh,
 };
 use worldrunner_render_program::unity::offscreen::{
-    BuildMetrics, OffscreenError, OffscreenOperations, OffscreenState,
+    BuildKind, BuildMetrics, BuildOffer, OffscreenError, OffscreenOperations, OffscreenState,
 };
 use worldrunner_world_simulation::graphics::{
     ComputeBufferId, OffscreenWork, PropertyValue, RendererView, ShaderId as WorldShaderId,
@@ -572,26 +572,42 @@ pub fn build(
     arena: &ProgramArena,
     adapted: &mut Adapted,
 ) -> Result<OffscreenOperations, OffscreenError> {
+    build_for(state, runtime, arena, adapted, BuildKind::Ordinary)
+}
+
+pub(super) fn build_for(
+    state: &mut OffscreenState,
+    runtime: &mut ProgramRuntime,
+    arena: &ProgramArena,
+    adapted: &mut Adapted,
+    kind: BuildKind,
+) -> Result<OffscreenOperations, OffscreenError> {
     let _span = crate::update_timing::Profile::span("build");
     let started = Instant::now();
     let metrics = crate::update_timing::Profile::enabled().then(BuildMetrics::default);
     let before = metrics.as_ref().map(|_| runtime.stats());
-    let operations = match state.build_measured(runtime, arena, &adapted.frame, metrics.as_ref()) {
-        Ok(operations) => operations,
-        Err(first) => {
-            let copies = snapshot_copy_count(&adapted.frame);
-            let rebuilt =
-                isolation::rebuild_without_unusable_parts(state, runtime, arena, adapted, first);
-            adapted.report.phases.build += started.elapsed();
-            let operations = rebuilt?;
-            if snapshot_copy_count(&adapted.frame) != copies {
-                return Err(OffscreenError::Refused(
-                    "a drained camera list's texture snapshot could not be recorded".into(),
-                ));
-            }
-            operations
-        }
+    let offer = BuildOffer {
+        kind,
+        replay: metrics.as_ref().map(|metrics| &metrics.replay),
     };
+    let operations =
+        match state.build_offer(runtime, arena, &adapted.frame, offer, metrics.as_ref()) {
+            Ok(operations) => operations,
+            Err(first) => {
+                let copies = snapshot_copy_count(&adapted.frame);
+                let rebuilt = isolation::rebuild_without_unusable_parts(
+                    state, runtime, arena, adapted, first, offer,
+                );
+                adapted.report.phases.build += started.elapsed();
+                let operations = rebuilt?;
+                if snapshot_copy_count(&adapted.frame) != copies {
+                    return Err(OffscreenError::Refused(
+                        "a drained camera list's texture snapshot could not be recorded".into(),
+                    ));
+                }
+                operations
+            }
+        };
     let phases = &mut adapted.report.phases;
     if phases.refusals == 0 {
         phases.build += started.elapsed();
@@ -600,7 +616,7 @@ pub fn build(
     if let (Some(metrics), Some(before)) = (metrics, before) {
         let after = runtime.stats();
         crate::update_timing::Profile::detail("offscreen_build_metrics", || {
-            offer_detail::offer_detail(&metrics, before, after)
+            offer_detail::offer_detail(&metrics, before, after, kind)
         });
     }
     Ok(operations)

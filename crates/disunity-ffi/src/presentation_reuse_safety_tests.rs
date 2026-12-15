@@ -297,7 +297,11 @@ fn observe(world: u64) -> Observed {
     let session = store.session(world).unwrap();
     Observed {
         rows,
-        meshes: session.mesh_objects.clone(),
+        meshes: session
+            .mesh_objects
+            .iter()
+            .map(|mesh| (**mesh).clone())
+            .collect(),
         lights: session.lights.clone(),
         shadows: session.render_shadows,
     }

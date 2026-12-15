@@ -1,5 +1,5 @@
 //! The mesh renderers a frame shows, for a host that draws 3D objects next to the sprites.
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 use glam::Mat4;
 
@@ -53,12 +53,15 @@ pub struct MeshObject {
 /// where its root bone puts it, and is left out when its skin names no root bone that is in the
 /// world.
 pub fn extract_mesh_objects(world: &World) -> Result<Vec<MeshObject>, WorldError> {
-    extract_mesh_objects_in(&ScreenCamera::new(world))
+    Ok(extract_mesh_objects_in(&ScreenCamera::new(world))?
+        .into_iter()
+        .map(Arc::unwrap_or_clone)
+        .collect())
 }
 
 pub(super) fn extract_mesh_objects_in(
     screen: &ScreenCamera<'_>,
-) -> Result<Vec<MeshObject>, WorldError> {
+) -> Result<Vec<Arc<MeshObject>>, WorldError> {
     let mask = screen
         .selected()?
         .map_or(u32::MAX, |selected| selected.camera.culling_mask);
@@ -67,13 +70,16 @@ pub(super) fn extract_mesh_objects_in(
     // Staged edits have no committed events. Interpolated poses can change with the clock
     // alone. Neither observation can populate the committed cache.
     if world.staging.is_some() || world.has_step_poses() {
-        return extraction.read_all();
+        return Ok(extraction.read_all()?.into_iter().map(Arc::new).collect());
     }
     let objects = world.mesh_objects.extract(&mut extraction)?;
     #[cfg(any(test, all(debug_assertions, feature = "verify-mesh-extraction")))]
     if verify_mesh_extraction() {
         let full = extraction.read_all()?;
-        assert_eq!(objects, full, "incremental mesh extraction diverged");
+        assert!(
+            objects.iter().map(Arc::as_ref).eq(&full),
+            "incremental mesh extraction diverged: cached {objects:?}, fresh {full:?}"
+        );
     }
     Ok(objects)
 }

@@ -71,6 +71,16 @@ The normal configuration budget covers the allocation on startup and replacement
 With reflections disabled, the capability adds no storage.
 A stock blended placement without the capability returns `FrameError::MeshAlphaNotConfigured`.
 The retained host reads the capability from `SceneEffects::with_mesh_alpha`; changing it takes the settings rebuild path.
+
+## Retained settings admission
+
 `RetainedHost::apply` can refuse an invalid edit immediately, before changing CPU state or queuing GPU work.
 For a settings edit that `apply` accepts and queues, the renderer configuration validates the candidate before publishing its effects, shadow fitting state or scheduler.
-If configuration refuses the queued edit, the published generation stays unchanged and the windowless session runner shuts down. This applies to settings edits with or without mesh alpha.
+If the replacement peak exceeds the presentation budget, the viewer discards the refused settings and queued edits based on them.
+The last published generation remains drawable and supplies the base for the next edit.
+The session delivers `RetainedEvent::SettingsRefused` before any capture cancellations for the discarded edits.
+The viewer cancels the pending offscreen packet and its receipt. The next frame can offer another packet.
+The refused attempt advances neither the submitted frame count nor its statistics.
+Play reports the required peak and the limit that refused it, in bytes.
+For a derived budget, this limit can differ from the effective budget reported for the last successful frame.
+The same rule applies with or without mesh alpha.

@@ -113,7 +113,11 @@ A feature stages the work in `prepare` with `PrepareContext::record_in_compute_p
 
 ## Typed operations
 
+Call `CompiledOperations::resource_intervals` with the current registry to inspect first and last uses, peak simultaneous allocation count and disjoint frame-local pairs. See [typed operations](../../dev-docs/rendering/typed-operations.md).
+
 `contracts::TypedOperation` lists work for the executor: raster passes with checked draw packets (`TypedWork::Draws`), fullscreen draws, compute, resolves and copies. `ResourceRegistry::compile_operations` takes ownership of the operation vector and checks the whole list before anything is encoded: every operation declares its texture and buffer uses, each write takes the next version of the subresource it writes, and each read names the version it reads. A read without a producer, a read of a stale version, overlapping incompatible access, a missing usage flag and a stale or leased-out allocation are `ContractError`s. `CompiledOperations::encode_checked` encodes the list in order and `PassId::Operation` names each operation in the frame's timing.
+
+Call `packet.unused_outputs(&registry, &external_keys)?` before retirement to investigate redundant work. Supply every local key visible outside the packet. See [typed operations](../../dev-docs/rendering/typed-operations.md).
 
 Cloning `CheckedBindings` shares the native group and immutable descriptors, including dynamic offsets and effective buffer ranges.
 Compilation still checks declared uses and versions, and checked encoding still validates live resource identity and leases.
@@ -124,6 +128,113 @@ Four additions serve a provider that draws with pipelines it did not author here
 - **`CheckedDraw::rebind(bindings, geometry)`** makes another draw of a draw's pipeline. `CheckedDraw::with_geometry` creates the pipeline every time, which a provider that draws hundreds of meshes with a few programs cannot afford. The new bind groups must have the same layout entries in the same order, the geometry the same number of vertex streams, and a strip topology keeps requiring the pipeline's index format. Ranges and counts are checked as for a new draw. A mismatch is `ContractError::Pipeline`, a range past a buffer `ContractError::Range`. Tests: `operations_rebind_tests`.
 - **`TypedWork::Fullscreen { vertices: Some(FullscreenVertices { streams, count }) }`** draws `count` vertices reading the streams, stream `n` in vertex slot `n`. A fullscreen pipeline whose vertex stage has inputs could not be used before, because the operation drew three vertices with no vertex buffer. Each `VertexStream` gives its view, stride and the extent one vertex reads. Streams are checked like those of a draw packet: a vertex buffer usage, four byte alignment, `count` vertices inside the slice (`ContractError::Range`), and a declared `BufferUseKind::Vertex` read in the operation's `buffers` (`ContractError::Binding`). `vertices: None` is the three-vertex draw as before. Tests: `operations_fullscreen_streams_tests`.
 - **`ResourceRegistry::compile_operations_with_reads(device, operations, reads)`** also checks sampled reads that follow the list in work it does not contain, such as the draws of a stock pass that sample what the list rendered. Each read must name the version the list leaves, so a read of something no operation wrote, of a version a later operation replaced or with another access or kind is an error. The encode checks the read views again. Tests: `operations_reads_tests`.
+
+Inspect `packet.dependency_graph().to_dot()` for authored order and resource hazards. This diagnostic runs only on request. See [resource contracts](../../dev-docs/rendering/resource-contracts.md).
+
+## Object contour composite
+
+`ContourComposite::new` retains one admitted slot's R8Uint mask, validated
+`SceneContours` table and frame uniform. `append` adds a fullscreen stage to a
+caller-owned `StageSet`, like `BloomPyramid::append`. Supply a single-sample D2
+float colour source and an explicit destination format/target. The caller places
+it after tonemapping and grading, before display AA, sharpening and upscaling.
+`ToneMapOutput` inserts contours after its tone/grade pass, in both its
+effects-enabled and its fixed-exposure schedule. The existing output overlay
+remains last.
+
+Styles contain display sRGB RGB and linear opacity in millionths. The stage
+converts display-linear scene RGB to sRGB for blending, then converts back before
+the existing display-linear filters and attachment transfer. `AlphaOver` is
+`(1-a)*scene+a*colour`; `Additive` is `scene+a*colour`. Scene alpha is unchanged.
+RGB above one is extended display headroom, subject to the destination format's
+clamping. Contours do not bloom, influence exposure metering, or enter TAA history.
+
+For every mask texel, every MSAA sample votes, including zero. The ID with most
+votes wins; lower IDs win ties. Integer IDs are loaded, never interpolated.
+Post pixel q maps to `floor((q+0.5)*render_extent/post_extent+jitter_pixels)`;
+outside the mask is zero. Jitter is in render pixels, +y down. Pass the projection
+jitter when TAA has unjittered the colour grid and zero otherwise.
+
+Outer radius is `size*working_height/reference_height`. At pixels with no ID,
+bounded disk dilation considers each seed only inside that seed's own radius,
+then chooses shortest distance, lowest ID, and lexicographic (x,y) seed position.
+Coverage is `smoothstep(-0.5,0.5,radius-distance)`, a one-working-pixel fade
+centred on the eligible boundary. Boundary pixels receive half coverage, so a
+one-pixel radius remains visible.
+Same-ID objects merge.
+
+### Gather cost and viewport limits
+
+The exact gather covers the viewport, with a square `(2R+1)^2` ID search at almost
+every background pixel before each candidate's disk eligibility check. For a small
+selected object at 1920x1080, radius 3 implies about 101.6 million `id_at` calls;
+radius 32 implies about 8.76 billion. At 3840x2160 with reference height 1080,
+authored radius 32 scales to 64 and implies about 138.0 billion calls. These are
+source-level work counts excluding viewport-edge savings, not measured timings.
+Each call performs MSAA voting with `S*(S+1)` logical texture loads before compiler
+reuse. Interior bands add a square search on filled pixels. The bound includes
+all configured styles, so an unused wide style also increases background work.
+
+Planned acceleration restricts work to conservative selected-object rectangles,
+bounds radius by live styles, and resolves/votes IDs once rather than inside every
+gather, while preserving the exact winner rule. None of those optimizations is
+implemented. Measure this path at the intended resolution, MSAA and radius before
+enabling it in a performance-sensitive preset. The ID producer clips to the
+viewport and ordinary camera selection; padded/offscreen seeds are unsupported,
+so wholly offscreen objects cannot contribute an onscreen halo.
+
+### Interior composition and frame ownership
+
+An interior pixel keeps its own ID's style. Fill first mixes symmetric horizontal
+R/B aberration samples, accepting displaced colours only when their nearest
+mask texel has the same ID. Displacement is rounded to a working pixel. It then
+alpha-blends filler and an interior band against the nearest different-ID texel,
+using the same boundary coverage equation. Effect strength scales both opacities
+and aberration. Grain multiplies opacity by `max(0,1+grain_strength*hash)` with
+a symmetric discrete hash in [-1,1]. Interlacing multiplies odd reference rows
+by `1-interlacing_strength`. Pulse scales fill strength and outline opacity:
+`((1-cos(2*pi*(time%period)/period))/2)^power`, or one for period zero.
+
+`prepare` copies integer animation milliseconds and jitter through an immutable
+encoder-ordered upload. Wall time is not used; a paused animation clock pauses
+pulse and grain. Zero pulse, absent fill and zero effect strength return the
+original scene without an RGB transfer round trip. Zero grain, interlacing,
+aberration and blend opacity leave their respective operations unchanged.
+
+`PostChain::set_contours` rebuilds only the admitted slot when its mask allocation
+or style table changes. It retains temporal parity and exposure history, leaves
+other slots alone, and removes contour stages/resources on `None`. Call it on
+every stock frame, including an empty one. No members means no contour allocation
+or stage and unchanged output. `StageFactory::build_contours` supplies the
+insertion point; custom factories must implement it explicitly. Size/configuration
+replacement clears mask bindings, which the next stock frame supplies again.
+
+The GPU fixtures in `contour::gpu_tests` cover rings, fill, touching IDs, MSAA,
+output mapping and disabled identity. Additional pixel oracles cover fractional
+alpha-over/additive display blending on nonblack colour, nonzero jitter with a
+reduced mask, interior bands and same-ID merging, fixed-clock grain/interlacing,
+same-ID aberration on nonuniform colour, and mixed-radius eligibility. Disabled
+identity uses nonuniform colour and alpha. These fixtures require GPU execution;
+compilation alone does not verify their expectations. Multiple tone curves and
+exposures and two-nonzero-ID MSAA ties still lack GPU fixture coverage.
+
+The render-scene test
+`draw::tests::contours::composite_tests::gpu_contour_composite_outlines_visible_members_and_leaves_the_rest_unchanged`
+renders a member through the stock frame and checks the outline pixels, the pixels
+beyond it and the removal of the composite when the last member goes. The ignored measurement
+`draw::tests::contours::composite_tests::gpu_contour_moving_camera_taa_shimmer_probe`
+prints mean, maximum and per-pixel temporal variance of the outlined-minus-plain
+blue channel over sixteen jittered TAA frames with camera translation. This raw
+motion-plus-jitter statistic includes ordinary motion of a stable ring and does
+not isolate shimmer. Background subtraction does not compensate outline motion.
+The probe has no warm-up, fixed-camera jitter control, motion-compensated reference
+or saved moving captures. It asserts finite metrics and a nonempty contour, with
+no visual acceptance threshold; it cannot establish acceptable temporal appearance.
+
+Contour storage is reserved for three active slots at the post extent
+(`HdrPostSettings::post_extent`), the grid the tone pass writes the contour input on.
+The inventory does not allocate resources for inactive slots.
+
 
 ## Stock HDR effects
 

@@ -346,10 +346,12 @@ camera renders into render textures, `Graphics.Blit` material passes and texture
 copies, already checked by the render-post executor's contract as
 `TypedOperation`s. `FrameEncoding::encode_scene` and `FrameEncoding::encode_shadowed`
 take this work before validating the scene's admitted draws. On an accepted
-frame, the same executor records the offscreen operations before the stock passes,
-on the frame's encoder and in its submission. With timing configured, each
-operation is a `PassId::Operation` at the head of `FrameTiming::passes`, ahead of
-the stock opaque pass.
+frame, the same executor borrows the admitted packet's operations and records
+them before the stock passes or game-screen composite, on the frame's encoder
+and in its submission. The feature declarations are borrowed from their existing
+slice. With timing configured, the operations appear as `PassId::Geometry`
+entries with consecutive `GameProgram` occurrences at the head of
+`FrameTiming::passes`.
 
 A draw admitted with `admit_programs` can sample a render texture that the offscreen operations write, in the stock opaque pass. The host names that read when it builds the offscreen frame (`OffscreenFrame::later_reads`), and the executor checks it as a sampled read of the version the frame leaves, so a read before any write or of a range a later operation overwrites fails at admission by name, before anything is recorded.
 

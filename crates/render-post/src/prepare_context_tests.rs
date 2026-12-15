@@ -173,6 +173,7 @@ fn a_context_reports_the_declaration_of_each_entry_the_frame_opens() {
     let authority = crate::test_authority(&queue);
     let opaque = PassDeclaration::new(PassSlot::Opaque);
     let game = PassDeclaration::nth(PassSlot::Game(GamePlace::BeforeOpaque), 2);
+    let passes = [game.clone(), opaque];
     let prepared = authority
         .prepare(&device, |encoder, _| {
             let mut context = PrepareContext::new(&device, encoder)?;
@@ -180,8 +181,8 @@ fn a_context_reports_the_declaration_of_each_entry_the_frame_opens() {
                 context.passes().is_empty(),
                 "nothing is open before a frame plans"
             );
-            context.set_passes(&[game.clone(), opaque.clone()]);
-            assert_eq!(context.passes(), [game.clone(), opaque.clone()]);
+            context.set_passes(&passes);
+            assert_eq!(context.passes(), passes);
             assert_eq!(context.pass(game.entry()), Ok(&game));
             let absent = PassEntry::nth(PassSlot::Opaque, 1);
             assert_eq!(context.pass(absent), Err(FrameError::MissingPass(absent)));

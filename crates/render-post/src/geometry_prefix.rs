@@ -7,18 +7,23 @@ pub(crate) struct GeometryPrefix {
     views: Vec<AttachmentView>,
 }
 impl GeometryPrefix {
-    pub(crate) fn new(frame: Publications, plan: &FramePlan<'_>) -> Self {
+    pub(crate) fn new(
+        frame: Publications,
+        passes: &[PassDeclaration],
+        views: &[AttachmentView],
+    ) -> Self {
         Self {
             frame,
-            passes: plan.entries.declared().into_owned(),
-            views: plan.views.to_vec(),
+            passes: passes.to_vec(),
+            views: views.to_vec(),
         }
     }
 
     pub(crate) fn completed_entries(
         self,
         frame: &Publications,
-        plan: &FramePlan<'_>,
+        passes: &[PassDeclaration],
+        views: &[AttachmentView],
     ) -> Result<Vec<PassEntry>, FrameError> {
         if !self.frame.same_frame(frame) {
             return Ok(Vec::new());
@@ -26,11 +31,7 @@ impl GeometryPrefix {
         let mut entries = Vec::new();
         for produced in self.passes {
             // A depth-only consumer need not include metadata in its suffix plan.
-            let declared = plan.entries.declared();
-            let Some(pass) = declared
-                .iter()
-                .find(|pass| pass.entry() == produced.entry())
-            else {
+            let Some(pass) = passes.iter().find(|pass| pass.entry() == produced.entry()) else {
                 continue;
             };
             if pass.color != produced.color
@@ -49,8 +50,7 @@ impl GeometryPrefix {
                     .views
                     .iter()
                     .find(|view| view.resource() == attachment.resource);
-                let new = plan
-                    .views
+                let new = views
                     .iter()
                     .find(|view| view.resource() == attachment.resource);
                 if !matches!((old, new), (Some(old), Some(new)) if old.texture() == new.texture()) {
@@ -67,12 +67,13 @@ impl<F: super::StageFactory> super::PostChain<F> {
     pub(super) fn completed_geometry_prefix(
         &mut self,
         encoder: &wgpu::CommandEncoder,
-        plan: &FramePlan<'_>,
+        passes: &[PassDeclaration],
+        views: &[AttachmentView],
     ) -> Result<Vec<PassEntry>, FrameError> {
         let frame = Publications::for_encoder(encoder)?;
         self.geometry_prefix
             .take()
-            .map(|prefix| prefix.completed_entries(&frame, plan))
+            .map(|prefix| prefix.completed_entries(&frame, passes, views))
             .transpose()
             .map(Option::unwrap_or_default)
     }

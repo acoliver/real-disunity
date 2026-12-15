@@ -2,46 +2,23 @@
 //!
 //! The scene composes individual game-program entries ahead of its declared feature passes.
 
-use worldrunner_render_post::{AuthoredEntry, FrameEntries, PassDeclaration};
-
-pub(super) struct AuthoredProgram<'a> {
-    packet: Option<&'a AdmittedOffscreen>,
-    entries: Vec<AuthoredEntry<'a>>,
-}
-
-impl<'a> AuthoredProgram<'a> {
-    pub(super) fn new(
-        packet: Option<&'a AdmittedOffscreen>,
-        passes: &'a [PassDeclaration],
-    ) -> Self {
-        let entries = packet.map_or_else(Vec::new, |packet| {
-            packet
-                .entries()
-                .chain(passes.iter().map(AuthoredEntry::Feature))
-                .collect()
-        });
-        Self { packet, entries }
-    }
-
-    pub(super) fn order(&self, passes: &'a [PassDeclaration]) -> FrameEntries<'_> {
-        self.packet
-            .map_or(FrameEntries::Declared(passes), |packet| {
-                FrameEntries::Mixed {
-                    entries: &self.entries,
-                    imports: packet.imports(),
-                }
-            })
-    }
-}
-
 use super::FrameRenderer;
 use crate::draw::SceneGpu;
 use crate::renderer::ScenePipelines;
-use worldrunner_render_post::FrameError;
+use worldrunner_render_post::{FrameEntries, FrameError, PassDeclaration};
 use worldrunner_render_program::offscreen::AdmittedOffscreen;
 use worldrunner_render_program::runtime::AdmittedPrograms;
 
 const FEATURE: &str = "offscreen operations";
+
+pub(crate) fn authored_entries<'a>(
+    packet: Option<&'a AdmittedOffscreen>,
+    passes: &'a [PassDeclaration],
+) -> FrameEntries<'a> {
+    packet.map_or(FrameEntries::Declared(passes), |packet| {
+        packet.frame_entries(passes)
+    })
+}
 
 /// What the player handed one frame: the draws that join the opaque pass and the offscreen
 /// operations, each present only when the player admitted any.

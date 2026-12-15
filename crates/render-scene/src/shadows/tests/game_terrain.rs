@@ -71,6 +71,7 @@ fn render_one_capture(
             scheduler,
         )
         .unwrap()
+        .fit
         .unwrap();
 }
 

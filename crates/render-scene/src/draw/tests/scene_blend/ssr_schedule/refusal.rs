@@ -58,6 +58,7 @@ fn assert_fitted_refusal(policy: AdoptionPolicy) {
                 &mut shadow,
             )
             .unwrap()
+            .fit
     };
     let first = render(0);
     let (fit, next_frame) = if capture {

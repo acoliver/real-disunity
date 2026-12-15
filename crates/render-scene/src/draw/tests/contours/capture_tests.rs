@@ -115,6 +115,7 @@ impl CaptureRig {
                 frame,
             )
             .unwrap()
+            .fit
             .unwrap();
         assert_eq!(
             (fit.source_frame, fit.adopted_frame),

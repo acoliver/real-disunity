@@ -133,7 +133,8 @@ fn render_frames(context: &GpuContext, source: &RenderScene) {
                 },
                 &mut frame,
             )
-            .unwrap();
+            .unwrap()
+            .fit;
         context.submission().wait_submitted().unwrap();
         context
             .device()

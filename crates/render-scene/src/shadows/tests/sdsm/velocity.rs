@@ -85,6 +85,7 @@ fn same_frame_capture_declares_velocity_attachment() {
             &mut scheduler,
         )
         .unwrap()
+        .fit
         .unwrap();
     assert_eq!((fit.source_frame, fit.adopted_frame), (0, 0));
 }

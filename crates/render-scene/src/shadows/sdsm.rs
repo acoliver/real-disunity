@@ -31,8 +31,8 @@
 //! renderer.set_depth_fitting(context, Some(SdsmSettings {
 //!     policy: AdoptionPolicy::SameFrameCapture, range,
 //! }))?;
-//! let fit = renderer.render_depth_fitted_host(context, view, ColorDepth { color, depth }, HostFrame { source_frame: Some(42), same_frame_capture: false, terms: &[] }, scheduler)?;
-//! assert_eq!(fit.unwrap().source_frame, 42); // Waits for this frame's reduction.
+//! let rendered = renderer.render_depth_fitted_host(context, view, ColorDepth { color, depth }, HostFrame { source_frame: Some(42), same_frame_capture: false, terms: &[] }, scheduler)?;
+//! assert_eq!(rendered.fit.unwrap().source_frame, 42); // Waits for this frame's reduction.
 //! renderer.set_depth_fitting(context, None)?; // Restores the original pass plan.
 //! # Ok(())
 //! # }
@@ -50,6 +50,14 @@ pub use reduction::{DepthReducer, PendingReduction, ProductSource};
 pub struct ReductionSources<'a> {
     pub depth: &'a worldrunner_render_post::AttachmentView,
     pub coverage: &'a worldrunner_render_post::AttachmentView,
+}
+
+/// The fit may be absent on an interactive frame that is still gathering evidence.
+#[derive(Debug)]
+pub struct FittedFrame {
+    pub fit: Option<AdoptedFit>,
+    /// Submission that drew the scene geometry, before lighting in a split capture.
+    pub scene: worldrunner_render_gpu::submission::Submitted,
 }
 
 /// One frame of a depth-fitted host render.

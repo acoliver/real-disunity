@@ -3,7 +3,7 @@ use super::{
     execution::{AdmittedFrame, Output, OutputFrame, ReadyFrame, SurfaceExecution, SurfaceOutput},
 };
 use worldrunner_render_gpu::flight::{Admission, AdmissionError, CompletionTicket, FrameAdmission};
-use worldrunner_render_gpu::submission::PreparedFrame;
+use worldrunner_render_gpu::submission::{PreparedFrame, SubmissionAuthority};
 #[cfg(all(test, target_os = "linux"))]
 mod test_hooks;
 
@@ -12,6 +12,7 @@ pub(super) enum Execution {
     Offscreen {
         texture: wgpu::Texture,
         flight: FrameAdmission,
+        authority: SubmissionAuthority,
     },
 }
 impl Execution {
@@ -28,6 +29,7 @@ impl Execution {
     ) -> Result<Self, ViewerError> {
         Ok(Self::Offscreen {
             texture: texture(context.device(), size, format),
+            authority: context.submission().clone(),
             flight: FrameAdmission::new(capacity).map_err(|e| ViewerError::Gpu(e.to_string()))?,
         })
     }
@@ -51,7 +53,9 @@ impl Execution {
     ) -> Result<Option<AdmittedFrame>, ViewerError> {
         match self {
             Self::Surface(surface) => surface.acquire(context, output),
-            Self::Offscreen { texture, flight } => {
+            Self::Offscreen {
+                texture, flight, ..
+            } => {
                 let admission = match flight.try_acquire() {
                     Ok(admission) => admission,
                     Err(AdmissionError::WouldBlock) => return Ok(None),
@@ -77,11 +81,24 @@ impl Execution {
             }
         }
     }
+    fn check_owner(&self, prepared: &PreparedFrame) -> Result<(), ViewerError> {
+        let authority = match self {
+            Self::Surface(surface) => &surface.authority,
+            Self::Offscreen { authority, .. } => authority,
+        };
+        if !prepared.belongs_to(authority) {
+            return Err(ViewerError::Gpu(
+                "prepared frame belongs to a different submission authority".into(),
+            ));
+        }
+        Ok(())
+    }
     pub fn submit_prepared(
         &mut self,
         ready: ReadyFrame,
         prepared: PreparedFrame,
     ) -> Result<CompletionTicket, ViewerError> {
+        self.check_owner(&prepared)?;
         match self {
             Self::Surface(surface) => surface.submit_prepared(ready, prepared),
             Self::Offscreen { flight, .. } => flight
@@ -139,6 +156,7 @@ impl Execution {
         ready: ReadyFrame,
         prepared: PreparedFrame,
     ) -> Result<CompletionTicket, ViewerError> {
+        self.check_owner(&prepared)?;
         self.flight()
             .submit_prepared(ready.admission, prepared, None)
             .map_err(|e| ViewerError::Gpu(e.to_string()))
@@ -193,4 +211,69 @@ pub(super) fn texture(
     format: wgpu::TextureFormat,
 ) -> wgpu::Texture {
     worldrunner_render_post::color_texture(device, "retained output", size, format)
+}
+
+#[cfg(test)]
+mod authority_tests {
+    use super::*;
+    use worldrunner_render_gpu::submission::TransactionStatus;
+
+    fn check_viewer_authority(recipe: bool) {
+        let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+        let viewer = SubmissionAuthority::new(queue.clone());
+        let foreign = SubmissionAuthority::new(queue);
+        let output = texture(&device, [1, 1], wgpu::TextureFormat::Rgba8Unorm);
+        let mut execution = Execution::Offscreen {
+            texture: output.clone(),
+            authority: viewer.clone(),
+            flight: FrameAdmission::new(1).unwrap(),
+        };
+        for lane in [&foreign, &viewer.clone()] {
+            let ready = ReadyFrame {
+                admission: execution.flight().try_acquire().unwrap(),
+                frame: OutputFrame {
+                    texture: output.clone(),
+                    surface: None,
+                },
+            };
+            let mut owner = None;
+            let prepared = lane
+                .prepare(&device, |_, frame| {
+                    owner = Some(frame.clone());
+                    Ok::<_, ()>(())
+                })
+                .unwrap();
+            let result = if recipe {
+                execution.submit_capture(ready, prepared)
+            } else {
+                execution.submit_prepared(ready, prepared)
+            };
+            let draw = owner.unwrap();
+            if lane.same_authority(&foreign) {
+                assert!(
+                    matches!(result, Err(ViewerError::Gpu(_))),
+                    "viewer accepted a foreign frame"
+                );
+                assert_eq!(draw.status(), TransactionStatus::Cancelled);
+                assert_eq!(draw.submission_serial(), None);
+                assert_eq!(foreign.submitted_serial(), 0);
+            } else {
+                let ticket = result.unwrap();
+                ticket.wait(&device).unwrap();
+                assert_eq!(draw.status(), TransactionStatus::Submitted);
+                assert_eq!(draw.submission_serial(), Some(ticket.submitted().serial()));
+                assert!(draw.authority().same_authority(&viewer));
+            }
+        }
+    }
+
+    #[test]
+    fn plain_frame_rejects_foreign_authority_before_submit() {
+        check_viewer_authority(false);
+    }
+
+    #[test]
+    fn recipe_frame_rejects_foreign_authority_before_submit() {
+        check_viewer_authority(true);
+    }
 }

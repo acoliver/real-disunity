@@ -3,7 +3,8 @@ fn capture_readback_uses_submission_statistics_after_later_frames() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let mut h = Harness::new();
     let id = h.host.request_capture(0).unwrap();
-    h.frame();
+    let captured = h.frame();
+    let generation = h.presentation.scheduler.generation();
     let source = h.resident.scene_mut().take_statistics();
     let handle = h.resident.scene_mut().instance_handles().next().unwrap();
     h.resident
@@ -27,6 +28,12 @@ fn capture_readback_uses_submission_statistics_after_later_frames() {
     assert_eq!(actual, id);
     assert_eq!(frame, 0);
     assert_eq!(observation.scene, source);
+    let sample = observation.final_sample;
+    let serial = captured.submitted().serial();
+    assert_eq!(sample.renderer_generation, generation);
+    assert_eq!(sample.scene_submission, serial);
+    assert_eq!(sample.submission, serial);
+    assert_ne!(sample.submission, later.submitted().serial());
 }
 
 #[test]
@@ -312,6 +319,8 @@ impl Harness {
                         .create_view(&wgpu::TextureViewDescriptor::default()),
                 )?;
                 if let Some((_, image)) = &mut capture {
+                    // This harness records the scene and readback into one encoder.
+                    image.bind_scene(self.presentation.scheduler.generation(), None);
                     image.replay(
                         self.context.device(),
                         encoder,

@@ -771,3 +771,23 @@ VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json WGPU_BACKEND=vulkan cargo t
 Each test predicts the 8-bit texels from the matrices, colours and blend factors.
 MeshUnavailable, EmptyMesh, NoSuchSubmesh, NoSuchPass and UnboundTarget are checked by name.
 Reclamation tests also check that a mesh named only by DrawMesh stays resident, that eviction removes its metadata, and that a later draw reloads it.
+
+## Comparing update intervals
+
+Run Play with `--update-phase-timers` and redirect stderr to one log per run.
+From the repository root, run `python3 crates/play/tools/update_window.py play.log 99 387` for updates 99 through 387, inclusive.
+Repeat for a steady interval and compare the phase sums, medians and nearest-rank p90 values in milliseconds.
+`elapsed_ms` sums every `[upd] total` in the range, including dropped updates, from the submission before the first selected update to the last selected submission.
+For the first submission of a run, the interval starts at window-loop startup.
+Like `[upd-summary]`, `update_ms` and the phase statistics exclude dropped updates; detail and host statistics and counters also exclude them.
+An all-dropped range still reports elapsed time, with zero update samples and `null` for median and p90.
+Only the five entries in `phases_ms` partition `update_ms`, up to rounding in the log.
+The `game` phase includes host and script execution and cannot identify individual gameplay systems.
+In `details_ms`, `advance` and `sync_drain` are inclusive, and `sync_drain_exclusive` excludes nested spans and is already counted in `render`.
+The `gap` is already part of `total`.
+`host_ms.total_inclusive` includes the five `[advance-phase]` stages plus `host_ms.remainder`, the time outside those stages.
+The host timings overlap the submission phases; do not add them to those phases or add the inclusive host total to its parts.
+If any host record is present for a frame but a stage or the footer is missing, `host_incomplete_frames` lists the frame and its host timings are excluded.
+Repeated build counters are summed within each update.
+Missing or duplicate updates invalidate the range.
+A range of submitted updates does not measure the time from input to returned control.

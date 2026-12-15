@@ -68,7 +68,11 @@ pub struct Edge {
 }
 
 pub fn read(root: &Path, args: &[&str]) -> Result<Metadata, String> {
-    let output = Command::new("cargo")
+    read_with_cargo(root, args, Command::new("cargo"))
+}
+
+fn read_with_cargo(root: &Path, args: &[&str], mut cargo: Command) -> Result<Metadata, String> {
+    let output = cargo
         .args(["metadata", "--format-version", "1"])
         .args(args)
         .current_dir(root)
@@ -95,6 +99,10 @@ pub fn canonical(path: &Path) -> Result<PathBuf, String> {
 }
 
 pub fn facade_graph(root: &Path) -> Result<Metadata, String> {
+    facade_graph_with_cargo(root, Command::new("cargo"))
+}
+
+fn facade_graph_with_cargo(root: &Path, cargo: Command) -> Result<Metadata, String> {
     let probe = crate::scratch::Directory::new("facade-graph")?;
     let path = canonical(&root.join("crates/worldrunner"))?;
     let path = toml::Value::String(path.to_string_lossy().into_owned());
@@ -105,6 +113,18 @@ pub fn facade_graph(root: &Path) -> Result<Metadata, String> {
         ),
     )?;
     probe.write("src/lib.rs", "pub use worldrunner::*;\n")?;
+    // Start from the workspace's cached versions, including releases that Cargo
+    // can still consume from a lock but will no longer select from the index.
+    // Cargo may prune unrelated packages and add the consumer in this copy only.
+    let lock = root.join("Cargo.lock");
+    match std::fs::read_to_string(&lock) {
+        Ok(contents) => probe.write("Cargo.lock", &contents)?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("cannot read {}: {error}", lock.display())),
+    }
     // A separate consumer avoids workspace-wide feature unification enabling graphics.
-    read(probe.path(), &["--offline", "--no-default-features"])
+    read_with_cargo(probe.path(), &["--offline", "--no-default-features"], cargo)
 }
+
+#[cfg(test)]
+mod tests;

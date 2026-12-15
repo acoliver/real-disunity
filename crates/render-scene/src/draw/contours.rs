@@ -17,6 +17,16 @@ impl SceneGpu {
         self.instances.set_contours(contours)
     }
 
+    /// Checks a replacement table against the live members, leaving the current table intact.
+    pub fn validate_contours(&self, contours: &SceneContours) -> Result<(), FrameError> {
+        self.instances
+            .validate_contours(contours)
+            .map_err(|error| FrameError::FeaturePreparation {
+                feature: "contour styles",
+                reason: error.to_string(),
+            })
+    }
+
     pub fn contours(&self) -> &SceneContours {
         &self.instances.contours
     }

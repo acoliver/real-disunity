@@ -82,12 +82,9 @@ fn replay_metrics_sync_recovery_and_ordinary_offers_use_the_same_row() {
     let mut host = host();
     let mut adapted = adapted();
     let profile = Profile::begin().unwrap();
+    let segment = adapted.frame.records.clone();
     let (_, kept, _) = host
-        .build_segment(
-            &adapted.frame,
-            adapted.frame.records.clone(),
-            &mut adapted.report,
-        )
+        .build_segment(&mut adapted.frame, segment, &mut adapted.report)
         .unwrap();
     assert_eq!(kept, 1);
     assert_eq!(adapted.report.phases.refusals, 1);

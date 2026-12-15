@@ -116,10 +116,13 @@ impl OffscreenHost {
             let prior = metrics.expect("recording active at drain start");
             let now = self.runtime.stats();
             format!(
-                "pipeline_hits={} pipelines_built={} bind_groups={}",
+                "pipeline_hits={} pipelines_built={} bind_groups={} segment_builds={} renderers={} materials={}",
                 now.pipeline_hits - prior.pipeline_hits,
                 now.pipelines_built - prior.pipelines_built,
-                now.bind_groups_built - prior.bind_groups_built
+                now.bind_groups_built - prior.bind_groups_built,
+                adapted.report.phases.builds,
+                adapted.frame.renderers.len(),
+                adapted.frame.materials.len()
             )
         });
         if metrics.is_some() {
@@ -231,7 +234,7 @@ impl OffscreenHost {
             return Ok((None, 0, false));
         }
         let (operations, kept, wrote_screen) =
-            self.build_segment(&adapted.frame, segment, &mut adapted.report)?;
+            self.build_segment(&mut adapted.frame, segment, &mut adapted.report)?;
         Ok((Some(operations), kept, wrote_screen))
     }
 
@@ -247,7 +250,7 @@ impl OffscreenHost {
         for part in parts {
             let segment = with_globals(&records[..part.start], &records[part.clone()]);
             let (operations, kept, wrote_screen) =
-                self.build_segment(&adapted.frame, segment, &mut adapted.report)?;
+                self.build_segment(&mut adapted.frame, segment, &mut adapted.report)?;
             built += kept;
             let submitted = Instant::now();
             self.submit(Some(operations), None, None, None)?;
@@ -268,40 +271,31 @@ impl OffscreenHost {
 
     fn build_segment(
         &mut self,
-        frame: &OffscreenFrame,
+        frame: &mut OffscreenFrame,
         segment: Vec<Record>,
         report: &mut Report,
     ) -> Result<(OffscreenOperations, usize, bool), FlushError> {
-        let mut part = Adapted {
-            frame: OffscreenFrame {
-                records: segment,
-                ..frame.clone()
-            },
-            report: Report::default(),
-            placements: Vec::new(),
-            authored_producer: None,
-            record_ordinals: None,
-            ui_error: None,
-        };
-        let built = build_for(
-            &mut self.state,
-            &mut self.runtime,
-            &self.arena,
-            &mut part,
-            BuildKind::Sync,
-        );
-        // A refused segment still tells how many refusals and probes it cost and how long.
-        let kept = part
-            .frame
-            .records
-            .iter()
-            .filter(|record| {
-                !is_test_render(record, &frame.probe.test_targets) && !is_state(record)
-            })
-            .count();
-        let wrote_screen = writes_screen(&part.frame.records);
-        report.absorb_failures(part.report);
-        Ok((built?, kept, wrote_screen))
+        with_segment(frame, segment, |part| {
+            let built = build_for(
+                &mut self.state,
+                &mut self.runtime,
+                &self.arena,
+                part,
+                BuildKind::Sync,
+            );
+            // A refused segment still contributes its diagnostics.
+            let kept = part
+                .frame
+                .records
+                .iter()
+                .filter(|record| {
+                    !is_test_render(record, &part.frame.probe.test_targets) && !is_state(record)
+                })
+                .count();
+            let wrote_screen = writes_screen(&part.frame.records);
+            report.absorb_failures(std::mem::take(&mut part.report));
+            Ok((built?, kept, wrote_screen))
+        })
     }
 
     fn prepare(
@@ -400,6 +394,80 @@ impl OffscreenHost {
         };
         report.traces.push(trace);
         outcome
+    }
+}
+
+/// Lend the read-only scene tables to one build. Refusal isolation can prune records,
+/// taps, render textures and later reads, so each part owns those collections.
+/// Restore the tables before propagating either success or failure to the caller.
+fn with_segment<T>(
+    frame: &mut OffscreenFrame,
+    segment: Vec<Record>,
+    run: impl FnOnce(&mut Adapted) -> T,
+) -> T {
+    let mut part = Adapted {
+        frame: OffscreenFrame {
+            records: segment,
+            renderers: std::mem::take(&mut frame.renderers),
+            cameras: std::mem::take(&mut frame.cameras),
+            materials: std::mem::take(&mut frame.materials),
+            ..frame.clone()
+        },
+        report: Report::default(),
+        placements: Vec::new(),
+        authored_producer: None,
+        record_ordinals: None,
+        ui_error: None,
+    };
+    let result = run(&mut part);
+    frame.renderers = part.frame.renderers;
+    frame.cameras = part.frame.cameras;
+    frame.materials = part.frame.materials;
+    result
+}
+
+#[cfg(test)]
+#[path = "../tests/flush/segment_recovery.rs"]
+mod segment_recovery;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use worldrunner_render_program::ids::{MeshId, RendererId};
+    use worldrunner_render_program::unity::offscreen::frame::Renderer;
+
+    #[test]
+    fn synchronous_parts_borrow_renderer_storage_and_isolate_refusals() {
+        let mut frame = OffscreenFrame::default();
+        let id = RendererId(1);
+        frame.renderers.insert(
+            id,
+            Renderer {
+                mesh: MeshId(2),
+                layer: 1,
+                materials: std::sync::Arc::default(),
+                block: worldrunner_render_program::layers::PropertyLayer::default(),
+                slot_blocks: std::collections::BTreeMap::new(),
+                per_draw: worldrunner_render_program::layers::PropertyLayer::default(),
+            },
+        );
+        frame.taps.push(0);
+        let original = std::ptr::from_ref(&frame.renderers[&id]);
+        let segment = vec![Record::Globals(std::sync::Arc::default())];
+        let result = with_segment(&mut frame, segment.clone(), |part| {
+            assert_eq!(original, std::ptr::from_ref(&part.frame.renderers[&id]));
+            assert_eq!(part.frame.records, segment);
+            part.frame.taps.clear();
+            part.frame.records.clear();
+            Err::<(), _>("refused")
+        });
+        assert_eq!(result, Err("refused"));
+        assert_eq!(frame.taps, [0]);
+        assert!(frame.records.is_empty());
+        with_segment(&mut frame, segment, |part| {
+            assert_eq!(part.frame.taps, [0]);
+            assert_eq!(original, std::ptr::from_ref(&part.frame.renderers[&id]));
+        });
     }
 }
 

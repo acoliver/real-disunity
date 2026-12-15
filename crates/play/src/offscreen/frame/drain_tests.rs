@@ -184,3 +184,99 @@ fn recycled_drain_matches_fresh_mapping_after_each_scripted_change() {
     );
     scene.check_frame();
 }
+
+#[test]
+fn repeated_direct_writes_keep_their_order_without_remapping_the_next_start() {
+    let mut scene = Scene::new();
+    let fog = PropertyValue::Float("_Fog".into(), 0.5);
+    let write = |world: &mut World| {
+        world.set_global_property(fog.clone()).unwrap();
+        world.set_global_keyword("FOG_ON", true).unwrap();
+    };
+    write(&mut scene.world);
+    snapshot(&mut scene.world);
+    let warm = scene.take();
+    assert_eq!(scene.adapt(&warm).report.global_work, [1, 0]);
+    write(&mut scene.world);
+    let repeat = scene.take();
+    assert_eq!(repeat.work[0], OffscreenWork::SetGlobal(fog));
+    assert_eq!(
+        repeat.work[1],
+        OffscreenWork::SetGlobalKeyword {
+            name: "FOG_ON".into(),
+            enabled: true
+        }
+    );
+    assert_eq!(scene.adapt(&repeat).report.global_work, [0, 0]);
+    let settled = scene.take();
+    assert_eq!(
+        settled.global.as_ref().unwrap().generation,
+        warm.global.as_ref().unwrap().generation + 2
+    );
+    assert_eq!(scene.adapt(&settled).report.global_work, [0, 0]);
+    scene.world.clear_global_properties();
+    let cleared = scene.take();
+    assert_eq!(
+        cleared.global.as_ref().unwrap().generation,
+        settled.global.as_ref().unwrap().generation
+    );
+    assert_eq!(scene.adapt(&cleared).report.global_work, [1, 0]);
+}
+
+#[test]
+fn starting_globals_check_each_kind_and_value_even_at_the_same_generation() {
+    let mut scene = Scene::new();
+    let mut take = scene.take();
+    let _ = scene.adapt(&take);
+    for value in [
+        PropertyValue::Float("_X".into(), 0.0),
+        PropertyValue::Float("_X".into(), -0.0),
+        PropertyValue::Int("_X".into(), 1),
+        PropertyValue::Vector("_V".into(), [0.0; 4]),
+        PropertyValue::Vector("_V".into(), [-0.0; 4]),
+        PropertyValue::Matrix("_M".into(), [0.0; 16]),
+        PropertyValue::Matrix("_M".into(), [-0.0; 16]),
+        PropertyValue::VectorArray("_A".into(), vec![[0.0; 4]]),
+        PropertyValue::VectorArray("_A".into(), vec![[0.0; 4], [1.0; 4]]),
+        PropertyValue::MatrixArray("_B".into(), vec![[0.0; 16]]),
+        PropertyValue::MatrixArray("_B".into(), vec![[-0.0; 16]]),
+    ] {
+        take.global
+            .make_mut()
+            .as_mut()
+            .unwrap()
+            .properties
+            .set(value)
+            .unwrap();
+        assert_eq!(scene.adapt(&take).report.global_work, [1, 0]);
+        assert_eq!(scene.adapt(&take).report.global_work, [0, 0]);
+    }
+    let global = take.global.make_mut().as_mut().unwrap();
+    global.keywords.push("FOG_ON".into());
+    assert_eq!(scene.adapt(&take).report.global_work, [1, 0]);
+    let props = &mut take.global.make_mut().as_mut().unwrap().properties;
+    props.ints[0].0 = "_Other".into();
+    assert_eq!(scene.adapt(&take).report.global_work, [1, 0]);
+    let props = &mut take.global.make_mut().as_mut().unwrap().properties;
+    props.textures[0].1.offset[0] = -0.0;
+    assert_eq!(scene.adapt(&take).report.global_work, [1, 0]);
+}
+
+#[test]
+fn changed_texture_revisions_rebuild_the_starting_globals() {
+    let mut scene = Scene::new();
+    let warm = scene.take();
+    let _ = scene.adapt(&warm);
+    let mut desc = *scene.world.render_texture(scene.sampled).unwrap();
+    desc.width *= 2;
+    scene
+        .world
+        .update_render_texture(scene.sampled, desc)
+        .unwrap();
+    let changed = scene.take();
+    assert_eq!(
+        scene.adapt(&changed).report.global_work,
+        [1, 0],
+        "the revision the global texture reached changed"
+    );
+}

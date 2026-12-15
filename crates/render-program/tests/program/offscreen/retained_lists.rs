@@ -787,3 +787,9 @@ fn lists_replay_while_a_camera_record_beside_them_plans_its_draws_as_a_cold_buil
 
 #[path = "retained_batches.rs"]
 mod batches;
+
+#[path = "retained_incomplete.rs"]
+mod incomplete;
+
+#[path = "retained_globals.rs"]
+mod globals;

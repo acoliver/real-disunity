@@ -14,6 +14,7 @@ use std::sync::Arc;
 use worldrunner_render_gpu::submission::FrameLease;
 use worldrunner_render_post::contracts::{AllocationKey, TypedOperation};
 
+use crate::ids::ShaderId;
 use crate::stats::Counters;
 
 use super::build_metrics::{BuildKind, BuildOffer, ReplayMetrics};
@@ -21,6 +22,7 @@ use super::counts::DrawCounts;
 use super::error::OffscreenError;
 use super::frame::{OffscreenFrame, Record};
 use super::list_effects::{Closed, Effects};
+use super::list_globals::GlobalReads;
 use super::list_stamp::{Env, Interned, ListStamp, StampMismatch};
 use super::list_steps;
 use super::plan::{ProgramEntry, Services};
@@ -71,6 +73,18 @@ impl ListBook {
                 lease: Some(lease.clone()),
                 ..Self::default()
             };
+        }
+    }
+
+    /// Replaced shaders can affect skipped draws that never produced a program entry.
+    pub(super) fn invalidate_shader(&mut self, shader: ShaderId) {
+        for slot in &mut self.slots {
+            if slot
+                .as_ref()
+                .is_some_and(|entry| entry.stamp.names_shader(shader))
+            {
+                *slot = None;
+            }
         }
     }
 
@@ -327,35 +341,41 @@ pub(super) fn build(
         return Err(OffscreenError::Unknown("a draw list".to_owned()));
     };
     svc.lists.built += 1;
-    if !svc.lists.mode.retains_lists() {
-        return list_steps::list_step(svc, frame, index, globals, list);
+    let retains = svc.lists.mode.retains_lists();
+    // An empty list reads no globals. Only an actual skipped item makes coverage incomplete.
+    let mut reads = GlobalReads::capture(retains);
+    if !retains {
+        return list_steps::list_step(svc, frame, index, globals, list, &mut reads);
     }
     let scope = Scope::open(svc);
-    let planned = list_steps::list_step(svc, frame, index, globals, list);
+    let planned = list_steps::list_step(svc, frame, index, globals, list, &mut reads);
     let closed = scope.close(svc);
     let planned = planned?;
-    if let Step::Camera { draws, .. } = &planned
-        && closed.complete()
-    {
+    if let Step::Camera { draws, .. } = &planned {
         keep(
             svc,
             frame,
             (index, record, globals),
             (step, draws.clone()),
-            closed,
+            (closed, reads),
         );
     }
     Ok(planned)
 }
 
-/// Keeps the list just planned, if the frame still names everything it drew.
+/// Keeps the list just planned, including the dependencies of draws it left out.
 fn keep(
     svc: &mut Services<'_>,
     frame: &OffscreenFrame,
     (index, record, globals): (usize, &Record, Globals<'_>),
     (step, draws): (usize, Range<usize>),
-    closed: Closed,
+    (closed, reads): (Closed, GlobalReads),
 ) {
+    let global_reads = if closed.complete() {
+        reads
+    } else {
+        GlobalReads::All
+    };
     let programs = programs_of(svc, &draws);
     let env = Env {
         frame,
@@ -369,6 +389,7 @@ fn keep(
         &mut svc.lists.interned,
         (record, globals.source),
         programs,
+        global_reads,
     ) else {
         return;
     };

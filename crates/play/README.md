@@ -272,6 +272,8 @@ It is in `play` because it needs the world's types (`world-simulation`), the imp
   `DisunityHost::graphics_snapshot()` takes it directly from the engine image's world without serialization, and `GpuFlush::snapshot()` does the same inside a flush.
   Each call drains pending work.
   Both callers share the world's retained global section when replay starts from the same live global generation; an edit leaves held snapshots unchanged.
+  Play can reuse the mapped starting state across generations when keywords, property names and value bits match and the lights, environment, supplied globals and texture revisions are unchanged.
+  Direct writes keep their place in the work list. Play compares the resulting shader values by bits, so a change from positive to negative zero reaches the next draw and a repeat of negative zero needs no new globals record.
   A frame with no work still lists every live render texture, because the host gives back the render textures a snapshot omits.
 - `OffscreenAdapter::adapt`: Loads each shader (`ShaderLoader`, or any `ShaderSupply`), uploads the meshes and stored textures the frame names through `Assets` (implemented for `DisunityHost`), and maps the snapshot with `adapt`.
   A mesh keeps its vertex channels under the numbers the host stored them with (0 position, 1 normal, 2 tangent, 3 colour, 4 to 11 texture coordinate sets 0 to 7; 12 blend weights and 13 blend indices of a skinned mesh), each as 1 to 4 floats, and its ranges become the sub-meshes by range number; a range that draws and is not triangles refuses the mesh by the name of its topology (`QuadTopology`, `LineTopology`, `LineStripTopology`, `PointTopology`).

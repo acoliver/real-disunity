@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod sample_tests;
 use super::{Products, accumulation::Accumulation};
 use crate::renderer::{Renderer, game_screen::ViewMisses};
 use crate::retained::CaptureCompletion;
@@ -18,24 +20,28 @@ pub(in crate::renderer) struct Active {
     recipe: RetainedCaptureRecipe,
     sample: u32,
     accumulation: Accumulation,
-    pending: Option<(Products, CompletionTicket)>,
+    pending: Option<(Products, CompletionTicket, u64)>,
 }
 impl Active {
-    pub(super) fn collect(&mut self, host: &mut RetainedHost) -> Result<bool, ViewerError> {
-        let Some((image, ticket)) = &mut self.pending else {
-            return Ok(false);
+    pub(super) fn collect(
+        &mut self,
+        host: &mut RetainedHost,
+    ) -> Result<Option<crate::RetainedCaptureSample>, ViewerError> {
+        let Some((image, ticket, frame)) = &mut self.pending else {
+            return Ok(None);
         };
         if !ticket.is_complete() {
-            return Ok(false);
+            return Ok(None);
         }
         let Some(products) = image.try_read()? else {
-            return Ok(false);
+            return Ok(None);
         };
+        let sample = image.sample(*frame, self.sample, ticket);
         self.accumulation.add(&products);
         self.pending = None;
         self.sample += 1;
         if self.sample != self.recipe.temporal_samples() {
-            return Ok(false);
+            return Ok(None);
         }
         let index = host
             .captures
@@ -44,9 +50,9 @@ impl Active {
             .position(|r| r.0 == self.id)
             .expect("active request");
         host.captures.waiting.remove(index);
-        Ok(true)
+        Ok(Some(sample))
     }
-    pub(super) fn finish(self, host: &mut RetainedHost) {
+    pub(super) fn finish(self, host: &mut RetainedHost, sample: crate::RetainedCaptureSample) {
         host.present_captured_pick(self.view.resolved_view());
         host.captures.complete_recipe(
             self.id,
@@ -56,6 +62,7 @@ impl Active {
                 scene: self.scene.expect("submitted sample"),
                 temporal_history_reset: self.temporal_history_reset,
             },
+            sample,
             self.accumulation.finish(),
         );
     }
@@ -255,7 +262,7 @@ impl Renderer {
             .active
             .as_mut()
             .expect("active recipe")
-            .pending = Some((image, ticket));
+            .pending = Some((image, ticket, frame));
         Ok(true)
     }
     fn warm_recipe_pages(

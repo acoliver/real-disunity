@@ -232,6 +232,13 @@ fn completed() -> RetainedCaptureOutcome {
     RetainedCaptureOutcome::Completed {
         frame: 0,
         observation: Box::new(RetainedCaptureObservation {
+            final_sample: worldrunner_scene_viewer::RetainedCaptureSample {
+                frame: 0,
+                ordinal: 0,
+                renderer_generation: 0,
+                scene_submission: 1,
+                submission: 1,
+            },
             generation: 0,
             scene: SceneStatistics::default(),
             temporal_history_reset: TemporalHistoryReset::default(),

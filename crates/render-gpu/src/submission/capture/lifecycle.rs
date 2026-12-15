@@ -2,7 +2,7 @@ use super::{
     CaptureContinuation, CaptureError, CaptureObserver, CaptureOutcome, Lease, PreparedPrefix,
     PreparedSuffix, SubmittedCapture, service,
 };
-use crate::submission::Publications;
+use crate::submission::{Publications, Submitted};
 
 impl<F> PreparedPrefix<F> {
     pub fn observer(&self) -> CaptureObserver {
@@ -23,6 +23,12 @@ impl<F> PreparedPrefix<F> {
     }
 }
 impl<F> CaptureContinuation<F> {
+    /// The prefix that created this continuation. Resume consumes the continuation
+    /// before the suffix can replace the lease's submission.
+    pub fn prefix_submission(&self) -> &Submitted {
+        self.lease.last.as_ref().expect("submitted capture prefix")
+    }
+
     pub fn observer(&self) -> CaptureObserver {
         self.lease.observer.clone()
     }

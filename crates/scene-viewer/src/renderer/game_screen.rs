@@ -293,16 +293,22 @@ impl super::Renderer {
     pub(super) fn fit_stock_scene(
         &mut self,
         view: &SceneView,
-        retained: Option<&super::capture::Products>,
+        retained: Option<&mut super::capture::Products>,
     ) -> Result<bool, ViewerError> {
-        if self.game_screen.covers_stock_scene() {
-            return Ok(false);
+        let submission = if self.game_screen.covers_stock_scene() {
+            None
+        } else {
+            let capturing = retained.is_some();
+            if capturing && let Resident::Shadowed(scene) = &mut self.resident {
+                scene.request_shadow_capture();
+            }
+            self.render_depth_fitted(view, capturing, retained.as_deref())?
+        };
+        let fitted = submission.is_some();
+        if let Some(products) = retained {
+            products.bind_scene(self.presentation.scheduler.generation(), submission);
         }
-        let capturing = retained.is_some();
-        if capturing && let Resident::Shadowed(scene) = &mut self.resident {
-            scene.request_shadow_capture();
-        }
-        self.render_depth_fitted(view, capturing, retained)
+        Ok(fitted)
     }
 }
 

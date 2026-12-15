@@ -1,6 +1,6 @@
 //! Stock geometry uses the shared metadata shaders before depth-driven fitting.
 use super::{
-    AdoptedFit, AdoptionPolicy, CaptureInput, DepthFitting, DepthRange, HostFrame,
+    AdoptedFit, AdoptionPolicy, CaptureInput, DepthFitting, DepthRange, FittedFrame, HostFrame,
     PendingReduction, ReductionSources, SdsmError, SdsmSettings,
 };
 use crate::{
@@ -98,7 +98,7 @@ impl ShadowedScene {
         attachments: ColorDepth<'_>,
         frame: HostFrame<'_>,
         scheduler: &mut crate::compositor::FrameRenderer,
-    ) -> Result<Option<AdoptedFit>, ShadowError> {
+    ) -> Result<FittedFrame, ShadowError> {
         scheduler.validate_scene_mesh_alpha(&self.gpu)?;
         let mut state = self
             .depth_fitting
@@ -128,7 +128,7 @@ impl ShadowedScene {
         attachments: ColorDepth<'_>,
         work: FrameWork<'_>,
         state: &mut SceneDepthFitting,
-    ) -> Result<Option<AdoptedFit>, ShadowError> {
+    ) -> Result<FittedFrame, ShadowError> {
         let FrameWork {
             source_frame,
             terms,
@@ -178,8 +178,8 @@ impl ShadowedScene {
             state.opaque_current = None;
         }
         state.fitting = Some(fitting);
-        if let Ok(fit) = &result {
-            state.current = *fit;
+        if let Ok(rendered) = &result {
+            state.current = rendered.fit;
             state.next_frame = source_frame
                 .checked_add(1)
                 .ok_or(SdsmError::FrameIdentity)?;
@@ -315,7 +315,7 @@ impl ShadowedScene {
         state: &mut SceneDepthFitting,
         fitting: &DepthFitting,
         scheduler: &mut crate::compositor::FrameRenderer,
-    ) -> Result<Option<AdoptedFit>, ShadowError> {
+    ) -> Result<FittedFrame, ShadowError> {
         self.request_shadow_capture();
         let context = input.context;
         drain_capture(context)?;
@@ -341,6 +341,7 @@ impl ShadowedScene {
             )
             .map_err(capture_error)?;
         let continuation = prefix.submit().map_err(capture_error)?;
+        let scene = continuation.continuation.prefix_submission().clone();
         let mut adopted = None;
         let mut opaque = None;
         let suffix = continuation
@@ -366,7 +367,10 @@ impl ShadowedScene {
             .finish(context.device(), |_, _| Ok::<_, ShadowError>(()))
             .map_err(capture_error)?;
         state.opaque_current = opaque;
-        Ok(adopted)
+        Ok(FittedFrame {
+            fit: adopted,
+            scene,
+        })
     }
 
     fn render_interactive(
@@ -375,7 +379,7 @@ impl ShadowedScene {
         state: &mut SceneDepthFitting,
         fitting: &mut DepthFitting,
         scheduler: &mut crate::compositor::FrameRenderer,
-    ) -> Result<Option<AdoptedFit>, ShadowError> {
+    ) -> Result<FittedFrame, ShadowError> {
         let context = input.context;
         let mut index = 0;
         while index < state.pending.len() {
@@ -422,9 +426,12 @@ impl ShadowedScene {
                 Ok::<_, ShadowError>(())
             })
             .map_err(worldrunner_render_gpu::submission::PrepareError::into_error)?;
-        prepared.submit()?;
+        let scene = prepared.submit()?;
         state.pending.push(pending.expect("encoded reduction"));
-        Ok(current)
+        Ok(FittedFrame {
+            fit: current,
+            scene,
+        })
     }
 }
 /// The frame a depth-fitted render draws: its identity, the opaque terms replayed in its

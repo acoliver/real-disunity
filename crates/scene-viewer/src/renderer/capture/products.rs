@@ -2,6 +2,7 @@
 mod pre_take;
 use super::super::readback::Capture;
 use crate::{CaptureOutput, RetainedCaptureProducts, ViewerError};
+use worldrunner_render_gpu::submission::Submitted;
 use worldrunner_render_post::{FrameConfig, Readback, contracts::AsyncReadback};
 use worldrunner_render_scene::{
     Viewport,
@@ -10,10 +11,15 @@ use worldrunner_render_scene::{
 };
 
 pub(in crate::renderer) struct Products {
+    scene: Option<SceneSource>,
     pub display: Option<Capture>,
     native: Vec<Native>,
     terms: Vec<worldrunner_render_scene::compositor::terms::TermCapture>,
     completed: RetainedCaptureProducts,
+}
+struct SceneSource {
+    generation: u64,
+    fitted_submission: Option<Submitted>,
 }
 struct Native {
     output: CaptureOutput,
@@ -223,6 +229,7 @@ impl Products {
             terms,
             display,
             native,
+            scene: None,
             completed: RetainedCaptureProducts::default(),
         })
     }
@@ -290,6 +297,42 @@ impl Products {
         }
         Ok(())
     }
+    pub(in crate::renderer) fn bind_scene(
+        &mut self,
+        generation: u64,
+        fitted_submission: Option<Submitted>,
+    ) {
+        self.scene = Some(SceneSource {
+            generation,
+            fitted_submission,
+        });
+    }
+
+    pub(super) fn sample(
+        &self,
+        frame: u64,
+        ordinal: u32,
+        ticket: &worldrunner_render_gpu::flight::CompletionTicket,
+    ) -> crate::RetainedCaptureSample {
+        let scene = self
+            .scene
+            .as_ref()
+            .expect("encoded capture has a scene source");
+        let submission = ticket.submitted().serial();
+        crate::RetainedCaptureSample {
+            frame,
+            ordinal,
+            renderer_generation: scene.generation,
+            // Without depth fitting the same encoder submits scene and readback together.
+            scene_submission: scene
+                .fitted_submission
+                .as_ref()
+                .unwrap_or(ticket.submitted())
+                .serial(),
+            submission,
+        }
+    }
+
     pub(in crate::renderer) fn begin(&mut self) -> Result<(), ViewerError> {
         if let Some(display) = &mut self.display {
             display.begin()?;
@@ -298,6 +341,25 @@ impl Products {
             native.mapping = Some(native.readback.begin_async()?);
         }
         Ok(())
+    }
+    #[cfg(test)]
+    pub(super) fn mapped_pixel(value: u8) -> Self {
+        Self {
+            display: None,
+            native: Vec::new(),
+            terms: Vec::new(),
+            scene: None,
+            completed: RetainedCaptureProducts {
+                srgb8: Some(worldrunner_render_scene::offscreen::RgbaImage {
+                    viewport: Viewport {
+                        width: 1,
+                        height: 1,
+                    },
+                    pixels: vec![value; 4],
+                }),
+                ..Default::default()
+            },
+        }
     }
     pub(in crate::renderer) fn try_read(
         &mut self,

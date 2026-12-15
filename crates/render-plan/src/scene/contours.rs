@@ -152,6 +152,11 @@ impl SceneContours {
         &self.styles
     }
 
+    /// Whether any nonzero ID has a style, which is the only way an object can carry one.
+    pub fn defines_styles(&self) -> bool {
+        self.styles.iter().any(Option::is_some)
+    }
+
     pub fn validate(&self) -> Result<(), SceneValidationError> {
         for dimension in self.reference_extent {
             require_range(

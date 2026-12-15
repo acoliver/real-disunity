@@ -84,6 +84,7 @@ mod undeclared_cube;
 mod undeclared_volume;
 mod unread_globals;
 mod view_params;
+pub(crate) mod viewer_refusal;
 mod viewport;
 mod volumes;
 mod world_canvas;

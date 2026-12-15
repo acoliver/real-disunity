@@ -138,8 +138,8 @@ pub(crate) struct PreparedStamp {
     pub(crate) header: DisunityPresentation,
     /// The prepared frame's inputs the world feed does not record, as they were after extraction.
     pub(crate) unfed: worldrunner_world_simulation::UnfedInputs,
-    /// Whether a script callback was in flight, so the frame may hold a half-applied change.
-    pub(crate) mid_callback: bool,
+    /// A callback or a clock-dependent pose can leave this frame stale without a feed row.
+    pub(crate) transient: bool,
 }
 
 #[repr(C)]
@@ -302,22 +302,34 @@ pub unsafe extern "C" fn disunity_presentation_prepare_from_base(
         return DisunityResult::invalid_argument();
     }
     let mut input = unsafe { *request };
-    if input.revision != 1 {
-        return DisunityResult::invalid_argument();
-    }
-    let result = {
-        let mut store = crate::lock_store();
-        prepare_from_base(&mut store, world, &mut input, output)
-    };
-    match result {
-        Ok(()) => {
-            unsafe { *request = input };
+    let mut header = DisunityPresentation::default();
+    match prepare_with_mesh_reuse(world, &mut input, &mut header) {
+        Ok(_) => {
+            unsafe {
+                output.write(header);
+                request.write(input);
+            }
             DisunityResult::ok()
         }
-        Err(error) => crate::abi::translate_error(Some(world), &error),
+        Err(error) => error,
     }
 }
 
+/// Prepares the frame and reports whether the previous frame's mesh data was reused.
+pub fn prepare_with_mesh_reuse(
+    world: u64,
+    request: &mut DisunityPrepareFromBase,
+    output: &mut DisunityPresentation,
+) -> Result<bool, DisunityResult> {
+    if request.revision != 1 {
+        return Err(DisunityResult::invalid_argument());
+    }
+    let result = {
+        let mut store = crate::lock_store();
+        prepare_from_base(&mut store, world, request, output)
+    };
+    result.map_err(|error| crate::abi::translate_error(Some(world), &error))
+}
 fn next_token() -> Result<u64, crate::errors::AbiError> {
     Ok(NEXT_PREPARED_TOKEN
         .fetch_update(
@@ -332,8 +344,8 @@ fn prepare_from_base(
     store: &mut crate::store::Store,
     world: u64,
     request: &mut DisunityPrepareFromBase,
-    output: *mut DisunityPresentation,
-) -> Result<(), crate::errors::AbiError> {
+    output: &mut DisunityPresentation,
+) -> Result<bool, crate::errors::AbiError> {
     let Decided {
         prepare,
         in_flight,
@@ -350,8 +362,8 @@ fn prepare_from_base(
             store.session_mut(world)?.prepare_profile =
                 profile.map(|record| record.decided(profiling::SAME));
             request.status = 1;
-            unsafe { *output = header };
-            return Ok(());
+            *output = header;
+            return Ok(true);
         }
         Prepare::UiOnly => (2, true),
         Prepare::Full { changed } => (if changed { 2 } else { 0 }, false),
@@ -380,8 +392,8 @@ fn prepare_from_base(
     session.prepare_profile = profile.map(|record| record.decided(decision));
     commit_prepared(session, world, request, next, header, in_flight);
     request.status = status;
-    unsafe { *output = header };
-    Ok(())
+    *output = header;
+    Ok(ui_only)
 }
 fn commit_prepared(
     session: &mut crate::store::Session,
@@ -400,7 +412,7 @@ fn commit_prepared(
         cursor: session.native.feed_cursor(),
         header,
         unfed: session.native.unfed_presentation_inputs(),
-        mid_callback: in_flight,
+        transient: in_flight || session.native.presentation_interpolates(),
     });
     request.token = token;
 }
@@ -642,6 +654,54 @@ pub unsafe extern "C" fn disunity_presentation_mesh_object(
         }
         Ok(())
     })
+}
+
+/// The color and texture drawn by one material slot.
+pub use worldrunner_world_simulation::DrawnMaterial as MeshSlot;
+
+/// One mesh renderer the last prepared frame shows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MeshObjectView {
+    pub object: u64,
+    /// The renderer identity of the mesh contents, the one `disunity_mesh_read` takes.
+    pub mesh: u64,
+    /// Column-major matrix from the mesh's own coordinates to the frame's view basis.
+    pub local_to_world: [f32; 16],
+    pub slots: Vec<MeshSlot>,
+}
+
+/// The first `count` mesh renderers of the last prepared frame, in the frame's order, copied out
+/// under one session read. `count` of zero returns no rows without reading the session.
+pub fn prepared_mesh_objects(
+    world: u64,
+    count: u32,
+) -> Result<Vec<MeshObjectView>, DisunityResult> {
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    let mut views = Vec::new();
+    let status = read(world, |s| {
+        let rows = s
+            .mesh_objects
+            .get(..count as usize)
+            .ok_or("presentation mesh object index out of range")?;
+        views.reserve(rows.len());
+        for found in rows {
+            u32::try_from(found.slots.len()).map_err(|_| "mesh object slot count overflow")?;
+            views.push(MeshObjectView {
+                object: s.objects.id_of(found.object).unwrap_or(0),
+                mesh: found.mesh,
+                local_to_world: found.local_to_world,
+                slots: found.slots.clone(),
+            });
+        }
+        Ok(())
+    });
+    if status.code == 0 {
+        Ok(views)
+    } else {
+        Err(status)
+    }
 }
 
 #[cfg(test)]

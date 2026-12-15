@@ -151,6 +151,16 @@ impl HdrPostSettings {
             _ => self.resolve.display_format(),
         }
     }
+    /// The spatial upscale reads CAS at render extent in the same half-float
+    /// format as the FXAA input. Native RCAS needs a different format.
+    pub(crate) fn reuse_tone_for_cas(self, config: crate::FrameConfig) -> bool {
+        self.resolve.active_fxaa().is_some()
+            && self.sharpen.is_some()
+            && self.upscale.is_some()
+            && config.size != config.output_extent()
+            && !self.reconstructs_temporally(config)
+    }
+
     pub fn enabled(self) -> bool {
         self.grading != crate::ColorGrading::default()
             || self.tone_map.is_some()

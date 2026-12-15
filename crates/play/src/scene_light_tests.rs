@@ -4,6 +4,7 @@ use worldrunner_render_plan::SceneDirection;
 use worldrunner_render_scene::CameraPose;
 use worldrunner_render_scene::shadows::CascadeRefreshPolicy;
 use worldrunner_scene_viewer::CameraShadowPolicy;
+use worldrunner_scene_viewer::RetainedUpdate;
 use worldrunner_world_simulation::presentation::{
     Light, LightKind, LightSettings, LightShadowMode, light_views::extract_lights,
 };
@@ -166,7 +167,7 @@ fn a_frame_without_a_directional_light_stays_unlit() {
     let (mut lighting, shadows) = SceneLighting::start(&lights, lens()).unwrap();
     assert!(lighting.effects().is_none());
     assert!(shadows.is_none());
-    assert!(lighting.update(&lights).unwrap().is_none());
+    assert!(lighting.update(&lights, lens()).unwrap().is_none());
 }
 
 #[test]
@@ -178,7 +179,7 @@ fn a_shadow_casting_sun_lights_the_first_frame_and_starts_shadows() {
     assert_eq!(shadows, shadow_settings(&lights[0]));
     assert!(shadows.is_some());
     assert!(
-        lighting.update(&lights).unwrap().is_none(),
+        lighting.update(&lights, lens()).unwrap().is_none(),
         "unchanged lighting sends nothing"
     );
 }
@@ -187,19 +188,23 @@ fn a_shadow_casting_sun_lights_the_first_frame_and_starts_shadows() {
 fn rejected_lighting_reports_the_peak_and_allows_resubmitting_the_same_light_and_camera() {
     let lights = presented(&[(sun(1.0), Quat::IDENTITY)]);
     let (mut lighting, _) = SceneLighting::start(&lights, lens()).unwrap();
+    let retained = lighting.effects().unwrap().clone();
     let brighter = presented(&[(sun(2.0), Quat::IDENTITY)]);
-    let effects = lighting.update(&brighter).unwrap().unwrap();
+    let effects = lighting.update(&brighter, lens()).unwrap().unwrap();
     lighting.published(CameraShadowPolicy::Disabled);
+    let mut camera = CameraPublication::new((pose(2), lens()));
     assert!(
-        lighting
-            .refusal(&RetainedEvent::Presented { frame: 1 })
+        camera
+            .observe(
+                &mut lighting,
+                &RetainedEvent::Presented { frame: 1 },
+                || { panic!("a draw does not acknowledge the queued edits") }
+            )
             .is_none()
     );
-    assert!(lighting.update(&brighter).unwrap().is_none());
-    let message = lighting.refusal(&RetainedEvent::SettingsRefused {
-        generation: 4,
-        required: 269_247_480,
-        budget: 268_615_936,
+    assert!(lighting.update(&brighter, lens()).unwrap().is_none());
+    let message = camera.observe(&mut lighting, &settings_refused(), || {
+        (pose(2), lens(), Some(&retained))
     });
     assert_eq!(
         message.as_deref(),
@@ -209,7 +214,7 @@ fn rejected_lighting_reports_the_peak_and_allows_resubmitting_the_same_light_and
     );
     for _ in 0..3 {
         assert!(
-            lighting.update(&brighter).unwrap().is_none(),
+            lighting.update(&brighter, lens()).unwrap().is_none(),
             "let the previous scene draw"
         );
     }
@@ -217,25 +222,27 @@ fn rejected_lighting_reports_the_peak_and_allows_resubmitting_the_same_light_and
         lighting.camera_policy(Some(false)),
         Some(CameraShadowPolicy::Disabled)
     );
-    let mut camera = CameraPublication::new(pose(2));
     assert_eq!(
         frame(&mut camera, &mut lighting, None, None),
         Some((pose(2), None))
     );
     assert_eq!(frame(&mut camera, &mut lighting, None, None), None);
     lighting.allocation_changed();
-    assert_eq!(lighting.update(&brighter).unwrap(), Some(effects));
+    assert_eq!(lighting.update(&brighter, lens()).unwrap(), Some(effects));
     lighting.allocation_changed();
-    assert!(lighting.update(&brighter).unwrap().is_none());
-    lighting
-        .refusal(&RetainedEvent::SettingsRefused {
-            generation: 6,
-            required: 269_247_480,
-            budget: 268_615_936,
+    assert!(lighting.update(&brighter, lens()).unwrap().is_none());
+    let refused = RetainedEvent::SettingsRefused {
+        generation: 6,
+        required: 269_247_480,
+        budget: 268_615_936,
+    };
+    camera
+        .observe(&mut lighting, &refused, || {
+            (pose(2), lens(), Some(&retained))
         })
         .unwrap();
     assert!(
-        lighting.update(&lights).unwrap().is_some(),
+        lighting.update(&lights, lens()).unwrap().is_some(),
         "a changed light needs no resize"
     );
 }
@@ -245,10 +252,10 @@ fn a_changed_light_sends_new_effects_once() {
     let lights = presented(&[(sun(1.0), Quat::IDENTITY)]);
     let (mut lighting, _) = SceneLighting::start(&lights, lens()).unwrap();
     let brighter = presented(&[(sun(2.0), Quat::IDENTITY)]);
-    let sent = lighting.update(&brighter).unwrap().unwrap();
+    let sent = lighting.update(&brighter, lens()).unwrap().unwrap();
     assert_eq!(sent.sun().irradiance_micro, 2_000_000);
     assert_eq!(lighting.effects(), Some(&sent));
-    assert!(lighting.update(&brighter).unwrap().is_none());
+    assert!(lighting.update(&brighter, lens()).unwrap().is_none());
 }
 
 #[test]
@@ -256,7 +263,7 @@ fn a_sun_that_appears_later_lights_the_frame_without_shadows_at_start() {
     let (mut lighting, shadows) = SceneLighting::start(&[], lens()).unwrap();
     assert!(shadows.is_none());
     let lights = presented(&[(sun(1.0), Quat::IDENTITY)]);
-    let sent = lighting.update(&lights).unwrap().unwrap();
+    let sent = lighting.update(&lights, lens()).unwrap().unwrap();
     assert_eq!(sent.sun().irradiance_micro, 1_000_000);
 }
 
@@ -265,7 +272,7 @@ fn a_sun_that_goes_away_leaves_its_direction_with_no_irradiance() {
     let lights = presented(&[(sun(1.0), Quat::from_rotation_x(0.5))]);
     let (mut lighting, _) = SceneLighting::start(&lights, lens()).unwrap();
     let direction = lighting.effects().unwrap().sun().direction;
-    let dark = lighting.update(&[]).unwrap().unwrap();
+    let dark = lighting.update(&[], lens()).unwrap().unwrap();
     assert_eq!(
         *dark.sun(),
         SceneSun {
@@ -273,7 +280,7 @@ fn a_sun_that_goes_away_leaves_its_direction_with_no_irradiance() {
             irradiance_micro: 0
         }
     );
-    assert!(lighting.update(&[]).unwrap().is_none());
+    assert!(lighting.update(&[], lens()).unwrap().is_none());
 }
 
 #[test]
@@ -312,6 +319,20 @@ fn a_viewer_started_without_shadows_publishes_no_camera_policy() {
     assert_eq!(lighting.camera_policy(Some(false)), None);
 }
 
+#[test]
+fn update_with_camera_uses_the_new_lens_for_shadow_cascades() {
+    let lights = presented(&[(sun(1.0), Quat::IDENTITY)]);
+    let (mut lighting, _) = SceneLighting::start(&lights, lens()).unwrap();
+    let narrow_lens = SceneCamera {
+        vertical_fov_millidegrees: 60_000,
+        near_plane_millimeters: 100,
+        far_plane_millimeters: 100_000,
+    };
+    let effects = lighting.update(&lights, narrow_lens).unwrap().unwrap();
+    let splits = effects.shadows().split_distances_millimeters().unwrap();
+    assert_eq!(splits, &[10_000, 40_000]);
+}
+
 fn pose(x: i64) -> CameraPose {
     CameraPose {
         eye_millimeters: [x, 0, 1000],
@@ -333,11 +354,17 @@ fn frame(
     render_shadows: Option<bool>,
 ) -> Option<(CameraPose, Option<CameraShadowPolicy>)> {
     let mut sent = None;
+    let camera = FrameCamera::Follow(moved.map(|pose| (pose, lens())));
     publication
-        .publish(lighting, moved, render_shadows, |pose, policy| {
-            sent = Some((pose, policy));
-            Ok::<(), ()>(())
-        })
+        .publish(
+            lighting,
+            publication.requested(camera),
+            render_shadows,
+            |(pose, _), policy| {
+                sent = Some((pose, policy));
+                Ok::<(), ()>(())
+            },
+        )
         .unwrap();
     sent
 }
@@ -345,7 +372,7 @@ fn frame(
 #[test]
 fn render_shadows_off_reaches_the_viewer_at_its_opening_pose_when_the_game_shows_no_camera() {
     use CameraShadowPolicy::Disabled;
-    let (mut lighting, mut publication) = (shadowed(), CameraPublication::new(pose(1)));
+    let (mut lighting, mut publication) = (shadowed(), CameraPublication::new((pose(1), lens())));
     let mut next =
         |moved, render_shadows| frame(&mut publication, &mut lighting, moved, render_shadows);
     assert_eq!(next(None, Some(false)), Some((pose(1), Some(Disabled))));
@@ -360,7 +387,7 @@ fn render_shadows_off_reaches_the_viewer_at_its_opening_pose_when_the_game_shows
 #[test]
 fn a_camera_sequence_sends_each_pose_and_each_policy_change_once() {
     use CameraShadowPolicy::{Disabled, Enabled};
-    let (mut lighting, mut publication) = (shadowed(), CameraPublication::new(pose(1)));
+    let (mut lighting, mut publication) = (shadowed(), CameraPublication::new((pose(1), lens())));
     let mut next =
         |moved, render_shadows| frame(&mut publication, &mut lighting, moved, render_shadows);
     assert_eq!(
@@ -388,10 +415,13 @@ fn a_camera_sequence_sends_each_pose_and_each_policy_change_once() {
 #[test]
 fn a_refused_camera_records_nothing_and_the_next_frame_sends_it_again() {
     use CameraShadowPolicy::Disabled;
-    let (mut lighting, mut publication) = (shadowed(), CameraPublication::new(pose(1)));
-    let refused = publication.publish(&mut lighting, Some(pose(2)), Some(false), |_, _| {
-        Err("refused")
-    });
+    let (mut lighting, mut publication) = (shadowed(), CameraPublication::new((pose(1), lens())));
+    let refused = publication.publish(
+        &mut lighting,
+        Some((pose(2), lens())),
+        Some(false),
+        |_, _| Err("refused"),
+    );
     assert_eq!(refused, Err("refused"));
     assert_eq!(
         frame(&mut publication, &mut lighting, None, Some(false)),
@@ -406,7 +436,7 @@ fn a_viewer_started_without_shadows_sends_only_moves() {
     let mut lighting = SceneLighting::start(&presented(&[(point, Quat::IDENTITY)]), lens())
         .unwrap()
         .0;
-    let mut publication = CameraPublication::new(pose(1));
+    let mut publication = CameraPublication::new((pose(1), lens()));
     assert_eq!(
         frame(&mut publication, &mut lighting, None, Some(false)),
         None
@@ -415,4 +445,304 @@ fn a_viewer_started_without_shadows_sends_only_moves() {
         frame(&mut publication, &mut lighting, Some(pose(2)), Some(true)),
         Some((pose(2), None))
     );
+}
+
+// The retained driver offers lighting before the camera. Record the same commands without
+// acquiring an adapter, so the test can check the effects the camera will actually draw with.
+struct FrameOffers {
+    lighting: SceneLighting,
+    publication: CameraPublication,
+}
+
+impl FrameOffers {
+    fn new(lights: &[PresentationLight]) -> Self {
+        Self::start_at(lights, (pose(1), lens()))
+    }
+
+    fn start_at(lights: &[PresentationLight], opening: (CameraPose, SceneCamera)) -> Self {
+        Self {
+            lighting: SceneLighting::start(lights, opening.1).unwrap().0,
+            publication: CameraPublication::new(opening),
+        }
+    }
+
+    fn next(&mut self, lights: &[PresentationLight], moved: Option<View>) -> Vec<RetainedUpdate> {
+        self.offer(lights, FrameCamera::Follow(moved), None)
+    }
+
+    fn offer(
+        &mut self,
+        lights: &[PresentationLight],
+        camera: FrameCamera,
+        render_shadows: Option<bool>,
+    ) -> Vec<RetainedUpdate> {
+        let mut updates = Vec::new();
+        self.publication
+            .offer_frame(
+                &mut self.lighting,
+                lights,
+                camera,
+                render_shadows,
+                |update| {
+                    updates.push(update);
+                    Ok(())
+                },
+            )
+            .unwrap();
+        updates
+    }
+
+    fn draw(&mut self, event: &RetainedEvent) {
+        assert!(
+            self.publication
+                .observe(&mut self.lighting, event, || {
+                    panic!("a draw does not acknowledge the queued edits")
+                })
+                .is_none()
+        );
+    }
+
+    fn refuse(&mut self, (pose, lens): View, effects: &SceneEffects) {
+        self.publication
+            .observe(&mut self.lighting, &settings_refused(), || {
+                (pose, lens, Some(effects))
+            })
+            .unwrap();
+    }
+}
+
+fn near_far(near: u32, far: u32) -> SceneCamera {
+    SceneCamera {
+        near_plane_millimeters: near,
+        far_plane_millimeters: far,
+        ..lens()
+    }
+}
+
+fn assert_lit_view(
+    updates: &[RetainedUpdate],
+    expected: (CameraPose, SceneCamera),
+    splits: &[u64],
+) {
+    let [
+        RetainedUpdate::Settings(effects),
+        RetainedUpdate::CameraWithShadowPolicy { pose, lens, .. },
+    ] = updates
+    else {
+        panic!("a changed lens must offer matching shadow settings before the camera");
+    };
+    assert_eq!((*pose, *lens), expected);
+    assert_eq!(effects.camera(), lens);
+    assert_eq!(
+        effects.shadows().split_distances_millimeters(),
+        Some(splits)
+    );
+}
+
+#[test]
+fn adopting_a_short_game_camera_updates_unchanged_lighting_before_the_view() {
+    let lights = presented(&[(sun(1.0), Quat::IDENTITY)]);
+    let mut frame = FrameOffers::new(&lights);
+    let game = (pose(2), near_far(300, 100_000));
+    assert_lit_view(&frame.next(&lights, Some(game)), game, &[10_000, 40_000]);
+    assert!(
+        frame.next(&lights, None).is_empty(),
+        "unchanged game view and light"
+    );
+}
+
+#[test]
+fn changing_only_the_lens_reselects_splits_and_restores_the_normal_range() {
+    let lights = presented(&[(sun(1.0), Quat::IDENTITY)]);
+    let mut frame = FrameOffers::new(&lights);
+    let short = (pose(1), near_far(10_000, 40_000));
+    assert_lit_view(&frame.next(&lights, Some(short)), short, &[40_000]);
+    assert!(
+        frame.next(&lights, Some(short)).is_empty(),
+        "duplicate full view"
+    );
+    let long = (pose(1), lens());
+    assert_lit_view(
+        &frame.next(&lights, Some(long)),
+        long,
+        &[10_000, 40_000, 150_000],
+    );
+    assert!(frame.next(&lights, None).is_empty());
+}
+
+#[test]
+fn cascade_splits_use_an_open_near_and_closed_far_boundary() {
+    let lights = presented(&[(sun(1.0), Quat::IDENTITY)]);
+    let sun = scene_sun(&lights[0]).unwrap();
+    for (camera, expected) in [
+        (near_far(100, 5_000), &[5_000][..]),
+        (near_far(100, 50_000), &[10_000, 40_000][..]),
+        (near_far(100, 100_000), &[10_000, 40_000][..]),
+        (near_far(300, 150_000), &[10_000, 40_000, 150_000][..]),
+        (near_far(10_000, 40_000), &[40_000][..]),
+        (near_far(40_000, 40_001), &[40_001][..]),
+        (near_far(150_000, 150_001), &[150_001][..]),
+    ] {
+        let effects = lit_effects(sun, camera).unwrap();
+        assert_eq!(
+            effects.shadows().split_distances_millimeters(),
+            Some(expected)
+        );
+    }
+}
+
+fn settings_refused() -> RetainedEvent {
+    RetainedEvent::SettingsRefused {
+        generation: 4,
+        required: 269_247_480,
+        budget: 268_615_936,
+    }
+}
+
+#[test]
+fn refusing_short_lens_settings_preserves_the_previous_view_until_reoffered() {
+    let lights = presented(&[(sun(1.0), Quat::IDENTITY)]);
+    let mut frame = FrameOffers::new(&lights);
+    let installed = (pose(2), near_far(300, 200_000));
+    let installed_updates = frame.next(&lights, Some(installed));
+    let RetainedUpdate::Settings(installed_effects) = &installed_updates[0] else {
+        panic!("the new view installs matching effects");
+    };
+    frame.draw(&RetainedEvent::Presented { frame: 1 });
+    let short = (pose(3), near_far(300, 100_000));
+    frame.next(&lights, Some(short));
+    frame.refuse(installed, installed_effects);
+
+    assert!(
+        frame.next(&lights, None).is_empty(),
+        "do not resend the refused lens against the retained 150 m split; keep the published view"
+    );
+    assert!(
+        frame.next(&lights, Some(short)).is_empty(),
+        "duplicate refused view stays quiet"
+    );
+    frame.lighting.allocation_changed();
+    assert_lit_view(&frame.next(&lights, None), short, &[10_000, 40_000]);
+}
+
+#[test]
+fn refusing_settings_resends_a_compatible_changed_lens_once() {
+    let lights = presented(&[(sun(1.0), Quat::IDENTITY)]);
+    let brighter = presented(&[(sun(2.0), Quat::IDENTITY)]);
+    let mut frame = FrameOffers::new(&lights);
+    let retained_effects = frame.lighting.effects().unwrap().clone();
+    let compatible = (pose(2), near_far(300, 200_000));
+    frame.next(&brighter, Some(compatible));
+    frame.refuse((pose(1), lens()), &retained_effects);
+
+    let updates = frame.next(&brighter, None);
+    let [RetainedUpdate::CameraWithShadowPolicy { pose, lens, .. }] = &updates[..] else {
+        panic!("resend only the camera when retained splits fit its range");
+    };
+    assert_eq!((*pose, *lens), compatible);
+    assert!(frame.next(&brighter, None).is_empty());
+}
+
+#[test]
+fn old_view_draw_before_refusal_keeps_the_live_view_for_policy_and_recovery() {
+    let lights = presented(&[(sun(1.0), Quat::IDENTITY)]);
+    let live = (pose(5), near_far(300, 200_000));
+    let mut frame = FrameOffers::start_at(&lights, live);
+    let retained_effects = frame.lighting.effects().unwrap().clone();
+    let short = (pose(6), near_far(300, 100_000));
+    assert_lit_view(&frame.next(&lights, Some(short)), short, &[10_000, 40_000]);
+
+    // Older UI edits delay the settings and camera. The draw still uses the old view.
+    frame.draw(&RetainedEvent::Presented { frame: 1 });
+    frame.refuse(live, &retained_effects);
+
+    assert!(
+        frame.next(&lights, None).is_empty(),
+        "the queued 100 m lens cannot draw against the live 150 m split"
+    );
+    let updates = frame.offer(&lights, FrameCamera::Follow(None), Some(false));
+    let [
+        RetainedUpdate::CameraWithShadowPolicy {
+            pose,
+            lens,
+            shadow_policy,
+            ..
+        },
+    ] = &updates[..]
+    else {
+        panic!("a policy change must send only the retained camera");
+    };
+    assert_eq!((*pose, *lens), live);
+    assert_eq!(*shadow_policy, Some(CameraShadowPolicy::Disabled));
+    assert!(
+        frame
+            .offer(&lights, FrameCamera::Follow(None), Some(false))
+            .is_empty()
+    );
+    frame.lighting.allocation_changed();
+    assert_lit_view(&frame.next(&lights, None), short, &[10_000, 40_000]);
+}
+
+#[test]
+fn old_view_draw_before_refusal_does_not_suppress_a_compatible_camera_retry() {
+    let lights = presented(&[(sun(1.0), Quat::IDENTITY)]);
+    let live = (pose(5), near_far(300, 100_000));
+    let mut frame = FrameOffers::start_at(&lights, live);
+    let retained_effects = frame.lighting.effects().unwrap().clone();
+    let wide = (pose(6), near_far(300, 200_000));
+    assert_lit_view(
+        &frame.next(&lights, Some(wide)),
+        wide,
+        &[10_000, 40_000, 150_000],
+    );
+
+    // An offscreen draw also leaves the wide offer queued. Refusal discards both offers.
+    frame.draw(&RetainedEvent::RenderedOffscreen { frame: 1 });
+    let compatible = (pose(7), near_far(300, 120_000));
+    assert_lit_view(
+        &frame.next(&lights, Some(compatible)),
+        compatible,
+        &[10_000, 40_000],
+    );
+    frame.refuse(live, &retained_effects);
+
+    let updates = frame.next(&lights, None);
+    let [RetainedUpdate::CameraWithShadowPolicy { pose, lens, .. }] = &updates[..] else {
+        panic!("retry the 120 m lens against the live splits ending at 40 m");
+    };
+    assert_eq!((*pose, *lens), compatible);
+    assert!(frame.next(&lights, None).is_empty());
+}
+
+#[test]
+fn empty_retry_lights_the_retained_view_and_keeps_the_game_lens_pending() {
+    let lights = presented(&[(sun(1.0), Quat::IDENTITY)]);
+    let brighter = presented(&[(sun(2.0), Quat::IDENTITY)]);
+    let live = (pose(1), near_far(300, 200_000));
+    let short = (pose(2), near_far(300, 100_000));
+    let mut frame = FrameOffers::start_at(&lights, live);
+    let installed = frame.lighting.effects().unwrap().clone();
+    frame.next(&lights, Some(short));
+    frame.refuse(live, &installed);
+    frame.lighting.allocation_changed();
+
+    // The empty frame still changes the sun and turns shadows off.
+    let updates = frame.offer(&brighter, FrameCamera::Retain, Some(false));
+    assert_lit_view(&updates, live, &[10_000, 40_000, 150_000]);
+    let [
+        RetainedUpdate::Settings(effects),
+        RetainedUpdate::CameraWithShadowPolicy { shadow_policy, .. },
+    ] = &updates[..]
+    else {
+        unreachable!()
+    };
+    assert_eq!(effects.sun().irradiance_micro, 2_000_000);
+    assert_eq!(*shadow_policy, Some(CameraShadowPolicy::Disabled));
+    assert!(
+        frame
+            .offer(&brighter, FrameCamera::Retain, Some(false))
+            .is_empty()
+    );
+    assert_lit_view(&frame.next(&brighter, None), short, &[10_000, 40_000]);
+    assert!(frame.next(&brighter, None).is_empty());
 }

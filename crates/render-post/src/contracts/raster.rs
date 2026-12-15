@@ -308,7 +308,7 @@ pub struct CompiledRaster {
 pub(crate) enum StockPass {
     Raster(Box<RasterPass>),
     Compute(StockCompute),
-    Program(Box<super::operations::ProgramEntry>),
+    Program(usize),
 }
 
 /// A compute pass of a stock schedule: what it samples and the storage writes it makes.
@@ -346,6 +346,7 @@ impl StockPass {
 
 /// Stock schedules select a geometry identity at encode time, without owned labels.
 pub(crate) struct StockRaster {
+    pub(super) programs: Vec<super::operations::ProgramEntry>,
     pub(super) passes: Vec<StockPass>,
     /// The copy writes the frame's preparation makes before the first pass.
     pub(super) prepared: Vec<ResourceUse>,
@@ -360,10 +361,10 @@ impl StockRaster {
         encoder: &wgpu::CommandEncoder,
     ) -> Result<(), ContractError> {
         for (pass, work) in self.passes.iter().zip(schedule.ordered()) {
-            if let (StockPass::Program(pass), crate::AuthoredEntry::Program { operation, .. }) =
+            if let (StockPass::Program(index), crate::AuthoredEntry::Program { operation, .. }) =
                 (pass, work)
             {
-                pass.validate_writes(operation, encoder)?;
+                self.programs[*index].validate_writes(operation, encoder)?;
             }
         }
         Ok(())
@@ -377,10 +378,10 @@ impl StockRaster {
         stamp: Option<&crate::timing::Stamp>,
         #[cfg(feature = "test-support")] trace: Option<&mut super::ProgramTrace<'_>>,
     ) {
-        let StockPass::Program(pass) = &self.passes[index] else {
+        let StockPass::Program(program_index) = &self.passes[index] else {
             unreachable!("declared feature")
         };
-        pass.encode(
+        self.programs[*program_index].encode(
             operation,
             context,
             encoder,

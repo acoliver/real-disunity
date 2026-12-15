@@ -24,7 +24,7 @@ fn program_then_features_stages_128_uploads_by_packet_position() {
             RasterId::new(StageId::new("staged upload", 0), index),
             TypedWork::Upload {
                 destination: registry.buffer_view(key, start..start + 4, 1).unwrap(),
-                bytes: vec![index as u8; 4],
+                bytes: vec![u8::try_from(index).expect("upload index fits u8"); 4],
             },
         ));
     }
@@ -70,7 +70,10 @@ fn program_then_features_stages_128_uploads_by_packet_position() {
     let mut explicit = Vec::with_capacity(count + 1);
     for index in (0..count).rev() {
         explicit.push(AuthoredEntry::Program {
-            entry: PassEntry::nth(PassSlot::GameProgram, (count - index - 1) as u32),
+            entry: PassEntry::nth(
+                PassSlot::GameProgram,
+                u32::try_from(count - index - 1).expect("test entry count fits u32"),
+            ),
             operation: &packet.operations()[index],
         });
     }
@@ -105,9 +108,10 @@ fn program_then_features_stages_128_uploads_by_packet_position() {
 fn assert_operation_staging(raster: &StockRaster, expected: &[Option<wgpu::Buffer>]) {
     assert_eq!(raster.passes.len(), expected.len() + 1);
     for (pass, expected) in raster.passes.iter().zip(expected) {
-        let StockPass::Program(program) = pass else {
+        let StockPass::Program(program_index) = pass else {
             panic!("program operations must precede the feature pass");
         };
+        let program = &raster.programs[*program_index];
         match (program.upload_staging(), expected) {
             (Some(actual), Some(expected)) => assert_eq!(
                 actual, expected,

@@ -187,9 +187,10 @@ fn authored_packet_upload_stages_once_for_both_recording_surfaces() {
         &mut joined,
     )
     .unwrap();
-    let [_, StockPass::Program(program)] = raster.passes.as_slice() else {
+    let [_, StockPass::Program(program_index)] = raster.passes.as_slice() else {
         panic!("the program upload must follow the feature entry");
     };
+    let program = &raster.programs[*program_index];
     assert!(
         packet.staging.get().is_some(),
         "authored compilation stages the upload"

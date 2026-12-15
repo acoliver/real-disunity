@@ -186,9 +186,9 @@ A `ProgramThenFeatures` plan borrows a compiled packet's original operations and
 The stock and game-screen compositors use this borrowed order when supplied with an admitted packet.
 Identity validation checks that the final generated `GameProgram` ordinal fits `u32`, then checks the feature suffix in order with a set sized to that suffix.
 `Mixed` checks every explicit entry identity in authored order.
-The packet has one staging slot per operation, with an empty slot for each operation other than an upload.
-`ProgramThenFeatures` can index these slots directly because its program prefix is in packet order.
+Packet staging follows original operation positions, which `ProgramThenFeatures` indexes directly.
 In a `Mixed` schedule an upload may move past another operation or a feature, so the executor finds its staging buffer by the identity of the borrowed operation.
+Validated `ProgramEntry` values are kept contiguously in authored program order; each schedule pass stores a compact index for its program entry, preserving interleaving without one allocation per program.
 The executor uses the packet's registry, trailing reads and shared upload staging, and the full schedule governs resource versioning, timing slot assignment and recording.
 
 Public scene composition starts with `prepare_stock_scene`. Its `StockSceneFeature` owns the selected pipelines and holds the admitted packet without recording it. The caller takes that packet once with `take_offscreen_operations` and passes it by reference to `FrameRenderer::encode_frame`, which places its program entries before the stock passes on the same encoder. If the caller omits the packet, only the declared stock and caller features run. `encode_scene` performs the handoff itself.

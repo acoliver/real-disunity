@@ -358,14 +358,39 @@ fn pass_error(pass: RasterId, source: ContractError) -> ContractError {
     }
 }
 
-fn staged_uploads(
-    imports: Option<crate::ProgramImports<'_>>,
-) -> PlanMap<*const TypedOperation, &wgpu::Buffer> {
-    imports
-        .and_then(|imports| imports.original_packet)
-        .into_iter()
-        .flat_map(super::CompiledOperations::staged_uploads)
-        .collect()
+enum Staging<'a> {
+    None,
+    Packet(&'a [Option<wgpu::Buffer>]),
+    Mixed(PlanMap<*const TypedOperation, &'a wgpu::Buffer>),
+}
+
+impl<'a> Staging<'a> {
+    fn for_schedule(
+        schedule: &crate::FrameEntries<'_>,
+        imports: Option<crate::ProgramImports<'a>>,
+    ) -> Self {
+        match schedule {
+            crate::FrameEntries::Declared(_) => Self::None,
+            crate::FrameEntries::ProgramThenFeatures { packet, .. } => {
+                Self::Packet(packet.upload_buffers())
+            }
+            crate::FrameEntries::Mixed { .. } => Self::Mixed(
+                imports
+                    .and_then(|imports| imports.original_packet)
+                    .into_iter()
+                    .flat_map(super::CompiledOperations::staged_uploads)
+                    .collect(),
+            ),
+        }
+    }
+
+    fn get(&self, operation: &TypedOperation, packet_position: usize) -> Option<&wgpu::Buffer> {
+        match self {
+            Self::None => None,
+            Self::Packet(slots) => slots[packet_position].as_ref(),
+            Self::Mixed(operations) => operations.get(&std::ptr::from_ref(operation)).copied(),
+        }
+    }
 }
 
 struct NativeOrder {
@@ -411,6 +436,31 @@ impl NativeOrder {
     }
 }
 
+fn compile_feature_entry(
+    frame: &Frame<'_>,
+    device: &wgpu::Device,
+    timeline: &mut Timeline<'_>,
+    index: usize,
+    pass: &PassDeclaration,
+    declared: &EntryFeatures<'_>,
+    pending: &mut PlanMap<ResourceRef, Product>,
+) -> Result<
+    (
+        StockPass,
+        Vec<crate::SampledRead>,
+        Vec<(usize, ResourceRef, Product)>,
+    ),
+    FrameError,
+> {
+    let (compiled, sampled) =
+        frame.compile_feature(device, timeline, index, pass, declared.of_pass(index))?;
+    let outputs = pending
+        .drain()
+        .map(|(resource, product)| (index, resource, product))
+        .collect();
+    Ok((compiled, sampled, outputs))
+}
+
 pub(crate) fn compile_entries(
     device: &wgpu::Device,
     checks: Checks,
@@ -422,7 +472,7 @@ pub(crate) fn compile_entries(
     let schedule = entries.schedule();
     let imports = schedule.program_imports();
     let frame = Frame::import(registry, views, imports.map(|imports| imports.registry))?;
-    let staged_uploads = staged_uploads(imports);
+    let staging = Staging::for_schedule(schedule, imports);
     let mut timeline = Timeline {
         registry,
         textures: Versions::default(),
@@ -436,8 +486,11 @@ pub(crate) fn compile_entries(
         None
     };
     let declared = EntryFeatures::new(declarations, features);
-    let (mut passes, mut reads) = (
-        Vec::with_capacity(declarations.len()),
+    let total_entries = schedule.ordered().size_hint().0;
+    let program_count = total_entries.saturating_sub(declarations.len());
+    let (mut passes, mut programs, mut reads) = (
+        Vec::with_capacity(total_entries),
+        Vec::with_capacity(program_count),
         Vec::with_capacity(declarations.len()),
     );
     let mut native_outputs = Vec::new();
@@ -449,26 +502,22 @@ pub(crate) fn compile_entries(
                 if pass.entry() == PassEntry::STOCK_MESH_ALPHA {
                     alpha_color = pass.color.as_ref().map(|color| color.resource);
                 }
-                let declared_index = reads.len();
-                let (compiled, sampled) = frame.compile_feature(
+                let index = reads.len();
+                let (compiled, sampled, outputs) = compile_feature_entry(
+                    &frame,
                     device,
                     &mut timeline,
-                    declared_index,
+                    index,
                     pass,
-                    declared.of_pass(declared_index),
+                    &declared,
+                    &mut pending,
                 )?;
-                if !pending.is_empty() {
-                    native_outputs.extend(
-                        pending
-                            .drain()
-                            .map(|(resource, product)| (declared_index, resource, product)),
-                    );
-                }
                 passes.push(compiled);
                 reads.push(sampled);
+                native_outputs.extend(outputs);
             }
             AuthoredEntry::Program { entry, operation } => {
-                let staged = staged_uploads.get(&std::ptr::from_ref(operation)).copied();
+                let staged = staging.get(operation, programs.len());
                 let program = timeline.compile_program(device, operation, staged)?;
                 if let Some(color) = alpha_color {
                     frame.validate_alpha_program(color, &program, operation)?;
@@ -482,7 +531,9 @@ pub(crate) fn compile_entries(
                     views,
                     &mut pending,
                 )?;
-                passes.push(StockPass::Program(Box::new(program)));
+                let index = programs.len();
+                programs.push(program);
+                passes.push(StockPass::Program(index));
             }
         }
     }
@@ -490,6 +541,7 @@ pub(crate) fn compile_entries(
         registry.validate_reads(imports.final_reads, &mut timeline.textures)?;
     }
     Ok(StockRaster {
+        programs,
         passes,
         prepared,
         reads,

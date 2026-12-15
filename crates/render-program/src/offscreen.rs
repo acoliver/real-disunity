@@ -16,7 +16,7 @@ use worldrunner_render_post::contracts::{
     CompiledOperations, ContractError, RasterId, ResourceRegistry, ResourceUse,
 };
 use worldrunner_render_post::{
-    AuthoredEntry, PassEntry, PassSlot, ProgramImports, ProgramSegment, ResourceRef,
+    AuthoredEntry, FrameEntries, PassDeclaration, ProgramImports, ProgramSegment, ResourceRef,
     encode_program_segment,
 };
 
@@ -92,6 +92,12 @@ pub enum AdmissionError {
 }
 
 impl PendingOffscreen {
+    /// The authored operations in offer order, before admission.
+    #[cfg(feature = "test-support")]
+    pub fn operations_for_test(&self) -> &[worldrunner_render_post::contracts::TypedOperation] {
+        self.operations.as_slice()
+    }
+
     /// Whether the pending work exports `texture` itself as `resource`.
     #[must_use]
     pub fn exports_texture(&self, resource: ResourceRef, texture: &wgpu::Texture) -> bool {
@@ -204,28 +210,23 @@ impl Drop for AdmittedOffscreen {
 }
 
 impl AdmittedOffscreen {
+    /// The admitted operations followed by `passes`, borrowing both lists for the frame executor.
+    pub fn frame_entries<'a>(&'a self, passes: &'a [PassDeclaration]) -> FrameEntries<'a> {
+        FrameEntries::ProgramThenFeatures {
+            packet: &self.compiled,
+            registry: &self.registry,
+            passes,
+        }
+    }
+
     /// Ordered authored contributions. The original `RasterId` remains in each payload for
     /// producer diagnostics; its execution identity is the authored entry's occurrence.
     pub fn entries(&self) -> impl Iterator<Item = AuthoredEntry<'_>> {
-        self.compiled
-            .operations()
-            .iter()
-            .enumerate()
-            .map(|(index, operation)| AuthoredEntry::Program {
-                entry: PassEntry::nth(
-                    PassSlot::GameProgram,
-                    u32::try_from(index).expect("bounded operations"),
-                ),
-                operation,
-            })
+        self.frame_entries(&[]).ordered()
     }
 
     pub fn imports(&self) -> ProgramImports<'_> {
-        ProgramImports {
-            registry: &self.registry,
-            final_reads: self.compiled.trailing_reads(),
-            original_packet: Some(&self.compiled),
-        }
+        ProgramImports::from_packet(&self.registry, &self.compiled)
     }
 
     /// The identity of each operation in producer order.

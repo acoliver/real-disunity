@@ -24,9 +24,9 @@ fn run(command: &mut Command) {
     println!("{}", String::from_utf8_lossy(&output.stdout));
 }
 
-// An ordinary Cargo/xtask run exercises the portable fixtures here. The full
-// catalog is reached once via `managed.rs`; the standalone console uses this
-// exact test in a separate process so it can install the typed callback.
+// An ordinary Cargo/xtask run checks the readback error case here. The full
+// catalog is reached once via `managed.rs`; its child uses this exact test
+// in a separate process for live graphics and Rust-owned snapshot checks.
 #[test]
 fn managed_console_entry() {
     let root = workspace();
@@ -55,44 +55,8 @@ fn managed_console_entry() {
         );
         println!("PASS: Rust typed managed console entry completed");
     } else {
-        let assembly = tests.join("Disunity.Tests.dll");
-        for fixture in ["graphics-snapshot-sections", "--verify-graphics-readback"] {
-            run(Command::new(&dotnet).arg(&assembly).arg(fixture));
-        }
+        run(Command::new(&dotnet)
+            .arg(tests.join("Disunity.Tests.dll"))
+            .arg("--verify-graphics-readback"));
     }
-}
-
-#[test]
-fn managed_wire_access_is_limited_to_fixture_and_public_byte_contract_tests() {
-    let directory = workspace().join("csharp/Disunity.Tests");
-    let byte_tests = [
-        "CommandBufferMeshArrayTests.cs",
-        "GlobalArrayTests.cs",
-        "MaterialBufferTests.cs",
-    ];
-    let mut live = Vec::new();
-    for file in std::fs::read_dir(directory).unwrap() {
-        let path = file.unwrap().path();
-        if path.extension().is_none_or(|ext| ext != "cs") {
-            continue;
-        }
-        let name = path.file_name().unwrap().to_str().unwrap();
-        let source = std::fs::read_to_string(&path).unwrap();
-        let fixture = matches!(
-            name,
-            "GraphicsSnapshotWorkTests.cs" | "GraphicsSnapshotWorkReader.cs"
-        );
-        if (source.contains("CommandWireReader.") && !fixture)
-            || (source.contains("NativeBindings.disunity_graphics_snapshot(")
-                && name != "PublicGraphicsSnapshotBytes.cs")
-            || (source.contains("PublicGraphicsSnapshotBytes.") && !byte_tests.contains(&name))
-        {
-            live.push(name.to_owned());
-        }
-    }
-    live.sort();
-    assert!(
-        live.is_empty(),
-        "unexpected managed snapshot wire access: {live:?}"
-    );
 }

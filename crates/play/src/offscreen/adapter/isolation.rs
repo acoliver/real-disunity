@@ -6,7 +6,7 @@ use worldrunner_render_program::error::ProgramError;
 use worldrunner_render_program::runtime::{ProgramArena, ProgramRuntime};
 use worldrunner_render_program::unity::offscreen::frame::{OffscreenFrame, Record};
 use worldrunner_render_program::unity::offscreen::{
-    OffscreenError, OffscreenOperations, OffscreenState, Refusal,
+    BuildMetrics, BuildOffer, OffscreenError, OffscreenOperations, OffscreenState, Refusal,
 };
 
 use super::super::frame::{Adapted, textures_of};
@@ -31,6 +31,8 @@ pub(super) fn rebuild_without_unusable_parts(
     arena: &ProgramArena,
     adapted: &mut Adapted,
     first: Refusal,
+    offer: BuildOffer<'_>,
+    metrics: Option<&BuildMetrics>,
 ) -> Result<OffscreenOperations, OffscreenError> {
     adapted.report.phases.refusals += 1;
     // Leaving records out renumbers the ones after them, so a read could land on another record.
@@ -52,12 +54,14 @@ pub(super) fn rebuild_without_unusable_parts(
         return Err(first.error);
     }
     if let Some(index) = first.record.filter(|_| !over_budget) {
-        return rebuild_without_named_records(state, runtime, arena, adapted, index);
+        return rebuild_without_named_records(
+            state, runtime, arena, adapted, index, offer, metrics,
+        );
     }
     adapted.report.phases.probes += adapted.frame.render_textures.len();
     drop_unusable_textures(state, runtime, arena, adapted);
     if over_budget {
-        match state.build(runtime, arena, &adapted.frame) {
+        match retry_build(state, runtime, arena, adapted, offer, metrics) {
             Ok(operations) => return Ok(operations),
             Err(refusal) if refusal.error.is_frame_wide() || is_over_budget(&refusal.error) => {
                 return Err(refusal.error);
@@ -67,7 +71,7 @@ pub(super) fn rebuild_without_unusable_parts(
     }
     adapted.report.phases.probes += adapted.frame.records.len();
     drop_unusable_records(state, runtime, arena, adapted);
-    build_rest(state, runtime, arena, adapted)
+    build_rest(state, runtime, arena, adapted, offer, metrics)
 }
 
 /// Leaves out the record the state refused and builds the frame again, for as long as the state
@@ -79,10 +83,12 @@ fn rebuild_without_named_records(
     arena: &ProgramArena,
     adapted: &mut Adapted,
     named: usize,
+    offer: BuildOffer<'_>,
+    metrics: Option<&BuildMetrics>,
 ) -> Result<OffscreenOperations, OffscreenError> {
     let mut index = named;
     while drop_record_refused_alone(state, runtime, arena, adapted, index) {
-        match state.build(runtime, arena, &adapted.frame) {
+        match retry_build(state, runtime, arena, adapted, offer, metrics) {
             Ok(operations) => return Ok(operations),
             Err(refusal) if refusal.error.is_frame_wide() => return Err(refusal.error),
             Err(Refusal {
@@ -93,7 +99,27 @@ fn rebuild_without_named_records(
     }
     adapted.report.phases.probes += adapted.frame.records.len();
     drop_unusable_records(state, runtime, arena, adapted);
-    build_rest(state, runtime, arena, adapted)
+    build_rest(state, runtime, arena, adapted, offer, metrics)
+}
+
+/// Keep timings and descriptions from the initial attempt. Only the successful build
+/// determines how many records and draws the offer planned or reused.
+fn retry_build(
+    state: &mut OffscreenState,
+    runtime: &mut ProgramRuntime,
+    arena: &ProgramArena,
+    adapted: &Adapted,
+    offer: BuildOffer<'_>,
+    metrics: Option<&BuildMetrics>,
+) -> Result<OffscreenOperations, Refusal> {
+    let attempt = metrics.map(|_| BuildMetrics::default());
+    let operations = state.build_offer(runtime, arena, &adapted.frame, offer, attempt.as_ref())?;
+    if let (Some(output), Some(work)) = (metrics, attempt) {
+        output.records_planned.set(work.records_planned.get());
+        output.records_reused.set(work.records_reused.get());
+        output.draws_planned.set(work.draws_planned.get());
+    }
+    Ok(operations)
 }
 
 /// Builds what is left of the frame once its unusable parts are out.
@@ -102,10 +128,10 @@ fn build_rest(
     runtime: &mut ProgramRuntime,
     arena: &ProgramArena,
     adapted: &Adapted,
+    offer: BuildOffer<'_>,
+    metrics: Option<&BuildMetrics>,
 ) -> Result<OffscreenOperations, OffscreenError> {
-    state
-        .build(runtime, arena, &adapted.frame)
-        .map_err(|refusal| refusal.error)
+    retry_build(state, runtime, arena, adapted, offer, metrics).map_err(|refusal| refusal.error)
 }
 
 /// Builds the record at `index` alone, with the globals in force for it. When the state refuses

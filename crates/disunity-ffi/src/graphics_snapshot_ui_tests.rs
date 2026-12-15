@@ -1,5 +1,7 @@
 use super::*;
-use worldrunner_world_simulation::graphics::{ShaderSource, WorldShader};
+use worldrunner_world_simulation::graphics::{
+    ComputeBufferId, ShaderId, ShaderSource, WorldShader,
+};
 use worldrunner_world_simulation::ui::presentation::{
     UiDraw, UiDrawKind, UiMaterial, UiPresentation,
 };
@@ -27,23 +29,8 @@ fn draw(material: Option<UiMaterial>) -> UiDraw {
     }
 }
 
-fn copied(world: u64) -> GraphicsSnapshot {
-    let mut length = 0;
-    assert_eq!(
-        unsafe { disunity_graphics_snapshot(world, 0, std::ptr::null_mut(), 0, &mut length) }.code,
-        0
-    );
-    let mut bytes = vec![0; length as usize];
-    assert_eq!(
-        unsafe { disunity_graphics_snapshot(world, 0, bytes.as_mut_ptr(), length, &mut length) }
-            .code,
-        0
-    );
-    snapshot_wire::decode(&bytes).unwrap()
-}
-
 #[test]
-fn graphics_observers_preserve_the_prepared_frame_and_snapshot_drain() {
+fn graphics_observers_preserve_the_prepared_frame() {
     let world = crate::store::create_world(&mut crate::lock_store()).unwrap();
     let mut request = crate::presentation::DisunityPrepareFromBase {
         revision: 1,
@@ -76,45 +63,10 @@ fn graphics_observers_preserve_the_prepared_frame_and_snapshot_drain() {
     same();
     assert_eq!(disunity_profile_graphics_report(world).code, 0);
     same();
-    assert_snapshot_supports_retry(world);
+    assert!(take_graphics_snapshot(world).unwrap().work.is_empty());
     same();
+    stop_profile();
     crate::store::destroy_world(&mut crate::lock_store(), world).unwrap();
-}
-
-fn assert_snapshot_supports_retry(world: u64) {
-    let mut length = 0;
-    assert_eq!(
-        unsafe { disunity_graphics_snapshot(world, 0, std::ptr::null_mut(), 0, &mut length) }.code,
-        0
-    );
-    let first_length = length;
-    assert!(first_length > 1);
-    assert_eq!(
-        unsafe { disunity_graphics_snapshot(world, 0, std::ptr::null_mut(), 0, &mut length) }.code,
-        0
-    );
-    assert_eq!(length, first_length);
-    let mut short = vec![0; length.saturating_sub(1) as usize];
-    assert_ne!(
-        unsafe {
-            disunity_graphics_snapshot(
-                world,
-                0,
-                short.as_mut_ptr(),
-                short.len() as u32,
-                &mut length,
-            )
-        }
-        .code,
-        0
-    );
-    assert_eq!(length, first_length);
-    let mut bytes = vec![0; length as usize];
-    assert_eq!(
-        unsafe { disunity_graphics_snapshot(world, 0, bytes.as_mut_ptr(), length, &mut length) }
-            .code,
-        0
-    );
 }
 
 #[test]
@@ -288,7 +240,7 @@ fn the_snapshot_names_the_materials_and_shaders_of_the_ui_draws() {
         (shader, material)
     };
 
-    let snapshot = copied(world);
+    let snapshot = take_graphics_snapshot(world).unwrap();
 
     assert!(snapshot.work.is_empty());
     assert_eq!(snapshot.shaders[&shader].name, "Game/Panel");
@@ -298,7 +250,7 @@ fn the_snapshot_names_the_materials_and_shaders_of_the_ui_draws() {
 }
 
 #[test]
-fn a_snapshot_without_ui_draws_that_name_a_material_copies_none() {
+fn a_snapshot_without_ui_draws_that_name_a_material_takes_none() {
     let world = crate::store::create_world(&mut crate::lock_store()).unwrap();
     crate::lock_store()
         .session_mut(world)
@@ -311,7 +263,7 @@ fn a_snapshot_without_ui_draws_that_name_a_material_copies_none() {
         .into(),
     );
 
-    let snapshot = copied(world);
+    let snapshot = take_graphics_snapshot(world).unwrap();
 
     assert!(snapshot.materials.is_empty() && snapshot.shaders.is_empty());
     assert!(snapshot.global.is_none());
@@ -319,7 +271,7 @@ fn a_snapshot_without_ui_draws_that_name_a_material_copies_none() {
 }
 
 /// A shader, a compute buffer bound to a material of it, and a UI draw that names the material.
-fn ui_scene_with_buffer(world: u64) {
+fn ui_scene_with_buffer(world: u64) -> (super::MaterialId, ShaderId, ComputeBufferId) {
     let mut store = crate::lock_store();
     let session = store.session_mut(world).unwrap();
     let shader = session
@@ -348,21 +300,21 @@ fn ui_scene_with_buffer(world: u64) {
         }
         .into(),
     );
+    (material, shader, buffer)
 }
 
 #[test]
-fn the_typed_take_names_the_ui_materials_shaders_and_buffers_as_the_byte_path_does() {
-    let typed = crate::store::create_world(&mut crate::lock_store()).unwrap();
-    let bytes = crate::store::create_world(&mut crate::lock_store()).unwrap();
-    ui_scene_with_buffer(typed);
-    ui_scene_with_buffer(bytes);
+fn the_typed_take_names_the_buffers_bound_to_ui_materials() {
+    let world = crate::store::create_world(&mut crate::lock_store()).unwrap();
+    let (material, shader, buffer) = ui_scene_with_buffer(world);
+    let taken = take_graphics_snapshot(world).unwrap();
 
-    let taken = take_graphics_snapshot(typed).unwrap();
-
-    assert_eq!(taken, copied(bytes));
-    assert!(!taken.materials.is_empty());
-    assert!(!taken.shaders.is_empty());
-    assert!(!taken.compute_buffers.is_empty());
-    crate::store::destroy_world(&mut crate::lock_store(), typed).unwrap();
-    crate::store::destroy_world(&mut crate::lock_store(), bytes).unwrap();
+    assert_eq!(taken.materials[&material].shader, shader);
+    assert_eq!(taken.shaders[&shader].name, "Game/Panel");
+    assert_eq!(
+        taken.materials[&material].buffers,
+        [(String::from("_Data"), buffer)]
+    );
+    assert_eq!(taken.compute_buffers[&buffer].contents[..], [0; 16]);
+    crate::store::destroy_world(&mut crate::lock_store(), world).unwrap();
 }

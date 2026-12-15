@@ -18,14 +18,6 @@ internal static class ManagedTestGroups
         ShadowCasterTests.Run();
     }
 
-    [ManagedTest("graphics-snapshot-sections", Library = LibraryUse.None, Early = true,
-        Members = new string[] {"GraphicsSnapshotSectionTests.Run", "GraphicsSnapshotWorkTests.Run"})]
-    internal static void GraphicsSnapshotSections()
-    {
-        GraphicsSnapshotSectionTests.Run();
-        GraphicsSnapshotWorkTests.Run();
-    }
-
     [ManagedTest("compression-reads", Library = LibraryUse.None, Members = new string[] {"CompressionReadTests.Run"})]
     internal static void CompressionReads() => CompressionReadTests.Run();
 

@@ -458,6 +458,9 @@ mod camera_planning;
 #[path = "retained_lists.rs"]
 mod list_reuse;
 
+#[path = "retained_shared_dependencies.rs"]
+mod shared_dependencies;
+
 fn frame_globals(frame: &mut OffscreenFrame) {
     std::sync::Arc::make_mut(&mut frame.globals)
         .values

@@ -119,21 +119,21 @@ internal static class ComponentQueries
         for (Transform? current = start.transform; current is not null; current = current.parent) yield return current.gameObject;
     }
 
-    // A search starts at its caller: the caller and each descendant it reaches through active objects count as
-    // active when they are active themselves, whatever the objects above the caller are. A caller under an inactive
-    // parent finds its own active subtree, as the original game's run needs when it builds interface elements under
-    // a hidden container, and a prefab template or an object under construction, which is not in the scene, finds
-    // its active children (the engine's choice).
+    // A search starts at its caller whether or not the caller is active: the caller's own components and those of
+    // each descendant reached through objects that are active themselves count, and an inactive descendant and its
+    // subtree are skipped, whatever the objects above the caller are. An Old World run (gpujob 001513) shows the
+    // game assigning menu button labels from a clone that is still inactive, and the original labels those buttons,
+    // so the search on an inactive caller finds the caller's active-self descendants.
     public static IEnumerable<Component> InChildren(GameObject root, Type type, bool includeInactive) =>
         (includeInactive ? Descendants(root) : ActiveDescendants(root)).SelectMany(value => On(value, type));
 
     public static IEnumerable<Component> InParents(GameObject start, Type type, bool includeInactive) =>
         (includeInactive ? Ancestors(start) : ActiveAncestors(start)).SelectMany(value => On(value, type));
 
-    /// <summary>The descendants a search finds, depth first in sibling order, skipping each inactive subtree.</summary>
+    /// <summary>The caller and the descendants it reaches through objects that are active themselves, depth first
+    /// in sibling order, skipping each inactive descendant's subtree.</summary>
     private static IEnumerable<GameObject> ActiveDescendants(GameObject root)
     {
-        if (!root.activeSelf) yield break;
         var pending = new Stack<GameObject>();
         pending.Push(root);
         while (pending.Count > 0)

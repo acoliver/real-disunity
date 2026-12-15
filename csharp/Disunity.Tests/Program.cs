@@ -395,7 +395,6 @@ checkedImports.Add("disunity_gpu_flush_register_default");
 CheckImport("disunity_gpu_flush", u64);
 CheckImport("disunity_profile_graphics_update", u64, u64);
 CheckImport("disunity_profile_graphics_report", u64);
-CheckImport("disunity_graphics_snapshot", u64, u64, bytes, u32, u32.MakePointerType());
 CheckImport("disunity_presentation_revisions_address", u64.MakePointerType().MakePointerType());
 var unverified = bindings.GetMethods(Imports).Select(method => method.Name).Except(checkedImports).ToArray();
 Require(unverified.Length == 0, $"native imports without a signature check: {string.Join(", ", unverified)}");

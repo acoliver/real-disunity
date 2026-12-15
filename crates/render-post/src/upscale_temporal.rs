@@ -6,8 +6,8 @@ use crate::{FrameConfig, HdrPostSettings, PostError, ProjectionJitter, UpscaleMo
 
 impl HdrPostSettings {
     /// The extent of the colour the post chain carries: the output when TAA reconstructs onto the
-    /// output grid, the render extent for every other mode.
-    pub(crate) fn post_extent(self, config: FrameConfig) -> [u32; 2] {
+    /// output grid, the render extent for every other mode. Spatial upscaling follows this grid.
+    pub fn post_extent(self, config: FrameConfig) -> [u32; 2] {
         if self.reconstructs_temporally(config) {
             config.output_extent()
         } else {

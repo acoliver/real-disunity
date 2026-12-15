@@ -2,9 +2,6 @@
 //! camera setup that carries them, the snapshot that copies them and the bytes that carry that.
 use glam::{Quat, Vec3};
 use worldrunner_camera::CameraLens;
-use worldrunner_world_simulation::graphics::snapshot_wire::{
-    decode, decode_work, encode, encode_work,
-};
 use worldrunner_world_simulation::graphics::{
     CameraBuffers, GraphicsError, GraphicsSnapshot, OffscreenWork, RenderTextureId, TargetRef,
     WorldRenderTexture, WorldSampler,
@@ -279,24 +276,6 @@ fn a_buffer_destroyed_after_a_setup_named_it_stays_in_that_frames_snapshot() {
     let taken = snapshot(&mut world);
     assert!(taken.render_textures.contains_key(&ids[1]), "a color");
     assert!(taken.render_textures.contains_key(&ids[2]), "the depth");
-}
-
-#[test]
-fn the_buffers_survive_the_bytes_that_carry_a_snapshot_and_a_record() {
-    let mut world = world();
-    let ids = eight(&mut world);
-    let buffers = CameraBuffers::new(&ids, Some(ids[0])).unwrap();
-    let camera = camera(&mut world, Camera::default(), Vec3::ZERO, Quat::IDENTITY);
-    world.set_camera_buffers(camera, Some(buffers)).unwrap();
-    world
-        .record_offscreen(setup(camera, TargetRef::CameraTarget, Some(buffers)))
-        .unwrap();
-    let taken = snapshot(&mut world);
-    let back = decode(&encode(&taken).unwrap()).unwrap();
-    assert_eq!(back, taken);
-    assert_eq!(back.cameras[&camera].target_buffers, Some(buffers));
-    let record = taken.work[0].clone();
-    assert_eq!(decode_work(&encode_work(&record).unwrap()).unwrap(), record);
 }
 
 #[test]

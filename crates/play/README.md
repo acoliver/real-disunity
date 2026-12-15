@@ -86,9 +86,31 @@ See "Player native plugins" in `docs/unity-projects.md`.
 
 `--update-phase-timers` is off by default. For a windowed `--player` run, `[upd]` reports phase wall time per submitted update. `advance` is inclusive of dispatch, synchronous drains and managed rendering; `sync_drain` and `drains` give inclusive drain time and count. `total` runs from the previous submission, `gap` is time before the update, and `screen=current` means the submission wrote the game screen. `[upd-summary]` reports midpoint median and nearest-rank p90 by phase. Updates marked `dropped` are excluded from the summary.
 
+Each synchronous drain lends its renderer, material and camera tables to successive segment builds.
+The `sync_build_counts` row of `[drain-phase]` includes the number of completed segment builds and the renderer and material table sizes.
+Refusal handling can filter the segment’s records and texture inputs without altering the next segment.
+
 Each offscreen build can append a group of counters to `[upd]`, including builds during synchronous drains.
 For a complete update, sum `lists_replayed` and `lists_built` across all groups on that line. `[drain-phase]` repeats the drain details.
 These counters count `Draws` records, including lowered mesh draws. Diagnostic checks during recovery add no lists. The successful rebuild contributes its lists even though `offscreen_offer_plan` and `offscreen_offer_finish` cover only the initial attempt. Use `build` for the time including recovery.
+
+For each complete update, Play prints a separate `[list-runs]` line for each offscreen build, including builds with no lists.
+Match `F42 offer0=0` to the first group of counters on `[upd] F42`. The index starts at zero each frame and continues across drains.
+Dropped updates omit these lines. The numeric groups on `[upd]` and `[drain-phase]` keep their original format.
+
+`list_runs` identifies the positions of `Draws` records in the successful build after recovery.
+Positions start at zero and each range excludes its end. For example, `0:1,3:5` covers slots 0, 3 and 4.
+A dash means no lists. A build without lists can still draw a camera. Check `draws_planned` on that offer.
+Use `records_planned` plus `records_reused` for the total record count. Matching positions alone do not establish reuse.
+
+`replay_sync` identifies the current build: 0 for an ordinary frame, 1 for a synchronous segment. Check each group before summing:
+
+- `replay_eligible + replay_disabled = lists_replayed + lists_built`. Eligible lists attempted a lookup, including misses.
+- `lists_built` equals `replay_disabled` plus all `replay_missing_*`, `replay_stamp_*` and `replay_effects` counts.
+
+`replay_missing_none`, `replay_missing_ordinary` and `replay_missing_sync` count missing record indices by the last build that published retained lists in this arena.
+A missing entry after a synchronous build alone cannot establish that the preceding frame had a reusable entry there.
+For a present entry, only the first differing stamp input counts. `replay_effects` counts matching stamps whose effects could not be applied.
 
 For a windowed retained update, `prior_submission` follows the oldest incomplete frame ticket at tick entry.
 Its values are `none_pending`, `completed_during_tick` and `still_pending`.
@@ -103,7 +125,11 @@ Ordered graphics building, submission, and CPU result application count toward `
 `sync_drain_exclusive` counts toward `render` and excludes time in nested spans.
 `driver_step` counts retained driver setup, diagnostics, and capture bookkeeping toward `scene`.
 `other` is the time outside the named spans, including the unmeasured part of `gap`.
+`mesh_rows_reused=true` means Play kept the mesh rows of the last accepted presentation.
+Play still checks resource generations and revisits the scene tables for changed resources or unresolved objects.
 The parts of the scene step, `presentation_export`, `scene_fetch`, `ui_prepare`, `scene_tables`, `ui_update` and `lights_camera`, nest inside `play_scene` and report their exclusive wall time in the scene phase. `play_scene` keeps only the time outside them and outside `snapshot` and `adapt`.
+
+For the UI work inside `extract_ui_refresh`, `[upd]` reports `ui_leaf_patches` in objects and `ui_whole_refreshes` in partitions. `ui_fallbacks` counts the subset of whole refreshes that followed a failed patch. See the [prepare profile](../disunity-ffi/abi/prepare-profile.md) for the counting rules.
 
 `[advance-phase]` partitions the host advance into scheduler, dispatch, callback check/resume and trailing render. The `managed_attribution` JSON rows report nested managed timings: `ticks` excludes timed children and `inclusive` includes them. Camera bins use the first and last explicit camera and the first read as boundaries. `[update-views]` counts views the offscreen build cache actually made and reused during advance. `[native-mutate]` samples one in 1024 mutations and separates store-lock acquisition from work under the lock. Managed and native attribution is emitted after advance. Timings are update-thread wall time; CPU reads and polls can include GPU waits. Example: `play --player /path/to/Game_Data --size 1280x720 --update-phase-timers`. For each synchronous drain, `[drain-phase]` lists the drain's spans in order, from its snapshot to the drain end. A synchronous pixel read stages only the requested rectangle for ordinary color formats, and publishes its result before managed code can issue the next blit.
 
@@ -215,7 +241,8 @@ The loop calls `WindowlessRetained::frame` and `poll` until the script closes th
 
 The viewer holds the presentation allocations of a player's scene to `PRESENTATION_BUDGET` (`retained_driver.rs`): the scene's live allocation peak plus 64 MiB, rounded up to 64 MiB, capped at 2 GiB. A scene above the cap is refused with the viewer's typed budget error. Old World's RomeTurn42 with its units and animals drawn needs 1,115,354,872 bytes, over the viewer's fixed 1 GiB default.
 If the viewer later refuses queued settings, Play reports their generation, required peak and actual budget in bytes.
-The last published scene stays available. Play sends the camera again on the next update and offers new lighting when it changes.
+The last published scene stays available. On the next update Play resends the UI overlay, even if the camera still has to wait for drawable geometry or a usable lens.
+If the UI plan and viewport are unchanged, Play reuses the prepared frame. Play offers new lighting when it changes.
 A resize changes the presentation peak, so Play also tries the refused lighting again at the new size.
 When the run ends, Play names requested frames lost to refused settings, including captures requested only in memory.
 
@@ -575,6 +602,12 @@ A run with no viewer (no `--size`, `--capture`, `--key` or `--screen`, or one th
 
 `play_player_window` draws built-player mesh objects and screen-space overlay UI
 through the retained scene renderer.
+Play skips scene-table reconciliation only when it reuses the accepted rows,
+all their objects were drawn and no resources changed. Discarding the accepted
+base forces reconciliation. If a mesh loses its triangles or fails conversion,
+the viewer removes its objects even when the renderer records are unchanged.
+When that mesh becomes drawable again, the new geometry replaces the old
+geometry under the same handle.
 Text coverage and image quads retain native
 hierarchy order and pixel clip bounds.
 UI replacements track draw changes, image
@@ -639,15 +672,19 @@ The renderer's
 explicit-texture overlay API still rejects unresolved identities.
 Ordinary 2D scene quads and world-space UI remain outside this retained path.
 
-The window opens at a fixed default view, which mouse navigation can move.
-On the first frame
-that shows mesh objects and presents a perspective camera it shows the game camera, and from
-then on it follows that camera: a frame whose camera pose or lens changed sends it to the
-viewer, and the game moves the view, as in its own player.
-While frames with objects present
-no camera, or one the viewer cannot draw (an orthographic one, for example), the window keeps
-its view and tries again on the next such frame, and the driver names each reason once on
-stderr.
+Mouse navigation moves the opening view until a frame both places a mesh object in the
+scene and presents a usable perspective camera. A listed renderer with an empty mesh or
+failed mesh conversion cannot start camera tracking.
+
+Once Play follows the game camera, a frame without drawable mesh objects or without a
+usable camera keeps the last visible pose and lens. On frames with objects, Play reports
+a missing or unsupported camera, such as an orthographic camera, on stderr once per change
+of reason.
+
+If the viewer refuses a settings change, it also discards camera changes queued behind it.
+Play retries when a drawable mesh and a usable camera appear in the same frame, even if
+the camera has stayed still. If the lens cannot fit the active shadow cascades, the viewer
+keeps its previous view until it can accept matching lighting settings.
 
 ### Render textures in the UI
 
@@ -737,9 +774,9 @@ irradiance limit, the fixed shadow settings, when a frame sends new effects, whi
 policy a camera's `renderShadows` publishes and, through sequences of frames, the pose it is
 published at, from the window's opening pose, and that a camera the viewer refuses is sent
 again.
-`camera_start` unit tests pin when the window starts at a game camera that appears late or
-after a refused one, that it follows the camera as it moves and sends an unchanged one once,
-and that each reason it waits is reported once.
+`camera_start` tests check that empty frames keep the opening view, the first frame with mesh
+objects adopts the game's pose and lens, and following resumes after an empty frame. They also
+cover late or refused cameras, lens changes, unchanged views and reporting each reason once.
 `scene_tables::tests::lit` starts the viewer as `play_player_window` does and checks on a GPU
 adapter that a shadow-casting sun draws into the shadow cascades, that no sun, or a sun
 without shadows, draws none, and that a camera with `renderShadows` off stops the started
@@ -771,3 +808,23 @@ VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json WGPU_BACKEND=vulkan cargo t
 Each test predicts the 8-bit texels from the matrices, colours and blend factors.
 MeshUnavailable, EmptyMesh, NoSuchSubmesh, NoSuchPass and UnboundTarget are checked by name.
 Reclamation tests also check that a mesh named only by DrawMesh stays resident, that eviction removes its metadata, and that a later draw reloads it.
+
+## Comparing update intervals
+
+Run Play with `--update-phase-timers` and redirect stderr to one log per run.
+From the repository root, run `python3 crates/play/tools/update_window.py play.log 99 387` for updates 99 through 387, inclusive.
+Repeat for a steady interval and compare the phase sums, medians and nearest-rank p90 values in milliseconds.
+`elapsed_ms` sums every `[upd] total` in the range, including dropped updates, from the submission before the first selected update to the last selected submission.
+For the first submission of a run, the interval starts at window-loop startup.
+Like `[upd-summary]`, `update_ms` and the phase statistics exclude dropped updates; detail and host statistics and counters also exclude them.
+An all-dropped range still reports elapsed time, with zero update samples and `null` for median and p90.
+Only the five entries in `phases_ms` partition `update_ms`, up to rounding in the log.
+The `game` phase includes host and script execution and cannot identify individual gameplay systems.
+In `details_ms`, `advance` and `sync_drain` are inclusive, and `sync_drain_exclusive` excludes nested spans and is already counted in `render`.
+The `gap` is already part of `total`.
+`host_ms.total_inclusive` includes the five `[advance-phase]` stages plus `host_ms.remainder`, the time outside those stages.
+The host timings overlap the submission phases; do not add them to those phases or add the inclusive host total to its parts.
+If any host record is present for a frame but a stage or the footer is missing, `host_incomplete_frames` lists the frame and its host timings are excluded.
+Repeated build counters are summed within each update.
+Missing or duplicate updates invalidate the range.
+A range of submitted updates does not measure the time from input to returned control.

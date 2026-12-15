@@ -11,7 +11,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use super::{AttachmentView, FrameError, PrepareContext, ResourceRef, Staged};
+use super::{AttachmentView, FrameError, PassDeclaration, PrepareContext, ResourceRef, Staged};
 
 /// Commands a feature prepared in full: everything that can fail was checked when the value was
 /// made, so recording them can only record.
@@ -164,7 +164,7 @@ impl AttachmentView {
     }
 }
 
-impl PrepareContext<'_> {
+impl<'a> PrepareContext<'a> {
     /// Stages `commands`, recorded after the copies, dispatches and commands staged before it and
     /// labelled `label` ([`PreparedCommands::record`]). Calls `commands.retain` first.
     ///
@@ -308,16 +308,17 @@ impl PrepareContext<'_> {
         self.preparing = true;
     }
 
-    /// Opens the features' preparation of the validated `plan`, after the passes of its geometry
-    /// prefix that `completed` names, with what each pass samples as `raster` compiled it.
+    /// Opens preparation with the validated feature passes and their compiled sampled reads,
+    /// after the geometry prefix entries that `completed` names.
     pub(crate) fn open_preparation_of(
         &mut self,
-        plan: &crate::FramePlan<'_>,
+        views: &[AttachmentView],
+        passes: &'a [PassDeclaration],
         completed: &[crate::PassEntry],
         raster: &crate::contracts::StockRaster,
     ) {
-        self.set_views(plan.views);
-        self.set_passes(&plan.entries.declared());
+        self.set_views(views);
+        self.set_passes(passes);
         self.sampled = raster.sampled_reads().to_vec();
         self.set_completed_prefix(completed);
         self.open_preparation();

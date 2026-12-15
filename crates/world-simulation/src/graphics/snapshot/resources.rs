@@ -1,4 +1,3 @@
-use super::Group;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Frame, GraphicsSnapshot, RendererView, SharedSection, rebuilt};
@@ -270,7 +269,6 @@ impl ResourceSections {
             .collect();
         self.material_key = key;
         self.shader_revision = world.graphics.shader_revision;
-        world.graphics.snapshot_revisions.changed(Group::Materials);
         rebuilt(world, "materials");
     }
 
@@ -336,10 +334,6 @@ impl ResourceSections {
         }
         self.compute = names.read(world);
         self.compute_key = Some(key);
-        world
-            .graphics
-            .snapshot_revisions
-            .changed(Group::ComputeShaders);
         rebuilt(world, "compute");
         true
     }
@@ -363,10 +357,6 @@ impl ResourceSections {
         if self.environment_key != key {
             self.environment = world.live_environment().into();
             self.environment_key = key;
-            world
-                .graphics
-                .snapshot_revisions
-                .changed(Group::Environment);
             rebuilt(world, "environment");
         }
         snapshot.environment.clone_from(&self.environment);

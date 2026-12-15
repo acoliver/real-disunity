@@ -246,9 +246,9 @@ impl FrameRenderer {
         let contribution = contribution
             .map(|PrefixContribution { plan, features }| match plan.entries {
                 FrameEntries::Declared(passes) => Ok((passes, plan, features)),
-                FrameEntries::Mixed { .. } => Err(FrameError::UnsupportedEffect(
-                    "native work in a geometry prefix",
-                )),
+                FrameEntries::Mixed { .. } | FrameEntries::ProgramThenFeatures { .. } => Err(
+                    FrameError::UnsupportedEffect("native work in a geometry prefix"),
+                ),
             })
             .transpose()?;
         let PrefixScene { gpu, pipelines } = scene;

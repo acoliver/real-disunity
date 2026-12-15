@@ -2,7 +2,7 @@
 //! extract the whole frame.
 use crate::{
     presentation::{DisunityPrepareFromBase, DisunityPresentation},
-    presentation_profile::DisunityPrepareProfile,
+    presentation_profile::PrepareProfile,
 };
 
 /// What a prepare against a base has to do.
@@ -20,7 +20,7 @@ pub(crate) enum Prepare {
 pub(crate) struct Decided {
     pub(crate) prepare: Prepare,
     pub(crate) in_flight: bool,
-    pub(crate) profile: Option<DisunityPrepareProfile>,
+    pub(crate) profile: Option<PrepareProfile>,
 }
 
 pub(crate) fn decide(
@@ -35,7 +35,7 @@ pub(crate) fn decide(
         .values()
         .any(|ticket| session.native.callback_pending(*ticket));
     let profiled = crate::graphics_snapshot::profile_active();
-    let full = |profile: Option<DisunityPrepareProfile>| Decided {
+    let full = |profile: Option<PrepareProfile>| Decided {
         prepare: Prepare::Full { changed: false },
         in_flight,
         profile,
@@ -55,10 +55,10 @@ pub(crate) fn decide(
     else {
         return full(profiled.then(Default::default));
     };
-    // Interpolated poses move with the clock without feed rows, so neither the stored frame
-    // nor its world part can be reused while a body interpolates.
+    // Check both ends: the last blended pose can differ from the settled transform even
+    // when the feed is empty or carries only UI changes.
     let reusable = !in_flight
-        && !stamp.mid_callback
+        && !stamp.transient
         && stamp.unfed == session.native.unfed_presentation_inputs()
         && !session.native.presentation_interpolates();
     let prepare = if reusable && batch.is_empty() {
@@ -73,6 +73,6 @@ pub(crate) fn decide(
     Decided {
         prepare,
         in_flight,
-        profile: profiled.then(|| DisunityPrepareProfile::counting(&batch)),
+        profile: profiled.then(|| PrepareProfile::counting(&batch)),
     }
 }

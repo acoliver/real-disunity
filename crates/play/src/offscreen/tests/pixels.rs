@@ -82,7 +82,10 @@ fn gradient(columns: std::ops::Range<usize>, rows: std::ops::Range<usize>) -> Ve
     .collect()
 }
 
-fn flush(host: &mut OffscreenHost, world: &mut World) -> super::super::flush::FlushOutcome {
+pub(in crate::offscreen) fn flush(
+    host: &mut OffscreenHost,
+    world: &mut World,
+) -> super::super::flush::FlushOutcome {
     let snapshot = snapshot(world);
     let outcome = host.flush(&snapshot, &Quad).unwrap();
     assert!(

@@ -84,3 +84,9 @@ The refused attempt advances neither the submitted frame count nor its statistic
 Play reports the required peak and the limit that refused it, in bytes.
 For a derived budget, this limit can differ from the effective budget reported for the last successful frame.
 The same rule applies with or without mesh alpha.
+
+## Reusing the FXAA input
+
+For active FXAA followed by CAS and spatial upscaling, tone mapping writes texture A, FXAA reads A and writes B, CAS reads B and overwrites A, and the upscale reads A. Both targets use the render extent and `Rgba16Float`. No stage samples its own attachment. A later consumer of the original tone output would invalidate this reuse.
+
+The builder and admission check share `reuse_tone_for_cas`. The budget now charges two eight-byte texels per render pixel per slot. The previous budget charged an additional sixteen-byte upscale input even though CAS actually wrote eight bytes per pixel. The physical saving is one eight-byte texture per slot. An optional output-sized RCAS input remains separate. Slots share no scratch textures and rebuilding the chain reevaluates the condition.

@@ -1,4 +1,3 @@
-mod delta_chain;
 mod global_sections;
 mod retained_edits;
 mod shared_buffers;

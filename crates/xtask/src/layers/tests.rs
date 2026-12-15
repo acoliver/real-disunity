@@ -281,3 +281,23 @@ fn excluded_game_paths_are_not_an_engine_dependency_escape_hatch() {
     let error = check(&graph(&dir)).unwrap_err();
     assert!(error.contains("games/tools path"), "{error}");
 }
+
+#[test]
+fn facade_probe_uses_the_workspace_lock_without_rewriting_it() {
+    let dir = workspace();
+    package(&dir, "crates/worldrunner", "worldrunner", "");
+    graph(&dir);
+    let lock = dir.path().join("Cargo.lock");
+    let original = std::fs::read(&lock).unwrap();
+    check_facade(dir.path()).unwrap();
+    assert_eq!(std::fs::read(&lock).unwrap(), original);
+
+    // Cargo must actually see the seed, even when its path-only graph could
+    // resolve from scratch. A corrupt lock must not silently go unused.
+    dir.write("Cargo.lock", "version = 999999\n").unwrap();
+    let error = check_facade(dir.path()).unwrap_err();
+    assert!(
+        error.contains("lock file") || error.contains("lockfile"),
+        "{error}"
+    );
+}

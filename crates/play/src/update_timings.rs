@@ -69,10 +69,11 @@ struct Report {
 impl Report {
     fn record(&mut self, update: &UpdateSpans<'_>) {
         if update.rows.iter().any(|row| row.stage == "sync_drain") {
-            report_drains(update);
+            report_drains(update, &mut std::io::stderr().lock());
         }
         let (line, phases) = format_update(update);
         eprintln!("{line}");
+        write_list_runs(update, &mut std::io::stderr().lock());
         if update.dropped == 0 {
             for (samples, duration) in self.samples.iter_mut().zip(phases) {
                 samples.push(duration);
@@ -163,16 +164,57 @@ fn format_update(update: &UpdateSpans<'_>) -> (String, [Duration; PHASES.len()])
         )
     }) {
         if let Some(detail) = &row.detail {
-            let _ = write!(line, " {detail}");
+            let _ = write!(line, " {}", numeric_detail(row.stage, detail));
         }
     }
     (line, phases)
 }
 
-fn report_drains(update: &UpdateSpans<'_>) {
+// Keep the two existing numeric formats readable by tools that sum repeated groups.
+fn numeric_detail<'a>(stage: &str, detail: &'a str) -> &'a str {
+    if stage == "offscreen_build_metrics"
+        && let Some((numbers, _)) = detail.rsplit_once(" list_runs=")
+    {
+        return numbers;
+    }
+    detail
+}
+
+fn write_list_runs(update: &UpdateSpans<'_>, out: &mut impl std::io::Write) {
+    if update.dropped != 0 {
+        return;
+    }
+    let offers = update
+        .rows
+        .iter()
+        .filter(|row| row.stage == "offscreen_build_metrics")
+        .filter_map(|row| row.detail.as_deref());
+    for (ordinal, detail) in offers.enumerate() {
+        let Some((numbers, runs)) = detail.rsplit_once(" list_runs=") else {
+            continue;
+        };
+        let mut fields = numbers.split_ascii_whitespace();
+        let mut field = |name: &str| fields.find(|word| word.starts_with(name));
+        if let [Some(planned), Some(reused), Some(draws), Some(sync)] = [
+            "records_planned=",
+            "records_reused=",
+            "draws_planned=",
+            "replay_sync=",
+        ]
+        .map(&mut field)
+        {
+            let _ = writeln!(
+                out,
+                "[list-runs] F{} offer0={ordinal} {planned} {reused} {draws} {sync} list_runs={runs}",
+                update.frame
+            );
+        }
+    }
+}
+
+fn report_drains(update: &UpdateSpans<'_>, stderr: &mut impl std::io::Write) {
     let mut start = None;
     let mut drain = 0;
-    let mut stderr = std::io::stderr().lock();
     for (index, row) in update.rows.iter().enumerate() {
         match row.stage {
             "sync_snapshot" => start = Some(index),
@@ -185,7 +227,7 @@ fn report_drains(update: &UpdateSpans<'_>) {
                         row.frame,
                         row.stage,
                         row.duration.as_nanos(),
-                        row.detail.as_deref().unwrap_or_default()
+                        numeric_detail(row.stage, row.detail.as_deref().unwrap_or_default())
                     );
                 }
             }
@@ -673,5 +715,63 @@ mod tests {
         assert!(enabled.check_update_timings().is_ok());
         let headless = parse(&["--player", "Game_Data", "--update-phase-timers"]).unwrap();
         assert!(headless.check_update_timings().is_err());
+    }
+
+    #[test]
+    fn complete_updates_report_ranges_once_in_offer_order_without_changing_numeric_rows() {
+        use worldrunner_scene_viewer::cpu_profile::CpuSpan;
+        let first = "records_planned=2 records_reused=0 draws_planned=1 replay_sync=1";
+        let second = "records_planned=3 records_reused=1 draws_planned=0 replay_sync=0";
+        let row = |stage, detail| CpuSpan {
+            stage,
+            frame: 42,
+            duration: Duration::ZERO,
+            exclusive: Duration::ZERO,
+            detail,
+        };
+        let mut rows = [
+            row("sync_snapshot", None),
+            row(
+                "offscreen_build_metrics",
+                Some(format!("{first} list_runs=-")),
+            ),
+            row("sync_drain", None),
+            row(
+                "offscreen_build_metrics",
+                Some(format!("{second} list_runs=0:1,3:4")),
+            ),
+        ];
+        let output = |rows: &[CpuSpan], dropped| {
+            let update = UpdateSpans {
+                frame: 42,
+                elapsed: Duration::ZERO,
+                total: Duration::ZERO,
+                gap: Duration::ZERO,
+                rows,
+                dropped,
+            };
+            let mut runs = Vec::new();
+            write_list_runs(&update, &mut runs);
+            let mut drains = Vec::new();
+            report_drains(&update, &mut drains);
+            (
+                format_update(&update).0,
+                drains,
+                String::from_utf8(runs).unwrap(),
+            )
+        };
+        let (line, drains, runs) = output(&rows, 0);
+        assert_eq!(
+            runs,
+            format!(
+                "[list-runs] F42 offer0=0 {first} list_runs=-\n[list-runs] F42 offer0=1 {second} list_runs=0:1,3:4\n"
+            )
+        );
+        let dropped = output(&rows, 1);
+        assert!(dropped.2.is_empty());
+        rows[1].detail = Some(first.into());
+        rows[3].detail = Some(second.into());
+        assert_eq!(output(&rows, 0), (line, drains, String::new()));
+        assert_eq!(output(&rows, 1), dropped);
     }
 }

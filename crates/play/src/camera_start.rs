@@ -18,6 +18,8 @@ pub(crate) struct CameraStart {
 /// What one frame decides about the game's camera.
 #[derive(Debug, PartialEq)]
 pub(crate) struct StartStep {
+    /// Whether this frame has objects and a game camera the viewer can draw.
+    pub usable: bool,
     /// The pose and lens to show, on a frame where the game's camera differs from the one shown.
     pub start: Option<(CameraPose, SceneCamera)>,
     /// Why the window does not show the game's camera, when the reason differs from the last one
@@ -35,22 +37,27 @@ impl CameraStart {
     /// shows the game's camera when the game presents one the viewer can draw and it differs from
     /// the one shown; an unchanged camera sends nothing. A missing or refused camera keeps the view
     /// the window has and is tried again on the next frame.
-    pub(crate) fn next(&mut self, shows_objects: bool, game: Option<&CameraState>) -> StartStep {
+    pub(crate) fn next(&mut self, mesh_count: usize, game: Option<&CameraState>) -> StartStep {
         let quiet = StartStep {
+            usable: false,
             start: None,
             note: None,
         };
-        if !shows_objects {
+        if mesh_count == 0 {
             return quiet;
         }
         let reason = match game.map(scene_camera) {
             Some(Ok(view)) => {
                 self.reported = None;
                 if self.shown.as_ref() == Some(&view) {
-                    return quiet;
+                    return StartStep {
+                        usable: true,
+                        ..quiet
+                    };
                 }
                 self.shown = Some(view);
                 return StartStep {
+                    usable: true,
                     start: Some(view),
                     note: None,
                 };
@@ -66,8 +73,8 @@ impl CameraStart {
         }
         self.reported = Some(reason.clone());
         StartStep {
-            start: None,
             note: Some(reason),
+            ..quiet
         }
     }
 }

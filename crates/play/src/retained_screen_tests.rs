@@ -22,6 +22,12 @@ use crate::player::window_gpu;
 mod camera_canvas;
 #[path = "retained_screen_tests/camera_stack.rs"]
 mod camera_stack;
+#[path = "retained_screen_tests/mesh_reuse.rs"]
+mod mesh_reuse;
+#[path = "retained_screen_tests/offscreen_refusal.rs"]
+mod offscreen_refusal;
+#[path = "retained_screen_tests/settings.rs"]
+mod settings;
 #[path = "retained_screen_tests/world_canvas.rs"]
 mod world_canvas;
 #[path = "retained_screen_tests/world_sprite.rs"]
@@ -50,7 +56,7 @@ const SIZE: u32 = 64;
 const FRAMES: u64 = 4;
 const YELLOW: [u8; 3] = [255, 255, 0];
 
-fn window(capture_frames: &[u64]) -> PlayerWindow {
+pub(super) fn window(capture_frames: &[u64]) -> PlayerWindow {
     PlayerWindow {
         title: "windowless screen".into(),
         size: [SIZE, SIZE],
@@ -333,7 +339,7 @@ fn refused_resized_candidate_keeps_the_old_accepted_base_and_does_not_queue_capt
         &RetainedInput::Wheel(WheelDelta::Lines([0.0, 1.0])),
         driver.size,
     );
-    driver.lens.vertical_fov_millidegrees = 0;
+    driver.publication.invalidate_lens_for_test();
 
     let error = step_frame(&mut viewer, &mut driver, 1)
         .expect_err("the viewer refuses the invalid camera in the resized candidate");

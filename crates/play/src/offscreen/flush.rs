@@ -307,6 +307,11 @@ impl OffscreenHost {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn set_test_adapter(&mut self, adapter: OffscreenAdapter) {
+        self.adapter = adapter;
+    }
+
     /// Sets the most draws a flush plans in one build. A run of records that would plan more is
     /// built, submitted and dropped in parts, in record order.
     pub fn set_draw_budget(&mut self, draws: usize) {

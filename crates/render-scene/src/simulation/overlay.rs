@@ -41,6 +41,14 @@ impl UiOverlay {
         self.quads.len()
     }
 
+    /// Resolved image and glyph textures of the overlay, keyed by the original UI draw.
+    #[cfg(feature = "test-support")]
+    pub fn textures_for_test(&self) -> impl Iterator<Item = (UiTexture, &SceneTexture)> {
+        self.texture_indices
+            .iter()
+            .map(|(&key, &slot)| (key, &self.textures[slot]))
+    }
+
     /// Whether this overlay samples immutable video-frame snapshots.
     pub fn has_streams(&self) -> bool {
         !self.streams.is_empty()

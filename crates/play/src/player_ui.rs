@@ -65,6 +65,11 @@ pub(crate) struct PlayerUi {
 }
 
 impl PlayerUi {
+    /// The viewer discarded queued overlays. Keep the prepared frame, but resend its overlay.
+    pub(crate) fn invalidate_overlay(&mut self) {
+        self.plan = None;
+    }
+
     /// Leaves out of `plan` the draws that cannot be drawn now and builds the UI frame of the
     /// runs of those that a game's shader draws, before the player records its frame so that the
     /// frame can carry the UI frame's work. [`Self::update`] builds the overlay from the plan

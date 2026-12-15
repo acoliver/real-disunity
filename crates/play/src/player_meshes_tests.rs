@@ -227,3 +227,28 @@ fn missing_normals_of_a_face_in_each_plane_follow_the_cross_product() {
         assert_eq!(level(&mesh).vertices()[0].normal_micro, expected);
     }
 }
+
+#[test]
+fn losing_drawable_content_dirties_the_mesh_once_for_each_eviction() {
+    let mut meshes = crate::player_meshes::PlayerMeshes::default();
+    let mut stored = triangle();
+    for empty in [true, false] {
+        meshes.take(7, &stored);
+        assert_eq!(meshes.take_changed(), [7].into());
+        let mut unavailable = triangle();
+        unavailable.generation = stored.generation + 1;
+        if empty {
+            unavailable.indices.clear();
+            unavailable.submeshes.clear();
+        } else {
+            unavailable.positions[0][0] = 1e30;
+        }
+        meshes.take(7, &unavailable);
+        assert!(meshes.get(7).is_none());
+        assert_eq!(meshes.take_changed(), [7].into(), "empty={empty}");
+        unavailable.generation += 1;
+        meshes.take(7, &unavailable);
+        assert!(meshes.take_changed().is_empty());
+        stored.generation = unavailable.generation + 1;
+    }
+}

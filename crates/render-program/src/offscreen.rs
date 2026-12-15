@@ -92,6 +92,12 @@ pub enum AdmissionError {
 }
 
 impl PendingOffscreen {
+    /// The authored operations in offer order, before admission.
+    #[cfg(feature = "test-support")]
+    pub fn operations_for_test(&self) -> &[worldrunner_render_post::contracts::TypedOperation] {
+        self.operations.as_slice()
+    }
+
     /// Whether the pending work exports `texture` itself as `resource`.
     #[must_use]
     pub fn exports_texture(&self, resource: ResourceRef, texture: &wgpu::Texture) -> bool {

@@ -1,7 +1,4 @@
-//! The work command buffers record: validation, call order and the bytes that carry it.
-use worldrunner_world_simulation::graphics::snapshot_wire::{
-    WIRE_VERSION, WireError, decode, decode_work, encode, encode_work,
-};
+//! The work command buffers record: validation, call order and typed snapshot data.
 use worldrunner_world_simulation::graphics::{
     GraphicsError, GraphicsSnapshot, MAX_OFFSCREEN_WORK, OffscreenWork, PropertyValue,
     RenderTextureId, TargetRef, TextureRef, TextureSlot, WorldRenderTexture, WorldSampler,
@@ -429,30 +426,17 @@ fn snapshot_of(records: &[OffscreenWork], world: &mut World) -> GraphicsSnapshot
 }
 
 #[test]
-fn the_wire_version_is_thirty_one_and_every_command_round_trips() {
-    assert_eq!(WIRE_VERSION, 31);
-    let mut world = world();
-    let id = texture(&mut world);
-    let records = every_command(id);
-    let snapshot = snapshot_of(&records, &mut world);
-    assert_eq!(snapshot.work, records);
-    let back = decode(&encode(&snapshot).unwrap()).unwrap();
-    assert_eq!(back, snapshot);
-}
-
-#[test]
-fn each_command_kind_round_trips_on_its_own() {
+fn each_command_kind_can_be_taken_on_its_own() {
     let mut world = world();
     let id = texture(&mut world);
     for record in every_command(id) {
         let snapshot = snapshot_of(std::slice::from_ref(&record), &mut world);
-        let back = decode(&encode(&snapshot).unwrap()).unwrap();
-        assert_eq!(back.work.as_slice(), [record]);
+        assert_eq!(snapshot.work.as_slice(), [record]);
     }
 }
 
 #[test]
-fn clear_values_keep_their_bits_on_the_wire() {
+fn clear_values_keep_their_bits_in_a_take() {
     let mut world = world();
     let record = OffscreenWork::ClearRenderTarget {
         color: false,
@@ -463,7 +447,6 @@ fn clear_values_keep_their_bits_on_the_wire() {
         stencil_value: u32::MAX,
     };
     let snapshot = snapshot_of(std::slice::from_ref(&record), &mut world);
-    let back = decode(&encode(&snapshot).unwrap()).unwrap();
     let [
         OffscreenWork::ClearRenderTarget {
             color,
@@ -473,9 +456,9 @@ fn clear_values_keep_their_bits_on_the_wire() {
             depth_value,
             stencil_value,
         },
-    ] = back.work.as_slice()
+    ] = snapshot.work.as_slice()
     else {
-        panic!("expected one clear, got {:?}", back.work);
+        panic!("expected one clear, got {:?}", snapshot.work);
     };
     assert_eq!((*color, *depth, *stencil), (false, true, true));
     assert_eq!(
@@ -489,32 +472,4 @@ fn clear_values_keep_their_bits_on_the_wire() {
     );
     assert_eq!(depth_value.to_bits(), 1);
     assert_eq!(*stencil_value, u32::MAX);
-}
-
-#[test]
-fn an_unknown_target_or_property_tag_is_refused_by_name() {
-    // SetRenderTarget (kind 4) with one color whose target tag is 9.
-    let mut target = vec![4];
-    target.extend_from_slice(&1_u32.to_le_bytes());
-    target.push(9);
-    assert_eq!(decode_work(&target), Err(WireError::UnknownTag(9)));
-    // SetGlobal (kind 6) with a property tag of 9.
-    assert_eq!(decode_work(&[6, 9]), Err(WireError::UnknownTag(9)));
-}
-
-#[test]
-fn one_record_round_trips_without_a_snapshot_around_it() {
-    let mut world = world();
-    let id = texture(&mut world);
-    for record in every_command(id) {
-        let bytes = encode_work(&record).unwrap();
-        assert_eq!(decode_work(&bytes).unwrap(), record);
-        assert_eq!(
-            decode_work(&bytes[..bytes.len() - 1]),
-            Err(WireError::Truncated)
-        );
-        let mut longer = bytes;
-        longer.push(0);
-        assert_eq!(decode_work(&longer), Err(WireError::TrailingBytes));
-    }
 }

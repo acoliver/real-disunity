@@ -1,8 +1,7 @@
 //! A command buffer's procedural draw: recorded in call order with the frame's other work,
 //! refused when the matrix is not finite, the material is gone or the pass is below -1, carried
-//! by the wire under its own tag, and copied into the frame's snapshot with its material. Zero
+//! in call order, and copied into the frame's snapshot with its material. Zero
 //! vertex or instance counts are valid ordered records.
-use worldrunner_world_simulation::graphics::snapshot_wire::{decode_work, encode_work};
 use worldrunner_world_simulation::graphics::{
     DrawTopology, GraphicsError, GraphicsSnapshot, MaterialId, OffscreenWork, WorldShader,
 };
@@ -106,25 +105,13 @@ fn a_bad_matrix_material_or_pass_is_refused_and_earlier_work_stays() {
 }
 
 #[test]
-fn the_wire_carries_every_field_and_refuses_an_unknown_topology() {
-    let record = OffscreenWork::DrawProcedural {
-        matrix: matrix(-1.5),
-        material: MaterialId::from_bits(0x0000_0003_0000_0002),
-        pass: 4,
-        topology: DrawTopology::LineList,
-        vertex_count: 0x0001_0203,
-        instance_count: 0x0405_0607,
-    };
-    let bytes = encode_work(&record).unwrap();
-    assert_eq!(decode_work(&bytes).unwrap(), record);
-    assert!(decode_work(&bytes[..bytes.len() - 1]).is_err());
-    let mut trailing = bytes.clone();
-    trailing.push(0);
-    assert!(decode_work(&trailing).is_err());
-    // The topology byte follows the tag, the matrix, the material and the pass.
-    let mut unknown = bytes;
-    unknown[1 + 16 * 4 + 8 + 4] = 0xEE;
-    assert!(decode_work(&unknown).is_err());
+fn a_take_keeps_large_procedural_draw_counts_and_topology() {
+    let mut world = world();
+    let material = material(&mut world);
+    let record = draw(material, DrawTopology::LineList, (0x0001_0203, 0x0405_0607));
+    world.record_offscreen(record.clone()).unwrap();
+    let taken = GraphicsSnapshot::take(&mut world).unwrap();
+    assert_eq!(taken.work.as_slice(), [record]);
 }
 
 #[test]

@@ -1,9 +1,6 @@
 //! A render texture's two ways of getting its mips: the `auto_generate_mips` flag that the host
 //! follows on every draw, and the `GenerateMips` record a script asks for. Both travel to the host in
 //! the graphics snapshot; the record is refused for a texture with no mips to fill.
-use worldrunner_world_simulation::graphics::snapshot_wire::{
-    decode, decode_work, encode, encode_work,
-};
 use worldrunner_world_simulation::graphics::{
     GraphicsError, GraphicsSnapshot, OffscreenWork, RenderTextureId, WorldRenderTexture,
     WorldSampler,
@@ -48,27 +45,16 @@ fn the_flag_is_held_and_follows_an_update() {
 }
 
 #[test]
-fn the_flag_and_the_record_survive_the_snapshot_wire_in_call_order() {
+fn the_take_keeps_the_flag_and_records_in_call_order() {
     let mut world = World::new(WorldSettings::default()).unwrap();
     let flagged = world.create_render_texture(texture(5, true)).unwrap();
     let manual = world.create_render_texture(texture(3, false)).unwrap();
     world.record_offscreen(generate(manual)).unwrap();
     world.record_offscreen(generate(flagged)).unwrap();
     let taken = GraphicsSnapshot::take(&mut world).unwrap();
-    let decoded = decode(&encode(&taken).unwrap()).unwrap();
-    assert!(decoded.render_textures[&flagged].auto_generate_mips);
-    assert!(!decoded.render_textures[&manual].auto_generate_mips);
-    assert_eq!(decoded.work, vec![generate(manual), generate(flagged)]);
-}
-
-#[test]
-fn a_single_record_encodes_under_tag_nineteen_and_round_trips() {
-    let mut world = World::new(WorldSettings::default()).unwrap();
-    let id = world.create_render_texture(texture(2, false)).unwrap();
-    let bytes = encode_work(&generate(id)).unwrap();
-    assert_eq!(bytes[0], 19);
-    assert_eq!(decode_work(&bytes).unwrap(), generate(id));
-    assert!(decode_work(&bytes[..bytes.len() - 1]).is_err());
+    assert!(taken.render_textures[&flagged].auto_generate_mips);
+    assert!(!taken.render_textures[&manual].auto_generate_mips);
+    assert_eq!(taken.work, vec![generate(manual), generate(flagged)]);
 }
 
 #[test]

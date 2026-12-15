@@ -24,15 +24,11 @@ internal static unsafe partial class GraphicsProbe
         if (error is not null) ExceptionDispatchInfo.Throw(error);
     }
 
-    [Flags]
-    internal enum Sections : uint { Work = 1, Globals = 2, MaterialBuffers = 4 }
+    internal enum Sections : uint { Work = 1 }
 
     internal sealed class Frame
     {
         internal readonly List<ManagedWork> Work = [];
-        internal readonly List<ComputeTestSupport.Entry> Globals = [];
-        internal readonly Dictionary<ulong, Dictionary<string, ulong>> Materials = [];
-        internal readonly Dictionary<ulong, byte[]> Buffers = [];
         internal Exception? Error;
     }
 
@@ -42,8 +38,6 @@ internal static unsafe partial class GraphicsProbe
         internal T[] Copy() => Span.ToArray();
     }
 
-    private readonly record struct MaterialBinding(ulong Material, ulong Buffer, View<byte> Name);
-    private readonly record struct Buffer(ulong Id, View<byte> Contents);
     private readonly record struct Property(View<byte> Name, View<float> Values, Reference Resource,
         View<byte> GlobalName, uint Kind, int Int)
     {
@@ -74,16 +68,6 @@ internal static unsafe partial class GraphicsProbe
             frame = (Frame)GCHandle.FromIntPtr(context).Target!;
             switch (kind)
             {
-                case 100: frame.Globals.Add(((Property*)row)->Value); break;
-                case 101: frame.Materials.Add(*(ulong*)row, new(StringComparer.Ordinal)); break;
-                case 102:
-                    var binding = *(MaterialBinding*)row;
-                    frame.Materials[binding.Material].Add(Text(binding.Name), binding.Buffer);
-                    break;
-                case 103:
-                    var buffer = *(Buffer*)row;
-                    frame.Buffers.Add(buffer.Id, buffer.Contents.Copy());
-                    break;
                 case 104: frame.Work[^1].RendererLayers = ((View<uint>*)row)->Copy(); break;
                 case 105:
                     var property = *(Property*)row;
@@ -108,7 +92,7 @@ internal static unsafe partial class GraphicsProbe
 
     internal static string[] Describe(ManagedWork[] work) => work.Select(Describe).ToArray();
 
-    private static readonly int MarkerId = Shader.PropertyToID("_CommandWireReaderMarker");
+    private static readonly int MarkerId = Shader.PropertyToID("_GraphicsTestMarker");
 
     internal static void AppendMarker()
     {

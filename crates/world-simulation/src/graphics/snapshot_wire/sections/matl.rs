@@ -1,1 +1,0 @@
-field!(b"MATL", materials);

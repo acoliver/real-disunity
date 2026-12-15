@@ -477,3 +477,80 @@ impl RetainedHost {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(feature = "test-support")]
+impl RetainedHost {
+    /// Publish one generation while leaving later settings queued for a possible refusal.
+    pub fn publish_next_edit_for_test(&mut self) {
+        self.publish_front();
+    }
+
+    /// Publish accepted edits through the normal CPU object and overlay tables without a renderer.
+    pub fn publish_edits_for_test(&mut self) {
+        while !self.readiness.queue.is_empty() {
+            self.publish_next_edit_for_test();
+        }
+    }
+
+    /// Refuse a queued settings head at the allocation boundary and deliver the driver's event.
+    pub fn refuse_settings_for_test(&mut self, driver: &mut dyn super::RetainedDriver) {
+        use worldrunner_render_gpu::configuration::{
+            AllocationBudget, AllocationBudgetPolicy, ConfigurationError,
+        };
+        let error = AllocationBudgetPolicy::Fixed(AllocationBudget(268_615_936))
+            .resolve(269_247_480)
+            .unwrap_err();
+        let error = ViewerError::Configuration(error);
+        assert!(self.reject_settings(&error));
+        let ViewerError::Configuration(ConfigurationError::Budget { required, budget }) = error
+        else {
+            unreachable!();
+        };
+        let generation = self.readiness.refused_settings.take().unwrap();
+        driver
+            .event(
+                &mut super::RetainedEventHost { host: self },
+                &RetainedEvent::SettingsRefused {
+                    generation,
+                    required,
+                    budget,
+                },
+            )
+            .unwrap();
+    }
+
+    /// Snapshot the accepted edits, including object changes still awaiting publication.
+    pub fn accepted_scene_for_test(&self) -> RenderScene {
+        self.scene_with_objects_for_test(&self.objects)
+    }
+
+    /// The visible CPU scene after publication or rollback, including incremental object edits.
+    pub fn published_scene_for_test(&self) -> RenderScene {
+        assert!(self.readiness.queue.is_empty());
+        self.scene_with_objects_for_test(self.picking.published_objects())
+    }
+
+    fn scene_with_objects_for_test(
+        &self,
+        objects: &BTreeMap<ObjectId, SceneObject>,
+    ) -> RenderScene {
+        self.scene()
+            .with_objects_and_effects(
+                objects.values().copied().collect(),
+                self.scene().effects().cloned(),
+            )
+            .unwrap()
+    }
+
+    /// Retain the published HUD across a refusal, even when the new HUD has as many quads.
+    pub fn published_overlay_for_test(
+        &self,
+    ) -> Option<&Arc<worldrunner_render_scene::simulation::UiOverlay>> {
+        self.readiness.overlay.as_ref()
+    }
+
+    pub fn published_ui_quads_for_test(&self) -> usize {
+        self.published_overlay_for_test()
+            .map_or(0, |overlay| overlay.quad_count())
+    }
+}

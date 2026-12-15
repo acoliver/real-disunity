@@ -112,6 +112,8 @@ Ordered graphics building, submission, and CPU result application count toward `
 `sync_drain_exclusive` counts toward `render` and excludes time in nested spans.
 `driver_step` counts retained driver setup, diagnostics, and capture bookkeeping toward `scene`.
 `other` is the time outside the named spans, including the unmeasured part of `gap`.
+`mesh_rows_reused=true` means Play kept the mesh rows of the last accepted presentation.
+Play still checks resource generations and revisits the scene tables for changed resources or unresolved objects.
 The parts of the scene step, `presentation_export`, `scene_fetch`, `ui_prepare`, `scene_tables`, `ui_update` and `lights_camera`, nest inside `play_scene` and report their exclusive wall time in the scene phase. `play_scene` keeps only the time outside them and outside `snapshot` and `adapt`.
 
 For the UI work inside `extract_ui_refresh`, `[upd]` reports `ui_leaf_patches` in objects and `ui_whole_refreshes` in partitions. `ui_fallbacks` counts the subset of whole refreshes that followed a failed patch. See the [prepare profile](../disunity-ffi/abi/prepare-profile.md) for the counting rules.
@@ -226,7 +228,8 @@ The loop calls `WindowlessRetained::frame` and `poll` until the script closes th
 
 The viewer holds the presentation allocations of a player's scene to `PRESENTATION_BUDGET` (`retained_driver.rs`): the scene's live allocation peak plus 64 MiB, rounded up to 64 MiB, capped at 2 GiB. A scene above the cap is refused with the viewer's typed budget error. Old World's RomeTurn42 with its units and animals drawn needs 1,115,354,872 bytes, over the viewer's fixed 1 GiB default.
 If the viewer later refuses queued settings, Play reports their generation, required peak and actual budget in bytes.
-The last published scene stays available. Play sends the camera again on the next update and offers new lighting when it changes.
+The last published scene stays available. On the next update Play resends the UI overlay, even if the camera still has to wait for drawable geometry or a usable lens.
+If the UI plan and viewport are unchanged, Play reuses the prepared frame. Play offers new lighting when it changes.
 A resize changes the presentation peak, so Play also tries the refused lighting again at the new size.
 When the run ends, Play names requested frames lost to refused settings, including captures requested only in memory.
 
@@ -586,6 +589,12 @@ A run with no viewer (no `--size`, `--capture`, `--key` or `--screen`, or one th
 
 `play_player_window` draws built-player mesh objects and screen-space overlay UI
 through the retained scene renderer.
+Play skips scene-table reconciliation only when it reuses the accepted rows,
+all their objects were drawn and no resources changed. Discarding the accepted
+base forces reconciliation. If a mesh loses its triangles or fails conversion,
+the viewer removes its objects even when the renderer records are unchanged.
+When that mesh becomes drawable again, the new geometry replaces the old
+geometry under the same handle.
 Text coverage and image quads retain native
 hierarchy order and pixel clip bounds.
 UI replacements track draw changes, image
@@ -650,15 +659,19 @@ The renderer's
 explicit-texture overlay API still rejects unresolved identities.
 Ordinary 2D scene quads and world-space UI remain outside this retained path.
 
-The window opens at a fixed default view, which mouse navigation can move.
-On the first frame
-that shows mesh objects and presents a perspective camera it shows the game camera, and from
-then on it follows that camera: a frame whose camera pose or lens changed sends it to the
-viewer, and the game moves the view, as in its own player.
-While frames with objects present
-no camera, or one the viewer cannot draw (an orthographic one, for example), the window keeps
-its view and tries again on the next such frame, and the driver names each reason once on
-stderr.
+Mouse navigation moves the opening view until a frame both places a mesh object in the
+scene and presents a usable perspective camera. A listed renderer with an empty mesh or
+failed mesh conversion cannot start camera tracking.
+
+Once Play follows the game camera, a frame without drawable mesh objects or without a
+usable camera keeps the last visible pose and lens. On frames with objects, Play reports
+a missing or unsupported camera, such as an orthographic camera, on stderr once per change
+of reason.
+
+If the viewer refuses a settings change, it also discards camera changes queued behind it.
+Play retries when a drawable mesh and a usable camera appear in the same frame, even if
+the camera has stayed still. If the lens cannot fit the active shadow cascades, the viewer
+keeps its previous view until it can accept matching lighting settings.
 
 ### Render textures in the UI
 
@@ -748,9 +761,9 @@ irradiance limit, the fixed shadow settings, when a frame sends new effects, whi
 policy a camera's `renderShadows` publishes and, through sequences of frames, the pose it is
 published at, from the window's opening pose, and that a camera the viewer refuses is sent
 again.
-`camera_start` unit tests pin when the window starts at a game camera that appears late or
-after a refused one, that it follows the camera as it moves and sends an unchanged one once,
-and that each reason it waits is reported once.
+`camera_start` tests check that empty frames keep the opening view, the first frame with mesh
+objects adopts the game's pose and lens, and following resumes after an empty frame. They also
+cover late or refused cameras, lens changes, unchanged views and reporting each reason once.
 `scene_tables::tests::lit` starts the viewer as `play_player_window` does and checks on a GPU
 adapter that a shadow-casting sun draws into the shadow cascades, that no sun, or a sun
 without shadows, draws none, and that a camera with `renderShadows` off stops the started

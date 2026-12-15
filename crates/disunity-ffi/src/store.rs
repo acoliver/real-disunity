@@ -84,7 +84,14 @@ static STORE: Mutex<Store> = Mutex::new(Store {
     default_gpu_flush: None,
 });
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static STORE_LOCKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(crate) fn lock_store() -> std::sync::MutexGuard<'static, Store> {
+    #[cfg(test)]
+    STORE_LOCKS.set(STORE_LOCKS.get() + 1);
     STORE.lock().expect("ABI session mutation panicked")
 }
 

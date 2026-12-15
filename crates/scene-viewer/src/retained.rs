@@ -499,6 +499,19 @@ impl RetainedHost {
         self.options.render_clock = clock;
     }
 
+    /// Resource tables used to validate the next edit. After a settings refusal they
+    /// reflect the restored scene, as does [`Self::objects`]. Deferred startup has no tables.
+    pub fn resource_tables(
+        &self,
+    ) -> Option<(
+        &worldrunner_render_plan::SceneResources,
+        &[worldrunner_render_plan::SceneMesh],
+    )> {
+        self.scene
+            .as_ref()
+            .map(|scene| (scene.resources(), scene.geometry().meshes()))
+    }
+
     pub fn objects(&self) -> impl Iterator<Item = (ObjectId, SceneObject)> + '_ {
         self.objects.iter().map(|(&id, &object)| (id, object))
     }
@@ -816,6 +829,12 @@ impl RetainedHost {
     /// a runtime on the device the window draws on, such as one [`crate::SharedGpu::device`] made.
     pub fn offer_program_entries(&mut self, operations: PendingOffscreen) -> OffscreenReceipt {
         self.offscreen.offer(operations).into_public()
+    }
+
+    /// Borrows the packet awaiting a viewer frame without taking or settling its offer.
+    #[cfg(feature = "test-support")]
+    pub fn queued_offscreen_for_test(&self) -> Option<&PendingOffscreen> {
+        self.offscreen.as_ref()
     }
 
     /// Offers the game's own screen, or withdraws it with `None`, for the frames the viewer renders

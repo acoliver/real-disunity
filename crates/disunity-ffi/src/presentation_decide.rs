@@ -55,10 +55,10 @@ pub(crate) fn decide(
     else {
         return full(profiled.then(Default::default));
     };
-    // Interpolated poses move with the clock without feed rows, so neither the stored frame
-    // nor its world part can be reused while a body interpolates.
+    // Check both ends: the last blended pose can differ from the settled transform even
+    // when the feed is empty or carries only UI changes.
     let reusable = !in_flight
-        && !stamp.mid_callback
+        && !stamp.transient
         && stamp.unfed == session.native.unfed_presentation_inputs()
         && !session.native.presentation_interpolates();
     let prepare = if reusable && batch.is_empty() {

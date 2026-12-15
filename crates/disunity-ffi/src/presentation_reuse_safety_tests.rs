@@ -2,8 +2,10 @@
 //! prepare from the previous token returns exactly what a fresh prepare of the same world
 //! returns, and it reuses the stored frame only for writes that leave the picture alone.
 use super::ui_reuse_tests::{
-    Exported, base_request, fixture, full_extractions, prepare_from_base, read_rows, test_font,
+    Exported, base_request, fixture, full_extractions, prepare_from_base, read_rows, set_text,
+    test_font,
 };
+use super::{DisunityPresentation, prepare_with_mesh_reuse};
 use crate::{
     camera::{DisunityCamera, disunity_camera_read, disunity_camera_target_buffers_write},
     camera_layers::disunity_light2d_write,
@@ -453,28 +455,70 @@ fn a_material_colour_edit_changes_the_frame() {
     });
 }
 
+const MATERIAL_TEXTURE: u64 = FIRST_PLAYER_TEXTURE + 9;
+
+fn set_material_texture(scene: &Scene) {
+    let slot = DisunityTextureSlot {
+        kind: 1,
+        texture: MATERIAL_TEXTURE,
+        scale_x: 1.,
+        scale_y: 1.,
+        ..Default::default()
+    };
+    let result = unsafe {
+        disunity_shader_texture_write(
+            scene.world,
+            0,
+            scene.material,
+            b"_MainTex".as_ptr(),
+            8,
+            &slot,
+        )
+    };
+    assert_eq!(result.code, 0);
+}
+
 #[test]
 fn a_material_texture_edit_changes_the_frame() {
-    check("material texture", Reuse::Full, |scene| {
-        let slot = DisunityTextureSlot {
-            kind: 1,
-            texture: FIRST_PLAYER_TEXTURE + 9,
-            scale_x: 1.,
-            scale_y: 1.,
-            ..Default::default()
-        };
-        let result = unsafe {
-            disunity_shader_texture_write(
-                scene.world,
-                0,
-                scene.material,
-                b"_MainTex".as_ptr(),
-                8,
-                &slot,
-            )
-        };
-        assert_eq!(result.code, 0);
-    });
+    check("material texture", Reuse::Full, set_material_texture);
+}
+
+#[test]
+fn mesh_reuse_distinguishes_ui_only_from_full_extraction() {
+    let scene = scene();
+    let world = scene.world;
+    let mut request = base_request();
+    let mut header = DisunityPresentation::default();
+    let mut prepare = |request: &mut super::DisunityPrepareFromBase| {
+        let reused = prepare_with_mesh_reuse(world, request, &mut header)
+            .map_err(|error| error.code)
+            .unwrap();
+        (request.status, reused)
+    };
+
+    assert_eq!(prepare(&mut request), (0, false));
+    let initial = observe(world);
+
+    set_text(world, "A");
+    assert_eq!(prepare(&mut request), (2, true));
+    let ui_only = observe(world);
+    assert_ne!(ui_only.rows, initial.rows);
+    assert_eq!(ui_only.meshes, initial.meshes);
+
+    let prior_token = request.token;
+    set_material_texture(&scene);
+    // The text edit supplies a feed row even if the material edit is unfed.
+    set_text(world, "BA");
+    assert_eq!(prepare(&mut request), (2, false));
+    let changed = observe(world);
+    assert_ne!(ui_only.meshes[0].slots[0].texture, MATERIAL_TEXTURE);
+    assert_eq!(changed.meshes[0].slots[0].texture, MATERIAL_TEXTURE);
+
+    set_text(world, "B");
+    request.token = prior_token;
+    assert_eq!(prepare(&mut request), (0, false));
+    assert_eq!(observe(world).meshes[0].slots[0].texture, MATERIAL_TEXTURE);
+    crate::store::destroy_world(&mut crate::lock_store(), world).unwrap();
 }
 
 #[test]

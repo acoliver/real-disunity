@@ -229,3 +229,81 @@ fn mesh_cursor_recomputes_only_changed_meshes_and_rebuilds_after_log_overflow() 
         [4, 0, 1, 3, 4, 0]
     );
 }
+
+#[cfg(feature = "ui")]
+mod held_frames {
+    use super::*;
+
+    fn mesh_frames() -> [crate::presentation::frame::PresentationFrame; 3] {
+        use crate::presentation::frame::extract_frame;
+        use crate::ui::{FontBook, UiLimits};
+
+        let mut world = World::new(WorldSettings::default()).unwrap();
+        let fonts = FontBook::new(UiLimits::default()).unwrap();
+        let root = object(&mut world);
+        let [steady, leaf] = [object(&mut world), object(&mut world)];
+        for owner in [steady, leaf] {
+            add_filter(&mut world, owner);
+            let renderer = add_renderer(&mut world, owner);
+            edit_renderer(&mut world, renderer, |r| r.material_count = 2);
+        }
+        parent(&mut world, leaf, root);
+
+        [Vec3::ZERO, Vec3::ZERO, Vec3::X].map(|translation| {
+            if translation != Vec3::ZERO {
+                move_to(&mut world, leaf, translation);
+            }
+            let frame = extract_frame(&mut world, &fonts, [80, 60]).unwrap();
+            let fresh = MeshExtraction::new(&world, u32::MAX).read_all().unwrap();
+            assert_eq!(
+                fresh.iter().map(|entry| entry.object).collect::<Vec<_>>(),
+                [steady, leaf]
+            );
+            assert!(
+                frame
+                    .mesh_objects
+                    .iter()
+                    .map(std::sync::Arc::as_ref)
+                    .eq(&fresh)
+            );
+            assert!(
+                frame
+                    .mesh_objects
+                    .iter()
+                    .all(|entry| !entry.slots.is_empty())
+            );
+            frame
+        })
+    }
+
+    #[test]
+    fn mesh_frames_match_fresh_values_and_keep_the_old_pose_after_a_leaf_moves() {
+        let [first, idle, moved] = mesh_frames();
+        assert_eq!(first.mesh_objects, idle.mesh_objects);
+        assert_eq!(first.mesh_objects[0], moved.mesh_objects[0]);
+        assert_eq!(first.mesh_objects[1].slots, moved.mesh_objects[1].slots);
+        let leaf_x = |mesh: &MeshObject| mesh.local_to_world[12].to_bits();
+        assert_eq!(leaf_x(&first.mesh_objects[1]), 0_f32.to_bits());
+        assert_eq!(leaf_x(&moved.mesh_objects[1]), 1_f32.to_bits());
+    }
+
+    fn shares_slots(before: &MeshObject, after: &MeshObject) -> bool {
+        std::ptr::eq(before.slots.as_ptr(), after.slots.as_ptr())
+    }
+
+    #[test]
+    fn mesh_frames_share_slot_payloads_until_the_renderer_changes() {
+        let [first, idle, moved] = mesh_frames();
+        let [steady, leaf] = [0, 1];
+        assert_eq!(
+            [
+                shares_slots(&first.mesh_objects[steady], &idle.mesh_objects[steady]),
+                shares_slots(&first.mesh_objects[leaf], &idle.mesh_objects[leaf]),
+                shares_slots(&idle.mesh_objects[steady], &moved.mesh_objects[steady]),
+                shares_slots(&idle.mesh_objects[leaf], &moved.mesh_objects[leaf]),
+            ],
+            [true, true, true, false],
+            "held frame slots must share the unchanged renderer payloads"
+        );
+    }
+}

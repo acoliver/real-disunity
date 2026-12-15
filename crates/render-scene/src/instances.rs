@@ -457,14 +457,23 @@ impl Instances {
         }
     }
 
-    pub fn set_contours(
-        &mut self,
-        contours: worldrunner_render_plan::SceneContours,
+    /// Checks `contours` against the live members without changing the table.
+    pub fn validate_contours(
+        &self,
+        contours: &worldrunner_render_plan::SceneContours,
     ) -> Result<(), SceneValidationError> {
         contours.validate()?;
         for &id in self.contour_members.values() {
             contours.validate_id(id)?;
         }
+        Ok(())
+    }
+
+    pub fn set_contours(
+        &mut self,
+        contours: worldrunner_render_plan::SceneContours,
+    ) -> Result<(), SceneValidationError> {
+        self.validate_contours(&contours)?;
         self.contours = contours;
         Ok(())
     }

@@ -613,3 +613,160 @@ fn stream_plane_backpressure_defers_depth_change_until_the_slot_is_released() {
     assert_eq!(host.readiness.published, accepted);
     assert!(presentation.scheduler.configuration().ui_depth);
 }
+
+struct ContourRig {
+    context: GpuContext,
+    host: RetainedHost,
+    resident: Resident,
+    presentation: Presentation,
+    streaming: Streaming,
+    target: OffscreenTarget,
+}
+
+impl ContourRig {
+    fn new(shadows: Option<worldrunner_render_scene::shadows::DirectionalShadowSettings>) -> Self {
+        let context = GpuContext::shared_for_test_with_features(wgpu::Features::empty()).unwrap();
+        let source = super::super::retained_tests::source();
+        let size = Viewport {
+            width: 64,
+            height: 64,
+        };
+        let profile = FrameProfile::Hdr {
+            samples: 1,
+            tone_map: crate::ToneMap::Reinhard,
+        };
+        let options = crate::ViewerOptions {
+            size: [64, 64],
+            frame_profile: profile,
+            ..crate::tests::options()
+        };
+        Self {
+            host: RetainedHost::new(source.clone(), options).unwrap(),
+            resident: Resident::new(&context, &source, shadows, profile).unwrap(),
+            presentation: crate::presentation::fixtures::presentation_with_profile(
+                &context,
+                crate::presentation::COLOR,
+                size,
+                profile,
+                source.effects(),
+            )
+            .unwrap(),
+            streaming: Streaming::new(shadows, profile),
+            target: OffscreenTarget::new(context.device(), size).unwrap(),
+            context,
+        }
+    }
+
+    /// Publishes the front generation only, so a test can look between two queued updates.
+    fn publish_front(&mut self) {
+        self.streaming
+            .publish(
+                &self.context,
+                &mut self.resident,
+                &mut self.presentation,
+                &mut self.host,
+                None,
+            )
+            .unwrap();
+    }
+
+    fn frame(&mut self) -> RgbaImage {
+        draw(
+            &self.context,
+            &mut self.resident,
+            &mut self.presentation,
+            &self.host,
+            &mut self.target,
+        )
+    }
+
+    fn contours(&mut self) -> SceneContours {
+        self.resident.scene_mut().contours().clone()
+    }
+
+    fn members(&mut self) -> usize {
+        self.resident.scene_mut().contour_member_count()
+    }
+
+    fn reserves_ids(&self) -> bool {
+        self.presentation.scheduler.configuration().contour_ids
+    }
+}
+
+/// `base` with style 1 drawn four reference pixels wide in `color_micro`.
+fn contour_effects(base: &SceneEffects, color_micro: [u32; 4]) -> SceneEffects {
+    let mut styles = vec![None; 256];
+    styles[1] = Some(SceneContourStyle {
+        size_micro: 4_000_000,
+        color_micro,
+        ..SceneContourStyle::default()
+    });
+    base.clone()
+        .with_contours(SceneContours::new([64, 64], styles).unwrap())
+        .unwrap()
+}
+
+#[test]
+fn settings_install_contour_styles_before_member_edits() {
+    const RED: [u32; 4] = [1_000_000, 0, 0, 1_000_000];
+    const BLUE: [u32; 4] = [0, 0, 1_000_000, 1_000_000];
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    for shadows in [None, Some(super::super::retained_tests::shadow_settings())] {
+        let mut rig = ContourRig::new(shadows);
+        let id = crate::ObjectId(0);
+        let base = rig.host.scene().effects().unwrap().clone();
+        let plain = rig.host.object(id).unwrap();
+        let handle = rig.resident.scene_mut().instance_handles().next();
+        let baseline = rig.frame();
+        assert!(!rig.reserves_ids());
+
+        let red = contour_effects(&base, RED);
+        rig.host
+            .apply(RetainedUpdate::Settings(Box::new(red.clone())))
+            .unwrap();
+        rig.host
+            .apply(RetainedUpdate::Replace {
+                id,
+                object: plain.with_contour_id(1),
+            })
+            .unwrap();
+        assert_eq!(rig.host.preparations_in_flight(), 2);
+
+        rig.publish_front();
+        assert_eq!(rig.host.ready_generation(), 1);
+        assert_eq!(&rig.contours(), red.contours());
+        assert!(rig.reserves_ids());
+        assert_eq!(rig.members(), 0, "the object is still ID zero");
+
+        rig.publish_front();
+        assert_eq!(rig.host.ready_generation(), 2);
+        assert_eq!(rig.members(), 1);
+        assert_eq!(rig.resident.scene_mut().instance_handles().next(), handle);
+        let outlined = rig.frame();
+        assert_ne!(outlined, baseline, "an active member draws an outline");
+
+        let blue = contour_effects(&base, BLUE);
+        rig.host
+            .apply(RetainedUpdate::Settings(Box::new(blue.clone())))
+            .unwrap();
+        rig.publish_front();
+        assert_eq!(&rig.contours(), blue.contours());
+        assert_ne!(rig.frame(), outlined, "the live style's new colour draws");
+
+        assert!(
+            rig.host
+                .apply(RetainedUpdate::Settings(Box::new(base.clone())))
+                .is_err(),
+            "a table cannot drop an ID an object still uses"
+        );
+
+        rig.host
+            .apply(RetainedUpdate::Replace { id, object: plain })
+            .unwrap();
+        rig.publish_front();
+        assert_eq!(rig.members(), 0);
+        assert!(rig.reserves_ids(), "reservation follows the table");
+        assert_eq!(rig.frame(), baseline, "no members means no outline");
+        assert!(rig.streaming.retired.is_empty(), "the resident was kept");
+    }
+}

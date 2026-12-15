@@ -517,11 +517,16 @@ pub(super) fn configure_effects(
         Resident::Shadowed(scene) => scene.reconfigure_effects(effects, replace_scheduler)?,
         Resident::Plain(plain) => {
             plain.gpu.validate_ssr_settings(effects.ssr())?;
+            plain.gpu.validate_contours(effects.contours())?;
             replace_scheduler()?;
             plain
                 .gpu
                 .set_ssr_settings(effects.ssr().copied())
                 .expect("validated reflection settings");
+            plain
+                .gpu
+                .set_contours(effects.contours().clone())
+                .expect("validated contour styles");
             plain
                 .gpu
                 .set_post_settings(effects)

@@ -126,7 +126,10 @@ Call `packet.unused_outputs(&registry, &external_keys)?` before retirement to in
 
 Cloning `CheckedBindings` shares the native group and immutable descriptors, including dynamic offsets and effective buffer ranges.
 Compilation still checks declared uses and versions, and checked encoding still validates live resource identity and leases.
-Buffer version validation reuses range scratch within the ordered list and uses stack endpoints when no earlier write overlaps.
+Buffer version validation tracks the current byte ranges for each allocation and generation within the ordered list.
+Reads allocate no range storage and require the declared version across the entire range, using the imported initial version for unwritten gaps.
+Writes must advance the version of every initialized byte they cover.
+A write preserves the ranges outside its bounds and joins adjacent ranges with the same version.
 
 Four additions serve a provider that draws with pipelines it did not author here, such as `worldrunner-render-program`'s offscreen work:
 

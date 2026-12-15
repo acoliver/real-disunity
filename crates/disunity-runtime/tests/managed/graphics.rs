@@ -10,10 +10,13 @@ use std::{
 
 // CoreCLR keeps the hosting library mapped for the life of the process.
 static HOSTFXR: OnceLock<Hostfxr> = OnceLock::new();
-use worldrunner_disunity_ffi::{graphics_snapshot::take_graphics_snapshot, pinned_export_count};
+use worldrunner_disunity_ffi::graphics_snapshot::take_graphics_snapshot;
+use worldrunner_disunity_runtime::{DisunityHost, ManagedHostConfig};
 
 #[path = "graphics_properties.rs"]
 mod properties;
+#[path = "snapshot_checks.rs"]
+mod snapshot_checks;
 #[path = "graphics_work.rs"]
 mod work;
 
@@ -50,18 +53,6 @@ impl Sink {
     }
 }
 
-#[repr(C)]
-struct MaterialBinding {
-    material: u64,
-    buffer: u64,
-    name: View<u8>,
-}
-#[repr(C)]
-struct Buffer {
-    id: u64,
-    contents: View<u8>,
-}
-
 extern "C" fn take(world: u64, sections: u32, context: isize, receive: Receive) -> i32 {
     let run = || -> Outcome {
         let frame = take_graphics_snapshot(world).map_err(|error| error.to_string())?;
@@ -76,36 +67,6 @@ extern "C" fn take(world: u64, sections: u32, context: isize, receive: Receive) 
                 work::emit(&sink, command, layers.as_deref())?;
             }
         }
-        if sections & 2 != 0 {
-            let global = (*frame.global)
-                .as_ref()
-                .ok_or("missing replay start state")?;
-            properties::arrays(&sink, &global.properties, 100)?;
-        }
-        if sections & 4 != 0 {
-            for (id, material) in frame.materials.iter() {
-                sink.emit(101, &id.to_bits())?;
-                for (name, buffer) in &material.buffers {
-                    sink.emit(
-                        102,
-                        &MaterialBinding {
-                            material: id.to_bits(),
-                            buffer: buffer.to_bits(),
-                            name: text(name),
-                        },
-                    )?;
-                }
-            }
-            for (id, buffer) in frame.compute_buffers.iter() {
-                sink.emit(
-                    103,
-                    &Buffer {
-                        id: id.to_bits(),
-                        contents: buffer.contents.as_slice().into(),
-                    },
-                )?;
-            }
-        }
         Ok(())
     };
     match catch_unwind(run) {
@@ -118,8 +79,19 @@ extern "C" fn take(world: u64, sections: u32, context: isize, receive: Receive) 
     }
 }
 
+type Checkpoint = unsafe extern "C" fn(*mut c_void, *const c_char, u64, u64) -> i32;
+type Run =
+    unsafe extern "system" fn(Take, Checkpoint, *mut c_void, *const c_char, *const c_char) -> i32;
+
 pub(super) fn run(directory: &Path, artifacts: &Path, selector: Option<&str>) {
-    std::hint::black_box(pinned_export_count());
+    let config = ManagedHostConfig {
+        runtime_config: directory.join("Disunity.Tests.runtimeconfig.json"),
+        assembly: directory.join("Disunity.Tests.dll"),
+        bridge_type: "GraphicsSnapshotFixture, Disunity.Tests".into(),
+    };
+    let mut checks = snapshot_checks::Checks::new(
+        DisunityHost::boot(&config).expect("managed graphics fixture host"),
+    );
     let name = |value: &str| PdCString::from_os_str(OsStr::new(value)).unwrap();
     let path = |file: &str| PdCString::from_os_str(directory.join(file).as_os_str()).unwrap();
     let hostfxr = HOSTFXR.get_or_init(|| super::hostfxr_path::load_hostfxr().unwrap());
@@ -129,9 +101,12 @@ pub(super) fn run(directory: &Path, artifacts: &Path, selector: Option<&str>) {
     let loader = config
         .get_delegate_loader_for_assembly(path("Disunity.Tests.dll"))
         .unwrap();
-    let run = *loader.get_function_with_unmanaged_callers_only::<unsafe extern "system" fn(Take, *const c_char, *const c_char) -> i32>(
-        &name("GraphicsTestHost, Disunity.Tests"), &name("Run"),
-    ).unwrap();
+    let run = *loader
+        .get_function_with_unmanaged_callers_only::<Run>(
+            &name("GraphicsTestHost, Disunity.Tests"),
+            &name("Run"),
+        )
+        .unwrap();
     let selector = selector.map(|value| CString::new(value).unwrap());
     let artifacts = CString::new(artifacts.to_str().unwrap()).unwrap();
     // SAFETY: the managed entry point borrows the selector and retains the callback only during Run.
@@ -139,10 +114,22 @@ pub(super) fn run(directory: &Path, artifacts: &Path, selector: Option<&str>) {
         unsafe {
             run(
                 take,
+                snapshot_checks::checkpoint,
+                std::ptr::from_mut(&mut checks).cast(),
                 selector.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
                 artifacts.as_ptr(),
             )
         },
         0
+    );
+    assert_eq!(
+        checks.host.world_handle(),
+        None,
+        "the snapshot fixture unloaded its world"
+    );
+    assert_eq!(
+        checks.host.token_live(),
+        0,
+        "the snapshot fixture released its tokens"
     );
 }

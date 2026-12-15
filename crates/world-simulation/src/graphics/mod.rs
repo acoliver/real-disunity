@@ -30,7 +30,6 @@ mod render_texture;
 mod renderer_lists;
 mod slab;
 pub mod snapshot;
-pub mod snapshot_wire;
 mod sprite_view;
 mod take_phases;
 
@@ -57,8 +56,8 @@ pub use readback::{MAX_PENDING_READBACKS, MAX_READBACK_TEXELS};
 pub use render_texture::{MAX_VOLUME_DEPTH, WorldRenderTexture, WorldSampler, dimension};
 pub use renderer_lists::{MAX_LIST_PASS_TAGS, RendererListDesc};
 pub use snapshot::{
-    CameraView, GeneratedColour, GraphicsSnapshot, RendererMesh, RendererView, RevisionedSnapshot,
-    SectionRevisions, SharedSection, WorldLight,
+    CameraView, GeneratedColour, GraphicsSnapshot, RendererMesh, RendererSetError, RendererView,
+    SharedSection, WorldLight, check_renderer_sets,
 };
 pub use take_phases::TakePhase;
 
@@ -225,7 +224,6 @@ pub(crate) struct GraphicsState {
     snapshot_rebuilds: Vec<&'static str>,
     graphics_measurements: Option<GraphicsMeasurements>,
     retained_snapshot: snapshot::RetainedSnapshot,
-    snapshot_revisions: snapshot::SnapshotRevisions,
     shader_revision: u64,
     material_membership: u64,
     light_settings_revision: u64,
@@ -304,7 +302,6 @@ impl GraphicsState {
             snapshot_rebuilds: Vec::new(),
             graphics_measurements: None,
             retained_snapshot: snapshot::RetainedSnapshot::new(),
-            snapshot_revisions: snapshot::SnapshotRevisions::new(),
             shader_revision: 0,
             material_membership: 0,
             light_settings_revision: 0,

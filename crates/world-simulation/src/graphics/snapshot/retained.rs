@@ -1,4 +1,3 @@
-use super::Group;
 use std::collections::{BTreeMap, BTreeSet};
 
 use rustc_hash::FxHashSet;
@@ -82,7 +81,6 @@ impl RetainedSnapshot {
             }
         }
         self.texture_revision = revision;
-        world.graphics.snapshot_revisions.changed(Group::Textures);
         rebuilt(world, "textures");
     }
 }
@@ -237,7 +235,6 @@ impl SceneSections {
                 value: value.into(),
                 poses,
             });
-            world.graphics.snapshot_revisions.changed(Group::Cameras);
             rebuilt(world, "cameras");
         }
         &self
@@ -275,7 +272,6 @@ impl SceneSections {
                 value: value.into(),
                 poses,
             });
-            world.graphics.snapshot_revisions.changed(Group::Lights);
             rebuilt(world, "lights");
         }
         Ok(&self

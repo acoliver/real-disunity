@@ -2,7 +2,6 @@
 //! A write copies the one buffer it changes, at the write, and leaves every snapshot already taken
 //! as it was.
 use super::*;
-use crate::graphics::snapshot_wire as wire;
 use crate::graphics::{ComputeKernel, DrawBatch, ShaderSource};
 
 const LEN: usize = 1024;
@@ -136,11 +135,6 @@ fn every_buffer_a_frame_reaches_is_the_worlds_own_bytes_and_costs_no_copy() {
         assert!(shares_with_world(&scene.world, &first, id), "{id:?}");
     }
     assert_eq!(cloned_bytes(&mut scene.world), 0);
-    assert_eq!(
-        wire::encode(&first).unwrap(),
-        wire::encode(&wire::decode(&wire::encode(&first).unwrap()).unwrap()).unwrap()
-    );
-    assert_eq!(first, wire::decode(&wire::encode(&first).unwrap()).unwrap());
 }
 
 #[test]
@@ -267,7 +261,6 @@ fn a_buffer_named_only_by_ui_adds_to_a_take_without_copying_the_others() {
         assert!(shares_between(&plain, &typed, id), "{id:?}");
     }
     assert_eq!(cloned_bytes(&mut scene.world), 0);
-    assert_eq!(typed, wire::decode(&wire::encode(&typed).unwrap()).unwrap());
 }
 
 #[test]

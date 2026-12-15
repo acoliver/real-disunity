@@ -59,7 +59,7 @@ internal static class ManagedTestCatalogTests
         var expected = new[]
         {
             "<library>", "<library> object-liveness", "<library> shadow-casters",
-            "graphics-snapshot-sections", "compression-reads", "screen-identity",
+            "compression-reads", "screen-identity",
             "player-scene-sprites <library>", "<library> brg-split-visibility",
             "<library> camera-registry", "<library> render-object-roster", "<library> canvas-raycast-inputs",
             "<library> rect-flush-work"
@@ -69,9 +69,9 @@ internal static class ManagedTestCatalogTests
         {
             throw new InvalidOperationException("managed test CLI forms differ from the checked-in contract");
         }
-        if (forms.Count(form => form.Library == "none") != 3)
+        if (forms.Count(form => form.Library == "none") != 2)
         {
-            throw new InvalidOperationException("the three library-free CLI forms changed");
+            throw new InvalidOperationException("the two library-free CLI forms changed");
         }
         var registered = ManagedTestCatalog.Discover().ToDictionary(test => test.Metadata.Name);
         foreach (var form in forms.Skip(1))
@@ -89,7 +89,7 @@ internal static class ManagedTestCatalogTests
                 "none" => LibraryUse.None,
                 _ => throw new InvalidOperationException($"unknown library contract '{form.Library}'")
             };
-            var expectedEarly = form.Name is "object-liveness" or "shadow-casters" or "graphics-snapshot-sections";
+            var expectedEarly = form.Name is "object-liveness" or "shadow-casters";
             var selection = ManagedTestCatalog.ResolveArguments(form.Arguments, expectedEarly);
             var expectedLibraryArgument = form.Library == "none" ? null : "<library>";
             if (test.Metadata.Library != expectedLibrary || test.Metadata.Early != expectedEarly

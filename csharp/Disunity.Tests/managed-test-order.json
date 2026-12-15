@@ -297,7 +297,6 @@
     {"arguments":["<library>"],"selects":"all fullRun tests in listed order","name":null},
     {"arguments":["<library>","object-liveness"],"selects":["ObjectLivenessTests.Run","ObjectModelTests.Run","DeferredDestroyTests.Run","ComponentDestroyTests.Run"],"library":"before","name":"object-liveness"},
     {"arguments":["<library>","shadow-casters"],"selects":["ShadowCasterCacheTests.Run","ShadowCasterTests.Run"],"library":"before","name":"shadow-casters"},
-    {"arguments":["graphics-snapshot-sections"],"selects":["GraphicsSnapshotSectionTests.Run","GraphicsSnapshotWorkTests.Run"],"library":"none","name":"graphics-snapshot-sections"},
     {"arguments":["compression-reads"],"selects":["CompressionReadTests.Run"],"library":"none","name":"compression-reads"},
     {"arguments":["screen-identity"],"selects":["ScreenTests.Run"],"library":"none","name":"screen-identity"},
     {"arguments":["player-scene-sprites","<library>"],"selects":["PlayerSceneSpriteTests.Run"],"library":"after","name":"player-scene-sprites"},

@@ -106,6 +106,7 @@ fn camera_after_isolated_copy_mismatch_uses_borrowed_tables() {
 
     Renderer::take_clone_count();
     let mut report = Report::default();
+    let profile = crate::update_timing::Profile::begin().unwrap();
     let mut segment = vec![copy];
     segment.extend_from_slice(&records);
     let (operations, kept, _) = host
@@ -141,6 +142,31 @@ fn camera_after_isolated_copy_mismatch_uses_borrowed_tables() {
     assert_eq!(table_addresses(&frame, camera), original);
     assert_eq!(frame.records, records);
     assert_eq!(Renderer::take_clone_count(), 0);
+    let (rows, dropped) = profile.finish();
+    assert_eq!(dropped, 0);
+    let offers: Vec<_> = rows
+        .iter()
+        .filter(|row| row.stage == "offscreen_build_metrics")
+        .collect();
+    let [recovered, next] = offers.as_slice() else {
+        panic!("expected recovered and normal builds")
+    };
+    for offer in [next, recovered] {
+        let detail = offer.detail.as_deref().unwrap();
+        let field = |name: &str| {
+            detail.split_ascii_whitespace().find_map(|item| {
+                let (key, value) = item.split_once('=')?;
+                (key == name).then_some(value)
+            })
+        };
+        assert_eq!(field("list_runs"), Some("-"));
+        assert_eq!(field("draws_planned"), Some("1"), "{detail}");
+        assert_eq!(
+            field("records_planned"),
+            Some(records.len().to_string().as_str())
+        );
+        assert_eq!(field("records_reused"), Some("0"));
+    }
     host.settle();
 }
 

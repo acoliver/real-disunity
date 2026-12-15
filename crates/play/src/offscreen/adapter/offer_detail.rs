@@ -67,6 +67,41 @@ fn replay_fields(replay: ReplayMetrics, kind: BuildKind) -> impl std::fmt::Displ
     Fields(replay, kind)
 }
 
+/// Appends the half-open runs of slots holding a `Draws` record, such as
+/// ` list_runs=0:1,50:51,52:628`, or ` list_runs=-` when the frame holds none.
+pub(super) fn append_list_runs(
+    detail: &mut String,
+    records: &[worldrunner_render_program::unity::offscreen::frame::Record],
+) {
+    use std::fmt::Write as _;
+    use worldrunner_render_program::unity::offscreen::frame::Record;
+
+    detail.push_str(" list_runs=");
+    let mut open: Option<usize> = None;
+    let mut end = 0;
+    let mut separator = "";
+    let mut runs = 0;
+    for (index, record) in records.iter().enumerate() {
+        if !matches!(record, Record::Draws(_)) {
+            if let Some(start) = open.take() {
+                let _ = write!(detail, "{separator}{start}:{end}");
+                separator = ",";
+                runs += 1;
+            }
+            continue;
+        }
+        open.get_or_insert(index);
+        end = index + 1;
+    }
+    if let Some(start) = open {
+        let _ = write!(detail, "{separator}{start}:{end}");
+        runs += 1;
+    }
+    if runs == 0 {
+        detail.push('-');
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

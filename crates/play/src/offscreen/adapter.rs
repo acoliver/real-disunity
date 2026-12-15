@@ -596,7 +596,13 @@ pub(super) fn build_for(
             Err(first) => {
                 let copies = snapshot_copy_count(&adapted.frame);
                 let rebuilt = isolation::rebuild_without_unusable_parts(
-                    state, runtime, arena, adapted, first, offer,
+                    state,
+                    runtime,
+                    arena,
+                    adapted,
+                    first,
+                    offer,
+                    metrics.as_ref(),
                 );
                 adapted.report.phases.build += started.elapsed();
                 let operations = rebuilt?;
@@ -616,7 +622,9 @@ pub(super) fn build_for(
     if let (Some(metrics), Some(before)) = (metrics, before) {
         let after = runtime.stats();
         crate::update_timing::Profile::detail("offscreen_build_metrics", || {
-            offer_detail::offer_detail(&metrics, before, after, kind)
+            let mut row = offer_detail::offer_detail(&metrics, before, after, kind);
+            offer_detail::append_list_runs(&mut row, &adapted.frame.records);
+            row
         });
     }
     Ok(operations)

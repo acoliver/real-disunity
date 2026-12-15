@@ -94,6 +94,15 @@ Each offscreen build can append a group of counters to `[upd]`, including builds
 For a complete update, sum `lists_replayed` and `lists_built` across all groups on that line. `[drain-phase]` repeats the drain details.
 These counters count `Draws` records, including lowered mesh draws. Diagnostic checks during recovery add no lists. The successful rebuild contributes its lists even though `offscreen_offer_plan` and `offscreen_offer_finish` cover only the initial attempt. Use `build` for the time including recovery.
 
+For each complete update, Play prints a separate `[list-runs]` line for each offscreen build, including builds with no lists.
+Match `F42 offer0=0` to the first group of counters on `[upd] F42`. The index starts at zero each frame and continues across drains.
+Dropped updates omit these lines. The numeric groups on `[upd]` and `[drain-phase]` keep their original format.
+
+`list_runs` identifies the positions of `Draws` records in the successful build after recovery.
+Positions start at zero and each range excludes its end. For example, `0:1,3:5` covers slots 0, 3 and 4.
+A dash means no lists. A build without lists can still draw a camera. Check `draws_planned` on that offer.
+Use `records_planned` plus `records_reused` for the total record count. Matching positions alone do not establish reuse.
+
 `replay_sync` identifies the current build: 0 for an ordinary frame, 1 for a synchronous segment. Check each group before summing:
 
 - `replay_eligible + replay_disabled = lists_replayed + lists_built`. Eligible lists attempted a lookup, including misses.

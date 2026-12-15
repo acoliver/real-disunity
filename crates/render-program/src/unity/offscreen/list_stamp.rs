@@ -7,7 +7,7 @@
 //! materials are shared by many lists, so each is copied once for a build and each pair of a copy
 //! and the frame's value is compared once for a build.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::ids::{MaterialId, MeshId, RendererId, ShaderId, TextureId};
@@ -192,6 +192,7 @@ impl TextureLook {
 
 /// One draw's own inputs.
 struct DrawStamp {
+    first_draw: usize,
     renderer: DrawnRenderer,
     material: Option<(MaterialId, Arc<Material>)>,
     sub_mesh: Option<(u32, u32, i32)>,
@@ -214,9 +215,21 @@ fn sub_mesh_of(meshes: &MeshTable, renderer: &Renderer, slot: usize) -> Option<(
     Some((sub.first, sub.count, sub.base_vertex))
 }
 
+/// The first dependency of a retained list that no longer matches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum StampMismatch {
+    List,
+    Globals,
+    StateNames,
+    Record,
+    Draws,
+    World,
+}
+
 pub(super) struct ListStamp {
     record: RecordKey,
     list: super::frame::DrawList,
+    source: std::sync::Weak<super::frame::DrawList>,
     globals: Arc<GlobalState>,
     draws: Vec<DrawStamp>,
     textures: Vec<(TextureId, TextureLook)>,
@@ -237,10 +250,17 @@ impl ListStamp {
         let Record::Draws(list) = record else {
             return None;
         };
-        let mut draws = Vec::with_capacity(list.draws.len());
-        for item in &list.draws {
+        // Pass, instance and per-draw values are compared in same_list. The external
+        // dependencies below are identical for each use of this renderer, slot and override.
+        let mut draws = Vec::new();
+        let mut seen = HashSet::new();
+        for (first_draw, item) in list.draws.iter().enumerate() {
+            if list.draws.len() > 1 && !seen.insert((item.renderer, item.slot, item.material)) {
+                continue;
+            }
             let renderer = env.frame.renderers.get(&item.renderer)?;
             draws.push(DrawStamp {
+                first_draw,
                 renderer: DrawnRenderer::capture(item.renderer, renderer, env.meshes),
                 material: material_of(env.frame, renderer, item)
                     .map(|(id, material)| (id, memo.material(material))),
@@ -254,6 +274,8 @@ impl ListStamp {
         Some(Self {
             record: RecordKey::read(env.textures, env.frame, record),
             list: (**list).clone(),
+            // Do not keep the adapter's recyclable draw vector alive.
+            source: Arc::downgrade(list),
             globals: memo.globals(globals),
             draws,
             textures,
@@ -263,23 +285,37 @@ impl ListStamp {
         })
     }
 
-    /// Whether the list `record` holds, planned under `globals`, is the list this stamp was made
-    /// of, with everything it reads equal.
-    pub(super) fn matches(
+    /// Checks the list under `globals`, stopping at its first differing dependency.
+    pub(super) fn validate(
         &self,
         env: &Env<'_>,
         memo: &mut Interned,
         (record, globals): (&Record, &GlobalState),
-    ) -> bool {
+    ) -> Result<(), StampMismatch> {
         let Record::Draws(list) = record else {
-            return false;
+            return Err(StampMismatch::List);
         };
-        self.same_list(list, memo)
-            && memo.agrees(&*self.globals, globals, same_globals)
-            && self.state_names == env.state_names
-            && self.record == RecordKey::read(env.textures, env.frame, record)
-            && self.draws_match(env, memo, list)
-            && self.world_matches(env)
+        // A Weak keeps the allocation identity unique. A copy-on-write edit detaches
+        // it. Even on an identity hit, resources outside the list can have changed.
+        if !std::ptr::eq(self.source.as_ptr(), Arc::as_ptr(list)) && !self.same_list(list, memo) {
+            return Err(StampMismatch::List);
+        }
+        if !memo.agrees(&*self.globals, globals, same_globals) {
+            return Err(StampMismatch::Globals);
+        }
+        if self.state_names != env.state_names {
+            return Err(StampMismatch::StateNames);
+        }
+        if self.record != RecordKey::read(env.textures, env.frame, record) {
+            return Err(StampMismatch::Record);
+        }
+        if !self.draws_match(env, memo, list) {
+            return Err(StampMismatch::Draws);
+        }
+        if !self.world_matches(env) {
+            return Err(StampMismatch::World);
+        }
+        Ok(())
     }
 
     fn same_list(&self, list: &super::frame::DrawList, memo: &mut Interned) -> bool {
@@ -304,7 +340,8 @@ impl ListStamp {
         memo: &mut Interned,
         list: &super::frame::DrawList,
     ) -> bool {
-        self.draws.iter().zip(&list.draws).all(|(held, item)| {
+        self.draws.iter().all(|held| {
+            let item = &list.draws[held.first_draw];
             let Some(renderer) = env.frame.renderers.get(&item.renderer) else {
                 return false;
             };
@@ -362,4 +399,97 @@ fn texture_ids(
         .iter()
         .flat_map(|layer| layer.textures.values().map(|input| input.texture))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::unity::offscreen::frame::{Attachments, DrawList, DrawRaster, Instances};
+    use crate::unity::shader::PassSelector;
+
+    #[test]
+    fn repeated_passes_share_dependencies_but_keep_individual_draw_inputs() {
+        let mut frame = OffscreenFrame::default();
+        let id = RendererId(7);
+        frame.renderers.insert(
+            id,
+            Renderer {
+                mesh: MeshId(3),
+                materials: Arc::default(),
+                layer: 1,
+                block: PropertyLayer::default(),
+                slot_blocks: BTreeMap::new(),
+                per_draw: PropertyLayer::default(),
+            },
+        );
+        let mut record = Record::Draws(Arc::new(DrawList {
+            camera_ui: None,
+            target: Attachments::default(),
+            raster: DrawRaster::default(),
+            values: Arc::default(),
+            front_face: wgpu::FrontFace::Ccw,
+            draws: (0..4)
+                .map(|pass| ListDraw {
+                    renderer: id,
+                    slot: usize::from(pass == 2),
+                    material: (pass == 3).then_some(MaterialId(9)),
+                    pass: PassSelector::Index(pass),
+                    instances: Instances::Count(1),
+                    per_draw: PropertyLayer::default(),
+                })
+                .collect(),
+        }));
+        let textures = TextureTable::default();
+        let meshes = MeshTable::default();
+        let programs = HashMap::new();
+        let env = Env {
+            frame: &frame,
+            textures: &textures,
+            meshes: &meshes,
+            programs: &programs,
+            state_names: 0,
+        };
+        let stamp = ListStamp::capture(
+            &env,
+            &mut Interned::default(),
+            (&record, &frame.globals),
+            vec![],
+        )
+        .unwrap();
+        assert_eq!(stamp.draws.len(), 3);
+        assert_eq!(
+            stamp.validate(&env, &mut Interned::default(), (&record, &frame.globals)),
+            Ok(())
+        );
+        let independent = match &record {
+            Record::Draws(list) => Record::Draws(Arc::new((**list).clone())),
+            _ => unreachable!(),
+        };
+        assert_eq!(
+            stamp.validate(
+                &env,
+                &mut Interned::default(),
+                (&independent, &frame.globals)
+            ),
+            Ok(())
+        );
+        let mut changed = frame.clone();
+        changed.renderers.get_mut(&id).unwrap().layer = 2;
+        let edited = Env {
+            frame: &changed,
+            ..env
+        };
+        assert_eq!(
+            stamp.validate(&edited, &mut Interned::default(), (&record, &frame.globals)),
+            Err(StampMismatch::Draws)
+        );
+        let Record::Draws(list) = &mut record else {
+            unreachable!()
+        };
+        Arc::make_mut(list).draws[1].instances = Instances::Count(2);
+        assert_eq!(
+            stamp.validate(&env, &mut Interned::default(), (&record, &frame.globals)),
+            Err(StampMismatch::List)
+        );
+    }
 }

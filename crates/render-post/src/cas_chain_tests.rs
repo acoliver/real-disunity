@@ -252,3 +252,93 @@ fn the_allocation_budget_counts_the_intermediates_sharpening_adds() {
         );
     }
 }
+
+fn scratch_frame(
+    rig: &Rig,
+    chain: &mut PostChain<ToneMapOutput>,
+    slot: usize,
+    body: &str,
+) -> Vec<u8> {
+    chain.select_frame_slot(slot);
+    let out = super::output(&rig.device, chain.targets().config().output_extent());
+    crate::submit_frame(&rig.device, &rig.queue, |encoder| {
+        super::paint(&rig.device, encoder, chain.targets().resolved(), body);
+        chain
+            .factory()
+            .prepare_effects(encoder, slot, 0.031, false)?;
+        chain.encode(
+            encoder,
+            &out.create_view(&wgpu::TextureViewDescriptor::default()),
+        );
+        Ok::<_, crate::PostError>(())
+    });
+    pixels(&rig.device, &rig.queue, &out)
+}
+
+#[test]
+fn fxaa_scratch_survives_slot_changes_and_resize() {
+    let rig = Rig::new();
+    let settings = HdrPostSettings {
+        sharpen: Some(CasSettings::new(0.5)),
+        resolve: PostResolve::fxaa(1.0, crate::FxaaQuality::default()),
+        upscale: Some(UpscaleSettings {
+            mode: UpscaleMode::Easu,
+            sharpness: Some(0.0),
+        }),
+        ..HdrPostSettings::default()
+    };
+    let config = FrameConfig::new([64, 32], wgpu::TextureFormat::Rgba16Float, 1)
+        .with_render_extent([32, 16]);
+    let mut chain = PostChain::new(
+        &rig.device,
+        config,
+        Resources::default(),
+        ToneMapOutput::new(wgpu::TextureFormat::Rgba8UnormSrgb, 1.0, ToneMap::Reinhard)
+            .unwrap()
+            .with_effects(&rig.device, settings)
+            .unwrap(),
+        crate::SceneDepth::Independent,
+    )
+    .unwrap();
+    for size in [[32, 16], [24, 12]] {
+        chain.resize_extents(&rig.device, size, [64, 32]).unwrap();
+        let expected = scratch_frame(&rig, &mut chain, 0, SOFT_EDGE);
+        let flat = scratch_frame(&rig, &mut chain, 1, FLAT);
+        assert_ne!(expected, flat);
+        assert_eq!(expected, scratch_frame(&rig, &mut chain, 2, SOFT_EDGE));
+        assert_eq!(flat, scratch_frame(&rig, &mut chain, 0, FLAT));
+    }
+    for slot in &chain.configured {
+        let textures: Vec<_> = slot
+            .resources
+            .textures
+            .iter()
+            .filter(|t| t.width() == 24 && t.height() == 12)
+            .collect();
+        assert_eq!(textures.len(), 2);
+        assert_ne!(textures[0], textures[1]);
+    }
+}
+
+#[test]
+fn fxaa_scratch_budget_counts_two_half_float_targets_per_slot() {
+    let config = FrameConfig::new([64, 32], wgpu::TextureFormat::Rgba16Float, 1)
+        .with_render_extent([32, 16]);
+    let base = HdrPostSettings {
+        tone_map: Some(ToneMap::Reinhard),
+        ..HdrPostSettings::default()
+    };
+    let settings = HdrPostSettings {
+        sharpen: Some(CasSettings::new(0.5)),
+        resolve: PostResolve::fxaa(1.0, crate::FxaaQuality::default()),
+        upscale: Some(UpscaleSettings {
+            mode: UpscaleMode::Bilinear,
+            sharpness: None,
+        }),
+        ..base
+    };
+    assert_eq!(
+        post_bytes(config, &settings) - post_bytes(config, &base),
+        32 * 16 * 8 * 2 * 3
+    );
+}

@@ -268,7 +268,7 @@ class FixedStepReplayParserTests(unittest.TestCase):
                 "import os\n"
                 "print('FIXTURE_ENV_HOME=' + os.environ['HOME'])\n"
                 "print('FIXTURE_ENV_TARGET=' + os.environ['CARGO_TARGET_DIR'])\n"
-                "print('FIXTURE_ENV_FFI=' + os.environ['DISUNITY_FFI_LIBRARY'])\n"
+                "print('FIXTURE_OVERRIDES=' + repr(sorted(k for k in os.environ if k.startswith('DISUNITY_'))))\n"
                 "print('FIXTURE_ENV_FIXED=' + os.environ['FIXED_REPLAY_EXPECT_FIXED'])\n"
                 "print('FIXTURE_ENV_CARGO=' + os.environ['CARGO'])\n"
                 "print('FIXTURE_ENV_DELAY=' + os.environ['FIXED_REPLAY_DELAY_MS'])\n"
@@ -278,7 +278,6 @@ class FixedStepReplayParserTests(unittest.TestCase):
             binary.chmod(0o755)
             libraries = root / "libraries"
             libraries.mkdir()
-            (libraries / "libworldrunner_disunity_ffi.so").write_bytes(b"ffi")
             (libraries / "libworldrunner_silent_wwise.so").write_bytes(b"audio")
             dotnet = root / "dotnet"
             dotnet.write_bytes(b"sdk host")
@@ -295,7 +294,7 @@ class FixedStepReplayParserTests(unittest.TestCase):
             self.assertEqual((output / "baseline-plain.exit").read_text(), "17\n")
             self.assertIn(f"FIXTURE_ENV_HOME={arm / 'home'}", arm_log)
             self.assertIn(f"FIXTURE_ENV_TARGET={arm / 'target'}", arm_log)
-            self.assertIn(f"FIXTURE_ENV_FFI={libraries / 'libworldrunner_disunity_ffi.so'}", arm_log)
+            self.assertIn("FIXTURE_OVERRIDES=[]", arm_log)
             self.assertIn("FIXTURE_ENV_FIXED=0", arm_log)
             self.assertIn("FIXTURE_ENV_CARGO=/bin/false", arm_log)
             self.assertIn("FIXTURE_ENV_DELAY=0", arm_log)
@@ -442,7 +441,7 @@ class FixedStepReplayParserTests(unittest.TestCase):
                 binary, libraries, stage, arm, True, 0, dotnet,
                 sdk_home=output / "sdk-homes/candidate-plain",
             )
-            self.assertNotIn("DISUNITY_FFI_LIBRARY", environment)
+            self.assertFalse([key for key in environment if key.startswith("DISUNITY_")])
             self.assertEqual(environment["DOTNET_CLI_HOME"], str(output / "sdk-homes/candidate-plain"))
 
 

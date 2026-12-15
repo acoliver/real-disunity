@@ -154,6 +154,31 @@ impl Streaming {
         host: &mut RetainedHost,
         viewport: Option<Viewport>,
     ) -> Result<(), ViewerError> {
+        let result = self.try_publish(context, resident, presentation, host, viewport);
+        if let Err(error) = &result
+            && host.reject_settings(error)
+        {
+            self.retire_candidate(context.submission().submitted_serial());
+        }
+        result
+    }
+
+    fn retire_candidate(&mut self, serial: u64) {
+        if let Some(pending) = self.preparing.take() {
+            self.retired.push_back((serial, pending.resident));
+            self.retired_reservations
+                .push_back((serial, vec![pending.transient]));
+        }
+    }
+
+    fn try_publish(
+        &mut self,
+        context: &super::GpuContext,
+        resident: &mut Resident,
+        presentation: &mut Presentation,
+        host: &mut RetainedHost,
+        viewport: Option<Viewport>,
+    ) -> Result<(), ViewerError> {
         self.collect(context.submission().completed_serial());
         if host.publication_blocked() {
             return Ok(());

@@ -285,6 +285,13 @@ pub enum RetainedEvent {
         generation: u64,
         outcome: RetainedCaptureOutcome,
     },
+    /// The presentation peak exceeded the budget (both in bytes). This settings generation
+    /// and its queued dependents were discarded. The published scene remains available.
+    SettingsRefused {
+        generation: u64,
+        required: u64,
+        budget: u64,
+    },
     /// Outcome of a previously accepted whole-scene update.
     SceneReplacement {
         generation: u64,
@@ -492,6 +499,19 @@ impl RetainedHost {
         self.options.render_clock = clock;
     }
 
+    /// Resource tables used to validate the next edit. After a settings refusal they
+    /// reflect the restored scene, as does [`Self::objects`]. Deferred startup has no tables.
+    pub fn resource_tables(
+        &self,
+    ) -> Option<(
+        &worldrunner_render_plan::SceneResources,
+        &[worldrunner_render_plan::SceneMesh],
+    )> {
+        self.scene
+            .as_ref()
+            .map(|scene| (scene.resources(), scene.geometry().meshes()))
+    }
+
     pub fn objects(&self) -> impl Iterator<Item = (ObjectId, SceneObject)> + '_ {
         self.objects.iter().map(|(&id, &object)| (id, object))
     }
@@ -686,9 +706,14 @@ impl RetainedHost {
             _ => unreachable!("object, camera, terrain and decal updates are accepted earlier"),
         };
         worldrunner_render_scene::draw::validate_decal_materials(&scene)?;
-        self.scene = Some(scene);
+        let settings = matches!(update, RetainedUpdate::Settings(_));
+        let previous = self.scene.replace(scene);
         self.objects_stale = false;
         self.enqueue(update, rebuild);
+        if settings {
+            let entry = self.readiness.queue.back_mut().expect("queued settings");
+            entry.before_settings = previous.map(Box::new);
+        }
         Ok(())
     }
 
@@ -723,11 +748,31 @@ impl RetainedHost {
         }
         worldrunner_render_scene::draw::validate_object_placement(self.scene(), object)
             .map_err(worldrunner_render_scene::draw::InstanceError::from)?;
+        self.validate_contour_id(object)?;
         crate::scene_content::validate_mesh_alpha(
             self.scene(),
             self.scene().effects(),
             std::iter::once(object),
         )?;
+        Ok(())
+    }
+
+    /// A nonzero contour ID must name a style in the latest accepted table, so an edit that
+    /// publication would refuse never reaches the host's object table.
+    fn validate_contour_id(&self, object: SceneObject) -> Result<(), ViewerError> {
+        let id = object.contour_id();
+        if id == 0 {
+            return Ok(());
+        }
+        let styles = self.scene().effects().map(SceneEffects::contours);
+        styles
+            .ok_or(
+                worldrunner_render_plan::SceneValidationError::UnsupportedInput {
+                    part: "object contour ID requires a style table",
+                },
+            )
+            .and_then(|table| table.validate_id(id))
+            .map_err(worldrunner_render_scene::draw::InstanceError::from)?;
         Ok(())
     }
 
@@ -804,6 +849,12 @@ impl RetainedHost {
     /// a runtime on the device the window draws on, such as one [`crate::SharedGpu::device`] made.
     pub fn offer_program_entries(&mut self, operations: PendingOffscreen) -> OffscreenReceipt {
         self.offscreen.offer(operations).into_public()
+    }
+
+    /// Borrows the packet awaiting a viewer frame without taking or settling its offer.
+    #[cfg(feature = "test-support")]
+    pub fn queued_offscreen_for_test(&self) -> Option<&PendingOffscreen> {
+        self.offscreen.as_ref()
     }
 
     /// Offers the game's own screen, or withdraws it with `None`, for the frames the viewer renders

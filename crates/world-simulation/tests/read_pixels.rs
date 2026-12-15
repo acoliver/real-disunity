@@ -1,8 +1,5 @@
 //! Reading pixels back from a render texture: the request the world records, its validation and
 //! the store that carries the host's answer to the script.
-use worldrunner_world_simulation::graphics::snapshot_wire::{
-    WireError, decode, decode_work, encode, encode_work,
-};
 use worldrunner_world_simulation::graphics::{
     GraphicsError, GraphicsSnapshot, MAX_PENDING_READBACKS, OffscreenWork, RenderTextureId,
     TargetRef, TextureRef, WorldRenderTexture, WorldSampler,
@@ -267,7 +264,7 @@ fn a_world_holds_a_bounded_number_of_open_requests() {
 }
 
 #[test]
-fn a_read_request_round_trips_alone_and_inside_a_snapshot() {
+fn each_read_request_keeps_its_fields_and_own_id_in_a_take() {
     let mut world = world();
     let texture = render_texture(&mut world, 64, 32);
     let request = world.request_texture_pixels(texture, 3, 5, 7, 11).unwrap();
@@ -287,32 +284,6 @@ fn a_read_request_round_trips_alone_and_inside_a_snapshot() {
         snapshot.work[1],
         OffscreenWork::ReadPixels { request: id, .. } if id == other
     ));
-    assert_eq!(decode(&encode(&snapshot).unwrap()).unwrap(), snapshot);
-
-    let bytes = encode_work(&record).unwrap();
-    assert_eq!(decode_work(&bytes).unwrap(), record);
-    assert_eq!(
-        decode_work(&bytes[..bytes.len() - 1]),
-        Err(WireError::Truncated)
-    );
-    let mut longer = bytes;
-    longer.push(0);
-    assert_eq!(decode_work(&longer), Err(WireError::TrailingBytes));
-}
-
-#[test]
-fn every_field_of_a_read_request_survives_the_wire() {
-    let mut world = world();
-    let texture = render_texture(&mut world, 4, 4);
-    let record = OffscreenWork::ReadPixels {
-        request: u64::MAX - 1,
-        texture,
-        x: 0x0102_0304,
-        y: 0x0506_0708,
-        width: 0x090a_0b0c,
-        height: 0x0d0e_0f10,
-    };
-    assert_eq!(decode_work(&encode_work(&record).unwrap()).unwrap(), record);
 }
 
 #[test]

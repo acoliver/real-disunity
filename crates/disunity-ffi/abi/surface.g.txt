@@ -110,7 +110,6 @@ fn disunity_gameobject_set_active(world: u64, object: u64, active: u32, output: 
 fn disunity_gpu_flush(world: u64) -> DisunityResult
 fn disunity_gpu_flush_register(world: u64, callback: Option<unsafe extern "C" fn(u64, u64, *mut u8, u32, *mut u32) -> DisunityResult>, user: u64) -> DisunityResult
 fn disunity_gpu_flush_register_default(callback: Option<unsafe extern "C" fn(u64, u64, *mut u8, u32, *mut u32) -> DisunityResult>, user: u64) -> DisunityResult
-fn disunity_graphics_snapshot(world: u64, applied_serial: u64, buffer: *mut u8, capacity: u32, length: *mut u32) -> DisunityResult
 fn disunity_input_axis_id(world: u64, bytes: *const u8, length: u32, output: *mut u32) -> DisunityResult
 fn disunity_input_axis_read(world: u64, phase: u32, bytes: *const u8, length: u32, raw: u32, output: *mut f32) -> DisunityResult
 fn disunity_input_axis_register(world: u64, id: u32, bytes: *const u8, length: u32, config: *const DisunityInputAxis) -> DisunityResult

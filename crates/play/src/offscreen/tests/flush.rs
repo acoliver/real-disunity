@@ -12,11 +12,11 @@ use std::path::Path;
 
 use glam::{Quat, Vec3};
 use worldrunner_world_simulation::graphics::{
-    ComputeBufferId, ComputeShaderId, OffscreenWork, PropertyValue, RenderTextureId,
+    ComputeBufferId, ComputeShaderId, MaterialId, OffscreenWork, PropertyValue, RenderTextureId,
     ShaderProperties,
 };
 use worldrunner_world_simulation::presentation::Camera;
-use worldrunner_world_simulation::{ComponentHandle, MeshRenderer, World};
+use worldrunner_world_simulation::{ComponentHandle, MeshRenderer, ObjectHandle, World};
 
 use super::super::adapter::OffscreenAdapter;
 use super::super::compute::ComputeAdapter;
@@ -34,15 +34,15 @@ use super::support::{
 };
 
 /// `GraphicsFormat` 45, one 16-bit float channel.
-pub(super) const HEIGHT: u32 = 45;
+pub(in crate::offscreen) const HEIGHT: u32 = 45;
 /// The red the camera's material draws over the left half, and the red it clears to.
-const DRAWN: f32 = 0.5;
-const CLEAR: f32 = 0.25;
+pub(in crate::offscreen) const DRAWN: f32 = 0.5;
+pub(in crate::offscreen) const CLEAR: f32 = 0.25;
 /// What the kernel multiplies every height by.
 const SCALE: f32 = 2.0;
 
 /// A host whose kernels are read from the compute shader objects under `directory`.
-pub(super) fn host(directory: &Path) -> OffscreenHost {
+pub(in crate::offscreen) fn host(directory: &Path) -> OffscreenHost {
     let settings = Settings {
         light_modes: vec!["Alpha".to_owned()],
         ..Settings::default()
@@ -111,7 +111,7 @@ pub(super) fn camera_render(world: &mut World, into: RenderTextureId) {
 
 /// As `camera_render`, with the shader the file `shader_file` names.
 fn camera_render_of(world: &mut World, into: RenderTextureId, shader_file: &str) {
-    let camera = camera_and_renderer(world, shader_file);
+    let (camera, _) = camera_and_renderer(world, shader_file);
     record_render(world, camera, into);
 }
 
@@ -120,14 +120,18 @@ fn camera_render_of(world: &mut World, into: RenderTextureId, shader_file: &str)
 pub(super) fn camera_renders(world: &mut World, into: &[RenderTextureId]) {
     let cameras: Vec<_> = into
         .iter()
-        .map(|_| camera_and_renderer(world, "camera"))
+        .map(|_| camera_and_renderer(world, "camera").0)
         .collect();
     for (camera, target) in cameras.into_iter().zip(into) {
         record_render(world, camera, *target);
     }
 }
 
-fn record_render(world: &mut World, camera: ComponentHandle, target: RenderTextureId) {
+pub(in crate::offscreen) fn record_render(
+    world: &mut World,
+    camera: ComponentHandle,
+    target: RenderTextureId,
+) {
     world
         .record_offscreen(OffscreenWork::CameraRender { camera, target })
         .unwrap();
@@ -135,7 +139,10 @@ fn record_render(world: &mut World, camera: ComponentHandle, target: RenderTextu
 
 /// A camera that clears to `CLEAR` in red, and a renderer that draws `DRAWN` over the left half of
 /// the target with the shader the file `shader_file` names.
-fn camera_and_renderer(world: &mut World, shader_file: &str) -> ComponentHandle {
+pub(in crate::offscreen) fn camera_and_renderer(
+    world: &mut World,
+    shader_file: &str,
+) -> (ComponentHandle, MaterialId) {
     let camera = camera(
         world,
         Camera {
@@ -148,11 +155,20 @@ fn camera_and_renderer(world: &mut World, shader_file: &str) -> ComponentHandle 
     let shader = shader(world, shader_file);
     let material = world.create_material(shader).unwrap();
     vector(world, material, "_Tint", [DRAWN, 0.0, 0.0, 1.0]);
+    half_quad(world, material, -0.5);
+    (camera, material)
+}
+
+pub(in crate::offscreen) fn half_quad(
+    world: &mut World,
+    material: MaterialId,
+    centre: f32,
+) -> ObjectHandle {
     let mut block = ShaderProperties::default();
     block
         .set(PropertyValue::Vector(
             "_Place".into(),
-            [0.5, 1.0, -0.5, 0.0],
+            [0.5, 1.0, centre, 0.0],
         ))
         .unwrap();
     let placed = MeshRenderer {
@@ -162,8 +178,7 @@ fn camera_and_renderer(world: &mut World, shader_file: &str) -> ComponentHandle 
         slot_blocks: std::collections::BTreeMap::new(),
         ..MeshRenderer::default()
     };
-    renderer_with(world, (0, true), MESH, placed);
-    camera
+    renderer_with(world, (0, true), MESH, placed)
 }
 
 /// A compute shader the kernels are found for, scaling by `SCALE`.
@@ -874,6 +889,30 @@ fn a_render_texture_the_world_destroyed_gives_its_storage_back_at_the_next_flush
     assert_eq!(held, vec![held[0]; 4], "{held:?}");
 }
 
+fn assert_budget_offer(profile: crate::update_timing::Profile, draws: usize) {
+    let (rows, dropped) = profile.finish();
+    assert_eq!(dropped, 0);
+    let mut offers = rows
+        .iter()
+        .filter(|row| row.stage == "offscreen_build_metrics");
+    let offer = offers.next().unwrap().detail.as_deref().unwrap();
+    assert!(offers.next().is_none());
+    for field in [
+        "records_planned=1",
+        "records_reused=0",
+        &format!("draws_planned={draws}"),
+        "lists_built=0",
+        "lists_replayed=0",
+        "replay_sync=1",
+        "list_runs=-",
+    ] {
+        assert!(
+            offer.split_whitespace().any(|word| word == field),
+            "missing {field}: {offer}"
+        );
+    }
+}
+
 #[test]
 fn a_render_texture_too_big_for_the_budget_is_dropped_and_the_rest_of_the_frame_runs() {
     let directory = tempfile::tempdir().unwrap();
@@ -886,7 +925,9 @@ fn a_render_texture_too_big_for_the_budget_is_dropped_and_the_rest_of_the_frame_
     let small = target(&mut world, HEIGHT);
     camera_render(&mut world, small);
     let snapshot = snapshot(&mut world);
+    let profile = crate::update_timing::Profile::begin().unwrap();
     let outcome = host.flush(&snapshot, &Quad).unwrap();
+    assert_budget_offer(profile, 2);
     assert_eq!(
         outcome.report.failures.get("rendertexture:Program"),
         Some(&1)
@@ -919,7 +960,9 @@ fn render_textures_that_each_fit_the_budget_but_not_together_keep_the_first_and_
         camera_render(&mut world, part);
     }
     let snapshot = snapshot(&mut world);
+    let profile = crate::update_timing::Profile::begin().unwrap();
     let outcome = host.flush(&snapshot, &Quad).unwrap();
+    assert_budget_offer(profile, 1);
     assert_eq!(
         outcome.report.failures.get("rendertexture:Program"),
         Some(&2)

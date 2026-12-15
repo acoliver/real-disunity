@@ -28,7 +28,20 @@ Fields of `DisunityPrepareProfile`:
   `extract_ui_refresh` and `extract_ui_assemble`.
 - `compose_ns`: the time to compose the UI into the world plan (full extraction and UI rebuild).
 
-The managed host reads it through `DisunityHost::presentation_prepare_profile`; Play prints it in
-the work counters of its `[upd]` line. The prepare and the row copy of an export can now be called
-separately (`prepare_presentation_from_base`, `read_prepared_presentation`) so a host can time
-them apart; their combined behavior is unchanged.
+`DisunityHost::presentation_prepare_profile` reads this record and the UI work counts from the
+same prepare in one native read. Play adds the counts to `[upd]` alongside `extract_ui_refresh`.
+The counts are available to Rust callers only. The C record keeps the layout above.
+
+- `ui_leaf_patches`: objects whose own rows were patched successfully. This includes canvas
+  and group hosts when the edit leaves shared inputs intact. Several changes to one object
+  in a patch count once. A failed patch contributes no objects.
+- `ui_whole_refreshes`: partitions refreshed in full, including fallbacks. A whole refresh
+  supersedes any queued leaf patches for that partition.
+- `ui_fallbacks`: whole refreshes triggered by failed leaf patches. Subtract this number from
+  `ui_whole_refreshes` to count direct whole refreshes.
+
+All three counts are zero on reuse. `feed_ui` counts changes since the base and does not
+identify the refresh path.
+
+The host can time the prepare and row copy separately with `prepare_presentation_from_base`
+and `read_prepared_presentation`. Their combined behavior is unchanged.

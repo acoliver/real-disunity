@@ -1,27 +1,10 @@
-//! Row patching for a Render change on a leaf object: its rows are rebuilt alone, because
-//! nothing it holds can change the groups, clips of other objects, layout or topology of the
-//! partition.
-use super::{CanvasOrders, Partition};
+//! Row patching for Render changes that leave the partition's shared inputs intact.
+use super::{CanvasOrders, Partition, UiRefreshCounts};
 use crate::presentation::Camera;
 use crate::ui::FontBook;
 use crate::ui::contribution::{ExtractionRows, partition_rows};
-use crate::{ComponentHandle, ComponentSnapshot, ObjectHandle, World};
+use crate::{ComponentHandle, ComponentKind, ComponentSnapshot, ObjectHandle, World};
 use std::collections::BTreeSet;
-
-impl World {
-    /// Whether a Render change of `object` can only change the rows and the clip of `object`
-    /// itself: the object is published and holds neither a canvas, whose descendants and
-    /// roots depend on it, nor a canvas group, whose alpha reaches its descendants.
-    pub(in crate::ui) fn ui_leaf_render(&self, object: ObjectHandle) -> bool {
-        !self.is_unpublished(object)
-            && !self.ui_has(object, |kind| {
-                matches!(
-                    kind,
-                    crate::ComponentKind::Canvas | crate::ComponentKind::CanvasGroup
-                )
-            })
-    }
-}
 
 impl CanvasOrders {
     /// The partition whose retained rows can be patched for a Render change of `object`.
@@ -29,10 +12,19 @@ impl CanvasOrders {
         &self,
         world: &World,
         object: ObjectHandle,
+        revision: u64,
     ) -> Option<ObjectHandle> {
         let root = world.ui_partition_key(object)?;
         let partition = self.partitions.get(&root)?;
-        (partition.can_patch(object) && world.ui_leaf_render(object)).then_some(root)
+        if !partition.can_patch(object) || world.is_unpublished(object) {
+            return None;
+        }
+        // Generic Render events on canvas/group hosts may change shared inputs. Only a
+        // producer that knows the edit affects owner rows alone can bypass that rebuild.
+        let hosts_shared_inputs = world.ui_has(object, |kind| {
+            matches!(kind, ComponentKind::Canvas | ComponentKind::CanvasGroup)
+        });
+        (!hosts_shared_inputs || world.is_ui_rows_change(revision)).then_some(root)
     }
 
     pub(super) fn mark_render(
@@ -49,18 +41,22 @@ impl CanvasOrders {
         }
     }
 
-    /// Refreshes the dirty partitions, then patches the partitions whose only changes are leaf
-    /// Render changes. A patch that cannot be applied refreshes its partition in full.
+    /// Refreshes the dirty partitions, then patches partitions with only owner-local row
+    /// changes. A patch that cannot be applied refreshes its partition in full.
     pub(super) fn refresh_dirty(
         &mut self,
         world: &World,
         fonts: &FontBook,
         viewport: [u32; 2],
         camera: Option<&Camera>,
+        mut counts: Option<&mut UiRefreshCounts>,
     ) -> Result<(), crate::WorldError> {
         for root in self.dirty.keys().copied().collect::<Vec<_>>() {
             self.dirty_objects.remove(&root);
             self.refresh(world, fonts, viewport, camera, root)?;
+            if let Some(counts) = counts.as_deref_mut() {
+                counts.whole_refreshes += 1;
+            }
         }
         while let Some(root) = self.dirty_objects.keys().next().copied() {
             let objects = self.dirty_objects.remove(&root).unwrap_or_default();
@@ -68,9 +64,17 @@ impl CanvasOrders {
                 .partitions
                 .get_mut(&root)
                 .is_some_and(|partition| partition.refresh_objects(world, fonts, camera, &objects));
-            if !patched {
+            if patched {
+                if let Some(counts) = counts.as_deref_mut() {
+                    counts.leaf_patches += objects.len() as u64;
+                }
+            } else {
                 self.mark(root, super::GROUPS | super::CLIPS);
                 self.refresh(world, fonts, viewport, camera, root)?;
+                if let Some(counts) = counts.as_deref_mut() {
+                    counts.whole_refreshes += 1;
+                    counts.fallbacks += 1;
+                }
             }
         }
         Ok(())
@@ -100,7 +104,7 @@ impl Partition {
         };
         for &object in objects {
             if !self.preorder.contains_key(&object)
-                || !world.ui_leaf_render(object)
+                || world.is_unpublished(object)
                 || self.rows.graphic_error.is_some()
             {
                 return false;

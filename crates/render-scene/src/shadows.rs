@@ -382,6 +382,7 @@ impl ShadowedScene {
             .into());
         }
         self.gpu.validate_ssr_settings(effects.ssr())?;
+        self.gpu.validate_contours(effects.contours())?;
         Ok(())
     }
 
@@ -389,6 +390,9 @@ impl ShadowedScene {
         self.gpu
             .set_ssr_settings(effects.ssr().copied())
             .expect("validated reflection settings");
+        self.gpu
+            .set_contours(effects.contours().clone())
+            .expect("validated contour styles");
         if self.effects.shadows() != effects.shadows() {
             self.invalidate_shadows();
         }

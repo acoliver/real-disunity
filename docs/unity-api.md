@@ -20,7 +20,8 @@ These cover creating, finding and destroying things, which nearly every script u
   A search for any other type, a search that includes inactive objects, and the obsolete `FindObjectsOfTypeAll` and `FindObjectsOfTypeIncludingAssets` throw `NotSupportedException`.
   These also throw `NotSupportedException`: `Destroy(obj, delay)` on a component or an asset, `DestroyImmediate` on a `ScriptableObject`, `Instantiate` with `worldPositionStays` true under a parent, `Instantiate` with `InstantiateParameters` in world space under a parent or with a valid `scene`, `Instantiate(Object, Scene)`, and `Instantiate` of an asset whose class cannot copy itself.
   `DontDestroyOnLoad` on a non-root object logs a warning and does nothing.
-- `GameObject`: `GameObject()`, `GameObject(name)` and `GameObject(name, params Type[])`, `name`, `tag`, `layer` (0 to 31, otherwise `ArgumentException`), `isStatic` (stored), `scene`, `sceneCullingMask`, `CompareTag`, `activeSelf`, `activeInHierarchy`, `SetActive`, `transform`, `gameObject`, `Destroy`, `Dispose`, `Find` (a name, or a path of names separated by `/`), `FindWithTag`, `FindGameObjectWithTag`, `FindGameObjectsWithTag`, `AddComponent<T>` and `AddComponent(Type)`, `GetComponent`, `TryGetComponent`, `GetComponents`, `GetComponentInChildren`, `GetComponentsInChildren`, `GetComponentInParent`, `GetComponentsInParent` (generic, `Type` and `List<T>` forms; the children and parent searches skip inactive objects unless `includeInactive` is true), `SendMessage`.
+- `GameObject`: `GameObject()`, `GameObject(name)` and `GameObject(name, params Type[])`, `name`, `tag`, `layer` (0 to 31, otherwise `ArgumentException`), `isStatic` (stored), `scene`, `sceneCullingMask`, `CompareTag`, `activeSelf`, `activeInHierarchy`, `SetActive`, `transform`, `gameObject`, `Destroy`, `Dispose`, `Find` (a name, or a path of names separated by `/`), `FindWithTag`, `FindGameObjectWithTag`, `FindGameObjectsWithTag`, `AddComponent<T>` and `AddComponent(Type)`, `GetComponent`, `TryGetComponent`, `GetComponents`, `GetComponentInChildren`, `GetComponentsInChildren`, `GetComponentInParent`, `GetComponentsInParent` (generic, `Type` and `List<T>` forms), `SendMessage`.
+  Child searches always check the caller, even when it or its parent is inactive. By default they skip each descendant whose `activeSelf` is false and everything below it. Parent searches skip objects whose chain to the root includes an inactive object. Pass `includeInactive: true` to search every object in either direction.
   `SendMessage` calls the named method, public or not, on each `MonoBehaviour` of an active object; with `RequireReceiver` and no receiver it logs an error, and an exception a receiver throws is logged.
   Most members of a destroyed game object throw `ObjectDisposedException`.
   `CreatePrimitive(type)` makes an object named after the type with a `MeshFilter` naming the shared mesh of that shape and a `MeshRenderer` with no material (the engine has no default material); it gets no collider, because 3D colliders cannot be attached yet.
@@ -772,22 +773,15 @@ Which renderers a camera render draws is fixed at the call, but their poses, mat
 A culling (`Cull`, which a render pipeline makes inside `Camera.Render`) has a set in the same way, with its own culling mask, so the renderer list a pipeline draws from its result holds the renderers that were drawable when it culled.
 A renderer that is drawable only after a record was made is in no set of it, and a record with no set draws nothing.
 A skinned mesh renderer is in no set because skinned meshes are not drawn yet. The snapshot's `skinned_not_drawn` counts the enabled skinned renderers on active objects that the frame's camera renders and culls admit by layer, each once for the frame, and the player reports them as `SkinnedNotDrawn` among its skipped renderers.
-The [sectioned encoding](../crates/disunity-ffi/abi/graphics-snapshot-sections.md) uses framing version 31 (`WIRE_VERSION`).
-Renderer views carry indexed generated geometry for world-space canvases and sprite renderers, with separate tags for gamma-encoded and linear colours.
+Renderer views carry indexed generated geometry for world-space canvases and sprite renderers, with separate representations for gamma-encoded and linear colours.
 Each batch draw carries its split visibility mask and flags along with its layer and renderer-list handle.
 
 - A host whose world is in its own process calls `GraphicsSnapshot::take(&mut World)`.
 - A host that runs on the engine image calls `DisunityHost::graphics_snapshot()`, and a GPU flush handler calls `GpuFlush::snapshot()`.
-  Both call `worldrunner_disunity_ffi::graphics_snapshot::take_graphics_snapshot(world)`, which takes the snapshot from the image's own world as a `GraphicsSnapshot` value, the materials, shaders and buffers of the UI draws included, with no wire.
+  Both call `worldrunner_disunity_ffi::graphics_snapshot::take_graphics_snapshot(world)`, which takes the snapshot from the image's own world as a `GraphicsSnapshot` value, including the materials, shaders and buffers named by the UI draws.
   Both drain the pending work, so a second call returns only work recorded after the first, and a frame with no work gives a snapshot with no records that still lists every live render texture, because the host gives back the render textures a snapshot omits.
   The take refuses a snapshot whose renderer sets or record sets name a renderer or set it does not list.
   The host should drop the snapshot before the world next advances, so the world changes its tables in place instead of copying a section the host still holds.
-- External callers use `disunity_graphics_snapshot(world, applied_serial, buffer, capacity, length)`.
-  Serial zero requests packed `DGSN`; a nonzero serial requests a [revisioned `DGSD` frame](../crates/disunity-ffi/abi/graphics-snapshot-delta.md).
-  A size query freezes the take. A copy can encode that same take against a different delivered base.
-  A buffer that is too small fails without discarding the take, and work recorded later is available to the next extraction.
-  Only a successful copy publishes a delta base. An uncollected size query is dropped on advance and invalidates that base.
-  The linked host's typed take leaves a pending public copy intact.
 
 ## Jobs and native containers
 

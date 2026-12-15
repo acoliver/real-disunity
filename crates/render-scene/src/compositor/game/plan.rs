@@ -58,7 +58,8 @@ pub enum DepthAccess {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct GamePassSpec {
     pub place: GamePlace,
-    /// Tells apart the game's passes in one place; they run in this order.
+    /// Tells apart the game's passes in one place; they run in this order. Stable IDs let the
+    /// target store reuse recent plans across frames, even when other passes are omitted.
     pub occurrence: u32,
     /// The colour attachments in location order. The first is the pass's colour, the rest its
     /// additional colours.
@@ -216,26 +217,25 @@ impl GameTargets {
     }
 
     /// The planning walk itself, which [`Self::plan_pass`] runs only when its memo holds no plan
-    /// for this exact spec, pass list and target state. It changes nothing: what it returns is
+    /// for this spec, source attachments and target state. It changes nothing: what it returns is
     /// placed in the frame by [`PlannedPass::place`].
     pub(super) fn plan_pass_uncached(
         &self,
         spec: &GamePassSpec,
-        passes: &[PassDeclaration],
+        source: &PassDeclaration,
     ) -> Result<PlannedPass, FrameError> {
-        let source = self.source_pass(spec, passes)?;
         let mut pass = PassDeclaration::nth(PassSlot::Game(spec.place), spec.occurrence);
         let mut added = Vec::new();
         let mut colors = Vec::new();
         for output in &spec.colors {
-            colors.push(self.color_attachment(spec, *output, &source, &mut added)?);
+            colors.push(self.color_attachment(spec, *output, source, &mut added)?);
         }
         let mut colors = colors.into_iter();
         pass.color = colors.next();
         pass.additional_colors = colors.collect();
         let depth = spec
             .depth
-            .map(|access| depth_attachment(spec, access, &source))
+            .map(|access| depth_attachment(spec, access, source))
             .transpose()?;
         let sampled_depth = sampled_depth(spec, depth.as_ref())?;
         pass.depth = depth;
@@ -300,11 +300,11 @@ impl GameTargets {
 
     /// The stock pass whose attachments a pass in `spec`'s place takes: the depth/normal prepass
     /// after it, Opaque everywhere else.
-    fn source_pass(
+    pub(super) fn source_pass<'a>(
         &self,
         spec: &GamePassSpec,
-        passes: &[PassDeclaration],
-    ) -> Result<PassDeclaration, FrameError> {
+        passes: &'a [PassDeclaration],
+    ) -> Result<&'a PassDeclaration, FrameError> {
         let in_prefix = spec.place == GamePlace::AfterDepthPrepass;
         if in_prefix != self.depth_prefix() {
             return Err(FrameError::UnsupportedEffect(if in_prefix {
@@ -321,7 +321,6 @@ impl GameTargets {
         passes
             .iter()
             .find(|pass| pass.slot == slot)
-            .cloned()
             .ok_or(FrameError::MissingPass(PassEntry::new(slot)))
     }
 

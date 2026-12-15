@@ -290,6 +290,15 @@ update does not erase it.
 Capture observations freeze this field with the source frame's scene statistics;
 accumulated recipes report their first sample after warmup.
 
+## Object contours
+
+A scene whose `SceneEffects::contours()` defines at least one outline style reserves the
+contour ID targets (`RendererConfiguration::contour_ids`) and their allocation inventory. The
+viewer derives this from the effects it presents, so the host does not declare it: initial
+content, `RetainedUpdate::ReplaceScene` and `RetainedUpdate::Settings` all follow the table, and
+a table without styles releases the reservation. Objects marked with `with_contour_id` are drawn
+outlined. A scene without styles cannot carry contour members.
+
 ## Retained shadow light
 
 Submit `RetainedUpdate::Settings` with effects updated through
@@ -421,7 +430,9 @@ required, budget })`. The required bytes include renderer generations that
 coexist during replacement. No rendering quality is reduced to fit the budget.
 A retained settings edit that enables pre-alpha reflection depth uses the same budget.
 `RetainedHost::apply` may refuse an invalid edit immediately, before changing CPU state or queuing GPU work.
-If `apply` accepts and queues a settings edit and the renderer configuration then refuses it, the published generation stays unchanged and the windowless session runner shuts down.
+If a queued settings edit exceeds the presentation budget, the driver receives `RetainedEvent::SettingsRefused` with the generation, required bytes and budget.
+The published scene stays drawable. The viewer discards that edit and later queued work, cancels captures waiting on those generations and lets the next update submit new edits.
+The refused attempt submits no frame. A windowless session returns `Ok(false)` and stays open.
 
 Desktop and windowless retained hosts reserve the configured capture-recipe pool in
 the initial inventory, reducing the headroom available to renderer targets even
@@ -871,6 +882,7 @@ packet. Each offer is taken at most once.
 Call `OffscreenReceipt::outcome()` to check the offer without waiting. It stays
 `Pending` across preflight deferrals and refusals, becomes `Replaced` if a newer
 offer supersedes untaken work, or becomes `Cancelled` if the work is abandoned.
+A settings budget refusal abandons the pending packet and leaves the slot open for another offer.
 A failure after the viewer takes the packet settles it as `Refused(reason)` and
 still returns the original viewer error through the render path. A successful
 submit settles the receipt as `Enqueued(ticket)` with the exact

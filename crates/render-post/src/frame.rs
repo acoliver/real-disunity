@@ -23,6 +23,7 @@ pub use compute::ComputeDeclaration;
 pub(crate) use compute::ComputeStaging;
 pub use compute::StorageWrite;
 pub use drawn::{DrawRecord, DrawRecords, assert_send_sync};
+pub(crate) use entries::ProjectedEntries;
 pub use entries::{AuthoredEntry, FrameEntries, ProgramImports, ProgramSegment};
 pub use error::FrameError;
 pub(crate) use frozen::LATE_ALPHA_REFLECTION;

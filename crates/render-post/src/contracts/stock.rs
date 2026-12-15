@@ -16,8 +16,8 @@ use crate::chain::Checks;
 use crate::plan_hash::{PlanMap, map_with_capacity};
 use crate::{
     AttachmentDeclaration, AttachmentLoad, AttachmentView, AuthoredEntry, FeatureDeclaration,
-    FeaturePass, FrameEntries, FrameError, PassDeclaration, PassEntry, ResourceRef, StageId,
-    frame::{EntryFeatures, Product, Textures},
+    FeaturePass, FrameError, PassDeclaration, PassEntry, ResourceRef, StageId,
+    frame::{EntryFeatures, Product, ProjectedEntries, Textures},
 };
 
 /// What the frame holds of one resource: its allocation, the view it attaches, and the version
@@ -358,13 +358,6 @@ fn pass_error(pass: RasterId, source: ContractError) -> ContractError {
     }
 }
 
-fn program_imports(entries: FrameEntries<'_>) -> Option<crate::ProgramImports<'_>> {
-    match entries {
-        FrameEntries::Mixed { imports, .. } => Some(imports),
-        FrameEntries::Declared(_) => None,
-    }
-}
-
 fn staged_uploads(
     imports: Option<crate::ProgramImports<'_>>,
 ) -> PlanMap<*const TypedOperation, &wgpu::Buffer> {
@@ -421,12 +414,13 @@ impl NativeOrder {
 pub(crate) fn compile_entries(
     device: &wgpu::Device,
     checks: Checks,
-    entries: FrameEntries<'_>,
+    entries: &ProjectedEntries<'_>,
     views: &[AttachmentView],
     features: &[FeatureDeclaration],
     registry: &mut ResourceRegistry,
 ) -> Result<StockRaster, FrameError> {
-    let imports = program_imports(entries);
+    let schedule = entries.schedule();
+    let imports = schedule.program_imports();
     let frame = Frame::import(registry, views, imports.map(|imports| imports.registry))?;
     let staged_uploads = staged_uploads(imports);
     let mut timeline = Timeline {
@@ -435,13 +429,13 @@ pub(crate) fn compile_entries(
         buffers: BufferVersions::default(),
     };
     let prepared = frame.prepared_writes(&mut timeline, views)?;
-    let declarations = entries.declared();
+    let declarations = entries.passes();
     let order = if imports.is_some() && checks == Checks::StockOrder {
-        Some(NativeOrder::resolve(&frame, &declarations)?)
+        Some(NativeOrder::resolve(&frame, declarations)?)
     } else {
         None
     };
-    let declared = EntryFeatures::new(&declarations, features);
+    let declared = EntryFeatures::new(declarations, features);
     let (mut passes, mut reads) = (
         Vec::with_capacity(declarations.len()),
         Vec::with_capacity(declarations.len()),
@@ -449,7 +443,7 @@ pub(crate) fn compile_entries(
     let mut native_outputs = Vec::new();
     let mut pending = map_with_capacity(views.len());
     let mut alpha_color = None;
-    for work in entries.ordered() {
+    for work in schedule.ordered() {
         match work {
             AuthoredEntry::Feature(pass) => {
                 if pass.entry() == PassEntry::STOCK_MESH_ALPHA {
@@ -514,7 +508,7 @@ pub(crate) fn compile(
     compile_entries(
         device,
         Checks::Contract,
-        FrameEntries::Declared(passes),
+        &crate::FrameEntries::Declared(passes).project(),
         views,
         features,
         registry,

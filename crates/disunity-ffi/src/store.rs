@@ -1,7 +1,11 @@
-use std::{collections::BTreeMap, sync::Mutex};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
 
 use worldrunner_world_simulation::{
     ObjectDesc, ObjectHandle, PresentationRevisions, World, WorldSettings,
+    presentation::mesh_objects::MeshObject,
 };
 
 use crate::DisunityCommand;
@@ -22,7 +26,7 @@ pub(crate) struct Session {
     pub world_plan: Option<worldrunner_world_simulation::presentation::extraction::WorldRenderPlan>,
     pub prepared_stamp: Option<crate::presentation::PreparedStamp>,
     /// How the last prepare against a base went, kept only while the update is profiled.
-    pub prepare_profile: Option<crate::presentation_profile::DisunityPrepareProfile>,
+    pub prepare_profile: Option<crate::presentation_profile::PrepareProfile>,
     /// How many times a prepare extracted the whole frame, for tests of the partial paths.
     #[cfg(test)]
     pub full_extractions: u64,
@@ -35,7 +39,7 @@ pub(crate) struct Session {
     pub textures: crate::textures::TextureStore,
     pub meshes: crate::meshes::MeshStore,
     /// The mesh renderers the last prepared frame shows.
-    pub mesh_objects: Vec<worldrunner_world_simulation::presentation::mesh_objects::MeshObject>,
+    pub mesh_objects: Vec<Arc<MeshObject>>,
     /// The lights the last prepared frame shows.
     pub lights: Vec<worldrunner_world_simulation::presentation::light_views::LightView>,
     /// The renderShadows setting of the camera the last prepared frame presents, none when it
@@ -51,8 +55,6 @@ pub(crate) struct Session {
     /// The property values written to the draw scope since the last mesh draw call, which that
     /// call takes as its draw's own block.
     pub draw_block: worldrunner_world_simulation::graphics::ShaderProperties,
-    /// The encoded graphics snapshot a size query took and no copy has handed out yet.
-    pub graphics_snapshot: crate::graphics_snapshot_delivery::SnapshotDelivery,
     /// The host's GPU flush callback and whether it is running.
     pub gpu_flush: Option<crate::gpu_flush::GpuFlushHook>,
     pub flushing: bool,
@@ -80,7 +82,14 @@ static STORE: Mutex<Store> = Mutex::new(Store {
     default_gpu_flush: None,
 });
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static STORE_LOCKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(crate) fn lock_store() -> std::sync::MutexGuard<'static, Store> {
+    #[cfg(test)]
+    STORE_LOCKS.set(STORE_LOCKS.get() + 1);
     STORE.lock().expect("ABI session mutation panicked")
 }
 
@@ -174,7 +183,6 @@ pub(crate) fn create_world(store: &mut Store) -> Result<u64, AllocationError> {
             rect_size_snapshot: Vec::new(),
             pending_commands: Vec::new(),
             draw_block: Default::default(),
-            graphics_snapshot: Default::default(),
             gpu_flush: store.default_gpu_flush,
             flushing: false,
             last_error: None,

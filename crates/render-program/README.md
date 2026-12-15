@@ -678,6 +678,9 @@ This does not change how the admitted frame retains resources through submission
 Neither consumer needs the adapter feature in production.
 `ids`, `layers` and `sampler` (mesh, texture and shader ids, property layers and sampler states) are neutral too.
 
+For a standalone target diagnostic, call `OffscreenOperations::diagnostic_external_keys` before admission to include the staging buffers that the host reads after submission.
+An export or terminal capture makes that list incomplete. In that case the method returns `None` and the caller must withhold the unused-output count.
+
 A build makes the texture view of a range, version and view dimension of an allocation once and gives every later draw that binds it a clone (`OffscreenOperations::view_counts` counts the views made and the views reused).
 The cache belongs to the build's tracker and goes with it, and its key holds the allocation's generation, so a view never outlives the allocation or survives a replacement of its storage; a write of a texture takes a new version, so draws after the write get a view of their own.
 `OffscreenOperations::planned_draws` is the number of draws the build held planned, and `OffscreenFrame::planned_draw_bound` is the most a record plans, which a host uses to build a frame in parts of a bounded number of draws.
@@ -689,13 +692,23 @@ The packing counters count newly packed uniform blocks, and the prototype counte
 
 The `RuntimeStats` counters `lists_built`, `lists_replayed` and `draws_replayed` tally the attempt that finishes offscreen build assembly, even when no `BuildMetrics` accumulator is supplied.
 `lists_built` includes lists planned for tapped and terminal builds, including builds that observe a selected producer.
+An unchanged shared draw list skips the comparison of its own draw values.
+Replay still checks external dependencies once per distinct renderer, slot and material override in the list, including mesh and texture revisions.
+Separately allocated lists compare the ordered draws and their property values before using those dependency checks.
 When replay is stale, only the successful retry contributes to these list counters.
 Diagnostic `check` and `check_measured` calls leave all three totals unchanged.
+
+A replay lookup uses the record index in the last build that published retained lists for this arena.
+A successful synchronous segment can replace the entries left by an ordinary frame, even when the segment keeps no lists.
+A missing entry alone does not establish that the previous build discarded a reusable list.
+If the slot exists, the first input mismatch ends the comparison. Only a matching stamp reaches the check that applies the retained effects.
 
 Retained draw selection compares interned keyword sets; each material's keywords are combined with an active global keyword layer once per build.
 Each immutable property layer is prepared once per build for fixed-function state and resource bindings.
 Unchanged input generations skip per-binding validation; a changed generation checks the effective reads so that shadowed and unused changes preserve the selection.
-A DOTS storage slot retains the window's size class, and every build binds and validates the current batch's buffer and exact window.
+A DOTS storage slot retains the window's size class for draw selection. Planning binds the current buffer and validates the exact window.
+Whole-list replay requires the same buffer handle, byte range, metadata and ordered visible indices. It reimports each buffer the draws used and checks its allocation and version.
+A complete batch list keeps its record index even when the scissor clips every draw. A changed scissor or batch sends the list back through planning.
 Draws with the same PGlobals layout, global layer and view can share packed constants when their effective property readings agree.
 Each sharer retains the packed block for the next build, and one pack supplies the shared block when its effective readings change.
 Other blocks, including object constants, reuse their retained bytes when the layout and the properties they read are unchanged.

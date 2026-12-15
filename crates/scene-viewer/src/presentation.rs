@@ -16,6 +16,9 @@ mod planning_tests;
 mod budget_tests;
 
 #[cfg(test)]
+mod contour_tests;
+
+#[cfg(test)]
 mod targets_tests;
 
 #[cfg(test)]

@@ -1,7 +1,9 @@
 //! Original record attribution for selected admitted raster views.
 
+mod packet;
+
 use worldrunner_render_post::StageId;
-use worldrunner_render_post::contracts::{RasterPass, TypedOperation, TypedWork};
+use worldrunner_render_post::contracts::{AllocationKey, RasterPass, TypedOperation, TypedWork};
 use worldrunner_render_program::ids::TextureId;
 use worldrunner_render_program::offscreen::AdmittedOffscreen;
 
@@ -55,8 +57,12 @@ pub(crate) fn report_admitted(
     admitted: &AdmittedOffscreen,
     context: &OriginContext,
     candidates: &[(TextureId, wgpu::Texture)],
+    external: Option<&[AllocationKey]>,
 ) {
-    for line in report_lines_admitted(admitted, context, candidates) {
+    for line in report_lines_admitted(admitted, context, candidates)
+        .into_iter()
+        .chain(packet::lines(context.frame, admitted.imports(), external))
+    {
         eprintln!("[gpu] {line}");
     }
 }

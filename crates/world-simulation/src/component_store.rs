@@ -18,6 +18,7 @@ pub(crate) struct ComponentStore {
     /// The stored global 2D lights, kept the same way, so lighting reads the few lights instead
     /// of walking the whole store.
     global_lights: std::collections::BTreeSet<Identity>,
+    lights: std::collections::BTreeSet<Identity>,
     #[cfg(feature = "ui")]
     // Component identity preserves arena slot order and distinguishes pending retirements.
     material_renderers: BTreeMap<MaterialId, BTreeMap<ComponentHandle, ObjectHandle>>,
@@ -29,6 +30,7 @@ impl ComponentStore {
             arena: Arena::new(limit, LimitKind::Components),
             cameras: std::collections::BTreeSet::new(),
             global_lights: std::collections::BTreeSet::new(),
+            lights: std::collections::BTreeSet::new(),
             #[cfg(feature = "ui")]
             material_renderers: BTreeMap::new(),
         }
@@ -50,6 +52,7 @@ impl ComponentStore {
             false,
             is_global_light(&value.desc),
         );
+        track(&mut self.lights, id, false, is_light(&value.desc));
         self.arena.insert(id, value);
     }
 
@@ -78,6 +81,11 @@ impl ComponentStore {
         self.global_lights.iter().copied()
     }
 
+    /// The identities of the stored 3D lights, in arena order.
+    pub(crate) fn light_ids(&self) -> impl Iterator<Item = Identity> + '_ {
+        self.lights.iter().copied()
+    }
+
     pub(crate) fn replace_desc(
         &mut self,
         id: Identity,
@@ -92,6 +100,7 @@ impl ComponentStore {
             is_global_light(&previous),
             is_global_light(desc),
         );
+        track(&mut self.lights, id, is_light(&previous), is_light(desc));
         #[cfg(feature = "ui")]
         {
             let (handle, owner) = (slot.handle, slot.object);
@@ -113,6 +122,7 @@ impl ComponentStore {
         self.unbind_stored_renderer(id);
         self.cameras.remove(&id);
         self.global_lights.remove(&id);
+        self.lights.remove(&id);
         self.arena.remove(id);
     }
 
@@ -121,6 +131,7 @@ impl ComponentStore {
         self.unbind_stored_renderer(id);
         self.cameras.remove(&id);
         self.global_lights.remove(&id);
+        self.lights.remove(&id);
         self.arena.unwind_insert(id);
     }
 
@@ -187,6 +198,10 @@ fn is_camera(desc: &ComponentDesc) -> bool {
 
 fn is_global_light(desc: &ComponentDesc) -> bool {
     matches!(desc, ComponentDesc::GlobalLight2d(_))
+}
+
+fn is_light(desc: &ComponentDesc) -> bool {
+    matches!(desc, ComponentDesc::Light(_))
 }
 
 /// Keeps `index` holding `id` exactly while the component is of the indexed kind.
@@ -276,13 +291,19 @@ mod tests {
         assert_eq!(store.global_light_ids().count(), 1);
         store.replace_desc(id, &light()).unwrap();
         assert!(store.global_light_ids().next().is_none());
+        assert!(store.light_ids().eq([id]));
         store.replace_desc(id, &global_light()).unwrap();
+        assert!(store.light_ids().next().is_none());
         assert_eq!(store.global_light_ids().count(), 1);
         store.remove(id);
         assert!(store.global_light_ids().next().is_none());
         store.insert(id, snapshot(global_light()));
         store.unwind_insert(id);
         assert!(store.global_light_ids().next().is_none());
+        store.insert(id, snapshot(light()));
+        assert!(store.light_ids().eq([id]));
+        store.unwind_insert(id);
+        assert!(store.light_ids().next().is_none());
     }
 
     #[test]

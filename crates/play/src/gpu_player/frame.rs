@@ -15,6 +15,28 @@ use crate::offscreen::{
 use crate::target_read::{Finished, finish, refuse};
 use crate::{PlayError, TargetRead};
 
+#[cfg(not(test))]
+type FrameHost = DisunityHost;
+#[cfg(test)]
+type FrameHost = dyn TestFrameHost;
+
+// Keep the maintained frame path intact for synthetic Rust input without booting the CLR.
+#[cfg(test)]
+pub(crate) trait TestFrameHost: Assets {
+    fn graphics_snapshot(
+        &mut self,
+    ) -> Result<worldrunner_world_simulation::graphics::GraphicsSnapshot, PlayError>;
+}
+
+#[cfg(test)]
+impl TestFrameHost for DisunityHost {
+    fn graphics_snapshot(
+        &mut self,
+    ) -> Result<worldrunner_world_simulation::graphics::GraphicsSnapshot, PlayError> {
+        Ok(DisunityHost::graphics_snapshot(self)?)
+    }
+}
+
 type TerminalFrame<D> = (PendingOffscreen, PendingImage, D);
 
 #[derive(Clone, Copy)]
@@ -126,7 +148,7 @@ impl PlayerGpu {
     /// As [`Self::frame`].
     pub(crate) fn frame_for_viewer(
         &self,
-        host: &mut DisunityHost,
+        host: &mut FrameHost,
         ui: Option<&UiFrame>,
     ) -> Result<Option<PendingOffscreen>, PlayError> {
         self.frame_with(host, Delivery::Viewer, ui, Capture::None)
@@ -135,7 +157,7 @@ impl PlayerGpu {
 
     fn frame_with(
         &self,
-        host: &mut DisunityHost,
+        host: &mut FrameHost,
         delivery: Delivery,
         ui: Option<&UiFrame>,
         capture: Capture<'_>,
@@ -349,6 +371,9 @@ impl PlayerGpu {
             .authority
             .begin(&self.device)
             .map_err(|error| error.to_string())?;
+        let external = frame_reads
+            .origin
+            .and_then(|_| operations.diagnostic_external_keys());
         let admitted = operations
             .admit(&frame)
             .map_err(|error| error.to_string())?;
@@ -357,6 +382,7 @@ impl PlayerGpu {
                 &admitted,
                 context,
                 frame_reads.candidates,
+                external.as_deref(),
             );
         }
         let prepared = admitted

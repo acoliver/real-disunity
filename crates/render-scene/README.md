@@ -346,10 +346,12 @@ camera renders into render textures, `Graphics.Blit` material passes and texture
 copies, already checked by the render-post executor's contract as
 `TypedOperation`s. `FrameEncoding::encode_scene` and `FrameEncoding::encode_shadowed`
 take this work before validating the scene's admitted draws. On an accepted
-frame, the same executor records the offscreen operations before the stock passes,
-on the frame's encoder and in its submission. With timing configured, each
-operation is a `PassId::Operation` at the head of `FrameTiming::passes`, ahead of
-the stock opaque pass.
+frame, the same executor borrows the admitted packet's operations and records
+them before the stock passes or game-screen composite, on the frame's encoder
+and in its submission. The feature declarations are borrowed from their existing
+slice. With timing configured, the operations appear as `PassId::Geometry`
+entries with consecutive `GameProgram` occurrences at the head of
+`FrameTiming::passes`.
 
 A draw admitted with `admit_programs` can sample a render texture that the offscreen operations write, in the stock opaque pass. The host names that read when it builds the offscreen frame (`OffscreenFrame::later_reads`), and the executor checks it as a sampled read of the version the frame leaves, so a read before any write or of a range a later operation overwrites fails at admission by name, before anything is recorded.
 
@@ -1517,11 +1519,13 @@ for counting units and identity encoding. Raw and cancelled draws do not publish
 optional styles and a positive reference extent, defaulting to 1920 by 1080.
 Entry zero must be absent. Every nonzero object ID must name a defined style,
 including hidden live placements. Widths and shifts are integer millionths of
-reference pixels in 0 to 32; linear RGB is in 0 to 16, and alpha and strengths
+reference pixels in 0 to 32; display sRGB is in 0 to 16, and alpha and strengths
 are in 0 to 1. Pulse powers are in (0,16] for a nonzero millisecond period;
 period zero is steady and ignores power. These quantities are authored in
-millionths. Fill and blend descriptions are retained CPU state; no contour
-colour composite is applied.
+millionths. Contours composite after tonemapping and grading, before display AA,
+sharpening, upscaling and the output overlay. They do not enter exposure metering,
+bloom or TAA history. See the [post contract](../render-post/README.md#object-contour-composite)
+for the equations, ID majority rule, display transfer and grid mapping.
 
 `SceneGpu::set_instance_object` changes membership without changing the stock
 GPU instance layout. `set_contours` replaces the table atomically and rejects
@@ -1545,15 +1549,17 @@ surfaces write no ID. Coplanar selected and unselected surfaces cannot be
 distinguished by depth alone.
 
 A table without live nonzero IDs prepares no contour pipelines and allocates no
-ID target or pass. Clearing the last ID removes the selected frame slot's target
+ID target, composite resources or pass. Clearing the last ID removes the admitted
+slot's composite schedule immediately and the selected frame slot's target
 on successful submission; abandonment preserves its submitted target. Targets
 are isolated by admitted frame slot and replaced when their extent changes.
 Same-frame shadow depth-fitting captures provision the active slot's target before
 building the capture write contract and declare its physical allocation in the
 suffix. Suffix scheduling reuses that allocation without publishing it early.
 `RendererConfiguration::contour_ids` explicitly reserves the three-slot target
-budget and admits the format/sample combination; it defaults to false. The
+and composite budget and admits the format/sample combination; it defaults to false. The
 unconfigured `FrameRenderer` constructors allocate lazily when membership appears.
+`worldrunner-scene-viewer` sets it from `SceneEffects::contours().defines_styles()`.
 Unsupported format/sample combinations fail instead of reducing MSAA.
 
 `FrameRenderer::contour_target` returns the selected slot's last submitted ID

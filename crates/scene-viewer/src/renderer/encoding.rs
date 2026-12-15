@@ -55,7 +55,7 @@ impl Renderer {
         &mut self,
         view: &SceneView,
         target: target::FrameTarget<'_>,
-        retained: Option<&mut capture::Products>,
+        mut retained: Option<&mut capture::Products>,
         work: game_screen::ScreenWork,
         #[cfg(all(test, feature = "test-support", not(target_os = "linux")))]
         checked_finish_deadline: Option<std::time::Instant>,
@@ -67,7 +67,7 @@ impl Renderer {
             self.resident.depth_fitting_enabled(),
             checked_finish_deadline,
         )?;
-        let fitted = self.fit_stock_scene(view, retained.as_deref())?;
+        let fitted = self.fit_stock_scene(view, retained.as_deref_mut())?;
         let (device, authority) = (self.context.device(), self.context.submission());
         #[cfg(all(test, feature = "test-support", target_os = "linux"))]
         let route = paired_preparation::route_parts(paired_preparation_request.as_ref());

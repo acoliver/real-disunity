@@ -504,7 +504,8 @@ pub(super) fn capture_fit(rig: &mut Rig, scene: &mut ShadowedScene, frame: u64) 
             },
             scene,
         )
-        .unwrap_or_else(|error| panic!("capture of frame {frame}: {error:?}"));
+        .unwrap_or_else(|error| panic!("capture of frame {frame}: {error:?}"))
+        .fit;
     fit.unwrap_or_else(|| panic!("frame {frame} adopted its own fit"))
 }
 

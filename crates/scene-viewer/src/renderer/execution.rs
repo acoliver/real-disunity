@@ -82,7 +82,7 @@ pub(super) struct SurfaceExecution {
     window: Option<Arc<Window>>,
     flight: FrameAdmission,
     /// The lane that presents this surface's drawables; drained before the surface goes.
-    authority: SubmissionAuthority,
+    pub(super) authority: SubmissionAuthority,
     /// The last submission that carries a drawable. The next drawable is acquired, and the
     /// surface configured, only once the lane has presented it.
     presenting: Option<Submitted>,

@@ -279,7 +279,7 @@ impl FrameEncoding<'_> {
         attachments: crate::compositor::ColorDepth<'_>,
         frame: crate::shadows::sdsm::HostFrame<'_>,
         scene: &mut crate::shadows::ShadowedScene,
-    ) -> Result<Option<crate::shadows::sdsm::AdoptedFit>, crate::shadows::ShadowError> {
+    ) -> Result<crate::shadows::sdsm::FittedFrame, crate::shadows::ShadowError> {
         scene.render_depth_fitted_host(context, view, attachments, frame, self.0)
     }
     pub fn encode_shadowed(

@@ -48,7 +48,8 @@ fn gpu_capture_preserves_interactive_contraction_history_and_immediate_expansion
                 },
                 &mut scheduler,
             )
-            .unwrap();
+            .unwrap()
+            .fit;
         context.submission().wait_submitted().unwrap();
         context
             .device()
@@ -118,7 +119,8 @@ fn gpu_fixed_clock_contraction_ignores_host_delay_and_resets_on_rewind() {
                 },
                 &mut renderer,
             )
-            .unwrap();
+            .unwrap()
+            .fit;
         context.submission().wait_submitted().unwrap();
         context
             .device()

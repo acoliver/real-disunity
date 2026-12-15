@@ -761,11 +761,26 @@ effects and terrain geometry. Page and geometry readiness remain distinct fields
 in `observation.scene`.
 The snapshot is frozen at source submission, before resource-upload statistics
 are consumed by ordinary presentation, and never reconstructed from the latest
-presentation when GPU readback completes. Accumulated recipes
-report the first rendered sample after any warmup frames, including that sample's
-readiness. Recipe products use owned boxed storage. Cancellation carries no frame
-observation. Timing retains its typed disabled, pending, unavailable or complete
-status; unavailable durations are never represented as zero.
+presentation when GPU readback completes. For an accumulated recipe, the outcome's
+`frame`, scene statistics, readiness and history reset describe the first sample
+after warmup. Recipe products use owned boxed storage. Cancellation carries no
+frame observation. Timing retains its typed disabled, pending, unavailable or
+complete status; unavailable durations are never represented as zero.
+
+Use `observation.final_sample` (`RetainedCaptureSample`) to find the last sample
+that contributed to the image. Its `frame` can differ from the outcome's `frame`.
+Its `ordinal` starts at zero and excludes warmup frames. For example, a two-sample
+recipe reports ordinal 1 even if the renderer submitted other work between samples.
+An ordinary capture reports ordinal 0.
+
+To match the image to a depth-prefix draw, compare `final_sample.scene_submission`
+with the draw's submission serial and `final_sample.renderer_generation` with the
+renderer configuration that recorded it. The observation's `generation` identifies
+the accepted scene update. In a split depth-fitted capture, `scene_submission`
+identifies the depth prefix and `submission` identifies the image readback.
+Neither identifies draws recorded only in the intervening lighting pass.
+The two serials match when one transaction draws the scene and reads the image.
+Compare serials only within one submission authority, even on a shared GPU queue.
 
 ## Moving-frame CPU measurement
 

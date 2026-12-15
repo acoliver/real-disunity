@@ -92,6 +92,7 @@ fn multilevel_same_frame_capture_reuses_prefix_chunks_and_upload_budget() {
                 &mut scheduler,
             )
             .unwrap()
+            .fit
             .unwrap();
         assert_eq!((fit.source_frame, fit.adopted_frame), (0, 0));
     });

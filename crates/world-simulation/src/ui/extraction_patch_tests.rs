@@ -23,7 +23,8 @@ fn render_only_edits_on_two_hosts_patch_one_warm_partition() {
             }),
         )
         .unwrap();
-    let (patched, refresh, work) = prepare_with_counts(&mut f);
+    let (patched, refresh) = prepare_with_counts(&mut f);
+    let work = counts();
     equal(&mut f, SIZE);
     assert_ne!(before.plan.texts, patched.plan.texts);
     assert_ne!(before.graphics, patched.graphics);
@@ -49,7 +50,7 @@ fn real_host_input_changes_still_refresh_descendants() {
             }),
         )
         .unwrap();
-    let (regrouped, refresh, _) = prepare_with_counts(&mut f);
+    let (regrouped, refresh) = prepare_with_counts(&mut f);
     equal(&mut f, SIZE);
     assert_eq!(refresh, [0, 1, 0]);
     assert!(text_row(&regrouped, group_child).color[3] < text_row(&before, group_child).color[3]);
@@ -64,21 +65,19 @@ fn real_host_input_changes_still_refresh_descendants() {
             }),
         )
         .unwrap();
-    let (resorted, refresh, _) = prepare_with_counts(&mut f);
+    let (resorted, refresh) = prepare_with_counts(&mut f);
     equal(&mut f, SIZE);
     assert_eq!(refresh, [0, 1, 0]);
     assert_ne!(text_row(&regrouped, canvas_child).sorting_order, 4);
     assert_eq!(text_row(&resorted, canvas_child).sorting_order, 4);
 
     f.world.set_layer(nested_canvas, 1).unwrap();
-    let (_, refresh, _) = prepare_with_counts(&mut f);
+    let (_, refresh) = prepare_with_counts(&mut f);
     equal(&mut f, SIZE);
     assert_eq!(refresh, [0, 1, 0], "unclassified render change on a canvas");
 }
 
-type WorkCounts = BTreeMap<(Work, Option<ObjectHandle>), usize>;
-
-fn prepare_with_counts(f: &mut Fixture) -> (Arc<PreparedUi>, [u64; 3], WorkCounts) {
+fn prepare_with_counts(f: &mut Fixture) -> (Arc<PreparedUi>, [u64; 3]) {
     counts();
     let mut times = super::super::extraction_cache::PrepareTimes::default();
     let actual = f
@@ -95,11 +94,7 @@ fn prepare_with_counts(f: &mut Fixture) -> (Arc<PreparedUi>, [u64; 3], WorkCount
         })
         .unwrap();
     let c = times.counts;
-    (
-        actual,
-        [c.leaf_patches, c.whole_refreshes, c.fallbacks],
-        counts(),
-    )
+    (actual, [c.leaf_patches, c.whole_refreshes, c.fallbacks])
 }
 
 fn text_row(

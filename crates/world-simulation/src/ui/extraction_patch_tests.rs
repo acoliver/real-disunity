@@ -2,6 +2,113 @@
 //! rebuilds no more than the rows.
 use super::*;
 
+#[test]
+fn render_only_edits_on_two_hosts_patch_one_warm_partition() {
+    let mut f = fixture();
+    let before = prepare(&mut f.world, &f.fonts, SIZE).unwrap();
+    counts();
+
+    let mut run = TextRun::new(f.font);
+    run.text = "new group host text".into();
+    f.world
+        .set_component(f.text, ComponentDesc::Text(run))
+        .unwrap();
+    f.world
+        .set_component(
+            f.renderers[1],
+            ComponentDesc::CanvasRenderer(CanvasRenderer {
+                color: [0.1, 0.2, 0.3, 0.4],
+                clip_rect: Some([-10., -10., 20., 20.]),
+                ..renderer(mesh(false))
+            }),
+        )
+        .unwrap();
+    let (patched, refresh) = prepare_with_counts(&mut f);
+    let work = counts();
+    equal(&mut f, SIZE);
+    assert_ne!(before.plan.texts, patched.plan.texts);
+    assert_ne!(before.graphics, patched.graphics);
+    assert_eq!(refresh, [2, 0, 0], "refresh work: {work:?}");
+    assert_eq!(work, [((Work::Rows, Some(f.roots[0])), 2)].into());
+}
+
+#[test]
+fn real_host_input_changes_still_refresh_descendants() {
+    let mut f = fixture();
+    let group_host = f.leaf;
+    let nested_canvas = f.branches[1];
+    let (group_child, _) = text_leaf(&mut f, Some(group_host), "group child");
+    let (canvas_child, _) = text_leaf(&mut f, Some(nested_canvas), "canvas child");
+    let before = prepare(&mut f.world, &f.fonts, SIZE).unwrap();
+
+    f.world
+        .set_component(
+            f.group,
+            ComponentDesc::CanvasGroup(CanvasGroup {
+                alpha: 0.11,
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    let (regrouped, refresh) = prepare_with_counts(&mut f);
+    equal(&mut f, SIZE);
+    assert_eq!(refresh, [0, 1, 0]);
+    assert!(text_row(&regrouped, group_child).color[3] < text_row(&before, group_child).color[3]);
+
+    f.world
+        .set_component(
+            f.canvases[3],
+            ComponentDesc::Canvas(Canvas {
+                override_sorting: true,
+                sorting_order: 4,
+                ..overlay()
+            }),
+        )
+        .unwrap();
+    let (resorted, refresh) = prepare_with_counts(&mut f);
+    equal(&mut f, SIZE);
+    assert_eq!(refresh, [0, 1, 0]);
+    assert_ne!(text_row(&regrouped, canvas_child).sorting_order, 4);
+    assert_eq!(text_row(&resorted, canvas_child).sorting_order, 4);
+
+    f.world.set_layer(nested_canvas, 1).unwrap();
+    let (_, refresh) = prepare_with_counts(&mut f);
+    equal(&mut f, SIZE);
+    assert_eq!(refresh, [0, 1, 0], "unclassified render change on a canvas");
+}
+
+fn prepare_with_counts(f: &mut Fixture) -> (Arc<PreparedUi>, [u64; 3]) {
+    counts();
+    let mut times = super::super::extraction_cache::PrepareTimes::default();
+    let actual = f
+        .world
+        .with_ui_orders(|world, orders| {
+            let screen = ScreenCamera::new(world);
+            orders.prepare(
+                world,
+                Some(&mut times),
+                &f.fonts,
+                SIZE,
+                screen.selected()?.map(|selected| selected.camera),
+            )
+        })
+        .unwrap();
+    let c = times.counts;
+    (actual, [c.leaf_patches, c.whole_refreshes, c.fallbacks])
+}
+
+fn text_row(
+    prepared: &PreparedUi,
+    object: ObjectHandle,
+) -> &super::super::contribution::UiTextContribution {
+    prepared
+        .plan
+        .texts
+        .iter()
+        .find(|row| row.object == object)
+        .unwrap()
+}
+
 /// A text-only leaf under the first root canvas: no canvas, canvas group or renderer of its own,
 /// so its edit cannot touch groups, clips or layout, and its rows are rebuilt alone.
 #[test]

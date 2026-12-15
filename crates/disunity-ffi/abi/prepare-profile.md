@@ -32,8 +32,9 @@ Fields of `DisunityPrepareProfile`:
 same prepare in one native read. Play adds the counts to `[upd]` alongside `extract_ui_refresh`.
 The counts are available to Rust callers only. The C record keeps the layout above.
 
-- `ui_leaf_patches`: objects in successful leaf patches. Several changes to one object in a
-  patch count once. A failed patch contributes no leaves.
+- `ui_leaf_patches`: objects whose own rows were patched successfully. This includes canvas
+  and group hosts when the edit leaves shared inputs intact. Several changes to one object
+  in a patch count once. A failed patch contributes no objects.
 - `ui_whole_refreshes`: partitions refreshed in full, including fallbacks. A whole refresh
   supersedes any queued leaf patches for that partition.
 - `ui_fallbacks`: whole refreshes triggered by failed leaf patches. Subtract this number from

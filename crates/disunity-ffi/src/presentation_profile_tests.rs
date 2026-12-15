@@ -108,7 +108,7 @@ fn a_transform_edit_and_a_text_edit_are_counted_by_kind() {
     let second = profile(world);
     assert_eq!(second.valid, 1);
     assert_eq!(second.decision, CHANGED);
-    assert_eq!(ui_counts(world), [0, 1, 0]);
+    assert_eq!(ui_counts(world), [1, 0, 0]);
     assert_eq!(
         feed_rows(&second),
         [0, 1, 0, 0, 0, 1],
@@ -131,8 +131,8 @@ fn a_text_only_edit_reports_ui_and_times_only_the_ui_parts() {
     prepare_from_base(world, &mut request);
     let record = profile(world);
     assert_eq!(record.decision, UI);
-    // The text owner has a CanvasGroup, so the edit refreshes the partition.
-    assert_eq!(ui_counts(world), [0, 1, 0]);
+    // Editing the text leaves the host’s canvas group unchanged.
+    assert_eq!(ui_counts(world), [1, 0, 0]);
     assert_eq!(feed_rows(&record), [0, 0, 0, 0, 0, 1]);
     assert!(record.ui_orders_ns > 0 && record.compose_ns > 0);
     assert!(
@@ -188,7 +188,7 @@ fn a_prepare_that_is_not_profiled_leaves_no_record() {
         set_text(world, "AB");
         prepare_from_base(world, &mut request);
         assert_eq!(profile(world).valid, 1);
-        assert_eq!(ui_counts(world), [0, 1, 0]);
+        assert_eq!(ui_counts(world), [1, 0, 0]);
     }
     move_sprite(world);
     prepare_from_base(world, &mut request);

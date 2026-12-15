@@ -889,6 +889,30 @@ fn a_render_texture_the_world_destroyed_gives_its_storage_back_at_the_next_flush
     assert_eq!(held, vec![held[0]; 4], "{held:?}");
 }
 
+fn assert_budget_offer(profile: crate::update_timing::Profile, draws: usize) {
+    let (rows, dropped) = profile.finish();
+    assert_eq!(dropped, 0);
+    let mut offers = rows
+        .iter()
+        .filter(|row| row.stage == "offscreen_build_metrics");
+    let offer = offers.next().unwrap().detail.as_deref().unwrap();
+    assert!(offers.next().is_none());
+    for field in [
+        "records_planned=1",
+        "records_reused=0",
+        &format!("draws_planned={draws}"),
+        "lists_built=0",
+        "lists_replayed=0",
+        "replay_sync=1",
+        "list_runs=-",
+    ] {
+        assert!(
+            offer.split_whitespace().any(|word| word == field),
+            "missing {field}: {offer}"
+        );
+    }
+}
+
 #[test]
 fn a_render_texture_too_big_for_the_budget_is_dropped_and_the_rest_of_the_frame_runs() {
     let directory = tempfile::tempdir().unwrap();
@@ -901,7 +925,9 @@ fn a_render_texture_too_big_for_the_budget_is_dropped_and_the_rest_of_the_frame_
     let small = target(&mut world, HEIGHT);
     camera_render(&mut world, small);
     let snapshot = snapshot(&mut world);
+    let profile = crate::update_timing::Profile::begin().unwrap();
     let outcome = host.flush(&snapshot, &Quad).unwrap();
+    assert_budget_offer(profile, 2);
     assert_eq!(
         outcome.report.failures.get("rendertexture:Program"),
         Some(&1)
@@ -934,7 +960,9 @@ fn render_textures_that_each_fit_the_budget_but_not_together_keep_the_first_and_
         camera_render(&mut world, part);
     }
     let snapshot = snapshot(&mut world);
+    let profile = crate::update_timing::Profile::begin().unwrap();
     let outcome = host.flush(&snapshot, &Quad).unwrap();
+    assert_budget_offer(profile, 1);
     assert_eq!(
         outcome.report.failures.get("rendertexture:Program"),
         Some(&2)

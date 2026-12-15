@@ -83,10 +83,10 @@ impl SampledRead {
 }
 
 impl PrepareContext<'_> {
-    /// The frame's validated passes in the order they run, with the attachments each one is
+    /// The frame's validated feature passes in authored order, with the attachments each one is
     /// opened with. Empty outside a frame's own preparation.
     pub fn passes(&self) -> &[PassDeclaration] {
-        &self.passes
+        self.passes
     }
     /// The validated declaration of `entry`, for a feature that must match the pass it records
     /// into.

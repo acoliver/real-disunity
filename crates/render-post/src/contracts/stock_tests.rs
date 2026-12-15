@@ -106,14 +106,15 @@ fn transfer_reads_the_declared_writer_at_its_position_and_feeds_a_declared_reade
     let compile = |entries| {
         compile_entries(
             &device,
-            FrameEntries::Mixed {
+            &FrameEntries::Mixed {
                 entries,
                 imports: ProgramImports {
                     registry: &registry,
                     final_reads: &[],
                     original_packet: None,
                 },
-            },
+            }
+            .project(),
             &views,
             &features,
             &mut registry.clone(),
@@ -159,14 +160,15 @@ fn authored_packet_upload_stages_once_for_both_recording_surfaces() {
     let mut joined = registry.clone();
     let raster = compile_entries(
         &device,
-        FrameEntries::Mixed {
+        &FrameEntries::Mixed {
             entries: &entries,
             imports: ProgramImports {
                 registry: &registry,
                 original_packet: Some(&packet),
                 final_reads: &[],
             },
-        },
+        }
+        .project(),
         &views,
         &[],
         &mut joined,
@@ -537,10 +539,11 @@ fn frozen_stock_alpha_allows_later_native_writer_of_a_reflection_trace_input() {
             final_reads: &[],
         },
     };
-    crate::frame::validate_stock_order(&schedule.declared(), &features).unwrap();
+    let entries = schedule.project();
+    crate::frame::validate_stock_order(entries.passes(), &features).unwrap();
     compile_entries(
         &fixture.device,
-        schedule,
+        &entries,
         &views,
         &features,
         &mut registry.clone(),
@@ -591,7 +594,7 @@ impl RetainedResolve {
         resolve.reads.push(self.radiance);
         compile_entries(
             &self.device,
-            entries,
+            &entries.project(),
             &self.views,
             &[FeatureDeclaration {
                 effects: vec![],
@@ -601,3 +604,6 @@ impl RetainedResolve {
         )
     }
 }
+
+#[path = "stock_projection_tests.rs"]
+mod projection_tests;

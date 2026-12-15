@@ -14,7 +14,7 @@ use crate::plan_hash::{PlanMap, map_with_capacity};
 use crate::{
     AttachmentDeclaration, AttachmentLoad, AttachmentView, AuthoredEntry, FeatureDeclaration,
     FeaturePass, FrameEntries, FrameError, PassDeclaration, PassEntry, ResourceRef, StageId,
-    frame::{EntryFeatures, Product, Textures},
+    frame::{EntryFeatures, Product, ProjectedEntries, Textures},
 };
 
 /// What the frame holds of one resource: its allocation, the view it attaches, and the version
@@ -374,12 +374,13 @@ fn staged_uploads(
 
 pub(crate) fn compile_entries(
     device: &wgpu::Device,
-    entries: FrameEntries<'_>,
+    entries: &ProjectedEntries<'_>,
     views: &[AttachmentView],
     features: &[FeatureDeclaration],
     registry: &mut ResourceRegistry,
 ) -> Result<StockRaster, FrameError> {
-    let imports = program_imports(entries);
+    let schedule = entries.schedule();
+    let imports = program_imports(schedule);
     let frame = Frame::import(registry, views, imports.map(|imports| imports.registry))?;
     let staged_uploads = staged_uploads(imports);
     let mut timeline = Timeline {
@@ -388,8 +389,8 @@ pub(crate) fn compile_entries(
         buffers: BufferVersions::default(),
     };
     let prepared = frame.prepared_writes(&mut timeline, views)?;
-    let declarations = entries.declared();
-    let declared = EntryFeatures::new(&declarations, features);
+    let declarations = entries.passes();
+    let declared = EntryFeatures::new(declarations, features);
     let (mut passes, mut reads) = (
         Vec::with_capacity(declarations.len()),
         Vec::with_capacity(declarations.len()),
@@ -397,7 +398,7 @@ pub(crate) fn compile_entries(
     let mut native_outputs = Vec::new();
     let mut pending = map_with_capacity(views.len());
     let mut alpha_color = None;
-    for work in entries.ordered() {
+    for work in schedule.ordered() {
         match work {
             AuthoredEntry::Feature(pass) => {
                 if pass.entry() == PassEntry::STOCK_MESH_ALPHA {
@@ -458,7 +459,7 @@ pub(crate) fn compile(
 ) -> Result<StockRaster, ContractError> {
     compile_entries(
         device,
-        FrameEntries::Declared(passes),
+        &FrameEntries::Declared(passes).project(),
         views,
         features,
         registry,

@@ -47,19 +47,58 @@ pub enum FrameEntries<'a> {
     },
 }
 
+#[cfg(test)]
+thread_local! {
+    static MIXED_PROJECTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Per-encode feature declarations paired with the schedule that produced them.
+/// Only the schedule carries program operations and their positions.
+pub(crate) struct ProjectedEntries<'a> {
+    schedule: FrameEntries<'a>,
+    passes: Cow<'a, [PassDeclaration]>,
+}
+
+impl<'a> ProjectedEntries<'a> {
+    pub(crate) const fn schedule(&self) -> FrameEntries<'a> {
+        self.schedule
+    }
+
+    pub(crate) fn passes(&self) -> &[PassDeclaration] {
+        &self.passes
+    }
+}
+
 impl<'a> FrameEntries<'a> {
+    #[cfg(test)]
+    pub(crate) fn mixed_projection_count() -> usize {
+        MIXED_PROJECTIONS.get()
+    }
+
+    pub(crate) fn project(self) -> ProjectedEntries<'a> {
+        ProjectedEntries {
+            schedule: self,
+            passes: self.declared(),
+        }
+    }
+
+    /// The feature passes in authored order, omitting program operations.
     pub fn declared(self) -> Cow<'a, [PassDeclaration]> {
         match self {
             Self::Declared(passes) => Cow::Borrowed(passes),
-            Self::Mixed { entries, .. } => Cow::Owned(
-                entries
-                    .iter()
-                    .filter_map(|entry| match entry {
-                        AuthoredEntry::Feature(pass) => Some((*pass).clone()),
-                        AuthoredEntry::Program { .. } => None,
-                    })
-                    .collect(),
-            ),
+            Self::Mixed { entries, .. } => {
+                #[cfg(test)]
+                MIXED_PROJECTIONS.set(MIXED_PROJECTIONS.get() + 1);
+                Cow::Owned(
+                    entries
+                        .iter()
+                        .filter_map(|entry| match entry {
+                            AuthoredEntry::Feature(pass) => Some((*pass).clone()),
+                            AuthoredEntry::Program { .. } => None,
+                        })
+                        .collect(),
+                )
+            }
         }
     }
 

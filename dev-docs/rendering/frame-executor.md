@@ -174,6 +174,10 @@ The stock builder satisfies these checks by construction.
 
 `FrameEntries::Mixed` orders `AuthoredEntry::Feature` declarations and `AuthoredEntry::Program` operations in one list. Retained player camera and UI atlas work contributes checked draws, clears, uploads, blits and copies as individual `GameProgram` entries. Each entry has a `PassEntry` occurrence for execution and timing; the operation's original `RasterId` identifies its producer for diagnostics. The executor checks program accesses and feature attachments against one resource-version timeline. When the player supplies a screen writer, the game-screen composite reads the texture written by earlier entries in the same frame. A frame with no screen to show can still record authored offscreen work before the stock scene.
 
+During each mixed encode, validation, stock raster compilation and feature preparation share one projection of the feature declarations in their authored order.
+That slice lasts only for the encode; a declaration-only plan supplies its existing slice by reference.
+Program operations keep their positions in the full schedule, which governs resource versioning, timing slot assignment and recording.
+
 Public scene composition starts with `prepare_stock_scene`. Its `StockSceneFeature` owns the selected pipelines and holds the admitted packet without recording it. The caller takes that packet once with `take_offscreen_operations` and passes it by reference to `FrameRenderer::encode_frame`, which places its program entries before the stock passes on the same encoder. If the caller omits the packet, only the declared stock and caller features run. `encode_scene` performs the handoff itself.
 
 Synchronous flush and standalone delivery use `render-post::encode_program_segment` on the

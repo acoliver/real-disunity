@@ -50,7 +50,7 @@ impl OffscreenAdapter {
                 notes.count("texture:IdentityTooLarge");
                 continue;
             };
-            let held = self.textures.get(&identity).copied();
+            let held = self.residency.textures.get(&identity).copied();
             let stored_sampler = assets.sampler(identity).unwrap_or_else(|_| {
                 notes.count("texture:SamplerRead");
                 None
@@ -158,22 +158,22 @@ impl OffscreenAdapter {
         upload: TextureUpload,
         gpu: &mut Gpu<'_>,
     ) {
-        self.refused.remove(&identity);
+        self.residency.refused.remove(&identity);
         let usable = match upload {
             TextureUpload::Held => true,
             TextureUpload::Unusable(reason) => {
                 gpu.state.release_source_texture(gpu.runtime, id);
-                self.refused.insert(identity, reason);
+                self.residency.refused.insert(identity, reason);
                 false
             }
             TextureUpload::OverBudget => {
                 // Without the generation, the engine gives the whole texture again next time.
                 gpu.state.release_source_texture(gpu.runtime, id);
-                self.textures.remove(&identity);
+                self.residency.textures.remove(&identity);
                 return;
             }
         };
-        self.textures.insert(
+        self.residency.textures.insert(
             identity,
             Stored {
                 generation,

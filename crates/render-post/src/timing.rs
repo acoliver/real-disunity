@@ -306,6 +306,10 @@ impl PassTimer {
             self.dropped += 1;
         }
     }
+    /// An admitted sample remains active after overflow until `finish_frame` accounts for it.
+    pub(crate) const fn is_active(&self) -> bool {
+        self.active.is_some()
+    }
     pub(crate) fn stamp(&mut self, pass_id: PassId) -> Option<Stamp> {
         let slot = &mut self.slots[self.active?];
         let begin = u32::try_from(slot.passes.len()).expect("bounded timestamp count") * 2;

@@ -153,24 +153,35 @@ impl<'a> FrameEntries<'a> {
     }
 
     pub(crate) fn validate_identities(self) -> Result<(), FrameError> {
-        if matches!(self, Self::Declared(_)) {
-            return Ok(());
-        }
-        let ordered = self.ordered();
-        let mut ids = crate::plan_hash::set_with_capacity(ordered.size_hint().0);
-        for work in ordered {
-            let entry = work.entry();
-            if (entry.slot() == PassSlot::GameProgram)
-                != matches!(work, AuthoredEntry::Program { .. })
-            {
-                return Err(FrameError::AttachmentContract(entry));
-            }
-            if !ids.insert(entry) {
-                return Err(FrameError::DuplicatePass(entry));
+        match self {
+            Self::Declared(_) => Ok(()),
+            Self::Mixed { entries, .. } => validate_authored_identities(entries.iter().copied()),
+            Self::ProgramThenFeatures { packet, passes, .. } => {
+                // Consecutive GameProgram ordinals are unique, and features cannot use that slot.
+                if let Some(last) = packet.operations().len().checked_sub(1) {
+                    u32::try_from(last).expect("bounded operations");
+                }
+                validate_authored_identities(passes.iter().map(AuthoredEntry::Feature))
             }
         }
-        Ok(())
     }
+}
+
+fn validate_authored_identities<'a>(
+    entries: impl ExactSizeIterator<Item = AuthoredEntry<'a>>,
+) -> Result<(), FrameError> {
+    let mut ids = crate::plan_hash::set_with_capacity(entries.len());
+    for work in entries {
+        let entry = work.entry();
+        if (entry.slot() == PassSlot::GameProgram) != matches!(work, AuthoredEntry::Program { .. })
+        {
+            return Err(FrameError::AttachmentContract(entry));
+        }
+        if !ids.insert(entry) {
+            return Err(FrameError::DuplicatePass(entry));
+        }
+    }
+    Ok(())
 }
 
 /// An ordered program-only segment recorded into one caller-owned encoder.

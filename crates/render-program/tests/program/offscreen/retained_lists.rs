@@ -20,6 +20,9 @@ use super::super::lists::whole;
 use super::super::rig::{Rig, layer};
 use super::{OTHER, SEPARATE_MESH, noop, put_albedo, set_separate_mesh, with_state_read};
 
+#[path = "retained_shift.rs"]
+mod shift;
+
 const VIEW_TINT: [f32; 4] = [0.9, 0.8, 0.1, 1.0];
 const PLACE: [f32; 4] = [0.25, 1.0, 0.0, 0.0];
 

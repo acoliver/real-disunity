@@ -224,6 +224,52 @@ fn moving_one_internal_gap_preserves_misses_but_changes_both_endpoints() {
 }
 
 #[test]
+fn ordinary_planner_distinguishes_shifted_lists_from_content_changes() {
+    let mut host = host();
+    let mut input = adapted();
+    let list = input.frame.records[0].clone();
+    input.frame.records = vec![list.clone(), list];
+    build(&mut host.state, &mut host.runtime, &host.arena, &mut input).unwrap();
+    let profile = Profile::begin().unwrap();
+    input
+        .frame
+        .records
+        .insert(0, Record::Globals(Arc::clone(&input.frame.globals)));
+    let Record::Draws(second) = &mut input.frame.records[2] else {
+        unreachable!()
+    };
+    Arc::make_mut(second).front_face = wgpu::FrontFace::Cw;
+    for _ in 0..2 {
+        build(&mut host.state, &mut host.runtime, &host.arena, &mut input).unwrap();
+    }
+    input.frame.records.remove(0);
+    build(&mut host.state, &mut host.runtime, &host.arena, &mut input).unwrap();
+    let rows = measured_offers(profile);
+    let [changed, warm, restored] = rows.as_slice() else {
+        panic!("{rows:?}")
+    };
+    assert_fields(
+        changed,
+        &[
+            "list_runs=1:3",
+            "lists_built=1",
+            "lists_replayed=1",
+            "replay_missing_ordinary=0",
+            "replay_stamp_list=1",
+            "replay_eligible=2",
+        ],
+    );
+    assert_fields(
+        warm,
+        &["list_runs=1:3", "lists_replayed=2", "lists_built=0"],
+    );
+    assert_fields(
+        restored,
+        &["list_runs=0:2", "lists_replayed=2", "lists_built=0"],
+    );
+}
+
+#[test]
 fn list_runs_distinguish_one_shift_from_many_short_runs() {
     let mut short = vec![5; 84];
     short.extend([4; 25]);

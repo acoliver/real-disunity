@@ -1557,6 +1557,7 @@ suffix. Suffix scheduling reuses that allocation without publishing it early.
 `RendererConfiguration::contour_ids` explicitly reserves the three-slot target
 and composite budget and admits the format/sample combination; it defaults to false. The
 unconfigured `FrameRenderer` constructors allocate lazily when membership appears.
+`worldrunner-scene-viewer` sets it from `SceneEffects::contours().defines_styles()`.
 Unsupported format/sample combinations fail instead of reducing MSAA.
 
 `FrameRenderer::contour_target` returns the selected slot's last submitted ID

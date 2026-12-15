@@ -290,6 +290,15 @@ update does not erase it.
 Capture observations freeze this field with the source frame's scene statistics;
 accumulated recipes report their first sample after warmup.
 
+## Object contours
+
+A scene whose `SceneEffects::contours()` defines at least one outline style reserves the
+contour ID targets (`RendererConfiguration::contour_ids`) and their allocation inventory. The
+viewer derives this from the effects it presents, so the host does not declare it: initial
+content, `RetainedUpdate::ReplaceScene` and `RetainedUpdate::Settings` all follow the table, and
+a table without styles releases the reservation. Objects marked with `with_contour_id` are drawn
+outlined. A scene without styles cannot carry contour members.
+
 ## Retained shadow light
 
 Submit `RetainedUpdate::Settings` with effects updated through

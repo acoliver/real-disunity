@@ -210,7 +210,9 @@ fn display_input_allocations(
             3,
         );
     }
-    if upscale {
+    // With FXAA followed by CAS, the two half-float targets are counted
+    // above and in "CAS input". There is no separate upscale input.
+    if upscale && !settings.reuse_tone_for_cas(config) {
         set.texture(
             "display-linear post input",
             [w, h, 1],

@@ -773,12 +773,13 @@ Its `ordinal` starts at zero and excludes warmup frames. For example, a two-samp
 recipe reports ordinal 1 even if the renderer submitted other work between samples.
 An ordinary capture reports ordinal 0.
 
-To match the image to a recorded draw, compare `final_sample.scene_submission`
+To match the image to a depth-prefix draw, compare `final_sample.scene_submission`
 with the draw's submission serial and `final_sample.renderer_generation` with the
 renderer configuration that recorded it. The observation's `generation` identifies
-the accepted scene update. In a split depth-fitted capture, the draw belongs to
-the prefix, before the lighting pass. `final_sample.submission` identifies the
-image readback. The two serials match when one transaction does both jobs.
+the accepted scene update. In a split depth-fitted capture, `scene_submission`
+identifies the depth prefix and `submission` identifies the image readback.
+Neither identifies draws recorded only in the intervening lighting pass.
+The two serials match when one transaction draws the scene and reads the image.
 Compare serials only within one submission authority, even on a shared GPU queue.
 
 ## Moving-frame CPU measurement

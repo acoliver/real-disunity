@@ -109,8 +109,10 @@ fn factory_resources_keep_their_generation_across_renderer_replacement() {
     settings.game_passes = GamePasses::new().with(recorder.clone());
     let mut replacement = settings.clone();
     replacement.frame.size = [7, 3];
-    let limits = context.device().limits();
-    let budget = AllocationBudget(replacement.allocations().validate(&limits).unwrap());
+    // The old generation stays live while the renderer builds its replacement.
+    let mut peak = settings.allocations();
+    peak.extend(replacement.allocations());
+    let budget = AllocationBudget(peak.validate(&context.device().limits()).unwrap());
     let mut renderer = ConfiguredFrameRenderer::new(&context, settings.clone(), budget).unwrap();
     assert_eq!(renderer.generation(), 0);
     let tint = || worldrunner_render_program::binding::EngineSemantic::named("recorder.tint");

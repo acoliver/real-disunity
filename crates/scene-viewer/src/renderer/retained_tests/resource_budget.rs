@@ -429,6 +429,7 @@ fn alpha_settings_use_the_configuration_budget_before_publication() {
     let ready = fixture.host.ready_generation();
     let next = scene.effects().unwrap().clone().with_mesh_alpha(true);
     let budget = fixture.presentation.scheduler.budget().0;
+    let active = fixture.reserved();
     for _ in 0..2 {
         fixture
             .host
@@ -450,6 +451,11 @@ fn alpha_settings_use_the_configuration_budget_before_publication() {
             panic!("plain scene")
         };
         assert_eq!(plain.effects.as_ref(), scene.effects());
+        // The refused upload stays charged until its submission completes. Both
+        // attempts must start with only the active scene reserved.
+        assert_eq!(fixture.reserved(), active + resident + transient);
+        fixture.retire();
+        assert_eq!(fixture.reserved(), active);
     }
 }
 

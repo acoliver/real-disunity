@@ -17,7 +17,8 @@ pub struct RetainedCaptureSample {
     pub ordinal: u32,
     /// Renderer configuration used for this sample, independent of requested scene generation.
     pub renderer_generation: u64,
-    /// Serial of the scene draw in the same submission authority as the image.
+    /// Serial of the depth prefix for a split depth-fitted capture, otherwise `submission`.
+    /// This does not identify color draws recorded in a separate lighting suffix.
     pub scene_submission: u64,
     /// Serial of the transaction that supplied the sample's image.
     pub submission: u64,

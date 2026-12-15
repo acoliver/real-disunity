@@ -70,7 +70,10 @@ fn reserve(frame: &mut OffscreenFrame) {
     }
     for record in &mut frame.records {
         if let Record::Draws(list) = record {
-            Arc::get_mut(list).unwrap().draws.reserve(512);
+            // ListStamp holds a weak ref, so Arc::get_mut fails here; the fixture
+            // is the sole strong owner, making make_mut a clone-free reservation.
+            assert_eq!(Arc::strong_count(list), 1);
+            Arc::make_mut(list).draws.reserve(512);
         }
     }
 }

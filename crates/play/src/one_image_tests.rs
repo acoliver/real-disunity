@@ -258,6 +258,57 @@ fn typed_flushes_share_environment_and_invalidate_a_destroyed_reflection() {
     );
 }
 
+#[test]
+fn failed_flush_drains_the_pair_before_an_empty_retry_and_fresh_input() {
+    let _turn = fixture_turn();
+    let mut host = next_take_host();
+    let observations = Rc::new(RefCell::new(Vec::new()));
+    let recorded = Rc::clone(&observations);
+    let mut fail_first = true;
+    host.set_gpu_flush(Box::new(move |flush| {
+        let snapshot = flush.snapshot().map_err(|error| error.to_string())?;
+        recorded.borrow_mut().push(snapshot);
+        if std::mem::take(&mut fail_first) {
+            return Err("synthetic refusal after the take".into());
+        }
+        Ok(())
+    }))
+    .unwrap();
+
+    advance_wheel(&mut host, [2., 0.25]);
+    let world = host.world_handle().unwrap();
+    let pending = with_native_world(world, |world| world.offscreen_work().to_vec()).unwrap();
+    assert_ne!(disunity_gpu_flush(world).code, 0);
+    assert_eq!(observations.borrow().len(), 1);
+    let failed = observations.borrow_mut().pop().unwrap();
+    assert_eq!(failed.work.as_slice(), pending);
+    assert_eq!(failed.record_renderers(0), Some([0].as_slice()));
+
+    // Inspect the retry itself: a later take would hide any work the retry replayed.
+    assert_eq!(disunity_gpu_flush(world).code, 0);
+    assert_eq!(observations.borrow().len(), 1);
+    let retry = observations.borrow_mut().pop().unwrap();
+    assert!(retry.work.is_empty(), "the retry replayed the refused pair");
+    assert!(retry.record_sets.is_empty());
+    let drained = host.graphics_snapshot().unwrap();
+    assert!(drained.work.is_empty() && drained.record_sets.is_empty());
+
+    let fresh = take_wheel_flush(&mut host, &observations, [-3., 0.75]);
+    let destination = |snapshot: &GraphicsSnapshot| match snapshot.work.as_slice() {
+        [
+            OffscreenWork::CameraRender { .. },
+            OffscreenWork::Blit {
+                target: TargetRef::Render(id),
+                ..
+            },
+        ] => *id,
+        work => panic!("expected a camera and a blit to a render texture: {work:?}"),
+    };
+    assert_ne!(destination(&failed), destination(&fresh));
+    assert_eq!(fresh.record_renderers(0), Some([0].as_slice()));
+    host.unload_slice().unwrap();
+}
+
 fn take_wheel_flush(
     host: &mut DisunityHost,
     observations: &RefCell<Vec<GraphicsSnapshot>>,

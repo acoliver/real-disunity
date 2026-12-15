@@ -2,7 +2,7 @@ use super::{
     CpuProfile, FIRST_COVERAGE_TEXTURE, PlayError, PlayerRetainedDriver, RetainedHost, RetainedTick,
 };
 use crate::window_script::Turn;
-use worldrunner_disunity_runtime::{PrepareProfile, PresentationBase, PresentationExport};
+use worldrunner_disunity_runtime::{PrepareProfile, PresentationExport};
 
 impl PlayerRetainedDriver {
     /// Advances the game one frame and brings the viewer's scene to the frame it shows, unless a
@@ -74,14 +74,13 @@ impl PlayerRetainedDriver {
         captured
     }
 
-    /// Exports this frame's presentation against the one the viewer last accepted, and names how
-    /// the host answered, for the `presentation=` field of the update's work counters. Under the
-    /// update phase timers it also returns the native account of the prepare for those counters.
+    /// Exports against the viewer's last accepted frame. Keep the validated disposition until
+    /// the scene fetch chooses its mesh views.
     pub(super) fn export_candidate(
         &mut self,
-    ) -> Result<(PresentationBase, &'static str, Option<PrepareProfile>), PlayError> {
+    ) -> Result<(PresentationExport, Option<PrepareProfile>), PlayError> {
         let _span = CpuProfile::span("presentation_export");
-        let base = self.accepted_base.as_ref();
+        let base = self.accepted_base.as_ref().map(|scene| &scene.base);
         let prepared = {
             let _span = CpuProfile::span("presentation_prepare");
             self.host
@@ -96,11 +95,6 @@ impl PlayerRetainedDriver {
             let _span = CpuProfile::span("presentation_read");
             self.host.read_prepared_presentation(prepared, base)?
         };
-        let (base, disposition) = match exported {
-            PresentationExport::Same(base) => (base, "same"),
-            PresentationExport::Changed(base) => (base, "changed"),
-            PresentationExport::Full(base) => (base, "full"),
-        };
-        Ok((base, disposition, profile))
+        Ok((exported, profile))
     }
 }

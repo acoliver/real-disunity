@@ -1,9 +1,8 @@
 //! Temporary render textures as the texture recorded work reads and the target a blit or a copy
 //! writes, and their refusal everywhere else.
-use worldrunner_world_simulation::graphics::snapshot_wire::{decode_work, encode_work};
 use worldrunner_world_simulation::graphics::{
-    GraphicsError, MaterialEdit, OffscreenWork, PropertyValue, TargetRef, TextureRef, TextureSlot,
-    WorldRenderTexture, WorldSampler, WorldShader,
+    GraphicsError, GraphicsSnapshot, MaterialEdit, OffscreenWork, PropertyValue, TargetRef,
+    TextureRef, TextureSlot, WorldRenderTexture, WorldSampler, WorldShader,
 };
 use worldrunner_world_simulation::{World, WorldError, WorldSettings};
 
@@ -82,16 +81,8 @@ fn recorded_work_reads_and_writes_a_temporary_in_call_order() {
     for record in &work {
         world.record_offscreen(record.clone()).unwrap();
     }
-    assert_eq!(world.take_offscreen().0, work);
-}
-
-#[test]
-fn a_temporary_texture_and_target_survive_the_wire() {
-    let mut world = world();
-    for record in occlusion_mip(&mut world) {
-        let bytes = encode_work(&record).unwrap();
-        assert_eq!(decode_work(&bytes).unwrap(), record);
-    }
+    let taken = GraphicsSnapshot::take(&mut world).unwrap();
+    assert_eq!(taken.work, work);
 }
 
 #[test]

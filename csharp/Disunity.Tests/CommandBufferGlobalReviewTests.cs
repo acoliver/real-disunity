@@ -13,7 +13,7 @@ internal static unsafe class CommandBufferGlobalReviewTests
     [ManagedTest("CommandBufferGlobalReviewTests.Run", Library = LibraryUse.Before, TypedGraphics = true, InFullRun = true, Order = 136)]
     public static void Run()
     {
-        DisunityHost.LoadWorld();
+        GraphicsSnapshotFixture.LoadWorld();
         var failures = new List<string>();
         try
         {
@@ -31,7 +31,7 @@ internal static unsafe class CommandBufferGlobalReviewTests
         }
         finally
         {
-            DisunityHost.UnloadWorld();
+            GraphicsSnapshotFixture.UnloadWorld();
         }
         if (failures.Count > 0) throw new InvalidOperationException($"{failures.Count} review cases failed: {string.Join(", ", failures)}");
     }
@@ -217,13 +217,13 @@ internal static unsafe class CommandBufferGlobalReviewTests
         context.Submit();
         GraphicsProbe.Take();
         GraphicsProbe.AppendMarker();
-        var snapshot = GlobalArrayTests.Snapshot();
+        GraphicsSnapshotFixture.Capture();
         Expect.That(Shader.GetGlobalFloat("_RvCxF") == 1f && Shader.GetGlobalFloat("_RvCxI") == 2f && Shader.GetGlobalInteger("_RvCxInteger") == 3, "scalars");
         Expect.That(Shader.GetGlobalVector("_RvCxV") == new Vector4(1, 2, 3, 4) && Shader.GetGlobalMatrix("_RvCxM") == matrix, "vector and matrix");
         Expect.That(Shader.GetGlobalVector("_RvCxC") == (Vector4)new Color(0.5f, 0.5f, 0.5f, 1f), "color");
         Expect.That(ReferenceEquals(Shader.GetGlobalTexture("_RvCxT"), target) && Read("_RvCxT").texture == target.WorldId, "texture");
         Expect.That(Shader.IsKeywordEnabled("RV_CTX") && WorldGraphicsTests.KeywordOn(Global, GlobalLink, "RV_CTX"), "keyword");
-        Expect.That(GlobalArrayTests.Count(snapshot, GlobalArrayTests.VectorEntry("_RvCxVA", vectors)) == 1, "vector array in the world");
+        GraphicsSnapshotFixture.Check("submitted-array");
         GraphicsProbe.Take();
     }
 

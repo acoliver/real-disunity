@@ -5,8 +5,59 @@
 use super::{Content, CpuProfile, PlayError, PlayerRetainedDriver, RetainedHost};
 use crate::scene_tables::{Changes, FrameUpdate};
 use crate::window_script::CaptureCheck;
-use worldrunner_disunity_runtime::{MeshObjectView, PresentationBase};
+use std::sync::Arc;
+use worldrunner_disunity_runtime::{
+    HostError, MeshObjectView, PresentationBase, PresentationExport,
+};
+use worldrunner_world_simulation::presentation::extraction::WorldRenderPlan;
 use worldrunner_world_simulation::ui::presentation::UiPresentation;
+
+#[cfg(test)]
+#[path = "scene_base_tests.rs"]
+mod tests;
+
+/// A candidate carries its own rows until the viewer accepts the whole frame in `step`.
+pub(super) struct SceneBase {
+    pub(super) base: PresentationBase,
+    objects: Arc<Vec<MeshObjectView>>,
+}
+
+impl SceneBase {
+    pub(super) fn plan(&self) -> &Arc<WorldRenderPlan> {
+        self.base.plan()
+    }
+
+    #[cfg(test)]
+    pub(super) fn objects_for_test(&self) -> &Arc<Vec<MeshObjectView>> {
+        &self.objects
+    }
+
+    fn from_export(
+        export: PresentationExport,
+        accepted: Option<&Self>,
+        read: impl FnOnce() -> Result<Vec<MeshObjectView>, HostError>,
+    ) -> Result<(Self, &'static str), PlayError> {
+        let (base, objects, disposition) = match export {
+            PresentationExport::Same(base) => {
+                let prior = accepted.ok_or_else(|| {
+                    PlayError::Invalid("Same presentation without an accepted scene".into())
+                })?;
+                (base, Arc::clone(&prior.objects), "same")
+            }
+            PresentationExport::Changed(base) => {
+                let objects = match accepted {
+                    Some(prior) if base.shares_mesh_views_with(&prior.base) => {
+                        Arc::clone(&prior.objects)
+                    }
+                    _ => Arc::new(read()?),
+                };
+                (base, objects, "changed")
+            }
+            PresentationExport::Full(base) => (base, Arc::new(read()?), "full"),
+        };
+        Ok((Self { base, objects }, disposition))
+    }
+}
 
 impl PlayerRetainedDriver {
     /// Sends the viewer the scene, UI, lights and camera of the frame the game is at. Each part
@@ -15,34 +66,43 @@ impl PlayerRetainedDriver {
         &mut self,
         viewer: &mut RetainedHost,
         frame: u64,
-    ) -> Result<(Option<CaptureCheck>, PresentationBase), PlayError> {
-        let (candidate, disposition, native) = self.export_candidate()?;
-        let (objects, mut ui) = self.fetch_scene()?;
+    ) -> Result<(Option<CaptureCheck>, SceneBase), PlayError> {
+        let (export, native) = self.export_candidate()?;
+        let (candidate, mut ui, disposition) = self.fetch_scene(export)?;
         self.prepare_ui(frame, &mut ui)?;
         let check = self.show_screen(viewer, frame)?;
-        let counters = self.scene_tables(viewer, &objects)?;
+        let reused = self
+            .accepted_base
+            .as_ref()
+            .is_some_and(|prior| Arc::ptr_eq(&prior.objects, &candidate.objects));
+        let counters = self.scene_tables(viewer, &candidate.objects, reused)?;
         self.update_ui(viewer, &mut ui)?;
-        self.lights_camera(viewer, &candidate, objects.is_empty())?;
+        self.lights_camera(viewer, &candidate)?;
         CpuProfile::detail("work_counters", || {
             let native = native
                 .map(|profile| format!(" {profile}"))
                 .unwrap_or_default();
             format!(
-                "scene_objects_prepared={} scene_object_edits={} presentation={disposition}{native}",
+                "scene_objects_prepared={} scene_object_edits={} presentation={disposition} mesh_rows_reused={reused}{native}",
                 counters.prepared, counters.edits
             )
         });
         Ok((check, candidate))
     }
 
-    /// Reads the scene's mesh objects and UI presentation from the host and refreshes the
-    /// meshes and textures they show.
-    fn fetch_scene(&mut self) -> Result<(Vec<MeshObjectView>, UiPresentation), PlayError> {
+    /// Asset generations can advance even when the renderer rows are unchanged.
+    fn fetch_scene(
+        &mut self,
+        export: PresentationExport,
+    ) -> Result<(SceneBase, UiPresentation, &'static str), PlayError> {
         let _span = CpuProfile::span("scene_fetch");
-        let objects = self.host.mesh_objects()?;
+        let (candidate, disposition) =
+            SceneBase::from_export(export, self.accepted_base.as_ref(), || {
+                self.host.mesh_objects()
+            })?;
         let ui = self.host.ui_presentation()?;
-        self.refresh(&objects, &ui)?;
-        Ok((objects, ui))
+        self.refresh(&candidate.objects, &ui)?;
+        Ok((candidate, ui, disposition))
     }
 
     /// Leaves out the UI's draws that cannot be drawn now and stages the frame the player
@@ -73,18 +133,42 @@ impl PlayerRetainedDriver {
         &mut self,
         viewer: &mut RetainedHost,
         objects: &[MeshObjectView],
+        reused: bool,
     ) -> Result<WorkCounters, PlayError> {
         let _span = CpuProfile::span("scene_tables");
         let changes = Changes {
             meshes: self.meshes.take_changed(),
             textures: self.player_textures.take_changed(),
         };
+        // Consume changes only after the screen offer succeeds. A discarded base
+        // cannot skip reconciliation, even if all generations stayed the same.
+        if can_skip_tables(reused, &changes, self.tables.census().drawn, objects.len()) {
+            return Ok(WorkCounters {
+                prepared: 0,
+                edits: 0,
+            });
+        }
         let content = Content {
             meshes: &self.meshes,
             textures: &self.sprites,
             player_textures: &self.player_textures,
         };
-        let update = self.tables.update(objects, &content, &changes);
+        // Without an accepted base the viewer holds either the empty opening scene or
+        // the prefix restored after settings refusal. Its handles precede our next append.
+        let mut removals = Vec::new();
+        if self.accepted_base.is_none() {
+            let (resources, meshes) = viewer.resource_tables().ok_or_else(|| {
+                PlayError::Invalid("the viewer has no scene resource tables".into())
+            })?;
+            removals = self
+                .tables
+                .rebase(resources, meshes, viewer.objects(), &content);
+        }
+        let mut update = self.tables.update(objects, &content, &changes);
+        if !removals.is_empty() {
+            removals.append(&mut update.edits);
+            update.edits = removals;
+        }
         let counters = WorkCounters {
             prepared: update.prepared_objects,
             edits: update.edits.len(),
@@ -125,13 +209,20 @@ impl PlayerRetainedDriver {
     fn lights_camera(
         &mut self,
         viewer: &mut RetainedHost,
-        candidate: &PresentationBase,
-        shows_objects: bool,
+        candidate: &SceneBase,
     ) -> Result<(), PlayError> {
         let _span = CpuProfile::span("lights_camera");
-        self.light(viewer)?;
-        self.camera(viewer, candidate.plan().camera_state, shows_objects)
+        self.light_and_camera(
+            viewer,
+            candidate.plan().camera_state,
+            self.tables.census().drawn,
+        )
     }
+}
+
+// Missing meshes can arrive independently of a change to the presentation.
+fn can_skip_tables(reused: bool, changes: &Changes, drawn: usize, listed: usize) -> bool {
+    reused && drawn == listed && changes.meshes.is_empty() && changes.textures.is_empty()
 }
 
 /// The scene counts the update's work counters report.

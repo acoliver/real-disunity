@@ -31,11 +31,7 @@ use crate::{ComponentDesc, ComponentHandle, MeshRenderer, ObjectHandle, World, W
 
 mod renderers;
 mod resources;
-mod revisions;
 mod shared;
-use revisions::Group;
-pub(super) use revisions::SnapshotRevisions;
-pub use revisions::{RevisionedSnapshot, SectionRevisions};
 pub use shared::SharedSection;
 #[cfg(test)]
 mod phase_tests;
@@ -170,6 +166,44 @@ pub struct GraphicsSnapshot {
     pub compute_buffers: SharedSection<BTreeMap<ComputeBufferId, WorldComputeBuffer>>,
 }
 
+/// An invalid renderer-set reference in a graphics snapshot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum RendererSetError {
+    #[error("work record {work} cannot refer to renderer set {set}")]
+    InvalidRecordSet { work: u32, set: u32 },
+    #[error("a renderer set names the renderer {0}, which the snapshot does not list")]
+    RendererOutOfRange(u32),
+}
+
+/// Checks renderer indices and record-set mappings in a graphics snapshot.
+///
+/// # Errors
+/// [`RendererSetError::RendererOutOfRange`] or [`RendererSetError::InvalidRecordSet`].
+pub fn check_renderer_sets(snapshot: &GraphicsSnapshot) -> Result<(), RendererSetError> {
+    let listed = snapshot.renderers.len();
+    let outside = snapshot
+        .renderer_sets
+        .iter()
+        .flatten()
+        .find(|&&index| !usize::try_from(index).is_ok_and(|at| at < listed));
+    if let Some(&index) = outside {
+        return Err(RendererSetError::RendererOutOfRange(index));
+    }
+    for (&work, &set) in &snapshot.record_sets {
+        let record = usize::try_from(work)
+            .ok()
+            .and_then(|at| snapshot.work.get(at));
+        if !matches!(
+            record,
+            Some(OffscreenWork::CameraRender { .. } | OffscreenWork::Cull { .. })
+        ) || !usize::try_from(set).is_ok_and(|at| at < snapshot.renderer_sets.len())
+        {
+            return Err(RendererSetError::InvalidRecordSet { work, set });
+        }
+    }
+    Ok(())
+}
+
 impl GraphicsSnapshot {
     /// The indices into `renderers` of the renderers the camera render or cull at `record` in
     /// `work` draws, or `None` when the world made no set for the record.
@@ -193,10 +227,6 @@ impl GraphicsSnapshot {
         let drain = world.graphics.phase_start();
         let frame = Frame::drain(world);
         world.graphics.phase_end(TakePhase::Drain, drain);
-        world
-            .graphics
-            .snapshot_revisions
-            .begin(&frame, world.staging.is_some());
         #[cfg(test)]
         world.graphics.snapshot_rebuilds.clear();
         let mut cache = if world.staging.is_none() {
@@ -204,9 +234,7 @@ impl GraphicsSnapshot {
         } else {
             RetainedSnapshot::default()
         };
-        let mut snapshot = cache.read(world, &frame).inspect_err(|_| {
-            world.graphics.snapshot_revisions.invalidate();
-        })?;
+        let mut snapshot = cache.read(world, &frame)?;
         if world.staging.is_none() {
             world.graphics.retained_snapshot = cache;
         }
@@ -225,7 +253,7 @@ impl GraphicsSnapshot {
                 snapshot, fresh,
                 "retained graphics snapshot differs from fresh"
             );
-            super::snapshot_wire::check_renderer_sets(&snapshot)
+            check_renderer_sets(&snapshot)
                 .expect("graphics snapshot names a renderer or record set it does not list");
         }
         world.graphics.phase_end(TakePhase::Total, total);
@@ -281,17 +309,9 @@ impl GraphicsSnapshot {
         world: &mut World,
         ids: impl IntoIterator<Item = MaterialId>,
     ) -> Result<Self, WorldError> {
-        Self::take_tracking_materials(world, ids, |_, _| {})
-    }
-
-    fn take_tracking_materials(
-        world: &mut World,
-        ids: impl IntoIterator<Item = MaterialId>,
-        added_material: impl FnMut(MaterialId, u64),
-    ) -> Result<Self, WorldError> {
         let mut snapshot = Self::take(world)?;
         let started = world.graphics.phase_start();
-        if snapshot.add_materials(world, ids, added_material) && snapshot.global.is_none() {
+        if snapshot.add_materials(world, ids) && snapshot.global.is_none() {
             snapshot.global = if world.staging.is_some() {
                 Some(world.global_shader_state().clone()).into()
             } else {
@@ -317,18 +337,13 @@ impl GraphicsSnapshot {
     /// material or shader is left out. When something is added to a snapshot of a frame with no
     /// work, the global state and the environment are the world's now.
     pub fn include_materials(&mut self, world: &World, ids: impl IntoIterator<Item = MaterialId>) {
-        if self.add_materials(world, ids, |_, _| {}) && self.global.is_none() {
+        if self.add_materials(world, ids) && self.global.is_none() {
             self.global = Some(world.global_shader_state().clone()).into();
             self.environment = world.live_environment().into();
         }
     }
 
-    fn add_materials(
-        &mut self,
-        world: &World,
-        ids: impl IntoIterator<Item = MaterialId>,
-        mut added_material: impl FnMut(MaterialId, u64),
-    ) -> bool {
+    fn add_materials(&mut self, world: &World, ids: impl IntoIterator<Item = MaterialId>) -> bool {
         let mut added = false;
         for id in ids {
             if self.materials.contains_key(&id) {
@@ -344,7 +359,6 @@ impl GraphicsSnapshot {
                     .make_mut()
                     .insert(material.shader, shader.clone());
             }
-            added_material(id, material.generation);
             self.materials.make_mut().insert(id, material.clone());
             added = true;
         }

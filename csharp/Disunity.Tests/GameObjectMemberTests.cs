@@ -129,7 +129,8 @@ internal static class GameObjectMemberTests
         child.SetActive(false);
         Ensure(grandchild.GetComponentsInParent<Base>().Length == 1, "an inactive ancestor's components are left out");
         Ensure(grandchild.GetComponentsInParent<Base>(true).Length == 2, "includeInactive brings them back");
-        Ensure(root.GetComponentsInChildren<Derived>().Length == 0 && root.GetComponentsInChildren<Derived>(true).Length == 1, "and an inactive descendant's too");
+        Ensure(root.GetComponentsInChildren<Derived>().Length == 0 && root.GetComponentsInChildren<Derived>(true).Length == 1,
+            "an inactive descendant is still skipped, and includeInactive brings it back");
     }
 
     private static void ComponentForwards()

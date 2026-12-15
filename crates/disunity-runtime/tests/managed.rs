@@ -160,6 +160,7 @@ fn explicit_bridge_exports_transforms_and_drains_for_one_hundred_cycles() {
     assert_a_canvas_renderer_over_a_render_texture_reaches_the_ui_draw_as_a_target(
         &mut host, &root,
     );
+    presentation_base::assert_ui_samples_the_drawn_render_target(&mut host, &root);
     assert_gpu_flush(&mut host, &root);
     assert_graphics_snapshot(&mut host, &root);
     host.run_slice(&fixture).unwrap();

@@ -1,7 +1,6 @@
 //! A command buffer's scissor rectangle and global depth bias: recorded in call order with the
 //! frame's other work, refused when a value is not finite or a size is negative, and carried by
-//! the wire.
-use worldrunner_world_simulation::graphics::snapshot_wire::{decode_work, encode_work};
+//! a typed take.
 use worldrunner_world_simulation::graphics::{GraphicsError, OffscreenWork};
 use worldrunner_world_simulation::{World, WorldError, WorldSettings};
 
@@ -87,30 +86,4 @@ fn a_depth_bias_that_is_not_finite_is_refused() {
         }
     }
     assert!(world.offscreen_work().is_empty());
-}
-
-#[test]
-fn the_wire_carries_the_scissor_and_the_bias_under_tags_twenty_to_twenty_two() {
-    let enable = OffscreenWork::EnableScissor {
-        rect: [-1.5, 2.0, 640.0, 0.25],
-    };
-    let bytes = encode_work(&enable).unwrap();
-    assert_eq!(bytes[0], 20);
-    assert_eq!(bytes.len(), 1 + 4 * 4);
-    assert_eq!(decode_work(&bytes).unwrap(), enable);
-    assert!(decode_work(&bytes[..bytes.len() - 1]).is_err());
-
-    let bytes = encode_work(&OffscreenWork::DisableScissor).unwrap();
-    assert_eq!(bytes, vec![21]);
-    assert_eq!(decode_work(&bytes).unwrap(), OffscreenWork::DisableScissor);
-
-    let bias = OffscreenWork::SetDepthBias {
-        bias: -1.0,
-        slope_bias: 2.5,
-    };
-    let bytes = encode_work(&bias).unwrap();
-    assert_eq!(bytes[0], 22);
-    assert_eq!(bytes.len(), 1 + 2 * 4);
-    assert_eq!(decode_work(&bytes).unwrap(), bias);
-    assert!(decode_work(&bytes[..bytes.len() - 1]).is_err());
 }

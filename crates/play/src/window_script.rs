@@ -110,6 +110,7 @@ struct PendingDisplay {
 
 struct PendingCapture {
     frame: u64,
+    refused_from: Option<u64>,
     check: Option<CaptureCheck>,
     #[cfg(feature = "test-support")]
     display: Option<PendingDisplay>,
@@ -130,6 +131,8 @@ pub(crate) struct WindowScript {
     /// Requested captures not delivered yet, by request id, with the game frame they belong to.
     pending: BTreeMap<u64, PendingCapture>,
     captures: Vec<Capture>,
+    /// Game frames lost to refused settings, reported when the run finishes.
+    cancelled: BTreeSet<u64>,
     terminal_captures: Vec<CheckedCapture>,
     #[cfg(feature = "test-support")]
     display_evidence: Option<crate::DisplayCaptureEvidence>,
@@ -155,6 +158,7 @@ impl WindowScript {
             advanced: 0,
             pending: BTreeMap::new(),
             captures: Vec::new(),
+            cancelled: BTreeSet::new(),
             terminal_captures: Vec::new(),
             #[cfg(feature = "test-support")]
             display_evidence: None,
@@ -299,6 +303,7 @@ impl WindowScript {
             id,
             PendingCapture {
                 frame,
+                refused_from: None,
                 check,
                 #[cfg(feature = "test-support")]
                 display,
@@ -359,6 +364,14 @@ impl WindowScript {
         Ok(())
     }
 
+    // Only outstanding requests can belong to the discarded suffix. The capture event
+    // supplies the generation, including for earlier work that was already dispatched.
+    fn settings_refused(&mut self, first: u64) {
+        for request in self.pending.values_mut() {
+            request.refused_from.get_or_insert(first);
+        }
+    }
+
     /// Handles what the window reports: a key the game has reaches it, presented frames close the
     /// time of the game frame that made them, delivered captures are kept, and the window closes
     /// once the script has run.
@@ -397,21 +410,15 @@ impl WindowScript {
                     Some(InputAction::Key(..) | InputAction::Axis(..)) | None => {}
                 }
             }
+            RetainedEvent::SettingsRefused { generation, .. } => self.settings_refused(*generation),
             RetainedEvent::Presented { .. } => self.close_time(),
             RetainedEvent::Capture {
                 id,
                 generation,
                 outcome,
             } => {
-                self.delivered(
-                    *id,
-                    outcome,
-                    #[cfg(feature = "test-support")]
-                    *generation,
-                )
-                .map_err(|error| error.to_string())?;
-                #[cfg(not(feature = "test-support"))]
-                let _ = generation;
+                self.delivered(*id, outcome, *generation)
+                    .map_err(|error| error.to_string())?;
                 self.close_time();
             }
             _ => {}
@@ -438,7 +445,7 @@ impl WindowScript {
         &mut self,
         id: u64,
         outcome: &RetainedCaptureOutcome,
-        #[cfg(feature = "test-support")] generation: u64,
+        generation: u64,
     ) -> Result<(), PlayError> {
         let Some(frame) = self.pending.remove(&id) else {
             return Ok(());
@@ -447,6 +454,12 @@ impl WindowScript {
             self.asked = None;
         }
         let completed = matches!(outcome, RetainedCaptureOutcome::Completed { .. });
+        if matches!(outcome, RetainedCaptureOutcome::Cancelled)
+            && frame.refused_from.is_some_and(|first| generation >= first)
+        {
+            self.cancelled.insert(frame.frame);
+            return Ok(());
+        }
         #[cfg(feature = "test-support")]
         let checked = completed || frame.display.is_some();
         #[cfg(not(feature = "test-support"))]
@@ -538,14 +551,19 @@ impl WindowScript {
     /// The captures the run kept, once every file asked for has been written.
     ///
     /// # Errors
-    /// Fails naming each frame and file that no capture reached.
+    /// Names missing files and requested frames lost to refused settings.
     pub(crate) fn finish(&mut self) -> Result<Vec<Capture>, PlayError> {
-        if !self.unwritten.is_empty() {
-            let missing: Vec<String> = self
+        if !self.unwritten.is_empty() || !self.cancelled.is_empty() {
+            let mut missing: Vec<String> = self
                 .unwritten
                 .iter()
                 .map(|(frame, file)| format!("frame {frame} to {}", file.display()))
                 .collect();
+            for frame in &self.cancelled {
+                if !self.unwritten.iter().any(|(number, _)| number == frame) {
+                    missing.push(format!("frame {frame} cancelled after settings refusal"));
+                }
+            }
             return Err(PlayError::Invalid(format!(
                 "{} requested frames were not captured: {}",
                 missing.len(),

@@ -71,6 +71,22 @@ The normal configuration budget covers the allocation on startup and replacement
 With reflections disabled, the capability adds no storage.
 A stock blended placement without the capability returns `FrameError::MeshAlphaNotConfigured`.
 The retained host reads the capability from `SceneEffects::with_mesh_alpha`; changing it takes the settings rebuild path.
+
+## Retained settings admission
+
 `RetainedHost::apply` can refuse an invalid edit immediately, before changing CPU state or queuing GPU work.
 For a settings edit that `apply` accepts and queues, the renderer configuration validates the candidate before publishing its effects, shadow fitting state or scheduler.
-If configuration refuses the queued edit, the published generation stays unchanged and the windowless session runner shuts down. This applies to settings edits with or without mesh alpha.
+If the replacement peak exceeds the presentation budget, the viewer discards the refused settings and queued edits based on them.
+The last published generation remains drawable and supplies the base for the next edit.
+The session delivers `RetainedEvent::SettingsRefused` before any capture cancellations for the discarded edits.
+The viewer cancels the pending offscreen packet and its receipt. The next frame can offer another packet.
+The refused attempt advances neither the submitted frame count nor its statistics.
+Play reports the required peak and the limit that refused it, in bytes.
+For a derived budget, this limit can differ from the effective budget reported for the last successful frame.
+The same rule applies with or without mesh alpha.
+
+## Reusing the FXAA input
+
+For active FXAA followed by CAS and spatial upscaling, tone mapping writes texture A, FXAA reads A and writes B, CAS reads B and overwrites A, and the upscale reads A. Both targets use the render extent and `Rgba16Float`. No stage samples its own attachment. A later consumer of the original tone output would invalidate this reuse.
+
+The builder and admission check share `reuse_tone_for_cas`. The budget now charges two eight-byte texels per render pixel per slot. The previous budget charged an additional sixteen-byte upscale input even though CAS actually wrote eight bytes per pixel. The physical saving is one eight-byte texture per slot. An optional output-sized RCAS input remains separate. Slots share no scratch textures and rebuilding the chain reevaluates the condition.

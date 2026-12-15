@@ -22,15 +22,6 @@ pub(crate) type Prepare = unsafe extern "C" fn(
     *mut native::DisunityPresentation,
 ) -> native::DisunityResult;
 
-pub(crate) type PrepareFromBase = unsafe extern "C" fn(
-    u64,
-    *mut native::DisunityPrepareFromBase,
-    *mut native::DisunityPresentation,
-) -> native::DisunityResult;
-
-pub(crate) type PrepareProfileCall =
-    unsafe extern "C" fn(u64, *mut native::DisunityPrepareProfile) -> native::DisunityResult;
-
 pub(crate) type QuadRead =
     unsafe extern "C" fn(u64, u32, *mut native::DisunityQuad) -> native::DisunityResult;
 
@@ -82,17 +73,14 @@ impl DisunityHost {
         base: Option<&PresentationBase>,
     ) -> Result<PreparedPresentation, HostError> {
         let world = self.world.ok_or(HostError::NoWorld)?;
-        let (request, header) = self.request_from_base(world, viewport, glyph_floor, base)?;
+        let (native, header) = self.request_from_base(world, viewport, glyph_floor, base)?;
         Ok(PreparedPresentation {
             scope: base::ExportScope {
                 world,
                 viewport,
                 glyph_floor,
             },
-            native: base::NativePrepared {
-                status: request.status,
-                token: request.token,
-            },
+            native,
             header,
         })
     }
@@ -116,34 +104,33 @@ impl DisunityHost {
         Ok(exported)
     }
 
-    /// Asks the native image to prepare one frame against the caller's base and returns the
-    /// filled request and the new frame header.
+    /// Keep the submitted token alongside the reply when prepare retained the mesh rows.
     fn request_from_base(
         &self,
         world: u64,
         viewport: [u32; 2],
         glyph_floor: u64,
         base: Option<&PresentationBase>,
-    ) -> Result<
-        (
-            native::DisunityPrepareFromBase,
-            native::DisunityPresentation,
-        ),
-        HostError,
-    > {
-        let prepare: PrepareFromBase =
-            crate::ffi::presentation::disunity_presentation_prepare_from_base;
+    ) -> Result<(base::NativePrepared, native::DisunityPresentation), HostError> {
+        let submitted = base.map(PresentationBase::token);
         let mut request = native::DisunityPrepareFromBase {
             revision: base::BASE_REVISION,
             viewport_width: viewport[0],
             viewport_height: viewport[1],
             glyph_floor,
-            token: base.map_or(0, PresentationBase::token),
+            token: submitted.unwrap_or(0),
             status: 0,
         };
         let mut header = native::DisunityPresentation::default();
-        self.check(unsafe { prepare(world, &mut request, &mut header) })?;
-        Ok((request, header))
+        let mesh_reuse =
+            crate::ffi::presentation::prepare_with_mesh_reuse(world, &mut request, &mut header)
+                .map_err(|error| self.native_error(error))?;
+        let prepared = base::NativePrepared {
+            status: request.status,
+            token: request.token,
+            mesh_base: submitted.filter(|_| mesh_reuse),
+        };
+        Ok((prepared, header))
     }
 
     /// The one decode the legacy and from-base paths share: camera from the header, then every

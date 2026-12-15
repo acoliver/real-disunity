@@ -7,6 +7,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use worldrunner_render_gpu::flight::{CompletionTicket, FrameAdmission as Flight};
+
 thread_local! {
     static ACTIVE: RefCell<Option<Records>> = const { RefCell::new(None) };
 }
@@ -21,6 +23,7 @@ struct Records {
 }
 
 struct Updates {
+    budget_flight: Option<Flight>,
     emit: Box<dyn FnMut(UpdateSpans<'_>)>,
     start: Option<Instant>,
     previous: Option<Instant>,
@@ -86,6 +89,67 @@ impl CpuProfile {
         ACTIVE.with_borrow(Option::is_some)
     }
 
+    pub(crate) fn tracking_updates() -> bool {
+        ACTIVE.with_borrow(|active| {
+            active
+                .as_ref()
+                .is_some_and(|records| records.updates.is_some())
+        })
+    }
+
+    /// A held capture can run a viewer tick without starting a game update.
+    pub(crate) fn prior_submission(completed: Option<bool>) {
+        let advancing = ACTIVE.with_borrow(|active| {
+            active
+                .as_ref()
+                .and_then(|records| records.updates.as_ref())
+                .is_some_and(|updates| updates.gap.is_some())
+        });
+        if advancing {
+            let status = match completed {
+                None => "none_pending",
+                Some(true) => "completed_during_tick",
+                Some(false) => "still_pending",
+            };
+            Self::detail("prior_submission", || format!("prior_submission={status}"));
+        }
+    }
+
+    /// Observe tick entry separately from the first budget recovery during this tick.
+    pub fn with_tick<T>(flight: &Flight, tick: impl FnOnce() -> T) -> T {
+        if !Self::tracking_updates() {
+            return tick();
+        }
+        let prior = flight.oldest_incomplete();
+        ACTIVE.with_borrow_mut(|active| {
+            if let Some(updates) = active.as_mut().and_then(|records| records.updates.as_mut()) {
+                updates.budget_flight = Some(flight.clone());
+            }
+        });
+        let result = tick();
+        ACTIVE.with_borrow_mut(|active| {
+            if let Some(updates) = active.as_mut().and_then(|records| records.updates.as_mut()) {
+                updates.budget_flight = None;
+            }
+        });
+        Self::prior_submission(prior.map(|ticket| ticket.is_complete()));
+        result
+    }
+
+    /// Take the tick's one recovery sample. Even an empty queue consumes the sample,
+    /// so later builds and diagnostic probes cannot change its meaning.
+    pub fn budget_recovery() -> Option<BudgetRecovery> {
+        let flight = ACTIVE.with_borrow_mut(|active| {
+            let updates = active.as_mut()?.updates.as_mut()?;
+            updates.gap?;
+            updates.budget_flight.take()
+        })?;
+        Some(BudgetRecovery {
+            ticket: flight.oldest_incomplete(),
+            thread: PhantomData,
+        })
+    }
+
     /// Stream each completed update to `emit`. Its rows are reused on the next update.
     pub fn begin_updates(emit: impl FnMut(UpdateSpans<'_>) + 'static) -> Option<Self> {
         let profile = Self::begin()?;
@@ -93,6 +157,7 @@ impl CpuProfile {
             let records = active.as_mut().expect("owned CPU recorder");
             records.limit = 8192;
             records.updates = Some(Updates {
+                budget_flight: None,
                 emit: Box::new(emit),
                 start: None,
                 previous: None,
@@ -154,6 +219,19 @@ impl CpuProfile {
             });
             updates.previous = Some(now);
             records.clear_rows();
+        });
+    }
+
+    /// Abandon the active update without delivering it, clearing rows and gap.
+    /// Used when a settings update is refused and no frame was submitted.
+    pub(crate) fn abandon_update() {
+        ACTIVE.with_borrow_mut(|active| {
+            if let Some(records) = active.as_mut()
+                && let Some(updates) = &mut records.updates
+                && updates.gap.take().is_some()
+            {
+                records.clear_rows();
+            }
         });
     }
 
@@ -226,6 +304,26 @@ impl Records {
     }
 }
 
+/// Records the selected ticket on every recovery exit, including errors.
+#[must_use]
+pub struct BudgetRecovery {
+    ticket: Option<CompletionTicket>,
+    thread: PhantomData<Rc<()>>,
+}
+
+impl Drop for BudgetRecovery {
+    fn drop(&mut self) {
+        let status = match &self.ticket {
+            Some(ticket) if ticket.is_complete() => "completed_during_recovery",
+            Some(_) => "still_pending",
+            None => "none_pending",
+        };
+        CpuProfile::detail("budget_submission", || {
+            format!("budget_submission={status}")
+        });
+    }
+}
+
 /// Records the measured boundary on drop, including error exits.
 pub struct Span {
     stage: &'static str,
@@ -258,6 +356,32 @@ impl Drop for Span {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_advancing_ticks_report_their_own_prior_submission() {
+        assert!(!CpuProfile::tracking_updates());
+        let profile = CpuProfile::begin_updates(|update| {
+            let expected = match update.frame {
+                1 => "prior_submission=none_pending",
+                2 => "prior_submission=completed_during_tick",
+                3 => "prior_submission=still_pending",
+                _ => unreachable!(),
+            };
+            assert_eq!(update.rows.len(), 1);
+            assert_eq!(update.rows[0].detail.as_deref(), Some(expected));
+            assert_eq!(update.rows[0].duration, Duration::ZERO);
+        })
+        .unwrap();
+        CpuProfile::start_updates();
+        assert!(CpuProfile::tracking_updates());
+        for (frame, status) in [(1, None), (2, Some(true)), (3, Some(false))] {
+            CpuProfile::prior_submission(Some(false));
+            CpuProfile::start_update(frame);
+            CpuProfile::prior_submission(status);
+            CpuProfile::complete_update();
+        }
+        drop(profile);
+    }
 
     #[test]
     fn spans_are_opt_in_correlated_and_bounded() {

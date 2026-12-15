@@ -22,12 +22,19 @@ pub(super) struct ExportScope {
 pub struct PresentationBase {
     stamp: ExportStamp,
     plan: Arc<WorldRenderPlan>,
+    mesh_token: u64,
 }
 
 impl PresentationBase {
     /// The authoritative plan of this observation.
     pub fn plan(&self) -> &Arc<WorldRenderPlan> {
         &self.plan
+    }
+
+    /// Whether the caller can reuse the mesh views it accepted with `accepted`.
+    /// Read the current UI and check asset generations even when the rows are shared.
+    pub fn shares_mesh_views_with(&self, accepted: &PresentationBase) -> bool {
+        self.mesh_token == accepted.mesh_token && self.stamp.scope == accepted.stamp.scope
     }
 
     pub(super) fn token(&self) -> u64 {
@@ -45,6 +52,8 @@ struct ExportStamp {
 pub(super) struct NativePrepared {
     pub status: u32,
     pub token: u64,
+    /// The submitted token when the native prepare retained the mesh rows.
+    pub mesh_base: Option<u64>,
 }
 
 /// A frame the native image has prepared and the caller has not yet copied out: where it was
@@ -95,32 +104,28 @@ pub(super) fn finish_export(
         return reuse_base(base, stamp);
     }
     let tag = match prepared.status {
-        STATUS_CHANGED => {
-            reject_reused_token(
-                base.map(PresentationBase::token),
-                prepared.status,
-                prepared.token,
-            )?;
-            require_compatible_base(base, scope)?;
-            PresentationExport::Changed
-        }
-        STATUS_FULL => {
-            reject_reused_token(
-                base.map(PresentationBase::token),
-                prepared.status,
-                prepared.token,
-            )?;
-            PresentationExport::Full
-        }
+        STATUS_CHANGED => PresentationExport::Changed,
+        STATUS_FULL => PresentationExport::Full,
         other => {
             return Err(HostError::Managed(format!(
                 "native prepare-from-base returned unknown status {other}"
             )));
         }
     };
+    reject_reused_token(
+        base.map(PresentationBase::token),
+        prepared.status,
+        prepared.token,
+    )?;
+    let mesh_token = if prepared.status == STATUS_CHANGED {
+        changed_mesh_token(base, scope, prepared)?
+    } else {
+        prepared.token
+    };
     Ok(tag(PresentationBase {
         stamp,
         plan: Arc::new(read()?),
+        mesh_token,
     }))
 }
 
@@ -135,18 +140,28 @@ fn reject_reused_token(submitted: Option<u64>, status: u32, token: u64) -> Resul
     Ok(())
 }
 
-/// A Changed reply only has meaning against a retained observation at the exact requested
-/// scope that carries the token the caller submitted.
-fn require_compatible_base(
+/// A UI rebuild advances the observation token but retains the last mesh extraction.
+/// Check the submitted token again because prepare and read can be separate calls.
+fn changed_mesh_token(
     base: Option<&PresentationBase>,
     scope: ExportScope,
-) -> Result<(), HostError> {
-    if !base.is_some_and(|base| base.stamp.scope == scope) {
-        return Err(HostError::Managed(
-            "native prepare-from-base returned Changed without a compatible retained base".into(),
-        ));
+    prepared: NativePrepared,
+) -> Result<u64, HostError> {
+    let base = base
+        .filter(|base| base.stamp.scope == scope)
+        .ok_or_else(|| {
+            HostError::Managed(
+                "native prepare-from-base returned Changed without a compatible retained base"
+                    .into(),
+            )
+        })?;
+    match prepared.mesh_base {
+        None => Ok(prepared.token),
+        Some(token) if token == base.token() => Ok(base.mesh_token),
+        Some(_) => Err(HostError::Managed(
+            "mesh views were prepared against a different base".into(),
+        )),
     }
-    Ok(())
 }
 
 fn reuse_base(
@@ -159,5 +174,6 @@ fn reuse_base(
     Ok(PresentationExport::Same(PresentationBase {
         stamp,
         plan: Arc::clone(&base.plan),
+        mesh_token: base.mesh_token,
     }))
 }

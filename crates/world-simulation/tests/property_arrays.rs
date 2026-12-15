@@ -388,3 +388,84 @@ fn compute_bindings_merge_shader_wide_and_kernel_arrays() {
         Some(matrices(3))
     );
 }
+
+#[test]
+fn a_take_keeps_array_order_and_float_bits_across_shader_property_sources() {
+    let mut world = world();
+    let mut odd = matrices(2);
+    odd[0][0] = -0.0;
+    odd[0][5] = f32::from_bits(1);
+    odd[0][15] = f32::MAX;
+    let value = PropertyValue::MatrixArray("_Matrices".into(), odd.clone());
+    let points = vec![[-0.0, f32::MIN_POSITIVE, 1.0 / 3.0, -3.0e30]];
+    let vector = PropertyValue::VectorArray("_Points".into(), points.clone());
+    let material = shader_material(&mut world);
+    let shader = world
+        .create_compute_shader(WorldComputeShader {
+            name: "ArrayOrder".into(),
+            source: ShaderSource {
+                file: "synthetic.assets".into(),
+                path_id: 1,
+            },
+            kernels: vec![ComputeKernel {
+                name: "Main".into(),
+                thread_group_size: None,
+            }],
+            generation: 0,
+        })
+        .unwrap();
+    let mut block = ShaderProperties::default();
+    for property in [value, vector] {
+        block.set(property.clone()).unwrap();
+        world.set_global_property(property.clone()).unwrap();
+        world
+            .edit_material(material, MaterialEdit::Property(property.clone()))
+            .unwrap();
+        world
+            .set_compute_property(shader, Some(0), property)
+            .unwrap();
+    }
+    GraphicsSnapshot::take(&mut world).unwrap();
+    world
+        .record_offscreen(OffscreenWork::DrawMesh {
+            mesh: 5,
+            matrix: glam::Mat4::IDENTITY.to_cols_array(),
+            material,
+            submesh: 0,
+            pass: -1,
+            block: Some(Box::new(block)),
+            instances: 1,
+        })
+        .unwrap();
+    world.dispatch_compute(shader, 0, [1, 1, 1]).unwrap();
+    let taken = GraphicsSnapshot::take(&mut world).unwrap();
+    let OffscreenWork::Dispatch { bindings, .. } = &taken.work[1] else {
+        panic!("expected a dispatch after the mesh draw");
+    };
+    let OffscreenWork::DrawMesh {
+        block: Some(block), ..
+    } = &taken.work[0]
+    else {
+        panic!("expected a mesh draw with a property block");
+    };
+    for properties in [
+        &taken.global.as_ref().unwrap().properties,
+        &taken.materials[&material].properties,
+        &bindings.properties,
+        block.as_ref(),
+    ] {
+        let held = properties.matrix_array("_Matrices").unwrap();
+        assert_eq!(held.len(), odd.len());
+        for (found, expected) in held.iter().zip(&odd) {
+            assert_eq!(found.map(f32::to_bits), expected.map(f32::to_bits));
+        }
+        assert_eq!(
+            held[1][4].to_bits(),
+            3.0_f32.to_bits(),
+            "column one, row zero"
+        );
+        let vectors = properties.vector_array("_Points").unwrap();
+        assert_eq!(vectors.len(), points.len());
+        assert_eq!(vectors[0].map(f32::to_bits), points[0].map(f32::to_bits));
+    }
+}

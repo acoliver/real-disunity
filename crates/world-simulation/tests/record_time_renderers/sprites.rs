@@ -230,9 +230,9 @@ fn assert_view(
 }
 
 #[test]
-fn a_captured_sprite_and_its_slot_texture_cross_the_wire() {
+fn a_captured_sprite_and_its_slot_texture_are_in_the_typed_take() {
     let mut scene = scene();
-    let shader = shader(&mut scene.world, "SpriteWire");
+    let shader = shader(&mut scene.world, "CapturedSprite");
     let material = material(&mut scene.world, shader);
     let (_, handle) = add(
         &mut scene.world,
@@ -245,23 +245,17 @@ fn a_captured_sprite_and_its_slot_texture_cross_the_wire() {
     );
     cull(&mut scene, 1, 1 << 2);
     let frame = snapshot(&mut scene.world);
-    let packet = encode(&frame).unwrap();
-    let decoded = decode(&packet).unwrap();
-    assert_eq!(decoded, frame);
-    assert_eq!(decoded.record_renderers(0), Some([0].as_slice()));
-    let RendererMesh::Generated { component, .. } = decoded.renderers[0].mesh else {
+    assert_eq!(frame.record_renderers(0), Some([0].as_slice()));
+    let RendererMesh::Generated { component, .. } = frame.renderers[0].mesh else {
         panic!("sprite lost its mesh")
     };
     assert_eq!(component, handle);
-    assert_eq!(decoded.renderers[0].materials, [Some(material)]);
+    assert_eq!(frame.renderers[0].materials, [Some(material)]);
     assert_eq!(
-        decoded.renderers[0].slot_blocks[&0].textures[0].1,
+        frame.renderers[0].slot_blocks[&0].textures[0].1,
         TextureSlot {
             texture: TextureRef::Asset(71),
             ..TextureSlot::default()
         }
     );
-    let mut previous = packet;
-    previous[4..8].copy_from_slice(&26_u32.to_le_bytes());
-    assert_eq!(decode(&previous), Err(WireError::UnknownVersion(26)));
 }

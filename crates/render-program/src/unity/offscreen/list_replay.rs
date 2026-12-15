@@ -6,6 +6,7 @@
 //! Planning a list stays the one path that makes an entry. A list that is not replayed is planned
 //! from its inputs, and a build that may replay keeps what planning it left for the next.
 
+use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::ops::Range;
 use std::sync::Arc;
@@ -15,11 +16,12 @@ use worldrunner_render_post::contracts::{AllocationKey, TypedOperation};
 
 use crate::stats::Counters;
 
+use super::build_metrics::{BuildKind, BuildOffer, ReplayMetrics};
 use super::counts::DrawCounts;
 use super::error::OffscreenError;
-use super::frame::{Instances, OffscreenFrame, Record};
+use super::frame::{OffscreenFrame, Record};
 use super::list_effects::{Closed, Effects};
-use super::list_stamp::{Env, Interned, ListStamp};
+use super::list_stamp::{Env, Interned, ListStamp, StampMismatch};
 use super::list_steps;
 use super::plan::{ProgramEntry, Services};
 use super::steps::{Globals, Step};
@@ -57,6 +59,7 @@ pub(super) struct ListEntry {
 #[derive(Default)]
 pub(super) struct ListBook {
     lease: Option<FrameLease>,
+    publisher: Option<BuildKind>,
     slots: Vec<Option<ListEntry>>,
 }
 
@@ -66,7 +69,7 @@ impl ListBook {
         if !self.lease.as_ref().is_some_and(|old| old.same_owner(lease)) {
             *self = Self {
                 lease: Some(lease.clone()),
-                slots: Vec::new(),
+                ..Self::default()
             };
         }
     }
@@ -80,9 +83,11 @@ impl ListBook {
     pub(super) fn publish(
         &mut self,
         build: ListBuild,
+        (offer, counters): (BuildOffer<'_>, &Counters),
         (operations, uploads): (&[TypedOperation], usize),
         (constants, records): (&[AllocationKey], usize),
     ) {
+        build.count(counters, offer.replay);
         if !build.mode.retains_lists() {
             return;
         }
@@ -112,6 +117,7 @@ impl ListBook {
             });
         }
         self.slots = next;
+        self.publisher = Some(offer.kind);
     }
 }
 
@@ -132,17 +138,19 @@ pub(super) struct ListBuild {
     replayed_draws: usize,
     /// The lists planned from their inputs.
     built: usize,
+    misses: Option<ReplayMetrics>,
     captured: Vec<Kept>,
 }
 
 impl ListBuild {
-    pub(super) fn new(mode: ListMode) -> Self {
+    pub(super) fn new(mode: ListMode, measured: bool) -> Self {
         Self {
             mode,
             interned: Interned::default(),
             replayed: Vec::new(),
             replayed_draws: 0,
             built: 0,
+            misses: measured.then(ReplayMetrics::default),
             captured: Vec::new(),
         }
     }
@@ -153,13 +161,47 @@ impl ListBuild {
     }
 
     /// Counts what the finished build replayed and planned, excluding diagnostic checks.
-    pub(super) fn count(&self, counters: &Counters) {
+    pub(super) fn count(&self, counters: &Counters, measured: Option<&Cell<ReplayMetrics>>) {
         if self.mode == ListMode::Check {
             return;
         }
         counters.lists_built(self.built);
         counters.lists_replayed(self.replayed.len(), self.replayed_draws);
+        if let (Some(measured), Some(mut counts)) = (measured, self.misses) {
+            counts.eligible = self.built + self.replayed.len() - counts.disabled;
+            measured.set(counts);
+        }
     }
+
+    fn miss(&mut self, why: ReplayMiss) {
+        let Some(counts) = &mut self.misses else {
+            return;
+        };
+        let field = match why {
+            ReplayMiss::Disabled => &mut counts.disabled,
+            ReplayMiss::Missing(None) => &mut counts.missing_none,
+            ReplayMiss::Missing(Some(BuildKind::Ordinary)) => &mut counts.missing_ordinary,
+            ReplayMiss::Missing(Some(BuildKind::Sync)) => &mut counts.missing_sync,
+            ReplayMiss::Effects => &mut counts.effects,
+            ReplayMiss::Stamp(why) => match why {
+                StampMismatch::List => &mut counts.stamp_list,
+                StampMismatch::Globals => &mut counts.stamp_globals,
+                StampMismatch::StateNames => &mut counts.stamp_state_names,
+                StampMismatch::Record => &mut counts.stamp_record,
+                StampMismatch::Draws => &mut counts.stamp_draws,
+                StampMismatch::World => &mut counts.stamp_world,
+            },
+        };
+        *field += 1;
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ReplayMiss {
+    Disabled,
+    Missing(Option<BuildKind>),
+    Stamp(StampMismatch),
+    Effects,
 }
 
 /// A list replayed: the operation the build before finished, and the constants buffers its bind
@@ -224,23 +266,16 @@ pub(super) fn replay(
     (index, record): (usize, &Record),
     globals: Globals<'_>,
 ) -> Option<Step> {
-    if svc.lists.mode != ListMode::Replay {
+    if !matches!(record, Record::Draws(_)) {
         return None;
     }
-    let entry = svc.list_book?.entry(index)?;
-    let env = Env {
-        frame,
-        textures: svc.textures,
-        meshes: svc.meshes,
-        programs: &*svc.programs,
-        state_names: svc.selection_inputs.state_names().len(),
+    let entry = match replay_entry(svc, frame, (index, record), globals) {
+        Ok(entry) => entry,
+        Err(why) => {
+            svc.lists.miss(why);
+            return None;
+        }
     };
-    let same = entry
-        .stamp
-        .matches(&env, &mut svc.lists.interned, (record, globals.source));
-    if !same || !entry.effects.apply(svc) {
-        return None;
-    }
     svc.lists.replayed.push(index);
     svc.lists.replayed_draws += entry.draws;
     Some(Step::Replay(Box::new(Replayed {
@@ -248,6 +283,36 @@ pub(super) fn replay(
         draws: entry.draws,
         constants: entry.constants.clone(),
     })))
+}
+
+fn replay_entry<'a>(
+    svc: &mut Services<'a>,
+    frame: &OffscreenFrame,
+    (index, record): (usize, &Record),
+    globals: Globals<'_>,
+) -> Result<&'a ListEntry, ReplayMiss> {
+    if svc.lists.mode != ListMode::Replay {
+        return Err(ReplayMiss::Disabled);
+    }
+    let book = svc.list_book.ok_or(ReplayMiss::Missing(None))?;
+    let entry = book
+        .entry(index)
+        .ok_or(ReplayMiss::Missing(book.publisher))?;
+    let env = Env {
+        frame,
+        textures: svc.textures,
+        meshes: svc.meshes,
+        programs: &*svc.programs,
+        state_names: svc.selection_inputs.state_names().len(),
+    };
+    entry
+        .stamp
+        .validate(&env, &mut svc.lists.interned, (record, globals.source))
+        .map_err(ReplayMiss::Stamp)?;
+    if !entry.effects.apply(svc) {
+        return Err(ReplayMiss::Effects);
+    }
+    Ok(entry)
 }
 
 /// Plans the list `record` holds, and keeps what planning it left when the build keeps lists.
@@ -262,11 +327,7 @@ pub(super) fn build(
         return Err(OffscreenError::Unknown("a draw list".to_owned()));
     };
     svc.lists.built += 1;
-    let dots = list
-        .draws
-        .iter()
-        .any(|item| matches!(item.instances, Instances::Dots(_)));
-    if !svc.lists.mode.retains_lists() || dots {
+    if !svc.lists.mode.retains_lists() {
         return list_steps::list_step(svc, frame, index, globals, list);
     }
     let scope = Scope::open(svc);
@@ -338,7 +399,7 @@ mod tests {
     use super::{Counters, ListBuild, ListMode};
 
     fn lists(mode: ListMode, built: usize, replayed_draws: &[usize]) -> ListBuild {
-        let mut tally = ListBuild::new(mode);
+        let mut tally = ListBuild::new(mode, false);
         tally.built = built;
         tally.replayed.extend(0..replayed_draws.len());
         tally.replayed_draws = replayed_draws.iter().sum();
@@ -357,17 +418,17 @@ mod tests {
     #[test]
     fn successful_checks_do_not_count_toward_recovery_build() {
         let counters = Counters::default();
-        lists(ListMode::Replay, 5, &[3, 4]).count(&counters);
+        lists(ListMode::Replay, 5, &[3, 4]).count(&counters, None);
         let before = totals(&counters);
 
-        lists(ListMode::Check, 2, &[]).count(&counters);
+        lists(ListMode::Check, 2, &[]).count(&counters, None);
         let after_one = totals(&counters);
-        lists(ListMode::Check, 4, &[]).count(&counters);
+        lists(ListMode::Check, 4, &[]).count(&counters, None);
         let after_two = totals(&counters);
 
-        lists(ListMode::Replay, 3, &[5]).count(&counters);
+        lists(ListMode::Replay, 3, &[5]).count(&counters, None);
         let recovered = totals(&counters);
-        lists(ListMode::Off, 2, &[]).count(&counters);
+        lists(ListMode::Off, 2, &[]).count(&counters, None);
         let nonretained = totals(&counters);
 
         assert_eq!(
@@ -379,10 +440,41 @@ mod tests {
     #[test]
     fn successful_capture_retry_counts_rebuilt_lists() {
         let counters = Counters::default();
-        lists(ListMode::Replay, 3, &[2]).count(&counters);
+        lists(ListMode::Replay, 3, &[2]).count(&counters, None);
 
         // A stale attempt never reaches the tally. The successful retry rebuilds every list.
-        lists(ListMode::Capture, 4, &[]).count(&counters);
+        lists(ListMode::Capture, 4, &[]).count(&counters, None);
         assert_eq!(totals(&counters), (7, 1, 2));
+    }
+}
+
+#[cfg(test)]
+mod replay_metrics_test {
+    use std::cell::Cell;
+
+    use super::{Counters, ListBuild, ListMode, ReplayMetrics, ReplayMiss};
+
+    #[test]
+    fn replay_metrics_capture_retry_counts_only_final_disabled_lists() {
+        let counters = Counters::default();
+        let measured = Cell::default();
+        let mut stale = ListBuild::new(ListMode::Replay, true);
+        stale.replayed.push(0);
+        stale.miss(ReplayMiss::Effects);
+        // A stale attempt is discarded without counting; its capture retry starts a fresh tally.
+        let mut retry = ListBuild::new(ListMode::Capture, true);
+        retry.built = 2;
+        retry.miss(ReplayMiss::Disabled);
+        retry.miss(ReplayMiss::Disabled);
+        retry.count(&counters, Some(&measured));
+        let totals = counters.snapshot();
+        assert_eq!((totals.lists_built, totals.lists_replayed), (2, 0));
+        assert_eq!(
+            measured.get(),
+            ReplayMetrics {
+                disabled: 2,
+                ..Default::default()
+            }
+        );
     }
 }

@@ -189,7 +189,7 @@ pub struct PlayerMeshes {
     /// copied again.
     seen: BTreeMap<u64, u64>,
     reported: std::collections::BTreeSet<u64>,
-    /// The meshes converted again since [`PlayerMeshes::take_changed`] last ran.
+    /// The meshes converted or evicted since [`PlayerMeshes::take_changed`] last ran.
     changed: std::collections::BTreeSet<u64>,
     frames: u64,
 }
@@ -222,7 +222,7 @@ impl PlayerMeshes {
     fn take(&mut self, identity: u64, stored: &PlayerMesh) {
         self.seen.insert(identity, stored.generation);
         if stored.indices.is_empty() {
-            self.converted.remove(&identity);
+            self.evict(identity);
             return;
         }
         match player_scene_mesh(stored) {
@@ -231,7 +231,7 @@ impl PlayerMeshes {
                 self.changed.insert(identity);
             }
             Err(error) => {
-                self.converted.remove(&identity);
+                self.evict(identity);
                 if self.reported.insert(identity) {
                     eprintln!("mesh {identity}: {error}; its renderers are left out");
                 }
@@ -239,7 +239,13 @@ impl PlayerMeshes {
         }
     }
 
-    /// The meshes converted new or again since the last call.
+    fn evict(&mut self, identity: u64) {
+        if self.converted.remove(&identity).is_some() {
+            self.changed.insert(identity);
+        }
+    }
+
+    /// Meshes converted or no longer drawable since the last call.
     pub fn take_changed(&mut self) -> std::collections::BTreeSet<u64> {
         std::mem::take(&mut self.changed)
     }

@@ -115,7 +115,8 @@ The `managed` target builds the shared libraries and the console with warnings a
 It starts `dotnet Disunity.Tests.dll <library>` with the built native library's absolute path.
 That process checks all managed import signatures, ABI layouts and the native ABI revision, and executes `LifecycleTests.Run` against the shared library.
 It then launches the isolated Rust test host, which runs the full console catalog once in its registered order.
-The live graphics assertions observe the host's typed Rust state through synchronous test callbacks.
+Live graphics tests record work through managed APIs.
+Snapshot checkpoints load and unload their worlds through `DisunityHost` and assert the typed work, global state and resource contents returned by `DisunityHost::graphics_snapshot`.
 The full catalog does not consult `DISUNITY_MANAGED_TEST`.
 
 From the workspace root, the standalone commands are:
@@ -135,9 +136,9 @@ The console requires a completion line from that test; Cargo exiting successfull
 
 Other single-test invocations keep their existing argument positions and run directly under `dotnet`.
 `object-liveness`, `shadow-casters`, `camera-registry`, and `render-object-roster` take the library first; `player-scene-sprites` takes it second.
-`graphics-snapshot-sections`, `compression-reads`, and `screen-identity` need no library.
-`object-liveness`, `shadow-casters`, and `graphics-snapshot-sections` return before ABI preflight.
-Without the child's explicit selector invocation, the `managed_console` Cargo target checks the synthetic wire fixtures and readback error handling; it does not rerun the full catalog.
+`compression-reads` and `screen-identity` need no library.
+`object-liveness` and `shadow-casters` return before ABI preflight.
+Without the child's explicit selector invocation, the `managed_console` Cargo target checks readback error handling; it does not rerun the full catalog.
 
 The managed console discovers `[ManagedTest]` methods in its own assembly.
 Add `[ManagedTest("unique-name", Library = LibraryUse.Before, InFullRun = true, Order = n)]` to a static test method and assign its full-run order.

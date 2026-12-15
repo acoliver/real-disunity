@@ -101,11 +101,12 @@ internal static unsafe class BatchRendererGroupDrawTests
 
     public static void Run()
     {
-        DisunityHost.LoadWorld();
+        GraphicsSnapshotFixture.LoadWorld();
         try
         {
             TwoCommandsGiveTwoBatchDrawsWithTheirVisibleIndexesAndTags();
             Console.WriteLine("PASS: a callback that emits two draw commands gives two batch draws with the visible indexes of each and the list's pass tags");
+            TypedSnapshotKeepsMixedWorkInOrder();
             LateKeywordsReachTheNativeBatchDraw();
             Console.WriteLine("PASS: material and global keywords enabled after BRG registration reach its native draw");
             ADrawRangeLayerReachesTheNativeRecord();
@@ -128,7 +129,7 @@ internal static unsafe class BatchRendererGroupDrawTests
         finally
         {
             ScriptableRenderContext.DiscardPending();
-            DisunityHost.UnloadWorld();
+            GraphicsSnapshotFixture.UnloadWorld();
         }
     }
 
@@ -185,6 +186,36 @@ internal static unsafe class BatchRendererGroupDrawTests
             new[] { group.Line(0, "5,1,2", "UniversalForward,SRPDefaultUnlit"), group.Line(0, "7", "UniversalForward,SRPDefaultUnlit") }, drawn,
             "one batch draw for each command, in the callback's order");
         Expect.Equal(1, group.Emitter.Calls, "the callback ran once, for the cull");
+    }
+
+    private static void TypedSnapshotKeepsMixedWorkInOrder()
+    {
+        using var group = new Group(2000);
+        group.Emitter.Runs = [(0, 1)];
+        group.Emitter.Visible = [7];
+        group.Emitter.Layer = 7;
+        group.Emitter.SplitMasks = [3];
+        group.Emitter.Flags = BatchDrawCommandFlags.HasMotion;
+        using var buffer = new CommandBuffer();
+        buffer.DrawProcedural(Matrix4x4.identity, group.Materials[0], 0, MeshTopology.Triangles, 3, 4);
+        Graphics.ExecuteCommandBuffer(buffer);
+        buffer.Clear();
+
+        var context = default(ScriptableRenderContext);
+        var parameters = CameraParameters();
+        var culling = context.Cull(ref parameters);
+        var list = DrawList(context, culling, FilteringSettings.defaultValue, "UniversalForward", "SRPDefaultUnlit");
+        buffer.DrawRendererList(list);
+        buffer.EnableShaderKeyword("TYPED_BATCH_MARKER");
+        buffer.DrawRendererList(list);
+        context.ExecuteCommandBuffer(buffer);
+        context.Submit();
+
+        GraphicsSnapshotFixture.Capture();
+        GraphicsSnapshotFixture.Check("interleaved-work", group.Mesh.RendererIdentity, group.Buffer.WorldLink.Id);
+        GraphicsSnapshotFixture.Capture();
+        GraphicsSnapshotFixture.Check("drained-work");
+        Shader.DisableKeyword("TYPED_BATCH_MARKER");
     }
 
     private static void LateKeywordsReachTheNativeBatchDraw()

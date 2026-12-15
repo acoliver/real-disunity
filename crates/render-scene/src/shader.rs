@@ -109,6 +109,8 @@ pub const FLAG_DIELECTRIC_SPECULAR: u32 = 64;
 pub const SPECULAR_SHIFT: u32 = 12;
 /// Bit marking a material whose direct diffuse lobe is Burley's (Godot `diffuse_burley`).
 pub const FLAG_BURLEY_DIFFUSE: u32 = 128;
+/// Bit marking a material whose direct diffuse lobe is Lambert's (Godot `diffuse_lambert`).
+pub const FLAG_LAMBERT_DIFFUSE: u32 = 256;
 
 /// Returns the fragment entry point a pipeline variant must bind.
 #[must_use]
@@ -206,6 +208,9 @@ mod lambert_lighting_tests;
 
 #[cfg(test)]
 mod burley_lighting_tests;
+
+#[cfg(test)]
+mod lambert_diffuse_lighting_tests;
 
 #[cfg(test)]
 mod impostor_uniformity_tests;

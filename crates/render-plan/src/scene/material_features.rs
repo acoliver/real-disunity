@@ -349,4 +349,9 @@ pub enum SceneSurfaceShading {
     /// `FD90 = 0.5 + 2 * roughness * (L.H)^2`, and carries no Fresnel weight. Specular,
     /// ambient, environment, emission and transmission are as in [`Self::Standard`].
     Burley,
+    /// Godot's default for a spatial shader that names no diffuse mode (`diffuse_lambert` with
+    /// specular): direct diffuse `albedo * (1 - metalness) / pi` with no Fresnel weight.
+    /// Specular, ambient, environment, screen-space reflection, emission and transmission are as
+    /// in [`Self::Standard`].
+    Lambert,
 }

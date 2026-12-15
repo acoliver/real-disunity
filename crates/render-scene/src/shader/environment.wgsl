@@ -134,6 +134,13 @@ fn scene_material_burley() -> bool {
     return (material.texture_flags & FLAG_BURLEY_DIFFUSE) != 0u;
 }
 
+// Whether this fragment's material uses Lambert's diffuse, Godot's default for a shader
+// that names no diffuse mode. Callers take a separate branch with the model as a constant,
+// so stock materials compile as before.
+fn scene_material_lambert() -> bool {
+    return (material.texture_flags & FLAG_LAMBERT_DIFFUSE) != 0u;
+}
+
 // Sun light transmitted through the surface from behind. `visibility` is the sun
 // visibility of the far side.
 fn scene_record_transmission(normal: vec3<f32>, albedo: vec3<f32>, record: SceneLightingRecord,
@@ -220,6 +227,11 @@ fn scene_finish_shading(input: VertexOutput, material_surface: SceneObjectMateri
         lighting = scene_surface_lighting_with_model(input.world_position, normal, albedo_sample.rgb,
             vec3<f32>(roughness, metalness, ambient_occlusion), scene_material_dielectric_f0(),
             SceneSurfaceVisibility(raw, raw, direct_sunlight_visibility(raw), 1.0), SCENE_DIFFUSE_BURLEY);
+    } else if scene_material_lambert() {
+        let raw = raw_sunlight_visibility(input.world_position, normal);
+        lighting = scene_surface_lighting_with_model(input.world_position, normal, albedo_sample.rgb,
+            vec3<f32>(roughness, metalness, ambient_occlusion), scene_material_dielectric_f0(),
+            SceneSurfaceVisibility(raw, raw, direct_sunlight_visibility(raw), 1.0), SCENE_DIFFUSE_LAMBERT);
     } else {
         lighting = scene_surface_lighting(
             input.world_position,
@@ -234,6 +246,8 @@ fn scene_finish_shading(input: VertexOutput, material_surface: SceneObjectMateri
         colour += scene_local_lambert_radiance(input.world_position, normal, albedo_sample.rgb, metalness, input.coverage_and_mask.y);
     } else if scene_material_burley() {
         colour += scene_local_radiance_for_material(input.world_position, normal, albedo_sample.rgb, vec2<f32>(roughness, metalness), scene_material_dielectric_f0(), SCENE_DIFFUSE_BURLEY, input.coverage_and_mask.y);
+    } else if scene_material_lambert() {
+        colour += scene_local_radiance_for_material(input.world_position, normal, albedo_sample.rgb, vec2<f32>(roughness, metalness), scene_material_dielectric_f0(), SCENE_DIFFUSE_LAMBERT, input.coverage_and_mask.y);
     } else {
         colour += scene_local_radiance_for_material(input.world_position, normal, albedo_sample.rgb, vec2<f32>(roughness, metalness), scene_material_dielectric_f0(), SCENE_DIFFUSE_STANDARD, input.coverage_and_mask.y);
     }

@@ -420,6 +420,41 @@ fn burley_shading_sets_only_the_burley_bit_and_owns_it() {
 }
 
 #[test]
+fn plain_lambert_shading_sets_only_the_lambert_bit_and_owns_it() {
+    use worldrunner_render_plan::SceneSurfaceShading;
+    let base = material(SceneAlphaMode::Opaque, false);
+    let stock = MaterialUniform::from_material(&base).to_bytes();
+    let lambert = base.with_surface_shading(SceneSurfaceShading::Lambert);
+    let bytes = MaterialUniform::from_material(&lambert).to_bytes();
+    let mut expected = stock;
+    expected[13] = stock[13] | 1;
+    assert_eq!(bytes, expected);
+    assert_eq!(
+        PipelineKey::from_material(&base),
+        PipelineKey::from_material(&lambert)
+    );
+
+    let mut uniform = MaterialUniform::from_material(&base);
+    uniform.texture_flags = shader::FLAG_SELF_ILLUMINATION | shader::FLAG_LAMBERT_DIFFUSE;
+    assert_eq!(&uniform.to_bytes()[12..16], &[8, 0, 0, 0]);
+    // Lambert composes with a material's own specular level.
+    let level = lambert.with_specular_micro(320_000).unwrap();
+    let flags = u32::from_le_bytes(
+        MaterialUniform::from_material(&level).to_bytes()[12..16]
+            .try_into()
+            .unwrap(),
+    );
+    assert_eq!(
+        flags,
+        u32::from(stock[12])
+            | (u32::from(stock[13]) << 8)
+            | shader::FLAG_LAMBERT_DIFFUSE
+            | shader::FLAG_DIELECTRIC_SPECULAR
+            | (320_000 << shader::SPECULAR_SHIFT)
+    );
+}
+
+#[test]
 fn lambert_shading_keeps_the_pipeline_key() {
     use worldrunner_render_plan::SceneSurfaceShading;
     for alpha_mode in [

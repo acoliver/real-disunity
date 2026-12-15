@@ -104,6 +104,10 @@ fn scene_card_finish_shading(input: VertexOutput, surface: SceneShadingSurface, 
         lighting = scene_surface_lighting_with_model(input.world_position, normal, albedo_sample.rgb,
             vec3<f32>(roughness, metalness, ambient_occlusion), scene_material_dielectric_f0(),
             SceneSurfaceVisibility(raw, raw, direct_sunlight_visibility(raw), 1.0), SCENE_DIFFUSE_BURLEY);
+    } else if scene_material_lambert() {
+        lighting = scene_surface_lighting_with_model(input.world_position, normal, albedo_sample.rgb,
+            vec3<f32>(roughness, metalness, ambient_occlusion), scene_material_dielectric_f0(),
+            SceneSurfaceVisibility(raw, raw, direct_sunlight_visibility(raw), 1.0), SCENE_DIFFUSE_LAMBERT);
     } else {
         lighting = scene_surface_lighting_with_visibility(
             input.world_position,
@@ -119,6 +123,8 @@ fn scene_card_finish_shading(input: VertexOutput, surface: SceneShadingSurface, 
         colour += scene_local_lambert_radiance(input.world_position, normal, albedo_sample.rgb, metalness, input.coverage_and_mask.y);
     } else if scene_material_burley() {
         colour += scene_local_radiance_for_material(input.world_position, normal, albedo_sample.rgb, vec2<f32>(roughness, metalness), scene_material_dielectric_f0(), SCENE_DIFFUSE_BURLEY, input.coverage_and_mask.y);
+    } else if scene_material_lambert() {
+        colour += scene_local_radiance_for_material(input.world_position, normal, albedo_sample.rgb, vec2<f32>(roughness, metalness), scene_material_dielectric_f0(), SCENE_DIFFUSE_LAMBERT, input.coverage_and_mask.y);
     } else {
         colour += scene_local_radiance_for_material(input.world_position, normal, albedo_sample.rgb, vec2<f32>(roughness, metalness), scene_material_dielectric_f0(), SCENE_DIFFUSE_STANDARD, input.coverage_and_mask.y);
     }

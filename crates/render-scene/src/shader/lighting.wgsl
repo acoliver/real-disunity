@@ -269,6 +269,7 @@ fn scene_specular_brdf(dots: vec4<f32>, roughness: f32, fresnel: vec3<f32>) -> v
 // Diffuse models a material can select; the uniform carries the choice as a flag.
 const SCENE_DIFFUSE_STANDARD: u32 = 0u;
 const SCENE_DIFFUSE_BURLEY: u32 = 1u;
+const SCENE_DIFFUSE_LAMBERT: u32 = 2u;
 
 // Godot diffuse_burley, its default: Burley's (Disney) diffuse with no Fresnel weight.
 // `terms` is (N.V, N.L, L.H, perceptual roughness), clamped as Godot clamps them.
@@ -283,6 +284,7 @@ fn scene_burley_brdf(diffuse_colour: vec3<f32>, terms: vec4<f32>) -> vec3<f32> {
 // The direct diffuse lobe of a material's diffuse model.
 fn scene_direct_diffuse(diffuse_colour: vec3<f32>, fresnel: vec3<f32>, model: u32, terms: vec4<f32>) -> vec3<f32> {
     if model == SCENE_DIFFUSE_BURLEY { return scene_burley_brdf(diffuse_colour, terms); }
+    if model == SCENE_DIFFUSE_LAMBERT { return scene_lambert_brdf(diffuse_colour); }
     return scene_direct_diffuse_brdf(diffuse_colour, fresnel);
 }
 

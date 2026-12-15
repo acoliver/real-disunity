@@ -698,6 +698,11 @@ Separately allocated lists compare the ordered draws and their property values b
 When replay is stale, only the successful retry contributes to these list counters.
 Diagnostic `check` and `check_measured` calls leave all three totals unchanged.
 
+A replay lookup uses the record index in the last build that published retained lists for this arena.
+A successful synchronous segment can replace the entries left by an ordinary frame, even when the segment keeps no lists.
+A missing entry alone does not establish that the previous build discarded a reusable list.
+If the slot exists, the first input mismatch ends the comparison. Only a matching stamp reaches the check that applies the retained effects.
+
 Retained draw selection compares interned keyword sets; each material's keywords are combined with an active global keyword layer once per build.
 Each immutable property layer is prepared once per build for fixed-function state and resource bindings.
 Unchanged input generations skip per-binding validation; a changed generation checks the effective reads so that shadowed and unused changes preserve the selection.

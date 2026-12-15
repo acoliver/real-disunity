@@ -19,6 +19,25 @@ pub struct PresentationFrame {
     pub render_shadows: Option<bool>,
 }
 
+/// Work performed while refreshing canvas partitions in a profiled extraction.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UiRefreshCounts {
+    /// Distinct objects per successful patch. A failed patch contributes no objects.
+    pub leaf_patches: u64,
+    /// Whole partition refreshes, including fallbacks.
+    pub whole_refreshes: u64,
+    /// Whole refreshes caused by failed patches.
+    pub fallbacks: u64,
+}
+
+impl std::ops::AddAssign for UiRefreshCounts {
+    fn add_assign(&mut self, other: Self) {
+        self.leaf_patches += other.leaf_patches;
+        self.whole_refreshes += other.whole_refreshes;
+        self.fallbacks += other.fallbacks;
+    }
+}
+
 /// Where [`extract_frame_timed`] spent its time, part by part.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FrameTimings {
@@ -30,6 +49,8 @@ pub struct FrameTimings {
     pub ui_sync: Duration,
     /// The partition refresh inside `ui`.
     pub ui_refresh: Duration,
+    /// Work counted inside `ui_refresh`.
+    pub ui_counts: UiRefreshCounts,
     /// The assemble inside `ui`.
     pub ui_assemble: Duration,
     /// The mesh objects.
@@ -145,6 +166,7 @@ fn prepare_ui(
     if let (Some(timings), Some(phases)) = (timings, phases) {
         timings.ui_sync += phases.sync;
         timings.ui_refresh += phases.refresh;
+        timings.ui_counts += phases.counts;
         timings.ui_assemble += phases.assemble;
     }
     Ok(ui)

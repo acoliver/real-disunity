@@ -449,14 +449,14 @@ impl StageFactory for OverflowReadback {
         targets: &FrameTargets,
         _: &Resources,
     ) -> Result<StageSet, PostError> {
-        Ok(self.0.build(
+        self.0.build(
             device,
             targets,
             0,
             wgpu::TextureFormat::Rgba8UnormSrgb,
-            self.1,
-            self.2,
-        ))
+            (self.1, self.2),
+            None,
+        )
     }
 }
 

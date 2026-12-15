@@ -90,6 +90,15 @@ Each offscreen build can append a group of counters to `[upd]`, including builds
 For a complete update, sum `lists_replayed` and `lists_built` across all groups on that line. `[drain-phase]` repeats the drain details.
 These counters count `Draws` records, including lowered mesh draws. Diagnostic checks during recovery add no lists. The successful rebuild contributes its lists even though `offscreen_offer_plan` and `offscreen_offer_finish` cover only the initial attempt. Use `build` for the time including recovery.
 
+`replay_sync` identifies the current build: 0 for an ordinary frame, 1 for a synchronous segment. Check each group before summing:
+
+- `replay_eligible + replay_disabled = lists_replayed + lists_built`. Eligible lists attempted a lookup, including misses.
+- `lists_built` equals `replay_disabled` plus all `replay_missing_*`, `replay_stamp_*` and `replay_effects` counts.
+
+`replay_missing_none`, `replay_missing_ordinary` and `replay_missing_sync` count missing record indices by the last build that published retained lists in this arena.
+A missing entry after a synchronous build alone cannot establish that the preceding frame had a reusable entry there.
+For a present entry, only the first differing stamp input counts. `replay_effects` counts matching stamps whose effects could not be applied.
+
 For a windowed retained update, `prior_submission` follows the oldest incomplete frame ticket at tick entry.
 Its values are `none_pending`, `completed_during_tick` and `still_pending`.
 On the first offscreen build that enters `OverBudget` recovery during that tick,
@@ -104,6 +113,8 @@ Ordered graphics building, submission, and CPU result application count toward `
 `driver_step` counts retained driver setup, diagnostics, and capture bookkeeping toward `scene`.
 `other` is the time outside the named spans, including the unmeasured part of `gap`.
 The parts of the scene step, `presentation_export`, `scene_fetch`, `ui_prepare`, `scene_tables`, `ui_update` and `lights_camera`, nest inside `play_scene` and report their exclusive wall time in the scene phase. `play_scene` keeps only the time outside them and outside `snapshot` and `adapt`.
+
+For the UI work inside `extract_ui_refresh`, `[upd]` reports `ui_leaf_patches` in objects and `ui_whole_refreshes` in partitions. `ui_fallbacks` counts the subset of whole refreshes that followed a failed patch. See the [prepare profile](../disunity-ffi/abi/prepare-profile.md) for the counting rules.
 
 `[advance-phase]` partitions the host advance into scheduler, dispatch, callback check/resume and trailing render. The `managed_attribution` JSON rows report nested managed timings: `ticks` excludes timed children and `inclusive` includes them. Camera bins use the first and last explicit camera and the first read as boundaries. `[update-views]` counts views the offscreen build cache actually made and reused during advance. `[native-mutate]` samples one in 1024 mutations and separates store-lock acquisition from work under the lock. Managed and native attribution is emitted after advance. Timings are update-thread wall time; CPU reads and polls can include GPU waits. Example: `play --player /path/to/Game_Data --size 1280x720 --update-phase-timers`. For each synchronous drain, `[drain-phase]` lists the drain's spans in order, from its snapshot to the drain end. A synchronous pixel read stages only the requested rectangle for ordinary color formats, and publishes its result before managed code can issue the next blit.
 
@@ -771,3 +782,23 @@ VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json WGPU_BACKEND=vulkan cargo t
 Each test predicts the 8-bit texels from the matrices, colours and blend factors.
 MeshUnavailable, EmptyMesh, NoSuchSubmesh, NoSuchPass and UnboundTarget are checked by name.
 Reclamation tests also check that a mesh named only by DrawMesh stays resident, that eviction removes its metadata, and that a later draw reloads it.
+
+## Comparing update intervals
+
+Run Play with `--update-phase-timers` and redirect stderr to one log per run.
+From the repository root, run `python3 crates/play/tools/update_window.py play.log 99 387` for updates 99 through 387, inclusive.
+Repeat for a steady interval and compare the phase sums, medians and nearest-rank p90 values in milliseconds.
+`elapsed_ms` sums every `[upd] total` in the range, including dropped updates, from the submission before the first selected update to the last selected submission.
+For the first submission of a run, the interval starts at window-loop startup.
+Like `[upd-summary]`, `update_ms` and the phase statistics exclude dropped updates; detail and host statistics and counters also exclude them.
+An all-dropped range still reports elapsed time, with zero update samples and `null` for median and p90.
+Only the five entries in `phases_ms` partition `update_ms`, up to rounding in the log.
+The `game` phase includes host and script execution and cannot identify individual gameplay systems.
+In `details_ms`, `advance` and `sync_drain` are inclusive, and `sync_drain_exclusive` excludes nested spans and is already counted in `render`.
+The `gap` is already part of `total`.
+`host_ms.total_inclusive` includes the five `[advance-phase]` stages plus `host_ms.remainder`, the time outside those stages.
+The host timings overlap the submission phases; do not add them to those phases or add the inclusive host total to its parts.
+If any host record is present for a frame but a stage or the footer is missing, `host_incomplete_frames` lists the frame and its host timings are excluded.
+Repeated build counters are summed within each update.
+Missing or duplicate updates invalidate the range.
+A range of submitted updates does not measure the time from input to returned control.

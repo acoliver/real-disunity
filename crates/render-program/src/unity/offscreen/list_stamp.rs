@@ -215,6 +215,17 @@ fn sub_mesh_of(meshes: &MeshTable, renderer: &Renderer, slot: usize) -> Option<(
     Some((sub.first, sub.count, sub.base_vertex))
 }
 
+/// The first dependency of a retained list that no longer matches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum StampMismatch {
+    List,
+    Globals,
+    StateNames,
+    Record,
+    Draws,
+    World,
+}
+
 pub(super) struct ListStamp {
     record: RecordKey,
     list: super::frame::DrawList,
@@ -274,25 +285,37 @@ impl ListStamp {
         })
     }
 
-    /// Whether the list `record` holds, planned under `globals`, is the list this stamp was made
-    /// of, with everything it reads equal.
-    pub(super) fn matches(
+    /// Checks the list under `globals`, stopping at its first differing dependency.
+    pub(super) fn validate(
         &self,
         env: &Env<'_>,
         memo: &mut Interned,
         (record, globals): (&Record, &GlobalState),
-    ) -> bool {
+    ) -> Result<(), StampMismatch> {
         let Record::Draws(list) = record else {
-            return false;
+            return Err(StampMismatch::List);
         };
         // A Weak keeps the allocation identity unique. A copy-on-write edit detaches
         // it. Even on an identity hit, resources outside the list can have changed.
-        (std::ptr::eq(self.source.as_ptr(), Arc::as_ptr(list)) || self.same_list(list, memo))
-            && memo.agrees(&*self.globals, globals, same_globals)
-            && self.state_names == env.state_names
-            && self.record == RecordKey::read(env.textures, env.frame, record)
-            && self.draws_match(env, memo, list)
-            && self.world_matches(env)
+        if !std::ptr::eq(self.source.as_ptr(), Arc::as_ptr(list)) && !self.same_list(list, memo) {
+            return Err(StampMismatch::List);
+        }
+        if !memo.agrees(&*self.globals, globals, same_globals) {
+            return Err(StampMismatch::Globals);
+        }
+        if self.state_names != env.state_names {
+            return Err(StampMismatch::StateNames);
+        }
+        if self.record != RecordKey::read(env.textures, env.frame, record) {
+            return Err(StampMismatch::Record);
+        }
+        if !self.draws_match(env, memo, list) {
+            return Err(StampMismatch::Draws);
+        }
+        if !self.world_matches(env) {
+            return Err(StampMismatch::World);
+        }
+        Ok(())
     }
 
     fn same_list(&self, list: &super::frame::DrawList, memo: &mut Interned) -> bool {
@@ -434,27 +457,39 @@ mod tests {
         )
         .unwrap();
         assert_eq!(stamp.draws.len(), 3);
-        assert!(stamp.matches(&env, &mut Interned::default(), (&record, &frame.globals)));
+        assert_eq!(
+            stamp.validate(&env, &mut Interned::default(), (&record, &frame.globals)),
+            Ok(())
+        );
         let independent = match &record {
             Record::Draws(list) => Record::Draws(Arc::new((**list).clone())),
             _ => unreachable!(),
         };
-        assert!(stamp.matches(
-            &env,
-            &mut Interned::default(),
-            (&independent, &frame.globals)
-        ));
+        assert_eq!(
+            stamp.validate(
+                &env,
+                &mut Interned::default(),
+                (&independent, &frame.globals)
+            ),
+            Ok(())
+        );
         let mut changed = frame.clone();
         changed.renderers.get_mut(&id).unwrap().layer = 2;
         let edited = Env {
             frame: &changed,
             ..env
         };
-        assert!(!stamp.matches(&edited, &mut Interned::default(), (&record, &frame.globals)));
+        assert_eq!(
+            stamp.validate(&edited, &mut Interned::default(), (&record, &frame.globals)),
+            Err(StampMismatch::Draws)
+        );
         let Record::Draws(list) = &mut record else {
             unreachable!()
         };
         Arc::make_mut(list).draws[1].instances = Instances::Count(2);
-        assert!(!stamp.matches(&env, &mut Interned::default(), (&record, &frame.globals)));
+        assert_eq!(
+            stamp.validate(&env, &mut Interned::default(), (&record, &frame.globals)),
+            Err(StampMismatch::List)
+        );
     }
 }

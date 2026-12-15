@@ -4,11 +4,10 @@ use super::pass_plan::PassPlanMut;
 use worldrunner_render_post::{AttachmentView, FeatureDeclaration, FrameError, PassDeclaration};
 
 /// The device that provisions contour resources and the encoder their passes are scheduled
-/// against.
-#[derive(Clone, Copy)]
+/// against and their per-frame parameters are staged into.
 pub(crate) struct ContourEncoding<'a> {
     pub device: &'a wgpu::Device,
-    pub encoder: &'a wgpu::CommandEncoder,
+    pub encoder: &'a mut wgpu::CommandEncoder,
 }
 
 /// The resident scene state and pipelines a frame's contour draw is prepared from, borrowed
@@ -32,15 +31,37 @@ impl FrameRenderer {
             gpu: scene,
             pipelines,
         } = scene;
+        let ContourEncoding { device, encoder } = encoding;
         let count = scene.contour_member_count();
-        self.provision_contours(encoding.device, count, plan.passes)?;
+        let mask = self.provision_contours(device, count, plan.passes)?;
+        self.chain
+            .set_contours(device, mask.as_ref(), scene.contours())
+            .map_err(|error| FrameError::FeaturePreparation {
+                feature: "contour composite",
+                reason: error.to_string(),
+            })?;
+        if let Some(composite) = self.chain.contour_composite() {
+            let jitter = if self.post_requested.resolve.active_taa().is_some() {
+                frame
+                    .temporal
+                    .map_or([0.0; 2], |temporal| temporal.jitter_pixels)
+            } else {
+                [0.0; 2]
+            };
+            composite
+                .prepare(device, encoder, frame.animation_time_milliseconds, jitter)
+                .map_err(|error| FrameError::FeaturePreparation {
+                    feature: "contour composite",
+                    reason: error.to_string(),
+                })?;
+        }
         let draw = if count == 0 {
             None
         } else {
             Some(scene.prepare_contours(pipelines, frame)?)
         };
         self.contours
-            .schedule(encoding.encoder, self.frame_slot, count, plan, declaration)?;
+            .schedule(encoder, self.frame_slot, count, plan, declaration)?;
         Ok(draw)
     }
 

@@ -36,7 +36,7 @@ pub struct PreparedUi {
 pub(crate) struct CanvasOrders {
     partitions: BTreeMap<ObjectHandle, Partition>,
     dirty: BTreeMap<ObjectHandle, u8>,
-    /// Leaf objects whose rows alone are stale, per partition; a partition with flags in
+    /// Objects whose rows alone are stale, per partition; a partition with flags in
     /// `dirty` rebuilds them anyway.
     dirty_objects: BTreeMap<ObjectHandle, BTreeSet<ObjectHandle>>,
     discover: BTreeSet<ObjectHandle>,
@@ -146,7 +146,7 @@ impl CanvasOrders {
                         PresentationKind::Render => GROUPS | ROWS | CLIPS,
                     };
                     let patch_root = (change.kind == PresentationKind::Render && !change.deleted)
-                        .then(|| self.patchable_root(world, change.object))
+                        .then(|| self.patchable_root(world, change.object, change.revision))
                         .flatten();
                     let old_roots = self
                         .ancestors

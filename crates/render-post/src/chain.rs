@@ -1,4 +1,6 @@
 mod admitted;
+#[path = "chain_contours.rs"]
+mod contours;
 mod entries;
 pub use entries::encode_program_segment;
 mod frozen;
@@ -101,6 +103,20 @@ pub trait StageFactory {
         self.build(device, targets, persistent)
     }
 
+    /// Builds the same schedule with a display-space contour between grading and display filters.
+    fn build_contours(
+        &self,
+        _device: &wgpu::Device,
+        _targets: &FrameTargets,
+        _persistent: &Resources,
+        _slot: usize,
+        _contour: &crate::ContourComposite,
+    ) -> Result<StageSet, PostError> {
+        Err(PostError::UnsupportedProfile(
+            "factory has no contour insertion point",
+        ))
+    }
+
     fn build(
         &self,
         device: &wgpu::Device,
@@ -130,6 +146,7 @@ pub struct PostChain<F> {
     persistent: Resources,
     factory: F,
     configured: Vec<StageSet>,
+    contours: [Option<crate::ContourComposite>; 3],
     features: Vec<crate::frame::RegisteredFeature>,
     upload_slots: [Vec<wgpu::Buffer>; 3],
     capture_resources: Option<crate::contracts::ResourceRegistry>,
@@ -189,6 +206,7 @@ impl<F: StageFactory> PostChain<F> {
             persistent,
             factory,
             configured,
+            contours: Default::default(),
             features: Vec::new(),
             capture_resources: None,
             admitted: admitted::AdmittedPlans::default(),
@@ -300,6 +318,7 @@ impl<F: StageFactory> PostChain<F> {
         self.admitted.clear();
         self.targets = targets;
         self.configured = configured;
+        self.contours = Default::default();
         Ok(())
     }
 
@@ -429,6 +448,7 @@ impl<F: StageFactory> PostChain<F> {
         self.geometry_prefix = None;
         self.factory = factory;
         self.configured = configured;
+        self.contours = Default::default();
         Ok(())
     }
 }

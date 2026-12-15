@@ -201,6 +201,7 @@ fn mixed_schedule_reserves_through_overflow_before_an_early_recording_refusal() 
     };
     let raster = crate::contracts::stock::compile_entries(
         &device,
+        crate::chain::Checks::Contract,
         &schedule.project(),
         &[prefix_view, suffix_view],
         &[],

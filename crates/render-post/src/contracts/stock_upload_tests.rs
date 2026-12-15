@@ -23,9 +23,7 @@ fn program_then_features_stages_128_uploads_by_packet_position() {
         operations.push(TypedOperation::new(
             RasterId::new(StageId::new("staged upload", 0), index),
             TypedWork::Upload {
-                destination: registry
-                    .buffer_view(key, start..start + 4, 1)
-                    .unwrap(),
+                destination: registry.buffer_view(key, start..start + 4, 1).unwrap(),
                 bytes: vec![index as u8; 4],
             },
         ));
@@ -57,6 +55,7 @@ fn program_then_features_stages_128_uploads_by_packet_position() {
     crate::contracts::CompiledOperations::take_staged_pointer_entries();
     let raster = compile_entries(
         &device,
+        Checks::Contract,
         &entries.project(),
         &views,
         &features,
@@ -84,6 +83,7 @@ fn program_then_features_stages_128_uploads_by_packet_position() {
     crate::contracts::CompiledOperations::take_staged_pointer_entries();
     let raster = compile_entries(
         &device,
+        Checks::Contract,
         &mixed.project(),
         &views,
         &features,
@@ -95,8 +95,7 @@ fn program_then_features_stages_128_uploads_by_packet_position() {
         generated_pointer_entries, 0,
         "ProgramThenFeatures should resolve packet staging by position"
     );
-    let pointer_entries =
-        crate::contracts::CompiledOperations::take_staged_pointer_entries();
+    let pointer_entries = crate::contracts::CompiledOperations::take_staged_pointer_entries();
     assert_eq!(
         pointer_entries, 128,
         "the Mixed path keeps pointer association for packet uploads"

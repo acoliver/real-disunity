@@ -109,6 +109,7 @@ fn transfer_reads_the_declared_writer_at_its_position_and_feeds_a_declared_reade
     let compile = |entries| {
         compile_entries(
             &device,
+            Checks::Contract,
             &FrameEntries::Mixed {
                 entries,
                 imports: ProgramImports {
@@ -126,7 +127,11 @@ fn transfer_reads_the_declared_writer_at_its_position_and_feeds_a_declared_reade
     let compiled = compile(&correct).unwrap();
     assert!(matches!(
         compiled.passes.as_slice(),
-        [StockPass::Raster(_), StockPass::Program(_), StockPass::Raster(_)]
+        [
+            StockPass::Raster(_),
+            StockPass::Program(_),
+            StockPass::Raster(_)
+        ]
     ));
     let sampled = compiled.sampled_views();
     assert_eq!(sampled.len(), 1);
@@ -167,6 +172,7 @@ fn authored_packet_upload_stages_once_for_both_recording_surfaces() {
     let mut joined = registry.clone();
     let raster = compile_entries(
         &device,
+        Checks::Contract,
         &FrameEntries::Mixed {
             entries: &entries,
             imports: ProgramImports {
@@ -251,7 +257,15 @@ fn stock_program_storage_does_not_allocate_once_per_admitted_compute_operation()
             passes: &[],
         };
         let mut registry = registry.clone();
-        compile_entries(&device, &entries.project(), &[], &[], &mut registry).unwrap()
+        compile_entries(
+            &device,
+            Checks::Contract,
+            &entries.project(),
+            &[],
+            &[],
+            &mut registry,
+        )
+        .unwrap()
     };
 
     // Populate packet staging and other lazy paths before comparing native schedule growth.
@@ -591,6 +605,7 @@ fn frozen_stock_alpha_allows_later_native_writer_of_a_reflection_trace_input() {
     crate::frame::validate_stock_order(entries.passes(), &features).unwrap();
     compile_entries(
         &fixture.device,
+        Checks::Contract,
         &entries,
         &views,
         &features,
@@ -642,6 +657,7 @@ impl RetainedResolve {
         resolve.reads.push(self.radiance);
         compile_entries(
             &self.device,
+            Checks::Contract,
             &entries.project(),
             &self.views,
             &[FeatureDeclaration {
@@ -712,9 +728,15 @@ fn stock_packet_validation_does_not_revisit_superseded_or_unrelated_buffer_write
             let mut joined = registry.clone();
             // Measure stock validation separately from packet admission.
             take_version_visits();
-            let raster =
-                compile_entries(&device, &entries.project(), &views, &features, &mut joined)
-                    .unwrap();
+            let raster = compile_entries(
+                &device,
+                Checks::Contract,
+                &entries.project(),
+                &views,
+                &features,
+                &mut joined,
+            )
+            .unwrap();
             let visits = take_version_visits();
             let uploads = packet.operations().len() - 1;
             assert_eq!(raster.passes.len(), uploads + 2);

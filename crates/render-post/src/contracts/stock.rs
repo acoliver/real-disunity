@@ -1,5 +1,7 @@
 //! Stock declarations lower into the shared raster model without changing their operations. A
 //! compute pass lowers into the uses it reads and the storage writes it makes, at its position.
+mod before_post;
+mod native_depth;
 use super::operations::ProgramEntry;
 use super::raster::{StockCompute, StockPass, StockRaster};
 use super::{
@@ -10,6 +12,7 @@ use super::{
     buffers::BufferVersions,
     validation::{TextureAccess, Versions, validate_use},
 };
+use crate::chain::Checks;
 use crate::plan_hash::{PlanMap, map_with_capacity};
 use crate::{
     AttachmentDeclaration, AttachmentLoad, AttachmentView, AuthoredEntry, FeatureDeclaration,
@@ -365,8 +368,52 @@ fn staged_uploads(
         .collect()
 }
 
+struct NativeOrder {
+    depth: native_depth::NativeDepth,
+    color: before_post::NativeBeforePost,
+}
+
+impl NativeOrder {
+    fn resolve(frame: &Frame<'_>, passes: &[PassDeclaration]) -> Result<Self, FrameError> {
+        let allocation = |resource| Ok(frame.held(resource)?.key);
+        Ok(Self {
+            depth: native_depth::NativeDepth::resolve(passes, allocation)?,
+            color: before_post::NativeBeforePost::resolve(passes, allocation)?,
+        })
+    }
+
+    fn validate(
+        &self,
+        preceding: usize,
+        entry: PassEntry,
+        program: &ProgramEntry,
+        operation: &TypedOperation,
+    ) -> Result<(), FrameError> {
+        for usage in program.texture_reads(operation) {
+            self.depth.check_access(
+                preceding,
+                entry,
+                usage.view.allocation(),
+                usage.view.range(),
+                usage.kind,
+                usage.access,
+            )?;
+        }
+        for usage in program.texture_writes(operation) {
+            self.color.check(
+                preceding,
+                entry,
+                usage.view.allocation(),
+                usage.view.range(),
+            )?;
+        }
+        Ok(())
+    }
+}
+
 pub(crate) fn compile_entries(
     device: &wgpu::Device,
+    checks: Checks,
     entries: &ProjectedEntries<'_>,
     views: &[AttachmentView],
     features: &[FeatureDeclaration],
@@ -383,6 +430,11 @@ pub(crate) fn compile_entries(
     };
     let prepared = frame.prepared_writes(&mut timeline, views)?;
     let declarations = entries.passes();
+    let order = if imports.is_some() && checks == Checks::StockOrder {
+        Some(NativeOrder::resolve(&frame, declarations)?)
+    } else {
+        None
+    };
     let declared = EntryFeatures::new(declarations, features);
     let (mut passes, mut reads) = (
         Vec::with_capacity(declarations.len()),
@@ -415,11 +467,14 @@ pub(crate) fn compile_entries(
                 passes.push(compiled);
                 reads.push(sampled);
             }
-            AuthoredEntry::Program { operation, .. } => {
+            AuthoredEntry::Program { entry, operation } => {
                 let staged = staged_uploads.get(&std::ptr::from_ref(operation)).copied();
                 let program = timeline.compile_program(device, operation, staged)?;
                 if let Some(color) = alpha_color {
                     frame.validate_alpha_program(color, &program, operation)?;
+                }
+                if let Some(order) = &order {
+                    order.validate(reads.len(), entry, &program, operation)?;
                 }
                 frame.collect_program_products(
                     &mut timeline,
@@ -452,6 +507,7 @@ pub(crate) fn compile(
 ) -> Result<StockRaster, ContractError> {
     compile_entries(
         device,
+        Checks::Contract,
         &crate::FrameEntries::Declared(passes).project(),
         views,
         features,

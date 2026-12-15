@@ -1,4 +1,5 @@
 mod admitted;
+pub(crate) use admitted::Checks;
 #[path = "chain_contours.rs"]
 mod contours;
 mod entries;

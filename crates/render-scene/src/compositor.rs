@@ -710,7 +710,6 @@ impl FrameRenderer {
         let (schedule, views) = (planned.schedule.clone(), planned.views.clone());
         let views = views.as_slice();
         self.publish_game_snapshots(schedule.request);
-        let authored = offscreen::AuthoredProgram::new(program, &schedule.passes);
         {
             let mut combined = planned.features(features);
             frozen::encode_frozen_plan(
@@ -718,7 +717,7 @@ impl FrameRenderer {
                 device,
                 encoder,
                 &worldrunner_render_post::FramePlan {
-                    entries: authored.order(&schedule.passes),
+                    entries: offscreen::authored_entries(program, &schedule.passes),
                     views,
                     requested: &[],
                 },

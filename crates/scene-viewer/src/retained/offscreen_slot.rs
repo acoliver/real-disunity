@@ -108,9 +108,14 @@ impl<P, T> OffscreenSlot<P, T> {
         Receipt(outcome)
     }
 
+    /// Drop an unsubmitted packet and settle its receipt without closing the next frame.
+    pub(super) fn cancel_pending(&mut self) {
+        self.pending = None;
+    }
+
     pub(super) fn close(&mut self) {
         self.closed = true;
-        self.pending = None;
+        self.cancel_pending();
     }
 
     pub(crate) fn is_some(&self) -> bool {
@@ -222,5 +227,20 @@ mod tests {
         assert_eq!(result, Err(error.clone()));
         assert_eq!(receipt.0.get(), Some(&Outcome::Refused(error)));
         assert!(slot.take().1.is_none(), "refused packet cannot replay");
+    }
+
+    #[test]
+    fn declined_settings_drop_queued_packet_and_settle_receipt() {
+        let mut slot = OffscreenSlot::<u8, u8>::default();
+        let receipt = slot.offer(42);
+        slot.cancel_pending();
+        assert_eq!(receipt.0.get(), Some(&Outcome::Cancelled));
+        assert!(slot.is_none());
+
+        let next = slot.offer(99);
+        let (packet, settlement) = slot.take();
+        assert_eq!(packet, Some(99));
+        Settlement::finish(settlement, Ok::<_, &str>(100)).unwrap();
+        assert_eq!(next.0.get(), Some(&Outcome::Enqueued(100)));
     }
 }

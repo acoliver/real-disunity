@@ -5,6 +5,7 @@
 //! operation wrote has nothing for a scene pass to read.
 
 use worldrunner_render_post::ResourceRef;
+use worldrunner_render_post::contracts::{AllocationKey, TypedWork};
 
 use crate::ids::TextureId;
 use crate::offscreen::Export;
@@ -19,6 +20,27 @@ impl OffscreenOperations {
         self.exports
             .iter()
             .any(|export| export.resource == resource)
+    }
+
+    /// External readback staging keys for the standalone packet diagnostic. Exports and
+    /// terminal capture prevent this list from being used as a complete set.
+    #[must_use]
+    pub fn diagnostic_external_keys(&self) -> Option<Vec<AllocationKey>> {
+        if !self.exports.is_empty() || self.terminal.is_some() || self.terminal_image.is_some() {
+            return None;
+        }
+        Some(
+            self.operations()
+                .iter()
+                .filter_map(|op| match &op.work {
+                    TypedWork::ReadbackTexture { destination, .. }
+                    | TypedWork::ReadbackBuffer { destination, .. } => {
+                        Some(destination.allocation())
+                    }
+                    _ => None,
+                })
+                .collect(),
+        )
     }
 
     /// Names one mip and layer of a texture of the frame, which the operations write, as

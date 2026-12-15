@@ -24,7 +24,7 @@ pub struct PassPlan<'a> {
     pub views: &'a [AttachmentView],
 }
 
-/// Opaque attachment routing in authored order, shared by the effects that need it.
+/// Scene attachment selection shared by effects, independent of authored pass order.
 /// The frame does not inspect the passes until an effect requests a source.
 pub(crate) struct OpaqueRouting<'a> {
     pub passes: &'a [PassDeclaration],
@@ -56,6 +56,24 @@ impl<'a> OpaqueRouting<'a> {
         Ok(source)
     }
 
+    // Only a lone custom opaque can stand in for the stock entry, and stock mesh
+    // alpha always requires its matching Opaque#0.
+    fn scene_opaque(&self, mesh_alpha: bool) -> Option<&'a PassDeclaration> {
+        let mut opaque = self
+            .passes
+            .iter()
+            .filter(|pass| pass.slot == PassSlot::Opaque);
+        let first = opaque.next()?;
+        if first.occurrence == 0 {
+            return Some(first);
+        }
+        let mut rest = opaque.peekable();
+        if !mesh_alpha && rest.peek().is_none() {
+            return Some(first);
+        }
+        rest.find(|pass| pass.occurrence == 0)
+    }
+
     fn resolve(&self) -> Result<OpaqueSource<'a>, FrameError> {
         let stock = PassEntry::STOCK_MESH_ALPHA;
         let alpha = if self.mesh_alpha == Some(false) {
@@ -72,15 +90,7 @@ impl<'a> OpaqueRouting<'a> {
         }
         let opaque = PassEntry::new(PassSlot::Opaque);
         let pass = self
-            .passes
-            .iter()
-            .find(|pass| {
-                if alpha.is_some() {
-                    pass.entry() == opaque
-                } else {
-                    pass.slot == PassSlot::Opaque
-                }
-            })
+            .scene_opaque(alpha.is_some())
             .ok_or(FrameError::MissingPass(opaque))?;
         if let Some(alpha) = alpha {
             let targets = |pass: &PassDeclaration| {
@@ -99,3 +109,7 @@ impl<'a> OpaqueRouting<'a> {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "pass_plan_tests.rs"]
+mod tests;

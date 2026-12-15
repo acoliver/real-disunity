@@ -549,6 +549,59 @@ pub(crate) fn geometry_declaration(
     }
 }
 
+fn validate_opaque_extent(opaque: &OpaqueRouting<'_>, size: [u32; 2]) -> Result<(), FrameError> {
+    let extent_error = FrameError::SsaoSettings("prepass and opaque render extents must match");
+    let source = match opaque.select() {
+        // Preserve the metadata diagnostic for a missing opaque color source.
+        Err(FrameError::MissingPass(entry)) if entry == PassEntry::new(PassSlot::Opaque) => {
+            return Err(extent_error);
+        }
+        result => result?,
+    };
+    if source
+        .pass
+        .color
+        .as_ref()
+        .is_none_or(|color| color.size != size)
+    {
+        return Err(extent_error);
+    }
+    Ok(())
+}
+
+#[test]
+fn metadata_extent_follows_the_stock_target_even_if_only_the_auxiliary_matches() {
+    use worldrunner_render_post::{AttachmentDeclaration, AttachmentLoad};
+    let pass = |occurrence, size| {
+        let mut opaque = PassDeclaration::nth(PassSlot::Opaque, occurrence);
+        opaque.color = Some(AttachmentDeclaration {
+            resource: ResourceRef::new(if occurrence == 0 {
+                "scene"
+            } else {
+                "auxiliary"
+            }),
+            format: wgpu::TextureFormat::Rgba16Float,
+            size,
+            samples: 1,
+            load: AttachmentLoad::ClearColor(wgpu::Color::BLACK),
+            store: wgpu::StoreOp::Store,
+            read_only: false,
+        });
+        opaque
+    };
+    let passes = [pass(1, [8, 4]), pass(0, [16, 8])];
+    for mesh_alpha in [None, Some(false)] {
+        let opaque = OpaqueRouting::new(&passes, mesh_alpha);
+        assert_eq!(
+            validate_opaque_extent(&opaque, [8, 4]),
+            Err(FrameError::SsaoSettings(
+                "prepass and opaque render extents must match"
+            ))
+        );
+        validate_opaque_extent(&opaque, [16, 8]).unwrap();
+    }
+}
+
 impl ScreenFeature<'_> {
     pub(crate) fn schedule(
         &self,
@@ -556,22 +609,7 @@ impl ScreenFeature<'_> {
         plan: PassPlanMut<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         let ssao = self.ssao;
-        let extent_error = FrameError::SsaoSettings("prepass and opaque render extents must match");
-        let source = match opaque.select() {
-            // Preserve the metadata diagnostic for a missing opaque color source.
-            Err(FrameError::MissingPass(entry)) if entry == PassEntry::new(PassSlot::Opaque) => {
-                return Err(extent_error);
-            }
-            result => result?,
-        };
-        if source
-            .pass
-            .color
-            .as_ref()
-            .is_none_or(|color| color.size != ssao.size)
-        {
-            return Err(extent_error);
-        }
+        validate_opaque_extent(opaque, ssao.size)?;
         let PassPlanMut { passes, views } = plan;
         let mut screen_passes = Vec::new();
         crate::ssao::passes::prepass(ssao, self.material, &mut screen_passes, views)?;

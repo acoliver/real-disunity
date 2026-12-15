@@ -188,3 +188,84 @@ fn only_a_pass_planned_to_sample_the_depth_reads_it() {
     assert!(planned.reads.is_empty());
     assert!(passes[1].depth.as_ref().unwrap().read_only);
 }
+
+fn auxiliary() -> PassDeclaration {
+    let mut pass = opaque(AttachmentLoad::ClearDepth(1.0));
+    pass.occurrence = 1;
+    pass.color.as_mut().unwrap().resource = ResourceRef::new("auxiliary colour");
+    pass.depth.as_mut().unwrap().resource = ResourceRef::new("auxiliary depth");
+    pass
+}
+
+fn plan_particles(
+    targets: &GameTargets,
+    passes: &mut Vec<PassDeclaration>,
+) -> Result<worldrunner_render_post::FeaturePass, FrameError> {
+    targets.plan_pass(
+        &particles(),
+        passes,
+        &mut PlanningViews::new(&mut Vec::new()),
+    )
+}
+
+#[test]
+fn auxiliary_first_keeps_the_scene_attachments_and_sampled_depth_across_frames() {
+    let targets = ordinary_targets();
+    let mut stock = opaque(AttachmentLoad::ClearDepth(1.0));
+    for depth in [SCENE_DEPTH, ResourceRef::new("replacement depth")] {
+        stock.depth.as_mut().unwrap().resource = depth;
+        let mut passes = vec![auxiliary(), stock.clone()];
+        let planned = plan_particles(&targets, &mut passes).unwrap();
+        assert_eq!(passes[..2], [auxiliary(), stock.clone()]);
+        assert_eq!(passes[2].color, stock.color);
+        assert_eq!(passes[2].depth.as_ref().unwrap().resource, depth);
+        assert!(passes[2].depth.as_ref().unwrap().read_only);
+        assert_eq!(planned.reads, [depth]);
+    }
+    assert_eq!(targets.plan_computations(), 2);
+}
+
+#[test]
+fn a_cached_pass_still_requires_matching_stock_alpha_attachments() {
+    let targets = ordinary_targets();
+    let stock = opaque(AttachmentLoad::ClearDepth(1.0));
+    let mut alpha = stock.clone();
+    alpha.slot = PassEntry::STOCK_MESH_ALPHA.slot();
+    alpha.occurrence = PassEntry::STOCK_MESH_ALPHA.occurrence();
+    let mut passes = vec![auxiliary(), stock, alpha];
+    plan_particles(&targets, &mut passes).unwrap();
+    passes.pop();
+    passes[2].color.as_mut().unwrap().resource = ResourceRef::new("other colour");
+    assert_eq!(
+        plan_particles(&targets, &mut passes),
+        Err(FrameError::AttachmentContract(PassEntry::new(
+            PassSlot::Opaque
+        )))
+    );
+    assert_eq!(passes.len(), 3);
+    assert_eq!(targets.plan_computations(), 1);
+}
+
+#[test]
+fn custom_opaque_must_be_unambiguous() {
+    let targets = ordinary_targets();
+    let mut passes = vec![auxiliary()];
+    let planned = plan_particles(&targets, &mut passes).unwrap();
+    assert_eq!(planned.reads, [ResourceRef::new("auxiliary depth")]);
+    passes[1] = opaque(AttachmentLoad::ClearDepth(1.0));
+    passes[1].occurrence = 2;
+    assert_eq!(
+        plan_particles(&targets, &mut passes),
+        Err(FrameError::MissingPass(PassEntry::new(PassSlot::Opaque)))
+    );
+    assert_eq!(passes.len(), 2);
+}
+
+#[test]
+fn only_the_selected_opaques_depth_counts_as_shared_with_the_prepass() {
+    use super::super::prepass_writes_frame_depth;
+    let mut passes = [prepass(), auxiliary(), opaque(AttachmentLoad::Load)];
+    assert!(prepass_writes_frame_depth(&passes));
+    passes[0].depth.as_mut().unwrap().resource = ResourceRef::new("auxiliary depth");
+    assert!(!prepass_writes_frame_depth(&passes));
+}

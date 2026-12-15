@@ -711,13 +711,13 @@ fn stock_mesh_alpha_metadata_ignores_a_smaller_auxiliary_opaque_first() {
 }
 
 #[test]
-fn without_stock_mesh_alpha_metadata_checks_the_first_authored_opaque_extent() {
+fn without_stock_mesh_alpha_metadata_ignores_a_smaller_auxiliary_opaque_first() {
     check_auxiliary_metadata_routing(false);
 }
 
 fn check_auxiliary_metadata_routing(mesh_alpha: bool) {
     use crate::draw::tests::ssr_acceptance::blend::{auxiliary_opaque, encode_auxiliary_frame};
-    use worldrunner_render_post::{AttachmentLoad, FrameError};
+    use worldrunner_render_post::AttachmentLoad;
 
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
@@ -747,7 +747,7 @@ fn check_auxiliary_metadata_routing(mesh_alpha: bool) {
     let mut views = Vec::new();
     let (mut auxiliary, declaration) = auxiliary_opaque(device, [TARGET / 2; 2], &mut views);
     auxiliary.color.as_mut().unwrap().load = AttachmentLoad::ClearColor(wgpu::Color::GREEN);
-    let result = encode_auxiliary_frame(
+    encode_auxiliary_frame(
         &context,
         &mut renderer,
         PrefixScene {
@@ -757,33 +757,26 @@ fn check_auxiliary_metadata_routing(mesh_alpha: bool) {
         &FrameUniform::new(&view(overhead_pose(), TARGET), scene.effects()).unwrap(),
         (&auxiliary, &declaration, &views),
         true,
-    );
-    if mesh_alpha {
-        result.unwrap();
-        let stock = read_center(&context, renderer.targets().texture());
-        assert_eq!(
-            stock.map(f32::to_bits),
-            [0.5, 0.0, 0.5, 1.0].map(f32::to_bits)
-        );
-        let green = [0.0, 1.0, 0.0, 1.0].map(f32::to_bits);
-        assert!(
-            read_linear(&context, views[0].texture())
-                .iter()
-                .all(|pixel| pixel.map(f32::to_bits) == green)
-        );
-        let normals = &renderer.ssao.as_ref().unwrap().normals;
-        assert_eq!(
-            read_center(&context, normals)[3].to_bits(),
-            1.0_f32.to_bits(),
-            "stock prepass coverage"
-        );
-        println!("stock center: {stock:?}; smaller auxiliary remained green");
+    )
+    .unwrap();
+    let stock = read_center(&context, renderer.targets().texture());
+    let expected = if mesh_alpha {
+        [0.5, 0.0, 0.5, 1.0]
     } else {
-        assert_eq!(
-            result,
-            Err(FrameError::SsaoSettings(
-                "prepass and opaque render extents must match"
-            ))
-        );
-    }
+        [0.0, 0.0, 1.0, 1.0]
+    };
+    assert_eq!(stock.map(f32::to_bits), expected.map(f32::to_bits));
+    let green = [0.0, 1.0, 0.0, 1.0].map(f32::to_bits);
+    assert!(
+        read_linear(&context, views[0].texture())
+            .iter()
+            .all(|pixel| pixel.map(f32::to_bits) == green)
+    );
+    let normals = &renderer.ssao.as_ref().unwrap().normals;
+    assert_eq!(
+        read_center(&context, normals)[3].to_bits(),
+        1.0_f32.to_bits(),
+        "stock prepass coverage"
+    );
+    println!("stock center: {stock:?}; smaller auxiliary remained green");
 }

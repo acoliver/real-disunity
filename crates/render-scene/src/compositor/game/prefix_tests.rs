@@ -72,6 +72,63 @@ fn a_prepass_product_the_frame_lacks_is_refused_by_its_name() {
     );
 }
 
+fn prepass_with_material() -> worldrunner_render_post::PassDeclaration {
+    let mut pass = prepass();
+    pass.additional_colors.push(super::attachment(
+        "reflection material",
+        wgpu::TextureFormat::Rgba16Float,
+        super::clear_color(),
+        false,
+    ));
+    pass
+}
+
+fn plan_material(
+    targets: &GameTargets,
+    passes: &mut Vec<worldrunner_render_post::PassDeclaration>,
+) -> Result<(), FrameError> {
+    let material = ResourceRef::new("reflection material");
+    let spec =
+        GamePassSpec::new(AFTER_PREPASS, 0).writing([normals(), ColorOutput::Prepass(material)]);
+    targets.plan_pass(&spec, passes, &mut PlanningViews::new(&mut Vec::new()))?;
+    Ok(())
+}
+
+#[test]
+fn a_cached_prefix_tracks_the_secondary_material_attachment() {
+    let targets = prefix_targets();
+    let mut passes = vec![prepass_with_material(), opaque(AttachmentLoad::Load)];
+    for (format, size, computations) in [
+        (wgpu::TextureFormat::Rgba16Float, [8, 8], 1),
+        (wgpu::TextureFormat::Rgba16Float, [8, 8], 1),
+        (wgpu::TextureFormat::Rgba32Float, [8, 8], 2),
+        (wgpu::TextureFormat::Rgba32Float, [16, 16], 3),
+    ] {
+        let material = &mut passes[0].additional_colors[0];
+        material.format = format;
+        material.size = size;
+        plan_material(&targets, &mut passes).unwrap();
+        let game = passes.pop().unwrap();
+        let output = &game.additional_colors[0];
+        assert_eq!((output.format, output.size), (format, size));
+        assert_eq!(targets.plan_computations(), computations);
+    }
+}
+
+#[test]
+fn a_cached_prefix_cannot_restore_a_missing_material_output() {
+    let targets = prefix_targets();
+    let mut passes = vec![prepass_with_material(), opaque(AttachmentLoad::Load)];
+    plan_material(&targets, &mut passes).unwrap();
+    passes.pop();
+    let material = passes[0].additional_colors.pop().unwrap();
+    assert_eq!(
+        plan_material(&targets, &mut passes),
+        Err(FrameError::AttachmentView(material.resource))
+    );
+    assert_eq!(passes.len(), 2);
+}
+
 #[test]
 fn a_frame_without_a_depth_prepass_refuses_the_place() {
     let spec = GamePassSpec::new(AFTER_PREPASS, 0).with_depth(DepthAccess::ReadWrite);

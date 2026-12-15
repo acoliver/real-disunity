@@ -140,12 +140,29 @@ pub enum PresentationChanges {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PresentationEventKind {
+    General(PresentationKind),
+    UiRows,
+}
+
+impl PresentationEventKind {
+    fn kind(self) -> PresentationKind {
+        match self {
+            Self::General(kind) => kind,
+            Self::UiRows => PresentationKind::Render,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct LoggedChange {
     pub(crate) change: Option<PresentationChange>,
     revision: u64,
     object: crate::ObjectHandle,
     deleted: bool,
     channel: ChangeKind,
+    #[cfg(feature = "ui")]
+    ui_rows: bool,
 }
 
 pub(crate) type PresentationChangeLog = std::collections::VecDeque<LoggedChange>;
@@ -299,14 +316,42 @@ impl World {
         }
     }
 
+    /// The private mutation classification for a change returned by `changes_since`.
+    #[cfg(feature = "ui")]
+    pub(crate) fn is_ui_rows_change(&self, revision: u64) -> bool {
+        let log = &self.presentation_change_log;
+        let at = log.partition_point(|entry| entry.revision < revision);
+        log.get(at)
+            .is_some_and(|entry| entry.revision == revision && entry.ui_rows)
+    }
+
     pub(crate) fn note_presentation_event(
         &mut self,
         object: crate::ObjectHandle,
         kind: PresentationKind,
         deleted: bool,
     ) {
+        self.note_classified_presentation_event(
+            object,
+            PresentationEventKind::General(kind),
+            deleted,
+        );
+    }
+
+    #[cfg(feature = "ui")]
+    pub(crate) fn note_ui_rows_changed(&mut self, object: crate::ObjectHandle) {
+        self.note_classified_presentation_event(object, PresentationEventKind::UiRows, false);
+    }
+
+    fn note_classified_presentation_event(
+        &mut self,
+        object: crate::ObjectHandle,
+        event: PresentationEventKind,
+        deleted: bool,
+    ) {
+        let kind = event.kind();
         let channel = ui_channel::label(self, object, kind).unwrap_or(default_channel(kind));
-        self.record_presentation_event(object, Some(kind), deleted, channel);
+        self.record_presentation_event(object, Some(event), deleted, channel);
         if matches!(
             kind,
             PresentationKind::Hierarchy | PresentationKind::Activity
@@ -328,15 +373,15 @@ impl World {
     fn record_presentation_event(
         &mut self,
         object: crate::ObjectHandle,
-        kind: Option<PresentationKind>,
+        event: Option<PresentationEventKind>,
         deleted: bool,
         channel: ChangeKind,
     ) {
         if self.staging.is_some() {
             self.pending_presentation_events
-                .push((object, kind, deleted, channel));
+                .push((object, event, deleted, channel));
         } else {
-            self.publish_presentation_event(object, kind, deleted, channel);
+            self.publish_presentation_event(object, event, deleted, channel);
         }
     }
 
@@ -348,18 +393,19 @@ impl World {
 
     pub(crate) fn publish_staged_presentation_events(&mut self) {
         let events = std::mem::take(&mut self.pending_presentation_events);
-        for (object, kind, deleted, channel) in events {
-            self.publish_presentation_event(object, kind, deleted, channel);
+        for (object, event, deleted, channel) in events {
+            self.publish_presentation_event(object, event, deleted, channel);
         }
     }
 
     fn publish_presentation_event(
         &mut self,
         object: crate::ObjectHandle,
-        kind: Option<PresentationKind>,
+        event: Option<PresentationEventKind>,
         deleted: bool,
         channel: ChangeKind,
     ) {
+        let kind = event.map(PresentationEventKind::kind);
         if let Some(kind) = kind {
             self.shadow_roster.note_object(object, kind, deleted);
         }
@@ -379,6 +425,8 @@ impl World {
             object,
             deleted,
             channel,
+            #[cfg(feature = "ui")]
+            ui_rows: event == Some(PresentationEventKind::UiRows),
         });
         if self.presentation_change_log.len() > CHANGE_LOG_LIMIT {
             self.presentation_change_log.pop_front();
@@ -398,6 +446,7 @@ const CANVAS_CHANGE: u16 = 1 << 8;
 const CANVAS_RENDERER_CHANGE: u16 = 1 << 9;
 pub(crate) const CAMERA_LAYOUT: u16 = 1 << 10;
 const RECT_SIZE: u16 = 1 << 11;
+const UI_ROWS: u16 = 1 << 12;
 
 pub(crate) fn component_changes(
     before: Option<&ComponentDesc>,
@@ -437,6 +486,16 @@ pub(crate) fn component_changes(
         && before != after
     {
         changes |= 1 << 5;
+        #[cfg(feature = "ui")]
+        if !enabled_changed
+            && matches!(
+                (before, after),
+                (Some(C::CanvasRenderer(_)), Some(C::CanvasRenderer(_)))
+                    | (Some(C::Text(_)), Some(C::Text(_)))
+            )
+        {
+            changes |= UI_ROWS;
+        }
     }
     changes
 }
@@ -603,7 +662,12 @@ impl World {
                 5 => PresentationKind::Render,
                 _ => continue,
             };
-            self.note_presentation_event(object, kind, deleted);
+            let event = if kind == PresentationKind::Render && changes & UI_ROWS != 0 && !deleted {
+                PresentationEventKind::UiRows
+            } else {
+                PresentationEventKind::General(kind)
+            };
+            self.note_classified_presentation_event(object, event, deleted);
         }
         if let Some(channel) = channel {
             self.note_typed_presentation_event(object, deleted, channel);

@@ -33,6 +33,7 @@ pub struct DisunityCanvas {
     pub mode: u32,
     pub enabled: u32,
     pub camera_component: u64,
+    /// Zero binds the canvas plane to the camera's live orthographic size; positive values are explicit.
     pub orthographic_size: f32,
     pub plane_distance: f32,
     pub sorting_order: i32,

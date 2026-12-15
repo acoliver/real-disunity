@@ -17,6 +17,7 @@ internal static class CameraCanvasWorldTests
         {
             Check($"camera canvas at scale factor {factor}", failures, () => CameraCorners(factor));
         }
+        Check("camera canvas follows its live camera", failures, LiveCameraZoom);
         Check("nested rectangle on a camera canvas", failures, NestedCorners);
         Check("screen point round trip on a camera canvas", failures, RoundTrip);
         Check("tooltip-style centre from projected corners", failures, TooltipCentre);
@@ -120,6 +121,48 @@ internal static class CameraCanvasWorldTests
         NearPixel(pixels[1], Screen(camera, button.TransformPoint(Vector3.zero)), "TransformPoint of the pivot");
         var unit = 2f * camera.orthographicSize / Height;
         Expect.Near(unit * factor, button.lossyScale.y, "lossyScale is the drawn world size of one canvas unit", 1e-6f);
+    }
+
+    private static void LiveCameraZoom()
+    {
+        var root = RectUnder(null);
+        var canvas = root.gameObject.AddComponent<Canvas>();
+        var camera = UiCamera();
+        canvas.renderMode = RenderMode.ScreenSpaceCamera;
+        canvas.worldCamera = camera;
+        var button = TopLeftButton(root);
+        var (unrelatedCanvas, unrelatedRoot, unrelatedCamera) = CameraCanvas(1f);
+        var unrelatedButton = TopLeftButton(unrelatedRoot);
+        Canvas.ForceUpdateCanvases();
+        var pixels = ButtonPixels(1f);
+        ExpectCorners(camera, button, pixels, "initial camera-bound button");
+        Expect.Near(2f * 3 / Height, button.lossyScale.y, "initial camera-bound scale", 1e-6f);
+        ExpectCorners(unrelatedCamera, unrelatedButton, pixels, "unrelated initial button");
+
+        camera.orthographicSize = 6;
+        Canvas.ForceUpdateCanvases();
+        ExpectCorners(camera, button, pixels, "zoomed camera-bound button");
+        Expect.Near(2f * 6 / Height, button.lossyScale.y, "zoomed camera-bound scale", 1e-6f);
+        ExpectCorners(unrelatedCamera, unrelatedButton, pixels, "unrelated camera remains unchanged");
+        Expect.Near(2f * 3 / Height, unrelatedButton.lossyScale.y, "unrelated camera-bound scale remains unchanged", 1e-6f);
+
+        var replacement = UiCamera();
+        replacement.orthographicSize = 4;
+        canvas.worldCamera = replacement;
+        Canvas.ForceUpdateCanvases();
+        ExpectCorners(replacement, button, pixels, "rebound camera button");
+        Expect.Near(2f * 4 / Height, button.lossyScale.y, "rebound camera scale", 1e-6f);
+
+        camera.orthographicSize = 9;
+        Canvas.ForceUpdateCanvases();
+        ExpectCorners(replacement, button, pixels, "old camera no longer affects rebound canvas");
+        Expect.Near(2f * 4 / Height, button.lossyScale.y, "old camera leaves rebound scale unchanged", 1e-6f);
+
+        replacement.orthographicSize = 8;
+        Canvas.ForceUpdateCanvases();
+        ExpectCorners(replacement, button, pixels, "new camera updates rebound canvas");
+        Expect.Near(2f * 8 / Height, button.lossyScale.y, "new camera updates rebound scale", 1e-6f);
+        Expect.That(ReferenceEquals(unrelatedCanvas.worldCamera, unrelatedCamera), "unrelated canvas keeps its own camera");
     }
 
     private static void NestedCorners()

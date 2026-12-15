@@ -468,9 +468,9 @@ impl World {
                 ..
             } => {
                 let inverse = self.ui_camera(camera, canvases)?.inverse();
+                let size = self.camera_plane_size(camera, orthographic_size)?;
                 let pixels_per_unit =
-                    f32::from(u16::try_from(viewport.y).expect("bounded viewport"))
-                        / (2. * orthographic_size);
+                    f32::from(u16::try_from(viewport.y).expect("bounded viewport")) / (2. * size);
                 Some(
                     Mat4::from_translation((viewport.as_vec2() * 0.5).extend(0.))
                         * Mat4::from_scale(Vec3::new(pixels_per_unit, pixels_per_unit, 1.))
@@ -633,7 +633,8 @@ impl World {
                 orthographic_size,
                 plane_distance,
             } => {
-                let unit = camera_plane_unit(orthographic_size, viewport);
+                let size = self.camera_plane_size(camera, orthographic_size)?;
+                let unit = camera_plane_unit(size, viewport);
                 let xy = (pivot - Vec2::splat(0.5)) * viewport.as_vec2() * unit;
                 self.ui_camera(camera, canvases)?
                     * Mat4::from_translation(xy.extend(plane_distance))
@@ -658,11 +659,26 @@ impl World {
             return Ok(None);
         };
         self.camera_owner(camera)?;
+        let size = self.camera_plane_size(camera, orthographic_size)?;
         Ok(Some(CanvasCamera {
             camera,
             layer: self.object_layer(root)?,
-            world_per_pixel: camera_plane_unit(orthographic_size, viewport),
+            world_per_pixel: camera_plane_unit(size, viewport),
         }))
+    }
+
+    fn camera_plane_size(
+        &self,
+        camera: ComponentHandle,
+        configured_size: f32,
+    ) -> Result<f32, WorldError> {
+        if configured_size > 0. {
+            return Ok(configured_size);
+        }
+        match self.component(camera)?.desc {
+            ComponentDesc::Camera(settings) => Ok(settings.half_height),
+            _ => Err(UiError::InvalidCamera.into()),
+        }
     }
 
     pub(super) fn camera_canvas_visible(&self, mode: CanvasMode) -> Result<bool, WorldError> {

@@ -28,9 +28,6 @@ pub(crate) type PrepareFromBase = unsafe extern "C" fn(
     *mut native::DisunityPresentation,
 ) -> native::DisunityResult;
 
-pub(crate) type PrepareProfileCall =
-    unsafe extern "C" fn(u64, *mut native::DisunityPrepareProfile) -> native::DisunityResult;
-
 pub(crate) type QuadRead =
     unsafe extern "C" fn(u64, u32, *mut native::DisunityQuad) -> native::DisunityResult;
 

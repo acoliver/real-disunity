@@ -2,6 +2,25 @@
 use crate::{FrameConfig, HdrPostSettings};
 use worldrunner_render_gpu::configuration::AllocationSet;
 
+/// Worst-case reservation for three dynamically active contour slots at the post extent
+/// (`HdrPostSettings::post_extent`), where the tone pass writes the contour's display input.
+/// No resources are allocated here; inactive slots retain none of this storage.
+pub fn contour_allocations([w, h]: [u32; 2]) -> AllocationSet {
+    let mut set = AllocationSet::default();
+    set.texture(
+        "contour display input",
+        [w, h, 1],
+        wgpu::TextureFormat::Rgba32Float,
+        [1, 1],
+        3,
+    );
+    set.buffer("contour styles", 96 * 256, 3);
+    set.buffer("contour frame", 32, 3);
+    set.buffer("contour frame staging", 32, 3);
+    set.buffer("contour fixed exposure binding", 16, 3);
+    set
+}
+
 pub fn target_allocations(config: FrameConfig) -> AllocationSet {
     let mut set = AllocationSet::default();
     let [w, h] = config.size;

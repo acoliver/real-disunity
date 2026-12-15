@@ -2,16 +2,17 @@
 //! it reused.
 
 use worldrunner_render_program::runtime::RuntimeStats;
-use worldrunner_render_program::unity::offscreen::BuildMetrics;
+use worldrunner_render_program::unity::offscreen::{BuildKind, BuildMetrics, ReplayMetrics};
 
 /// The row for a build measured by `metrics`, with the runtime counters before and after it.
 pub(super) fn offer_detail(
     metrics: &BuildMetrics,
     before: RuntimeStats,
     after: RuntimeStats,
+    kind: BuildKind,
 ) -> String {
     format!(
-        "offscreen_offer_targets={:.6} offscreen_offer_plan={:.6} offscreen_offer_pack_constants={:.6} offscreen_offer_upload={:.6} offscreen_offer_finish={:.6} blocks_packed={} blocks_reused={} plans_selected={} plans_reused={} lists_replayed={} lists_built={} draws_replayed={} records_planned={} records_reused={} draws_planned={} descriptions_rebuilt={} descriptions_reused={} pipelines_built={} pipeline_hit={}",
+        "offscreen_offer_targets={:.6} offscreen_offer_plan={:.6} offscreen_offer_pack_constants={:.6} offscreen_offer_upload={:.6} offscreen_offer_finish={:.6} blocks_packed={} blocks_reused={} plans_selected={} plans_reused={} lists_replayed={} lists_built={} draws_replayed={} records_planned={} records_reused={} draws_planned={} descriptions_rebuilt={} descriptions_reused={} pipelines_built={} pipeline_hit={} {}",
         metrics.targets.get().as_secs_f64(),
         metrics
             .plan
@@ -35,7 +36,35 @@ pub(super) fn offer_detail(
         metrics.descriptions_reused.get(),
         after.pipelines_built - before.pipelines_built,
         after.pipeline_hits - before.pipeline_hits,
+        replay_fields(metrics.replay.get(), kind),
     )
+}
+
+fn replay_fields(replay: ReplayMetrics, kind: BuildKind) -> impl std::fmt::Display {
+    struct Fields(ReplayMetrics, BuildKind);
+    impl std::fmt::Display for Fields {
+        fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            let Self(replay, kind) = self;
+            write!(
+                out,
+                "replay_sync={} replay_eligible={} replay_disabled={} replay_missing_none={} replay_missing_ordinary={} replay_missing_sync={} replay_effects={} replay_stamp_list={} replay_stamp_globals={} replay_stamp_state_names={} replay_stamp_record={} replay_stamp_draws={} replay_stamp_world={}",
+                u8::from(*kind == BuildKind::Sync),
+                replay.eligible,
+                replay.disabled,
+                replay.missing_none,
+                replay.missing_ordinary,
+                replay.missing_sync,
+                replay.effects,
+                replay.stamp_list,
+                replay.stamp_globals,
+                replay.stamp_state_names,
+                replay.stamp_record,
+                replay.stamp_draws,
+                replay.stamp_world,
+            )
+        }
+    }
+    Fields(replay, kind)
 }
 
 #[cfg(test)]
@@ -51,7 +80,7 @@ mod tests {
             draws_replayed: 2441,
             ..RuntimeStats::default()
         };
-        let row = offer_detail(&BuildMetrics::default(), before, after);
+        let row = offer_detail(&BuildMetrics::default(), before, after, BuildKind::Ordinary);
         for field in [
             "lists_replayed=2441",
             "lists_built=3",
@@ -70,12 +99,29 @@ mod tests {
         metrics.records_planned.set(5);
         metrics.records_reused.set(2);
         metrics.draws_planned.set(9);
-        let row = offer_detail(&metrics, RuntimeStats::default(), RuntimeStats::default());
+        let row = offer_detail(
+            &metrics,
+            RuntimeStats::default(),
+            RuntimeStats::default(),
+            BuildKind::Ordinary,
+        );
         for field in ["records_planned=5", "records_reused=2", "draws_planned=9"] {
             assert!(
                 row.split_whitespace().any(|word| word == field),
                 "missing {field}: {row}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod replay_metrics_test {
+    use super::*;
+
+    #[test]
+    fn replay_metrics_appends_unsigned_zero_fields_to_an_empty_ordinary_offer() {
+        let stats = RuntimeStats::default();
+        let row = offer_detail(&BuildMetrics::default(), stats, stats, BuildKind::Ordinary);
+        assert!(row.ends_with("replay_sync=0 replay_eligible=0 replay_disabled=0 replay_missing_none=0 replay_missing_ordinary=0 replay_missing_sync=0 replay_effects=0 replay_stamp_list=0 replay_stamp_globals=0 replay_stamp_state_names=0 replay_stamp_record=0 replay_stamp_draws=0 replay_stamp_world=0"), "{row}");
     }
 }

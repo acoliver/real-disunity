@@ -7,7 +7,7 @@ use super::contribution::clip::ClipContext;
 use super::contribution::{ExtractionRows, UiRenderPlan};
 use super::presentation::UiPresentation;
 use super::{CanvasGroup, FontBook, UiGraphic, UiLayout};
-use crate::presentation::Camera;
+use crate::presentation::{Camera, frame::UiRefreshCounts};
 use crate::presentation_revisions::{
     PresentationChanges, PresentationCursor, PresentationKind, PresentationKinds,
 };
@@ -76,22 +76,16 @@ struct Dependencies {
 pub(crate) struct PrepareTimes {
     pub(crate) sync: Duration,
     pub(crate) refresh: Duration,
+    pub(crate) counts: UiRefreshCounts,
     pub(crate) assemble: Duration,
 }
 
-/// Runs `work` and adds its time to the slot `phase` picks when times are kept, so an unprofiled
-/// prepare reads no clock.
-fn timed<T>(
-    times: &mut Option<&mut PrepareTimes>,
-    phase: fn(&mut PrepareTimes) -> &mut Duration,
-    work: impl FnOnce() -> T,
-) -> T {
-    let Some(times) = times.as_deref_mut() else {
-        return work();
-    };
+/// An unprofiled prepare reads no clock.
+fn timed<T>(phase: Option<&mut Duration>, work: impl FnOnce() -> T) -> T {
+    let Some(phase) = phase else { return work() };
     let started = Instant::now();
     let result = work();
-    *phase(times) += started.elapsed();
+    *phase += started.elapsed();
     result
 }
 
@@ -105,7 +99,9 @@ impl CanvasOrders {
         camera: Option<&Camera>,
     ) -> Result<Arc<PreparedUi>, WorldError> {
         super::layout::check_viewport(viewport.into())?;
-        timed(&mut times, |t| &mut t.sync, || self.sync_changes(world));
+        timed(times.as_mut().map(|t| &mut t.sync), || {
+            self.sync_changes(world);
+        });
         self.discover(world)?;
         self.note_frame_inputs(fonts, viewport, camera);
         if self.dirty.is_empty()
@@ -115,16 +111,16 @@ impl CanvasOrders {
             return Ok(snapshot.clone());
         }
         self.snapshot = None;
-        timed(
-            &mut times,
-            |t| &mut t.refresh,
-            || self.refresh_dirty(world, fonts, viewport, camera),
-        )?;
-        let snapshot = Arc::new(timed(
-            &mut times,
-            |t| &mut t.assemble,
-            || output::assemble(&self.partitions, viewport, fonts.limits()),
-        )?);
+        let (refresh, counts) = times
+            .as_deref_mut()
+            .map(|t| (&mut t.refresh, &mut t.counts))
+            .unzip();
+        timed(refresh, || {
+            self.refresh_dirty(world, fonts, viewport, camera, counts)
+        })?;
+        let snapshot = Arc::new(timed(times.map(|t| &mut t.assemble), || {
+            output::assemble(&self.partitions, viewport, fonts.limits())
+        })?);
         self.snapshot = Some(snapshot.clone());
         Ok(snapshot)
     }
@@ -272,3 +268,6 @@ impl World {
         result
     }
 }
+
+#[cfg(test)]
+mod refresh_tests;

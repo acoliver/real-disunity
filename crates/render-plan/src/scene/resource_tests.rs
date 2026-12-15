@@ -320,6 +320,10 @@ fn surface_shading_defaults_to_standard_and_is_part_of_equality() {
         SceneSurfaceShading::Standard
     );
     assert_ne!(base, lambert);
+    let burley = base.with_surface_shading(SceneSurfaceShading::Burley);
+    assert_eq!(burley.surface_shading(), SceneSurfaceShading::Burley);
+    assert_ne!(burley, lambert);
+    assert_ne!(burley, base);
     assert_eq!(
         base,
         base.with_surface_shading(SceneSurfaceShading::Standard)

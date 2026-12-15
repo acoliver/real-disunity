@@ -344,4 +344,9 @@ pub enum SceneSurfaceShading {
     /// diffuse with no Fresnel weight, and no direct, environment or screen-space specular.
     /// Ambient diffuse, emission, back-scattering and transmission are unchanged.
     LambertWithoutSpecular,
+    /// Godot's default `render_mode diffuse_burley` with its GGX specular: the direct diffuse
+    /// lobe is Burley's (Disney) model, `albedo * (1 - metalness) / pi * FdV * FdL` with
+    /// `FD90 = 0.5 + 2 * roughness * (L.H)^2`, and carries no Fresnel weight. Specular,
+    /// ambient, environment, emission and transmission are as in [`Self::Standard`].
+    Burley,
 }

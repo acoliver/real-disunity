@@ -45,8 +45,8 @@ pub(crate) fn source(source: String, lighting: SceneCelestialLighting) -> String
     }
     let replacements = [
         (
-            "let diffuse = scene_direct_diffuse_brdf(diffuse_colour, fresnel);",
-            "let diffuse = scene_direct_diffuse_brdf(diffuse_colour, fresnel) * CELESTIAL_DIRECT_DIFFUSE;",
+            "let diffuse = scene_direct_diffuse(diffuse_colour, fresnel, diffuse_model, vec4<f32>(normal_dot_view, normal_dot_light, view_dot_half, clamp(roughness_in, 0.0, 1.0)));",
+            "let diffuse = scene_direct_diffuse(diffuse_colour, fresnel, diffuse_model, vec4<f32>(normal_dot_view, normal_dot_light, view_dot_half, clamp(roughness_in, 0.0, 1.0))) * CELESTIAL_DIRECT_DIFFUSE;",
             1,
         ),
         (

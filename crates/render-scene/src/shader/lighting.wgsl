@@ -98,6 +98,10 @@ fn scene_surface_lighting(world_position: vec3<f32>, normal: vec3<f32>, albedo: 
         SceneSurfaceVisibility(raw, raw, direct_sunlight_visibility(raw), 1.0));
 }
 fn scene_surface_lighting_with_visibility(world_position: vec3<f32>, normal: vec3<f32>, albedo: vec3<f32>, properties: vec3<f32>, dielectric_f0: vec3<f32>, visibility: SceneSurfaceVisibility) -> SceneSurfaceLight {
+    return scene_surface_lighting_with_model(world_position, normal, albedo, properties, dielectric_f0, visibility, SCENE_DIFFUSE_STANDARD);
+}
+// Sun and ambient light for a material with its own diffuse model.
+fn scene_surface_lighting_with_model(world_position: vec3<f32>, normal: vec3<f32>, albedo: vec3<f32>, properties: vec3<f32>, dielectric_f0: vec3<f32>, visibility: SceneSurfaceVisibility, diffuse_model: u32) -> SceneSurfaceLight {
     if frame.grading.y != 0.0 { return SceneSurfaceLight(albedo, albedo, vec3<f32>(0.0), vec3<f32>(0.0), albedo, vec3<f32>(0.0), vec3<f32>(0.0)); }
     let roughness_in = properties.x;
     let metalness = properties.y;
@@ -115,7 +119,7 @@ fn scene_surface_lighting_with_visibility(world_position: vec3<f32>, normal: vec
     let specular = scene_specular_brdf(vec4<f32>(normal_dot_view, normal_dot_light, normal_dot_half, view_dot_half), roughness, fresnel);
     // Metals have no diffuse lobe; their absorbed light does not re-emerge.
     let diffuse_colour = albedo * (1.0 - metalness);
-    let diffuse = scene_direct_diffuse_brdf(diffuse_colour, fresnel);
+    let diffuse = scene_direct_diffuse(diffuse_colour, fresnel, diffuse_model, vec4<f32>(normal_dot_view, normal_dot_light, view_dot_half, clamp(roughness_in, 0.0, 1.0)));
     let shadow = visibility.diffuse;
     let ao = scene_ao(ambient_occlusion, world_position, normal_dot_light, scene_surface_ambient_visibility(world_position, normal, visibility.ambient));
     var environment_roughness = roughness;
@@ -260,6 +264,26 @@ fn scene_direct_diffuse_brdf(diffuse_colour: vec3<f32>, fresnel: vec3<f32>) -> v
 fn scene_specular_brdf(dots: vec4<f32>, roughness: f32, fresnel: vec3<f32>) -> vec3<f32> {
     return fresnel * scene_distribution_ggx(dots.z, roughness)
         * rd_visibility(dots.x, dots.y, roughness, SCENE_SPECULAR_VISIBILITY);
+}
+
+// Diffuse models a material can select; the uniform carries the choice as a flag.
+const SCENE_DIFFUSE_STANDARD: u32 = 0u;
+const SCENE_DIFFUSE_BURLEY: u32 = 1u;
+
+// Godot diffuse_burley, its default: Burley's (Disney) diffuse with no Fresnel weight.
+// `terms` is (N.V, N.L, L.H, perceptual roughness), clamped as Godot clamps them.
+fn scene_burley_brdf(diffuse_colour: vec3<f32>, terms: vec4<f32>) -> vec3<f32> {
+    if SCENE_DIRECT_DIFFUSE != 0u { return diffuse_colour; }
+    let fd90_minus_1 = 2.0 * terms.z * terms.z * terms.w - 0.5;
+    let fd_v = 1.0 + fd90_minus_1 * pow(1.0 - terms.x, 5.0);
+    let fd_l = 1.0 + fd90_minus_1 * pow(1.0 - terms.y, 5.0);
+    return diffuse_colour * (fd_v * fd_l / PI);
+}
+
+// The direct diffuse lobe of a material's diffuse model.
+fn scene_direct_diffuse(diffuse_colour: vec3<f32>, fresnel: vec3<f32>, model: u32, terms: vec4<f32>) -> vec3<f32> {
+    if model == SCENE_DIFFUSE_BURLEY { return scene_burley_brdf(diffuse_colour, terms); }
+    return scene_direct_diffuse_brdf(diffuse_colour, fresnel);
 }
 
 // Godot diffuse_lambert: the diffuse lobe carries no Fresnel weight.

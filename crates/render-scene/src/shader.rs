@@ -107,6 +107,8 @@ pub const FLAG_SPECULAR_DISABLED: u32 = 32;
 /// [`SPECULAR_SHIFT`] up as Godot `SPECULAR` micro units (at most 1,000,000 < 2^20).
 pub const FLAG_DIELECTRIC_SPECULAR: u32 = 64;
 pub const SPECULAR_SHIFT: u32 = 12;
+/// Bit marking a material whose direct diffuse lobe is Burley's (Godot `diffuse_burley`).
+pub const FLAG_BURLEY_DIFFUSE: u32 = 128;
 
 /// Returns the fragment entry point a pipeline variant must bind.
 #[must_use]
@@ -201,6 +203,9 @@ mod lighting_terms_tests;
 
 #[cfg(test)]
 mod lambert_lighting_tests;
+
+#[cfg(test)]
+mod burley_lighting_tests;
 
 #[cfg(test)]
 mod impostor_uniformity_tests;

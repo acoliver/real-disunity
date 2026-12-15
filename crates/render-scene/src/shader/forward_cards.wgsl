@@ -100,6 +100,10 @@ fn scene_card_finish_shading(input: VertexOutput, surface: SceneShadingSurface, 
     if scene_material_specular_disabled() {
         lighting = scene_lambert_lighting(input.world_position, normal, albedo_sample.rgb,
             vec3<f32>(roughness, metalness, ambient_occlusion), SceneSurfaceVisibility(raw, raw, direct_sunlight_visibility(raw), 1.0));
+    } else if scene_material_burley() {
+        lighting = scene_surface_lighting_with_model(input.world_position, normal, albedo_sample.rgb,
+            vec3<f32>(roughness, metalness, ambient_occlusion), scene_material_dielectric_f0(),
+            SceneSurfaceVisibility(raw, raw, direct_sunlight_visibility(raw), 1.0), SCENE_DIFFUSE_BURLEY);
     } else {
         lighting = scene_surface_lighting_with_visibility(
             input.world_position,
@@ -113,8 +117,10 @@ fn scene_card_finish_shading(input: VertexOutput, surface: SceneShadingSurface, 
     var colour = lighting.color;
     if scene_material_specular_disabled() {
         colour += scene_local_lambert_radiance(input.world_position, normal, albedo_sample.rgb, metalness, input.coverage_and_mask.y);
+    } else if scene_material_burley() {
+        colour += scene_local_radiance_for_material(input.world_position, normal, albedo_sample.rgb, vec2<f32>(roughness, metalness), scene_material_dielectric_f0(), SCENE_DIFFUSE_BURLEY, input.coverage_and_mask.y);
     } else {
-        colour += scene_local_radiance_with_f0(input.world_position, normal, albedo_sample.rgb, vec2<f32>(roughness, metalness), scene_material_dielectric_f0(), input.coverage_and_mask.y);
+        colour += scene_local_radiance_for_material(input.world_position, normal, albedo_sample.rgb, vec2<f32>(roughness, metalness), scene_material_dielectric_f0(), SCENE_DIFFUSE_STANDARD, input.coverage_and_mask.y);
     }
     let record = scene_material_lighting_record();
     if scene_material_scatters() {

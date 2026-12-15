@@ -191,7 +191,7 @@ pub struct MaterialUniform {
     /// stated here instead of inferred there.
     ///
     /// Non-texture bits are owned by [`Self::to_bytes`]: bit 4 encodes the
-    /// presence of `emission_color`, bit 5 the `surface_shading` choice, bit 6 a
+    /// presence of `emission_color`, bits 5 and 7 the `surface_shading` choice, bit 6 a
     /// non-default `specular_micro` and the bits from 12 up its value. A stray copy
     /// of any of them in this field is stripped before encoding.
     pub texture_flags: u32,
@@ -266,6 +266,7 @@ impl MaterialUniform {
         let owned = shader::FLAG_EMISSION_COLOR
             | shader::FLAG_SPECULAR_DISABLED
             | shader::FLAG_DIELECTRIC_SPECULAR
+            | shader::FLAG_BURLEY_DIFFUSE
             | (u32::MAX << shader::SPECULAR_SHIFT);
         let mut flags = self.texture_flags & !owned;
         if let Some(color) = self.emission_color {
@@ -274,10 +275,14 @@ impl MaterialUniform {
                 slot.copy_from_slice(&(channel as f32 / MICRO_SCALE).to_le_bytes());
             }
         }
-        if self.surface_shading
-            == worldrunner_render_plan::SceneSurfaceShading::LambertWithoutSpecular
-        {
-            flags |= shader::FLAG_SPECULAR_DISABLED;
+        match self.surface_shading {
+            worldrunner_render_plan::SceneSurfaceShading::Standard => {}
+            worldrunner_render_plan::SceneSurfaceShading::LambertWithoutSpecular => {
+                flags |= shader::FLAG_SPECULAR_DISABLED;
+            }
+            worldrunner_render_plan::SceneSurfaceShading::Burley => {
+                flags |= shader::FLAG_BURLEY_DIFFUSE;
+            }
         }
         // The default level keeps the stock bytes; others ride above the texture bits.
         if self.specular_micro != worldrunner_render_plan::SceneMaterial::DEFAULT_SPECULAR_MICRO {

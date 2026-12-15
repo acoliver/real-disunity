@@ -253,6 +253,7 @@ fn resident_light_set_changes_colour_and_can_be_cleared() {
     assert_eq!(capture(&mut gpu), [0; 3]);
 }
 
+mod burley;
 mod lambert;
 mod linear_hdr;
 mod material_specular;

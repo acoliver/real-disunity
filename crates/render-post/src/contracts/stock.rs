@@ -365,18 +365,15 @@ enum Staging<'a> {
 }
 
 impl<'a> Staging<'a> {
-    fn for_schedule(
-        schedule: &crate::FrameEntries<'_>,
-        imports: Option<crate::ProgramImports<'a>>,
-    ) -> Self {
+    fn for_schedule(schedule: crate::FrameEntries<'a>) -> Self {
         match schedule {
             crate::FrameEntries::Declared(_) => Self::None,
             crate::FrameEntries::ProgramThenFeatures { packet, .. } => {
                 Self::Packet(packet.upload_buffers())
             }
-            crate::FrameEntries::Mixed { .. } => Self::Mixed(
+            crate::FrameEntries::Mixed { imports, .. } => Self::Mixed(
                 imports
-                    .and_then(|imports| imports.original_packet)
+                    .original_packet
                     .into_iter()
                     .flat_map(super::CompiledOperations::staged_uploads)
                     .collect(),
@@ -436,31 +433,6 @@ impl NativeOrder {
     }
 }
 
-fn compile_feature_entry(
-    frame: &Frame<'_>,
-    device: &wgpu::Device,
-    timeline: &mut Timeline<'_>,
-    index: usize,
-    pass: &PassDeclaration,
-    declared: &EntryFeatures<'_>,
-    pending: &mut PlanMap<ResourceRef, Product>,
-) -> Result<
-    (
-        StockPass,
-        Vec<crate::SampledRead>,
-        Vec<(usize, ResourceRef, Product)>,
-    ),
-    FrameError,
-> {
-    let (compiled, sampled) =
-        frame.compile_feature(device, timeline, index, pass, declared.of_pass(index))?;
-    let outputs = pending
-        .drain()
-        .map(|(resource, product)| (index, resource, product))
-        .collect();
-    Ok((compiled, sampled, outputs))
-}
-
 pub(crate) fn compile_entries(
     device: &wgpu::Device,
     checks: Checks,
@@ -472,7 +444,7 @@ pub(crate) fn compile_entries(
     let schedule = entries.schedule();
     let imports = schedule.program_imports();
     let frame = Frame::import(registry, views, imports.map(|imports| imports.registry))?;
-    let staging = Staging::for_schedule(schedule, imports);
+    let staging = Staging::for_schedule(schedule);
     let mut timeline = Timeline {
         registry,
         textures: Versions::default(),
@@ -503,18 +475,22 @@ pub(crate) fn compile_entries(
                     alpha_color = pass.color.as_ref().map(|color| color.resource);
                 }
                 let index = reads.len();
-                let (compiled, sampled, outputs) = compile_feature_entry(
-                    &frame,
+                let (compiled, sampled) = frame.compile_feature(
                     device,
                     &mut timeline,
                     index,
                     pass,
-                    &declared,
-                    &mut pending,
+                    declared.of_pass(index),
                 )?;
+                if !pending.is_empty() {
+                    native_outputs.extend(
+                        pending
+                            .drain()
+                            .map(|(resource, product)| (index, resource, product)),
+                    );
+                }
                 passes.push(compiled);
                 reads.push(sampled);
-                native_outputs.extend(outputs);
             }
             AuthoredEntry::Program { entry, operation } => {
                 let staged = staging.get(operation, programs.len());

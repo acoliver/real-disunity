@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use crate::contracts::{ResourceRegistry, ResourceUse, TypedOperation};
+use crate::contracts::{CompiledOperations, ResourceRegistry, ResourceUse, TypedOperation};
 
 use super::{FrameError, PassDeclaration, PassEntry, PassSlot};
 
@@ -32,18 +32,34 @@ impl AuthoredEntry<'_> {
 pub struct ProgramImports<'a> {
     pub registry: &'a ResourceRegistry,
     /// The admitted packet, when supplied, shares staging with entries borrowing its operations.
-    pub original_packet: Option<&'a crate::contracts::CompiledOperations>,
+    pub original_packet: Option<&'a CompiledOperations>,
     pub final_reads: &'a [ResourceUse],
 }
 
-/// A single order. The declaration-only representation borrows stock planners' existing slice
-/// directly; both representations compile and record through the same loops.
+impl<'a> ProgramImports<'a> {
+    /// Imports for a complete compiled packet, including its detached reads.
+    pub fn from_packet(registry: &'a ResourceRegistry, packet: &'a CompiledOperations) -> Self {
+        Self {
+            registry,
+            original_packet: Some(packet),
+            final_reads: packet.trailing_reads(),
+        }
+    }
+}
+
+/// A single order. All representations compile and record through the same loops.
 #[derive(Clone, Copy)]
 pub enum FrameEntries<'a> {
     Declared(&'a [PassDeclaration]),
     Mixed {
         entries: &'a [AuthoredEntry<'a>],
         imports: ProgramImports<'a>,
+    },
+    /// Every operation of a compiled packet in packet order, followed by a borrowed pass slice.
+    ProgramThenFeatures {
+        packet: &'a CompiledOperations,
+        registry: &'a ResourceRegistry,
+        passes: &'a [PassDeclaration],
     },
 }
 
@@ -85,7 +101,9 @@ impl<'a> FrameEntries<'a> {
     /// The feature passes in authored order, omitting program operations.
     pub fn declared(self) -> Cow<'a, [PassDeclaration]> {
         match self {
-            Self::Declared(passes) => Cow::Borrowed(passes),
+            Self::Declared(passes) | Self::ProgramThenFeatures { passes, .. } => {
+                Cow::Borrowed(passes)
+            }
             Self::Mixed { entries, .. } => {
                 #[cfg(test)]
                 MIXED_PROJECTIONS.set(MIXED_PROJECTIONS.get() + 1);
@@ -103,22 +121,44 @@ impl<'a> FrameEntries<'a> {
     }
 
     pub fn ordered(self) -> impl Iterator<Item = AuthoredEntry<'a>> {
-        let (declared, mixed) = match self {
-            Self::Declared(declared) => (declared, &[][..]),
-            Self::Mixed { entries, .. } => (&[][..], entries),
+        let (operations, passes, mixed) = match self {
+            Self::Declared(passes) => (&[][..], passes, &[][..]),
+            Self::Mixed { entries, .. } => (&[][..], &[][..], entries),
+            Self::ProgramThenFeatures { packet, passes, .. } => {
+                (packet.operations(), passes, &[][..])
+            }
         };
-        declared
+        operations
             .iter()
-            .map(AuthoredEntry::Feature)
+            .enumerate()
+            .map(|(index, operation)| AuthoredEntry::Program {
+                entry: PassEntry::nth(
+                    PassSlot::GameProgram,
+                    u32::try_from(index).expect("bounded operations"),
+                ),
+                operation,
+            })
+            .chain(passes.iter().map(AuthoredEntry::Feature))
             .chain(mixed.iter().copied())
     }
 
+    pub(crate) fn program_imports(self) -> Option<ProgramImports<'a>> {
+        match self {
+            Self::Declared(_) => None,
+            Self::Mixed { imports, .. } => Some(imports),
+            Self::ProgramThenFeatures {
+                registry, packet, ..
+            } => Some(ProgramImports::from_packet(registry, packet)),
+        }
+    }
+
     pub(crate) fn validate_identities(self) -> Result<(), FrameError> {
-        let Self::Mixed { entries, .. } = self else {
+        if matches!(self, Self::Declared(_)) {
             return Ok(());
-        };
-        let mut ids = crate::plan_hash::set_with_capacity(entries.len());
-        for work in entries {
+        }
+        let ordered = self.ordered();
+        let mut ids = crate::plan_hash::set_with_capacity(ordered.size_hint().0);
+        for work in ordered {
             let entry = work.entry();
             if (entry.slot() == PassSlot::GameProgram)
                 != matches!(work, AuthoredEntry::Program { .. })

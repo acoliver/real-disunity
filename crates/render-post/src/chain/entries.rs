@@ -6,7 +6,7 @@ pub fn encode_program_segment(
 ) -> Result<(), crate::FrameError> {
     let schedule = segment.schedule();
     let mut registry = crate::contracts::ResourceRegistry::default();
-    if let crate::FrameEntries::Mixed { imports, .. } = schedule {
+    if let Some(imports) = schedule.program_imports() {
         registry.join(imports.registry)?;
     }
     let raster = crate::contracts::stock::compile_entries(
@@ -44,12 +44,10 @@ fn record_schedule(
     ) -> Result<(), crate::FrameError>,
 ) -> Result<(), crate::FrameError> {
     #[cfg(feature = "test-support")]
-    let mut trace = match schedule {
-        crate::FrameEntries::Mixed { imports, .. } => imports
-            .original_packet
-            .and_then(|packet| crate::contracts::ProgramTrace::begin(packet, encoder)),
-        crate::FrameEntries::Declared(_) => None,
-    };
+    let mut trace = schedule
+        .program_imports()
+        .and_then(|imports| imports.original_packet)
+        .and_then(|packet| crate::contracts::ProgramTrace::begin(packet, encoder));
     let stamps: Vec<_> = schedule
         .ordered()
         .map(|work| {
@@ -353,14 +351,11 @@ fn validate_entry_inputs<'a>(
     let schedule = entries.schedule();
     let passes = entries.passes();
     schedule.validate_identities()?;
-    match schedule {
-        crate::FrameEntries::Declared(_) => {
-            crate::frame::validate_plan(passes, declarations, plan.requested, plan.views)?;
-            Ok(None)
-        }
-        crate::FrameEntries::Mixed { imports, .. } => {
-            crate::frame::validate_views(passes, plan.views)?;
-            Ok(Some(imports.registry))
-        }
+    if let Some(imports) = schedule.program_imports() {
+        crate::frame::validate_views(passes, plan.views)?;
+        Ok(Some(imports.registry))
+    } else {
+        crate::frame::validate_plan(passes, declarations, plan.requested, plan.views)?;
+        Ok(None)
     }
 }

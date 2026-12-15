@@ -13,7 +13,7 @@ use super::{
 use crate::plan_hash::{PlanMap, map_with_capacity};
 use crate::{
     AttachmentDeclaration, AttachmentLoad, AttachmentView, AuthoredEntry, FeatureDeclaration,
-    FeaturePass, FrameEntries, FrameError, PassDeclaration, PassEntry, ResourceRef, StageId,
+    FeaturePass, FrameError, PassDeclaration, PassEntry, ResourceRef, StageId,
     frame::{EntryFeatures, Product, ProjectedEntries, Textures},
 };
 
@@ -355,13 +355,6 @@ fn pass_error(pass: RasterId, source: ContractError) -> ContractError {
     }
 }
 
-fn program_imports(entries: FrameEntries<'_>) -> Option<crate::ProgramImports<'_>> {
-    match entries {
-        FrameEntries::Mixed { imports, .. } => Some(imports),
-        FrameEntries::Declared(_) => None,
-    }
-}
-
 fn staged_uploads(
     imports: Option<crate::ProgramImports<'_>>,
 ) -> PlanMap<*const TypedOperation, &wgpu::Buffer> {
@@ -380,7 +373,7 @@ pub(crate) fn compile_entries(
     registry: &mut ResourceRegistry,
 ) -> Result<StockRaster, FrameError> {
     let schedule = entries.schedule();
-    let imports = program_imports(schedule);
+    let imports = schedule.program_imports();
     let frame = Frame::import(registry, views, imports.map(|imports| imports.registry))?;
     let staged_uploads = staged_uploads(imports);
     let mut timeline = Timeline {
@@ -459,7 +452,7 @@ pub(crate) fn compile(
 ) -> Result<StockRaster, ContractError> {
     compile_entries(
         device,
-        &FrameEntries::Declared(passes).project(),
+        &crate::FrameEntries::Declared(passes).project(),
         views,
         features,
         registry,

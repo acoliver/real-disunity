@@ -8,8 +8,9 @@
 
 use super::super::rig::Image;
 use super::*;
-use worldrunner_render_post::{AttachmentView, FrameError};
+use worldrunner_render_post::{AttachmentView, AuthoredEntry, FrameError, PassDeclaration};
 
+use crate::compositor::offscreen::authored_entries;
 use crate::compositor::{GameScreenFrame, GameScreenPass};
 
 const SCREEN: ResourceRef = ResourceRef::new("game-screen");
@@ -105,6 +106,46 @@ fn assert_screen(image: &Image) {
     assert_eq!(image.pixel(52, 32), BLUE, "the stock black is covered");
     assert_eq!(image.pixel(3, 3), RED);
     assert_eq!(image.pixel(60, 60), BLUE);
+}
+
+#[test]
+fn admitted_operations_and_feature_occurrences_share_one_borrowed_schedule() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let mut fixture = fixture();
+    let mut player = player(&mut fixture);
+    let (operations, _) = build(&mut player);
+    let authority = fixture.context.submission();
+    let recording = authority.begin(fixture.context.device()).unwrap();
+    let packet = operations.admit(&recording).unwrap();
+    let original = packet.imports().original_packet.unwrap().operations();
+    assert!(original.len() > 1);
+
+    let passes = [
+        PassDeclaration::nth(PassSlot::Opaque, 1),
+        PassDeclaration::new(PassSlot::Opaque),
+    ];
+    let schedule = authored_entries(Some(&packet), &passes);
+    let mut ordered = schedule.ordered();
+    for (index, expected) in original.iter().enumerate() {
+        let Some(AuthoredEntry::Program { entry, operation }) = ordered.next() else {
+            panic!("operation {index} must precede the feature passes");
+        };
+        let occurrence = u32::try_from(index).unwrap();
+        assert_eq!(entry, PassEntry::nth(PassSlot::GameProgram, occurrence));
+        assert!(std::ptr::eq(operation, expected));
+    }
+    for expected in &passes {
+        let Some(AuthoredEntry::Feature(actual)) = ordered.next() else {
+            panic!("expected feature occurrence {:?}", expected.entry());
+        };
+        assert!(std::ptr::eq(actual, expected));
+    }
+    assert!(ordered.next().is_none());
+    let std::borrow::Cow::Borrowed(declared) = schedule.declared() else {
+        panic!("the admitted schedule must borrow the original feature slice");
+    };
+    assert!(std::ptr::eq(declared, passes.as_slice()));
+    recording.finish().cancel();
 }
 
 #[test]

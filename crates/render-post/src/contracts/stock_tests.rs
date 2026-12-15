@@ -1,6 +1,6 @@
 use super::*;
 use crate::contracts::{ResourceLifetime, Semantic, TextureCopy, TypedOperation, TypedWork};
-use crate::{PassEntry, PassSlot, ProgramImports};
+use crate::{FrameEntries, PassEntry, PassSlot, ProgramImports};
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const SOURCE: ResourceRef = ResourceRef::new("mixed source");

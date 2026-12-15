@@ -1,8 +1,8 @@
 //! The native image's account of its last prepare-from-base, for an update that is profiled.
 use std::fmt;
 
-use super::PrepareProfileCall;
-use crate::{DisunityHost, HostError, native};
+use crate::ffi::presentation_profile::{PrepareProfile as NativeProfile, read_prepare_profile};
+use crate::{DisunityHost, HostError};
 
 const DECISIONS: [&str; 4] = ["full", "same", "changed", "ui"];
 
@@ -10,13 +10,12 @@ const DECISIONS: [&str; 4] = ["full", "same", "changed", "ui"];
 /// kind, and the seconds each part of the extraction took. It prints as the `key=value` fields
 /// Play adds to an update's work counters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PrepareProfile(native::DisunityPrepareProfile);
+pub struct PrepareProfile(NativeProfile);
 
 impl PrepareProfile {
     /// The profile the record holds, or none when the prepare was not profiled.
-    pub(super) fn decode(
-        record: native::DisunityPrepareProfile,
-    ) -> Result<Option<Self>, HostError> {
+    pub(super) fn decode(profile: NativeProfile) -> Result<Option<Self>, HostError> {
+        let record = &profile.record;
         if record.valid == 0 {
             return Ok(None);
         }
@@ -26,13 +25,14 @@ impl PrepareProfile {
                 record.decision
             )));
         }
-        Ok(Some(Self(record)))
+        Ok(Some(Self(profile)))
     }
 }
 
 impl fmt::Display for PrepareProfile {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let record = &self.0;
+        let record = &self.0.record;
+        let counts = self.0.ui_counts;
         let seconds = |ns: u64| ns as f64 / 1e9;
         write!(
             out,
@@ -40,7 +40,7 @@ impl fmt::Display for PrepareProfile {
              feed_light={} feed_camera={} feed_ui={} extract_world={:.6} \
              extract_ui_orders={:.6} extract_ui_sync={:.6} extract_ui_refresh={:.6} \
              extract_ui_assemble={:.6} extract_meshes={:.6} extract_lights={:.6} \
-             compose_ui={:.6}",
+             compose_ui={:.6} ui_leaf_patches={} ui_whole_refreshes={} ui_fallbacks={}",
             DECISIONS[record.decision as usize],
             record.feed_objects,
             record.feed_transforms,
@@ -56,6 +56,9 @@ impl fmt::Display for PrepareProfile {
             seconds(record.meshes_ns),
             seconds(record.lights_ns),
             seconds(record.compose_ns),
+            counts.leaf_patches,
+            counts.whole_refreshes,
+            counts.fallbacks,
         )
     }
 }
@@ -65,17 +68,17 @@ impl DisunityHost {
     /// [`DisunityHost::profile_graphics_update`]); none otherwise.
     pub fn presentation_prepare_profile(&self) -> Result<Option<PrepareProfile>, HostError> {
         let world = self.world.ok_or(HostError::NoWorld)?;
-        let read: PrepareProfileCall =
-            crate::ffi::presentation_profile::disunity_presentation_prepare_profile;
-        let mut record = native::DisunityPrepareProfile::default();
-        self.check(unsafe { read(world, &mut record) })?;
-        PrepareProfile::decode(record)
+        let mut profile = NativeProfile::default();
+        self.check(read_prepare_profile(world, &mut profile))?;
+        PrepareProfile::decode(profile)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::native;
+    use worldrunner_world_simulation::presentation::frame::UiRefreshCounts;
 
     fn record() -> native::DisunityPrepareProfile {
         native::DisunityPrepareProfile {
@@ -94,22 +97,35 @@ mod tests {
 
     #[test]
     fn a_profile_prints_the_decision_feed_rows_and_extraction_seconds_as_fields() {
-        let profile = PrepareProfile::decode(record()).unwrap().unwrap();
+        let profile = PrepareProfile::decode(NativeProfile {
+            record: record(),
+            ui_counts: UiRefreshCounts {
+                leaf_patches: 7,
+                whole_refreshes: 3,
+                fallbacks: 1,
+            },
+        })
+        .unwrap()
+        .unwrap();
         assert_eq!(
             profile.to_string(),
             "prepare_decision=ui feed_object=0 feed_transform=4 feed_renderer=0 feed_light=0 \
              feed_camera=0 feed_ui=2 extract_world=0.000000 extract_ui_orders=0.001500 \
              extract_ui_sync=0.000100 extract_ui_refresh=0.001000 extract_ui_assemble=0.000300 \
-             extract_meshes=0.000000 extract_lights=0.000000 compose_ui=0.000250"
+             extract_meshes=0.000000 extract_lights=0.000000 compose_ui=0.000250 \
+             ui_leaf_patches=7 ui_whole_refreshes=3 ui_fallbacks=1"
         );
     }
 
     #[test]
     fn every_decision_has_its_name() {
         for (code, name) in [(0, "full"), (1, "same"), (2, "changed"), (3, "ui")] {
-            let profile = PrepareProfile::decode(native::DisunityPrepareProfile {
-                decision: code,
-                ..record()
+            let profile = PrepareProfile::decode(NativeProfile {
+                record: native::DisunityPrepareProfile {
+                    decision: code,
+                    ..record()
+                },
+                ..Default::default()
             })
             .unwrap()
             .unwrap();
@@ -124,15 +140,18 @@ mod tests {
 
     #[test]
     fn an_unprofiled_prepare_has_no_profile() {
-        let none = PrepareProfile::decode(native::DisunityPrepareProfile::default());
+        let none = PrepareProfile::decode(NativeProfile::default());
         assert_eq!(none.unwrap(), None);
     }
 
     #[test]
     fn an_unknown_decision_is_an_error_naming_it() {
-        let failed = PrepareProfile::decode(native::DisunityPrepareProfile {
-            decision: 9,
-            ..record()
+        let failed = PrepareProfile::decode(NativeProfile {
+            record: native::DisunityPrepareProfile {
+                decision: 9,
+                ..record()
+            },
+            ..Default::default()
         })
         .unwrap_err();
         assert!(

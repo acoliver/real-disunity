@@ -13,10 +13,10 @@ use crate::offscreen::OperationList;
 use super::build_metrics::BuildSpan;
 use super::list_replay::{ListBuild, ListMode};
 use super::{
-    AssemblyStorage, AuthoredProducer, BuildMetrics, ConstantsPlan, DefaultBuffers, DrawCounts,
-    Finish, OffscreenError, OffscreenFrame, OffscreenOperations, OffscreenState, PlannedRecords,
-    ProgramArena, ProgramRuntime, Refusal, Tracker, constants_use, dots, make_producer_plan,
-    producer, steps,
+    AssemblyStorage, AuthoredProducer, BuildMetrics, BuildOffer, ConstantsPlan, DefaultBuffers,
+    DrawCounts, Finish, OffscreenError, OffscreenFrame, OffscreenOperations, OffscreenState,
+    PlannedRecords, ProgramArena, ProgramRuntime, Refusal, Tracker, constants_use, dots,
+    make_producer_plan, producer, steps,
 };
 
 struct PlannedAssembly<'a> {
@@ -39,12 +39,47 @@ struct Carried {
     time: Duration,
 }
 
+#[derive(Clone, Copy)]
+struct Attempt<'a> {
+    mode: ListMode,
+    metrics: Option<&'a BuildMetrics>,
+    offer: BuildOffer<'a>,
+}
+
+impl Attempt<'_> {
+    fn unretained(mode: ListMode, metrics: Option<&BuildMetrics>) -> Attempt<'_> {
+        Attempt {
+            mode,
+            metrics,
+            offer: BuildOffer::default(),
+        }
+    }
+}
+
+impl Carried {
+    fn from_counts(counts: &DrawCounts) -> Self {
+        Self {
+            programs: counts.programs_built,
+            time: counts.program_time,
+        }
+    }
+}
+
 /// The operations of a build, how many of them are the constants uploads that come first, and the
 /// constants buffers those uploads fill.
 struct Finished {
     operations: OperationList,
     uploads: usize,
     constants: Vec<AllocationKey>,
+}
+
+#[cfg(feature = "test-support")]
+impl Finished {
+    fn original_roster(&self) -> Option<crate::offscreen::OriginalOperationRoster> {
+        crate::offscreen::OriginalOperationRoster::freeze(
+            self.operations.iter().map(|operation| operation.id),
+        )
+    }
 }
 
 impl OffscreenState {
@@ -80,8 +115,30 @@ impl OffscreenState {
         frame: &OffscreenFrame,
         metrics: Option<&BuildMetrics>,
     ) -> Result<OffscreenOperations, Refusal> {
-        let (operations, written) =
-            self.assemble(runtime, arena, frame, (None, ListMode::Replay), metrics)?;
+        let offer = BuildOffer {
+            replay: metrics.map(|metrics| &metrics.replay),
+            ..BuildOffer::default()
+        };
+        self.build_offer(runtime, arena, frame, offer, metrics)
+    }
+
+    /// Builds ordinary or synchronous work with an optional replay tally and optional CPU spans.
+    /// # Errors
+    /// The errors of [`build`](Self::build).
+    pub fn build_offer(
+        &mut self,
+        runtime: &mut ProgramRuntime,
+        arena: &ProgramArena,
+        frame: &OffscreenFrame,
+        offer: BuildOffer<'_>,
+        metrics: Option<&BuildMetrics>,
+    ) -> Result<OffscreenOperations, Refusal> {
+        let attempt = Attempt {
+            mode: ListMode::Replay,
+            metrics,
+            offer,
+        };
+        let (operations, written) = self.assemble(runtime, arena, frame, None, attempt)?;
         self.textures.mark_written(written);
         Ok(operations)
     }
@@ -150,8 +207,8 @@ impl OffscreenState {
             runtime,
             arena,
             frame,
-            (selected.clone(), ListMode::Off),
-            None,
+            selected.clone(),
+            Attempt::unretained(ListMode::Off, None),
         )?;
         operations.freeze_terminal(screen)?;
         self.textures.mark_written(written);
@@ -185,9 +242,15 @@ impl OffscreenState {
         frame: &OffscreenFrame,
         metrics: Option<&BuildMetrics>,
     ) -> Result<(), OffscreenError> {
-        self.assemble(runtime, arena, frame, (None, ListMode::Check), metrics)
-            .map(|_operations| ())
-            .map_err(|refusal| refusal.error)
+        self.assemble(
+            runtime,
+            arena,
+            frame,
+            None,
+            Attempt::unretained(ListMode::Check, metrics),
+        )
+        .map(|_operations| ())
+        .map_err(|refusal| refusal.error)
     }
 
     /// Plans one frame into its operations and the render textures they write, and keeps nothing of
@@ -199,34 +262,23 @@ impl OffscreenState {
         runtime: &mut ProgramRuntime,
         arena: &ProgramArena,
         frame: &OffscreenFrame,
-        (selected, mode): (
-            Option<(AuthoredProducer, producer::ProducerObservation)>,
-            ListMode,
-        ),
-        metrics: Option<&BuildMetrics>,
+        selected: Option<(AuthoredProducer, producer::ProducerObservation)>,
+        mut attempt: Attempt<'_>,
     ) -> Result<(OffscreenOperations, Vec<TextureId>), Refusal> {
-        let mode = if mode == ListMode::Replay && !frame.taps.is_empty() {
-            ListMode::Off
-        } else {
-            mode
-        };
+        if attempt.mode == ListMode::Replay && !frame.taps.is_empty() {
+            attempt.mode = ListMode::Off;
+        }
         // A stale attempt writes the programs and their time it kept into `carried`, so the retry
         // counts them once, in the final lists.
         let mut carried = Carried::default();
-        let first = self.assemble_once(
-            runtime,
-            arena,
-            frame,
-            selected,
-            (mode, metrics, &mut carried),
-        )?;
+        let first = self.assemble_once(runtime, arena, frame, selected, (attempt, &mut carried))?;
         if let Some(done) = first {
             return Ok((done.operations, done.written));
         }
         // Only the constants buffers' growth reaches here: the lists are planned again against the
         // buffers the first attempt made, and kept for the next build.
-        let retry = (ListMode::Capture, metrics, &mut carried);
-        match self.assemble_once(runtime, arena, frame, None, retry)? {
+        attempt.mode = ListMode::Capture;
+        match self.assemble_once(runtime, arena, frame, None, (attempt, &mut carried))? {
             Some(done) => Ok((done.operations, done.written)),
             None => Err(OffscreenError::Refused(
                 "a build that replays no list found one stale".into(),
@@ -244,8 +296,9 @@ impl OffscreenState {
         arena: &ProgramArena,
         frame: &OffscreenFrame,
         selected: Option<(AuthoredProducer, producer::ProducerObservation)>,
-        (mode, metrics, carried): (ListMode, Option<&BuildMetrics>, &mut Carried),
+        (attempt, carried): (Attempt<'_>, &mut Carried),
     ) -> Result<Option<Assembled>, Refusal> {
+        let metrics = attempt.metrics;
         let targets = BuildSpan::start(metrics.map(|metrics| &metrics.targets));
         let defaults = self.prepare_targets(runtime, arena, frame)?;
         drop(targets);
@@ -255,9 +308,8 @@ impl OffscreenState {
                 runtime,
                 arena,
                 frame,
-                defaults,
-                (selected.as_ref(), mode),
-                metrics,
+                (defaults, selected.as_ref()),
+                attempt,
             )
             .map(|mut planned| {
                 planned.storage.counts.programs_built += carried.programs;
@@ -266,7 +318,13 @@ impl OffscreenState {
             });
         drop(plan);
         let finished = planned.and_then(|planned| {
-            self.finish_assembly(runtime, arena, frame, selected, (planned, carried))
+            self.finish_assembly(
+                runtime,
+                arena,
+                frame,
+                selected,
+                (planned, carried, attempt.offer),
+            )
         });
         self.frame_draws.clear();
         finished
@@ -277,12 +335,11 @@ impl OffscreenState {
         runtime: &mut ProgramRuntime,
         arena: &ProgramArena,
         frame: &OffscreenFrame,
-        defaults: DefaultBuffers,
-        (selected, mode): (
+        (defaults, selected): (
+            DefaultBuffers,
             Option<&(AuthoredProducer, producer::ProducerObservation)>,
-            ListMode,
         ),
-        metrics: Option<&'a BuildMetrics>,
+        attempt: Attempt<'a>,
     ) -> Result<PlannedAssembly<'a>, Refusal> {
         let alignment = runtime
             .device()
@@ -290,6 +347,7 @@ impl OffscreenState {
             .min_uniform_buffer_offset_alignment;
         let lease = arena.lease();
         self.lists.begin(&lease);
+        let metrics = attempt.metrics;
         let mut storage = AssemblyStorage {
             metrics,
             tracker: Tracker::reusing_keys(lease.clone(), self.finish_cache.begin(&lease)),
@@ -297,7 +355,7 @@ impl OffscreenState {
             missing: BTreeSet::new(),
             counts: DrawCounts::default(),
             shares: Vec::new(),
-            lists: ListBuild::new(mode),
+            lists: ListBuild::new(attempt.mode, attempt.offer.replay.is_some()),
         };
         let records = self.plan_records(runtime, frame, defaults, selected, &mut storage)?;
         let draws = records.steps.iter().map(steps::Step::planned_draws).sum();
@@ -322,52 +380,42 @@ impl OffscreenState {
         arena: &ProgramArena,
         frame: &OffscreenFrame,
         selected: Option<(AuthoredProducer, producer::ProducerObservation)>,
-        (planned, carried): (PlannedAssembly<'_>, &mut Carried),
+        (planned, carried, offer): (PlannedAssembly<'_>, &mut Carried, BuildOffer<'_>),
     ) -> Result<Option<Assembled>, Refusal> {
         let mut storage = planned.storage;
         let records = planned.records;
-        let Some(finished) = self.finish_steps(runtime, &mut storage, records.steps)? else {
-            *carried = Carried {
-                programs: storage.counts.programs_built,
-                time: storage.counts.program_time,
-            };
+        let Some(finished) = self.finish_steps(runtime, &mut storage, records.steps, carried)?
+        else {
             return Ok(None);
         };
-        let Finished {
-            operations,
-            uploads: upload_count,
-            constants,
-        } = finished;
         let _finish_span = BuildSpan::start(storage.metrics.map(|metrics| &metrics.finish));
         let tracker = storage.tracker;
         let producer = make_producer_plan(
             selected,
             records.selected_range,
-            upload_count,
+            finished.uploads,
             frame,
-            &operations,
+            &finished.operations,
             &tracker,
         );
         runtime
             .counters
             .tracker_views_registered(tracker.registered_views());
         let written = tracker.written_textures();
-        storage.lists.count(&runtime.counters);
         self.lists.publish(
             storage.lists,
-            (&operations, upload_count),
-            (&constants, frame.records.len()),
-        );
-        #[cfg(feature = "test-support")]
-        let original_roster = crate::offscreen::OriginalOperationRoster::freeze(
-            operations.iter().map(|operation| operation.id),
+            (offer, &runtime.counters),
+            (&finished.operations, finished.uploads),
+            (&finished.constants, frame.records.len()),
         );
         let operations = OffscreenOperations {
             device: runtime.device().clone(),
             authority: runtime.authority().clone(),
             lease: arena.lease(),
             tracker,
-            operations,
+            #[cfg(feature = "test-support")]
+            original_roster: finished.original_roster(),
+            operations: finished.operations,
             reads: records.reads,
             exports: Vec::new(),
             shares: storage.shares,
@@ -379,8 +427,6 @@ impl OffscreenState {
             terminal: None,
             terminal_image: None,
             producer,
-            #[cfg(feature = "test-support")]
-            original_roster,
         };
         Ok(Some(Assembled {
             operations,
@@ -393,6 +439,7 @@ impl OffscreenState {
         runtime: &mut ProgramRuntime,
         storage: &mut AssemblyStorage<'_>,
         steps: Vec<steps::Step>,
+        carried: &mut Carried,
     ) -> Result<Option<Finished>, OffscreenError> {
         let metrics = storage.metrics;
         let upload_span = BuildSpan::start(metrics.map(|metrics| &metrics.upload));
@@ -421,6 +468,7 @@ impl OffscreenState {
             .iter()
             .any(|step| matches!(step, steps::Step::Replay(replayed) if replayed.is_stale(&constants_keys)));
         if stale {
+            *carried = Carried::from_counts(&storage.counts);
             self.finish_cache
                 .end(storage.tracker.registry.finish_imports());
             return Ok(None);

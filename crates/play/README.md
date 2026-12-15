@@ -90,6 +90,15 @@ Each offscreen build can append a group of counters to `[upd]`, including builds
 For a complete update, sum `lists_replayed` and `lists_built` across all groups on that line. `[drain-phase]` repeats the drain details.
 These counters count `Draws` records, including lowered mesh draws. Diagnostic checks during recovery add no lists. The successful rebuild contributes its lists even though `offscreen_offer_plan` and `offscreen_offer_finish` cover only the initial attempt. Use `build` for the time including recovery.
 
+`replay_sync` identifies the current build: 0 for an ordinary frame, 1 for a synchronous segment. Check each group before summing:
+
+- `replay_eligible + replay_disabled = lists_replayed + lists_built`. Eligible lists attempted a lookup, including misses.
+- `lists_built` equals `replay_disabled` plus all `replay_missing_*`, `replay_stamp_*` and `replay_effects` counts.
+
+`replay_missing_none`, `replay_missing_ordinary` and `replay_missing_sync` count missing record indices by the last build that published retained lists in this arena.
+A missing entry after a synchronous build alone cannot establish that the preceding frame had a reusable entry there.
+For a present entry, only the first differing stamp input counts. `replay_effects` counts matching stamps whose effects could not be applied.
+
 For a windowed retained update, `prior_submission` follows the oldest incomplete frame ticket at tick entry.
 Its values are `none_pending`, `completed_during_tick` and `still_pending`.
 On the first offscreen build that enters `OverBudget` recovery during that tick,
@@ -104,6 +113,8 @@ Ordered graphics building, submission, and CPU result application count toward `
 `driver_step` counts retained driver setup, diagnostics, and capture bookkeeping toward `scene`.
 `other` is the time outside the named spans, including the unmeasured part of `gap`.
 The parts of the scene step, `presentation_export`, `scene_fetch`, `ui_prepare`, `scene_tables`, `ui_update` and `lights_camera`, nest inside `play_scene` and report their exclusive wall time in the scene phase. `play_scene` keeps only the time outside them and outside `snapshot` and `adapt`.
+
+For the UI work inside `extract_ui_refresh`, `[upd]` reports `ui_leaf_patches` in objects and `ui_whole_refreshes` in partitions. `ui_fallbacks` counts the subset of whole refreshes that followed a failed patch. See the [prepare profile](../disunity-ffi/abi/prepare-profile.md) for the counting rules.
 
 `[advance-phase]` partitions the host advance into scheduler, dispatch, callback check/resume and trailing render. The `managed_attribution` JSON rows report nested managed timings: `ticks` excludes timed children and `inclusive` includes them. Camera bins use the first and last explicit camera and the first read as boundaries. `[update-views]` counts views the offscreen build cache actually made and reused during advance. `[native-mutate]` samples one in 1024 mutations and separates store-lock acquisition from work under the lock. Managed and native attribution is emitted after advance. Timings are update-thread wall time; CPU reads and polls can include GPU waits. Example: `play --player /path/to/Game_Data --size 1280x720 --update-phase-timers`. For each synchronous drain, `[drain-phase]` lists the drain's spans in order, from its snapshot to the drain end. A synchronous pixel read stages only the requested rectangle for ordinary color formats, and publishes its result before managed code can issue the next blit.
 

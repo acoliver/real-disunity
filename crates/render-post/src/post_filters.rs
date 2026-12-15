@@ -10,6 +10,7 @@ pub(crate) struct Filters<'a> {
 /// The stages that run on the display-referred image after tone mapping.
 #[derive(Clone, Copy)]
 struct LaterStages {
+    reuse_tone: bool,
     extent: [u32; 2],
     resolve: crate::PostResolve,
     sharpen: Option<crate::CasSettings>,
@@ -82,6 +83,7 @@ impl<'a> Filters<'a> {
                 .map_or(StageTarget::Output, |v| StageTarget::Texture(v.clone())),
         });
         let later = LaterStages {
+            reuse_tone: settings.reuse_tone_for_cas(targets.config()),
             extent: scene.extent,
             resolve,
             sharpen: settings.sharpen,
@@ -143,8 +145,15 @@ impl<'a> Filters<'a> {
         } else {
             wgpu::TextureFormat::Rgba16Float
         };
-        let sharpened =
-            (sharpening && final_filter).then(|| self.display_texture(size, sharpen_format));
+        let sharpened = (sharpening && final_filter).then(|| {
+            // FXAA finished reading tone into a distinct target. CAS reads that
+            // target and writes the entire tone texture before the upscale reads it.
+            if later.reuse_tone {
+                ldr.expect("active FXAA has a tone target").clone()
+            } else {
+                self.display_texture(size, sharpen_format)
+            }
+        });
         if resolving {
             let output = resolved.as_ref().map_or_else(
                 || StageOutput {

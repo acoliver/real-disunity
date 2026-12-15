@@ -14,7 +14,8 @@ use std::{
 pub struct PresentationFrame {
     pub plan: WorldRenderPlan,
     pub ui: Arc<PreparedUi>,
-    pub mesh_objects: Vec<MeshObject>,
+    /// Immutable renderer payloads that unchanged frames can share.
+    pub mesh_objects: Vec<Arc<MeshObject>>,
     pub lights: Vec<LightView>,
     pub render_shadows: Option<bool>,
 }

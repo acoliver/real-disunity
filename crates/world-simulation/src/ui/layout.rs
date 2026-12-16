@@ -669,12 +669,17 @@ impl World {
         let CanvasMode::ScreenSpaceCamera { camera, .. } = mode else {
             return Ok(true);
         };
-        let owner = self.camera_owner(camera)?;
-        let enabled = match self.component(camera)?.desc {
+        if self.lifetime.components.contains(&camera) {
+            return Ok(false);
+        }
+        let Some(component) = self.component_store().get(camera.0) else {
+            return Ok(false);
+        };
+        let enabled = match component.desc {
             ComponentDesc::Camera(settings) => settings.enabled,
             _ => return Err(UiError::InvalidCamera.into()),
         };
-        Ok(enabled && self.active_in_hierarchy(owner)?)
+        Ok(enabled && self.active_in_hierarchy(component.object)?)
     }
 
     fn camera_owner(&self, camera: ComponentHandle) -> Result<ObjectHandle, WorldError> {

@@ -21,6 +21,7 @@ internal static class CameraCanvasWorldTests
         Check("screen point round trip on a camera canvas", failures, RoundTrip);
         Check("tooltip-style centre from projected corners", failures, TooltipCentre);
         Check("overlay canvas world corners stay in pixels", failures, OverlayCorners);
+        Check("retired canvas camera can be explicitly replaced", failures, RetiredCameraReplacement);
         if (failures.Count > 0) throw new InvalidOperationException(string.Join("\n", failures));
         Console.WriteLine("PASS: camera canvas world queries agree with the drawing camera");
     }
@@ -171,5 +172,58 @@ internal static class CameraCanvasWorldTests
         button.GetWorldCorners(corners);
         var pixels = ButtonPixels(1f);
         for (var i = 0; i < 4; i++) NearPixel(pixels[i], new Vector2(corners[i].x, corners[i].y), $"overlay corner {i}");
+    }
+
+    private static void RetiredCameraReplacement()
+    {
+        var owner = new GameObject("camera pair");
+        var retired = owner.AddComponent<Camera>();
+        retired.orthographic = true;
+        retired.orthographicSize = 3;
+        retired.transform.position = new Vector3(17, 23, -10);
+        var surviving = owner.AddComponent<Camera>();
+        surviving.orthographic = true;
+        surviving.orthographicSize = 6;
+        surviving.transform.position = retired.transform.position;
+        Expect.That(ReferenceEquals(retired.gameObject, surviving.gameObject), "the distinct-size cameras share one GameObject");
+        Expect.That(retired.orthographicSize != surviving.orthographicSize, "the replacement camera has a distinct projection size");
+
+        var root = RectUnder(null);
+        var canvas = root.gameObject.AddComponent<Canvas>();
+        DisunityHost.RenderThroughCamera(canvas, retired, PlaneDistance);
+        canvas.planeDistance = PlaneDistance;
+        var button = TopLeftButton(root);
+        var siblingRoot = RectUnder(null);
+        var siblingCanvas = siblingRoot.gameObject.AddComponent<Canvas>();
+        DisunityHost.RenderThroughCamera(siblingCanvas, surviving, 61f);
+        var siblingButton = TopLeftButton(siblingRoot);
+        Canvas.ForceUpdateCanvases();
+        var siblingBefore = Corners(siblingButton);
+
+        UnityEngine.Object.Destroy(retired);
+        DisunityHost.Step(0);
+
+        Expect.That(!retired && surviving, "retiring one camera preserves its sibling component");
+        Expect.That(ReferenceEquals(siblingCanvas.worldCamera, surviving), "the sibling canvas retains its camera identity");
+        Expect.Equal(RenderMode.ScreenSpaceCamera, canvas.renderMode, "retirement preserves the requested canvas mode");
+        Expect.Near(PlaneDistance, canvas.planeDistance, "retirement preserves the canvas plane distance");
+        Expect.That(canvas.worldCamera == null, "a retired binding resolves as unavailable");
+
+        canvas.worldCamera = surviving;
+        Canvas.ForceUpdateCanvases();
+
+        Expect.That(ReferenceEquals(canvas.worldCamera, surviving), "the surviving same-object camera is explicitly rebound");
+        Expect.Equal(RenderMode.ScreenSpaceCamera, canvas.renderMode, "replacement preserves camera mode");
+        Expect.Near(PlaneDistance, canvas.planeDistance, "replacement preserves the canvas plane distance");
+        ExpectCorners(surviving, button, ButtonPixels(1f), "button after camera replacement");
+        ExpectCorners(surviving, siblingButton, ButtonPixels(1f), "sibling button after camera replacement");
+        Expect.That(Corners(siblingButton).SequenceEqual(siblingBefore), "replacement leaves sibling canvas geometry unchanged");
+    }
+
+    private static Vector3[] Corners(RectTransform rect)
+    {
+        var result = new Vector3[4];
+        rect.GetWorldCorners(result);
+        return result;
     }
 }

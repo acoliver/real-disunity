@@ -296,3 +296,74 @@ fn nested_canvas_sorting_inherits_unless_override_is_enabled() {
         "the inherited canvas draws after its parent's background in hierarchy order"
     );
 }
+
+#[test]
+fn retired_canvas_camera_is_omitted_without_hiding_its_live_sibling() {
+    use worldrunner_world_simulation::TimeSpan;
+
+    let (mut world, camera_object, selected) = camera_canvas_fixture(true);
+    let sibling = world
+        .add_component(camera_object, ComponentDesc::Camera(Camera::default()))
+        .unwrap();
+    let selected_canvas = camera_canvas_with_graphic(&mut world, selected);
+    let sibling_canvas = camera_canvas_with_graphic(&mut world, sibling);
+
+    world.destroy_component(selected).unwrap();
+    let pending = world
+        .ui_layout(glam::UVec2::from(VIEWPORT), &UiLayoutRules::default())
+        .unwrap();
+    assert!(pending.rect(selected_canvas).is_none());
+    assert!(pending.rect(sibling_canvas).is_some());
+    world.advance(TimeSpan::ZERO).unwrap();
+
+    let layout = world
+        .ui_layout(glam::UVec2::from(VIEWPORT), &UiLayoutRules::default())
+        .unwrap();
+    assert!(layout.rect(selected_canvas).is_none());
+    assert!(layout.rect(sibling_canvas).is_some());
+    let graphics = worldrunner_world_simulation::ui::extract_graphics(&world, &layout).unwrap();
+    assert_eq!(graphics.len(), 1);
+    assert_eq!(graphics[0].canvas, sibling_canvas);
+}
+
+#[test]
+fn removed_camera_canvas_can_be_replaced_with_a_live_sibling_camera() {
+    let (mut world, camera_object, selected) = camera_canvas_fixture(true);
+    let sibling = world
+        .add_component(camera_object, ComponentDesc::Camera(Camera::default()))
+        .unwrap();
+    let canvas = camera_canvas_with_graphic(&mut world, selected);
+    let canvas_component = world
+        .published_components()
+        .find(|c| c.object == canvas && matches!(c.desc, ComponentDesc::Canvas(_)))
+        .unwrap()
+        .handle;
+    let sibling_canvas = camera_canvas_with_graphic(&mut world, sibling);
+
+    world.remove_component(selected).unwrap();
+    assert_eq!(camera_canvas_graphics(&world).len(), 1);
+
+    let replacement = Canvas {
+        mode: CanvasMode::ScreenSpaceCamera {
+            camera: sibling,
+            orthographic_size: 3.,
+            plane_distance: 10.,
+        },
+        ..Canvas::default()
+    };
+    world
+        .set_component(canvas_component, ComponentDesc::Canvas(replacement))
+        .unwrap();
+
+    let layout = world
+        .ui_layout(glam::UVec2::from(VIEWPORT), &UiLayoutRules::default())
+        .unwrap();
+    assert!(layout.rect(canvas).is_some());
+    assert!(layout.rect(sibling_canvas).is_some());
+    assert_eq!(
+        worldrunner_world_simulation::ui::extract_graphics(&world, &layout)
+            .unwrap()
+            .len(),
+        2
+    );
+}

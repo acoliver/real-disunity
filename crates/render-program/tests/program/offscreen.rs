@@ -16,6 +16,7 @@ mod copy;
 mod defaults;
 mod depth_only;
 mod dots_instances;
+mod dots_window;
 mod formats;
 mod keep;
 mod layers;

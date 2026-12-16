@@ -727,6 +727,7 @@ The offscreen list is a record: the engine draws nothing in C#, and the host tha
   Registering the same object again returns its ID and counts the registration, and each `Unregister` takes one off.
   `GetRegistered...` returns `null` for an unknown ID.
   `AddBatch` copies the metadata and needs the handle of a live `GraphicsBuffer`.
+  DOTS instance-data reads start at the batch window offset, and reads past the size of a shader's fixed instance-data array return zero.
 - `BatchMeshID`, `BatchMaterialID`, `BatchID`: Opaque values with equality, ordering, hashing and a `Null` value.
 - `Mesh`: An `Object` that holds CPU-side vertex data.
   The host does not draw meshes yet, but it holds their contents: a mesh takes a renderer identity (from 2^41 up, above the texture identities) when a `MeshFilter` holds it or when `RendererIdentity` is first asked (a recorded `CommandBuffer.DrawMesh` asks when the buffer runs), and its positions, normals, first uv set, colours, indices and triangle sub-meshes are stored in the world then and again once per frame, after `LateUpdate`, whenever its data changed since (a script that builds a mesh in many calls stores it once; `RecalculateNormals` and `RecalculateTangents` count as changes).

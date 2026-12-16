@@ -150,6 +150,7 @@ fn synthetic(file: &str) -> SyntheticShader {
         "instanced" => buffers::instanced_passes(),
         name if name.starts_with("texcoords_") => texcoords::passes(name),
         "dots" => dots::passes(),
+        "dots_fixed" => dots::fixed_passes(),
         "dots_keywords" => dots::keywords::passes(),
         "lit_dots" => dots::lit_passes(),
         "ambient_dots" => dots::ambient_passes(),

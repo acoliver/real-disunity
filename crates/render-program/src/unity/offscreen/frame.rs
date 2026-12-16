@@ -286,8 +286,9 @@ pub enum Instances {
 pub struct DotsBatch {
     /// The raw buffer the shader reads as `unity_DOTSInstanceData`.
     pub buffer: BufferHandle,
-    /// The bytes of `buffer` the shader reads: the metadata offsets count from the window's
-    /// start, which a device binds only at its storage offset alignment.
+    /// The available range in `buffer`. Metadata offsets count from its start, which follows
+    /// storage-buffer offset alignment. A shader with a fixed instance-data array reads only
+    /// the bytes its declaration covers, and reads beyond that array return zero.
     pub window: Range<u64>,
     /// The metadata word of each per-instance property the game set, by the property's name
     /// (`unity_ObjectToWorld`, `_Color`). The word is the value the game gave the property's

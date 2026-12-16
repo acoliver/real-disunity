@@ -12,8 +12,6 @@ crate-type = ["cdylib"]
 
 [dependencies]
 worldrunner = { path = "../../../crates/worldrunner", default-features = false, features = ["scene-viewer", "simulation", "ui"] }
-png = "0.18"
-same-file = "1"
 
 [profile.dev]
 debug = 0

@@ -1,48 +1,85 @@
-// Real Disunity retained desktop binding. All views are copied during the call.
+// Borrowed buffers are copied during the call. Only the context and callback
+// remain live throughout the synchronous run.
 @repr(C)
-copy struct Primitive {
-    kind: i32, x: i32, y: i32, z: i32, w: i32, d: i32, h: i32, rgb: i32, finish: i32,
+copy struct Light {
+    x: i32, y: i32, z: i32, r: i32, g: i32, b: i32, intensity: i32, range: i32, specular: i32,
+}
+
+@repr(C)
+copy struct Sky {
+    zenith: i32, horizon: i32, x: i32, y: i32, z: i32, irradiance: i32, sky: i32, ground: i32,
 }
 
 @link("rd_desktop")
 extern "C" {
-    fn rd_run(title: *u8, len: usize, context: *mut u8, draw: extern "C" fn(*mut u8, i32, i32, i32) -> i32) -> i32
-    fn rd_shape(p: Primitive)
-    fn rd_camera(y: i32, z: i32, target: i32, fov: i32)
-    fn rd_widget(text: *u8, len: usize, x: i32, y: i32, scale: i32, color: i32, align: i32)
+    fn rd_run(title: *u8, len: usize, context: *mut u8, draw: extern "C" fn(*mut u8, i32, i32, i32) -> i32, cli: i32) -> i32
+    fn rd_key(name: *u8, len: usize, mask: i32)
+    fn rd_canvas(width: i32, height: i32)
+    fn rd_camera(x: i32, y: i32, z: i32, tx: i32, ty: i32, tz: i32, fov: i32)
+    fn rd_primitive(id: usize, kind: i32, width: i32, depth: i32, height: i32)
+    fn rd_material(id: usize, rgb: i32, roughness: i32, metalness: i32, emission: i32)
+    fn rd_texture(id: usize, surface: i32, w: i32, h: i32, bytes: *u8, len: usize)
+    fn rd_light(point: Light)
+    fn rd_environment(description: Sky)
+    fn rd_shadows(extent: i32, occlusion: i32, radius: i32)
+    fn rd_object(mesh: i32, material_id: i32, x: i32, y: i32, z: i32)
+    fn rd_quad(x: f32, y: f32, width: f32, height: f32, rgb: i32)
     fn rd_pcm(id: i32, samples: *i16, count: usize)
     fn rd_play(id: i32, gain: i32)
     fn rd_stop()
 }
 
-/// Synchronous session. The callback runs on the calling thread; it receives
-/// the context, 60 Hz step count, held keys and new presses. Nonzero exits.
-pub fn run(title: str, context: *mut u8, draw: extern "C" fn(*mut u8, i32, i32, i32) -> i32) -> i32 {
-    unsafe { rd_run(title.as_ptr(), title.len(), context, draw) }
+pub fn run(title: str, context: *mut u8, draw: extern "C" fn(*mut u8, i32, i32, i32) -> i32, cli: bool) -> i32 {
+    unsafe { rd_run(title.as_ptr(), title.len(), context, draw, if cli { 1 } else { 0 }) }
 }
 
-/// Full dimensions and center in millimetres, Z up. Submit the same slots
-/// in order on every frame; only their centers can change during a session.
-pub fn shape(kind: i32, center: [i32; 3], size: [i32; 3], rgb: i32, finish: i32) {
-    const primitive = Primitive {
-        kind, x: center[0], y: center[1], z: center[2],
-        w: size[0], d: size[1], h: size[2], rgb, finish,
-    }
-    unsafe { rd_shape(primitive) }
+pub fn key(name: str, mask: i32) {
+    unsafe { rd_key(name.as_ptr(), name.len(), mask) }
 }
 
-pub fn camera(y: i32, z: i32, target: i32, fov: i32) {
-    unsafe { rd_camera(y, z, target, fov) }
+pub fn canvas(width: i32, height: i32) {
+    unsafe { rd_canvas(width, height) }
 }
 
-pub fn label(text: str, x: i32, y: i32, height: i32, rgb: i32, align: i32) {
-    if text.len() > 0 {
-        unsafe { rd_widget(text.as_ptr(), text.len(), x, y, height, rgb, align) }
-    }
+pub fn camera(eye: [i32; 3], target: [i32; 3], fov: i32) {
+    unsafe { rd_camera(eye[0], eye[1], eye[2], target[0], target[1], target[2], fov) }
 }
 
-pub fn rect(x: i32, y: i32, width: i32, height: i32, rgb: i32) {
-    unsafe { rd_widget("".as_ptr(), 0, x, y, width, rgb, height) }
+pub const BOX: i32 = 0
+pub const SPHERE: i32 = 1
+pub const CYLINDER: i32 = 2
+pub const BEVEL_BOX: i32 = 3
+
+pub fn primitive(id: i32, kind: i32, size: [i32; 3]) {
+    unsafe { rd_primitive(id as! usize, kind, size[0], size[1], size[2]) }
+}
+
+pub fn material(id: i32, rgb: i32, roughness: i32, metalness: i32, emission: i32) {
+    unsafe { rd_material(id as! usize, rgb, roughness, metalness, emission) }
+}
+
+pub fn texture(id: i32, surface: bool, width: i32, height: i32, rgba: [u8]) {
+    unsafe { rd_texture(id as! usize, if surface { 1 } else { 0 }, width, height, rgba.as_ptr(), rgba.len()) }
+}
+
+pub fn light(pos: [i32; 3], tint: [i32; 3], intensity: i32, range: i32, specular: i32) {
+    unsafe { rd_light(Light { x: pos[0], y: pos[1], z: pos[2], r: tint[0], g: tint[1], b: tint[2], intensity, range, specular }) }
+}
+
+pub fn environment(zenith: i32, horizon: i32, sun: [i32; 3], irradiance: i32, sky: i32, ground: i32) {
+    unsafe { rd_environment(Sky { zenith, horizon, x: sun[0], y: sun[1], z: sun[2], irradiance, sky, ground }) }
+}
+
+pub fn shadows(extent: i32, occlusion: i32, radius: i32) {
+    unsafe { rd_shadows(extent, occlusion, radius) }
+}
+
+pub fn object(mesh: i32, material_id: i32, pos: [i32; 3]) {
+    unsafe { rd_object(mesh, material_id, pos[0], pos[1], pos[2]) }
+}
+
+pub fn quad(x: f32, y: f32, width: f32, height: f32, rgb: i32) {
+    unsafe { rd_quad(x, y, width, height, rgb) }
 }
 
 pub fn pcm(id: i32, samples: [i16]) {

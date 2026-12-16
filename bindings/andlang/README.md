@@ -18,42 +18,26 @@ Use the parent Andlang package as a `desktop` path dependency. Add the native
 release directory to `LIBRARY_PATH` for the linker and `LD_LIBRARY_PATH` for the
 loader on Linux. Keep both halves at the same revision.
 
-## Session contract
+## Calling the public desktop API
 
-Call `desktop.run(title, context, draw)` once from the main thread. It returns
-zero on success, or prints a diagnostic and returns one. The application keeps
-its context alive and exclusively available to the synchronous callback until
-`run` returns. Do not unwind, reenter `run`, or submit commands on other threads.
+This binding forwards to [the same API used by Rust applications](../../crates/scene-viewer/README.md#fixed-step-applications).
+`desktop.run(title, context, draw, cli)` borrows your context synchronously on
+the calling thread. Set `cli` to true to opt into the engine's replay and window
+arguments. Do not unwind through the callback, nest sessions or submit commands
+from other threads. `run` returns zero on success, one on error.
 
-`draw` is `extern "C" fn(*mut u8, i32, i32, i32) -> i32`. Arguments are the
-opaque context, 60 Hz steps due (0–5), held key mask and new presses. Consume
-edges only on the first step. Submit a full frame even on zero steps; the first
-call defines the scene and can register sound clips. Return nonzero to exit.
-Text, PCM and geometry are copied; the SDK retains no application slices.
+`draw` is `extern "C" fn(*mut u8, i32, i32, i32) -> i32`. Arguments are context,
+step count, held mask and pressed mask. Consume edges on the first step only.
+Return nonzero to exit. The SDK copies all borrowed text, texture and PCM data.
 
-- `camera(eye_y, eye_z, target_z, vertical_fov_degrees)` looks along X=0.
-  Right-handed coordinates, Z up, distances in millimetres.
-- `shape(kind, [x,y,z], [width,depth,height], rgb, finish)` submits a box,
-  sphere, cylinder or bevel box (0–3). Finishes 0–4 are matte, polished,
-  metal, marble and emissive. Colors are sRGB `0xRRGGBB`. Keep the same
-  count, order, geometry and material in each frame. Only position can vary.
-- `label(text,x,y,height,rgb,align)` uses uppercase 5×7 glyphs; alignment
-  is left/center/right (0–2). `rect(x,y,width,height,rgb)` draws a solid
-  rectangle. Coordinates use a centered 1280×720 logical canvas, Y down.
-- `pcm(id,samples)` registers signed 16-bit mono 24 kHz PCM. IDs are stable;
-  load once, up to 64 clips and 4 million samples per clip, subject to the
-  engine decoded-memory limit. `play(id,percent)` plays once at 0–100 percent;
-  `stop()` stops all voices. Desktop playback is optional if no device opens.
-
-## Replay
-
-Run normally for desktop or use `--capture out.png --ticks 180 --script keys.txt
---wav out.wav`. `--size 1280x720` controls either viewport. `--ticks` alone
-bounds desktop play. Use `--` before application-specific arguments.
-A capture with no ticks draws the initial scene; `--wav` requires 1–36000 ticks.
-Captures render the final scene and mix 400 mono samples per tick through the
-engine's CPU mixer, without opening a physical output. Output files are replaced.
-
-Scripts use `start_tick duration_ticks key`, zero-based, with blank lines and
-`#` comments. Overlapping holds combine; only a rising edge counts as a press.
-Key names in bit order from bit 0: `up down left right enter escape space w s p q m r tab f1`.
+- On the first (zero-step) callback register `key(name, mask)` for each key,
+  `canvas(width,height)`, `primitive(id,kind,size)` and `material(id,rgb,roughness,
+  metalness,emission)`. IDs in each catalog start at zero and increase by one.
+  Mesh kinds: `BOX`, `SPHERE`, `CYLINDER`, `BEVEL_BOX`. Optional `texture` attaches
+  tightly packed RGBA8 to a registered material: false for sRGB albedo, true for
+  linear surface channels. Author illumination with `light`, `environment`, `shadows`.
+- Every frame submit `camera(eye,target,fov)`, `object(mesh,material_id,pos)` and
+  any `quad(x,y,width,height,rgb)` overlays. Instance counts and references may
+  change. Positions and full extents are millimetres; colors are `0xRRGGBB`.
+- `pcm(id,samples)` registers signed mono 24 kHz PCM; `play(id,percent)` and
+  `stop()` control voices. The engine owns playback and offline mixing.

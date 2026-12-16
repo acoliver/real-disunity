@@ -1,3 +1,7 @@
+use super::{args::Options, script::InputScript};
+use crate::{
+    RenderClock, RetainedDriver, RetainedEvent, RetainedEventHost, RetainedHost, RetainedTick,
+};
 use std::{
     cell::RefCell,
     fs,
@@ -5,11 +9,7 @@ use std::{
     rc::Rc,
     time::{Duration, Instant},
 };
-use worldrunner::scene::{gpu::offscreen::RgbaImage, viewer};
-
-use crate::{Frame, Sounds};
-
-use super::{args::Options, script::InputScript};
+use worldrunner_render_scene::offscreen::RgbaImage;
 
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -19,49 +19,57 @@ struct CaptureProgress {
     image: Option<Result<RgbaImage, String>>,
 }
 
-struct CaptureDriver {
-    client: crate::Client,
-    initial: Option<(Frame, Sounds, bool)>,
+struct CaptureDriver<'a> {
+    application: &'a mut dyn crate::desktop::Application,
+    initial: Option<(crate::desktop::Frame, crate::desktop::Sounds, bool)>,
     script: InputScript,
     ticks: u64,
+    hz: u32,
     wav: Option<std::path::PathBuf>,
     progress: Rc<RefCell<CaptureProgress>>,
     started: bool,
 }
 
-impl CaptureDriver {
-    fn prepare(&mut self, host: &mut viewer::RetainedHost) -> Result<(), String> {
+impl CaptureDriver<'_> {
+    fn prepare(&mut self, host: &mut RetainedHost) -> Result<(), String> {
         let (initial, sounds, initial_exit) = self
             .initial
             .take()
             .ok_or_else(|| "capture session was initialized more than once".to_owned())?;
-        let mut audio = crate::audio::Offline::new()?;
+        let mut audio = crate::desktop::audio::Offline::new()?;
         audio.dispatch(sounds)?;
         let mut samples = Vec::new();
-        let mut final_frame = initial.clone();
+        let mut final_frame = None;
         let mut ticks_run = 0_u64;
         for tick in 0..self.ticks {
             if initial_exit && ticks_run == 0 {
                 break;
             }
             let (held, pressed) = self.script.input_at(tick);
-            let (next, sounds, exit) = self.client.frame(1, held, pressed)?;
+            let (next, sounds, exit) = self.application.frame(1, held, pressed)?;
             audio.dispatch(sounds)?;
             if exit {
                 break;
             }
-            crate::scene::validate_fixed_layout(&initial, &next)?;
-            audio.advance(self.wav.as_ref().map(|_| &mut samples));
-            final_frame = next;
+            crate::desktop::scene::validate(
+                &next,
+                initial.setup.meshes.len(),
+                initial.setup.materials.len(),
+            )?;
+            audio.advance(self.hz, self.wav.as_ref().map(|_| &mut samples));
+            final_frame = Some(next);
             ticks_run += 1;
         }
         if let Some(path) = &self.wav {
-            fs::write(path, crate::wav(&samples)).map_err(|e| e.to_string())?;
+            fs::write(path, crate::desktop::audio::wav(&samples))
+                .map_err(|error| format!("cannot write WAV {}: {error}", path.display()))?;
         }
-        crate::scene::update(host, &initial, &final_frame)?;
-        crate::ui::show(host, &final_frame.ui)?;
-        host.set_render_clock(viewer::RenderClock::Fixed(Duration::from_nanos(
-            ticks_run.saturating_mul(1_000_000_000) / 60,
+        let final_frame = final_frame.as_ref().unwrap_or(&initial);
+        crate::desktop::scene::update(host, &initial, final_frame)?;
+        crate::desktop::ui::show(host, &final_frame.ui, initial.setup.canvas)?;
+        host.set_render_clock(RenderClock::Fixed(Duration::from_nanos(
+            u64::try_from(u128::from(ticks_run) * 1_000_000_000 / u128::from(self.hz))
+                .expect("capture time fits Duration"),
         )));
         let generation = host.accepted_generation();
         let request = host
@@ -72,12 +80,8 @@ impl CaptureDriver {
     }
 }
 
-impl viewer::RetainedDriver for CaptureDriver {
-    fn update(
-        &mut self,
-        host: &mut viewer::RetainedHost,
-        _tick: &viewer::RetainedTick,
-    ) -> Result<(), String> {
+impl RetainedDriver for CaptureDriver<'_> {
+    fn update(&mut self, host: &mut RetainedHost, _tick: &RetainedTick) -> Result<(), String> {
         if !self.started {
             self.started = true;
             self.prepare(host)?;
@@ -87,46 +91,55 @@ impl viewer::RetainedDriver for CaptureDriver {
 
     fn event(
         &mut self,
-        _host: &mut viewer::RetainedEventHost<'_>,
-        event: &viewer::RetainedEvent,
+        _host: &mut RetainedEventHost<'_>,
+        event: &RetainedEvent,
     ) -> Result<(), String> {
-        if let viewer::RetainedEvent::Capture { id, outcome, .. } = event
+        if let RetainedEvent::Capture { id, outcome, .. } = event
             && self.progress.borrow().request == Some(*id)
         {
-            let result = match outcome {
-                viewer::RetainedCaptureOutcome::Completed { image, .. } => Ok(image.clone()),
-                viewer::RetainedCaptureOutcome::Cancelled => {
+            let image = match outcome {
+                crate::RetainedCaptureOutcome::Completed { image, .. } => Ok(image.clone()),
+                crate::RetainedCaptureOutcome::Cancelled => {
                     Err("retained capture was cancelled".into())
                 }
-                viewer::RetainedCaptureOutcome::RecipeCompleted { .. } => {
+                crate::RetainedCaptureOutcome::RecipeCompleted { .. } => {
                     Err("unexpected retained recipe capture result".into())
                 }
             };
-            self.progress.borrow_mut().image = Some(result);
+            self.progress.borrow_mut().image = Some(image);
         }
         Ok(())
     }
 }
 
-pub(crate) fn run(mut client: crate::Client, title: &str, options: Options) -> Result<(), String> {
-    let Options {
-        capture,
-        wav,
-        ticks,
-        script,
-        size,
-    } = options;
-    let capture_path = capture.ok_or_else(|| "capture path is required".to_owned())?;
-    let script = read_script(script.as_deref())?;
-    let (initial, sounds, exit) = client.frame(0, 0, 0)?;
-    let host = crate::scene::create(&initial, title, size[0], size[1])?;
+pub(super) fn run(
+    application: &mut dyn crate::desktop::Application,
+    title: &str,
+    options: Options,
+) -> Result<(), String> {
+    let capture_path = options
+        .capture
+        .ok_or_else(|| "capture path is required".to_owned())?;
+    let script_source = options
+        .script
+        .as_deref()
+        .map(fs::read_to_string)
+        .transpose()
+        .map_err(|error| format!("cannot read input script: {error}"))?;
+    let (initial, sounds, exit) = application.frame(0, 0, 0)?;
+    let script = InputScript::parse(
+        script_source.as_deref().unwrap_or_default(),
+        &initial.setup.keys,
+    )?;
+    let host = crate::desktop::scene::create(&initial, title, options.size[0], options.size[1])?;
     let progress = Rc::new(RefCell::new(CaptureProgress::default()));
     let mut driver = CaptureDriver {
-        client,
+        application,
         initial: Some((initial, sounds, exit)),
         script,
-        ticks: ticks.unwrap_or(0),
-        wav,
+        ticks: options.ticks.unwrap_or(0),
+        hz: options.hz,
+        wav: options.wav,
         progress: progress.clone(),
         started: false,
     };
@@ -137,17 +150,8 @@ pub(crate) fn run(mut client: crate::Client, title: &str, options: Options) -> R
     write_png(&capture_path, &image)
 }
 
-fn read_script(path: Option<&Path>) -> Result<InputScript, String> {
-    let Some(path) = path else {
-        return Ok(InputScript::default());
-    };
-    let source = fs::read_to_string(path)
-        .map_err(|error| format!("cannot read input script {}: {error}", path.display()))?;
-    InputScript::parse(&source)
-}
-
 fn drive_capture(
-    run: &mut viewer::WindowlessRetained<'_>,
+    run: &mut crate::WindowlessRetained<'_>,
     progress: &Rc<RefCell<CaptureProgress>>,
 ) -> Result<RgbaImage, String> {
     let started = Instant::now();

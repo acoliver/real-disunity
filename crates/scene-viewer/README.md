@@ -928,3 +928,26 @@ the operations; a later call checks compatibility before rendering.
 
 - A retained driver calls `RetainedHost::set_world_procedural_frame` with the complete list from its current simulation state. The next admitted scene frame uses this list. Publish an empty list when there are no live meshes.
   The latest list survives skipped presentations and is cleared by scene replacement. Draws go through the scene compositor and appear in scene captures. A replacement game screen does not draw stock world geometry.
+
+## Fixed-step applications
+
+`worldrunner::scene::viewer::desktop` is an optional convenience driver on
+`RetainedHost`. Implement `desktop::Application::frame` and call
+`desktop::run(&mut app, title, options)`. Choose `Options` directly or call
+`desktop::parse(std::env::args_os().skip(1))` to opt into CLI handling.
+
+The first call has zero steps. Set `Frame.setup` once: mesh and material tables,
+lights, environment, logical canvas size and a map from key names to distinct
+bit masks. Submit a camera, object list and overlay quads on **every** call.
+Instances index the original tables; their order, count and references may change.
+The driver applies retained edits for changed slots. Coordinates are Z-up in mm,
+camera FOV in degrees, RGB in sRGB bytes, light and PBR coefficients in millionths.
+Submit `Sounds` with WAV clips by ID, optional stop and one-shot plays. A true
+exit flag ends the run without requiring a final scene.
+
+`--size 1280x720 --hz 60` are the defaults. The window batches up to five steps;
+apply new key presses on the first only. `--ticks N` bounds play. `--capture
+out.png --script inputs.txt --ticks 180 --wav out.wav` drives the same app one
+tick at a time without a window or audio device. Scripts contain `start duration
+key` lines in zero-based ticks. The final frame is rendered, with optional mono
+24 kHz audio for up to ten minutes. `--` ends viewer options.

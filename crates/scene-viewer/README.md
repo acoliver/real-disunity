@@ -948,6 +948,13 @@ the operations; a later call checks compatibility before rendering.
 
 `SharedGpu` is the same instance, adapter and device without a window: `SharedGpu::headless` makes one, and `RetainedHost::windowless(driver, Some(gpu))` runs a windowless session on its device, refusing a scene feature the device lacks as a window does. `WindowlessRetained::is_closed` says when the session has ended, because the driver asked to exit or `shutdown` ran, so a loop that calls `frame` and `poll` knows when to stop.
 
+A windowless `frame()` can return `Ok(false)` while the renderer submits a
+sample for an accumulated capture. Read `submitted_recipe_sample()` after each
+successful `frame()` to get that sample's logical frame number. Ordinary frames,
+blocked requests and page warmup return `None` from the accessor. `poll()` does
+not clear it. The next `frame()` replaces it, so repeated polls do not count as
+new submissions. Use the capture outcome to identify the completed image.
+
 ## World-space procedural triangles
 
 - A retained driver calls `RetainedHost::set_world_procedural_frame` with the complete list from its current simulation state. The next admitted scene frame uses this list. Publish an empty list when there are no live meshes.

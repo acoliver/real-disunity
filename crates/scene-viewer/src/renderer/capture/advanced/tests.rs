@@ -66,6 +66,7 @@ fn accumulated_capture_offscreen_packet_is_handed_off_during_capture_page_warmup
         "warm-up produced no capture sample"
     );
     assert!(host.captures.waiting.iter().any(|request| request.0 == id));
+    assert_eq!(host.captures.submitted_sample, None);
     renderer.drain().unwrap();
     assert!(renderer.view_pages_ready(&view).unwrap());
     assert!(

@@ -378,6 +378,70 @@ fn wall_clock_is_the_default_and_driver_can_override_it() {
 }
 
 #[test]
+fn native_recipe_reports_only_the_sample_that_supplied_the_image() {
+    let mut driver = Driver::default();
+    let events = driver.events.clone();
+    let mut host = host(crate::renderer::retained_tests::source());
+    host.options.frame_profile = crate::FrameProfile::Hdr {
+        samples: 1,
+        tone_map: crate::ToneMap::Reinhard,
+    };
+    let mut run = host.windowless(&mut driver, None).unwrap();
+    assert!(run.frame().unwrap());
+    assert_eq!(run.submitted_recipe_sample(), None);
+    run.renderer.drain().unwrap();
+    run.poll().unwrap();
+    let recipe = crate::RetainedCaptureRecipe::new(
+        1,
+        1,
+        crate::CaptureJitter::None,
+        false,
+        vec![crate::CaptureOutput::Srgb8],
+        4 * 1024 * 1024,
+    )
+    .unwrap()
+    .with_native_rcas(crate::NativeRcasSettings {
+        stops: 0.75,
+        domain: crate::RcasDomain::EncodedOutput,
+    })
+    .unwrap();
+    let id = run.host_mut().request_capture_recipe(0, recipe).unwrap();
+    assert!(!run.frame().unwrap());
+    let submitted = run.submitted_recipe_sample().unwrap();
+    assert_eq!(submitted, 1);
+    let mut watchdog = CaptureWatchdog::new(&run, format!("native recipe {id}"));
+    loop {
+        run.poll().unwrap();
+        assert_eq!(run.submitted_recipe_sample(), Some(submitted));
+        let delivered = events.borrow().iter().find_map(|event| match event {
+            RetainedEvent::Capture {
+                id: actual,
+                outcome,
+                ..
+            } if *actual == id => match outcome {
+                RetainedCaptureOutcome::RecipeCompleted {
+                    frame, observation, ..
+                } => {
+                    assert_eq!(observation.final_sample.frame, *frame);
+                    Some(*frame)
+                }
+                _ => panic!("expected a completed native recipe"),
+            },
+            _ => None,
+        });
+        watchdog.check(&run, delivered.is_some());
+        if let Some(frame) = delivered {
+            assert_eq!(frame, submitted);
+            break;
+        }
+        std::thread::yield_now();
+    }
+    assert!(run.frame().unwrap());
+    assert_eq!(run.submitted_recipe_sample(), None);
+    run.shutdown().unwrap();
+}
+
+#[test]
 fn temporal_subframes_never_emit_presented_and_shutdown_cancels_accumulation() {
     let mut driver = Driver::default();
     let events = driver.events.clone();
@@ -394,10 +458,13 @@ fn temporal_subframes_never_emit_presented_and_shutdown_cancels_accumulation() {
     )
     .unwrap();
     let id = run.host_mut().request_capture_recipe(0, recipe).unwrap();
+    assert_eq!(run.submitted_recipe_sample(), None);
     assert!(!run.frame().unwrap());
+    assert_eq!(run.submitted_recipe_sample(), Some(0));
     run.renderer.drain().unwrap();
     run.poll().unwrap();
     assert!(!run.frame().unwrap());
+    assert_eq!(run.submitted_recipe_sample(), Some(1));
     assert!(
         !events
             .borrow()

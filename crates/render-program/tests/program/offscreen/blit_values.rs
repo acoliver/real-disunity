@@ -149,3 +149,50 @@ fn material_blit_preserves_binding_ranges_and_vertex_reads_after_warmup() {
         }
     }
 }
+
+#[test]
+fn a_gap_between_blit_sets_keeps_no_bindings_from_the_previous_set() {
+    use worldrunner_render_post::contracts::TypedWork;
+    use worldrunner_render_program::unity::synthetic::placed::{
+        PLACED_BLIT, placed_blit_parameters,
+    };
+    use worldrunner_render_program::unity::synthetic::shaders::{no_cull, variant};
+    use worldrunner_render_program::unity::synthetic::{PassSpec, shader};
+
+    // Leave material, texture and sampler in set zero. Only the draw moves to set two.
+    let mut parameters = placed_blit_parameters("_MainTex");
+    let draw = parameters
+        .bindings
+        .iter_mut()
+        .find(|b| b.name == "Draw")
+        .unwrap();
+    draw.slot.set = 2;
+    let wgsl = PLACED_BLIT.replace("@group(0) @binding(1)", "@group(2) @binding(1)");
+    let pass = PassSpec {
+        tags: Vec::new(),
+        variants: vec![variant(&[], &wgsl, "fs_main", parameters)],
+    };
+    let synthetic = no_cull(shader(&[], &[pass]));
+    let mut rig = rig();
+    rig.state.add_shader(
+        SHADER,
+        ProgramShader::new(synthetic.shader, synthetic.chunks).unwrap(),
+    );
+    let frame = frame(matrices(IDENTITY), PropertyLayer::default());
+    for _ in 0..2 {
+        let packet = rig.build(&frame).unwrap();
+        let groups = packet
+            .operations()
+            .iter()
+            .find_map(|op| match &op.work {
+                TypedWork::Fullscreen { pass, .. } => Some(&pass.bindings),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(groups.len(), 3);
+        assert_eq!(groups[0].layout_entries().len(), 3);
+        assert!(groups[1].layout_entries().is_empty());
+        assert_eq!(groups[2].layout_entries().len(), 1);
+        assert_eq!(groups[2].layout_entries()[0].binding, 1);
+    }
+}

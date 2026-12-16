@@ -45,6 +45,14 @@ pub(super) struct Finish<'a> {
     pub(super) constants: Vec<AllocationKey>,
 }
 
+/// Reuse capacity within one operation list. Each set starts empty, including gaps.
+#[derive(Default)]
+struct BindingScratch {
+    textures: Vec<TextureBinding>,
+    samplers: Vec<SamplerBinding>,
+    buffers: Vec<BufferBinding>,
+}
+
 impl Finish<'_> {
     pub(super) fn operations(
         &mut self,
@@ -52,13 +60,14 @@ impl Finish<'_> {
         frame: &FrameDraws,
         operations: &mut Vec<TypedOperation>,
     ) -> Result<(), OffscreenError> {
+        let mut scratch = BindingScratch::default();
         for step in steps {
             operations.push(match step {
                 Step::Ready(operation) => operation,
                 Step::Camera { id, pass, draws } => {
-                    self.camera(id, pass, frame, &frame.camera[draws])?
+                    self.camera(id, pass, frame, &frame.camera[draws], &mut scratch)?
                 }
-                Step::Blit(blit) => self.blit(blit, frame)?,
+                Step::Blit(blit) => self.blit(blit, frame, &mut scratch)?,
                 Step::Resample(resample) => self.resample(&resample)?,
                 Step::DepthCopy(copy) => self.depth_copy(*copy)?,
                 Step::Replay(replayed) => replayed.into_operation(),
@@ -73,12 +82,13 @@ impl Finish<'_> {
         pass: RasterPass,
         frame: &FrameDraws,
         draws: &[CameraDraw],
+        scratch: &mut BindingScratch,
     ) -> Result<TypedOperation, OffscreenError> {
         let mut reads = BufferReads::default();
         let mut checked = Vec::with_capacity(draws.len());
         for draw in draws {
             let plan = frame.plan(draw.plan);
-            let bindings = self.bind(frame, plan, |usage| reads.add(&usage))?;
+            let bindings = self.bind(frame, plan, scratch, |usage| reads.add(&usage))?;
             checked.push(self.checked_draw(draw, plan, bindings)?);
             for usage in draw
                 .geometry
@@ -107,43 +117,53 @@ impl Finish<'_> {
         &mut self,
         frame: &FrameDraws,
         plan: &DrawPlan,
+        scratch: &mut BindingScratch,
         mut record: impl FnMut(BufferUse),
     ) -> Result<Vec<CheckedBindings>, OffscreenError> {
         let slots = plan.entry.program.layout().slots();
         let sets = slots.iter().map(|slot| slot.set + 1).max().unwrap_or(0);
         let mut groups = Vec::new();
         for set in 0..sets {
-            let textures: Vec<_> = frame.textures[plan.bindings.textures.clone()]
-                .iter()
-                .map(|&id| frame.sampled.binding(id))
-                .filter(|(s, _)| *s == set)
-                .map(|(_, binding)| binding.clone())
-                .collect();
-            let samplers: Vec<_> = frame.samplers[plan.bindings.samplers.clone()]
-                .iter()
-                .filter(|(s, _)| *s == set)
-                .map(|(_, binding)| binding.clone())
-                .collect();
-            let buffers = self.buffer_bindings(frame, plan, set)?;
-            for entry in &buffers {
+            scratch.textures.clear();
+            scratch.samplers.clear();
+            scratch.buffers.clear();
+            scratch.textures.extend(
+                frame.textures[plan.bindings.textures.clone()]
+                    .iter()
+                    .map(|&id| frame.sampled.binding(id))
+                    .filter(|(s, _)| *s == set)
+                    .map(|(_, binding)| binding.clone()),
+            );
+            scratch.samplers.extend(
+                frame.samplers[plan.bindings.samplers.clone()]
+                    .iter()
+                    .filter(|(s, _)| *s == set)
+                    .map(|(_, binding)| binding.clone()),
+            );
+            self.append_buffer_bindings(frame, plan, set, &mut scratch.buffers)?;
+            for entry in &scratch.buffers {
                 let kind = match entry.kind {
                     BufferBindingKind::Uniform => BufferUseKind::Uniform,
                     BufferBindingKind::Storage(_) => BufferUseKind::Storage,
                 };
                 record(BufferUse::read(entry.view.clone(), kind));
             }
-            groups.push(self.checked_group(&textures, &buffers, &samplers)?);
+            groups.push(self.checked_group(
+                &scratch.textures,
+                &scratch.buffers,
+                &scratch.samplers,
+            )?);
         }
         Ok(groups)
     }
 
-    fn buffer_bindings(
+    fn append_buffer_bindings(
         &self,
         frame: &FrameDraws,
         plan: &DrawPlan,
         set: u32,
-    ) -> Result<Vec<BufferBinding>, OffscreenError> {
-        let mut bindings = Vec::new();
+        bindings: &mut Vec<BufferBinding>,
+    ) -> Result<(), OffscreenError> {
         for constant in frame.pending[plan.bindings.pending.clone()]
             .iter()
             .filter(|c| c.set == set)
@@ -177,7 +197,7 @@ impl Finish<'_> {
                 dynamic_offset: None,
             });
         }
-        Ok(bindings)
+        Ok(())
     }
 
     pub(super) fn checked_group(
@@ -430,10 +450,11 @@ impl Finish<'_> {
         &mut self,
         blit: BlitStep,
         frame: &FrameDraws,
+        scratch: &mut BindingScratch,
     ) -> Result<TypedOperation, OffscreenError> {
         let plan = frame.plan(blit.plan);
         let mut buffers = Vec::new();
-        let bindings = self.bind(frame, plan, |usage| buffers.push(usage))?;
+        let bindings = self.bind(frame, plan, scratch, |usage| buffers.push(usage))?;
         let pipeline = self.blit_pipeline(&blit, plan, &bindings)?;
         let vertices = &blit.geometry.vertices;
         let streams = vertices

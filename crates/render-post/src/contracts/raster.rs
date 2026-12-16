@@ -63,7 +63,7 @@ use super::{
 };
 use crate::{AttachmentLoad, StageId};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RasterId {
     pub stage: StageId,
     pub occurrence: u32,

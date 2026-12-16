@@ -38,7 +38,7 @@ impl ResourceRegistry {
         let mut compiled = self.compile_operations(device, prefix)?;
         let suffix = CompiledOperations {
             operations: compiled.operations.split_off(boundary),
-            labels: compiled.labels.split_off(boundary),
+            labels: std::sync::OnceLock::new(),
             accesses: std::sync::Arc::new(
                 std::sync::Arc::get_mut(&mut compiled.accesses)
                     .expect("newly compiled capture has no program entries")

@@ -12,6 +12,9 @@ use super::{
 };
 use std::sync::OnceLock;
 
+// For short schedules the prefix scan costs less than allocating and hashing every ID.
+const OPERATION_ID_HASH_THRESHOLD: usize = 192;
+
 /// Declared accesses stay on the operation. Only transfers synthesize owned lists during
 /// validation; raster observations materialize their contiguous slice on demand.
 #[derive(Default)]
@@ -88,12 +91,18 @@ impl ResourceRegistry {
     ) -> Result<CompiledOperations, ContractError> {
         let mut textures = Versions::default();
         let mut buffers = BufferVersions::default();
+        let mut operation_ids = (operations.len() > OPERATION_ID_HASH_THRESHOLD)
+            .then(|| std::collections::HashSet::with_capacity(operations.len()));
         let mut accesses = Vec::with_capacity(operations.len());
         for (index, operation) in operations.iter().enumerate() {
-            if operations[..index]
-                .iter()
-                .any(|other| other.id == operation.id)
-            {
+            let duplicate = if let Some(operation_ids) = &mut operation_ids {
+                !operation_ids.insert(operation.id)
+            } else {
+                operations[..index]
+                    .iter()
+                    .any(|other| other.id == operation.id)
+            };
+            if duplicate {
                 return Err(ContractError::Raster(operation.id));
             }
             let usage = self
@@ -105,13 +114,9 @@ impl ResourceRegistry {
             accesses.push(usage);
         }
         self.validate_reads(&reads, &mut textures)?;
-        let labels = operations
-            .iter()
-            .map(|operation| crate::PassId::Operation(operation.id).to_string())
-            .collect();
         Ok(CompiledOperations {
             operations,
-            labels,
+            labels: OnceLock::new(),
             accesses: std::sync::Arc::new(accesses),
             reads,
             device: device.clone(),

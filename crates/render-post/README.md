@@ -43,9 +43,10 @@ Authored diagnostics follow `StageId`, independently of timestamp-query support.
 `name` at level zero, `name level N` otherwise. Schedule acceptance refreshes
 `Stage::label` from its identity, so a separate descriptive label cannot override
 the timing name. `PassId` display uses the same spelling in timing reports.
-Typed raster/compute/transfer lists cache their full operation identity, including
-level and occurrence, when compiled. Encoding borrows retained labels without
-formatting allocation; wgpu still performs its own backend label conversions.
+Typed raster/compute/transfer lists retain their full operation identities,
+including level and occurrence. Direct encoding formats those labels once, on
+first encode; stock program entries use their geometry identity instead. wgpu
+still performs its own backend label conversions.
 
 The required GPU tests exercise exact copy, HDR/MSAA resolve, nonaligned readback, optional output changes, disabled-stage preservation, history across resize/reconfiguration and typed invalid configurations. They use native PRIMARY backends by default and honor `WGPU_BACKEND`; adapter absence fails rather than skips.
 

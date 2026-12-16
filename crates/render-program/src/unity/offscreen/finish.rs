@@ -51,6 +51,8 @@ struct BindingScratch {
     textures: Vec<TextureBinding>,
     samplers: Vec<SamplerBinding>,
     buffers: Vec<BufferBinding>,
+    checked: Vec<CheckedBindings>,
+    groups: Vec<wgpu::BindGroup>,
 }
 
 impl Finish<'_> {
@@ -88,8 +90,13 @@ impl Finish<'_> {
         let mut checked = Vec::with_capacity(draws.len());
         for draw in draws {
             let plan = frame.plan(draw.plan);
-            let bindings = self.bind(frame, plan, scratch, |usage| reads.add(&usage))?;
-            checked.push(self.checked_draw(draw, plan, bindings)?);
+            self.bind(frame, plan, scratch, |usage| reads.add(&usage))?;
+            checked.push(self.checked_draw(
+                draw,
+                plan,
+                &mut scratch.checked,
+                &mut scratch.groups,
+            )?);
             for usage in draw
                 .geometry
                 .vertices
@@ -119,10 +126,11 @@ impl Finish<'_> {
         plan: &DrawPlan,
         scratch: &mut BindingScratch,
         mut record: impl FnMut(BufferUse),
-    ) -> Result<Vec<CheckedBindings>, OffscreenError> {
+    ) -> Result<(), OffscreenError> {
         let slots = plan.entry.program.layout().slots();
         let sets = slots.iter().map(|slot| slot.set + 1).max().unwrap_or(0);
-        let mut groups = Vec::new();
+        scratch.checked.clear();
+        scratch.checked.reserve_exact(sets as usize);
         for set in 0..sets {
             scratch.textures.clear();
             scratch.samplers.clear();
@@ -148,13 +156,13 @@ impl Finish<'_> {
                 };
                 record(BufferUse::read(entry.view.clone(), kind));
             }
-            groups.push(self.checked_group(
+            scratch.checked.push(self.checked_group(
                 &scratch.textures,
                 &scratch.buffers,
                 &scratch.samplers,
             )?);
         }
-        Ok(groups)
+        Ok(())
     }
 
     fn append_buffer_bindings(
@@ -238,7 +246,8 @@ impl Finish<'_> {
         &mut self,
         draw: &CameraDraw,
         plan: &DrawPlan,
-        bindings: Vec<CheckedBindings>,
+        bindings: &mut Vec<CheckedBindings>,
+        group_handles: &mut Vec<wgpu::BindGroup>,
     ) -> Result<CheckedDraw, OffscreenError> {
         let program = &plan.entry.program;
         let (state, reference) = camera_state(draw, &plan.state);
@@ -258,7 +267,7 @@ impl Finish<'_> {
         // entries of the groups: equal inputs find it without hashing again.
         let fingerprint = self
             .fingerprints
-            .key_of("offscreen camera", &request, &bindings);
+            .key_of("offscreen camera", &request, bindings);
         #[cfg(feature = "test-support")]
         if fingerprint.hashed
             && let Some(metrics) = self.metrics
@@ -267,16 +276,26 @@ impl Finish<'_> {
                 .pipeline_key_hashes
                 .set(metrics.pipeline_key_hashes.get() + 1);
         }
+        // A miss keeps both vectors in the cache. On a hit we can refill them for the next draw.
+        group_handles.clear();
+        group_handles.reserve_exact(bindings.len());
+        group_handles.extend(bindings.iter().map(|group| group.group().clone()));
         let key = DrawKey {
             pipeline: fingerprint.key,
-            groups: bindings.iter().map(|group| group.group().clone()).collect(),
+            groups: std::mem::take(group_handles),
             geometry: draw.geometry.with_instances(draw.instances.clone()),
         };
         let checked = if let Some(checked) = self.cache.draws.get(&key) {
+            *group_handles = key.groups;
             self.runtime.counters.offscreen_draw_hit();
             checked
         } else {
-            let checked = self.pipeline_draw(&request, &fingerprint, &key.geometry, bindings)?;
+            let checked = self.pipeline_draw(
+                &request,
+                &fingerprint,
+                &key.geometry,
+                std::mem::take(bindings),
+            )?;
             self.runtime.counters.draw_prepared();
             self.cache.draws.insert(key, &checked);
             checked
@@ -454,7 +473,8 @@ impl Finish<'_> {
     ) -> Result<TypedOperation, OffscreenError> {
         let plan = frame.plan(blit.plan);
         let mut buffers = Vec::new();
-        let bindings = self.bind(frame, plan, scratch, |usage| buffers.push(usage))?;
+        self.bind(frame, plan, scratch, |usage| buffers.push(usage))?;
+        let bindings = std::mem::take(&mut scratch.checked);
         let pipeline = self.blit_pipeline(&blit, plan, &bindings)?;
         let vertices = &blit.geometry.vertices;
         let streams = vertices

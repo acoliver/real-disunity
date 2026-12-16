@@ -40,13 +40,15 @@ internal static class GraphicsTests
         }
     }
 
-    /// <summary>The render-texture and render-buffer SetRenderTarget overloads work; Blit, BlitMultiTap and CopyTexture
-    /// record offscreen work or throw naming the overload, and ExecuteCommandBuffer sends a buffer's commands. Focused tests
-    /// cover them. RenderTargetSetup remains unsupported.</summary>
+    /// <summary>Focused tests cover supported target bindings, copies, blits and command execution.</summary>
     private static bool TestedElsewhere(MethodInfo method) => method.Name switch
     {
-        "SetRenderTarget" => method.GetParameters()[0].ParameterType is var type
-            && (type == typeof(RenderTexture) || type == typeof(RenderBuffer) || type == typeof(RenderBuffer[])),
+        "SetRenderTarget" => method.GetParameters() switch
+        {
+            [{ ParameterType: var type }] when type == typeof(RenderTargetSetup) => true,
+            [{ ParameterType: var type }, ..] => type == typeof(RenderTexture) || type == typeof(RenderBuffer) || type == typeof(RenderBuffer[]),
+            _ => false,
+        },
         "Blit" or "BlitMultiTap" or "CopyTexture" or "ExecuteCommandBuffer" => true,
         _ => false,
     };
@@ -96,13 +98,11 @@ internal static class GraphicsTests
     private static void AddTargets(List<(string, Action)> calls)
     {
         RenderTexture rt = null!;
-        RenderBuffer color = default;
         ComputeBuffer cb = null!;
         GraphicsBuffer gb = null!;
         CommandBuffer commands = null!;
         calls.AddRange(new (string, Action)[]
         {
-            ("SetRenderTarget", () => Graphics.SetRenderTarget(new RenderTargetSetup(color, color))),
             ("SetRandomWriteTarget", () => Graphics.SetRandomWriteTarget(1, rt)),
             ("SetRandomWriteTarget", () => Graphics.SetRandomWriteTarget(1, cb)),
             ("SetRandomWriteTarget", () => Graphics.SetRandomWriteTarget(1, gb)),

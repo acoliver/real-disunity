@@ -68,8 +68,6 @@ public static partial class Graphics
     public static void DrawTexture(Rect screenRect, Texture texture, Rect sourceRect, int leftBorder, int rightBorder, int topBorder,
         int bottomBorder, Color color, Material? mat = null, int pass = -1) => throw Unsupported(nameof(DrawTexture));
 
-    public static void SetRenderTarget(RenderTargetSetup setup) => throw Unsupported(nameof(SetRenderTarget));
-
     public static void SetRandomWriteTarget(int index, RenderTexture uav) => throw Unsupported(nameof(SetRandomWriteTarget));
 
     public static void SetRandomWriteTarget(int index, ComputeBuffer uav, bool preserveCounterValue = false) =>

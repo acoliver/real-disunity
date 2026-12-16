@@ -16,11 +16,13 @@ internal static class GraphicsTargetTests
             MipLevelAndDepthSliceAreChecked();
             EveryArgumentCountIsItsOwnMethod();
             DirectBuffersRecordTargetsAndExposeTheActiveBuffers();
+            SetupBindingsRecordValidatedTargetsAndOwnTheirArrays();
+            InvalidSetupsLeaveTheBindingAndWorldUntouched();
             InvalidBuffersLeaveTheBindingAndWorldUntouched();
             BufferBindingsResetWhenReplacedOrReleased();
             ActiveBufferStateIsOwnedAndResetByThePublicActiveSetter();
             MainThreadAndUnloadedHostBehavior();
-            Console.WriteLine("PASS: direct SetRenderTarget buffers record validated targets and maintain active target state");
+            Console.WriteLine("PASS: direct and setup SetRenderTarget calls record validated targets and maintain active target state");
         }
         finally
         {
@@ -133,6 +135,83 @@ internal static class GraphicsTargetTests
         Expect.That(RenderTexture.active is null, "null restores the screen");
         Expect.Equal(default(RenderBuffer), Graphics.activeColorBuffer, "null clears active color buffer state");
         Expect.Equal(default(RenderBuffer), Graphics.activeDepthBuffer, "null clears active depth buffer state");
+    }
+
+    private static void SetupBindingsRecordValidatedTargetsAndOwnTheirArrays()
+    {
+        var first = Volume();
+        var second = Volume();
+        var depth = Volume();
+        var colors = new[] { first.colorBuffer, second.colorBuffer };
+        var setup = new RenderTargetSetup(colors, depth.depthBuffer, 1, CubemapFace.NegativeZ, 2);
+        GraphicsProbe.Take();
+        Graphics.SetRenderTarget(setup: setup);
+        colors[0] = default;
+        colors[1] = default;
+        setup.colorLoad[0] = RenderBufferLoadAction.Clear;
+        Expect.Sequence([$"SetRenderTarget colors=[Render:{first.WorldId},Render:{second.WorldId}] depth=Render:{depth.WorldId} mip=1 face=5 slice=2"],
+            GraphicsProbe.Take(), "setup records the copied ordered targets and subresource metadata");
+        Expect.Equal(first.colorBuffer, Graphics.activeColorBuffer, "active color uses the first copied target");
+        Expect.Equal(depth.depthBuffer, Graphics.activeDepthBuffer, "active depth uses the copied setup depth");
+        Expect.That(ReferenceEquals(RenderTexture.active, first), "setup activates its first color");
+        second.Release();
+        Expect.Equal(default(RenderBuffer), Graphics.activeColorBuffer, "releasing a setup-bound secondary color clears active buffers");
+        Expect.Equal(default(RenderBuffer), Graphics.activeDepthBuffer, "releasing a setup-bound color clears its depth binding");
+
+        var noDepth = new RenderTargetSetup(first.colorBuffer, default);
+        Graphics.SetRenderTarget(noDepth);
+        Expect.Sequence([$"SetRenderTarget colors=[Render:{first.WorldId}] depth=- mip=0 face=-1 slice=0"],
+            GraphicsProbe.Take(), "default depth is omitted");
+        Expect.Equal(default(RenderBuffer), Graphics.activeDepthBuffer, "default depth leaves no active depth");
+    }
+
+    private static void InvalidSetupsLeaveTheBindingAndWorldUntouched()
+    {
+        var active = new RenderTexture(8, 8, 24);
+        var next = new RenderTexture(8, 8, 24);
+        var depth = new RenderTexture(8, 8, 24);
+        var staleTexture = new RenderTexture(8, 8, 24);
+        var stale = staleTexture.colorBuffer;
+        UnityEngine.Object.DestroyImmediate(staleTexture);
+        Graphics.SetRenderTarget(active.colorBuffer, depth.depthBuffer);
+        var activeColor = Graphics.activeColorBuffer;
+        var activeDepth = Graphics.activeDepthBuffer;
+        GraphicsProbe.Take();
+
+        void Reject<T>(RenderTargetSetup setup, string name, string fragment) where T : Exception
+        {
+            Throws<T>(() => Graphics.SetRenderTarget(setup), name, fragment);
+            Expect.Equal(activeColor, Graphics.activeColorBuffer, $"{name} preserves active color");
+            Expect.Equal(activeDepth, Graphics.activeDepthBuffer, $"{name} preserves active depth");
+            Expect.That(ReferenceEquals(RenderTexture.active, active), $"{name} preserves active texture");
+            Expect.That(!next.IsCreated(), $"{name} leaves the proposed color uncreated");
+            Expect.Equal(0, GraphicsProbe.Take().Length, $"{name} records no partial world work");
+        }
+
+        Reject<ArgumentNullException>(default, "null colors", "setup.color");
+        Reject<ArgumentNullException>(new(next.colorBuffer, default) { colorLoad = null! }, "null load actions", "setup.colorLoad");
+        Reject<ArgumentNullException>(new(next.colorBuffer, default) { colorStore = null! }, "null store actions", "setup.colorStore");
+        Reject<ArgumentException>(new(Array.Empty<RenderBuffer>(), default), "empty colors", "one to eight");
+        Reject<ArgumentException>(new(new RenderBuffer[9], default), "too many colors", "one to eight");
+        Reject<ArgumentException>(new(next.colorBuffer, default) { colorLoad = [] }, "missing load action", "color buffer count");
+        Reject<ArgumentException>(new(next.colorBuffer, default) { colorStore = [] }, "missing store action", "color buffer count");
+        Reject<ArgumentException>(new([next.colorBuffer, stale], default), "stale second color", "not a live render texture");
+        Reject<ArgumentOutOfRangeException>(new(next.colorBuffer, default, -1), "negative mip", "mipLevel");
+        Reject<ArgumentOutOfRangeException>(new(next.colorBuffer, default) { depthSlice = -1 }, "negative slice", "depthSlice");
+
+        var clear = new RenderTargetSetup([next.colorBuffer, active.colorBuffer], default);
+        clear.colorLoad[1] = RenderBufferLoadAction.Clear;
+        Reject<NotSupportedException>(clear, "later color clear", "color buffer 1");
+        var resolve = new RenderTargetSetup([next.colorBuffer, active.colorBuffer], default);
+        resolve.colorStore[1] = RenderBufferStoreAction.Resolve;
+        Reject<NotSupportedException>(resolve, "later color resolve", "color buffer 1");
+        Reject<NotSupportedException>(new(next.colorBuffer, depth.depthBuffer) { depthLoad = RenderBufferLoadAction.DontCare },
+            "depth dont-care load", "depth buffer");
+        Reject<NotSupportedException>(new(next.colorBuffer, depth.depthBuffer) { depthStore = RenderBufferStoreAction.DontCare },
+            "depth dont-care store", "depth buffer");
+        Reject<NotSupportedException>(new(next.colorBuffer, default) { depthStore = RenderBufferStoreAction.StoreAndResolve },
+            "default depth store and resolve", "depth buffer");
+        Reject<ArgumentOutOfRangeException>(new(next.colorBuffer, default, 0, (CubemapFace)6), "invalid face", "face");
     }
 
     private static void InvalidBuffersLeaveTheBindingAndWorldUntouched()

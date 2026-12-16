@@ -44,7 +44,8 @@ internal static class PipelineRenderTests
             context.ExecuteCommandBuffer(buffer);
             context.Submit();
 
-            Graphics.SetRenderTarget([Second.colorBuffer, Color.colorBuffer], Depth.depthBuffer);
+            var setup = new RenderTargetSetup([Second.colorBuffer, Color.colorBuffer], Depth.depthBuffer);
+            Graphics.SetRenderTarget(setup);
             buffer.Clear();
             buffer.ClearRenderTarget(true, true, UnityEngine.Color.clear);
             context.ExecuteCommandBuffer(buffer);

@@ -146,6 +146,7 @@ pub enum CanvasMode {
     ScreenSpaceOverlay,
     ScreenSpaceCamera {
         camera: ComponentHandle,
+        /// Zero follows the camera's current orthographic size; positive values stay explicit.
         orthographic_size: f32,
         plane_distance: f32,
     },
@@ -246,7 +247,7 @@ impl Canvas {
             ..
         } = self.mode
             && (!orthographic_size.is_finite()
-                || orthographic_size <= 0.
+                || orthographic_size < 0.
                 || !plane_distance.is_finite()
                 || plane_distance <= 0.)
         {

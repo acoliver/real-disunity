@@ -2,6 +2,58 @@ use super::*;
 use worldrunner_world_simulation::ui::UiLayoutRules;
 
 #[test]
+fn camera_canvas_live_size_tracks_camera_while_explicit_size_stays_fixed() {
+    let (mut world, _, camera) = camera_canvas_fixture(true);
+    let live_canvas = sized_camera_canvas(&mut world, camera, 0.);
+    let explicit_canvas = sized_camera_canvas(&mut world, camera, 5.);
+    let pixel = 1. / UVec2::from(VIEWPORT).as_vec2().y;
+    let initial = world
+        .ui_layout(UVec2::from(VIEWPORT), &UiLayoutRules::default())
+        .unwrap();
+    let live_scale = initial
+        .rect(live_canvas)
+        .unwrap()
+        .canvas_camera
+        .unwrap()
+        .world_per_pixel;
+    let explicit_scale = initial
+        .rect(explicit_canvas)
+        .unwrap()
+        .canvas_camera
+        .unwrap()
+        .world_per_pixel;
+    assert!((live_scale - 10. * pixel).abs() < 1e-6);
+    assert!((explicit_scale - 10. * pixel).abs() < 1e-6);
+
+    world
+        .set_component(
+            camera,
+            ComponentDesc::Camera(Camera {
+                half_height: 8.,
+                ..Camera::default()
+            }),
+        )
+        .unwrap();
+    let updated = world
+        .ui_layout(UVec2::from(VIEWPORT), &UiLayoutRules::default())
+        .unwrap();
+    let live_scale = updated
+        .rect(live_canvas)
+        .unwrap()
+        .canvas_camera
+        .unwrap()
+        .world_per_pixel;
+    let explicit_scale = updated
+        .rect(explicit_canvas)
+        .unwrap()
+        .canvas_camera
+        .unwrap()
+        .world_per_pixel;
+    assert!((live_scale - 16. * pixel).abs() < 1e-6);
+    assert!((explicit_scale - 10. * pixel).abs() < 1e-6);
+}
+
+#[test]
 fn hidden_camera_canvas_with_invalid_pose_does_not_refuse_when_disabled() {
     check_hidden_camera_with_invalid_pose(false, true);
 }
@@ -101,6 +153,14 @@ fn camera_canvas_with_graphic(
     world: &mut World,
     camera: worldrunner_world_simulation::ComponentHandle,
 ) -> ObjectHandle {
+    sized_camera_canvas(world, camera, 3.)
+}
+
+fn sized_camera_canvas(
+    world: &mut World,
+    camera: worldrunner_world_simulation::ComponentHandle,
+    orthographic_size: f32,
+) -> ObjectHandle {
     let canvas = world.create_object(ObjectDesc::default()).unwrap();
     world
         .add_component(
@@ -114,7 +174,7 @@ fn camera_canvas_with_graphic(
             ComponentDesc::Canvas(Canvas {
                 mode: CanvasMode::ScreenSpaceCamera {
                     camera,
-                    orthographic_size: 3.,
+                    orthographic_size,
                     plane_distance: 10.,
                 },
                 ..Canvas::default()

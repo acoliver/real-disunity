@@ -619,6 +619,9 @@ namespace Disunity.Native
         public uint mode;
         public uint enabled;
         public ulong camera_component;
+        /// <summary>
+        ///  Zero binds the canvas plane to the camera's live orthographic size; positive values are explicit.
+        /// </summary>
         public float orthographic_size;
         public float plane_distance;
         public int sorting_order;

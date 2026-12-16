@@ -117,34 +117,33 @@ impl DrawGeometry {
         }
         Ok(())
     }
-    pub(super) fn uses(&self) -> Vec<BufferUse> {
-        let mut uses: Vec<_> = self
-            .vertex_buffers
+    /// The views the draw reads and the kind each is read as, vertex streams before the index.
+    fn reads(&self) -> impl Iterator<Item = (&BufferView, BufferUseKind)> {
+        self.vertex_buffers
             .iter()
-            .cloned()
-            .map(|view| BufferUse::read(view, BufferUseKind::Vertex))
-            .collect();
-        if let Some(index) = &self.index {
-            uses.push(BufferUse::read(index.view.clone(), BufferUseKind::Index));
-        }
-        uses
+            .map(|view| (view, BufferUseKind::Vertex))
+            .chain(
+                self.index
+                    .iter()
+                    .map(|index| (&index.view, BufferUseKind::Index)),
+            )
     }
     pub(super) fn validate(
         &self,
         registry: &ResourceRegistry,
         declared: &[BufferUse],
     ) -> Result<(), ContractError> {
-        for expected in self.uses() {
-            registry.check_buffer(&expected.view)?;
+        for (expected, kind) in self.reads() {
+            registry.check_buffer(expected)?;
             if !declared.iter().any(|usage| {
-                usage.view.allocation == expected.view.allocation
-                    && usage.view.version == expected.view.version
-                    && usage.view.range.start <= expected.view.range.start
-                    && usage.view.range.end >= expected.view.range.end
-                    && usage.kind == expected.kind
+                usage.view.allocation == expected.allocation
+                    && usage.view.version == expected.version
+                    && usage.view.range.start <= expected.range.start
+                    && usage.view.range.end >= expected.range.end
+                    && usage.kind == kind
                     && usage.access == AccessMode::Read
             }) {
-                return Err(ContractError::Binding(expected.view.allocation));
+                return Err(ContractError::Binding(expected.allocation));
             }
         }
         Ok(())

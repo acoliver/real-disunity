@@ -7,6 +7,7 @@ mod errors;
 mod game_screen;
 mod lifecycle;
 mod local_lights;
+mod ordinary_capture;
 mod overlay;
 pub(crate) mod pages;
 mod paired_payload;

@@ -3,10 +3,10 @@ using Unity.Collections;
 using UnityEngine;
 using UnityEngine.Rendering;
 
-/// <summary>The static Graphics class holds engine-wide values and refuses every call that would draw or run GPU work.</summary>
+/// <summary>Checks engine-wide Graphics values and the explicit refusals for unsupported rendering calls.</summary>
 internal static class GraphicsTests
 {
-    [ManagedTest("GraphicsTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 237)]
+    [ManagedTest("GraphicsTests.Run", Library = LibraryUse.Before, TypedGraphics = true, InFullRun = true, Order = 237)]
     public static void Run()
     {
         Values();
@@ -14,7 +14,7 @@ internal static class GraphicsTests
         var calls = Calls();
         EveryCallThrowsNamingItself(calls);
         EveryOverloadIsCovered(calls);
-        Console.WriteLine("PASS: every Graphics rendering entry point throws NotSupportedException naming itself");
+        Console.WriteLine("PASS: every unsupported Graphics entry point throws NotSupportedException naming itself");
     }
 
     private static void Values()
@@ -40,17 +40,21 @@ internal static class GraphicsTests
         }
     }
 
-    /// <summary>The render texture overloads of SetRenderTarget work, and Blit, BlitMultiTap and CopyTexture
-    /// record offscreen work or throw naming the overload, and ExecuteCommandBuffer sends a buffer's commands;
-    /// GraphicsTargetTests, GraphicsBlitTests, CommandBufferExecutionTests and WorldGraphicsTests cover them.</summary>
-    private static bool DrawsNothingButSetsTheActiveTexture(MethodInfo method) =>
-        (method.Name == "SetRenderTarget" && method.GetParameters()[0].ParameterType == typeof(RenderTexture))
-        || method.Name is "Blit" or "BlitMultiTap" or "CopyTexture" or "ExecuteCommandBuffer";
+    /// <summary>The render-texture and render-buffer SetRenderTarget overloads work; Blit, BlitMultiTap and CopyTexture
+    /// record offscreen work or throw naming the overload, and ExecuteCommandBuffer sends a buffer's commands. Focused tests
+    /// cover them. RenderTargetSetup remains unsupported.</summary>
+    private static bool TestedElsewhere(MethodInfo method) => method.Name switch
+    {
+        "SetRenderTarget" => method.GetParameters()[0].ParameterType is var type
+            && (type == typeof(RenderTexture) || type == typeof(RenderBuffer) || type == typeof(RenderBuffer[])),
+        "Blit" or "BlitMultiTap" or "CopyTexture" or "ExecuteCommandBuffer" => true,
+        _ => false,
+    };
 
     private static void EveryOverloadIsCovered(List<(string Member, Action Call)> calls)
     {
         var declared = typeof(Graphics).GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly)
-            .Where(m => !m.IsSpecialName && !DrawsNothingButSetsTheActiveTexture(m))
+            .Where(m => !m.IsSpecialName && !TestedElsewhere(m))
             .GroupBy(m => m.Name)
             .ToDictionary(g => g.Key, g => g.Count());
         var tested = calls.GroupBy(c => c.Member).ToDictionary(g => g.Key, g => g.Count());
@@ -98,11 +102,6 @@ internal static class GraphicsTests
         CommandBuffer commands = null!;
         calls.AddRange(new (string, Action)[]
         {
-            ("SetRenderTarget", () => Graphics.SetRenderTarget(color, color)),
-            ("SetRenderTarget", () => Graphics.SetRenderTarget(color, color, 1)),
-            ("SetRenderTarget", () => Graphics.SetRenderTarget(color, color, 1, CubemapFace.PositiveX)),
-            ("SetRenderTarget", () => Graphics.SetRenderTarget(color, color, 1, CubemapFace.PositiveX, 2)),
-            ("SetRenderTarget", () => Graphics.SetRenderTarget(new[] { color }, color)),
             ("SetRenderTarget", () => Graphics.SetRenderTarget(new RenderTargetSetup(color, color))),
             ("SetRandomWriteTarget", () => Graphics.SetRandomWriteTarget(1, rt)),
             ("SetRandomWriteTarget", () => Graphics.SetRandomWriteTarget(1, cb)),

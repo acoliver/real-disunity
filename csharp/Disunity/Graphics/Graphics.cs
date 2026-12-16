@@ -5,14 +5,15 @@ namespace UnityEngine;
 /// <summary>
 /// Engine-wide graphics values and the immediate rendering calls. The values describe a machine with the
 /// top hardware tier, an sRGB display, no OpenGL ES requirement and no framebuffer alpha; only
-/// <see cref="activeTier"/> can be set, and it stores the value without changing anything. The engine draws through
-/// render-plan and render-scene, so every call that would copy or run GPU work throws
-/// <see cref="NotSupportedException"/> naming the member. Blit and CopyTexture record offscreen work in the world (see
-/// GraphicsBlit.cs); the target and synchronisation calls are here; the mesh and procedural draws are in GraphicsDraw.cs and the <see cref="RenderParams"/> draws in GraphicsRender.cs.
+/// <see cref="activeTier"/> can be set, and it stores the value without changing anything. Direct buffer bindings,
+/// Blit and CopyTexture record offscreen work in the world. Unsupported calls throw <see cref="NotSupportedException"/>
+/// naming the member.
 /// </summary>
 public static partial class Graphics
 {
     private static GraphicsTier _activeTier = GraphicsTier.Tier3;
+    private static RenderBuffer[] _activeColorBuffers = [];
+    private static RenderBuffer _activeDepthBuffer;
 
     public static GraphicsTier activeTier
     {
@@ -26,11 +27,24 @@ public static partial class Graphics
 
     public static ColorGamut activeColorGamut => ColorGamut.sRGB;
 
-    /// <summary>No render target is ever bound, so this is the default buffer.</summary>
-    public static RenderBuffer activeColorBuffer => default;
+    /// <summary>The first active color surface, or the default buffer when no direct buffer target is bound.</summary>
+    public static RenderBuffer activeColorBuffer => _activeColorBuffers.FirstOrDefault();
 
-    /// <summary>No render target is ever bound, so this is the default buffer.</summary>
-    public static RenderBuffer activeDepthBuffer => default;
+    /// <summary>The active depth surface, or the default buffer when no explicit depth target is bound.</summary>
+    public static RenderBuffer activeDepthBuffer => _activeDepthBuffer;
+
+    internal static void ClearActiveBuffers()
+    {
+        _activeColorBuffers = [];
+        _activeDepthBuffer = default;
+    }
+
+    internal static void ClearActiveBuffersFor(RenderTexture target)
+    {
+        var id = target.GetInstanceID();
+        if (_activeDepthBuffer.m_RenderTextureInstanceID == id || _activeColorBuffers.Any(buffer => buffer.m_RenderTextureInstanceID == id))
+            ClearActiveBuffers();
+    }
 
     private static NotSupportedException Unsupported(string member) =>
         new($"Graphics.{member}: the engine draws through render-plan and render-scene; executing this call is not supported yet");
@@ -54,17 +68,6 @@ public static partial class Graphics
     public static void DrawTexture(Rect screenRect, Texture texture, Rect sourceRect, int leftBorder, int rightBorder, int topBorder,
         int bottomBorder, Color color, Material? mat = null, int pass = -1) => throw Unsupported(nameof(DrawTexture));
 
-    public static void SetRenderTarget(RenderBuffer colorBuffer, RenderBuffer depthBuffer) => throw Unsupported(nameof(SetRenderTarget));
-
-    public static void SetRenderTarget(RenderBuffer colorBuffer, RenderBuffer depthBuffer, int mipLevel) => throw Unsupported(nameof(SetRenderTarget));
-
-    public static void SetRenderTarget(RenderBuffer colorBuffer, RenderBuffer depthBuffer, int mipLevel, CubemapFace face) =>
-        throw Unsupported(nameof(SetRenderTarget));
-
-    public static void SetRenderTarget(RenderBuffer colorBuffer, RenderBuffer depthBuffer, int mipLevel, CubemapFace face, int depthSlice) =>
-        throw Unsupported(nameof(SetRenderTarget));
-
-    public static void SetRenderTarget(RenderBuffer[] colorBuffers, RenderBuffer depthBuffer) => throw Unsupported(nameof(SetRenderTarget));
     public static void SetRenderTarget(RenderTargetSetup setup) => throw Unsupported(nameof(SetRenderTarget));
 
     public static void SetRandomWriteTarget(int index, RenderTexture uav) => throw Unsupported(nameof(SetRandomWriteTarget));

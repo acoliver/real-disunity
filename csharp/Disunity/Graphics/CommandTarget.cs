@@ -13,13 +13,18 @@ namespace UnityEngine.Rendering;
 /// does, as the asset the host draws by, or as named and not sent when the world cannot hold it. Only a texture is read from it: as a
 /// render target it throws <see cref="NotSupportedException"/>. The host reads any stored texture as the source of a blit or a
 /// copy, a layer of an array, cube or volume by the element a copy names and the first layer for a blit without a material, so a
-/// source is as free as a global; <see cref="ToSource"/> refuses only a texture the world cannot send. Every other built-in target (the
-/// camera's depth, the G-buffer, motion vectors and the rest) and a render buffer have no world counterpart, so recording one throws
-/// <see cref="NotSupportedException"/> naming it.
+/// source is as free as a global; <see cref="ToSource"/> refuses only a texture the world cannot send.
+/// In an explicit depth slot, <see cref="BuiltinRenderTextureType.Depth"/> names the camera's depth. Unsupported built-ins such
+/// as the G-buffer and motion vectors throw <see cref="NotSupportedException"/>. Only CommandBuffer.SetRenderTarget overloads
+/// with a depth argument accept render buffers. Each token must match the corresponding surface of a live render texture,
+/// except that the default depth buffer explicitly disables depth.
 /// </summary>
 internal readonly record struct CommandTarget(uint Kind, int NameId, Texture? Texture, int Mip, int Face, int Slice)
 {
     private const uint KindRender = 0, KindTemporary = 1, KindCamera = 2, KindNone = 3, KindAsset = 4;
+
+    internal static CommandTarget ForRenderBuffer(RenderTexture texture, int mip, int face, int slice) =>
+        new(KindRender, 0, texture, mip, face, slice);
 
     internal static CommandTarget Of(in RenderTargetIdentifier id, string member)
     {
@@ -43,6 +48,17 @@ internal readonly record struct CommandTarget(uint Kind, int NameId, Texture? Te
         }
     }
 
+    /// <summary>Resolves a buffer token only when it names the color surface of its live render texture.</summary>
+    internal static CommandTarget OfColor(in RenderTargetIdentifier id, string member) =>
+        id.m_Type == BuiltinRenderTextureType.BufferPtr ? OfBuffer(id, surface: 0, "color", member) : Of(id, member);
+
+    private static CommandTarget OfBuffer(in RenderTargetIdentifier id, int surface, string name, string member)
+    {
+        var buffer = new RenderBuffer { m_RenderTextureInstanceID = id.m_InstanceID, m_BufferPtr = id.m_BufferPointer };
+        var texture = Camera.BufferTexture(buffer, surface, member, name);
+        return ForRenderBuffer(texture, id.m_MipLevel, (int)id.m_CubeFace, id.m_DepthSlice);
+    }
+
     /// <summary>A texture that is not a render texture: a live texture is read as the asset the world holds, whatever its kind; a
     /// destroyed one throws <see cref="ArgumentException"/>.</summary>
     private static CommandTarget OfTexture(in RenderTargetIdentifier id, string member) => ObjectRegistry.Find(id.m_InstanceID) switch
@@ -58,10 +74,16 @@ internal readonly record struct CommandTarget(uint Kind, int NameId, Texture? Te
         : this;
 
     /// <summary>A depth target: <see cref="BuiltinRenderTextureType.Depth"/> is the depth buffer of the camera being rendered, so it
-    /// names the camera target, whose depth buffer the host binds; any other identifier is resolved as <see cref="Of"/> does.</summary>
-    internal static CommandTarget OfDepth(in RenderTargetIdentifier id, string member) => id.m_Type == BuiltinRenderTextureType.Depth
-        ? new(KindCamera, 0, null, id.m_MipLevel, (int)id.m_CubeFace, id.m_DepthSlice)
-        : Of(id, member);
+    /// names the camera target. The default buffer explicitly disables depth; other buffers must name a live depth surface.</summary>
+    internal static CommandTarget OfDepth(in RenderTargetIdentifier id, string member)
+    {
+        if (id.m_Type == BuiltinRenderTextureType.Depth)
+            return new(KindCamera, 0, null, id.m_MipLevel, (int)id.m_CubeFace, id.m_DepthSlice);
+        if (id.m_Type != BuiltinRenderTextureType.BufferPtr) return Of(id, member);
+        if (id.m_InstanceID == 0 && id.m_BufferPointer == IntPtr.Zero)
+            return new(KindNone, 0, null, id.m_MipLevel, (int)id.m_CubeFace, id.m_DepthSlice);
+        return OfBuffer(id, surface: 1, "depth", member);
+    }
 
     /// <summary>The target of a camera: its target texture, or the camera target when it draws to the screen.</summary>
     internal static CommandTarget OfCamera(RenderTexture? texture) =>

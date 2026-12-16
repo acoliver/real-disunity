@@ -84,6 +84,9 @@ public sealed partial class CommandBuffer
                 if (list[i] < 0 || list[i] >= attachments.Length || list[i] == depthIndex)
                     throw new ArgumentException($"{member}: a sub-pass names attachment {list[i]}, which is not a color attachment of the pass", nameof(subPasses));
         var targets = attachments.Select(attachment => attachment.loadStoreTarget).ToArray();
+        if (targets.Any(target => target.m_Type == BuiltinRenderTextureType.BufferPtr))
+            throw new NotSupportedException($"{member}: render-buffer attachments are not supported");
+
         var depth = depthIndex >= 0 ? targets[depthIndex] : (RenderTargetIdentifier?)null;
         ClearOnLoad(attachments, depthIndex);
         _pass = new OpenPass(targets, depth, outputs);

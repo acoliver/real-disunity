@@ -93,6 +93,99 @@ fn four(world: &mut World) -> [RenderTextureId; 4] {
     [(); 4].map(|()| render_texture(world, [8, 8]))
 }
 
+// The buffer overloads used by PipelineRenderTests select slice zero.
+fn bind_buffers(world: &mut World, colors: &[RenderTextureId], depth: Option<TargetRef>) {
+    record(
+        world,
+        OffscreenWork::SetRenderTarget {
+            color: colors.iter().copied().map(TargetRef::Render).collect(),
+            depth,
+            mip: 0,
+            face: -1,
+            slice: 0,
+        },
+    );
+}
+
+#[test]
+fn sequential_bindings_keep_order_depth_rules_and_retired_targets() {
+    let mut world = world();
+    let [first, second, depth] = [(); 3].map(|()| render_texture(&mut world, [16, 16]));
+    for id in [second, depth] {
+        let mut desc = *world.render_texture(id).unwrap();
+        desc.depth_bits = 24;
+        world.update_render_texture(id, desc).unwrap();
+    }
+    let camera = camera(&mut world);
+    let buffers = CameraBuffers::new(&[first], Some(depth)).unwrap();
+    record(
+        &mut world,
+        setup(camera, TargetRef::CameraTarget, Some(buffers)),
+    );
+    let separate = Some(TargetRef::Render(depth));
+    bind_buffers(&mut world, &[first], separate);
+    bind_buffers(&mut world, &[second, first], separate);
+    record(&mut world, clear_all());
+
+    // A direct default inherits depth. An explicit default in a command disables it.
+    bind_buffers(&mut world, &[second, first], None);
+    world.destroy_render_texture(depth).unwrap();
+    record(&mut world, clear_all());
+    bind_buffers(&mut world, &[first, second], Some(TargetRef::None));
+    record(&mut world, clear_all());
+
+    let adapted = run(&mut world);
+    let mrt = |colors: [RenderTextureId; 2], depth: Option<RenderTextureId>| Attachments {
+        colors: colors.map(whole).to_vec(),
+        depth: depth.map(whole),
+    };
+    assert_eq!(
+        clears(&adapted),
+        [
+            mrt([second, first], Some(depth)),
+            mrt([second, first], Some(second)),
+            mrt([first, second], None),
+        ]
+    );
+    assert!(
+        adapted.report.skipped.is_empty(),
+        "{:?}",
+        adapted.report.skipped
+    );
+    check_depth_retirement(&mut world, &adapted, first, second, depth);
+}
+
+fn check_depth_retirement(
+    world: &mut World,
+    adapted: &Adapted,
+    first: RenderTextureId,
+    second: RenderTextureId,
+    depth: RenderTextureId,
+) {
+    let retired = ids::render_texture(depth);
+    assert!(
+        adapted
+            .frame
+            .render_textures
+            .iter()
+            .any(|spec| spec.id == retired && spec.depth_bits == 24)
+    );
+
+    bind_buffers(world, &[first], Some(TargetRef::Render(second)));
+    record(world, clear_all());
+    let next = run(world);
+    assert_eq!(
+        clears(&next),
+        [Attachments::single(Some(whole(first)), Some(whole(second)))]
+    );
+    assert!(
+        next.frame
+            .render_textures
+            .iter()
+            .all(|spec| spec.id != retired)
+    );
+}
+
 #[test]
 fn a_target_of_several_colors_keeps_every_one_in_order_and_its_depth() {
     let mut world = world();

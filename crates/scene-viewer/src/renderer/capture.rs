@@ -113,6 +113,9 @@ pub(super) struct Captures {
     spare: Vec<Capture>,
     frame: u64,
     pub(super) active: Option<advanced::Active>,
+    /// Keeps finished readbacks undelivered, so tests can render later frames first.
+    #[cfg(test)]
+    pub(super) readback_held: bool,
 }
 impl Captures {
     pub(super) fn next_frame(&self) -> u64 {
@@ -232,6 +235,10 @@ impl Captures {
                 .finish(host, sample);
         }
         let mut index = 0;
+        #[cfg(test)]
+        if self.readback_held {
+            return Ok(());
+        }
         while index < self.pending.len() {
             let pending = &mut self.pending[index];
             if pending.ticket.is_complete()

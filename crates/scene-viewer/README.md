@@ -511,7 +511,8 @@ directly, without resampling. If the maximum reduction still exceeds the budget,
 the maximum is used and the reported choice has `fits: false`.
 
 The choice includes incoming fixed-size scene textures and the device census at
-preparation time. During replacement, previous textures remain counted until their
+preparation time. Their sum uses `u128`; a total above the `u64::MAX` budget cap
+cannot fit. During replacement, previous textures remain counted until their
 resident generation retires. This is a texture sizing policy, separate from
 presentation allocation admission. Allocations created after the choice and driver
 overhead are outside its estimate. With a policy enabled, retained texture
@@ -672,7 +673,8 @@ ordinary snapshots. `presentation_budget_bytes` reports the
 effective presentation admission budget, including the admitted replacement peak.
 `resident_bytes` is the device's GPU memory census at submission, by resource class
 (textures, meshes, instances, shadow maps and the rest); classes the engine does not count
-yet read zero. `upload_staging` counts the device's reusable upload staging since startup:
+yet read zero. Individual class counts are `u64`, and `total()` sums them as `u128`.
+`upload_staging` counts the device's reusable upload staging since startup:
 chunks created and held, uploads and uploaded bytes. Steady frames reuse chunks, so
 `chunks_created` stops growing once the frames in flight have settled. Polling, capture-only work and queued
 CPU edits do not replace it. Storage is one snapshot, with no event backlog or

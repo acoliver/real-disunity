@@ -42,7 +42,7 @@ impl TextureTiers {
         let policy = self.policy?;
         let reducible = prepared.scene().resources().reducible_textures().to_vec();
         let fixed = prepared.texture_bytes_where(|handle| !reducible.contains(&handle));
-        let other = resident.total().saturating_add(fixed);
+        let other = resident.total() + u128::from(fixed);
         Some(
             prepared.apply_texture_tier(Some(policy), memory, other, |handle| {
                 reducible.contains(&handle)

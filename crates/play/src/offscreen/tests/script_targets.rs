@@ -1,6 +1,8 @@
 //! Targets of several color textures: a `SetRenderTarget` that names them and a camera set up with
 //! buffers. The worlds are synthetic; each test predicts the records and the reasons.
 
+use std::path::PathBuf;
+
 use glam::{Quat, Vec3};
 use worldrunner_render_program::unity::offscreen::frame::{Attachment, Attachments, Clear, Record};
 use worldrunner_world_simulation::graphics::{
@@ -12,6 +14,7 @@ use worldrunner_world_simulation::{ComponentDesc, ComponentHandle, World};
 use super::super::frame::{Adapted, Settings, Skip, adapt};
 use super::super::ids;
 use super::support::{available, object, render_texture, snapshot, world};
+use crate::retained_driver::ui_tests::{booted_fixture_host, fixture_turn};
 
 fn run(world: &mut World) -> Adapted {
     let snapshot = snapshot(world);
@@ -385,5 +388,62 @@ fn a_clear_in_every_target_clears_all_the_colors_with_one_value() {
             depth: Some(1.0),
             stencil: None,
         }
+    );
+}
+
+fn buffer_pair(work: &OffscreenWork) -> [RenderTextureId; 3] {
+    let OffscreenWork::SetRenderTarget {
+        color,
+        depth: Some(TargetRef::Render(depth)),
+        mip: 0,
+        face: -1,
+        slice: 0,
+    } = work
+    else {
+        panic!("expected a binding with separate depth at slice zero: {work:?}");
+    };
+    let [TargetRef::Render(first), TargetRef::Render(second)] = color.as_slice() else {
+        panic!("expected two render textures: {color:?}");
+    };
+    [*first, *second, *depth]
+}
+
+#[test]
+fn managed_setup_targets_keep_order_and_reject_unsupported_actions_atomically() {
+    let _turn = fixture_turn();
+    let mut host = booted_fixture_host();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    host.run_slice(&root.join("csharp/PortableFixture/setup-targets.fixture"))
+        .unwrap();
+    let snapshot = host.graphics_snapshot().unwrap();
+    host.unload_slice().unwrap();
+
+    let [direct, setup, clear] = snapshot.work.as_slice() else {
+        panic!("expected two bindings and one clear: {:?}", snapshot.work);
+    };
+    let [first, second, depth] = buffer_pair(direct);
+    assert_ne!(first, second);
+    assert_ne!(first, depth);
+    assert_ne!(second, depth);
+    assert_eq!(buffer_pair(setup), [second, first, depth]);
+    assert_eq!(*clear, clear_all());
+
+    let adapted = adapt(
+        &snapshot,
+        &available(&snapshot, 1, &[]),
+        &Settings::default(),
+    );
+    let [Record::Clear { target, clear }] = adapted.frame.records.as_slice() else {
+        panic!("expected one clear: {:?}", adapted.frame.records);
+    };
+    assert_eq!(target.colors, [whole(second), whole(first)]);
+    assert_eq!(target.depth, Some(whole(depth)));
+    assert_eq!(clear.color, Some([0.25, 0.5, 0.75, 1.0]));
+    assert_eq!(clear.depth, Some(1.0));
+    assert_eq!(clear.stencil, None);
+    assert!(
+        adapted.report.skipped.is_empty(),
+        "{:?}",
+        adapted.report.skipped
     );
 }

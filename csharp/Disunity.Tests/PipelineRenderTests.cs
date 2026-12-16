@@ -33,6 +33,7 @@ internal static class PipelineRenderTests
         public RenderTexture Color = null!;
         public RenderTexture Second = null!;
         public RenderTexture Depth = null!;
+        public Action<RenderBuffer[], RenderBuffer> Bind = null!;
 
         protected override void Render(ScriptableRenderContext context, List<Camera> cameras)
         {
@@ -44,8 +45,7 @@ internal static class PipelineRenderTests
             context.ExecuteCommandBuffer(buffer);
             context.Submit();
 
-            var setup = new RenderTargetSetup([Second.colorBuffer, Color.colorBuffer], Depth.depthBuffer);
-            Graphics.SetRenderTarget(setup);
+            Bind([Second.colorBuffer, Color.colorBuffer], Depth.depthBuffer);
             buffer.Clear();
             buffer.ClearRenderTarget(true, true, UnityEngine.Color.clear);
             context.ExecuteCommandBuffer(buffer);
@@ -118,8 +118,11 @@ internal static class PipelineRenderTests
             Console.WriteLine("PASS: a step without a pipeline renders nothing and Camera.Render still records a CameraRender");
             CameraRenderGoesThroughThePipeline();
             Console.WriteLine("PASS: Camera.Render with a pipeline calls Render with that camera and records no CameraRender");
-            RenderBufferTargetsReachTheWorldThroughPipeline();
+            RenderBufferTargetsReachTheWorldThroughPipeline(Graphics.SetRenderTarget);
             Console.WriteLine("PASS: camera setup, command binding, direct MRT replacement and clear reach the world in order");
+            RenderBufferTargetsReachTheWorldThroughPipeline((colors, depth) =>
+                Graphics.SetRenderTarget(new RenderTargetSetup(colors, depth)));
+            Console.WriteLine("PASS: a Load/Store setup preserves the direct MRT order and depth transitions");
             CameraRenderRecordsTheDestinationBeforeBindingAnIntermediate();
             Console.WriteLine("PASS: Camera.Render records the setup-time destination apart from the intermediate attachment");
             NestedRenderIsRefused();
@@ -269,7 +272,7 @@ internal static class PipelineRenderTests
         DestroyCameras(camera, other);
     }
 
-    private static void RenderBufferTargetsReachTheWorldThroughPipeline()
+    private static void RenderBufferTargetsReachTheWorldThroughPipeline(Action<RenderBuffer[], RenderBuffer> bind)
     {
         var camera = NewCamera(0);
         var color = new RenderTexture(16, 16, 0);
@@ -278,6 +281,7 @@ internal static class PipelineRenderTests
         asset.Pipeline.Color = color;
         asset.Pipeline.Second = new RenderTexture(16, 16, 24);
         asset.Pipeline.Depth = depth;
+        asset.Pipeline.Bind = bind;
         DisunityHost.SetRenderPipeline(asset, null);
         GraphicsProbe.Take();
         DisunityHost.Step(0.016f);

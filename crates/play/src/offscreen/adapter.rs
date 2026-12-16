@@ -22,6 +22,7 @@ use worldrunner_world_simulation::graphics::{
     TextureRef, WorldShader,
 };
 
+use self::list_plan::classify_play_draw_list;
 use super::assets::Assets;
 use super::bounds::Bounds;
 use super::defaults::DefaultTexture;
@@ -39,6 +40,7 @@ use super::{FrameWork, UiFrame};
 use worldrunner_world_simulation::graphics::GraphicsSnapshot;
 
 mod isolation;
+mod list_plan;
 mod meshes;
 mod offer_detail;
 mod reclaim;
@@ -591,7 +593,10 @@ pub(super) fn build_for(
 ) -> Result<OffscreenOperations, OffscreenError> {
     let _span = crate::update_timing::Profile::span("build");
     let started = Instant::now();
-    let metrics = crate::update_timing::Profile::enabled().then(BuildMetrics::default);
+    let mut metrics = crate::update_timing::Profile::enabled().then(BuildMetrics::default);
+    if let Some(metrics) = &mut metrics {
+        metrics.list_plan_classifier = Some(classify_play_draw_list);
+    }
     let before = metrics.as_ref().map(|_| runtime.stats());
     let offer = BuildOffer {
         kind,

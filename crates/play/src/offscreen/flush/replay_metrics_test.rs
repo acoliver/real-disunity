@@ -5,8 +5,10 @@ use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_program::ids::TextureId;
 use worldrunner_render_program::runtime::ProgramRuntime;
 use worldrunner_render_program::unity::offscreen::frame::{
-    Attachment, Attachments, DrawList, DrawRaster, RenderDimension, RenderTextureSpec,
+    Attachment, Attachments, CameraUiDraw, DrawList, DrawRaster, Instances, ListDraw,
+    RenderDimension, RenderTextureSpec, Renderer,
 };
+use worldrunner_render_program::unity::shader::PassSelector;
 
 use super::{Adapted, OffscreenFrame, OffscreenHost, Record, Report};
 use crate::offscreen::adapter::{OffscreenAdapter, build};
@@ -487,6 +489,96 @@ fn recovery_counts_only_the_rest_after_budget_and_record_refusals() {
             "records_planned=3",
             "records_reused=0",
             "draws_planned=0",
+        ],
+    );
+}
+
+#[test]
+fn ordinary_build_metrics_classify_renderer_and_mesh_list_builds() {
+    let mut host = host();
+    let mut adapted = adapted();
+    let target = adapted.frame.records[0].clone();
+    let Record::Draws(template) = target else {
+        unreachable!()
+    };
+    let draw_list = |renderers: &[u64]| {
+        let mut list = (*template).clone();
+        list.raster.viewport = Some([0.0, 0.0, 0.0, 0.0]);
+        list.draws = renderers
+            .iter()
+            .map(|renderer| ListDraw {
+                renderer: worldrunner_render_program::ids::RendererId(*renderer),
+                slot: 0,
+                material: None,
+                pass: PassSelector::Index(0),
+                instances: Instances::Count(1),
+                per_draw: Default::default(),
+            })
+            .collect();
+        Record::Draws(Arc::new(list))
+    };
+    let mut records = vec![draw_list(&[0]), draw_list(&[1]), draw_list(&[1 << 63])];
+    records.push(draw_list(&[]));
+    let Record::Draws(mut ui) = draw_list(&[0]) else {
+        unreachable!()
+    };
+    Arc::make_mut(&mut ui).camera_ui = Some(CameraUiDraw {
+        camera: (1, 1, 1),
+        canvas_layer: 0,
+        image: None,
+    });
+    records.push(Record::Draws(ui));
+    adapted.frame.records = records;
+    for id in [0, 1, 1 << 63] {
+        adapted.frame.renderers.insert(
+            worldrunner_render_program::ids::RendererId(id),
+            Renderer {
+                mesh: worldrunner_render_program::ids::MeshId(0),
+                layer: 0,
+                materials: Arc::default(),
+                block: Default::default(),
+                slot_blocks: Default::default(),
+                per_draw: Default::default(),
+            },
+        );
+    }
+    let profile = Profile::begin().unwrap();
+
+    build(
+        &mut host.state,
+        &mut host.runtime,
+        &host.arena,
+        &mut adapted,
+    )
+    .unwrap();
+    build(
+        &mut host.state,
+        &mut host.runtime,
+        &host.arena,
+        &mut adapted,
+    )
+    .unwrap();
+
+    let rows = measured_offers(profile);
+    let [cold, replay] = rows.as_slice() else {
+        panic!("expected cold and replay offers: {rows:?}")
+    };
+    assert_fields(
+        cold,
+        &[
+            "lists_built=5",
+            "lists_replayed=0",
+            "renderer_list_plan_calls=2",
+            "mesh_list_plan_calls=1",
+        ],
+    );
+    assert_fields(
+        replay,
+        &[
+            "lists_built=0",
+            "lists_replayed=5",
+            "renderer_list_plan_calls=0",
+            "mesh_list_plan_calls=0",
         ],
     );
 }

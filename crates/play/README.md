@@ -96,6 +96,17 @@ Each scene mapping adds one group of counters to `[upd]`.
 `renderer_list_calls` and `mesh_list_calls` count attempts, including those that return no draws or report an error.
 A batch rejected by the layer mask counts as one mesh attempt.
 These counters describe mapping. A single call can produce several draws, and a mapped list can later be replayed.
+`renderer_list_plan_ns` and `mesh_list_plan_ns` measure list planning, including the replay decision.
+This planning is a separate stage after mapping; its times do not count as additional update time.
+`renderer_list_plan_calls` and `mesh_list_plan_calls` count planning attempts.
+For both mapper and planning fields, repeated occurrences on one `[upd]` line are summed for that update.
+The `*_ns` fields appear as milliseconds in `details_ms`; the `*_calls` fields are summed in `counters`.
+
+These mapper and planning timings describe Play's per-update list work, not the offscreen build.
+The `[upd]` fields `offscreen_offer_plan` and `offscreen_offer_pack_constants` measure build work in seconds and appear in `details_ms` as milliseconds.
+Repeated occurrences of either offer field are additive within an update.
+`offscreen_offer_plan` measures list planning, including the replay decision, in the initial offer and excludes nested constant packing.
+It is not extra time beyond the build and does not directly measure cache savings.
 
 Each offscreen build can append a group of counters to `[upd]`, including builds during synchronous drains.
 For a complete update, sum `lists_replayed` and `lists_built` across all groups on that line. `[drain-phase]` repeats the drain details.

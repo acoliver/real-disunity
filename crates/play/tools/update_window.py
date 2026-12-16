@@ -15,9 +15,15 @@ DETAILS = ("gap", "advance", "sync_drain", "sync_drain_exclusive", "build", "sna
            "viewer_acquire", "viewer_offscreen_admit", "viewer_scene_encode",
            "viewer_submit", "viewer_finish", "viewer_poll", "gpu_submit",
            "surface_acquire", "present", "read_resolve")
-MAPPER_MS = {"renderer_list_ns": "renderer_list", "mesh_list_ns": "mesh_list"}
+ADDITIVE_DETAILS = ("offscreen_offer_plan", "offscreen_offer_pack_constants")
+DETAILS += ADDITIVE_DETAILS
+MAPPER_MS = {
+    "renderer_list_ns": "renderer_list", "mesh_list_ns": "mesh_list",
+    "renderer_list_plan_ns": "renderer_list_plan", "mesh_list_plan_ns": "mesh_list_plan",
+}
 COUNTERS = ("drains", "lists_replayed", "lists_built", "draws_replayed", "draws_planned",
-            "renderer_list_calls", "mesh_list_calls")
+            "renderer_list_calls", "mesh_list_calls", "renderer_list_plan_calls",
+            "mesh_list_plan_calls")
 HOST_STAGES = ("scheduler", "dispatch", "check", "resume", "render_frame")
 HOST_FIELDS = HOST_STAGES + ("total_inclusive", "remainder")
 UPDATE = re.compile(r"\[upd\] F(\d+) (.*)")
@@ -42,6 +48,14 @@ def fields(line):
             if count < 0:
                 raise ValueError(f"negative {key}")
             values[key] = values.get(key, 0) + count
+        elif key in ADDITIVE_DETAILS:
+            number = float(value) * 1000
+            if not math.isfinite(number) or number < 0:
+                raise ValueError(f"invalid {key}")
+            total = values.get(key, 0) + number
+            if not math.isfinite(total):
+                raise ValueError(f"invalid {key}")
+            values[key] = total
         elif key in PHASES + DETAILS + ("total", "dropped"):
             number = int(value) if key == "dropped" else float(value) * 1000
             if key in values or not math.isfinite(number) or number < 0:

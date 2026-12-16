@@ -18,6 +18,7 @@ use crate::unity::shader::{PassSelector, ResolveError};
 
 use super::UnmatchedPasses;
 use super::blit_steps::{BlitStep, blit_step, copy_step};
+use super::build_metrics::ListPlanSpan;
 use super::camera_steps;
 use super::dots::DotsDraw;
 use super::error::{OffscreenError, Refusal};
@@ -191,13 +192,25 @@ fn plan_one<'a>(
     globals: &mut Globals<'a>,
     steps: &mut Vec<Step>,
 ) -> Result<(), Refusal> {
+    let metrics = svc.metrics;
+    let mut list_plan = match (record, metrics) {
+        (Record::Draws(list), Some(metrics)) => metrics
+            .list_plan_classifier
+            .and_then(|classify| classify(list))
+            .map(|kind| ListPlanSpan::start(metrics, kind)),
+        _ => None,
+    };
     if let Some(step) = list_replay::replay(svc, frame, (index, record), *globals) {
         steps.push(step);
         return Ok(());
     }
+    if let Some(list_plan) = &mut list_plan {
+        list_plan.attempted();
+    }
     let key = super::selection::RecordKey::read(svc.textures, frame, record);
     svc.planning().begin_record(index, key);
     let result = plan_record(svc, frame, (index, record), globals, steps);
+    drop(list_plan);
     svc.planning().finish_record();
     result.map_err(|error| Refusal::at(index, error))
 }

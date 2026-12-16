@@ -12,7 +12,7 @@ pub(super) fn offer_detail(
     kind: BuildKind,
 ) -> String {
     format!(
-        "offscreen_offer_targets={:.6} offscreen_offer_plan={:.6} offscreen_offer_pack_constants={:.6} offscreen_offer_upload={:.6} offscreen_offer_finish={:.6} blocks_packed={} blocks_reused={} plans_selected={} plans_reused={} lists_replayed={} lists_built={} draws_replayed={} records_planned={} records_reused={} draws_planned={} descriptions_rebuilt={} descriptions_reused={} pipelines_built={} pipeline_hit={} {}",
+        "offscreen_offer_targets={:.6} offscreen_offer_plan={:.6} offscreen_offer_pack_constants={:.6} offscreen_offer_upload={:.6} offscreen_offer_finish={:.6} blocks_packed={} blocks_reused={} plans_selected={} plans_reused={} lists_replayed={} lists_built={} draws_replayed={} records_planned={} records_reused={} draws_planned={} descriptions_rebuilt={} descriptions_reused={} pipelines_built={} pipeline_hit={} renderer_list_plan_ns={} mesh_list_plan_ns={} renderer_list_plan_calls={} mesh_list_plan_calls={} {}",
         metrics.targets.get().as_secs_f64(),
         metrics
             .plan
@@ -36,6 +36,10 @@ pub(super) fn offer_detail(
         metrics.descriptions_reused.get(),
         after.pipelines_built - before.pipelines_built,
         after.pipeline_hits - before.pipeline_hits,
+        metrics.renderer_list_plan_ns.get().as_nanos(),
+        metrics.mesh_list_plan_ns.get().as_nanos(),
+        metrics.renderer_list_plan_calls.get(),
+        metrics.mesh_list_plan_calls.get(),
         replay_fields(metrics.replay.get(), kind),
     )
 }
@@ -140,7 +144,15 @@ mod tests {
             RuntimeStats::default(),
             BuildKind::Ordinary,
         );
-        for field in ["records_planned=5", "records_reused=2", "draws_planned=9"] {
+        for field in [
+            "records_planned=5",
+            "records_reused=2",
+            "draws_planned=9",
+            "renderer_list_plan_ns=0",
+            "mesh_list_plan_ns=0",
+            "renderer_list_plan_calls=0",
+            "mesh_list_plan_calls=0",
+        ] {
             assert!(
                 row.split_whitespace().any(|word| word == field),
                 "missing {field}: {row}"

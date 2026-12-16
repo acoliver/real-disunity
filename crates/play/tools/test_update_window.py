@@ -209,6 +209,87 @@ class UpdateWindow(unittest.TestCase):
         self.assertEqual(zero["counters"]["renderer_list_calls"], 0)
         self.assertEqual(zero["counters"]["mesh_list_calls"], 0)
 
+    def test_plan_timings_and_offscreen_offer_timings_sum_and_keep_existing_fields(self):
+        measured = (
+            " renderer_list_ns=1200000 renderer_list_calls=2"
+            " mesh_list_ns=2300000 mesh_list_calls=3"
+            " renderer_list_plan_ns=400000 mesh_list_plan_calls=5"
+            " mesh_list_plan_ns=700000 renderer_list_plan_calls=7"
+            " renderer_list_plan_ns=600000 renderer_list_plan_calls=11"
+            " mesh_list_plan_ns=300000 mesh_list_plan_calls=13"
+            " offscreen_offer_plan=0.002 offscreen_offer_pack_constants=0.003"
+            " offscreen_offer_plan=0.004 offscreen_offer_pack_constants=0.005"
+        )
+        result = summarize([row(1, 0.1) + measured], 1, 1)
+        details = result["details_ms"]
+        self.assertEqual(details["renderer_list"],
+                         {"samples": 1, "sum": 1.2, "median": 1.2, "p90": 1.2})
+        self.assertEqual(details["mesh_list"],
+                         {"samples": 1, "sum": 2.3, "median": 2.3, "p90": 2.3})
+        self.assertEqual(details["renderer_list_plan"],
+                         {"samples": 1, "sum": 1, "median": 1, "p90": 1})
+        self.assertEqual(details["mesh_list_plan"],
+                         {"samples": 1, "sum": 1, "median": 1, "p90": 1})
+        self.assertEqual(details["offscreen_offer_plan"]["sum"], 6)
+        self.assertEqual(details["offscreen_offer_pack_constants"]["sum"], 8)
+        self.assertEqual(result["counters"]["renderer_list_calls"], 2)
+        self.assertEqual(result["counters"]["mesh_list_calls"], 3)
+        self.assertEqual(result["counters"]["renderer_list_plan_calls"], 18)
+        self.assertEqual(result["counters"]["mesh_list_plan_calls"], 18)
+        self.assertEqual(result["update_ms"]["sum"], 100)
+        self.assertEqual(result["phases_ms"]["scene"]["sum"], 20)
+
+    def test_plan_and_offer_fields_distinguish_absent_from_explicit_zero(self):
+        absent = summarize([row(1, 0.1)], 1, 1)
+        zero = summarize([row(1, 0.1) +
+                          " renderer_list_plan_ns=0 renderer_list_plan_calls=0"
+                          " mesh_list_plan_ns=0 mesh_list_plan_calls=0"
+                          " offscreen_offer_plan=0 offscreen_offer_pack_constants=0"], 1, 1)
+        for name in ("renderer_list_plan", "mesh_list_plan",
+                     "offscreen_offer_plan", "offscreen_offer_pack_constants"):
+            self.assertNotIn(name, absent["details_ms"])
+            self.assertEqual(zero["details_ms"][name]["sum"], 0)
+        for name in ("renderer_list_plan_calls", "mesh_list_plan_calls"):
+            self.assertNotIn(name, absent["counters"])
+            self.assertEqual(zero["counters"][name], 0)
+
+    def test_plan_and_offer_fields_exclude_dropped_updates(self):
+        lines = [
+            row(1, 0.1) +
+            " renderer_list_plan_ns=1000000 mesh_list_plan_ns=2000000"
+            " renderer_list_plan_calls=3 mesh_list_plan_calls=4"
+            " offscreen_offer_plan=0.005 offscreen_offer_pack_constants=0.006",
+            row(2, 0.9, 1) +
+            " renderer_list_plan_ns=9000000 mesh_list_plan_ns=8000000"
+            " renderer_list_plan_calls=7 mesh_list_plan_calls=6"
+            " offscreen_offer_plan=0.009 offscreen_offer_pack_constants=0.008",
+            row(3, 0.2),
+        ]
+        result = summarize(lines, 1, 3)
+        self.assertEqual(result["details_ms"]["renderer_list_plan"]["sum"], 1)
+        self.assertEqual(result["details_ms"]["mesh_list_plan"]["sum"], 2)
+        self.assertEqual(result["details_ms"]["offscreen_offer_plan"]["sum"], 5)
+        self.assertEqual(result["details_ms"]["offscreen_offer_pack_constants"]["sum"], 6)
+        self.assertEqual(result["counters"]["renderer_list_plan_calls"], 3)
+        self.assertEqual(result["counters"]["mesh_list_plan_calls"], 4)
+        self.assertEqual(result["elapsed_ms"], 1200)
+        self.assertEqual(result["update_ms"]["sum"], 300)
+
+    def test_negative_or_nonfinite_plan_and_offer_fields_fail(self):
+        for detail in (
+            "renderer_list_plan_ns=-1 mesh_list_plan_ns=0",
+            "renderer_list_plan_ns=0 mesh_list_plan_ns=-1",
+            "renderer_list_plan_calls=-1 mesh_list_plan_calls=0",
+            "renderer_list_plan_calls=0 mesh_list_plan_calls=-1",
+            "offscreen_offer_plan=-0.001",
+            "offscreen_offer_pack_constants=-0.001",
+            "offscreen_offer_plan=nan",
+            "offscreen_offer_pack_constants=inf",
+            "offscreen_offer_plan=1e305 offscreen_offer_plan=1e305",
+        ):
+            with self.subTest(detail=detail), self.assertRaises(ValueError):
+                summarize([row(1, 0.1) + " " + detail], 1, 1)
+
     def test_negative_or_malformed_mapper_counters_fail(self):
         for detail in ("renderer_list_ns=-1 renderer_list_calls=0 "
                        "mesh_list_ns=0 mesh_list_calls=0",

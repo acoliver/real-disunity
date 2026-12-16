@@ -240,6 +240,59 @@ fn compute_operation(device: &wgpu::Device, ordinal: u32, workgroups: [u32; 3]) 
 }
 
 #[test]
+fn compiled_packet_schedules_retain_one_access_table_owner_each() {
+    let (device, _) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let operation = compute_operation(&device, 0, [1, 1, 1]);
+    let registry = ResourceRegistry::default();
+    let packet = registry
+        .compile_operations(
+            &device,
+            (0..8)
+                .map(|index| {
+                    let mut operation = operation.clone();
+                    operation.id.occurrence = index;
+                    operation
+                })
+                .collect(),
+        )
+        .unwrap();
+    let compile = || {
+        let entries = FrameEntries::ProgramThenFeatures {
+            packet: &packet,
+            registry: &registry,
+            passes: &[],
+        };
+        compile_entries(
+            &device,
+            Checks::Contract,
+            &entries.project(),
+            &[],
+            &[],
+            &mut registry.clone(),
+        )
+        .unwrap()
+    };
+
+    assert_eq!(std::sync::Arc::strong_count(&packet.accesses), 1);
+    let first = compile();
+    assert_eq!(
+        std::sync::Arc::strong_count(&packet.accesses),
+        2,
+        "one compiled schedule should retain one table owner, independent of operation count"
+    );
+    let second = compile();
+    assert_eq!(
+        std::sync::Arc::strong_count(&packet.accesses),
+        3,
+        "overlapping compiled schedules should each retain one table owner"
+    );
+    drop(first);
+    assert_eq!(std::sync::Arc::strong_count(&packet.accesses), 2);
+    drop(second);
+    assert_eq!(std::sync::Arc::strong_count(&packet.accesses), 1);
+}
+
+#[test]
 fn stock_program_storage_does_not_allocate_once_per_admitted_compute_operation() {
     let (device, _) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
     let operation = compute_operation(&device, 0, [1, 1, 1]);

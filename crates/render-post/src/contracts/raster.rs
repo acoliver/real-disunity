@@ -347,6 +347,7 @@ impl StockPass {
 /// Stock schedules select a geometry identity at encode time, without owned labels.
 pub(crate) struct StockRaster {
     pub(super) programs: Vec<super::operations::ProgramEntry>,
+    pub(super) program_accesses: Option<std::sync::Arc<Vec<super::operation_validation::Accesses>>>,
     pub(super) passes: Vec<StockPass>,
     /// The copy writes the frame's preparation makes before the first pass.
     pub(super) prepared: Vec<ResourceUse>,
@@ -364,7 +365,11 @@ impl StockRaster {
             if let (StockPass::Program(index), crate::AuthoredEntry::Program { operation, .. }) =
                 (pass, work)
             {
-                self.programs[*index].validate_writes(operation, encoder)?;
+                self.programs[*index].validate_writes(
+                    operation,
+                    encoder,
+                    self.program_accesses.as_deref().map(Vec::as_slice),
+                )?;
             }
         }
         Ok(())
@@ -386,6 +391,8 @@ impl StockRaster {
             context,
             encoder,
             stamp,
+            #[cfg(feature = "test-support")]
+            self.program_accesses.as_deref().map(Vec::as_slice),
             #[cfg(feature = "test-support")]
             trace,
         );

@@ -288,10 +288,7 @@ impl Timeline<'_> {
                         )
                     })
                     .map_err(|source| pass_error(operation.id, source))?;
-                ProgramAccesses::Packet {
-                    rows: packet.accesses.clone(),
-                    index,
-                }
+                ProgramAccesses::Packet(index)
             }
             Staging::Mixed(_) | Staging::None => ProgramAccesses::Local(
                 self.registry
@@ -314,6 +311,7 @@ impl Frame<'_> {
         scene_color: ResourceRef,
         program: &ProgramEntry,
         operation: &TypedOperation,
+        rows: Option<&[super::operation_validation::Accesses]>,
     ) -> Result<(), FrameError> {
         let overlaps = |usage: TextureAccess<'_>, resource: ResourceRef, key: AllocationKey| {
             usage.view.allocation() == key
@@ -325,9 +323,9 @@ impl Frame<'_> {
         };
         let key = self.held(scene_color)?.key;
         if program
-            .texture_writes(operation)
+            .texture_writes(operation, rows)
             .any(|usage| overlaps(usage, scene_color, key))
-            && program.texture_reads(operation).any(|usage| {
+            && program.texture_reads(operation, rows).any(|usage| {
                 self.0.iter().any(|(resource, held)| {
                     resource.name == crate::REFLECTION_RADIANCE
                         && overlaps(usage, *resource, held.key)
@@ -345,8 +343,9 @@ impl Frame<'_> {
         work: (&ProgramEntry, &TypedOperation),
         views: &[AttachmentView],
         pending: &mut PlanMap<ResourceRef, Product>,
+        rows: Option<&[super::operation_validation::Accesses]>,
     ) -> Result<(), FrameError> {
-        for usage in work.0.texture_writes(work.1) {
+        for usage in work.0.texture_writes(work.1, rows) {
             for view in views
                 .iter()
                 .filter(|view| view.texture() == usage.view.view().texture())
@@ -389,6 +388,13 @@ enum Staging<'a> {
 }
 
 impl<'a> Staging<'a> {
+    fn access_rows(&self) -> Option<&[super::operation_validation::Accesses]> {
+        match self {
+            Self::Packet { packet, .. } => Some(packet.accesses.as_slice()),
+            Self::Mixed(_) | Self::None => None,
+        }
+    }
+
     fn for_schedule(schedule: crate::FrameEntries<'a>) -> Self {
         match schedule {
             crate::FrameEntries::Declared(_) => Self::None,
@@ -435,8 +441,9 @@ impl NativeOrder {
         entry: PassEntry,
         program: &ProgramEntry,
         operation: &TypedOperation,
+        rows: Option<&[super::operation_validation::Accesses]>,
     ) -> Result<(), FrameError> {
-        for usage in program.texture_reads(operation) {
+        for usage in program.texture_reads(operation, rows) {
             self.depth.check_access(
                 preceding,
                 entry,
@@ -446,7 +453,7 @@ impl NativeOrder {
                 usage.access,
             )?;
         }
-        for usage in program.texture_writes(operation) {
+        for usage in program.texture_writes(operation, rows) {
             self.color.check(
                 preceding,
                 entry,
@@ -468,6 +475,12 @@ pub(crate) fn compile_entries(
 ) -> Result<StockRaster, FrameError> {
     let schedule = entries.schedule();
     let imports = schedule.program_imports();
+    let packet_accesses = match &schedule {
+        crate::FrameEntries::ProgramThenFeatures { packet, .. } => {
+            Some(std::sync::Arc::clone(&packet.accesses))
+        }
+        crate::FrameEntries::Declared(_) | crate::FrameEntries::Mixed { .. } => None,
+    };
     let frame = Frame::import(registry, views, imports.map(|imports| imports.registry))?;
     let staging = Staging::for_schedule(schedule);
     let mut timeline = Timeline {
@@ -520,17 +533,19 @@ pub(crate) fn compile_entries(
             AuthoredEntry::Program { entry, operation } => {
                 let program =
                     timeline.compile_program(device, operation, &staging, programs.len())?;
+                let access_rows = staging.access_rows();
                 if let Some(color) = alpha_color {
-                    frame.validate_alpha_program(color, &program, operation)?;
+                    frame.validate_alpha_program(color, &program, operation, access_rows)?;
                 }
                 if let Some(order) = &order {
-                    order.validate(reads.len(), entry, &program, operation)?;
+                    order.validate(reads.len(), entry, &program, operation, access_rows)?;
                 }
                 frame.collect_program_products(
                     &mut timeline,
                     (&program, operation),
                     views,
                     &mut pending,
+                    access_rows,
                 )?;
                 let index = programs.len();
                 programs.push(program);
@@ -543,6 +558,7 @@ pub(crate) fn compile_entries(
     }
     Ok(StockRaster {
         programs,
+        program_accesses: packet_accesses,
         passes,
         prepared,
         reads,

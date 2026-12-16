@@ -112,3 +112,40 @@ fn a_global_of_the_same_name_does_not_move_the_quad() {
     assert_eq!(pixel(&result, SIDE, (0, 0)), RED);
     assert_eq!(pixel(&result, SIDE, (SIDE - 1, SIDE - 1)), BLUE);
 }
+
+#[test]
+fn material_blit_preserves_binding_ranges_and_vertex_reads_after_warmup() {
+    use worldrunner_render_post::contracts::{BufferUseKind, TypedWork};
+
+    let mut rig = rig();
+    let frame = frame(matrices(IDENTITY), PropertyLayer::default());
+    let alignment = u64::from(rig.gpu.device.limits().min_uniform_buffer_offset_alignment);
+    let offset = 16_u64.next_multiple_of(alignment);
+    for _ in 0..2 {
+        let packet = rig.build(&frame).unwrap();
+        let (reads, streams) = packet
+            .operations()
+            .iter()
+            .find_map(|op| match &op.work {
+                TypedWork::Fullscreen {
+                    vertices: Some(vertices),
+                    ..
+                } => Some((&op.buffers, &vertices.streams)),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(streams.len(), 2);
+        assert_eq!(reads.len(), 4, "material, draw, position and UV");
+        assert_eq!(reads[0].kind, BufferUseKind::Uniform);
+        assert_eq!(reads[1].kind, BufferUseKind::Uniform);
+        assert_eq!(reads[0].view.allocation(), reads[1].view.allocation());
+        assert_eq!(reads[0].view.range(), 0..16);
+        assert_eq!(reads[1].view.range(), offset..offset + 128);
+        for (read, stream) in reads[2..].iter().zip(streams) {
+            assert_eq!(read.kind, BufferUseKind::Vertex);
+            assert_eq!(read.view.allocation(), stream.view.allocation());
+            assert_eq!(read.view.version(), stream.view.version());
+            assert_eq!(read.view.range(), stream.view.range());
+        }
+    }
+}

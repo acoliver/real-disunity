@@ -78,11 +78,13 @@ impl Finish<'_> {
         let mut checked = Vec::with_capacity(draws.len());
         for draw in draws {
             let plan = frame.plan(draw.plan);
-            let (bindings, uses) = self.bind(frame, plan)?;
+            let bindings = self.bind(frame, plan, |usage| reads.add(&usage))?;
             checked.push(self.checked_draw(draw, plan, bindings)?);
-            for usage in uses
+            for usage in draw
+                .geometry
+                .vertices
+                .uses
                 .iter()
-                .chain(&draw.geometry.vertices.uses)
                 .chain(&draw.geometry.index_use)
             {
                 reads.add(usage);
@@ -99,17 +101,17 @@ impl Finish<'_> {
         Ok(operation)
     }
 
-    /// The bind group of each descriptor set of the plan's program, and the reads they make of
-    /// the constants buffers and of the structured buffers.
+    /// Emit binding reads in descriptor-set order. Cameras merge spans across draws, while
+    /// material blits keep each binding range in the packet.
     fn bind(
         &mut self,
         frame: &FrameDraws,
         plan: &DrawPlan,
-    ) -> Result<(Vec<CheckedBindings>, Vec<BufferUse>), OffscreenError> {
+        mut record: impl FnMut(BufferUse),
+    ) -> Result<Vec<CheckedBindings>, OffscreenError> {
         let slots = plan.entry.program.layout().slots();
         let sets = slots.iter().map(|slot| slot.set + 1).max().unwrap_or(0);
         let mut groups = Vec::new();
-        let mut uses = Vec::new();
         for set in 0..sets {
             let textures: Vec<_> = frame.textures[plan.bindings.textures.clone()]
                 .iter()
@@ -123,16 +125,16 @@ impl Finish<'_> {
                 .map(|(_, binding)| binding.clone())
                 .collect();
             let buffers = self.buffer_bindings(frame, plan, set)?;
-            uses.extend(buffers.iter().map(|entry| {
+            for entry in &buffers {
                 let kind = match entry.kind {
                     BufferBindingKind::Uniform => BufferUseKind::Uniform,
                     BufferBindingKind::Storage(_) => BufferUseKind::Storage,
                 };
-                BufferUse::read(entry.view.clone(), kind)
-            }));
+                record(BufferUse::read(entry.view.clone(), kind));
+            }
             groups.push(self.checked_group(&textures, &buffers, &samplers)?);
         }
-        Ok((groups, uses))
+        Ok(groups)
     }
 
     fn buffer_bindings(
@@ -430,7 +432,8 @@ impl Finish<'_> {
         frame: &FrameDraws,
     ) -> Result<TypedOperation, OffscreenError> {
         let plan = frame.plan(blit.plan);
-        let (bindings, mut buffers) = self.bind(frame, plan)?;
+        let mut buffers = Vec::new();
+        let bindings = self.bind(frame, plan, |usage| buffers.push(usage))?;
         let pipeline = self.blit_pipeline(&blit, plan, &bindings)?;
         let vertices = &blit.geometry.vertices;
         let streams = vertices

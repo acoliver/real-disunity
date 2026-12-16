@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from update_window import summarize
+from update_window import read_window, summarize
 
 
 def row(frame, total, dropped=0):
@@ -226,10 +226,10 @@ class UpdateWindow(unittest.TestCase):
         measured = (
             " renderer_list_ns=1200000 renderer_list_calls=2"
             " mesh_list_ns=2300000 mesh_list_calls=3"
-            " renderer_list_plan_ns=400000 mesh_list_plan_calls=5"
-            " mesh_list_plan_ns=700000 renderer_list_plan_calls=7"
+            " renderer_list_plan_ns=400000 renderer_list_plan_calls=7"
+            " mesh_list_plan_ns=700000 mesh_list_plan_calls=5"
             " renderer_list_plan_ns=600000 renderer_list_plan_calls=11"
-            " mesh_list_plan_ns=300000 mesh_list_plan_calls=13"
+            " mesh_list_plan_ns=800000 mesh_list_plan_calls=8"
             " offscreen_offer_plan=0.002 offscreen_offer_pack_constants=0.003"
             " offscreen_offer_plan=0.004 offscreen_offer_pack_constants=0.005"
         )
@@ -242,13 +242,13 @@ class UpdateWindow(unittest.TestCase):
         self.assertEqual(details["renderer_list_plan"],
                          {"samples": 1, "sum": 1, "median": 1, "p90": 1})
         self.assertEqual(details["mesh_list_plan"],
-                         {"samples": 1, "sum": 1, "median": 1, "p90": 1})
+                         {"samples": 1, "sum": 1.5, "median": 1.5, "p90": 1.5})
         self.assertEqual(details["offscreen_offer_plan"]["sum"], 6)
         self.assertEqual(details["offscreen_offer_pack_constants"]["sum"], 8)
         self.assertEqual(result["counters"]["renderer_list_calls"], 2)
         self.assertEqual(result["counters"]["mesh_list_calls"], 3)
         self.assertEqual(result["counters"]["renderer_list_plan_calls"], 18)
-        self.assertEqual(result["counters"]["mesh_list_plan_calls"], 18)
+        self.assertEqual(result["counters"]["mesh_list_plan_calls"], 13)
         self.assertEqual(result["update_ms"]["sum"], 100)
         self.assertEqual(result["phases_ms"]["scene"]["sum"], 20)
 
@@ -287,6 +287,124 @@ class UpdateWindow(unittest.TestCase):
         self.assertEqual(result["counters"]["mesh_list_plan_calls"], 4)
         self.assertEqual(result["elapsed_ms"], 1200)
         self.assertEqual(result["update_ms"]["sum"], 300)
+
+    def test_complete_offer_planning_reports_unattributed_time_per_update(self):
+        lines = [
+            row(1, 0.1) +
+            " offscreen_offer_plan=0.005 renderer_list_plan_ns=1000000"
+            " mesh_list_plan_ns=2000000"
+            " offscreen_offer_plan=0.004 renderer_list_plan_ns=500000"
+            " mesh_list_plan_ns=1500000",
+            row(2, 0.9, 1) +
+            " offscreen_offer_plan=0.009 renderer_list_plan_ns=3000000"
+            " mesh_list_plan_ns=4000000",
+            row(3, 0.2) +
+            " offscreen_offer_plan=0 renderer_list_plan_ns=0 mesh_list_plan_ns=0",
+        ]
+        result = summarize(lines, 1, 3)
+        details = result["details_ms"]
+        self.assertEqual(details["unattributed_list_plan"],
+                         {"samples": 2, "sum": 4, "median": 2, "p90": 4})
+        self.assertEqual(details["offscreen_offer_plan"]["sum"], 9)
+        self.assertEqual(details["renderer_list_plan"]["sum"], 1.5)
+        self.assertEqual(details["mesh_list_plan"]["sum"], 3.5)
+
+    def test_unattributed_planning_requires_complete_per_offer_producer_coverage(self):
+        old_capture = summarize([row(1, 0.1)], 1, 1)
+        partial = summarize([
+            row(1, 0.1) + " offscreen_offer_plan=0.005 renderer_list_plan_ns=1000000",
+            row(2, 0.2) + " offscreen_offer_plan=0.004 renderer_list_plan_ns=1000000"
+            " mesh_list_plan_ns=1000000",
+            row(3, 0.3) + " offscreen_offer_plan=0.005"
+            " renderer_list_plan_ns=1000000 mesh_list_plan_ns=1000000"
+            " offscreen_offer_plan=0.004 renderer_list_plan_ns=1000000",
+        ], 1, 3)
+        self.assertNotIn("unattributed_list_plan", old_capture["details_ms"])
+        self.assertEqual(partial["details_ms"]["unattributed_list_plan"]["samples"], 1)
+        self.assertEqual(partial["details_ms"]["unattributed_list_plan"]["sum"], 2)
+
+    def test_over_attribution_allows_only_seconds_rounding_per_offer(self):
+        allowed = summarize([
+            row(1, 0.1) + " offscreen_offer_plan=0.001"
+            " renderer_list_plan_ns=1000500 mesh_list_plan_ns=0"
+        ], 1, 1)
+        self.assertEqual(allowed["details_ms"]["unattributed_list_plan"]["sum"], 0)
+        with self.assertRaisesRegex(ValueError, "planning exceeds offer time"):
+            summarize([
+                row(1, 0.1) + " offscreen_offer_plan=0.001"
+                " renderer_list_plan_ns=1000501 mesh_list_plan_ns=0"
+            ], 1, 1)
+        with self.assertRaisesRegex(ValueError, "planning exceeds offer time"):
+            summarize([
+                row(1, 0.1) + " offscreen_offer_plan=0 renderer_list_plan_ns=501"
+                " mesh_list_plan_ns=0 offscreen_offer_plan=0"
+                " renderer_list_plan_ns=501 mesh_list_plan_ns=0"
+            ], 1, 1)
+
+    def test_per_offer_validation_rejects_excess_hidden_by_other_offer_slack(self):
+        line = (row(1, 0.1) +
+                " offscreen_offer_plan=0.000001 renderer_list_plan_ns=1501"
+                " unrelated=7 mesh_list_plan_ns=0"
+                " offscreen_offer_plan=0.010 renderer_list_plan_ns=0"
+                " unrelated=8 mesh_list_plan_ns=0")
+        with self.assertRaisesRegex(ValueError, "planning exceeds offer time"):
+            summarize([line], 1, 1)
+
+    def test_per_offer_coverage_rejects_cross_offer_missing_and_duplicate_timers(self):
+        line = (row(1, 0.1) +
+                " offscreen_offer_plan=0.010 renderer_list_plan_ns=1000"
+                " unrelated=7 renderer_list_plan_ns=1000"
+                " offscreen_offer_plan=0.010 mesh_list_plan_ns=1000"
+                " unrelated=8 mesh_list_plan_ns=1000")
+        result = summarize([line], 1, 1)
+        self.assertNotIn("unattributed_list_plan", result["details_ms"])
+
+    def test_unpaired_prefix_cannot_inflate_covered_update(self):
+        offer = " offscreen_offer_plan=0.001 renderer_list_plan_ns=1 mesh_list_plan_ns=0"
+        lines = [row(1, 0.1) + " renderer_list_plan_ns=3" + offer + offer]
+        details = summarize(lines, 1, 1)["details_ms"]
+        self.assertEqual(details["renderer_list_plan"]["sum"], 0.000005)
+        self.assertNotIn("unattributed_list_plan", details)
+
+    def test_read_window_returns_only_measurements(self):
+        offer = " offscreen_offer_plan=0.001 renderer_list_plan_ns=1 mesh_list_plan_ns=0"
+        rows, _ = read_window([row(1, 0.1) + offer, row(2, 0.1, 1) + offer], 1, 2)
+        for update in rows.values():
+            self.assertFalse(any(key.startswith("_") for key in update))
+
+    def test_rounding_slack_does_not_reduce_another_offers_residual(self):
+        line = (row(1, 0.1) +
+                " offscreen_offer_plan=0.000001 renderer_list_plan_ns=1500 mesh_list_plan_ns=0"
+                " offscreen_offer_plan=0.000001 renderer_list_plan_ns=0 mesh_list_plan_ns=0")
+        self.assertEqual(summarize([line], 1, 1)["details_ms"]["unattributed_list_plan"]["sum"],
+                         0.001)
+
+    def test_per_offer_zero_and_repeated_rounding_are_preserved(self):
+        zero = summarize([
+            row(1, 0.1) +
+            " offscreen_offer_plan=0 renderer_list_plan_ns=0"
+            " unrelated=7 mesh_list_plan_ns=0"
+        ], 1, 1)
+        self.assertEqual(zero["details_ms"]["unattributed_list_plan"]["sum"], 0)
+
+        rounded = summarize([
+            row(1, 0.1) +
+            " offscreen_offer_plan=0.001 renderer_list_plan_ns=1000500"
+            " unrelated=7 mesh_list_plan_ns=0"
+            " offscreen_offer_plan=0.002 renderer_list_plan_ns=2000500"
+            " unrelated=8 mesh_list_plan_ns=0"
+        ], 1, 1)
+        self.assertEqual(rounded["details_ms"]["unattributed_list_plan"]["sum"], 0)
+        self.assertEqual(rounded["details_ms"]["offscreen_offer_plan"]["sum"], 3)
+        self.assertEqual(rounded["details_ms"]["renderer_list_plan"]["sum"], 3.001)
+
+    def test_single_offer_accepts_producer_timers_before_the_offer(self):
+        result = summarize([
+            row(1, 0.1) +
+            " renderer_list_plan_ns=1000000 unrelated=7 mesh_list_plan_ns=2000000"
+            " offscreen_offer_plan=0.005"
+        ], 1, 1)
+        self.assertEqual(result["details_ms"]["unattributed_list_plan"]["sum"], 2)
 
     def test_negative_or_nonfinite_plan_and_offer_fields_fail(self):
         for detail in (

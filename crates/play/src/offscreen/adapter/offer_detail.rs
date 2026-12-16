@@ -133,6 +133,33 @@ mod tests {
     }
 
     #[test]
+    fn list_times_stay_nested_in_the_plan_and_keep_nanosecond_precision() {
+        use std::time::Duration;
+
+        let metrics = BuildMetrics::default();
+        metrics.plan.set(Duration::from_millis(9));
+        metrics.pack_constants.set(Duration::from_millis(2));
+        metrics
+            .renderer_list_plan_ns
+            .set(Duration::from_nanos(1234));
+        metrics.mesh_list_plan_ns.set(Duration::from_nanos(5678));
+        metrics.renderer_list_plan_calls.set(3);
+        metrics.mesh_list_plan_calls.set(1);
+        let stats = RuntimeStats::default();
+        let row = offer_detail(&metrics, stats, stats, BuildKind::Sync);
+        for field in [
+            "offscreen_offer_plan=0.007000",
+            "offscreen_offer_pack_constants=0.002000",
+            "renderer_list_plan_ns=1234",
+            "mesh_list_plan_ns=5678",
+            "renderer_list_plan_calls=3",
+            "mesh_list_plan_calls=1",
+        ] {
+            assert!(row.split_whitespace().any(|word| word == field), "{row}");
+        }
+    }
+
+    #[test]
     fn the_row_reports_records_and_draws_planned_from_the_build_metrics() {
         let metrics = BuildMetrics::default();
         metrics.records_planned.set(5);

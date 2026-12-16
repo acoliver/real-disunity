@@ -19,18 +19,17 @@ fn classify_play_renderer_ids(
         return None;
     }
     let mut renderers = renderers;
-    let kind = classify_play_renderer_id(renderers.next()?)?;
+    let kind = classify_play_renderer_id(renderers.next()?);
     renderers
-        .all(|id| classify_play_renderer_id(id) == Some(kind))
+        .all(|id| classify_play_renderer_id(id) == kind)
         .then_some(kind)
 }
 
-fn classify_play_renderer_id(id: RendererId) -> Option<ListPlanKind> {
-    let mesh_namespace = ids::mesh_draw_renderer(0).0;
-    if id.0 & mesh_namespace == mesh_namespace {
-        (ids::mesh_draw_renderer(id.0 & !mesh_namespace) == id).then_some(ListPlanKind::Mesh)
+fn classify_play_renderer_id(id: RendererId) -> ListPlanKind {
+    if ids::is_mesh_draw_renderer(id) {
+        ListPlanKind::Mesh
     } else {
-        (id.0 & mesh_namespace == 0).then_some(ListPlanKind::Renderer)
+        ListPlanKind::Renderer
     }
 }
 
@@ -44,6 +43,9 @@ mod tests {
     fn classifies_only_homogeneous_known_play_namespaces_and_omits_ui_or_unknown_lists() {
         let renderer = [RendererId(0), RendererId(8)];
         let mesh = [ids::mesh_draw_renderer(0), ids::mesh_draw_renderer(3)];
+        assert!(!ids::is_mesh_draw_renderer(renderer[0]));
+        assert!(ids::is_mesh_draw_renderer(mesh[0]));
+
         let mixed = [RendererId(0), ids::mesh_draw_renderer(1)];
         let empty: [RendererId; 0] = [];
 

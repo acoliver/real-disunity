@@ -42,22 +42,25 @@ fn list_plan_exclusive_time_saturates_when_nested_packing_is_larger() {
     assert_eq!(metrics.mesh_list_plan_ns.get(), Duration::ZERO);
     assert_eq!(metrics.mesh_list_plan_calls.get(), 1);
 }
+
 #[test]
 fn replay_hits_do_not_count_a_list_build_attempt() {
     let metrics = BuildMetrics::default();
-    let span = super::ListPlanSpan::start(&metrics, ListPlanKind::Renderer);
-    drop(span);
+    {
+        let _span = super::ListPlanSpan::start(&metrics, ListPlanKind::Renderer);
+    }
 
     assert_eq!(metrics.renderer_list_plan_ns.get(), Duration::ZERO);
     assert_eq!(metrics.renderer_list_plan_calls.get(), 0);
 }
 
 #[test]
-fn a_started_list_build_attempt_is_counted_when_its_span_drops() {
+fn a_list_build_attempt_is_counted_after_record_finish() {
     let metrics = BuildMetrics::default();
-    let mut span = super::ListPlanSpan::start(&metrics, ListPlanKind::Mesh);
-    span.attempted();
-    drop(span);
+    let span = super::ListPlanSpan::start(&metrics, ListPlanKind::Mesh);
+    metrics.pack_constants.set(Duration::from_secs(60));
+    span.finish_on_miss();
 
+    assert_eq!(metrics.mesh_list_plan_ns.get(), Duration::ZERO);
     assert_eq!(metrics.mesh_list_plan_calls.get(), 1);
 }

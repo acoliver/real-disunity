@@ -593,10 +593,10 @@ pub(super) fn build_for(
 ) -> Result<OffscreenOperations, OffscreenError> {
     let _span = crate::update_timing::Profile::span("build");
     let started = Instant::now();
-    let mut metrics = crate::update_timing::Profile::enabled().then(BuildMetrics::default);
-    if let Some(metrics) = &mut metrics {
-        metrics.list_plan_classifier = Some(classify_play_draw_list);
-    }
+    let metrics = crate::update_timing::Profile::enabled().then(|| BuildMetrics {
+        list_plan_classifier: Some(classify_play_draw_list),
+        ..Default::default()
+    });
     let before = metrics.as_ref().map(|_| runtime.stats());
     let offer = BuildOffer {
         kind,

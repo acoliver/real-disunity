@@ -12,13 +12,15 @@ pub enum BuildKind {
     Ordinary,
     Sync,
 }
-/// The Play producer family attributed for one draw-list planning attempt.
+
+/// The producer of a draw list, as identified by the caller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ListPlanKind {
     Renderer,
     Mesh,
 }
 
+/// Return `None` to leave a list in the unattributed part of the plan.
 pub type ListPlanClassifier = fn(&DrawList) -> Option<ListPlanKind>;
 
 /// Build identity and optional replay tally, independent of CPU spans so recovery can keep its
@@ -47,7 +49,7 @@ pub struct ReplayMetrics {
     pub stamp_world: usize,
 }
 
-/// Additive measurements for a caller's build, including any refusal probes and rebuilds.
+/// Additive measurements for a caller's offered build.
 /// `plan` includes `pack_constants`; the caller excludes it when reporting exclusive time.
 #[derive(Default)]
 pub struct BuildMetrics {
@@ -56,13 +58,13 @@ pub struct BuildMetrics {
     pub plan: Cell<Duration>,
     pub pack_constants: Cell<Duration>,
     pub upload: Cell<Duration>,
-    /// Exclusive list planning time, excluding constant packing, in each Play producer family.
+    /// Time spent planning classified lists, including the replay check but excluding packing.
     pub renderer_list_plan_ns: Cell<Duration>,
     pub mesh_list_plan_ns: Cell<Duration>,
-    /// List build attempts after replay misses, including refusal probes and recovery builds.
+    /// Classified attempts after replay misses, including attempts that fail.
     pub renderer_list_plan_calls: Cell<usize>,
     pub mesh_list_plan_calls: Cell<usize>,
-    /// Optional caller-owned producer classification; unset for non-Play builders.
+    /// Play supplies this only for the initial offer. Recovery uses fresh metrics without it.
     pub list_plan_classifier: Option<ListPlanClassifier>,
     pub finish: Cell<Duration>,
     pub camera_passes: Cell<usize>,
@@ -126,7 +128,6 @@ pub(super) struct ListPlanSpan<'a> {
     kind: ListPlanKind,
     started: Instant,
     packing_before: Duration,
-    attempted: bool,
 }
 
 impl<'a> ListPlanSpan<'a> {
@@ -136,22 +137,17 @@ impl<'a> ListPlanSpan<'a> {
             kind,
             started: Instant::now(),
             packing_before: metrics.pack_constants.get(),
-            attempted: false,
         }
     }
 
-    pub(super) fn attempted(&mut self) {
-        self.attempted = true;
-    }
-}
-
-impl Drop for ListPlanSpan<'_> {
-    fn drop(&mut self) {
-        if self.attempted {
-            let packing = self.metrics.pack_constants.get() - self.packing_before;
-            self.metrics
-                .record_list_plan(self.kind, self.started.elapsed(), packing);
-        }
+    pub(super) fn finish_on_miss(self) {
+        let elapsed = self.started.elapsed();
+        let packing = self
+            .metrics
+            .pack_constants
+            .get()
+            .saturating_sub(self.packing_before);
+        self.metrics.record_list_plan(self.kind, elapsed, packing);
     }
 }
 

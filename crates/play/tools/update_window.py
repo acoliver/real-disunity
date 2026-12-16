@@ -17,7 +17,7 @@ DETAILS = ("gap", "advance", "sync_drain", "sync_drain_exclusive", "build", "sna
            "surface_acquire", "present", "read_resolve")
 ADDITIVE_DETAILS = ("offscreen_offer_plan", "offscreen_offer_pack_constants")
 DETAILS += ADDITIVE_DETAILS
-MAPPER_MS = {
+LIST_TIMINGS_NS = {
     "renderer_list_ns": "renderer_list", "mesh_list_ns": "mesh_list",
     "renderer_list_plan_ns": "renderer_list_plan", "mesh_list_plan_ns": "mesh_list_plan",
 }
@@ -39,15 +39,20 @@ def stats(values):
             "p90": ordered[-1 - len(ordered) // 10] if ordered else None}
 
 
-def fields(line):
+def fields(line, frame=None):
     values = {}
+    offers = []
+    prefix = []
+    timers = prefix
     for token in line.split():
         key, _, value = token.partition("=")
-        if key in COUNTERS or key in MAPPER_MS:
+        if key in COUNTERS or key in LIST_TIMINGS_NS:
             count = int(value)
             if count < 0:
                 raise ValueError(f"negative {key}")
             values[key] = values.get(key, 0) + count
+            if key in ("renderer_list_plan_ns", "mesh_list_plan_ns"):
+                timers.append((key, count))
         elif key in ADDITIVE_DETAILS:
             number = float(value) * 1000
             if not math.isfinite(number) or number < 0:
@@ -56,17 +61,22 @@ def fields(line):
             if not math.isfinite(total):
                 raise ValueError(f"invalid {key}")
             values[key] = total
+            if key == "offscreen_offer_plan":
+                timers = []
+                offers.append((number, timers))
         elif key in PHASES + DETAILS + ("total", "dropped"):
             number = int(value) if key == "dropped" else float(value) * 1000
             if key in values or not math.isfinite(number) or number < 0:
                 raise ValueError(f"invalid or repeated {key}")
             values[key] = number
-    for nanoseconds, name in MAPPER_MS.items():
+    for nanoseconds, name in LIST_TIMINGS_NS.items():
         if nanoseconds in values:
             values[name] = values.pop(nanoseconds) / 1_000_000
     for key in PHASES + ("total", "dropped"):
         if key not in values:
             raise ValueError(f"missing {key}")
+    if offers and not values["dropped"]:
+        add_unattributed_list_plan(values, frame, offers, prefix)
     return values
 
 
@@ -111,8 +121,27 @@ def read_window(lines, first, last, adapter_lines=None):
         else:
             if frame in updates:
                 raise ValueError(f"duplicate update F{frame}")
-            updates[frame] = fields(match[2])
+            updates[frame] = fields(match[2], frame)
     return updates, host
+
+
+def add_unattributed_list_plan(row, frame, offers, prefix):
+    # Play emits the plan before its timers. Only a single offer can own a prefix unambiguously.
+    if len(offers) == 1:
+        offers[0][1].extend(prefix)
+    complete = not prefix or len(offers) == 1
+    residual_ns = 0
+    for index, (plan_ms, timers) in enumerate(offers):
+        if len(timers) != 2 or timers[0][0] == timers[1][0]:
+            complete = False
+            continue
+        # The six-place seconds field rounds each offer independently to a microsecond.
+        remaining = round(plan_ms * 1_000_000) - sum(ns for _, ns in timers)
+        if remaining < -500:
+            raise ValueError(f"list planning exceeds offer time at F{frame} offer0={index}")
+        residual_ns += max(0, remaining)
+    if complete:
+        row["unattributed_list_plan"] = residual_ns / 1_000_000
 
 
 def summarize(lines, first, last):
@@ -138,7 +167,8 @@ def summarize(lines, first, last):
         "elapsed_ms": math.fsum(row["total"] for row in updates.values()),
         "update_ms": stats(row["total"] for row in kept.values()),
         "phases_ms": group(kept.values(), PHASES),
-        "details_ms": group(kept.values(), DETAILS + tuple(MAPPER_MS.values())),
+        "details_ms": group(kept.values(), DETAILS + tuple(LIST_TIMINGS_NS.values()) +
+                             ("unattributed_list_plan",)),
         "host_ms": group(kept_host, HOST_FIELDS),
         "host_incomplete_frames": sorted(incomplete_host),
         "counters": {key: sum(row.get(key, 0) for row in kept.values())

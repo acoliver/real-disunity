@@ -96,17 +96,20 @@ Each scene mapping adds one group of counters to `[upd]`.
 `renderer_list_calls` and `mesh_list_calls` count attempts, including those that return no draws or report an error.
 A batch rejected by the layer mask counts as one mesh attempt.
 These counters describe mapping. A single call can produce several draws, and a mapped list can later be replayed.
-`renderer_list_plan_ns` and `mesh_list_plan_ns` measure list planning, including the replay decision.
-This planning is a separate stage after mapping; its times do not count as additional update time.
-`renderer_list_plan_calls` and `mesh_list_plan_calls` count planning attempts.
-For both mapper and planning fields, repeated occurrences on one `[upd]` line are summed for that update.
-The `*_ns` fields appear as milliseconds in `details_ms`; the `*_calls` fields are summed in `counters`.
 
-These mapper and planning timings describe Play's per-update list work, not the offscreen build.
-The `[upd]` fields `offscreen_offer_plan` and `offscreen_offer_pack_constants` measure build work in seconds and appear in `details_ms` as milliseconds.
-Repeated occurrences of either offer field are additive within an update.
-`offscreen_offer_plan` measures list planning, including the replay decision, in the initial offer and excludes nested constant packing.
-It is not extra time beyond the build and does not directly measure cache savings.
+During the subsequent offscreen build, `renderer_list_plan_ns` and `mesh_list_plan_ns` measure attempts to plan lists that missed replay.
+Each timer includes the replay check and excludes nested constant packing.
+`renderer_list_plan_calls` and `mesh_list_plan_calls` count these attempts, including refusals in the initial offer.
+Replay hits, empty lists, camera UI and lists with mixed producers contribute to neither pair.
+Recovery uses separate measurements. The attempt counts can therefore differ from `lists_built`.
+
+The list planning timers are part of `offscreen_offer_plan`, which also covers other records in the initial offer.
+Read `offscreen_offer_pack_constants` separately for packing. Both fields use seconds on `[upd]`.
+The window report sums repeated fields within each update, converts times to milliseconds in `details_ms` and sums calls in `counters`.
+Adding these nested timings to `build` would double count them. They do not predict the savings from a cache change.
+For complete per-offer coverage, `details_ms.unattributed_list_plan` is `offscreen_offer_plan` minus both list-planning timers, summed per update and excluding dropped updates.
+The report emits this residual only when each producer timer covers every offer; old captures and incomplete groups leave it absent.
+A cache comparison requires all three terms to reconcile, and over-attribution beyond 500 ns of seconds-field rounding per offer is an error.
 
 Each offscreen build can append a group of counters to `[upd]`, including builds during synchronous drains.
 For a complete update, sum `lists_replayed` and `lists_built` across all groups on that line. `[drain-phase]` repeats the drain details.

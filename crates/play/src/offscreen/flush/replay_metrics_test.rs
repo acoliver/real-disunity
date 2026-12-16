@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use worldrunner_render_gpu::configuration::{AllocationBudget, AllocationSet, Configuration};
 use worldrunner_render_gpu::submission::SubmissionAuthority;
-use worldrunner_render_program::ids::TextureId;
+use worldrunner_render_program::ids::{MeshId, RendererId, TextureId};
 use worldrunner_render_program::runtime::ProgramRuntime;
 use worldrunner_render_program::unity::offscreen::frame::{
     Attachment, Attachments, CameraUiDraw, DrawList, DrawRaster, Instances, ListDraw,
@@ -493,21 +493,24 @@ fn recovery_counts_only_the_rest_after_budget_and_record_refusals() {
     );
 }
 
-#[test]
-fn ordinary_build_metrics_classify_renderer_and_mesh_list_builds() {
-    let mut host = host();
+fn producer_lists() -> Adapted {
     let mut adapted = adapted();
     let target = adapted.frame.records[0].clone();
     let Record::Draws(template) = target else {
         unreachable!()
     };
-    let draw_list = |renderers: &[u64]| {
+    let [first, second, mesh] = [
+        RendererId(0),
+        RendererId(1),
+        crate::offscreen::ids::mesh_draw_renderer(0),
+    ];
+    let draw_list = |renderers: &[RendererId]| {
         let mut list = (*template).clone();
         list.raster.viewport = Some([0.0, 0.0, 0.0, 0.0]);
         list.draws = renderers
             .iter()
             .map(|renderer| ListDraw {
-                renderer: worldrunner_render_program::ids::RendererId(*renderer),
+                renderer: *renderer,
                 slot: 0,
                 material: None,
                 pass: PassSelector::Index(0),
@@ -517,9 +520,14 @@ fn ordinary_build_metrics_classify_renderer_and_mesh_list_builds() {
             .collect();
         Record::Draws(Arc::new(list))
     };
-    let mut records = vec![draw_list(&[0]), draw_list(&[1]), draw_list(&[1 << 63])];
-    records.push(draw_list(&[]));
-    let Record::Draws(mut ui) = draw_list(&[0]) else {
+    let mut records = vec![
+        draw_list(&[first]),
+        draw_list(&[second]),
+        draw_list(&[mesh]),
+        draw_list(&[]),
+        draw_list(&[first, mesh]),
+    ];
+    let Record::Draws(mut ui) = draw_list(&[first]) else {
         unreachable!()
     };
     Arc::make_mut(&mut ui).camera_ui = Some(CameraUiDraw {
@@ -529,11 +537,11 @@ fn ordinary_build_metrics_classify_renderer_and_mesh_list_builds() {
     });
     records.push(Record::Draws(ui));
     adapted.frame.records = records;
-    for id in [0, 1, 1 << 63] {
+    for id in [first, second, mesh] {
         adapted.frame.renderers.insert(
-            worldrunner_render_program::ids::RendererId(id),
+            id,
             Renderer {
-                mesh: worldrunner_render_program::ids::MeshId(0),
+                mesh: MeshId(0),
                 layer: 0,
                 materials: Arc::default(),
                 block: Default::default(),
@@ -542,6 +550,49 @@ fn ordinary_build_metrics_classify_renderer_and_mesh_list_builds() {
             },
         );
     }
+    adapted
+}
+
+#[test]
+fn recovery_keeps_initial_list_attempts_but_reports_the_final_work() {
+    let mut host = host();
+    let mut input = producer_lists();
+    let invalid = adapted().frame.records.remove(1);
+    // The refusal stops the initial attempt after the first renderer list. Only
+    // the successful recovery reaches the second renderer and the mesh list.
+    let records = vec![
+        input.frame.records[0].clone(),
+        invalid,
+        input.frame.records[1].clone(),
+        input.frame.records[2].clone(),
+    ];
+    let profile = Profile::begin().unwrap();
+    let (_, kept, _) = host
+        .build_segment(&mut input.frame, records, &mut input.report)
+        .unwrap();
+    assert_eq!(kept, 3);
+    assert_eq!(input.report.phases.refusals, 1);
+    let rows = measured_offers(profile);
+    let [row] = rows.as_slice() else {
+        panic!("expected one recovered offer: {rows:?}")
+    };
+    assert_fields(
+        row,
+        &[
+            "replay_sync=1",
+            "lists_built=3",
+            "records_planned=3",
+            "renderer_list_plan_calls=1",
+            "mesh_list_plan_calls=0",
+            "mesh_list_plan_ns=0",
+        ],
+    );
+}
+
+#[test]
+fn ordinary_build_metrics_classify_renderer_and_mesh_list_builds() {
+    let mut host = host();
+    let mut adapted = producer_lists();
     let profile = Profile::begin().unwrap();
 
     build(
@@ -566,7 +617,7 @@ fn ordinary_build_metrics_classify_renderer_and_mesh_list_builds() {
     assert_fields(
         cold,
         &[
-            "lists_built=5",
+            "lists_built=6",
             "lists_replayed=0",
             "renderer_list_plan_calls=2",
             "mesh_list_plan_calls=1",
@@ -576,7 +627,9 @@ fn ordinary_build_metrics_classify_renderer_and_mesh_list_builds() {
         replay,
         &[
             "lists_built=0",
-            "lists_replayed=5",
+            "lists_replayed=6",
+            "renderer_list_plan_ns=0",
+            "mesh_list_plan_ns=0",
             "renderer_list_plan_calls=0",
             "mesh_list_plan_calls=0",
         ],

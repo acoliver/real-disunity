@@ -462,6 +462,10 @@ mod tests {
             "descriptions_reused=6",
             "pipelines_built=7",
             "pipeline_hit=8",
+            "renderer_list_plan_ns=1234",
+            "mesh_list_plan_ns=5678",
+            "renderer_list_plan_calls=1",
+            "mesh_list_plan_calls=2",
         ];
         let (line, _) = format_update(&UpdateSpans {
             frame: 42,
@@ -479,7 +483,9 @@ mod tests {
                         "offscreen_offer_pack_constants=0.003000 offscreen_offer_upload=0.004000 ",
                         "offscreen_offer_finish=0.005000 blocks_packed=1 blocks_reused=2 ",
                         "plans_selected=3 plans_reused=4 descriptions_rebuilt=5 ",
-                        "descriptions_reused=6 pipelines_built=7 pipeline_hit=8"
+                        "descriptions_reused=6 pipelines_built=7 pipeline_hit=8 ",
+                        "renderer_list_plan_ns=1234 mesh_list_plan_ns=5678 ",
+                        "renderer_list_plan_calls=1 mesh_list_plan_calls=2 list_runs=0:3"
                     )
                     .into(),
                 ),

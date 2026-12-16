@@ -149,6 +149,12 @@ pub fn mesh_draw_renderer(number: u64) -> RendererId {
     RendererId(MESH_DRAW | number)
 }
 
+/// Whether `id` names a renderer made by a mesh draw.
+#[must_use]
+pub fn is_mesh_draw_renderer(id: RendererId) -> bool {
+    id.0 & MESH_DRAW != 0
+}
+
 #[must_use]
 pub fn mesh(identity: u64) -> MeshId {
     MeshId(identity)

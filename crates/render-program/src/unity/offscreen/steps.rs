@@ -192,8 +192,7 @@ fn plan_one<'a>(
     globals: &mut Globals<'a>,
     steps: &mut Vec<Step>,
 ) -> Result<(), Refusal> {
-    let metrics = svc.metrics;
-    let mut list_plan = match (record, metrics) {
+    let list_plan = match (record, svc.metrics) {
         (Record::Draws(list), Some(metrics)) => metrics
             .list_plan_classifier
             .and_then(|classify| classify(list))
@@ -204,14 +203,13 @@ fn plan_one<'a>(
         steps.push(step);
         return Ok(());
     }
-    if let Some(list_plan) = &mut list_plan {
-        list_plan.attempted();
-    }
     let key = super::selection::RecordKey::read(svc.textures, frame, record);
     svc.planning().begin_record(index, key);
     let result = plan_record(svc, frame, (index, record), globals, steps);
-    drop(list_plan);
     svc.planning().finish_record();
+    if let Some(list_plan) = list_plan {
+        list_plan.finish_on_miss();
+    }
     result.map_err(|error| Refusal::at(index, error))
 }
 

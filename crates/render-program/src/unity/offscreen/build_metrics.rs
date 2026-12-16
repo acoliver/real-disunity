@@ -20,9 +20,6 @@ pub enum ListPlanKind {
     Mesh,
 }
 
-/// Return `None` to leave a list in the unattributed part of the plan.
-pub type ListPlanClassifier = fn(&DrawList) -> Option<ListPlanKind>;
-
 /// Build identity and optional replay tally, independent of CPU spans so recovery can keep its
 /// existing timing scope.
 #[derive(Clone, Copy, Default)]
@@ -65,7 +62,8 @@ pub struct BuildMetrics {
     pub renderer_list_plan_calls: Cell<usize>,
     pub mesh_list_plan_calls: Cell<usize>,
     /// Play supplies this only for the initial offer. Recovery uses fresh metrics without it.
-    pub list_plan_classifier: Option<ListPlanClassifier>,
+    /// Return `None` to leave a list in the unattributed part of the plan.
+    pub list_plan_classifier: Option<fn(&DrawList) -> Option<ListPlanKind>>,
     pub finish: Cell<Duration>,
     pub camera_passes: Cell<usize>,
     pub planned_draws: Cell<usize>,

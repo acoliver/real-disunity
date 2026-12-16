@@ -213,6 +213,7 @@ pub enum CaptureRequestError {
 }
 
 pub(crate) struct Captures {
+    pub(crate) submitted_sample: Option<u64>,
     pub waiting: VecDeque<(u64, u64, bool)>,
     pub geometry: std::collections::BTreeSet<u64>,
     pub geometry_ready: bool,
@@ -235,6 +236,7 @@ impl Default for Captures {
             waiting: VecDeque::new(),
             geometry: std::collections::BTreeSet::new(),
             geometry_ready: false,
+            submitted_sample: None,
             outstanding: BTreeMap::new(),
             recipes: BTreeMap::new(),
             reservations: BTreeMap::new(),
@@ -249,7 +251,8 @@ impl Default for Captures {
 impl Captures {
     #[cfg(all(test, feature = "test-support", target_os = "linux"))]
     pub(crate) fn startup_untouched(&self) -> bool {
-        self.waiting.is_empty()
+        self.submitted_sample.is_none()
+            && self.waiting.is_empty()
             && self.geometry.is_empty()
             && !self.geometry_ready
             && self.outstanding.is_empty()

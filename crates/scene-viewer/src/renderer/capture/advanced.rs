@@ -257,6 +257,7 @@ impl Renderer {
             .submission()
             .map_err(|error| ViewerError::Gpu(error.to_string()))?;
         image.begin()?;
+        host.captures.submitted_sample = Some(frame);
         self.streaming
             .captures
             .active

@@ -25,14 +25,12 @@ impl InvocationGuard {
         &mut self,
         packet: &CompiledOperations,
         index: usize,
-        staging: &[Option<wgpu::Buffer>],
+        staging: Option<&wgpu::Buffer>,
         emission: Option<Result<IncompleteEmission, RecorderError>>,
         encoder: &wgpu::CommandEncoder,
     ) {
         let emission_token = self.commit_emission(emission, encoder);
-        let (Some((textures, buffers)), Some(staging)) =
-            (packet.operation_accesses(index), staging.get(index))
-        else {
+        let Some((textures, buffers)) = packet.operation_accesses(index) else {
             refusal();
             return;
         };
@@ -42,7 +40,7 @@ impl InvocationGuard {
             index,
             textures,
             buffers,
-            staging: staging.as_ref(),
+            staging,
             emission_token,
             encoder,
         });

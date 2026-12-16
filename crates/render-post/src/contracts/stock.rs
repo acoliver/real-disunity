@@ -409,7 +409,7 @@ impl<'a> Staging<'a> {
     fn get(&self, operation: &TypedOperation, packet_position: usize) -> Option<&wgpu::Buffer> {
         match self {
             Self::None => None,
-            Self::Packet { slots, .. } => slots[packet_position].as_ref(),
+            Self::Packet { slots, .. } => slots.get(packet_position).and_then(Option::as_ref),
             Self::Mixed(operations) => operations.get(&std::ptr::from_ref(operation)).copied(),
         }
     }

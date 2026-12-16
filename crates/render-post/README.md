@@ -74,6 +74,7 @@ Only an active frame timer reserves geometry stamps, in authored order before re
 Standalone program segments record without a stamp reservation pass.
 The full schedule governs compilation of the resource timeline and recording, including the position of each program operation.
 `ProgramThenFeatures` borrows the transfer access lists and upload buffers at their original packet positions.
+Packets without uploads allocate no staging slots. When a packet includes uploads, direct and authored recording share the same buffers.
 Stock compilation checks those accesses against the frame's registry and resource versions in schedule order.
 `Mixed` can reorder operations, so it matches each upload to the operation borrowed from the original packet.
 

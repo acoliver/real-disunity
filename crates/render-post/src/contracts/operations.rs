@@ -337,6 +337,7 @@ impl CompiledOperations {
         &self.reads
     }
 
+    /// Empty for upload-free packets; otherwise indexed by original operation position.
     pub(super) fn upload_buffers(&self) -> &[Option<wgpu::Buffer>] {
         self.staging
             .get_or_init(|| stage_uploads(&self.device, &self.operations))
@@ -415,10 +416,11 @@ impl CompiledOperations {
             let emission = trace
                 .as_ref()
                 .and_then(|trace| trace.begin_emission(encoder));
+            let upload = staging.get(index).and_then(Option::as_ref);
             operation.encode(
                 encoder,
                 OperationEncoding {
-                    staging: staging[index].as_ref(),
+                    staging: upload,
                     stamp: stamp.as_ref(),
                     label: &self.labels[index],
                     context: None,
@@ -427,7 +429,7 @@ impl CompiledOperations {
             );
             #[cfg(feature = "test-support")]
             if let Some(trace) = trace.as_mut() {
-                trace.after_compiled(self, index, staging, emission, encoder);
+                trace.after_compiled(self, index, upload, emission, encoder);
             }
         }
         #[cfg(feature = "test-support")]
@@ -652,10 +654,20 @@ fn stage_uploads(
     device: &wgpu::Device,
     operations: &[TypedOperation],
 ) -> Vec<Option<wgpu::Buffer>> {
-    operations
+    let Some(first_upload) = operations
         .iter()
-        .map(|operation| stage_upload(device, operation))
-        .collect()
+        .position(|operation| matches!(operation.work, TypedWork::Upload { .. }))
+    else {
+        return Vec::new();
+    };
+    let mut staging = Vec::with_capacity(operations.len());
+    staging.resize_with(first_upload, || None);
+    staging.extend(
+        operations[first_upload..]
+            .iter()
+            .map(|op| stage_upload(device, op)),
+    );
+    staging
 }
 
 fn stage_upload(device: &wgpu::Device, operation: &TypedOperation) -> Option<wgpu::Buffer> {

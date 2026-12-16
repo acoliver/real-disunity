@@ -1,8 +1,10 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use worldrunner_render_gpu::configuration::{AllocationBudget, AllocationSet, Configuration};
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_program::ids::{MeshId, RendererId, TextureId};
+use worldrunner_render_program::layers::PropertyLayer;
 use worldrunner_render_program::runtime::ProgramRuntime;
 use worldrunner_render_program::unity::offscreen::frame::{
     Attachment, Attachments, CameraUiDraw, DrawList, DrawRaster, Instances, ListDraw,
@@ -515,7 +517,7 @@ fn producer_lists() -> Adapted {
                 material: None,
                 pass: PassSelector::Index(0),
                 instances: Instances::Count(1),
-                per_draw: Default::default(),
+                per_draw: PropertyLayer::default(),
             })
             .collect();
         Record::Draws(Arc::new(list))
@@ -544,9 +546,9 @@ fn producer_lists() -> Adapted {
                 mesh: MeshId(0),
                 layer: 0,
                 materials: Arc::default(),
-                block: Default::default(),
-                slot_blocks: Default::default(),
-                per_draw: Default::default(),
+                block: PropertyLayer::default(),
+                slot_blocks: BTreeMap::new(),
+                per_draw: PropertyLayer::default(),
             },
         );
     }

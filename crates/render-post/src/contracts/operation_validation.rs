@@ -105,13 +105,9 @@ impl ResourceRegistry {
             accesses.push(usage);
         }
         self.validate_reads(&reads, &mut textures)?;
-        let labels = operations
-            .iter()
-            .map(|operation| crate::PassId::Operation(operation.id).to_string())
-            .collect();
         Ok(CompiledOperations {
             operations,
-            labels,
+            labels: OnceLock::new(),
             accesses,
             reads,
             device: device.clone(),

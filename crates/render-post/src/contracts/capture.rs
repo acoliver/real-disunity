@@ -38,7 +38,7 @@ impl ResourceRegistry {
         let mut compiled = self.compile_operations(device, prefix)?;
         let suffix = CompiledOperations {
             operations: compiled.operations.split_off(boundary),
-            labels: compiled.labels.split_off(boundary),
+            labels: std::sync::OnceLock::new(),
             accesses: compiled.accesses.split_off(boundary),
             reads: Vec::new(),
             device: device.clone(),

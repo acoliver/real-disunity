@@ -288,7 +288,7 @@ impl TypedOperation {
 /// Immutable compiled bytes and resource handles. Revalidation precedes every encoding.
 pub struct CompiledOperations {
     pub(super) operations: Vec<TypedOperation>,
-    pub(super) labels: Vec<String>,
+    pub(super) labels: std::sync::OnceLock<Vec<String>>,
     pub(super) accesses: Vec<Accesses>,
     pub(super) reads: Vec<ResourceUse>,
     pub(super) device: wgpu::Device,
@@ -405,6 +405,12 @@ impl CompiledOperations {
             native_trace::refusal();
         })?;
         let staging = self.upload_buffers();
+        let labels = self.labels.get_or_init(|| {
+            self.operations
+                .iter()
+                .map(|operation| crate::PassId::Operation(operation.id).to_string())
+                .collect()
+        });
         for (index, operation) in self.operations.iter().enumerate() {
             #[cfg(feature = "test-support")]
             native_trace::before_operation(index);
@@ -420,7 +426,7 @@ impl CompiledOperations {
                 OperationEncoding {
                     staging: staging[index].as_ref(),
                     stamp: stamp.as_ref(),
-                    label: &self.labels[index],
+                    label: &labels[index],
                     context: None,
                 },
                 &mut draw,

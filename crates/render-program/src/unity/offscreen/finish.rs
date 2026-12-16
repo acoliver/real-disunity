@@ -53,6 +53,7 @@ struct BindingScratch {
     buffers: Vec<BufferBinding>,
     checked: Vec<CheckedBindings>,
     groups: Vec<wgpu::BindGroup>,
+    group_key: GroupKey,
 }
 
 impl Finish<'_> {
@@ -70,8 +71,8 @@ impl Finish<'_> {
                     self.camera(id, pass, frame, &frame.camera[draws], &mut scratch)?
                 }
                 Step::Blit(blit) => self.blit(blit, frame, &mut scratch)?,
-                Step::Resample(resample) => self.resample(&resample)?,
-                Step::DepthCopy(copy) => self.depth_copy(*copy)?,
+                Step::Resample(resample) => self.resample(&resample, &mut scratch.group_key)?,
+                Step::DepthCopy(copy) => self.depth_copy(*copy, &mut scratch.group_key)?,
                 Step::Replay(replayed) => replayed.into_operation(),
             });
         }
@@ -160,6 +161,7 @@ impl Finish<'_> {
                 &scratch.textures,
                 &scratch.buffers,
                 &scratch.samplers,
+                &mut scratch.group_key,
             )?);
         }
         Ok(())
@@ -213,9 +215,10 @@ impl Finish<'_> {
         textures: &[TextureBinding],
         buffers: &[BufferBinding],
         samplers: &[SamplerBinding],
+        group_key: &mut GroupKey,
     ) -> Result<CheckedBindings, OffscreenError> {
-        let key = GroupKey::new(self.tracker, textures, buffers, samplers);
-        if let Some(group) = self.cache.groups.get(&key) {
+        group_key.refill(self.tracker, textures, buffers, samplers);
+        if let Some(group) = self.cache.groups.get(group_key) {
             self.runtime.counters.offscreen_group_hit();
             return Ok(group);
         }
@@ -226,7 +229,8 @@ impl Finish<'_> {
         })??;
         self.runtime.counters.bind_group_built();
 
-        self.cache.groups.insert(key, &group);
+        group_key.shrink_to_fit();
+        self.cache.groups.insert(std::mem::take(group_key), &group);
         Ok(group)
     }
 
@@ -437,11 +441,16 @@ impl Finish<'_> {
 
     /// The draw of a resample: the source bound as a texture and a sampler, three vertices from
     /// the shader and no buffers.
-    fn resample(&mut self, step: &ResampleStep) -> Result<TypedOperation, OffscreenError> {
+    fn resample(
+        &mut self,
+        step: &ResampleStep,
+        group_key: &mut GroupKey,
+    ) -> Result<TypedOperation, OffscreenError> {
         let bindings = vec![self.checked_group(
             std::slice::from_ref(&step.texture),
             &[],
             std::slice::from_ref(&step.sampler),
+            group_key,
         )?];
         let state = RenderState::fullscreen();
         let color = step.color.view.format();

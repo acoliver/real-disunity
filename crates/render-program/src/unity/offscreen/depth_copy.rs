@@ -19,6 +19,7 @@ use crate::state::{DepthState, RenderState};
 
 use super::error::OffscreenError;
 use super::finish::Finish;
+use super::finish_cache::GroupKey;
 use super::plan::Services;
 use super::steps::Step;
 
@@ -86,11 +87,16 @@ pub(super) fn plan(
 }
 
 impl Finish<'_> {
-    pub(super) fn depth_copy(&mut self, copy: DepthCopy) -> Result<TypedOperation, OffscreenError> {
+    pub(super) fn depth_copy(
+        &mut self,
+        copy: DepthCopy,
+        group_key: &mut GroupKey,
+    ) -> Result<TypedOperation, OffscreenError> {
         let program = self
             .runtime
             .graphics_program(&stage(StageKind::Vertex)?, &stage(StageKind::Fragment)?)?;
-        let bindings = vec![self.checked_group(std::slice::from_ref(&copy.source), &[], &[])?];
+        let bindings =
+            vec![self.checked_group(std::slice::from_ref(&copy.source), &[], &[], group_key)?];
         let mut state = RenderState::fullscreen();
         state.colors.clear();
         state.depth = Some(DepthState {

@@ -33,6 +33,8 @@ There are three entry points, and they all share one world implementation.
 2. **C# scripts against `UnityEngine`.** Reference `csharp/Disunity/Disunity.Engine.csproj`, write ordinary `MonoBehaviour` classes, and run them in the native world through `DisunityHost`. See [Writing C# scripts](docs/csharp-games.md).
 3. **An existing Unity project.** Use `unity-import` to plan supported scenes and `DisunityHost.LoadScene` to build them. The `play` command runs the three pinned test games; other projects require integration and supported content. See [Importing Unity projects](docs/unity-projects.md).
 
+Experimental: [Andlang desktop binding](bindings/andlang/README.md) for retained 3D scenes, keyboard input, audio and scripted captures.
+
 ## Quick start
 
 You need the Rust toolchain from `rust-toolchain.toml` (rustup installs it automatically), Git, and a Vulkan, Metal or DX12 capable GPU driver. C# work, the `play` tool, and full workspace builds also need a [local .NET SDK apphost pack](docs/getting-started.md#prerequisites).

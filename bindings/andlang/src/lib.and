@@ -1,0 +1,58 @@
+// Real Disunity retained desktop binding. All views are copied during the call.
+@repr(C)
+copy struct Primitive {
+    kind: i32, x: i32, y: i32, z: i32, w: i32, d: i32, h: i32, rgb: i32, finish: i32,
+}
+
+@link("rd_desktop")
+extern "C" {
+    fn rd_run(title: *u8, len: usize, context: *mut u8, draw: extern "C" fn(*mut u8, i32, i32, i32) -> i32) -> i32
+    fn rd_shape(p: Primitive)
+    fn rd_camera(y: i32, z: i32, target: i32, fov: i32)
+    fn rd_widget(text: *u8, len: usize, x: i32, y: i32, scale: i32, color: i32, align: i32)
+    fn rd_pcm(id: i32, samples: *i16, count: usize)
+    fn rd_play(id: i32, gain: i32)
+    fn rd_stop()
+}
+
+/// Synchronous session. The callback runs on the calling thread; it receives
+/// the context, 60 Hz step count, held keys and new presses. Nonzero exits.
+pub fn run(title: str, context: *mut u8, draw: extern "C" fn(*mut u8, i32, i32, i32) -> i32) -> i32 {
+    unsafe { rd_run(title.as_ptr(), title.len(), context, draw) }
+}
+
+/// Full dimensions and center in millimetres, Z up. Submit the same slots
+/// in order on every frame; only their centers can change during a session.
+pub fn shape(kind: i32, center: [i32; 3], size: [i32; 3], rgb: i32, finish: i32) {
+    const primitive = Primitive {
+        kind, x: center[0], y: center[1], z: center[2],
+        w: size[0], d: size[1], h: size[2], rgb, finish,
+    }
+    unsafe { rd_shape(primitive) }
+}
+
+pub fn camera(y: i32, z: i32, target: i32, fov: i32) {
+    unsafe { rd_camera(y, z, target, fov) }
+}
+
+pub fn label(text: str, x: i32, y: i32, height: i32, rgb: i32, align: i32) {
+    if text.len() > 0 {
+        unsafe { rd_widget(text.as_ptr(), text.len(), x, y, height, rgb, align) }
+    }
+}
+
+pub fn rect(x: i32, y: i32, width: i32, height: i32, rgb: i32) {
+    unsafe { rd_widget("".as_ptr(), 0, x, y, width, rgb, height) }
+}
+
+pub fn pcm(id: i32, samples: [i16]) {
+    unsafe { rd_pcm(id, samples.as_ptr(), samples.len()) }
+}
+
+pub fn play(id: i32, gain: i32) {
+    unsafe { rd_play(id, gain) }
+}
+
+pub fn stop() {
+    unsafe { rd_stop() }
+}

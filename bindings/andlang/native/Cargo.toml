@@ -1,0 +1,20 @@
+[workspace]
+
+[package]
+name = "rd-desktop"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+worldrunner = { path = "../../../crates/worldrunner", default-features = false, features = ["scene-viewer", "simulation", "ui"] }
+png = "0.18"
+same-file = "1"
+
+[profile.dev]
+debug = 0
+incremental = false

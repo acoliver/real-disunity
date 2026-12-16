@@ -838,7 +838,10 @@ cards with the same model ID. Some backends leave fields empty.
 From the repository root, run `python3 crates/play/tools/update_window.py play.log 99 387` for updates 99 through 387, inclusive.
 The report reads `selected_adapter` from the whole log, even when the interval starts later.
 `hardware` classifies discrete and integrated GPUs on Vulkan, Metal, Dx12 or Gl, excluding known software renderers.
-`identity_complete` also requires nonzero vendor and device IDs, a bus address and both driver fields.
+`identity_complete` also requires nonzero vendor and device IDs, a valid PCI address and both driver fields.
+The PCI address uses lowercase hexadecimal `dddd:bb:dd.f`, with device `00` through `1f` and function `0` through `7`.
+Vulkan can report `?` for an unavailable driver name or version. Blank or unavailable driver fields and invalid addresses leave the identity incomplete.
+The report keeps the raw fields and hardware classification in either case.
 The other statuses are `software`, `unknown`, `missing`, `malformed` and `duplicate`.
 
 For a hardware comparison, verify each PID against the process presenting to the measured window.

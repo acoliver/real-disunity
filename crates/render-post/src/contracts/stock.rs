@@ -2,7 +2,7 @@
 //! compute pass lowers into the uses it reads and the storage writes it makes, at its position.
 mod before_post;
 mod native_depth;
-use super::operations::ProgramEntry;
+use super::operations::{ProgramAccesses, ProgramEntry};
 use super::raster::{StockCompute, StockPass, StockRaster};
 use super::{
     AllocationKey, CheckedView, ColorAttachment, ContractError, DepthAttachment, RasterId,
@@ -269,20 +269,41 @@ impl Timeline<'_> {
         &mut self,
         device: &wgpu::Device,
         operation: &TypedOperation,
-        staged_upload: Option<&wgpu::Buffer>,
+        staging: &Staging<'_>,
+        index: usize,
     ) -> Result<ProgramEntry, FrameError> {
         if matches!(operation.work, TypedWork::Raster(_)) {
             return Err(ContractError::Pipeline.into());
         }
-        let accesses = self
-            .registry
-            .validate_operation(device, operation, &mut self.textures, &mut self.buffers)
-            .map_err(|source| pass_error(operation.id, source))?;
+        let accesses = match staging {
+            Staging::Packet { packet, .. } => {
+                super::operation_validation::validate_work(device, operation)
+                    .and_then(|()| {
+                        self.registry.validate_operation_accesses(
+                            device,
+                            operation,
+                            &packet.accesses[index],
+                            &mut self.textures,
+                            &mut self.buffers,
+                        )
+                    })
+                    .map_err(|source| pass_error(operation.id, source))?;
+                ProgramAccesses::Packet {
+                    rows: packet.accesses.clone(),
+                    index,
+                }
+            }
+            Staging::Mixed(_) | Staging::None => ProgramAccesses::Local(
+                self.registry
+                    .validate_operation(device, operation, &mut self.textures, &mut self.buffers)
+                    .map_err(|source| pass_error(operation.id, source))?,
+            ),
+        };
         Ok(ProgramEntry::new(
             device,
             operation,
             accesses,
-            staged_upload,
+            staging.get(operation, index),
         ))
     }
 }
@@ -360,7 +381,10 @@ fn pass_error(pass: RasterId, source: ContractError) -> ContractError {
 
 enum Staging<'a> {
     None,
-    Packet(&'a [Option<wgpu::Buffer>]),
+    Packet {
+        packet: &'a super::CompiledOperations,
+        slots: &'a [Option<wgpu::Buffer>],
+    },
     Mixed(PlanMap<*const TypedOperation, &'a wgpu::Buffer>),
 }
 
@@ -368,9 +392,10 @@ impl<'a> Staging<'a> {
     fn for_schedule(schedule: crate::FrameEntries<'a>) -> Self {
         match schedule {
             crate::FrameEntries::Declared(_) => Self::None,
-            crate::FrameEntries::ProgramThenFeatures { packet, .. } => {
-                Self::Packet(packet.upload_buffers())
-            }
+            crate::FrameEntries::ProgramThenFeatures { packet, .. } => Self::Packet {
+                packet,
+                slots: packet.upload_buffers(),
+            },
             crate::FrameEntries::Mixed { imports, .. } => Self::Mixed(
                 imports
                     .original_packet
@@ -384,7 +409,7 @@ impl<'a> Staging<'a> {
     fn get(&self, operation: &TypedOperation, packet_position: usize) -> Option<&wgpu::Buffer> {
         match self {
             Self::None => None,
-            Self::Packet(slots) => slots[packet_position].as_ref(),
+            Self::Packet { slots, .. } => slots[packet_position].as_ref(),
             Self::Mixed(operations) => operations.get(&std::ptr::from_ref(operation)).copied(),
         }
     }
@@ -493,8 +518,8 @@ pub(crate) fn compile_entries(
                 reads.push(sampled);
             }
             AuthoredEntry::Program { entry, operation } => {
-                let staged = staging.get(operation, programs.len());
-                let program = timeline.compile_program(device, operation, staged)?;
+                let program =
+                    timeline.compile_program(device, operation, &staging, programs.len())?;
                 if let Some(color) = alpha_color {
                     frame.validate_alpha_program(color, &program, operation)?;
                 }

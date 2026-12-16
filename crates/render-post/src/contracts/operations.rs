@@ -4,7 +4,7 @@ thread_local! {
 }
 
 mod program_entry;
-pub(super) use program_entry::ProgramEntry;
+pub(super) use program_entry::{ProgramAccesses, ProgramEntry};
 
 #[cfg(feature = "test-support")]
 pub(crate) mod native_trace;
@@ -289,7 +289,7 @@ impl TypedOperation {
 pub struct CompiledOperations {
     pub(super) operations: Vec<TypedOperation>,
     pub(super) labels: Vec<String>,
-    pub(super) accesses: Vec<Accesses>,
+    pub(super) accesses: std::sync::Arc<Vec<Accesses>>,
     pub(super) reads: Vec<ResourceUse>,
     pub(super) device: wgpu::Device,
     pub(super) staging: std::sync::OnceLock<Vec<Option<wgpu::Buffer>>>,
@@ -374,7 +374,7 @@ impl CompiledOperations {
     /// Whether only the named operation writes this buffer, including writes via an alias.
     pub fn has_exclusive_buffer_writer(&self, writer: RasterId, buffer: &BufferView) -> bool {
         let mut found = false;
-        for (operation, accesses) in self.operations.iter().zip(&self.accesses) {
+        for (operation, accesses) in self.operations.iter().zip(self.accesses.iter()) {
             for usage in accesses.buffers(operation) {
                 let same_key = usage.view.allocation() == buffer.allocation();
                 let same_handle = usage.view.buffer() == buffer.buffer();
@@ -442,7 +442,7 @@ impl CompiledOperations {
         encoder: &wgpu::CommandEncoder,
     ) -> Result<(), ContractError> {
         super::capture::validate_writes(encoder, self.write_keys())?;
-        for (operation, accesses) in self.operations.iter().zip(&self.accesses) {
+        for (operation, accesses) in self.operations.iter().zip(self.accesses.iter()) {
             for usage in accesses.textures(operation) {
                 registry.check_view(usage.view)?;
                 usage.view.retain_lease(encoder)?;

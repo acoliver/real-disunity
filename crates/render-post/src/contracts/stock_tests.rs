@@ -43,28 +43,30 @@ fn declaration(slot: PassSlot, resource: ResourceRef) -> PassDeclaration {
     declaration
 }
 
+fn copy_view(registry: &mut ResourceRegistry, texture: &wgpu::Texture) -> TextureCopy {
+    let key = registry
+        .import(
+            texture,
+            ResourceLifetime::FrameLocal,
+            Semantic::LinearColor,
+            None,
+            &[],
+        )
+        .unwrap();
+    TextureCopy::whole(
+        registry
+            .view(key, TextureRange::single(0, 0, wgpu::TextureAspect::All), 0)
+            .unwrap(),
+    )
+}
+
 #[test]
 fn transfer_reads_the_declared_writer_at_its_position_and_feeds_a_declared_reader() {
     let (device, _) = crate::gpu_tests::gpu();
     let (source, destination) = (texture(&device), texture(&device));
     let mut registry = ResourceRegistry::default();
-    let copy_view = |registry: &mut ResourceRegistry, texture: &wgpu::Texture| {
-        let key = registry
-            .import(
-                texture,
-                ResourceLifetime::FrameLocal,
-                Semantic::LinearColor,
-                None,
-                &[],
-            )
-            .unwrap();
-        TextureCopy::whole(
-            registry
-                .view(key, TextureRange::single(0, 0, wgpu::TextureAspect::All), 0)
-                .unwrap(),
-        )
-    };
     let source_copy = copy_view(&mut registry, &source);
+    let source_key = source_copy.view.allocation();
     let destination_copy = copy_view(&mut registry, &destination);
     let transfer = TypedOperation::new(
         RasterId::new(StageId::new("mixed copy", 0), 0),
@@ -138,8 +140,13 @@ fn transfer_reads_the_declared_writer_at_its_position_and_feeds_a_declared_reade
     assert_eq!(sampled[0].allocation(), destination_copy.view.allocation());
     assert_eq!(sampled[0].version(), destination_copy.view.version());
     assert!(
-        matches!(compile(&early_copy), Err(FrameError::ResourceContract(ContractError::Pass { source, .. }))
-        if matches!(*source, ContractError::Producer(_)))
+        matches!(
+            compile(&early_copy),
+            Err(FrameError::ResourceContract(ContractError::Pass { pass, source }))
+                if pass == transfer.id
+                    && matches!(*source, ContractError::Producer(key) if key == source_key)
+        ),
+        "the first transfer refuses at its authored position when its source producer follows it"
     );
     assert!(matches!(
         compile(&early_sample),

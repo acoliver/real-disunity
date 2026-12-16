@@ -3,9 +3,28 @@ use super::native_trace;
 use super::{Accesses, ContractError, OperationEncoding, TypedOperation, stage_upload};
 use crate::contracts::{AccessMode, capture, validation::TextureAccess};
 
+// The compiled schedule owns its entries. Share the packet's entire table so that
+// retaining one row costs no extra allocation per operation.
+pub(in crate::contracts) enum ProgramAccesses {
+    Packet {
+        rows: std::sync::Arc<Vec<Accesses>>,
+        index: usize,
+    },
+    Local(Accesses),
+}
+
+impl ProgramAccesses {
+    fn row(&self) -> &Accesses {
+        match self {
+            Self::Packet { rows, index } => &rows[*index],
+            Self::Local(row) => row,
+        }
+    }
+}
+
 pub(in crate::contracts) struct ProgramEntry {
     staging: Option<wgpu::Buffer>,
-    accesses: Accesses,
+    accesses: ProgramAccesses,
 }
 
 impl ProgramEntry {
@@ -17,7 +36,7 @@ impl ProgramEntry {
     pub(in crate::contracts) fn new(
         device: &wgpu::Device,
         operation: &TypedOperation,
-        accesses: Accesses,
+        accesses: ProgramAccesses,
         staged: Option<&wgpu::Buffer>,
     ) -> Self {
         Self {
@@ -31,6 +50,7 @@ impl ProgramEntry {
         operation: &'a TypedOperation,
     ) -> impl Iterator<Item = TextureAccess<'a>> {
         self.accesses
+            .row()
             .textures(operation)
             .filter(|usage| usage.access != AccessMode::Write)
     }
@@ -40,6 +60,7 @@ impl ProgramEntry {
         operation: &'a TypedOperation,
     ) -> impl Iterator<Item = TextureAccess<'a>> {
         self.accesses
+            .row()
             .textures(operation)
             .filter(|usage| usage.access != AccessMode::Read)
     }
@@ -49,7 +70,7 @@ impl ProgramEntry {
         operation: &TypedOperation,
         encoder: &wgpu::CommandEncoder,
     ) -> Result<(), ContractError> {
-        for usage in self.accesses.textures(operation) {
+        for usage in self.accesses.row().textures(operation) {
             usage.view.retain_lease(encoder)?;
         }
         let textures = self
@@ -57,6 +78,7 @@ impl ProgramEntry {
             .map(|usage| usage.view.allocation());
         let buffers = self
             .accesses
+            .row()
             .buffers(operation)
             .iter()
             .filter(|usage| usage.access != AccessMode::Read)
@@ -91,7 +113,7 @@ impl ProgramEntry {
         if let Some(trace) = trace {
             trace.after(
                 operation,
-                self.accesses.observed(operation),
+                self.accesses.row().observed(operation),
                 self.staging.as_ref(),
                 emission,
                 encoder,

@@ -122,3 +122,103 @@ fn assert_operation_staging(raster: &StockRaster, expected: &[Option<wgpu::Buffe
         }
     }
 }
+
+#[test]
+fn admitted_uploads_share_access_storage_across_the_frame() {
+    let (device, _) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let mut registry = ResourceRegistry::default();
+    let dest = buffer(&device, 16, wgpu::BufferUsages::COPY_DST);
+    let key = registry
+        .import_buffer(&dest, ResourceLifetime::FrameLocal, None)
+        .unwrap();
+    let allocations = |count| {
+        let operations = (0..count)
+            .map(|i| {
+                TypedOperation::new(
+                    RasterId::new(StageId::new("constants", 0), i),
+                    TypedWork::Upload {
+                        destination: registry.buffer_view(key, 0..16, i + 1).unwrap(),
+                        bytes: vec![0; 16],
+                    },
+                )
+            })
+            .collect();
+        let packet = registry.compile_operations(&device, operations).unwrap();
+        let entries = FrameEntries::ProgramThenFeatures {
+            packet: &packet,
+            registry: &registry,
+            passes: &[],
+        };
+        let compile = || {
+            compile_entries(
+                &device,
+                Checks::Contract,
+                &entries.project(),
+                &[],
+                &[],
+                &mut registry.clone(),
+            )
+            .unwrap()
+        };
+        drop(compile());
+        allocation_counter::measure(|| drop(compile())).count_total
+    };
+    let [small, large] = [4, 128].map(allocations);
+    assert!(
+        large <= small,
+        "stock upload allocations grew from {small} to {large}"
+    );
+}
+
+#[test]
+fn admitted_copies_recheck_the_first_conflicting_prepared_write() {
+    let (device, _) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let mut registry = ResourceRegistry::default();
+    let targets = [texture(&device), texture(&device)];
+    let mut operations = Vec::new();
+    for (ordinal, target) in targets.iter().enumerate() {
+        let mut copy = retained_texture_writer(&device, &mut registry, target);
+        copy.id.occurrence = u32::try_from(ordinal).unwrap();
+        operations.push(copy);
+    }
+    let packet = registry.compile_operations(&device, operations).unwrap();
+    let entries = FrameEntries::ProgramThenFeatures {
+        packet: &packet,
+        registry: &registry,
+        passes: &[],
+    };
+    let compile = |views: &[AttachmentView]| {
+        compile_entries(
+            &device,
+            Checks::Contract,
+            &entries.project(),
+            views,
+            &[],
+            &mut registry.clone(),
+        )
+    };
+    compile(&[]).unwrap();
+    let prepared = [
+        AttachmentView::new(DESTINATION, &targets[1])
+            .unwrap()
+            .with_prepared_contents(),
+        AttachmentView::new(SOURCE, &targets[0])
+            .unwrap()
+            .with_prepared_contents(),
+    ];
+    for (index, views) in [(0, &prepared[..]), (1, &prepared[..1])] {
+        let operation = &packet.operations()[index];
+        let TypedWork::CopyTexture { destination, .. } = &operation.work else {
+            unreachable!()
+        };
+        let Err(error) = compile(views) else {
+            panic!("stale write accepted")
+        };
+        assert!(
+            matches!(&error, FrameError::ResourceContract(ContractError::Pass { pass, source })
+            if *pass == operation.id && matches!(**source, ContractError::Producer(key) if key == destination.view.allocation())),
+            "{error:?}"
+        );
+    }
+    compile(&[]).unwrap();
+}

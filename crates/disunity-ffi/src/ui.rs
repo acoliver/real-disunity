@@ -8,7 +8,7 @@ use crate::{
 };
 use glam::{UVec2, Vec2};
 use worldrunner_world_simulation::{
-    ComponentDesc,
+    ComponentDesc, ComponentHandle, WorldError,
     ui::{Canvas, CanvasMode, RectTransform, TextRun},
 };
 
@@ -217,7 +217,14 @@ fn canvas(
     let mode = match v.mode {
         0 => CanvasMode::ScreenSpaceOverlay,
         1 => CanvasMode::ScreenSpaceCamera {
-            camera: crate::camera::camera(s, v.camera_component)?.0,
+            camera: if v.camera_component == 0 {
+                match stale_canvas_camera(s, current) {
+                    Some(camera) => camera,
+                    None => crate::camera::camera(s, 0)?.0,
+                }
+            } else {
+                crate::camera::camera(s, v.camera_component)?.0
+            },
             orthographic_size: v.orthographic_size,
             plane_distance: v.plane_distance,
         },
@@ -235,6 +242,19 @@ fn canvas(
         reference_pixels_per_unit: v.reference_pixels_per_unit,
         ..current
     })
+}
+
+fn stale_canvas_camera(s: &crate::store::Session, current: Canvas) -> Option<ComponentHandle> {
+    let CanvasMode::ScreenSpaceCamera { camera, .. } = current.mode else {
+        return None;
+    };
+    (s.dispatch.components.identity_of(camera).is_none()
+        && s.dispatch.components.get(&0).is_none()
+        && matches!(
+            s.native.component(camera),
+            Err(WorldError::StaleComponent(_))
+        ))
+    .then_some(camera)
 }
 
 /// # Safety
@@ -576,3 +596,7 @@ pub unsafe extern "C" fn disunity_ui_camera_rect_matrix(
         Ok(())
     })
 }
+
+#[cfg(test)]
+#[path = "ui/canvas_binding_tests.rs"]
+mod canvas_binding_tests;

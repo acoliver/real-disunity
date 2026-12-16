@@ -252,15 +252,32 @@ internal static class CameraCanvasWorldTests
         Expect.Near(PlaneDistance, canvas.planeDistance, "retirement preserves the canvas plane distance");
         Expect.That(canvas.worldCamera == null, "a retired binding resolves as unavailable");
 
+        canvas.sortingOrder += 7;
+        canvas.planeDistance = 45f;
+        canvas.scaleFactor = 0.5f;
+        Expect.Equal(7, canvas.sortingOrder, "ordinary sorting writes survive an unavailable camera binding");
+        Expect.Near(45f, canvas.planeDistance, "ordinary plane-distance writes survive retirement");
+        Expect.Near(0.5f, canvas.scaleFactor, "scale writes use the same canvas after retirement");
+        Expect.Equal(RenderMode.ScreenSpaceCamera, canvas.renderMode, "ordinary writes keep camera mode hidden");
+        Expect.That(canvas.worldCamera == null, "ordinary writes do not expose a replacement camera");
+        Expect.Throws<NotSupportedException>(() => canvas.worldCamera = null,
+            "a missing explicit binding remains rejected while the retired canvas is hidden");
+        Expect.That(ReferenceEquals(siblingCanvas.worldCamera, surviving), "ordinary writes keep the live sibling binding");
+
         canvas.worldCamera = surviving;
         Canvas.ForceUpdateCanvases();
 
         Expect.That(ReferenceEquals(canvas.worldCamera, surviving), "the surviving same-object camera is explicitly rebound");
         Expect.Equal(RenderMode.ScreenSpaceCamera, canvas.renderMode, "replacement preserves camera mode");
-        Expect.Near(PlaneDistance, canvas.planeDistance, "replacement preserves the canvas plane distance");
-        ExpectCorners(surviving, button, ButtonPixels(1f), "button after camera replacement");
+        Expect.Near(45f, canvas.planeDistance, "replacement preserves the edited canvas plane distance");
+        Expect.Equal(7, canvas.sortingOrder, "replacement preserves the edited sorting order");
+        Expect.Near(0.5f, canvas.scaleFactor, "replacement preserves the edited scale factor");
+        ExpectCorners(surviving, button, ButtonPixels(0.5f), "button after camera replacement");
         ExpectCorners(surviving, siblingButton, ButtonPixels(1f), "sibling button after camera replacement");
         Expect.That(Corners(siblingButton).SequenceEqual(siblingBefore), "replacement leaves sibling canvas geometry unchanged");
+
+        Expect.Throws<NotSupportedException>(() => siblingCanvas.worldCamera = null,
+            "an explicit null camera assignment is rejected on the live sibling camera canvas");
     }
 
     private static Vector3[] Corners(RectTransform rect)

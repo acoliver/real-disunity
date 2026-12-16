@@ -58,7 +58,7 @@ fn replay_hits_do_not_count_a_list_build_attempt() {
 fn a_list_build_attempt_is_counted_after_record_finish() {
     let metrics = BuildMetrics::default();
     let span = super::ListPlanSpan::start(&metrics, ListPlanKind::Mesh);
-    metrics.pack_constants.set(Duration::from_secs(60));
+    metrics.pack_constants.set(Duration::from_mins(1));
     span.finish_on_miss();
 
     assert_eq!(metrics.mesh_list_plan_ns.get(), Duration::ZERO);

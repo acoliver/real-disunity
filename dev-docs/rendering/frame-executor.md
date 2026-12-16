@@ -186,7 +186,9 @@ A `ProgramThenFeatures` plan borrows a compiled packet's original operations and
 The stock and game-screen compositors use this borrowed order when supplied with an admitted packet.
 Identity validation checks that the final generated `GameProgram` ordinal fits `u32`, then checks the feature suffix in order with a set sized to that suffix.
 `Mixed` checks every explicit entry identity in authored order.
-Packet staging follows original operation positions, which `ProgramThenFeatures` indexes directly.
+`ProgramThenFeatures` indexes upload staging and the texture and buffer accesses derived from each transfer by original packet position.
+Only packets with uploads need a staging table. Every operation keeps its original index in the native trace, including those without staging buffers.
+Stock compilation checks those accesses again in frame order. For example, a prepared write before the first program entry can make an admitted version stale.
 In a `Mixed` schedule an upload may move past another operation or a feature, so the executor finds its staging buffer by the identity of the borrowed operation.
 Validated `ProgramEntry` values are kept contiguously in authored program order; each schedule pass stores a compact index for its program entry, preserving interleaving without one allocation per program.
 The executor uses the packet's registry, trailing reads and shared upload staging, and the full schedule governs resource versioning, timing slot assignment and recording.

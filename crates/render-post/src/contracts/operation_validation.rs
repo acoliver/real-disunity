@@ -117,7 +117,7 @@ impl ResourceRegistry {
         Ok(CompiledOperations {
             operations,
             labels: OnceLock::new(),
-            accesses,
+            accesses: std::sync::Arc::new(accesses),
             reads,
             device: device.clone(),
             staging: OnceLock::new(),
@@ -145,6 +145,18 @@ impl ResourceRegistry {
     ) -> Result<Accesses, ContractError> {
         validate_work(device, operation)?;
         let accesses = implicit_accesses(operation)?;
+        self.validate_operation_accesses(device, operation, &accesses, textures, buffers)?;
+        Ok(accesses)
+    }
+
+    pub(super) fn validate_operation_accesses(
+        &self,
+        device: &wgpu::Device,
+        operation: &TypedOperation,
+        accesses: &Accesses,
+        textures: &mut Versions,
+        buffers: &mut BufferVersions,
+    ) -> Result<(), ContractError> {
         if let Some(pass) = operation.raster() {
             if pass.id != operation.id || !operation.textures.is_empty() {
                 return Err(ContractError::Raster(operation.id));
@@ -170,8 +182,7 @@ impl ResourceRegistry {
             };
             super::validation::validate_resolve(self, device, source, destination, &pass)?;
         }
-        super::buffer_scopes::validate(operation)?;
-        Ok(accesses)
+        super::buffer_scopes::validate(operation)
     }
 }
 fn validate_packets(
@@ -327,7 +338,10 @@ fn buffer_accesses(operation: &TypedOperation) -> Result<Vec<BufferUse>, Contrac
     }
     Ok(buffers)
 }
-fn validate_work(device: &wgpu::Device, operation: &TypedOperation) -> Result<(), ContractError> {
+pub(super) fn validate_work(
+    device: &wgpu::Device,
+    operation: &TypedOperation,
+) -> Result<(), ContractError> {
     match &operation.work {
         TypedWork::Compute { workgroups, .. }
             if workgroups.iter().any(|&count| {

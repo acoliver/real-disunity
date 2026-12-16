@@ -4,7 +4,7 @@ thread_local! {
 }
 
 mod program_entry;
-pub(super) use program_entry::ProgramEntry;
+pub(super) use program_entry::{ProgramAccesses, ProgramEntry};
 
 #[cfg(feature = "test-support")]
 pub(crate) mod native_trace;
@@ -289,7 +289,7 @@ impl TypedOperation {
 pub struct CompiledOperations {
     pub(super) operations: Vec<TypedOperation>,
     pub(super) labels: std::sync::OnceLock<Vec<String>>,
-    pub(super) accesses: Vec<Accesses>,
+    pub(super) accesses: std::sync::Arc<Vec<Accesses>>,
     pub(super) reads: Vec<ResourceUse>,
     pub(super) device: wgpu::Device,
     pub(super) staging: std::sync::OnceLock<Vec<Option<wgpu::Buffer>>>,
@@ -337,6 +337,7 @@ impl CompiledOperations {
         &self.reads
     }
 
+    /// Empty for upload-free packets; otherwise indexed by original operation position.
     pub(super) fn upload_buffers(&self) -> &[Option<wgpu::Buffer>] {
         self.staging
             .get_or_init(|| stage_uploads(&self.device, &self.operations))
@@ -374,7 +375,7 @@ impl CompiledOperations {
     /// Whether only the named operation writes this buffer, including writes via an alias.
     pub fn has_exclusive_buffer_writer(&self, writer: RasterId, buffer: &BufferView) -> bool {
         let mut found = false;
-        for (operation, accesses) in self.operations.iter().zip(&self.accesses) {
+        for (operation, accesses) in self.operations.iter().zip(self.accesses.iter()) {
             for usage in accesses.buffers(operation) {
                 let same_key = usage.view.allocation() == buffer.allocation();
                 let same_handle = usage.view.buffer() == buffer.buffer();
@@ -421,10 +422,11 @@ impl CompiledOperations {
             let emission = trace
                 .as_ref()
                 .and_then(|trace| trace.begin_emission(encoder));
+            let upload = staging.get(index).and_then(Option::as_ref);
             operation.encode(
                 encoder,
                 OperationEncoding {
-                    staging: staging[index].as_ref(),
+                    staging: upload,
                     stamp: stamp.as_ref(),
                     label: &labels[index],
                     context: None,
@@ -433,7 +435,7 @@ impl CompiledOperations {
             );
             #[cfg(feature = "test-support")]
             if let Some(trace) = trace.as_mut() {
-                trace.after_compiled(self, index, staging, emission, encoder);
+                trace.after_compiled(self, index, upload, emission, encoder);
             }
         }
         #[cfg(feature = "test-support")]
@@ -448,7 +450,7 @@ impl CompiledOperations {
         encoder: &wgpu::CommandEncoder,
     ) -> Result<(), ContractError> {
         super::capture::validate_writes(encoder, self.write_keys())?;
-        for (operation, accesses) in self.operations.iter().zip(&self.accesses) {
+        for (operation, accesses) in self.operations.iter().zip(self.accesses.iter()) {
             for usage in accesses.textures(operation) {
                 registry.check_view(usage.view)?;
                 usage.view.retain_lease(encoder)?;
@@ -658,10 +660,20 @@ fn stage_uploads(
     device: &wgpu::Device,
     operations: &[TypedOperation],
 ) -> Vec<Option<wgpu::Buffer>> {
-    operations
+    let Some(first_upload) = operations
         .iter()
-        .map(|operation| stage_upload(device, operation))
-        .collect()
+        .position(|operation| matches!(operation.work, TypedWork::Upload { .. }))
+    else {
+        return Vec::new();
+    };
+    let mut staging = Vec::with_capacity(operations.len());
+    staging.resize_with(first_upload, || None);
+    staging.extend(
+        operations[first_upload..]
+            .iter()
+            .map(|op| stage_upload(device, op)),
+    );
+    staging
 }
 
 fn stage_upload(device: &wgpu::Device, operation: &TypedOperation) -> Option<wgpu::Buffer> {

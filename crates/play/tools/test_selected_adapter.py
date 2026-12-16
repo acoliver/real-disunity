@@ -144,6 +144,33 @@ class SelectedAdapter(unittest.TestCase):
                 yield record() + "\n"
         self.assertEqual(parse_adapter(Lines())["status"], "hardware")
 
+    def test_identity_requires_real_driver_fields_and_valid_pci_bdf(self):
+        incomplete = (
+            {"driver": "?"}, {"driver_info": "?"}, {"driver": ""},
+            {"driver_info": " "}, {"device_pci_bus_id": "?"},
+            {"device_pci_bus_id": "0000:03:20.0"},
+            {"device_pci_bus_id": "0000:03:00.8"},
+            {"device_pci_bus_id": "0000:03:0g.0"},
+            {"device_pci_bus_id": "000:03:00.0"},
+            {"device_pci_bus_id": "0000:3:00.0"},
+            {"device_pci_bus_id": "0000:03:00"},
+        )
+        for changes in incomplete:
+            with self.subTest(changes=changes):
+                result = parse_adapter((record(**changes) + "\n").encode())
+                self.assertEqual(result["status"], "hardware")
+                self.assertTrue(result["hardware"])
+                self.assertFalse(result["identity_complete"])
+                for key, value in changes.items():
+                    self.assertEqual(result[key], value)
+
+    def test_valid_pci_bdf_boundaries_are_complete(self):
+        for pci in ("0000:00:00.0", "ffff:ff:1f.7"):
+            with self.subTest(pci=pci):
+                result = parse_adapter((record(device_pci_bus_id=pci) + "\n").encode())
+                self.assertEqual(result["status"], "hardware")
+                self.assertTrue(result["identity_complete"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -55,6 +55,19 @@ class UpdateWindow(unittest.TestCase):
         self.assertTrue(adapter["identity_complete"])
         self.assertEqual(adapter["driver_info"], "Mesa 24.1.0")
 
+    def test_cli_summary_keeps_hardware_and_raw_evidence_but_rejects_placeholder_identity(self):
+        payload = (adapter_line().replace('"driver":"AMD RADV"', '"driver":"?"')
+                   .replace('"driver_info":"Mesa 24.1.0"', '"driver_info":"?"')
+                   .encode("utf-8") + b"\n" + row(1, 0.1).encode("utf-8") + b"\n")
+        result = subprocess.run(cli_command("-"), input=payload, capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        adapter = json.loads(result.stdout)["selected_adapter"]
+        self.assertEqual(adapter["status"], "hardware")
+        self.assertTrue(adapter["hardware"])
+        self.assertFalse(adapter["identity_complete"])
+        self.assertEqual(adapter["driver"], "?")
+        self.assertEqual(adapter["driver_info"], "?")
+
     def test_cli_rejects_invalid_adapter_field_types(self):
         payload = (adapter_line().replace('"pid":42', '"pid":true').encode("utf-8") +
                    b"\n" + row(1, 0.1).encode("utf-8") + b"\n")

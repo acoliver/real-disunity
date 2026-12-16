@@ -812,7 +812,24 @@ Reclamation tests also check that a mesh named only by DrawMesh stays resident, 
 ## Comparing update intervals
 
 Run Play with `--update-phase-timers` and redirect stderr to one log per run.
+Keep the startup lines. When windowed or windowless Play creates the shared viewer device,
+it writes one `[gpu] selected_adapter=` JSON record to stderr. The record gives the process
+`pid`, adapter `name`, `device_type`, `backend`, numeric `vendor` and `device` IDs,
+`device_pci_bus_id`, `driver` and `driver_info`. IDs are decimal. The bus address distinguishes
+cards with the same model ID. Some backends leave fields empty.
 From the repository root, run `python3 crates/play/tools/update_window.py play.log 99 387` for updates 99 through 387, inclusive.
+The report reads `selected_adapter` from the whole log, even when the interval starts later.
+`hardware` classifies discrete and integrated GPUs on Vulkan, Metal, Dx12 or Gl, excluding known software renderers.
+`identity_complete` also requires nonzero vendor and device IDs, a valid PCI address and both driver fields.
+The PCI address uses lowercase hexadecimal `dddd:bb:dd.f`, with device `00` through `1f` and function `0` through `7`.
+Vulkan can report `?` for an unavailable driver name or version. Blank or unavailable driver fields and invalid addresses leave the identity incomplete.
+The report keeps the raw fields and hardware classification in either case.
+The other statuses are `software`, `unknown`, `missing`, `malformed` and `duplicate`.
+
+For a hardware comparison, verify each PID against the process presenting to the measured window.
+Match the device, driver, API, save, route, effective settings, sync and focus across uncontended runs.
+Use the same external presentation events and clock for both runs. The update intervals below
+describe work inside Play and cannot establish the rate of presentation.
 Repeat for a steady interval and compare the phase sums, medians and nearest-rank p90 values in milliseconds.
 `elapsed_ms` sums every `[upd] total` in the range, including dropped updates, from the submission before the first selected update to the last selected submission.
 For the first submission of a run, the interval starts at window-loop startup.

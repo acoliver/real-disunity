@@ -1,5 +1,10 @@
+import json
 import math
+import subprocess
+import sys
+import tempfile
 import unittest
+from pathlib import Path
 
 from update_window import summarize
 
@@ -23,7 +28,78 @@ def host_block(frame):
             f"{prefix} total ns=9000000 remainder_ns=3000000"]
 
 
+def adapter_line(name="AMD"):
+    return (f'[gpu] selected_adapter={{"name":"{name}",'
+            '"device_type":"DiscreteGpu","backend":"Vulkan",'
+            '"pid":42,"vendor":4098,"device":29772,'
+            '"device_pci_bus_id":"0000:03:00.0",'
+            '"driver":"AMD RADV","driver_info":"Mesa 24.1.0"}')
+
+
+def cli_command(log):
+    return [sys.executable, "-B", str(Path(__file__).with_name("update_window.py")),
+            log, "1", "1"]
+
+
 class UpdateWindow(unittest.TestCase):
+    def test_cli_tolerates_non_utf8_outside_records_and_preserves_adapter_bytes(self):
+        payload = (b"\xff unrelated\n" + adapter_line().encode("utf-8") + b"\n" +
+                   row(1, 0.1).encode("utf-8") + b"\n")
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "play.log"
+            log.write_bytes(payload)
+            result = subprocess.run(cli_command(str(log)), capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        adapter = json.loads(result.stdout)["selected_adapter"]
+        self.assertTrue(adapter["hardware"])
+        self.assertTrue(adapter["identity_complete"])
+        self.assertEqual(adapter["driver_info"], "Mesa 24.1.0")
+
+    def test_cli_rejects_invalid_adapter_field_types(self):
+        payload = (adapter_line().replace('"pid":42', '"pid":true').encode("utf-8") +
+                   b"\n" + row(1, 0.1).encode("utf-8") + b"\n")
+        result = subprocess.run(cli_command("-"), input=payload, capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        adapter = json.loads(result.stdout)["selected_adapter"]
+        self.assertEqual(adapter["status"], "malformed")
+        self.assertFalse(adapter["identity_complete"])
+
+    def test_cli_malformed_adapter_bytes_fail_hardware_closed_on_stdin(self):
+        payload = (adapter_line().encode("utf-8")[:-1] + b"\xff}\n" +
+                   row(1, 0.1).encode("utf-8") + b"\n")
+        result = subprocess.run(cli_command("-"), input=payload, capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        adapter = json.loads(result.stdout)["selected_adapter"]
+        self.assertEqual(adapter["status"], "malformed")
+        self.assertFalse(adapter["hardware"])
+
+    def test_cli_keeps_invalid_utf8_in_update_records_strict(self):
+        valid = row(1, 0.1).encode("utf-8") + b"\n"
+        records = (b"[upd] F2 total=\xff\n", b"[advance-phase] f2 \xff\n")
+        for record in records:
+            with self.subTest(record=record):
+                result = subprocess.run(cli_command("-"), input=valid + record,
+                                        capture_output=True, check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b"utf-8' codec can't decode", result.stderr)
+
+    def test_cli_does_not_treat_embedded_cr_as_adapter_line_start(self):
+        payload = (b"prefix\r" + adapter_line().encode("utf-8") + b"\n" +
+                   row(1, 0.1).encode("utf-8") + b"\n")
+        result = subprocess.run(cli_command("-"), input=payload, capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["selected_adapter"]["status"], "missing")
+
+    def test_adapter_timing_tokens_are_not_updates_in_text_or_binary_streams(self):
+        name = "[upd] F1 fake"
+        adapter = adapter_line(name)
+        for lines in ([adapter, row(1, 0.1)],
+                      [adapter.encode("utf-8"), row(1, 0.1).encode("utf-8")]):
+            with self.subTest(line_type=type(lines[0])):
+                result = summarize(lines, 1, 1)
+                self.assertEqual(result["included"], 1)
+                self.assertEqual(result["selected_adapter"]["name"], name)
+
     def test_inclusive_window_elapsed_keeps_dropped_updates(self):
         lines = [row(9, 1), row(10, 0.1), row(11, 0.9, 1), row(12, 0.2), row(13, 1)]
         result = summarize(lines, 10, 12)
@@ -96,6 +172,25 @@ class UpdateWindow(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "incomplete range"):
             summarize([row(1, 0.1), row(3, 0.1)], 1, 3)
 
+    def test_summary_includes_adapter_from_stream_without_buffering(self):
+        class Lines:
+            def __iter__(self):
+                yield adapter_line() + "\n"
+                yield row(1, 0.1)
+
+        result = summarize(Lines(), 1, 1)
+        self.assertEqual(result["selected_adapter"]["name"], "AMD")
+        self.assertEqual(result["selected_adapter"]["status"], "hardware")
+
+    def test_failure_and_missing_adapter_are_returned(self):
+        missing = summarize([row(1, 0.1)], 1, 1)
+        malformed = summarize(["[gpu] selected_adapter={bad}\n", row(1, 0.1)], 1, 1)
+        self.assertEqual(missing["selected_adapter"]["status"], "missing")
+        self.assertEqual(malformed["selected_adapter"]["status"], "malformed")
+
+    def test_captured_late_duplicate_adapter_fails_closed(self):
+        result = summarize([adapter_line(), row(1, 0.1), adapter_line("Other")], 1, 1)
+        self.assertEqual(result["selected_adapter"]["status"], "duplicate")
 
 if __name__ == "__main__":
     unittest.main()

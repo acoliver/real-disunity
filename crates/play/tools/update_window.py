@@ -6,6 +6,8 @@ import math
 import re
 from statistics import median
 
+from selected_adapter import MARKER, parse_adapter
+
 PHASES = ("game", "scene", "render", "wait", "other")
 DETAILS = ("gap", "advance", "sync_drain", "sync_drain_exclusive", "build", "snapshot",
            "scene_fetch", "presentation_prepare", "scene_tables", "ui_prepare",
@@ -60,9 +62,22 @@ def record_host(row, frame, line):
         row[stage] = int(match[2]) / 1_000_000
 
 
-def read_window(lines, first, last):
+def read_window(lines, first, last, adapter_lines=None):
     updates, host = {}, {}
+    marker = MARKER.encode("ascii")
     for line in lines:
+        if isinstance(line, bytes):
+            if line.startswith(marker):
+                if adapter_lines is not None and len(adapter_lines) < 2:
+                    adapter_lines.append(line)
+                continue
+            if b"[upd]" not in line and b"[advance-phase]" not in line:
+                continue
+            line = line.decode("utf-8")
+        elif line.startswith(MARKER):
+            if adapter_lines is not None and len(adapter_lines) < 2:
+                adapter_lines.append(line)
+            continue
         match = UPDATE.search(line) or ADVANCE.search(line)
         if not match:
             continue
@@ -81,7 +96,9 @@ def read_window(lines, first, last):
 def summarize(lines, first, last):
     if first < 0 or last < first:
         raise ValueError("expected 0 <= first <= last")
-    updates, host = read_window(lines, first, last)
+    adapter_lines = []
+    updates, host = read_window(lines, first, last, adapter_lines)
+    selected_adapter = parse_adapter(adapter_lines)
     if len(updates) != last - first + 1:
         raise ValueError(f"incomplete range F{first}..F{last} ({len(updates)} updates)")
     dropped = sorted(frame for frame, row in updates.items() if row["dropped"])
@@ -95,6 +112,7 @@ def summarize(lines, first, last):
 
     return {
         "first": first, "last": last, "included": len(kept), "dropped_frames": dropped,
+        "selected_adapter": selected_adapter,
         "elapsed_ms": math.fsum(row["total"] for row in updates.values()),
         "update_ms": stats(row["total"] for row in kept.values()),
         "phases_ms": group(kept.values(), PHASES),
@@ -108,7 +126,7 @@ def summarize(lines, first, last):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("log", type=argparse.FileType("r", encoding="utf-8"))
+    parser.add_argument("log", type=argparse.FileType("rb"))
     parser.add_argument("first", type=int)
     parser.add_argument("last", type=int)
     args = parser.parse_args()

@@ -226,8 +226,11 @@ fn batch_draws_obey_the_camera_and_renderer_list_layer_masks() {
         );
     }
 
+    let _profile = crate::update_timing::Profile::begin().unwrap();
     let run = flush(&mut world, drawn, &stored([(MESH, whole())]));
 
+    assert_eq!(run.outcome.report.renderer_list_calls, 1);
+    assert_eq!(run.outcome.report.mesh_list_calls, 3);
     assert_eq!(
         run.columns(),
         [GREEN, element_color(0), GREEN, GREEN],

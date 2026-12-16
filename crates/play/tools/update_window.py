@@ -11,8 +11,13 @@ from selected_adapter import MARKER, parse_adapter
 PHASES = ("game", "scene", "render", "wait", "other")
 DETAILS = ("gap", "advance", "sync_drain", "sync_drain_exclusive", "build", "snapshot",
            "scene_fetch", "presentation_prepare", "scene_tables", "ui_prepare",
-           "ui_update", "adapter_mapping", "managed_render", "viewer_submit", "read_resolve")
-COUNTERS = ("drains", "lists_replayed", "lists_built", "draws_replayed", "draws_planned")
+           "ui_update", "adapt", "adapter_mapping", "managed_render", "viewer_render",
+           "viewer_acquire", "viewer_offscreen_admit", "viewer_scene_encode",
+           "viewer_submit", "viewer_finish", "viewer_poll", "gpu_submit",
+           "surface_acquire", "present", "read_resolve")
+MAPPER_MS = {"renderer_list_ns": "renderer_list", "mesh_list_ns": "mesh_list"}
+COUNTERS = ("drains", "lists_replayed", "lists_built", "draws_replayed", "draws_planned",
+            "renderer_list_calls", "mesh_list_calls")
 HOST_STAGES = ("scheduler", "dispatch", "check", "resume", "render_frame")
 HOST_FIELDS = HOST_STAGES + ("total_inclusive", "remainder")
 UPDATE = re.compile(r"\[upd\] F(\d+) (.*)")
@@ -32,7 +37,7 @@ def fields(line):
     values = {}
     for token in line.split():
         key, _, value = token.partition("=")
-        if key in COUNTERS:
+        if key in COUNTERS or key in MAPPER_MS:
             count = int(value)
             if count < 0:
                 raise ValueError(f"negative {key}")
@@ -42,6 +47,9 @@ def fields(line):
             if key in values or not math.isfinite(number) or number < 0:
                 raise ValueError(f"invalid or repeated {key}")
             values[key] = number
+    for nanoseconds, name in MAPPER_MS.items():
+        if nanoseconds in values:
+            values[name] = values.pop(nanoseconds) / 1_000_000
     for key in PHASES + ("total", "dropped"):
         if key not in values:
             raise ValueError(f"missing {key}")
@@ -116,7 +124,7 @@ def summarize(lines, first, last):
         "elapsed_ms": math.fsum(row["total"] for row in updates.values()),
         "update_ms": stats(row["total"] for row in kept.values()),
         "phases_ms": group(kept.values(), PHASES),
-        "details_ms": group(kept.values(), DETAILS),
+        "details_ms": group(kept.values(), DETAILS + tuple(MAPPER_MS.values())),
         "host_ms": group(kept_host, HOST_FIELDS),
         "host_incomplete_frames": sorted(incomplete_host),
         "counters": {key: sum(row.get(key, 0) for row in kept.values())

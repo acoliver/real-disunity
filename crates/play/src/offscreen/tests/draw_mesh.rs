@@ -722,8 +722,25 @@ fn a_draw_of_no_instances_draws_nothing_and_leaves_the_draws_after_it_in_place()
     draw_instances(&mut world, MESH, Mat4::IDENTITY, layers, 0);
     draw_mesh(&mut world, MESH, Mat4::from_translation(Vec3::X), red, 0, 0);
 
+    let profile = crate::update_timing::Profile::begin().unwrap();
     let run = flush(&mut world, drawn, &stored([(MESH, left_half())]));
 
+    let (rows, dropped) = profile.finish();
+    assert_eq!(dropped, 0);
+    let mut groups = rows.iter().filter(|row| row.stage == "mapper_counters");
+    let detail = groups.next().unwrap().detail.as_deref().unwrap();
+    assert!(groups.next().is_none());
+    let report = &run.outcome.report;
+    assert_eq!(report.mesh_list_calls, 2);
+    assert_eq!(report.renderer_list_calls, 0);
+    assert_eq!(report.renderer_list_ns, 0);
+    assert!(
+        detail.ends_with(&format!(
+            "renderer_list_ns=0 renderer_list_calls=0 mesh_list_ns={} mesh_list_calls=2",
+            report.mesh_list_ns
+        )),
+        "{detail}"
+    );
     assert_eq!(run.columns(), [GREEN, GREEN, RED, RED]);
     assert!(run.outcome.report.failures.is_empty());
     assert!(run.outcome.report.skipped.is_empty());

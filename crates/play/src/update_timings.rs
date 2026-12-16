@@ -568,6 +568,45 @@ mod tests {
     }
 
     #[test]
+    fn update_report_keeps_repeated_mapper_details_inside_adapt() {
+        use worldrunner_scene_viewer::cpu_profile::CpuSpan;
+
+        let total = Duration::from_millis(12);
+        let adapt = Duration::from_millis(8);
+        let detail =
+            "renderer_list_ns=1200 renderer_list_calls=4 mesh_list_ns=900 mesh_list_calls=3";
+        let counters = || CpuSpan {
+            frame: 42,
+            stage: "mapper_counters",
+            duration: Duration::ZERO,
+            exclusive: Duration::ZERO,
+            detail: Some(detail.into()),
+        };
+        let (line, phases) = format_update(&UpdateSpans {
+            frame: 42,
+            elapsed: total,
+            total,
+            gap: Duration::ZERO,
+            rows: &[
+                counters(),
+                counters(),
+                CpuSpan {
+                    frame: 42,
+                    stage: "adapt",
+                    duration: adapt,
+                    exclusive: adapt,
+                    detail: None,
+                },
+            ],
+            dropped: 0,
+        });
+        assert_eq!(line.matches(detail).count(), 2, "{line}");
+        assert!(line.contains(" adapt=0.008000 "), "{line}");
+        let zero = Duration::ZERO;
+        assert_eq!(phases, [total, zero, adapt, zero, zero, total - adapt]);
+    }
+
+    #[test]
     fn update_report_includes_mapper_counters() {
         let (line, _) = format_update(&UpdateSpans {
             frame: 42,

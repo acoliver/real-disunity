@@ -273,10 +273,17 @@ impl OffscreenAdapter {
         self.variants_made |= !adapted.frame.probe.variants.is_empty();
         crate::update_timing::Profile::detail("mapper_counters", || {
             format!(
-                "globals_records={} globals_clones={} view_layers_built={}",
+                concat!(
+                    "globals_records={} globals_clones={} view_layers_built={} ",
+                    "renderer_list_ns={} renderer_list_calls={} mesh_list_ns={} mesh_list_calls={}"
+                ),
                 adapted.report.globals_records,
                 adapted.report.globals_clones,
                 adapted.report.view_layers_built,
+                adapted.report.renderer_list_ns,
+                adapted.report.renderer_list_calls,
+                adapted.report.mesh_list_ns,
+                adapted.report.mesh_list_calls,
             )
         });
         for spec in &adapted.frame.render_textures {

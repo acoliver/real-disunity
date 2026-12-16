@@ -90,6 +90,13 @@ Each synchronous drain lends its renderer, material and camera tables to success
 The `sync_build_counts` row of `[drain-phase]` includes the number of completed segment builds and the renderer and material table sizes.
 Refusal handling can filter the segment’s records and texture inputs without altering the next segment.
 
+Each scene mapping adds one group of counters to `[upd]`.
+`renderer_list_ns` measures the time Play spends resolving renderer and shadow lists.
+`mesh_list_ns` measures the shared list builder for direct and batched mesh draws.
+`renderer_list_calls` and `mesh_list_calls` count attempts, including those that return no draws or report an error.
+A batch rejected by the layer mask counts as one mesh attempt.
+These counters describe mapping. A single call can produce several draws, and a mapped list can later be replayed.
+
 Each offscreen build can append a group of counters to `[upd]`, including builds during synchronous drains.
 For a complete update, sum `lists_replayed` and `lists_built` across all groups on that line. `[drain-phase]` repeats the drain details.
 These counters count `Draws` records, including lowered mesh draws. Diagnostic checks during recovery add no lists. The successful rebuild contributes its lists even though `offscreen_offer_plan` and `offscreen_offer_finish` cover only the initial attempt. Use `build` for the time including recovery.
@@ -841,4 +848,15 @@ The host timings overlap the submission phases; do not add them to those phases 
 If any host record is present for a frame but a stage or the footer is missing, `host_incomplete_frames` lists the frame and its host timings are excluded.
 Repeated build counters are summed within each update.
 Missing or duplicate updates invalidate the range.
-A range of submitted updates does not measure the time from input to returned control.
+
+For draw-list costs, read `details_ms.renderer_list` and `details_ms.mesh_list` alongside `details_ms.adapt`.
+The report sums each list timer across mappings within an update before converting nanoseconds to milliseconds.
+Each timer contributes a sample only when present. An explicit zero counts as a sample.
+Both list times are already included in `adapt`. Do not add them to `adapt`, `scene` or the update total.
+`adapter_mapping` reports only the outer span's remaining time after excluding `adapt`.
+Use `counters.renderer_list_calls` and `counters.mesh_list_calls` for the number of calls across the interval.
+
+`viewer_submit` measures the CPU handoff to the submission lane. `gpu_submit` covers ordered graphics submission.
+`surface_acquire` includes time waiting for a drawable. `present` times the window's pre-present notification.
+These CPU timings describe submitted updates. They cannot establish GPU completion or displayed frame rate.
+Use a separate run with phase timers off to measure displayed frames or the time from input to returned control.

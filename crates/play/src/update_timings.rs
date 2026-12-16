@@ -603,7 +603,8 @@ mod tests {
         assert_eq!(line.matches(detail).count(), 2, "{line}");
         assert!(line.contains(" adapt=0.008000 "), "{line}");
         let zero = Duration::ZERO;
-        assert_eq!(phases, [total, zero, adapt, zero, zero, total - adapt]);
+        let other = Duration::from_millis(4);
+        assert_eq!(phases, [total, zero, adapt, zero, zero, other]);
     }
 
     #[test]

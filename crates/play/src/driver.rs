@@ -1,4 +1,5 @@
 //! Runs a loaded original game in the retained host's window.
+use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -67,31 +68,43 @@ pub(crate) fn write_rgb_png(path: &Path, size: [u32; 2], rgba: &[u8]) -> Result<
         .chunks_exact(4)
         .flat_map(|pixel| [pixel[0], pixel[1], pixel[2]])
         .collect();
-    write_png_bytes(path, size, png::ColorType::Rgb, &rgb)
+    write_png_bytes(path, size, png::ColorType::Rgb, png::BitDepth::Eight, &rgb)
 }
 
 /// Writes `rgba`, tightly packed rows of four 8-bit channels, top row first, as an RGBA PNG of
 /// `size`, keeping the alpha.
 pub(crate) fn write_rgba_png(path: &Path, size: [u32; 2], rgba: &[u8]) -> Result<(), PlayError> {
-    write_png_bytes(path, size, png::ColorType::Rgba, rgba)
+    write_png_bytes(path, size, png::ColorType::Rgba, png::BitDepth::Eight, rgba)
 }
 
-/// Writes `data`, the 8-bit channels of `color` in rows from the top, as a PNG of `size`.
-fn write_png_bytes(
+/// Writes tightly packed PNG rows, top first, with 16-bit samples in big-endian order.
+pub(crate) fn write_png_bytes(
     path: &Path,
     size: [u32; 2],
     color: png::ColorType,
+    depth: png::BitDepth,
     data: &[u8],
 ) -> Result<(), PlayError> {
     let io = |error| PlayError::Io(path.to_owned(), error);
     let file = std::fs::File::create(path).map_err(io)?;
-    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), size[0], size[1]);
-    encoder.set_color(color);
-    encoder.set_depth(png::BitDepth::Eight);
-    encoder
-        .write_header()
-        .and_then(|mut writer| writer.write_image_data(data))
+    encode_png(file, size, color, depth, data)
         .map_err(|error| PlayError::Invalid(format!("{}: {error}", path.display())))
+}
+
+fn encode_png(
+    output: impl Write,
+    size: [u32; 2],
+    color: png::ColorType,
+    depth: png::BitDepth,
+    data: &[u8],
+) -> Result<(), png::EncodingError> {
+    let mut encoder = png::Encoder::new(std::io::BufWriter::new(output), size[0], size[1]);
+    encoder.set_color(color);
+    encoder.set_depth(depth);
+    let mut writer = encoder.write_header()?;
+    writer.write_image_data(data)?;
+    // Drop cannot report errors writing the final chunk or flushing the buffer.
+    writer.finish()
 }
 
 /// A booted original game. Window keys reach the game's `Input` at the simulated time they
@@ -204,5 +217,54 @@ impl RetainedDriver for PlayDriver {
         event: &RetainedEvent,
     ) -> Result<(), String> {
         self.script.event(&mut self.host, viewer, event)
+    }
+}
+
+#[cfg(test)]
+mod png_writer_tests {
+    use std::io::{self, Write};
+
+    use super::encode_png;
+
+    struct FailOnFlush(Vec<u8>);
+
+    impl Write for FailOnFlush {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.write(bytes)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Err(io::Error::other("flush failed"))
+        }
+    }
+
+    fn tiny_png(output: impl Write) -> Result<(), png::EncodingError> {
+        encode_png(
+            output,
+            [1, 1],
+            png::ColorType::Rgb,
+            png::BitDepth::Eight,
+            &[1, 2, 3],
+        )
+    }
+
+    #[test]
+    fn reports_flush_failure_after_accepting_png_data() {
+        let mut sink = FailOnFlush(Vec::new());
+        let result = tiny_png(&mut sink);
+        assert!(!sink.0.is_empty());
+        assert!(
+            matches!(result, Err(png::EncodingError::IoError(error)) if error.to_string() == "flush failed")
+        );
+    }
+
+    #[test]
+    fn reports_a_final_buffered_write_failure_for_a_tiny_image() {
+        // The PNG fits in the buffer, but the destination has no space for it.
+        let mut empty = [0_u8; 0];
+        let result = tiny_png(empty.as_mut_slice());
+        assert!(
+            matches!(result, Err(png::EncodingError::IoError(error)) if error.kind() == io::ErrorKind::WriteZero)
+        );
     }
 }

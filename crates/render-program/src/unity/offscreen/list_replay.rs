@@ -1,4 +1,4 @@
-//! Whole-list replay: a draw list whose inputs and place in the frame are those of the build
+//! Whole-list replay: a draw list whose inputs and effects are those of the build
 //! before is not planned or finished again. Its finished operation and its effects on the build
 //! come from the entry the last build kept, after the entry has been proved equal to a cold
 //! build of the list.
@@ -12,7 +12,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use worldrunner_render_gpu::submission::FrameLease;
-use worldrunner_render_post::contracts::{AllocationKey, TypedOperation};
+use worldrunner_render_post::contracts::{AllocationKey, TypedOperation, TypedWork};
 
 use crate::stats::Counters;
 
@@ -61,6 +61,8 @@ pub(super) struct ListBook {
     lease: Option<FrameLease>,
     publisher: Option<BuildKind>,
     slots: Vec<Option<ListEntry>>,
+    /// Ordinary draw-list positions, including lists that could not be retained.
+    positions: Vec<usize>,
 }
 
 impl ListBook {
@@ -92,8 +94,8 @@ impl ListBook {
             return;
         }
         let mut next: Vec<Option<ListEntry>> = (0..records).map(|_| None).collect();
-        for &index in &build.replayed {
-            next[index] = self.slots.get_mut(index).and_then(Option::take);
+        for (previous, current) in build.replayed {
+            next[current] = self.slots[previous].take();
         }
         for kept in build.captured {
             let operation = operations[uploads + kept.step].clone();
@@ -116,6 +118,7 @@ impl ListBook {
                 constants: used,
             });
         }
+        self.positions = build.positions;
         self.slots = next;
         self.publisher = Some(offer.kind);
     }
@@ -134,7 +137,8 @@ struct Kept {
 pub(super) struct ListBuild {
     mode: ListMode,
     interned: Interned,
-    replayed: Vec<usize>,
+    positions: Vec<usize>,
+    replayed: Vec<(usize, usize)>,
     replayed_draws: usize,
     /// The lists planned from their inputs.
     built: usize,
@@ -143,10 +147,33 @@ pub(super) struct ListBuild {
 }
 
 impl ListBuild {
-    pub(super) fn new(mode: ListMode, measured: bool) -> Self {
+    pub(super) fn for_frame(mode: ListMode, offer: BuildOffer<'_>, frame: &OffscreenFrame) -> Self {
+        let mut build = Self::new(mode, offer.replay.is_some());
+        if mode.retains_lists() && offer.kind == BuildKind::Ordinary {
+            for (index, record) in frame.records.iter().enumerate() {
+                if matches!(record, Record::Draws(_)) {
+                    build.positions.push(index);
+                }
+            }
+        }
+        build
+    }
+
+    // Equal-length ordinary sequences pair once in draw order, even across holes in the book.
+    // A segment or changed list count has no such correspondence. Keep exact-slot lookup there.
+    fn previous(&self, book: &ListBook, index: usize) -> usize {
+        if self.positions.len() == book.positions.len() && !self.positions.is_empty() {
+            book.positions[self.built + self.replayed.len()]
+        } else {
+            index
+        }
+    }
+
+    fn new(mode: ListMode, measured: bool) -> Self {
         Self {
             mode,
             interned: Interned::default(),
+            positions: Vec::new(),
             replayed: Vec::new(),
             replayed_draws: 0,
             built: 0,
@@ -269,17 +296,25 @@ pub(super) fn replay(
     if !matches!(record, Record::Draws(_)) {
         return None;
     }
-    let entry = match replay_entry(svc, frame, (index, record), globals) {
+    let (previous, entry) = match replay_entry(svc, frame, (index, record), globals) {
         Ok(entry) => entry,
         Err(why) => {
             svc.lists.miss(why);
             return None;
         }
     };
-    svc.lists.replayed.push(index);
+    // Publication carries the original entry forward. Rebind its clone on every hit,
+    // including the build immediately after a move.
+    let mut operation = entry.operation.clone();
+    let TypedWork::Draws { pass, .. } = &mut operation.work else {
+        unreachable!("only draw passes are retained")
+    };
+    operation.id.occurrence = u32::try_from(index).unwrap_or(u32::MAX);
+    pass.id = operation.id;
+    svc.lists.replayed.push((previous, index));
     svc.lists.replayed_draws += entry.draws;
     Some(Step::Replay(Box::new(Replayed {
-        operation: entry.operation.clone(),
+        operation,
         draws: entry.draws,
         constants: entry.constants.clone(),
     })))
@@ -290,13 +325,14 @@ fn replay_entry<'a>(
     frame: &OffscreenFrame,
     (index, record): (usize, &Record),
     globals: Globals<'_>,
-) -> Result<&'a ListEntry, ReplayMiss> {
+) -> Result<(usize, &'a ListEntry), ReplayMiss> {
     if svc.lists.mode != ListMode::Replay {
         return Err(ReplayMiss::Disabled);
     }
     let book = svc.list_book.ok_or(ReplayMiss::Missing(None))?;
+    let previous = svc.lists.previous(book, index);
     let entry = book
-        .entry(index)
+        .entry(previous)
         .ok_or(ReplayMiss::Missing(book.publisher))?;
     let env = Env {
         frame,
@@ -312,7 +348,7 @@ fn replay_entry<'a>(
     if !entry.effects.apply(svc) {
         return Err(ReplayMiss::Effects);
     }
-    Ok(entry)
+    Ok((previous, entry))
 }
 
 /// Plans the list `record` holds, and keeps what planning it left when the build keeps lists.
@@ -401,7 +437,9 @@ mod tests {
     fn lists(mode: ListMode, built: usize, replayed_draws: &[usize]) -> ListBuild {
         let mut tally = ListBuild::new(mode, false);
         tally.built = built;
-        tally.replayed.extend(0..replayed_draws.len());
+        tally
+            .replayed
+            .extend((0..replayed_draws.len()).map(|i| (i, i)));
         tally.replayed_draws = replayed_draws.iter().sum();
         tally
     }
@@ -459,7 +497,7 @@ mod replay_metrics_test {
         let counters = Counters::default();
         let measured = Cell::default();
         let mut stale = ListBuild::new(ListMode::Replay, true);
-        stale.replayed.push(0);
+        stale.replayed.push((0, 0));
         stale.miss(ReplayMiss::Effects);
         // A stale attempt is discarded without counting; its capture retry starts a fresh tally.
         let mut retry = ListBuild::new(ListMode::Capture, true);

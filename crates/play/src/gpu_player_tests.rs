@@ -779,6 +779,20 @@ fn a_flush_the_player_submitted_marks_the_offered_screen_as_written() {
         "the flush ran in a submission of the player's own, before any frame the viewer carries"
     );
 
+    let (serial, writer) = screen.flush_writer().expect("the flush wrote this screen");
+    let offered = gpu.game_screen().unwrap();
+    assert_eq!(offered.flush_writer(), Some((serial, writer)));
+
+    gpu.offscreen.borrow_mut().flush(&snapshot, &host).unwrap();
+    let repeated = gpu.game_screen().unwrap();
+    let (next, overwrite) = repeated.flush_writer().expect("second flush");
+    assert_eq!(screen.texture(), repeated.texture());
+    assert!(next > serial);
+    assert_eq!(overwrite.allocation(), writer.allocation());
+    assert_eq!(overwrite.operation_index(), writer.operation_index());
+    assert_eq!(overwrite.operation(), writer.operation());
+    assert_eq!(overwrite.version(), writer.version());
+
     gpu.set_screen(Some([16, 8]));
     let frame = gpu
         .offscreen
@@ -792,6 +806,7 @@ fn a_flush_the_player_submitted_marks_the_offered_screen_as_written() {
         (16, 8)
     );
     assert!(!resized.submitted(), "the flush wrote the old allocation");
+    assert_eq!(resized.flush_writer(), None);
 }
 
 fn reads(set: &[&str], read: &[&str]) -> Report {

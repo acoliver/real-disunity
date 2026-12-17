@@ -26,6 +26,7 @@ struct SceneLocalSurface {
     roughness: f32,
     no_v: f32,
     diffuse_model: u32,
+    metalness: f32,
 }
 
 fn scene_one_local_light(surface: SceneLocalSurface, light: SceneLocalLight, receiver_mask: u32) -> vec3<f32> {
@@ -53,7 +54,12 @@ fn scene_one_local_light(surface: SceneLocalSurface, light: SceneLocalLight, rec
     let vo_h = clamp(dot(surface.view, half_vector), 0.0, 1.0);
     let fresnel = fresnel_schlick(vo_h, surface.f0);
     let diffuse = scene_direct_diffuse(surface.diffuse, fresnel, surface.diffuse_model, vec4<f32>(surface.no_v, no_l, vo_h, surface.roughness));
-    let specular = scene_specular_brdf(vec4<f32>(surface.no_v, no_l, no_h, vo_h), surface.roughness, fresnel);
+    // Standard keeps its Fresnel for the specular lobe; the Godot shadings take Godot's f90.
+    var specular_fresnel = fresnel;
+    if surface.diffuse_model != SCENE_DIFFUSE_STANDARD {
+        specular_fresnel = scene_godot_fresnel(vo_h, surface.f0, surface.metalness);
+    }
+    let specular = scene_specular_brdf(vec4<f32>(surface.no_v, no_l, no_h, vo_h), surface.roughness, specular_fresnel);
     // A future local shadow term multiplies this light's incident radiance here.
     return (diffuse + specular * light.spot_specular.z) * light.radiance_decay.xyz * (attenuation * angular * no_l);
 }
@@ -72,7 +78,7 @@ fn scene_local_radiance_for_material(position: vec3<f32>, normal: vec3<f32>, alb
     let view = to_eye / max(length(to_eye), 1e-8);
     let surface = SceneLocalSurface(position, normal, view, albedo * (1.0 - properties.y),
         scene_material_f0(albedo, properties.y, dielectric_f0), scene_roughness(properties.x),
-        clamp(dot(normal, view), 1e-4, 1.0), diffuse_model);
+        clamp(dot(normal, view), 1e-4, 1.0), diffuse_model, properties.y);
     var radiance = vec3<f32>(0.0);
     for (var word = 0u; word < words; word++) {
         var bits = scene_local_lights.bins[base.x + word] & scene_local_lights.bins[base.y + word] & scene_local_lights.bins[base.z + word];

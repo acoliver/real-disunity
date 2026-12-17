@@ -62,6 +62,15 @@ fn fresnel_schlick(cosine: f32, f0: vec3<f32>) -> vec3<f32> {
     return rd_fresnel_schlick(cosine, f0);
 }
 
+// Godot's direct-light GGX Fresnel (scene_forward_lights_inc.glsl, light_compute):
+// f90 = clamp(dot(f0, vec3(50.0 * 0.33)), metallic, 1.0), F = f0 + (f90 - f0) * (1 - cos)^5.
+// Only the Burley and Lambert shadings use it; 50.0 * 0.33 is 16.5.
+fn scene_godot_fresnel(cosine: f32, f0: vec3<f32>, metalness: f32) -> vec3<f32> {
+    let f90 = clamp(dot(f0, vec3<f32>(16.5)), metalness, 1.0);
+    let t = clamp(1.0 - cosine, 0.0, 1.0);
+    return f0 + (vec3<f32>(f90) - f0) * t * t * t * t * t;
+}
+
 // Prepared E/pi polynomial, shared by all material passes in native Z-up space.
 fn scene_diffuse_environment(normal: vec3<f32>, ground: vec3<f32>, sky: vec3<f32>) -> vec3<f32> {
     if frame.lighting_options.x == 0.0 {
@@ -116,7 +125,12 @@ fn scene_surface_lighting_with_model(world_position: vec3<f32>, normal: vec3<f32
     let view_dot_half = clamp(dot(view, half_vector), 0.0, 1.0);
     let f0 = scene_material_f0(albedo, metalness, dielectric_f0);
     let fresnel = fresnel_schlick(view_dot_half, f0);
-    let specular = scene_specular_brdf(vec4<f32>(normal_dot_view, normal_dot_light, normal_dot_half, view_dot_half), roughness, fresnel);
+    // Standard keeps its Fresnel for the specular lobe; the Godot shadings take Godot's f90.
+    var specular_fresnel = fresnel;
+    if diffuse_model != SCENE_DIFFUSE_STANDARD {
+        specular_fresnel = scene_godot_fresnel(view_dot_half, f0, metalness);
+    }
+    let specular = scene_specular_brdf(vec4<f32>(normal_dot_view, normal_dot_light, normal_dot_half, view_dot_half), roughness, specular_fresnel);
     // Metals have no diffuse lobe; their absorbed light does not re-emerge.
     let diffuse_colour = albedo * (1.0 - metalness);
     let diffuse = scene_direct_diffuse(diffuse_colour, fresnel, diffuse_model, vec4<f32>(normal_dot_view, normal_dot_light, view_dot_half, clamp(roughness_in, 0.0, 1.0)));

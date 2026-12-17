@@ -4,6 +4,7 @@ mod geometry;
 pub use geometry::{DrawGeometry, IndexBinding};
 mod draws;
 pub mod intervals;
+pub mod encode_stats;
 mod layout_limits;
 mod leases;
 pub use draws::CheckedDraw;

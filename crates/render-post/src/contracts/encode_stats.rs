@@ -1,0 +1,67 @@
+//! Counts of the work admission and encoding do, so tests can show what a repeated encode skips.
+//! Without the `test-support` feature, and outside tests, every count compiles away.
+
+/// What one thread has validated and recorded since the counts were last taken.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EncodeStats {
+    /// Operations that went through the full validation of their attachments, buffers and draws.
+    pub operations_validated: usize,
+    /// Draw packets checked against their pass and buffers.
+    pub draws_validated: usize,
+    /// Draws recorded one at a time into a render pass, with their pipeline, groups and streams.
+    pub draws_recorded: usize,
+    /// Render bundles recorded from a draw list.
+    pub bundles_built: usize,
+    /// Render bundles executed in a render pass.
+    pub bundles_executed: usize,
+    /// Render passes begun for typed work.
+    pub passes_begun: usize,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Count {
+    OperationsValidated,
+    DrawsValidated,
+    DrawsRecorded,
+    BundlesBuilt,
+    BundlesExecuted,
+    PassesBegun,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static STATS: std::cell::Cell<EncodeStats> = const { std::cell::Cell::new(EncodeStats {
+        operations_validated: 0,
+        draws_validated: 0,
+        draws_recorded: 0,
+        bundles_built: 0,
+        bundles_executed: 0,
+        passes_begun: 0,
+    }) };
+}
+
+/// Adds `amount` to one count of this thread.
+#[cfg(any(test, feature = "test-support"))]
+pub(super) fn add(count: Count, amount: usize) {
+    let mut stats = STATS.get();
+    let field = match count {
+        Count::OperationsValidated => &mut stats.operations_validated,
+        Count::DrawsValidated => &mut stats.draws_validated,
+        Count::DrawsRecorded => &mut stats.draws_recorded,
+        Count::BundlesBuilt => &mut stats.bundles_built,
+        Count::BundlesExecuted => &mut stats.bundles_executed,
+        Count::PassesBegun => &mut stats.passes_begun,
+    };
+    *field += amount;
+    STATS.set(stats);
+}
+
+#[cfg(not(any(test, feature = "test-support")))]
+#[inline(always)]
+pub(super) fn add(_: Count, _: usize) {}
+
+/// The counts of this thread since the last call, which resets them.
+#[cfg(any(test, feature = "test-support"))]
+pub fn take() -> EncodeStats {
+    STATS.replace(EncodeStats::default())
+}

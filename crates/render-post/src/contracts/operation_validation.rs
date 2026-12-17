@@ -152,6 +152,35 @@ impl ResourceRegistry {
     pub(super) fn validate_operation_accesses(
         &self,
         device: &wgpu::Device,
+    /// Moves the version cells past an operation that `compile_operations` already admitted.
+    /// The views, usages and versions are still checked, so a read of a version the timeline no
+    /// longer holds is refused; hazards, packet coverage and buffer overlap were settled at
+    /// admission and are not walked again.
+    pub(super) fn advance_versions(
+        &self,
+        operation: &TypedOperation,
+        accesses: &Accesses,
+        textures: &mut Versions,
+        buffers: &mut BufferVersions,
+    ) -> Result<(), ContractError> {
+        if let Some(pass) = operation.raster() {
+            self.validate_texture_sequence(pass.accesses().map(Ok), |_| Ok(()), textures)?;
+        } else {
+            self.validate_texture_sequence(
+                accesses
+                    .non_raster_textures(operation)
+                    .iter()
+                    .map(|usage| Ok(TextureAccess::from(usage))),
+                |_| Ok(()),
+                textures,
+            )?;
+        }
+        for usage in accesses.buffers(operation) {
+            buffers.validate(self, usage)?;
+        }
+        Ok(())
+    }
+
         operation: &TypedOperation,
         accesses: &Accesses,
         textures: &mut Versions,
@@ -160,6 +189,7 @@ impl ResourceRegistry {
         if let Some(pass) = operation.raster() {
             if pass.id != operation.id || !operation.textures.is_empty() {
                 return Err(ContractError::Raster(operation.id));
+        super::encode_stats::add(super::encode_stats::Count::OperationsValidated, 1);
             }
             self.validate_pass(device, pass, textures)?;
         } else {
@@ -205,6 +235,7 @@ fn validate_packets(
         for draw in draws {
             draw.validate(registry, pass, buffers)?;
         }
+        super::encode_stats::add(super::encode_stats::Count::DrawsValidated, draws.len());
     }
     if let TypedWork::Fullscreen {
         vertices: Some(vertices),

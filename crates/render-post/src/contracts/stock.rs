@@ -277,16 +277,14 @@ impl Timeline<'_> {
         }
         let accesses = match staging {
             Staging::Packet { packet, .. } => {
-                super::operation_validation::validate_work(device, operation)
-                    .and_then(|()| {
-                        self.registry.validate_operation_accesses(
-                            device,
-                            operation,
-                            &packet.accesses[index],
-                            &mut self.textures,
-                            &mut self.buffers,
-                        )
-                    })
+                // The packet was admitted by `compile_operations`; only the versions advance.
+                self.registry
+                    .advance_versions(
+                        operation,
+                        &packet.accesses[index],
+                        &mut self.textures,
+                        &mut self.buffers,
+                    )
                     .map_err(|source| pass_error(operation.id, source))?;
                 ProgramAccesses::Packet(index)
             }

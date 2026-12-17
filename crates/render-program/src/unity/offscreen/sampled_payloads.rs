@@ -1,6 +1,6 @@
 //! Checked texture bindings and ordered read runs for the active tracker only.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::ops::Range;
 
 use worldrunner_render_post::contracts::{
@@ -60,7 +60,7 @@ struct Payload {
 
 #[derive(Default)]
 pub(super) struct SampledPayloads {
-    keys: HashMap<SampledKey, SampledPayloadId>,
+    keys: FxHashMap<SampledKey, SampledPayloadId>,
     payloads: Vec<Payload>,
     uses: Vec<ResourceUse>,
 }

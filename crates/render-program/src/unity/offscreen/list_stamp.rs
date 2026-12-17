@@ -7,7 +7,8 @@
 //! materials are shared by many lists, so each is copied once for a build and each pair of a copy
 //! and the frame's value is compared once for a build.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::ids::{MaterialId, MeshId, RendererId, ShaderId, TextureId};
@@ -26,7 +27,7 @@ pub(super) struct Env<'a> {
     pub(super) frame: &'a OffscreenFrame,
     pub(super) textures: &'a TextureTable,
     pub(super) meshes: &'a MeshTable,
-    pub(super) programs: &'a HashMap<(ShaderId, usize, u32), Arc<ProgramEntry>>,
+    pub(super) programs: &'a FxHashMap<(ShaderId, usize, u32), Arc<ProgramEntry>>,
     /// How many render state names the shaders read. The names only grow.
     pub(super) state_names: usize,
 }
@@ -34,9 +35,9 @@ pub(super) struct Env<'a> {
 /// The copies a build made of the frame's shared values, and what it found comparing them.
 #[derive(Default)]
 pub(super) struct Interned {
-    globals: HashMap<usize, Arc<GlobalState>>,
-    materials: HashMap<usize, Arc<Material>>,
-    verdicts: HashMap<(usize, usize), bool>,
+    globals: FxHashMap<usize, Arc<GlobalState>>,
+    materials: FxHashMap<usize, Arc<Material>>,
+    verdicts: FxHashMap<(usize, usize), bool>,
 }
 
 fn address<T>(value: &T) -> usize {
@@ -253,7 +254,7 @@ impl ListStamp {
         // Pass, instance and per-draw values are compared in same_list. The external
         // dependencies below are identical for each use of this renderer, slot and override.
         let mut draws = Vec::new();
-        let mut seen = HashSet::new();
+        let mut seen = FxHashSet::default();
         for (first_draw, item) in list.draws.iter().enumerate() {
             if list.draws.len() > 1 && !seen.insert((item.renderer, item.slot, item.material)) {
                 continue;
@@ -441,7 +442,7 @@ mod tests {
         }));
         let textures = TextureTable::default();
         let meshes = MeshTable::default();
-        let programs = HashMap::new();
+        let programs = FxHashMap::default();
         let env = Env {
             frame: &frame,
             textures: &textures,

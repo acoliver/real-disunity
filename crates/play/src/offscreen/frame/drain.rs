@@ -1,6 +1,6 @@
 //! Keys of the invariant parts of a drain. The snapshot and available assets cannot change here.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::sync::Arc;
 
 use worldrunner_render_program::ids::{MaterialId, MeshId};
@@ -44,9 +44,9 @@ pub(super) struct Slots<'a> {
 
 #[derive(Default)]
 pub(super) struct Drain<'a> {
-    meshes: HashMap<MeshSource, Option<MeshId>>,
-    pub(super) slots: HashMap<Slots<'a>, Result<Arc<Vec<MaterialId>>, RendererSkip>>,
-    pub(super) materials: HashMap<(WorldMaterialId, Option<i32>), Result<Binding<'a>, Skip>>,
+    meshes: FxHashMap<MeshSource, Option<MeshId>>,
+    pub(super) slots: FxHashMap<Slots<'a>, Result<Arc<Vec<MaterialId>>, RendererSkip>>,
+    pub(super) materials: FxHashMap<(WorldMaterialId, Option<i32>), Result<Binding<'a>, Skip>>,
 }
 
 impl Mapper<'_> {

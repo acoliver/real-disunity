@@ -1,7 +1,7 @@
 //! Where a frame's constant blocks go: into buffers that each fit the device, with blocks of equal
 //! bytes sharing one slice.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::sync::Arc;
 
 use super::build_metrics::BuildMetrics;
@@ -71,8 +71,8 @@ pub(super) struct ConstantsPlan {
     alignment: usize,
     limits: ConstantsLimits,
     total: u64,
-    shared: HashMap<blake3::Hash, LivePlacement>,
-    identities: HashMap<usize, IdentityMemo>,
+    shared: FxHashMap<blake3::Hash, LivePlacement>,
+    identities: FxHashMap<usize, IdentityMemo>,
     next_serial: u64,
     journal: Vec<Placed>,
     /// The blocks pushed and the ones that took an earlier slice, draws left out later included.
@@ -89,8 +89,8 @@ impl ConstantsPlan {
             alignment: (alignment as usize).max(1),
             limits,
             total: 0,
-            shared: HashMap::new(),
-            identities: HashMap::new(),
+            shared: FxHashMap::default(),
+            identities: FxHashMap::default(),
             next_serial: 0,
             journal: Vec::new(),
             blocks: 0,

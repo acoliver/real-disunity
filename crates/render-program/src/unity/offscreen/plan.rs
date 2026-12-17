@@ -3,8 +3,8 @@
 //! constants buffers, whose sizes depend on every draw of the frame; a [`DrawPlan`] holds the
 //! chunk and offset its constants will have.
 
+use rustc_hash::FxHashMap;
 use std::collections::BTreeSet;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::budget::Reservation;
@@ -173,8 +173,8 @@ pub(super) struct DrawSpec<'a> {
 pub(super) struct Services<'a> {
     pub(super) metrics: Option<&'a BuildMetrics>,
     pub(super) runtime: &'a mut ProgramRuntime,
-    pub(super) shaders: &'a mut HashMap<ShaderId, ProgramShader>,
-    pub(super) programs: &'a mut HashMap<(ShaderId, usize, u32), Arc<ProgramEntry>>,
+    pub(super) shaders: &'a mut FxHashMap<ShaderId, ProgramShader>,
+    pub(super) programs: &'a mut FxHashMap<(ShaderId, usize, u32), Arc<ProgramEntry>>,
     pub(super) samplers: &'a mut SamplerCache,
     /// The program a blit without a material draws with, made on first use.
     pub(super) resample: &'a mut Option<GraphicsProgram>,
@@ -209,7 +209,8 @@ pub(super) struct Services<'a> {
     pub(super) journal: Journal,
 }
 
-pub(super) type GeometryCache = HashMap<u64, Vec<(Arc<GeometryDescription>, Arc<PlannedGeometry>)>>;
+pub(super) type GeometryCache =
+    FxHashMap<u64, Vec<(Arc<GeometryDescription>, Arc<PlannedGeometry>)>>;
 
 impl Services<'_> {
     pub(super) fn keywords(
@@ -551,7 +552,7 @@ fn compile_samplers(variant: &Variant, slots: &[Slot]) -> (Vec<Option<usize>>, V
     let pairs = sampler_pairs(variant);
     let mut names = sampler_names(variant);
     let mut samplers = Vec::new();
-    let mut ordinals = HashMap::new();
+    let mut ordinals = FxHashMap::default();
     for (layout, slot) in slots.iter().enumerate() {
         if let wgpu::BindingType::Sampler(kind) = slot.ty {
             let key = (slot.set, slot.binding);
@@ -573,7 +574,7 @@ fn compile_samplers(variant: &Variant, slots: &[Slot]) -> (Vec<Option<usize>>, V
     (indices, samplers)
 }
 
-fn sampler_names(variant: &Variant) -> HashMap<(u32, u32), String> {
+fn sampler_names(variant: &Variant) -> FxHashMap<(u32, u32), String> {
     [&variant.vertex, &variant.fragment]
         .into_iter()
         .flat_map(|stage| stage.resources().iter())
@@ -587,7 +588,7 @@ fn sampler_names(variant: &Variant) -> HashMap<(u32, u32), String> {
 /// The prepared sampler binding each prepared texture binding is read with: the binding the
 /// preparation split from a combined sampler, or the separate sampler the texture's parameter
 /// names.
-fn sampler_pairs(variant: &Variant) -> HashMap<(u32, u32), u32> {
+fn sampler_pairs(variant: &Variant) -> FxHashMap<(u32, u32), u32> {
     let tables = [&variant.vertex, &variant.fragment].map(|stage| &stage.module().bindings);
     let prepared = |set: u32, unity: u32| {
         tables
@@ -595,7 +596,7 @@ fn sampler_pairs(variant: &Variant) -> HashMap<(u32, u32), u32> {
             .flat_map(|table| table.iter())
             .find(|b| b.set == set && b.unity_binding == unity)
     };
-    let mut pairs: HashMap<(u32, u32), u32> = tables
+    let mut pairs: FxHashMap<(u32, u32), u32> = tables
         .iter()
         .flat_map(|table| table.iter())
         .filter_map(|b| b.sampler_binding.map(|s| ((b.set, b.binding), s)))

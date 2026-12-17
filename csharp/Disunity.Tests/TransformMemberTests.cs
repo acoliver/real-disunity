@@ -22,9 +22,12 @@ internal static class TransformMemberTests
             SiblingOrder();
             PathsAndAncestry();
             HasChanged();
+            RepeatedWorldRotationReads();
+            WorldRotationFollowsEveryAncestor();
         }
         finally { DisunityHost.UnloadWorld(); }
         Console.WriteLine("PASS: Transform axes, Euler angles, space conversion, Translate, Rotate, RotateAround, LookAt, SetParent, sibling order, Find, IsChildOf and hasChanged");
+        Console.WriteLine("PASS: world rotation is reused until the transform or an ancestor changes");
     }
 
     private static void Close(Vector3 expected, Vector3 actual, string what) =>
@@ -261,5 +264,63 @@ internal static class TransformMemberTests
         child.hasChanged = false;
         child.hasChanged = true;
         Ensure(child.hasChanged, "a script can set the flag");
+    }
+
+    // Old World's UI raycaster reads the world rotation of the event camera for every graphic each frame; an unchanged
+    // hierarchy must not multiply the ancestors' rotations again for each read.
+    private static void RepeatedWorldRotationReads()
+    {
+        var (_, _, leaf) = Chain();
+        var first = leaf.rotation;
+        var before = Transform.RotationWalks;
+        for (var i = 0; i < 1000; i++) Ensure(leaf.rotation.Equals(first), "repeated world rotation reads agree");
+        Ensure(Transform.RotationWalks == before, $"1000 unchanged world rotation reads walked {Transform.RotationWalks - before} times");
+    }
+
+    // After each edit, a reused world rotation must equal one worked out from nothing.
+    private static void WorldRotationFollowsEveryAncestor()
+    {
+        var (root, middle, leaf) = Chain();
+        SameRotation(leaf, "initial");
+        leaf.localRotation = Quaternion.Euler(5, 0, 30);
+        SameRotation(leaf, "own rotation");
+        middle.localRotation = Quaternion.Euler(0, 70, 0);
+        SameRotation(leaf, "parent rotation");
+        root.rotation = Quaternion.Euler(15, 15, 15);
+        SameRotation(leaf, "grandparent rotation");
+        root.position = new Vector3(4, 5, 6);
+        middle.localScale = new Vector3(2, 2, 2);
+        SameRotation(leaf, "position and scale");
+        var other = DisunityHost.CreateGameObject().transform;
+        other.rotation = Quaternion.Euler(90, 0, 0);
+        middle.SetParent(other, false);
+        SameRotation(leaf, "reparented ancestor");
+        middle.SetParent(null, true);
+        SameRotation(leaf, "ancestor moved to the root keeping its world pose");
+        leaf.SetParent(root, true);
+        SameRotation(leaf, "leaf reparented keeping its world pose");
+        leaf.rotation = Quaternion.Euler(1, 2, 3);
+        SameRotation(leaf, "world rotation write");
+    }
+
+    private static (Transform Root, Transform Middle, Transform Leaf) Chain()
+    {
+        var root = DisunityHost.CreateGameObject().transform;
+        var middle = DisunityHost.CreateGameObject().transform;
+        var leaf = DisunityHost.CreateGameObject().transform;
+        middle.SetParent(root, false);
+        leaf.SetParent(middle, false);
+        root.localRotation = Quaternion.Euler(10, 20, 30);
+        middle.localRotation = Quaternion.Euler(-40, 5, 0);
+        leaf.localRotation = Quaternion.Euler(0, 0, 12);
+        return (root, middle, leaf);
+    }
+
+    private static void SameRotation(Transform transform, string what)
+    {
+        var reused = transform.rotation;
+        transform.ForgetWorldRotation();
+        var fresh = transform.rotation;
+        Ensure(reused.Equals(fresh), $"{what}: reused {reused} differs from fresh {fresh}");
     }
 }

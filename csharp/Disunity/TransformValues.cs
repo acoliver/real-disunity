@@ -51,8 +51,31 @@ public partial class Transform
             MarkChanged();
         }
     }
+    /// <summary>How many times a world rotation read multiplied the ancestors' rotations; tests use it to see
+    /// repeated reads reuse the answer.</summary>
+    internal static long RotationWalks;
+
+    /// <summary>Drops a reused world rotation so the next read works it out again (a test oracle).</summary>
+    internal void ForgetWorldRotation() => _rotationPose = 0;
+
+    // The world rotation and the world-matrix version it was read under. That version changes whenever this
+    // transform's or any ancestor's values or parent change, so the walk below is repeated only then.
+    private Quaternion _worldRotation;
+    private ulong _rotationPose;
+
     private Quaternion ReadWorldRotation()
     {
+        var pose = WorldPoseVersion;
+        if (pose != 0 && pose == _rotationPose) return _worldRotation;
+        if (WalkWorldRotation() is not { } rotation) return ReadNativeRotation();
+        (_worldRotation, _rotationPose) = (rotation, pose);
+        return rotation;
+    }
+
+    // Null when an ancestor is not tracked by the managed host, in which case the native world answers instead.
+    private Quaternion? WalkWorldRotation()
+    {
+        RotationWalks++;
         var result = Quaternion.identity;
         for (Transform current = this; ;)
         {
@@ -60,7 +83,7 @@ public partial class Transform
             result = new Quaternion(local.qx, local.qy, local.qz, local.qw) * result;
             var parentHandle = DisunityHost.ParentHandle(current.gameObject);
             if (parentHandle == 0) return result.normalized;
-            if (DisunityHost.TrackedObject(parentHandle) is not { } owner) return ReadNativeRotation();
+            if (DisunityHost.TrackedObject(parentHandle) is not { } owner) return null;
             current = owner.transform;
         }
     }

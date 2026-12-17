@@ -1,0 +1,268 @@
+//! A draw list that is encoded again unchanged is recorded once into render bundles and replayed.
+//!
+//! A bundle holds pipelines, bind groups with their dynamic offsets, vertex and index streams and
+//! draws. Viewport, scissor and stencil reference are pass state a bundle cannot set, so a list
+//! splits into runs where one of them changes, and the pass sets them before each run. Viewport
+//! and scissor persist across `execute_bundles`, as they persist across draws.
+//!
+//! wgpu applies the pass's stencil reference to a pipeline only when the pipeline is set in the
+//! pass, never when a bundle sets it. A draw whose pipeline reads or writes the reference is
+//! therefore not recorded into a bundle: it is recorded one by one between the runs.
+use std::ops::Range;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
+
+use super::encode_stats::{self, Count};
+use super::raster::DrawsLivePass;
+use super::{CheckedDraw, RasterPass};
+
+/// The attachments a bundle can be executed against.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct BundleTarget {
+    pub colors: Vec<Option<wgpu::TextureFormat>>,
+    pub depth: Option<wgpu::RenderBundleDepthStencil>,
+    pub samples: u32,
+}
+
+/// Pass state a run sets before it executes; `None` keeps what the pass holds.
+struct Run {
+    draws: Range<usize>,
+    changes: Changes,
+    bundle: wgpu::RenderBundle,
+}
+
+enum Segment {
+    Bundle(Run),
+    /// Draws recorded one by one, which set their own pass state.
+    Direct(Range<usize>),
+}
+
+struct Recorded {
+    target: BundleTarget,
+    draws: Vec<CheckedDraw>,
+    segments: Vec<Segment>,
+}
+
+#[derive(Default)]
+struct State {
+    encoded: AtomicBool,
+    recorded: OnceLock<Recorded>,
+}
+
+/// Shared by every clone of an operation, so a list replayed from the same entry keeps its
+/// bundles. A list authored again each update starts with an empty recording and is encoded
+/// once, so it never pays for a bundle.
+#[derive(Clone, Default)]
+pub struct DrawRecording(Arc<State>);
+
+impl std::fmt::Debug for DrawRecording {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DrawRecording")
+            .field("recorded", &self.0.recorded.get().is_some())
+            .finish()
+    }
+}
+
+/// The bundles to execute for one encode.
+pub(super) struct Replay<'a>(&'a Recorded);
+
+impl DrawRecording {
+    /// The bundles that stand for `draws` when they were encoded before, recorded now if this is
+    /// the second encode. `None` means the draws are recorded one by one: this is the first
+    /// encode, the draws are not the ones recorded, or there are none.
+    pub(super) fn replay(
+        &self,
+        device: &wgpu::Device,
+        pass: &RasterPass,
+        draws: &[CheckedDraw],
+    ) -> Option<Replay<'_>> {
+        let first = !self.0.encoded.swap(true, Ordering::Relaxed);
+        if draws.is_empty() {
+            return None;
+        }
+        let target = BundleTarget::of(pass, draws);
+        let recorded = match self.0.recorded.get() {
+            Some(recorded) => recorded,
+            None if first => return None,
+            None => self
+                .0
+                .recorded
+                .get_or_init(|| Recorded::build(device, target.clone(), draws)),
+        };
+        recorded.matches(&target, draws).then_some(Replay(recorded))
+    }
+}
+
+impl Replay<'_> {
+    /// Issues every draw of the list in order. `issued` runs after each draw is issued; a
+    /// bundled draw is also reported to the test-support trace here, as a draw recorded one by
+    /// one reports itself.
+    pub(super) fn execute(
+        &self,
+        render: &mut DrawsLivePass<'_, '_, '_>,
+        mut issued: impl FnMut(&CheckedDraw, &mut DrawsLivePass<'_, '_, '_>),
+    ) {
+        for segment in &self.0.segments {
+            match segment {
+                Segment::Direct(range) => {
+                    for draw in &self.0.draws[range.clone()] {
+                        draw.encode_witnessed(render);
+                        issued(draw, render);
+                    }
+                }
+                Segment::Bundle(run) => {
+                    run.changes.set(render.pass_mut());
+                    encode_stats::add(Count::BundlesExecuted, 1);
+                    render.pass_mut().execute_bundles([&run.bundle]);
+                    for draw in &self.0.draws[run.draws.clone()] {
+                        #[cfg(feature = "test-support")]
+                        draw.observe_witnessed(render);
+                        issued(draw, render);
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl BundleTarget {
+    fn of(pass: &RasterPass, draws: &[CheckedDraw]) -> Self {
+        Self {
+            colors: pass
+                .colors
+                .iter()
+                .map(|color| color.as_ref().map(|color| color.view.format()))
+                .collect(),
+            depth: pass
+                .depth
+                .as_ref()
+                .map(super::raster::DepthAttachment::bundle_state),
+            samples: draws[0].samples(),
+        }
+    }
+}
+
+impl Recorded {
+    fn build(device: &wgpu::Device, target: BundleTarget, draws: &[CheckedDraw]) -> Self {
+        let mut segments = Vec::new();
+        let mut current = Changes::default();
+        // The open segment: where it starts, whether it is a bundle, and what it sets first.
+        let mut start = 0;
+        let mut bundled = false;
+        let mut first = Changes::default();
+        for (index, draw) in draws.iter().enumerate() {
+            let direct = draw.needs_stencil_reference();
+            let change = current.changed_by(draw);
+            let splits =
+                index > start && (bundled == direct || (bundled && change != Changes::default()));
+            if splits {
+                segments.push(close(device, &target, draws, start..index, bundled, first));
+                start = index;
+            }
+            if index == start {
+                bundled = !direct;
+                first = change;
+            }
+            current.merge(change);
+        }
+        segments.push(close(
+            device,
+            &target,
+            draws,
+            start..draws.len(),
+            bundled,
+            first,
+        ));
+        Self {
+            target,
+            draws: draws.to_vec(),
+            segments,
+        }
+    }
+
+    fn matches(&self, target: &BundleTarget, draws: &[CheckedDraw]) -> bool {
+        self.target == *target
+            && self.draws.len() == draws.len()
+            && self.draws.iter().zip(draws).all(|(a, b)| a.same_packet(b))
+    }
+}
+
+fn close(
+    device: &wgpu::Device,
+    target: &BundleTarget,
+    draws: &[CheckedDraw],
+    range: Range<usize>,
+    bundled: bool,
+    changes: Changes,
+) -> Segment {
+    if bundled {
+        Segment::Bundle(record(device, target, draws, range, changes))
+    } else {
+        Segment::Direct(range)
+    }
+}
+
+/// What a draw sets in the pass, as a difference from what the pass holds.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Changes {
+    stencil_reference: Option<u32>,
+    viewport: Option<[f32; 4]>,
+    scissor: Option<[u32; 4]>,
+}
+
+impl Changes {
+    fn changed_by(&self, draw: &CheckedDraw) -> Self {
+        let (stencil_reference, viewport, scissor) = draw.pass_state();
+        Self {
+            stencil_reference: stencil_reference
+                .filter(|value| self.stencil_reference != Some(*value)),
+            viewport: viewport.filter(|value| self.viewport != Some(*value)),
+            scissor: scissor.filter(|value| self.scissor != Some(*value)),
+        }
+    }
+
+    fn set(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if let Some(reference) = self.stencil_reference {
+            pass.set_stencil_reference(reference);
+        }
+        if let Some([x, y, width, height]) = self.viewport {
+            pass.set_viewport(x, y, width, height, 0.0, 1.0);
+        }
+        if let Some([x, y, width, height]) = self.scissor {
+            pass.set_scissor_rect(x, y, width, height);
+        }
+    }
+
+    fn merge(&mut self, change: Self) {
+        self.stencil_reference = change.stencil_reference.or(self.stencil_reference);
+        self.viewport = change.viewport.or(self.viewport);
+        self.scissor = change.scissor.or(self.scissor);
+    }
+}
+
+fn record(
+    device: &wgpu::Device,
+    target: &BundleTarget,
+    draws: &[CheckedDraw],
+    range: Range<usize>,
+    changes: Changes,
+) -> Run {
+    let mut encoder = device.create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor {
+        label: Some("replayed draws"),
+        color_formats: &target.colors,
+        depth_stencil: target.depth,
+        sample_count: target.samples,
+        multiview: None,
+    });
+    for draw in &draws[range.clone()] {
+        draw.encode_bundle(&mut encoder);
+    }
+    encode_stats::add(Count::BundlesBuilt, 1);
+    Run {
+        draws: range,
+        changes,
+        bundle: encoder.finish(&wgpu::RenderBundleDescriptor {
+            label: Some("replayed draws"),
+        }),
+    }
+}

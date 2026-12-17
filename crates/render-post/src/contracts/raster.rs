@@ -91,6 +91,25 @@ pub struct DepthAttachment {
     pub read_only: bool,
 }
 
+impl DepthAttachment {
+    /// What a bundle recorded for this attachment must declare to run in its pass.
+    pub(super) fn bundle_state(&self) -> wgpu::RenderBundleDepthStencil {
+        let texture = self.view.view.texture();
+        wgpu::RenderBundleDepthStencil {
+            format: self.view.format(),
+            depth_read_only: self.read_only,
+            stencil_read_only: stencil_operations(
+                texture.format(),
+                self.view.range().aspect,
+                self.read_only,
+                self.load,
+                self.store,
+            )
+            .is_none(),
+        }
+    }
+}
+
 /// Indexed MRT attachments and a caller-authored position, independent of enum order.
 #[derive(Clone, Debug)]
 pub struct RasterPass {
@@ -158,6 +177,7 @@ impl RasterPass {
             ..Default::default()
         };
         let opened = DrawsOpenedRaster::new(self, &descriptor);
+        super::encode_stats::add(super::encode_stats::Count::PassesBegun, 1);
         let mut pass = encoder.begin_render_pass(&descriptor);
         for (index, bindings) in self.bindings.iter().enumerate() {
             pass.set_bind_group(

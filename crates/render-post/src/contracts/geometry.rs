@@ -148,6 +148,27 @@ impl DrawGeometry {
         }
         Ok(())
     }
+    pub(super) fn encode_bundle<'a>(&'a self, bundle: &mut wgpu::RenderBundleEncoder<'a>) {
+        for (slot, view) in self.vertex_buffers.iter().enumerate() {
+            bundle.set_vertex_buffer(
+                u32::try_from(slot).expect("checked vertex slot"),
+                view.buffer.slice(view.range.clone()),
+            );
+        }
+        if let Some(index) = &self.index {
+            bundle.set_index_buffer(
+                index.view.buffer.slice(index.view.range.clone()),
+                index.format,
+            );
+            bundle.draw_indexed(
+                self.elements.clone(),
+                self.base_vertex,
+                self.instances.clone(),
+            );
+        } else {
+            bundle.draw(self.elements.clone(), self.instances.clone());
+        }
+    }
     pub(super) fn encode(&self, pass: &mut wgpu::RenderPass<'_>) {
         for (slot, view) in self.vertex_buffers.iter().enumerate() {
             pass.set_vertex_buffer(

@@ -2,11 +2,13 @@
 mod fullscreen;
 mod geometry;
 pub use geometry::{DrawGeometry, IndexBinding};
+mod draw_bundles;
 mod draws;
-pub mod intervals;
 pub mod encode_stats;
+pub mod intervals;
 mod layout_limits;
 mod leases;
+pub use draw_bundles::DrawRecording;
 pub use draws::CheckedDraw;
 mod capture;
 pub use capture::CompiledCapture;

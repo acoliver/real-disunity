@@ -1,6 +1,9 @@
 #[cfg(test)]
 #[path = "operation_cost_tests.rs"]
 mod operation_cost_tests;
+#[cfg(test)]
+#[path = "operation_encode_cost_tests.rs"]
+mod operation_encode_cost_tests;
 
 use super::{
     AccessMode, BufferUse, BufferUseKind, CompiledOperations, ContractError, RasterPass,
@@ -149,9 +152,6 @@ impl ResourceRegistry {
         Ok(accesses)
     }
 
-    pub(super) fn validate_operation_accesses(
-        &self,
-        device: &wgpu::Device,
     /// Moves the version cells past an operation that `compile_operations` already admitted.
     /// The views, usages and versions are still checked, so a read of a version the timeline no
     /// longer holds is refused; hazards, packet coverage and buffer overlap were settled at
@@ -181,15 +181,18 @@ impl ResourceRegistry {
         Ok(())
     }
 
+    pub(super) fn validate_operation_accesses(
+        &self,
+        device: &wgpu::Device,
         operation: &TypedOperation,
         accesses: &Accesses,
         textures: &mut Versions,
         buffers: &mut BufferVersions,
     ) -> Result<(), ContractError> {
+        super::encode_stats::add(super::encode_stats::Count::OperationsValidated, 1);
         if let Some(pass) = operation.raster() {
             if pass.id != operation.id || !operation.textures.is_empty() {
                 return Err(ContractError::Raster(operation.id));
-        super::encode_stats::add(super::encode_stats::Count::OperationsValidated, 1);
             }
             self.validate_pass(device, pass, textures)?;
         } else {
@@ -232,10 +235,10 @@ fn validate_packets(
         if !pass.bindings.is_empty() {
             return Err(ContractError::Pipeline);
         }
+        super::encode_stats::add(super::encode_stats::Count::DrawsValidated, draws.len());
         for draw in draws {
             draw.validate(registry, pass, buffers)?;
         }
-        super::encode_stats::add(super::encode_stats::Count::DrawsValidated, draws.len());
     }
     if let TypedWork::Fullscreen {
         vertices: Some(vertices),

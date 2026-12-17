@@ -300,7 +300,51 @@ impl CheckedDraw {
         super::operations::record_draw(self, Some(pass.provenance()));
     }
 
+    /// Whether the pipeline reads or writes the stencil reference.
+    pub(super) fn needs_stencil_reference(&self) -> bool {
+        self.data
+            .depth
+            .as_ref()
+            .is_some_and(|depth| depth.stencil.is_enabled() && depth.stencil.needs_ref_value())
+    }
+
+    pub(super) fn samples(&self) -> u32 {
+        self.data.samples
+    }
+
+    /// The stencil reference, viewport and scissor this draw sets before it draws.
+    pub(super) fn pass_state(&self) -> (Option<u32>, Option<[f32; 4]>, Option<[u32; 4]>) {
+        (self.stencil_reference, self.viewport, self.scissor)
+    }
+
+    /// Whether `other` is the same packet: the same pipeline, groups and geometry, and the same
+    /// pass state.
+    pub(super) fn same_packet(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.data, &other.data) && self.pass_state() == other.pass_state()
+    }
+
+    /// Records what `encode_commands` records except the pass state, which a bundle cannot set.
+    pub(super) fn encode_bundle<'a>(&'a self, bundle: &mut wgpu::RenderBundleEncoder<'a>) {
+        bundle.set_pipeline(&self.data.pipeline);
+        for (index, binding) in self.data.bindings.iter().enumerate() {
+            bundle.set_bind_group(
+                u32::try_from(index).expect("bounded binding count"),
+                binding.group(),
+                binding.dynamic_offsets(),
+            );
+        }
+        self.data.geometry.encode_bundle(bundle);
+    }
+
+    /// Reports the draw to the test-support trace without recording it, as `encode_witnessed`
+    /// does for a draw recorded one by one.
+    #[cfg(feature = "test-support")]
+    pub(super) fn observe_witnessed(&self, pass: &mut super::raster::DrawsLivePass<'_, '_, '_>) {
+        super::operations::record_draw(self, Some(pass.reborrow().provenance()));
+    }
+
     pub(super) fn encode_commands(&self, pass: &mut wgpu::RenderPass<'_>) {
+        super::encode_stats::add(super::encode_stats::Count::DrawsRecorded, 1);
         pass.set_pipeline(&self.data.pipeline);
         if let Some(reference) = self.stencil_reference {
             pass.set_stencil_reference(reference);

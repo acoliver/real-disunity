@@ -248,6 +248,8 @@ pub struct TypedOperation {
     pub textures: Vec<ResourceUse>,
     pub buffers: Vec<BufferUse>,
     pub work: TypedWork,
+    /// Bundles of the draw list, shared by clones. Draw work only.
+    pub recording: super::DrawRecording,
 }
 impl TypedOperation {
     pub fn new(id: RasterId, work: TypedWork) -> Self {
@@ -256,6 +258,7 @@ impl TypedOperation {
             textures: Vec::new(),
             buffers: Vec::new(),
             work,
+            recording: super::DrawRecording::default(),
         }
     }
     pub(crate) fn raster(&self) -> Option<&RasterPass> {
@@ -471,6 +474,7 @@ impl CompiledOperations {
             operation.encode(
                 encoder,
                 OperationEncoding {
+                    device: &self.device,
                     staging: upload,
                     stamp: stamp.as_ref(),
                     label: &labels[index],
@@ -512,6 +516,7 @@ impl CompiledOperations {
     }
 }
 struct OperationEncoding<'a> {
+    device: &'a wgpu::Device,
     staging: Option<&'a wgpu::Buffer>,
     stamp: Option<&'a crate::timing::Stamp>,
     label: &'a str,
@@ -523,6 +528,7 @@ impl TypedOperation {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         OperationEncoding {
+            device,
             staging,
             stamp,
             label,
@@ -533,11 +539,18 @@ impl TypedOperation {
         let _ = context;
         match &self.work {
             TypedWork::Draws { pass, draws } => {
-                pass.encode_named(encoder, stamp, label, |render| {
-                    for draw in draws {
-                        draw.encode_witnessed(render);
+                let replay = self.recording.replay(device, pass, draws);
+                pass.encode_named(encoder, stamp, label, |render| match &replay {
+                    Some(replay) => replay.execute(render, |_draw, _render| {
                         #[cfg(feature = "test-support")]
                         crate::entry_observation::draw(pass, context);
+                    }),
+                    None => {
+                        for draw in draws {
+                            draw.encode_witnessed(render);
+                            #[cfg(feature = "test-support")]
+                            crate::entry_observation::draw(pass, context);
+                        }
                     }
                 });
             }

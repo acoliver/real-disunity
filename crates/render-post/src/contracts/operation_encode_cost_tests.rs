@@ -1,0 +1,162 @@
+//! What encoding a compiled draw operation costs when the same list is encoded again. A noop
+//! device is enough: the counts show which commands the encode recorded, not what they drew.
+use super::*;
+use crate::contracts::encode_stats::{self, EncodeStats};
+use crate::contracts::{BufferView, CheckedDraw};
+use crate::operations_draw_test_support::{Rig, geometry, quad, reads};
+
+fn noop_rig() -> (Rig, BufferView) {
+    let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let mut rig = Rig::with_device(device, queue);
+    let vertex = rig.vertices(&quad([-1.0, 1.0]));
+    (rig, vertex)
+}
+
+fn plain(rig: &Rig, vertex: &BufferView) -> CheckedDraw {
+    rig.draw("fs_plain", Vec::new(), geometry(vertex.clone()))
+        .unwrap()
+}
+
+fn list(rig: &Rig, vertex: &BufferView, draws: Vec<CheckedDraw>) -> TypedOperation {
+    let pass = rig.pass("encode cost");
+    let mut operation = TypedOperation::new(pass.id, TypedWork::Draws { pass, draws });
+    operation.buffers = reads(&[], &[vertex]);
+    operation
+}
+
+/// Admits and encodes `operation` once and returns what the encode alone did.
+fn encode(rig: &Rig, operation: &TypedOperation) -> EncodeStats {
+    let compiled = rig
+        .registry
+        .compile_operations(&rig.device, vec![operation.clone()])
+        .unwrap();
+    let mut encoder = rig
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    encode_stats::take();
+    compiled
+        .encode(&rig.registry, &mut encoder, None, |_, _| {})
+        .unwrap();
+    let stats = encode_stats::take();
+    rig.queue.submit([encoder.finish()]);
+    stats
+}
+
+#[test]
+fn encoding_an_unchanged_list_again_replays_a_bundle_and_records_no_draws() {
+    let (rig, vertex) = noop_rig();
+    let draws = (0..4).map(|_| plain(&rig, &vertex)).collect();
+    let operation = list(&rig, &vertex, draws);
+
+    let first = encode(&rig, &operation);
+    assert_eq!(
+        first,
+        EncodeStats {
+            draws_recorded: 4,
+            passes_begun: 1,
+            ..EncodeStats::default()
+        },
+        "the first encode of a list records its draws one by one"
+    );
+
+    let second = encode(&rig, &operation);
+    assert_eq!(
+        second,
+        EncodeStats {
+            bundles_built: 1,
+            bundles_executed: 1,
+            passes_begun: 1,
+            ..EncodeStats::default()
+        },
+        "the second encode of the same list builds its bundle and records no draw"
+    );
+
+    let third = encode(&rig, &operation);
+    assert_eq!(
+        third,
+        EncodeStats {
+            bundles_executed: 1,
+            passes_begun: 1,
+            ..EncodeStats::default()
+        },
+        "later encodes reuse the bundle"
+    );
+}
+
+#[test]
+fn a_list_authored_again_each_update_never_builds_a_bundle() {
+    let (rig, vertex) = noop_rig();
+    let mut total = EncodeStats::default();
+    for _ in 0..3 {
+        let draws = (0..4).map(|_| plain(&rig, &vertex)).collect();
+        let stats = encode(&rig, &list(&rig, &vertex, draws));
+        total.bundles_built += stats.bundles_built;
+        total.bundles_executed += stats.bundles_executed;
+        total.draws_recorded += stats.draws_recorded;
+    }
+    assert_eq!(
+        total,
+        EncodeStats {
+            draws_recorded: 12,
+            ..EncodeStats::default()
+        }
+    );
+}
+
+#[test]
+fn runs_split_where_stencil_reference_viewport_or_scissor_change() {
+    let (rig, vertex) = noop_rig();
+    let base = plain(&rig, &vertex);
+    let scissor = base.clone().with_scissor([0, 0, 2, 4]);
+    let viewport = base.clone().with_viewport([0.0, 0.0, 2.0, 4.0]);
+    let stencil = base.clone().with_stencil_reference(1);
+    // Runs: the first two draws, the scissor and the draw that inherits it, the viewport, and the
+    // stencil reference with the draw that repeats it.
+    let draws = vec![
+        base.clone(),
+        base.clone(),
+        scissor.clone(),
+        scissor,
+        viewport,
+        stencil.clone(),
+        stencil,
+    ];
+    let operation = list(&rig, &vertex, draws);
+    assert_eq!(encode(&rig, &operation).bundles_built, 0);
+
+    let second = encode(&rig, &operation);
+    assert_eq!(second.bundles_built, 4, "changes plus one");
+    assert_eq!(second.bundles_executed, 4);
+    assert_eq!(second.draws_recorded, 0);
+}
+
+#[test]
+fn a_recorded_bundle_is_not_replayed_for_draws_that_changed() {
+    let (rig, vertex) = noop_rig();
+    let operation = list(
+        &rig,
+        &vertex,
+        vec![plain(&rig, &vertex), plain(&rig, &vertex)],
+    );
+    encode(&rig, &operation);
+    assert_eq!(encode(&rig, &operation).bundles_built, 1);
+
+    // A clone shares the recording, so editing its draws must not replay the old bundle.
+    let mut edited = operation.clone();
+    let TypedWork::Draws { draws, .. } = &mut edited.work else {
+        unreachable!();
+    };
+    draws.push(plain(&rig, &vertex));
+    let stats = encode(&rig, &edited);
+    assert_eq!(stats.bundles_executed, 0);
+    assert_eq!(stats.draws_recorded, 3);
+
+    let mut restyled = operation.clone();
+    let TypedWork::Draws { draws, .. } = &mut restyled.work else {
+        unreachable!();
+    };
+    draws[1] = draws[1].clone().with_scissor([0, 0, 1, 1]);
+    let stats = encode(&rig, &restyled);
+    assert_eq!(stats.bundles_executed, 0);
+    assert_eq!(stats.draws_recorded, 2);
+}

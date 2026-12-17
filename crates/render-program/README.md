@@ -701,7 +701,9 @@ Separately allocated lists compare the ordered draws and their property values b
 When replay is stale, only the successful retry contributes to these list counters.
 Diagnostic `check` and `check_measured` calls leave all three totals unchanged.
 
-A replay lookup uses the record index in the last build that published retained lists for this arena.
+When consecutive ordinary builds in an arena have the same number of draw lists, replay compares them in draw order.
+An intervening globals record can move a list without changing its inputs. The operation and draw pass both use the current record index.
+If the list counts differ or either build is synchronous, lookup uses the record index instead.
 A successful synchronous segment can replace the entries left by an ordinary frame, even when the segment keeps no lists.
 A missing entry alone does not establish that the previous build discarded a reusable list.
 If the slot exists, the first input mismatch ends the comparison. Only a matching stamp reaches the check that applies the retained effects.

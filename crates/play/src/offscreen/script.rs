@@ -49,17 +49,29 @@ use view_cache::ViewCache;
 /// allocation's description. An id is the name id and the number of allocations of that name before
 /// it in the frame, so a name allocated again gets another texture.
 #[derive(Default)]
+pub(super) struct TemporaryIds {
+    allocations: BTreeMap<i32, u32>,
+}
+
+impl TemporaryIds {
+    pub(super) fn allocate(&mut self, name_id: i32) -> TextureId {
+        let count = self.allocations.entry(name_id).or_default();
+        let id = ids::temporary(name_id, *count);
+        *count += 1;
+        id
+    }
+}
+
+#[derive(Default)]
 pub(super) struct Temporaries {
     live: BTreeMap<i32, TextureId>,
-    allocations: BTreeMap<i32, u32>,
+    ids: TemporaryIds,
     pub(super) described: BTreeMap<TextureId, WorldRenderTexture>,
 }
 
 impl Temporaries {
     fn allocate(&mut self, name_id: i32, desc: WorldRenderTexture) -> TextureId {
-        let count = self.allocations.entry(name_id).or_default();
-        let id = ids::temporary(name_id, *count);
-        *count += 1;
+        let id = self.ids.allocate(name_id);
         self.live.insert(name_id, id);
         self.described.insert(id, desc);
         id
@@ -77,13 +89,13 @@ impl Temporaries {
 /// The temporary render textures that `work` allocates, which the host keeps for the frame.
 #[must_use]
 pub fn temporary_ids(work: &[OffscreenWork]) -> BTreeSet<TextureId> {
-    let mut temporaries = Temporaries::default();
-    for command in work {
-        if let OffscreenWork::AllocateTemporary { name_id, desc } = command {
-            temporaries.allocate(*name_id, *desc);
-        }
-    }
-    temporaries.described.into_keys().collect()
+    let mut ids = TemporaryIds::default();
+    work.iter()
+        .filter_map(|command| match command {
+            OffscreenWork::AllocateTemporary { name_id, .. } => Some(ids.allocate(*name_id)),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The `GraphicsFormat` of the screen's colour: four 8-bit channels stored sRGB.

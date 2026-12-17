@@ -83,6 +83,7 @@ mod record_sets;
 mod records;
 mod render_textures;
 mod report;
+mod residency;
 mod screen;
 mod script;
 mod shaders;

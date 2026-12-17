@@ -18,7 +18,7 @@ use crate::offscreen::properties::{
     TextureNotes, Textures, Undeclared, bind_buffers, fallback_layer, layer_with_defaults,
     split_below_globals,
 };
-use crate::offscreen::stand_ins::StandInReason;
+use crate::offscreen::residency::{TextureLookup, TextureStatus};
 use crate::offscreen::supplied::host_filled;
 
 #[derive(Default)]
@@ -56,12 +56,7 @@ pub(super) struct Mapped {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum TextureRevision {
     Render(RenderTextureId, Option<u64>),
-    Stored {
-        id: u64,
-        revisions: Option<(u64, u64)>,
-        usable: bool,
-        refusal: Option<StandInReason>,
-    },
+    Stored(u64, TextureStatus),
     Other,
 }
 
@@ -69,7 +64,7 @@ impl TextureRevision {
     pub(super) fn of(
         texture: &TextureRef,
         snapshot: &GraphicsSnapshot,
-        available: &Available,
+        stored: TextureLookup<'_>,
     ) -> Self {
         match *texture {
             TextureRef::Render(id) => Self::Render(
@@ -79,12 +74,7 @@ impl TextureRevision {
                     .get(&id)
                     .map(|texture| texture.generation),
             ),
-            TextureRef::Asset(id) => Self::Stored {
-                id,
-                revisions: available.texture_revisions.get(&id).copied(),
-                usable: available.textures.contains(&id),
-                refusal: available.refused_textures.get(&id).copied(),
-            },
+            TextureRef::Asset(id) => Self::Stored(id, stored.status(id)),
             _ => Self::Other,
         }
     }
@@ -94,6 +84,7 @@ struct Source<'a> {
     material: &'a WorldMaterial,
     info: &'a ShaderInfo,
     available: &'a Available,
+    stored: TextureLookup<'a>,
     snapshot: &'a GraphicsSnapshot,
 }
 
@@ -111,7 +102,7 @@ impl Source<'_> {
             .properties
             .textures
             .iter()
-            .map(|(_, slot)| TextureRevision::of(&slot.texture, self.snapshot, self.available))
+            .map(|(_, slot)| TextureRevision::of(&slot.texture, self.snapshot, self.stored))
     }
 
     fn buffers(&self) -> impl Iterator<Item = Option<BufferHandle>> + '_ {
@@ -261,6 +252,7 @@ impl<'a> Mapper<'a> {
             material,
             info,
             available: self.available,
+            stored: self.textures.stored,
             snapshot: self.snapshot,
         };
         let binding = Binding {

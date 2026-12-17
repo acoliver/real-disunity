@@ -235,12 +235,25 @@ public sealed class GameObject : Object, IDisposable
     public void GetComponents<T>(List<T> results) => ComponentQueries.Fill(this, typeof(T), results);
 
     public Component? GetComponentInChildren(Type type) => GetComponentInChildren(type, false);
-    public Component? GetComponentInChildren(Type type, bool includeInactive) => ComponentQueries.InChildren(this, type, includeInactive).FirstOrDefault();
+    public Component? GetComponentInChildren(Type type, bool includeInactive) => FirstFound(type, includeInactive, children: true);
     public T? GetComponentInChildren<T>() => GetComponentInChildren<T>(false);
     public T? GetComponentInChildren<T>(bool includeInactive) => (T?)(object?)GetComponentInChildren(typeof(T), includeInactive);
 
     public Component? GetComponentInParent(Type type) => GetComponentInParent(type, false);
-    public Component? GetComponentInParent(Type type, bool includeInactive) => ComponentQueries.InParents(this, type, includeInactive).FirstOrDefault();
+    public Component? GetComponentInParent(Type type, bool includeInactive) => FirstFound(type, includeInactive, children: false);
+
+    // One reused list per thread for the single-result searches; nothing the walks call runs game code.
+    [ThreadStatic] private static List<Component>? _firstFound;
+
+    private Component? FirstFound(Type type, bool includeInactive, bool children)
+    {
+        var found = _firstFound ??= new List<Component>(1);
+        if (children) ComponentQueries.FillInChildren(this, type, includeInactive, found, firstOnly: true);
+        else ComponentQueries.FillInParents(this, type, includeInactive, found, firstOnly: true);
+        var first = found.Count > 0 ? found[0] : null;
+        found.Clear();
+        return first;
+    }
     public T? GetComponentInParent<T>() => GetComponentInParent<T>(false);
     public T? GetComponentInParent<T>(bool includeInactive) => (T?)(object?)GetComponentInParent(typeof(T), includeInactive);
 
@@ -250,14 +263,14 @@ public sealed class GameObject : Object, IDisposable
     public T[] GetComponentsInChildren<T>(bool includeInactive) => ComponentQueries.InChildren(this, typeof(T), includeInactive).Cast<T>().ToArray();
     public void GetComponentsInChildren<T>(List<T> results) => GetComponentsInChildren(false, results);
     public void GetComponentsInChildren<T>(bool includeInactive, List<T> results) =>
-        ComponentQueries.Fill(results, ComponentQueries.InChildren(this, typeof(T), includeInactive));
+        ComponentQueries.FillInChildren(this, typeof(T), includeInactive, results, firstOnly: false);
 
     public Component[] GetComponentsInParent(Type type) => GetComponentsInParent(type, false);
     public Component[] GetComponentsInParent(Type type, bool includeInactive) => ComponentQueries.InParents(this, type, includeInactive).ToArray();
     public T[] GetComponentsInParent<T>() => GetComponentsInParent<T>(false);
     public T[] GetComponentsInParent<T>(bool includeInactive) => ComponentQueries.InParents(this, typeof(T), includeInactive).Cast<T>().ToArray();
     public void GetComponentsInParent<T>(bool includeInactive, List<T> results) =>
-        ComponentQueries.Fill(results, ComponentQueries.InParents(this, typeof(T), includeInactive));
+        ComponentQueries.FillInParents(this, typeof(T), includeInactive, results, firstOnly: false);
 
 
     private const BindingFlags AnyInstance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;

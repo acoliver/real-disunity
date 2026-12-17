@@ -372,6 +372,40 @@ impl CompiledOperations {
         )
     }
 
+    /// Returns the index, ID and checked view of the final write to this texture cell.
+    /// A final discard leaves no contents, even if an earlier operation stored a value.
+    #[must_use]
+    pub fn last_texture_writer(
+        &self,
+        texture: &wgpu::Texture,
+        mip: u32,
+        layer: u32,
+    ) -> Option<(usize, RasterId, &super::CheckedView)> {
+        for (index, (operation, accesses)) in self
+            .operations
+            .iter()
+            .zip(self.accesses.iter())
+            .enumerate()
+            .rev()
+        {
+            let mut last = None;
+            for usage in accesses.textures(operation) {
+                let range = usage.view.range();
+                if usage.access != super::AccessMode::Read
+                    && usage.view.view().texture() == texture
+                    && range.mips.contains(&mip)
+                    && range.layers.contains(&layer)
+                {
+                    last = Some(usage);
+                }
+            }
+            if let Some(usage) = last {
+                return usage.store.then_some((index, operation.id, usage.view));
+            }
+        }
+        None
+    }
+
     /// Whether only the named operation writes this buffer, including writes via an alias.
     pub fn has_exclusive_buffer_writer(&self, writer: RasterId, buffer: &BufferView) -> bool {
         let mut found = false;

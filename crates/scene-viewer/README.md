@@ -916,6 +916,21 @@ writer, the viewer uses the last submitted contents of that allocation. A host
 that filled the texture in an earlier submission can declare that when it calls
 `GameScreen::new`. An unwritten or withdrawn screen selects the stock scene.
 
+The host-written flag declares contents. A Play flush also supplies the checked
+writer of those contents. For a viewer frame, the viewer checks the admitted
+`GAME_SCREEN` export against the offered texture and records its writer only
+when the frame is submitted. Replacing or refusing pending work leaves the
+previously submitted writer intact.
+
+The writer records the allocation, subresource version, operation and its index
+in the admitted packet. Those values can repeat. The viewer distinguishes host
+and viewer writes and orders them by submission serial on their shared
+authority, independently of managed update numbers. Reoffering an older flush
+cannot displace a newer viewer write. A frame that only samples the screen
+keeps the last writer. Changing or withdrawing the allocation discards its
+pending and submitted writers. A serial establishes submission order only;
+GPU completion and display require separate evidence.
+
 Accumulated capture samples (supersampling, temporal samples, jitter or native
 RCAS) offer the screen and carry the queued operations like an ordinary frame.
 The first admitted warm-up or sample runs the operations once. Later samples

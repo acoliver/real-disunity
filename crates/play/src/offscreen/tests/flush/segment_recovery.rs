@@ -109,7 +109,7 @@ fn camera_after_isolated_copy_mismatch_uses_borrowed_tables() {
     let profile = crate::update_timing::Profile::begin().unwrap();
     let mut segment = vec![copy];
     segment.extend_from_slice(&records);
-    let (operations, kept, _) = host
+    let (operations, kept) = host
         .build_segment(&mut frame, segment, &mut report)
         .unwrap();
     assert_copy_isolated(&report);
@@ -126,7 +126,7 @@ fn camera_after_isolated_copy_mismatch_uses_borrowed_tables() {
         assert_eq!(table_addresses(&part.frame, camera), original);
     });
     let mut next = Report::default();
-    let (operations, kept, _) = host
+    let (operations, kept) = host
         .build_segment(&mut frame, next_segment, &mut next)
         .unwrap();
     assert_eq!(kept, 1);

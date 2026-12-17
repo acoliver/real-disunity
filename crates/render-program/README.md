@@ -676,6 +676,9 @@ The viewer admits them on its frame's recording and `render-scene` encodes the r
 When the original packet is consumed or discarded, its operation list releases its payload and returns empty backing storage for reuse by the producer.
 This does not change how the admitted frame retains resources through submission completion.
 Neither consumer needs the adapter feature in production.
+`AdmittedOffscreen::texture_writer` resolves the final checked writer of a texture mip and layer, including the admitted operation index.
+`export_writer` additionally requires the exact resource/texture export.
+A discarded final write has no export writer.
 `ids`, `layers` and `sampler` (mesh, texture and shader ids, property layers and sampler states) are neutral too.
 
 For a standalone target diagnostic, call `OffscreenOperations::diagnostic_external_keys` before admission to include the staging buffers that the host reads after submission.

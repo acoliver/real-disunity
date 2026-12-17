@@ -9,7 +9,7 @@
 use worldrunner_render_program::unity::offscreen::{OffscreenError, OffscreenOperations};
 use worldrunner_scene_viewer::GAME_SCREEN;
 
-use super::{OffscreenHost, ids};
+use super::{ExportWriter, OffscreenHost, ids};
 
 impl OffscreenHost {
     /// The screen's colour on the device, `None` until a frame or flush made it and after the
@@ -18,10 +18,8 @@ impl OffscreenHost {
     #[must_use]
     pub fn screen_texture(&self) -> Option<(wgpu::Texture, bool)> {
         let handle = self.state.texture_handle(ids::screen_color())?;
-        Some((
-            self.runtime.gpu_texture(handle).ok()?,
-            self.screen_flushed == Some(handle),
-        ))
+        let flushed = self.screen_flush_writer().is_some();
+        Some((self.runtime.gpu_texture(handle).ok()?, flushed))
     }
 
     /// The atlas of the UI frame's runs on the device, `None` until a frame made it and after a
@@ -35,8 +33,10 @@ impl OffscreenHost {
         self.runtime.gpu_texture(handle).ok()
     }
 
-    pub(super) fn note_screen_flushed(&mut self) {
-        self.screen_flushed = self.state.texture_handle(ids::screen_color());
+    /// A successful synchronous write applies only to the allocation it targeted.
+    pub(crate) fn screen_flush_writer(&self) -> Option<(u64, ExportWriter)> {
+        let (handle, serial, writer) = self.screen_flushed?;
+        (self.state.texture_handle(ids::screen_color()) == Some(handle)).then_some((serial, writer))
     }
 
     /// Names the screen as the viewer's [`GAME_SCREEN`] among the outputs of `operations`, the

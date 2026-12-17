@@ -87,7 +87,7 @@ fn replay_metrics_sync_recovery_and_ordinary_offers_use_the_same_row() {
     let mut adapted = adapted();
     let profile = Profile::begin().unwrap();
     let segment = adapted.frame.records.clone();
-    let (_, kept, _) = host
+    let (_, kept) = host
         .build_segment(&mut adapted.frame, segment, &mut adapted.report)
         .unwrap();
     assert_eq!(kept, 1);
@@ -183,7 +183,7 @@ fn moving_one_internal_gap_preserves_misses_but_changes_both_endpoints() {
         input.frame.records[50..628].fill(list);
         input.frame.records[omitted] = globals;
         let profile = Profile::begin().unwrap();
-        let (_, kept, _) = host
+        let (_, kept) = host
             .build_segment(&mut input.frame, sync, &mut input.report)
             .unwrap();
         assert_eq!(kept, 2);
@@ -354,7 +354,7 @@ fn recovery_counts_the_final_mixed_build_once_after_two_refusals() {
     let globals = Record::Globals(Arc::default());
     let records = vec![invalid.clone(), list.clone(), globals, invalid, list];
     let profile = Profile::begin().unwrap();
-    let (_, kept, _) = host
+    let (_, kept) = host
         .build_segment(&mut input.frame, records, &mut input.report)
         .unwrap();
     assert_eq!(kept, 2);
@@ -471,7 +471,7 @@ fn recovery_counts_only_the_rest_after_budget_and_record_refusals() {
     let invalid = input.frame.records[1].clone();
     let records = vec![list.clone(), invalid, Record::Globals(Arc::default()), list];
     let profile = Profile::begin().unwrap();
-    let (_, kept, _) = host
+    let (_, kept) = host
         .build_segment(&mut input.frame, records, &mut input.report)
         .unwrap();
     assert_eq!(kept, 2);
@@ -569,7 +569,7 @@ fn recovery_keeps_initial_list_attempts_but_reports_the_final_work() {
         input.frame.records[2].clone(),
     ];
     let profile = Profile::begin().unwrap();
-    let (_, kept, _) = host
+    let (_, kept) = host
         .build_segment(&mut input.frame, records, &mut input.report)
         .unwrap();
     assert_eq!(kept, 3);

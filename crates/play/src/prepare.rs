@@ -94,34 +94,48 @@ fn config(bridge: &Path) -> ManagedHostConfig {
 /// built player may import native libraries it does not ship for this platform, so the
 /// engine's substitutes are built beside this executable, the engine image, first.
 pub(crate) fn bridge_config(root: &Path, output: &Path) -> Result<ManagedHostConfig, PlayError> {
-    let bridge = build_bridge(root, output)?;
+    let bridge = build_bridge(root, output, run)?;
     ensure_substitutes(root)?;
     Ok(config(&bridge))
 }
 
-fn build_bridge(root: &Path, output: &Path) -> Result<PathBuf, PlayError> {
+fn build_bridge(
+    root: &Path,
+    output: &Path,
+    run_build: impl FnOnce(&mut Command) -> Result<String, PlayError>,
+) -> Result<PathBuf, PlayError> {
     let bridge = output.join("bridge");
-    dotnet_project(
+    dotnet_project_with(
         root,
         "csharp/Disunity.Play/Disunity.Play.csproj",
         &bridge,
         "Disunity.Play.dll",
+        run_build,
     )?;
     Ok(bridge)
 }
 
-/// Builds an engine-side managed project into `output`, unless the engine's managed sources,
-/// the ABI surface they embed and the build command are unchanged since its last successful
-/// build there.
+/// Reuses an engine-side managed project when its sources, ABI surface and command
+/// are unchanged and its required output is present.
 pub(crate) fn dotnet_project(
     root: &Path,
     project: &str,
     output: &Path,
     product: &str,
 ) -> Result<(), PlayError> {
+    dotnet_project_with(root, project, output, product, run)
+}
+
+fn dotnet_project_with(
+    root: &Path,
+    project: &str,
+    output: &Path,
+    product: &str,
+    run_build: impl FnOnce(&mut Command) -> Result<String, PlayError>,
+) -> Result<(), PlayError> {
     let csproj = root.join(project);
     let args = [csproj.as_os_str(), "-o".as_ref(), output.as_os_str()];
-    let command = dotnet_build(&args);
+    let mut command = dotnet_build(&args);
     let host = host_identity(command.get_program());
     let mut parts = vec![command.get_program(), host.as_os_str()];
     parts.extend(command.get_args());
@@ -131,7 +145,7 @@ pub(crate) fn dotnet_project(
         command: &parts,
     })?;
     crate::build_stamp::build_unless_current(output, &output.join(product), &digest, || {
-        dotnet(&args)
+        run_build(&mut command).map(drop)
     })
     .map(drop)
 }
@@ -159,7 +173,7 @@ fn build(
         "-o".as_ref(),
         scripts.as_os_str(),
     ])?;
-    let bridge = build_bridge(root, output)?;
+    let bridge = build_bridge(root, output, run)?;
     Ok((scripts.join(format!("Original.{name}.dll")), bridge))
 }
 
@@ -314,6 +328,9 @@ fn ensure_substitutes(root: &Path) -> Result<(), PlayError> {
         )))
     }
 }
+
+#[cfg(test)]
+mod bridge_tests;
 
 #[cfg(test)]
 mod tests {

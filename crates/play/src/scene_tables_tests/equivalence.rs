@@ -110,7 +110,7 @@ impl World {
         };
         let mesh = 100 + self.rng.pick(MESHES);
         let mut view = super::object(object, mesh, at(f32::from(self.rng.small(9)), 0., 0.));
-        view.slots = random_slots(&mut self.rng);
+        view.slots = random_slots(&mut self.rng).into();
         view
     }
 
@@ -157,7 +157,7 @@ impl World {
                 view.local_to_world = [0.0; 16];
             }
             if rng.chance(6) {
-                view.slots = random_slots(rng);
+                view.slots = random_slots(rng).into();
             }
             if rng.chance(3) {
                 view.mesh = 100 + rng.pick(MESHES);

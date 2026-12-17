@@ -59,7 +59,9 @@ fn a_material_edit_prepares_only_that_object_and_matches_a_fresh_scene() {
         object(2, 100, at(2.0, 0.0, 0.0)),
     ];
     let mut revised = initial.clone();
-    revised[0].slots[0].texture = 20;
+    let mut slots = revised[0].slots.to_vec();
+    slots[0].texture = 20;
+    revised[0].slots = slots.into();
     let mut content = content(&[100]);
     content.textures.insert(20, texture(64));
     let mut retained = SceneTables::new().unwrap();

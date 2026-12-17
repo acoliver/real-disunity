@@ -30,7 +30,9 @@ fn crowd_content() -> Content {
 fn dressed() -> Vec<MeshObjectView> {
     let mut objects = crowd();
     for view in objects.iter_mut().filter(|view| view.object % 100 == 0) {
-        view.slots[0].texture = 5;
+        let mut slots = view.slots.to_vec();
+        slots[0].texture = 5;
+        view.slots = slots.into();
     }
     objects
 }

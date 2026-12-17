@@ -21,7 +21,9 @@ cargo run -p worldrunner-play -- breakout --frames 300 --fixed-dt 20 --key 30:a:
   They reach the game as the standard `KeyCode` values.
 - `--capture FRAME:FILE`: Write the frame presented after game frame FRAME to an RGB PNG.
   The game waits for the capture, so the image is that game frame's, with that frame's UI.
-  The file is written when the capture is delivered, with `frame N captured to FILE` on standard output, so a run that stops later keeps the frames it reached. The run fails naming any requested frame that was not written.
+  Play writes each file when the capture arrives and prints `frame N captured to FILE` only after it finishes the PNG and flushes the output buffer.
+  If a write or flush fails, the run stops with an error naming the frame and file. The failed file may be incomplete. Earlier successful files are kept.
+  The run also fails if a requested frame never arrives.
   A FRAME that is not among the `--frames` run is refused before the game starts.
 - `--seed N`: Seed the game's `Random` before the scene loads, so runs with `--fixed-dt` and the same keys repeat exactly.
   Without it, as in Unity, each run differs.
@@ -206,7 +208,7 @@ cargo run -p worldrunner-play -- --player OW_Data --frames 43 --size 1920x1080 -
 - Depth goes beside it, to `FILE.depth.png` (for `a.png`, `a.depth.png`), as a 16-bit grey PNG of the stored value: 1 is near and 0 is far, because every player run draws with reversed depth, and the value is not linearised.
   The target must have a depth buffer whose depth aspect can be copied (`Depth32Float`, `Depth32FloatStencil8`, `Depth16Unorm`); a 24-bit depth buffer cannot be.
 - Two reads may not write the same file. A read whose colour or depth file is another read's colour or depth file is refused before the scene starts, in either order: `--read-target 1:0:a.png --read-target 1:1:a.depth.png` is refused because both write `a.depth.png`. Paths are compared as written, so `out/a.png` and `out/./a.png` count as different files.
-- Each file written prints `[player] read-target frame F record R KIND colour|depth WxH FORMAT -> FILE`.
+- Play prints `[player] read-target frame F record R KIND colour|depth WxH FORMAT -> FILE` for each colour or depth PNG it finishes and flushes successfully.
 - A read that cannot be made is named and counted in the report's errors, never skipped silently: a `Globals` record (it draws nothing), a record past the end of the frame, a frame with no work, a depth buffer that is missing or cannot be copied, and a frame the build refused records of (it is built again without the reads, since removing records changes the numbering).
   A read that wrote a file but not the other one (no depth buffer, or a depth-only target with no colour) does not fail the run; a read that wrote no file makes the run exit with an error after the other files are written.
 - The option needs `--player` and a run with no viewer: it takes no `--screen`, `--key` or `--capture`, which show their frames through the viewer, and a FRAME that is not among the `--frames` run is refused before the scene starts.

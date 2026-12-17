@@ -297,6 +297,29 @@ fn a_delivered_capture_is_in_every_file_asked_for_its_frame_while_the_run_goes_o
 }
 
 #[test]
+fn a_capture_write_failure_names_the_frame_and_failed_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let written = directory.path().join("first.png");
+    let failed = directory.path().join("missing").join("second.png");
+    let mut open = window(2, &[], &[]);
+    open.capture_files = files(&[(1, &written), (1, &failed)]);
+    let mut script = WindowScript::new(&open);
+    script.next(&tick(0, 10));
+    script.next(&tick(1, 10));
+    script.requested(3, 1);
+
+    let error = script
+        .delivered(3, &completed(), 0)
+        .unwrap_err()
+        .to_string();
+
+    assert!(error.contains("frame 1"), "{error}");
+    assert!(error.contains(&failed.display().to_string()), "{error}");
+    assert!(written.is_file());
+    assert!(!failed.exists());
+}
+
+#[test]
 fn a_requested_file_whose_frame_never_arrived_fails_the_run_naming_it() {
     let directory = tempfile::tempdir().unwrap();
     let (written, missing) = (

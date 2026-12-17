@@ -793,3 +793,6 @@ mod incomplete;
 
 #[path = "retained_globals.rs"]
 mod globals;
+
+#[path = "retained_publication.rs"]
+mod publication;

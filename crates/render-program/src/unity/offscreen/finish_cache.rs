@@ -64,7 +64,7 @@ impl<K: Eq + Hash, V: Clone> Recent<K, V> {
     }
 }
 
-#[derive(PartialEq, Eq, Hash)]
+#[derive(Default, PartialEq, Eq, Hash)]
 pub(super) struct GroupKey {
     textures: Vec<TextureKey>,
     buffers: Vec<BufferBinding>,
@@ -72,20 +72,29 @@ pub(super) struct GroupKey {
 }
 
 impl GroupKey {
-    pub(super) fn new(
+    pub(super) fn refill(
+        &mut self,
         tracker: &Tracker,
         textures: &[TextureBinding],
         buffers: &[BufferBinding],
         samplers: &[SamplerBinding],
-    ) -> Self {
-        Self {
-            textures: textures
-                .iter()
-                .map(|entry| TextureKey::new(tracker, entry))
-                .collect(),
-            buffers: buffers.to_vec(),
-            samplers: samplers.iter().map(SamplerKey::from).collect(),
-        }
+    ) {
+        self.textures.clear();
+        self.textures.reserve_exact(textures.len());
+        self.textures
+            .extend(textures.iter().map(|entry| TextureKey::new(tracker, entry)));
+        self.buffers.clear();
+        self.buffers.reserve_exact(buffers.len());
+        self.buffers.extend_from_slice(buffers);
+        self.samplers.clear();
+        self.samplers.reserve_exact(samplers.len());
+        self.samplers.extend(samplers.iter().map(SamplerKey::from));
+    }
+
+    pub(super) fn shrink_to_fit(&mut self) {
+        self.textures.shrink_to_fit();
+        self.buffers.shrink_to_fit();
+        self.samplers.shrink_to_fit();
     }
 }
 

@@ -69,6 +69,7 @@ fn gpu_sdsm_capture_rejects_changed_layer_count_before_encoding() {
                 &mut scheduler
             )
             .unwrap()
+            .fit
             .is_some()
     );
     renderer.set_depth_fitting(&context, None).unwrap();
@@ -116,6 +117,7 @@ fn gpu_sdsm_capture_includes_cold_and_invalidated_terrain_pages() {
                 &mut scheduler.frame,
             )
             .unwrap()
+            .fit
             .unwrap();
         assert!(
             matches!(fit.depth, DepthRange::Receivers { near, far } if near > 0.1 && far < 100.0)
@@ -169,6 +171,7 @@ fn gpu_sdsm_capture_reuses_page_uploads_across_segments() {
                 &mut scheduler,
             )
             .unwrap()
+            .fit
             .unwrap();
         assert!(matches!(fit.depth, DepthRange::Receivers { .. }));
         assert_eq!(renderer.gpu.terrain_pages_ready(), frame == 2);

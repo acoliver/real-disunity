@@ -39,6 +39,7 @@ objc2-foundation = { version = "=0.3.2", default-features = false, features = ["
 winit = { workspace = true, features = ["android-native-activity"] }
 
 [dev-dependencies]
+wgpu = { workspace = true, features = ["noop"] }
 worldrunner-texture = { path = "../texture" }
 worldrunner-render-post = { path = "../render-post", features = ["test-support"] }
 worldrunner-render-program = { path = "../render-program", features = ["test-support"] }

@@ -26,12 +26,13 @@ impl<F: StageFactory> PostChain<F> {
     /// [`Self::encode_geometry`], and also the orders the stock passes need, which a plan built
     /// by the stock builder satisfies by construction and a caller's plan can break: contours,
     /// reflection tracing and scene-color reflection resolves follow every Opaque entry, and a
-    /// depth read (listed or tested read-only) follows the entry that completes the depth.
+    /// depth read follows the entry that completes the depth. Native operations must also
+    /// respect depth completion and leave the scene colour written by `BeforePost` intact.
     ///
     /// # Errors
     /// [`crate::FrameError::StockOrder`] or [`crate::FrameError::IncompleteDepth`] for those
-    /// orders, then the errors of
-    /// [`Self::encode_geometry`], all before any feature prepares.
+    /// orders, and the errors of [`Self::encode_geometry`]. Native accesses are checked as
+    /// the plan compiles, before any feature prepares.
     pub fn encode_frozen(
         &mut self,
         device: &wgpu::Device,

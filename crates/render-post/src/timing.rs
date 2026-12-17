@@ -47,7 +47,7 @@ pub enum PassId {
 }
 /// Provider-declared identity, independent of schedule position or target size.
 /// Repeated operations use their logical level, not their execution index.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct StageId {
     pub name: &'static str,
     pub level: u32,
@@ -305,6 +305,10 @@ impl PassTimer {
         } else {
             self.dropped += 1;
         }
+    }
+    /// An admitted sample remains active after overflow until `finish_frame` accounts for it.
+    pub(crate) const fn is_active(&self) -> bool {
+        self.active.is_some()
     }
     pub(crate) fn stamp(&mut self, pass_id: PassId) -> Option<Stamp> {
         let slot = &mut self.slots[self.active?];

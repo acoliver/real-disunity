@@ -7,6 +7,7 @@ use worldrunner_unity_serialized::shader_program::ProgramParameters;
 pub use worldrunner_unity_serialized::spirv_prep::ResourceBinding;
 
 use super::declare::{declarations, resource_layout};
+use super::dots_window;
 use super::layout::LayoutError;
 pub use crate::module::{ModuleError, Reflected, StageKind, StorageImageUse};
 use crate::module::{StageDeclarations, StageSource};
@@ -62,6 +63,7 @@ pub struct StageProgram {
     module: StageModule,
     parameters: StageParameters,
     parsed: crate::module::StageProgram,
+    pub(super) dots_window: Option<u64>,
 }
 
 impl std::fmt::Debug for StageProgram {
@@ -82,16 +84,27 @@ impl StageProgram {
         module: StageModule,
         parameters: impl Into<StageParameters>,
     ) -> Result<Self, ModuleError> {
+        let mut parameters = parameters.into();
+        let storage = dots_window::binding(&module, &mut parameters);
+        let (words, dots_window) = match storage {
+            Some(at) => dots_window::lower(&module.words, at)?,
+            None => (std::borrow::Cow::Borrowed(module.words.as_slice()), None),
+        };
         let neutral = crate::module::StageModule {
-            source: StageSource::SpirV(Arc::from(module.words.as_slice())),
+            source: StageSource::SpirV(Arc::from(words.as_ref())),
             entry_point: module.entry_point.clone(),
             kind: module.kind,
         };
-        let parsed = crate::module::StageProgram::new(neutral, StageDeclarations::default())?;
+        let parsed = crate::module::StageProgram::with_storage_binding(
+            neutral,
+            StageDeclarations::default(),
+            storage,
+        )?;
         Ok(Self {
             module,
-            parameters: parameters.into(),
+            parameters,
             parsed,
+            dots_window,
         })
     }
 
@@ -120,6 +133,7 @@ impl StageProgram {
             },
             parameters: parameters.into(),
             parsed,
+            dots_window: None,
         })
     }
 

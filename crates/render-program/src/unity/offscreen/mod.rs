@@ -99,7 +99,7 @@ struct PlannedRecords {
     selected_range: Option<std::ops::Range<usize>>,
 }
 
-pub use build_metrics::{BuildKind, BuildMetrics, BuildOffer, ReplayMetrics};
+pub use build_metrics::{BuildKind, BuildMetrics, BuildOffer, ListPlanKind, ReplayMetrics};
 pub use error::{OffscreenError, Refusal};
 pub use format::RENDER_FORMATS;
 pub use operations::{

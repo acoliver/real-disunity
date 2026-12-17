@@ -172,6 +172,15 @@ impl Publications {
     pub fn status(&self) -> TransactionStatus {
         *self.status.lock().unwrap()
     }
+    /// The serial of this transaction within its authority, once committed. Preparing and
+    /// cancelled transactions have none. Like [`Submitted::serial`], this identifies a push
+    /// to the lane, not queue completion. Each segment of an owned capture has its own serial.
+    pub fn submission_serial(&self) -> Option<u64> {
+        if self.status() != TransactionStatus::Submitted {
+            return None;
+        }
+        self.queued.lock().unwrap().as_ref().map(Submitted::serial)
+    }
     /// Whether the lane has handed this transaction's commands to the queue. A submitted
     /// transaction may still wait on the lane; mapping a buffer it writes before then would make
     /// the lane's submit fail, so readbacks begin their map only once this holds.
@@ -602,6 +611,11 @@ impl std::fmt::Debug for PreparedFrame {
     }
 }
 impl PreparedFrame {
+    /// Submission serials are local to one authority, even for a shared queue.
+    pub fn belongs_to(&self, authority: &SubmissionAuthority) -> bool {
+        self.authority.same_authority(authority)
+    }
+
     pub fn cancel(self) {}
     /// Pushes the frame to the lane and returns at once: its publications are committed and the
     /// next frame may begin while the lane finishes and submits this one. Callers that need the

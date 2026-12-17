@@ -840,6 +840,10 @@ The layers are asked in the order textures are: per-draw values, the camera's or
 A draw whose buffer no layer names is left out and counted by property in `missing_buffer_draws()` (a blit with such a material fails with `MissingBuffer`).
 A writable storage slot, a buffer shorter than the shader reads, and a stage the device binds fewer storage buffers to than the shader declares (a vertex stage with none, on some adapters) are refused by name as `UnsupportedBuffer`.
 `ListDraw::instances` is the number of instances a list item draws, as `DrawMeshInstancedIndirect` does with the instance count of its arguments; 0 draws nothing and plans nothing, and camera renders draw one.
+A DOTS batch supplies `unity_DOTSInstanceData` at its window offset, including when the player shader declares it as a uniform block.
+When the stages sharing a binding declare fixed arrays, the draw binds the largest declared span in bytes (element count times stride).
+If any stage using that binding declares a runtime-sized array, the draw binds the full batch window.
+Loads beyond a stage's own fixed array return zero even when the other stage reads farther.
 
 A `TextureInput` may carry a `SamplerState` (wrap along U, V and W, a filter mode and an anisotropy).
 `SamplerState::new(u, v, filter)` wraps W by clamping to the edge and reads without anisotropy.

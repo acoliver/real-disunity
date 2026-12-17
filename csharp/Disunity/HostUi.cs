@@ -36,9 +36,8 @@ public static partial class DisunityHost
     }
     /// <summary>
     /// Renders the canvas in ScreenSpaceCamera mode through <paramref name="camera"/>, at
-    /// <paramref name="planeDistance"/> in front of it, as setting <c>worldCamera</c> on a
-    /// ScreenSpaceCamera canvas does in Unity. The canvas takes the camera's orthographic size
-    /// when this is called.
+    /// <paramref name="planeDistance"/> in front of it. The native layout follows the camera's
+    /// current orthographic size; explicitly sized native camera canvases remain independent.
     /// </summary>
     public static void RenderThroughCamera(Canvas canvas, Camera camera, float planeDistance)
     {
@@ -47,7 +46,7 @@ public static partial class DisunityHost
         var value = canvas.Read();
         value.mode = (uint)RenderMode.ScreenSpaceCamera;
         value.camera_component = camera.Handle;
-        value.orthographic_size = camera.orthographicSize;
+        value.orthographic_size = 0f;
         value.plane_distance = planeDistance;
         canvas.Write(value);
     }

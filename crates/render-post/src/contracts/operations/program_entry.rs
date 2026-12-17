@@ -3,9 +3,23 @@ use super::native_trace;
 use super::{Accesses, ContractError, OperationEncoding, TypedOperation, stage_upload};
 use crate::contracts::{AccessMode, capture, validation::TextureAccess};
 
+pub(in crate::contracts) enum ProgramAccesses {
+    Packet(usize),
+    Local(Accesses),
+}
+
+impl ProgramAccesses {
+    fn row<'a>(&'a self, rows: Option<&'a [Accesses]>) -> &'a Accesses {
+        match self {
+            Self::Packet(index) => &rows.expect("packet access table retained by schedule")[*index],
+            Self::Local(row) => row,
+        }
+    }
+}
+
 pub(in crate::contracts) struct ProgramEntry {
     staging: Option<wgpu::Buffer>,
-    accesses: Accesses,
+    accesses: ProgramAccesses,
 }
 
 impl ProgramEntry {
@@ -17,7 +31,7 @@ impl ProgramEntry {
     pub(in crate::contracts) fn new(
         device: &wgpu::Device,
         operation: &TypedOperation,
-        accesses: Accesses,
+        accesses: ProgramAccesses,
         staged: Option<&wgpu::Buffer>,
     ) -> Self {
         Self {
@@ -29,8 +43,10 @@ impl ProgramEntry {
     pub(in crate::contracts) fn texture_reads<'a>(
         &'a self,
         operation: &'a TypedOperation,
+        rows: Option<&'a [Accesses]>,
     ) -> impl Iterator<Item = TextureAccess<'a>> {
         self.accesses
+            .row(rows)
             .textures(operation)
             .filter(|usage| usage.access != AccessMode::Write)
     }
@@ -38,8 +54,10 @@ impl ProgramEntry {
     pub(in crate::contracts) fn texture_writes<'a>(
         &'a self,
         operation: &'a TypedOperation,
+        rows: Option<&'a [Accesses]>,
     ) -> impl Iterator<Item = TextureAccess<'a>> {
         self.accesses
+            .row(rows)
             .textures(operation)
             .filter(|usage| usage.access != AccessMode::Read)
     }
@@ -48,15 +66,16 @@ impl ProgramEntry {
         &self,
         operation: &TypedOperation,
         encoder: &wgpu::CommandEncoder,
+        rows: Option<&[Accesses]>,
     ) -> Result<(), ContractError> {
-        for usage in self.accesses.textures(operation) {
+        let accesses = self.accesses.row(rows);
+        for usage in accesses.textures(operation) {
             usage.view.retain_lease(encoder)?;
         }
         let textures = self
-            .texture_writes(operation)
+            .texture_writes(operation, rows)
             .map(|usage| usage.view.allocation());
-        let buffers = self
-            .accesses
+        let buffers = accesses
             .buffers(operation)
             .iter()
             .filter(|usage| usage.access != AccessMode::Read)
@@ -70,6 +89,7 @@ impl ProgramEntry {
         context: &crate::DrawContext,
         encoder: &mut wgpu::CommandEncoder,
         stamp: Option<&crate::timing::Stamp>,
+        #[cfg(feature = "test-support")] rows: Option<&[Accesses]>,
         #[cfg(feature = "test-support")] trace: Option<&mut native_trace::ProgramTrace<'_>>,
     ) {
         let label = crate::PassId::Geometry(context.entry).encoder_label();
@@ -91,7 +111,7 @@ impl ProgramEntry {
         if let Some(trace) = trace {
             trace.after(
                 operation,
-                self.accesses.observed(operation),
+                self.accesses.row(rows).observed(operation),
                 self.staging.as_ref(),
                 emission,
                 encoder,

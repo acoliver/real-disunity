@@ -180,9 +180,18 @@ impl WindowlessRetained<'_> {
         Ok(())
     }
 
+    /// The logical frame of the accumulated recipe sample submitted by the last
+    /// successful `frame` call. Admission stalls, page warmup and ordinary frames
+    /// yield `None`. Polling for readback does not change the submission.
+    #[must_use]
+    pub fn submitted_recipe_sample(&self) -> Option<u64> {
+        self.session.host.captures.submitted_sample
+    }
+
     /// Requests one update/submission through the same session as desktop mode.
     /// Returns false if no ordinary frame is submitted, including capture-only subframes.
     pub fn frame(&mut self) -> Result<bool, ViewerError> {
+        self.session.host.captures.submitted_sample = None;
         if !self.begin()? {
             return Ok(false);
         }

@@ -106,7 +106,7 @@ pub struct World {
     pub(crate) pending_presentation_revisions: [bool; 5],
     pub(crate) pending_presentation_events: Vec<(
         crate::ObjectHandle,
-        Option<crate::presentation_revisions::PresentationKind>,
+        Option<crate::presentation_revisions::PresentationEventKind>,
         bool,
         crate::presentation_revisions::ChangeKind,
     )>,

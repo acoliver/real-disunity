@@ -39,6 +39,13 @@ fn completed(e: &ExpectedPending) -> RetainedEvent {
         outcome: RetainedCaptureOutcome::Completed {
             frame: e.frame,
             observation: Box::new(RetainedCaptureObservation {
+                final_sample: crate::RetainedCaptureSample {
+                    frame: 0,
+                    ordinal: 0,
+                    renderer_generation: 0,
+                    scene_submission: 1,
+                    submission: 1,
+                },
                 generation: e.generation,
                 scene: e.scene,
                 temporal_history_reset: e.history,
@@ -297,6 +304,13 @@ fn matching_cancellation_and_recipe_are_invalid() {
         RetainedCaptureOutcome::RecipeCompleted {
             frame: 7,
             observation: Box::new(RetainedCaptureObservation {
+                final_sample: crate::RetainedCaptureSample {
+                    frame: 0,
+                    ordinal: 0,
+                    renderer_generation: 0,
+                    scene_submission: 1,
+                    submission: 1,
+                },
                 generation: 2,
                 scene: SceneStatistics::default(),
                 temporal_history_reset: TemporalHistoryReset::None,

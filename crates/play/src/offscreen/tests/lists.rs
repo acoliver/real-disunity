@@ -310,6 +310,41 @@ const MODES: [(&str, &[&str], bool); 7] = [
 ];
 
 #[test]
+fn list_mapping_records_opt_in_attribution_without_changing_draws() {
+    let mut world = world();
+    let [lit, ..] = shaders(&mut world);
+    placed(&mut world, (0, 0, Vec3::ZERO), &[lit], None);
+    scene(&mut world, Mat4::IDENTITY, u32::MAX);
+    draw(&mut world, drawing(&[FORWARD]));
+    draw(&mut world, drawing(&["missing"]));
+    // The world rejects unknown handles before mapping. Exercise a missing list at the mapper boundary.
+    let mut snapshot = snapshot(&mut world);
+    snapshot
+        .work
+        .make_mut()
+        .push(OffscreenWork::DrawRendererList { list: 999 });
+    let available = with_modes(&snapshot);
+    let map = || adapt(&snapshot, &available, &Settings::default());
+    let plain = map();
+    assert_eq!(plain.report.renderer_list_calls, 0);
+    assert_eq!(plain.report.renderer_list_ns, 0);
+
+    let profile = crate::update_timing::Profile::begin().unwrap();
+    let adapted = map();
+    let (rows, dropped) = profile.finish();
+    assert_eq!(dropped, 0);
+    assert!(rows.is_empty(), "mapping must not emit per-draw rows");
+    assert_eq!(adapted.frame.records.len(), plain.frame.records.len());
+    assert_eq!(adapted.report.skipped, plain.report.skipped);
+    assert_eq!(meshes(&plain, lists(&plain)[0]), [(0, 0)]);
+    assert_eq!(adapted.report.renderer_list_calls, 3);
+    assert_eq!(adapted.report.mesh_list_calls, 0);
+    assert_eq!(adapted.report.lists.empty, 1);
+    assert_eq!(adapted.report.skipped.get(&Skip::UnknownList), Some(&1));
+    assert_eq!(meshes(&adapted, lists(&adapted)[0]), [(0, 0)]);
+}
+
+#[test]
 fn a_culling_result_keeps_the_renderers_of_the_layers_in_its_mask() {
     let mut world = world();
     let [lit, ..] = shaders(&mut world);

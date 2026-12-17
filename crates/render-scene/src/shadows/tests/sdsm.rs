@@ -313,7 +313,8 @@ fn adopted_stock_fit(
             },
             &mut scheduler.frame,
         )
-        .unwrap();
+        .unwrap()
+        .fit;
     if adoption == AdoptionPolicy::SameFrameCapture {
         assert_eq!(first.unwrap().source_frame, 10);
         first.unwrap()
@@ -344,6 +345,7 @@ fn adopted_stock_fit(
                     &mut scheduler.frame
                 )
                 .unwrap()
+                .fit
                 .is_none()
         );
         renderer
@@ -362,6 +364,7 @@ fn adopted_stock_fit(
                 &mut scheduler.frame,
             )
             .unwrap()
+            .fit
             .unwrap()
     }
 }
@@ -446,7 +449,8 @@ fn gpu_stock_sdsm_capture_reuses_hdr_ssao_and_reflection_metadata() {
                 },
                 &mut frame,
             )
-            .unwrap();
+            .unwrap()
+            .fit;
         if adoption == AdoptionPolicy::SameFrameCapture {
             assert_eq!(fit.unwrap().source_frame, 3);
         }

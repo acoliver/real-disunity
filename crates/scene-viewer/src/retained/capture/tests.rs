@@ -393,6 +393,13 @@ fn capture_completion_keeps_submitted_readiness_and_generation() {
             scene,
             temporal_history_reset: crate::TemporalHistoryReset::CameraCut,
         },
+        crate::RetainedCaptureSample {
+            frame: 7,
+            ordinal: 0,
+            renderer_generation: 0,
+            scene_submission: 11,
+            submission: 11,
+        },
         image,
         #[cfg(feature = "test-support")]
         None,

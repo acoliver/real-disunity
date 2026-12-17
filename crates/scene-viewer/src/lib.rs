@@ -47,11 +47,11 @@ pub use retained::{
     FirstPresentedDrawableOutcome, FirstPresentedDrawableRequestError, KeyCode, LogicalKey,
     MAX_HOST_TIMERS, MouseButton, NativeKeyCode, ObjectId, OffscreenOutcome, OffscreenReceipt,
     PhysicalKey, PickHit, PlaybackOptions, RetainedCaptureObservation, RetainedCaptureOutcome,
-    RetainedCaptureProducts, RetainedCaptureRecipe, RetainedDriver, RetainedEvent,
-    RetainedEventHost, RetainedHost, RetainedInput, RetainedPickHit, RetainedTick, RetainedUpdate,
-    SceneObjectEdit, SceneReplacementOutcome, TemporalHistoryReset, TimerError, TimerHandle,
-    VoiceHandle, WheelDelta, WindowControlError, WindowlessRetained, WorkCompletion, WorkFailure,
-    WorkQueue, WorkQueueError, WorkSubmitError, WorkTicket,
+    RetainedCaptureProducts, RetainedCaptureRecipe, RetainedCaptureSample, RetainedDriver,
+    RetainedEvent, RetainedEventHost, RetainedHost, RetainedInput, RetainedPickHit, RetainedTick,
+    RetainedUpdate, SceneObjectEdit, SceneReplacementOutcome, TemporalHistoryReset, TimerError,
+    TimerHandle, VoiceHandle, WheelDelta, WindowControlError, WindowlessRetained, WorkCompletion,
+    WorkFailure, WorkQueue, WorkQueueError, WorkSubmitError, WorkTicket,
 };
 #[cfg(feature = "test-support")]
 pub use retained::{DisplayDiagnostic, DisplayDiagnosticError, DisplayDiagnosticSignature};

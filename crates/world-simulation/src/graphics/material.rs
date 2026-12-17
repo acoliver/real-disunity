@@ -343,11 +343,7 @@ impl World {
     #[cfg(feature = "ui")]
     fn note_ui_material_change(&mut self, id: MaterialId) {
         for owner in self.component_store().material_renderer_owners(id) {
-            self.note_presentation_event(
-                owner,
-                crate::presentation_revisions::PresentationKind::Render,
-                false,
-            );
+            self.note_ui_rows_changed(owner);
         }
     }
 

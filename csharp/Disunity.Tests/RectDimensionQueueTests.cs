@@ -149,11 +149,29 @@ internal static class RectDimensionQueueTests
             Expect.That(!RectDimensionMessages.HasPendingChange, "changing the camera mask leaves the dimension queue clean");
             Canvas.ForceUpdateCanvases();
             Expect.Equal(1, watcher.Sizes.Count, "changing a camera mask does not resize its canvas");
+            canvas.sortingOrder = 4;
+            canvas.pixelPerfect = true;
+            Canvas.ForceUpdateCanvases();
+            var logicalSize = child.rect.size;
+            var worldSpan = WorldSpan(child);
+            camera.orthographicSize *= 2;
+            Canvas.ForceUpdateCanvases();
+            Expect.Near(2 * worldSpan, WorldSpan(child), "doubling camera size doubles the child's world span");
+            Expect.Equal(logicalSize, child.rect.size, "a live orthographic zoom preserves the child's logical size");
+            Expect.Equal(1, watcher.Sizes.Count, "a live orthographic zoom does not notify dimension listeners");
             child.sizeDelta = new(75, 10);
             Canvas.ForceUpdateCanvases();
             Expect.Equal(new Vector2(75, 10), watcher.Sizes[^1], "actual size changes still reach the listener");
+            Expect.Equal(2, watcher.Sizes.Count, "the next real resize reaches the listener exactly once");
         }
         finally { DisunityHost.UnloadWorld(); }
+    }
+
+    private static float WorldSpan(RectTransform rect)
+    {
+        var corners = new Vector3[4];
+        rect.GetWorldCorners(corners);
+        return Vector3.Distance(corners[0], corners[3]);
     }
 
     [ManagedTest("RectDimensionQueueTests.RenderOnlyRetirement", Library = LibraryUse.Before, InFullRun = true, Order = 23)]

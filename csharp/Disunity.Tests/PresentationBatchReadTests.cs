@@ -95,6 +95,25 @@ internal static class PresentationBatchReadTests
         root.enabled = false;
         Expect.Equal(-1, renderer.relativeDepth, "canvas disable is immediately visible");
         Expect.Equal(1, reads, "eight unchanged depths make one native depth read");
+
+        var cameraCanvas = new GameObject().AddComponent<Canvas>();
+        var camera = new GameObject().AddComponent<Camera>();
+        DisunityHost.RenderThroughCamera(cameraCanvas, camera, 30);
+        var cameraChild = new GameObject().AddComponent<RectTransform>();
+        cameraChild.SetParent(cameraCanvas.transform, false);
+        var cameraRenderer = cameraChild.gameObject.AddComponent<CanvasRenderer>();
+        var unrelated = new GameObject().transform;
+        var cameraDepthReads = Count(PresentationReadKind.CanvasDepths, () =>
+        {
+            Expect.That(cameraRenderer.absoluteDepth >= 0, "camera canvas starts with renderer depth");
+            unrelated.localPosition = Vector3.right;
+            Expect.That(cameraRenderer.absoluteDepth >= 0, "unrelated transform mutation preserves renderer depth");
+        });
+        Expect.Equal(1, cameraDepthReads, "unrelated transform changes do not invalidate cached renderer depth");
+        camera.enabled = false;
+        Expect.Equal(-1, cameraRenderer.absoluteDepth, "camera visibility change invalidates cached renderer depth");
+        camera.enabled = true;
+        Expect.That(cameraRenderer.absoluteDepth >= 0, "camera reactivation invalidates cached hidden depth");
     }
 
     private static int Count(PresentationReadKind expected, Action action)

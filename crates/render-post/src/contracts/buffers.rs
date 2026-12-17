@@ -1,6 +1,11 @@
+#[cfg(test)]
+use std::cell::Cell;
 use std::ops::Range;
 
+use smallvec::SmallVec;
+
 use super::{AccessMode, AllocationKey, ContractError, ResourceLifetime, ResourceRegistry};
+use crate::plan_hash::PlanMap;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct BufferView {
@@ -185,15 +190,34 @@ pub(super) fn overlaps(a: &Range<u64>, b: &Range<u64>) -> bool {
     a.start < b.end && b.start < a.end
 }
 
-struct BufferCell {
-    allocation: AllocationKey,
+#[cfg(test)]
+mod version_tests;
+
+#[cfg(test)]
+thread_local! {
+    static VERSION_VISITS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Takes the number of span probes during range lookup and version validation.
+#[cfg(test)]
+pub(super) fn take_version_visits() -> usize {
+    VERSION_VISITS.replace(0)
+}
+
+#[cfg(test)]
+fn record_version_visit() {
+    VERSION_VISITS.set(VERSION_VISITS.get() + 1);
+}
+
+struct VersionSpan {
     range: Range<u64>,
     version: u32,
 }
+
 #[derive(Default)]
 pub(super) struct BufferVersions {
-    writes: Vec<BufferCell>,
-    boundaries: Vec<u64>,
+    // Each list contains sorted, disjoint writes. Gaps use the imported initial version.
+    current: PlanMap<AllocationKey, SmallVec<[VersionSpan; 1]>>,
 }
 impl BufferVersions {
     pub fn validate(
@@ -203,61 +227,124 @@ impl BufferVersions {
     ) -> Result<(), ContractError> {
         let allocation = registry.checked_buffer(&usage.view)?;
         validate_usage(allocation, usage)?;
-        let endpoints = [usage.view.range.start, usage.view.range.end];
-        let boundaries = version_boundaries(&self.writes, usage, &mut self.boundaries, &endpoints);
-        for pair in boundaries.windows(2) {
-            let range = pair[0]..pair[1];
-            let current = self
-                .writes
-                .iter()
-                .rev()
-                .find(|cell| {
-                    cell.allocation == allocation.key
-                        && cell.range.start <= range.start
-                        && cell.range.end >= range.end
-                })
-                .map_or(allocation.initial, |cell| Some(cell.version));
-            validate_version(usage, current)?;
-            if usage.access != AccessMode::Read {
-                self.writes.push(BufferCell {
-                    allocation: allocation.key,
-                    range,
-                    version: usage.view.version,
-                });
+
+        #[cfg(test)]
+        let map_capacity = self.current.capacity();
+        let spans = self.current.get_mut(&allocation.key);
+        let current: &[VersionSpan] = spans.as_ref().map_or(&[], |spans| spans.as_slice());
+        let intersecting = validate_range(current, usage, allocation.initial)?;
+        if usage.access == AccessMode::Read {
+            return Ok(());
+        }
+
+        let spans = match spans {
+            Some(spans) => spans,
+            None => self.current.entry(allocation.key).or_default(),
+        };
+        #[cfg(test)]
+        let span_capacity = spans.capacity();
+        overwrite(
+            spans,
+            intersecting,
+            VersionSpan {
+                range: usage.view.range.clone(),
+                version: usage.view.version,
+            },
+        );
+        #[cfg(test)]
+        {
+            if spans.capacity() > span_capacity {
+                super::binding_cost_tests::version_range_growth();
+            }
+            if self.current.capacity() > map_capacity {
+                super::binding_cost_tests::version_range_growth();
             }
         }
         Ok(())
     }
 }
 
-fn version_boundaries<'a>(
-    writes: &[BufferCell],
+fn validate_range(
+    spans: &[VersionSpan],
     usage: &BufferUse,
-    scratch: &'a mut Vec<u64>,
-    endpoints: &'a [u64; 2],
-) -> &'a [u64] {
-    scratch.clear();
+    initial: Option<u32>,
+) -> Result<Range<usize>, ContractError> {
     let range = &usage.view.range;
-    for cell in writes {
-        if cell.allocation == usage.view.allocation && overlaps(&cell.range, range) {
-            if scratch.is_empty() {
-                extend_boundaries(scratch, *endpoints);
-            }
-            extend_boundaries(
-                scratch,
-                [
-                    cell.range.start.max(range.start),
-                    cell.range.end.min(range.end),
-                ],
-            );
+    let first = spans.partition_point(|span| {
+        #[cfg(test)]
+        record_version_visit();
+        span.range.end <= range.start
+    });
+    let mut past = first;
+    let mut cursor = range.start;
+    while cursor < range.end {
+        let Some(span) = spans.get(past) else { break };
+        #[cfg(test)]
+        record_version_visit();
+        if span.range.start >= range.end {
+            break;
         }
+        if cursor < span.range.start {
+            validate_version(usage, initial)?;
+        }
+        validate_version(usage, Some(span.version))?;
+        cursor = span.range.end;
+        past += 1;
     }
-    if scratch.is_empty() {
-        return endpoints;
+    if cursor < range.end {
+        validate_version(usage, initial)?;
     }
-    scratch.sort_unstable();
-    scratch.dedup();
-    scratch
+    Ok(first..past)
+}
+
+fn overwrite(
+    spans: &mut SmallVec<[VersionSpan; 1]>,
+    mut replaced: Range<usize>,
+    mut write: VersionSpan,
+) {
+    // Adjacent equal versions can join the write. Intersecting spans have older versions.
+    if let Some(previous) = replaced.start.checked_sub(1).and_then(|i| spans.get(i))
+        && previous.range.end == write.range.start
+        && previous.version == write.version
+    {
+        write.range.start = previous.range.start;
+        replaced.start -= 1;
+    }
+    if let Some(next) = spans.get(replaced.end)
+        && next.range.start == write.range.end
+        && next.version == write.version
+    {
+        write.range.end = next.range.end;
+        replaced.end += 1;
+    }
+
+    let covered = &spans[replaced.clone()];
+    let left = covered.first().and_then(|span| {
+        (span.range.start < write.range.start).then_some(VersionSpan {
+            range: span.range.start..write.range.start,
+            version: span.version,
+        })
+    });
+    let right = covered.last().and_then(|span| {
+        (span.range.end > write.range.end).then_some(VersionSpan {
+            range: write.range.end..span.range.end,
+            version: span.version,
+        })
+    });
+    let mut replacement = left.into_iter().chain([write]).chain(right);
+    let mut index = replaced.start;
+    while index < replaced.end {
+        let Some(span) = replacement.next() else {
+            break;
+        };
+        spans[index] = span;
+        index += 1;
+    }
+    if index < replaced.end {
+        drop(spans.drain(index..replaced.end));
+    } else if let Some(span) = replacement.next() {
+        spans.insert_many(index, std::iter::once(span).chain(replacement));
+    }
 }
 
 fn validate_version(usage: &BufferUse, current: Option<u32>) -> Result<(), ContractError> {
@@ -295,14 +382,4 @@ fn validate_usage(allocation: &BufferAllocation, usage: &BufferUse) -> Result<()
         return Err(ContractError::Binding(allocation.key));
     }
     Ok(())
-}
-
-fn extend_boundaries(boundaries: &mut Vec<u64>, pair: [u64; 2]) {
-    #[cfg(test)]
-    let capacity = boundaries.capacity();
-    boundaries.extend(pair);
-    #[cfg(test)]
-    if boundaries.capacity() != capacity {
-        super::binding_cost_tests::version_range_growth();
-    }
 }

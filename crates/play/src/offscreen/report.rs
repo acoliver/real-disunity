@@ -53,6 +53,10 @@ pub struct Report {
     pub globals_clones: usize,
     /// The view layers built for draws, lists and procedural draws.
     pub view_layers_built: usize,
+    pub(crate) renderer_list_ns: u128,
+    pub(crate) renderer_list_calls: usize,
+    pub(crate) mesh_list_ns: u128,
+    pub(crate) mesh_list_calls: usize,
     /// The records of the frame, after a blit of every pass became one for each pass.
     pub built: usize,
     /// The dispatches among the records. They are not frame records; see [`Placed`].

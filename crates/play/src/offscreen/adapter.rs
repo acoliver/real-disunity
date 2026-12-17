@@ -22,6 +22,7 @@ use worldrunner_world_simulation::graphics::{
     TextureRef, WorldShader,
 };
 
+use self::list_plan::classify_play_draw_list;
 use super::assets::Assets;
 use super::bounds::Bounds;
 use super::defaults::DefaultTexture;
@@ -39,6 +40,7 @@ use super::{FrameWork, UiFrame};
 use worldrunner_world_simulation::graphics::GraphicsSnapshot;
 
 mod isolation;
+mod list_plan;
 mod meshes;
 mod offer_detail;
 mod reclaim;
@@ -273,10 +275,17 @@ impl OffscreenAdapter {
         self.variants_made |= !adapted.frame.probe.variants.is_empty();
         crate::update_timing::Profile::detail("mapper_counters", || {
             format!(
-                "globals_records={} globals_clones={} view_layers_built={}",
+                concat!(
+                    "globals_records={} globals_clones={} view_layers_built={} ",
+                    "renderer_list_ns={} renderer_list_calls={} mesh_list_ns={} mesh_list_calls={}"
+                ),
                 adapted.report.globals_records,
                 adapted.report.globals_clones,
                 adapted.report.view_layers_built,
+                adapted.report.renderer_list_ns,
+                adapted.report.renderer_list_calls,
+                adapted.report.mesh_list_ns,
+                adapted.report.mesh_list_calls,
             )
         });
         for spec in &adapted.frame.render_textures {
@@ -584,7 +593,10 @@ pub(super) fn build_for(
 ) -> Result<OffscreenOperations, OffscreenError> {
     let _span = crate::update_timing::Profile::span("build");
     let started = Instant::now();
-    let metrics = crate::update_timing::Profile::enabled().then(BuildMetrics::default);
+    let metrics = crate::update_timing::Profile::enabled().then(|| BuildMetrics {
+        list_plan_classifier: Some(classify_play_draw_list),
+        ..Default::default()
+    });
     let before = metrics.as_ref().map(|_| runtime.stats());
     let offer = BuildOffer {
         kind,

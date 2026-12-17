@@ -405,6 +405,7 @@ fn sdsm_frame(context: &GpuContext, independent: bool) -> Vec<Vec<u8>> {
             &mut scheduler,
         )
         .unwrap()
+        .fit
         .unwrap();
     assert_eq!((fit.source_frame, fit.adopted_frame), (0, 0));
     assert_eq!(shadowed.last_depth_fit(), Some(fit));

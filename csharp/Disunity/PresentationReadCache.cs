@@ -58,6 +58,10 @@ internal static unsafe class PresentationReadCache
     }
 
     internal static ulong CameraLayoutRevision => Volatile.Read(ref _address[SharedOffset]);
+
+    /// <summary>World counts of parent changes, activation changes and enabled changes.</summary>
+    internal static (ulong Hierarchy, ulong Activity, ulong Enabled) Membership =>
+        (Volatile.Read(ref _address[0]), Volatile.Read(ref _address[1]), Volatile.Read(ref _address[2]));
     internal static ulong CancellationRevision => Volatile.Read(ref _address[SharedOffset + 1]);
 
     internal static RectNotificationEpoch RectNotifications => new(

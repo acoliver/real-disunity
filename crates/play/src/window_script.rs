@@ -528,7 +528,9 @@ impl WindowScript {
             .partition(|(frame, _)| *frame == capture.frame);
         self.unwritten = later;
         for (frame, file) in due {
-            capture.write_png(&file)?;
+            capture
+                .write_png(&file)
+                .map_err(|error| PlayError::Invalid(format!("writing frame {frame}: {error}")))?;
             println!("frame {frame} captured to {}", file.display());
         }
         Ok(())

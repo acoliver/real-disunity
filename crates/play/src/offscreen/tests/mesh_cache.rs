@@ -261,6 +261,34 @@ fn a_refused_mesh_is_read_again_in_full_and_a_malformed_one_is_not_read_again() 
 }
 
 #[test]
+fn an_unnamed_frame_forgets_only_meshes_that_hold_no_storage() {
+    let mut room = Room::new(64 << 20);
+    let engine = Engine::default();
+    let mut scene = Scene::new();
+    engine.store(MESH, nothing(7));
+    engine.store(OTHER, without_positions(9));
+    let both = scene.drawing(&[MESH, OTHER]);
+    room.adapt_against(&engine, &both);
+    room.adapt_against(&engine, &both);
+    assert_eq!(room.adapter.mesh_metadata_counts(), (2, 0, 0));
+
+    // The first mesh gains storage while the malformed mesh goes unnamed.
+    engine.store(MESH, padded(8));
+    let replaced = room.adapt_against(&engine, &scene.drawing(&[MESH]));
+    assert_eq!(draws(&replaced), 1);
+    assert_eq!(room.adapter.mesh_metadata_counts(), (1, 1, 1));
+    room.adapt_against(&engine, &scene.drawing(&[]));
+    assert_eq!(room.adapter.mesh_metadata_counts(), (1, 1, 1));
+
+    let back = room.adapt_against(&engine, &both);
+    assert_eq!(draws(&back), 1);
+    assert_eq!(back.failures.values().sum::<usize>(), 1);
+    assert_eq!(engine.reads_of(MESH), [0, 7, 7, 8]);
+    assert_eq!(engine.reads_of(OTHER), [0, 9, 0]);
+    assert_eq!(room.adapter.mesh_metadata_counts(), (2, 1, 1));
+}
+
+#[test]
 fn a_mesh_that_changes_to_nothing_to_draw_gives_back_its_storage_and_a_later_mesh_recovers() {
     let (base, mesh) = sizes();
     let mut room = Room::new(64 << 20);

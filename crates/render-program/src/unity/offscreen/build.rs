@@ -355,7 +355,7 @@ impl OffscreenState {
             missing: BTreeSet::new(),
             counts: DrawCounts::default(),
             shares: Vec::new(),
-            lists: ListBuild::new(attempt.mode, attempt.offer.replay.is_some()),
+            lists: ListBuild::for_frame(attempt.mode, attempt.offer, frame),
         };
         let records = self.plan_records(runtime, frame, defaults, selected, &mut storage)?;
         let draws = records.steps.iter().map(steps::Step::planned_draws).sum();

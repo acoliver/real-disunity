@@ -30,7 +30,6 @@ use super::frame::{
 };
 use super::ids;
 use super::residency::{FrameAssets, Residency, Stored};
-use super::script::temporary_ids;
 use super::shaders::{ShaderLoader, ShaderSupply, load_world_shader};
 use super::ui_snapshot::is_snapshot_copy;
 use super::{FrameWork, UiFrame};
@@ -257,9 +256,19 @@ impl OffscreenAdapter {
         let snapshot = work.snapshot;
         let mut available = Available::default();
         let texture_references = reclaim::texture_references(work);
-        let prior_textures = self.retain_targets(work, gpu, texture_references.targets);
+        let prior_textures = self.retain_targets(
+            work,
+            gpu,
+            texture_references.targets,
+            &texture_references.temporaries,
+        );
         self.register_shaders(snapshot, gpu.state, &mut available, notes);
-        let mut meshes = self.named_meshes(snapshot, &mut available, notes);
+        let mut meshes = self.named_meshes(
+            snapshot,
+            &texture_references.draw_meshes,
+            &mut available,
+            notes,
+        );
         meshes
             .ids
             .extend(work.ui.into_iter().flat_map(UiFrame::meshes));
@@ -289,6 +298,7 @@ impl OffscreenAdapter {
         work: &FrameWork<'_>,
         gpu: &mut Gpu<'_>,
         named_targets: BTreeSet<TextureId>,
+        temporaries: &BTreeSet<TextureId>,
     ) -> BTreeSet<TextureId> {
         let snapshot = work.snapshot;
         // A render texture the script destroyed has nothing left to draw; its storage goes back
@@ -298,7 +308,6 @@ impl OffscreenAdapter {
             .ids()
             .map(ids::render_texture)
             .collect();
-        let temporaries = temporary_ids(&snapshot.work);
         live_targets.extend(temporaries.iter().copied());
         let prior_textures: BTreeSet<_> = work
             .batch
@@ -320,7 +329,7 @@ impl OffscreenAdapter {
         self.stamp_targets(
             named_targets
                 .into_iter()
-                .chain(temporaries)
+                .chain(temporaries.iter().copied())
                 .chain(screen)
                 .chain(frozen)
                 .chain(work.ui.map(|_| ids::render_texture(super::atlas_id()))),

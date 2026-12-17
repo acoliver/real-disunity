@@ -2,16 +2,17 @@ use std::collections::BTreeMap;
 
 use glam::{Quat, Vec3};
 use worldrunner_world_simulation::graphics::{
-    OffscreenWork, PropertyValue, RenderTextureId, ShaderProperties, TextureRef,
+    DrawBatch, OffscreenWork, PropertyValue, RenderTextureId, ShaderProperties, TextureRef,
+    WorldRenderTexture, WorldSampler,
 };
 use worldrunner_world_simulation::presentation::Camera;
 use worldrunner_world_simulation::{MeshRenderer, World};
 
-use super::reclaim::texture_references;
+use super::reclaim::{texture_references, visit_work};
 use crate::offscreen::ids;
 use crate::offscreen::tests::support::{
-    IDENTITY, camera, material, render_texture, renderer_with, set, set_global_in_earlier_take,
-    shader, snapshot, texture_slot, world,
+    IDENTITY, camera, compute_buffer, material, render_texture, renderer_with, set,
+    set_global_in_earlier_take, shader, snapshot, texture_slot, world,
 };
 
 fn texture(name: &str, texture: TextureRef) -> PropertyValue {
@@ -136,4 +137,92 @@ fn named_targets_include_global_material_and_draw_block_references_only() {
     );
     assert!(!named.contains(&ids::render_texture(unreferenced)));
     assert_eq!(stored, [11, 12, 13, 14, collision].into());
+}
+
+fn temporary_desc() -> WorldRenderTexture {
+    WorldRenderTexture {
+        width: 4,
+        height: 4,
+        format: 8,
+        depth_bits: 0,
+        depth_stencil_format: 0,
+        mip_count: 1,
+        auto_generate_mips: false,
+        srgb: false,
+        dimension: 2,
+        volume_depth: 1,
+        sampler: WorldSampler::default(),
+        generation: 0,
+    }
+}
+
+#[test]
+fn one_work_visit_collects_draw_meshes_and_temporary_allocations() {
+    let mut world = world();
+    let desc = temporary_desc();
+    let first_shader = shader(&mut world, "mesh");
+    let second_shader = shader(&mut world, "mesh2");
+    let first_material = material(&mut world, first_shader);
+    let second_material = material(&mut world, second_shader);
+    let batch_buffer = compute_buffer(&mut world, 1);
+    for command in [
+        OffscreenWork::AllocateTemporary { name_id: -7, desc },
+        OffscreenWork::ReleaseTemporary { name_id: -7 },
+        OffscreenWork::AllocateTemporary { name_id: -7, desc },
+        OffscreenWork::DrawMesh {
+            mesh: 1 << 61,
+            matrix: IDENTITY,
+            material: first_material,
+            submesh: 0,
+            pass: 0,
+            block: None,
+            instances: 1,
+        },
+        OffscreenWork::DrawMeshBatch {
+            mesh: 1 << 61,
+            material: second_material,
+            submesh: 0,
+            pass: 0,
+            batch: DrawBatch {
+                buffer: batch_buffer,
+                offset: 0,
+                size: 4,
+                metadata: Vec::new(),
+                visible: vec![0],
+                pass_tags: Vec::new(),
+                layer: 0,
+                list: 0,
+                split_visibility_mask: 0,
+                flags: 0,
+            },
+        },
+    ] {
+        world.record_offscreen(command).unwrap();
+    }
+    let snapshot = snapshot(&mut world);
+    let frame = (&snapshot).into();
+    let references = texture_references(&frame);
+
+    assert_eq!(
+        references.temporaries,
+        [ids::temporary(-7, 0), ids::temporary(-7, 1)].into()
+    );
+    assert_eq!(references.draw_meshes, [1 << 61, 1 << 61]);
+}
+
+#[test]
+fn work_reference_visitor_visits_each_record_once_in_order() {
+    let work = [
+        OffscreenWork::ReleaseTemporary { name_id: -8 },
+        OffscreenWork::ReleaseTemporary { name_id: 4 },
+    ];
+    let mut names = Vec::new();
+
+    visit_work(&work, |record| {
+        if let OffscreenWork::ReleaseTemporary { name_id } = record {
+            names.push(*name_id);
+        }
+    });
+
+    assert_eq!(names, [-8, 4]);
 }

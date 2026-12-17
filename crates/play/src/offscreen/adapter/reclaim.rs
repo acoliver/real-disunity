@@ -15,7 +15,7 @@ use worldrunner_render_program::runtime::ProgramRuntime;
 use worldrunner_render_program::unity::offscreen::frame::OffscreenFrame;
 use worldrunner_render_program::unity::offscreen::{OffscreenError, OffscreenState};
 use worldrunner_world_simulation::graphics::{
-    OffscreenWork, PropertyValue, RendererView, TextureRef,
+    GraphicsSnapshot, OffscreenWork, PropertyValue, RenderTextureId, RendererView, TextureRef,
 };
 
 use super::super::frame::{Reclaimed, Report};
@@ -84,6 +84,8 @@ enum Holding {
 pub(super) struct TextureReferences {
     pub(super) stored: BTreeSet<u64>,
     pub(super) targets: BTreeSet<TextureId>,
+    pub(super) temporaries: BTreeSet<TextureId>,
+    pub(super) draw_meshes: Vec<u64>,
 }
 
 fn note_work_assets(work: &OffscreenWork, stored: &mut BTreeSet<u64>) {
@@ -113,21 +115,44 @@ fn note_work_assets(work: &OffscreenWork, stored: &mut BTreeSet<u64>) {
     }
 }
 
+fn visit_work(work: &[OffscreenWork], mut visit: impl FnMut(&OffscreenWork)) {
+    for record in work {
+        visit(record);
+    }
+}
+
 /// Finds stored assets and live or retained retired render textures named by the snapshot.
 pub(super) fn texture_references(work: &super::FrameWork<'_>) -> TextureReferences {
     let snapshot = work.snapshot;
-    let render_textures = work.render_textures();
     let mut stored = BTreeSet::new();
     let mut targets = BTreeSet::new();
-    let mut note = |texture: &TextureRef| match texture {
-        TextureRef::Asset(identity) => {
-            stored.insert(*identity);
-        }
-        TextureRef::Render(id) => {
-            targets.insert(*id);
-        }
-        _ => {}
-    };
+    snapshot_texture_references(snapshot, &mut stored, &mut targets);
+    let (temporaries, draw_meshes, inspections) =
+        visit_texture_references(&snapshot.work, &mut stored, &mut targets);
+    for record in work.ui.into_iter().flat_map(super::UiFrame::work) {
+        note_work_assets(record, &mut stored);
+    }
+    crate::update_timing::Profile::detail("target_reference_checks", || {
+        format!("{} {inspections}", snapshot.work.len())
+    });
+    let targets = targets
+        .into_iter()
+        .filter(|id| work.render_textures().get(*id).is_some())
+        .map(ids::render_texture)
+        .collect();
+    TextureReferences {
+        stored,
+        targets,
+        temporaries,
+        draw_meshes,
+    }
+}
+
+fn snapshot_texture_references(
+    snapshot: &GraphicsSnapshot,
+    stored: &mut BTreeSet<u64>,
+    targets: &mut BTreeSet<RenderTextureId>,
+) {
     for properties in snapshot
         .materials
         .values()
@@ -136,7 +161,15 @@ pub(super) fn texture_references(work: &super::FrameWork<'_>) -> TextureReferenc
         .chain(snapshot.global.iter().map(|global| &global.properties))
     {
         for (_, slot) in &properties.textures {
-            note(&slot.texture);
+            match &slot.texture {
+                TextureRef::Asset(identity) => {
+                    stored.insert(*identity);
+                }
+                TextureRef::Render(id) => {
+                    targets.insert(*id);
+                }
+                _ => {}
+            }
         }
     }
     if let Some(reflection) = &snapshot.environment.reflection
@@ -144,27 +177,34 @@ pub(super) fn texture_references(work: &super::FrameWork<'_>) -> TextureReferenc
     {
         stored.insert(*identity);
     }
+}
+
+fn visit_texture_references(
+    work: &[OffscreenWork],
+    stored: &mut BTreeSet<u64>,
+    targets: &mut BTreeSet<RenderTextureId>,
+) -> (BTreeSet<TextureId>, Vec<u64>, usize) {
+    let mut temporaries = BTreeSet::new();
+    let mut draw_meshes = Vec::new();
+    let mut allocations = super::super::script::TemporaryIds::default();
     let mut inspections = 0;
-    for record in &snapshot.work {
+    visit_work(work, |record| {
         inspections += 1;
         record.visit_render_textures(|id| {
             targets.insert(id);
         });
-        note_work_assets(record, &mut stored);
-    }
-    for record in work.ui.into_iter().flat_map(super::UiFrame::work) {
-        note_work_assets(record, &mut stored);
-    }
-    crate::update_timing::Profile::detail("target_reference_checks", || {
-        format!("{} {inspections}", snapshot.work.len())
+        note_work_assets(record, stored);
+        match record {
+            OffscreenWork::AllocateTemporary { name_id, .. } => {
+                temporaries.insert(allocations.allocate(*name_id));
+            }
+            OffscreenWork::DrawMesh { mesh, .. } | OffscreenWork::DrawMeshBatch { mesh, .. } => {
+                draw_meshes.push(*mesh);
+            }
+            _ => {}
+        }
     });
-    // Use the retained snapshot's generations and its already-selected retired rows.
-    let targets = targets
-        .into_iter()
-        .filter(|id| render_textures.get(*id).is_some())
-        .map(ids::render_texture)
-        .collect();
-    TextureReferences { stored, targets }
+    (temporaries, draw_meshes, inspections)
 }
 
 impl OffscreenAdapter {

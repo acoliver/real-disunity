@@ -14,7 +14,7 @@ use super::super::ui_mesh::{generated_channels, generated_generation};
 use super::{Gpu, OffscreenAdapter, Settling, Stored};
 use worldrunner_world_simulation::ComponentHandle;
 use worldrunner_world_simulation::graphics::{
-    GeneratedColour, GraphicsSnapshot, OffscreenWork, RendererMesh, UiGeometry,
+    GeneratedColour, GraphicsSnapshot, RendererMesh, UiGeometry,
 };
 
 #[cfg(test)]
@@ -89,6 +89,7 @@ impl OffscreenAdapter {
     pub(super) fn named_meshes<'a>(
         &mut self,
         snapshot: &'a GraphicsSnapshot,
+        draw_meshes: &[u64],
         available: &mut Available,
         notes: &mut Report,
     ) -> NamedMeshes<'a> {
@@ -123,12 +124,8 @@ impl OffscreenAdapter {
                 }
             }
         }
-        for work in &snapshot.work {
-            if let OffscreenWork::DrawMesh { mesh, .. }
-            | OffscreenWork::DrawMeshBatch { mesh, .. } = work
-            {
-                named.add_asset(*mesh, notes);
-            }
+        for mesh in draw_meshes {
+            named.add_asset(*mesh, notes);
         }
         named
     }

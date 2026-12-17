@@ -15,6 +15,7 @@ blake3.workspace = true
 glam.workspace = true
 png.workspace = true
 pollster.workspace = true
+rustc-hash.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true

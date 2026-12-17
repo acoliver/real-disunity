@@ -46,6 +46,7 @@ mod retained_driver;
 #[cfg(test)]
 mod retained_globals_tests;
 mod scene_census;
+mod scene_frame;
 mod scene_light;
 mod scene_tables;
 mod scene_transform;

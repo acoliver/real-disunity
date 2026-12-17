@@ -741,3 +741,12 @@ mod substitution;
 
 #[path = "scene_tables_tests/retained.rs"]
 mod retained;
+
+#[path = "scene_tables_tests/oracle.rs"]
+mod oracle;
+
+#[path = "scene_tables_tests/equivalence.rs"]
+mod equivalence;
+
+#[path = "scene_tables_tests/steady.rs"]
+mod steady;

@@ -200,6 +200,10 @@ impl<'a> Mapper<'a> {
                     .or_default() += 1;
             }
         }
+        #[cfg(test)]
+        {
+            [self.report.main_light_picks, self.report.agreements] = self.light_memo.counts();
+        }
         self.storage.discard_unwritten(&mut self.frame);
         if self.storage.log_counts {
             self.log_drain_counts();

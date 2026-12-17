@@ -232,7 +232,7 @@ impl<'a> Mapper<'a> {
         let (target, raster) = self.draw_target()?;
         let (values, eye) = self.current_view()?;
         let mask = self.script.cull_masks.get(cull).copied().unwrap_or(0);
-        let main = MainLight::picked_by(&self.snapshot.lights, mask);
+        let main = self.light_memo.main_light(&self.snapshot.lights, mask);
         let draws = match &desc {
             RendererListDesc::Draw { .. } => self.draw_items(&culled.kept, &desc, (eye, &main)),
             RendererListDesc::Shadow { .. } => self.shadow_items(&culled, &desc, &main),

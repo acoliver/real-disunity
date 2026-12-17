@@ -24,6 +24,9 @@ pub(in crate::offscreen) struct FrameStorage {
     pub(super) globals: GlobalCache,
     pub(super) log_counts: bool,
     cache: DrainCache,
+    /// Tests set it to map without the main-light memo.
+    #[cfg(test)]
+    pub(super) unmemoized_lights: bool,
     pub(in crate::offscreen) empty_slots: Arc<Vec<MaterialId>>,
     pub(super) renderers_written: HashSet<RendererId>,
     pub(super) slots: Vec<Vec<MaterialId>>,
@@ -69,6 +72,15 @@ impl FrameStorage {
     pub(super) fn uncached() -> Self {
         Self {
             cache: DrainCache::Disabled,
+            ..Self::default()
+        }
+    }
+
+    /// Tests only: maps every draw's main light from scratch.
+    #[cfg(test)]
+    pub(in crate::offscreen) fn unmemoized_lights() -> Self {
+        Self {
+            unmemoized_lights: true,
             ..Self::default()
         }
     }

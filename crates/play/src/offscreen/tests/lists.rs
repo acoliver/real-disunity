@@ -212,7 +212,9 @@ pub(super) fn draw(world: &mut World, desc: RendererListDesc) {
 
 /// The shaders `available` knows, each with the `LightMode` values and the pass with no tag that
 /// `MODES` gives its name.
-fn with_modes(snapshot: &worldrunner_world_simulation::graphics::GraphicsSnapshot) -> Available {
+pub(super) fn with_modes(
+    snapshot: &worldrunner_world_simulation::graphics::GraphicsSnapshot,
+) -> Available {
     let mut available = available(snapshot, 3, &[]);
     for (id, info) in &mut available.shaders {
         let name = &snapshot.shaders[id].name;

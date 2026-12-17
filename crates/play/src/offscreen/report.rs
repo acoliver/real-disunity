@@ -42,6 +42,10 @@ pub struct Report {
     #[cfg(test)]
     pub(crate) renderer_mappings: usize,
     #[cfg(test)]
+    pub(crate) main_light_picks: usize,
+    #[cfg(test)]
+    pub(crate) agreements: usize,
+    #[cfg(test)]
     pub(crate) mesh_resolutions: usize,
     #[cfg(test)]
     pub(crate) global_work: [usize; 2],

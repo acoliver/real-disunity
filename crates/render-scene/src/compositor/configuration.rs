@@ -1,6 +1,9 @@
 //! Complete stock configuration replacement, including effect bindings and history.
 mod build;
 mod scene_install;
+#[cfg(test)]
+#[path = "ssr_census_tests.rs"]
+mod ssr_census_tests;
 pub use scene_install::{EnvironmentBindings, SceneFrameConfiguration};
 use scene_install::{FrameContinuity, Replacement};
 mod encoding;

@@ -184,6 +184,33 @@ fn mesh_sequence(adapted: &Adapted) -> Vec<Vec<(MeshId, usize)>> {
 }
 
 #[test]
+fn a_canvas_keeps_its_generated_mesh_until_eviction_and_gets_a_fresh_id_on_return() {
+    let mut world = world();
+    let idle = snapshot(&mut world);
+    canvas(&mut world);
+    let visible = frame(&mut world);
+    let mut room = Room::new(64 << 20);
+    let first = mesh_sequence(&adapt(&mut room, &visible))[0][0].0;
+
+    adapt(&mut room, &idle);
+    let warm = adapt(&mut room, &visible);
+    assert_eq!(mesh_sequence(&warm)[0][0].0, first);
+    assert!(!warm.report.notes.contains_key("generated mesh uploads"));
+    drop(warm);
+
+    adapt(&mut room, &idle);
+    let budget = room.runtime.budget().0;
+    let reclaimed =
+        room.adapter
+            .make_room_for(&mut room.state, &mut room.runtime, budget, Settling::Wait);
+    assert_eq!(reclaimed.meshes, 1);
+    assert_eq!(room.adapter.mesh_metadata_counts(), (0, 0, 0));
+    let reloaded = adapt(&mut room, &visible);
+    assert_ne!(mesh_sequence(&reloaded)[0][0].0, first);
+    assert_eq!(reloaded.report.notes["generated mesh uploads"], 1);
+}
+
+#[test]
 fn world_canvas_lists_bounds_sorting_clip_and_cache() {
     let mut world = world();
     let leaf = canvas(&mut world);

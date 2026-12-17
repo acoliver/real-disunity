@@ -128,6 +128,11 @@ impl DrawGeometry {
                     .map(|index| (&index.view, BufferUseKind::Index)),
             )
     }
+    /// Whether every stream is still the registry's current backing.
+    pub(super) fn check_fresh(&self, registry: &ResourceRegistry) -> Result<(), ContractError> {
+        self.reads()
+            .try_for_each(|(view, _)| registry.check_buffer(view))
+    }
     pub(super) fn validate(
         &self,
         registry: &ResourceRegistry,

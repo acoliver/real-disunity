@@ -10,11 +10,12 @@
 //! therefore not recorded into a bundle: it is recorded one by one between the runs.
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
+use super::admit_memo::Admitted;
 use super::encode_stats::{self, Count};
 use super::raster::DrawsLivePass;
-use super::{CheckedDraw, RasterPass};
+use super::{CheckedDraw, RasterPass, TypedOperation};
 
 /// The attachments a bundle can be executed against.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,7 +47,9 @@ struct Recorded {
 #[derive(Default)]
 struct State {
     encoded: AtomicBool,
+    admissions: AtomicBool,
     recorded: OnceLock<Recorded>,
+    admitted: Mutex<Option<Admitted>>,
 }
 
 /// Shared by every clone of an operation, so a list replayed from the same entry keeps its
@@ -67,6 +70,29 @@ impl std::fmt::Debug for DrawRecording {
 pub(super) struct Replay<'a>(&'a Recorded);
 
 impl DrawRecording {
+    /// Whether `operation` is the one last admitted through this recording, against the same
+    /// views, so its operation-local checks already hold.
+    pub(super) fn was_admitted(&self, device: &wgpu::Device, operation: &TypedOperation) -> bool {
+        self.0.admitted.lock().is_ok_and(|admitted| {
+            admitted
+                .as_ref()
+                .is_some_and(|a| a.admits(device, operation))
+        })
+    }
+
+    /// Remembers what `operation` was admitted against. The first admission only notes that the
+    /// recording was admitted, so an operation authored again each update, which is admitted
+    /// once, never pays for a copy.
+    pub(super) fn admit(&self, device: &wgpu::Device, operation: &TypedOperation) {
+        if !self.0.admissions.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let admitted = Admitted::of(device, operation);
+        if let Ok(mut slot) = self.0.admitted.lock() {
+            *slot = admitted;
+        }
+    }
+
     /// The bundles that stand for `draws` when they were encoded before, recorded now if this is
     /// the second encode. `None` means the draws are recorded one by one: this is the first
     /// encode, the draws are not the ones recorded, or there are none.

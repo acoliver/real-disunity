@@ -250,6 +250,15 @@ impl CheckedDraw {
             ..self.clone()
         })
     }
+    /// Whether the geometry and every bound resource are still the registry's current backing.
+    pub(super) fn check_fresh(&self, registry: &ResourceRegistry) -> Result<(), ContractError> {
+        self.data.geometry.check_fresh(registry)?;
+        for binding in &self.data.bindings {
+            binding.check_fresh_views(registry)?;
+            binding.check_fresh_buffers(registry)?;
+        }
+        Ok(())
+    }
     pub(super) fn validate(
         &self,
         registry: &ResourceRegistry,
@@ -319,6 +328,10 @@ impl CheckedDraw {
 
     /// Whether `other` is the same packet: the same pipeline, groups and geometry, and the same
     /// pass state.
+    pub(super) fn same_data(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.data, &other.data)
+    }
+
     pub(super) fn same_packet(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.data, &other.data) && self.pass_state() == other.pass_state()
     }

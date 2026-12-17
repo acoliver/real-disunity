@@ -2,6 +2,7 @@
 mod fullscreen;
 mod geometry;
 pub use geometry::{DrawGeometry, IndexBinding};
+mod admit_memo;
 mod draw_bundles;
 mod draws;
 pub mod encode_stats;

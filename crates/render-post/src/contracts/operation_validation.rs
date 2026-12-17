@@ -1,4 +1,7 @@
 #[cfg(test)]
+#[path = "operation_admit_memo_tests.rs"]
+mod operation_admit_memo_tests;
+#[cfg(test)]
 #[path = "operation_cost_tests.rs"]
 mod operation_cost_tests;
 #[cfg(test)]
@@ -146,9 +149,30 @@ impl ResourceRegistry {
         textures: &mut Versions,
         buffers: &mut BufferVersions,
     ) -> Result<Accesses, ContractError> {
+        let recording =
+            matches!(operation.work, TypedWork::Draws { .. }).then_some(&operation.recording);
+        if recording.is_some_and(|recording| recording.was_admitted(device, operation)) {
+            // Everything below that reads only the operation and the resources it names held
+            // when it was last admitted. The version cells and the freshness of every view and
+            // buffer are checked again, so cross-operation ordering and expiry still are.
+            super::encode_stats::add(super::encode_stats::Count::OperationsReused, 1);
+            let accesses = implicit_accesses(operation)?;
+            self.advance_versions(operation, &accesses, textures, buffers)?;
+            if let TypedWork::Draws { draws, .. } = &operation.work {
+                for (index, draw) in draws.iter().enumerate() {
+                    if index == 0 || !draw.same_data(&draws[index - 1]) {
+                        draw.check_fresh(self)?;
+                    }
+                }
+            }
+            return Ok(accesses);
+        }
         validate_work(device, operation)?;
         let accesses = implicit_accesses(operation)?;
         self.validate_operation_accesses(device, operation, &accesses, textures, buffers)?;
+        if let Some(recording) = recording {
+            recording.admit(device, operation);
+        }
         Ok(accesses)
     }
 

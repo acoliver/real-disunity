@@ -73,6 +73,11 @@ Once the scene and resource plans exist, each distinct plan difference that conc
 These are the causes of the materials that load with the fallback `Hidden/InternalErrorShader`.
 Builds go to `target/play/player`, and game assemblies that give native code delegates for `[MonoPInvokeCallback]` static methods are rewritten into `target/play/player/callback-cache` so those delegates stay callable (see `docs/csharp-games.md`).
 
+Play reuses a stamped bridge only when its build inputs match and its runtime files are present.
+The active target in `Disunity.Play.deps.json` must list the bridge, `Disunity.Engine`, `Mono.Cecil` and `System.Configuration.ConfigurationManager` as runtime assemblies.
+Play checks for each runtime DLL beside the bridge and for `Disunity.Play.runtimeconfig.json`.
+An incomplete cache triggers one build. If the output is still incomplete, preparation fails before the managed host starts and leaves no build stamp.
+
 Player resource catalogs and their sidecars are reused from complete generations under `target/play/player/resource-cache`.
 The generation key uses the exact script layout bytes, the resource importer revision, the running executable's path, size and modification time, and the input paths, sizes and modification times, including external and stream files.
 A `[startup] resource_cache hit` skips resource planning when all key fields match and the generation is complete; a missing, incomplete or changed-key generation reports `miss` and is rebuilt.

@@ -29,6 +29,7 @@ use super::ids;
 use super::mips::AutoMips;
 use super::properties::Textures;
 use super::record_sets::RecordSet;
+use super::residency::{FrameAssets, MeshLookup};
 use super::script::Script;
 use super::stand_ins::StandInReason;
 use super::supplied::SuppliedGlobal;
@@ -297,6 +298,7 @@ pub(super) fn textures_of(record: &Record) -> Vec<worldrunner_render_program::id
 pub(super) struct Mapper<'a> {
     pub(super) snapshot: &'a GraphicsSnapshot,
     pub(super) available: &'a Available,
+    pub(super) meshes: MeshLookup<'a>,
     pub(super) settings: &'a Settings,
     pub(super) textures: Textures<'a>,
     materials: Option<&'a mut MaterialCache>,
@@ -326,21 +328,19 @@ impl<'a> Mapper<'a> {
     fn new(
         snapshot: &'a GraphicsSnapshot,
         render_textures: super::render_textures::RenderTextures<'a>,
-        available: &'a Available,
+        assets: FrameAssets<'a>,
         settings: &'a Settings,
         storage: &'a mut FrameStorage,
         materials: Option<&'a mut MaterialCache>,
     ) -> Self {
-        let mut textures = Textures::with_render(
-            render_textures,
-            &available.textures,
-            &available.refused_textures,
-        );
+        let FrameAssets {
+            available,
+            meshes,
+            textures,
+        } = assets;
+        let mut textures = Textures::with_render(render_textures, textures);
         let (mut frame, placements) = storage.begin(available);
-        let (reflection, rebuilt) =
-            storage
-                .globals
-                .resolve(snapshot, available, settings, &mut textures);
+        let (reflection, rebuilt) = storage.globals.resolve(snapshot, settings, &mut textures);
         #[cfg(not(test))]
         let _ = rebuilt;
         frame.globals = Arc::clone(storage.globals.state());
@@ -348,6 +348,7 @@ impl<'a> Mapper<'a> {
         Self {
             snapshot,
             available,
+            meshes,
             settings,
             materials,
             textures,
@@ -518,7 +519,7 @@ impl<'a> Mapper<'a> {
                 Ok(ids::render_texture(id))
             }
             TextureRef::Asset(identity) => {
-                if !self.available.textures.contains(&identity) {
+                if !self.textures.stored.is_usable(identity) {
                     return Err(Skip::SourceUnavailable);
                 }
                 ids::stored_texture(identity).ok_or(Skip::SourceUnavailable)

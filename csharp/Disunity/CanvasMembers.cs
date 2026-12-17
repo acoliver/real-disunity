@@ -123,6 +123,10 @@ public sealed partial class Canvas
         }
     }
 
+    /// <summary>How many times a root search looked up the Canvas on an object; tests use it to see repeated
+    /// searches reuse the answer.</summary>
+    internal static long CanvasLookups;
+
     /// <summary>True when no enabled canvas sits above this one.</summary>
     public bool isRootCanvas => ReferenceEquals(rootCanvas, this);
 
@@ -134,11 +138,24 @@ public sealed partial class Canvas
             var root = this;
             for (var parent = transform.parent; parent != null; parent = parent.parent)
             {
-                var above = parent.GetComponent<Canvas>();
+                var above = CanvasOn(parent.gameObject);
                 if (above != null && above.enabled) root = above;
             }
             return root;
         }
+    }
+
+    // The Canvas on an object, remembered until a Canvas joins or leaves the world. A remembered canvas that is
+    // being destroyed (hidden, still listed until the frame ends) is looked up again, as GetComponent skips it.
+    private static Canvas? CanvasOn(GameObject owner)
+    {
+        var version = DisunityHost.NativeComponentVersion<Canvas>();
+        if (owner.CanvasStamp == version && (owner.OwnCanvas is not { } known || known.Life < ComponentLife.Hidden))
+            return owner.OwnCanvas;
+        CanvasLookups++;
+        owner.OwnCanvas = owner.GetComponent<Canvas>();
+        owner.CanvasStamp = version;
+        return owner.OwnCanvas;
     }
 
     /// <summary>The size in pixels of the display the canvas draws to: the screen in every render mode, whatever

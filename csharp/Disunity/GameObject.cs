@@ -16,6 +16,9 @@ namespace UnityEngine;
 public sealed class GameObject : Object, IDisposable
 {
     internal PresentationCache<ulong> ParentObservation;
+    // The Canvas on this object and the Canvas kind version it was found under (see Canvas.rootCanvas).
+    internal Canvas? OwnCanvas;
+    internal long CanvasStamp = -1;
     internal PresentationCache<ulong[]> ChildrenObservation;
     internal PresentationCache<uint> FlagsObservation;
     internal PresentationCache<DisunityTransform> LocalObservation;

@@ -12,7 +12,7 @@
 use super::game_screen_sampling::GameScreenSampling;
 #[cfg(feature = "test-support")]
 use super::game_screen_sampling::SamplingRefusal;
-use super::offscreen::{AuthoredProgram, take_offscreen};
+use super::offscreen::{authored_entries, take_offscreen};
 use super::{FrameRenderer, GameScreenComposite};
 use crate::draw::SceneGpu;
 #[cfg(feature = "test-support")]
@@ -151,12 +151,11 @@ pub(super) fn encode_game_screen(
     opaque.color = Some(renderer.color_attachment(color.resource(), color));
     let views = [color.clone(), screen_view];
     let passes = std::slice::from_ref(&opaque);
-    let program = AuthoredProgram::new(offscreen.as_ref(), passes);
     let result = renderer.encode_frozen(
         device,
         encoder,
         &FramePlan {
-            entries: program.order(passes),
+            entries: authored_entries(offscreen.as_ref(), passes),
             views: &views,
             requested: &[],
         },

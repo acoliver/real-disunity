@@ -286,3 +286,87 @@ fn snapshots_of_finished_frames_are_not_kept() {
         .unwrap()
         .cancel();
 }
+
+#[test]
+fn retained_draw_identifies_its_submission_after_another_frame() {
+    use worldrunner_render_gpu::submission::SubmissionAuthority;
+
+    let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let authority = SubmissionAuthority::new(queue);
+    let record = || {
+        let mut owner = None;
+        let prepared = authority
+            .prepare(&device, |_, frame| {
+                owner = Some(frame.clone());
+                Ok::<_, FrameError>(())
+            })
+            .unwrap();
+        (prepared, owner.unwrap())
+    };
+    let (cancelled, dropped) = record();
+    cancelled.cancel();
+    let (first, draw) = record();
+    assert_eq!(draw.submission_serial(), None);
+    let image = first.submit().unwrap();
+    assert_eq!(draw.submission_serial(), Some(image.serial()));
+    let (second, later) = record();
+    let next = second.submit().unwrap();
+    next.index().unwrap();
+    assert_ne!(image.serial(), next.serial());
+    assert_eq!(later.submission_serial(), Some(next.serial()));
+    assert_eq!(
+        draw.submission_serial(),
+        Some(image.serial()),
+        "later submission relabelled a retained draw"
+    );
+    assert_eq!(dropped.submission_serial(), None);
+}
+#[test]
+fn owned_capture_keeps_the_prefix_serial_when_the_suffix_is_cancelled_or_submitted() {
+    use worldrunner_render_gpu::submission::SubmissionAuthority;
+
+    let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let authority = SubmissionAuthority::new(queue);
+    for submit in [false, true] {
+        let writes = CaptureWrites::new([], [], []).unwrap();
+        let mut prefix = None;
+        let first = authority
+            .begin_capture(&device, writes, (), |_, frame, ()| {
+                prefix = Some(frame.clone());
+                Ok::<_, FrameError>(())
+            })
+            .unwrap();
+        let prefix = prefix.unwrap();
+        assert_eq!(prefix.submission_serial(), None);
+        let continuation = first.submit().unwrap();
+        let first_serial = prefix.submission_serial().unwrap();
+        let mut suffix = None;
+        let second = continuation
+            .resume(
+                &device,
+                |_, _| Ok::<_, FrameError>(()),
+                |_, frame, (), ()| {
+                    assert!(prefix.same_frame(frame));
+                    assert!(!prefix.same_transaction(frame));
+                    suffix = Some(frame.clone());
+                    Ok(())
+                },
+            )
+            .unwrap();
+        let suffix = suffix.unwrap();
+        assert_eq!(suffix.submission_serial(), None);
+        if submit {
+            second
+                .submit()
+                .unwrap()
+                .finish(&device, |_, _| Ok::<_, FrameError>(()))
+                .unwrap();
+            assert!(suffix.submission_serial().unwrap() > first_serial);
+        } else {
+            drop(second);
+            authority.drain_captures(&device).unwrap();
+            assert_eq!(suffix.submission_serial(), None);
+        }
+        assert_eq!(prefix.submission_serial(), Some(first_serial));
+    }
+}

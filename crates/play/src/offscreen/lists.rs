@@ -28,6 +28,7 @@
 
 use std::cmp::Ordering;
 use std::sync::Arc;
+use std::time::Instant;
 
 use glam::Vec3;
 use worldrunner_render_program::ids::RendererId;
@@ -205,6 +206,16 @@ impl<'a> Mapper<'a> {
 
     /// Resolves list `id` at this place in the frame into a draw record.
     pub(super) fn draw_list(&mut self, id: u64) -> Result<Vec<Record>, Skip> {
+        let started = crate::update_timing::Profile::enabled().then(Instant::now);
+        let result = self.draw_list_inner(id);
+        if let Some(started) = started {
+            self.report.renderer_list_ns += started.elapsed().as_nanos();
+            self.report.renderer_list_calls += 1;
+        }
+        result
+    }
+
+    fn draw_list_inner(&mut self, id: u64) -> Result<Vec<Record>, Skip> {
         let desc = self
             .script
             .lists

@@ -31,9 +31,10 @@ impl Pending {
             // Cancellation delivery must not publish a second result.
             return;
         }
+        let sample = self.image.sample(self.completion.frame, 0, &self.ticket);
         if host.captures.recipes.contains_key(&self.id) {
             host.captures
-                .complete_recipe(self.id, &self.completion, products);
+                .complete_recipe(self.id, &self.completion, sample, products);
             return;
         }
         let image = products.srgb8.expect("plain capture");
@@ -63,6 +64,7 @@ impl Pending {
             self.id,
             self.generation,
             &self.completion,
+            sample,
             image,
             #[cfg(feature = "test-support")]
             display_diagnostic,
@@ -111,6 +113,9 @@ pub(super) struct Captures {
     spare: Vec<Capture>,
     frame: u64,
     pub(super) active: Option<advanced::Active>,
+    /// Keeps finished readbacks undelivered, so tests can render later frames first.
+    #[cfg(test)]
+    pub(super) readback_held: bool,
 }
 impl Captures {
     pub(super) fn next_frame(&self) -> u64 {
@@ -222,14 +227,18 @@ impl Captures {
             return Ok(());
         }
         if let Some(active) = &mut self.active
-            && active.collect(host)?
+            && let Some(sample) = active.collect(host)?
         {
             self.active
                 .take()
                 .expect("completed accumulation")
-                .finish(host);
+                .finish(host, sample);
         }
         let mut index = 0;
+        #[cfg(test)]
+        if self.readback_held {
+            return Ok(());
+        }
         while index < self.pending.len() {
             let pending = &mut self.pending[index];
             if pending.ticket.is_complete()

@@ -17,10 +17,12 @@ internal static class CameraCanvasWorldTests
         {
             Check($"camera canvas at scale factor {factor}", failures, () => CameraCorners(factor));
         }
+        Check("camera canvas follows its live camera", failures, LiveCameraZoom);
         Check("nested rectangle on a camera canvas", failures, NestedCorners);
         Check("screen point round trip on a camera canvas", failures, RoundTrip);
         Check("tooltip-style centre from projected corners", failures, TooltipCentre);
         Check("overlay canvas world corners stay in pixels", failures, OverlayCorners);
+        Check("retired canvas camera can be explicitly replaced", failures, RetiredCameraReplacement);
         if (failures.Count > 0) throw new InvalidOperationException(string.Join("\n", failures));
         Console.WriteLine("PASS: camera canvas world queries agree with the drawing camera");
     }
@@ -122,6 +124,48 @@ internal static class CameraCanvasWorldTests
         Expect.Near(unit * factor, button.lossyScale.y, "lossyScale is the drawn world size of one canvas unit", 1e-6f);
     }
 
+    private static void LiveCameraZoom()
+    {
+        var root = RectUnder(null);
+        var canvas = root.gameObject.AddComponent<Canvas>();
+        var camera = UiCamera();
+        canvas.renderMode = RenderMode.ScreenSpaceCamera;
+        canvas.worldCamera = camera;
+        var button = TopLeftButton(root);
+        var (unrelatedCanvas, unrelatedRoot, unrelatedCamera) = CameraCanvas(1f);
+        var unrelatedButton = TopLeftButton(unrelatedRoot);
+        Canvas.ForceUpdateCanvases();
+        var pixels = ButtonPixels(1f);
+        ExpectCorners(camera, button, pixels, "initial camera-bound button");
+        Expect.Near(2f * 3 / Height, button.lossyScale.y, "initial camera-bound scale", 1e-6f);
+        ExpectCorners(unrelatedCamera, unrelatedButton, pixels, "unrelated initial button");
+
+        camera.orthographicSize = 6;
+        Canvas.ForceUpdateCanvases();
+        ExpectCorners(camera, button, pixels, "zoomed camera-bound button");
+        Expect.Near(2f * 6 / Height, button.lossyScale.y, "zoomed camera-bound scale", 1e-6f);
+        ExpectCorners(unrelatedCamera, unrelatedButton, pixels, "unrelated camera remains unchanged");
+        Expect.Near(2f * 3 / Height, unrelatedButton.lossyScale.y, "unrelated camera-bound scale remains unchanged", 1e-6f);
+
+        var replacement = UiCamera();
+        replacement.orthographicSize = 4;
+        canvas.worldCamera = replacement;
+        Canvas.ForceUpdateCanvases();
+        ExpectCorners(replacement, button, pixels, "rebound camera button");
+        Expect.Near(2f * 4 / Height, button.lossyScale.y, "rebound camera scale", 1e-6f);
+
+        camera.orthographicSize = 9;
+        Canvas.ForceUpdateCanvases();
+        ExpectCorners(replacement, button, pixels, "old camera no longer affects rebound canvas");
+        Expect.Near(2f * 4 / Height, button.lossyScale.y, "old camera leaves rebound scale unchanged", 1e-6f);
+
+        replacement.orthographicSize = 8;
+        Canvas.ForceUpdateCanvases();
+        ExpectCorners(replacement, button, pixels, "new camera updates rebound canvas");
+        Expect.Near(2f * 8 / Height, button.lossyScale.y, "new camera updates rebound scale", 1e-6f);
+        Expect.That(ReferenceEquals(unrelatedCanvas.worldCamera, unrelatedCamera), "unrelated canvas keeps its own camera");
+    }
+
     private static void NestedCorners()
     {
         var (_, root, camera) = CameraCanvas(1f);
@@ -171,5 +215,75 @@ internal static class CameraCanvasWorldTests
         button.GetWorldCorners(corners);
         var pixels = ButtonPixels(1f);
         for (var i = 0; i < 4; i++) NearPixel(pixels[i], new Vector2(corners[i].x, corners[i].y), $"overlay corner {i}");
+    }
+
+    private static void RetiredCameraReplacement()
+    {
+        var owner = new GameObject("camera pair");
+        var retired = owner.AddComponent<Camera>();
+        retired.orthographic = true;
+        retired.orthographicSize = 3;
+        retired.transform.position = new Vector3(17, 23, -10);
+        var surviving = owner.AddComponent<Camera>();
+        surviving.orthographic = true;
+        surviving.orthographicSize = 6;
+        surviving.transform.position = retired.transform.position;
+        Expect.That(ReferenceEquals(retired.gameObject, surviving.gameObject), "the distinct-size cameras share one GameObject");
+        Expect.That(retired.orthographicSize != surviving.orthographicSize, "the replacement camera has a distinct projection size");
+
+        var root = RectUnder(null);
+        var canvas = root.gameObject.AddComponent<Canvas>();
+        DisunityHost.RenderThroughCamera(canvas, retired, PlaneDistance);
+        canvas.planeDistance = PlaneDistance;
+        var button = TopLeftButton(root);
+        var siblingRoot = RectUnder(null);
+        var siblingCanvas = siblingRoot.gameObject.AddComponent<Canvas>();
+        DisunityHost.RenderThroughCamera(siblingCanvas, surviving, 61f);
+        var siblingButton = TopLeftButton(siblingRoot);
+        Canvas.ForceUpdateCanvases();
+        var siblingBefore = Corners(siblingButton);
+
+        UnityEngine.Object.Destroy(retired);
+        DisunityHost.Step(0);
+
+        Expect.That(!retired && surviving, "retiring one camera preserves its sibling component");
+        Expect.That(ReferenceEquals(siblingCanvas.worldCamera, surviving), "the sibling canvas retains its camera identity");
+        Expect.Equal(RenderMode.ScreenSpaceCamera, canvas.renderMode, "retirement preserves the requested canvas mode");
+        Expect.Near(PlaneDistance, canvas.planeDistance, "retirement preserves the canvas plane distance");
+        Expect.That(canvas.worldCamera == null, "a retired binding resolves as unavailable");
+
+        canvas.sortingOrder += 7;
+        canvas.planeDistance = 45f;
+        canvas.scaleFactor = 0.5f;
+        Expect.Equal(7, canvas.sortingOrder, "ordinary sorting writes survive an unavailable camera binding");
+        Expect.Near(45f, canvas.planeDistance, "ordinary plane-distance writes survive retirement");
+        Expect.Near(0.5f, canvas.scaleFactor, "scale writes use the same canvas after retirement");
+        Expect.Equal(RenderMode.ScreenSpaceCamera, canvas.renderMode, "ordinary writes keep camera mode hidden");
+        Expect.That(canvas.worldCamera == null, "ordinary writes do not expose a replacement camera");
+        Expect.Throws<NotSupportedException>(() => canvas.worldCamera = null,
+            "a missing explicit binding remains rejected while the retired canvas is hidden");
+        Expect.That(ReferenceEquals(siblingCanvas.worldCamera, surviving), "ordinary writes keep the live sibling binding");
+
+        canvas.worldCamera = surviving;
+        Canvas.ForceUpdateCanvases();
+
+        Expect.That(ReferenceEquals(canvas.worldCamera, surviving), "the surviving same-object camera is explicitly rebound");
+        Expect.Equal(RenderMode.ScreenSpaceCamera, canvas.renderMode, "replacement preserves camera mode");
+        Expect.Near(45f, canvas.planeDistance, "replacement preserves the edited canvas plane distance");
+        Expect.Equal(7, canvas.sortingOrder, "replacement preserves the edited sorting order");
+        Expect.Near(0.5f, canvas.scaleFactor, "replacement preserves the edited scale factor");
+        ExpectCorners(surviving, button, ButtonPixels(0.5f), "button after camera replacement");
+        ExpectCorners(surviving, siblingButton, ButtonPixels(1f), "sibling button after camera replacement");
+        Expect.That(Corners(siblingButton).SequenceEqual(siblingBefore), "replacement leaves sibling canvas geometry unchanged");
+
+        Expect.Throws<NotSupportedException>(() => siblingCanvas.worldCamera = null,
+            "an explicit null camera assignment is rejected on the live sibling camera canvas");
+    }
+
+    private static Vector3[] Corners(RectTransform rect)
+    {
+        var result = new Vector3[4];
+        rect.GetWorldCorners(result);
+        return result;
     }
 }

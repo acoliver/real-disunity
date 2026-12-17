@@ -12,6 +12,9 @@ use super::{
 };
 use std::sync::OnceLock;
 
+// For short schedules the prefix scan costs less than allocating and hashing every ID.
+const OPERATION_ID_HASH_THRESHOLD: usize = 192;
+
 /// Declared accesses stay on the operation. Only transfers synthesize owned lists during
 /// validation; raster observations materialize their contiguous slice on demand.
 #[derive(Default)]
@@ -88,12 +91,18 @@ impl ResourceRegistry {
     ) -> Result<CompiledOperations, ContractError> {
         let mut textures = Versions::default();
         let mut buffers = BufferVersions::default();
+        let mut operation_ids = (operations.len() > OPERATION_ID_HASH_THRESHOLD)
+            .then(|| std::collections::HashSet::with_capacity(operations.len()));
         let mut accesses = Vec::with_capacity(operations.len());
         for (index, operation) in operations.iter().enumerate() {
-            if operations[..index]
-                .iter()
-                .any(|other| other.id == operation.id)
-            {
+            let duplicate = if let Some(operation_ids) = &mut operation_ids {
+                !operation_ids.insert(operation.id)
+            } else {
+                operations[..index]
+                    .iter()
+                    .any(|other| other.id == operation.id)
+            };
+            if duplicate {
                 return Err(ContractError::Raster(operation.id));
             }
             let usage = self
@@ -105,14 +114,10 @@ impl ResourceRegistry {
             accesses.push(usage);
         }
         self.validate_reads(&reads, &mut textures)?;
-        let labels = operations
-            .iter()
-            .map(|operation| crate::PassId::Operation(operation.id).to_string())
-            .collect();
         Ok(CompiledOperations {
             operations,
-            labels,
-            accesses,
+            labels: OnceLock::new(),
+            accesses: std::sync::Arc::new(accesses),
             reads,
             device: device.clone(),
             staging: OnceLock::new(),
@@ -140,6 +145,18 @@ impl ResourceRegistry {
     ) -> Result<Accesses, ContractError> {
         validate_work(device, operation)?;
         let accesses = implicit_accesses(operation)?;
+        self.validate_operation_accesses(device, operation, &accesses, textures, buffers)?;
+        Ok(accesses)
+    }
+
+    pub(super) fn validate_operation_accesses(
+        &self,
+        device: &wgpu::Device,
+        operation: &TypedOperation,
+        accesses: &Accesses,
+        textures: &mut Versions,
+        buffers: &mut BufferVersions,
+    ) -> Result<(), ContractError> {
         if let Some(pass) = operation.raster() {
             if pass.id != operation.id || !operation.textures.is_empty() {
                 return Err(ContractError::Raster(operation.id));
@@ -165,8 +182,7 @@ impl ResourceRegistry {
             };
             super::validation::validate_resolve(self, device, source, destination, &pass)?;
         }
-        super::buffer_scopes::validate(operation)?;
-        Ok(accesses)
+        super::buffer_scopes::validate(operation)
     }
 }
 fn validate_packets(
@@ -322,7 +338,10 @@ fn buffer_accesses(operation: &TypedOperation) -> Result<Vec<BufferUse>, Contrac
     }
     Ok(buffers)
 }
-fn validate_work(device: &wgpu::Device, operation: &TypedOperation) -> Result<(), ContractError> {
+pub(super) fn validate_work(
+    device: &wgpu::Device,
+    operation: &TypedOperation,
+) -> Result<(), ContractError> {
     match &operation.work {
         TypedWork::Compute { workgroups, .. }
             if workgroups.iter().any(|&count| {

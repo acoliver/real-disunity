@@ -157,6 +157,7 @@ fn gpu_sdsm_interactive_reuses_cold_and_invalidated_pages() {
                 &mut scheduler,
             )
             .unwrap()
+            .fit
             .unwrap();
         assert!(matches!(fit.depth, DepthRange::Receivers { .. }));
     }

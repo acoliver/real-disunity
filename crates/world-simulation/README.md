@@ -280,6 +280,8 @@ its default layout. It consumes `World::changes_since` for hierarchy, activity,
 enabled, rectangle, transform and render changes, mapping changed objects to the
 affected canvas partitions. Text, canvas renderer/group, and referenced material or
 shader edits publish render changes. A history gap triggers a full rebuild.
+In a warm partition, in-place text and canvas renderer edits and referenced material or shader edits can refresh just the owner's rows and local clip, including on canvas and canvas group hosts.
+Canvas and group input changes still invalidate shared inputs for affected descendants; unclassified render edits on these hosts still refresh the partition.
 Unchanged warm frames reuse the snapshot. Detached UI and legacy graphics share extracted rows;
 legacy projection and glyph texture numbering still belong to each frame. Callers
 supplying `UiLayoutRules`, and graphics drawn through an authored camera, keep

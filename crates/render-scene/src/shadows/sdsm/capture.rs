@@ -22,7 +22,7 @@ pub struct DepthPrefix<F> {
 }
 #[derive(Debug)]
 pub struct DepthContinuation<F> {
-    continuation: CaptureContinuation<CaptureInput<F>>,
+    pub(super) continuation: CaptureContinuation<CaptureInput<F>>,
     pending: PendingReduction,
 }
 impl DepthReducer {

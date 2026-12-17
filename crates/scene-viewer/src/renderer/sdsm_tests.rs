@@ -275,6 +275,7 @@ fn render_frame(
                 }
             )
             .unwrap()
+            .is_some()
     );
     context.submission().wait_submitted().unwrap();
     context

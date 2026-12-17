@@ -2,9 +2,9 @@
 
 SSR consumes the existing opaque color snapshot as linear HDR radiance, before tone mapping or sRGB encoding. The snapshot carries the radiometric scale used by geometry. In the stock HDR path, post owns exposure and `prepare_uniform` sets geometry exposure to one. A custom geometry-owned exposure path must keep incident radiance and the published environment on the same scale. RGB in the trace and its roughness mips is premultiplied by confidence; alpha stores confidence. Filtering interpolates both together.
 
-With stock mesh alpha, the reflection hierarchy reads the depth after water and before stock alpha.
-The stock builder takes the forward reflection metadata, snapshot sources and resolve target from `Opaque#0`, which shares its main colour and depth with stock alpha.
-Without stock mesh alpha, it takes them from the first authored Opaque entry.
+The stock builder takes forward reflection metadata, snapshot sources and the resolve target from `Opaque#0`. An auxiliary opaque pass can appear first without changing the selected colour or depth.
+With stock mesh alpha, `Opaque#0` must share its colour and depth with the stock blend pass. The reflection hierarchy reads depth after water and before that blend pass.
+Without stock mesh alpha, a plan that omits `Opaque#0` can supply a single opaque pass with another occurrence. Several such passes leave the source ambiguous and the builder reports the missing stock entry.
 Only the stock SSR hierarchy, trace, mips and resolve move before alpha; caller reflection entries keep their regular forward positions after their late producers.
 Before beginning a split capture, call `FrameRenderer::capture_effect_keys_for_scene` with the suffix scene to include that snapshot in the suffix write contract.
 Same-frame fitted shadows use the same method.

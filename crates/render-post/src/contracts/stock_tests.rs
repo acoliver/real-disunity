@@ -1,6 +1,9 @@
 use super::*;
 use crate::contracts::{ResourceLifetime, Semantic, TextureCopy, TypedOperation, TypedWork};
-use crate::{PassEntry, PassSlot, ProgramImports};
+use crate::{FrameEntries, PassEntry, PassSlot, ProgramImports};
+
+#[path = "stock_upload_tests.rs"]
+mod upload_tests;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const SOURCE: ResourceRef = ResourceRef::new("mixed source");
@@ -40,28 +43,30 @@ fn declaration(slot: PassSlot, resource: ResourceRef) -> PassDeclaration {
     declaration
 }
 
+fn copy_view(registry: &mut ResourceRegistry, texture: &wgpu::Texture) -> TextureCopy {
+    let key = registry
+        .import(
+            texture,
+            ResourceLifetime::FrameLocal,
+            Semantic::LinearColor,
+            None,
+            &[],
+        )
+        .unwrap();
+    TextureCopy::whole(
+        registry
+            .view(key, TextureRange::single(0, 0, wgpu::TextureAspect::All), 0)
+            .unwrap(),
+    )
+}
+
 #[test]
 fn transfer_reads_the_declared_writer_at_its_position_and_feeds_a_declared_reader() {
     let (device, _) = crate::gpu_tests::gpu();
     let (source, destination) = (texture(&device), texture(&device));
     let mut registry = ResourceRegistry::default();
-    let copy_view = |registry: &mut ResourceRegistry, texture: &wgpu::Texture| {
-        let key = registry
-            .import(
-                texture,
-                ResourceLifetime::FrameLocal,
-                Semantic::LinearColor,
-                None,
-                &[],
-            )
-            .unwrap();
-        TextureCopy::whole(
-            registry
-                .view(key, TextureRange::single(0, 0, wgpu::TextureAspect::All), 0)
-                .unwrap(),
-        )
-    };
     let source_copy = copy_view(&mut registry, &source);
+    let source_key = source_copy.view.allocation();
     let destination_copy = copy_view(&mut registry, &destination);
     let transfer = TypedOperation::new(
         RasterId::new(StageId::new("mixed copy", 0), 0),
@@ -106,27 +111,42 @@ fn transfer_reads_the_declared_writer_at_its_position_and_feeds_a_declared_reade
     let compile = |entries| {
         compile_entries(
             &device,
-            FrameEntries::Mixed {
+            Checks::Contract,
+            &FrameEntries::Mixed {
                 entries,
                 imports: ProgramImports {
                     registry: &registry,
                     final_reads: &[],
                     original_packet: None,
                 },
-            },
+            }
+            .project(),
             &views,
             &features,
             &mut registry.clone(),
         )
     };
     let compiled = compile(&correct).unwrap();
+    assert!(matches!(
+        compiled.passes.as_slice(),
+        [
+            StockPass::Raster(_),
+            StockPass::Program(_),
+            StockPass::Raster(_)
+        ]
+    ));
     let sampled = compiled.sampled_views();
     assert_eq!(sampled.len(), 1);
     assert_eq!(sampled[0].allocation(), destination_copy.view.allocation());
     assert_eq!(sampled[0].version(), destination_copy.view.version());
     assert!(
-        matches!(compile(&early_copy), Err(FrameError::ResourceContract(ContractError::Pass { source, .. }))
-        if matches!(*source, ContractError::Producer(_)))
+        matches!(
+            compile(&early_copy),
+            Err(FrameError::ResourceContract(ContractError::Pass { pass, source }))
+                if pass == transfer.id
+                    && matches!(*source, ContractError::Producer(key) if key == source_key)
+        ),
+        "the first transfer refuses at its authored position when its source producer follows it"
     );
     assert!(matches!(
         compile(&early_sample),
@@ -159,22 +179,25 @@ fn authored_packet_upload_stages_once_for_both_recording_surfaces() {
     let mut joined = registry.clone();
     let raster = compile_entries(
         &device,
-        FrameEntries::Mixed {
+        Checks::Contract,
+        &FrameEntries::Mixed {
             entries: &entries,
             imports: ProgramImports {
                 registry: &registry,
                 original_packet: Some(&packet),
                 final_reads: &[],
             },
-        },
+        }
+        .project(),
         &views,
         &[],
         &mut joined,
     )
     .unwrap();
-    let [_, StockPass::Program(program)] = raster.passes.as_slice() else {
+    let [_, StockPass::Program(program_index)] = raster.passes.as_slice() else {
         panic!("the program upload must follow the feature entry");
     };
+    let program = &raster.programs[*program_index];
     assert!(
         packet.staging.get().is_some(),
         "authored compilation stages the upload"
@@ -214,6 +237,108 @@ fn compute_operation(device: &wgpu::Device, ordinal: u32, workgroups: [u32; 3]) 
             workgroups,
         },
     )
+}
+
+#[test]
+fn compiled_packet_schedules_retain_one_access_table_owner_each() {
+    let (device, _) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let operation = compute_operation(&device, 0, [1, 1, 1]);
+    let registry = ResourceRegistry::default();
+    let packet = registry
+        .compile_operations(
+            &device,
+            (0..8)
+                .map(|index| {
+                    let mut operation = operation.clone();
+                    operation.id.occurrence = index;
+                    operation
+                })
+                .collect(),
+        )
+        .unwrap();
+    let compile = || {
+        let entries = FrameEntries::ProgramThenFeatures {
+            packet: &packet,
+            registry: &registry,
+            passes: &[],
+        };
+        compile_entries(
+            &device,
+            Checks::Contract,
+            &entries.project(),
+            &[],
+            &[],
+            &mut registry.clone(),
+        )
+        .unwrap()
+    };
+
+    assert_eq!(std::sync::Arc::strong_count(&packet.accesses), 1);
+    let first = compile();
+    assert_eq!(
+        std::sync::Arc::strong_count(&packet.accesses),
+        2,
+        "one compiled schedule should retain one table owner, independent of operation count"
+    );
+    let second = compile();
+    assert_eq!(
+        std::sync::Arc::strong_count(&packet.accesses),
+        3,
+        "overlapping compiled schedules should each retain one table owner"
+    );
+    drop(first);
+    assert_eq!(std::sync::Arc::strong_count(&packet.accesses), 2);
+    drop(second);
+    assert_eq!(std::sync::Arc::strong_count(&packet.accesses), 1);
+}
+
+#[test]
+fn stock_program_storage_does_not_allocate_once_per_admitted_compute_operation() {
+    let (device, _) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let operation = compute_operation(&device, 0, [1, 1, 1]);
+    let registry = ResourceRegistry::default();
+    let compile_count = |count: u32| {
+        let operations = (0..count)
+            .map(|index| {
+                let mut operation = operation.clone();
+                operation.id.occurrence = index;
+                operation
+            })
+            .collect();
+        registry
+            .clone()
+            .compile_operations(&device, operations)
+            .unwrap()
+    };
+    let [small, large] = [4, 128].map(compile_count);
+    let compile = |packet: &crate::contracts::CompiledOperations| {
+        let entries = FrameEntries::ProgramThenFeatures {
+            packet,
+            registry: &registry,
+            passes: &[],
+        };
+        let mut registry = registry.clone();
+        compile_entries(
+            &device,
+            Checks::Contract,
+            &entries.project(),
+            &[],
+            &[],
+            &mut registry,
+        )
+        .unwrap()
+    };
+
+    // Populate packet staging and other lazy paths before comparing native schedule growth.
+    drop(compile(&small));
+    drop(compile(&large));
+    let small_allocations = allocation_counter::measure(|| drop(compile(&small))).count_total;
+    let large_allocations = allocation_counter::measure(|| drop(compile(&large))).count_total;
+
+    assert!(
+        large_allocations <= small_allocations,
+        "program compilation allocations should not grow per operation: small={small_allocations}, large={large_allocations}"
+    );
 }
 
 #[test]
@@ -537,10 +662,12 @@ fn frozen_stock_alpha_allows_later_native_writer_of_a_reflection_trace_input() {
             final_reads: &[],
         },
     };
-    crate::frame::validate_stock_order(&schedule.declared(), &features).unwrap();
+    let entries = schedule.project();
+    crate::frame::validate_stock_order(entries.passes(), &features).unwrap();
     compile_entries(
         &fixture.device,
-        schedule,
+        Checks::Contract,
+        &entries,
         &views,
         &features,
         &mut registry.clone(),
@@ -591,7 +718,8 @@ impl RetainedResolve {
         resolve.reads.push(self.radiance);
         compile_entries(
             &self.device,
-            entries,
+            Checks::Contract,
+            &entries.project(),
             &self.views,
             &[FeatureDeclaration {
                 effects: vec![],
@@ -600,4 +728,90 @@ impl RetainedResolve {
             &mut registry.clone(),
         )
     }
+}
+
+#[path = "stock_projection_tests.rs"]
+mod projection_tests;
+
+#[test]
+fn stock_packet_validation_does_not_revisit_superseded_or_unrelated_buffer_writes() {
+    use crate::contracts::buffers::take_version_visits;
+    use crate::operations_tests::buffer;
+
+    let (device, _) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let mut observed = Vec::new();
+    for count in [64_u32, 128] {
+        for overwrite in [false, true] {
+            let mut registry = ResourceRegistry::default();
+            let mut operations = Vec::new();
+            let mut previous = None;
+            for index in 0..count {
+                let (key, version) = match previous {
+                    Some(key) if overwrite => (key, index + 1),
+                    _ => {
+                        let target = buffer(&device, 16, wgpu::BufferUsages::COPY_DST);
+                        let key = registry
+                            .import_buffer(&target, ResourceLifetime::FrameLocal, None)
+                            .unwrap();
+                        previous = Some(key);
+                        (key, 1)
+                    }
+                };
+                operations.push(TypedOperation::new(
+                    RasterId::new(StageId::new("offscreen constants", 0), index),
+                    TypedWork::Upload {
+                        destination: registry.buffer_view(key, 0..16, version).unwrap(),
+                        bytes: vec![0; 16],
+                    },
+                ));
+            }
+            let screen = texture(&device);
+            operations.push(retained_texture_writer(&device, &mut registry, &screen));
+            let packet = registry.compile_operations(&device, operations).unwrap();
+            let passes = [declaration(PassSlot::Opaque, DESTINATION)];
+            let entries = FrameEntries::ProgramThenFeatures {
+                packet: &packet,
+                registry: &registry,
+                passes: &passes,
+            };
+            let views = [
+                AttachmentView::new(SOURCE, &screen)
+                    .unwrap()
+                    .with_retained_contents(),
+                AttachmentView::new(DESTINATION, &texture(&device)).unwrap(),
+            ];
+            let mut composite = FeaturePass::new(PassSlot::Opaque);
+            composite.reads.push(SOURCE);
+            let features = [FeatureDeclaration {
+                effects: vec![],
+                passes: vec![composite],
+            }];
+            let mut joined = registry.clone();
+            // Measure stock validation separately from packet admission.
+            take_version_visits();
+            let raster = compile_entries(
+                &device,
+                Checks::Contract,
+                &entries.project(),
+                &views,
+                &features,
+                &mut joined,
+            )
+            .unwrap();
+            let visits = take_version_visits();
+            let uploads = packet.operations().len() - 1;
+            assert_eq!(raster.passes.len(), uploads + 2);
+            assert_eq!(packet.staged_uploads().count(), uploads);
+            let sampled = raster.sampled_views();
+            assert_eq!(sampled.len(), 1);
+            assert_eq!(sampled[0].version(), 1, "sample this frame's writer");
+            observed.push((uploads, overwrite, visits));
+        }
+    }
+    assert!(
+        observed
+            .iter()
+            .all(|&(uploads, _, visits)| visits <= 2 * uploads),
+        "buffer version visits per (uploads, overwrite, visits): {observed:?}"
+    );
 }

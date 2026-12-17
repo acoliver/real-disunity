@@ -28,7 +28,7 @@ pub(super) const IDLE_ADMISSIONS: u64 = 64;
 
 /// The checks an admission made, from the fewest. A plan admitted with more checks meets fewer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Checks {
+pub(crate) enum Checks {
     /// The contract checks of [`crate::PostChain::encode_geometry`].
     Contract,
     /// Those and the stock orders [`crate::PostChain::encode_frozen`] also admits.

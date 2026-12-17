@@ -9,7 +9,7 @@ internal static class CanvasRaycastInputTests
     public static void Run(string library)
     {
         var failures = new List<Exception>();
-        foreach (var test in new Action[] { OrderedDepth, ManagedSiblingOrderKeepsNativeDepth, NestedEventCamera, CameraCanvasGraphicScale, CameraCanvasPlane, CanvasRenderOrder, UngroupedHitSorting })
+        foreach (var test in new Action[] { OrderedDepth, ManagedSiblingOrderKeepsNativeDepth, NestedEventCamera, CameraCanvasGraphicScale, CameraCanvasPlane, CanvasRenderOrder, RootCameraDepthLifecycle, UngroupedHitSorting })
         {
             DisunityHost.LoadWorld();
             try { test(); Console.WriteLine($"PASS: canvas raycast input {test.Method.Name}"); }
@@ -148,6 +148,44 @@ internal static class CanvasRaycastInputTests
         front.enabled = false;
         Expect.Equal(-1, Order(front), "disabled roots do not have a draw order");
         Expect.Equal(-1, Order(nested), "a disabled root does not draw its nested canvas");
+    }
+
+    private static void RootCameraDepthLifecycle()
+    {
+        var root = RectUnder();
+        var canvas = root.gameObject.AddComponent<Canvas>();
+        var camera = UiCamera();
+        DisunityHost.RenderThroughCamera(canvas, camera, 30);
+        var nested = RectUnder(root).gameObject.AddComponent<Canvas>();
+        nested.renderMode = RenderMode.ScreenSpaceOverlay;
+        nested.worldCamera = UiCamera();
+        var nestedRenderer = RectUnder(nested.transform).gameObject.AddComponent<CanvasRenderer>();
+        var rootRenderer = RectUnder(root).gameObject.AddComponent<CanvasRenderer>();
+        var sibling = RectUnder().gameObject.AddComponent<Canvas>();
+        var siblingRenderer = RectUnder(sibling.transform).gameObject.AddComponent<CanvasRenderer>();
+        Expect.That(rootRenderer.absoluteDepth >= 0 && nestedRenderer.absoluteDepth >= 0 && siblingRenderer.absoluteDepth >= 0,
+            "warm renderer depths for the camera root, nested canvas and live sibling");
+
+        camera.enabled = false;
+        Expect.Equal(-1, rootRenderer.absoluteDepth, "disabled root camera removes root renderers from painter depth");
+        Expect.Equal(-1, nestedRenderer.absoluteDepth, "nested canvas depth follows root visibility despite its own mode and camera");
+        Expect.That(siblingRenderer.absoluteDepth >= 0, "hiding one root preserves a live sibling canvas");
+        camera.enabled = true;
+        Expect.That(nestedRenderer.absoluteDepth >= 0, "reenabling the bound camera restores nested renderer depth");
+
+        root.gameObject.SetActive(false);
+        Expect.Equal(-1, nestedRenderer.relativeDepth, "inactive root owner removes nested renderer depth");
+        root.gameObject.SetActive(true);
+        Expect.That(nestedRenderer.relativeDepth >= 0, "reactivating the root owner restores nested depth");
+
+        UnityEngine.Object.Destroy(camera);
+        DisunityHost.Step(0);
+        Expect.Equal(-1, rootRenderer.absoluteDepth, "retiring the bound camera hides root renderer depth");
+        Expect.Equal(-1, nestedRenderer.absoluteDepth, "retiring the bound camera hides nested renderer depth");
+        var replacement = UiCamera();
+        canvas.worldCamera = replacement;
+        Expect.That(rootRenderer.absoluteDepth >= 0 && nestedRenderer.absoluteDepth >= 0,
+            "explicit camera rebind restores root and nested renderer depth");
     }
 
     private static void UngroupedHitSorting()

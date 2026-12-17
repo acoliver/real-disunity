@@ -128,6 +128,7 @@ fn fitted_center(context: &GpuContext, scene: &RenderScene) -> [f32; 4] {
             &mut frame,
         )
         .unwrap()
+        .fit
         .unwrap();
     let DepthRange::Receivers { near, far } = fit.depth else {
         panic!("pane missing from receiver fit")
@@ -329,6 +330,7 @@ impl<'a> DelayedFrames<'a> {
                     &mut self.frame,
                 )
                 .unwrap()
+                .fit
         } else {
             let mut encoder = context.submission().begin(context.device()).unwrap();
             self.shadow

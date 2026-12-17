@@ -191,6 +191,7 @@ const _: () = worldrunner_render_post::assert_send_sync::<GameResources>();
 /// them; they are released when the generation and every feature it built are dropped.
 #[derive(Clone)]
 pub struct GameResources {
+    generation: Arc<std::sync::OnceLock<u64>>,
     id: u64,
     device: wgpu::Device,
     authority: SubmissionAuthority,
@@ -210,6 +211,7 @@ impl GameResources {
         shared: SharedTextures,
     ) -> Self {
         Self {
+            generation: Arc::default(),
             id: NEXT_STORE.fetch_add(1, Ordering::Relaxed),
             device: device.clone(),
             authority: authority.clone(),
@@ -222,6 +224,18 @@ impl GameResources {
                 budget,
             ))),
         }
+    }
+
+    /// The owning renderer's configuration generation, once installed. Unconfigured
+    /// renderers and resources still being built have no generation.
+    pub fn renderer_generation(&self) -> Option<u64> {
+        self.generation.get().copied()
+    }
+
+    pub(in crate::compositor) fn install_generation(&self, generation: u64) {
+        self.generation
+            .set(generation)
+            .expect("game resources installed twice");
     }
 
     /// The program runtime the factory's passes build programs, sets and draws with, made with

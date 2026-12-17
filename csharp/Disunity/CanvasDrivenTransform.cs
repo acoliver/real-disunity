@@ -12,11 +12,12 @@ public sealed partial class Canvas
         foreach (var canvas in DisunityHost.NativeComponentsOf<Canvas>())
         {
             if (!canvas.isActiveAndEnabled || !canvas.isRootCanvas || canvas.transform is not RectTransform rect) continue;
-            if (canvas.worldCamera != null && canvas.renderMode == RenderMode.ScreenSpaceCamera)
+            var mode = (RenderMode)canvas.Read().mode;
+            if (mode == RenderMode.ScreenSpaceCamera)
             {
                 canvas.DriveCameraRoot(rect);
             }
-            else if (canvas.renderMode != RenderMode.WorldSpace)
+            else if (mode == RenderMode.ScreenSpaceOverlay)
             {
                 var pivot = rect.pivot;
                 var factor = canvas.scaleFactor;

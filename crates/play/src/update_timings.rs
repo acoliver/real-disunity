@@ -462,6 +462,10 @@ mod tests {
             "descriptions_reused=6",
             "pipelines_built=7",
             "pipeline_hit=8",
+            "renderer_list_plan_ns=1234",
+            "mesh_list_plan_ns=5678",
+            "renderer_list_plan_calls=1",
+            "mesh_list_plan_calls=2",
         ];
         let (line, _) = format_update(&UpdateSpans {
             frame: 42,
@@ -479,7 +483,9 @@ mod tests {
                         "offscreen_offer_pack_constants=0.003000 offscreen_offer_upload=0.004000 ",
                         "offscreen_offer_finish=0.005000 blocks_packed=1 blocks_reused=2 ",
                         "plans_selected=3 plans_reused=4 descriptions_rebuilt=5 ",
-                        "descriptions_reused=6 pipelines_built=7 pipeline_hit=8"
+                        "descriptions_reused=6 pipelines_built=7 pipeline_hit=8 ",
+                        "renderer_list_plan_ns=1234 mesh_list_plan_ns=5678 ",
+                        "renderer_list_plan_calls=1 mesh_list_plan_calls=2 list_runs=0:3"
                     )
                     .into(),
                 ),
@@ -565,6 +571,46 @@ mod tests {
         let fields: Vec<_> = line.split_whitespace().collect();
         assert!(fields.contains(&"scene_objects_prepared=0"), "{line}");
         assert!(fields.contains(&"scene_object_edits=0"), "{line}");
+    }
+
+    #[test]
+    fn update_report_keeps_repeated_mapper_details_inside_adapt() {
+        use worldrunner_scene_viewer::cpu_profile::CpuSpan;
+
+        let total = Duration::from_millis(12);
+        let adapt = Duration::from_millis(8);
+        let detail =
+            "renderer_list_ns=1200 renderer_list_calls=4 mesh_list_ns=900 mesh_list_calls=3";
+        let counters = || CpuSpan {
+            frame: 42,
+            stage: "mapper_counters",
+            duration: Duration::ZERO,
+            exclusive: Duration::ZERO,
+            detail: Some(detail.into()),
+        };
+        let (line, phases) = format_update(&UpdateSpans {
+            frame: 42,
+            elapsed: total,
+            total,
+            gap: Duration::ZERO,
+            rows: &[
+                counters(),
+                counters(),
+                CpuSpan {
+                    frame: 42,
+                    stage: "adapt",
+                    duration: adapt,
+                    exclusive: adapt,
+                    detail: None,
+                },
+            ],
+            dropped: 0,
+        });
+        assert_eq!(line.matches(detail).count(), 2, "{line}");
+        assert!(line.contains(" adapt=0.008000 "), "{line}");
+        let zero = Duration::ZERO;
+        let other = Duration::from_millis(4);
+        assert_eq!(phases, [total, zero, adapt, zero, zero, other]);
     }
 
     #[test]

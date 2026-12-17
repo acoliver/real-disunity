@@ -82,7 +82,7 @@ mod capture;
 pub(crate) use capture::{CaptureCompletion, ao_format, ao_format_from_settings};
 pub use capture::{
     CaptureJitter, CaptureOutput, CaptureRequestError, RetainedCaptureObservation,
-    RetainedCaptureOutcome, RetainedCaptureProducts, RetainedCaptureRecipe,
+    RetainedCaptureOutcome, RetainedCaptureProducts, RetainedCaptureRecipe, RetainedCaptureSample,
 };
 #[cfg(feature = "test-support")]
 pub use capture::{DisplayDiagnostic, DisplayDiagnosticError, DisplayDiagnosticSignature};
@@ -748,11 +748,31 @@ impl RetainedHost {
         }
         worldrunner_render_scene::draw::validate_object_placement(self.scene(), object)
             .map_err(worldrunner_render_scene::draw::InstanceError::from)?;
+        self.validate_contour_id(object)?;
         crate::scene_content::validate_mesh_alpha(
             self.scene(),
             self.scene().effects(),
             std::iter::once(object),
         )?;
+        Ok(())
+    }
+
+    /// A nonzero contour ID must name a style in the latest accepted table, so an edit that
+    /// publication would refuse never reaches the host's object table.
+    fn validate_contour_id(&self, object: SceneObject) -> Result<(), ViewerError> {
+        let id = object.contour_id();
+        if id == 0 {
+            return Ok(());
+        }
+        let styles = self.scene().effects().map(SceneEffects::contours);
+        styles
+            .ok_or(
+                worldrunner_render_plan::SceneValidationError::UnsupportedInput {
+                    part: "object contour ID requires a style table",
+                },
+            )
+            .and_then(|table| table.validate_id(id))
+            .map_err(worldrunner_render_scene::draw::InstanceError::from)?;
         Ok(())
     }
 

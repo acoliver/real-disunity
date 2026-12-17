@@ -96,3 +96,22 @@ fn a_frozen_plan_lists_the_games_passes_before_post_after_every_other_role() {
         "occurrences in one place keep the order the plan lists them in"
     );
 }
+
+#[test]
+fn declared_reflection_resolve_to_an_auxiliary_opaque_still_follows_every_opaque() {
+    let auxiliary = writing(PassSlot::Opaque, 1, "auxiliary");
+    let stock = writing(PassSlot::Opaque, 0, "scene color");
+    let mut resolve = writing(PassSlot::ReflectionResolve, 0, "auxiliary");
+    resolve.color.as_mut().unwrap().load = AttachmentLoad::Load;
+    let mut passes = [auxiliary, resolve, stock];
+    assert_eq!(validate_frame(&passes, &[], &[]), Ok(()));
+    assert_eq!(
+        validate_stock_order(&passes, &[]),
+        Err(FrameError::StockOrder {
+            pass: passes[1].entry(),
+            needs: passes[2].entry(),
+        })
+    );
+    passes.swap(1, 2);
+    assert_eq!(validate_stock_order(&passes, &[]), Ok(()));
+}

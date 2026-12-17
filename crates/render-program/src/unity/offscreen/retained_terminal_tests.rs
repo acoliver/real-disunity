@@ -743,6 +743,112 @@ fn repeated_screen_clear_frame() -> OffscreenFrame {
     }
 }
 
+fn color_then_depth_clear_frame() -> OffscreenFrame {
+    let mut render_texture = target(SCREEN);
+    render_texture.depth_bits = 24;
+    let target = Attachments::single(
+        Some(Attachment {
+            texture: SCREEN,
+            mip: 0,
+        }),
+        Some(Attachment {
+            texture: SCREEN,
+            mip: 0,
+        }),
+    );
+    OffscreenFrame {
+        render_textures: vec![render_texture],
+        records: vec![
+            Record::Clear {
+                target: target.clone(),
+                clear: Clear {
+                    color: Some([0.25, 0.5, 0.75, 1.0]),
+                    ..Clear::default()
+                },
+            },
+            Record::Clear {
+                target,
+                clear: Clear {
+                    depth: Some(0.5),
+                    ..Clear::default()
+                },
+            },
+        ],
+        ..OffscreenFrame::default()
+    }
+}
+
+#[test]
+fn depth_only_clear_preserves_the_prior_color_writer() {
+    let mut rig = Rig::new();
+    let frame = rig.authority.begin(&rig.device).expect("admission frame");
+    let operations = rig
+        .state
+        .build(
+            &mut rig.runtime,
+            &rig.arena,
+            &color_then_depth_clear_frame(),
+        )
+        .expect("color and depth clears build");
+    assert_eq!(operations.operations().len(), 2);
+    let texture = operations
+        .tracker
+        .primary_texture(SCREEN)
+        .expect("screen texture")
+        .clone();
+    let first_id = operations.operations()[0].id;
+    let second_id = operations.operations()[1].id;
+    let TypedWork::Draws { pass: first, draws } = &operations.operations()[0].work else {
+        panic!("the first operation clears color");
+    };
+    assert!(draws.is_empty());
+    let first_color = first.colors[0].as_ref().expect("first color attachment");
+    let allocation = first_color.view.allocation();
+    let first_version = first_color.view.version();
+    assert_eq!(
+        first_color.load,
+        AttachmentLoad::ClearColor(wgpu::Color {
+            r: 0.25,
+            g: 0.5,
+            b: 0.75,
+            a: 1.0,
+        })
+    );
+    let TypedWork::Draws {
+        pass: second,
+        draws,
+    } = &operations.operations()[1].work
+    else {
+        panic!("the second operation clears depth");
+    };
+    assert!(draws.is_empty());
+    let second_color = second.colors[0]
+        .as_ref()
+        .expect("preserved color attachment");
+    assert_eq!(second_color.load, AttachmentLoad::Load);
+    assert_eq!(second_color.store, wgpu::StoreOp::Store);
+    assert_eq!(second_color.view.allocation(), allocation);
+    assert_eq!(second_color.view.version(), first_version + 1);
+    assert!(
+        second
+            .depth
+            .as_ref()
+            .is_some_and(|depth| matches!(depth.load, AttachmentLoad::ClearDepth(_)))
+    );
+    let admitted = operations
+        .into_pending()
+        .admit(&frame)
+        .expect("admit mixed color and depth packet");
+    let writer = admitted
+        .texture_writer(&texture, 0, 0)
+        .expect("the color cell has a writer");
+    assert_eq!(writer.operation(), first_id);
+    assert_eq!(writer.operation_index(), 0);
+    assert_eq!(writer.allocation(), allocation);
+    assert_eq!(writer.version(), first_version);
+    assert_ne!(first_id, second_id);
+}
+
 #[test]
 fn texture_writer_distinguishes_first_and_subsequent_write_to_a_cell() {
     let mut rig = Rig::new();

@@ -131,6 +131,8 @@ Call `CompiledOperations::resource_intervals` with the current registry to inspe
 
 `contracts::TypedOperation` lists work for the executor: raster passes with checked draw packets (`TypedWork::Draws`), fullscreen draws, compute, resolves and copies. `ResourceRegistry::compile_operations` takes ownership of the operation vector and checks the whole list before anything is encoded: every operation declares its texture and buffer uses, each write takes the next version of the subresource it writes, and each read names the version it reads. A read without a producer, a read of a stale version, overlapping incompatible access, a missing usage flag and a stale or leased-out allocation are `ContractError`s. `CompiledOperations::encode_checked` encodes the list in order and `PassId::Operation` names each operation in the frame's timing.
 
+`CompiledOperations::last_texture_writer` borrows the checked view of the last write to a texture, mip and layer and returns its operation index and ID. Reads leave the writer unchanged. A final discard returns `None`. A draw-free `Draws` pass that loads and stores the cell, such as a depth-only clear, also leaves the writer unchanged.
+
 Call `packet.unused_outputs(&registry, &external_keys)?` before retirement to investigate redundant work. Supply every local key visible outside the packet. See [typed operations](../../dev-docs/rendering/typed-operations.md).
 
 Cloning `CheckedBindings` shares the native group and immutable descriptors, including dynamic offsets and effective buffer ranges.

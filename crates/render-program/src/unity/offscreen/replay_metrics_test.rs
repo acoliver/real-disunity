@@ -242,13 +242,24 @@ fn drawn_frame() -> OffscreenFrame {
 }
 
 #[test]
-fn replay_metrics_moved_list_misses_then_hits_at_new_index() {
+fn replay_metrics_moved_list_hits_until_an_empty_frame_replaces_it() {
     use BuildKind::Ordinary;
     let mut rig = Rig::new();
     let mut inputs = frame(vec![list()]);
     measure(&mut rig, &inputs, Ordinary);
 
     inputs.records.insert(0, Record::Globals(Arc::default()));
+    let hit = ReplayMetrics {
+        eligible: 1,
+        ..Default::default()
+    };
+    assert_eq!(measure(&mut rig, &inputs, Ordinary), hit);
+    assert_eq!(measure(&mut rig, &inputs, Ordinary), hit);
+    inputs.records.remove(0);
+    assert_eq!(measure(&mut rig, &inputs, Ordinary), hit);
+
+    // Even an empty ordinary publication replaces the previous list.
+    measure(&mut rig, &frame(vec![]), Ordinary);
     assert_eq!(
         measure(&mut rig, &inputs, Ordinary),
         ReplayMetrics {

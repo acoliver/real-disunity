@@ -37,7 +37,7 @@ impl OffscreenHost {
     }
 
     fn enqueue(
-        &self,
+        &mut self,
         operations: OffscreenOperations,
     ) -> Result<wgpu::SubmissionIndex, FlushError> {
         let admission = crate::update_timing::Profile::span("admission");
@@ -48,15 +48,27 @@ impl OffscreenHost {
             .map_err(ProgramError::from)?;
         let admitted = operations.admit(&frame)?;
         drop(admission);
+        let screen = self.state.texture_handle(ids::screen_color());
+        let writer = screen.and_then(|handle| {
+            self.runtime
+                .gpu_texture(handle)
+                .ok()
+                .and_then(|texture| admitted.texture_writer(&texture, 0, 0))
+                .map(|writer| (handle, writer))
+        });
         let prepared = {
             let _span = crate::update_timing::Profile::span("encode");
             admitted.prepare_authored(frame)?
         };
         let _span = crate::update_timing::Profile::span("gpu_submit");
-        Ok(prepared
-            .submit()
-            .and_then(|submitted| submitted.index())
-            .map_err(ProgramError::from)?)
+        let submitted = prepared.submit().map_err(ProgramError::from)?;
+        let serial = submitted.serial();
+        let index = submitted.index().map_err(ProgramError::from)?;
+        if let Some((handle, writer)) = writer {
+            self.screen_flushed = Some((handle, serial, writer));
+            self.screen_written = true;
+        }
+        Ok(index)
     }
 
     fn copy_for(

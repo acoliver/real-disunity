@@ -17,6 +17,7 @@ internal static class CommandBufferRenderPassTests
             Console.WriteLine("PASS: a render pass clears its Clear attachments, binds each sub-pass's color outputs with the depth and records nothing at its end");
             MisusedPassesAreRefused();
             Console.WriteLine("PASS: render passes refuse nesting, a missing pass, a sub-pass past the last and attachments the pass does not have");
+            RenderBufferAttachmentsAreRefusedAtomically();
             TheShadingRateFormWithNoImageIsTheFormWithout();
             Console.WriteLine("PASS: BeginRenderPass with shading-rate image index -1 records what the form without it records, and another index is refused by name");
         }
@@ -130,6 +131,32 @@ internal static class CommandBufferRenderPassTests
         released.Release();
         Expect.Throws<ObjectDisposedException>(
             () => released.BeginRenderPass(8, 8, 1, 1, attachments, 2, 0, subPasses, "pass"u8), "a released buffer, before the index");
+    }
+
+    private static void RenderBufferAttachmentsAreRefusedAtomically()
+    {
+        var texture = Target(24);
+        using var outputs = new NativeArray<SubPassDescriptor>([Outputs(0)], Allocator.Temp);
+        var cases = new[]
+        {
+            (Target: (RenderTargetIdentifier)texture.colorBuffer, Load: RenderBufferLoadAction.Load, IsDepth: false),
+            (Target: (RenderTargetIdentifier)texture.colorBuffer, Load: RenderBufferLoadAction.Clear, IsDepth: false),
+            (Target: (RenderTargetIdentifier)texture.depthBuffer, Load: RenderBufferLoadAction.Load, IsDepth: true),
+            (Target: (RenderTargetIdentifier)texture.depthBuffer, Load: RenderBufferLoadAction.Clear, IsDepth: true),
+        };
+        foreach (var item in cases)
+        {
+            var descriptions = item.IsDepth
+                ? new[] { Attachment(texture, RenderBufferLoadAction.Clear), Attachment(item.Target, item.Load) }
+                : new[] { Attachment(item.Target, item.Load) };
+            using var attachments = new NativeArray<AttachmentDescriptor>(descriptions, Allocator.Temp);
+            var buffer = new CommandBuffer();
+            Expect.Throws<NotSupportedException>(
+                () => buffer.BeginRenderPass(8, 8, 1, 1, attachments, item.IsDepth ? 1 : -1, outputs, "pass"u8),
+                $"a {item.Load} render-buffer attachment");
+            Expect.Equal(0, buffer.commandCount, "a refused render-buffer attachment records no clear or target binding");
+            Expect.Throws<InvalidOperationException>(buffer.EndRenderPass, "a refused render-buffer attachment leaves no pass open");
+        }
     }
 
     private static void MisusedPassesAreRefused()

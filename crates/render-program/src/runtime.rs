@@ -111,7 +111,12 @@ pub struct ProgramRuntime {
     /// Registered programs and the materials made from them.
     pub(crate) registry: Registry,
     pub(crate) ledger: Ledger,
-    pub(crate) budget: AllocationBudget,
+    /// The bytes the runtime may hold. It only goes down after construction, when the device
+    /// fails an allocation the budget admitted.
+    budget: AtomicU64,
+    /// Makes the next guarded allocation report the device out of memory.
+    #[cfg(feature = "test-support")]
+    fail_next: std::sync::atomic::AtomicBool,
     /// The one sampler every sampler binding gets: linear filtering, clamped to the edge.
     pub(crate) sampler: worldrunner_render_post::contracts::CheckedSampler,
     /// The sampler of a binding declared non-filtering: nearest texel and mip, clamped to the
@@ -179,7 +184,9 @@ impl ProgramRuntime {
             phase_reporter: None,
             registry: Registry::new(NEXT_RUNTIME.fetch_add(1, Ordering::Relaxed)),
             ledger: Ledger::default(),
-            budget,
+            budget: AtomicU64::new(budget.0),
+            #[cfg(feature = "test-support")]
+            fail_next: std::sync::atomic::AtomicBool::new(false),
             sampler,
             non_filtering_sampler,
             modules: HashMap::new(),
@@ -205,7 +212,7 @@ impl ProgramRuntime {
 
     #[must_use]
     pub fn budget(&self) -> AllocationBudget {
-        self.budget
+        AllocationBudget(self.budget.load(Ordering::Relaxed))
     }
 
     /// Descriptor bytes held now: live resources, released resources that submitted work may
@@ -245,7 +252,7 @@ impl ProgramRuntime {
     ) -> Result<Reservation, ProgramError> {
         self.collect();
         self.ledger
-            .admit(&self.device.limits(), self.budget, allocations, note)
+            .admit(&self.device.limits(), self.budget(), allocations, note)
     }
 
     /// Checks that `encoder` records a frame the authority is preparing and that the device is
@@ -402,9 +409,43 @@ impl ProgramRuntime {
     }
 
     /// Runs `work` and reports a GPU validation error it caused as a named error instead of
-    /// letting wgpu's default handler panic.
+    /// letting wgpu's default handler panic. Work that creates a resource the runtime admitted
+    /// goes through [`guarded_allocation`](Self::guarded_allocation).
     pub(crate) fn guarded<T>(&self, work: impl FnOnce() -> T) -> Result<T, ProgramError> {
         guarded(&self.device, work)
+    }
+
+    /// Runs `work`, which creates the resource `reservation` admitted. When the device cannot
+    /// allocate it, the device holds no more than the runtime already has: the budget drops to
+    /// those bytes, so everything admitted from now on is within what the device gave, and the
+    /// failure is reported as the budget refusing the allocation. The budget never rises again.
+    pub(crate) fn guarded_allocation<T>(
+        &self,
+        reservation: &Reservation,
+        work: impl FnOnce() -> T,
+    ) -> Result<T, ProgramError> {
+        let result = self.guarded(work);
+        #[cfg(feature = "test-support")]
+        let result = if self.fail_next.swap(false, Ordering::Relaxed) {
+            result.and(Err(ProgramError::OutOfDeviceMemory("injected".to_owned())))
+        } else {
+            result
+        };
+        match result {
+            Err(ProgramError::OutOfDeviceMemory(_)) => {
+                let required = self.ledger.live_bytes();
+                let held = required.saturating_sub(reservation.bytes());
+                let budget = self.budget.fetch_min(held, Ordering::Relaxed).min(held);
+                Err(ProgramError::OverBudget { required, budget })
+            }
+            other => other,
+        }
+    }
+
+    /// Makes the next guarded allocation fail as the device running out of memory, after its work ran.
+    #[cfg(feature = "test-support")]
+    pub fn fail_next_allocation(&self) {
+        self.fail_next.store(true, Ordering::Relaxed);
     }
 }
 

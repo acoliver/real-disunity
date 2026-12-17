@@ -263,3 +263,108 @@ fn an_empty_texture_the_device_rejects_is_an_error_and_holds_nothing() {
     runtime.create_empty_texture("fits", fits).unwrap();
     assert_eq!(runtime.live_bytes(), TARGET_BYTES);
 }
+
+/// What the runtime holds before a device failure: one 16-byte buffer.
+const HELD: u64 = 16;
+
+/// An allocation of `bytes` that guards its creation, for each kind the runtime makes.
+type Allocate = fn(&mut ProgramRuntime) -> Result<(), ProgramError>;
+
+fn allocations() -> Vec<(&'static str, u64, Allocate)> {
+    vec![
+        ("buffer", 8, |runtime| {
+            runtime.create_buffer("oom", &[0; 8]).map(drop)
+        }),
+        ("texture", TARGET_BYTES, |runtime| {
+            runtime
+                .create_texture_2d("oom", [4, 4], RGBA8, &[0; 64])
+                .map(drop)
+        }),
+        ("render target", TARGET_BYTES, |runtime| {
+            target(runtime, false).map(drop)
+        }),
+        ("empty texture", TARGET_BYTES, |runtime| {
+            let shape = TextureShape {
+                size: [4, 4],
+                layers: 1,
+                mips: 1,
+                format: RGBA8,
+                storage: false,
+                view: wgpu::TextureViewDimension::D2,
+            };
+            runtime.create_empty_texture("oom", shape).map(drop)
+        }),
+        ("storage texture", TARGET_BYTES, |runtime| {
+            runtime
+                .create_storage_texture(
+                    "oom",
+                    [4, 4, 1],
+                    wgpu::TextureDimension::D2,
+                    wgpu::TextureFormat::Rgba8Unorm,
+                )
+                .map(drop)
+        }),
+    ]
+}
+
+#[test]
+fn a_failed_device_allocation_lowers_the_budget_to_what_is_held_and_reports_over_budget() {
+    let gpu = Gpu::new();
+    for (kind, bytes, allocate) in allocations() {
+        let mut runtime = gpu.runtime_with(AllocationBudget(1 << 20));
+        runtime.create_buffer("held", &[0; 16]).unwrap();
+        runtime.fail_next_allocation();
+        assert_eq!(
+            allocate(&mut runtime).unwrap_err(),
+            over(HELD + bytes, HELD),
+            "{kind}"
+        );
+        assert_eq!(runtime.live_bytes(), HELD, "{kind} stored nothing");
+        assert_eq!(runtime.budget(), AllocationBudget(HELD), "{kind}");
+        // Nothing fits above what is held, and the refusal is by budget without the device.
+        assert_eq!(
+            allocate(&mut runtime).unwrap_err(),
+            over(HELD + bytes, HELD),
+            "{kind} again"
+        );
+        assert_eq!(runtime.live_bytes(), HELD, "{kind} again stored nothing");
+    }
+}
+
+#[test]
+fn after_a_failed_allocation_what_is_released_makes_room_under_the_lowered_budget() {
+    let gpu = Gpu::new();
+    let mut runtime = gpu.runtime_with(AllocationBudget(1 << 20));
+    let first = runtime.create_buffer("first", &[0; 24]).unwrap();
+    runtime.create_buffer("second", &[0; 8]).unwrap();
+    runtime.fail_next_allocation();
+    assert_eq!(
+        runtime.create_buffer("big", &[0; 16]).unwrap_err(),
+        over(32 + 16, 32)
+    );
+    assert_eq!(runtime.budget(), AllocationBudget(32));
+    assert!(runtime.release_buffer(first).unwrap());
+    // 8 held plus 16 fits under 32; 8 plus 28 does not.
+    runtime.create_buffer("fits", &[0; 16]).unwrap();
+    assert_eq!(
+        runtime.create_buffer("too big", &[0; 28]).unwrap_err(),
+        over(24 + 28, 32)
+    );
+    assert_eq!(runtime.budget(), AllocationBudget(32), "it never rises");
+}
+
+#[test]
+fn a_runtime_holding_nothing_that_fails_an_allocation_refuses_everything_after() {
+    let gpu = Gpu::new();
+    let mut runtime = gpu.runtime_with(AllocationBudget(4));
+    runtime.fail_next_allocation();
+    assert_eq!(
+        runtime.create_buffer("big", &[0; 4]).unwrap_err(),
+        over(4, 0)
+    );
+    assert_eq!(runtime.budget(), AllocationBudget(0));
+    assert_eq!(
+        runtime.create_buffer("any", &[0; 4]).unwrap_err(),
+        over(4, 0)
+    );
+}

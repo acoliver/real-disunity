@@ -196,6 +196,16 @@ pub(crate) struct Reservation {
     _backing: Option<Backing>,
 }
 
+impl Reservation {
+    /// The descriptor bytes this reservation alone accounts for.
+    pub(crate) fn bytes(&self) -> u64 {
+        lock(&self.ledger.0)
+            .sets
+            .get(&self.id)
+            .map_or(0, |live| live.own)
+    }
+}
+
 impl Drop for Reservation {
     fn drop(&mut self) {
         let mut held = lock(&self.ledger.0);

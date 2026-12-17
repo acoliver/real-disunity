@@ -22,6 +22,8 @@ use crate::resources::BufferHandle;
 use crate::unity::buffers::BufferLayout;
 use crate::unity::dots_window::INSTANCE_DATA;
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ops::Range;
 
 use crate::ids::{MaterialId, RendererId};
@@ -127,10 +129,8 @@ impl DotsDraw<'_> {
         } else if block == GLOBAL_VALUES_BLOCK {
             for member in &layout.members {
                 let name = member.name.resolve(&[])?;
-                let builtin = name
-                    .strip_prefix(GLOBAL_VALUE_PREFIX)
-                    .map(|rest| format!("unity_{rest}"));
-                if let Some(value) = builtin.and_then(|builtin| lookup(layers, &builtin)) {
+                let builtin = name.strip_prefix(GLOBAL_VALUE_PREFIX).map(builtin_name);
+                if let Some(value) = builtin.and_then(|builtin| lookup(layers, builtin)) {
                     set.set(name, value.clone());
                 }
             }
@@ -202,4 +202,117 @@ pub(super) fn draws(
         from += taken;
     }
     Ok(())
+}
+
+thread_local! {
+    static BUILTIN_NAMES: RefCell<HashMap<String, &'static str>> = RefCell::new(HashMap::new());
+}
+
+/// The builtin `unity_<rest>` that the member `unity_DOTS_<rest>` holds the default of. Each name
+/// is built once for the thread: a draw asks for the same few members every time.
+fn builtin_name(rest: &str) -> &'static str {
+    BUILTIN_NAMES.with_borrow_mut(|names| {
+        if let Some(held) = names.get(rest) {
+            return *held;
+        }
+        #[cfg(test)]
+        tests::BUILT.with(|count| count.set(count.get() + 1));
+        let name: &'static str = Box::leak(format!("unity_{rest}").into_boxed_str());
+        names.insert(rest.to_owned(), name);
+        name
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+    use crate::unity::buffers::{Kind, Member, ParamName};
+
+    thread_local! {
+        pub(super) static BUILT: Cell<usize> = const { Cell::new(0) };
+    }
+
+    fn member(name: &str, offset: i32) -> Member {
+        Member {
+            name: ParamName::Named(name.to_owned()),
+            kind: Kind::Float,
+            rows: 1,
+            columns: 4,
+            matrix: false,
+            array_size: 0,
+            offset,
+        }
+    }
+
+    fn global_values() -> BufferLayout {
+        BufferLayout {
+            name: ParamName::Named(GLOBAL_VALUES_BLOCK.to_owned()),
+            size: 48,
+            members: vec![
+                member("unity_DOTS_SHAr", 0),
+                member("unity_DOTS_SHAg", 16),
+                member("unity_DOTS_Unlisted", 32),
+                member("unrelated", 48),
+            ],
+            structs: Vec::new(),
+            editor_structs: Vec::new(),
+        }
+    }
+
+    fn batch() -> DotsBatch {
+        DotsBatch {
+            buffer: BufferHandle::for_test(1),
+            window: 0..16,
+            metadata: Vec::new(),
+            visible: vec![0],
+        }
+    }
+
+    fn builtins() -> PropertySet {
+        let mut set = PropertySet::new();
+        set.set("unity_SHAr", PropertyValue::Vector([1.0, 2.0, 3.0, 4.0]));
+        set.set("unity_SHAg", PropertyValue::Vector([5.0, 6.0, 7.0, 8.0]));
+        set.set("unrelated", PropertyValue::Vector([9.0; 4]));
+        set
+    }
+
+    #[test]
+    fn the_global_values_block_takes_the_builtin_each_member_is_the_default_of() {
+        let batch = batch();
+        let draw = DotsDraw {
+            batch: &batch,
+            from: 0,
+        };
+        let builtins = builtins();
+        let values = draw.values(&global_values(), &[&builtins]).unwrap();
+        assert_eq!(
+            values.get("unity_DOTS_SHAr"),
+            Some(&PropertyValue::Vector([1.0, 2.0, 3.0, 4.0]))
+        );
+        assert_eq!(
+            values.get("unity_DOTS_SHAg"),
+            Some(&PropertyValue::Vector([5.0, 6.0, 7.0, 8.0]))
+        );
+        assert_eq!(values.get("unity_DOTS_Unlisted"), None);
+        assert_eq!(values.get("unrelated"), None);
+    }
+
+    #[test]
+    fn the_names_of_the_builtins_are_built_once_for_the_members_of_a_block() {
+        let batch = batch();
+        let draw = DotsDraw {
+            batch: &batch,
+            from: 0,
+        };
+        let builtins = builtins();
+        let layout = global_values();
+        let first = draw.values(&layout, &[&builtins]).unwrap();
+        let built = BUILT.with(Cell::get);
+        assert!(built > 0, "the first draw names its builtins");
+        let second = draw.values(&layout, &[&builtins]).unwrap();
+        assert_eq!(BUILT.with(Cell::get), built, "the second draw builds none");
+        assert_eq!(first, second);
+    }
 }

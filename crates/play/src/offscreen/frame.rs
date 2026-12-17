@@ -353,7 +353,7 @@ impl<'a> Mapper<'a> {
         let _ = rebuilt;
         frame.globals = Arc::clone(storage.globals.state());
         let script = Script::new(Arc::clone(&frame.globals), settings.screen);
-        let renderer_cache = storage.take_renderer_cache(snapshot.renderers.len());
+        let (renderer_cache, cache_take) = storage.take_renderer_cache(snapshot.renderers.len());
         #[cfg(test)]
         let light_memo = if storage.unmemoized_lights {
             super::light_data::LightMemo::bypassed()
@@ -375,6 +375,9 @@ impl<'a> Mapper<'a> {
                 #[cfg(test)]
                 global_work: [usize::from(rebuilt), 0],
                 census: BTreeMap::from([(reflection.census().to_owned(), 1)]),
+                renderer_cache_dropped: usize::from(cache_take.dropped),
+                renderer_cache_prev: cache_take.held,
+                renderer_cache_now: cache_take.asked,
                 ..Report::default()
             },
             script,

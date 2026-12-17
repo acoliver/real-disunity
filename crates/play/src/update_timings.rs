@@ -640,6 +640,34 @@ mod tests {
     }
 
     #[test]
+    fn update_report_includes_renderer_cache_counters() {
+        let detail = concat!(
+            "renderers_reused=100 renderers_remapped=12 remap_view=1 remap_mesh=2 ",
+            "remap_slots=3 remap_readings=4 remap_new=2 renderer_cache_dropped=1 ",
+            "renderer_cache_prev=112 renderer_cache_now=113 per_draw_builds=5 ",
+            "main_light_picks=6 renderer_mappings=7 light_agreements=8"
+        );
+        let (line, _) = format_update(&UpdateSpans {
+            frame: 42,
+            elapsed: Duration::ZERO,
+            total: Duration::ZERO,
+            gap: Duration::ZERO,
+            rows: &[worldrunner_scene_viewer::cpu_profile::CpuSpan {
+                frame: 42,
+                stage: "mapper_counters",
+                duration: Duration::ZERO,
+                exclusive: Duration::ZERO,
+                detail: Some(detail.into()),
+            }],
+            dropped: 0,
+        });
+        let fields: Vec<_> = line.split_whitespace().collect();
+        for field in detail.split_whitespace() {
+            assert!(fields.contains(&field), "{field} missing from {line}");
+        }
+    }
+
+    #[test]
     fn update_report_splits_play_scene_into_scene_stage_fields() {
         use worldrunner_scene_viewer::cpu_profile::CpuSpan;
 

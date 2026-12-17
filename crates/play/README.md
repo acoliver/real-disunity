@@ -104,6 +104,14 @@ Each scene mapping adds one group of counters to `[upd]`.
 A batch rejected by the layer mask counts as one mesh attempt.
 These counters describe mapping. A single call can produce several draws, and a mapped list can later be replayed.
 
+The same group reports whether the renderer cache that Play keeps from one update to the next hit.
+`renderers_reused` counts the renderers whose view, mesh, material slots and texture readings were unchanged, so only their placement was recomputed.
+`renderers_remapped` counts the renderers mapped from scratch. `remap_new`, `remap_view`, `remap_mesh`, `remap_slots` and `remap_readings` split it by reason and sum to it.
+`remap_new` is a renderer with no cache entry, `remap_view` one whose view changed apart from its placement, `remap_mesh` one whose mesh resolves differently, `remap_slots` one whose material slots map to other materials and `remap_readings` one whose texture readings changed.
+`renderer_cache_dropped` is 1 when the whole cache was discarded because the snapshot's renderer count differed from the previous update's, and `renderer_cache_prev` and `renderer_cache_now` are the previous and current renderer counts.
+The first update has nothing to drop and reports 0.
+`per_draw_builds` counts per-draw layers built, `main_light_picks` and `light_agreements` count the main-light picks and camera light agreements worked out rather than taken from the memo, and `renderer_mappings` counts renderer slot lists mapped rather than taken from the drain's cache.
+
 During the subsequent offscreen build, `renderer_list_plan_ns` and `mesh_list_plan_ns` measure attempts to plan lists that missed replay.
 Each timer includes the replay check and excludes nested constant packing.
 `renderer_list_plan_calls` and `mesh_list_plan_calls` count these attempts, including refusals in the initial offer.
@@ -891,6 +899,8 @@ Each timer contributes a sample only when present. An explicit zero counts as a 
 Both list times are already included in `adapt`. Do not add them to `adapt`, `scene` or the update total.
 `adapter_mapping` reports only the outer span's remaining time after excluding `adapt`.
 Use `counters.renderer_list_calls` and `counters.mesh_list_calls` for the number of calls across the interval.
+The renderer cache counters appear in `counters` as sums over the included updates and in `counters_per_update` with the samples, sum, median and p90 of the per-update values.
+A median `renderers_remapped` near zero with `renderer_cache_dropped` at zero shows that the cache hits.
 
 `viewer_submit` measures the CPU handoff to the submission lane. `gpu_submit` covers ordered graphics submission.
 `surface_acquire` includes time waiting for a drawable. `present` times the window's pre-present notification.

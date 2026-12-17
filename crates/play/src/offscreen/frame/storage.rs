@@ -36,6 +36,15 @@ pub(in crate::offscreen) struct FrameStorage {
     pub(in crate::offscreen) draws: Vec<Vec<ListDraw>>,
 }
 
+/// What taking the renderer cache did, for the report.
+pub(super) struct CacheTake {
+    /// The entries were dropped because the snapshot's renderer count changed.
+    pub(super) dropped: bool,
+    /// The entries the cache held and the renderers the snapshot has.
+    pub(super) held: usize,
+    pub(super) asked: usize,
+}
+
 #[derive(Default)]
 enum DrainCache {
     #[default]
@@ -74,15 +83,23 @@ impl FrameStorage {
     /// The renderers the last update mapped, one entry for each of the `count` renderers of the
     /// snapshot. The entries are dropped when the count differs from the last update's or when
     /// caching is off, and the cache is then empty.
-    pub(super) fn take_renderer_cache(&mut self, count: usize) -> Vec<Option<Cached>> {
+    pub(super) fn take_renderer_cache(&mut self, count: usize) -> (Vec<Option<Cached>>, CacheTake) {
         let mut cache = std::mem::take(&mut self.renderer_cache);
-        if cache.len() != count || !self.cache_drain() {
+        let held = cache.len();
+        let changed = held != count;
+        if changed || !self.cache_drain() {
             cache.clear();
         }
         if self.cache_drain() {
             cache.resize_with(count, || None);
         }
-        cache
+        let taken = CacheTake {
+            // An empty cache has nothing to drop, as on the first update.
+            dropped: self.cache_drain() && changed && held > 0,
+            held,
+            asked: count,
+        };
+        (cache, taken)
     }
 
     pub(super) fn keep_renderer_cache(&mut self, cache: Vec<Option<Cached>>) {

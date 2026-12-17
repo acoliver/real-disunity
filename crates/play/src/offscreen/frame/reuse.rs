@@ -14,6 +14,7 @@ use super::drain::Slots;
 use super::{Mapper, RendererSkip};
 use crate::offscreen::light_data::lit_draw_layer;
 use crate::offscreen::properties::{Reading, TextureNotes, readings};
+use crate::offscreen::report::Report;
 
 /// What a renderer's mapping holds apart from its place in the world.
 pub(super) struct RendererParts {
@@ -48,6 +49,29 @@ struct DrawInputs {
 struct Drawn {
     inputs: DrawInputs,
     values: PropertyLayer,
+}
+
+/// Why a renderer was mapped from scratch instead of reused.
+enum Remap {
+    /// The cache held no mapping of it.
+    New,
+    View,
+    Mesh,
+    Slots,
+    Readings,
+}
+
+impl Remap {
+    /// The report's count of this reason.
+    fn count(self, report: &mut Report) -> &mut usize {
+        match self {
+            Self::New => &mut report.remap_new,
+            Self::View => &mut report.remap_view,
+            Self::Mesh => &mut report.remap_mesh,
+            Self::Slots => &mut report.remap_slots,
+            Self::Readings => &mut report.remap_readings,
+        }
+    }
 }
 
 /// Whether `a` and `b` are the same renderer, apart from where it stands. Every field is named so
@@ -87,22 +111,23 @@ impl<'a> Mapper<'a> {
         view: &'a RendererView,
     ) -> Result<Renderer, RendererSkip> {
         let Some(entry) = entry else {
-            #[cfg(test)]
-            {
-                self.report.renderer_remaps += 1;
-            }
+            self.report.renderer_remaps += 1;
+            self.report.remap_new += 1;
             return self.renderer(view);
         };
-        if let Some(known) = entry.as_mut()
-            && let Some(renderer) = self.reuse(known, view)
-        {
-            return Ok(renderer);
-        }
+        let reason = match entry.as_mut() {
+            Some(known) => match self.reuse(known, view) {
+                Ok(renderer) => {
+                    self.report.renderers_reused += 1;
+                    return Ok(renderer);
+                }
+                Err(reason) => reason,
+            },
+            None => Remap::New,
+        };
         *entry = None;
-        #[cfg(test)]
-        {
-            self.report.renderer_remaps += 1;
-        }
+        self.report.renderer_remaps += 1;
+        *reason.count(&mut self.report) += 1;
         let parts = self.renderer_parts(view)?;
         self.textures.apply_notes(&parts.notes);
         let mut probe = self.textures.without_notes();
@@ -126,13 +151,13 @@ impl<'a> Mapper<'a> {
     /// The renderer `known` maps, when `view` is the same renderer and the mesh, material slots
     /// and textures its blocks name resolve as they did. The side effects of mapping it are
     /// repeated: each slot's material is bound, and its blocks note their textures.
-    fn reuse(&mut self, known: &mut Cached, view: &'a RendererView) -> Option<Renderer> {
+    fn reuse(&mut self, known: &mut Cached, view: &'a RendererView) -> Result<Renderer, Remap> {
         if !same_but_placement(&known.view, view) {
-            return None;
+            return Err(Remap::View);
         }
-        let mesh = self.renderer_mesh(view)?;
+        let mesh = self.renderer_mesh(view).ok_or(Remap::Mesh)?;
         if mesh != known.parts.mesh {
-            return None;
+            return Err(Remap::Mesh);
         }
         let mut slots = self
             .map_slots(Slots {
@@ -140,26 +165,25 @@ impl<'a> Mapper<'a> {
                 materials: &view.materials,
                 queue: view.render_queue,
             })
-            .ok()?;
+            .map_err(|_| Remap::Slots)?;
         let same = slots == *known.parts.materials;
         slots.clear();
         self.storage.slots.push(slots);
         if !same {
-            return None;
+            return Err(Remap::Slots);
         }
         let mut probe = self.textures.without_notes();
         if readings(view.blocks(), &mut probe) != known.readings {
-            return None;
+            return Err(Remap::Readings);
         }
         self.textures.apply_notes(&known.parts.notes);
         known.view.local_to_world = view.local_to_world;
         let inputs = self.draw_inputs(view);
         if known.drawn.inputs != inputs {
-            #[cfg(test)]
             self.count_renderer_draw();
             known.drawn = Self::build_drawn(view, inputs);
         }
-        Some(Self::renderer_of(
+        Ok(Self::renderer_of(
             view,
             (mesh, Arc::clone(&known.parts.materials)),
             (known.parts.block.clone(), known.parts.slot_blocks.clone()),
@@ -179,7 +203,6 @@ impl<'a> Mapper<'a> {
     }
 
     fn drawn(&self, view: &RendererView) -> Drawn {
-        #[cfg(test)]
         self.count_renderer_draw();
         Self::build_drawn(view, self.draw_inputs(view))
     }

@@ -137,10 +137,7 @@ impl<'a> Mapper<'a> {
         if cache && let Some(known) = self.drain.slots.get(&key) {
             return known.clone();
         }
-        #[cfg(test)]
-        {
-            self.report.renderer_mappings += 1;
-        }
+        self.report.renderer_mappings += 1;
         let mapped = self.map_slots(key).map(Arc::new);
         if cache {
             self.drain.slots.insert(key, mapped.clone());
@@ -239,14 +236,11 @@ impl<'a> Mapper<'a> {
                 );
             }
         }
-        #[cfg(test)]
-        {
-            [
-                self.report.main_light_picks,
-                self.report.agreements,
-                self.report.per_draw_builds,
-            ] = self.light_memo.counts();
-        }
+        [
+            self.report.main_light_picks,
+            self.report.agreements,
+            self.report.per_draw_builds,
+        ] = self.light_memo.counts();
         self.storage.discard_unwritten(&mut self.frame);
         if self.storage.log_counts {
             self.log_drain_counts();

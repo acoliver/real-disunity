@@ -140,7 +140,6 @@ pub(super) struct LightMemo {
     agreements: RefCell<HashMap<(u32, u32), Option<bool>>>,
     /// Set by tests to compare against the plain computation.
     bypassed: bool,
-    #[cfg(test)]
     counts: std::cell::Cell<[usize; 3]>,
 }
 
@@ -166,7 +165,6 @@ impl LightMemo {
         {
             return *known;
         }
-        #[cfg(test)]
         self.count(0);
         let picked = MainLight::picked_by(lights, mask);
         if self.memoizes() {
@@ -183,7 +181,6 @@ impl LightMemo {
         {
             return *known;
         }
-        #[cfg(test)]
         self.count(1);
         let agreed = compute();
         if self.memoizes() {
@@ -196,7 +193,6 @@ impl LightMemo {
         !self.bypassed
     }
 
-    #[cfg(test)]
     fn count(&self, which: usize) {
         let mut counts = self.counts.get();
         counts[which] += 1;
@@ -205,7 +201,6 @@ impl LightMemo {
 
     /// How many main-light picks, agreement computations and renderer per-draw layers the pass
     /// made.
-    #[cfg(test)]
     pub(super) fn counts(&self) -> [usize; 3] {
         self.counts.get()
     }
@@ -226,7 +221,6 @@ impl Mapper<'_> {
     }
 
     /// Counts a renderer's per-draw layer built, for the tests that check one is not built again.
-    #[cfg(test)]
     pub(super) fn count_renderer_draw(&self) {
         self.light_memo.count(2);
     }

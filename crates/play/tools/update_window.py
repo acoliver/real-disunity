@@ -24,6 +24,14 @@ LIST_TIMINGS_NS = {
 COUNTERS = ("drains", "lists_replayed", "lists_built", "draws_replayed", "draws_planned",
             "renderer_list_calls", "mesh_list_calls", "renderer_list_plan_calls",
             "mesh_list_plan_calls")
+# The renderer cache counters of `mapper_counters`, summed within an update. The window reports
+# each as a sum over its updates and as the spread of the per-update values.
+RENDERER_CACHE_COUNTERS = (
+    "renderers_reused", "renderers_remapped", "remap_view", "remap_mesh", "remap_slots",
+    "remap_readings", "remap_new", "renderer_cache_dropped", "renderer_cache_prev",
+    "renderer_cache_now", "per_draw_builds", "main_light_picks", "renderer_mappings",
+    "light_agreements")
+COUNTERS += RENDERER_CACHE_COUNTERS
 HOST_STAGES = ("scheduler", "dispatch", "check", "resume", "render_frame")
 HOST_FIELDS = HOST_STAGES + ("total_inclusive", "remainder")
 UPDATE = re.compile(r"\[upd\] F(\d+) (.*)")
@@ -171,6 +179,7 @@ def summarize(lines, first, last):
                              ("unattributed_list_plan",)),
         "host_ms": group(kept_host, HOST_FIELDS),
         "host_incomplete_frames": sorted(incomplete_host),
+        "counters_per_update": group(kept.values(), RENDERER_CACHE_COUNTERS),
         "counters": {key: sum(row.get(key, 0) for row in kept.values())
                      for key in COUNTERS if any(key in row for row in kept.values())},
     }

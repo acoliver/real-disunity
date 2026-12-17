@@ -208,6 +208,40 @@ class UpdateWindow(unittest.TestCase):
         self.assertEqual(result["counters"]["mesh_list_calls"], 10)
         self.assertEqual(result["elapsed_ms"], 1200)
 
+    def test_renderer_cache_counters_sum_per_update_and_report_the_median_update(self):
+        def cache(reused, remapped, dropped, prev, now):
+            return (f" renderers_reused={reused} renderers_remapped={remapped} remap_view=1"
+                    f" remap_mesh=2 remap_slots=3 remap_readings=4 remap_new={remapped - 10}"
+                    f" renderer_cache_dropped={dropped} renderer_cache_prev={prev}"
+                    f" renderer_cache_now={now} per_draw_builds=5 main_light_picks=6"
+                    " renderer_mappings=7 light_agreements=8")
+        lines = [row(1, 0.1) + cache(100, 12, 0, 112, 112) + cache(1, 11, 0, 5, 5),
+                 row(2, 0.9, 1) + cache(9999, 9999, 1, 1, 1),
+                 row(3, 0.1) + cache(0, 112, 1, 112, 113),
+                 row(4, 0.1) + cache(112, 10, 0, 113, 113)]
+        result = summarize(lines, 1, 4)
+        self.assertEqual(result["counters"]["renderers_reused"], 101 + 0 + 112)
+        self.assertEqual(result["counters"]["renderers_remapped"], 23 + 112 + 10)
+        self.assertEqual(result["counters"]["renderer_cache_dropped"], 1)
+        self.assertEqual(result["counters"]["renderer_cache_now"], 117 + 113 + 113)
+        per_update = result["counters_per_update"]
+        self.assertEqual(per_update["renderers_reused"],
+                         {"samples": 3, "sum": 213, "median": 101, "p90": 112})
+        self.assertEqual(per_update["renderer_cache_dropped"]["median"], 0)
+        for key in ("remap_view", "remap_mesh", "remap_slots", "remap_readings", "remap_new",
+                    "renderer_cache_prev", "per_draw_builds", "main_light_picks",
+                    "renderer_mappings", "light_agreements"):
+            self.assertEqual(per_update[key]["samples"], 3, key)
+
+    def test_renderer_cache_counters_are_absent_without_the_log_keys(self):
+        result = summarize([row(1, 0.1)], 1, 1)
+        self.assertEqual(result["counters_per_update"], {})
+        self.assertNotIn("renderers_reused", result["counters"])
+
+    def test_negative_renderer_cache_counters_fail(self):
+        with self.assertRaises(ValueError):
+            summarize([row(1, 0.1) + " renderers_reused=-1"], 1, 1)
+
     def test_mapper_counters_distinguish_absent_from_explicit_zero(self):
         absent = summarize([row(1, 0.1)], 1, 1)
         zero = summarize([row(1, 0.1) +

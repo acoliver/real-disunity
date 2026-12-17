@@ -72,7 +72,9 @@ internal static unsafe class BatchRendererGroupDrawTests
         public readonly Material[] Materials;
         public readonly GraphicsBuffer Buffer = new(GraphicsBuffer.Target.Raw, 64, 4);
 
-        public Group(params int[] queues)
+        public Group(params int[] queues) : this(null, queues) { }
+
+        public Group((uint Offset, uint Size)? window, params int[] queues)
         {
             Brg = new BatchRendererGroup(Emitter.OnPerformCulling, IntPtr.Zero);
             Materials = queues.Select(queue => new Material(Material.SpriteLit) { renderQueue = queue }).ToArray();
@@ -80,14 +82,16 @@ internal static unsafe class BatchRendererGroupDrawTests
             var metadata = new NativeArray<MetadataValue>(2, Allocator.Temp);
             metadata[0] = new MetadataValue { NameID = Shader.PropertyToID("unity_ObjectToWorld"), Value = 0x80000060 };
             metadata[1] = new MetadataValue { NameID = Shader.PropertyToID("_Color"), Value = 0x80000200 };
-            Emitter.Batch = Brg.AddBatch(metadata, Buffer.bufferHandle);
+            Emitter.Batch = window is { } range
+                ? Brg.AddBatch(metadata, Buffer.bufferHandle, range.Offset, range.Size)
+                : Brg.AddBatch(metadata, Buffer.bufferHandle);
             metadata.Dispose();
             Emitter.Mesh = Brg.RegisterMesh(Mesh);
             Emitter.Materials = Materials.Select(Brg.RegisterMaterial).ToArray();
         }
 
-        public string Line(int material, string visible, string tags, ushort split = 255) =>
-            $"DrawMeshBatch mesh={Mesh.RendererIdentity} material={Materials[material].WorldLink.Id} submesh=0 pass=-1 buffer={Buffer.WorldLink.Id} window=0+256 "
+        public string Line(int material, string visible, string tags, ushort split = 255, string window = "0+256") =>
+            $"DrawMeshBatch mesh={Mesh.RendererIdentity} material={Materials[material].WorldLink.Id} submesh=0 pass=-1 buffer={Buffer.WorldLink.Id} window={window} "
             + $"metadata=[{Metadata}] visible=[{visible}] tags=[{tags}] layer={Emitter.Layer} split={split} flags={(uint)Emitter.Flags}";
 
         public void Dispose()
@@ -106,6 +110,8 @@ internal static unsafe class BatchRendererGroupDrawTests
         {
             TwoCommandsGiveTwoBatchDrawsWithTheirVisibleIndexesAndTags();
             Console.WriteLine("PASS: a callback that emits two draw commands gives two batch draws with the visible indexes of each and the list's pass tags");
+            AManagedBatchDrawUsesItsBufferRange();
+            Console.WriteLine("PASS: a managed batch draw carries its interior buffer range, metadata, visible indexes and pass tags");
             TypedSnapshotKeepsMixedWorkInOrder();
             LateKeywordsReachTheNativeBatchDraw();
             Console.WriteLine("PASS: material and global keywords enabled after BRG registration reach its native draw");
@@ -186,6 +192,22 @@ internal static unsafe class BatchRendererGroupDrawTests
             new[] { group.Line(0, "5,1,2", "UniversalForward,SRPDefaultUnlit"), group.Line(0, "7", "UniversalForward,SRPDefaultUnlit") }, drawn,
             "one batch draw for each command, in the callback's order");
         Expect.Equal(1, group.Emitter.Calls, "the callback ran once, for the cull");
+    }
+
+    private static void AManagedBatchDrawUsesItsBufferRange()
+    {
+        using var group = new Group((32, 128), 2000);
+        group.Emitter.Runs = [(0, 3)];
+        group.Emitter.Visible = [5, 1, 2];
+        GraphicsProbe.Take();
+        var context = default(ScriptableRenderContext);
+        var parameters = CameraParameters();
+        var culling = context.Cull(ref parameters);
+        var list = DrawList(context, culling, FilteringSettings.defaultValue, "UniversalForward", "SRPDefaultUnlit");
+        Expect.Sequence(
+            new[] { group.Line(0, "5,1,2", "UniversalForward,SRPDefaultUnlit", window: "32+128") },
+            DrawAll(context, list),
+            "the native draw records the batch's interior buffer range and emitted instance data");
     }
 
     private static void TypedSnapshotKeepsMixedWorkInOrder()

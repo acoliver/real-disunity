@@ -9,7 +9,7 @@ internal enum PresentationReadRevision
     Count
 }
 
-internal readonly record struct PresentationStamp(ulong Local, ulong Shared, ulong HierarchyActivity);
+internal readonly record struct PresentationStamp(ulong Local, ulong Shared, ulong HierarchyActivity, ulong CameraLayout = 0);
 internal readonly record struct RectListenerRevisions(ulong Extent, ulong Activity, ulong Enabled);
 internal readonly record struct RectNotificationEpoch(
     ulong Hierarchy, ulong Activity, ulong Enabled, ulong Layout, ulong Transform, ulong CameraLayout, ulong Viewport);
@@ -68,7 +68,7 @@ internal static unsafe class PresentationReadCache
     // owner's activity. Pose, geometry, clipping, and color do not affect it.
     internal static PresentationStamp CanvasDepths(GameObject owner) =>
         new(Volatile.Read(ref _address[0]), Volatile.Read(ref _address[3]),
-            Local(owner, PresentationReadRevision.Flags));
+            Local(owner, PresentationReadRevision.Flags), CameraLayoutRevision);
 
     internal static RectListenerRevisions RectListener(GameObject owner)
     {

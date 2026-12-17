@@ -11,6 +11,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
+use std::time::Instant;
 
 use worldrunner_render_program::ids::MaterialId;
 use worldrunner_render_program::layers::PropertyLayer;
@@ -133,9 +134,6 @@ impl Mapper<'_> {
         pass: i32,
         batch: &DrawBatch,
     ) -> Result<Vec<Record>, Skip> {
-        if batch.list != 0 && !self.batch_layer_allowed(batch.list, batch.layer)? {
-            return Ok(Vec::new());
-        }
         let draw = MeshDraw {
             mesh,
             submesh,
@@ -177,6 +175,26 @@ impl Mapper<'_> {
         draw: MeshDraw,
         instanced: &Instanced<'_>,
     ) -> Result<Vec<Record>, Skip> {
+        let started = crate::update_timing::Profile::enabled().then(Instant::now);
+        let result = self.mesh_draw_inner(draw, instanced);
+        if let Some(started) = started {
+            self.report.mesh_list_ns += started.elapsed().as_nanos();
+            self.report.mesh_list_calls += 1;
+        }
+        result
+    }
+
+    fn mesh_draw_inner(
+        &mut self,
+        draw: MeshDraw,
+        instanced: &Instanced<'_>,
+    ) -> Result<Vec<Record>, Skip> {
+        if let Instanced::Batch(batch) = instanced
+            && batch.list != 0
+            && !self.batch_layer_allowed(batch.list, batch.layer)?
+        {
+            return Ok(Vec::new());
+        }
         let (target, raster) = self.draw_target()?;
         let tags = match instanced {
             Instanced::Batch(batch) => batch.pass_tags.as_slice(),

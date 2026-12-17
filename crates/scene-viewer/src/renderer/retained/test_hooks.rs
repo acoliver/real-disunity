@@ -8,4 +8,9 @@ impl Renderer {
     ) -> worldrunner_render_scene::compositor::StockPlanStatistics {
         self.presentation.scheduler.stock_plan_statistics()
     }
+
+    /// Holds or releases delivery of ordinary capture readbacks that have already finished.
+    pub(crate) fn hold_capture_readback(&mut self, held: bool) {
+        self.streaming.captures.readback_held = held;
+    }
 }

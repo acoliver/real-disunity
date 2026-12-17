@@ -280,7 +280,15 @@ fn a_refused_mesh_draw_is_counted_by_its_reason_and_leaves_the_running_state_alo
         );
     }
     record(&mut world, clear(true, false, false));
-    let adapted = run(&mut world);
+    let snapshot = snapshot(&mut world);
+    let available = available(&snapshot, 1, &[]);
+    let map = || adapt(&snapshot, &available, &Settings::default());
+    let plain = map();
+    assert_eq!(plain.report.mesh_list_calls, 0);
+    assert_eq!(plain.report.mesh_list_ns, 0);
+    let _profile = crate::update_timing::Profile::begin().unwrap();
+    let adapted = map();
+    assert_eq!(adapted.report.skipped, plain.report.skipped);
     assert_eq!(adapted.report.skipped.get(&Skip::MeshUnavailable), Some(&2));
     assert_eq!(
         adapted
@@ -295,6 +303,7 @@ fn a_refused_mesh_draw_is_counted_by_its_reason_and_leaves_the_running_state_alo
         "the clear after the draws still lands"
     );
     assert_eq!(adapted.report.built_by_kind.get("DrawMesh"), None);
+    assert_eq!(adapted.report.mesh_list_calls, 2);
 }
 
 #[test]

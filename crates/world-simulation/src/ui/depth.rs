@@ -47,7 +47,6 @@ impl World {
         if parts.rect.is_none()
             || !self.active_in_hierarchy(object)?
             || self.depth_canvases(object)? != Some((object, object))
-            || !self.camera_canvas_visible(canvas.mode)?
         {
             return Ok(None);
         }
@@ -108,6 +107,7 @@ impl World {
     ) -> Result<Option<(ObjectHandle, ObjectHandle)>, WorldError> {
         let mut nearest = None;
         let mut root = None;
+        let mut root_mode = None;
         let mut current = Some(object);
         while let Some(node) = current {
             if let Some(canvas) = self.ui_parts_at(node)?.canvas {
@@ -115,10 +115,17 @@ impl World {
                     return Ok(None);
                 }
                 root = Some(node);
+                root_mode = Some(canvas.mode);
                 nearest.get_or_insert(node);
             }
             current = self.parent(node)?;
         }
-        Ok(root.zip(nearest))
+        let Some(((root, nearest), mode)) = root.zip(nearest).zip(root_mode) else {
+            return Ok(None);
+        };
+        if !self.camera_canvas_visible(mode)? {
+            return Ok(None);
+        }
+        Ok(Some((root, nearest)))
     }
 }

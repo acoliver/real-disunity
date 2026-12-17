@@ -470,9 +470,13 @@ pub(crate) fn component_changes(
             C::CanvasRenderer(_) if before != after => changes |= CANVAS_RENDERER_CHANGE,
             C::Camera(_) if before != after => {
                 changes |= CAMERA_CHANGE;
-                // Camera canvases use the stored canvas plane and the camera's world pose,
-                // not its render projection. Only camera availability belongs to this layout.
-                if enabled_changed {
+                // Camera canvases use the stored plane size when explicit, or the camera size
+                // when live. Projection-only settings remain outside retained UI layout.
+                let size_changed = matches!(
+                    (before, after),
+                    (Some(C::Camera(a)), Some(C::Camera(b))) if a.half_height.to_bits() != b.half_height.to_bits()
+                );
+                if enabled_changed || size_changed {
                     changes |= (1 << RECT) | CAMERA_LAYOUT;
                 }
             }

@@ -34,7 +34,7 @@ fn stock_alpha_reflections_use_stock_attachments_with_auxiliary_opaque_first() {
     let aux = ["auxiliary color", "auxiliary depth"];
     let stock = ["stock color", "stock depth"];
     let passes = vec![opaque(1, aux), opaque(0, stock)];
-    for (before_alpha, names) in [(false, aux), (true, stock)] {
+    for before_alpha in [false, true] {
         let mut passes = passes.clone();
         let mut views = views.clone();
         if before_alpha {
@@ -50,7 +50,7 @@ fn stock_alpha_reflections_use_stock_attachments_with_auxiliary_opaque_first() {
         reflection
             .schedule(&mut passes, &mut views, source.pass.entry())
             .unwrap();
-        assert_receiver_producer(&passes, names[0]);
+        assert_receiver_producer(&passes, stock[0]);
         let snapshot = planning::snapshot_feature(
             &device,
             &mut None,
@@ -98,7 +98,7 @@ fn stock_alpha_reflections_use_stock_attachments_with_auxiliary_opaque_first() {
                 source(PassSlot::AfterOpaqueSnapshot),
                 source(depth_slot)
             ],
-            [names[0], names[0], names[1]].map(ResourceRef::new),
+            [stock[0], stock[0], stock[1]].map(ResourceRef::new),
             "before_alpha={before_alpha}",
         );
     }

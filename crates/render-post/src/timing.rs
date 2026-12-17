@@ -47,7 +47,7 @@ pub enum PassId {
 }
 /// Provider-declared identity, independent of schedule position or target size.
 /// Repeated operations use their logical level, not their execution index.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct StageId {
     pub name: &'static str,
     pub level: u32,

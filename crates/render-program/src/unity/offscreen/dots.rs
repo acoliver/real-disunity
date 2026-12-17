@@ -20,6 +20,7 @@
 use crate::properties::{PropertySet, PropertyValue, lookup};
 use crate::resources::BufferHandle;
 use crate::unity::buffers::BufferLayout;
+use crate::unity::dots_window::INSTANCE_DATA;
 
 use std::ops::Range;
 
@@ -34,7 +35,6 @@ use super::steps::{Look, planned_draw};
 /// The keyword of the variant that reads instances from a raw buffer.
 pub(super) const KEYWORD: &str = "DOTS_INSTANCING_ON";
 
-const INSTANCE_DATA: &str = "unity_DOTSInstanceData";
 const VISIBILITY_BLOCK: &str = "UnityInstancingDOTS_InstanceVisibility";
 const INDIRECT_VISIBILITY: &str = "unity_DOTSInstancing_IndirectInstanceVisibility";
 const VISIBLE_MEMBER: &str = "VisibleData";

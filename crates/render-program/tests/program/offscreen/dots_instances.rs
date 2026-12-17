@@ -33,8 +33,8 @@ pub(super) fn dots_shader(entries: usize, reads_indirect: bool) -> ProgramShader
 
 /// A raw buffer and the part of it a batch reads.
 pub(super) struct Data {
-    buffer: BufferHandle,
-    window: Range<u64>,
+    pub(super) buffer: BufferHandle,
+    pub(super) window: Range<u64>,
 }
 
 /// A raw buffer of `lead` bytes of junk, then the window a batch reads: junk of `HEADER` bytes

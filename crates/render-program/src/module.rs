@@ -180,12 +180,21 @@ impl StageProgram {
     /// cannot be bound, or `ContinuingSnapshot` for a `continuing` use of a value no local can
     /// hold.
     pub fn new(module: StageModule, declarations: StageDeclarations) -> Result<Self, ModuleError> {
+        Self::with_storage_binding(module, declarations, None)
+    }
+
+    /// Some imported uniform blocks are backed directly by a caller's read-only storage buffer.
+    pub(crate) fn with_storage_binding(
+        module: StageModule,
+        declarations: StageDeclarations,
+        storage: Option<naga::ResourceBinding>,
+    ) -> Result<Self, ModuleError> {
         let (parsed, resources) = guarded(|| {
-            let parsed = parse(&module.source)?;
+            let parsed = parse(&module.source, storage.as_ref())?;
             let resources = reflected(&parsed, &module.entry_point, module.kind)?;
             Ok((parsed, resources))
         })?;
-        let module_key = source_key(&module.source);
+        let module_key = source_key(&module.source, storage.as_ref());
         let key = stage_key(module_key, &module, &[]);
         Ok(Self {
             module: Arc::new(module),
@@ -479,12 +488,24 @@ fn guarded<T>(work: impl FnOnce() -> Result<T, ModuleError>) -> Result<T, Module
 /// so the module wgpu compiles declares the access its layout binds. The module is validated
 /// again after each step that changed it; the narrowing runs second so it reads the uses of the
 /// module that is compiled.
-fn parse(source: &StageSource) -> Result<Parsed, ModuleError> {
+fn parse(
+    source: &StageSource,
+    storage: Option<&naga::ResourceBinding>,
+) -> Result<Parsed, ModuleError> {
     let mut module = match source {
         StageSource::SpirV(words) => parse_spirv(words)?,
         StageSource::Wgsl(text) => naga::front::wgsl::parse_str(text)
             .map_err(|error| ModuleError::Parse(error.emit_to_string(text)))?,
     };
+    if let Some((_, global)) = module.global_variables.iter_mut().find(|(_, global)| {
+        storage.is_some()
+            && global.binding.as_ref() == storage
+            && global.space == naga::AddressSpace::Uniform
+    }) {
+        global.space = naga::AddressSpace::Storage {
+            access: naga::StorageAccess::LOAD,
+        };
+    }
     let mut info = validate(&module)?;
     if crate::continuing::snapshot_continuing_uses(&mut module, &info)? {
         info = validate(&module)?;
@@ -525,9 +546,14 @@ fn entry_index(parsed: &Parsed, entry_point: &str, kind: StageKind) -> Result<us
 }
 
 /// A hash of the source alone.
-fn source_key(source: &StageSource) -> blake3::Hash {
+fn source_key(source: &StageSource, storage: Option<&naga::ResourceBinding>) -> blake3::Hash {
     let mut hasher = blake3::Hasher::new();
     hasher.update(source.tag().as_bytes());
+    if let Some(at) = storage {
+        hasher.update(b"read-only storage binding");
+        hasher.update(&at.group.to_le_bytes());
+        hasher.update(&at.binding.to_le_bytes());
+    }
     source.update(&mut hasher);
     hasher.finalize()
 }

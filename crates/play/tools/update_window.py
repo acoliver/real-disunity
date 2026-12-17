@@ -6,11 +6,24 @@ import math
 import re
 from statistics import median
 
+from selected_adapter import MARKER, parse_adapter
+
 PHASES = ("game", "scene", "render", "wait", "other")
 DETAILS = ("gap", "advance", "sync_drain", "sync_drain_exclusive", "build", "snapshot",
            "scene_fetch", "presentation_prepare", "scene_tables", "ui_prepare",
-           "ui_update", "adapter_mapping", "managed_render", "viewer_submit", "read_resolve")
-COUNTERS = ("drains", "lists_replayed", "lists_built", "draws_replayed", "draws_planned")
+           "ui_update", "adapt", "adapter_mapping", "managed_render", "viewer_render",
+           "viewer_acquire", "viewer_offscreen_admit", "viewer_scene_encode",
+           "viewer_submit", "viewer_finish", "viewer_poll", "gpu_submit",
+           "surface_acquire", "present", "read_resolve")
+ADDITIVE_DETAILS = ("offscreen_offer_plan", "offscreen_offer_pack_constants")
+DETAILS += ADDITIVE_DETAILS
+LIST_TIMINGS_NS = {
+    "renderer_list_ns": "renderer_list", "mesh_list_ns": "mesh_list",
+    "renderer_list_plan_ns": "renderer_list_plan", "mesh_list_plan_ns": "mesh_list_plan",
+}
+COUNTERS = ("drains", "lists_replayed", "lists_built", "draws_replayed", "draws_planned",
+            "renderer_list_calls", "mesh_list_calls", "renderer_list_plan_calls",
+            "mesh_list_plan_calls")
 HOST_STAGES = ("scheduler", "dispatch", "check", "resume", "render_frame")
 HOST_FIELDS = HOST_STAGES + ("total_inclusive", "remainder")
 UPDATE = re.compile(r"\[upd\] F(\d+) (.*)")
@@ -26,23 +39,44 @@ def stats(values):
             "p90": ordered[-1 - len(ordered) // 10] if ordered else None}
 
 
-def fields(line):
+def fields(line, frame=None):
     values = {}
+    offers = []
+    prefix = []
+    timers = prefix
     for token in line.split():
         key, _, value = token.partition("=")
-        if key in COUNTERS:
+        if key in COUNTERS or key in LIST_TIMINGS_NS:
             count = int(value)
             if count < 0:
                 raise ValueError(f"negative {key}")
             values[key] = values.get(key, 0) + count
+            if key in ("renderer_list_plan_ns", "mesh_list_plan_ns"):
+                timers.append((key, count))
+        elif key in ADDITIVE_DETAILS:
+            number = float(value) * 1000
+            if not math.isfinite(number) or number < 0:
+                raise ValueError(f"invalid {key}")
+            total = values.get(key, 0) + number
+            if not math.isfinite(total):
+                raise ValueError(f"invalid {key}")
+            values[key] = total
+            if key == "offscreen_offer_plan":
+                timers = []
+                offers.append((number, timers))
         elif key in PHASES + DETAILS + ("total", "dropped"):
             number = int(value) if key == "dropped" else float(value) * 1000
             if key in values or not math.isfinite(number) or number < 0:
                 raise ValueError(f"invalid or repeated {key}")
             values[key] = number
+    for nanoseconds, name in LIST_TIMINGS_NS.items():
+        if nanoseconds in values:
+            values[name] = values.pop(nanoseconds) / 1_000_000
     for key in PHASES + ("total", "dropped"):
         if key not in values:
             raise ValueError(f"missing {key}")
+    if offers and not values["dropped"]:
+        add_unattributed_list_plan(values, frame, offers, prefix)
     return values
 
 
@@ -60,9 +94,22 @@ def record_host(row, frame, line):
         row[stage] = int(match[2]) / 1_000_000
 
 
-def read_window(lines, first, last):
+def read_window(lines, first, last, adapter_lines=None):
     updates, host = {}, {}
+    marker = MARKER.encode("ascii")
     for line in lines:
+        if isinstance(line, bytes):
+            if line.startswith(marker):
+                if adapter_lines is not None and len(adapter_lines) < 2:
+                    adapter_lines.append(line)
+                continue
+            if b"[upd]" not in line and b"[advance-phase]" not in line:
+                continue
+            line = line.decode("utf-8")
+        elif line.startswith(MARKER):
+            if adapter_lines is not None and len(adapter_lines) < 2:
+                adapter_lines.append(line)
+            continue
         match = UPDATE.search(line) or ADVANCE.search(line)
         if not match:
             continue
@@ -74,14 +121,35 @@ def read_window(lines, first, last):
         else:
             if frame in updates:
                 raise ValueError(f"duplicate update F{frame}")
-            updates[frame] = fields(match[2])
+            updates[frame] = fields(match[2], frame)
     return updates, host
+
+
+def add_unattributed_list_plan(row, frame, offers, prefix):
+    # Play emits the plan before its timers. Only a single offer can own a prefix unambiguously.
+    if len(offers) == 1:
+        offers[0][1].extend(prefix)
+    complete = not prefix or len(offers) == 1
+    residual_ns = 0
+    for index, (plan_ms, timers) in enumerate(offers):
+        if len(timers) != 2 or timers[0][0] == timers[1][0]:
+            complete = False
+            continue
+        # The six-place seconds field rounds each offer independently to a microsecond.
+        remaining = round(plan_ms * 1_000_000) - sum(ns for _, ns in timers)
+        if remaining < -500:
+            raise ValueError(f"list planning exceeds offer time at F{frame} offer0={index}")
+        residual_ns += max(0, remaining)
+    if complete:
+        row["unattributed_list_plan"] = residual_ns / 1_000_000
 
 
 def summarize(lines, first, last):
     if first < 0 or last < first:
         raise ValueError("expected 0 <= first <= last")
-    updates, host = read_window(lines, first, last)
+    adapter_lines = []
+    updates, host = read_window(lines, first, last, adapter_lines)
+    selected_adapter = parse_adapter(adapter_lines)
     if len(updates) != last - first + 1:
         raise ValueError(f"incomplete range F{first}..F{last} ({len(updates)} updates)")
     dropped = sorted(frame for frame, row in updates.items() if row["dropped"])
@@ -95,10 +163,12 @@ def summarize(lines, first, last):
 
     return {
         "first": first, "last": last, "included": len(kept), "dropped_frames": dropped,
+        "selected_adapter": selected_adapter,
         "elapsed_ms": math.fsum(row["total"] for row in updates.values()),
         "update_ms": stats(row["total"] for row in kept.values()),
         "phases_ms": group(kept.values(), PHASES),
-        "details_ms": group(kept.values(), DETAILS),
+        "details_ms": group(kept.values(), DETAILS + tuple(LIST_TIMINGS_NS.values()) +
+                             ("unattributed_list_plan",)),
         "host_ms": group(kept_host, HOST_FIELDS),
         "host_incomplete_frames": sorted(incomplete_host),
         "counters": {key: sum(row.get(key, 0) for row in kept.values())
@@ -108,7 +178,7 @@ def summarize(lines, first, last):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("log", type=argparse.FileType("r", encoding="utf-8"))
+    parser.add_argument("log", type=argparse.FileType("rb"))
     parser.add_argument("first", type=int)
     parser.add_argument("last", type=int)
     args = parser.parse_args()

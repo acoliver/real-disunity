@@ -16,6 +16,7 @@ SOFTWARE_NAMES = re.compile(
     r"software rasterizer|software renderer|softpipe|swrast|mesa.*software",
     re.IGNORECASE,
 )
+PCI_BDF = re.compile(r"[0-9a-f]{4}:[0-9a-f]{2}:(?P<device>[0-9a-f]{2})\.[0-7]")
 
 
 def empty(status):
@@ -73,10 +74,13 @@ def adapter_record(record):
                 SOFTWARE_NAMES.search(value["name"]) or SOFTWARE_NAMES.search(value["driver"]))
     hardware = (not software and value["device_type"] in PHYSICAL_TYPES and
                 value["backend"] in PHYSICAL_BACKENDS)
+    pci = value["device_pci_bus_id"]
+    pci_match = PCI_BDF.fullmatch(pci)
+    valid_pci = pci_match is not None and int(pci_match["device"], 16) <= 0x1F
     identity_complete = (
         hardware and value["vendor"] > 0 and value["device"] > 0 and
-        bool(value["device_pci_bus_id"].strip()) and bool(value["driver"].strip()) and
-        bool(value["driver_info"].strip())
+        valid_pci and value["driver"].strip() not in ("", "?") and
+        value["driver_info"].strip() not in ("", "?")
     )
     return {
         **{key: value[key] for key in ADAPTER_FIELDS},

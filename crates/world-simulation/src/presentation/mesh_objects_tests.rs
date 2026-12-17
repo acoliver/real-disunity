@@ -307,3 +307,151 @@ mod held_frames {
         );
     }
 }
+
+fn material(world: &mut World) -> MaterialId {
+    let shader = world
+        .create_shader(WorldShader {
+            name: "Sparse test".into(),
+            source: None,
+        })
+        .unwrap();
+    world.create_material(shader).unwrap()
+}
+
+fn mesh_with_renderer(world: &mut World) -> (ObjectHandle, ComponentHandle) {
+    let owner = object(world);
+    add_filter(world, owner);
+    let renderer = add_renderer(world, owner);
+    (owner, renderer)
+}
+
+fn bind_material(world: &mut World, renderer: ComponentHandle, material: MaterialId) {
+    edit_renderer(world, renderer, |r| {
+        r.material_count = 1;
+        r.slot_materials = vec![Some(material)];
+    });
+}
+
+fn tint(world: &mut World, material: MaterialId, value: f32) {
+    world
+        .edit_material(
+            material,
+            MaterialEdit::Property(PropertyValue::Vector(MAIN_COLOR.into(), [value; 4])),
+        )
+        .unwrap();
+}
+
+fn cached(world: &World) -> Vec<Arc<MeshObject>> {
+    extract_mesh_objects_in(&ScreenCamera::new(world)).unwrap()
+}
+
+#[test]
+fn material_edits_recompute_only_bound_owners_and_keep_unaffected_entries() {
+    let mut world = World::new(WorldSettings::default()).unwrap();
+    let shared = material(&mut world);
+    let separate = material(&mut world);
+    let (first, first_renderer) = mesh_with_renderer(&mut world);
+    let (second, second_renderer) = mesh_with_renderer(&mut world);
+    let (third, third_renderer) = mesh_with_renderer(&mut world);
+    let (unbound, unbound_renderer) = mesh_with_renderer(&mut world);
+    bind_material(&mut world, first_renderer, shared);
+    bind_material(&mut world, second_renderer, shared);
+    bind_material(&mut world, third_renderer, separate);
+    edit_renderer(&mut world, unbound_renderer, |renderer| {
+        renderer.material_count = 1;
+    });
+    let order = [first, second, third, unbound];
+    assert_eq!(count(&world), 4);
+    check(&world, &order);
+
+    let initial = cached(&world);
+    tint(&mut world, shared, 0.5);
+    assert_eq!(count(&world), 2);
+    check(&world, &order);
+    let after_shared = cached(&world);
+    assert!(Arc::ptr_eq(&initial[2], &after_shared[2]));
+    assert!(Arc::ptr_eq(&initial[3], &after_shared[3]));
+
+    tint(&mut world, separate, 0.25);
+    assert_eq!(count(&world), 1);
+    check(&world, &order);
+    let unused_material = material(&mut world);
+    assert_eq!(count(&world), 0);
+    tint(&mut world, unused_material, 0.75);
+    assert_eq!(count(&world), 0);
+    check(&world, &order);
+}
+
+#[test]
+fn material_rebinding_and_destruction_follow_current_slots_and_component_order() {
+    let mut world = World::new(WorldSettings::default()).unwrap();
+    let old_material = material(&mut world);
+    let current_material = material(&mut world);
+    let (first, first_renderer) = mesh_with_renderer(&mut world);
+    let (second, second_renderer) = mesh_with_renderer(&mut world);
+    let (third, third_renderer) = mesh_with_renderer(&mut world);
+    bind_material(&mut world, first_renderer, old_material);
+    bind_material(&mut world, second_renderer, old_material);
+    bind_material(&mut world, third_renderer, current_material);
+    let expected = [first, second, third];
+    assert_eq!(count(&world), 3);
+    check(&world, &expected);
+
+    bind_material(&mut world, second_renderer, current_material);
+    assert_eq!(count(&world), 1);
+    tint(&mut world, old_material, 0.4);
+    assert_eq!(count(&world), 1);
+    check(&world, &expected);
+    tint(&mut world, current_material, 0.3);
+    assert_eq!(count(&world), 2);
+
+    check(&world, &expected);
+    world.destroy_material(current_material).unwrap();
+    assert_eq!(count(&world), 2);
+    check(&world, &expected);
+    let objects = extract_mesh_objects(&world).unwrap();
+    assert_eq!(objects[1].materials, [None]);
+    assert_eq!(objects[2].materials, [None]);
+    assert_eq!(count(&world), 0);
+
+    world.remove_component(second_renderer).unwrap();
+    assert_eq!(count(&world), 0);
+    let replacement = add_renderer(&mut world, second);
+    assert_ne!(replacement, second_renderer);
+    bind_material(&mut world, replacement, current_material);
+    assert_eq!(count(&world), 1);
+    check(&world, &expected);
+}
+
+#[test]
+fn material_writes_and_transform_changes_refresh_each_owner_once() {
+    let mut world = World::new(WorldSettings::default()).unwrap();
+    let a = material(&mut world);
+    let b = material(&mut world);
+    let (owner, renderer) = mesh_with_renderer(&mut world);
+    let untouched = mesh(&mut world);
+    edit_renderer(&mut world, renderer, |r| {
+        r.material_count = 3;
+        r.slot_materials = vec![Some(a), Some(b), Some(a)];
+    });
+    let before = cached(&world);
+    tint(&mut world, a, 0.2);
+    tint(&mut world, b, 0.6);
+    tint(&mut world, a, 0.8);
+    move_to(&mut world, owner, Vec3::Y);
+    assert_eq!(count(&world), 1);
+    check(&world, &[owner, untouched]);
+    let after = cached(&world);
+    assert!(Arc::ptr_eq(&before[1], &after[1]));
+    assert_eq!(
+        before[0].slots[0].color.map(f32::to_bits),
+        [1_f32.to_bits(); 4]
+    );
+    assert_eq!(
+        after[0].slots[2].color.map(f32::to_bits),
+        [0.8_f32.to_bits(); 4]
+    );
+    tint(&mut world, b, 0.9);
+    assert_eq!(count(&world), 1);
+    check(&world, &[owner, untouched]);
+}

@@ -294,9 +294,9 @@ The returned meshes are in renderer component slot order, including when a rende
 `PresentationFrame::mesh_objects` holds an `Arc<MeshObject>` for each visible renderer.
 Frames share unchanged entries, including material slots and property blocks. Refreshing a renderer replaces its entry without changing any frame a caller still holds.
 `extract_mesh_objects` returns owned `MeshObject` values.
-The cache consumes committed presentation changes, expanding transform, hierarchy, activity and rectangle changes to descendants and refreshing skins whose root bone moved or retired.
-Changing the effective screen camera mask or the colour, main texture, or liveness of a material rebuilds the mesh list, as does a cursor older than the change history.
-Extraction during staging or while physics interpolation poses exist reads fresh entries without advancing the committed cache.
+The cache refreshes only affected owners for committed presentation changes. Transform, hierarchy, activity and rectangle changes include descendants; moving or retiring a skin root refreshes its users. Each owner is indexed by the raw material IDs in its active slots, including unresolved IDs. A material change refreshes only owners that name it, together with owners already dirtied by presentation changes.
+
+The cache rebuilds the full mesh list when the screen camera mask changes, change history is unavailable, or a refresh cannot complete. Staging and physics-interpolated extraction read fresh entries without advancing the committed cache.
 The `verify-mesh-extraction` feature compares the cached entries with a fresh traversal in debug test builds.
 
 ## Light presentation extraction

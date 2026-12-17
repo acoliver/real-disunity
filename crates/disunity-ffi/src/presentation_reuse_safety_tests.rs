@@ -26,6 +26,7 @@ use crate::{
     textures::{DisunityTextureInfo, FIRST_PLAYER_TEXTURE, disunity_texture_store},
     ui::disunity_font_register,
 };
+use std::sync::Arc;
 use worldrunner_world_simulation::{
     ComponentDesc, ComponentHandle, LocalTransform, MeshFilter, MeshRenderer, ObjectDesc,
     ObjectHandle, World,
@@ -519,6 +520,105 @@ fn mesh_reuse_distinguishes_ui_only_from_full_extraction() {
     assert_eq!(prepare(&mut request), (0, false));
     assert_eq!(observe(world).meshes[0].slots[0].texture, MATERIAL_TEXTURE);
     crate::store::destroy_world(&mut crate::lock_store(), world).unwrap();
+}
+
+fn held_meshes(world: u64) -> Vec<Arc<MeshObject>> {
+    crate::lock_store()
+        .session(world)
+        .unwrap()
+        .mesh_objects
+        .clone()
+}
+
+fn mesh_for_material(meshes: &[Arc<MeshObject>], material: u64) -> usize {
+    meshes
+        .iter()
+        .position(|mesh| mesh.materials[0].is_some_and(|id| id.to_bits() == material))
+        .expect("the prepared frame contains this material")
+}
+
+#[test]
+fn a_material_only_reprepare_replaces_only_its_mesh_owner() {
+    let scene = scene();
+    let world = scene.world;
+    let second_material = {
+        let mut store = crate::lock_store();
+        add_mesh(&mut store.session_mut(world).unwrap().native).to_bits()
+    };
+    let mut request = base_request();
+    let initial_header = prepare_from_base(world, &mut request);
+    assert_eq!(request.status, 0, "the fixture starts with a full prepare");
+    assert_eq!(initial_header.mesh_objects, 2);
+
+    let old_meshes = held_meshes(world);
+    assert_eq!(old_meshes.len(), 2);
+    let changed_index = mesh_for_material(&old_meshes, scene.material);
+    let unaffected_index = mesh_for_material(&old_meshes, second_material);
+    let old_changed = &old_meshes[changed_index];
+    let old_unaffected = &old_meshes[unaffected_index];
+    let initial = super::prepared_mesh_objects(world, initial_header.mesh_objects).unwrap();
+    let accepted_token = request.token;
+
+    set_color(&scene, [0.9, 0.8, 0.7, 0.6]);
+    let changed_header = prepare_from_base(world, &mut request);
+    assert_ne!(
+        request.status, 1,
+        "a material edit refuses whole-host reuse"
+    );
+    assert_ne!(request.token, accepted_token);
+    assert_eq!(changed_header.mesh_objects, 2);
+
+    let changed_meshes = held_meshes(world);
+    let changed = &changed_meshes[changed_index];
+    assert_eq!(changed.slots[0].color, [0.9, 0.8, 0.7, 0.6]);
+    assert_eq!(
+        old_changed.slots[0].color,
+        [0.2, 0.4, 0.6, 0.8],
+        "the previous prepared frame remains immutable"
+    );
+    assert!(
+        !Arc::ptr_eq(old_changed, changed),
+        "the edited mesh is replaced"
+    );
+
+    let presented = super::prepared_mesh_objects(world, changed_header.mesh_objects).unwrap();
+    assert_eq!(
+        presented[changed_index].slots[0].color,
+        [0.9, 0.8, 0.7, 0.6]
+    );
+
+    assert_eq!(presented[unaffected_index], initial[unaffected_index]);
+    check_stable_prepare(world, &mut request, &presented, changed);
+    assert!(
+        Arc::ptr_eq(&changed_meshes[unaffected_index], old_unaffected),
+        "the unaffected mesh owner is shared across the material-only reprepare"
+    );
+    crate::store::destroy_world(&mut crate::lock_store(), world).unwrap();
+}
+
+fn check_stable_prepare(
+    world: u64,
+    request: &mut super::DisunityPrepareFromBase,
+    presented: &[super::MeshObjectView],
+    changed: &Arc<MeshObject>,
+) {
+    let stable_token = request.token;
+    let stable_header = prepare_from_base(world, request);
+    assert_eq!(
+        request.status, 1,
+        "the unchanged next prepare reuses safely"
+    );
+    assert_eq!(request.token, stable_token);
+    assert_eq!(stable_header.mesh_objects, 2);
+    assert_eq!(
+        super::prepared_mesh_objects(world, stable_header.mesh_objects).unwrap(),
+        presented
+    );
+    assert!(
+        held_meshes(world)
+            .iter()
+            .any(|entry| Arc::ptr_eq(entry, changed))
+    );
 }
 
 #[test]

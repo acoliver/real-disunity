@@ -3,12 +3,21 @@
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
+use super::frame::DrawList;
+
 /// The caller's kind of offscreen work. Both kinds use the same builder and retained list book.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum BuildKind {
     #[default]
     Ordinary,
     Sync,
+}
+
+/// The producer of a draw list, as identified by the caller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListPlanKind {
+    Renderer,
+    Mesh,
 }
 
 /// Build identity and optional replay tally, independent of CPU spans so recovery can keep its
@@ -37,7 +46,7 @@ pub struct ReplayMetrics {
     pub stamp_world: usize,
 }
 
-/// Additive measurements for a caller's build, including any refusal probes and rebuilds.
+/// Additive measurements for a caller's offered build.
 /// `plan` includes `pack_constants`; the caller excludes it when reporting exclusive time.
 #[derive(Default)]
 pub struct BuildMetrics {
@@ -46,6 +55,15 @@ pub struct BuildMetrics {
     pub plan: Cell<Duration>,
     pub pack_constants: Cell<Duration>,
     pub upload: Cell<Duration>,
+    /// Time spent planning classified lists, including the replay check but excluding packing.
+    pub renderer_list_plan_ns: Cell<Duration>,
+    pub mesh_list_plan_ns: Cell<Duration>,
+    /// Classified attempts after replay misses, including attempts that fail.
+    pub renderer_list_plan_calls: Cell<usize>,
+    pub mesh_list_plan_calls: Cell<usize>,
+    /// Play supplies this only for the initial offer. Recovery uses fresh metrics without it.
+    /// Return `None` to leave a list in the unattributed part of the plan.
+    pub list_plan_classifier: Option<fn(&DrawList) -> Option<ListPlanKind>>,
     pub finish: Cell<Duration>,
     pub camera_passes: Cell<usize>,
     pub planned_draws: Cell<usize>,
@@ -86,6 +104,51 @@ pub struct BuildMetrics {
     pub pipeline_key_hashes: Cell<usize>,
 }
 
+impl BuildMetrics {
+    pub(super) fn record_list_plan(
+        &self,
+        kind: ListPlanKind,
+        elapsed: Duration,
+        packing: Duration,
+    ) {
+        let (time, calls) = match kind {
+            ListPlanKind::Renderer => (&self.renderer_list_plan_ns, &self.renderer_list_plan_calls),
+            ListPlanKind::Mesh => (&self.mesh_list_plan_ns, &self.mesh_list_plan_calls),
+        };
+        time.set(time.get() + elapsed.saturating_sub(packing));
+        calls.set(calls.get() + 1);
+    }
+}
+
+/// Times the replay decision and records elapsed time only when a miss starts list building.
+pub(super) struct ListPlanSpan<'a> {
+    metrics: &'a BuildMetrics,
+    kind: ListPlanKind,
+    started: Instant,
+    packing_before: Duration,
+}
+
+impl<'a> ListPlanSpan<'a> {
+    pub(super) fn start(metrics: &'a BuildMetrics, kind: ListPlanKind) -> Self {
+        Self {
+            metrics,
+            kind,
+            started: Instant::now(),
+            packing_before: metrics.pack_constants.get(),
+        }
+    }
+
+    pub(super) fn finish_on_miss(self) {
+        let elapsed = self.started.elapsed();
+        let packing = self
+            .metrics
+            .pack_constants
+            .get()
+            .saturating_sub(self.packing_before);
+        self.metrics.record_list_plan(self.kind, elapsed, packing);
+    }
+}
+
 /// Each hot-path span accumulates in place instead of emitting one profiler row per block.
 pub(super) struct BuildSpan<'a>(Option<(&'a Cell<Duration>, Instant)>);
 
@@ -102,3 +165,7 @@ impl Drop for BuildSpan<'_> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "build_metrics_test.rs"]
+mod tests;

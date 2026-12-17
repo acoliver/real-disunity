@@ -6,6 +6,7 @@ mod blit_values;
 mod block_sources;
 mod buffers;
 mod camera;
+mod camera_descriptor_feedback;
 mod camera_probe;
 mod camera_report;
 mod camera_sets;

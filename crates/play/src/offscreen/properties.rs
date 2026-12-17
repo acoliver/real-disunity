@@ -274,6 +274,33 @@ fn stand_in(layer: &mut PropertyLayer, name: &str, texture: TextureId, reason: S
         .insert(name.to_owned(), reason.label().to_owned());
 }
 
+/// What one texture slot of a property block reads: the texture and sampler it resolves to, or
+/// why it names none. Equal readings of equal blocks make equal layers.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Reading {
+    found: Option<(TextureId, Option<SamplerState>)>,
+    missing: Option<StandInReason>,
+}
+
+/// The readings of every texture slot of `blocks`, in order. Reading on a `textures` that keeps its
+/// own notes leaves the notes of the frame alone.
+pub(super) fn readings<'p>(
+    blocks: impl Iterator<Item = &'p ShaderProperties>,
+    textures: &mut Textures<'_>,
+) -> Vec<Reading> {
+    blocks
+        .flat_map(|block| &block.textures)
+        .map(|(_, slot)| {
+            let found = textures.resolve(&slot.texture);
+            let missing = found
+                .is_none()
+                .then(|| textures.why_missing(&slot.texture))
+                .flatten();
+            Reading { found, missing }
+        })
+        .collect()
+}
+
 /// The layer of `properties`.
 pub fn layer(properties: &ShaderProperties, textures: &mut Textures<'_>) -> PropertyLayer {
     layer_with_defaults(properties, textures, &[], None)

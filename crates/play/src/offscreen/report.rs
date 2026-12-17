@@ -41,6 +41,9 @@ pub struct Report {
     pub(crate) material_rebuilds: usize,
     #[cfg(test)]
     pub(crate) renderer_mappings: usize,
+    /// The renderers of the frame mapped from their views, not reused from the update before.
+    #[cfg(test)]
+    pub(crate) renderer_remaps: usize,
     #[cfg(test)]
     pub(crate) main_light_picks: usize,
     #[cfg(test)]

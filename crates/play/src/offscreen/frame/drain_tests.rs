@@ -1,13 +1,15 @@
 use std::collections::BTreeMap;
 
 use glam::{Quat, Vec3};
+use worldrunner_render_program::ids::RendererId;
+use worldrunner_render_program::unity::offscreen::frame::OffscreenFrame;
 use worldrunner_world_simulation::graphics::{
     GraphicsSnapshot, MaterialEdit, MaterialId, OffscreenWork, PropertyValue, RenderTextureId,
     ShaderProperties, TextureRef,
 };
 use worldrunner_world_simulation::{ComponentHandle, MeshRenderer, World, presentation::Camera};
 
-use super::{Adapted, FrameStorage, MaterialCache, Settings, adapt_retained};
+use super::{Adapted, FrameStorage, MaterialCache, Report, Settings, adapt_retained};
 use crate::offscreen::tests::support::{
     available, camera, material, render_texture, renderer_with, set, set_global_in_earlier_take,
     shader, snapshot, texture_slot, world,
@@ -65,7 +67,11 @@ impl Scene {
                     slot_materials: slots,
                     render_queue: Some(queue),
                     rendering_layer_mask: 1 << (i % 4),
-                    property_block: Some(block(f32::from(i))),
+                    property_block: Some(if i == 0 {
+                        textured_block(0.0, sampled)
+                    } else {
+                        block(f32::from(i))
+                    }),
                     slot_blocks: BTreeMap::from([(1, block(-f32::from(i)))]),
                     ..MeshRenderer::default()
                 },
@@ -108,6 +114,38 @@ impl Scene {
         )
     }
 
+    /// Adapts `current` through the retained storage, checks the frame against an uncached adapt
+    /// of the same snapshot, and recycles the frame like the adapter does.
+    fn step(&mut self, current: &GraphicsSnapshot) -> Step {
+        let mut cold = FrameStorage::uncached();
+        let fresh = adapt_retained(
+            current.into(),
+            &available(current, 1, &[]),
+            &Settings::cameras(),
+            (false, None),
+            &mut cold,
+            None,
+        );
+        let retained = self.adapt(current);
+        assert_eq!(retained.frame.materials, fresh.frame.materials);
+        assert_eq!(retained.frame, fresh.frame);
+        assert_eq!(
+            retained.report.unresolved_textures,
+            fresh.report.unresolved_textures
+        );
+        assert_eq!(retained.report.census, fresh.report.census);
+        assert_eq!(
+            retained.report.renderers_skipped,
+            fresh.report.renderers_skipped
+        );
+        let step = Step {
+            report: retained.report,
+            frame: retained.frame.clone(),
+        };
+        self.storage.recycle(retained.frame, retained.placements);
+        step
+    }
+
     fn check_frame(&mut self) {
         let current = self.take();
         let mut cold = FrameStorage::uncached();
@@ -125,6 +163,22 @@ impl Scene {
         assert_eq!(retained.frame, fresh.frame);
         self.storage.recycle(retained.frame, retained.placements);
     }
+}
+
+struct Step {
+    report: Report,
+    frame: OffscreenFrame,
+}
+
+fn textured_block(value: f32, texture: RenderTextureId) -> ShaderProperties {
+    let mut block = block(value);
+    block
+        .set(PropertyValue::Texture(
+            "_Tex".into(),
+            texture_slot(TextureRef::Render(texture)),
+        ))
+        .unwrap();
+    block
 }
 
 fn block(value: f32) -> ShaderProperties {
@@ -183,4 +237,123 @@ fn recycled_drain_matches_fresh_mapping_after_each_scripted_change() {
         PropertyValue::Float("_Amount".into(), 0.25),
     );
     scene.check_frame();
+}
+
+#[test]
+fn unchanged_snapshot_maps_no_renderer_again() {
+    let mut scene = Scene::new();
+    let first = scene.take();
+    let before = scene.step(&first);
+    assert_eq!(before.report.renderer_remaps, 12);
+    let second = scene.take();
+    let after = scene.step(&second);
+    assert_eq!(after.report.renderer_remaps, 0);
+    assert_eq!(after.frame.renderers.len(), 12);
+    assert_eq!(after.frame.renderers, before.frame.renderers);
+}
+
+#[test]
+fn moved_renderer_changes_only_its_draw_values() {
+    let mut scene = Scene::new();
+    let first = scene.take();
+    let before = scene.step(&first);
+    let mut moved = scene.take();
+    moved.renderers.make_mut()[4].local_to_world[13] = 5.0;
+    let after = scene.step(&moved);
+    assert_eq!(after.report.renderer_remaps, 0);
+    let changed: Vec<RendererId> = after
+        .frame
+        .renderers
+        .iter()
+        .filter(|(id, renderer)| renderer.per_draw != before.frame.renderers[*id].per_draw)
+        .map(|(id, _)| *id)
+        .collect();
+    assert_eq!(changed, [RendererId(4)]);
+}
+
+#[test]
+fn edited_shared_material_reaches_every_renderer_that_uses_it() {
+    let mut scene = Scene::new();
+    let first = scene.take();
+    let before = scene.step(&first);
+    set(
+        &mut scene.world,
+        scene.shared,
+        PropertyValue::Float("_Amount".into(), 0.25),
+    );
+    let edited = scene.take();
+    let after = scene.step(&edited);
+    assert_eq!(after.report.renderer_remaps, 0);
+    assert_eq!(after.frame.renderers.len(), 12);
+    assert_ne!(after.frame.materials, before.frame.materials);
+    let amount = |frame: &OffscreenFrame| {
+        frame
+            .materials
+            .values()
+            .filter(|material| material.properties.values.get("_Amount").is_some())
+            .count()
+    };
+    assert!(amount(&after.frame) > amount(&before.frame));
+}
+
+#[test]
+fn edited_property_block_remaps_only_that_renderer() {
+    let mut scene = Scene::new();
+    let first = scene.take();
+    scene.step(&first);
+    let mut edited = scene.take();
+    edited.renderers.make_mut()[2].property_block = Some(textured_block(2.0, scene.target));
+    let after = scene.step(&edited);
+    assert_eq!(after.report.renderer_remaps, 1);
+    assert!(
+        after.frame.renderers[&RendererId(2)]
+            .block
+            .textures
+            .contains_key("_Tex")
+    );
+}
+
+#[test]
+fn texture_a_block_names_resolving_differently_remaps_that_renderer() {
+    let mut scene = Scene::new();
+    let first = scene.take();
+    let before = scene.step(&first);
+    let mut desc = *scene.world.render_texture(scene.sampled).unwrap();
+    desc.sampler.filter = 0;
+    desc.sampler.aniso_level = 4;
+    scene
+        .world
+        .update_render_texture(scene.sampled, desc)
+        .unwrap();
+    let changed = scene.take();
+    let after = scene.step(&changed);
+    assert_eq!(after.report.renderer_remaps, 1);
+    assert_ne!(
+        after.frame.renderers[&RendererId(0)].block,
+        before.frame.renderers[&RendererId(0)].block
+    );
+}
+
+#[test]
+fn removed_renderer_shifts_the_ones_after_it() {
+    let mut scene = Scene::new();
+    let first = scene.take();
+    scene.step(&first);
+    let mut removed = scene.take();
+    removed.renderers.make_mut().remove(3);
+    let after = scene.step(&removed);
+    assert_eq!(after.frame.renderers.len(), 11);
+    assert_eq!(after.report.renderer_remaps, 11);
+    let next = scene.take();
+    let _ = scene.step(&next);
+}
+
+#[test]
+fn uncached_storage_maps_every_renderer_each_time() {
+    let mut scene = Scene::new();
+    scene.storage = FrameStorage::uncached();
+    let first = scene.take();
+    scene.step(&first);
+    let second = scene.take();
+    assert_eq!(scene.step(&second).report.renderer_remaps, 12);
 }

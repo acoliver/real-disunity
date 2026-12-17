@@ -1,9 +1,9 @@
 //! Collects the renderers and texture specifications used by the adapted frame.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use worldrunner_render_program::ids::{MaterialId, RendererId, TextureId};
+use worldrunner_render_program::ids::{MaterialId, MeshId, RendererId, TextureId};
 use worldrunner_render_program::layers::PropertyLayer;
 use worldrunner_render_program::unity::offscreen::frame::{RenderTextureSpec, Renderer};
 use worldrunner_world_simulation::graphics::{RendererView, WorldRenderTexture};
@@ -13,6 +13,7 @@ use super::super::{
     properties::{layer, slot_layers},
 };
 use super::drain::Slots;
+use super::reuse::RendererParts;
 use super::skip::texture_kind;
 use super::{Adapted, Mapper, RendererSkip, render_dimension, textures_of};
 
@@ -41,6 +42,9 @@ impl<'a> Mapper<'a> {
             .cameras
             .values()
             .fold(0_u32, |mask, camera| mask | camera.culling_mask);
+        let mut cache = self
+            .storage
+            .take_renderer_cache(self.snapshot.renderers.len());
         for (index, view) in self.snapshot.renderers.iter().enumerate() {
             if self.script.renderers.contains_key(&index) {
                 continue;
@@ -51,19 +55,38 @@ impl<'a> Mapper<'a> {
             {
                 continue;
             }
-            match self.renderer(view) {
+            match self.reused_renderer(cache.get_mut(index), view) {
                 Ok(renderer) => {
                     self.insert_renderer(RendererId(index as u64), renderer);
                 }
                 Err(skip) => *self.report.renderers_skipped.entry(skip).or_default() += 1,
             }
         }
+        self.storage.keep_renderer_cache(cache);
     }
 
     pub(in crate::offscreen) fn renderer(
         &mut self,
         view: &'a RendererView,
     ) -> Result<Renderer, RendererSkip> {
+        let parts = self.renderer_parts(view)?;
+        self.textures.apply_notes(&parts.notes);
+        let RendererParts {
+            mesh,
+            materials,
+            block,
+            slot_blocks,
+            ..
+        } = parts;
+        Ok(self.renderer_of(view, (mesh, materials), (block, slot_blocks)))
+    }
+
+    /// The mapping of `view` that does not depend on where its renderer is. The texture notes of
+    /// its blocks are left to the caller to apply.
+    pub(super) fn renderer_parts(
+        &mut self,
+        view: &'a RendererView,
+    ) -> Result<RendererParts, RendererSkip> {
         let mesh = self
             .renderer_mesh(view)
             .ok_or(RendererSkip::MeshUnavailable)?;
@@ -72,16 +95,31 @@ impl<'a> Mapper<'a> {
             materials: &view.materials,
             queue: view.render_queue,
         })?;
+        let mut local = self.textures.without_notes();
         let block = view
             .property_block
             .as_ref()
-            .map_or_else(PropertyLayer::default, |block| {
-                layer(block, &mut self.textures)
-            });
-        let slot_blocks = slot_layers(&view.slot_blocks, slots.len(), &mut self.textures);
-        Ok(Renderer {
+            .map_or_else(PropertyLayer::default, |block| layer(block, &mut local));
+        let slot_blocks = slot_layers(&view.slot_blocks, slots.len(), &mut local);
+        Ok(RendererParts {
             mesh,
             materials: slots,
+            block,
+            slot_blocks,
+            notes: local.into_notes(),
+        })
+    }
+
+    /// The renderer of `view` with the mapped `mesh` and slots and the layers of its `blocks`.
+    pub(super) fn renderer_of(
+        &self,
+        view: &RendererView,
+        (mesh, materials): (MeshId, Arc<Vec<MaterialId>>),
+        (block, slot_blocks): (PropertyLayer, BTreeMap<usize, PropertyLayer>),
+    ) -> Renderer {
+        Renderer {
+            mesh,
+            materials,
             layer: view.layer,
             block,
             slot_blocks,
@@ -90,7 +128,7 @@ impl<'a> Mapper<'a> {
                 view.layer,
                 view.rendering_layer_mask,
             ),
-        })
+        }
     }
 
     fn renderer_slots(&mut self, key: Slots<'a>) -> Result<Arc<Vec<MaterialId>>, RendererSkip> {
@@ -109,7 +147,7 @@ impl<'a> Mapper<'a> {
         mapped
     }
 
-    fn map_slots(&mut self, key: Slots<'_>) -> Result<Vec<MaterialId>, RendererSkip> {
+    pub(super) fn map_slots(&mut self, key: Slots<'_>) -> Result<Vec<MaterialId>, RendererSkip> {
         // A slot with no material draws nothing, but the frame's slots are positional: a gap
         // before a drawn slot cannot be said, so that renderer is left out. Slots after the last
         // drawn one are simply not listed.

@@ -46,6 +46,7 @@ use worldrunner_world_simulation::shadows::SHADOWS_ONLY;
 use super::bounds::enclosing_sphere;
 use super::bounds::outside_planes;
 use super::bounds::touches_sphere;
+use super::census_text;
 use super::frame::LIST_UNTAGGED_LIGHT_MODE;
 use super::frame::Mapper;
 use super::frame::PASS_TAG;
@@ -262,22 +263,12 @@ impl<'a> Mapper<'a> {
 
     fn left_out(&mut self, reason: &str, count: usize) {
         if count > 0 {
-            *self
-                .report
-                .lists
-                .left_out
-                .entry(reason.to_owned())
-                .or_default() += count;
+            census_text::count(&mut self.report.lists.left_out, reason, count);
         }
     }
 
     fn drawn_with(&mut self, tag: &str) {
-        *self
-            .report
-            .lists
-            .draws_by_tag
-            .entry(tag.to_owned())
-            .or_default() += 1;
+        census_text::count(&mut self.report.lists.draws_by_tag, tag, 1);
     }
 
     /// The ordinary layers the cull and list both admit. Shadow lists have no extra layer mask.
@@ -545,7 +536,7 @@ impl<'a> Mapper<'a> {
         match self.list_renderer(index) {
             Ok(()) => true,
             Err(skip) => {
-                self.left_out(&format!("renderer {skip:?}"), 1);
+                self.left_out(census_text::renderer_left_out(skip), 1);
                 false
             }
         }

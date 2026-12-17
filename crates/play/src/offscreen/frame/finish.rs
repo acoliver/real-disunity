@@ -9,7 +9,7 @@ use worldrunner_render_program::unity::offscreen::frame::{RenderTextureSpec, Ren
 use worldrunner_world_simulation::graphics::{RendererView, WorldRenderTexture};
 
 use super::super::{
-    ids,
+    census_text, ids,
     properties::{layer, slot_layers},
 };
 use super::drain::Slots;
@@ -185,11 +185,11 @@ impl<'a> Mapper<'a> {
     /// Notes that the frame holds a render texture of `code`.
     fn note_format(&mut self, code: u32) {
         self.report.formats.insert(code);
-        *self
-            .report
-            .census
-            .entry(format!("frame render texture of format {code}"))
-            .or_default() += 1;
+        census_text::count(
+            &mut self.report.census,
+            census_text::render_texture_format(code),
+            1,
+        );
     }
 
     pub(super) fn finish(mut self) -> Adapted {
@@ -222,21 +222,21 @@ impl<'a> Mapper<'a> {
         self.add_probe_copies();
         self.report.unresolved_textures = self.textures.unresolved().clone();
         for (rule, count) in self.textures.filled() {
-            *self
-                .report
-                .census
-                .entry(format!("constants filled by {rule}"))
-                .or_default() += count;
+            census_text::count(
+                &mut self.report.census,
+                census_text::constants_filled(rule),
+                *count,
+            );
         }
         if let Some(global) = self.snapshot.global.as_ref() {
             for (name, slot) in &global.properties.textures {
                 self.report.global_reads.set.insert(name.clone());
                 let kind = texture_kind(&slot.texture);
-                *self
-                    .report
-                    .global_textures
-                    .entry(format!("{name}: {kind}"))
-                    .or_default() += 1;
+                census_text::count(
+                    &mut self.report.global_textures,
+                    census_text::global_texture(name, kind),
+                    1,
+                );
             }
         }
         #[cfg(test)]

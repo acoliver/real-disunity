@@ -1,8 +1,8 @@
 use worldrunner_render_gpu::configuration::{AllocationBudget, AllocationSet, Configuration};
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_post::contracts::{
-    AccessMode, AllocationKey, BufferUseKind, CompiledOperations, RasterId, TypedOperation,
-    TypedWork, UseKind,
+    AccessMode, AllocationKey, BufferUseKind, CompiledOperations, ContractError, RasterId,
+    TypedOperation, TypedWork, UseKind,
 };
 use worldrunner_render_post::{AttachmentLoad, ResourceRef};
 
@@ -58,6 +58,100 @@ impl Rig {
         self.state
             .build_with_terminal(&mut self.runtime, &self.arena, &two_clear_frame(), SCREEN)
             .expect("both authored clears and terminal readback build")
+    }
+
+    fn build_clear_packet(&mut self, count: usize) -> crate::offscreen::PendingOffscreen {
+        self.state
+            .build(&mut self.runtime, &self.arena, &many_clear_frame(count))
+            .expect("generated clear frame builds")
+            .into_pending()
+    }
+}
+
+fn many_clear_frame(count: usize) -> OffscreenFrame {
+    let render_textures: Vec<_> = (0..count)
+        .map(|index| target(TextureId(500 + u64::try_from(index).unwrap())))
+        .collect();
+    let records = render_textures
+        .iter()
+        .map(|texture| Record::Clear {
+            target: Attachments::single(
+                Some(Attachment {
+                    texture: texture.id,
+                    mip: 0,
+                }),
+                None,
+            ),
+            clear: Clear {
+                color: Some([0.25, 0.5, 0.75, 1.0]),
+                ..Clear::default()
+            },
+        })
+        .collect();
+    OffscreenFrame {
+        render_textures,
+        records,
+        ..OffscreenFrame::default()
+    }
+}
+
+fn set_operation_id(operation: &mut TypedOperation, id: RasterId) {
+    operation.id = id;
+    let TypedWork::Draws { pass, .. } = &mut operation.work else {
+        panic!("generated clear is a raster operation");
+    };
+    pass.id = id;
+}
+
+fn invalidate_clear(operation: &mut TypedOperation) {
+    let TypedWork::Draws { pass, .. } = &mut operation.work else {
+        panic!("generated clear is a raster operation");
+    };
+    pass.colors[0].as_mut().unwrap().load = AttachmentLoad::ClearDepth(0.5);
+}
+
+#[test]
+fn admits_small_and_large_clear_packets_in_authored_order() {
+    for count in [4, 192, 193, 256] {
+        let mut rig = Rig::new();
+        let frame = rig.authority.begin(&rig.device).expect("admission frame");
+        let pending = rig.build_clear_packet(count);
+        let expected: Vec<_> = pending
+            .operations
+            .iter()
+            .map(|operation| operation.id)
+            .collect();
+        assert_eq!(expected.len(), count);
+        let admitted = pending.admit(&frame).expect("valid packet admitted");
+        assert_eq!(admitted.ids().collect::<Vec<_>>(), expected);
+    }
+}
+
+#[test]
+fn first_refusal_follows_packet_order_and_checks_identity_before_payload() {
+    for count in [4, 192, 193, 256] {
+        let last = count - 1;
+        for (invalid, duplicate) in [(last - 1, last), (last, last - 1), (last, last)] {
+            let mut rig = Rig::new();
+            let frame = rig.authority.begin(&rig.device).expect("admission frame");
+            let mut pending = rig.build_clear_packet(count);
+            assert_eq!(pending.operations.len(), count);
+            let repeated = pending.operations[0].id;
+            set_operation_id(&mut pending.operations[duplicate], repeated);
+            invalidate_clear(&mut pending.operations[invalid]);
+            let invalid_id = pending.operations[invalid].id;
+            let result = pending.admit(&frame);
+            if invalid < duplicate {
+                assert!(matches!(result,
+                    Err(AdmissionError::Contract(ContractError::Pass { pass, source }))
+                        if pass == invalid_id && matches!(*source, ContractError::Raster(id) if id == invalid_id)
+                ));
+            } else {
+                assert!(matches!(result,
+                    Err(AdmissionError::Contract(ContractError::Raster(actual))) if actual == repeated
+                ));
+            }
+        }
     }
 }
 

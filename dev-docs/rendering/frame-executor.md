@@ -167,7 +167,14 @@ A resolve writing a separate diagnostic target follows its resource dependencies
 
 `PostChain` admits a plan of feature declarations once and keeps it (`chain/admitted.rs`). A later frame whose passes, feature declarations, requested effects and views equal an admitted plan's encodes with that admission's compiled plan instead of checking and compiling it again. Views are equal when they bind the same texture under the same resource and format with the same retained, initialized and prepared declarations; a wgpu texture's shape and usage are fixed when it is made. Anything else, including a different texture, a changed clear value or a dropped retained declaration, is checked in full. A plan with native program work, or one compiled into a capture's registry, is checked every frame. Feature preparation, the geometry prefix a frame completes and each pass's lease and capture-write admission run every frame. The chain keeps 24 plans, drops one that 64 admissions did not repeat, and drops all of them when it replaces its targets.
 Violations return `FrameError::StockOrder` naming the two entries.
-A pass that samples Opaque's depth or tests it through a read-only attachment must follow the completed depth prefix for that resource or the last Opaque entry that writes it, otherwise it returns `FrameError::IncompleteDepth`.
+A pass that samples Opaque's depth or tests it through a read-only attachment must follow the completed depth prefix for that resource or the last Opaque entry that writes it.
+In a mixed plan the same rule applies to native reads. Loading a writable depth attachment continues the depth pass and still requires a valid earlier version. The executor checks the allocation and the depth subresource at the operation's position in the authored list.
+For example, without a depth prefix, copying the depth between two Opaque writers fails with `FrameError::IncompleteDepth` even if the first writer stored a readable version. The error identifies the `GameProgram` occurrence and the depth resource. A copy from a separate texture, mip or layer can still run there.
+
+The stock builder places offscreen program operations before the feature passes. A caller supplying `FrameEntries::Mixed` to `FrameRenderer::encode_frozen` can place an operation after `BeforePost`. It can read back the scene colour that `BeforePost` wrote. Overwriting that colour returns `FrameError::StockOrder` naming both entries.
+
+Stock mesh alpha identifies the scene colour. Without it, `Opaque#0` identifies the scene colour even when an auxiliary Opaque entry appears first. If `BeforePost` writes both colours, a native copy may still write the separate auxiliary texture. A second name for the same allocation, mip and layer still refers to the protected colour.
+
 With the stock mesh alpha pass present, a later stock pass, caller raster or compute pass, or native program operation that both reads reflection radiance and writes the colour target stock alpha drew into returns `FrameError::UnsupportedEffect("late reflection resolve with stock mesh alpha")`.
 The caller owns the remaining order, including the placement of depth snapshots and later passes that only read the radiance or only write the alpha target.
 The stock builder satisfies these checks by construction.
@@ -179,6 +186,11 @@ A `ProgramThenFeatures` plan borrows a compiled packet's original operations and
 The stock and game-screen compositors use this borrowed order when supplied with an admitted packet.
 Identity validation checks that the final generated `GameProgram` ordinal fits `u32`, then checks the feature suffix in order with a set sized to that suffix.
 `Mixed` checks every explicit entry identity in authored order.
+`ProgramThenFeatures` indexes upload staging and the texture and buffer accesses derived from each transfer by original packet position.
+Only packets with uploads need a staging table. Every operation keeps its original index in the native trace, including those without staging buffers.
+Stock compilation checks those accesses again in frame order. For example, a prepared write before the first program entry can make an admitted version stale.
+In a `Mixed` schedule an upload may move past another operation or a feature, so the executor finds its staging buffer by the identity of the borrowed operation.
+Validated `ProgramEntry` values are kept contiguously in authored program order; each schedule pass stores a compact index for its program entry, preserving interleaving without one allocation per program.
 The executor uses the packet's registry, trailing reads and shared upload staging, and the full schedule governs resource versioning, timing slot assignment and recording.
 
 Public scene composition starts with `prepare_stock_scene`. Its `StockSceneFeature` owns the selected pipelines and holds the admitted packet without recording it. The caller takes that packet once with `take_offscreen_operations` and passes it by reference to `FrameRenderer::encode_frame`, which places its program entries before the stock passes on the same encoder. If the caller omits the packet, only the declared stock and caller features run. `encode_scene` performs the handoff itself.
@@ -276,14 +288,15 @@ The fixed-tone stage uses `tone`. Typed operations use their full debug identity
 including the stage level and occurrence. `PassId` display and
 `PassId::encoder_label` select the same spelling for timing reports and encoders.
 
-Variable-length authored labels are retained when the post schedule or typed
-operation list is built. Stage render and compute descriptors borrow those labels;
-encoding performs no label-formatting heap allocation. Geometry indices use a
-bounded stack buffer. This describes the engine's label construction, not wgpu's
-backend string ownership and platform conversion. Labels are present even when
-timing is disabled. Terrain, decals and impostors share the label of the geometry
-pass in which they draw. The command encoder is shared by the frame rather than
-created separately for each pass.
+Variable-length authored stage labels are retained when the post schedule is
+built. Stage render and compute descriptors borrow those labels. Direct typed
+operation encoding initializes its full operation labels once, on first encode;
+compiled stock program entries use their geometry identity instead. Geometry
+indices use a bounded stack buffer. This describes the engine's label construction,
+not wgpu's backend string ownership and platform conversion. Labels are present
+even when timing is disabled. Terrain, decals and impostors share the label of
+the geometry pass in which they draw. The command encoder is shared by the frame
+rather than created separately for each pass.
 
 Desktop and windowless retained hosts accept `ViewerOptions::gpu_timing`. They
 request the adapter's timestamp capability before device creation and hand the

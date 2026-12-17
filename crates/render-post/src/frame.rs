@@ -27,7 +27,7 @@ pub(crate) use entries::ProjectedEntries;
 pub use entries::{AuthoredEntry, FrameEntries, ProgramImports, ProgramSegment};
 pub use error::FrameError;
 pub(crate) use frozen::LATE_ALPHA_REFLECTION;
-pub(crate) use frozen::validate_stock_order;
+pub(crate) use frozen::{opaque_depth_writers, scene_colors, validate_stock_order};
 pub use game::{GamePlace, SampledRead};
 pub(crate) use index::{EntryFeatures, Textures};
 pub use planning_views::PlanningViews;

@@ -19,6 +19,7 @@ pub fn encode_program_segment(
     }
     let raster = crate::contracts::stock::compile_entries(
         device,
+        super::Checks::Contract,
         &schedule.project(),
         &[],
         &[],
@@ -217,6 +218,7 @@ impl<F: StageFactory> PostChain<F> {
         }
         let raster = crate::contracts::stock::compile_entries(
             device,
+            checks,
             entries,
             plan.views,
             declarations,

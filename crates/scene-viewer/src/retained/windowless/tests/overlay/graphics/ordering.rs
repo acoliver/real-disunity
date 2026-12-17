@@ -104,37 +104,13 @@ fn translucent_rect_blends_straight_alpha_over_retained_geometry() {
         ui.graphics[0].graphic.quads[0].color = [1., 0., 0., 0.5];
         apply(&mut run, ui);
         let source = pixel(&baseline, x, y);
-        let expected = [
-            blend(source[0], 1.),
-            blend(source[1], 0.),
-            blend(source[2], 0.),
-            255,
-        ];
-        assert_blended_within_one(pixel(&capture(&mut run, &events).1, x, y), expected);
+        assert_half_blended(
+            pixel(&capture(&mut run, &events).1, x, y),
+            source,
+            [1., 0., 0.],
+        );
         run.shutdown().unwrap();
     }
-}
-
-fn blend(background: u8, foreground: f64) -> u8 {
-    let value = f64::from(background) / 255.;
-    let linear = if value <= 0.04045 {
-        value / 12.92
-    } else {
-        ((value + 0.055) / 1.055).powf(2.4)
-    };
-    let mixed = (linear + foreground) * 0.5;
-    let encoded = if mixed <= 0.003_130_8 {
-        mixed * 12.92
-    } else {
-        1.055 * mixed.powf(1. / 2.4) - 0.055
-    };
-    (0..=u8::MAX)
-        .min_by(|a, b| {
-            (f64::from(*a) - encoded * 255.)
-                .abs()
-                .total_cmp(&(f64::from(*b) - encoded * 255.).abs())
-        })
-        .unwrap()
 }
 
 #[test]

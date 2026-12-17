@@ -176,6 +176,7 @@ struct Fixture {
     world: World,
     fonts: FontBook,
     font: FontId,
+    camera: ComponentHandle,
     outer: ObjectHandle,
     roots: [ObjectHandle; 3],
     branches: [ObjectHandle; 2],
@@ -191,9 +192,9 @@ fn fixture() -> Fixture {
     let mut world = World::new(WorldSettings::default()).unwrap();
     let mut fonts = FontBook::new(UiLimits::default()).unwrap();
     let font = fonts.register(ui_font::font()).unwrap();
-    let camera = world.create_object(ObjectDesc::default()).unwrap();
-    world
-        .add_component(camera, ComponentDesc::Camera(Camera::default()))
+    let camera_object = world.create_object(ObjectDesc::default()).unwrap();
+    let camera = world
+        .add_component(camera_object, ComponentDesc::Camera(Camera::default()))
         .unwrap();
     let outer = object(&mut world, None).0;
     world
@@ -233,6 +234,7 @@ fn fixture() -> Fixture {
         world,
         fonts,
         font,
+        camera,
         outer,
         roots,
         branches,
@@ -623,6 +625,118 @@ fn full_resync_rebuilds_every_partition_and_matches_full_extraction() {
         ]
         .into()
     );
+}
+
+#[test]
+fn retained_live_camera_canvas_tracks_camera_size_and_reuses_unchanged_output() {
+    let mut f = fixture();
+    let camera = f.camera;
+    f.world
+        .set_component(
+            camera,
+            ComponentDesc::Camera(Camera {
+                half_height: 5.,
+                ..Camera::default()
+            }),
+        )
+        .unwrap();
+    f.world
+        .set_component(
+            f.canvases[0],
+            ComponentDesc::Canvas(Canvas {
+                mode: CanvasMode::ScreenSpaceCamera {
+                    camera,
+                    orthographic_size: 5.,
+                    plane_distance: 2.,
+                },
+                ..overlay()
+            }),
+        )
+        .unwrap();
+
+    let explicit = camera_canvas_draw(&mut f, camera, SIZE);
+    assert_eq!(
+        explicit[0].canvas_camera.unwrap().world_per_pixel.to_bits(),
+        (10_f32 / 480.).to_bits()
+    );
+    f.world
+        .set_component(
+            camera,
+            ComponentDesc::Camera(Camera {
+                half_height: 7.,
+                ..Camera::default()
+            }),
+        )
+        .unwrap();
+    assert_eq!(explicit, camera_canvas_draw(&mut f, camera, SIZE));
+
+    f.world
+        .set_component(
+            f.canvases[0],
+            ComponentDesc::Canvas(Canvas {
+                mode: CanvasMode::ScreenSpaceCamera {
+                    camera,
+                    orthographic_size: 0.,
+                    plane_distance: 2.,
+                },
+                ..overlay()
+            }),
+        )
+        .unwrap();
+    let live = camera_canvas_draw(&mut f, camera, SIZE);
+    assert_eq!(
+        live[0].canvas_camera.unwrap().world_per_pixel.to_bits(),
+        (14_f32 / 480.).to_bits()
+    );
+    let unchanged = prepare(&mut f.world, &f.fonts, SIZE).unwrap();
+    assert!(Arc::ptr_eq(
+        &unchanged,
+        &prepare(&mut f.world, &f.fonts, SIZE).unwrap()
+    ));
+    assert_eq!(live, camera_canvas_draw(&mut f, camera, SIZE));
+
+    f.world
+        .set_component(
+            camera,
+            ComponentDesc::Camera(Camera {
+                half_height: 9.,
+                ..Camera::default()
+            }),
+        )
+        .unwrap();
+    let resized_size = camera_canvas_draw(&mut f, camera, SIZE);
+    assert_eq!(resized_size[0].canvas_camera.unwrap().camera, camera);
+    assert_eq!(
+        resized_size[0]
+            .canvas_camera
+            .unwrap()
+            .world_per_pixel
+            .to_bits(),
+        (18_f32 / 480.).to_bits()
+    );
+}
+
+fn camera_canvas_draw(
+    f: &mut Fixture,
+    camera: ComponentHandle,
+    viewport: [u32; 2],
+) -> Vec<super::presentation::UiDraw> {
+    let retained = prepare(&mut f.world, &f.fonts, viewport).unwrap();
+    let (cold_plan, _) = full(&f.world, &f.fonts, viewport).unwrap();
+    let cold = UiPresentation::from_plan(&cold_plan);
+    assert_eq!(retained.presentation.draws, cold.draws);
+    let selected: Vec<_> = retained
+        .presentation
+        .draws
+        .iter()
+        .filter(|draw| {
+            draw.canvas_camera
+                .is_some_and(|owner| owner.camera == camera)
+        })
+        .cloned()
+        .collect();
+    assert!(!selected.is_empty(), "camera-owned canvas has no draws");
+    selected
 }
 
 #[path = "extraction_patch_tests.rs"]

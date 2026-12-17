@@ -437,4 +437,6 @@ World position reuses the native observation until its object's or an ancestor's
 pose changes. Canvas depth keeps both depth values from a single read until the
 relevant hierarchy, layout, or activity revision changes. Overlay and world-space
 canvas fields do not depend on camera layout changes; screen-space camera canvases
-still track the native camera binding.
+follow the assigned camera’s orthographic size. After a zoom, the world span of a
+fixed rectangle changes while its pixel corners and logical dimensions stay the same.
+Assigning another `worldCamera` switches which camera controls the scale.

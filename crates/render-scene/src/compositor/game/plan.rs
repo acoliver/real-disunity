@@ -2,6 +2,7 @@
 use super::plan_memo;
 use super::snapshots::SnapshotReads;
 use super::targets::GameTargets;
+use crate::compositor::pass_plan::OpaqueRouting;
 use std::collections::{BTreeSet, HashSet};
 use worldrunner_render_post::{
     AttachmentDeclaration, AttachmentLoad, AttachmentView, FeaturePass, FrameError, GamePlace,
@@ -191,13 +192,14 @@ impl GameTargets {
     /// depth/normal prepass from the prepass's own attachments, and is planned only by the
     /// feature a factory returns from
     /// [`GameFeatureFactory::build_depth_prefix`](super::GameFeatureFactory::build_depth_prefix);
-    /// every other place takes the frame's attachments from Opaque and is planned by the
-    /// factory's ordinary feature.
+    /// the ordinary feature takes its attachments from `Opaque#0`. Without stock mesh alpha,
+    /// a lone Opaque entry can have another occurrence.
     ///
     /// # Errors
-    /// [`FrameError::MissingPass`] when the frame has no Opaque pass to take the frame's
-    /// attachments from (no depth prepass, at [`GamePlace::AfterDepthPrepass`]),
-    /// [`FrameError::AttachmentContract`] for a pass with no attachment,
+    /// [`FrameError::MissingPass`] when the scene Opaque entry is absent or ambiguous
+    /// (no depth prepass at [`GamePlace::AfterDepthPrepass`]),
+    /// [`FrameError::AttachmentContract`] for a pass with no attachment or when stock mesh
+    /// alpha and `Opaque#0` name different colour or depth resources,
     /// [`FrameError::AttachmentView`] for a target or layer that is not declared, a copy target
     /// written as a colour output or a prepass product the frame lacks,
     /// [`FrameError::AttachmentHazard`] for a target that shares its name with another
@@ -313,11 +315,10 @@ impl GameTargets {
                 "a game's depth-prefix feature plans passes only after the depth prepass"
             }));
         }
-        let slot = if in_prefix {
-            PassSlot::DepthNormalPrepass
-        } else {
-            PassSlot::Opaque
-        };
+        if !in_prefix {
+            return Ok(OpaqueRouting::new(passes, None).select()?.pass);
+        }
+        let slot = PassSlot::DepthNormalPrepass;
         passes
             .iter()
             .find(|pass| pass.slot == slot)
@@ -441,14 +442,19 @@ fn sampled_depth(
 /// whose prepass keeps a depth of its own, or one with no prepass), what such a pass writes
 /// reaches only the readers of the prepass, and the frame's depth needs its own writer.
 pub fn prepass_writes_frame_depth(passes: &[PassDeclaration]) -> bool {
-    let depth = |slot| {
-        passes
-            .iter()
-            .find(|pass| pass.slot == slot)
-            .and_then(|pass| pass.depth.as_ref())
+    let Some(prepass) = passes
+        .iter()
+        .find(|pass| pass.slot == PassSlot::DepthNormalPrepass)
+        .and_then(|pass| pass.depth.as_ref())
+        .filter(|depth| !depth.read_only)
+    else {
+        return false;
     };
-    let prepass = depth(PassSlot::DepthNormalPrepass).filter(|depth| !depth.read_only);
-    matches!((prepass, depth(PassSlot::Opaque)), (Some(prepass), Some(opaque)) if prepass.resource == opaque.resource)
+    OpaqueRouting::new(passes, None)
+        .select()
+        .ok()
+        .and_then(|source| source.pass.depth.as_ref())
+        .is_some_and(|depth| depth.resource == prepass.resource)
 }
 
 impl GameTargets {

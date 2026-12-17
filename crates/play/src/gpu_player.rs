@@ -533,6 +533,37 @@ pub struct PlayerGpu {
     reads: RefCell<Vec<crate::TargetRead>>,
 }
 
+fn selected_adapter_line(info: &wgpu::AdapterInfo) -> String {
+    #[derive(serde::Serialize)]
+    struct SelectedAdapter<'a> {
+        name: &'a str,
+        device_type: String,
+        backend: String,
+        pid: u32,
+        vendor: u32,
+        device: u32,
+        device_pci_bus_id: &'a str,
+        driver: &'a str,
+        driver_info: &'a str,
+    }
+
+    let selected = SelectedAdapter {
+        name: &info.name,
+        device_type: format!("{:?}", info.device_type),
+        backend: format!("{:?}", info.backend),
+        pid: std::process::id(),
+        vendor: info.vendor,
+        device: info.device,
+        device_pci_bus_id: &info.device_pci_bus_id,
+        driver: &info.driver,
+        driver_info: &info.driver_info,
+    };
+    format!(
+        "[gpu] selected_adapter={}",
+        serde_json::to_string(&selected).expect("adapter info is JSON-serializable")
+    )
+}
+
 impl PlayerGpu {
     pub(crate) fn startup_shader_times(&self) -> [std::time::Duration; 3] {
         self.offscreen.borrow().startup_shader_times()
@@ -612,6 +643,7 @@ impl PlayerGpu {
         let wanted = player_device(adapter, inputs);
         let (device, authority) = source.device(&wanted.requirements)?;
         let info = adapter.get_info();
+        eprintln!("{}", selected_adapter_line(&info));
         Self::build(
             device,
             authority,
@@ -833,3 +865,7 @@ mod tests;
 #[cfg(test)]
 #[path = "gpu_player_tests/authored_flush.rs"]
 pub(crate) mod authored_flush_tests;
+
+#[cfg(test)]
+#[path = "gpu_player_tests/selected_adapter.rs"]
+mod selected_adapter_tests;

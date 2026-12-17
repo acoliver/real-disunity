@@ -73,6 +73,11 @@ Once the scene and resource plans exist, each distinct plan difference that conc
 These are the causes of the materials that load with the fallback `Hidden/InternalErrorShader`.
 Builds go to `target/play/player`, and game assemblies that give native code delegates for `[MonoPInvokeCallback]` static methods are rewritten into `target/play/player/callback-cache` so those delegates stay callable (see `docs/csharp-games.md`).
 
+Play reuses a stamped bridge only when its build inputs match and its runtime files are present.
+The active target in `Disunity.Play.deps.json` must list the bridge, `Disunity.Engine`, `Mono.Cecil` and `System.Configuration.ConfigurationManager` as runtime assemblies.
+Play checks for each runtime DLL beside the bridge and for `Disunity.Play.runtimeconfig.json`.
+An incomplete cache triggers one build. If the output is still incomplete, preparation fails before the managed host starts and leaves no build stamp.
+
 Player resource catalogs and their sidecars are reused from complete generations under `target/play/player/resource-cache`.
 The generation key uses the exact script layout bytes, the resource importer revision, the running executable's path, size and modification time, and the input paths, sizes and modification times, including external and stream files.
 A `[startup] resource_cache hit` skips resource planning when all key fields match and the generation is complete; a missing, incomplete or changed-key generation reports `miss` and is rebuilt.
@@ -89,6 +94,27 @@ See "Player native plugins" in `docs/unity-projects.md`.
 Each synchronous drain lends its renderer, material and camera tables to successive segment builds.
 The `sync_build_counts` row of `[drain-phase]` includes the number of completed segment builds and the renderer and material table sizes.
 Refusal handling can filter the segment’s records and texture inputs without altering the next segment.
+
+Each scene mapping adds one group of counters to `[upd]`.
+`renderer_list_ns` measures the time Play spends resolving renderer and shadow lists.
+`mesh_list_ns` measures the shared list builder for direct and batched mesh draws.
+`renderer_list_calls` and `mesh_list_calls` count attempts, including those that return no draws or report an error.
+A batch rejected by the layer mask counts as one mesh attempt.
+These counters describe mapping. A single call can produce several draws, and a mapped list can later be replayed.
+
+During the subsequent offscreen build, `renderer_list_plan_ns` and `mesh_list_plan_ns` measure attempts to plan lists that missed replay.
+Each timer includes the replay check and excludes nested constant packing.
+`renderer_list_plan_calls` and `mesh_list_plan_calls` count these attempts, including refusals in the initial offer.
+Replay hits, empty lists, camera UI and lists with mixed producers contribute to neither pair.
+Recovery uses separate measurements. The attempt counts can therefore differ from `lists_built`.
+
+The list planning timers are part of `offscreen_offer_plan`, which also covers other records in the initial offer.
+Read `offscreen_offer_pack_constants` separately for packing. Both fields use seconds on `[upd]`.
+The window report sums repeated fields within each update, converts times to milliseconds in `details_ms` and sums calls in `counters`.
+Adding these nested timings to `build` would double count them. They do not predict the savings from a cache change.
+For complete per-offer coverage, `details_ms.unattributed_list_plan` is `offscreen_offer_plan` minus both list-planning timers, summed per update and excluding dropped updates.
+The report emits this residual only when each producer timer covers every offer; old captures and incomplete groups leave it absent.
+A cache comparison requires all three terms to reconcile, and over-attribution beyond 500 ns of seconds-field rounding per offer is an error.
 
 Each offscreen build can append a group of counters to `[upd]`, including builds during synchronous drains.
 For a complete update, sum `lists_replayed` and `lists_built` across all groups on that line. `[drain-phase]` repeats the drain details.
@@ -814,7 +840,24 @@ Reclamation tests also check that a mesh named only by DrawMesh stays resident, 
 ## Comparing update intervals
 
 Run Play with `--update-phase-timers` and redirect stderr to one log per run.
+Keep the startup lines. When windowed or windowless Play creates the shared viewer device,
+it writes one `[gpu] selected_adapter=` JSON record to stderr. The record gives the process
+`pid`, adapter `name`, `device_type`, `backend`, numeric `vendor` and `device` IDs,
+`device_pci_bus_id`, `driver` and `driver_info`. IDs are decimal. The bus address distinguishes
+cards with the same model ID. Some backends leave fields empty.
 From the repository root, run `python3 crates/play/tools/update_window.py play.log 99 387` for updates 99 through 387, inclusive.
+The report reads `selected_adapter` from the whole log, even when the interval starts later.
+`hardware` classifies discrete and integrated GPUs on Vulkan, Metal, Dx12 or Gl, excluding known software renderers.
+`identity_complete` also requires nonzero vendor and device IDs, a valid PCI address and both driver fields.
+The PCI address uses lowercase hexadecimal `dddd:bb:dd.f`, with device `00` through `1f` and function `0` through `7`.
+Vulkan can report `?` for an unavailable driver name or version. Blank or unavailable driver fields and invalid addresses leave the identity incomplete.
+The report keeps the raw fields and hardware classification in either case.
+The other statuses are `software`, `unknown`, `missing`, `malformed` and `duplicate`.
+
+For a hardware comparison, verify each PID against the process presenting to the measured window.
+Match the device, driver, API, save, route, effective settings, sync and focus across uncontended runs.
+Use the same external presentation events and clock for both runs. The update intervals below
+describe work inside Play and cannot establish the rate of presentation.
 Repeat for a steady interval and compare the phase sums, medians and nearest-rank p90 values in milliseconds.
 `elapsed_ms` sums every `[upd] total` in the range, including dropped updates, from the submission before the first selected update to the last selected submission.
 For the first submission of a run, the interval starts at window-loop startup.
@@ -829,4 +872,15 @@ The host timings overlap the submission phases; do not add them to those phases 
 If any host record is present for a frame but a stage or the footer is missing, `host_incomplete_frames` lists the frame and its host timings are excluded.
 Repeated build counters are summed within each update.
 Missing or duplicate updates invalidate the range.
-A range of submitted updates does not measure the time from input to returned control.
+
+For draw-list costs, read `details_ms.renderer_list` and `details_ms.mesh_list` alongside `details_ms.adapt`.
+The report sums each list timer across mappings within an update before converting nanoseconds to milliseconds.
+Each timer contributes a sample only when present. An explicit zero counts as a sample.
+Both list times are already included in `adapt`. Do not add them to `adapt`, `scene` or the update total.
+`adapter_mapping` reports only the outer span's remaining time after excluding `adapt`.
+Use `counters.renderer_list_calls` and `counters.mesh_list_calls` for the number of calls across the interval.
+
+`viewer_submit` measures the CPU handoff to the submission lane. `gpu_submit` covers ordered graphics submission.
+`surface_acquire` includes time waiting for a drawable. `present` times the window's pre-present notification.
+These CPU timings describe submitted updates. They cannot establish GPU completion or displayed frame rate.
+Use a separate run with phase timers off to measure displayed frames or the time from input to returned control.

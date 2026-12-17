@@ -36,7 +36,7 @@ fn single_game() -> (Rig, GamePasses, Arc<Controls>, Seen) {
     (rig, inventory, controls, seen)
 }
 
-fn census_total(rig: &Rig) -> u64 {
+fn census_total(rig: &Rig) -> u128 {
     rig.context.submission().census().snapshot().total()
 }
 

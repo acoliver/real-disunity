@@ -187,9 +187,9 @@ impl CensusSnapshot {
         self.0[class.index()]
     }
 
-    /// The sum over every class.
-    pub fn total(&self) -> u64 {
-        self.0.iter().sum()
+    /// The sum over every class, widened before addition so cross-class totals cannot overflow.
+    pub fn total(&self) -> u128 {
+        self.0.iter().map(|&bytes| u128::from(bytes)).sum()
     }
 
     /// Each class with its bytes, in report order.
@@ -308,6 +308,27 @@ mod tests {
         assert_eq!(census.snapshot().get(ResourceClass::Mesh), 32);
         drop(second);
         assert_eq!(census.snapshot(), CensusSnapshot::default());
+    }
+
+    #[test]
+    fn exact_u64_max_census_total_displays_without_overflow() {
+        let census = MemoryCensus::new();
+        let _texture = census.track(ResourceClass::Texture, u64::MAX);
+        assert_eq!(
+            census.snapshot().to_string(),
+            "total=18446744073709551615 texture=18446744073709551615 mesh=0 instance=0 terrain_page=0 shadow_map=0 render_target=0 uniform=0 staging=0"
+        );
+    }
+
+    #[test]
+    fn cross_class_u64_max_plus_one_total_displays_without_overflow() {
+        let census = MemoryCensus::new();
+        let _texture = census.track(ResourceClass::Texture, u64::MAX);
+        let _mesh = census.track(ResourceClass::Mesh, 1);
+        assert_eq!(
+            census.snapshot().to_string(),
+            "total=18446744073709551616 texture=18446744073709551615 mesh=1 instance=0 terrain_page=0 shadow_map=0 render_target=0 uniform=0 staging=0"
+        );
     }
 
     #[test]

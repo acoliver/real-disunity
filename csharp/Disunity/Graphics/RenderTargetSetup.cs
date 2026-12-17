@@ -4,7 +4,7 @@ namespace UnityEngine;
 
 /// <summary>
 /// The buffers to render into, with the mip level, cube face and depth slice to use and what to do with
-/// each buffer's contents. The struct stores them; <see cref="Graphics.SetRenderTarget(RenderTargetSetup)"/> does not bind them yet.
+/// each buffer's contents. <see cref="Graphics.SetRenderTarget(RenderTargetSetup)"/> accepts Load and Store for every buffer.
 /// Every buffer loads and stores by default, which is the zero value of both actions.
 /// </summary>
 public struct RenderTargetSetup

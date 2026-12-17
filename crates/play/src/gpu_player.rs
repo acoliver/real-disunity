@@ -786,7 +786,7 @@ impl PlayerGpu {
         if self.screen_size.get() != Some([texture.width(), texture.height()]) {
             return None;
         }
-        GameScreen::new(texture, flushed)
+        let screen = GameScreen::new(texture, flushed)
             .map_err(|error| {
                 *self
                     .report
@@ -795,7 +795,11 @@ impl PlayerGpu {
                     .entry(error.to_string())
                     .or_default() += 1;
             })
-            .ok()
+            .ok()?;
+        Some(match host.screen_flush_writer() {
+            Some((serial, writer)) => screen.with_flush_writer(serial, writer),
+            None => screen,
+        })
     }
 
     /// Keep the originating device alive to map the selected screen after Play finishes.

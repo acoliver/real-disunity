@@ -177,6 +177,7 @@ public partial class RenderTexture : Texture
         {
             DisunityHost.RequireMainThread("RenderTexture.active");
             if (value is not null && value && !value._created) value.Create();
+            Graphics.ClearActiveBuffers();
             _active = value;
         }
     }
@@ -245,6 +246,7 @@ public partial class RenderTexture : Texture
 
     public void Release()
     {
+        Graphics.ClearActiveBuffersFor(this);
         _created = false;
         if (ReferenceEquals(_active, this)) _active = null;
     }

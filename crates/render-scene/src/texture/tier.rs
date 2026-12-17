@@ -122,13 +122,14 @@ impl super::OwnedPreparedTexture {
 }
 
 /// The smallest shared drop request whose kept bytes across eligible textures plus
-/// `other_resident` fit the policy's share of `device_local`. Without a policy or a known
-/// device-local size, nothing is dropped.
+/// `other_resident` fit the policy's share of `device_local`. The computed budget is clamped to
+/// `u64::MAX`; larger resident totals cannot fit it. Without a policy or a known device-local
+/// size, nothing is dropped.
 #[must_use]
 pub fn choose(
     policy: Option<TextureTierPolicy>,
     device_local: Option<u64>,
-    other_resident: u64,
+    other_resident: u128,
     eligible: &[PreparedTexture<'_>],
 ) -> TierChoice {
     let bytes = |levels: u8| eligible.iter().map(|t| t.tier_bytes(levels)).sum::<u64>();
@@ -143,13 +144,12 @@ pub fn choose(
         return choice(0, true);
     };
     let budget = u128::from(device_local) * u128::from(policy.budget_fraction_micro) / 1_000_000;
-    let budget = u64::try_from(budget).unwrap_or(u64::MAX);
+    let budget = budget.min(u128::from(u64::MAX));
     (0..=policy.max_dropped_levels)
         .find(|&levels| {
-            matches!(
-                bytes(levels).checked_add(other_resident),
-                Some(resident) if resident <= budget
-            )
+            budget
+                .checked_sub(other_resident)
+                .is_some_and(|remaining| u128::from(bytes(levels)) <= remaining)
         })
         .map_or_else(
             || choice(policy.max_dropped_levels, false),

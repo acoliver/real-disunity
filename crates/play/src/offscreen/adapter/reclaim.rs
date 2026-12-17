@@ -14,7 +14,9 @@ use worldrunner_render_program::ids::TextureId;
 use worldrunner_render_program::runtime::ProgramRuntime;
 use worldrunner_render_program::unity::offscreen::frame::OffscreenFrame;
 use worldrunner_render_program::unity::offscreen::{OffscreenError, OffscreenState};
-use worldrunner_world_simulation::graphics::{RendererView, ShaderProperties, TextureRef};
+use worldrunner_world_simulation::graphics::{
+    GraphicsSnapshot, OffscreenWork, PropertyValue, RenderTextureId, RendererView, TextureRef,
+};
 
 use super::super::frame::{Reclaimed, Report};
 use super::super::ids;
@@ -78,45 +80,131 @@ enum Holding {
     Target(TextureId),
 }
 
-/// The live or retained retired render textures named by the snapshot, excluding temporaries.
-pub(super) fn named_targets(work: &super::FrameWork<'_>) -> BTreeSet<TextureId> {
+/// Stored assets and render targets have separate identity spaces.
+pub(super) struct TextureReferences {
+    pub(super) stored: BTreeSet<u64>,
+    pub(super) targets: BTreeSet<TextureId>,
+    pub(super) temporaries: BTreeSet<TextureId>,
+    pub(super) draw_meshes: Vec<u64>,
+}
+
+fn note_work_assets(work: &OffscreenWork, stored: &mut BTreeSet<u64>) {
+    let mut note = |texture: &TextureRef| {
+        if let TextureRef::Asset(identity) = texture {
+            stored.insert(*identity);
+        }
+    };
+    match work {
+        OffscreenWork::Blit { source, .. }
+        | OffscreenWork::CopyTexture { source, .. }
+        | OffscreenWork::CopyTextureRegion { source, .. } => note(source),
+        OffscreenWork::Dispatch { bindings, .. } => {
+            for (_, slot) in &bindings.properties.textures {
+                note(&slot.texture);
+            }
+        }
+        OffscreenWork::DrawMesh {
+            block: Some(block), ..
+        } => {
+            for (_, slot) in &block.textures {
+                note(&slot.texture);
+            }
+        }
+        OffscreenWork::SetGlobal(PropertyValue::Texture(_, slot)) => note(&slot.texture),
+        _ => {}
+    }
+}
+
+pub(super) fn visit_work(work: &[OffscreenWork], mut visit: impl FnMut(&OffscreenWork)) {
+    for record in work {
+        visit(record);
+    }
+}
+
+/// Finds stored assets and live or retained retired render textures named by the snapshot.
+pub(super) fn texture_references(work: &super::FrameWork<'_>) -> TextureReferences {
     let snapshot = work.snapshot;
-    let render_textures = work.render_textures();
-    let mut referenced = BTreeSet::new();
-    let mut collect_targets =
-        |properties: &ShaderProperties| {
-            referenced.extend(properties.textures.iter().filter_map(
-                |(_, slot)| match slot.texture {
-                    TextureRef::Render(id) => Some(id),
-                    _ => None,
-                },
-            ));
-        };
-    for material in snapshot.materials.values() {
-        collect_targets(&material.properties);
-    }
-    for block in snapshot.renderers.iter().flat_map(RendererView::blocks) {
-        collect_targets(block);
-    }
-    if let Some(global) = snapshot.global.as_ref() {
-        collect_targets(&global.properties);
-    }
-    let mut inspections = 0;
-    for work in &snapshot.work {
-        inspections += 1;
-        work.visit_render_textures(|id| {
-            referenced.insert(id);
-        });
+    let mut stored = BTreeSet::new();
+    let mut targets = BTreeSet::new();
+    snapshot_texture_references(snapshot, &mut stored, &mut targets);
+    let (temporaries, draw_meshes, inspections) =
+        visit_texture_references(&snapshot.work, &mut stored, &mut targets);
+    for record in work.ui.into_iter().flat_map(super::UiFrame::work) {
+        note_work_assets(record, &mut stored);
     }
     crate::update_timing::Profile::detail("target_reference_checks", || {
         format!("{} {inspections}", snapshot.work.len())
     });
-    // Use the retained snapshot's generations and its already-selected retired rows.
-    referenced
+    let targets = targets
         .into_iter()
-        .filter(|id| render_textures.get(*id).is_some())
+        .filter(|id| work.render_textures().get(*id).is_some())
         .map(ids::render_texture)
-        .collect()
+        .collect();
+    TextureReferences {
+        stored,
+        targets,
+        temporaries,
+        draw_meshes,
+    }
+}
+
+fn snapshot_texture_references(
+    snapshot: &GraphicsSnapshot,
+    stored: &mut BTreeSet<u64>,
+    targets: &mut BTreeSet<RenderTextureId>,
+) {
+    for properties in snapshot
+        .materials
+        .values()
+        .map(|material| &material.properties)
+        .chain(snapshot.renderers.iter().flat_map(RendererView::blocks))
+        .chain(snapshot.global.iter().map(|global| &global.properties))
+    {
+        for (_, slot) in &properties.textures {
+            match &slot.texture {
+                TextureRef::Asset(identity) => {
+                    stored.insert(*identity);
+                }
+                TextureRef::Render(id) => {
+                    targets.insert(*id);
+                }
+                _ => {}
+            }
+        }
+    }
+    if let Some(reflection) = &snapshot.environment.reflection
+        && let TextureRef::Asset(identity) = reflection.source()
+    {
+        stored.insert(*identity);
+    }
+}
+
+fn visit_texture_references(
+    work: &[OffscreenWork],
+    stored: &mut BTreeSet<u64>,
+    targets: &mut BTreeSet<RenderTextureId>,
+) -> (BTreeSet<TextureId>, Vec<u64>, usize) {
+    let mut temporaries = BTreeSet::new();
+    let mut draw_meshes = Vec::new();
+    let mut allocations = super::super::script::TemporaryIds::default();
+    let mut inspections = 0;
+    visit_work(work, |record| {
+        inspections += 1;
+        record.visit_render_textures(|id| {
+            targets.insert(id);
+        });
+        note_work_assets(record, stored);
+        match record {
+            OffscreenWork::AllocateTemporary { name_id, .. } => {
+                temporaries.insert(allocations.allocate(*name_id));
+            }
+            OffscreenWork::DrawMesh { mesh, .. } | OffscreenWork::DrawMeshBatch { mesh, .. } => {
+                draw_meshes.push(*mesh);
+            }
+            _ => {}
+        }
+    });
+    (temporaries, draw_meshes, inspections)
 }
 
 impl OffscreenAdapter {
@@ -135,15 +223,18 @@ impl OffscreenAdapter {
     /// and that the snapshot does not name is forgotten: the engine gives it again when it is
     /// named, and nothing is lost by reading it again.
     pub(super) fn stamp(&mut self, meshes: &BTreeSet<u64>, textures: &BTreeSet<u64>) {
-        for (named, held) in [(meshes, &mut self.meshes), (textures, &mut self.textures)] {
+        for (named, held) in [
+            (meshes, &mut self.residency.meshes),
+            (textures, &mut self.residency.textures),
+        ] {
             for identity in named {
                 if let Some(stored) = held.get_mut(identity) {
                     stored.last_named = self.epoch;
                 }
             }
         }
-        self.meshes
-            .retain(|_, held| held.usable || held.last_named == self.epoch);
+        self.residency
+            .expire_unnamed_meshes(meshes, |identity| self.generated_ids.retire(identity));
     }
 
     /// Notes that the UI read the render texture `id` since the last snapshot, as a frame naming it
@@ -247,33 +338,8 @@ impl OffscreenAdapter {
         shortfall: u64,
         settling: Settling,
     ) -> Reclaimed {
-        let unnamed = |held: &std::collections::BTreeMap<u64, Stored>, texture: bool| {
-            held.iter()
-                .filter(|(_, stored)| stored.usable && stored.last_named < self.epoch)
-                .map(|(identity, stored)| {
-                    let holding = if texture {
-                        Holding::Texture(*identity)
-                    } else {
-                        Holding::Mesh(*identity)
-                    };
-                    (stored.last_named, holding)
-                })
-                .collect::<Vec<_>>()
-        };
-        let mut candidates = unnamed(&self.textures, true);
-        candidates.extend(unnamed(&self.meshes, false));
-        candidates.extend(
-            state
-                .render_textures_held()
-                .into_iter()
-                .filter_map(|(id, _)| {
-                    let named = self.targets.get(&id).copied().unwrap_or(0);
-                    (named < self.epoch).then_some((named, Holding::Target(id)))
-                }),
-        );
-        candidates.sort_unstable();
         let mut reclaimed = Reclaimed::default();
-        for (_, holding) in candidates {
+        for (_, holding) in self.reclaim_candidates(state) {
             if reclaimed.bytes >= shortfall {
                 break;
             }
@@ -287,13 +353,11 @@ impl OffscreenAdapter {
             reclaimed.bytes += bytes;
             match holding {
                 Holding::Texture(identity) => {
-                    self.textures.remove(&identity);
+                    self.residency.textures.remove(&identity);
                     reclaimed.textures += 1;
                 }
                 Holding::Mesh(identity) => {
-                    self.meshes.remove(&identity);
-                    self.bounds.remove(&identity);
-                    self.sub_meshes.remove(&identity);
+                    self.forget_mesh(identity);
                     reclaimed.meshes += 1;
                 }
                 Holding::Target(id) => {
@@ -305,5 +369,34 @@ impl OffscreenAdapter {
         settling.collect(runtime);
         self.collections += 1;
         reclaimed
+    }
+
+    fn reclaim_candidates(&self, state: &OffscreenState) -> Vec<(u64, Holding)> {
+        let unnamed = |held: &std::collections::BTreeMap<u64, Stored>, texture: bool| {
+            held.iter()
+                .filter(|(_, stored)| stored.usable && stored.last_named < self.epoch)
+                .map(|(identity, stored)| {
+                    let holding = if texture {
+                        Holding::Texture(*identity)
+                    } else {
+                        Holding::Mesh(*identity)
+                    };
+                    (stored.last_named, holding)
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut candidates = unnamed(&self.residency.textures, true);
+        candidates.extend(unnamed(&self.residency.meshes, false));
+        candidates.extend(
+            state
+                .render_textures_held()
+                .into_iter()
+                .filter_map(|(id, _)| {
+                    let named = self.targets.get(&id).copied().unwrap_or(0);
+                    (named < self.epoch).then_some((named, Holding::Target(id)))
+                }),
+        );
+        candidates.sort_unstable();
+        candidates
     }
 }

@@ -122,7 +122,7 @@ fn the_fewest_levels_that_fit_are_dropped_for_every_texture() {
     assert_eq!(one.saved_bytes(), full - one.kept_bytes);
     assert!(one.fits);
     // Memory already resident counts against the same budget.
-    let crowded = choose(Some(HALF), Some(full), full / 3, &eligible);
+    let crowded = choose(Some(HALF), Some(full), u128::from(full / 3), &eligible);
     assert_eq!(crowded.dropped_levels, 2);
 }
 
@@ -144,7 +144,7 @@ fn an_exact_u64_max_total_fits_at_tier_zero() {
     let choice = choose(
         Some(MAX_BUDGET),
         Some(u64::MAX),
-        u64::MAX - authored_bytes,
+        u128::from(u64::MAX - authored_bytes),
         &eligible,
     );
 
@@ -169,7 +169,7 @@ fn a_tier_zero_total_above_u64_max_uses_the_first_fitting_tier() {
     let choice = choose(
         Some(MAX_BUDGET),
         Some(u64::MAX),
-        u64::MAX - kept_bytes,
+        u128::from(u64::MAX - kept_bytes),
         &eligible,
     );
 
@@ -194,7 +194,7 @@ fn no_representable_total_fits_even_at_the_maximum_tier() {
     let choice = choose(
         Some(MAX_BUDGET),
         Some(u64::MAX),
-        u64::MAX - kept_bytes + 1,
+        u128::from(u64::MAX - kept_bytes + 1),
         &eligible,
     );
 

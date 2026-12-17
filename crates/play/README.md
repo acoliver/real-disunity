@@ -21,7 +21,9 @@ cargo run -p worldrunner-play -- breakout --frames 300 --fixed-dt 20 --key 30:a:
   They reach the game as the standard `KeyCode` values.
 - `--capture FRAME:FILE`: Write the frame presented after game frame FRAME to an RGB PNG.
   The game waits for the capture, so the image is that game frame's, with that frame's UI.
-  The file is written when the capture is delivered, with `frame N captured to FILE` on standard output, so a run that stops later keeps the frames it reached. The run fails naming any requested frame that was not written.
+  Play writes each file when the capture arrives and prints `frame N captured to FILE` only after it finishes the PNG and flushes the output buffer.
+  If a write or flush fails, the run stops with an error naming the frame and file. The failed file may be incomplete. Earlier successful files are kept.
+  The run also fails if a requested frame never arrives.
   A FRAME that is not among the `--frames` run is refused before the game starts.
 - `--seed N`: Seed the game's `Random` before the scene loads, so runs with `--fixed-dt` and the same keys repeat exactly.
   Without it, as in Unity, each run differs.
@@ -134,7 +136,9 @@ Use `records_planned` plus `records_reused` for the total record count. Matching
 - `replay_eligible + replay_disabled = lists_replayed + lists_built`. Eligible lists attempted a lookup, including misses.
 - `lists_built` equals `replay_disabled` plus all `replay_missing_*`, `replay_stamp_*` and `replay_effects` counts.
 
-`replay_missing_none`, `replay_missing_ordinary` and `replay_missing_sync` count missing record indices by the last build that published retained lists in this arena.
+`replay_missing_none`, `replay_missing_ordinary` and `replay_missing_sync` count absent entries by the last build that published retained lists in this arena.
+Consecutive ordinary builds with equal list counts look up lists in draw order. Other transitions use the record index.
+`list_runs` always reports current record positions, including when a list moved and replayed.
 A missing entry after a synchronous build alone cannot establish that the preceding frame had a reusable entry there.
 For a present entry, only the first differing stamp input counts. `replay_effects` counts matching stamps whose effects could not be applied.
 
@@ -204,7 +208,7 @@ cargo run -p worldrunner-play -- --player OW_Data --frames 43 --size 1920x1080 -
 - Depth goes beside it, to `FILE.depth.png` (for `a.png`, `a.depth.png`), as a 16-bit grey PNG of the stored value: 1 is near and 0 is far, because every player run draws with reversed depth, and the value is not linearised.
   The target must have a depth buffer whose depth aspect can be copied (`Depth32Float`, `Depth32FloatStencil8`, `Depth16Unorm`); a 24-bit depth buffer cannot be.
 - Two reads may not write the same file. A read whose colour or depth file is another read's colour or depth file is refused before the scene starts, in either order: `--read-target 1:0:a.png --read-target 1:1:a.depth.png` is refused because both write `a.depth.png`. Paths are compared as written, so `out/a.png` and `out/./a.png` count as different files.
-- Each file written prints `[player] read-target frame F record R KIND colour|depth WxH FORMAT -> FILE`.
+- Play prints `[player] read-target frame F record R KIND colour|depth WxH FORMAT -> FILE` for each colour or depth PNG it finishes and flushes successfully.
 - A read that cannot be made is named and counted in the report's errors, never skipped silently: a `Globals` record (it draws nothing), a record past the end of the frame, a frame with no work, a depth buffer that is missing or cannot be copied, and a frame the build refused records of (it is built again without the reads, since removing records changes the numbering).
   A read that wrote a file but not the other one (no depth buffer, or a depth-only target with no colour) does not fail the run; a read that wrote no file makes the run exit with an error after the other files are written.
 - The option needs `--player` and a run with no viewer: it takes no `--screen`, `--key` or `--capture`, which show their frames through the viewer, and a FRAME that is not among the `--frames` run is refused before the scene starts.
@@ -300,6 +304,9 @@ It is in `play` because it needs the world's types (`world-simulation`), the imp
   Both callers share the world's retained global section when replay starts from the same live global generation; an edit leaves held snapshots unchanged.
   A frame with no work still lists every live render texture, because the host gives back the render textures a snapshot omits.
 - `OffscreenAdapter::adapt`: Loads each shader (`ShaderLoader`, or any `ShaderSupply`), uploads the meshes and stored textures the frame names through `Assets` (implemented for `DisunityHost`), and maps the snapshot with `adapt`.
+  For ordinary frames and synchronous drains, the adapter scans material, renderer and global texture slots once. One pass over recorded work finds the meshes, stored textures and render targets to keep before uploads start. Stored textures and render targets can share a number without sharing an identity. Allocating a temporary again under the same name gives it a distinct identity, so earlier draws keep their own target.
+  After registration, the mapper borrows mesh bounds, sub-mesh counts and texture availability from the adapter. Each call sees the latest replacements and evictions. Texture revisions and refusal reasons apply only to textures the snapshot requests.
+  The adapter forgets empty and malformed meshes on the first snapshot that omits them. Uploaded meshes survive an idle frame unless the budget requires eviction. A generated mesh keeps its identity while resident and gets a fresh one when it returns after eviction.
   A mesh keeps its vertex channels under the numbers the host stored them with (0 position, 1 normal, 2 tangent, 3 colour, 4 to 11 texture coordinate sets 0 to 7; 12 blend weights and 13 blend indices of a skinned mesh), each as 1 to 4 floats, and its ranges become the sub-meshes by range number; a range that draws and is not triangles refuses the mesh by the name of its topology (`QuadTopology`, `LineTopology`, `LineStripTopology`, `PointTopology`).
   A stored 2D texture uploads all its stored mip levels in its sRGB or linear format, using native blocks where supported and decoding each level to RGBA8 where needed and supported.
   A record with no mip count uploads its base level; the offscreen uploader does not generate source levels.
@@ -604,6 +611,13 @@ A later frame can display a screen written by an earlier submitted viewer frame 
 Until submitted work writes the current allocation, the stock scene stays visible.
 Ordinary window frames require no screen readback or sprite upload.
 A requested window capture reads the composed output, including the UI, and holds the game until it arrives.
+
+For each synchronous segment, Play checks the admitted operations for a write to mip 0, layer 0 of the current screen colour texture.
+A depth-only clear that loads and stores the colour leaves its previous writer in place, even when both operations share a segment.
+Only a successful submission publishes that writer with the texture. If a later segment fails, the earlier write still counts.
+The handoff carries the allocation, subresource version, operation and its index in the admitted packet, together with the submission serial on the shared authority.
+A new allocation inherits no writer, and withdrawing the screen forgets the old one.
+The flush uses the existing submission path without adding an export or a wait.
 
 ### Wiring a frame
 

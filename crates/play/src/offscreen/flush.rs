@@ -28,6 +28,7 @@
 use std::time::Instant;
 
 use worldrunner_render_program::error::ProgramError;
+use worldrunner_render_program::offscreen::ExportWriter;
 use worldrunner_render_program::runtime::{ProgramArena, ProgramRuntime, TextureHandle};
 use worldrunner_render_program::unity::offscreen::{
     CameraDraws, ListDraws, OffscreenError, OffscreenOperations, OffscreenState, Refusal,
@@ -230,7 +231,7 @@ pub struct OffscreenHost {
     /// Whether the last `frame`'s operations draw into the screen; counted once submitted.
     frame_writes_screen: bool,
     /// The allocation last written by a submitted flush. A handle does not keep it alive.
-    screen_flushed: Option<TextureHandle>,
+    screen_flushed: Option<(TextureHandle, u64, ExportWriter)>,
     /// The most draws a build plans before the flush submits them and plans the next (see
     /// [`set_draw_budget`](Self::set_draw_budget)).
     draw_budget: usize,

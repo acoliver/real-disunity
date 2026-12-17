@@ -607,3 +607,31 @@ impl<T> Configuration<T> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod admission_tests {
+    use super::{AllocationSet, total};
+
+    fn replacement_total(replacement_bytes: u64) -> Result<u64, &'static str> {
+        let limits = wgpu::Limits::default();
+        let current_bytes = u64::MAX - 1;
+        let mut current = AllocationSet::default();
+        current.cpu("current", current_bytes);
+        let mut replacement = AllocationSet::default();
+        replacement.cpu("replacement", replacement_bytes);
+
+        assert_eq!(current.validate(&limits), Ok(current_bytes));
+        assert_eq!(replacement.validate(&limits), Ok(replacement_bytes));
+        total([&replacement, &current], &limits)
+    }
+
+    #[test]
+    fn replacement_total_accepts_exactly_u64_max() {
+        assert_eq!(replacement_total(1), Ok(u64::MAX));
+    }
+
+    #[test]
+    fn replacement_total_rejects_one_byte_over_u64_max() {
+        assert_eq!(replacement_total(2), Err("allocation byte overflow"));
+    }
+}

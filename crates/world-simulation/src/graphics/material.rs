@@ -193,7 +193,7 @@ impl World {
         self.graphics.material_membership += 1;
         #[cfg(feature = "ui")]
         self.note_ui_material_change(id);
-        self.note_mesh_material_change();
+        self.note_mesh_material_change(id);
         Ok(id)
     }
 
@@ -228,7 +228,7 @@ impl World {
         #[cfg(not(feature = "ui"))]
         let _ = changed;
         if mesh_changed {
-            self.note_mesh_material_change();
+            self.note_mesh_material_change(id);
         }
         Ok(())
     }
@@ -317,7 +317,7 @@ impl World {
         }
         #[cfg(not(feature = "ui"))]
         drop(material);
-        self.note_mesh_material_change();
+        self.note_mesh_material_change(id);
         Ok(())
     }
 
@@ -325,12 +325,13 @@ impl World {
         self.graphics.mesh_material_epoch
     }
 
-    fn note_mesh_material_change(&mut self) {
+    fn note_mesh_material_change(&mut self, id: MaterialId) {
         self.graphics.mesh_material_epoch = self
             .graphics
             .mesh_material_epoch
             .checked_add(1)
             .expect("mesh material epoch overflow");
+        self.mesh_objects.note_material_change(id);
     }
 
     #[cfg(feature = "ui")]

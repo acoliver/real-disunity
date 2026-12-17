@@ -59,6 +59,46 @@ fn new_fixed_textures_consume_the_budget_before_reducible_textures() {
 }
 
 #[test]
+fn cross_class_resident_total_above_u64_max_cannot_fit_a_texture_tier() {
+    let census = MemoryCensus::new();
+    let _texture = census.track(ResourceClass::Texture, u64::MAX);
+    let _mesh = census.track(ResourceClass::Mesh, 1);
+    let choice = tiers()
+        .prepare(&mut prepared(&[0]), Some(u64::MAX), census.snapshot())
+        .unwrap();
+
+    assert_eq!(choice.dropped_levels, 2);
+    assert!(!choice.fits);
+}
+
+#[test]
+fn exact_u64_max_resident_total_fits_at_the_maximum_device_budget() {
+    let mut source = prepared(&[0]);
+    let fixed = source.texture_bytes_where(|handle| handle != TextureHandle::from_raw(0));
+    let census = MemoryCensus::new();
+    let _mesh = census.track(ResourceClass::Mesh, u64::MAX - fixed - 5_460);
+    let choice = tiers()
+        .prepare(&mut source, Some(u64::MAX), census.snapshot())
+        .unwrap();
+    assert_eq!(choice.dropped_levels, 1);
+    assert_eq!(choice.kept_bytes, 5_460);
+    assert!(choice.fits);
+}
+
+#[test]
+fn fixed_bytes_crossing_u64_max_with_no_eligible_textures_never_fits() {
+    let mut source = prepared(&[]);
+    let fixed = source.texture_bytes_where(|_| true);
+    let census = MemoryCensus::new();
+    let _mesh = census.track(ResourceClass::Mesh, u64::MAX - fixed + 1);
+    let choice = tiers()
+        .prepare(&mut source, Some(u64::MAX), census.snapshot())
+        .unwrap();
+    assert_eq!(choice.dropped_levels, 2);
+    assert!(!choice.fits);
+}
+
+#[test]
 fn previous_textures_stay_counted_while_a_replacement_uploads() {
     let census = MemoryCensus::new();
     let _previous = census.track(ResourceClass::Texture, 30_000);

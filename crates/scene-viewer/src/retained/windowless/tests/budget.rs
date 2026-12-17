@@ -35,7 +35,10 @@ fn windowless_statistics_report_resident_bytes_by_class() {
     assert!(resident.get(ResourceClass::Instance) > 0, "{resident}");
     assert_eq!(
         resident.total(),
-        resident.classes().map(|(_, bytes)| bytes).sum::<u64>()
+        resident
+            .classes()
+            .map(|(_, bytes)| u128::from(bytes))
+            .sum::<u128>()
     );
     run.shutdown().unwrap();
 }

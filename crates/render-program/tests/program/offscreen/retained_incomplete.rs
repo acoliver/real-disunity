@@ -176,6 +176,37 @@ fn a_registration_used_only_by_a_skipped_draw_invalidates_the_list() {
     assert_eq!(check(&mut rig, &frame, (0, 1), 2), rebuilt);
 }
 
+#[test]
+fn shifted_partial_list_replays_until_its_skipped_shader_is_replaced() {
+    let mut rig = noop();
+    let mut frame = unmatched(&mut rig);
+    let initial = check(&mut rig, &frame, (1, 0), 1);
+    assert_eq!(initial.lists[0].unmatched, 1);
+    frame
+        .records
+        .insert(1, Record::Globals(Arc::clone(&frame.globals)));
+    let mut cold = noop();
+    let mut fresh = unmatched(&mut cold);
+    fresh
+        .records
+        .insert(1, Record::Globals(Arc::clone(&fresh.globals)));
+    let shifted = check(&mut cold, &fresh, (1, 0), 1);
+    assert_eq!(shifted.unmatched, initial.unmatched);
+    assert_eq!(check(&mut rig, &frame, (0, 1), 1), shifted);
+
+    register_matching_shader(&mut rig);
+    let rebuilt = check(&mut rig, &frame, (1, 0), 2);
+    assert!(rebuilt.unmatched.is_empty());
+    let mut cold = noop();
+    let mut fresh = unmatched(&mut cold);
+    fresh
+        .records
+        .insert(1, Record::Globals(Arc::clone(&fresh.globals)));
+    register_matching_shader(&mut cold);
+    assert_eq!(rebuilt, check(&mut cold, &fresh, (1, 0), 2));
+    assert_eq!(check(&mut rig, &frame, (0, 1), 2), rebuilt);
+}
+
 fn resident_albedo(rig: &mut Rig, frame: &mut OffscreenFrame) {
     upload_albedo(rig);
     use_albedo(frame, ALBEDO);

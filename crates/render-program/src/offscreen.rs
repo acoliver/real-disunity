@@ -13,7 +13,7 @@ pub(crate) trait PendingProducer: Send + Sync {
 
 use worldrunner_render_gpu::submission::{FrameLease, Publications, SubmissionAuthority};
 use worldrunner_render_post::contracts::{
-    CompiledOperations, ContractError, RasterId, ResourceRegistry, ResourceUse,
+    AllocationKey, CompiledOperations, ContractError, RasterId, ResourceRegistry, ResourceUse,
 };
 use worldrunner_render_post::{
     AuthoredEntry, FrameEntries, PassDeclaration, ProgramImports, ProgramSegment, ResourceRef,
@@ -148,6 +148,7 @@ impl PendingOffscreen {
         let admitted = AdmittedOffscreen {
             device: self.device,
             compiled,
+            exports: self.exports,
             ordinary_indices,
             registry: self.registry,
             lease: self.lease,
@@ -179,6 +180,7 @@ impl PendingOffscreen {
 pub struct AdmittedOffscreen {
     device: wgpu::Device,
     compiled: CompiledOperations,
+    exports: Vec<Export>,
     ordinary_indices: Option<Vec<usize>>,
     registry: ResourceRegistry,
     lease: FrameLease,
@@ -210,6 +212,41 @@ impl Drop for AdmittedOffscreen {
 }
 
 impl AdmittedOffscreen {
+    /// The final admitted writer named by this exact resource and texture export.
+    #[must_use]
+    pub fn export_writer(
+        &self,
+        resource: ResourceRef,
+        texture: &wgpu::Texture,
+    ) -> Option<ExportWriter> {
+        if !self
+            .exports
+            .iter()
+            .any(|export| export.resource == resource && export.texture == *texture)
+        {
+            return None;
+        }
+        self.texture_writer(texture, resource.mip, resource.layer)
+    }
+
+    /// The final admitted writer of a texture cell, whether or not it has a named export.
+    #[must_use]
+    pub fn texture_writer(
+        &self,
+        texture: &wgpu::Texture,
+        mip: u32,
+        layer: u32,
+    ) -> Option<ExportWriter> {
+        let (operation_index, operation, view) =
+            self.compiled.last_texture_writer(texture, mip, layer)?;
+        Some(ExportWriter {
+            allocation: view.allocation(),
+            operation_index,
+            operation,
+            version: view.version(),
+        })
+    }
+
     /// The admitted operations followed by `passes`, borrowing both lists for the frame executor.
     pub fn frame_entries<'a>(&'a self, passes: &'a [PassDeclaration]) -> FrameEntries<'a> {
         FrameEntries::ProgramThenFeatures {
@@ -278,6 +315,33 @@ impl AdmittedOffscreen {
             self.encode_authored(&mut frame)?;
             Ok(frame.finish())
         })?
+    }
+}
+
+/// Identity and checked version of the final admitted writer of one texture cell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExportWriter {
+    allocation: AllocationKey,
+    operation_index: usize,
+    operation: RasterId,
+    version: u32,
+}
+
+impl ExportWriter {
+    pub const fn allocation(self) -> AllocationKey {
+        self.allocation
+    }
+
+    pub const fn operation_index(self) -> usize {
+        self.operation_index
+    }
+
+    pub const fn operation(self) -> RasterId {
+        self.operation
+    }
+
+    pub const fn version(self) -> u32 {
+        self.version
     }
 }
 

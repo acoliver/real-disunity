@@ -100,7 +100,7 @@ impl Scene {
     fn adapt(&mut self, current: &GraphicsSnapshot) -> Adapted {
         adapt_retained(
             current.into(),
-            &available(current, 1, &[]),
+            (&available(current, 1, &[])).into(),
             &Settings::cameras(),
             (false, None),
             &mut self.storage,
@@ -113,7 +113,7 @@ impl Scene {
         let mut cold = FrameStorage::uncached();
         let fresh = adapt_retained(
             (&current).into(),
-            &available(&current, 1, &[]),
+            (&available(&current, 1, &[])).into(),
             &Settings::cameras(),
             (false, None),
             &mut cold,

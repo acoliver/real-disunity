@@ -151,8 +151,8 @@ fn assert_tier_generation(
         statistics
             .resident_bytes
             .classes()
-            .map(|(_, bytes)| bytes)
-            .sum::<u64>()
+            .map(|(_, bytes)| u128::from(bytes))
+            .sum::<u128>()
     );
     assert!(statistics.resident_bytes.get(ResourceClass::RenderTarget) > 0);
     assert!(statistics.resident_bytes.get(ResourceClass::Instance) > 0);

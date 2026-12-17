@@ -62,7 +62,7 @@ impl Mapper<'_> {
         }
         let mesh = source
             .identity(self.available)
-            .filter(|id| self.available.meshes.contains(id))
+            .filter(|&id| self.meshes.is_usable(id))
             .map(ids::mesh);
         if cache {
             self.drain.meshes.insert(source, mesh);

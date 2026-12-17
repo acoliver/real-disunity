@@ -235,7 +235,7 @@ impl Renderer {
             self.encode_frame(view, offscreen, &output, Some(&mut image), misses)
                 .and_then(|prepared| self.execution.submit_capture(ready, prepared)),
         )?;
-        self.game_screen.submitted();
+        self.game_screen.submitted(ticket.submitted().serial());
         self.submitted_camera_history(host);
         let temporal_history_reset = self.temporal_history_reset();
         let frame = self.streaming.captures.next_frame();
@@ -283,12 +283,12 @@ impl Renderer {
             .create_view(&wgpu::TextureViewDescriptor::default());
         self.game_screen.offer(host.game_screen.as_ref());
         let (offscreen, settlement) = host.offscreen.take();
-        Settlement::finish(
+        let ticket = Settlement::finish(
             settlement,
             self.encode_frame(view, offscreen, &output, None, misses)
                 .and_then(|prepared| self.execution.submit_capture(ready, prepared)),
         )?;
-        self.game_screen.submitted();
+        self.game_screen.submitted(ticket.submitted().serial());
         self.streaming.captures.advance_frame();
         Ok(true)
     }

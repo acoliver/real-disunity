@@ -38,6 +38,10 @@ internal static class RectTransformMemberTests
             Console.WriteLine("PASS: RectTransform.sendChildDimensionsChange is stored per instance");
             Overlay();
             Console.WriteLine("PASS: RectTransformUtility with no camera casts from z -100 along +z");
+            SingularScaleHitTesting();
+            SkewedRectangle();
+            SmallRectangle();
+            Console.WriteLine("PASS: rectangle hits follow inherited scale, skew and small nonzero axes");
             Perspective();
             Console.WriteLine("PASS: RectTransformUtility through a perspective camera hits, misses and converts points");
             Flip();
@@ -189,6 +193,85 @@ internal static class RectTransformMemberTests
         Same(Vector3.forward, ray.direction, "overlay ray direction");
         Same(new Vector2(5, 6), RectTransformUtility.WorldToScreenPoint(null, new Vector3(5, 6, 9)), "overlay world to screen");
         Same(new Vector2(3, 4), RectTransformUtility.PixelAdjustPoint(new Vector2(3, 4), child, null!), "pixel adjust point");
+    }
+
+    private static void SingularScaleHitTesting()
+    {
+        var parent = NewChild(NewCanvas(), new Vector2(100, 100));
+        var child = NewChild(parent, new Vector2(100, 60));
+        parent.localScale = new Vector3(0, 3, 1);
+        var collapsedX = RectTransformUtility.RectangleContainsScreenPoint(child, Vector2.zero, null);
+        parent.localScale = new Vector3(2, 0, 1);
+        var collapsedY = RectTransformUtility.RectangleContainsScreenPoint(child, Vector2.zero, null);
+        parent.localScale = new Vector3(2, 3, 0);
+        var flattenedInside = RectTransformUtility.RectangleContainsScreenPoint(child, new Vector2(20, 15), null);
+        var flattenedOutside = RectTransformUtility.RectangleContainsScreenPoint(child, new Vector2(200, 15), null);
+        Expect.That(!collapsedX && !collapsedY && flattenedInside && !flattenedOutside,
+            $"rectangle hits honor transformed bounds: collapsedX={collapsedX}, collapsedY={collapsedY}, inside={flattenedInside}, outside={flattenedOutside}");
+        Expect.That(RectTransformUtility.ScreenPointToLocalPointInRectangle(child, new Vector2(20, 15), null, out var flattened),
+            "a rectangle with inherited zero z scale still converts points on its XY plane");
+        Same(new Vector2(10, 5), flattened, "flattened local point");
+
+        parent.localScale = new Vector3(2, 3, 1);
+        Expect.That(RectTransformUtility.RectangleContainsScreenPoint(child, new Vector2(20, 15), null), "restored scale contains the same point");
+        parent.localScale = new Vector3(-2, 3, 0);
+        Expect.That(RectTransformUtility.ScreenPointToLocalPointInRectangle(child, new Vector2(-20, 15), null, out var mirrored),
+            "mirrored scale converts points on the transformed rectangle");
+        Same(new Vector2(10, 5), mirrored, "mirrored local point");
+        Expect.That(!RectTransformUtility.RectangleContainsScreenPoint(child, new Vector2(-200, 15), null), "mirrored rectangle rejects an outside point");
+
+        child.localRotation = Quaternion.Euler(0, 0, 45);
+        parent.localScale = new Vector3(0, 3, 1);
+        Expect.That(!RectTransformUtility.ScreenPointToWorldPointInRectangle(child, Vector2.zero, null, out var world),
+            "two nonzero but parallel axes have no rectangle plane");
+        Same(Vector3.zero, world, "collapsed world point");
+        Expect.That(!RectTransformUtility.ScreenPointToLocalPointInRectangle(child, Vector2.zero, null, out var local),
+            "a line has no unique local coordinates");
+        Same(Vector2.zero, local, "collapsed local point");
+
+        parent.localRotation = Quaternion.Euler(15, 25, 35);
+        child.localRotation = Quaternion.Euler(0, 0, 33);
+        Expect.That(!RectTransformUtility.RectangleContainsScreenPoint(child, Vector2.zero, null),
+            "rotating the collapsed line cannot restore its area");
+    }
+
+    private static void SkewedRectangle()
+    {
+        var parent = NewChild(NewCanvas(), new Vector2(100, 100));
+        parent.localScale = new Vector3(2, 3, 0);
+        parent.localRotation = Quaternion.Euler(20, 30, 0);
+        var child = NewChild(parent, new Vector2(100, 60));
+        // Rotate before the parent's unequal scales so the two world axes are no longer perpendicular.
+        child.localRotation = Quaternion.Euler(0, 0, 45);
+        var expected = child.TransformPoint(new Vector3(10, 5, 0));
+        var screen = new Vector2(expected.x, expected.y);
+        Expect.That(RectTransformUtility.ScreenPointToWorldPointInRectangle(child, screen, null, out var world), "tilted plane hit");
+        Same(expected, world, "tilted world point");
+        Expect.That(RectTransformUtility.ScreenPointToLocalPointInRectangle(child, screen, null, out var local), "skewed plane hit");
+        Same(new Vector2(10, 5), local, "skewed local point");
+        Expect.That(RectTransformUtility.RectangleContainsScreenPoint(child, screen, null), "inside skewed bounds");
+        var outside = child.TransformPoint(new Vector3(60, 5, 0));
+        Expect.That(!RectTransformUtility.RectangleContainsScreenPoint(child, new Vector2(outside.x, outside.y), null),
+            "outside skewed bounds");
+    }
+
+    private static void SmallRectangle()
+    {
+        var child = NewChild(NewCanvas(), new Vector2(100, 60));
+        child.localScale = new Vector3(1e-6f, 2, 1);
+        var screen = new Vector2(1e-5f, 10);
+        Expect.That(RectTransformUtility.ScreenPointToLocalPointInRectangle(child, screen, null, out var local),
+            "a small nonzero X scale still spans a plane");
+        Same(new Vector2(10, 5), local, "small rectangle local point");
+        Expect.That(RectTransformUtility.RectangleContainsScreenPoint(child, screen, null), "inside small rectangle");
+        Expect.That(!RectTransformUtility.RectangleContainsScreenPoint(child, new Vector2(1e-4f, 10), null), "outside small rectangle");
+
+        var rotated = NewChild(child, new Vector2(100, 60));
+        rotated.localRotation = Quaternion.Euler(0, 0, 45);
+        var world = rotated.TransformPoint(new Vector3(10, 5, 0));
+        Expect.That(RectTransformUtility.ScreenPointToLocalPointInRectangle(rotated, new Vector2(world.x, world.y), null, out var skewed),
+            "a thin skewed rectangle retains its area");
+        Same(new Vector2(10, 5), skewed, "thin skewed rectangle local point");
     }
 
     private static void InvalidRectangles()

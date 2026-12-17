@@ -171,7 +171,7 @@ impl<'a> Mapper<'a> {
         match self
             .available
             .mesh_identity(view)
-            .and_then(|mesh| self.available.bounds.get(&mesh))
+            .and_then(|mesh| self.meshes.bounds(mesh))
         {
             Some(bounds) => bounds.corners(&view.local_to_world).to_vec(),
             None => vec![origin_of(view)],

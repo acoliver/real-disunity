@@ -9,7 +9,11 @@ internal static class CanvasRaycastInputTests
     public static void Run(string library)
     {
         var failures = new List<Exception>();
-        foreach (var test in new Action[] { OrderedDepth, ManagedSiblingOrderKeepsNativeDepth, NestedEventCamera, CameraCanvasGraphicScale, CameraCanvasPlane, CanvasRenderOrder, RootCameraDepthLifecycle, UngroupedHitSorting })
+        foreach (var test in new Action[]
+        {
+            OrderedDepth, ManagedSiblingOrderKeepsNativeDepth, NestedEventCamera, CameraCanvasGraphicScale,
+            CameraCanvasPlane, CameraCanvasSingularPlane, CanvasRenderOrder, RootCameraDepthLifecycle, UngroupedHitSorting
+        })
         {
             DisunityHost.LoadWorld();
             try { test(); Console.WriteLine($"PASS: canvas raycast input {test.Method.Name}"); }
@@ -104,6 +108,33 @@ internal static class CanvasRaycastInputTests
         Expect.Equal(size, graphic.rect.size, "projecting the camera canvas preserves the graphic's local rectangle");
         Expect.Equal(new Vector3(2, 3, 1), graphic.localScale, "canvas rendering does not rewrite the graphic's own scale");
         Expect.Near(3 * root.lossyScale.y, graphic.lossyScale.y, "the graphic's world scale is its own scale on the drawn canvas plane");
+    }
+
+    private static void CameraCanvasSingularPlane()
+    {
+        DisunityHost.SetViewport(800, 600);
+        var root = RectUnder();
+        var canvas = root.gameObject.AddComponent<Canvas>();
+        var camera = UiCamera();
+        DisunityHost.RenderThroughCamera(canvas, camera, 30);
+        var button = RectUnder(root);
+        button.sizeDelta = new Vector2(80, 40);
+        button.localScale = new Vector3(2, 3, 0);
+        Canvas.ForceUpdateCanvases();
+        var screen = new Vector2(420, 315);
+        Expect.That(RectTransformUtility.ScreenPointToLocalPointInRectangle(button, screen, camera, out var local),
+            "camera canvas rectangle with flat Z scale converts a point on its transformed plane");
+        Expect.That((local - new Vector2(10, 5)).magnitude < 1e-3f,
+            $"camera canvas local point: expected (10, 5), got {local}");
+        Expect.That(RectTransformUtility.RectangleContainsScreenPoint(button, screen, camera),
+            "camera canvas rectangle contains an interior point with flat Z scale");
+        Expect.That(!RectTransformUtility.RectangleContainsScreenPoint(button, new Vector2(520, 315), camera),
+            "camera canvas rectangle rejects an outside point with flat Z scale");
+        button.localScale = new Vector3(0, 3, 1);
+        Expect.That(!RectTransformUtility.RectangleContainsScreenPoint(button, new Vector2(400, 300), camera),
+            "a collapsed camera canvas button misses even at its center");
+        button.localScale = new Vector3(-2, 3, 1);
+        Expect.That(RectTransformUtility.RectangleContainsScreenPoint(button, screen, camera), "restored camera button is hittable");
     }
 
     private static void CameraCanvasPlane()

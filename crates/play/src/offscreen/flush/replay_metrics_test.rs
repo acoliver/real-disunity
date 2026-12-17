@@ -87,7 +87,7 @@ fn replay_metrics_sync_recovery_and_ordinary_offers_use_the_same_row() {
     let mut adapted = adapted();
     let profile = Profile::begin().unwrap();
     let segment = adapted.frame.records.clone();
-    let (_, kept, _) = host
+    let (_, kept) = host
         .build_segment(&mut adapted.frame, segment, &mut adapted.report)
         .unwrap();
     assert_eq!(kept, 1);
@@ -183,7 +183,7 @@ fn moving_one_internal_gap_preserves_misses_but_changes_both_endpoints() {
         input.frame.records[50..628].fill(list);
         input.frame.records[omitted] = globals;
         let profile = Profile::begin().unwrap();
-        let (_, kept, _) = host
+        let (_, kept) = host
             .build_segment(&mut input.frame, sync, &mut input.report)
             .unwrap();
         assert_eq!(kept, 2);
@@ -225,6 +225,52 @@ fn moving_one_internal_gap_preserves_misses_but_changes_both_endpoints() {
             assert_fields(row, &[&format!("list_runs={runs}")]);
         }
     }
+}
+
+#[test]
+fn ordinary_planner_distinguishes_shifted_lists_from_content_changes() {
+    let mut host = host();
+    let mut input = adapted();
+    let list = input.frame.records[0].clone();
+    input.frame.records = vec![list.clone(), list];
+    build(&mut host.state, &mut host.runtime, &host.arena, &mut input).unwrap();
+    let profile = Profile::begin().unwrap();
+    input
+        .frame
+        .records
+        .insert(0, Record::Globals(Arc::clone(&input.frame.globals)));
+    let Record::Draws(second) = &mut input.frame.records[2] else {
+        unreachable!()
+    };
+    Arc::make_mut(second).front_face = wgpu::FrontFace::Cw;
+    for _ in 0..2 {
+        build(&mut host.state, &mut host.runtime, &host.arena, &mut input).unwrap();
+    }
+    input.frame.records.remove(0);
+    build(&mut host.state, &mut host.runtime, &host.arena, &mut input).unwrap();
+    let rows = measured_offers(profile);
+    let [changed, warm, restored] = rows.as_slice() else {
+        panic!("{rows:?}")
+    };
+    assert_fields(
+        changed,
+        &[
+            "list_runs=1:3",
+            "lists_built=1",
+            "lists_replayed=1",
+            "replay_missing_ordinary=0",
+            "replay_stamp_list=1",
+            "replay_eligible=2",
+        ],
+    );
+    assert_fields(
+        warm,
+        &["list_runs=1:3", "lists_replayed=2", "lists_built=0"],
+    );
+    assert_fields(
+        restored,
+        &["list_runs=0:2", "lists_replayed=2", "lists_built=0"],
+    );
 }
 
 #[test]
@@ -354,7 +400,7 @@ fn recovery_counts_the_final_mixed_build_once_after_two_refusals() {
     let globals = Record::Globals(Arc::default());
     let records = vec![invalid.clone(), list.clone(), globals, invalid, list];
     let profile = Profile::begin().unwrap();
-    let (_, kept, _) = host
+    let (_, kept) = host
         .build_segment(&mut input.frame, records, &mut input.report)
         .unwrap();
     assert_eq!(kept, 2);
@@ -471,7 +517,7 @@ fn recovery_counts_only_the_rest_after_budget_and_record_refusals() {
     let invalid = input.frame.records[1].clone();
     let records = vec![list.clone(), invalid, Record::Globals(Arc::default()), list];
     let profile = Profile::begin().unwrap();
-    let (_, kept, _) = host
+    let (_, kept) = host
         .build_segment(&mut input.frame, records, &mut input.report)
         .unwrap();
     assert_eq!(kept, 2);
@@ -569,7 +615,7 @@ fn recovery_keeps_initial_list_attempts_but_reports_the_final_work() {
         input.frame.records[2].clone(),
     ];
     let profile = Profile::begin().unwrap();
-    let (_, kept, _) = host
+    let (_, kept) = host
         .build_segment(&mut input.frame, records, &mut input.report)
         .unwrap();
     assert_eq!(kept, 3);

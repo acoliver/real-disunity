@@ -511,7 +511,8 @@ directly, without resampling. If the maximum reduction still exceeds the budget,
 the maximum is used and the reported choice has `fits: false`.
 
 The choice includes incoming fixed-size scene textures and the device census at
-preparation time. During replacement, previous textures remain counted until their
+preparation time. Their sum uses `u128`; a total above the `u64::MAX` budget cap
+cannot fit. During replacement, previous textures remain counted until their
 resident generation retires. This is a texture sizing policy, separate from
 presentation allocation admission. Allocations created after the choice and driver
 overhead are outside its estimate. With a policy enabled, retained texture
@@ -672,7 +673,8 @@ ordinary snapshots. `presentation_budget_bytes` reports the
 effective presentation admission budget, including the admitted replacement peak.
 `resident_bytes` is the device's GPU memory census at submission, by resource class
 (textures, meshes, instances, shadow maps and the rest); classes the engine does not count
-yet read zero. `upload_staging` counts the device's reusable upload staging since startup:
+yet read zero. Individual class counts are `u64`, and `total()` sums them as `u128`.
+`upload_staging` counts the device's reusable upload staging since startup:
 chunks created and held, uploads and uploaded bytes. Steady frames reuse chunks, so
 `chunks_created` stops growing once the frames in flight have settled. Polling, capture-only work and queued
 CPU edits do not replace it. Storage is one snapshot, with no event backlog or
@@ -915,6 +917,21 @@ viewer samples it in the same frame and draws the UI over it. With no current
 writer, the viewer uses the last submitted contents of that allocation. A host
 that filled the texture in an earlier submission can declare that when it calls
 `GameScreen::new`. An unwritten or withdrawn screen selects the stock scene.
+
+The host-written flag declares contents. A Play flush also supplies the checked
+writer of those contents. For a viewer frame, the viewer checks the admitted
+`GAME_SCREEN` export against the offered texture and records its writer only
+when the frame is submitted. Replacing or refusing pending work leaves the
+previously submitted writer intact.
+
+The writer records the allocation, subresource version, operation and its index
+in the admitted packet. Those values can repeat. The viewer distinguishes host
+and viewer writes and orders them by submission serial on their shared
+authority, independently of managed update numbers. Reoffering an older flush
+cannot displace a newer viewer write. A frame that only samples the screen
+keeps the last writer. Changing or withdrawing the allocation discards its
+pending and submitted writers. A serial establishes submission order only;
+GPU completion and display require separate evidence.
 
 Accumulated capture samples (supersampling, temporal samples, jitter or native
 RCAS) offer the screen and carry the queued operations like an ordinary frame.

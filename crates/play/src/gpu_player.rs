@@ -695,7 +695,8 @@ impl PlayerGpu {
         source: &str,
         settings: Settings,
     ) -> Result<Self, String> {
-        let runtime = ProgramRuntime::new(device.clone(), authority.clone(), budget);
+        let mut runtime = ProgramRuntime::new(device.clone(), authority.clone(), budget);
+        runtime.count_viewer();
         let limits = device.limits();
         let mut renderer = Configuration::new(
             &authority,

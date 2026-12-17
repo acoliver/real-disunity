@@ -223,7 +223,13 @@ impl OffscreenAdapter {
         // Adaptation may have retired storage after the offer began. Give it back before
         // deciding whether to evict any live holdings.
         self.collect_ready(runtime);
-        let free = runtime.budget().0.saturating_sub(runtime.live_bytes());
+        // Admission takes the viewer's bytes on the same device off the budget, so room is
+        // counted the same way.
+        let free = runtime
+            .budget()
+            .0
+            .saturating_sub(runtime.viewer_bytes())
+            .saturating_sub(runtime.live_bytes());
         if needed <= free {
             return Reclaimed::default();
         }

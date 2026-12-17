@@ -1,5 +1,6 @@
 //! Every allocation the runtime makes is admitted against the budget it was given.
 
+use worldrunner_render_gpu::census::ResourceClass;
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_program::error::ProgramError;
 use worldrunner_render_program::runtime::TextureShape;
@@ -53,6 +54,101 @@ fn bytes_an_owner_holds_outside_the_runtime_count_against_its_budget_until_relea
     drop(hold);
     assert_eq!(runtime.live_bytes(), 0);
     runtime.create_buffer("fits", &[0; 12]).unwrap();
+}
+
+#[test]
+fn bytes_the_shared_census_counts_for_the_viewer_shrink_what_the_runtime_admits() {
+    let gpu = Gpu::new();
+    let mut runtime = gpu.runtime_with(AllocationBudget(64));
+    runtime.count_viewer();
+    let viewer = gpu.authority.census().track(ResourceClass::Texture, 48);
+    assert_eq!(runtime.viewer_bytes(), 48);
+    // Twenty bytes fit the budget alone and not the 16 the viewer leaves.
+    assert_eq!(
+        runtime.create_buffer("big", &[0; 20]).unwrap_err(),
+        over(20, 16)
+    );
+    assert_eq!(runtime.live_bytes(), 0, "a refusal reserves nothing");
+    runtime.create_buffer("exact", &[0; 16]).unwrap();
+    assert_eq!(
+        runtime.create_buffer("more", &[0; 4]).unwrap_err(),
+        over(20, 16)
+    );
+    drop(viewer);
+    assert_eq!(runtime.viewer_bytes(), 0);
+    runtime.create_buffer("room", &[0; 20]).unwrap();
+    assert_eq!(runtime.live_bytes(), 36);
+    assert_eq!(runtime.budget(), AllocationBudget(64), "the budget is kept");
+}
+
+#[test]
+fn a_viewer_larger_than_the_budget_leaves_no_room_and_the_runtime_recovers_when_it_goes() {
+    let gpu = Gpu::new();
+    let mut runtime = gpu.runtime_with(AllocationBudget(32));
+    runtime.count_viewer();
+    let viewer = gpu.authority.census().track(ResourceClass::Mesh, 100);
+    assert_eq!(runtime.hold_external("any", 4).unwrap_err(), over(4, 0));
+    drop(viewer);
+    runtime.hold_external("any", 4).unwrap();
+}
+
+#[test]
+fn bytes_counted_in_the_census_and_in_the_ledger_are_subtracted_once() {
+    let gpu = Gpu::new();
+    let mut runtime = gpu.runtime_with(AllocationBudget(64));
+    runtime.count_viewer();
+    let census = gpu.authority.census();
+    let viewer = census.track(ResourceClass::Texture, 32);
+    // An owner holds its bytes before it creates the resource the census counts.
+    let hold = runtime.hold_counted_external("declared", 24).unwrap();
+    let declared = census.track(ResourceClass::Texture, 24);
+    assert_eq!(
+        runtime.viewer_bytes(),
+        32,
+        "the declared bytes are the runtime's own"
+    );
+    // 24 held plus 8 is the 32 the viewer's own bytes leave; it is not 8 less.
+    runtime.create_buffer("fits", &[0; 8]).unwrap();
+    assert_eq!(
+        runtime.create_buffer("big", &[0; 12]).unwrap_err(),
+        over(44, 32)
+    );
+    drop((hold, declared));
+    assert_eq!(runtime.live_bytes(), 8);
+    // The ledger no longer claims census bytes, so the viewer's 32 are subtracted in full.
+    assert_eq!(
+        runtime.hold_external("plain", 28).unwrap_err(),
+        over(36, 32)
+    );
+    drop(viewer);
+    runtime.hold_external("plain", 28).unwrap();
+}
+
+#[test]
+fn an_external_hold_the_census_does_not_count_leaves_the_viewer_bytes_alone() {
+    let gpu = Gpu::new();
+    let mut runtime = gpu.runtime_with(AllocationBudget(64));
+    runtime.count_viewer();
+    let _viewer = gpu.authority.census().track(ResourceClass::Mesh, 16);
+    let _hold = runtime.hold_external("owner", 24).unwrap();
+    assert_eq!(runtime.viewer_bytes(), 16);
+    assert_eq!(runtime.hold_external("more", 28).unwrap_err(), over(52, 48));
+}
+
+#[test]
+fn a_runtime_with_a_budget_of_its_own_ignores_what_the_census_counts() {
+    let gpu = Gpu::new();
+    let mut runtime = gpu.runtime_with(AllocationBudget(64));
+    let _viewer = gpu
+        .authority
+        .census()
+        .track(ResourceClass::Texture, 1 << 20);
+    assert_eq!(runtime.viewer_bytes(), 0);
+    runtime.create_buffer("fits", &[0; 64]).unwrap();
+    assert_eq!(
+        runtime.create_buffer("big", &[0; 4]).unwrap_err(),
+        over(68, 64)
+    );
 }
 
 #[test]

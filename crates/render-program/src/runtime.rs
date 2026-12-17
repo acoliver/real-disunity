@@ -114,6 +114,9 @@ pub struct ProgramRuntime {
     /// The bytes the runtime may hold. It only goes down after construction, when the device
     /// fails an allocation the budget admitted.
     budget: AtomicU64,
+    /// Whether the budget is the device's, shared with the viewer's census bytes, and not an
+    /// allotment of its own. See [`count_viewer`](Self::count_viewer).
+    viewer_counted: bool,
     /// Makes the next guarded allocation report the device out of memory.
     #[cfg(feature = "test-support")]
     fail_next: std::sync::atomic::AtomicBool,
@@ -185,6 +188,7 @@ impl ProgramRuntime {
             registry: Registry::new(NEXT_RUNTIME.fetch_add(1, Ordering::Relaxed)),
             ledger: Ledger::default(),
             budget: AtomicU64::new(budget.0),
+            viewer_counted: false,
             #[cfg(feature = "test-support")]
             fail_next: std::sync::atomic::AtomicBool::new(false),
             sampler,
@@ -243,16 +247,48 @@ impl ProgramRuntime {
         self.store.collect(self.authority.completed_serial())
     }
 
-    /// Admits `allocations` against the budget on top of everything live, or refuses them by
-    /// name before anything is created.
+    /// Admits `allocations` against the budget, less what the viewer holds in the census, on top
+    /// of everything live, or refuses them by name before anything is created.
     pub(crate) fn admit(
         &self,
         allocations: &AllocationSet,
         note: Note,
     ) -> Result<Reservation, ProgramError> {
         self.collect();
-        self.ledger
-            .admit(&self.device.limits(), self.budget(), allocations, note)
+        self.ledger.admit(
+            &self.device.limits(),
+            self.budget(),
+            self.census_bytes(),
+            allocations,
+            note,
+        )
+    }
+
+    /// What the census counts, when this runtime shares its budget with it.
+    fn census_bytes(&self) -> u64 {
+        if self.viewer_counted {
+            self.authority.census().snapshot().total()
+        } else {
+            0
+        }
+    }
+
+    /// Makes the budget the device's: admission takes the viewer's bytes off it (see
+    /// [`viewer_bytes`](Self::viewer_bytes)), so this runtime and the viewer, which count their
+    /// storage in the one memory census of the authority, share one card. A runtime built
+    /// without it has an allotment of its own, which bounds what it and its owners hold whatever
+    /// else the renderer counts; the renderer's runtimes for games and scene programs are
+    /// allotments like that.
+    pub fn count_viewer(&mut self) {
+        self.viewer_counted = true;
+    }
+
+    /// The bytes admission takes off [`budget`](Self::budget) for the viewer: what the memory
+    /// census of the authority counts that this runtime does not hold itself. Zero unless the
+    /// runtime [counts the viewer](Self::count_viewer).
+    #[must_use]
+    pub fn viewer_bytes(&self) -> u64 {
+        self.ledger.outside_bytes(self.census_bytes())
     }
 
     /// Checks that `encoder` records a frame the authority is preparing and that the device is

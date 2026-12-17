@@ -259,10 +259,8 @@ impl OffscreenAdapter {
     }
 
     /// Runs `upload`, and when the budget refuses it gives back what the snapshot does not name,
-    /// least recently named first, as far as the refusal asks, and runs it once more. The second
-    /// run happens when that gave back storage or when the budget holds fewer bytes than before,
-    /// which is the case when the GPU finished work between the refusal and the collection, and
-    /// the refusal then no longer describes the budget.
+    /// least recently named first, as far as the refusal asks, and runs it once more, as
+    /// [`make_room_after`](Self::make_room_after) says.
     pub(super) fn with_room<T>(
         &mut self,
         state: &mut OffscreenState,
@@ -275,16 +273,31 @@ impl OffscreenAdapter {
             Ok(done) => return Ok(done),
             Err(error) => error,
         };
-        let Some(short) = shortfall(&error) else {
+        let Some(reclaimed) = self.make_room_after(state, runtime, &error, settling) else {
             return Err(error);
         };
+        notes.reclaimed.add(reclaimed);
+        upload(state, runtime)
+    }
+
+    /// Gives back what the snapshot does not name, least recently named first, as far as the
+    /// budget's refusal `error` asks: by the bytes it reports as required above what the budget
+    /// leaves the runtime, which already takes off what the viewer holds. Returns what was given
+    /// back when the refused work is worth running once more, which is the case when that gave
+    /// back storage or when the budget holds fewer bytes than before (the GPU finished work
+    /// between the refusal and the collection, so the refusal no longer describes the budget).
+    /// Returns `None` when `error` is not a budget refusal or nothing changed.
+    pub(super) fn make_room_after(
+        &mut self,
+        state: &mut OffscreenState,
+        runtime: &mut ProgramRuntime,
+        error: &OffscreenError,
+        settling: Settling,
+    ) -> Option<Reclaimed> {
+        let short = shortfall(error)?;
         let held = runtime.live_bytes();
         let reclaimed = self.reclaim(state, runtime, short, settling);
-        notes.reclaimed.add(reclaimed);
-        if reclaimed.bytes == 0 && runtime.live_bytes() >= held {
-            return Err(error);
-        }
-        upload(state, runtime)
+        (reclaimed.bytes > 0 || runtime.live_bytes() < held).then_some(reclaimed)
     }
 
     /// Gives back what the last snapshot did not name until the render textures of `frame` fit in

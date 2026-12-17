@@ -153,6 +153,10 @@ pub struct GpuWorkReport {
     pub peak_live_bytes: u64,
     /// The most bytes the runtime held at any moment, not only after a flush.
     pub peak_runtime_bytes: u64,
+    /// The most bytes of the shared device's budget the viewer held, and the budget the runtime
+    /// was left with when the run last looked.
+    pub peak_viewer_bytes: u64,
+    pub storage_budget: u64,
     /// What the runtime held when the budget first refused an allocation, and the frame it was
     /// in.
     pub refusal_holdings: Vec<String>,
@@ -222,6 +226,23 @@ pub struct GpuWorkReport {
 }
 
 impl GpuWorkReport {
+    /// Notes the budget the runtime has now and the bytes of it the viewer holds.
+    pub(crate) fn note_budget(&mut self, offscreen: &OffscreenHost) {
+        self.peak_viewer_bytes = self.peak_viewer_bytes.max(offscreen.viewer_bytes());
+        self.storage_budget = offscreen.storage_budget();
+    }
+
+    /// What the viewer takes off the budget and what Play may hold of it, which is the ceiling its
+    /// allocations are refused at.
+    pub(crate) fn viewer_budget_line(&self) -> String {
+        format!(
+            "storage budget {} bytes, viewer held up to {} bytes, effective budget {} bytes",
+            self.storage_budget,
+            self.peak_viewer_bytes,
+            self.storage_budget.saturating_sub(self.peak_viewer_bytes)
+        )
+    }
+
     pub(crate) fn keep_traces(&mut self, traces: impl IntoIterator<Item = WorkTrace>) {
         for trace in traces {
             if trace.error.is_some() {
@@ -409,6 +430,7 @@ impl GpuWorkReport {
             "[gpu] most storage held after a flush {} bytes, at any moment {} bytes",
             self.peak_live_bytes, self.peak_runtime_bytes
         );
+        eprintln!("[gpu] {}", self.viewer_budget_line());
         eprintln!(
             "[gpu] given back to make room: {} textures, {} render textures, {} meshes, {} bytes",
             self.reclaimed.textures,

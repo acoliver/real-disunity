@@ -43,6 +43,7 @@ fn run(
     report.flush_time += started.elapsed();
     report.peak_live_bytes = report.peak_live_bytes.max(offscreen.live_bytes());
     report.peak_runtime_bytes = offscreen.peak_bytes();
+    report.note_budget(offscreen);
     let outcome = outcome.inspect_err(|message| {
         *report.errors.entry(message.clone()).or_default() += 1;
     })?;

@@ -104,7 +104,7 @@ fn rebuild_without_named_records(
 
 /// Keep timings and descriptions from the initial attempt. Only the successful build
 /// determines how many records and draws the offer planned or reused.
-fn retry_build(
+pub(super) fn retry_build(
     state: &mut OffscreenState,
     runtime: &mut ProgramRuntime,
     arena: &ProgramArena,

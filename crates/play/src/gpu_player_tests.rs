@@ -846,3 +846,16 @@ fn the_unread_globals_line_names_the_first_thirty_and_counts_the_rest() {
         None
     );
 }
+
+#[test]
+fn the_summary_names_the_viewers_bytes_and_the_budget_play_is_left() {
+    let report = GpuWorkReport {
+        storage_budget: 5_368_709_120,
+        peak_viewer_bytes: 1_879_048_192,
+        ..GpuWorkReport::default()
+    };
+    assert_eq!(
+        report.viewer_budget_line(),
+        "storage budget 5368709120 bytes, viewer held up to 1879048192 bytes, effective budget 3489660928 bytes"
+    );
+}

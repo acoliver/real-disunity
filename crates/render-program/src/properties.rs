@@ -1,5 +1,6 @@
 //! Material and global property values, looked up by name.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use crate::resources::Resource;
@@ -61,7 +62,7 @@ pub(crate) fn same_reading(a: Option<&PropertyValue>, b: Option<&PropertyValue>)
 /// Named property values, such as a material's or the globals'.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PropertySet {
-    values: BTreeMap<String, PropertyValue>,
+    values: BTreeMap<Cow<'static, str>, PropertyValue>,
 }
 
 impl PropertySet {
@@ -73,7 +74,13 @@ impl PropertySet {
     }
 
     pub fn set(&mut self, name: &str, value: PropertyValue) {
-        self.values.insert(name.to_owned(), value);
+        self.values.insert(Cow::Owned(name.to_owned()), value);
+    }
+
+    /// [`Self::set`] for a name that lives for the whole program, such as a builtin's: the set
+    /// keeps the name as it is and does not copy it.
+    pub fn set_static(&mut self, name: &'static str, value: PropertyValue) {
+        self.values.insert(Cow::Borrowed(name), value);
     }
 
     #[must_use]
@@ -100,9 +107,7 @@ impl PropertySet {
 
     /// The values in name order.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &PropertyValue)> {
-        self.values
-            .iter()
-            .map(|(name, value)| (name.as_str(), value))
+        self.values.iter().map(|(name, value)| (&**name, value))
     }
 }
 
@@ -116,4 +121,57 @@ impl Default for PropertySet {
 #[must_use]
 pub fn lookup<'a>(layers: &[&'a PropertySet], name: &str) -> Option<&'a PropertyValue> {
     layers.iter().find_map(|set| set.get(name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BUILTINS: [&str; 4] = [
+        "unity_ObjectToWorld",
+        "unity_WorldToObject",
+        "unity_WorldTransformParams",
+        "unity_LightData",
+    ];
+
+    fn value(i: u8) -> PropertyValue {
+        PropertyValue::Vector([f32::from(i), 0.0, 1.0, 0.0])
+    }
+
+    #[test]
+    fn a_static_name_gives_the_set_the_owned_name_gives() {
+        let mut owned = PropertySet::new();
+        let mut kept = PropertySet::new();
+        // Out of name order, with a name the static path replaces and a dynamic name between.
+        for (i, name) in (0_u8..).zip(BUILTINS.iter().rev()) {
+            owned.set(name, value(i));
+            kept.set_static(name, value(i));
+            owned.set("_Dynamic", value(i + 10));
+            kept.set("_Dynamic", value(i + 10));
+        }
+        owned.set(BUILTINS[0], value(99));
+        kept.set_static(BUILTINS[0], value(99));
+        assert_eq!(kept, owned);
+        for name in BUILTINS.into_iter().chain(["_Dynamic", "_Absent"]) {
+            assert_eq!(kept.get(name), owned.get(name), "{name}");
+        }
+        let kept_order: Vec<_> = kept.iter().collect();
+        assert_eq!(kept_order, owned.iter().collect::<Vec<_>>());
+        let names: Vec<_> = kept.iter().map(|(name, _)| name).collect();
+        let mut sorted = names.clone();
+        sorted.sort_unstable();
+        assert_eq!(names, sorted);
+    }
+
+    #[test]
+    fn a_static_name_and_an_owned_name_replace_each_other() {
+        let mut set = PropertySet::new();
+        set.set_static(BUILTINS[0], value(1));
+        set.set(BUILTINS[0], value(2));
+        set.set_static(BUILTINS[1], value(3));
+        set.set(BUILTINS[1], value(4));
+        assert_eq!(set.iter().count(), 2);
+        assert_eq!(set.get(BUILTINS[0]), Some(&value(2)));
+        assert_eq!(set.get(BUILTINS[1]), Some(&value(4)));
+    }
 }

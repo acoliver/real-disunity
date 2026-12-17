@@ -90,7 +90,7 @@ impl FrameStorage {
     }
 
     #[cfg(test)]
-    pub(super) fn uncached() -> Self {
+    pub(in crate::offscreen) fn uncached() -> Self {
         Self {
             cache: DrainCache::Disabled,
             ..Self::default()
@@ -106,15 +106,20 @@ impl FrameStorage {
         }
     }
 
+    /// Drops what this pass did not write. A map the pass wrote in full has nothing to drop, and
+    /// the check spares hashing every id.
     pub(super) fn discard_unwritten(&mut self, frame: &mut OffscreenFrame) {
-        self.material_sources
-            .retain(|id, _| self.materials_written.contains(id));
-        frame
-            .materials
-            .retain(|id, _| self.materials_written.contains(id));
-        frame
-            .renderers
-            .retain(|id, _| self.renderers_written.contains(id));
+        let materials = &self.materials_written;
+        if materials.len() != self.material_sources.len() {
+            self.material_sources.retain(|id, _| materials.contains(id));
+        }
+        if materials.len() != frame.materials.len() {
+            frame.materials.retain(|id, _| materials.contains(id));
+        }
+        let renderers = &self.renderers_written;
+        if renderers.len() != frame.renderers.len() {
+            frame.renderers.retain(|id, _| renderers.contains(id));
+        }
     }
 
     pub(in crate::offscreen) fn recycle(

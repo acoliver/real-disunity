@@ -27,6 +27,7 @@ const DEFAULT_UNLIT: &str = "SRPDefaultUnlit";
 pub(super) const MESH: u64 = 100;
 
 mod bound_targets;
+mod retained;
 mod shadow;
 mod shadows_only;
 mod sorting_order;

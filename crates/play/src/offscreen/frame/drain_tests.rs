@@ -2,17 +2,21 @@ use std::collections::BTreeMap;
 
 use glam::{Quat, Vec3};
 use worldrunner_render_program::ids::RendererId;
+use worldrunner_render_program::properties::PropertyValue as RenderValue;
 use worldrunner_render_program::unity::offscreen::frame::OffscreenFrame;
 use worldrunner_world_simulation::graphics::{
     GraphicsSnapshot, MaterialEdit, MaterialId, OffscreenWork, PropertyValue, RenderTextureId,
     ShaderProperties, TextureRef,
 };
-use worldrunner_world_simulation::{ComponentHandle, MeshRenderer, World, presentation::Camera};
+use worldrunner_world_simulation::presentation::{Light, LightKind, LightSettings};
+use worldrunner_world_simulation::{
+    ComponentDesc, ComponentHandle, MeshRenderer, World, presentation::Camera,
+};
 
 use super::{Adapted, FrameStorage, MaterialCache, Report, Settings, adapt_retained};
 use crate::offscreen::tests::support::{
-    available, camera, material, render_texture, renderer_with, set, set_global_in_earlier_take,
-    shader, snapshot, texture_slot, world,
+    available, camera, material, object, render_texture, renderer_with, set,
+    set_global_in_earlier_take, shader, snapshot, texture_slot, world,
 };
 
 struct Scene {
@@ -89,6 +93,31 @@ impl Scene {
         }
     }
 
+    /// A scene with two directional lights that affect every rendering layer. The first affects
+    /// only layer 2, which no renderer is on, and the second only layer 0, which half of them are
+    /// on. A camera that draws layer 2 picks the first, one that does not picks the second.
+    fn lit() -> Self {
+        let mut scene = Self::new();
+        for culling_mask in [LAYER_TWO, LAYER_ZERO] {
+            let object = object(&mut scene.world, 0, Vec3::ZERO, Quat::IDENTITY);
+            let settings = LightSettings {
+                kind: LightKind::Directional,
+                culling_mask,
+                rendering_layer_mask: u32::MAX,
+                ..LightSettings::default()
+            };
+            let light = Light {
+                enabled: true,
+                settings,
+            };
+            scene
+                .world
+                .add_component(object, ComponentDesc::Light(light))
+                .unwrap();
+        }
+        scene
+    }
+
     fn take(&mut self) -> GraphicsSnapshot {
         self.world
             .record_offscreen(OffscreenWork::CameraRender {
@@ -162,6 +191,23 @@ impl Scene {
         assert_eq!(retained.frame.materials, fresh.frame.materials);
         assert_eq!(retained.frame, fresh.frame);
         self.storage.recycle(retained.frame, retained.placements);
+    }
+}
+
+const LAYER_ZERO: u32 = 0b01;
+const LAYER_ONE: u32 = 0b10;
+const LAYER_TWO: u32 = 0b100;
+
+/// The `z` of a renderer's `unity_LightData`, or `None` when it has none.
+fn light_z(frame: &OffscreenFrame, id: u64) -> Option<f32> {
+    match frame.renderers[&RendererId(id)]
+        .per_draw
+        .values
+        .get("unity_LightData")
+    {
+        Some(RenderValue::Vector(value)) => Some(value[2]),
+        None => None,
+        other => panic!("unity_LightData is {other:?}, not a vector"),
     }
 }
 
@@ -356,4 +402,74 @@ fn uncached_storage_maps_every_renderer_each_time() {
     scene.step(&first);
     let second = scene.take();
     assert_eq!(scene.step(&second).report.renderer_remaps, 12);
+}
+
+#[test]
+fn unchanged_snapshot_builds_no_per_draw_layer_again() {
+    for mut scene in [Scene::new(), Scene::lit()] {
+        let first = scene.take();
+        let before = scene.step(&first);
+        assert_eq!(before.report.per_draw_builds, 12);
+        let second = scene.take();
+        let after = scene.step(&second);
+        assert_eq!(after.report.per_draw_builds, 0);
+        assert_eq!(after.frame.renderers, before.frame.renderers);
+    }
+}
+
+#[test]
+fn moved_renderer_builds_only_its_own_per_draw_layer() {
+    let mut scene = Scene::lit();
+    let first = scene.take();
+    let before = scene.step(&first);
+    let mut moved = scene.take();
+    moved.renderers.make_mut()[4].local_to_world[13] = 5.0;
+    let after = scene.step(&moved);
+    assert_eq!(after.report.per_draw_builds, 1);
+    let changed: Vec<RendererId> = after
+        .frame
+        .renderers
+        .iter()
+        .filter(|(id, renderer)| renderer.per_draw != before.frame.renderers[*id].per_draw)
+        .map(|(id, _)| *id)
+        .collect();
+    assert_eq!(changed, [RendererId(4)]);
+}
+
+#[test]
+fn camera_mask_that_changes_the_light_agreement_rebuilds_the_renderers_it_reaches() {
+    let mut scene = Scene::lit();
+    let first = scene.take();
+    let before = scene.step(&first);
+    // The camera draws every layer and picks the light of layer 2, which lights neither.
+    assert_eq!(light_z(&before.frame, 0), Some(0.0));
+    assert_eq!(light_z(&before.frame, 1), Some(0.0));
+    let mut narrowed = scene.take();
+    for camera in narrowed.cameras.make_mut().values_mut() {
+        camera.settings.culling_mask = LAYER_ZERO | LAYER_ONE;
+    }
+    // The camera now picks the light of layer 0: its six renderers are lit, layer 1's are not.
+    let after = scene.step(&narrowed);
+    assert_eq!(after.report.per_draw_builds, 6);
+    assert_eq!(light_z(&after.frame, 0), Some(1.0));
+    assert_eq!(light_z(&after.frame, 1), Some(0.0));
+    let mut restored = scene.take();
+    let after = scene.step(&restored);
+    assert_eq!(after.report.per_draw_builds, 6);
+    assert_eq!(light_z(&after.frame, 0), Some(0.0));
+    restored.renderers.make_mut()[1].local_to_world[13] = 2.0;
+    assert_eq!(scene.step(&restored).report.per_draw_builds, 1);
+}
+
+#[test]
+fn main_light_that_changes_layers_rebuilds_every_renderer_it_changes() {
+    let mut scene = Scene::lit();
+    let first = scene.take();
+    scene.step(&first);
+    let mut switched = scene.take();
+    switched.lights.make_mut()[0].settings.culling_mask = LAYER_ZERO | LAYER_ONE | LAYER_TWO;
+    let after = scene.step(&switched);
+    assert_eq!(after.report.per_draw_builds, 12);
+    assert_eq!(light_z(&after.frame, 0), Some(1.0));
+    assert_eq!(light_z(&after.frame, 1), Some(1.0));
 }

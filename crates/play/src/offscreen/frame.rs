@@ -325,6 +325,9 @@ pub(super) struct Mapper<'a> {
     pub(super) auto_mips: AutoMips,
     /// The main-light work shared by the draws of this pass.
     pub(super) light_memo: super::light_data::LightMemo,
+    /// The previous update's mapping of each renderer, by snapshot index, for the renderers the
+    /// lists and the cameras map. `renderers` puts it back in the storage.
+    pub(super) renderer_cache: Vec<Option<reuse::Cached>>,
 }
 
 impl<'a> Mapper<'a> {
@@ -350,6 +353,7 @@ impl<'a> Mapper<'a> {
         let _ = rebuilt;
         frame.globals = Arc::clone(storage.globals.state());
         let script = Script::new(Arc::clone(&frame.globals), settings.screen);
+        let renderer_cache = storage.take_renderer_cache(snapshot.renderers.len());
         #[cfg(test)]
         let light_memo = if storage.unmemoized_lights {
             super::light_data::LightMemo::bypassed()
@@ -386,6 +390,7 @@ impl<'a> Mapper<'a> {
             variants: 0,
             auto_mips: AutoMips::default(),
             light_memo,
+            renderer_cache,
         }
     }
 

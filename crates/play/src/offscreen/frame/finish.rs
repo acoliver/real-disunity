@@ -42,9 +42,7 @@ impl<'a> Mapper<'a> {
             .cameras
             .values()
             .fold(0_u32, |mask, camera| mask | camera.culling_mask);
-        let mut cache = self
-            .storage
-            .take_renderer_cache(self.snapshot.renderers.len());
+        let mut cache = std::mem::take(&mut self.renderer_cache);
         for (index, view) in self.snapshot.renderers.iter().enumerate() {
             if self.script.renderers.contains_key(&index) {
                 continue;
@@ -78,7 +76,14 @@ impl<'a> Mapper<'a> {
             slot_blocks,
             ..
         } = parts;
-        Ok(self.renderer_of(view, (mesh, materials), (block, slot_blocks)))
+        let per_draw =
+            self.renderer_draw(&view.local_to_world, view.layer, view.rendering_layer_mask);
+        Ok(Self::renderer_of(
+            view,
+            (mesh, materials),
+            (block, slot_blocks),
+            per_draw,
+        ))
     }
 
     /// The mapping of `view` that does not depend on where its renderer is. The texture notes of
@@ -112,10 +117,10 @@ impl<'a> Mapper<'a> {
 
     /// The renderer of `view` with the mapped `mesh` and slots and the layers of its `blocks`.
     pub(super) fn renderer_of(
-        &self,
         view: &RendererView,
         (mesh, materials): (MeshId, Arc<Vec<MaterialId>>),
         (block, slot_blocks): (PropertyLayer, BTreeMap<usize, PropertyLayer>),
+        per_draw: PropertyLayer,
     ) -> Renderer {
         Renderer {
             mesh,
@@ -123,11 +128,7 @@ impl<'a> Mapper<'a> {
             layer: view.layer,
             block,
             slot_blocks,
-            per_draw: self.renderer_draw(
-                &view.local_to_world,
-                view.layer,
-                view.rendering_layer_mask,
-            ),
+            per_draw,
         }
     }
 
@@ -240,7 +241,11 @@ impl<'a> Mapper<'a> {
         }
         #[cfg(test)]
         {
-            [self.report.main_light_picks, self.report.agreements] = self.light_memo.counts();
+            [
+                self.report.main_light_picks,
+                self.report.agreements,
+                self.report.per_draw_builds,
+            ] = self.light_memo.counts();
         }
         self.storage.discard_unwritten(&mut self.frame);
         if self.storage.log_counts {

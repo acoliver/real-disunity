@@ -100,8 +100,16 @@ pub(super) fn add_light_data(layer: &mut PropertyLayer, lit: Option<bool>) {
         let factor = if lit { 1.0 } else { 0.0 };
         layer
             .values
-            .set(LIGHT_DATA, PropertyValue::Vector([0.0, 0.0, factor, 0.0]));
+            .set_static(LIGHT_DATA, PropertyValue::Vector([0.0, 0.0, factor, 0.0]));
     }
+}
+
+/// The per-draw values of a renderer at `local_to_world` that the cameras agreed to light as `lit`
+/// says.
+pub(super) fn lit_draw_layer(local_to_world: &[f32; 16], lit: Option<bool>) -> PropertyLayer {
+    let mut per_draw = draw_layer(local_to_world);
+    add_light_data(&mut per_draw, lit);
+    per_draw
 }
 
 /// The values a list item carries above its renderer's own, for the renderer on `layer` under
@@ -133,7 +141,7 @@ pub(super) struct LightMemo {
     /// Set by tests to compare against the plain computation.
     bypassed: bool,
     #[cfg(test)]
-    counts: std::cell::Cell<[usize; 2]>,
+    counts: std::cell::Cell<[usize; 3]>,
 }
 
 impl LightMemo {
@@ -195,9 +203,10 @@ impl LightMemo {
         self.counts.set(counts);
     }
 
-    /// How many main-light picks and agreement computations the pass made.
+    /// How many main-light picks, agreement computations and renderer per-draw layers the pass
+    /// made.
     #[cfg(test)]
-    pub(super) fn counts(&self) -> [usize; 2] {
+    pub(super) fn counts(&self) -> [usize; 3] {
         self.counts.get()
     }
 }
@@ -211,9 +220,15 @@ impl Mapper<'_> {
         layer: u32,
         rendering_mask: u32,
     ) -> PropertyLayer {
-        let mut per_draw = draw_layer(local_to_world);
-        add_light_data(&mut per_draw, self.cameras_agree_on(layer, rendering_mask));
-        per_draw
+        #[cfg(test)]
+        self.count_renderer_draw();
+        lit_draw_layer(local_to_world, self.cameras_agree_on(layer, rendering_mask))
+    }
+
+    /// Counts a renderer's per-draw layer built, for the tests that check one is not built again.
+    #[cfg(test)]
+    pub(super) fn count_renderer_draw(&self) {
+        self.light_memo.count(2);
     }
 
     /// The per-draw values of a draw with no layer at `local_to_world`.
@@ -236,7 +251,7 @@ impl Mapper<'_> {
 
     /// What the cameras of the frame that see `layer` say of the main light: their common answer,
     /// 0 when they differ, and nothing when no camera sees the layer.
-    fn cameras_agree_on(&self, layer: u32, rendering_mask: u32) -> Option<bool> {
+    pub(super) fn cameras_agree_on(&self, layer: u32, rendering_mask: u32) -> Option<bool> {
         self.light_memo.agreement((layer, rendering_mask), || {
             self.compute_agreement(layer, rendering_mask)
         })

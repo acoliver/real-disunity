@@ -258,7 +258,7 @@ fn adapted_both_ways(world: &mut World) -> [Adapted; 2] {
     [FrameStorage::default(), FrameStorage::unmemoized_lights()].map(|mut storage| {
         adapt_retained(
             (&snapshot).into(),
-            &available,
+            (&available).into(),
             &Settings::default(),
             (false, None),
             &mut storage,

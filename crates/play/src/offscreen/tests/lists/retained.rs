@@ -30,7 +30,7 @@ fn listed() -> GraphicsSnapshot {
 fn adapt_with(current: &GraphicsSnapshot, storage: &mut FrameStorage) -> Adapted {
     adapt_retained(
         current.into(),
-        &with_modes(current),
+        (&with_modes(current)).into(),
         &Settings::default(),
         (false, None),
         storage,

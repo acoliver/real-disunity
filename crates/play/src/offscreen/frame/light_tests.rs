@@ -87,7 +87,7 @@ fn scene(lights: &[(LightKind, (u32, u32))]) -> GraphicsSnapshot {
 fn adapt(current: &GraphicsSnapshot, storage: &mut FrameStorage) -> Adapted {
     adapt_retained(
         current.into(),
-        &available(current, 1, &[]),
+        (&available(current, 1, &[])).into(),
         &Settings::cameras(),
         (false, None),
         storage,

@@ -267,7 +267,8 @@ impl ProgramRuntime {
     /// What the census counts, when this runtime shares its budget with it.
     fn census_bytes(&self) -> u64 {
         if self.viewer_counted {
-            self.authority.census().snapshot().total()
+            // The census sums in u128; more than u64 holds leaves no room at all.
+            u64::try_from(self.authority.census().snapshot().total()).unwrap_or(u64::MAX)
         } else {
             0
         }

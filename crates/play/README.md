@@ -602,6 +602,13 @@ Until submitted work writes the current allocation, the stock scene stays visibl
 Ordinary window frames require no screen readback or sprite upload.
 A requested window capture reads the composed output, including the UI, and holds the game until it arrives.
 
+For each synchronous segment, Play checks the admitted operations for a write to mip 0, layer 0 of the current screen colour texture.
+A depth-only clear that loads and stores the colour leaves its previous writer in place, even when both operations share a segment.
+Only a successful submission publishes that writer with the texture. If a later segment fails, the earlier write still counts.
+The handoff carries the allocation, subresource version, operation and its index in the admitted packet, together with the submission serial on the shared authority.
+A new allocation inherits no writer, and withdrawing the screen forgets the old one.
+The flush uses the existing submission path without adding an export or a wait.
+
 ### Wiring a frame
 
 `PlayerGpu` (in `gpu_player.rs`) owns a device, the `OffscreenHost` on it and the counts of a run.

@@ -115,7 +115,7 @@ fn note_work_assets(work: &OffscreenWork, stored: &mut BTreeSet<u64>) {
     }
 }
 
-fn visit_work(work: &[OffscreenWork], mut visit: impl FnMut(&OffscreenWork)) {
+pub(super) fn visit_work(work: &[OffscreenWork], mut visit: impl FnMut(&OffscreenWork)) {
     for record in work {
         visit(record);
     }

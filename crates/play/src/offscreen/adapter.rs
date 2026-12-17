@@ -309,7 +309,6 @@ impl OffscreenAdapter {
         named_targets: BTreeSet<TextureId>,
         temporaries: &BTreeSet<TextureId>,
     ) -> BTreeSet<TextureId> {
-        let snapshot = work.snapshot;
         // A render texture the script destroyed has nothing left to draw; its storage goes back
         // to the budget before this snapshot's textures are made.
         let mut live_targets: BTreeSet<_> = work

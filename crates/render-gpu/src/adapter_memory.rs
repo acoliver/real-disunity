@@ -3,8 +3,11 @@
 //! wgpu exposes no heap sizes, and reaching the backend through `Adapter::as_hal` would need
 //! `unsafe` code, which the workspace forbids. On Linux, DRM drivers that publish `mem_info_*`
 //! (amdgpu) give the totals in sysfs under the PCI device that `AdapterInfo::device_pci_bus_id`
-//! names. Elsewhere the host may declare the sizes, or they stay unknown.
+//! names. NVIDIA's proprietary driver publishes none of those files; there the total comes from
+//! `nvidia-smi`, run as a child process, where it is installed. Elsewhere the host may declare the
+//! sizes, or they stay unknown.
 use std::path::Path;
+use std::process::Command;
 
 /// Device memory of one adapter, in bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,10 +29,15 @@ pub enum AdapterMemorySource {
     Declared,
     /// Linux sysfs `mem_info_*` files of the adapter's PCI device.
     LinuxDrm,
+    /// `nvidia-smi`'s `memory.total` for the adapter's PCI device (Linux, NVIDIA driver).
+    NvidiaSmi,
 }
 
 /// Where Linux publishes PCI devices.
 const PCI_DEVICES: &str = "/sys/bus/pci/devices";
+
+/// The PCI vendor ID of NVIDIA.
+const NVIDIA_VENDOR: u32 = 0x10de;
 
 impl AdapterMemory {
     /// Sizes declared by the host, for platforms without a readable source or to override one.
@@ -46,6 +54,7 @@ impl AdapterMemory {
     pub fn probe(info: &wgpu::AdapterInfo) -> Option<Self> {
         if cfg!(target_os = "linux") {
             Self::from_pci_devices(Path::new(PCI_DEVICES), info)
+                .or_else(|| Self::from_nvidia_smi(info))
         } else {
             None
         }
@@ -71,11 +80,69 @@ impl AdapterMemory {
             source: AdapterMemorySource::LinuxDrm,
         })
     }
+
+    /// Asks `nvidia-smi` for the total memory of the NVIDIA adapter at `info.device_pci_bus_id`.
+    /// `None` for another vendor, a bus ID that is not one, or any failure to run the tool or
+    /// read its answer, such as the tool not being installed.
+    pub fn from_nvidia_smi(info: &wgpu::AdapterInfo) -> Option<Self> {
+        if info.vendor != NVIDIA_VENDOR || !is_pci_bus_id(&info.device_pci_bus_id) {
+            return None;
+        }
+        let output = Command::new("nvidia-smi")
+            .args([
+                "--query-gpu=memory.total",
+                "--format=csv,noheader,nounits",
+                "-i",
+            ])
+            .arg(&info.device_pci_bus_id)
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let device_local = parse_nvidia_smi_mib(std::str::from_utf8(&output.stdout).ok()?)?;
+        Some(Self {
+            device_local,
+            host_visible_device_local: None,
+            host_mappable: None,
+            source: AdapterMemorySource::NvidiaSmi,
+        })
+    }
 }
 
 fn read_hex(path: &Path) -> Option<u32> {
     let text = std::fs::read_to_string(path).ok()?;
     u32::from_str_radix(text.trim().trim_start_matches("0x"), 16).ok()
+}
+
+/// Bytes from `nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits` output.
+///
+/// One line of whole mebibytes. Anything else (a blank, `[N/A]`, a list of several GPUs) is `None`.
+fn parse_nvidia_smi_mib(text: &str) -> Option<u64> {
+    let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    let line = lines.next()?;
+    if lines.next().is_some() || !line.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let mebibytes: u64 = line.parse().ok()?;
+    if mebibytes == 0 {
+        return None;
+    }
+    mebibytes.checked_mul(1 << 20)
+}
+
+/// Whether `id` is a PCI bus ID such as `0000:01:00.0`, safe to hand to `nvidia-smi -i`.
+///
+/// `domain:bus:device.function` in hexadecimal, so a value cannot read as an option or a shell word.
+fn is_pci_bus_id(id: &str) -> bool {
+    let parts: Vec<&str> = id.split([':', '.']).collect();
+    let hex = |part: &str, len: std::ops::RangeInclusive<usize>| {
+        len.contains(&part.len()) && part.bytes().all(|byte| byte.is_ascii_hexdigit())
+    };
+    matches!(parts[..], [domain, bus, device, function]
+        if hex(domain, 4..=8) && hex(bus, 2..=2) && hex(device, 2..=2) && hex(function, 1..=1))
 }
 
 fn read_decimal(path: &Path) -> Option<u64> {
@@ -164,6 +231,46 @@ mod tests {
             info(0x1002, 0x1900, "../0000:c6:00.0"),
         ] {
             assert_eq!(AdapterMemory::from_pci_devices(root.path(), &adapter), None);
+        }
+    }
+
+    #[test]
+    fn nvidia_smi_reports_mebibytes_of_one_gpu() {
+        assert_eq!(parse_nvidia_smi_mib("5120\n"), Some(5120 << 20));
+        assert_eq!(parse_nvidia_smi_mib("  24576 \r\n"), Some(24576 << 20));
+    }
+
+    #[test]
+    fn nvidia_smi_output_that_is_not_one_size_reads_nothing() {
+        for text in [
+            "",
+            "\n",
+            "garbage\n",
+            "[N/A]\n",
+            "[Not Supported]",
+            "-5\n",
+            "5120 MiB\n",
+            "0\n",
+            "5120\n8192\n",
+            "99999999999999999999\n",
+        ] {
+            assert_eq!(parse_nvidia_smi_mib(text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn only_pci_bus_ids_reach_the_nvidia_smi_command_line() {
+        assert!(is_pci_bus_id("0000:01:00.0"));
+        assert!(is_pci_bus_id("00000000:C6:00.1"));
+        for id in [
+            "",
+            "-i",
+            "--help",
+            "0000:01:00.0 ; ls",
+            "all",
+            "../0000:01:00.0",
+        ] {
+            assert!(!is_pci_bus_id(id), "{id:?}");
         }
     }
 

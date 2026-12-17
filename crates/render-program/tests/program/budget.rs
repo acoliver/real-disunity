@@ -2,6 +2,7 @@
 
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_program::error::ProgramError;
+use worldrunner_render_program::runtime::TextureShape;
 use worldrunner_render_program::unity::runtime::{ProgramRuntime, TargetHandle};
 
 use crate::common::{Gpu, run, submit};
@@ -208,4 +209,57 @@ fn the_staging_of_a_recorded_write_is_admitted_against_the_budget() {
     });
     assert_eq!(refused.err(), Some(over(20, 16)));
     assert_eq!(runtime.live_bytes(), 16, "a refused write holds nothing");
+}
+
+/// A texture format the budget can size and the device refuses to create, because it was not
+/// asked for the feature the format needs.
+fn refused_format(gpu: &Gpu) -> wgpu::TextureFormat {
+    [
+        wgpu::TextureFormat::Bc1RgbaUnorm,
+        wgpu::TextureFormat::Etc2Rgb8Unorm,
+    ]
+    .into_iter()
+    .find(|format| !gpu.device.features().contains(format.required_features()))
+    .expect("the test device lacks block compression for one of the families")
+}
+
+#[test]
+fn a_render_target_the_device_rejects_is_an_error_and_holds_nothing() {
+    let gpu = Gpu::new();
+    let mut runtime = gpu.runtime_with(AllocationBudget(1 << 30));
+    for depth in [None, Some(DEPTH)] {
+        let error = runtime
+            .create_render_target("unsupported", [4, 4], refused_format(&gpu), depth)
+            .unwrap_err();
+        assert!(matches!(error, ProgramError::Gpu(_)), "{error:?}");
+        assert_eq!(runtime.live_bytes(), 0, "the reservation is returned");
+    }
+    // The device is still usable, and the refused bytes are available again.
+    target(&mut runtime, true).unwrap();
+    assert_eq!(runtime.live_bytes(), 2 * TARGET_BYTES);
+}
+
+#[test]
+fn an_empty_texture_the_device_rejects_is_an_error_and_holds_nothing() {
+    let gpu = Gpu::new();
+    let mut runtime = gpu.runtime_with(AllocationBudget(1 << 30));
+    let shape = TextureShape {
+        size: [4, 4],
+        layers: 1,
+        mips: 1,
+        format: refused_format(&gpu),
+        storage: false,
+        view: wgpu::TextureViewDimension::D2,
+    };
+    let error = runtime
+        .create_empty_texture("unsupported", shape)
+        .unwrap_err();
+    assert!(matches!(error, ProgramError::Gpu(_)), "{error:?}");
+    assert_eq!(runtime.live_bytes(), 0);
+    let fits = TextureShape {
+        format: RGBA8,
+        ..shape
+    };
+    runtime.create_empty_texture("fits", fits).unwrap();
+    assert_eq!(runtime.live_bytes(), TARGET_BYTES);
 }

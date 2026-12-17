@@ -242,6 +242,10 @@ pub enum ProgramError {
     DeviceLost(String),
     #[error("the GPU rejected the operation: {0}")]
     Gpu(String),
+    /// The device could not allocate memory for a resource the budget admitted: the budget is
+    /// the runtime's own count and the adapter may hold less.
+    #[error("the device is out of memory: {0}")]
+    OutOfDeviceMemory(String),
     #[error("reading back from the GPU failed: {0}")]
     Readback(String),
 }

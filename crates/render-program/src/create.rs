@@ -421,13 +421,17 @@ impl ProgramRuntime {
         );
         let reservation = self.admit(&allocations, note)?;
         let attachment = wgpu::TextureUsages::RENDER_ATTACHMENT;
-        let color = self.new_texture(
-            label,
-            size,
-            color,
-            attachment | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::TEXTURE_BINDING,
-        );
-        let depth = depth.map(|format| entry(self.new_texture(label, size, format, attachment)));
+        let (color, depth) = self.guarded(|| {
+            let color = self.new_texture(
+                label,
+                size,
+                color,
+                attachment | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::TEXTURE_BINDING,
+            );
+            let depth = depth.map(|format| self.new_texture(label, size, format, attachment));
+            (color, depth)
+        })?;
+        let depth = depth.map(entry);
         let target = TargetEntry {
             color: entry(color),
             depth,

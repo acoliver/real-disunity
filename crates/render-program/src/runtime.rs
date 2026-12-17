@@ -408,28 +408,55 @@ impl ProgramRuntime {
     }
 }
 
-/// Runs `work` on `device` and reports a GPU validation error it caused as a named error instead
-/// of letting wgpu's default handler panic. What the runtime prepares guards its recording with
-/// this, so a dispatch recorded now and one recorded later by a frame fail alike.
+/// Runs `work` on `device` and reports a GPU error it caused as a named error instead of
+/// letting wgpu's default handler panic: a validation error is [`ProgramError::Gpu`] and a failed
+/// allocation is [`ProgramError::OutOfDeviceMemory`]. What the runtime prepares guards its
+/// recording with this, so a dispatch recorded now and one recorded later by a frame fail alike.
 pub(crate) fn guarded<T>(
     device: &wgpu::Device,
     work: impl FnOnce() -> T,
 ) -> Result<T, ProgramError> {
-    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+    let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let value = work();
-    let mut pending = pin!(scope.pop());
+    // Scopes pop innermost first. Both are popped before either is awaited, so neither is left
+    // open when the first one reports an error. A validation error is the more specific cause.
+    let validation = validation.pop();
+    let memory = memory.pop();
+    let validation = resolve(device, validation)?;
+    let memory = resolve(device, memory)?;
+    match validation.or(memory) {
+        Some(error) => Err(program_error(&error)),
+        None => Ok(value),
+    }
+}
+
+/// The error a popped scope caught, if any.
+fn resolve(
+    device: &wgpu::Device,
+    scope: impl Future<Output = Option<wgpu::Error>>,
+) -> Result<Option<wgpu::Error>, ProgramError> {
+    let mut pending = pin!(scope);
     let mut context = Context::from_waker(Waker::noop());
     // Native backends resolve the scope when it is popped; the poll covers a backend that
     // needs the device to make progress first.
     for _ in 0..PENDING_POLLS {
         if let Poll::Ready(error) = pending.as_mut().poll(&mut context) {
-            return error.map_or(Ok(value), |error| Err(ProgramError::Gpu(error.to_string())));
+            return Ok(error);
         }
         poll_device(device)?;
     }
     Err(ProgramError::Gpu(
         "the error scope did not resolve".to_owned(),
     ))
+}
+
+/// The named error for what an error scope caught.
+fn program_error(error: &wgpu::Error) -> ProgramError {
+    match error {
+        wgpu::Error::OutOfMemory { .. } => ProgramError::OutOfDeviceMemory(error.to_string()),
+        _ => ProgramError::Gpu(error.to_string()),
+    }
 }
 
 fn poll_device(device: &wgpu::Device) -> Result<(), ProgramError> {
@@ -444,3 +471,33 @@ fn poll_device(device: &wgpu::Device) -> Result<(), ProgramError> {
 
 /// Times a pending error scope is polled, with the device polled between.
 const PENDING_POLLS: usize = 4;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_allocation_the_device_refuses_is_out_of_memory_and_any_other_error_is_the_gpu_rejecting()
+    {
+        let oom = wgpu::Error::OutOfMemory {
+            source: "vkAllocateMemory failed".into(),
+        };
+        assert!(matches!(
+            program_error(&oom),
+            ProgramError::OutOfDeviceMemory(_)
+        ));
+        let invalid = wgpu::Error::Validation {
+            source: "invalid".into(),
+            description: "Texture is invalid".to_owned(),
+        };
+        assert_eq!(
+            program_error(&invalid),
+            ProgramError::Gpu("Texture is invalid".to_owned())
+        );
+        let internal = wgpu::Error::Internal {
+            source: "driver".into(),
+            description: "internal".to_owned(),
+        };
+        assert!(matches!(program_error(&internal), ProgramError::Gpu(_)));
+    }
+}

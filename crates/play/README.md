@@ -504,13 +504,16 @@ The records the adapter generated are in `Report::built` and counted in the cens
 The program runtime holds all GPU storage the host makes (stored textures and meshes, render textures, constants and the staging of pixel reads) under one budget.
 The budget is a total, not a buffer size: it is not tied to the device's `max_buffer_size`, and the runtime reserves its arena in buffers the device can hold (`ProgramRuntime::arena_allocations_within`). wgpu 30 reports no memory size for an adapter, so `storage_budget::choose` picks it with one rule on every adapter, from the two sizes the platform does publish (a size that is not known counts as none):
 
-- the adapter's device-local memory, which `AdapterMemory::probe` reads where the platform publishes it (Linux amdgpu through sysfs): dedicated VRAM, or an integrated GPU's carve-out;
+- the adapter's device-local memory, which `AdapterMemory::probe` reads where the platform publishes it (Linux amdgpu through sysfs, and NVIDIA through `nvidia-smi`'s `memory.total` when it is installed): dedicated VRAM, or an integrated GPU's carve-out;
 - a quarter of the host's `MemAvailable`, which is what a software adapter such as lavapipe and an integrated GPU, whose textures live in host memory, can use.
 
-The budget is the larger of the two and no less than 512 MiB.
+The budget is the larger of the two and no less than 512 MiB, except on a discrete GPU, which never takes the host's share (below).
 An adapter that publishes no size on a host that publishes none (Metal and Direct3D today, which have no reader yet) gets 512 MiB: the same rule with both sizes unknown.
 `play` has no option for the budget: a run that left one out drew a different frame of the same game than a run that gave it, and the frame looked valid either way.
-A discrete GPU on a host with much more memory than VRAM gets the quarter of the host's, which is more than its VRAM; the driver then places the excess in system memory.
+A discrete GPU gets its device-local memory when the probe knows it, whatever the host has: a 5 GiB Quadro P2000 on a host with 28 GiB free used to get 7 GiB, ran out of device memory and killed the process.
+A discrete GPU whose size no probe can read (an NVIDIA card without `nvidia-smi`, or a driver that publishes nothing) gets 512 MiB and the `[gpu] adapter` line says the size is unknown.
+The budget counts what the runtime reserves, and the adapter can hold less (the viewer and the driver use memory too).
+When the device itself refuses an allocation, the runtime reports `ProgramError::OutOfDeviceMemory` (a validation failure stays `ProgramError::Gpu`), holds nothing for it and returns the reservation, so the frame is refused by name like an over-budget allocation instead of the process failing.
 
 The `[gpu] adapter` report line names the budget and which rule chose it.
 When an allocation would not fit, the host gives back what the snapshot being mapped does not name, least recently named first: stored meshes, stored textures and render textures.

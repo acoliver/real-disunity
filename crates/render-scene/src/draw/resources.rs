@@ -1,5 +1,6 @@
 use worldrunner_render_gpu::census::ResourceClass;
 use worldrunner_render_gpu::census::Tracked;
+use worldrunner_render_gpu::configuration::AllocationScope;
 use worldrunner_render_program::runtime::ImportTable;
 
 use crate::object::prepared::LentMaterial;
@@ -66,7 +67,7 @@ pub(super) fn upload_textures(
     let mut views = Vec::new();
     for texture in prepared {
         let prepared = texture.as_prepared();
-        let mut uploaded = upload_texture(device, authority, &prepared)?;
+        let mut uploaded = upload_scene_texture(device, authority, &prepared)?;
         if let Some(request) = prepared
             .cube()
             .and_then(worldrunner_render_plan::SceneSpecularCube::preparation)
@@ -81,6 +82,26 @@ pub(super) fn upload_textures(
         );
     }
     Ok((textures, views))
+}
+
+/// Uploads one scene texture, reporting a device that cannot create it as a typed error. The
+/// scope covers the creation, which is where a device out of memory fails; the writes of the
+/// texels go through the submission authority.
+fn upload_scene_texture(
+    device: &Device,
+    authority: &worldrunner_render_gpu::submission::SubmissionAuthority,
+    prepared: &crate::texture::PreparedTexture<'_>,
+) -> Result<Texture, DrawError> {
+    let scope = AllocationScope::new(device);
+    let created = upload_texture(device, authority, prepared);
+    scope
+        .finish()
+        .map_err(|error| DrawError::DeviceAllocation {
+            label: "scene material texture",
+            bytes: prepared.payload_bytes(),
+            reason: error.to_string(),
+        })?;
+    Ok(created?)
 }
 
 /// What every material's imports share, as opposed to its own maps.

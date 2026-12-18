@@ -234,6 +234,38 @@ fn a_mesh_the_budget_refused_uploads_when_room_appears_though_the_engine_has_no_
 }
 
 #[test]
+fn a_mesh_given_back_and_named_again_is_counted_as_uploaded_again() {
+    let (base, mesh) = sizes();
+    let mut room = Room::new(base + mesh + mesh / 2);
+    let engine = Engine::default();
+    engine.store(MESH, padded(1));
+    engine.store(OTHER, padded(1));
+    let mut scene = Scene::new();
+
+    let first = room.adapt_against(&engine, &scene.drawing(&[MESH]));
+    assert_eq!(first.reclaimed.reuploaded_meshes, 0, "a fresh identity");
+    let second = room.adapt_against(&engine, &scene.drawing(&[OTHER]));
+    assert_eq!(second.reclaimed.meshes, 1);
+    assert_eq!(
+        second.reclaimed.reuploaded_meshes, 0,
+        "OTHER was never held"
+    );
+
+    let third = room.adapt_against(&engine, &scene.drawing(&[MESH]));
+    assert_eq!(third.reclaimed.meshes, 1);
+    assert_eq!(
+        (
+            third.reclaimed.reuploaded_meshes,
+            third.reclaimed.reuploaded_textures,
+            third.reclaimed.reuploaded_bytes
+        ),
+        (1, 0, mesh)
+    );
+    let fourth = room.adapt_against(&engine, &scene.drawing(&[MESH]));
+    assert_eq!(fourth.reclaimed.reuploaded_meshes, 0);
+}
+
+#[test]
 fn a_refused_mesh_is_read_again_in_full_and_a_malformed_one_is_not_read_again() {
     let (base, mesh) = sizes();
     let mut room = Room::new(base + mesh + mesh / 2);

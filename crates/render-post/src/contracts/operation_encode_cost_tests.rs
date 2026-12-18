@@ -195,6 +195,9 @@ fn taking_the_encode_stats_returns_what_admissions_and_an_encode_counted_and_the
             draws_validated: 4,
             draws_recorded: 2,
             passes_begun: 1,
+            // Each full check says why: the first admission is fresh, the second unremembered.
+            draw_ops_fresh: 1,
+            draw_ops_unremembered: 1,
             ..EncodeStats::default()
         }
     );

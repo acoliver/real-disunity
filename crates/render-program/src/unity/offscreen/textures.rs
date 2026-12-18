@@ -1,6 +1,7 @@
 //! The textures offscreen work names: uploaded sources and render textures the state creates.
 
-use std::collections::{BTreeSet, HashMap};
+use rustc_hash::FxHashMap;
+use std::collections::BTreeSet;
 
 use worldrunner_render_gpu::configuration::AllocationSet;
 
@@ -70,7 +71,7 @@ impl TextureInfo {
 /// storage is released as soon as the runtime is not recording.
 #[derive(Default)]
 pub(super) struct TextureTable {
-    textures: HashMap<TextureId, TextureInfo>,
+    textures: FxHashMap<TextureId, TextureInfo>,
     retired: Vec<TextureHandle>,
     /// The render textures a kernel binds as storage images. A texture stays in the set, so it is
     /// made again for storage only once.

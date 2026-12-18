@@ -6,8 +6,9 @@
 //! earlier and of a new one, since wgpu fills new textures with zeros. Each write takes the next
 //! version of the texture it writes.
 
+use rustc_hash::FxHashMap;
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use worldrunner_render_gpu::submission::FrameLease;
@@ -69,16 +70,16 @@ impl WrittenState {
 pub(super) struct Tracker {
     pub(super) registry: ResourceRegistry,
     lease: FrameLease,
-    textures: HashMap<TextureId, Imported>,
-    primaries: HashMap<TextureId, wgpu::Texture>,
-    allocations: HashMap<wgpu::Texture, AllocationKey>,
-    generations: HashMap<AllocationKey, u64>,
-    texture_indices: HashMap<AllocationKey, TextureAllocation>,
-    buffer_versions: HashMap<AllocationKey, u32>,
+    textures: FxHashMap<TextureId, Imported>,
+    primaries: FxHashMap<TextureId, wgpu::Texture>,
+    allocations: FxHashMap<wgpu::Texture, AllocationKey>,
+    generations: FxHashMap<AllocationKey, u64>,
+    texture_indices: FxHashMap<AllocationKey, TextureAllocation>,
+    buffer_versions: FxHashMap<AllocationKey, u32>,
     cells: BTreeMap<(AllocationKey, u32, u32), u32>,
     counters: BTreeMap<AllocationKey, u32>,
-    buffers: HashMap<wgpu::Buffer, AllocationKey>,
-    buffer_views: RefCell<HashMap<BufferViewKey, BufferView>>,
+    buffers: FxHashMap<wgpu::Buffer, AllocationKey>,
+    buffer_views: RefCell<FxHashMap<BufferViewKey, BufferView>>,
     views: ViewCache,
     registered_views: Cell<u64>,
 }
@@ -92,16 +93,16 @@ impl Tracker {
         Self {
             registry: ResourceRegistry::reusing_import_keys(keys),
             lease,
-            textures: HashMap::new(),
-            primaries: HashMap::new(),
-            allocations: HashMap::new(),
-            generations: HashMap::new(),
-            texture_indices: HashMap::new(),
-            buffer_versions: HashMap::new(),
+            textures: FxHashMap::default(),
+            primaries: FxHashMap::default(),
+            allocations: FxHashMap::default(),
+            generations: FxHashMap::default(),
+            texture_indices: FxHashMap::default(),
+            buffer_versions: FxHashMap::default(),
             cells: BTreeMap::new(),
             counters: BTreeMap::new(),
-            buffers: HashMap::new(),
-            buffer_views: RefCell::new(HashMap::new()),
+            buffers: FxHashMap::default(),
+            buffer_views: RefCell::new(FxHashMap::default()),
             views: ViewCache::default(),
             registered_views: Cell::new(0),
         }

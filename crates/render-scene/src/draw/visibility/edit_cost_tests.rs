@@ -60,7 +60,7 @@ fn move_one(instances: &mut Instances, to: i64) -> usize {
     let edits: Vec<u64> = instances
         .batches
         .values()
-        .map(|batch| batch.edits())
+        .map(crate::instances::batch::InstanceBatch::edits)
         .collect();
     let handle = instances.handles().next().unwrap();
     let (object, _) = instances.get(handle).unwrap();

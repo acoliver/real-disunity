@@ -561,7 +561,7 @@ fn tinted(frame: &mut OffscreenFrame, level: Level, x: f32) {
             list.values = Arc::new(layer(&[("_Tint", tint)]));
         }),
         Level::Item => edit_last(&mut records, |list| {
-            list.draws[0].per_draw = std::sync::Arc::new(layer(&[("_Tint", tint)]).into());
+            list.draws[0].per_draw = std::sync::Arc::new(layer(&[("_Tint", tint)]));
         }),
         _ => {}
     }

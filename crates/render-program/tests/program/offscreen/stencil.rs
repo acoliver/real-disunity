@@ -138,8 +138,8 @@ fn frame(items: &[(Item, u32)], cameras: &[Camera], depth_bits: u8) -> Offscreen
                 mesh: QUAD,
                 materials: vec![MaterialId(id)].into(),
                 layer: *layer_index,
-                block: Default::default(),
-                slot_blocks: Default::default(),
+                block: std::sync::Arc::default(),
+                slot_blocks: std::sync::Arc::default(),
                 per_draw: std::sync::Arc::new(layer(&[("_Place", [width, 1.0, centre, 0.0])])),
             },
         );

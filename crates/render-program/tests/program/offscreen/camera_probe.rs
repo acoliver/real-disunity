@@ -83,8 +83,8 @@ fn frame_of(rig: &mut Rig, depth_bits: u8, synthetic: SyntheticShader) -> Offscr
                 mesh: QUAD,
                 materials: vec![MaterialId(1)].into(),
                 layer: 1,
-                block: Default::default(),
-                slot_blocks: Default::default(),
+                block: std::sync::Arc::default(),
+                slot_blocks: std::sync::Arc::default(),
                 per_draw: std::sync::Arc::new(per_draw),
             },
         )

@@ -47,6 +47,8 @@ mod light_tests;
 mod material_tests;
 mod materials;
 mod reuse;
+#[cfg(test)]
+mod slot_reuse_tests;
 pub(super) use finish::texture_spec;
 mod skip;
 mod storage;

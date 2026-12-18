@@ -173,6 +173,7 @@ impl<'a> Mapper<'a> {
             materials: &view.materials,
             queue: view.render_queue,
         };
+        self.report.slot_checks += 1;
         if !self.slots_match(slots, &known.parts.materials) {
             return Err(Remap::Slots);
         }

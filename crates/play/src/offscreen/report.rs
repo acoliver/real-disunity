@@ -41,6 +41,12 @@ pub struct Report {
     pub(crate) material_rebuilds: usize,
     /// The renderer slot lists mapped from scratch, not taken from the drain's cache.
     pub(crate) renderer_mappings: usize,
+    /// The reused renderers whose slot lists were checked slot by slot against the materials they
+    /// map to.
+    pub(crate) slot_checks: usize,
+    /// The reused renderers that kept their slot lists because the materials and the available
+    /// shaders are those of the update before.
+    pub(crate) slots_kept: usize,
     /// The renderers of the frame mapped from their views, not reused from the update before.
     /// The `remap_*` counts below split it by why; they sum to it.
     pub(crate) renderer_remaps: usize,

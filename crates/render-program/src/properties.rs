@@ -118,13 +118,23 @@ impl NameFilter {
 static NEXT_STAMP: AtomicU64 = AtomicU64::new(1);
 
 /// Named property values, such as a material's or the globals'.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct PropertySet {
     values: BTreeMap<Cow<'static, str>, PropertyValue>,
     filter: NameFilter,
     /// 0 for an empty set, otherwise a number no other content shares: set on every change and
     /// kept by a clone, which holds the same values.
     stamp: u64,
+}
+
+/// Prints the values only: the name filter follows from them and the stamp is identity, so two
+/// sets with the same values print the same.
+impl std::fmt::Debug for PropertySet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PropertySet")
+            .field("values", &self.values)
+            .finish_non_exhaustive()
+    }
 }
 
 impl PartialEq for PropertySet {
@@ -312,6 +322,17 @@ mod tests {
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(sorted.len(), seen.len(), "no stamp repeats: {seen:?}");
+    }
+
+    #[test]
+    fn sets_with_the_same_values_print_the_same() {
+        // Structural comparisons of adapted frames print them; the stamp is identity, not content.
+        let mut first = PropertySet::new();
+        let mut second = PropertySet::new();
+        first.set("_A", value(1));
+        second.set("_A", value(1));
+        assert_ne!(first.stamp(), second.stamp());
+        assert_eq!(format!("{first:#?}"), format!("{second:#?}"));
     }
 
     #[test]

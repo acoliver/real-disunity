@@ -44,6 +44,7 @@ mod block;
 mod buffers;
 mod declared;
 mod dots;
+mod indirect;
 mod persistent;
 mod raster;
 mod screen;

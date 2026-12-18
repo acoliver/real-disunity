@@ -312,7 +312,7 @@ impl Mapper<'_> {
                 block.as_deref(),
                 *instances,
             ),
-            OffscreenWork::DrawMeshIndirect { .. } => Err(Skip::BufferUnavailable),
+            OffscreenWork::DrawMeshIndirect { .. } => self.draw_mesh_indirect_work(work),
             OffscreenWork::DrawMeshBatch {
                 mesh,
                 material,

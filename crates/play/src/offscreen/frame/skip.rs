@@ -48,6 +48,8 @@ pub enum Skip {
     BufferUnavailable,
     /// A batch draw whose pass tags name no pass of the material's shader.
     NoTaggedPass,
+    /// A draw whose instance count a buffer holds, on a device that cannot draw with one.
+    IndirectUnsupported,
 }
 
 /// Why a renderer was left out of the frame.

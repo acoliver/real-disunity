@@ -25,8 +25,6 @@
 //! each submission of its own, so the draws one part planned are dropped before the next is
 //! planned.
 
-use std::time::Instant;
-
 use worldrunner_render_program::error::ProgramError;
 use worldrunner_render_program::offscreen::ExportWriter;
 use worldrunner_render_program::runtime::{ProgramArena, ProgramRuntime, TextureHandle};
@@ -35,9 +33,9 @@ use worldrunner_render_program::unity::offscreen::{
 };
 use worldrunner_world_simulation::graphics::ComputeBufferId;
 
-use super::adapter::{
-    AdaptInputs, BuiltOperations, Gpu, OffscreenAdapter, Settling, build, build_terminal,
-};
+#[cfg(test)]
+use super::adapter::build;
+use super::adapter::{AdaptInputs, BuiltOperations, Gpu, OffscreenAdapter, Settling};
 use super::assets::Assets;
 use super::compute::{ComputeAdapter, DispatchTrace, Prepared};
 use super::frame::Adapted;
@@ -50,12 +48,15 @@ use super::probe::{BeforeDispatch, Probe};
 use super::screen::ScreenImage;
 use super::screen::writes_screen;
 use super::sink::BufferSink;
-use super::taps;
 use super::trace::WorkTrace;
 use super::{AuthoredProducerRequest, FrameWork};
 
 #[cfg(test)]
 mod budget_submission;
+mod build_steps;
+use build_steps::AdaptStep;
+#[cfg(test)]
+pub(crate) use build_steps::PendingBuild;
 mod parts;
 mod screen_view;
 mod submission;
@@ -491,90 +492,10 @@ impl OffscreenHost {
         settling: Settling,
         goal: FrameGoal<'_>,
     ) -> Result<FrameBuild, Refusal> {
-        let (reads, producer) = match goal {
-            FrameGoal::Ordinary(reads) => (reads, None),
-            FrameGoal::Terminal(request) => (&[][..], request),
-        };
-        let live_before = self.runtime.live_bytes();
-        let started = Instant::now();
-        self.frame_writes_screen = false;
-        let uploaded = {
-            let _span = crate::update_timing::Profile::span("material_uploads");
-            self.game_buffers
-                .upload_material_buffers(&mut self.runtime, work.snapshot)
-        };
-        let mut gpu = Gpu {
-            state: &mut self.state,
-            runtime: &mut self.runtime,
-        };
-        let mut adapted = self.adapter.adapt_frame(
-            work,
-            assets,
-            &mut gpu,
-            AdaptInputs {
-                probe: false,
-                buffers: &uploaded.handles,
-                settling,
-                producer,
-            },
-        );
-        adapted
-            .report
-            .count_many("materialbuffer:BufferUpload", uploaded.refused);
-        adapted.report.phases.adapt = started.elapsed();
-        if let Some(error) = adapted.ui_error.take() {
-            let error = OffscreenError::Refused(error);
-            self.note(
-                "frame",
-                live_before,
-                &adapted.report,
-                Some(error.to_string()),
-            );
-            self.adapter.recycle_frame(adapted);
-            return Err(error.into());
+        match self.adapt_for_build(work, assets, settling, goal)? {
+            AdaptStep::Done(built) => Ok(*built),
+            AdaptStep::Build(pending) => self.build_pending(pending),
         }
-        taps::arrange(&mut adapted, reads);
-        if adapted.frame.records.is_empty() {
-            if let Some(context) = &adapted.report.raster_origin {
-                super::raster_origin::report_unavailable(
-                    context.frame,
-                    "the selected frame has no admitted packet",
-                );
-            }
-            self.note("frame", live_before, &adapted.report, None);
-            return Ok(FrameBuild {
-                built: None,
-                report: self.adapter.recycle_frame(adapted),
-                raster_candidates: Vec::new(),
-            });
-        }
-        let reclaimed =
-            self.adapter
-                .make_room(&mut self.state, &mut self.runtime, &adapted.frame, settling);
-        adapted.report.reclaimed.add(reclaimed);
-        let selection = producer.and(adapted.authored_producer);
-        let built = match goal {
-            FrameGoal::Terminal(_) => build_terminal(
-                &mut self.state,
-                &mut self.runtime,
-                &self.arena,
-                &mut adapted,
-                selection,
-            ),
-            FrameGoal::Ordinary(_) => build(
-                &mut self.state,
-                &mut self.runtime,
-                &self.arena,
-                &mut adapted,
-            )
-            .map(|operations| BuiltOperations {
-                operations,
-                diagnostic: None,
-            })
-            .map_err(Refusal::from),
-        };
-        let raster_candidates = self.selected_raster_candidates(&adapted, &built);
-        self.finish_built_frame(live_before, adapted, built, raster_candidates)
     }
 
     /// Collects the render textures a selected frame's records write to, for the origin report

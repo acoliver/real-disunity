@@ -81,7 +81,7 @@ fn replayed_lists_of_steady_frames_hit_the_admit_memo() {
 }
 
 #[test]
-fn replayed_lists_beside_a_moving_list_hit_the_admit_memo() {
+fn replayed_lists_beside_a_moving_renderer_hit_the_admit_memo() {
     use worldrunner_render_program::ids::RendererId;
     use worldrunner_render_program::properties::PropertyValue;
     let mut rig = noop();
@@ -114,6 +114,20 @@ fn replayed_lists_beside_a_moving_list_hit_the_admit_memo() {
             "moving frame {index}: {stats:?}\n  first differing field per list: {differing:?}"
         );
     }
+    // A renderer's per-draw value travels in the constants upload, so the draw lists stay the
+    // same and all three are reused while the upload alone is validated and carries the move.
+    let others = |operations: &[TypedOperation]| {
+        operations
+            .iter()
+            .filter(|op| !matches!(op.work, TypedWork::Draws { .. }))
+            .map(|op| format!("{op:#?}"))
+            .collect::<Vec<_>>()
+    };
+    assert_ne!(others(&frames[4].1), others(&frames[5].1));
     let steady = frames[5].0;
-    assert_eq!(steady.operations_reused, 2, "{steady:?}");
+    assert_eq!(
+        (steady.operations_reused, steady.operations_validated),
+        (3, 1),
+        "{steady:?}"
+    );
 }

@@ -87,8 +87,8 @@ fn replayed_lists_beside_a_moving_renderer_hit_the_admit_memo() {
     let mut rig = noop();
     let mut frame = lists_frame(&mut rig);
     let mut frames = Vec::new();
-    for step in 0..6 {
-        let x = 0.25 + 0.125 * step as f32;
+    for step in 0..6_u8 {
+        let x = 0.25 + 0.125 * f32::from(step);
         frame
             .renderers
             .get_mut(&RendererId(3))

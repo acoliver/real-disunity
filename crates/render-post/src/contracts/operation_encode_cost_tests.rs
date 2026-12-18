@@ -161,6 +161,110 @@ fn a_recorded_bundle_is_not_replayed_for_draws_that_changed() {
     assert_eq!(stats.draws_recorded, 2);
 }
 
+/// `operation` with one more plain draw. It shares the recording, as an operation does when its
+/// draws change.
+fn with_extra_draw(rig: &Rig, vertex: &BufferView, operation: &TypedOperation) -> TypedOperation {
+    let mut changed = operation.clone();
+    let TypedWork::Draws { draws, .. } = &mut changed.work else {
+        unreachable!();
+    };
+    draws.push(plain(rig, vertex));
+    changed
+}
+
+/// An encode that records `draws_recorded` draws one by one.
+fn recorded_one_by_one(draws_recorded: usize) -> EncodeStats {
+    EncodeStats {
+        draws_recorded,
+        passes_begun: 1,
+        ..EncodeStats::default()
+    }
+}
+
+/// An encode that executes one bundle, built now when `bundles_built` is 1, and records no draw.
+fn replayed(bundles_built: usize) -> EncodeStats {
+    EncodeStats {
+        bundles_built,
+        bundles_executed: 1,
+        passes_begun: 1,
+        ..EncodeStats::default()
+    }
+}
+
+fn two_draws(rig: &Rig, vertex: &BufferView) -> TypedOperation {
+    list(rig, vertex, vec![plain(rig, vertex), plain(rig, vertex)])
+}
+
+#[test]
+fn a_list_whose_draws_changed_is_bundled_again_once_they_hold_steady_for_two_encodes() {
+    let (rig, vertex) = noop_rig();
+    let a = two_draws(&rig, &vertex);
+    let b = with_extra_draw(&rig, &vertex, &a);
+    assert_eq!(encode(&rig, &a), recorded_one_by_one(2));
+    assert_eq!(encode(&rig, &a), replayed(1));
+
+    assert_eq!(
+        encode(&rig, &b),
+        recorded_one_by_one(3),
+        "the first encode of changed draws records them one by one"
+    );
+    assert_eq!(
+        encode(&rig, &b),
+        replayed(1),
+        "the second identical encode builds the new bundle and records no draw"
+    );
+    assert_eq!(
+        encode(&rig, &b),
+        replayed(0),
+        "later encodes reuse the new bundle"
+    );
+}
+
+#[test]
+fn a_list_that_flickers_between_two_sets_of_draws_builds_no_further_bundle() {
+    let (rig, vertex) = noop_rig();
+    let a = two_draws(&rig, &vertex);
+    let b = with_extra_draw(&rig, &vertex, &a);
+    encode(&rig, &a);
+    assert_eq!(encode(&rig, &a), replayed(1));
+
+    let mut total = EncodeStats::default();
+    for operation in [&b, &a, &b, &a, &b, &a] {
+        let stats = encode(&rig, operation);
+        total.bundles_built += stats.bundles_built;
+        total.bundles_executed += stats.bundles_executed;
+        total.draws_recorded += stats.draws_recorded;
+    }
+    assert_eq!(
+        total,
+        EncodeStats {
+            bundles_executed: 3,
+            draws_recorded: 9,
+            ..EncodeStats::default()
+        },
+        "each b is recorded one by one; each a replays the bundle that is still held"
+    );
+}
+
+#[test]
+fn a_list_that_changes_back_is_bundled_again_for_its_second_identical_encode() {
+    let (rig, vertex) = noop_rig();
+    let a = two_draws(&rig, &vertex);
+    let b = with_extra_draw(&rig, &vertex, &a);
+    encode(&rig, &a);
+    encode(&rig, &a);
+    encode(&rig, &b);
+    assert_eq!(encode(&rig, &b), replayed(1));
+
+    assert_eq!(
+        encode(&rig, &a),
+        recorded_one_by_one(2),
+        "the older recording was replaced, so a is a change again"
+    );
+    assert_eq!(encode(&rig, &a), replayed(1));
+    assert_eq!(encode(&rig, &a), replayed(0));
+}
+
 #[test]
 fn taking_the_encode_stats_returns_what_admissions_and_an_encode_counted_and_then_zero() {
     let (rig, vertex) = noop_rig();

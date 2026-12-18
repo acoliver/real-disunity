@@ -26,6 +26,15 @@ COUNTERS = ("drains", "lists_replayed", "lists_built", "draws_replayed", "draws_
             "mesh_list_plan_calls")
 ENCODE_COUNTERS = ("operations_validated", "operations_reused", "draws_validated",
                    "draws_recorded", "bundles_built", "bundles_executed", "passes_begun")
+BUILD_COUNTS = ("lists_replayed", "lists_built")
+REPLAY_FIELDS = tuple(f"replay_{name}" for name in (
+    "eligible", "disabled", "missing_none", "missing_ordinary", "missing_sync", "effects",
+    "stamp_list", "stamp_globals", "stamp_state_names", "stamp_record", "stamp_draws",
+    "stamp_world"))
+BUILD_FIELDS = BUILD_COUNTS + REPLAY_FIELDS
+BUILD_KEYS = BUILD_FIELDS + ("replay_sync",)
+BUILD_START = "offscreen_offer_targets"
+BUILD_KINDS = {"0": "ordinary", "1": "synchronous", None: "unclassified"}
 HOST_STAGES = ("scheduler", "dispatch", "check", "resume", "render_frame")
 HOST_FIELDS = HOST_STAGES + ("total_inclusive", "remainder")
 UPDATE = re.compile(r"\[upd\] F(\d+) (.*)")
@@ -39,6 +48,30 @@ def stats(values):
     return {"samples": len(ordered), "sum": math.fsum(ordered),
             "median": median(ordered) if ordered else None,
             "p90": ordered[-1 - len(ordered) // 10] if ordered else None}
+
+
+def build_value(key, value):
+    if key == "replay_sync":
+        if value not in ("0", "1"):
+            raise ValueError(f"invalid {key}")
+        return value
+    count = int(value)
+    if count < 0:
+        raise ValueError(f"negative {key}")
+    return count
+
+
+def build_groups(line):
+    """Split one update row into the build detail groups Play writes, one per offer."""
+    groups = []
+    current = None
+    for token in line.split():
+        key, _, value = token.partition("=")
+        if key == BUILD_START or (key in BUILD_KEYS and (current is None or key in current)):
+            groups.append(current := {})
+        if key in BUILD_KEYS:
+            current[key] = build_value(key, value)
+    return groups
 
 
 def fields(line, frame=None):
@@ -77,6 +110,7 @@ def fields(line, frame=None):
     for key in PHASES + ("total", "dropped"):
         if key not in values:
             raise ValueError(f"missing {key}")
+    values["build_groups"] = build_groups(line)
     if offers and not values["dropped"]:
         add_unattributed_list_plan(values, frame, offers, prefix)
     return values
@@ -146,6 +180,27 @@ def add_unattributed_list_plan(row, frame, offers, prefix):
         row["unattributed_list_plan"] = residual_ns / 1_000_000
 
 
+def bucket(groups):
+    """Sum each build field over the builds that report it; None when none of them do."""
+    result = {"builds": len(groups),
+              "without_replay_detail": sum(
+                  any(key not in group for key in REPLAY_FIELDS) for group in groups)}
+    for key in BUILD_FIELDS:
+        present = [group[key] for group in groups if key in group]
+        result[key] = sum(present) if present else None
+    return result
+
+
+def build_split(rows):
+    """Ordinary, synchronous and unflagged builds, with a total over all of them."""
+    groups = [group for row in rows for group in row["build_groups"]]
+    split = {name: bucket([group for group in groups
+                           if BUILD_KINDS[group.get("replay_sync")] == name])
+             for name in BUILD_KINDS.values()}
+    split["total"] = bucket(groups)
+    return split
+
+
 def summarize(lines, first, last):
     if first < 0 or last < first:
         raise ValueError("expected 0 <= first <= last")
@@ -174,6 +229,7 @@ def summarize(lines, first, last):
         "encode_counters": group(kept.values(), ENCODE_COUNTERS),
         "host_ms": group(kept_host, HOST_FIELDS),
         "host_incomplete_frames": sorted(incomplete_host),
+        "builds": build_split(kept.values()),
         "counters": {key: sum(row.get(key, 0) for row in kept.values())
                      for key in COUNTERS if any(key in row for row in kept.values())},
     }

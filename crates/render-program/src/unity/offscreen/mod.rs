@@ -30,6 +30,7 @@ pub mod frame;
 mod frame_draws;
 mod keywords;
 mod list_effects;
+mod list_globals;
 mod list_replay;
 mod list_stamp;
 mod list_steps;
@@ -62,7 +63,8 @@ mod tracker;
 mod vertices;
 mod views;
 
-use std::collections::{BTreeSet, HashMap};
+use rustc_hash::FxHashMap;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use worldrunner_render_post::StageId;
@@ -123,8 +125,8 @@ pub use views::ViewCounts;
 
 /// What offscreen work keeps between frames: shaders, meshes, textures, programs and pipelines.
 pub struct OffscreenState {
-    shaders: HashMap<ShaderId, ProgramShader>,
-    programs: HashMap<(ShaderId, usize, u32), Arc<ProgramEntry>>,
+    shaders: FxHashMap<ShaderId, ProgramShader>,
+    programs: FxHashMap<(ShaderId, usize, u32), Arc<ProgramEntry>>,
     textures: TextureTable,
     meshes: MeshTable,
     /// The constants inputs a mesh has no channel for read, made when the first frame is built.
@@ -132,7 +134,7 @@ pub struct OffscreenState {
     samplers: SamplerCache,
     /// The built-in program of a blit between textures of other sizes or formats.
     resample: Option<GraphicsProgram>,
-    pipelines: HashMap<PipelineCacheKey, CachedPipeline>,
+    pipelines: FxHashMap<PipelineCacheKey, CachedPipeline>,
     /// The pipeline keys held across frames, so a warm draw with unchanged inputs finds its key
     /// by verified equality instead of hashing its descriptors again.
     pipeline_fingerprints: PipelineFingerprints,
@@ -172,14 +174,14 @@ impl OffscreenState {
     #[must_use]
     pub fn new(runtime: &ProgramRuntime) -> Self {
         Self {
-            shaders: HashMap::new(),
-            programs: HashMap::new(),
+            shaders: FxHashMap::default(),
+            programs: FxHashMap::default(),
             textures: TextureTable::default(),
             meshes: MeshTable::default(),
             defaults: None,
             samplers: SamplerCache::new(runtime.device()),
             resample: None,
-            pipelines: HashMap::new(),
+            pipelines: FxHashMap::default(),
             pipeline_fingerprints: PipelineFingerprints::default(),
             finish_cache: FinishCache::default(),
             operation_storage: crate::offscreen::OperationStorage::default(),
@@ -218,6 +220,7 @@ impl OffscreenState {
         shader.visit_state_properties(|name| self.selection_inputs.observe_state_name(name));
         self.shaders.insert(id, shader);
         self.programs.retain(|(shader, _, _), _| *shader != id);
+        self.lists.invalidate_shader(id);
     }
 
     /// Uploads a source texture, replacing the one of that id.
@@ -421,7 +424,7 @@ impl OffscreenState {
             shares: &mut storage.shares,
             probing: false,
             constant_fragment: false,
-            geometry_cache: HashMap::new(),
+            geometry_cache: FxHashMap::default(),
             list_book: Some(&self.lists),
             lists: &mut storage.lists,
             journal: list_effects::Journal::default(),

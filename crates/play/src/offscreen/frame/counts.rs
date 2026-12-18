@@ -1,6 +1,6 @@
 //! Optional counts of the shader/mesh combinations named by the adapted records.
 
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use worldrunner_render_program::ids::{MaterialId, MeshId, ShaderId};
 use worldrunner_render_program::unity::offscreen::frame::{OffscreenFrame, Record};
@@ -35,10 +35,10 @@ impl<'a> From<&'a PassSelector> for Pass<'a> {
 
 struct Counts<'a> {
     frame: &'a OffscreenFrame,
-    originals: HashMap<MaterialId, MaterialId>,
-    materials: HashSet<MaterialId>,
-    meshes: HashSet<MeshId>,
-    keys: HashSet<Key<'a>>,
+    originals: FxHashMap<MaterialId, MaterialId>,
+    materials: FxHashSet<MaterialId>,
+    meshes: FxHashSet<MeshId>,
+    keys: FxHashSet<Key<'a>>,
 }
 
 impl<'a> Counts<'a> {
@@ -113,9 +113,9 @@ impl Mapper<'_> {
                 .iter()
                 .map(|(&(id, _), &named)| (named, ids::material(id)))
                 .collect(),
-            materials: HashSet::new(),
-            meshes: HashSet::new(),
-            keys: HashSet::new(),
+            materials: FxHashSet::default(),
+            meshes: FxHashSet::default(),
+            keys: FxHashSet::default(),
         };
         for record in &self.frame.records {
             counts.record(record);

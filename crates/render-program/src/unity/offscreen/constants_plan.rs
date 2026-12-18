@@ -1,7 +1,7 @@
 //! Where a frame's constant blocks go: into buffers that each fit the device, with blocks of equal
 //! bytes sharing one slice.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::sync::Arc;
 
 use super::build_metrics::BuildMetrics;
@@ -10,7 +10,7 @@ use super::error::OffscreenError;
 mod segment;
 
 pub(super) use segment::Segment;
-use segment::{BlockEvent, BlockKind};
+use segment::{BlockEvent, BlockKind, SegmentLog};
 
 /// The sizes a frame's constants must stay within.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +53,7 @@ struct LivePlacement {
 pub(super) struct ConstantsMark {
     journal: usize,
     log: usize,
+    total: u64,
 }
 
 struct IdentityMemo {
@@ -71,15 +72,15 @@ pub(super) struct ConstantsPlan {
     alignment: usize,
     limits: ConstantsLimits,
     total: u64,
-    shared: HashMap<blake3::Hash, LivePlacement>,
-    identities: HashMap<usize, IdentityMemo>,
+    shared: FxHashMap<blake3::Hash, LivePlacement>,
+    identities: FxHashMap<usize, IdentityMemo>,
     next_serial: u64,
     journal: Vec<Placed>,
     /// The blocks pushed and the ones that took an earlier slice, draws left out later included.
     blocks: usize,
     shared_blocks: usize,
     /// The blocks pushed while a segment is being noted.
-    log: Option<Vec<BlockEvent>>,
+    log: Option<SegmentLog>,
 }
 
 impl ConstantsPlan {
@@ -89,8 +90,8 @@ impl ConstantsPlan {
             alignment: (alignment as usize).max(1),
             limits,
             total: 0,
-            shared: HashMap::new(),
-            identities: HashMap::new(),
+            shared: FxHashMap::default(),
+            identities: FxHashMap::default(),
             next_serial: 0,
             journal: Vec::new(),
             blocks: 0,
@@ -124,7 +125,8 @@ impl ConstantsPlan {
     pub(super) fn mark(&self) -> ConstantsMark {
         ConstantsMark {
             journal: self.journal.len(),
-            log: self.log.as_ref().map_or(0, Vec::len),
+            log: self.log.as_ref().map_or(0, |log| log.events.len()),
+            total: self.total,
         }
     }
 
@@ -132,8 +134,12 @@ impl ConstantsPlan {
     /// A block that shared an earlier slice put nothing in, so only the bytes it added go.
     pub(super) fn rollback(&mut self, mark: ConstantsMark) {
         if let Some(log) = &mut self.log {
-            log.truncate(mark.log);
+            log.record_rollback(mark.log);
         }
+        self.rewind(mark);
+    }
+
+    fn rewind(&mut self, mark: ConstantsMark) {
         while self.journal.len() > mark.journal {
             let Some(placed) = self.journal.pop() else {
                 break;
@@ -147,7 +153,7 @@ impl ConstantsPlan {
                 self.shared.remove(&hash);
             }
         }
-        self.total = self.chunks.iter().map(|chunk| chunk.len() as u64).sum();
+        self.total = mark.total;
     }
 
     /// Places `slice` and says where.
@@ -218,14 +224,14 @@ impl ConstantsPlan {
         Ok(placement.at)
     }
 
-    /// Notes a block that stayed in the plan, while a segment is being noted.
+    /// Notes a successful push while a segment is being recorded.
     fn note(
-        log: &mut Option<Vec<BlockEvent>>,
+        log: &mut Option<SegmentLog>,
         (kind, hash, at): (BlockKind, blake3::Hash, Placement),
         slice: &[u8],
     ) {
         if let Some(log) = log {
-            log.push(BlockEvent {
+            log.events.push(BlockEvent {
                 kind,
                 hash,
                 at,
@@ -396,6 +402,38 @@ mod tests {
                 1, 1, 1, 1, 1, 1, 1, 1, 3, 3, 3, 3, 3, 3, 3, 3, 2, 2, 2, 2, 2, 2, 2, 2
             ]
         );
+    }
+
+    #[test]
+    fn a_skipped_draw_can_share_only_with_the_same_prefix_on_replay() {
+        let mut original = plan(16, 32);
+        original.push(&[1; 8], None).unwrap();
+        let start = original.start_segment();
+        original.push(&[2; 8], None).unwrap();
+        let skip = original.mark();
+        original.push(&[3; 8], None).unwrap();
+        original.push(&[1; 8], None).unwrap();
+        original.rollback(skip);
+        let segment = original.finish_segment(start);
+
+        let mut unchanged = plan(16, 32);
+        unchanged.push(&[1; 8], None).unwrap();
+        assert!(unchanged.replay(&segment));
+        assert_eq!(unchanged.block_counts(), (4, 1));
+        assert_eq!(unchanged.chunks(), original.chunks());
+
+        // With a changed prefix the tentative block lands before sharing fails. With the
+        // original prefix and a tighter budget only the emitted block fits.
+        for (prefix, budget) in [(9, 32), (1, 16)] {
+            let mut changed = plan(16, budget);
+            changed.push(&[prefix; 8], None).unwrap();
+            assert!(!changed.replay(&segment));
+            assert_eq!(changed.block_counts(), (1, 0));
+            assert_eq!(changed.chunks(), &[vec![prefix; 8]]);
+            assert_eq!(changed.total_bytes(), 8);
+            assert_eq!(changed.push(&[3; 8], None).unwrap(), at(0, 8));
+            assert_eq!(changed.block_counts(), (2, 0));
+        }
     }
 
     #[test]

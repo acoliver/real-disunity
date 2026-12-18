@@ -1,7 +1,9 @@
 //! Native world contributions use the resident scene's existing unlit quad pipeline.
 mod overlay;
+mod overlay_coverage;
 mod ui_target;
 pub use overlay::UiOverlay;
+pub use overlay_coverage::CoverageCache;
 pub use ui_target::{UiTarget, UiTargetRefusal};
 
 use crate::{

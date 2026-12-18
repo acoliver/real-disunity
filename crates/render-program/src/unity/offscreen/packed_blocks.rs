@@ -9,6 +9,7 @@ use crate::unity::buffers::BufferLayout;
 use crate::unity::constants::{ConstantError, PackedConstants, pack_layout};
 
 use super::build_metrics::BuildMetrics;
+use super::constants_plan::{BlockIdentity, hash_bytes};
 use super::plan::ProgramEntry;
 
 #[derive(Default)]
@@ -129,6 +130,8 @@ impl GlobalBlocks {
 
 pub(super) struct Block {
     identity: Arc<()>,
+    /// The hash of the packed bytes, which a reused block brings to every build that places it.
+    hash: blake3::Hash,
     entry: Arc<ProgramEntry>,
     index: usize,
     min_len: usize,
@@ -179,8 +182,11 @@ impl PackedBlocks {
 }
 
 impl Block {
-    pub(super) fn identity(&self) -> Arc<()> {
-        self.identity.clone()
+    pub(super) fn identity(&self) -> BlockIdentity {
+        BlockIdentity {
+            identity: self.identity.clone(),
+            hash: self.hash,
+        }
     }
 
     fn matches(
@@ -229,6 +235,7 @@ impl Block {
             .collect();
         Ok(Self {
             identity: Arc::new(()),
+            hash: hash_bytes(&packed.bytes, metrics),
             entry: entry.clone(),
             index,
             min_len,

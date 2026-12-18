@@ -21,14 +21,6 @@ handle!(
     /// A buffer the runtime owns.
     BufferHandle
 );
-#[cfg(test)]
-impl BufferHandle {
-    /// A handle of number `id`, for tests that name a buffer without making one.
-    pub(crate) fn for_test(id: u64) -> Self {
-        Self(id)
-    }
-}
-
 handle!(
     /// A texture the runtime owns.
     TextureHandle

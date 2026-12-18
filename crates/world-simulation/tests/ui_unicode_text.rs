@@ -240,6 +240,23 @@ fn missing_glyphs_and_unshaped_text_report_distinct_errors() {
 }
 
 #[test]
+fn an_ascii_only_font_reports_missing_glyphs_for_admitted_scalars() {
+    let mut fonts = FontBook::new(UiLimits::default()).unwrap();
+    let id = fonts.register(ui_font::font()).unwrap();
+    for (text, missing) in [("reader’s", '’'), ("A — B", '—'), ("Δx", 'Δ')] {
+        let run = TextRun {
+            text: text.into(),
+            ..TextRun::new(id)
+        };
+        assert_eq!(
+            fonts.measure(&run, Vec2::splat(100.)),
+            Err(UiError::MissingGlyph(missing)),
+            "{text:?}"
+        );
+    }
+}
+
+#[test]
 fn the_documented_ranges_are_admitted_and_report_font_coverage() {
     for c in [
         '\u{100}', '\u{24f}', '\u{1e00}', '\u{3b1}', '\u{416}', '\u{2010}', '\u{2027}', '\u{2030}',

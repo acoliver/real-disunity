@@ -11,6 +11,7 @@ use worldrunner_render_program::unity::offscreen::frame::{
 };
 
 use super::globals::GlobalCache;
+use super::renderer_ids::RendererIds;
 use super::{Available, Placed};
 
 #[derive(Default)]
@@ -26,6 +27,7 @@ pub(in crate::offscreen) struct FrameStorage {
     cache: DrainCache,
     pub(in crate::offscreen) empty_slots: Arc<Vec<MaterialId>>,
     pub(super) renderers_written: FxHashSet<RendererId>,
+    pub(in crate::offscreen) renderer_ids: RendererIds,
     pub(super) slots: Vec<Vec<MaterialId>>,
     pub(in crate::offscreen) draws: Vec<Vec<ListDraw>>,
 }

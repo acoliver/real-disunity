@@ -31,7 +31,6 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use glam::Vec3;
-use worldrunner_render_program::ids::RendererId;
 use worldrunner_render_program::unity::offscreen::frame::DrawList;
 use worldrunner_render_program::unity::offscreen::frame::Instances;
 use worldrunner_render_program::unity::offscreen::frame::ListDraw;
@@ -186,7 +185,7 @@ impl<'a> Mapper<'a> {
         let snapshot = self.snapshot;
         let result = match self.renderer(&snapshot.renderers[index]) {
             Ok(renderer) => {
-                self.insert_renderer(RendererId(index as u64), renderer);
+                self.insert_renderer(self.renderer_id(index), renderer);
                 Ok(())
             }
             Err(skip) => {
@@ -375,7 +374,7 @@ impl<'a> Mapper<'a> {
         if !self.usable_renderer(index) {
             return;
         }
-        let slots = self.frame.renderers[&RendererId(index as u64)]
+        let slots = self.frame.renderers[&self.renderer_id(index)]
             .materials
             .len();
         for (slot, material) in view.materials.iter().enumerate().take(slots) {
@@ -456,7 +455,7 @@ impl<'a> Mapper<'a> {
     /// that draws a caster. The slots that have none are counted by the reason.
     fn caster_candidates(&mut self, index: usize, candidates: &mut Vec<Candidate>) {
         let view = &self.snapshot.renderers[index];
-        let slots = self.frame.renderers[&RendererId(index as u64)]
+        let slots = self.frame.renderers[&self.renderer_id(index)]
             .materials
             .len();
         for (slot, material) in view.materials.iter().enumerate().take(slots) {
@@ -525,7 +524,7 @@ impl<'a> Mapper<'a> {
                 ItemLightFactor::RenderingLayer => Some(renderer.rendering_layer_mask),
             };
             ListDraw {
-                renderer: RendererId(candidate.renderer as u64),
+                renderer: self.renderer_id(candidate.renderer),
                 slot: candidate.slot,
                 material: replacement,
                 pass: selector.clone(),

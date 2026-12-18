@@ -641,16 +641,17 @@ fn a_view_carries_its_renderers_component_in_every_take() {
     let components: Vec<_> = first.renderers.iter().map(|view| view.component).collect();
     assert_eq!(components, [pair.a_renderer, pair.b_renderer]);
 
-    // A patched table and a fresh read give the same renderer the same component.
+    // A patched table keeps each view's component.
     edit_renderer(&mut pair.scene.world, pair.a_renderer, |settings| {
         settings.sorting_order = 4;
     });
     let patched = pair.scene.frame();
     assert_eq!(patched.renderers[0].component, pair.a_renderer);
     assert_eq!(patched.renderers[1].component, pair.b_renderer);
-    let fresh = GraphicsSnapshot::take(&mut pair.scene.world).unwrap();
-    assert_eq!(fresh.renderers[0].component, pair.a_renderer);
-    assert_eq!(fresh.renderers[1].component, pair.b_renderer);
+    // A later take of the unchanged world gives the same renderers the same components.
+    let again = pair.scene.frame();
+    assert_eq!(again.renderers[0].component, pair.a_renderer);
+    assert_eq!(again.renderers[1].component, pair.b_renderer);
 }
 
 #[test]

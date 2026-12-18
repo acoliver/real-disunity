@@ -53,7 +53,7 @@ impl<'a> Mapper<'a> {
             }
             match self.renderer(view) {
                 Ok(renderer) => {
-                    self.insert_renderer(RendererId(index as u64), renderer);
+                    self.insert_renderer(self.renderer_id(index), renderer);
                 }
                 Err(skip) => *self.report.renderers_skipped.entry(skip).or_default() += 1,
             }
@@ -136,6 +136,11 @@ impl<'a> Mapper<'a> {
             return Err(cause.unwrap_or(RendererSkip::NoMaterial));
         }
         Ok(slots)
+    }
+
+    /// The frame id of renderer `index` of the snapshot's table.
+    pub(in crate::offscreen) fn renderer_id(&self, index: usize) -> RendererId {
+        self.storage.renderer_ids.of(index)
     }
 
     pub(in crate::offscreen) fn insert_renderer(&mut self, id: RendererId, renderer: Renderer) {

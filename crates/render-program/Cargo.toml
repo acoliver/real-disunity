@@ -26,6 +26,7 @@ rspirv = "0.13.0"
 wgpu = { workspace = true, features = ["naga-ir"] }
 blake3.workspace = true
 thiserror.workspace = true
+rustc-hash.workspace = true
 
 [dev-dependencies]
 allocation-counter = "0.8.1"

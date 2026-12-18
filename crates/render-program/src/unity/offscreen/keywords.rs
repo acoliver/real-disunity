@@ -1,8 +1,9 @@
 //! Prepare a material's keyword sets once for each global keyword layer, and keep them across
 //! builds.
 
-use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, Hash, Hasher};
+use std::hash::{Hash, Hasher};
+
+use rustc_hash::{FxHashMap, FxHasher};
 use std::sync::Arc;
 
 use crate::ids::MaterialId;
@@ -11,62 +12,6 @@ use super::build_metrics::BuildMetrics;
 use super::dots;
 use super::frame::Material;
 
-/// A multiply-rotate hasher for keyword names and small ids. The maps here are never keyed by
-/// untrusted input that could choose collisions, and they sit on the planner's per-draw path.
-#[derive(Default)]
-struct FastHasher(u64);
-
-type FastState = BuildHasherDefault<FastHasher>;
-
-impl FastHasher {
-    const SEED: u64 = 0xf135_7aea_2e62_a9c5;
-
-    fn add(&mut self, word: u64) {
-        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(Self::SEED);
-    }
-}
-
-impl Hasher for FastHasher {
-    fn write(&mut self, bytes: &[u8]) {
-        let mut words = bytes.chunks_exact(8);
-        for word in &mut words {
-            self.add(
-                word.iter()
-                    .rev()
-                    .fold(0, |all, &byte| all << 8 | u64::from(byte)),
-            );
-        }
-        let rest = words.remainder();
-        if !rest.is_empty() {
-            self.add(
-                rest.iter()
-                    .rev()
-                    .fold(0, |all, &byte| all << 8 | u64::from(byte)),
-            );
-        }
-    }
-
-    fn write_u8(&mut self, value: u8) {
-        self.add(u64::from(value));
-    }
-
-    fn write_u32(&mut self, value: u32) {
-        self.add(u64::from(value));
-    }
-
-    fn write_u64(&mut self, value: u64) {
-        self.add(value);
-    }
-
-    fn write_usize(&mut self, value: usize) {
-        self.add(u64::try_from(value).unwrap_or(u64::MAX));
-    }
-
-    fn finish(&self) -> u64 {
-        self.0
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct KeywordSetId(usize);
 
@@ -74,7 +19,7 @@ pub(super) struct KeywordSetId(usize);
 /// found by the content of its sorted, distinct names.
 #[derive(Default)]
 pub(super) struct KeywordSets {
-    by_content: HashMap<u64, Vec<KeywordSetId>, FastState>,
+    by_content: FxHashMap<u64, Vec<KeywordSetId>>,
     names: Vec<Arc<[String]>>,
 }
 
@@ -82,7 +27,7 @@ impl KeywordSets {
     /// The id of the set of `keywords`, which are sorted and distinct. Names are copied only when
     /// the set is new.
     fn intern(&mut self, keywords: &[&str]) -> KeywordSetId {
-        let mut hasher = FastHasher::default();
+        let mut hasher = FxHasher::default();
         keywords.hash(&mut hasher);
         let hash = hasher.finish();
         let bucket = self.by_content.entry(hash).or_default();
@@ -121,11 +66,11 @@ struct Prepared {
 /// keyword list is unchanged.
 #[derive(Default)]
 pub(super) struct PreparedKeywords {
-    global_ids: HashMap<Box<[String]>, GlobalsId, FastState>,
+    global_ids: FxHashMap<Box<[String]>, GlobalsId>,
     /// The globals the current build has already resolved, by address and length. The frame is
     /// immutable during a build, so an address is stable only until the next one starts.
-    in_build: HashMap<(usize, usize), GlobalsId, FastState>,
-    entries: HashMap<(MaterialId, GlobalsId), Prepared, FastState>,
+    in_build: FxHashMap<(usize, usize), GlobalsId>,
+    entries: FxHashMap<(MaterialId, GlobalsId), Prepared>,
     scratch: Vec<&'static str>,
 }
 

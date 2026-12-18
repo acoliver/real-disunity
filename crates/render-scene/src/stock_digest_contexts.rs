@@ -320,7 +320,7 @@ pub(crate) fn contexts_of(inputs: TextInputs) -> Result<Vec<TodayContext>, &'sta
             inputs.receiver_layout,
         ));
     }
-    contexts.extend(term_contexts(construction));
+    contexts.extend(term_contexts(construction, inputs.receiver));
     if construction.receivers {
         contexts.push(caster_context()?);
     }
@@ -388,23 +388,50 @@ fn metadata_output(construction: Construction) -> MetadataOutput {
     }
 }
 
-/// The six term replay contexts, in `CaptureTerm` order.
-fn term_contexts(construction: Construction) -> Vec<TodayContext> {
+/// The six term replay contexts, in `CaptureTerm` order, each followed by its gather sibling
+/// when it has one. A replay draws through `selected_pipelines` like the colour pass
+/// (`compositor/terms.rs:112-134`, `draw/object_runtime.rs:578`, `draw.rs:639-652,667`), so a
+/// scene whose SSAO gathers by depth builds the gather sibling of every term replay whose text
+/// reads screen occlusion.
+fn term_contexts(construction: Construction, receiver: SceneSsaoReceiver) -> Vec<TodayContext> {
     use crate::compositor::terms::CaptureTerm;
-    [
-        ("term_albedo", CaptureTerm::Albedo),
-        ("term_sun_visibility", CaptureTerm::SunVisibility),
-        ("term_direct_diffuse", CaptureTerm::DirectDiffuse),
-        ("term_ambient_diffuse", CaptureTerm::AmbientDiffuse),
+    let mut contexts = Vec::new();
+    for (name, gather_name, term) in [
+        ("term_albedo", "term_albedo_gather", CaptureTerm::Albedo),
+        (
+            "term_sun_visibility",
+            "term_sun_visibility_gather",
+            CaptureTerm::SunVisibility,
+        ),
+        (
+            "term_direct_diffuse",
+            "term_direct_diffuse_gather",
+            CaptureTerm::DirectDiffuse,
+        ),
+        (
+            "term_ambient_diffuse",
+            "term_ambient_diffuse_gather",
+            CaptureTerm::AmbientDiffuse,
+        ),
         (
             "term_environment_specular",
+            "term_environment_specular_gather",
             CaptureTerm::EnvironmentSpecular,
         ),
-        ("term_sun_specular", CaptureTerm::SunSpecular),
-    ]
-    .into_iter()
-    .map(|(name, term)| forward_named(name, term_source(term, construction)))
-    .collect()
+        (
+            "term_sun_specular",
+            "term_sun_specular_gather",
+            CaptureTerm::SunSpecular,
+        ),
+    ] {
+        let source = term_source(term, construction);
+        let gathered = gather_sibling(&source, receiver);
+        contexts.push(forward_named(name, source));
+        if let Some(gathered) = gathered {
+            contexts.push(forward_named(gather_name, gathered));
+        }
+    }
+    contexts
 }
 
 /// The shadow caster context: `resources::depth_source()` (`shadows/resources.rs:148-155`),

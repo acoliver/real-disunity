@@ -40,16 +40,34 @@ const FITTING: SceneDepthFitting = SceneDepthFitting {
     },
 };
 
-const TERMS: [(&str, CaptureTerm); 6] = [
-    ("term_albedo", CaptureTerm::Albedo),
-    ("term_sun_visibility", CaptureTerm::SunVisibility),
-    ("term_direct_diffuse", CaptureTerm::DirectDiffuse),
-    ("term_ambient_diffuse", CaptureTerm::AmbientDiffuse),
+/// Each term replay with the name of its gather sibling.
+const TERMS: [(&str, &str, CaptureTerm); 6] = [
+    ("term_albedo", "term_albedo_gather", CaptureTerm::Albedo),
+    (
+        "term_sun_visibility",
+        "term_sun_visibility_gather",
+        CaptureTerm::SunVisibility,
+    ),
+    (
+        "term_direct_diffuse",
+        "term_direct_diffuse_gather",
+        CaptureTerm::DirectDiffuse,
+    ),
+    (
+        "term_ambient_diffuse",
+        "term_ambient_diffuse_gather",
+        CaptureTerm::AmbientDiffuse,
+    ),
     (
         "term_environment_specular",
+        "term_environment_specular_gather",
         CaptureTerm::EnvironmentSpecular,
     ),
-    ("term_sun_specular", CaptureTerm::SunSpecular),
+    (
+        "term_sun_specular",
+        "term_sun_specular_gather",
+        CaptureTerm::SunSpecular,
+    ),
 ];
 
 type Row = (Construction, DeviceRow, SceneSsaoReceiver, Frame);
@@ -251,12 +269,17 @@ fn read_live(
     out.push(live("alpha", alpha.clone()));
     out.push(live("blend", alpha.blend(SceneBlendKind::Straight, false)));
     out.push(live("contour", selected.object_context().contour()));
-    live_metadata(device, built, &mut out);
+    live_metadata(device, built, receiver, &mut out);
     out
 }
 
 /// The metadata prepasses, the receiver producer, the term replays and the caster.
-fn live_metadata(device: &wgpu::Device, built: &Built, out: &mut Vec<Live>) {
+fn live_metadata(
+    device: &wgpu::Device,
+    built: &Built,
+    receiver: SceneSsaoReceiver,
+    out: &mut Vec<Live>,
+) {
     let metadata = built.renderer.ssao.as_ref();
     if let Some(metadata) = metadata {
         out.push(live(
@@ -280,9 +303,14 @@ fn live_metadata(device: &wgpu::Device, built: &Built, out: &mut Vec<Live>) {
         .as_ref()
         .map(|_| crate::scene_metadata::receiver::shadow_layout(device));
     let screen = metadata.map(|m| m.geometry.forward.is_some());
-    for (name, term) in TERMS {
+    for (name, gather_name, term) in TERMS {
         let pipelines = pipelines_for(device, term, shadow.as_ref(), screen);
+        // A replay draws through `selected_pipelines`, which applies the scene's AO receiver.
+        let selected = pipelines.for_receiver(receiver);
         out.push(live(name, pipelines.object_context().clone()));
+        if selected.object_context().id() != pipelines.object_context().id() {
+            out.push(live(gather_name, selected.object_context().clone()));
+        }
     }
     if let Some(shadowed) = &built.shadowed {
         out.push(live("caster", shadowed.object_caster_for_test().clone()));

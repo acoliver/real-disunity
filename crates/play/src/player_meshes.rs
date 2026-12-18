@@ -244,6 +244,14 @@ impl PlayerMeshes {
         }
     }
 
+    /// Forgets every converted mesh and generation, so a later refresh converts the shown meshes
+    /// again. Used while the stock scene is not drawn.
+    pub fn release(&mut self) {
+        self.converted.clear();
+        self.seen.clear();
+        self.changed.clear();
+    }
+
     fn evict(&mut self, identity: u64) {
         if self.converted.remove(&identity).is_some() {
             self.changed.insert(identity);

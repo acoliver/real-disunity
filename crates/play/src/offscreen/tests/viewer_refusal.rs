@@ -130,10 +130,13 @@ fn refuse_second_list(player: &PlayerGpu, fixture: &mut Pair, second_offset: u64
     .to_string();
     assert_final_refusal(player, &error);
     let after = stats(player);
+    // Only list two's material value changed, so it first repacks its block in place. That
+    // repack runs over the budget and is a miss, and planning list two again packs the block
+    // a second time before the build is refused with the same error.
     assert_eq!(
         after.blocks_packed - before.blocks_packed,
-        1,
-        "list two packed"
+        2,
+        "list two packed by its repack and again by its build"
     );
     assert_eq!(
         after.blocks_reused, before.blocks_reused,

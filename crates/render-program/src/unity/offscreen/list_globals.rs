@@ -18,13 +18,13 @@ use super::texel_size;
 pub(super) enum GlobalReads {
     /// Without proof for every item, one that left no row can still depend on any global.
     All,
-    Names(ReadNames),
+    Names(Box<ReadNames>),
 }
 
 impl GlobalReads {
     pub(super) fn capture(enabled: bool) -> Self {
         if enabled {
-            Self::Names(ReadNames::default())
+            Self::Names(Box::default())
         } else {
             Self::All
         }

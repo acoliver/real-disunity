@@ -379,9 +379,9 @@ impl ListStamp {
         let mut changed = Changed::default();
         // A Weak keeps the allocation identity unique. A copy-on-write edit detaches
         // it. Even on an identity hit, resources outside the list can have changed.
-        if !std::ptr::eq(self.source.as_ptr(), Arc::as_ptr(list))
-            && !(self.same_list(list, memo, &mut changed) && self.reads_changes(&changed))
-        {
+        let unchanged = std::ptr::eq(self.source.as_ptr(), Arc::as_ptr(list))
+            || (self.same_list(list, memo, &mut changed) && self.reads_changes(&changed));
+        if !unchanged {
             return Err(StampMismatch::List);
         }
         let change = if memo.agrees(&*self.globals, globals, same_globals) {

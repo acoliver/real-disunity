@@ -8,7 +8,7 @@ use crate::{
     SceneView,
     dynamic::{DynamicError, DynamicQuad},
 };
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 use worldrunner_render_plan::{SceneTexture, TexelFormat, TextureColorSpace};
 use worldrunner_world_simulation::presentation::extraction::WorldRenderPlan;
 
@@ -27,7 +27,7 @@ impl WorldSceneContribution {
     /// textures); the plan's texture wins when both hold the identity.
     pub fn new(
         plan: WorldRenderPlan,
-        supplied: &BTreeMap<u64, SceneTexture>,
+        supplied: &BTreeMap<u64, Arc<SceneTexture>>,
     ) -> Result<Self, DynamicError> {
         let camera = plan.camera.ok_or(DynamicError::DeviceLimit(
             "native scene requires an active camera",
@@ -36,7 +36,10 @@ impl WorldSceneContribution {
             .round()
             .as_i64vec3()
             .to_array();
-        let mut all = supplied.clone();
+        let mut all: BTreeMap<u64, SceneTexture> = supplied
+            .iter()
+            .map(|(&id, texture)| (id, SceneTexture::clone(texture)))
+            .collect();
         for (id, texture) in plan.textures {
             all.insert(
                 id,

@@ -1,4 +1,6 @@
 //! A plan's textures as scene textures, under the identities the managed loader gives them.
+use std::sync::Arc;
+
 use worldrunner_disunity_runtime::{PlayerTexture, TextureDimension};
 use worldrunner_render_plan::{
     SceneTexture, TexelFormat, TextureColorSpace, TextureEncoding, TextureFilter, TextureSampler,
@@ -47,7 +49,7 @@ pub fn scene_textures(
         };
         result
             .textures
-            .insert(identity, texels.with_sampler(sampler));
+            .insert(identity, Arc::new(texels.with_sampler(sampler)));
     }
     Ok(result)
 }

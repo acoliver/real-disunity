@@ -1,6 +1,7 @@
 use super::*;
 use crate::offscreen::{AssetError, Assets};
 use crate::player_textures::FIRST_PLAYER_TEXTURE;
+use std::sync::Arc;
 use worldrunner_disunity_runtime::{MeshChannels, PlayerTexture};
 use worldrunner_render_plan::{
     SceneTexture, TexelFormat, TextureColorSpace, TextureFilter, TextureSampler, TextureWrap,
@@ -136,14 +137,14 @@ fn update_three_times(
     let mut textures = SpriteTextures::default();
     textures.textures.insert(
         FIRST_PLAYER_TEXTURE,
-        SceneTexture::Texels {
+        Arc::new(SceneTexture::Texels {
             format: TexelFormat::Rgba8Unorm,
             color_space: TextureColorSpace::Linear,
             width: 1,
             height: 1,
             mips: 1,
             bytes: vec![255; 4].into(),
-        },
+        }),
     );
     let images = PlayerTextures::default();
     let (mut lines, mut updates) = (Vec::new(), Vec::new());
@@ -233,14 +234,14 @@ fn game_material_graphics_with_unavailable_images_are_left_out_and_named_once() 
     let mut textures = SpriteTextures::default();
     textures.textures.insert(
         FIRST_PLAYER_TEXTURE,
-        SceneTexture::Texels {
+        Arc::new(SceneTexture::Texels {
             format: TexelFormat::Rgba8Unorm,
             color_space: TextureColorSpace::Linear,
             width: 1,
             height: 1,
             mips: 1,
             bytes: vec![255; 4].into(),
-        },
+        }),
     );
 
     let mut player = PlayerUi::default();
@@ -508,14 +509,14 @@ fn sprite_textures() -> SpriteTextures {
     let mut textures = SpriteTextures::default();
     textures.textures.insert(
         FIRST_PLAYER_TEXTURE,
-        SceneTexture::Texels {
+        Arc::new(SceneTexture::Texels {
             format: TexelFormat::Rgba8Unorm,
             color_space: TextureColorSpace::Linear,
             width: 1,
             height: 1,
             mips: 1,
             bytes: vec![255; 4].into(),
-        },
+        }),
     );
     textures
 }

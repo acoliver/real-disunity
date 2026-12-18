@@ -5,6 +5,8 @@ use worldrunner_render_gpu::submission::SubmissionAuthority;
 mod textures;
 pub(crate) use textures::OverlayImages;
 use textures::OverlayTextureCache;
+#[cfg(all(test, feature = "test-support"))]
+pub(crate) use textures::count_payload_comparisons;
 
 #[path = "gpu/helpers.rs"]
 mod helpers;

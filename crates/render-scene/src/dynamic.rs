@@ -32,6 +32,8 @@ mod unlit;
 pub(crate) mod validation;
 #[cfg(all(feature = "test-support", target_os = "linux"))]
 pub use gpu::StandInProvenance;
+#[cfg(all(test, feature = "test-support"))]
+pub(crate) use gpu::count_payload_comparisons;
 pub(crate) use gpu::{
     DynamicBindings, DynamicGpu, OverlayImages, OverlayPipelines, OverlayStaging, QuadTarget,
     SceneStaging, StreamResidency,

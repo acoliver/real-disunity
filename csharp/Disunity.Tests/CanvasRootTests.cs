@@ -6,7 +6,7 @@ using UnityEngine;
 /// every change that makes a canvas start or stop being a driven root.</summary>
 internal static class CanvasRootTests
 {
-    [ManagedTest("canvas-roots", Library = LibraryUse.Before, InFullRun = true, Order = 283)]
+    [ManagedTest("canvas-roots", Library = LibraryUse.Before, InFullRun = true, Order = 150)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

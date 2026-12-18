@@ -84,7 +84,7 @@ public sealed class GameObject : Object, IDisposable
     }
     public bool activeSelf => (DisunityHost.ObjectFlags(this) & 1) != 0;
     public bool activeInHierarchy => (DisunityHost.ObjectFlags(this) & 2) != 0;
-    public bool CompareTag(string value) => tag == value;
+    public bool CompareTag(string value) => DisunityHost.ObjectTextEquals(this, 1, value);
     public static GameObject? FindGameObjectWithTag(string tag) => DisunityHost.ActiveObjects().FirstOrDefault(value => value.tag == tag);
 
 #if DEBUG

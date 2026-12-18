@@ -235,7 +235,7 @@ impl RenderHost {
     pub(crate) fn present_pick(&mut self, view: &worldrunner_camera::ResolvedView) {
         let published = self.readiness.published;
         self.push_effect(MainEffect::Present {
-            view: view.clone(),
+            view: *view,
             published,
         });
     }
@@ -243,7 +243,7 @@ impl RenderHost {
     pub(crate) fn present_captured_pick(&mut self, view: &worldrunner_camera::ResolvedView) {
         let published = self.readiness.published;
         self.push_effect(MainEffect::PresentCaptured {
-            view: view.clone(),
+            view: *view,
             published,
         });
     }
@@ -413,11 +413,6 @@ impl super::RetainedHost {
 
     pub(crate) fn capture_pool_bytes(&self) -> u64 {
         self.render.capture_pool_bytes()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn capture_ready(&self, request: &(u64, u64, bool), pages: bool) -> bool {
-        self.render.capture_ready(request, pages)
     }
 
     pub(crate) fn cancel_preparations(&mut self) {

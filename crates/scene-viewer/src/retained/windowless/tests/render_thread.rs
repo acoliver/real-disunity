@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 /// Long enough that a frame call which waited for the gate is told apart from one that did not.
 const HELD: Duration = Duration::from_secs(3);
-const DEADLINE: Duration = Duration::from_secs(60);
+const DEADLINE: Duration = Duration::from_mins(1);
 
 fn delivered_frames(events: &RefCell<Vec<RetainedEvent>>) -> Vec<u64> {
     events

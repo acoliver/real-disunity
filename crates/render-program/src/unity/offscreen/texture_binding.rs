@@ -102,14 +102,9 @@ impl Services<'_> {
             if !matches!(slot.ty, wgpu::BindingType::Texture { .. }) {
                 continue;
             }
-            let Some(target) = entry
-                .textures
-                .iter()
-                .find(|t| (t.set, t.binding) == (slot.set, slot.binding))
-            else {
+            let Some(name) = entry.texture_name(slot)? else {
                 continue;
             };
-            let name = target.name.resolve(&[])?;
             let allow_default = !self
                 .shaders
                 .get(&spec.shader)

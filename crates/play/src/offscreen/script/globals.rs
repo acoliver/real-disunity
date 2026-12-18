@@ -117,7 +117,7 @@ impl Mapper<'_> {
         let before = entry_of(held, value.name());
         let mut after = before.clone();
         set_value(&mut after, value, &mut self.textures);
-        after == before
+        after.same_bits(&before)
     }
 
     /// The globals record that carries the changes since the last one, if there are any.

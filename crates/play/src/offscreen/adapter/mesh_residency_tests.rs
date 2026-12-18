@@ -12,6 +12,7 @@ use super::{Bounds, Gpu, MeshUpload, OffscreenAdapter, Settling, ids};
 use crate::offscreen::adapter::{Settings, blit_mesh};
 use crate::offscreen::frame::Skip;
 use crate::offscreen::residency::MeshLookup;
+use crate::vulkan_setup::VulkanSetup;
 
 struct Cache {
     adapter: OffscreenAdapter,
@@ -21,6 +22,7 @@ struct Cache {
 
 impl Cache {
     fn new() -> Self {
+        let _setup = VulkanSetup::acquire();
         let instance = test_instance();
         let device_adapter =
             pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))

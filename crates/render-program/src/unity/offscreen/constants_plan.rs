@@ -72,6 +72,13 @@ pub(super) struct ConstantsMark {
     floor: Option<Tail>,
 }
 
+/// A packed block's identity and the hash of its bytes, taken once when the block was packed.
+#[derive(Clone)]
+pub(super) struct BlockIdentity {
+    pub(super) identity: Arc<()>,
+    pub(super) hash: blake3::Hash,
+}
+
 struct IdentityMemo {
     _identity: Arc<()>,
     hash: blake3::Hash,
@@ -264,7 +271,7 @@ impl ConstantsPlan {
     pub(super) fn push_identified(
         &mut self,
         slice: &[u8],
-        identity: Option<Arc<()>>,
+        identity: Option<BlockIdentity>,
         metrics: Option<&BuildMetrics>,
     ) -> Result<Placement, OffscreenError> {
         let len = slice.len() as u64;
@@ -276,7 +283,7 @@ impl ConstantsPlan {
             });
         }
         self.blocks += 1;
-        let identity = identity.map(|identity| (Arc::as_ptr(&identity) as usize, identity));
+        let identity = identity.map(|block| (Arc::as_ptr(&block.identity) as usize, block));
         let key = identity.as_ref().map(|(key, _)| *key);
         let memo = key.and_then(|key| self.identities.get(&key));
         if let Some(memo) = memo
@@ -290,7 +297,11 @@ impl ConstantsPlan {
             Self::note(&mut self.log, (BlockKind::Shared, memo.hash, at), slice);
             return Ok(at);
         }
-        let hash = memo.map_or_else(|| hash_bytes(slice, metrics), |memo| memo.hash);
+        // A packed block brings the hash of its bytes, so only a block without one is hashed here.
+        let known = memo
+            .map(|memo| memo.hash)
+            .or_else(|| identity.as_ref().map(|(_, block)| block.hash));
+        let hash = known.unwrap_or_else(|| hash_bytes(slice, metrics));
         let (placement, kind) = if let Some(&same) = self.shared.get(&hash)
             && same.len == slice.len()
             && self.bytes_at(same.at, same.len) == Some(slice)
@@ -301,11 +312,11 @@ impl ConstantsPlan {
             (self.place(slice, hash, metrics)?, BlockKind::New)
         };
         Self::note(&mut self.log, (kind, hash, placement.at), slice);
-        if let Some((key, identity)) = identity {
+        if let Some((key, block)) = identity {
             self.identities.insert(
                 key,
                 IdentityMemo {
-                    _identity: identity,
+                    _identity: block.identity,
                     hash,
                     placement,
                 },
@@ -401,7 +412,7 @@ impl ConstantsPlan {
     }
 }
 
-fn hash_bytes(slice: &[u8], metrics: Option<&BuildMetrics>) -> blake3::Hash {
+pub(super) fn hash_bytes(slice: &[u8], metrics: Option<&BuildMetrics>) -> blake3::Hash {
     #[cfg(not(feature = "test-support"))]
     let _ = metrics;
     #[cfg(feature = "test-support")]
@@ -471,7 +482,10 @@ mod tests {
     #[test]
     fn a_rolled_back_identity_never_reuses_a_replaced_placement() {
         let mut plan = plan(64, 1024);
-        let identity = Arc::new(());
+        let identity = BlockIdentity {
+            identity: Arc::new(()),
+            hash: blake3::hash(&[2; 8]),
+        };
         plan.push(&[1; 8], None).unwrap();
         let mark = plan.mark();
         plan.push_identified(&[2; 8], Some(identity.clone()), None)

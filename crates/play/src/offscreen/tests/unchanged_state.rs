@@ -118,6 +118,29 @@ fn a_global_written_with_the_value_the_world_started_with_makes_no_record_and_no
 }
 
 #[test]
+fn ordered_writes_preserve_signed_zero_and_skip_only_identical_bits() {
+    let mut rig = rig();
+    set_global_in_earlier_take(&mut rig.world, PropertyValue::Float(X.into(), 0.0));
+    rig.bind();
+    let sequence = [0.0, -0.0, -0.0, 0.0];
+    for value in sequence {
+        set_x(&mut rig, value);
+        rig.draw_mesh();
+    }
+    let adapted = rig.run();
+    let seen = seen_by_draws(&adapted);
+    let bits: Vec<_> = seen
+        .iter()
+        .map(|state| x_of(state).unwrap().to_bits())
+        .collect();
+    assert_eq!(bits, sequence.map(f32::to_bits));
+    assert_eq!(globals_records(&adapted), 2);
+    assert_eq!(adapted.report.globals_clones, 2);
+    assert!(Arc::ptr_eq(&seen[0], &adapted.frame.globals));
+    assert!(Arc::ptr_eq(&seen[1], &seen[2]));
+}
+
+#[test]
 fn a_changed_global_still_orders_before_the_draw_that_sees_it() {
     let sequence = [1.0, 1.0, 2.0, 2.0, 1.0, 3.0, 3.0, 1.0];
     let mut rig = rig();

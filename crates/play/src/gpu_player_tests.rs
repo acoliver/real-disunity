@@ -9,6 +9,7 @@ use crate::offscreen::Settling;
 use crate::player::window_gpu;
 use crate::retained_driver::ui_tests::{booted_fixture_host, fixture_turn};
 use crate::storage_budget;
+use crate::vulkan_setup::VulkanSetup;
 use worldrunner_render_gpu::device::DeviceRequirements;
 use worldrunner_render_program::offscreen::PendingOffscreen;
 use worldrunner_render_program::unity::offscreen::ViewCounts;
@@ -404,9 +405,11 @@ fn a_screen_taken_away_after_a_flush_wrote_it_gives_the_next_frame_no_number() {
 
 #[test]
 fn a_player_on_a_callers_device_submits_through_the_callers_authority() {
+    let setup = VulkanSetup::acquire();
     let shared =
         worldrunner_render_gpu::test_support::TestGpu::shared(&DeviceRequirements::default())
             .unwrap();
+    drop(setup);
     let authority = SubmissionAuthority::new(shared.queue.clone());
     let directory = tempfile::tempdir().unwrap();
     let budget = AllocationBudget(storage_budget::DEFAULT_BYTES);
@@ -489,8 +492,14 @@ fn the_window_and_the_headless_player_ask_for_the_same_device() {
     let shared =
         PlayerGpu::shared_on_adapter(&mut viewer, &adapter, data.path(), &inputs, settings())
             .unwrap();
-    let headless =
-        PlayerGpu::headless_on_adapter(&adapter, data.path(), &inputs, settings()).unwrap();
+    let headless = PlayerGpu::headless_on_adapter(
+        &adapter,
+        data.path(),
+        &inputs,
+        settings(),
+        VulkanSetup::acquire(),
+    )
+    .unwrap();
     let (window, alone) = (shared.device.limits(), headless.device.limits());
     // The viewer asks for as many storage images in a stage as the adapter offers, up to 16, so
     // its device has at least what the player alone asks for.

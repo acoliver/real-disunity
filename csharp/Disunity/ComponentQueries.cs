@@ -12,8 +12,16 @@ internal static class ComponentQueries
     // thread cannot be reentered.
     [ThreadStatic] private static Component[]? _matches;
 
+#if DEBUG
+    /// <summary>How many single-component lookups ran on this thread; tests read it.</summary>
+    [ThreadStatic] internal static int FirstLookups;
+#endif
+
     public static Component? First(GameObject owner, Type type)
     {
+#if DEBUG
+        FirstLookups++;
+#endif
         using var timing = UpdateTiming.Api("GetComponent");
         ArgumentNullException.ThrowIfNull(type);
         var scripts = DisunityHost.ScriptsOf(owner);

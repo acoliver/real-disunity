@@ -49,8 +49,12 @@ internal static class ShadowCasterCacheTests
         Console.WriteLine("PASS: transform and renderer changes invalidate the shared shadow gather");
         InFreshWorld(AChangedGatherAllocatesNothing);
         Console.WriteLine("PASS: a gather after the casters move reuses its buffer and allocates nothing");
+        InFreshWorld(ShadowSourceParity.MatchOldBuild);
+        Console.WriteLine("PASS: shadow sources match the old build for every renderer kind and every destroyed state");
 #if DEBUG
         InFreshWorld(ShadowGatherParity.CountCrossings);
+        InFreshWorld(ShadowSourceParity.CountGetComponentCalls);
+        Console.WriteLine("PASS: building shadow sources makes no GetComponent call");
 #endif
     }
 

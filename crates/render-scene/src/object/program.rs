@@ -207,6 +207,12 @@ fn object_frame_bindings(limits: &wgpu::Limits, source: &str) -> ResourceLayout 
     ResourceLayout::new(bindings)
 }
 
+/// The set 0 bindings an object program with `source` declares, for the stock digest test.
+#[cfg(test)]
+pub(crate) fn frame_bindings_for_digest(limits: &wgpu::Limits, source: &str) -> ResourceLayout {
+    object_frame_bindings(limits, source)
+}
+
 /// Everything a context's programs are built from.
 #[derive(Clone)]
 pub(crate) struct Description {

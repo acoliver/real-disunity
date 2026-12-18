@@ -31,8 +31,10 @@ use worldrunner_render_program::runtime::VertexBufferSpec;
 use crate::{
     geometry::pack_vertices,
     object::layout::{GeometryLayout, vertex_layout},
+    object::program::{frame_bindings_for_digest, material_bindings_of},
     pipeline::{MaskCoverage, MaterialSampling, MaterialUniform, PipelineKey},
     skinning::pack_skinned_vertices,
+    terrain::program::Screen,
     upload::material_sampler_descriptor,
 };
 
@@ -365,10 +367,164 @@ fn encode_sampler_descriptor(bytes: &mut Vec<u8>, descriptor: &wgpu::SamplerDesc
     }
 }
 
-/// Every artefact in its fixed order, as (name, bytes to digest).
-fn artefacts() -> Vec<(String, Vec<u8>)> {
-    let mut artefacts = Vec::new();
+/// The explicit byte for a `wgpu::TextureViewDimension` variant, exhaustive over the pinned
+/// wgpu-types version so a new variant fails to compile here.
+fn push_view_dimension(bytes: &mut Vec<u8>, dimension: wgpu::TextureViewDimension) {
+    push_u8(
+        bytes,
+        match dimension {
+            wgpu::TextureViewDimension::D1 => 0,
+            wgpu::TextureViewDimension::D2 => 1,
+            wgpu::TextureViewDimension::D2Array => 2,
+            wgpu::TextureViewDimension::Cube => 3,
+            wgpu::TextureViewDimension::CubeArray => 4,
+            wgpu::TextureViewDimension::D3 => 5,
+        },
+    );
+}
 
+/// The explicit bytes for a `wgpu::TextureSampleType` variant and its `Float` filterable flag,
+/// exhaustive over the pinned wgpu-types version.
+fn push_sample_type(bytes: &mut Vec<u8>, sample: wgpu::TextureSampleType) {
+    match sample {
+        wgpu::TextureSampleType::Float { filterable } => {
+            push_u8(bytes, 0);
+            push_bool(bytes, filterable);
+        }
+        wgpu::TextureSampleType::Depth => push_u8(bytes, 1),
+        wgpu::TextureSampleType::Sint => push_u8(bytes, 2),
+        wgpu::TextureSampleType::Uint => push_u8(bytes, 3),
+    }
+}
+
+/// The explicit byte for a `wgpu::SamplerBindingType` variant, exhaustive over the pinned
+/// wgpu-types version.
+fn push_sampler_binding_type(bytes: &mut Vec<u8>, binding: wgpu::SamplerBindingType) {
+    push_u8(
+        bytes,
+        match binding {
+            wgpu::SamplerBindingType::Filtering => 0,
+            wgpu::SamplerBindingType::NonFiltering => 1,
+            wgpu::SamplerBindingType::Comparison => 2,
+        },
+    );
+}
+
+/// The explicit byte for a `worldrunner_render_program::binding::StorageAccess` variant.
+fn push_storage_access(
+    bytes: &mut Vec<u8>,
+    access: worldrunner_render_program::binding::StorageAccess,
+) {
+    push_u8(
+        bytes,
+        match access {
+            worldrunner_render_program::binding::StorageAccess::ReadOnly => 0,
+            worldrunner_render_program::binding::StorageAccess::ReadWrite => 1,
+        },
+    );
+}
+
+/// The explicit bytes for a `ResourceKind` variant: a variant byte, then that variant's own
+/// fields. Exhaustive over every variant, so a new kind fails to compile here.
+fn push_resource_kind(
+    bytes: &mut Vec<u8>,
+    kind: worldrunner_render_program::binding::ResourceKind,
+) {
+    use worldrunner_render_program::binding::ResourceKind;
+    match kind {
+        ResourceKind::Uniform { min_size } => {
+            push_u8(bytes, 0);
+            push_u64(bytes, min_size);
+        }
+        ResourceKind::Storage { access, min_size } => {
+            push_u8(bytes, 1);
+            push_storage_access(bytes, access);
+            push_u64(bytes, min_size);
+        }
+        ResourceKind::Texture {
+            dimension,
+            sample,
+            multisampled,
+        } => {
+            push_u8(bytes, 2);
+            push_view_dimension(bytes, dimension);
+            push_sample_type(bytes, sample);
+            push_bool(bytes, multisampled);
+        }
+        ResourceKind::Sampler(binding) => {
+            push_u8(bytes, 3);
+            push_sampler_binding_type(bytes, binding);
+        }
+        ResourceKind::StorageImage { .. } => {
+            panic!("object binding lists declare no storage image; one needs an explicit encoding")
+        }
+    }
+}
+
+/// Encodes one `ResourceBinding` field by field: the set and binding, the semantic name as
+/// length-prefixed bytes, the visibility as its `ShaderStages` bits, and the kind.
+fn push_resource_binding(
+    bytes: &mut Vec<u8>,
+    binding: worldrunner_render_program::binding::ResourceBinding,
+) {
+    use worldrunner_render_program::binding::{BindingSource, ResourceBinding};
+    let ResourceBinding {
+        at,
+        source,
+        visibility,
+        kind,
+    } = binding;
+    push_u32(bytes, at.set);
+    push_u32(bytes, at.binding);
+    let name = match source {
+        BindingSource::Property(property) => {
+            push_u8(bytes, 0);
+            property.as_str().to_owned()
+        }
+        BindingSource::Engine(semantic) => {
+            push_u8(bytes, 1);
+            semantic.name().to_owned()
+        }
+        BindingSource::Unnamed => {
+            push_u8(bytes, 2);
+            String::new()
+        }
+        // `BindingSource` is `#[non_exhaustive]` outside its own crate, so no match over it
+        // can be exhaustive; a new variant lands here and fails loudly instead of being
+        // silently left out of the digest.
+        _ => panic!("a new BindingSource variant needs an explicit encoding"),
+    };
+    push_u64(bytes, count(name.len()));
+    bytes.extend_from_slice(name.as_bytes());
+    push_u32(bytes, visibility.bits());
+    push_resource_kind(bytes, kind);
+}
+
+/// Encodes a whole binding list: its length, then every binding.
+fn push_binding_list(
+    bytes: &mut Vec<u8>,
+    layout: worldrunner_render_program::binding::ResourceLayout,
+) {
+    push_u64(bytes, count(layout.bindings.len()));
+    for binding in layout.bindings {
+        push_resource_binding(bytes, binding);
+    }
+}
+
+/// The explicit byte for a `Screen` variant, exhaustive over every variant so a new one fails
+/// to compile here.
+const fn screen_variant_byte(screen: Screen) -> u8 {
+    match screen {
+        Screen::Ambient => 0,
+        Screen::AmbientGather => 1,
+        Screen::Reflection => 2,
+        Screen::ReflectionGather => 3,
+        Screen::Camera => 4,
+    }
+}
+
+/// Section 1: the vertex layouts.
+fn push_vertex_layout_artefacts(artefacts: &mut Vec<(String, Vec<u8>)>) {
     // 1. The vertex layouts the object path declares, in source order. Each buffer of the
     //    layout is encoded field by field: stride, step mode and every attribute.
     for (previous, geometry) in [
@@ -391,7 +547,10 @@ fn artefacts() -> Vec<(String, Vec<u8>)> {
         }
         artefacts.push((name, bytes));
     }
+}
 
+/// Section 2: packed vertex bytes.
+fn push_packed_vertex_artefacts(artefacts: &mut Vec<(String, Vec<u8>)>) {
     // 2. The packed bytes of the fixed mesh, static and skinned.
     let packed = pack_vertices(&fixed_lod(None)).expect("the fixed mesh packs");
     artefacts.push(("pack_vertices_static".to_string(), packed));
@@ -408,11 +567,18 @@ fn artefacts() -> Vec<(String, Vec<u8>)> {
         .expect("the fixed mesh packs")
         .expect("the fixed level is skinned");
     artefacts.push(("pack_vertices_skinned".to_string(), skinned));
+    // The same fixed mesh with one authored UNORM8 colour pair per vertex, packed by the same
+    // function the artefacts above use.
+    let colored = fixed_lod(None)
+        .with_vertex_colors_rg(vec![[10, 20], [30, 60], [90, 180]])
+        .expect("one colour pair per vertex");
+    let packed = pack_vertices(&colored).expect("the fixed mesh packs with vertex colors");
+    artefacts.push(("pack_vertices_static_colors".to_string(), packed));
+}
 
-    // 3. Each stock material variant: its uniform bytes and its pipeline key. Alpha
-    //    blending and double-sided culling live only in the key, emission only in the
-    //    uniform, so both are pinned for every variant.
-    let materials: [(&str, SceneMaterial); 9] = [
+/// The stock material variants the digest pins, by artefact name prefix.
+fn fixture_materials() -> [(&'static str, SceneMaterial); 9] {
+    [
         ("material_default", stock_material()),
         (
             "material_normal",
@@ -455,7 +621,15 @@ fn artefacts() -> Vec<(String, Vec<u8>)> {
                     .expect("the fixture emission is in range"),
             ),
         ),
-    ];
+    ]
+}
+
+/// Section 3: per-material artefacts.
+fn push_material_artefacts(artefacts: &mut Vec<(String, Vec<u8>)>) {
+    // 3. Each stock material variant: its uniform bytes, pipeline key, sampler and key
+    //    features. Double-sided culling lives only in the key and emission only in the
+    //    uniform, so both are pinned for every variant. The blend state is in neither.
+    let materials = fixture_materials();
     for (name, material) in materials {
         artefacts.push((
             format!("{name}_uniform"),
@@ -466,8 +640,34 @@ fn artefacts() -> Vec<(String, Vec<u8>)> {
         let mut key_bytes = Vec::new();
         push_pipeline_key(&mut key_bytes, PipelineKey::from_material(&material));
         artefacts.push((format!("{name}_pipeline_key"), key_bytes));
+        // The sampler the material receives on the stock path: `MaterialSamplers::get` builds
+        // the descriptor with `material_sampler_descriptor` at the material's own anisotropy,
+        // the same pure function the `stock_sampler_aniso*` artefacts pin.
+        let mut sampler_bytes = Vec::new();
+        encode_sampler_descriptor(
+            &mut sampler_bytes,
+            &material_sampler_descriptor(material.anisotropy()),
+        );
+        artefacts.push((format!("{name}_sampler"), sampler_bytes));
+        // The pipeline key's feature set, one name per enabled feature in the set's fixed
+        // order, each as length-prefixed bytes.
+        let mut feature_bytes = Vec::new();
+        let features: Vec<String> = PipelineKey::from_material(&material)
+            .features()
+            .into_iter()
+            .map(|feature| feature.as_str().to_owned())
+            .collect();
+        push_u64(&mut feature_bytes, count(features.len()));
+        for feature in &features {
+            push_u64(&mut feature_bytes, count(feature.len()));
+            feature_bytes.extend_from_slice(feature.as_bytes());
+        }
+        artefacts.push((format!("{name}_features"), feature_bytes));
     }
+}
 
+/// Section 4: the stock sampler at each anisotropy level.
+fn push_sampler_artefacts(artefacts: &mut Vec<(String, Vec<u8>)>) {
     // 4. The stock material sampler at every anisotropy level the scene domain accepts,
     //    with every descriptor field pinned.
     for level in [1u16, 2, 4, 8, 16] {
@@ -476,6 +676,67 @@ fn artefacts() -> Vec<(String, Vec<u8>)> {
         encode_sampler_descriptor(&mut bytes, &material_sampler_descriptor(anisotropy));
         artefacts.push((format!("stock_sampler_aniso{level}"), bytes));
     }
+}
+
+/// Section 5: declared binding lists.
+fn push_binding_set_artefacts(artefacts: &mut Vec<(String, Vec<u8>)>) {
+    // 5. The binding lists the object programs declare, at the sampled-texture limits the
+    //    admission tests pin: the frame group with its previous-frame block, the shadow set of
+    //    the receiver flag, every screen variant's set, and the material set of each geometry.
+    for sampled in [16u32, 19, 20, 32] {
+        let limits = wgpu::Limits {
+            max_sampled_textures_per_shader_stage: sampled,
+            max_color_attachments: 8,
+            max_color_attachment_bytes_per_sample: 64,
+            ..Default::default()
+        };
+        for receiver in [false, true] {
+            let mut bytes = Vec::new();
+            push_binding_list(&mut bytes, frame_bindings_for_digest(&limits, ""));
+            push_binding_list(
+                &mut bytes,
+                crate::terrain::program::shadow_bindings(receiver),
+            );
+            for screen in [
+                Screen::Ambient,
+                Screen::AmbientGather,
+                Screen::Reflection,
+                Screen::ReflectionGather,
+                Screen::Camera,
+            ] {
+                // The variant byte comes from a `const fn` match over every variant, so a new
+                // `Screen` fails to compile here instead of dropping out of the digest.
+                push_u8(&mut bytes, screen_variant_byte(screen));
+                push_binding_list(&mut bytes, screen.bindings());
+            }
+            for (layout_name, geometry) in [
+                ("static", GeometryLayout::Static),
+                ("skinned", GeometryLayout::Skinned),
+            ] {
+                push_u64(&mut bytes, count(layout_name.len()));
+                bytes.extend_from_slice(layout_name.as_bytes());
+                push_u64(&mut bytes, count(material_bindings_of(geometry).len()));
+                for binding in material_bindings_of(geometry) {
+                    push_resource_binding(&mut bytes, binding);
+                }
+            }
+            artefacts.push((
+                format!("binding_sets_{sampled}_receivers{}", u8::from(receiver)),
+                bytes,
+            ));
+        }
+    }
+}
+
+/// Every artefact in its fixed order, as (name, bytes to digest).
+fn artefacts() -> Vec<(String, Vec<u8>)> {
+    let mut artefacts = Vec::new();
+
+    push_vertex_layout_artefacts(&mut artefacts);
+    push_packed_vertex_artefacts(&mut artefacts);
+    push_material_artefacts(&mut artefacts);
+    push_sampler_artefacts(&mut artefacts);
+    push_binding_set_artefacts(&mut artefacts);
 
     artefacts
 }

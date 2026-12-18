@@ -20,8 +20,8 @@ use crate::offscreen::report::Report;
 pub(super) struct RendererParts {
     pub(super) mesh: MeshId,
     pub(super) materials: Arc<Vec<MaterialId>>,
-    pub(super) block: PropertyLayer,
-    pub(super) slot_blocks: BTreeMap<usize, PropertyLayer>,
+    pub(super) block: Arc<PropertyLayer>,
+    pub(super) slot_blocks: Arc<BTreeMap<usize, PropertyLayer>>,
     pub(super) notes: TextureNotes,
 }
 
@@ -48,7 +48,7 @@ struct DrawInputs {
 /// A renderer's per-draw layer and the inputs it was built from.
 struct Drawn {
     inputs: DrawInputs,
-    values: PropertyLayer,
+    values: Arc<PropertyLayer>,
 }
 
 /// Why a renderer was mapped from scratch instead of reused.
@@ -136,8 +136,8 @@ impl<'a> Mapper<'a> {
         let renderer = Self::renderer_of(
             view,
             (parts.mesh, Arc::clone(&parts.materials)),
-            (parts.block.clone(), parts.slot_blocks.clone()),
-            drawn.values.clone(),
+            (Arc::clone(&parts.block), Arc::clone(&parts.slot_blocks)),
+            Arc::clone(&drawn.values),
         );
         *entry = Some(Cached {
             view: view.clone(),
@@ -186,8 +186,11 @@ impl<'a> Mapper<'a> {
         Ok(Self::renderer_of(
             view,
             (mesh, Arc::clone(&known.parts.materials)),
-            (known.parts.block.clone(), known.parts.slot_blocks.clone()),
-            known.drawn.values.clone(),
+            (
+                Arc::clone(&known.parts.block),
+                Arc::clone(&known.parts.slot_blocks),
+            ),
+            Arc::clone(&known.drawn.values),
         ))
     }
 
@@ -208,7 +211,7 @@ impl<'a> Mapper<'a> {
     }
 
     fn build_drawn(view: &RendererView, inputs: DrawInputs) -> Drawn {
-        let values = lit_draw_layer(&view.local_to_world, inputs.lit);
+        let values = Arc::new(lit_draw_layer(&view.local_to_world, inputs.lit));
         Drawn { inputs, values }
     }
 }

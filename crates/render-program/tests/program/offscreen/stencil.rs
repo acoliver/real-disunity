@@ -138,9 +138,9 @@ fn frame(items: &[(Item, u32)], cameras: &[Camera], depth_bits: u8) -> Offscreen
                 mesh: QUAD,
                 materials: vec![MaterialId(id)].into(),
                 layer: *layer_index,
-                block: PropertyLayer::default(),
-                slot_blocks: std::collections::BTreeMap::new(),
-                per_draw: layer(&[("_Place", [width, 1.0, centre, 0.0])]),
+                block: Default::default(),
+                slot_blocks: Default::default(),
+                per_draw: std::sync::Arc::new(layer(&[("_Place", [width, 1.0, centre, 0.0])])),
             },
         );
     }

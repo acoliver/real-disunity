@@ -32,6 +32,7 @@ mod item_allocs;
 mod retained;
 mod shadow;
 mod shadows_only;
+mod shared_layers;
 mod sorting_order;
 
 /// A renderer of `MESH + number` at `position` on `layer`, one slot per material, that casts shadows.

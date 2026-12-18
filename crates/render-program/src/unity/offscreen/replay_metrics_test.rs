@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::super::frame::{DrawList, DrawRaster, GlobalState, Instances, ListDraw, Renderer};
@@ -222,9 +222,9 @@ fn drawn_frame() -> OffscreenFrame {
             mesh: MeshId(9),
             materials: Arc::default(),
             layer: 0,
-            block: PropertyLayer::default(),
-            slot_blocks: BTreeMap::default(),
-            per_draw: PropertyLayer::default(),
+            block: Arc::default(),
+            slot_blocks: Arc::default(),
+            per_draw: Arc::default(),
         },
     );
     let Record::Draws(draws) = &mut inputs.records[0] else {

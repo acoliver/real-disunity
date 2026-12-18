@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use worldrunner_render_gpu::configuration::{AllocationBudget, AllocationSet, Configuration};
@@ -592,9 +591,9 @@ fn producer_lists() -> Adapted {
                 mesh: MeshId(0),
                 layer: 0,
                 materials: Arc::default(),
-                block: PropertyLayer::default(),
-                slot_blocks: BTreeMap::new(),
-                per_draw: PropertyLayer::default(),
+                block: Default::default(),
+                slot_blocks: Default::default(),
+                per_draw: std::sync::Arc::new(PropertyLayer::default()),
             },
         );
     }

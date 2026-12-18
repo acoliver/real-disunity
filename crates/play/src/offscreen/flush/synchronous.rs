@@ -436,9 +436,9 @@ mod tests {
                 mesh: MeshId(2),
                 layer: 1,
                 materials: std::sync::Arc::default(),
-                block: worldrunner_render_program::layers::PropertyLayer::default(),
-                slot_blocks: std::collections::BTreeMap::new(),
-                per_draw: worldrunner_render_program::layers::PropertyLayer::default(),
+                block: std::sync::Arc::default(),
+                slot_blocks: std::sync::Arc::default(),
+                per_draw: std::sync::Arc::default(),
             },
         );
         frame.taps.push(0);

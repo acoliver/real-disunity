@@ -41,7 +41,7 @@ fn scene_of(renderers: u8, copies: usize) -> GraphicsSnapshot {
     snapshot(&mut world)
 }
 
-fn adapt_with(current: &GraphicsSnapshot, storage: &mut FrameStorage) -> Adapted {
+pub(super) fn adapt_with(current: &GraphicsSnapshot, storage: &mut FrameStorage) -> Adapted {
     adapt_retained(
         current.into(),
         (&with_modes(current)).into(),

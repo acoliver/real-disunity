@@ -81,8 +81,11 @@ impl<'a> Mapper<'a> {
             slot_blocks,
             ..
         } = parts;
-        let per_draw =
-            self.renderer_draw(&view.local_to_world, view.layer, view.rendering_layer_mask);
+        let per_draw = Arc::new(self.renderer_draw(
+            &view.local_to_world,
+            view.layer,
+            view.rendering_layer_mask,
+        ));
         Ok(Self::renderer_of(
             view,
             (mesh, materials),
@@ -109,8 +112,9 @@ impl<'a> Mapper<'a> {
         let block = view
             .property_block
             .as_ref()
-            .map_or_else(PropertyLayer::default, |block| layer(block, &mut local));
-        let slot_blocks = slot_layers(&view.slot_blocks, slots.len(), &mut local);
+            .map_or_else(PropertyLayer::default, |block| layer(block, &mut local))
+            .into();
+        let slot_blocks = Arc::new(slot_layers(&view.slot_blocks, slots.len(), &mut local));
         Ok(RendererParts {
             mesh,
             materials: slots,
@@ -124,8 +128,8 @@ impl<'a> Mapper<'a> {
     pub(super) fn renderer_of(
         view: &RendererView,
         (mesh, materials): (MeshId, Arc<Vec<MaterialId>>),
-        (block, slot_blocks): (PropertyLayer, BTreeMap<usize, PropertyLayer>),
-        per_draw: PropertyLayer,
+        (block, slot_blocks): (Arc<PropertyLayer>, Arc<BTreeMap<usize, PropertyLayer>>),
+        per_draw: Arc<PropertyLayer>,
     ) -> Renderer {
         Renderer {
             mesh,

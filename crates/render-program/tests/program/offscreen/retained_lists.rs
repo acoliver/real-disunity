@@ -77,7 +77,7 @@ fn records(frame: &OffscreenFrame, mask: f32, second_view: [f32; 4]) -> Vec<Reco
 fn lists_frame(rig: &mut Rig) -> OffscreenFrame {
     let mut frame = with_state_read(rig);
     let mut third = frame.renderers[&RendererId(1)].clone();
-    third.per_draw = layer(&[("_Place", PLACE)]);
+    third.per_draw = std::sync::Arc::new(layer(&[("_Place", PLACE)]));
     third.materials = vec![MaterialId(3)].into();
     frame.renderers.insert(RendererId(3), third);
     let material = frame.materials[&MaterialId(1)].clone();
@@ -312,13 +312,11 @@ fn a_renderer_that_names_another_mesh_rebuilds_only_its_list() {
 fn a_moved_renderer_rebuilds_only_its_list() {
     changes(
         |_, frame| {
-            frame
-                .renderers
-                .get_mut(&RendererId(3))
-                .unwrap()
-                .per_draw
-                .values
-                .set("_Place", PropertyValue::Vector([0.5, 1.0, 0.0, 0.0]));
+            std::sync::Arc::make_mut(
+                &mut frame.renderers.get_mut(&RendererId(3)).unwrap().per_draw,
+            )
+            .values
+            .set("_Place", PropertyValue::Vector([0.5, 1.0, 0.0, 0.0]));
         },
         1,
         no_change,
@@ -542,7 +540,9 @@ fn tinted(frame: &mut OffscreenFrame, level: Level, x: f32) {
         }
         Level::Renderer => {
             let renderer = frame.renderers.get_mut(&RendererId(3)).unwrap();
-            renderer.per_draw.values.set("_Tint", value);
+            std::sync::Arc::make_mut(&mut renderer.per_draw)
+                .values
+                .set("_Tint", value);
         }
         Level::Globals => {
             // The material no longer sets a tint, so the one the globals hold is the draw's.
@@ -561,7 +561,7 @@ fn tinted(frame: &mut OffscreenFrame, level: Level, x: f32) {
             list.values = Arc::new(layer(&[("_Tint", tint)]));
         }),
         Level::Item => edit_last(&mut records, |list| {
-            list.draws[0].per_draw = layer(&[("_Tint", tint)]).into();
+            list.draws[0].per_draw = std::sync::Arc::new(layer(&[("_Tint", tint)]).into());
         }),
         _ => {}
     }
@@ -772,11 +772,7 @@ fn lists_replay_while_a_camera_record_beside_them_plans_its_draws_as_a_cold_buil
     );
 
     // A moved renderer rebuilds its own list while the other lists replay.
-    frame
-        .renderers
-        .get_mut(&RendererId(3))
-        .unwrap()
-        .per_draw
+    std::sync::Arc::make_mut(&mut frame.renderers.get_mut(&RendererId(3)).unwrap().per_draw)
         .values
         .set("_Place", PropertyValue::Vector([0.5, 1.0, 0.0, 0.0]));
     frame.records = lists_then_camera(&frame);

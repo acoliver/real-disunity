@@ -128,7 +128,8 @@ fn items_draw_in_the_order_the_list_gives_them() {
     let mut rig = Rig::new();
     let mut frame = frame_of(&mut rig, Vec::new());
     for id in [RendererId(1), RendererId(2)] {
-        frame.renderers.get_mut(&id).unwrap().per_draw = layer(&[("_Place", [1.0, 1.0, 0.0, 0.0])]);
+        frame.renderers.get_mut(&id).unwrap().per_draw =
+            std::sync::Arc::new(layer(&[("_Place", [1.0, 1.0, 0.0, 0.0])]));
     }
     frame.records = vec![list(whole(TARGET), vec![item(1, None), item(2, None)])];
     assert_eq!(pixel(&render(&mut rig, &frame), 8, (4, 4)), BLUE);
@@ -245,7 +246,8 @@ fn a_list_uses_the_depth_of_another_texture_than_its_color() {
         .unwrap();
     frame.renderers.get_mut(&RendererId(2)).unwrap().mesh = super::rig::NEAR_QUAD;
     for id in [RendererId(1), RendererId(2)] {
-        frame.renderers.get_mut(&id).unwrap().per_draw = layer(&[("_Place", [1.0, 1.0, 0.0, 0.0])]);
+        frame.renderers.get_mut(&id).unwrap().per_draw =
+            std::sync::Arc::new(layer(&[("_Place", [1.0, 1.0, 0.0, 0.0])]));
     }
     let target = Attachments::single(
         Some(Attachment {

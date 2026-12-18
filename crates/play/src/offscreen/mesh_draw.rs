@@ -9,7 +9,7 @@
 //! The mesh, its channels, the material's constants and textures and the render state of the pass
 //! are then the ones a list draw gives them. The record's instance count goes to each item.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -217,9 +217,9 @@ impl Mapper<'_> {
                     Instanced::Batch(batch) => batch.layer,
                     Instanced::Count { .. } => 0,
                 },
-                block: prepared.block,
-                slot_blocks: BTreeMap::new(),
-                per_draw: prepared.per_draw,
+                block: Arc::new(prepared.block),
+                slot_blocks: Arc::default(),
+                per_draw: Arc::new(prepared.per_draw),
             },
         );
         let slot = usize::try_from(draw.submesh).unwrap_or(usize::MAX);

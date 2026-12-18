@@ -210,7 +210,7 @@ fn a_later_draw_samples_two_of_the_outputs_it_chose_to() {
     frame.materials.insert(MaterialId(3), combining);
     let mut whole = frame.renderers[&RendererId(1)].clone();
     whole.materials = vec![MaterialId(3)].into();
-    whole.per_draw = super::rig::layer(&[("_Place", [1.0, 1.0, 0.0, 0.0])]);
+    whole.per_draw = std::sync::Arc::new(super::rig::layer(&[("_Place", [1.0, 1.0, 0.0, 0.0])]));
     frame.renderers.insert(RendererId(3), whole);
     frame.records = vec![
         Record::Clear {
@@ -245,7 +245,7 @@ fn a_later_read_of_an_attachment_sees_the_pass_that_wrote_it_last() {
     frame.materials.insert(MaterialId(3), combining);
     let mut whole = frame.renderers[&RendererId(1)].clone();
     whole.materials = vec![MaterialId(3)].into();
-    whole.per_draw = super::rig::layer(&[("_Place", [1.0, 1.0, 0.0, 0.0])]);
+    whole.per_draw = std::sync::Arc::new(super::rig::layer(&[("_Place", [1.0, 1.0, 0.0, 0.0])]));
     frame.renderers.insert(RendererId(3), whole);
     // Both renderers draw all three outputs, the right one with a blue tint. A pass over the
     // third texture alone then clears it to green, so the combining draw must read the first

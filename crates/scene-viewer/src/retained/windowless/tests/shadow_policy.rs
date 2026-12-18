@@ -90,7 +90,7 @@ fn move_caster_while_disabled(run: &mut WindowlessRetained<'_>) {
 
 fn frame_after_completion(run: &mut WindowlessRetained<'_>) -> bool {
     // This test asserts submission, not nonblocking admission of an occupied frame slot.
-    run.renderer.drain().unwrap();
+    run.with_renderer(|renderer| renderer.drain()).unwrap();
     run.frame().unwrap()
 }
 

@@ -204,7 +204,8 @@ fn requested_frames_report_under_their_presented_and_timing_frame_ids() {
         );
     }
     // Pair with timings whenever the adapter offers timestamps, decided independently of the host.
-    let (supported, _) = crate::renderer::timing::adapter_timing(&run.renderer);
+    let (supported, _) =
+        run.with_renderer(|renderer| crate::renderer::timing::adapter_timing(renderer));
     if supported.is_empty() {
         eprintln!("selected adapter lacks timestamps; pairing with Presented only");
     } else {

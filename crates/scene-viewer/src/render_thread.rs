@@ -6,6 +6,7 @@
 //! drops whatever is still queued (settling its receipts as cancelled) and ends the thread.
 
 mod drain;
+pub(crate) mod frame;
 #[cfg(test)]
 pub(crate) mod gate;
 #[cfg(test)]

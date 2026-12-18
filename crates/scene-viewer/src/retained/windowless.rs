@@ -294,6 +294,22 @@ impl WindowlessRetained<'_> {
         self.renderer.test_hooks.panic_once = true;
     }
 
+    /// Runs `work` against the renderer. This is the one way tests reach it; once the renderer
+    /// lives on its own thread the closure runs there, after a drain.
+    #[cfg(test)]
+    pub(crate) fn with_renderer<T>(&mut self, work: impl FnOnce(&mut Renderer) -> T) -> T {
+        work(&mut self.renderer)
+    }
+
+    /// Like [`Self::with_renderer`], with the render side of the host the renderer draws against.
+    #[cfg(test)]
+    pub(crate) fn with_renderer_and_host<T>(
+        &mut self,
+        work: impl FnOnce(&mut Renderer, &mut crate::RenderHost) -> T,
+    ) -> T {
+        work(&mut self.renderer, &mut self.session.host.render)
+    }
+
     fn ensure_open(&self) -> Result<(), ViewerError> {
         if self.closed {
             return Err(ViewerError::Driver("windowless host is closed".into()));

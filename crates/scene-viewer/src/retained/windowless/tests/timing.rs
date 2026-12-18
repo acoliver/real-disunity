@@ -243,7 +243,8 @@ fn assert_resize_keeps_status_and_labels(
 }
 
 fn completed_sample(run: &mut WindowlessRetained<'_>) -> Option<crate::FrameTiming> {
-    let (supported, backend) = crate::renderer::timing::adapter_timing(&run.renderer);
+    let (supported, backend) =
+        run.with_renderer(|renderer| crate::renderer::timing::adapter_timing(renderer));
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         run.poll().unwrap();

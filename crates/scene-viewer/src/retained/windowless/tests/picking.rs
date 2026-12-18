@@ -53,8 +53,7 @@ fn picking_tracks_presented_objects_and_not_accepted_or_renderer_published_edits
     assert_eq!(run.host().accepted_generation(), 1);
     assert_eq!(run.host().pick(center, |_| true).unwrap().generation, 0);
     // Publishing to renderer residency alone must not replace the displayed snapshot.
-    run.renderer
-        .publish_retained(&mut run.session.host.render)
+    run.with_renderer_and_host(|renderer, host| renderer.publish_retained(host))
         .unwrap();
     assert_eq!(run.host().ready_generation(), 1);
     assert_eq!(run.host().pick(center, |_| true).unwrap().generation, 0);
@@ -212,7 +211,7 @@ fn windowless_accumulated_capture_publishes_picking_without_presented_event() {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         assert!(!run.frame().unwrap());
-        run.renderer.drain().unwrap();
+        run.with_renderer(|renderer| renderer.drain()).unwrap();
         run.poll().unwrap();
         if events.borrow().iter().any(
             |event| matches!(event, RetainedEvent::Capture { id: actual, .. } if *actual == id),

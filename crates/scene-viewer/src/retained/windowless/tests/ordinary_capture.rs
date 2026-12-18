@@ -182,7 +182,7 @@ fn await_capture(
 ) -> Delivered {
     let mut watchdog = CaptureWatchdog::new(run, format!("delayed capture {id}"));
     loop {
-        run.renderer.drain().unwrap();
+        run.with_renderer(|renderer| renderer.drain()).unwrap();
         run.poll().unwrap();
         let result = delivered(events, id);
         watchdog.check(run, result.is_some());
@@ -239,7 +239,7 @@ fn submit_all_then_render_on(
     plain: bool,
     diagnostic: Option<[[u32; 2]; 2]>,
 ) -> Vec<Submitted> {
-    run.renderer.hold_capture_readback(true);
+    run.with_renderer(|renderer| renderer.hold_capture_readback(true));
     let mut submitted = Vec::new();
     for look in LOOKS {
         show(run, look);
@@ -269,8 +269,8 @@ fn submit_all_then_render_on(
         submit_frame(run);
     }
     // The GPU work and its maps are done; only delivery to the host waits.
-    run.renderer.drain().unwrap();
-    run.renderer.hold_capture_readback(false);
+    run.with_renderer(|renderer| renderer.drain()).unwrap();
+    run.with_renderer(|renderer| renderer.hold_capture_readback(false));
     submitted
 }
 

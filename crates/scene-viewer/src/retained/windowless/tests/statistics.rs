@@ -33,7 +33,7 @@ fn geometry_capture_observations_freeze_source_submission() {
         run.host().statistics().unwrap().scene.terrain_geometry,
         None
     );
-    run.renderer.drain().unwrap();
+    run.with_renderer(|renderer| renderer.drain()).unwrap();
     run.poll().unwrap();
     let events = events.borrow();
     let outcome = events
@@ -81,7 +81,7 @@ fn supplier_prestart_capture_freezes_selected_scene_statistics_and_shadows() {
         let source = *run.host().statistics().unwrap();
         assert_eq!(source.generation, 0);
         assert_eq!(source.scene.passes.opaque_objects.meshes.instances, 1);
-        run.renderer.drain().unwrap();
+        run.with_renderer(|renderer| renderer.drain()).unwrap();
         run.poll().unwrap();
         let events = events.borrow();
         let (generation, frame, observation) = events
@@ -175,7 +175,7 @@ fn capture_statistics_match_source_frame_and_survive_later_edits() {
         run.poll().unwrap();
         assert!(Instant::now() < deadline);
     }
-    run.renderer.drain().unwrap();
+    run.with_renderer(|renderer| renderer.drain()).unwrap();
     run.poll().unwrap();
     let events = events.borrow();
     let outcome = events

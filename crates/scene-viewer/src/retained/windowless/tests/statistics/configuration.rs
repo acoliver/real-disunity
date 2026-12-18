@@ -42,14 +42,14 @@ fn retained_configuration_replacement_preserves_captured_generations() {
         )));
         captures.push(capture);
     }
-    run.renderer.drain().unwrap();
+    run.with_renderer(|renderer| renderer.drain()).unwrap();
     assert!(run.frame().unwrap());
     let steady = *run.host().statistics().unwrap();
     assert!(steady.frame > previous_frame.unwrap());
     assert_generation(&steady, 2);
     assert_eq!(steady.scene.textures.resident_bytes, 4);
     assert_eq!(steady.scene.textures.uploaded_bytes, 0);
-    run.renderer.drain().unwrap();
+    run.with_renderer(|renderer| renderer.drain()).unwrap();
     run.poll().unwrap();
     for capture in &captures {
         assert_completed_capture(&events.borrow(), capture);

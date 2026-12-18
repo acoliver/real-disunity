@@ -83,7 +83,7 @@ fn finish(
     loop {
         let first_ready = pages_ready(run).then_some(run.session.frame);
         run.frame().unwrap();
-        run.renderer.drain().unwrap();
+        run.with_renderer(|renderer| renderer.drain()).unwrap();
         run.poll().unwrap();
         let result = completed(events, id);
         watchdog.check(run, result.is_some());
@@ -101,7 +101,8 @@ fn finish(
 
 fn pages_ready(run: &mut WindowlessRetained<'_>) -> bool {
     let view = run.host().view().unwrap().unwrap();
-    run.renderer.view_pages_ready(&view).unwrap()
+    run.with_renderer(|renderer| renderer.view_pages_ready(&view))
+        .unwrap()
 }
 
 #[test]
@@ -116,7 +117,7 @@ fn camera_jump_page_capture_waits_and_matches_first_resident_and_warm_frames() {
         };
         let mut run = host.windowless(&mut driver, None).unwrap();
         run.frame().unwrap();
-        run.renderer.drain().unwrap();
+        run.with_renderer(|renderer| renderer.drain()).unwrap();
         run.poll().unwrap();
         let before_jump = run.session.frame;
         jump(&mut run, generation_dependency);
@@ -126,7 +127,7 @@ fn camera_jump_page_capture_waits_and_matches_first_resident_and_warm_frames() {
             run.host_mut().request_capture_with_pages(1).unwrap()
         };
         assert!(run.frame().unwrap());
-        run.renderer.drain().unwrap();
+        run.with_renderer(|renderer| renderer.drain()).unwrap();
         run.poll().unwrap();
         assert!(completed(&events, id).is_none());
         assert_eq!(run.host().render.captures.waiting.len(), 1);
@@ -231,7 +232,7 @@ fn recipes_share_page_dependency_admission_and_accumulation_waits_for_residency(
         let mut watchdog = CaptureWatchdog::new(&run, format!("page recipe capture {id}"));
         loop {
             run.frame().unwrap();
-            run.renderer.drain().unwrap();
+            run.with_renderer(|renderer| renderer.drain()).unwrap();
             run.poll().unwrap();
             let delivered = events.borrow().iter().any(|event| matches!(event,
                 RetainedEvent::Capture { id: actual, outcome: RetainedCaptureOutcome::RecipeCompleted { products, .. }, .. }
@@ -319,7 +320,7 @@ fn streamed_accumulation_combines_geometry_and_page_dependencies() {
             break;
         }
         run.frame().unwrap();
-        run.renderer.drain().unwrap();
+        run.with_renderer(|renderer| renderer.drain()).unwrap();
         run.poll().unwrap();
     }
     run.shutdown().unwrap();
@@ -340,7 +341,7 @@ fn observations_freeze_selected_page_readiness_at_capture_submission() {
         run.poll().unwrap();
         assert!(Instant::now() < deadline);
     }
-    run.renderer.drain().unwrap();
+    run.with_renderer(|renderer| renderer.drain()).unwrap();
     run.poll().unwrap();
     let settled = run.host().statistics().unwrap().scene.terrain_pages;
     assert!(settled.requested > 0);

@@ -375,7 +375,10 @@ fn wall_clock_is_the_default_and_driver_can_override_it() {
     let mut driver = Fixed;
     let mut run = host(windy()).windowless(&mut driver, None).unwrap();
     assert!(run.frame().unwrap());
-    assert_eq!(run.renderer.frame_time, Duration::from_secs(7));
+    assert_eq!(
+        run.with_renderer(|renderer| renderer.frame_time),
+        Duration::from_secs(7)
+    );
     run.shutdown().unwrap();
 }
 
@@ -391,7 +394,7 @@ fn native_recipe_reports_only_the_sample_that_supplied_the_image() {
     let mut run = host.windowless(&mut driver, None).unwrap();
     assert!(run.frame().unwrap());
     assert_eq!(run.submitted_recipe_sample(), None);
-    run.renderer.drain().unwrap();
+    run.with_renderer(|renderer| renderer.drain()).unwrap();
     run.poll().unwrap();
     let recipe = crate::RetainedCaptureRecipe::new(
         1,
@@ -463,7 +466,7 @@ fn temporal_subframes_never_emit_presented_and_shutdown_cancels_accumulation() {
     assert_eq!(run.submitted_recipe_sample(), None);
     assert!(!run.frame().unwrap());
     assert_eq!(run.submitted_recipe_sample(), Some(0));
-    run.renderer.drain().unwrap();
+    run.with_renderer(|renderer| renderer.drain()).unwrap();
     run.poll().unwrap();
     assert!(!run.frame().unwrap());
     assert_eq!(run.submitted_recipe_sample(), Some(1));

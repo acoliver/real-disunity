@@ -74,7 +74,7 @@ fn windowless_steady_frames_reuse_upload_staging() {
     let mut settled = Vec::new();
     while settled.len() < 8 {
         assert!(std::time::Instant::now() < deadline, "{settled:?}");
-        run.renderer.drain().unwrap();
+        run.with_renderer(|renderer| renderer.drain()).unwrap();
         if run.frame().unwrap() {
             settled.push(run.host().statistics().unwrap().upload_staging);
         } else {

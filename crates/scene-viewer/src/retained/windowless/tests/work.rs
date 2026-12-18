@@ -75,7 +75,7 @@ fn work_ready_between_frames_precedes_next_update_and_is_delivered_once() {
     let mut run = host.windowless(&mut driver, None).unwrap();
     let ready = ready(&mut run);
     assert!(run.frame().unwrap());
-    run.renderer.drain().unwrap();
+    run.with_renderer(|renderer| renderer.drain()).unwrap();
     observed.borrow_mut().events.clear();
     let ticket = queue.submit(|_| 42).unwrap();
     ready.recv_timeout(WAIT).unwrap();

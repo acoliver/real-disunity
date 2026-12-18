@@ -16,7 +16,7 @@ use worldrunner_render_scene::{CameraPose, SceneView, Viewport};
 pub(crate) mod accessibility;
 mod audio;
 mod clipboard;
-mod render_host;
+pub(crate) mod render_host;
 pub(crate) use render_host::RenderHost;
 #[cfg(test)]
 mod clipboard_tests;

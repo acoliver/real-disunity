@@ -285,7 +285,7 @@ fn an_ordinary_frame_that_shows_the_screen_is_one_submission_and_no_readback() {
             "frame {frame}: a copy of the screen for the CPU would be a submission of its own"
         );
         // Release the flight slot before asking for another measured frame.
-        run.renderer.drain().unwrap();
+        run.with_renderer(|renderer| renderer.drain()).unwrap();
         assert!(
             authority.settled_through(before + 1),
             "the measured frame still occupies a flight slot"

@@ -37,6 +37,8 @@ pub mod startup;
 mod update_timing;
 #[doc(hidden)]
 pub use retained_driver::play_player_window_from;
+#[cfg(test)]
+mod player_mesh_uv_tests;
 mod player_meshes;
 mod player_textures;
 mod player_ui;

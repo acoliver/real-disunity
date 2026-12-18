@@ -750,3 +750,6 @@ mod equivalence;
 
 #[path = "scene_tables_tests/steady.rs"]
 mod steady;
+
+#[path = "scene_tables_tests/block_textures.rs"]
+mod block_textures;

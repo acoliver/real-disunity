@@ -710,8 +710,9 @@ Diagnostic `check` and `check_measured` calls leave all three totals unchanged.
 When consecutive ordinary builds in an arena have the same number of draw lists, replay compares them in draw order.
 An intervening globals record can move a list without changing its inputs. The operation and draw pass both use the current record index.
 If the list counts differ or either build is synchronous, lookup uses the record index instead.
-A successful synchronous segment can replace the entries left by an ordinary frame, even when the segment keeps no lists.
-A missing entry alone does not establish that the previous build discarded a reusable list. The last publisher can have a different kind of record at that index.
+The arena keeps one set of retained lists per build kind, so a successful synchronous segment never replaces the entries an ordinary frame left. Each kind keeps the lists of its own last successful build, even when that build kept none.
+A segment that writes a texture or replaces a buffer or shader an ordinary list reads still invalidates that list, because stamp validation is unchanged.
+A missing entry alone does not establish that the previous build discarded a reusable list. The last build of that kind can have a different kind of record at that index.
 If the slot exists, the first input mismatch ends the comparison. Only a matching stamp reaches the check that applies the retained effects.
 A list can replay its packets and skip diagnostics when some draws had no matching pass, lacked a texture input, buffer input or mesh channel, or sampled an overlapping attachment.
 The partial list compares the full globals, and replacing a shader invalidates any list that names it, including lists that only name it in skipped draws.

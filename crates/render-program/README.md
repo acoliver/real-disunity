@@ -476,6 +476,9 @@ Several runtimes and other renderer crates can record into the same frame; `test
   `PendingTargetRead::begin` starts the map without waiting through render-post's `AsyncReadback`, and `MappingTargetRead::try_finish` returns the image once the host has polled the device after the GPU completed the frame, `None` before; the blocking `resolve` and the non-blocking map share the copy, the staging and the unpadding.
 - **Budget.** Buffers, textures, render targets and their depth attachments, readback staging buffers and the staging of a recorded write are preflighted with `AllocationSet::validate` and added to the bytes already live.
   Over the budget is `ProgramError::OverBudget`, and nothing is created.
+  A runtime built with `count_viewer()` (Play's) has the device's budget, shared with the viewer on the same device: admission subtracts the bytes the authority's `MemoryCensus` counts that this runtime does not hold itself (`ProgramRuntime::viewer_bytes`), so `OverBudget { budget }` reports the budget less those bytes, while `budget()` stays the configured one.
+  The runtime never records into the census itself, and a viewer that releases its census entries gives the room back to the next admission.
+  A runtime without it has an allotment of its own (render-scene's runtimes for games and scene programs): its budget bounds what it and its owners hold, whatever else the renderer counts in the census.
   Pipelines, shader modules, bind groups and the sampler are not counted, because an `AllocationSet` describes buffer, texture and readback storage only.
   `live_bytes` reports the total.
 - **Release.** `release_buffer`, `release_texture` and `release_target` fail with `ProgramError::Busy` while a frame is being recorded.
@@ -649,6 +652,9 @@ A renderer that already owns buffers, textures and samplers can have a program d
   `tests/lent/set_layout.rs` draws through a group the runtime built from imports and reads the channels back bitwise, and checks the refusals and the depth case.
 - **External holds.** `ProgramRuntime::hold_external(label, bytes)` counts the bytes of a resource its owner creates and keeps itself in `live_bytes` and against the runtime's budget until the returned `ExternalHold` drops, and refuses by name (`OverBudget`) with nothing counted when they do not fit.
   An owner calls it before it creates the resource, so one budget bounds what the owner holds and what the runtime allocates.
+  `hold_counted_external(label, bytes)` is the same hold for bytes the owner also counts in the authority's census (render-scene's `GameResources` counts every declared buffer, texture and staging ring that way): the ledger remembers that part of its holds and the census bytes admission subtracts from the budget of a `count_viewer()` runtime are the census total less it, so those bytes count once.
+  Call it before the census counts the resource, as with `hold_external`. `hold_external` bytes are not in the census and nothing of them is taken out of it.
+  `tests/program/budget.rs` tracks viewer bytes in the census and shows a runtime without `count_viewer()` ignoring them, an allocation that fits the budget alone refused at the smaller budget and admitted when the entry drops, and a counted hold subtracted once.
   The bytes count as given (render-gpu `AllocationSet::external`): the owner has checked its resource against the device, so no buffer rule applies, and a texture of three one-byte texels or one larger than `max_buffer_size` is held like any other; zero bytes are refused.
   `tests/program/budget.rs` fills the budget from outside and shows the runtime's own allocation refused, then admitted after the hold drops, and holds byte counts no buffer could have.
 - **Lent sets for vertex-only programs.** `ProgramRuntime::vertex_only_program_in(vertex, &[ExternalSet])` lends sets to a program with no fragment stage, under the rules of `graphics_program_in` (`ExternalSetConflict` for a set lent twice, `UndeclaredResource` and `Mismatch` for a resource the declaration misses).
@@ -704,8 +710,9 @@ Diagnostic `check` and `check_measured` calls leave all three totals unchanged.
 When consecutive ordinary builds in an arena have the same number of draw lists, replay compares them in draw order.
 An intervening globals record can move a list without changing its inputs. The operation and draw pass both use the current record index.
 If the list counts differ or either build is synchronous, lookup uses the record index instead.
-A successful synchronous segment can replace the entries left by an ordinary frame, even when the segment keeps no lists.
-A missing entry alone does not establish that the previous build discarded a reusable list. The last publisher can have a different kind of record at that index.
+The arena keeps one set of retained lists per build kind, so a successful synchronous segment never replaces the entries an ordinary frame left. Each kind keeps the lists of its own last successful build, even when that build kept none.
+A segment that writes a texture or replaces a buffer or shader an ordinary list reads still invalidates that list, because stamp validation is unchanged.
+A missing entry alone does not establish that the previous build discarded a reusable list. The last build of that kind can have a different kind of record at that index.
 If the slot exists, the first input mismatch ends the comparison. Only a matching stamp reaches the check that applies the retained effects.
 A list can replay its packets and skip diagnostics when some draws had no matching pass, lacked a texture input, buffer input or mesh channel, or sampled an overlapping attachment.
 The partial list compares the full globals, and replacing a shader invalidates any list that names it, including lists that only name it in skipped draws.

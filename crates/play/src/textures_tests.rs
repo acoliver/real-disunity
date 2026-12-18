@@ -284,12 +284,7 @@ fn block_levels_below_four_texels_are_turned_over_by_the_rows_they_hold() {
 
 #[test]
 fn formats_the_renderer_cannot_draw_are_reported_by_name() {
-    for (format, name) in [
-        (25, "BC7"),
-        (24, "BC6H"),
-        (28, "DXT1Crunched"),
-        (62, "TextureFormat 62"),
-    ] {
+    for (format, name) in [(24, "BC6H"), (28, "DXT1Crunched"), (62, "TextureFormat 62")] {
         let error = player_scene_texture(&player(format, [4, 4], false, vec![0; 64])).unwrap_err();
         assert_eq!(
             error,
@@ -494,7 +489,7 @@ fn bc7_is_decoded_with_its_block_rows_placed_and_the_texture_turned_top_first() 
 }
 
 #[test]
-fn bc7_crops_blocks_past_the_edge_checks_the_length_and_is_never_a_container() {
+fn bc7_crops_blocks_past_the_edge_checks_the_length_and_is_decoded_on_both_paths() {
     let block = solid_bc7_block([200, 100, 50, 254]);
     let bytes: Vec<u8> = (0..4).flat_map(|_| block.clone()).collect();
     let scene = decoded(&player(BC7, [5, 5], true, bytes.clone())).unwrap();
@@ -510,12 +505,9 @@ fn bc7_crops_blocks_past_the_edge_checks_the_length_and_is_never_a_container() {
             ..
         })
     ));
-    assert_eq!(
-        player_scene_texture(&player(BC7, [4, 4], false, block)),
-        Err(PlayerTextureError::Unsupported {
-            format: "BC7".into()
-        })
-    );
+    // The container path decodes it too: its blocks cannot be turned over.
+    let one = player(BC7, [4, 4], false, block);
+    assert_eq!(player_scene_texture(&one), decoded(&one));
 }
 
 #[test]

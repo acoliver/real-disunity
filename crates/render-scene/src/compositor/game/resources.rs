@@ -259,12 +259,14 @@ impl GameResources {
 
     /// Admits `bytes` more against the budget, which the program runtime counts too: what the
     /// declared resources hold is in its ledger, so one budget bounds both. The hold keeps the
-    /// bytes counted while the resource lives.
+    /// bytes counted while the resource lives. Every caller also counts them in the census, which
+    /// the hold says, so a runtime that shares its budget with the census would take them off
+    /// it once.
     pub(super) fn admit(&self, label: &str, bytes: u64) -> Result<ExternalHold, GameResourceError> {
         self.fits(label, bytes)?;
         self.runtime
             .read()
-            .hold_external(label, bytes)
+            .hold_counted_external(label, bytes)
             .map_err(|error| refuse(label, &error.to_string()))
     }
 

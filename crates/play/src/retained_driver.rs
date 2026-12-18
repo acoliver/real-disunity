@@ -81,7 +81,7 @@ use crate::{
     player::{report_times, window_gpu},
     player_meshes::PlayerMeshes,
     player_textures::PlayerTextures,
-    player_ui::{PlayerUi, Screen, graphic_textures},
+    player_ui::{PlayerUi, Screen},
     scene_census::{SubstitutionCensus, WhiteReason},
     scene_light::{CameraPublication, FrameCamera, LEFT_HANDED, SceneLighting},
     scene_tables::{FrameContent, SceneTables, Skipped},
@@ -612,6 +612,9 @@ struct PlayerRetainedDriver {
     player_textures: PlayerTextures,
     ui: PlayerUi,
     sprites: SpriteTextures,
+    /// Whether the viewer shows the game's own screen, which it draws in place of the stock
+    /// scene, so the stock scene's meshes and textures are not sent to it.
+    screen_offered: bool,
     navigation: OrbitNavigation,
     lighting: SceneLighting,
     /// The game's camera the window follows.
@@ -648,6 +651,8 @@ impl PlayerRetainedDriver {
         navigation
             .start(options.pose, orbit_limits())
             .map_err(|error| PlayError::Invalid(error.to_string()))?;
+        // The window's textures go to the device the player shares with the viewer.
+        let player_textures = PlayerTextures::for_features(gpu.features());
         Ok(Self {
             host,
             accepted_base: None,
@@ -658,9 +663,10 @@ impl PlayerRetainedDriver {
             test_frame_input: None,
             tables: SceneTables::new().map_err(|error| scene_error("the tables", &error))?,
             meshes: PlayerMeshes::default(),
-            player_textures: PlayerTextures::default(),
+            player_textures,
             ui: PlayerUi::default(),
             sprites: SpriteTextures::default(),
+            screen_offered: false,
             navigation,
             lighting,
             start: CameraStart::default(),
@@ -792,7 +798,9 @@ impl PlayerRetainedDriver {
                 )
             })
         });
-        viewer.show_game_screen(self.gpu.game_screen());
+        let screen = self.gpu.game_screen();
+        self.screen_offered = screen.is_some();
+        viewer.show_game_screen(screen);
         viewer
             .show_ui_layers(self.gpu.ui_layers())
             .map_err(|error| PlayError::Invalid(error.to_string()))?;
@@ -849,22 +857,6 @@ impl PlayerRetainedDriver {
             .ui
             .offer_targets(ui, offers, |message| eprintln!("{message}"));
         viewer.show_ui_textures(targets);
-    }
-
-    fn refresh(
-        &mut self,
-        objects: &[worldrunner_disunity_runtime::MeshObjectView],
-        ui: &worldrunner_world_simulation::ui::presentation::UiPresentation,
-    ) -> Result<(), PlayError> {
-        let shown = objects
-            .iter()
-            .filter_map(|object| object.slots.first())
-            .map(|slot| slot.texture)
-            .filter(|texture| *texture != 0)
-            .chain(graphic_textures(ui));
-        self.player_textures
-            .refresh(&self.host, shown, &mut self.sprites)?;
-        self.meshes.refresh(&self.host, objects)
     }
 
     pub(super) fn report(&mut self, skipped: &[Skipped]) {

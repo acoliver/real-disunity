@@ -66,6 +66,10 @@ impl<P> VariantTable<P> {
         }
     }
 
+    pub(super) fn declared(&self) -> &BTreeSet<u16> {
+        &self.declared
+    }
+
     pub(super) fn select(&self, enabled: &BTreeSet<u16>) -> Result<&P, VariantError> {
         let wanted = || enabled.intersection(&self.declared).copied();
         let mut completed: BTreeSet<_> = wanted().collect();

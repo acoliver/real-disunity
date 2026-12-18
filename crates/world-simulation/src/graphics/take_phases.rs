@@ -139,6 +139,13 @@ impl GraphicsState {
         }
     }
 
+    /// Notes why a take rebuilt the renderer table instead of refreshing it.
+    pub(super) fn note_renderer_rebuild(&mut self, reason: &'static str) {
+        if let Some(metrics) = self.graphics_measurements.as_mut() {
+            metrics.renderer_rebuild_reasons.push(reason);
+        }
+    }
+
     /// Adds bytes of the renderer table a take copied because another snapshot still held it.
     pub(super) fn count_renderer_cow_bytes(&mut self, bytes: u64) {
         if let Some(metrics) = self.graphics_measurements.as_mut() {

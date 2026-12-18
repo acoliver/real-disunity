@@ -2,13 +2,16 @@
 //! export, the scene fetch from the host, the UI preparation, the screen offer, the scene
 //! tables, the UI update and the lights and camera. `show_frame` keeps their order, so the
 //! update's report can say where a scene update's time goes.
-use super::{Content, CpuProfile, PlayError, PlayerRetainedDriver, RetainedHost};
+use super::{Content, CpuProfile, PlayError, PlayerRetainedDriver, RetainedHost, scene_error};
+use crate::player_ui::graphic_textures;
 use crate::scene_tables::{Changes, FrameUpdate};
 use crate::window_script::CaptureCheck;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use worldrunner_disunity_runtime::{
     HostError, MeshObjectView, PresentationBase, PresentationExport,
 };
+use worldrunner_scene_viewer::{RetainedUpdate, SceneObjectEdit};
 use worldrunner_world_simulation::presentation::extraction::WorldRenderPlan;
 use worldrunner_world_simulation::ui::presentation::UiPresentation;
 
@@ -71,11 +74,12 @@ impl PlayerRetainedDriver {
         let (candidate, mut ui, disposition) = self.fetch_scene(export)?;
         self.prepare_ui(frame, &mut ui)?;
         let check = self.show_screen(viewer, frame)?;
+        self.refresh_stock_scene(&candidate.objects)?;
         let reused = self
             .accepted_base
             .as_ref()
             .is_some_and(|prior| Arc::ptr_eq(&prior.objects, &candidate.objects));
-        let counters = self.scene_tables(viewer, &candidate.objects, reused)?;
+        let counters = self.scene_tables(viewer, &candidate.objects, reused, &ui)?;
         self.update_ui(viewer, &mut ui)?;
         self.lights_camera(viewer, &candidate)?;
         CpuProfile::detail("work_counters", || {
@@ -101,8 +105,26 @@ impl PlayerRetainedDriver {
                 self.host.mesh_objects()
             })?;
         let ui = self.host.ui_presentation()?;
-        self.refresh(&candidate.objects, &ui)?;
+        self.player_textures
+            .refresh(&self.host, graphic_textures(&ui), &mut self.sprites)?;
         Ok((candidate, ui, disposition))
+    }
+
+    /// Converts the meshes and mesh textures the stock scene draws. While the viewer shows the
+    /// game's screen it draws none of them, so nothing is converted, and a copy that is held is
+    /// released by `scene_tables`.
+    fn refresh_stock_scene(&mut self, objects: &[MeshObjectView]) -> Result<(), PlayError> {
+        if self.screen_offered {
+            return Ok(());
+        }
+        let shown = objects
+            .iter()
+            .filter_map(|object| object.slots.first())
+            .map(|slot| slot.texture)
+            .filter(|texture| *texture != 0);
+        self.player_textures
+            .refresh(&self.host, shown, &mut self.sprites)?;
+        self.meshes.refresh(&self.host, objects)
     }
 
     /// Leaves out the UI's draws that cannot be drawn now and stages the frame the player
@@ -134,8 +156,16 @@ impl PlayerRetainedDriver {
         viewer: &mut RetainedHost,
         objects: &[MeshObjectView],
         reused: bool,
+        ui: &UiPresentation,
     ) -> Result<WorkCounters, PlayError> {
         let _span = CpuProfile::span("scene_tables");
+        if self.screen_offered {
+            self.release_stock_scene(viewer, ui)?;
+            return Ok(WorkCounters {
+                prepared: 0,
+                edits: 0,
+            });
+        }
         let changes = Changes {
             meshes: self.meshes.take_changed(),
             textures: self.player_textures.take_changed(),
@@ -148,22 +178,12 @@ impl PlayerRetainedDriver {
                 edits: 0,
             });
         }
+        let mut removals = self.rebase_tables(viewer)?;
         let content = Content {
             meshes: &self.meshes,
             textures: &self.sprites,
             player_textures: &self.player_textures,
         };
-        // Without an accepted base the viewer holds either the empty opening scene or
-        // the prefix restored after settings refusal. Its handles precede our next append.
-        let mut removals = Vec::new();
-        if self.accepted_base.is_none() {
-            let (resources, meshes) = viewer.resource_tables().ok_or_else(|| {
-                PlayError::Invalid("the viewer has no scene resource tables".into())
-            })?;
-            removals = self
-                .tables
-                .rebase(resources, meshes, viewer.objects(), &content);
-        }
         let mut update = self.tables.update(objects, &content, &changes);
         if !removals.is_empty() {
             removals.append(&mut update.edits);
@@ -176,6 +196,48 @@ impl PlayerRetainedDriver {
         self.report(&update.skipped);
         apply(viewer, update)?;
         Ok(counters)
+    }
+
+    /// Without an accepted base the viewer holds either the empty opening scene or the prefix
+    /// restored after settings refusal. Its handles precede our next append. Returns the removals
+    /// of the objects the viewer holds that the tables lost.
+    fn rebase_tables(&mut self, viewer: &RetainedHost) -> Result<Vec<SceneObjectEdit>, PlayError> {
+        if self.accepted_base.is_some() {
+            return Ok(Vec::new());
+        }
+        let (resources, meshes) = viewer
+            .resource_tables()
+            .ok_or_else(|| PlayError::Invalid("the viewer has no scene resource tables".into()))?;
+        let content = Content {
+            meshes: &self.meshes,
+            textures: &self.sprites,
+            player_textures: &self.player_textures,
+        };
+        Ok(self
+            .tables
+            .rebase(resources, meshes, viewer.objects(), &content))
+    }
+
+    /// Takes the stock scene out of the viewer, which draws the game's screen in place of it: its
+    /// objects, meshes and textures leave the viewer, so it frees them, and Play drops the
+    /// converted copies of the meshes and of the textures the UI does not draw. What the scene
+    /// holds that the screen's frame reads stays: its lights, effects and camera.
+    fn release_stock_scene(
+        &mut self,
+        viewer: &mut RetainedHost,
+        ui: &UiPresentation,
+    ) -> Result<(), PlayError> {
+        let removals = self.rebase_tables(viewer)?;
+        let updates = self
+            .tables
+            .release(removals)
+            .map_err(|error| scene_error("the tables", &error))?;
+        apply_updates(viewer, updates)?;
+        self.meshes.release();
+        let drawn: BTreeSet<u64> = graphic_textures(ui).collect();
+        self.player_textures
+            .release_unless_drawn(&drawn, &mut self.sprites);
+        Ok(())
     }
 
     /// Offers the viewer the render textures the UI's draws read and sends the overlay the UI
@@ -212,11 +274,13 @@ impl PlayerRetainedDriver {
         candidate: &SceneBase,
     ) -> Result<(), PlayError> {
         let _span = CpuProfile::span("lights_camera");
-        self.light_and_camera(
-            viewer,
-            candidate.plan().camera_state,
-            self.tables.census().drawn,
-        )
+        // The screen's frame draws no objects, so the frame's own list says whether it has any.
+        let shown = if self.screen_offered {
+            candidate.objects.len()
+        } else {
+            self.tables.census().drawn
+        };
+        self.light_and_camera(viewer, candidate.plan().camera_state, shown)
     }
 }
 
@@ -233,7 +297,11 @@ pub(super) struct WorkCounters {
 
 /// Sends the frame's new and changed resources, and then its object edits.
 fn apply(viewer: &mut RetainedHost, update: FrameUpdate) -> Result<(), PlayError> {
-    for update in update.into_updates() {
+    apply_updates(viewer, update.into_updates())
+}
+
+fn apply_updates(viewer: &mut RetainedHost, updates: Vec<RetainedUpdate>) -> Result<(), PlayError> {
+    for update in updates {
         viewer.apply(update).map_err(|error| {
             PlayError::Invalid(format!("the viewer rejects the frame: {error}"))
         })?;

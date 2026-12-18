@@ -111,6 +111,7 @@
     {"entry":"FieldBinderHotPathTests.Allocation","arguments":""},
     {"entry":"FieldBinderHotPathTests.ErrorPath","arguments":""},
     {"entry":"SerializedCollectionTests.Run","arguments":""},
+    {"entry":"UpdateTimingScopeTests.Run","arguments":""},
     {"entry":"ManagedReferenceTests.Run","arguments":""},
     {"entry":"EnvironmentTests.Run","arguments":""},
     {"entry":"NativeArrayTests.Run","arguments":""},

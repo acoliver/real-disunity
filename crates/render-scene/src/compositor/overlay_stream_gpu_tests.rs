@@ -34,14 +34,14 @@ const Y: [u8; 15] = [
 const U: [u8; 6] = [27, 139, 205, 174, 230, 92];
 const V: [u8; 6] = [220, 42, 137, 55, 160, 199];
 
-struct Fixture {
+pub(super) struct Fixture {
     context: GpuContext,
     fonts: FontBook,
     pipelines: ScenePipelines,
 }
 
 impl Fixture {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let context = GpuContext::shared_for_test().unwrap();
         let pipelines = ScenePipelines::new(
             context.device(),
@@ -56,7 +56,7 @@ impl Fixture {
         }
     }
 
-    fn scene(&self, previous: Option<&SceneGpu>) -> SceneGpu {
+    pub(super) fn scene(&self, previous: Option<&SceneGpu>) -> SceneGpu {
         let source = RenderScene::new(SceneParts {
             resources: SceneResources::new(vec![], vec![]).unwrap(),
             geometry: SceneGeometry::new(vec![], vec![]).unwrap(),
@@ -74,7 +74,11 @@ impl Fixture {
         .unwrap()
     }
 
-    fn install(&self, scene: &mut SceneGpu, overlay: &Arc<UiOverlay>) -> Result<(), DynamicError> {
+    pub(super) fn install(
+        &self,
+        scene: &mut SceneGpu,
+        overlay: &Arc<UiOverlay>,
+    ) -> Result<(), DynamicError> {
         scene.set_ui_overlay(
             self.context.device(),
             self.context.submission(),
@@ -83,7 +87,7 @@ impl Fixture {
         )
     }
 
-    fn overlay(&self, draw: impl FnOnce(&mut UiDrawList<'_>)) -> Arc<UiOverlay> {
+    pub(super) fn overlay(&self, draw: impl FnOnce(&mut UiDrawList<'_>)) -> Arc<UiOverlay> {
         let mut list = UiDrawList::new(
             UVec2::splat(SIDE),
             &self.fonts,
@@ -129,7 +133,7 @@ impl Fixture {
         (target, frame)
     }
 
-    fn pixels(&self, scene: &SceneGpu) -> Vec<u8> {
+    pub(super) fn pixels(&self, scene: &SceneGpu) -> Vec<u8> {
         let (mut target, frame) = self.prepare(&self.renderer(scene));
         frame.submit().unwrap().index().unwrap();
         self.read(&mut target)

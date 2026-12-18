@@ -3,6 +3,8 @@ use stream_images::StreamPlaneSet;
 pub(crate) use stream_images::StreamResidency;
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 mod textures;
+#[cfg(all(test, feature = "test-support"))]
+pub(crate) use quad_upload::count_quad_packs;
 pub(crate) use textures::OverlayImages;
 use textures::OverlayTextureCache;
 #[cfg(all(test, feature = "test-support"))]
@@ -104,8 +106,11 @@ struct QuadDraw {
     clip_rect: Option<[u32; 4]>,
     stream_slot: Option<usize>,
     material: Option<BindGroup>,
-    distance: Option<DistanceBinding>,
-    bytes: Option<QuadBytes>,
+    distance: Option<Arc<DistanceBinding>>,
+    bytes: Option<Arc<QuadBytes>>,
+    /// The overlay's quads this draw was staged from, so the next overlay can tell that it
+    /// would stage the same.
+    quads: Option<Arc<[DynamicQuad]>>,
     external: bool,
     depth_test: bool,
     back_buffer: Option<UiDrawKind>,

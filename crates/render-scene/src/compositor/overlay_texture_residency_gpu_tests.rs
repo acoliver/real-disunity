@@ -4,7 +4,7 @@ use crate::{
     device::GpuContext,
     draw::SceneGpu,
     dynamic::{
-        count_payload_comparisons,
+        count_payload_comparisons, count_quad_packs,
         gpu_work::{GpuWork, measure},
     },
     offscreen::OffscreenTarget,
@@ -76,22 +76,27 @@ fn second_installation(first: &Arc<UiOverlay>, second: &Arc<UiOverlay>) -> Insta
         .set_ui_overlay(context.device(), context.submission(), first, &[])
         .unwrap();
     let mut work = GpuWork::default();
-    let payload_comparisons = count_payload_comparisons(|| {
-        work = measure(|| {
-            scene
-                .set_ui_overlay(context.device(), context.submission(), second, &[])
-                .unwrap();
+    let mut payload_comparisons = 0;
+    let quad_packs = count_quad_packs(|| {
+        payload_comparisons = count_payload_comparisons(|| {
+            work = measure(|| {
+                scene
+                    .set_ui_overlay(context.device(), context.submission(), second, &[])
+                    .unwrap();
+            });
         });
     });
     Installation {
         texture_uploads: work.texture_uploads,
         payload_comparisons,
+        quad_packs,
     }
 }
 
 struct Installation {
     texture_uploads: usize,
     payload_comparisons: usize,
+    quad_packs: usize,
 }
 
 #[test]
@@ -119,4 +124,29 @@ fn an_equal_texture_in_a_new_allocation_is_still_found_resident() {
     let work = second_installation(&first, &overlay(&textures));
     assert_eq!(work.texture_uploads, 0);
     assert_eq!(work.payload_comparisons, 1);
+}
+
+#[test]
+fn a_group_drawn_unchanged_by_the_previous_overlay_is_not_packed_again() {
+    let textures = BTreeMap::from([(IMAGE, texture(10))]);
+    let work = second_installation(&overlay(&textures), &overlay(&textures));
+    assert_eq!(work.quad_packs, 0);
+}
+
+#[test]
+fn an_equal_texture_in_a_new_allocation_keeps_its_group_unpacked() {
+    let mut textures = BTreeMap::from([(IMAGE, texture(10))]);
+    let first = overlay(&textures);
+    textures.insert(IMAGE, texture(10));
+    let work = second_installation(&first, &overlay(&textures));
+    assert_eq!(work.quad_packs, 0);
+}
+
+#[test]
+fn a_replaced_texture_packs_its_group_again() {
+    let mut textures = BTreeMap::from([(IMAGE, texture(10))]);
+    let first = overlay(&textures);
+    textures.insert(IMAGE, texture(11));
+    let work = second_installation(&first, &overlay(&textures));
+    assert_eq!(work.quad_packs, 1);
 }

@@ -122,11 +122,54 @@ fn same_slot_blocks(
             .all(|((a_slot, a), (b_slot, b))| a_slot == b_slot && changed.layer(a, b))
 }
 
-/// Whether two list draws are equal but for the values of their layers, which `changed` notes.
-fn same_draw(a: &ListDraw, b: &ListDraw, changed: &mut Changed) -> bool {
+/// The material overrides of a list's draws that name a new material since the stamp was taken.
+/// A game that makes a material again each update, with the same content, gives its draws a new
+/// id each time; the held draw's material is then compared with the new one by content.
+#[derive(Default)]
+struct MaterialMoves(Vec<(MaterialId, MaterialId)>);
+
+impl MaterialMoves {
+    /// Whether a draw's held and current material overrides correspond, noting a move to a new id.
+    /// One held material moves to one current material.
+    fn follow(&mut self, held: Option<MaterialId>, now: Option<MaterialId>) -> bool {
+        match (held, now) {
+            _ if held == now => true,
+            (Some(held), Some(now)) => {
+                if let Some(to) = self.to(held) {
+                    return to == now;
+                }
+                self.0.push((held, now));
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The material `held` moved to, if it moved.
+    fn to(&self, held: MaterialId) -> Option<MaterialId> {
+        self.0
+            .iter()
+            .find(|(from, _)| *from == held)
+            .map(|(_, to)| *to)
+    }
+
+    /// Whether every draw that kept a material that moved moved with it, so draws that shared a
+    /// material still share one.
+    fn consistent(&self, held: &[ListDraw], now: &[ListDraw]) -> bool {
+        self.0.is_empty()
+            || held
+                .iter()
+                .zip(now)
+                .all(|(a, b)| a.material.map(|id| self.to(id).unwrap_or(id)) == b.material)
+    }
+}
+
+/// Whether two list draws are equal but for the values of their layers, which `changed` notes,
+/// and a material override that `moves` lets move to a new id.
+fn same_draw(a: &ListDraw, b: &ListDraw, changed: &mut Changed, moves: &mut MaterialMoves) -> bool {
     a.renderer == b.renderer
         && a.slot == b.slot
-        && a.material == b.material
+        && moves.follow(a.material, b.material)
         && a.pass == b.pass
         && a.instances == b.instances
         && changed.layer(&a.per_draw, &b.per_draw)
@@ -413,10 +456,12 @@ impl ListStamp {
             return Err(StampMismatch::List);
         };
         let mut changed = Changed::default();
+        let mut moves = MaterialMoves::default();
         // A Weak keeps the allocation identity unique. A copy-on-write edit detaches
         // it. Even on an identity hit, resources outside the list can have changed.
         let unchanged = std::ptr::eq(self.source.as_ptr(), Arc::as_ptr(list))
-            || (self.same_list(list, memo, &mut changed) && self.reads_changes(&changed));
+            || (self.same_list(list, memo, &mut changed, &mut moves)
+                && self.reads_changes(&changed));
         if !unchanged {
             return Err(StampMismatch::List);
         }
@@ -428,7 +473,7 @@ impl ListStamp {
         if change == ReadChange::Differs {
             return Err(StampMismatch::Globals);
         }
-        self.validate_rest(env, memo, (record, list), &mut changed)
+        self.validate_rest(env, memo, (record, list), &mut changed, &moves)
             .map_err(|why| {
                 if change == ReadChange::Constants {
                     StampMismatch::Globals
@@ -454,6 +499,7 @@ impl ListStamp {
         memo: &mut Interned,
         (record, list): (&Record, &super::frame::DrawList),
         changed: &mut Changed,
+        moves: &MaterialMoves,
     ) -> Result<(), StampMismatch> {
         if self.state_names != env.state_names {
             return Err(StampMismatch::StateNames);
@@ -461,7 +507,7 @@ impl ListStamp {
         if self.record != RecordKey::read(env.textures, env.frame, record) {
             return Err(StampMismatch::Record);
         }
-        if !(self.draws_match(env, memo, list, changed) && self.reads_changes(changed)) {
+        if !(self.draws_match(env, memo, list, changed, moves) && self.reads_changes(changed)) {
             return Err(StampMismatch::Draws);
         }
         if !self.world_matches(env) {
@@ -475,6 +521,7 @@ impl ListStamp {
         list: &super::frame::DrawList,
         memo: &mut Interned,
         changed: &mut Changed,
+        moves: &mut MaterialMoves,
     ) -> bool {
         let held = &self.list;
         held.camera_ui == list.camera_ui
@@ -486,7 +533,8 @@ impl ListStamp {
                 .draws
                 .iter()
                 .zip(&list.draws)
-                .all(|(a, b)| same_draw(a, b, changed))
+                .all(|(a, b)| same_draw(a, b, changed, moves))
+            && moves.consistent(&held.draws, &list.draws)
             && (Arc::ptr_eq(&held.values, &list.values)
                 || memo.agrees(&*held.values, &*list.values, PropertyLayer::same_bits)
                 || changed.layer(&held.values, &list.values))
@@ -498,6 +546,7 @@ impl ListStamp {
         memo: &mut Interned,
         list: &super::frame::DrawList,
         changed: &mut Changed,
+        moves: &MaterialMoves,
     ) -> bool {
         self.draws.iter().all(|held| {
             let item = &list.draws[held.first_draw];
@@ -507,7 +556,7 @@ impl ListStamp {
             let material = match (&held.material, material_of(env.frame, renderer, item)) {
                 (None, None) => true,
                 (Some((id, held)), Some((now, frame))) => {
-                    *id == now
+                    (*id == now || moves.to(*id) == Some(now))
                         && (memo.agrees(&**held, frame, same_material)
                             || changed.material(held, frame))
                 }
@@ -565,181 +614,5 @@ fn texture_ids(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::unity::offscreen::frame::{Attachments, DrawList, DrawRaster, Instances};
-    use crate::unity::shader::PassSelector;
-
-    #[test]
-    fn repeated_passes_share_dependencies_but_keep_individual_draw_inputs() {
-        let mut frame = OffscreenFrame::default();
-        let id = RendererId(7);
-        frame.renderers.insert(
-            id,
-            Renderer {
-                mesh: MeshId(3),
-                materials: Arc::default(),
-                layer: 1,
-                block: PropertyLayer::default(),
-                slot_blocks: BTreeMap::new(),
-                per_draw: PropertyLayer::default(),
-            },
-        );
-        let mut record = Record::Draws(Arc::new(DrawList {
-            camera_ui: None,
-            target: Attachments::default(),
-            raster: DrawRaster::default(),
-            values: Arc::default(),
-            front_face: wgpu::FrontFace::Ccw,
-            draws: (0..4)
-                .map(|pass| ListDraw {
-                    renderer: id,
-                    slot: usize::from(pass == 2),
-                    material: (pass == 3).then_some(MaterialId(9)),
-                    pass: PassSelector::Index(pass),
-                    instances: Instances::Count(1),
-                    per_draw: PropertyLayer::default(),
-                })
-                .collect(),
-        }));
-        let textures = TextureTable::default();
-        let meshes = MeshTable::default();
-        let programs = FxHashMap::default();
-        let env = Env {
-            frame: &frame,
-            textures: &textures,
-            meshes: &meshes,
-            programs: &programs,
-            state_names: 0,
-        };
-        let stamp = ListStamp::capture(
-            &env,
-            &mut Interned::default(),
-            (&record, &frame.globals),
-            vec![],
-            GlobalReads::All,
-        )
-        .unwrap();
-        assert_eq!(stamp.draws.len(), 3);
-        assert_eq!(
-            stamp.validate(&env, &mut Interned::default(), (&record, &frame.globals)),
-            Ok(Verdict::Exact)
-        );
-        let independent = match &record {
-            Record::Draws(list) => Record::Draws(Arc::new((**list).clone())),
-            _ => unreachable!(),
-        };
-        assert_eq!(
-            stamp.validate(
-                &env,
-                &mut Interned::default(),
-                (&independent, &frame.globals)
-            ),
-            Ok(Verdict::Exact)
-        );
-        let mut changed = frame.clone();
-        changed.renderers.get_mut(&id).unwrap().layer = 2;
-        let edited = Env {
-            frame: &changed,
-            ..env
-        };
-        assert_eq!(
-            stamp.validate(&edited, &mut Interned::default(), (&record, &frame.globals)),
-            Err(StampMismatch::Draws)
-        );
-        let Record::Draws(list) = &mut record else {
-            unreachable!()
-        };
-        Arc::make_mut(list).draws[1].instances = Instances::Count(2);
-        assert_eq!(
-            stamp.validate(&env, &mut Interned::default(), (&record, &frame.globals)),
-            Err(StampMismatch::List)
-        );
-    }
-
-    #[test]
-    fn a_refreshed_stamp_keeps_the_copy_of_a_material_whose_values_did_not_change() {
-        let mut frame = OffscreenFrame::default();
-        let id = RendererId(7);
-        frame.renderers.insert(
-            id,
-            Renderer {
-                mesh: MeshId(3),
-                materials: Arc::new(vec![MaterialId(9)]),
-                layer: 1,
-                block: PropertyLayer::default(),
-                slot_blocks: BTreeMap::new(),
-                per_draw: PropertyLayer::default(),
-            },
-        );
-        frame.materials.insert(MaterialId(9), Material::default());
-        let list = Arc::new(DrawList {
-            camera_ui: None,
-            target: Attachments::default(),
-            raster: DrawRaster::default(),
-            values: Arc::default(),
-            front_face: wgpu::FrontFace::Ccw,
-            draws: vec![ListDraw {
-                renderer: id,
-                slot: 0,
-                material: None,
-                pass: PassSelector::Index(0),
-                instances: Instances::Count(1),
-                per_draw: PropertyLayer::default(),
-            }],
-        });
-        let record = Record::Draws(list.clone());
-        let textures = TextureTable::default();
-        let meshes = MeshTable::default();
-        let programs = FxHashMap::default();
-        let env = Env {
-            frame: &frame,
-            textures: &textures,
-            meshes: &meshes,
-            programs: &programs,
-            state_names: 0,
-        };
-        let mut stamp = ListStamp::capture(
-            &env,
-            &mut Interned::default(),
-            (&record, &frame.globals),
-            vec![],
-            GlobalReads::All,
-        )
-        .unwrap();
-        let held = stamp.draws[0].material.clone().unwrap().1;
-
-        // A later build's frame holds its own equal copy of the material.
-        let next = frame.clone();
-        let env = Env {
-            frame: &next,
-            ..env
-        };
-        let refreshed = stamp
-            .refresh(&env, &mut Interned::default(), &list)
-            .unwrap();
-        stamp.adopt_values(refreshed);
-        assert!(Arc::ptr_eq(
-            &held,
-            &stamp.draws[0].material.clone().unwrap().1
-        ));
-
-        let mut changed = next.clone();
-        changed
-            .materials
-            .get_mut(&MaterialId(9))
-            .unwrap()
-            .render_queue = 2;
-        let env = Env {
-            frame: &changed,
-            ..env
-        };
-        let refreshed = stamp
-            .refresh(&env, &mut Interned::default(), &list)
-            .unwrap();
-        stamp.adopt_values(refreshed);
-        let now = stamp.draws[0].material.clone().unwrap().1;
-        assert!(!Arc::ptr_eq(&held, &now));
-        assert_eq!(now.render_queue, 2);
-    }
-}
+#[path = "list_stamp_test.rs"]
+mod tests;

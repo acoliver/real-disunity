@@ -80,6 +80,7 @@ impl QuadDraw {
             old,
         };
         if let Some(draw) = upload.carried_over(group, &texture) {
+            upload.share_material(&draw);
             return draw;
         }
         let bytes = QuadBytes::pack(group, is_overlay);
@@ -373,6 +374,9 @@ impl QuadUpload<'_> {
             .overlay_uniforms
             .as_ref()
             .expect("overlay uniforms");
+        if let Some(group) = self.shared_material(&resources.albedo_view, source.sampler) {
+            return group;
+        }
         if let Some(group) = self
             .old
             .filter(|old| {
@@ -381,20 +385,49 @@ impl QuadUpload<'_> {
             })
             .and_then(|old| old.material.as_ref())
         {
+            self.remember_material(&resources.albedo_view, source.sampler, group);
             return group.clone();
         }
         let mut bound = [&uniforms.placeholder; 5];
         bound[0] = &resources.albedo_view;
         #[cfg(all(test, feature = "test-support"))]
         super::super::gpu_work::observe(|work| work.material_bindings += 1);
-        material_group(
+        let group = material_group(
             self.device,
             layout,
             &resources.material,
             &bound,
             source.sampler,
             &uniforms.heights,
-        )
+        );
+        self.remember_material(&resources.albedo_view, source.sampler, &group);
+        group
+    }
+
+    fn shared_material(&self, view: &TextureView, sampler: &Sampler) -> Option<BindGroup> {
+        let materials = self.bindings.materials.borrow();
+        let (_, _, group) = materials
+            .iter()
+            .find(|(held_view, held_sampler, _)| held_view == view && held_sampler == sampler)?;
+        Some(group.clone())
+    }
+
+    fn remember_material(&self, view: &TextureView, sampler: &Sampler, group: &BindGroup) {
+        self.bindings
+            .materials
+            .borrow_mut()
+            .push((view.clone(), sampler.clone(), group.clone()));
+    }
+
+    /// Lets the groups staged after a carried-over draw bind the material it already has.
+    fn share_material(&self, draw: &QuadDraw) {
+        if let Some(group) = draw.material.as_ref()
+            && self
+                .shared_material(&draw.resources.albedo_view, &draw.resources.sampler)
+                .is_none()
+        {
+            self.remember_material(&draw.resources.albedo_view, &draw.resources.sampler, group);
+        }
     }
 
     fn distance_group(&self, quad: &DynamicQuad) -> DistanceBinding {

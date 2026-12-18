@@ -37,7 +37,9 @@ pub(crate) use gpu::{
     SceneStaging, StreamResidency,
 };
 #[cfg(all(test, feature = "test-support"))]
-pub(crate) use gpu::{count_payload_comparisons, count_quad_packs};
+pub(crate) use gpu::{
+    Recording, Scope, count_payload_comparisons, count_quad_packs, keeping_repeated_sets,
+};
 
 pub(crate) use unlit::UnlitRuntime;
 

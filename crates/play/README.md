@@ -285,6 +285,11 @@ The UI is the frame's `UiPresentation` converted by `PlayerUi`, as in a window, 
 The viewer samples the screen in its opaque pass and draws the UI over it in the same submission, and nothing is copied through the CPU between them.
 A windowless run that asks for a frame no work had drawn the screen by fails with `no screen image after frame N`: the viewer would show its stock scene in the screen's place, which is not a frame of the game.
 A window shows the stock scene until the game draws.
+While the player offers a game screen, the viewer draws the screen in place of the stock scene, so Play sends it none of the stock scene's meshes, mesh textures or objects, and converts only the textures the UI draws.
+When the screen appears after a scene was sent, Play removes the objects and replaces the viewer's resource tables with the opening scene's white texture and material and no meshes (`SceneTables::release`), drops its converted meshes and the converted textures the UI does not draw, and the viewer frees what it held.
+The viewer's scene keeps what the screen's frame still reads: its effects and lights, the camera (the window keeps following the game's camera, counted from the frame's own object list) and the UI overlay. Play does not read the viewer's picking.
+If the screen goes away (a resize replaces its texture, say), the next update converts and sends the stock scene again from the start, so a screen that comes and goes repeatedly costs a full upload each time it returns to the stock scene.
+Without a game screen the stock scene is sent as before. The viewer's bytes count against the storage budget (see "The storage budget"), so a scene Play does not send leaves that much of the card to the game.
 
 With `test-support`, `play_player_windowless_paired_diagnostic` compares two stages of a frame listed in `PlayerWindow::capture_frames` or `PlayerWindow::capture_files`.
 Pass two distinct `[x, y]` points from the top left, first the suspect pixel and then a control. Play matches the completed display capture to the original submission and reads its staged game screen on the same device, without requesting another capture or rendering again.

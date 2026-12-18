@@ -16,7 +16,7 @@ use crate::offscreen::tests::gpu::{Quad, SIDE, target, vector};
 use crate::offscreen::tests::pixels::flush as flush_pixels;
 use crate::offscreen::tests::support::{snapshot, world};
 
-fn adapt(host: &mut OffscreenHost, snapshot: &GraphicsSnapshot) -> Adapted {
+pub(super) fn adapt(host: &mut OffscreenHost, snapshot: &GraphicsSnapshot) -> Adapted {
     let adapted = host.adapter.adapt_frame(
         snapshot.into(),
         &Quad,
@@ -50,7 +50,7 @@ fn table_addresses(frame: &OffscreenFrame, camera: CameraId) -> [*const (); 3] {
     ]
 }
 
-fn camera_record(frame: &OffscreenFrame) -> (CameraId, TextureId) {
+pub(super) fn camera_record(frame: &OffscreenFrame) -> (CameraId, TextureId) {
     frame
         .records
         .iter()

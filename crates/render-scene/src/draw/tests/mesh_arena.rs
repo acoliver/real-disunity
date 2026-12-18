@@ -4,12 +4,14 @@
 use super::compaction::{Rig, cards, pose_at, unlit};
 use super::skinning::{ribbon, shifted, skeleton};
 use super::*;
-use crate::draw::PreparedMeshReplacement;
 use crate::draw::mesh_arena::{MAX_CHUNK_BYTES, MeshArena};
+use crate::draw::{DrawError, PreparedAppend, PreparedMeshReplacement};
 use crate::object::layout::GeometryLayout;
 use crate::test_support::upload_scene;
 use worldrunner_render_gpu::census::ResourceClass;
-use worldrunner_render_plan::{SceneAffineMatrix, SceneCard, SceneSkinPose, SkinPoseHandle};
+use worldrunner_render_plan::{
+    SceneAffineMatrix, SceneAppend, SceneCard, SceneSkinPose, SkinPoseHandle,
+};
 
 /// The ribbon without influences, as a rigid mesh.
 fn rigid_ribbon() -> SceneMesh {
@@ -113,11 +115,15 @@ fn packed_bytes(mesh: &SceneMesh) -> u64 {
 fn rechunk(rig: &mut Rig, scene: &RenderScene, chunk_bytes: u64) {
     let prepared = super::super::PreparedScene::new(scene).unwrap();
     rig.gpu.arena = MeshArena::new(chunk_bytes);
-    rig.gpu.meshes = rig.gpu.arena.upload(
-        rig.context.device(),
-        rig.context.submission().census(),
-        &prepared.meshes,
-    );
+    rig.gpu.meshes = rig
+        .gpu
+        .arena
+        .upload(
+            rig.context.device(),
+            rig.context.submission().census(),
+            &prepared.meshes,
+        )
+        .unwrap();
     rig.gpu.retained.lent_meshes.get_mut().take();
 }
 
@@ -393,11 +399,13 @@ fn a_chunk_that_fills_continues_in_a_new_chunk_whose_levels_start_at_its_first_v
     // Static vertices pack as the rigid ribbon, the near card, the far card's complement and the
     // far card. Room for the first two fills a chunk, and the rest start another.
     let arena = MeshArena::new(u64::from(rigid_n + near_n) * 56);
-    let meshes = arena.upload(
-        context.device(),
-        context.submission().census(),
-        &prepared.meshes,
-    );
+    let meshes = arena
+        .upload(
+            context.device(),
+            context.submission().census(),
+            &prepared.meshes,
+        )
+        .unwrap();
     let [rigid, _, card] = &meshes[..] else {
         panic!("three meshes were uploaded");
     };
@@ -432,11 +440,13 @@ fn a_level_larger_than_a_chunk_has_a_chunk_of_its_own() {
     let context = context();
     let scene = mixed(rigid_ribbon());
     let prepared = super::super::PreparedScene::new(&scene).unwrap();
-    let meshes = MeshArena::new(1).upload(
-        context.device(),
-        context.submission().census(),
-        &prepared.meshes,
-    );
+    let meshes = MeshArena::new(1)
+        .upload(
+            context.device(),
+            context.submission().census(),
+            &prepared.meshes,
+        )
+        .unwrap();
     let spans: Vec<_> = meshes
         .iter()
         .flat_map(|mesh| &mesh.lods)
@@ -469,11 +479,13 @@ fn the_census_counts_chunks_of_every_size_by_the_bytes_the_levels_pack_to() {
     let resident: u64 = scene.geometry().meshes().iter().map(packed_bytes).sum();
     for chunk_bytes in [1, 300, 1_000, MAX_CHUNK_BYTES] {
         let before = mesh_census(&context);
-        let meshes = MeshArena::new(chunk_bytes).upload(
-            context.device(),
-            context.submission().census(),
-            &prepared.meshes,
-        );
+        let meshes = MeshArena::new(chunk_bytes)
+            .upload(
+                context.device(),
+                context.submission().census(),
+                &prepared.meshes,
+            )
+            .unwrap();
         assert_eq!(
             mesh_census(&context) - before,
             resident,
@@ -499,4 +511,116 @@ fn levels_lent_from_later_chunks_name_the_chunk_and_where_they_start_in_it() {
     assert_eq!(card.levels[0].base_vertex, i32::try_from(rigid_n).unwrap());
     assert_ne!(card.levels[1].vertices, rigid.vertices, "the second chunk");
     assert_eq!(card.levels[1].base_vertex, i32::try_from(near_n).unwrap());
+}
+
+/// A device that cannot make a buffer of more than `max_buffer_size` bytes, as one that is out of
+/// memory cannot make a chunk.
+fn small_buffer_device(max_buffer_size: u64) -> wgpu::Device {
+    let instance = worldrunner_render_gpu::test_support::test_instance();
+    let adapter =
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+            .unwrap();
+    let (device, _queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        required_limits: wgpu::Limits {
+            max_buffer_size,
+            ..Default::default()
+        },
+        ..Default::default()
+    }))
+    .unwrap();
+    device
+}
+
+#[test]
+fn a_chunk_the_device_refuses_is_a_typed_error_that_names_the_pool_and_size() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let device = small_buffer_device(8);
+    let census = worldrunner_render_gpu::census::MemoryCensus::new();
+    let scene = mixed(rigid_ribbon());
+    let prepared = super::super::PreparedScene::new(&scene).unwrap();
+    let refused = MeshArena::new(MAX_CHUNK_BYTES).upload(&device, &census, &prepared.meshes);
+    let Err(DrawError::DeviceAllocation {
+        label,
+        bytes,
+        reason,
+    }) = refused
+    else {
+        panic!("the device refused a chunk, which is a DeviceAllocation error");
+    };
+    assert_eq!(label, "mesh arena vertices");
+    assert!(
+        bytes > 8,
+        "the refused chunk is larger than the device's buffer limit: {bytes}"
+    );
+    assert!(!reason.is_empty(), "the driver's reason is reported");
+    assert_eq!(
+        census.snapshot().get(ResourceClass::Mesh),
+        0,
+        "chunks made before the refusal are released"
+    );
+}
+
+#[test]
+fn an_upload_over_the_adapters_device_local_memory_is_refused_before_anything_is_created() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let pipelines =
+        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
+    let scene = mixed(rigid_ribbon());
+    let census = context.submission().census();
+    census.set_device_local(256);
+    let refused = upload_scene(context.device(), context.submission(), &scene, &pipelines);
+    let Err(DrawError::DeviceMemory(exceeded)) = refused else {
+        panic!("the scene cannot fit 256 bytes of device memory");
+    };
+    assert_eq!(exceeded.device_local, 256);
+    assert!(exceeded.requested > 256);
+    assert_eq!(
+        census.snapshot().total(),
+        0,
+        "no buffer or texture was made"
+    );
+}
+
+#[test]
+fn an_upload_that_fits_the_adapters_memory_or_one_of_unknown_size_is_admitted() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let scene = mixed(rigid_ribbon());
+    let census = context.submission().census();
+    assert_eq!(census.device_local(), None, "the test device declares none");
+    let unknown = upload(&context, &scene);
+    drop(unknown);
+    census.set_device_local(8 << 30);
+    drop(upload(&context, &scene));
+    assert_eq!(census.snapshot().get(ResourceClass::Mesh), 0);
+}
+
+#[test]
+fn an_append_over_the_adapters_memory_is_refused_and_changes_nothing() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let pipelines =
+        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
+    let scene = mixed(rigid_ribbon());
+    let mut gpu = upload(&context, &scene);
+    let census = context.submission().census();
+    let resident = census.snapshot().total();
+    census.set_device_local(u64::try_from(resident).unwrap());
+    let append = SceneAppend {
+        meshes: vec![rigid_ribbon()],
+        ..SceneAppend::default()
+    };
+    let base = gpu.resource_base();
+    let prepared = PreparedAppend::new(base, &append).unwrap();
+    let refused = gpu.append_prepared(
+        context.device(),
+        context.submission(),
+        &pipelines,
+        prepared,
+        &append,
+    );
+    assert!(matches!(refused, Err(DrawError::DeviceMemory(_))));
+    assert_eq!(gpu.resource_base(), base);
+    assert_eq!(census.snapshot().total(), resident);
 }

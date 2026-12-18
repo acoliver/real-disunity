@@ -124,33 +124,94 @@ internal static class ComponentQueries
     // subtree are skipped, whatever the objects above the caller are. An Old World run (gpujob 001513) shows the
     // game assigning menu button labels from a clone that is still inactive, and the original labels those buttons,
     // so the search on an inactive caller finds the caller's active-self descendants.
-    public static IEnumerable<Component> InChildren(GameObject root, Type type, bool includeInactive) =>
-        (includeInactive ? Descendants(root) : ActiveDescendants(root)).SelectMany(value => On(value, type));
-
-    public static IEnumerable<Component> InParents(GameObject start, Type type, bool includeInactive) =>
-        (includeInactive ? Ancestors(start) : ActiveAncestors(start)).SelectMany(value => On(value, type));
-
-    /// <summary>The caller and the descendants it reaches through objects that are active themselves, depth first
-    /// in sibling order, skipping each inactive descendant's subtree.</summary>
-    private static IEnumerable<GameObject> ActiveDescendants(GameObject root)
+    public static IEnumerable<Component> InChildren(GameObject root, Type type, bool includeInactive)
     {
-        var pending = new Stack<GameObject>();
+        var found = new List<Component>();
+        FillInChildren(root, type, includeInactive, found, firstOnly: false);
+        return found;
+    }
+
+    public static IEnumerable<Component> InParents(GameObject start, Type type, bool includeInactive)
+    {
+        var found = new List<Component>();
+        FillInParents(start, type, includeInactive, found, firstOnly: false);
+        return found;
+    }
+
+    // Old World's tooltip manager searches a panel's children every frame. These walks reuse one stack and one ancestor
+    // list per thread and add matches straight to the caller's list, so a repeated search allocates nothing. Nothing
+    // they call runs game code, so the buffers cannot be reentered.
+    [ThreadStatic] private static Stack<GameObject>? _walk;
+    [ThreadStatic] private static List<GameObject>? _chain;
+    [ThreadStatic] private static List<GameObject>? _children;
+
+    /// <summary>Clears <paramref name="results"/> and adds the matches on the caller and the descendants the search
+    /// reaches, in the order <see cref="InChildren"/> lists them; with <paramref name="firstOnly"/>, only the first.</summary>
+    public static void FillInChildren<T>(GameObject root, Type type, bool includeInactive, List<T> results, bool firstOnly)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        ArgumentNullException.ThrowIfNull(results);
+        results.Clear();
+        var pending = _walk ??= new Stack<GameObject>();
+        var children = _children ??= new List<GameObject>();
+        pending.Clear();
         pending.Push(root);
-        while (pending.Count > 0)
+        while (pending.TryPop(out var next))
         {
-            var next = pending.Pop();
-            yield return next;
-            var children = DisunityHost.ChildrenOf(next.RawHandle);
+            if (AddOwn(next, type, results, firstOnly)) break;
+            children.Clear();
+            if (next.RawHandle != 0) DisunityHost.AddChildren(next.RawHandle, children);
             for (var i = children.Count - 1; i >= 0; i--)
-                if (children[i].activeSelf) pending.Push(children[i]);
+                if (includeInactive || children[i].activeSelf) pending.Push(children[i]);
         }
+        pending.Clear();
+        children.Clear();
     }
 
-    /// <summary>The ancestors a search finds: those whose own chain up to the root is active.</summary>
-    private static IEnumerable<GameObject> ActiveAncestors(GameObject start)
+    /// <summary>Clears <paramref name="results"/> and adds the matches on the caller and its parents, in the order
+    /// <see cref="InParents"/> lists them; with <paramref name="firstOnly"/>, only the first.</summary>
+    public static void FillInParents<T>(GameObject start, Type type, bool includeInactive, List<T> results, bool firstOnly)
     {
-        var chain = Ancestors(start).ToList();
-        var firstActive = chain.FindLastIndex(value => !value.activeSelf) + 1;
-        return chain.Skip(firstActive);
+        ArgumentNullException.ThrowIfNull(type);
+        ArgumentNullException.ThrowIfNull(results);
+        results.Clear();
+        var chain = _chain ??= new List<GameObject>();
+        chain.Clear();
+        var firstActive = 0;
+        for (Transform? current = start.transform; current is not null; current = current.parent)
+        {
+            if (!includeInactive && !current.gameObject.activeSelf) firstActive = chain.Count + 1;
+            chain.Add(current.gameObject);
+        }
+        for (var i = firstActive; i < chain.Count; i++)
+            if (AddOwn(chain[i], type, results, firstOnly)) break;
+        chain.Clear();
     }
+
+    // Adds the owner's matches in GetComponents order; true when only the first was wanted and it was found.
+    private static bool AddOwn<T>(GameObject owner, Type type, List<T> results, bool firstOnly)
+    {
+        if (firstOnly)
+        {
+            if (First(owner, type) is not { } match) return false;
+            results.Add((T)(object)match);
+            return true;
+        }
+        var start = results.Count;
+        if (type.IsInstanceOfType(owner.transform)) results.Add((T)(object)owner.transform);
+        var scripts = DisunityHost.ScriptsOf(owner);
+        for (var i = 0; i < scripts.Count; i++) AddFrom(scripts[i], type, results, start);
+        var native = DisunityHost.ComponentsOf(owner);
+        for (var i = 0; i < native.Count; i++) AddFrom(native[i], type, results, start);
+        return false;
+    }
+
+    private static void AddFrom<T>(Component value, Type type, List<T> results, int start)
+    {
+        if (value.Life >= ComponentLife.Hidden || !type.IsInstanceOfType(value)) return;
+        for (var i = start; i < results.Count; i++)
+            if (ReferenceEquals(results[i], value)) return;
+        results.Add((T)(object)value);
+    }
+
 }

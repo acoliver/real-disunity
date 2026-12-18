@@ -23,6 +23,9 @@ use super::{OTHER, SEPARATE_MESH, noop, put_albedo, set_separate_mesh, with_stat
 #[path = "retained_shift.rs"]
 mod shift;
 
+#[path = "retained_effects.rs"]
+mod effects;
+
 const VIEW_TINT: [f32; 4] = [0.9, 0.8, 0.1, 1.0];
 const PLACE: [f32; 4] = [0.25, 1.0, 0.0, 0.0];
 

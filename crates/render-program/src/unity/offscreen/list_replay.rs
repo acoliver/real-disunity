@@ -22,7 +22,7 @@ use super::constants_plan::Segment;
 use super::counts::DrawCounts;
 use super::error::OffscreenError;
 use super::frame::{GlobalState, OffscreenFrame, Record};
-use super::list_effects::{Closed, Effects};
+use super::list_effects::{Closed, Effects, EffectsRefusal};
 use super::list_globals::GlobalReads;
 use super::list_repack::{RepackLog, RepackPlan};
 use super::list_stamp::{Env, Interned, ListStamp, StampMismatch, Verdict};
@@ -259,7 +259,14 @@ impl ListBuild {
             ReplayMiss::Missing(None) => &mut counts.missing_none,
             ReplayMiss::Missing(Some(BuildKind::Ordinary)) => &mut counts.missing_ordinary,
             ReplayMiss::Missing(Some(BuildKind::Sync)) => &mut counts.missing_sync,
-            ReplayMiss::Effects => &mut counts.effects,
+            ReplayMiss::Effects(why) => {
+                counts.effects += 1;
+                match why {
+                    EffectsRefusal::Imports => &mut counts.effects_imports,
+                    EffectsRefusal::Tracker => &mut counts.effects_tracker,
+                    EffectsRefusal::Constants => &mut counts.effects_constants,
+                }
+            }
             ReplayMiss::Stamp(why) => match why {
                 StampMismatch::List => &mut counts.stamp_list,
                 StampMismatch::Globals => &mut counts.stamp_globals,
@@ -278,7 +285,7 @@ enum ReplayMiss {
     Disabled,
     Missing(Option<BuildKind>),
     Stamp(StampMismatch),
-    Effects,
+    Effects(EffectsRefusal),
 }
 
 /// A list replayed: the operation the build before finished, and the constants buffers its bind
@@ -407,12 +414,12 @@ fn replay_entry<'a>(
         Some(repacked) => entry.effects.apply_with(svc, &repacked.segment),
         None => entry.effects.apply(svc),
     };
-    if !applied {
+    if let Err(refusal) = applied {
         // A repacked list whose constants do not land as they did is a miss of its globals.
         return Err(if repacked.is_some() {
             ReplayMiss::Stamp(StampMismatch::Globals)
         } else {
-            ReplayMiss::Effects
+            ReplayMiss::Effects(refusal)
         });
     }
     Ok((previous, entry, repacked))
@@ -591,7 +598,40 @@ mod tests {
 mod replay_metrics_test {
     use std::cell::Cell;
 
-    use super::{Counters, ListBuild, ListMode, ReplayMetrics, ReplayMiss};
+    use super::{Counters, EffectsRefusal, ListBuild, ListMode, ReplayMetrics, ReplayMiss};
+
+    #[test]
+    fn replay_metrics_effects_refusals_split_by_reason_and_sum_to_the_total() {
+        let counters = Counters::default();
+        let measured = Cell::default();
+        let mut build = ListBuild::new(ListMode::Replay, true);
+        build.built = 4;
+        for why in [
+            EffectsRefusal::Imports,
+            EffectsRefusal::Tracker,
+            EffectsRefusal::Tracker,
+            EffectsRefusal::Constants,
+        ] {
+            build.miss(ReplayMiss::Effects(why));
+        }
+        build.count(&counters, Some(&measured));
+        let counts = measured.get();
+        assert_eq!(
+            counts,
+            ReplayMetrics {
+                eligible: 4,
+                effects: 4,
+                effects_imports: 1,
+                effects_tracker: 2,
+                effects_constants: 1,
+                ..Default::default()
+            }
+        );
+        assert_eq!(
+            counts.effects,
+            counts.effects_imports + counts.effects_tracker + counts.effects_constants
+        );
+    }
 
     #[test]
     fn replay_metrics_capture_retry_counts_only_final_disabled_lists() {
@@ -599,7 +639,7 @@ mod replay_metrics_test {
         let measured = Cell::default();
         let mut stale = ListBuild::new(ListMode::Replay, true);
         stale.replayed.push((0, 0));
-        stale.miss(ReplayMiss::Effects);
+        stale.miss(ReplayMiss::Effects(EffectsRefusal::Tracker));
         // A stale attempt is discarded without counting; its capture retry starts a fresh tally.
         let mut retry = ListBuild::new(ListMode::Capture, true);
         retry.built = 2;

@@ -127,6 +127,17 @@ impl Closed {
     }
 }
 
+/// The check that stopped a list's effects from being applied again, in the order the checks run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum EffectsRefusal {
+    /// An import of a texture or buffer of the list gave another allocation.
+    Imports,
+    /// An allocation the list touched is at other writes or versions than when it was planned.
+    Tracker,
+    /// The constants plan would place the list's blocks elsewhere.
+    Constants,
+}
+
 /// The effects of a list on the build's shared state.
 pub(super) struct Effects {
     events: Vec<Event>,
@@ -175,17 +186,27 @@ impl Effects {
         }
     }
 
-    /// Does what planning the list did, when it would come out as it did. Nothing is done and the
-    /// answer is `false` when any part would differ.
-    pub(super) fn apply(&self, svc: &mut Services<'_>) -> bool {
+    /// Does what planning the list did, when it would come out as it did. Nothing is done when any
+    /// part would differ, and the refusal names the first check that failed.
+    pub(super) fn apply(&self, svc: &mut Services<'_>) -> Result<(), EffectsRefusal> {
         self.apply_with(svc, &self.segment)
     }
 
     /// As [`apply`](Self::apply), with the constants of `segment` in place of those the list was
     /// planned with. The segment must hold the pushes of the list's own segment.
-    pub(super) fn apply_with(&self, svc: &mut Services<'_>, segment: &Segment) -> bool {
-        if !self.imports_agree(svc) || !self.tracker_agrees(svc) || !svc.constants.replay(segment) {
-            return false;
+    pub(super) fn apply_with(
+        &self,
+        svc: &mut Services<'_>,
+        segment: &Segment,
+    ) -> Result<(), EffectsRefusal> {
+        if !self.imports_agree(svc) {
+            return Err(EffectsRefusal::Imports);
+        }
+        if !self.tracker_agrees(svc) {
+            return Err(EffectsRefusal::Tracker);
+        }
+        if !svc.constants.replay(segment) {
+            return Err(EffectsRefusal::Constants);
         }
         for event in &self.events {
             if let Event::Write { key, cell, .. } = event {
@@ -194,7 +215,7 @@ impl Effects {
         }
         svc.counts.absorb(&self.counts);
         svc.missing.extend(self.missing.iter().cloned());
-        true
+        Ok(())
     }
 
     /// The constants the list pushed when it was planned.

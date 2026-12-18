@@ -37,7 +37,15 @@ pub struct ReplayMetrics {
     pub missing_none: usize,
     pub missing_ordinary: usize,
     pub missing_sync: usize,
+    /// Lists whose stamp matched and whose effects on the build's shared state could not be
+    /// applied again: the sum of the three counters that follow.
     pub effects: usize,
+    /// A re-import of a texture or buffer the list imported gave another allocation.
+    pub effects_imports: usize,
+    /// An allocation the list touched had other writes or versions than when it was planned.
+    pub effects_tracker: usize,
+    /// The constants plan would place the list's blocks elsewhere.
+    pub effects_constants: usize,
     pub stamp_list: usize,
     pub stamp_globals: usize,
     pub stamp_state_names: usize,

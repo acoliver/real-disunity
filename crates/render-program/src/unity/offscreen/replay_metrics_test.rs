@@ -56,6 +56,10 @@ fn measure(rig: &mut Rig, frame: &OffscreenFrame, kind: BuildKind) -> ReplayMetr
     let hits = after.lists_replayed - before.lists_replayed;
     assert_eq!((counts.eligible + counts.disabled) as u64, built + hits);
     assert_eq!(
+        counts.effects,
+        counts.effects_imports + counts.effects_tracker + counts.effects_constants
+    );
+    assert_eq!(
         (counts.disabled
             + counts.missing_none
             + counts.missing_ordinary
@@ -179,6 +183,7 @@ fn replay_metrics_diagnostics_refusals_and_disabled_builds_do_not_publish() {
             eligible: 2,
             missing_sync: 1,
             effects: 1,
+            effects_tracker: 1,
             ..Default::default()
         }
     );
@@ -208,6 +213,7 @@ fn replay_metrics_effects_failure_is_exclusive_after_stamp_match() {
         ReplayMetrics {
             eligible: 1,
             effects: 1,
+            effects_tracker: 1,
             ..Default::default()
         }
     );

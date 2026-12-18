@@ -17,7 +17,34 @@ use super::{
     validation::{TextureAccess, Versions},
 };
 use rustc_hash::{FxBuildHasher, FxHashSet};
+#[cfg(test)]
+use std::cell::Cell;
 use std::sync::OnceLock;
+
+#[cfg(test)]
+thread_local! {
+    static VERSION_WALKS: Cell<usize> = const { Cell::new(0) };
+    static RUN_CHECKS: Cell<usize> = const { Cell::new(0) };
+    static REFERENCE_WALK: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Takes the number of per-operation version walks (`advance_versions`) made on this thread.
+#[cfg(test)]
+pub(super) fn take_version_walks() -> usize {
+    VERSION_WALKS.replace(0)
+}
+
+/// Takes the number of summarised run version checks applied on this thread.
+#[cfg(test)]
+pub(super) fn take_run_checks() -> usize {
+    RUN_CHECKS.replace(0)
+}
+
+/// Makes the stock compile advance one operation at a time, as the reference for the summary.
+#[cfg(test)]
+pub(super) fn set_reference_walk(on: bool) {
+    REFERENCE_WALK.set(on);
+}
 
 // For short schedules the prefix scan costs less than allocating and hashing every ID.
 const OPERATION_ID_HASH_THRESHOLD: usize = 192;
@@ -188,6 +215,8 @@ impl ResourceRegistry {
         textures: &mut Versions,
         buffers: &mut BufferVersions,
     ) -> Result<(), ContractError> {
+        #[cfg(test)]
+        VERSION_WALKS.set(VERSION_WALKS.get() + 1);
         if let Some(pass) = operation.raster() {
             self.validate_texture_sequence(pass.accesses().map(Ok), |_| Ok(()), textures)?;
         } else {

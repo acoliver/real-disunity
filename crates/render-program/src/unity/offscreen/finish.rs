@@ -54,6 +54,7 @@ struct BindingScratch {
     checked: Vec<CheckedBindings>,
     groups: Vec<wgpu::BindGroup>,
     group_key: GroupKey,
+    reads: BufferReads,
 }
 
 impl Finish<'_> {
@@ -87,7 +88,7 @@ impl Finish<'_> {
         draws: &[CameraDraw],
         scratch: &mut BindingScratch,
     ) -> Result<TypedOperation, OffscreenError> {
-        let mut reads = BufferReads::default();
+        let mut reads = std::mem::take(&mut scratch.reads);
         let mut checked = Vec::with_capacity(draws.len());
         for draw in draws {
             let plan = frame.plan(draw.plan);
@@ -116,6 +117,7 @@ impl Finish<'_> {
             },
         );
         operation.buffers = reads.finish(self.tracker)?;
+        scratch.reads = reads;
         operation.recording = self.cache.recording(id);
         Ok(operation)
     }
@@ -286,28 +288,26 @@ impl Finish<'_> {
         group_handles.clear();
         group_handles.reserve_exact(bindings.len());
         group_handles.extend(bindings.iter().map(|group| group.group().clone()));
-        #[cfg(feature = "test-support")]
-        if let Some(metrics) = self.metrics {
-            metrics
-                .draw_geometry_clones
-                .set(metrics.draw_geometry_clones.get() + 1);
-        }
         let key = DrawKey {
             pipeline: fingerprint.key,
             groups: std::mem::take(group_handles),
-            geometry: draw.geometry.with_instances(draw.instances.clone()),
+            geometry: draw.geometry.clone(),
+            instances: draw.instances.clone(),
         };
         let checked = if let Some(checked) = self.cache.draws.get(&key) {
             *group_handles = key.groups;
             self.runtime.counters.offscreen_draw_hit();
             checked
         } else {
-            let checked = self.pipeline_draw(
-                &request,
-                &fingerprint,
-                &key.geometry,
-                std::mem::take(bindings),
-            )?;
+            let geometry = key.geometry.with_instances(key.instances.clone());
+            #[cfg(feature = "test-support")]
+            if let Some(metrics) = self.metrics {
+                metrics
+                    .draw_geometry_clones
+                    .set(metrics.draw_geometry_clones.get() + 1);
+            }
+            let checked =
+                self.pipeline_draw(&request, &fingerprint, &geometry, std::mem::take(bindings))?;
             self.runtime.counters.draw_prepared();
             self.cache.draws.insert(key, &checked);
             checked

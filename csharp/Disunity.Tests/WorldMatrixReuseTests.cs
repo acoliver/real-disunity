@@ -7,7 +7,7 @@ using UnityEngine;
 /// when a transform on its chain actually moved, and must still follow every real move.</summary>
 internal static class WorldMatrixReuseTests
 {
-    [ManagedTest("world-matrix-reuse", Library = LibraryUse.Before, InFullRun = true, Order = 285)]
+    [ManagedTest("world-matrix-reuse", Library = LibraryUse.Before, InFullRun = true, Order = 230)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

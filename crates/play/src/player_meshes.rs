@@ -15,6 +15,7 @@ use worldrunner_render_plan::{SceneMesh, SceneMeshLod, SceneValidationError, Sce
 use crate::PlayError;
 
 const MICRO: f64 = 1_000_000.0;
+const MICRO_ONE: i64 = 1_000_000;
 const MILLIMETERS_PER_METER: f64 = 1_000.0;
 /// The largest magnitude `f64` holds exactly as a whole number.
 const EXACT_LIMIT: f64 = 4_503_599_627_370_496.0;
@@ -43,7 +44,9 @@ pub enum MeshConversionError {
 
 /// Converts a stored mesh: metres become whole millimeters, normals and texture coordinates
 /// become micro units, missing texture coordinates are zero and missing normals are the area
-/// weighted average of the faces around each vertex.
+/// weighted average of the faces around each vertex. Texture coordinate v becomes `1 - v`: player
+/// textures are uploaded top row first for the sprite and UI quads that sample them from the top,
+/// and the engine's v = 0 is the bottom row.
 pub fn player_scene_mesh(mesh: &PlayerMesh) -> Result<PlayerSceneMesh, MeshConversionError> {
     let normals: Vec<[f64; 3]> = if mesh.normals.is_empty() {
         face_normals(&mesh.positions, &mesh.indices)
@@ -61,7 +64,9 @@ pub fn player_scene_mesh(mesh: &PlayerMesh) -> Result<PlayerSceneMesh, MeshConve
                 .map_or(Ok([0; 3]), |n| micro3(index, *n))?,
             texcoord_micro: [
                 micro(index, f64::from(uv[0]))?,
-                micro(index, f64::from(uv[1]))?,
+                // The image's rows are uploaded top first, so v runs down from the top of the
+                // image where the engine's v runs up from the bottom.
+                MICRO_ONE - micro(index, f64::from(uv[1]))?,
             ],
         });
     }

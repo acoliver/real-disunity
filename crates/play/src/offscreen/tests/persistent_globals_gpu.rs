@@ -6,7 +6,7 @@
 //! next take starts from. The first take fills a render texture and sets `_Last` to it; the
 //! second take draws two quads that sample `_Last`. The host keeps the texture's pixels between
 //! takes, so the second take must read the fill and no stand-in. A global that only an ordered
-//! record set ends with the take that carried the record, which the last test pins as the reason
+//! record set ends with the take that carried the record, which the second test pins as the reason
 //! the managed side writes the state directly.
 
 use super::super::flush::OffscreenHost;
@@ -17,7 +17,7 @@ use worldrunner_world_simulation::graphics::{
 
 use super::flush::host;
 use super::gpu::{Quad, SIDE, target};
-use super::lights_gpu::{filled, quad, record, two_lists};
+use super::lights_gpu::{filled, halves, quad, record, two_lists};
 use super::ordered_globals_gpu::{FILL, GREY, LAST, fill, set_last};
 use super::support::{assert_close, snapshot, texture_slot, world};
 
@@ -100,6 +100,67 @@ fn a_global_texture_only_an_ordered_record_set_ends_with_its_take() {
     let (read, stand_ins) = take(&mut host, &mut world, drawn);
     // Every draw of the second take reads the grey stand-in: the camera render that opens the
     // pipeline draws both quads and each of the two lists draws one.
-    assert_close(&read, &super::lights_gpu::halves(GREY, GREY));
+    assert_close(&read, &halves(GREY, GREY));
     assert_eq!(stand_ins, 4);
+}
+
+#[test]
+fn synchronous_drain_replays_both_lists_after_cancelled_global_texture_writes() {
+    let (mut world, drawn, source) = sampling_world();
+    let directory = tempfile::tempdir().unwrap();
+    let mut host = host(directory.path());
+    fill(&mut world, source);
+    let (read, _) = take(&mut host, &mut world, source);
+    assert_close(&read, &filled(FILL));
+
+    let write_last = |world: &mut World, texture| {
+        record(
+            world,
+            OffscreenWork::SetGlobal(PropertyValue::Texture(LAST.into(), texture_slot(texture))),
+        );
+    };
+    let bind_source = |world: &mut World| write_last(world, TextureRef::Render(source));
+    let unset = |world: &mut World| write_last(world, TextureRef::None);
+
+    two_lists(&mut world, drawn, (&bind_source, &|_| {}));
+    let (read, _) = take(&mut host, &mut world, drawn);
+    assert_close(&read, &halves(FILL, FILL));
+    let seeded = host.runtime_mut().stats();
+
+    two_lists(&mut world, drawn, (&bind_source, &|_| {}));
+    let (reference, _) = take(&mut host, &mut world, drawn);
+    assert_close(&reference, &halves(FILL, FILL));
+    let warm = host.runtime_mut().stats();
+    assert_eq!(
+        (
+            warm.lists_built - seeded.lists_built,
+            warm.lists_replayed - seeded.lists_replayed
+        ),
+        (0, 2),
+        "warm (built, replayed)"
+    );
+
+    two_lists(
+        &mut world,
+        drawn,
+        (&bind_source, &|world| {
+            unset(world);
+            bind_source(world);
+        }),
+    );
+    let (read, _) = take(&mut host, &mut world, drawn);
+    assert_close(&read, &halves(FILL, FILL));
+    assert_eq!(read, reference);
+    let cancelled = host.runtime_mut().stats();
+    let delta = (
+        cancelled.lists_built - warm.lists_built,
+        cancelled.lists_replayed - warm.lists_replayed,
+    );
+
+    // Move the restoration past the second draw so it samples the unset texture.
+    two_lists(&mut world, drawn, (&bind_source, &unset));
+    bind_source(&mut world);
+    let (read, _) = take(&mut host, &mut world, drawn);
+    assert_close(&read, &halves(FILL, GREY));
+    assert_eq!(delta, (0, 2), "cancelled (built, replayed)");
 }

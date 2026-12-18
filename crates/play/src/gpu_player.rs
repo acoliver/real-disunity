@@ -858,6 +858,11 @@ impl PlayerGpu {
         (self.ui_atlas.get() == Some([texture.width(), texture.height()])).then_some(texture)
     }
 
+    /// The features of the player's device, which the viewer shares.
+    pub(crate) fn features(&self) -> wgpu::Features {
+        self.device.features()
+    }
+
     /// The largest side of a texture the player's device can make.
     pub(crate) fn max_texture_side(&self) -> u32 {
         self.device.limits().max_texture_dimension_2d

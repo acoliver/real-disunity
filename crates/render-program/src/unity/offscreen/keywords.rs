@@ -1,5 +1,6 @@
 //! Prepare a material's keyword sets once for each global keyword layer used by a build.
 
+use rustc_hash::FxHashMap;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -44,7 +45,7 @@ struct MaterialScope {
 }
 
 #[derive(Default)]
-pub(super) struct PreparedKeywords(HashMap<MaterialScope, [KeywordSetId; 2]>);
+pub(super) struct PreparedKeywords(FxHashMap<MaterialScope, [KeywordSetId; 2]>);
 
 impl PreparedKeywords {
     pub(super) fn get(

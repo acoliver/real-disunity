@@ -14,6 +14,7 @@ test-support = ["worldrunner-scene-viewer/test-support"]
 blake3.workspace = true
 glam.workspace = true
 png.workspace = true
+rustc-hash.workspace = true
 pollster.workspace = true
 serde.workspace = true
 serde_json.workspace = true

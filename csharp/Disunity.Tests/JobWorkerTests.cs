@@ -29,7 +29,7 @@ internal static unsafe class JobWorkerTests
         ("low-level scheduling modes", LowLevelSchedulingModes),
     ];
 
-    [ManagedTest("job-workers", Library = LibraryUse.Before, InFullRun = true, Order = 287)]
+    [ManagedTest("job-workers", Library = LibraryUse.Before, InFullRun = true, Order = 120)]
     public static void Run()
     {
         var failures = new List<string>();

@@ -131,6 +131,7 @@
     {"entry":"PipelineTypeTests.Run","arguments":""},
     {"entry":"JobTests.Run","arguments":""},
     {"entry":"CustomYieldTests.Run","arguments":""},
+    {"entry":"JobWorkerTests.Run","arguments":""},
     {"entry":"RenderingLayerMaskTests.Run","arguments":""},
     {"entry":"AnimationCurveTests.Run","arguments":""},
     {"entry":"CurveEditingTests.Run","arguments":""},
@@ -291,8 +292,7 @@
     {"entry":"MenuLabelRectTests.Run","arguments":""},
     {"entry":"MenuLabelOrderTests.Run","arguments":""},
     {"entry":"MenuLabelPlanSortingTests.Run","arguments":""},
-    {"entry":"MenuLabelTraceTests.Run","arguments":""},
-    {"entry":"JobWorkerTests.Run","arguments":""}
+    {"entry":"MenuLabelTraceTests.Run","arguments":""}
   ],
   "cliForms": [
     {"arguments":["<library>"],"selects":"all fullRun tests in listed order","name":null},

@@ -69,6 +69,7 @@ mod shadow_gpu;
 mod shapes;
 mod skinned;
 mod slot_blocks;
+mod stable_ids;
 mod stand_ins;
 mod storage;
 mod supplied_gpu;

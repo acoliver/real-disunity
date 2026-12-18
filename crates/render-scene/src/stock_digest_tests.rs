@@ -1,13 +1,17 @@
 //! Golden digest test for the stock render artefacts.
 //!
-//! Pins the exact bytes of stock artefacts as they are today: the
-//! `VertexLayoutSpec` Debug forms from `object::layout::vertex_layout`, the
+//! Pins the exact bytes of stock artefacts as they are today: an explicit
+//! byte encoding of the `VertexLayoutSpec` from `object::layout::vertex_layout`, the
 //! `geometry::pack_vertices` and `skinning::pack_skinned_vertices` bytes of a
-//! fixed mesh, and, for a handful of stock materials, the
-//! `pipeline::MaterialUniform::to_bytes` output and the `PipelineKey` Debug
-//! form. Each artefact becomes one line `<name> <sha256 lowercase hex>` in
-//! `src/stock_digest.expected`; the test recomputes every line and fails
-//! naming each artefact that differs.
+//! fixed mesh, an explicit byte encoding of each `PipelineKey::from_material`
+//! result, and, for each anisotropy level the stock path can request, every
+//! field of the `SamplerDescriptor` the material path builds. Rust's std does not
+//! promise stable `Debug` output, so no `Debug` text is digested here: every
+//! artefact is built from explicit field-by-field encodings, with exhaustive
+//! matches for the enums, so a new variant fails to compile and a changed field
+//! changes the digest. Each artefact becomes one line
+//! `<name> <sha256 lowercase hex>` in `src/stock_digest.expected`; the test
+//! recomputes every line and fails naming each artefact that differs.
 //!
 //! To re-record after an intentional change, run with
 //! `RENDER_SCENE_UPDATE_DIGEST=1`; the test then rewrites the expectation file
@@ -18,14 +22,18 @@ use std::path::PathBuf;
 use sha2::{Digest, Sha256};
 use worldrunner_render_plan::{
     BillboardPolicy, SceneAlphaMode, SceneBlend, SceneBlendKind, SceneEmissionColor, SceneMaterial,
-    SceneMaterialParts, SceneMeshLod, SceneSkinInfluence, SkeletonHandle, TextureHandle,
+    SceneMaterialParts, SceneMeshLod, SceneSkinInfluence, SkeletonHandle, TextureAnisotropy,
+    TextureHandle,
 };
+
+use worldrunner_render_program::runtime::VertexBufferSpec;
 
 use crate::{
     geometry::pack_vertices,
     object::layout::{GeometryLayout, vertex_layout},
-    pipeline::{MaterialUniform, PipelineKey},
+    pipeline::{MaskCoverage, MaterialSampling, MaterialUniform, PipelineKey},
     skinning::pack_skinned_vertices,
+    upload::material_sampler_descriptor,
 };
 
 /// Environment variable that rewrites the expectation file instead of checking it.
@@ -104,12 +112,265 @@ fn stock_material() -> SceneMaterial {
     textured_material(|_| {})
 }
 
-/// Every artefact in its fixed order, as (name, bytes or text to digest).
+fn push_u8(bytes: &mut Vec<u8>, value: u8) {
+    bytes.push(value);
+}
+
+fn push_u16(bytes: &mut Vec<u8>, value: u16) {
+    bytes.extend_from_slice(&value.to_le_bytes());
+}
+
+fn push_u32(bytes: &mut Vec<u8>, value: u32) {
+    bytes.extend_from_slice(&value.to_le_bytes());
+}
+
+fn push_u64(bytes: &mut Vec<u8>, value: u64) {
+    bytes.extend_from_slice(&value.to_le_bytes());
+}
+
+/// Appends an `f32` as its IEEE 754 bit pattern, little-endian.
+fn push_f32(bytes: &mut Vec<u8>, value: f32) {
+    bytes.extend_from_slice(&value.to_bits().to_le_bytes());
+}
+
+/// Appends a boolean as one byte.
+fn push_bool(bytes: &mut Vec<u8>, value: bool) {
+    bytes.push(u8::from(value));
+}
+
+/// The explicit byte for a `wgpu::VertexFormat`. The match is exhaustive over every
+/// variant of the pinned wgpu-types version, so a new variant fails to compile here.
+fn push_vertex_format(bytes: &mut Vec<u8>, format: wgpu::VertexFormat) {
+    let byte = match format {
+        wgpu::VertexFormat::Uint8 => 0,
+        wgpu::VertexFormat::Uint8x2 => 1,
+        wgpu::VertexFormat::Uint8x4 => 2,
+        wgpu::VertexFormat::Sint8 => 3,
+        wgpu::VertexFormat::Sint8x2 => 4,
+        wgpu::VertexFormat::Sint8x4 => 5,
+        wgpu::VertexFormat::Unorm8 => 6,
+        wgpu::VertexFormat::Unorm8x2 => 7,
+        wgpu::VertexFormat::Unorm8x4 => 8,
+        wgpu::VertexFormat::Snorm8 => 9,
+        wgpu::VertexFormat::Snorm8x2 => 10,
+        wgpu::VertexFormat::Snorm8x4 => 11,
+        wgpu::VertexFormat::Uint16 => 12,
+        wgpu::VertexFormat::Uint16x2 => 13,
+        wgpu::VertexFormat::Uint16x4 => 14,
+        wgpu::VertexFormat::Sint16 => 15,
+        wgpu::VertexFormat::Sint16x2 => 16,
+        wgpu::VertexFormat::Sint16x4 => 17,
+        wgpu::VertexFormat::Unorm16 => 18,
+        wgpu::VertexFormat::Unorm16x2 => 19,
+        wgpu::VertexFormat::Unorm16x4 => 20,
+        wgpu::VertexFormat::Snorm16 => 21,
+        wgpu::VertexFormat::Snorm16x2 => 22,
+        wgpu::VertexFormat::Snorm16x4 => 23,
+        wgpu::VertexFormat::Float16 => 24,
+        wgpu::VertexFormat::Float16x2 => 25,
+        wgpu::VertexFormat::Float16x4 => 26,
+        wgpu::VertexFormat::Float32 => 27,
+        wgpu::VertexFormat::Float32x2 => 28,
+        wgpu::VertexFormat::Float32x3 => 29,
+        wgpu::VertexFormat::Float32x4 => 30,
+        wgpu::VertexFormat::Uint32 => 31,
+        wgpu::VertexFormat::Uint32x2 => 32,
+        wgpu::VertexFormat::Uint32x3 => 33,
+        wgpu::VertexFormat::Uint32x4 => 34,
+        wgpu::VertexFormat::Sint32 => 35,
+        wgpu::VertexFormat::Sint32x2 => 36,
+        wgpu::VertexFormat::Sint32x3 => 37,
+        wgpu::VertexFormat::Sint32x4 => 38,
+        wgpu::VertexFormat::Float64 => 39,
+        wgpu::VertexFormat::Float64x2 => 40,
+        wgpu::VertexFormat::Float64x3 => 41,
+        wgpu::VertexFormat::Float64x4 => 42,
+        wgpu::VertexFormat::Unorm10_10_10_2 => 43,
+        wgpu::VertexFormat::Unorm8x4Bgra => 44,
+    };
+    push_u8(bytes, byte);
+}
+
+/// The explicit byte for a `wgpu::VertexStepMode`.
+fn push_step_mode(bytes: &mut Vec<u8>, step: wgpu::VertexStepMode) {
+    push_u8(
+        bytes,
+        match step {
+            wgpu::VertexStepMode::Vertex => 0,
+            wgpu::VertexStepMode::Instance => 1,
+        },
+    );
+}
+
+/// The explicit byte for a `MaskCoverage` variant.
+fn push_coverage(bytes: &mut Vec<u8>, coverage: MaskCoverage) {
+    push_u8(
+        bytes,
+        match coverage {
+            MaskCoverage::Cutoff => 0,
+            MaskCoverage::Multisample => 1,
+        },
+    );
+}
+
+/// The explicit byte for a `MaterialSampling` variant.
+fn push_sampling(bytes: &mut Vec<u8>, sampling: MaterialSampling) {
+    push_u8(
+        bytes,
+        match sampling {
+            MaterialSampling::Surface => 0,
+            MaterialSampling::Impostor => 1,
+        },
+    );
+}
+
+/// The explicit byte for a `wgpu::AddressMode` variant.
+fn push_address_mode(bytes: &mut Vec<u8>, mode: wgpu::AddressMode) {
+    push_u8(
+        bytes,
+        match mode {
+            wgpu::AddressMode::ClampToEdge => 0,
+            wgpu::AddressMode::Repeat => 1,
+            wgpu::AddressMode::MirrorRepeat => 2,
+            wgpu::AddressMode::ClampToBorder => 3,
+        },
+    );
+}
+
+/// The explicit byte for a `wgpu::FilterMode` variant.
+fn push_filter_mode(bytes: &mut Vec<u8>, filter: wgpu::FilterMode) {
+    push_u8(
+        bytes,
+        match filter {
+            wgpu::FilterMode::Nearest => 0,
+            wgpu::FilterMode::Linear => 1,
+        },
+    );
+}
+
+/// The explicit byte for a `wgpu::MipmapFilterMode` variant.
+fn push_mipmap_filter_mode(bytes: &mut Vec<u8>, filter: wgpu::MipmapFilterMode) {
+    push_u8(
+        bytes,
+        match filter {
+            wgpu::MipmapFilterMode::Nearest => 0,
+            wgpu::MipmapFilterMode::Linear => 1,
+        },
+    );
+}
+
+/// The explicit byte for a `wgpu::CompareFunction` variant. The match is exhaustive over
+/// every variant of the pinned wgpu-types version, so a new variant fails to compile.
+fn push_compare_function(bytes: &mut Vec<u8>, compare: wgpu::CompareFunction) {
+    let byte = match compare {
+        wgpu::CompareFunction::Never => 0,
+        wgpu::CompareFunction::Less => 1,
+        wgpu::CompareFunction::Equal => 2,
+        wgpu::CompareFunction::LessEqual => 3,
+        wgpu::CompareFunction::Greater => 4,
+        wgpu::CompareFunction::NotEqual => 5,
+        wgpu::CompareFunction::GreaterEqual => 6,
+        wgpu::CompareFunction::Always => 7,
+    };
+    push_u8(bytes, byte);
+}
+
+/// The explicit byte for a `wgpu::SamplerBorderColor` variant.
+fn push_border_color(bytes: &mut Vec<u8>, color: wgpu::SamplerBorderColor) {
+    push_u8(
+        bytes,
+        match color {
+            wgpu::SamplerBorderColor::TransparentBlack => 0,
+            wgpu::SamplerBorderColor::OpaqueBlack => 1,
+            wgpu::SamplerBorderColor::OpaqueWhite => 2,
+            wgpu::SamplerBorderColor::Zero => 3,
+        },
+    );
+}
+
+/// Encodes one `wgpu::VertexAttribute`: format byte, offset and shader location as
+/// little-endian integers.
+fn push_attribute(bytes: &mut Vec<u8>, attribute: &wgpu::VertexAttribute) {
+    push_vertex_format(bytes, attribute.format);
+    push_u64(bytes, attribute.offset);
+    push_u32(bytes, attribute.shader_location);
+}
+
+/// Encodes every field of one `VertexBufferSpec`: stride, step mode and each attribute in
+/// order.
+fn push_buffer_spec(bytes: &mut Vec<u8>, buffer: &VertexBufferSpec) {
+    let VertexBufferSpec {
+        stride,
+        step,
+        attributes,
+    } = buffer;
+    push_u64(bytes, *stride);
+    push_step_mode(bytes, *step);
+    push_u64(bytes, count(attributes.len()));
+    for attribute in attributes {
+        push_attribute(bytes, attribute);
+    }
+}
+
+/// Encodes every field of a `PipelineKey`: coverage and sampling as explicit variant
+/// bytes, then each boolean as one byte. The destructuring names every field, so a new
+/// field fails to compile here instead of being left out of the digest.
+fn push_pipeline_key(bytes: &mut Vec<u8>, key: PipelineKey) {
+    let PipelineKey {
+        coverage,
+        sampling,
+        relief,
+        masked,
+        double_sided,
+    } = key;
+    push_coverage(bytes, coverage);
+    push_sampling(bytes, sampling);
+    push_bool(bytes, relief);
+    push_bool(bytes, masked);
+    push_bool(bytes, double_sided);
+}
+
+/// A collection length as a fixed-width integer.
+fn count(len: usize) -> u64 {
+    u64::try_from(len).expect("a test artefact has fewer than 2^64 parts")
+}
+
+/// Encodes every field of the stock sampler descriptor the material path builds except its
+/// label: the address modes, filters, lod clamps as `f32` bits, the compare option, the
+/// anisotropy clamp and the border color option.
+fn encode_sampler_descriptor(bytes: &mut Vec<u8>, descriptor: &wgpu::SamplerDescriptor<'static>) {
+    // The label names the sampler for debugging and does not affect sampling.
+    push_address_mode(bytes, descriptor.address_mode_u);
+    push_address_mode(bytes, descriptor.address_mode_v);
+    push_address_mode(bytes, descriptor.address_mode_w);
+    push_filter_mode(bytes, descriptor.mag_filter);
+    push_filter_mode(bytes, descriptor.min_filter);
+    push_mipmap_filter_mode(bytes, descriptor.mipmap_filter);
+    push_f32(bytes, descriptor.lod_min_clamp);
+    push_f32(bytes, descriptor.lod_max_clamp);
+    match descriptor.compare {
+        None => push_u8(bytes, 0),
+        Some(compare) => {
+            push_u8(bytes, 1);
+            push_compare_function(bytes, compare);
+        }
+    }
+    push_u16(bytes, descriptor.anisotropy_clamp);
+    match descriptor.border_color {
+        None => push_u8(bytes, 0),
+        Some(color) => {
+            push_u8(bytes, 1);
+            push_border_color(bytes, color);
+        }
+    }
+}
+
+/// Every artefact in its fixed order, as (name, bytes to digest).
 fn artefacts() -> Vec<(String, Vec<u8>)> {
     let mut artefacts = Vec::new();
 
-    // 1. The vertex layouts the object path declares, in source order. The
-    //    layout has no byte form, so its Debug formatting is digested.
+    // 1. The vertex layouts the object path declares, in source order. Each buffer of the
+    //    layout is encoded field by field: stride, step mode and every attribute.
     for (previous, geometry) in [
         (false, GeometryLayout::Static),
         (true, GeometryLayout::Static),
@@ -122,10 +383,13 @@ fn artefacts() -> Vec<(String, Vec<u8>)> {
                 GeometryLayout::Skinned => "skinned",
             }
         );
-        artefacts.push((
-            name,
-            format!("{:?}", vertex_layout(previous, geometry)).into_bytes(),
-        ));
+        let mut bytes = Vec::new();
+        let spec = vertex_layout(previous, geometry);
+        push_u64(&mut bytes, count(spec.buffers().len()));
+        for buffer in spec.buffers() {
+            push_buffer_spec(&mut bytes, buffer);
+        }
+        artefacts.push((name, bytes));
     }
 
     // 2. The packed bytes of the fixed mesh, static and skinned.
@@ -199,10 +463,18 @@ fn artefacts() -> Vec<(String, Vec<u8>)> {
                 .to_bytes()
                 .to_vec(),
         ));
-        artefacts.push((
-            format!("{name}_pipeline_key"),
-            format!("{:?}", PipelineKey::from_material(&material)).into_bytes(),
-        ));
+        let mut key_bytes = Vec::new();
+        push_pipeline_key(&mut key_bytes, PipelineKey::from_material(&material));
+        artefacts.push((format!("{name}_pipeline_key"), key_bytes));
+    }
+
+    // 4. The stock material sampler at every anisotropy level the scene domain accepts,
+    //    with every descriptor field pinned.
+    for level in [1u16, 2, 4, 8, 16] {
+        let anisotropy = TextureAnisotropy::new(level).expect("the domain accepts these levels");
+        let mut bytes = Vec::new();
+        encode_sampler_descriptor(&mut bytes, &material_sampler_descriptor(anisotropy));
+        artefacts.push((format!("stock_sampler_aniso{level}"), bytes));
     }
 
     artefacts

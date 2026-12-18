@@ -120,14 +120,18 @@ fn replay_metrics_sync_recovery_and_ordinary_offers_use_the_same_row() {
             "replay_missing_none=1",
         ],
     );
+    // The segment published to its own book, so this first ordinary build has no ordinary lists
+    // to replay and both lists miss as unpublished. Before, the segment's one list replayed and
+    // only the second list was built.
     assert_fields(
         ordinary,
         &[
             "replay_sync=0",
-            "lists_built=1",
-            "lists_replayed=1",
+            "lists_built=2",
+            "lists_replayed=0",
             "replay_eligible=2",
-            "replay_missing_sync=1",
+            "replay_missing_none=2",
+            "replay_missing_sync=0",
         ],
     );
 }
@@ -204,8 +208,12 @@ fn moving_one_internal_gap_preserves_misses_but_changes_both_endpoints() {
                 "replay_sync=0",
                 "records_planned=890",
                 "replay_eligible=578",
-                "replay_missing_sync=577",
-                "replay_stamp_list=1",
+                // The ordinary build follows a segment, which keeps its own book. With no ordinary
+                // book yet, every list misses as unpublished instead of 577 missing from the
+                // segment and one stamp mismatch.
+                "replay_missing_none=578",
+                "replay_missing_sync=0",
+                "replay_stamp_list=0",
                 "replay_effects=0",
                 "lists_built=578",
                 "lists_replayed=0",
@@ -224,6 +232,40 @@ fn moving_one_internal_gap_preserves_misses_but_changes_both_endpoints() {
             assert_fields(row, &[&format!("list_runs={runs}")]);
         }
     }
+}
+
+#[test]
+fn a_synchronous_segment_leaves_the_ordinary_replay_unchanged() {
+    let mut rows = Vec::new();
+    for with_segment in [false, true] {
+        let mut host = host();
+        let mut input = adapted();
+        let list = input.frame.records[0].clone();
+        input.frame.records = vec![list.clone(), Record::Globals(Arc::default()), list.clone()];
+        build(&mut host.state, &mut host.runtime, &host.arena, &mut input).unwrap();
+        let profile = Profile::begin().unwrap();
+        if with_segment {
+            host.build_segment(&mut input.frame, vec![list], &mut input.report)
+                .unwrap();
+        }
+        build(&mut host.state, &mut host.runtime, &host.arena, &mut input).unwrap();
+        let mut offers = measured_offers(profile);
+        rows.push(offers.pop().unwrap());
+    }
+    let [control, after_segment] = rows.as_slice() else {
+        unreachable!()
+    };
+    let fields = [
+        "lists_replayed=2",
+        "lists_built=0",
+        "replay_eligible=2",
+        "replay_missing_sync=0",
+        "replay_missing_none=0",
+        "records_reused=2",
+        "list_runs=0:1,2:3",
+    ];
+    assert_fields(control, &fields);
+    assert_fields(after_segment, &fields);
 }
 
 #[test]
@@ -314,38 +356,54 @@ fn list_runs_distinguish_one_shift_from_many_short_runs() {
         let [cold, sync, restored] = rows.as_slice() else {
             panic!("expected three offers")
         };
-        for row in [cold, restored] {
-            assert_fields(
-                row,
-                &[
-                    "replay_sync=0",
-                    "records_planned=916",
-                    &format!("list_runs={}", original.join(",")),
-                ],
-            );
-        }
+        assert_fields(
+            cold,
+            &[
+                "replay_sync=0",
+                "records_planned=916",
+                "lists_built=520",
+                "replay_missing_none=520",
+                &format!("list_runs={}", original.join(",")),
+            ],
+        );
+        // The segment keeps its own book, so with no earlier segment all 520 of its lists miss as
+        // unpublished. The old shared book compared them with the ordinary lists by record index:
+        // 109 missing, 411 stamp mismatches.
         assert_fields(
             sync,
             &[
                 "replay_sync=1",
                 "records_planned=913",
-                "replay_missing_ordinary=109",
+                "replay_eligible=520",
+                "replay_missing_none=520",
+                "replay_missing_ordinary=0",
+                "replay_stamp_list=0",
+                "lists_built=520",
+                "lists_replayed=0",
+                "draws_planned=0",
                 &format!("list_runs={}", moved.join(",")),
             ],
         );
-        assert_fields(restored, &["replay_missing_sync=109"]);
-        for row in [sync, restored] {
-            assert_fields(
-                row,
-                &[
-                    "replay_stamp_list=411",
-                    "replay_eligible=520",
-                    "replay_effects=0",
-                    "lists_replayed=0",
-                    "draws_planned=0",
-                ],
-            );
-        }
+        // The ordinary lists survive the segment: every list replays, which leaves 396 records
+        // (916 minus 520 lists) to plan. The old build replayed none and planned all 916.
+        assert_fields(
+            restored,
+            &[
+                "replay_sync=0",
+                "records_planned=396",
+                "records_reused=520",
+                "replay_eligible=520",
+                "lists_replayed=520",
+                "lists_built=0",
+                "replay_missing_none=0",
+                "replay_missing_ordinary=0",
+                "replay_missing_sync=0",
+                "replay_stamp_list=0",
+                "replay_effects=0",
+                "draws_planned=0",
+                &format!("list_runs={}", original.join(",")),
+            ],
+        );
     }
 }
 

@@ -17,7 +17,7 @@ use worldrunner_world_simulation::graphics::{
 use super::Available;
 use crate::offscreen::ids;
 
-type MaterialsSection = SharedSection<BTreeMap<WorldMaterialId, WorldMaterial>>;
+type MaterialsSection = SharedSection<BTreeMap<WorldMaterialId, Arc<WorldMaterial>>>;
 
 /// The world material and render queue a frame material was bound from.
 pub(super) type Pair = (WorldMaterialId, Option<i32>);

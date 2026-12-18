@@ -236,3 +236,12 @@ impl Block {
         })
     }
 }
+
+/// Each member's name (including struct members), or none for a member named by index.
+pub(super) fn member_names(buffer: &BufferLayout) -> impl Iterator<Item = Option<&str>> {
+    buffer
+        .members
+        .iter()
+        .chain(buffer.structs.iter().flat_map(|s| &s.members))
+        .map(|member| member.name.resolve(&[]).ok())
+}

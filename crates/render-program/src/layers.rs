@@ -37,10 +37,11 @@ pub struct PropertyLayer {
 }
 
 impl PropertyLayer {
-    /// Equality for retained work: values compare by [`PropertySet::same_bits`], so a sign-only
-    /// edit of a zero or a NaN payload counts as a change. The other fields have no floats.
+    /// Compares shader values by their bits, including signed zeros and NaN payloads,
+    /// and all other bindings by equality.
     #[cfg(feature = "unity")]
-    pub(crate) fn same_bits(&self, other: &Self) -> bool {
+    #[must_use]
+    pub fn same_bits(&self, other: &Self) -> bool {
         self.values.same_bits(&other.values)
             && self.textures == other.textures
             && self.none_textures == other.none_textures

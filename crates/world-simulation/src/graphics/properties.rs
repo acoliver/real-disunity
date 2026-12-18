@@ -222,7 +222,36 @@ impl PropertyValue {
     }
 }
 
+fn same_texture(a: &TextureSlot, b: &TextureSlot) -> bool {
+    a.texture == b.texture && same_floats(&a.scale, &b.scale) && same_floats(&a.offset, &b.offset)
+}
+
+fn same_named<T>(a: &[(String, T)], b: &[(String, T)], equal: impl Fn(&T, &T) -> bool) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .zip(b)
+            .all(|((name, x), (other, y))| name == other && equal(x, y))
+}
+
 impl ShaderProperties {
+    /// Compares the names and values of each kind, including the exact bits of every float.
+    #[must_use]
+    pub fn same_bits(&self, other: &Self) -> bool {
+        self.ints == other.ints
+            && same_named(&self.floats, &other.floats, |a, b| {
+                a.to_bits() == b.to_bits()
+            })
+            && same_named(&self.vectors, &other.vectors, |a, b| same_floats(a, b))
+            && same_named(&self.matrices, &other.matrices, |a, b| same_floats(a, b))
+            && same_named(&self.textures, &other.textures, same_texture)
+            && same_named(&self.vector_arrays, &other.vector_arrays, |a, b| {
+                same_array(a, b)
+            })
+            && same_named(&self.matrix_arrays, &other.matrix_arrays, |a, b| {
+                same_array(a, b)
+            })
+    }
+
     // Shader inputs can distinguish signed zero. Compare only the value being written.
     pub(super) fn holds_value(&self, value: &PropertyValue) -> bool {
         match value {
@@ -237,11 +266,7 @@ impl ShaderProperties {
                 find_ref(&self.matrices, name).is_some_and(|held| same_floats(held, value))
             }
             PropertyValue::Texture(name, value) => {
-                find_ref(&self.textures, name).is_some_and(|held| {
-                    held.texture == value.texture
-                        && same_floats(&held.scale, &value.scale)
-                        && same_floats(&held.offset, &value.offset)
-                })
+                find_ref(&self.textures, name).is_some_and(|held| same_texture(held, value))
             }
             PropertyValue::VectorArray(name, value) => {
                 find_ref(&self.vector_arrays, name).is_some_and(|held| same_array(held, value))

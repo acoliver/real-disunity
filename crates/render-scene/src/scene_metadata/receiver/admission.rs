@@ -59,6 +59,33 @@ fn screen(metadata_colors: u32) -> Screen {
     }
 }
 
+/// The relief-card admission for the stock digest contexts, decided from plain values.
+#[cfg(test)]
+pub(super) fn card_reject_admitted_for_digest(
+    limits: &wgpu::Limits,
+    backend: wgpu::Backend,
+    metadata_colors: u32,
+) -> bool {
+    card_reject(limits, backend, metadata_colors)
+}
+
+/// The receiver admission for the stock digest contexts, decided from plain values with no
+/// terrain surface; the object text does not depend on the terrain surface.
+#[cfg(test)]
+pub(super) fn validate_for_digest(
+    limits: &wgpu::Limits,
+    layout: ReceiverLayout,
+    metadata_colors: u32,
+) -> Result<(), FrameError> {
+    validate(limits, layout, metadata_colors, None)
+}
+
+/// The metadata colours of the output, for the stock digest contexts.
+#[cfg(test)]
+pub(super) fn metadata_colors_for_digest(output: super::super::MetadataOutput) -> u32 {
+    metadata_colors(output)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

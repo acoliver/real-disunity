@@ -51,6 +51,12 @@ mod terrain_access;
 mod unlit;
 pub(crate) use specular::{constants as specular_constants, unlit_source};
 
+/// The local-light diagnostics source of a stored text, for the stock digest contexts.
+#[cfg(test)]
+pub(crate) fn diagnostics_source_for_digest(source: &str) -> String {
+    local_light_diagnostics::source_for_digest(source)
+}
+
 use crate::shader::rewrite::ShaderRewrite;
 use depth::DepthMode;
 use std::borrow::Cow;

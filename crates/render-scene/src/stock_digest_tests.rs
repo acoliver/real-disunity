@@ -16,6 +16,11 @@
 //! To re-record after an intentional change, run with
 //! `RENDER_SCENE_UPDATE_DIGEST=1`; the test then rewrites the expectation file
 //! and passes. Artefacts appear in a fixed source order.
+//!
+//! To see the bytes behind a changed digest, set `RENDER_SCENE_DIGEST_DUMP` to a directory;
+//! the test writes one file per artefact there, before and after the change, for a plain diff.
+//! The `context_source_map` artefact lists every configuration with its contexts, entries and
+//! composed-source indices, or the reason the configuration is refused.
 
 use std::path::PathBuf;
 
@@ -40,6 +45,10 @@ use crate::{
 
 /// Environment variable that rewrites the expectation file instead of checking it.
 const UPDATE_ENV: &str = "RENDER_SCENE_UPDATE_DIGEST";
+
+/// Environment variable naming a directory to receive every artefact's bytes, one file per
+/// artefact, so a changed digest can be reviewed as a diff of the bytes behind it.
+const DUMP_ENV: &str = "RENDER_SCENE_DIGEST_DUMP";
 
 /// Micro-units in one whole unit, matching the scene domain's scale.
 const MICRO: i64 = 1_000_000;
@@ -738,6 +747,7 @@ fn artefacts() -> Vec<(String, Vec<u8>)> {
     push_sampler_artefacts(&mut artefacts);
     push_binding_set_artefacts(&mut artefacts);
 
+    crate::stock_digest_context_artefacts::push_context_artefacts(&mut artefacts);
     artefacts
 }
 
@@ -763,9 +773,17 @@ fn expectation_path() -> PathBuf {
 
 #[test]
 fn stock_artefact_digests_match_the_expectation_file() {
-    let lines: Vec<String> = artefacts()
-        .into_iter()
-        .map(|(name, bytes)| format!("{name} {}", digest(&bytes)))
+    let artefacts = artefacts();
+    if let Some(directory) = std::env::var_os(DUMP_ENV) {
+        let directory = PathBuf::from(directory);
+        std::fs::create_dir_all(&directory).expect("the dump directory can be created");
+        for (name, bytes) in &artefacts {
+            std::fs::write(directory.join(name), bytes).expect("the dump directory is writable");
+        }
+    }
+    let lines: Vec<String> = artefacts
+        .iter()
+        .map(|(name, bytes)| format!("{name} {}", digest(bytes)))
         .collect();
 
     let path = expectation_path();

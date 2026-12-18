@@ -1,0 +1,566 @@
+//! Test-only hand enumeration of every object shader context the stock renderer builds today.
+//!
+//! The inventory is `tmp/port/proposals/object-context-text-inventory.md` (branch-2 workspace,
+//! written against this HEAD). Every text below is produced by calling the same pure WGSL-text
+//! function the renderer calls, in the same order; no text is copied or reimplemented here.
+//! Device-gated decisions (the reflection-velocity colour budget and the relief-card admission)
+//! are decided from plain values through the `*_for_digest` wrappers, never from a `Device`.
+//! Celestial contexts are out of scope.
+
+use worldrunner_render_plan::{SceneBlendKind, SceneSsaoReceiver};
+
+use crate::object::program::{Caster, Entry};
+use crate::renderer::depth::DepthMode;
+use crate::scene_metadata::MetadataOutput;
+use crate::scene_metadata::receiver::ReceiverLayout;
+
+/// The construction axes of one object context family, as plain values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Construction {
+    pub taa_velocity: bool,
+    pub ssao: bool,
+    pub reflections: bool,
+    pub receivers: bool,
+}
+
+/// The frame axes that change object text, as plain values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Frame {
+    pub depth: DepthMode,
+    pub receiver_layout: ReceiverLayout,
+    /// Local-light instrumentation. Live, a device without fragment-writable storage refuses it
+    /// (`draw/local_light_diagnostics.rs:206`, `renderer/local_light_diagnostics.rs:4-12`); the
+    /// enumeration pins the instrumented text on every row, since the text does not depend on
+    /// that capability.
+    pub diagnostics: bool,
+}
+
+/// The device axes that change object text, as plain values.
+#[derive(Clone, Debug)]
+pub(crate) struct DeviceRow {
+    pub limits: wgpu::Limits,
+    pub backend: wgpu::Backend,
+}
+
+/// One context the renderer builds for a configuration: its deterministic name, the entry it
+/// compiles with, the stored source `Description.source` would carry, and
+/// `Description.previous_transforms`, which refuses skinned programs (`object/program.rs:527`).
+pub(crate) struct TodayContext {
+    pub name: &'static str,
+    pub entry: Entry,
+    pub stored: String,
+    pub previous_transforms: bool,
+}
+
+/// What a configuration's context text depends on, derived from the raw axes by the
+/// production predicates. [`contexts_of`] reads only this, so configurations with equal inputs
+/// build byte-identical contexts and the enumeration builds each set once.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TextInputs {
+    pub construction: Construction,
+    /// `taa_velocity` and the device colour budget both let reflection draws write velocity.
+    pub reflection_velocity: bool,
+    /// Receivers are resident, the device admits the relief-card reject and the frame selects it.
+    pub card_reject: bool,
+    pub receiver: SceneSsaoReceiver,
+    pub receiver_layout: ReceiverLayout,
+    pub diagnostics: bool,
+}
+
+impl TextInputs {
+    /// An ordered key with one value per field, for memoising [`contexts_of`].
+    pub(crate) fn key(self) -> (Construction, bool, bool, u8, ReceiverLayout, bool) {
+        let receiver = match self.receiver {
+            SceneSsaoReceiver::Nearest => 0,
+            SceneSsaoReceiver::DepthAwareGather => 1,
+        };
+        (
+            self.construction,
+            self.reflection_velocity,
+            self.card_reject,
+            receiver,
+            self.receiver_layout,
+            self.diagnostics,
+        )
+    }
+}
+
+/// Derives the text inputs of one configuration with the renderer's own predicates.
+pub(crate) fn text_inputs(
+    construction: Construction,
+    device: &DeviceRow,
+    receiver: SceneSsaoReceiver,
+    frame: Frame,
+) -> TextInputs {
+    let admitted = crate::scene_metadata::receiver::card_reject_admitted_for_digest(
+        &device.limits,
+        device.backend,
+        crate::scene_metadata::receiver::metadata_colors_for_digest(metadata_output(construction)),
+    );
+    TextInputs {
+        construction,
+        reflection_velocity: construction.taa_velocity && reflection_gate(&device.limits),
+        card_reject: construction.receivers
+            && crate::scene_metadata::receiver::selects_card_reject_for_digest(
+                admitted,
+                frame.depth,
+            ),
+        // A draw selects its AO receiver from the scene's SSAO effect and falls back to
+        // `Nearest` without one (`draw.rs:640-648`), so the gather sibling exists only with SSAO.
+        receiver: if construction.ssao {
+            receiver
+        } else {
+            SceneSsaoReceiver::Nearest
+        },
+        receiver_layout: frame.receiver_layout,
+        diagnostics: frame.diagnostics,
+    }
+}
+
+/// The scene colour format every object context draws into: `validate_hdr` fixes the frame
+/// format to `Rgba16Float` (`compositor/hdr.rs:79-81`), and SSAO refuses any other format
+/// (`renderer.rs:160-164`, `shadows/resources.rs:389-391`).
+const SCENE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+
+/// Whether the device colour budget lets reflection draws write the residual, decided by
+/// `velocity::reflection_velocity` (`velocity.rs:63-72`) as `reflection_writes_velocity` does
+/// (`velocity.rs:75-85`).
+fn reflection_gate(limits: &wgpu::Limits) -> bool {
+    crate::velocity::reflection_velocity(SCENE_FORMAT, limits.max_color_attachment_bytes_per_sample)
+        == crate::velocity::ReflectionVelocity::Written
+}
+
+/// The `ScenePipelines::new` stored source (`renderer.rs:167-191`): velocity, then SSAO.
+fn scene_pipelines_source(construction: Construction) -> String {
+    let object = if construction.taa_velocity {
+        crate::velocity::object_source(crate::shader::ENVIRONMENT_WGSL)
+    } else {
+        crate::shader::ENVIRONMENT_WGSL.to_owned()
+    };
+    if construction.ssao {
+        crate::ssao::ambient_source(&object)
+    } else {
+        object
+    }
+}
+
+/// The unshadowed reflection forward stored source, exactly `ssr::forward::install` builds it
+/// (`ssr/forward.rs:183-206`): `velocity_sources(STOCK, velocity, application_ao)`, with
+/// `velocity = reflection_writes_velocity(device, format, taa_resident)` (`compositor.rs:392`,
+/// `ssr.rs:213`) and `application_ao = settings.depth_relative_ao` (`ssr.rs:215`) at its stock
+/// default. `velocity_sources` applies SSAO unconditionally.
+fn reflection_forward_source(velocity: bool) -> String {
+    let application_ao = worldrunner_render_plan::SceneSsr::default().depth_relative_ao;
+    crate::ssr::forward::velocity_sources(
+        crate::shader::ForwardSources::STOCK,
+        velocity,
+        application_ao,
+    )
+    .object
+}
+
+/// The shadowed receiver stored source, exactly `shadows::receiver_sources(ssao, reflection,
+/// velocity).object` (`shadows/resources.rs:416-445`), with the reflection velocity gate of
+/// `resources.rs:396-399` decided from plain values.
+fn shadowed_source(construction: Construction, reflection_velocity: bool) -> String {
+    let velocity = if construction.reflections {
+        reflection_velocity
+    } else {
+        construction.taa_velocity
+    };
+    crate::shadows::receiver_sources(construction.ssao, construction.reflections, velocity).object
+}
+
+/// The relief-card sibling of `source`, chosen exactly as `receiver_pipelines` chooses it:
+/// `card_reject` when the device admits it and the frame reuses the prepass depth, the paired
+/// consumer otherwise (`renderer/specular.rs:216-235`, `scene_metadata/receiver.rs:212`).
+fn receiver_sibling(source: &str, card_reject: bool, layout: ReceiverLayout) -> String {
+    if card_reject {
+        crate::scene_metadata::receiver::card_reject_source(source, layout)
+    } else {
+        crate::scene_metadata::receiver::consumer_source(source, layout, false)
+    }
+}
+
+/// The depth-aware gather sibling of `source`, with the guards `for_receiver` applies
+/// (`renderer/specular.rs:319-324`).
+fn gather_sibling(source: &str, receiver: SceneSsaoReceiver) -> Option<String> {
+    if !crate::ssao::receiver::gathers(receiver)
+        || !source.contains("fn screen_ao(")
+        || source.contains("fn receiver_gather(")
+    {
+        return None;
+    }
+    Some(crate::ssao::receiver::source(source, receiver))
+}
+
+/// The alpha (blend parent) stored source, exactly `alpha_context` builds it
+/// (`renderer/specular.rs:158-206`) on the selected (or instrumented) sibling
+/// (`draw/object_runtime/transparent.rs:33-38`): the stock text of the pass, the diagnostics
+/// rewrite when the frame instruments, then the reflection replay when the selected source
+/// holds `fn forward_reflection(` (`renderer/specular.rs:208-212`).
+fn alpha_source(selected: &str, shadowed: bool, diagnostics: bool) -> String {
+    let stock = if shadowed {
+        crate::shadows::SHADOWED_WGSL
+    } else {
+        crate::shader::ENVIRONMENT_WGSL
+    };
+    let stock = if diagnostics {
+        crate::renderer::diagnostics_source_for_digest(stock)
+    } else {
+        stock.to_owned()
+    };
+    if selected.contains("fn forward_reflection(") {
+        crate::ssr::forward::replay_source(&stock, false)
+    } else {
+        stock
+    }
+}
+
+/// The term replay stored source for one capture term, exactly `terms::pipelines_for` builds
+/// it (`compositor/terms.rs:181-220`): the capture stock (shadowed when the frame binds a
+/// shadow), the term split, SSAO when the frame owns prepass metadata, and the reflection
+/// replay when reflections installed their forward geometry (`terms.rs:187`).
+fn term_source(term: crate::compositor::terms::CaptureTerm, construction: Construction) -> String {
+    let stock = crate::shadows::capture_sources(construction.receivers);
+    let split = crate::compositor::terms::term_sources(stock, term);
+    crate::compositor::terms::sources(
+        split,
+        metadata_resident(construction),
+        construction.reflections,
+    )
+    .object
+}
+
+/// Whether the frame owns prepass metadata: requested SSAO, enabled reflections, or (the only
+/// way receivers are resident without either) shadow depth fitting (`compositor/depth_reuse.rs`
+/// `prepass_metadata`; receivers live in that metadata, `scene_metadata/receiver.rs:198-203`).
+/// Receivers without SSAO or reflections have metadata only when the scene authors depth
+/// fitting (`compositor/hdr.rs:57-63`, `compositor/depth_reuse.rs:44-56`); without it there is
+/// no prepass, producer or receiver sibling. The enumeration models the receivers renderer
+/// with depth fitting authored, the configuration in which receivers draw at all.
+fn metadata_resident(construction: Construction) -> bool {
+    construction.ssao || construction.reflections || construction.receivers
+}
+
+/// The contexts built from `inputs`, in build order: the constructed forward when a sibling
+/// replaces it, the gather sibling, the diagnostics sibling, the parent forward, alpha, blend,
+/// contour, the metadata prepasses, the receiver producer, the six term replays and the caster.
+/// `Err` names the refusal (inventory section 7) a context of this configuration would hit.
+pub(crate) fn contexts_of(inputs: TextInputs) -> Result<Vec<TodayContext>, &'static str> {
+    let construction = inputs.construction;
+    let mut contexts = Vec::new();
+    let constructed = constructed_source(inputs);
+    let parent = if construction.receivers {
+        // The constructed shadowed forward stays resident; the receiver sibling derives from it.
+        contexts.push(forward_named("forward_constructed", constructed.clone()));
+        if construction.reflections {
+            // `FrameRenderer::hdr` installs reflections regardless of shadowing
+            // (`compositor.rs:388-402`, `ssr/forward.rs:192-204`), so the unshadowed reflection
+            // forward is constructed and resident; shadowed frames use only its bind group.
+            contexts.push(forward_named(
+                "forward_reflection_resident",
+                reflection_forward_source(inputs.reflection_velocity),
+            ));
+        }
+        receiver_sibling(&constructed, inputs.card_reject, inputs.receiver_layout)
+    } else if construction.reflections {
+        // The caller's `ScenePipelines::new` forward stays resident; the colour pass selects
+        // the reflection forward (`compositor/depth_reuse.rs:141-149`).
+        contexts.push(forward_named(
+            "forward_constructed",
+            scene_pipelines_source(construction),
+        ));
+        constructed
+    } else {
+        constructed
+    };
+    let gathered = gather_sibling(&parent, inputs.receiver);
+    let selected = gathered.clone().unwrap_or_else(|| parent.clone());
+    if let Some(gathered) = gathered {
+        contexts.push(forward_named("gather", gathered));
+    }
+    if inputs.diagnostics {
+        contexts.push(forward_named(
+            "forward_diagnostics",
+            crate::renderer::diagnostics_source_for_digest(&selected),
+        ));
+    }
+    contexts.push(forward_named("forward", parent));
+    // `alpha_context` builds both with `previous_transforms: false` (`renderer/specular.rs:194`).
+    let alpha = alpha_source(&selected, construction.receivers, inputs.diagnostics);
+    contexts.push(TodayContext {
+        name: "alpha",
+        entry: Entry::Forward,
+        stored: alpha.clone(),
+        previous_transforms: false,
+    });
+    contexts.push(TodayContext {
+        name: "blend",
+        entry: Entry::Blend(SceneBlendKind::Straight, false),
+        stored: alpha,
+        previous_transforms: false,
+    });
+    contexts.push(contour_context(&selected)?);
+    if metadata_resident(construction) {
+        contexts.push(forward_named(
+            "prepass",
+            crate::scene_metadata::geometry_sources_for_digest(MetadataOutput::Normal).object,
+        ));
+    }
+    if construction.reflections {
+        contexts.push(forward_named(
+            "prepass_merged",
+            crate::scene_metadata::geometry_sources_for_digest(MetadataOutput::Merged).object,
+        ));
+    }
+    if construction.receivers {
+        contexts.push(producer_context(
+            metadata_output(construction),
+            inputs.receiver_layout,
+        ));
+    }
+    contexts.extend(term_contexts(construction));
+    if construction.receivers {
+        contexts.push(caster_context()?);
+    }
+    Ok(contexts)
+}
+
+/// The forward text the public constructor stores: the shadowed receiver source when
+/// receivers are resident, the reflection forward when reflections are installed, the
+/// `ScenePipelines::new` text otherwise.
+fn constructed_source(inputs: TextInputs) -> String {
+    let construction = inputs.construction;
+    if construction.receivers {
+        shadowed_source(construction, inputs.reflection_velocity)
+    } else if construction.reflections {
+        reflection_forward_source(inputs.reflection_velocity)
+    } else {
+        scene_pipelines_source(construction)
+    }
+}
+
+/// A forward-entry context built through `ScenePipelines::with_constants`, which sets
+/// `previous_transforms` from the velocity marker (`renderer.rs:303`).
+fn forward_named(name: &'static str, stored: String) -> TodayContext {
+    TodayContext {
+        name,
+        entry: Entry::Forward,
+        previous_transforms: stored.contains(crate::velocity::MARKER),
+        stored,
+    }
+}
+
+/// The normal bias the producer formats into its text. No stock value exists in render-scene;
+/// this is the shipped game's `normal_bias_meters` (`crates/play/src/scene_light.rs:89`).
+const PRODUCER_NORMAL_BIAS: f32 = 0.02;
+
+/// The receiver producer context, exactly `ReceiverPayload::new` builds it
+/// (`scene_metadata/receiver/targets.rs:28-61`): the producer sources over the frame's metadata
+/// output, with the frame's layout, the normal bias and the capture `prepare_receiver_gradients`
+/// selects (`scene_metadata/receiver.rs:190-216`). The `Opposing` layout is chosen only with
+/// transmission and a non-zero bias (`receiver.rs:198-202`), so transmission follows the layout.
+fn producer_context(output: MetadataOutput, layout: ReceiverLayout) -> TodayContext {
+    let transmission = layout == ReceiverLayout::Opposing;
+    let capture = crate::scene_metadata::receiver::capture_select_for_digest(
+        layout,
+        PRODUCER_NORMAL_BIAS,
+        transmission,
+    );
+    let stored = crate::scene_metadata::receiver::producer_sources_for_digest(
+        output,
+        layout,
+        PRODUCER_NORMAL_BIAS,
+        capture,
+    )
+    .object;
+    forward_named("producer", stored)
+}
+
+/// The metadata output the receiver payload reads: merged when reflections install merged
+/// pipelines (`ssr/metadata.rs:20-31`, `scene_metadata/receiver/targets.rs:19-27`).
+fn metadata_output(construction: Construction) -> MetadataOutput {
+    if construction.reflections {
+        MetadataOutput::Merged
+    } else {
+        MetadataOutput::Normal
+    }
+}
+
+/// The six term replay contexts, in `CaptureTerm` order.
+fn term_contexts(construction: Construction) -> Vec<TodayContext> {
+    use crate::compositor::terms::CaptureTerm;
+    [
+        ("term_albedo", CaptureTerm::Albedo),
+        ("term_sun_visibility", CaptureTerm::SunVisibility),
+        ("term_direct_diffuse", CaptureTerm::DirectDiffuse),
+        ("term_ambient_diffuse", CaptureTerm::AmbientDiffuse),
+        (
+            "term_environment_specular",
+            CaptureTerm::EnvironmentSpecular,
+        ),
+        ("term_sun_specular", CaptureTerm::SunSpecular),
+    ]
+    .into_iter()
+    .map(|(name, term)| forward_named(name, term_source(term, construction)))
+    .collect()
+}
+
+/// The shadow caster context: `resources::depth_source()` (`shadows/resources.rs:148-155`),
+/// independent of every configuration input, built with `previous_transforms: false`
+/// (`shadows/resources.rs:107`). Its independent-depth rewrite must remove every invariant
+/// position (`renderer/depth.rs:35-38`).
+fn caster_context() -> Result<TodayContext, &'static str> {
+    let stored = crate::shadows::depth_source();
+    if DepthMode::Independent
+        .vertex_source(&stored)
+        .contains("@invariant")
+    {
+        return Err("the caster keeps an invariant position after the independent rewrite");
+    }
+    Ok(TodayContext {
+        name: "caster",
+        entry: Entry::Caster(Caster {
+            compare: wgpu::CompareFunction::LessEqual,
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        stored,
+        previous_transforms: false,
+    })
+}
+
+/// The contour context: the parent text, a newline, and the contour shader, as
+/// `Context::contour` composes it (`object/contour.rs:52-57`). It clones the parent's
+/// description, so it inherits the parent's `previous_transforms`, and it refuses a parent
+/// without an invariant raster position (`object/contour.rs:48-51`).
+fn contour_context(parent: &str) -> Result<TodayContext, &'static str> {
+    if !parent.contains("@invariant @builtin(position)") {
+        return Err("contour producers must keep invariant raster positions");
+    }
+    Ok(TodayContext {
+        name: "contour",
+        entry: Entry::Contour,
+        previous_transforms: parent.contains(crate::velocity::MARKER),
+        stored: format!("{}\n{}", parent, include_str!("shader/contour.wgsl")),
+    })
+}
+
+/// The compile-time composition of a stored source, exactly `Context::vertex` applies
+/// (`object/program.rs:483-491`): the decal channel rewrite, then the skin rewrite.
+pub(crate) fn composed(stored: &str, limits: &wgpu::Limits, skinned: bool) -> String {
+    let source = crate::draw::decals::shader_source(stored, limits);
+    if skinned {
+        crate::object::skin_source::skinned_source(&source)
+    } else {
+        source.into_owned()
+    }
+}
+
+/// Whether the decal step adds the second shape channels, the only thing it reads from the
+/// limits (`draw/decals.rs:28-34`).
+pub(crate) fn two_decal_shapes(limits: &wgpu::Limits) -> bool {
+    crate::draw::decals::extra_bindings(limits).next().is_some()
+}
+
+/// The refusal a configuration hits before any context is built: receiver admission of the
+/// device, layout and metadata colours (`scene_metadata/receiver/admission.rs:6-23`). The
+/// refusals of individual contexts are the `Err` of [`contexts_of`].
+pub(crate) fn buildable(
+    construction: Construction,
+    device: &DeviceRow,
+    frame: Frame,
+) -> Result<(), &'static str> {
+    // The stock plan commits Rgba16Float (`compositor/stock_plan/prefix.rs:88`), so
+    // `ScenePipelines::new` and the shadowed constructor accept the colour format, and the
+    // [1, 1] frame config validates on every row.
+    if construction.receivers
+        && crate::scene_metadata::receiver::validate_for_digest(
+            &device.limits,
+            frame.receiver_layout,
+            crate::scene_metadata::receiver::metadata_colors_for_digest(metadata_output(
+                construction,
+            )),
+        )
+        .is_err()
+    {
+        return Err("receiver admission refuses the device and layout");
+    }
+    Ok(())
+}
+
+/// Every axis combination the digest enumerates, in a fixed order: the four construction
+/// booleans, four texture limits, two backends, four depth modes, two scene receivers, two
+/// receiver layouts (the layout only varies when receivers are resident) and two diagnostics
+/// flags. The count assertion pins the product at 3,072.
+pub(crate) fn configuration_set() -> Vec<(Construction, DeviceRow, SceneSsaoReceiver, Frame)> {
+    let mut rows = Vec::new();
+    for taa_velocity in [false, true] {
+        for ssao in [false, true] {
+            for reflections in [false, true] {
+                for receivers in [false, true] {
+                    for max_sampled_textures_per_shader_stage in [16, 19, 20, 32] {
+                        for backend in [wgpu::Backend::Vulkan, wgpu::Backend::Gl] {
+                            for depth in depth_modes() {
+                                for scene_receiver in [
+                                    SceneSsaoReceiver::Nearest,
+                                    SceneSsaoReceiver::DepthAwareGather,
+                                ] {
+                                    for &receiver_layout in receiver_layouts(receivers) {
+                                        for diagnostics in [false, true] {
+                                            rows.push((
+                                                Construction {
+                                                    taa_velocity,
+                                                    ssao,
+                                                    reflections,
+                                                    receivers,
+                                                },
+                                                DeviceRow {
+                                                    limits: wgpu::Limits {
+                                                        max_sampled_textures_per_shader_stage,
+                                                        max_color_attachments: 8,
+                                                        max_color_attachment_bytes_per_sample: 64,
+                                                        ..wgpu::Limits::default()
+                                                    },
+                                                    backend,
+                                                },
+                                                scene_receiver,
+                                                Frame {
+                                                    depth,
+                                                    receiver_layout,
+                                                    diagnostics,
+                                                },
+                                            ));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(rows.len(), 3_072, "the configuration product is 3,072 rows");
+    rows
+}
+
+/// The receiver layouts a configuration enumerates: both with receivers, `Front` alone
+/// without them (the layout then changes no text).
+fn receiver_layouts(receivers: bool) -> &'static [ReceiverLayout] {
+    if receivers {
+        &[ReceiverLayout::Front, ReceiverLayout::Opposing]
+    } else {
+        &[ReceiverLayout::Front]
+    }
+}
+
+/// Every `DepthMode` variant, listed exhaustively so a new variant fails the count assertion.
+fn depth_modes() -> [DepthMode; 4] {
+    [
+        DepthMode::Independent,
+        DepthMode::Shared,
+        DepthMode::Prepass,
+        DepthMode::Reuse,
+    ]
+}

@@ -7,6 +7,7 @@
 //! renderers, so the result is kept for as long as the sections are the same ones.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use worldrunner_world_simulation::graphics::{
     Environment, GlobalShaderState, GraphicsSnapshot, MaterialId, RenderTextureId, RendererView,
@@ -24,7 +25,7 @@ pub(super) struct SectionNames {
 /// The sections a walk read. Holding a clone keeps the section alive, so a freed address reused
 /// by a later section cannot pass for it in the pointer comparison.
 struct Sections {
-    materials: SharedSection<BTreeMap<MaterialId, WorldMaterial>>,
+    materials: SharedSection<BTreeMap<MaterialId, Arc<WorldMaterial>>>,
     renderers: SharedSection<Vec<RendererView>>,
     global: SharedSection<Option<GlobalShaderState>>,
     environment: SharedSection<Environment>,

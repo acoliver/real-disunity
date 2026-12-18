@@ -144,8 +144,15 @@ pub fn play_game_window(
     let scene = SceneTables::initial_scene(None).map_err(|error| {
         PlayError::Invalid(format!("the initial scene cannot be drawn: {error}"))
     })?;
-    let start = ViewerStart::new()
+    let mut start = ViewerStart::new()
         .map_err(|error| PlayError::Invalid(format!("the viewer cannot start: {error}")))?;
+    // The viewer's device requires block compression, so the adapter it opens decides the form
+    // the player's block-compressed textures take.
+    let adapter = start
+        .gpu()
+        .adapter()
+        .map_err(|error| PlayError::Invalid(format!("the viewer cannot start: {error}")))?;
+    driver.player_textures = PlayerTextures::for_features(adapter.features());
     let viewer = RetainedHost::new(scene, viewer_options(window))
         .map_err(|error| PlayError::Invalid(format!("the viewer cannot start: {error}")))?;
     viewer

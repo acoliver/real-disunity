@@ -97,8 +97,9 @@ impl DeviceSource for SharedDevice<'_> {
 
 /// The storage budget for `adapter`: see [`storage_budget`].
 fn storage_choice(adapter: &wgpu::Adapter, inputs: &PlayerStartupInputs) -> Choice {
-    let device_local = AdapterMemory::probe(&adapter.get_info()).map(|memory| memory.device_local);
-    storage_budget::choose(device_local, inputs.host_available_bytes)
+    let info = adapter.get_info();
+    let device_local = AdapterMemory::probe(&info).map(|memory| memory.device_local);
+    storage_budget::choose(info.device_type, device_local, inputs.host_available_bytes)
 }
 
 /// The device the player asks for, headless or in a window: the default limits, block

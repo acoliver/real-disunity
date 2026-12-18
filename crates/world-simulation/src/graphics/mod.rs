@@ -410,6 +410,8 @@ pub struct GraphicsMeasurements {
     pub drawable_epoch_bumps: u64,
     /// Names of sections rebuilt by the snapshot.
     pub section_rebuilds: Vec<&'static str>,
+    /// Why each renderer table rebuild could not refresh the table it held, one entry per rebuild.
+    pub renderer_rebuild_reasons: Vec<&'static str>,
     /// Nanoseconds each phase of the snapshot take spent since the preceding snapshot, indexed by
     /// [`TakePhase`]; read them through [`GraphicsMeasurements::phases`].
     pub(crate) phase_ns: [u64; TakePhase::COUNT],

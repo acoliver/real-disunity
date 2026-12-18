@@ -263,6 +263,52 @@ impl SceneTables {
         restored.into_keys().map(SceneObjectEdit::Remove).collect()
     }
 
+    /// The updates that take every object, mesh and texture this table has sent out of the
+    /// viewer, leaving the opening scene's white texture and material, and a table that will send
+    /// them again from the start. `removals` are edits that remove objects the viewer holds that
+    /// the table lost; they go in the same batch. Nothing is returned when the viewer holds
+    /// nothing, so a frame after the first costs nothing. Object IDs are never reused.
+    pub(crate) fn release(
+        &mut self,
+        mut removals: Vec<SceneObjectEdit>,
+    ) -> Result<Vec<RetainedUpdate>, SceneValidationError> {
+        removals.extend(
+            self.placed
+                .values()
+                .map(|(id, _)| SceneObjectEdit::Remove(*id)),
+        );
+        let sent = self.textures > 1 || self.materials > 1 || self.meshes > 0;
+        let mut updates = Vec::new();
+        if !removals.is_empty() {
+            updates.push(RetainedUpdate::Objects(removals));
+        }
+        if sent {
+            updates.push(RetainedUpdate::Resources {
+                resources: SceneResources::new(vec![white_texture()], vec![material_on(WHITE)?])?,
+                meshes: Vec::new(),
+            });
+        }
+        if !updates.is_empty() {
+            self.forget_sent();
+        }
+        Ok(updates)
+    }
+
+    fn forget_sent(&mut self) {
+        self.texture_index.clear();
+        self.material_index = BTreeMap::from([(WHITE, WHITE)]);
+        self.mesh_index.clear();
+        self.textures = 1;
+        self.materials = 1;
+        self.meshes = 0;
+        self.pending = SceneAppend::default();
+        self.placed.clear();
+        self.object_views.clear();
+        self.object_white.clear();
+        self.stale = Changes::default();
+        self.census.end_frame(FrameCensus::default());
+    }
+
     /// The edits that turn the viewer's scene into the one `objects` list, reading the contents
     /// of new or changed meshes and textures from `content`.
     ///

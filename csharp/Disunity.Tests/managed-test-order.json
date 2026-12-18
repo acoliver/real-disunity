@@ -131,6 +131,7 @@
     {"entry":"PipelineTypeTests.Run","arguments":""},
     {"entry":"JobTests.Run","arguments":""},
     {"entry":"CustomYieldTests.Run","arguments":""},
+    {"entry":"JobWorkerTests.Run","arguments":""},
     {"entry":"RenderingLayerMaskTests.Run","arguments":""},
     {"entry":"AnimationCurveTests.Run","arguments":""},
     {"entry":"CurveEditingTests.Run","arguments":""},

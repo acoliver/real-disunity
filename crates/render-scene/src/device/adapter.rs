@@ -33,6 +33,27 @@ pub struct AdapterIdentity {
     pub memory: Option<worldrunner_render_gpu::adapter_memory::AdapterMemory>,
 }
 
+impl AdapterIdentity {
+    /// The bytes of memory the adapter can draw from, which texture tiers and upload admission
+    /// measure against. A discrete adapter draws from its own VRAM. An integrated adapter draws
+    /// from its carve-out and also from the system memory it maps (the DRM GTT), so a small
+    /// carve-out does not make it look full. `None` when the size is unknown or the adapter is
+    /// software, virtual or unclassified, and then neither tiers nor admission act on memory.
+    #[must_use]
+    pub fn gpu_usable_memory(&self) -> Option<u64> {
+        let memory = self.memory?;
+        match self.class {
+            AdapterClass::Discrete => Some(memory.device_local),
+            AdapterClass::Integrated => Some(
+                memory
+                    .device_local
+                    .saturating_add(memory.host_mappable.unwrap_or(0)),
+            ),
+            AdapterClass::Virtual | AdapterClass::Software | AdapterClass::Other => None,
+        }
+    }
+}
+
 impl From<wgpu::AdapterInfo> for AdapterIdentity {
     fn from(info: wgpu::AdapterInfo) -> Self {
         Self {
@@ -43,3 +64,7 @@ impl From<wgpu::AdapterInfo> for AdapterIdentity {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "adapter_usable_tests.rs"]
+mod usable_tests;

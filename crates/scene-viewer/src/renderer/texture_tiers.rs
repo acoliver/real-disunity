@@ -18,17 +18,11 @@ impl TextureTiers {
     ) -> Option<TierChoice> {
         self.policy?;
         #[cfg(test)]
-        let memory = self.memory_override.or_else(|| {
-            context
-                .adapter_identity()
-                .memory
-                .map(|memory| memory.device_local)
-        });
+        let memory = self
+            .memory_override
+            .or_else(|| context.adapter_identity().gpu_usable_memory());
         #[cfg(not(test))]
-        let memory = context
-            .adapter_identity()
-            .memory
-            .map(|memory| memory.device_local);
+        let memory = context.adapter_identity().gpu_usable_memory();
         let resident = context.submission().census().snapshot();
         self.prepare(prepared, memory, resident)
     }

@@ -323,18 +323,8 @@ impl Mapper<'_> {
     /// Whether sub-mesh `submesh` of mesh `mesh` has triangles to draw: the host holds the mesh,
     /// the mesh has such a sub-mesh, and the sub-mesh has indices.
     fn check_sub_mesh(&self, mesh: u64, submesh: u32) -> Result<(), Skip> {
-        let available = self.available;
         let mesh = ids::asset_mesh_id(mesh).ok_or(Skip::MeshUnavailable)?;
-        if available.empty_meshes.contains(&mesh) {
-            return Err(Skip::EmptyMesh);
-        }
-        if !available.meshes.contains(&mesh) {
-            return Err(Skip::MeshUnavailable);
-        }
-        let counts = available
-            .sub_meshes
-            .get(&mesh)
-            .map_or(&[][..], Vec::as_slice);
+        let counts = self.meshes.submeshes_for_draw(mesh)?;
         match usize::try_from(submesh).ok().and_then(|at| counts.get(at)) {
             None => Err(Skip::NoSuchSubmesh),
             Some(0) => Err(Skip::EmptyMesh),

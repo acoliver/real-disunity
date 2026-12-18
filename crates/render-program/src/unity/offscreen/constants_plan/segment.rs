@@ -1,6 +1,8 @@
 //! The blocks one draw list put in a constants plan, kept so a later build can put them there again
 //! without packing, hashing or visiting a draw.
 
+use std::ops::Range;
+
 use super::{ConstantsPlan, Placement};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -19,10 +21,25 @@ pub(super) struct BlockEvent {
     pub(super) bytes: Box<[u8]>,
 }
 
-/// The blocks a list pushed that stayed in the plan, in order, and how the plan counted its
-/// pushes, which include those of draws taken back.
+#[derive(Default)]
+pub(super) struct SegmentLog {
+    pub(super) events: Vec<BlockEvent>,
+    // Non-overlapping ranges, one for each skipped draw that pushed blocks.
+    rollbacks: Vec<Range<usize>>,
+}
+
+impl SegmentLog {
+    pub(super) fn record_rollback(&mut self, start: usize) {
+        let end = self.events.len();
+        if start < end {
+            self.rollbacks.push(start..end);
+        }
+    }
+}
+
+/// The pushes of a list in order, including those of skipped draws, and how the plan counted them.
 pub(in crate::unity::offscreen) struct Segment {
-    events: Vec<BlockEvent>,
+    log: SegmentLog,
     blocks: usize,
     shared: usize,
 }
@@ -30,14 +47,14 @@ pub(in crate::unity::offscreen) struct Segment {
 impl ConstantsPlan {
     /// Starts noting the blocks pushed from here on, and says where the counts stand.
     pub(in crate::unity::offscreen) fn start_segment(&mut self) -> (usize, usize) {
-        self.log = Some(Vec::new());
+        self.log = Some(SegmentLog::default());
         (self.blocks, self.shared_blocks)
     }
 
-    /// The blocks pushed since [`start_segment`](Self::start_segment) that are still in the plan.
+    /// The pushes and rollbacks since [`start_segment`](Self::start_segment).
     pub(in crate::unity::offscreen) fn finish_segment(&mut self, start: (usize, usize)) -> Segment {
         Segment {
-            events: self.log.take().unwrap_or_default(),
+            log: self.log.take().unwrap_or_default(),
             blocks: self.blocks - start.0,
             shared: self.shared_blocks - start.1,
         }
@@ -45,20 +62,39 @@ impl ConstantsPlan {
 
     /// Puts the blocks of `segment` in the plan as the push of each did, when every one lands where
     /// it landed before: a new block at the same place with no equal block in the plan now, and a
-    /// shared block on the same bytes at the same place. Otherwise the plan is left as it was and
-    /// the answer is `false`, so the list is planned afresh.
+    /// shared block on the same bytes at the same place. Skipped draws must pass the same checks
+    /// before their placements are taken back. On a mismatch, rewind and plan the list afresh.
     pub(in crate::unity::offscreen) fn replay(&mut self, segment: &Segment) -> bool {
         let mark = self.mark();
-        let largest = self.limits.block.min(self.limits.chunk);
-        for event in &segment.events {
-            if !self.holds(event, largest) {
-                self.rollback(mark);
-                return false;
-            }
+        if !self.replay_log(&segment.log) {
+            self.rewind(mark);
+            return false;
         }
         self.blocks += segment.blocks;
         self.shared_blocks += segment.shared;
         true
+    }
+
+    fn replay_log(&mut self, log: &SegmentLog) -> bool {
+        let largest = self.limits.block.min(self.limits.chunk);
+        let mut from = 0;
+        for range in &log.rollbacks {
+            if !self.replay_blocks(&log.events[from..range.start], largest) {
+                return false;
+            }
+            let mark = self.mark();
+            let agreed = self.replay_blocks(&log.events[range.clone()], largest);
+            self.rewind(mark);
+            if !agreed {
+                return false;
+            }
+            from = range.end;
+        }
+        self.replay_blocks(&log.events[from..], largest)
+    }
+
+    fn replay_blocks(&mut self, events: &[BlockEvent], largest: u64) -> bool {
+        events.iter().all(|event| self.holds(event, largest))
     }
 
     fn holds(&mut self, event: &BlockEvent, largest: u64) -> bool {

@@ -244,15 +244,13 @@ fn readings<'a>(
     buffer: &'a BufferLayout,
     layers: &'a [&PropertySet],
 ) -> impl Iterator<Item = Option<&'a PropertyValue>> {
+    member_names(buffer).map(|name| name.and_then(|name| lookup(layers, name)))
+}
+
+pub(super) fn member_names(buffer: &BufferLayout) -> impl Iterator<Item = Option<&str>> {
     buffer
         .members
         .iter()
         .chain(buffer.structs.iter().flat_map(|s| &s.members))
-        .map(|member| {
-            member
-                .name
-                .resolve(&[])
-                .ok()
-                .and_then(|name| lookup(layers, name))
-        })
+        .map(|member| member.name.resolve(&[]).ok())
 }

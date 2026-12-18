@@ -30,6 +30,7 @@ pub mod frame;
 mod frame_draws;
 mod keywords;
 mod list_effects;
+mod list_globals;
 mod list_replay;
 mod list_stamp;
 mod list_steps;
@@ -219,6 +220,7 @@ impl OffscreenState {
         shader.visit_state_properties(|name| self.selection_inputs.observe_state_name(name));
         self.shaders.insert(id, shader);
         self.programs.retain(|(shader, _, _), _| *shader != id);
+        self.lists.invalidate_shader(id);
     }
 
     /// Uploads a source texture, replacing the one of that id.

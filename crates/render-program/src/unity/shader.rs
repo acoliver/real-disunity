@@ -174,6 +174,28 @@ impl ProgramShader {
         }
     }
 
+    pub(super) fn visit_pass_state_properties(&self, pass: usize, mut visit: impl FnMut(&str)) {
+        visit_state_properties(&self.states[pass], &mut visit);
+    }
+
+    /// Visits the keywords the same prepared table used by `choose_variant` considers.
+    /// All required-group members in this table also appear in its declared keywords.
+    pub(super) fn visit_pass_keywords(
+        &self,
+        pass: usize,
+        mut visit: impl FnMut(&str),
+    ) -> Option<()> {
+        if self.built_in_variant.is_none() {
+            let variants = self.player_variants.get(pass)?.get()?.as_ref().ok()?;
+            for index in variants.declared() {
+                if let Some(name) = self.shader.keyword_names.get(usize::from(*index)) {
+                    visit(name);
+                }
+            }
+        }
+        Some(())
+    }
+
     /// The name the shader source declares.
     #[must_use]
     pub fn name(&self) -> &str {

@@ -4,15 +4,16 @@ use std::sync::Arc;
 
 use worldrunner_render_program::unity::offscreen::frame::GlobalState;
 use worldrunner_world_simulation::graphics::{
-    GlobalShaderState, GraphicsSnapshot, TextureRef, WorldLight,
+    GlobalShaderState, GraphicsSnapshot, SharedSection, TextureRef, WorldLight,
     environment::{Environment, Reflection},
 };
 
+use super::Settings;
 use super::materials::TextureRevision;
-use super::{Available, Settings};
 use crate::offscreen::builtins::{add_ambient, add_main_light};
 use crate::offscreen::environment::{ReflectionCube, add_environment};
 use crate::offscreen::properties::{TextureNotes, Textures, layer};
+use crate::offscreen::residency::TextureLookup;
 use crate::offscreen::supplied::{SuppliedGlobal, add_supplied};
 
 #[derive(Default)]
@@ -21,7 +22,7 @@ pub(super) struct GlobalCache {
 }
 
 struct Initial {
-    global: Option<GlobalShaderState>,
+    global: SharedSection<Option<GlobalShaderState>>,
     environment: Environment,
     lights: Vec<WorldLight>,
     supplied: Vec<SuppliedGlobal>,
@@ -35,19 +36,18 @@ impl GlobalCache {
     pub(super) fn resolve(
         &mut self,
         snapshot: &GraphicsSnapshot,
-        available: &Available,
         settings: &Settings,
         textures: &mut Textures<'_>,
     ) -> (ReflectionCube, bool) {
         let rebuild = self.entry.as_ref().is_none_or(|held| {
-            held.global != *snapshot.global
+            !held.same_globals(snapshot)
                 || held.environment != *snapshot.environment
                 || held.lights != *snapshot.lights
                 || held.supplied != settings.supplied
-                || !revisions(snapshot, available).eq(held.textures.iter().copied())
+                || !revisions(snapshot, textures.stored).eq(held.textures.iter().copied())
         });
         if rebuild {
-            self.entry = Some(Initial::map(snapshot, available, settings, textures));
+            self.entry = Some(Initial::map(snapshot, settings, textures));
         }
         let held = self.entry.as_ref().expect("initial globals were resolved");
         textures.apply_notes(&held.notes);
@@ -64,12 +64,20 @@ impl GlobalCache {
 }
 
 impl Initial {
-    fn map(
-        snapshot: &GraphicsSnapshot,
-        available: &Available,
-        settings: &Settings,
-        textures: &Textures<'_>,
-    ) -> Self {
+    // Direct writes advance the generation even for identical values. A clear can also
+    // change the starting properties without changing the starting generation.
+    fn same_globals(&self, snapshot: &GraphicsSnapshot) -> bool {
+        self.global.ptr_eq(&snapshot.global)
+            || match (self.global.as_ref(), snapshot.global.as_ref()) {
+                (Some(a), Some(b)) => {
+                    a.keywords == b.keywords && a.properties.same_bits(&b.properties)
+                }
+                (None, None) => true,
+                _ => false,
+            }
+    }
+
+    fn map(snapshot: &GraphicsSnapshot, settings: &Settings, textures: &Textures<'_>) -> Self {
         let mut local = textures.without_notes();
         let mut values = snapshot
             .global
@@ -86,11 +94,11 @@ impl Initial {
             .as_ref()
             .map_or_else(Vec::new, |global| global.keywords.clone());
         Self {
-            global: (*snapshot.global).clone(),
+            global: snapshot.global.clone(),
             environment: (*snapshot.environment).clone(),
             lights: (*snapshot.lights).clone(),
             supplied: settings.supplied.clone(),
-            textures: revisions(snapshot, available).collect(),
+            textures: revisions(snapshot, textures.stored).collect(),
             state: Arc::new(GlobalState { values, keywords }),
             reflection,
             notes: local.into_notes(),
@@ -100,7 +108,7 @@ impl Initial {
 
 fn revisions<'a>(
     snapshot: &'a GraphicsSnapshot,
-    available: &'a Available,
+    stored: TextureLookup<'a>,
 ) -> impl Iterator<Item = TextureRevision> + 'a {
     snapshot
         .global
@@ -119,5 +127,5 @@ fn revisions<'a>(
                 .iter()
                 .map(Reflection::source),
         )
-        .map(|texture: &TextureRef| TextureRevision::of(texture, snapshot, available))
+        .map(move |texture: &TextureRef| TextureRevision::of(texture, snapshot, stored))
 }

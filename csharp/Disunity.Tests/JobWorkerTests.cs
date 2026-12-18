@@ -27,6 +27,7 @@ internal static unsafe class JobWorkerTests
         ("UnloadWorld waits for pending jobs", UnloadWorldWaitsForPendingJobs),
         ("NativeArray.Dispose(handle) frees after the job", DisposeWaitsForTheJob),
         ("low-level scheduling modes", LowLevelSchedulingModes),
+        ("a one-part job wakes one idle worker", AOnePartJobWakesOneWorker),
     ];
 
     [ManagedTest("job-workers", Library = LibraryUse.Before, InFullRun = true, Order = 120)]
@@ -125,6 +126,35 @@ internal static unsafe class JobWorkerTests
             Expect.Equal(7005, data[2], $"variant {variant}: the consumer saw both producers' writes");
             data.Dispose();
         }
+    }
+
+    // Old World schedules many one-part jobs per update. Waking every idle worker for each one cost the scheduling thread
+    // about 370 samples in the RomeTurn42 profile (gpujob 001548), in the wake call alone.
+    private static void AOnePartJobWakesOneWorker()
+    {
+        RequireWorkers();
+        if (JobsUtility.JobWorkerMaximumCount < 2)
+        {
+            Console.WriteLine("note: fewer than two job workers on this machine, wake targeting is not checked");
+            return;
+        }
+        var hits = new NativeArray<int>(JobsUtility.JobWorkerMaximumCount * 4, Allocator.TempJob);
+        new HitJob { Hits = hits }.Schedule(hits.Length, 1).Complete();
+        hits.Dispose();
+        var deadline = DateTime.UtcNow + Bound;
+        while (JobWorkers.Waiting != JobWorkers.Started)
+        {
+            if (DateTime.UtcNow > deadline) throw new TimeoutException($"workers idle within {Bound.TotalSeconds:0} s");
+            Thread.Sleep(1);
+        }
+        var idle = JobWorkers.Waiting;
+        var before = JobWorkers.Wakeups;
+        var counter = new NativeArray<int>(1, Allocator.TempJob);
+        new CountJob { Counter = counter }.Schedule().Complete();
+        var woken = JobWorkers.Wakeups - before;
+        Expect.Equal(1, counter[0], "the job ran");
+        counter.Dispose();
+        Expect.That(woken == 1, $"a one-part job woke {woken} of {idle} idle workers");
     }
 
     private static void HandleReportsTheRealState()

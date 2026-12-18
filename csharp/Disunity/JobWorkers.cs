@@ -18,6 +18,17 @@ internal static class JobWorkers
     private static readonly Queue<Work> Pending = new();
     private static int _count = Maximum;
     private static int _started;
+    private static int _waiting;
+    private static long _wakeups;
+
+    /// <summary>Workers started so far; tests read it.</summary>
+    internal static int Started { get { lock (Sync) return _started; } }
+
+    /// <summary>Workers waiting for work; tests read it.</summary>
+    internal static int Waiting { get { lock (Sync) return _waiting; } }
+
+    /// <summary>How many waiting workers enqueues have woken in total; tests read it.</summary>
+    internal static long Wakeups { get { lock (Sync) return _wakeups; } }
 
     [ThreadStatic] private static int _threadIndex;
     [ThreadStatic] private static bool _executing;
@@ -45,8 +56,24 @@ internal static class JobWorkers
         {
             for (var index = 0; index < parts; index++) Pending.Enqueue(new Work(fence, part, index));
             StartThreads();
-            Monitor.PulseAll(Sync);
+            Wake(parts);
         }
+    }
+
+    /// <summary>Wakes one waiting worker per new part. When some started workers are above the current count, a single
+    /// wake could reach one that may not take work, so every waiter is woken. Called with <see cref="Sync"/> held.</summary>
+    private static void Wake(int parts)
+    {
+        if (_waiting == 0) return;
+        if (_started > Math.Max(_count, 1))
+        {
+            _wakeups += _waiting;
+            Monitor.PulseAll(Sync);
+            return;
+        }
+        var woken = Math.Min(parts, _waiting);
+        _wakeups += woken;
+        for (var i = 0; i < woken; i++) Monitor.Pulse(Sync);
     }
 
     private static void StartThreads()
@@ -69,7 +96,12 @@ internal static class JobWorkers
     {
         lock (Sync)
         {
-            while (Pending.Count == 0 || index > Math.Max(_count, 1)) Monitor.Wait(Sync);
+            while (Pending.Count == 0 || index > Math.Max(_count, 1))
+            {
+                _waiting++;
+                Monitor.Wait(Sync);
+                _waiting--;
+            }
             return Pending.Dequeue();
         }
     }

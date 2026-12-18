@@ -28,8 +28,49 @@ pub(super) struct ResidentMesh {
     pub(super) sub_meshes: Vec<u32>,
 }
 
+/// The most identities one kind of storage remembers having given back. Past it the identity given
+/// back longest ago is forgotten, so a long run cannot grow the record without bound; a forgotten
+/// identity that comes back is uploaded without being counted as uploaded again.
+pub(super) const EVICTED_LIMIT: usize = 65_536;
+
+/// The stored textures or meshes a reclaim gave back, by identity, with the bytes the budget
+/// charged for each and the epoch of the reclaim. An identity leaves the record when it is
+/// uploaded again.
+#[derive(Default)]
+pub(super) struct Evicted {
+    given_back: BTreeMap<u64, (u64, u64)>,
+}
+
+impl Evicted {
+    pub(super) fn note(&mut self, identity: u64, bytes: u64, epoch: u64) {
+        if self.given_back.len() >= EVICTED_LIMIT
+            && !self.given_back.contains_key(&identity)
+            && let Some(oldest) = self
+                .given_back
+                .iter()
+                .min_by_key(|(_, (_, at))| *at)
+                .map(|(identity, _)| *identity)
+        {
+            self.given_back.remove(&oldest);
+        }
+        self.given_back.insert(identity, (bytes, epoch));
+    }
+
+    /// The bytes `identity` was given back with, if it was and has not been uploaded since.
+    pub(super) fn take(&mut self, identity: u64) -> Option<u64> {
+        self.given_back.remove(&identity).map(|(bytes, _)| bytes)
+    }
+
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.given_back.len()
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Residency {
+    pub(super) evicted_meshes: Evicted,
+    pub(super) evicted_textures: Evicted,
     pub(super) meshes: BTreeMap<u64, ResidentMesh>,
     /// Empty and malformed generations have no draw data and expire on their first unnamed frame.
     unusable_meshes: BTreeSet<u64>,

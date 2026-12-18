@@ -4,7 +4,7 @@ use super::{Available, FrameAssets, OffscreenAdapter, Settings, Stored};
 use crate::offscreen::bounds::Bounds;
 use crate::offscreen::frame::Skip;
 use crate::offscreen::residency::ResidentMesh;
-use crate::offscreen::residency::{TextureStatus, take_mesh_lookups};
+use crate::offscreen::residency::{EVICTED_LIMIT, TextureStatus, take_mesh_lookups};
 use crate::offscreen::stand_ins::StandInReason;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -155,4 +155,28 @@ fn resident_texture_membership_is_global_but_revisions_and_refusals_are_wanted_o
             }
         );
     }
+}
+
+#[test]
+fn the_record_of_storage_given_back_stays_bounded_and_forgets_the_oldest_first() {
+    let mut adapter = adapter();
+    let extra = 10;
+    for identity in 0..(EVICTED_LIMIT as u64 + extra) {
+        adapter
+            .residency
+            .evicted_textures
+            .note(identity, 100 + identity, identity);
+    }
+    assert_eq!(adapter.residency.evicted_textures.len(), EVICTED_LIMIT);
+    assert_eq!(adapter.residency.evicted_textures.take(0), None);
+    assert_eq!(adapter.residency.evicted_textures.take(extra - 1), None);
+    assert_eq!(
+        adapter.residency.evicted_textures.take(extra),
+        Some(100 + extra)
+    );
+    assert_eq!(
+        adapter.residency.evicted_textures.take(extra),
+        None,
+        "taken once"
+    );
 }

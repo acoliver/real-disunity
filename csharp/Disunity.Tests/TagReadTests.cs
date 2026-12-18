@@ -6,7 +6,7 @@ using UnityEngine;
 /// not allocate, and must answer exactly as comparing the tag string would.</summary>
 internal static class TagReadTests
 {
-    [ManagedTest("tag-reads", Library = LibraryUse.Before, InFullRun = true, Order = 286)]
+    [ManagedTest("tag-reads", Library = LibraryUse.Before, InFullRun = true, Order = 260)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

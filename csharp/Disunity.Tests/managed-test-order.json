@@ -275,6 +275,7 @@
     {"entry":"CurveCloneTests.Run","arguments":""},
     {"entry":"PresentationReadCacheTests.Run","arguments":""},
     {"entry":"PresentationBatchReadTests.Run","arguments":""},
+    {"entry":"TagReadTests.Run","arguments":""},
     {"entry":"ComponentQueryTests.Run","arguments":""},
     {"entry":"CanvasMessageTests.Run","arguments":""},
     {"entry":"UiDestroyLifecycleTests.Run","arguments":""},

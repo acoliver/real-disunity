@@ -7,7 +7,6 @@ use std::sync::Arc;
 
 use worldrunner_render_program::ids::{MaterialId, MeshId, RendererId};
 use worldrunner_render_program::layers::PropertyLayer;
-use worldrunner_render_program::unity::offscreen::frame::Renderer;
 use worldrunner_world_simulation::graphics::RendererView;
 
 use super::drain::Slots;

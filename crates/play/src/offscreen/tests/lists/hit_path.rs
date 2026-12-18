@@ -20,7 +20,7 @@ fn scene_of(specs: &[Spec]) -> GraphicsSnapshot {
     let materials = shaders(&mut world);
     for (number, (slots, queue)) in specs.iter().enumerate() {
         let number = u64::try_from(number).unwrap();
-        let at = Vec3::new(number as f32, 0.0, 0.0);
+        let at = Vec3::new(f32::from(u16::try_from(number).unwrap()), 0.0, 0.0);
         let held: Vec<_> = slots
             .iter()
             .map(|slot| slot.map(|at| materials[at]))

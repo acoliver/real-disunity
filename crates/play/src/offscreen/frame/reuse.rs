@@ -30,6 +30,8 @@ pub(in crate::offscreen) struct Cached {
     parts: RendererParts,
     readings: Vec<Reading>,
     drawn: Drawn,
+    /// The epoch of the slot ids the list names were numbered in.
+    epoch: u64,
 }
 
 /// Everything a renderer's per-draw layer is made from. The matrix is kept as bits so that a
@@ -146,6 +148,7 @@ impl<'a> Mapper<'a> {
             parts,
             readings: held,
             drawn,
+            epoch: self.storage.kept.epoch(),
         });
         self.insert_renderer(id, renderer);
         Ok(())
@@ -173,9 +176,14 @@ impl<'a> Mapper<'a> {
             materials: &view.materials,
             queue: view.render_queue,
         };
-        self.report.slot_checks += 1;
-        if !self.slots_match(slots, &known.parts.materials) {
-            return Err(Remap::Slots);
+        if self.keep_slots(known.epoch, &known.parts.materials) {
+            self.report.slots_kept += 1;
+        } else {
+            self.report.slot_checks += 1;
+            if !self.slots_match(slots, &known.parts.materials) {
+                return Err(Remap::Slots);
+            }
+            known.epoch = self.storage.kept.epoch();
         }
         let mut probe = self.textures.without_notes();
         if readings(view.blocks(), &mut probe) != known.readings {
@@ -203,6 +211,33 @@ impl<'a> Mapper<'a> {
         );
         self.insert_renderer(id, renderer);
         Ok(())
+    }
+
+    /// Whether `list`, made in `epoch`, is still the list its slots map to, which binds the
+    /// materials it names as mapping the slots would. A list the update has walked is not walked
+    /// again.
+    fn keep_slots(&mut self, epoch: u64, list: &Arc<Vec<MaterialId>>) -> bool {
+        if !self.storage.kept.lists_valid(epoch) {
+            return false;
+        }
+        if !self.storage.kept.walk(list) {
+            return true;
+        }
+        for &named in list.iter() {
+            if self.storage.materials_written.contains(&named) {
+                continue;
+            }
+            let bound = self
+                .storage
+                .kept
+                .pair_of(named)
+                .and_then(|(id, queue)| self.material(id, queue).ok());
+            if bound != Some(named) {
+                self.storage.kept.unwalk(list);
+                return false;
+            }
+        }
+        true
     }
 
     /// Whether the frame's entry for `id` is the mapping `known` holds, sharing every layer.

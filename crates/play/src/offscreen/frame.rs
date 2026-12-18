@@ -41,6 +41,7 @@ mod drain;
 mod drain_tests;
 mod finish;
 mod globals;
+mod kept;
 #[cfg(test)]
 mod light_tests;
 #[cfg(test)]
@@ -319,7 +320,6 @@ pub(super) struct Mapper<'a> {
     pub(super) sets: BTreeMap<u32, Arc<BTreeSet<RendererId>>>,
     drain: drain::Drain<'a>,
     pub(super) mesh_plans: super::mesh_draw::MeshPlans,
-    queued: BTreeMap<(WorldMaterialId, i32), MaterialId>,
     /// The render textures whose camera renders are examined, and those with a scratch copy.
     probed: BTreeSet<RenderTextureId>,
     scratch: BTreeSet<RenderTextureId>,
@@ -349,7 +349,7 @@ impl<'a> Mapper<'a> {
             textures,
         } = assets;
         let mut textures = Textures::with_render(render_textures, textures);
-        let (mut frame, placements) = storage.begin(available);
+        let (mut frame, placements) = storage.begin(snapshot, available);
         let (reflection, rebuilt) = storage.globals.resolve(snapshot, settings, &mut textures);
         #[cfg(not(test))]
         let _ = rebuilt;
@@ -390,7 +390,6 @@ impl<'a> Mapper<'a> {
             sets: BTreeMap::new(),
             drain: drain::Drain::default(),
             mesh_plans: super::mesh_draw::MeshPlans::default(),
-            queued: BTreeMap::new(),
             probed: BTreeSet::new(),
             scratch: BTreeSet::new(),
             variants: 0,

@@ -275,6 +275,7 @@ impl<'a> Mapper<'a> {
             self.report.agreements,
             self.report.per_draw_builds,
         ] = self.light_memo.counts();
+        self.storage.kept.finish();
         self.storage.discard_unwritten(&mut self.frame);
         if self.storage.log_counts {
             self.log_drain_counts();

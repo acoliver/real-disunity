@@ -109,9 +109,10 @@ impl Mapper<'_> {
         let mut counts = Counts {
             frame: &self.frame,
             originals: self
-                .queued
-                .iter()
-                .map(|(&(id, _), &named)| (named, ids::material(id)))
+                .storage
+                .kept
+                .originals()
+                .map(|(named, id)| (named, ids::material(id)))
                 .collect(),
             materials: FxHashSet::default(),
             meshes: FxHashSet::default(),

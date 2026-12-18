@@ -10,7 +10,10 @@ use worldrunner_render_program::unity::offscreen::frame::{
     ListDraw, Material, OffscreenFrame, Record,
 };
 
+use worldrunner_world_simulation::graphics::GraphicsSnapshot;
+
 use super::globals::GlobalCache;
+use super::kept::Kept;
 use super::reuse::Cached;
 use super::{Available, Placed};
 
@@ -23,6 +26,8 @@ pub(in crate::offscreen) struct FrameStorage {
     pub(super) materials_written: FxHashSet<MaterialId>,
     pub(super) material_sources: FxHashMap<MaterialId, Weak<Material>>,
     pub(super) globals: GlobalCache,
+    /// What the slot lists of the renderer cache stay valid for.
+    pub(super) kept: Kept,
     pub(super) log_counts: bool,
     cache: DrainCache,
     /// Tests set it to map without the main-light memo.
@@ -67,7 +72,13 @@ impl FrameStorage {
         }
     }
 
-    pub(super) fn begin(&mut self, available: &Available) -> (OffscreenFrame, Vec<Placed>) {
+    pub(super) fn begin(
+        &mut self,
+        snapshot: &GraphicsSnapshot,
+        available: &Available,
+    ) -> (OffscreenFrame, Vec<Placed>) {
+        self.kept
+            .begin(&snapshot.materials, available, self.cache_drain());
         self.materials_written.clear();
         self.renderers_written.clear();
         let mut frame = self.frame.take().unwrap_or_default();

@@ -118,6 +118,14 @@ fn report_take_metrics(world: &mut World) {
             "section_rebuilds",
             metrics.section_rebuilds.len() as u128,
         );
+        for reason in &metrics.renderer_rebuild_reasons {
+            record_profile(
+                PROFILE_WORLD.get(),
+                "count",
+                &format!("renderer_rebuild_{reason}"),
+                1,
+            );
+        }
         for (phase, ns) in metrics.phases() {
             record_profile(
                 PROFILE_WORLD.get(),

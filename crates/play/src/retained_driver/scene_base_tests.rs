@@ -112,6 +112,7 @@ fn only_text_changes_skip_mesh_copy_out() {
 fn fetch_ui(driver: &mut PlayerRetainedDriver, expected: &str) -> (SceneBase, UiPresentation) {
     let (export, _) = driver.export_candidate().unwrap();
     let (candidate, ui, disposition) = driver.fetch_scene(export).unwrap();
+    driver.refresh_stock_scene(&candidate.objects).unwrap();
     assert_eq!(disposition, expected);
     assert_eq!(ui, driver.host.ui_presentation().unwrap());
     (candidate, ui)

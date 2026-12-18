@@ -441,6 +441,7 @@ impl OffscreenHost {
                     .sum::<usize>(),
             live_before,
             live_after: self.runtime.live_bytes(),
+            reclaimed: report.reclaimed,
             phases: report.phases,
             error,
         });

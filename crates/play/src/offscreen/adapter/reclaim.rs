@@ -273,31 +273,35 @@ impl OffscreenAdapter {
             Ok(done) => return Ok(done),
             Err(error) => error,
         };
-        let Some(reclaimed) = self.make_room_after(state, runtime, &error, settling) else {
+        if !self.make_room_after(state, runtime, &error, settling, &mut notes.reclaimed) {
             return Err(error);
-        };
-        notes.reclaimed.add(reclaimed);
+        }
         upload(state, runtime)
     }
 
     /// Gives back what the snapshot does not name, least recently named first, as far as the
     /// budget's refusal `error` asks: by the bytes it reports as required above what the budget
     /// leaves the runtime, which already takes off what the viewer holds. Returns what was given
-    /// back when the refused work is worth running once more, which is the case when that gave
+    /// back, added to `tally` (so does a reclaim that waited for the GPU and found nothing). Says
+    /// whether the refused work is worth running once more, which is the case when that gave
     /// back storage or when the budget holds fewer bytes than before (the GPU finished work
     /// between the refusal and the collection, so the refusal no longer describes the budget).
-    /// Returns `None` when `error` is not a budget refusal or nothing changed.
+    /// Says no when `error` is not a budget refusal or nothing changed.
     pub(super) fn make_room_after(
         &mut self,
         state: &mut OffscreenState,
         runtime: &mut ProgramRuntime,
         error: &OffscreenError,
         settling: Settling,
-    ) -> Option<Reclaimed> {
-        let short = shortfall(error)?;
+        tally: &mut Reclaimed,
+    ) -> bool {
+        let Some(short) = shortfall(error) else {
+            return false;
+        };
         let held = runtime.live_bytes();
         let reclaimed = self.reclaim(state, runtime, short, settling);
-        (reclaimed.bytes > 0 || runtime.live_bytes() < held).then_some(reclaimed)
+        tally.add(reclaimed);
+        reclaimed.bytes > 0 || runtime.live_bytes() < held
     }
 
     /// Gives back what the last snapshot did not name until the render textures of `frame` fit in
@@ -367,10 +371,16 @@ impl OffscreenAdapter {
             match holding {
                 Holding::Texture(identity) => {
                     self.residency.textures.remove(&identity);
+                    self.residency
+                        .evicted_textures
+                        .note(identity, bytes, self.epoch);
                     reclaimed.textures += 1;
                 }
                 Holding::Mesh(identity) => {
                     self.forget_mesh(identity);
+                    self.residency
+                        .evicted_meshes
+                        .note(identity, bytes, self.epoch);
                     reclaimed.meshes += 1;
                 }
                 Holding::Target(id) => {
@@ -379,6 +389,7 @@ impl OffscreenAdapter {
                 }
             }
         }
+        reclaimed.waits = usize::from(settling == Settling::Wait);
         settling.collect(runtime);
         self.collections += 1;
         reclaimed

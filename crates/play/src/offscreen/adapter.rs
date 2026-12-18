@@ -524,12 +524,15 @@ pub(super) fn build_for(
     let mut built = state.build_offer(runtime, arena, &adapted.frame, offer, metrics.as_ref());
     let mut cause = None;
     if let (Err(first), Some(room)) = (&built, reclaiming)
-        && let Some(reclaimed) =
-            room.adapter
-                .make_room_after(state, runtime, &first.error, room.settling)
+        && room.adapter.make_room_after(
+            state,
+            runtime,
+            &first.error,
+            room.settling,
+            &mut adapted.report.reclaimed,
+        )
     {
         cause = Some(first.error.to_string());
-        adapted.report.reclaimed.add(reclaimed);
         built = isolation::retry_build(state, runtime, arena, adapted, offer, metrics.as_ref());
     }
     let operations = match built {

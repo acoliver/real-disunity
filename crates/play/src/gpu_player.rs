@@ -431,13 +431,7 @@ impl GpuWorkReport {
             self.peak_live_bytes, self.peak_runtime_bytes
         );
         eprintln!("[gpu] {}", self.viewer_budget_line());
-        eprintln!(
-            "[gpu] given back to make room: {} textures, {} render textures, {} meshes, {} bytes",
-            self.reclaimed.textures,
-            self.reclaimed.targets,
-            self.reclaimed.meshes,
-            self.reclaimed.bytes
-        );
+        eprintln!("[gpu] {}", self.reclaimed.line());
         for line in &self.refusal_holdings {
             eprintln!(
                 "[gpu] held when the budget first refused, in frame {}: {line}",

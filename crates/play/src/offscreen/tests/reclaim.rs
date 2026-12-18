@@ -791,6 +791,9 @@ mod slot_blocks;
 #[path = "reclaim/build_retry.rs"]
 mod build_retry;
 
+#[path = "reclaim/churn.rs"]
+mod churn;
+
 #[test]
 fn room_for_an_upload_leaves_out_the_bytes_the_viewer_holds_on_the_same_device() {
     let mut room = Room::new(64 << 20);

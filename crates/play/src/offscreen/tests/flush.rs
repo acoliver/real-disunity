@@ -218,6 +218,14 @@ pub(super) fn expected() -> Vec<f32> {
         .collect()
 }
 
+fn assert_send<T: Send>() {}
+
+/// The offscreen build is to run on its own thread, so the host that owns it has to move there.
+#[test]
+fn offscreen_host_is_send() {
+    assert_send::<OffscreenHost>();
+}
+
 #[test]
 fn a_camera_render_into_a_height_map_then_a_dispatch_that_copies_it_writes_the_buffer_back() {
     let directory = tempfile::tempdir().unwrap();

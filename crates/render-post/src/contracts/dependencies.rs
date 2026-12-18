@@ -1,10 +1,7 @@
 //! Diagnostic conflicts for the existing ordered executor. No scheduling or reduction.
 use super::{AccessMode, AllocationKey, CompiledOperations, RasterId, TextureRange};
-use std::{
-    collections::{BTreeSet, HashMap},
-    fmt::Write,
-    ops::Range,
-};
+use rustc_hash::FxHashMap;
+use std::{collections::BTreeSet, fmt::Write, ops::Range};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Hazard {
@@ -93,7 +90,7 @@ struct Use<'a> {
 
 #[derive(Default)]
 struct History<'a> {
-    by_key: HashMap<AllocationKey, Vec<Use<'a>>>,
+    by_key: FxHashMap<AllocationKey, Vec<Use<'a>>>,
     hazards: BTreeSet<Edge>,
 }
 

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::sync::Arc;
 
 use worldrunner_render_gpu::configuration::AllocationBudget;
@@ -49,7 +49,7 @@ fn fullscreen_pipeline_reuses_exact_requests_and_separates_programs_and_layouts(
     let blue = program(&runtime, "0.0, 0.0, 1.0, 1.0");
     let mut tracker = Tracker::new(owner.lease());
     let group = || CheckedBindings::build(&device, &ResourceRegistry::default(), &[]).unwrap();
-    let mut pipelines = HashMap::new();
+    let mut pipelines = FxHashMap::default();
     let mut fingerprints = super::finish_cache::PipelineFingerprints::default();
     let mut cache = super::finish_cache::FinishCache::default();
     let mut finish = Finish {

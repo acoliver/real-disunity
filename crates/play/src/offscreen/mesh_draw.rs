@@ -9,6 +9,7 @@
 //! The mesh, its channels, the material's constants and textures and the render state of the pass
 //! are then the ones a list draw gives them. The record's instance count goes to each item.
 
+use rustc_hash::FxHashMap;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
@@ -50,7 +51,7 @@ pub(super) struct MeshDraw {
 
 #[derive(Default)]
 pub(super) struct MeshPlans {
-    draws: HashMap<MeshDraw, PassPlans>,
+    draws: FxHashMap<MeshDraw, PassPlans>,
 }
 
 #[derive(Default)]

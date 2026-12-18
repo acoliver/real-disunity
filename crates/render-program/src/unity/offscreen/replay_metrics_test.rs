@@ -1,5 +1,5 @@
+use rustc_hash::FxHashMap;
 use std::cell::Cell;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::super::frame::{DrawList, DrawRaster, GlobalState, Instances, ListDraw, Renderer};
@@ -345,7 +345,7 @@ fn capture_stamp(rig: &Rig, inputs: &OffscreenFrame) -> ListStamp {
         frame: inputs,
         textures: &rig.state.textures,
         meshes: &rig.state.meshes,
-        programs: &HashMap::default(),
+        programs: &FxHashMap::default(),
         state_names: 0,
     };
     ListStamp::capture(
@@ -396,7 +396,7 @@ fn replay_metrics_stamp_dependencies_are_exclusive_in_original_order() {
         frame: &inputs,
         textures: &rig.state.textures,
         meshes: &rig.state.meshes,
-        programs: &HashMap::default(),
+        programs: &FxHashMap::default(),
         state_names: 0,
     };
     for (stamp, state_names, frame, record, globals, expected) in cases {

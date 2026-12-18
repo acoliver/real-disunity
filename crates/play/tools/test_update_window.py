@@ -41,6 +41,30 @@ def cli_command(log):
             log, "1", "1"]
 
 
+REPLAY_FIELDS = ("eligible", "disabled", "missing_none", "missing_ordinary", "missing_sync",
+                 "effects", "stamp_list", "stamp_globals", "stamp_state_names",
+                 "stamp_record", "stamp_draws", "stamp_world")
+
+
+def plain_row(frame, total=0.1, dropped=0):
+    return row(frame, total, dropped).replace(" lists_replayed=3 lists_replayed=5", "")
+
+
+def offer(sync, replayed=0, built=0, **replay):
+    """One offscreen_build_metrics group in the order Play writes it."""
+    fields = (f"offscreen_offer_targets=0.001000 offscreen_offer_plan=0.002000 "
+              f"offscreen_offer_pack_constants=0.001000 blocks_packed=4 "
+              f"lists_replayed={replayed} lists_built={built} draws_replayed=0 "
+              f"records_planned=1 renderer_list_plan_ns=0 replay_sync={int(sync)}")
+    for name in REPLAY_FIELDS:
+        fields += f" replay_{name}={replay.get(name, 0)}"
+    return " " + fields
+
+
+def builds_of(lines, first=1, last=1):
+    return summarize(lines, first, last)["builds"]
+
+
 class UpdateWindow(unittest.TestCase):
     def test_cli_tolerates_non_utf8_outside_records_and_preserves_adapter_bytes(self):
         payload = (b"\xff unrelated\n" + adapter_line().encode("utf-8") + b"\n" +
@@ -534,6 +558,111 @@ class UpdateWindow(unittest.TestCase):
     def test_captured_late_duplicate_adapter_fails_closed(self):
         result = summarize([adapter_line(), row(1, 0.1), adapter_line("Other")], 1, 1)
         self.assertEqual(result["selected_adapter"]["status"], "duplicate")
+
+    def test_ordinary_and_synchronous_builds_are_counted_separately_and_reconcile(self):
+        line = (plain_row(1) + offer(False, replayed=2, built=5, eligible=7, disabled=1,
+                                     missing_none=1, missing_ordinary=2, effects=3,
+                                     stamp_world=4) +
+                offer(True, replayed=1, built=9, eligible=10, missing_sync=6, stamp_list=2,
+                      stamp_globals=1, stamp_state_names=3, stamp_record=4, stamp_draws=5))
+        result = summarize([line], 1, 1)
+        builds = result["builds"]
+        self.assertEqual((builds["ordinary"]["builds"], builds["synchronous"]["builds"]), (1, 1))
+        self.assertEqual(builds["ordinary"]["lists_built"], 5)
+        self.assertEqual(builds["synchronous"]["lists_built"], 9)
+        self.assertEqual(builds["ordinary"]["replay_eligible"], 7)
+        self.assertEqual(builds["synchronous"]["replay_missing_sync"], 6)
+        self.assertEqual(builds["ordinary"]["replay_missing_sync"], 0)
+        self.assertEqual(builds["unclassified"]["builds"], 0)
+        for field in ("lists_replayed", "lists_built",
+                      *(f"replay_{name}" for name in REPLAY_FIELDS)):
+            self.assertEqual(builds["ordinary"][field] + builds["synchronous"][field],
+                             builds["total"][field], field)
+        self.assertEqual(builds["total"]["lists_built"], result["counters"]["lists_built"])
+        self.assertEqual(builds["total"]["lists_replayed"], result["counters"]["lists_replayed"])
+
+    def test_equal_totals_with_different_splits_give_different_summaries(self):
+        mostly_ordinary = [plain_row(1) + offer(False, built=8) + offer(True, built=2)]
+        mostly_sync = [plain_row(1) + offer(False, built=2) + offer(True, built=8)]
+        first, second = summarize(mostly_ordinary, 1, 1), summarize(mostly_sync, 1, 1)
+        self.assertEqual(first["counters"], second["counters"])
+        self.assertEqual(first["builds"]["total"], second["builds"]["total"])
+        self.assertNotEqual(first["builds"], second["builds"])
+        self.assertEqual(first["builds"]["ordinary"]["lists_built"], 8)
+        self.assertEqual(second["builds"]["synchronous"]["lists_built"], 8)
+
+    def test_frame_with_several_drains_and_a_final_ordinary_offer_counts_each_build_once(self):
+        # Play reports each drain's build in the update row, then repeats the drain rows and
+        # one list-runs row per build as separate lines.
+        drains = [offer(True, built=4, missing_sync=2), offer(True, built=3, missing_sync=1),
+                  offer(True, built=1, missing_sync=1)]
+        final = offer(False, built=6, missing_ordinary=5)
+        repeats = [f"[drain-phase] f1 drain={number} offscreen_build_metrics ns=0{text}"
+                   for number, text in enumerate(drains, 1)]
+        repeats += [f"[list-runs] F1 offer0={number} records_planned=1 records_reused=0 "
+                    f"draws_planned=1 replay_sync={int(number < 3)} list_runs=-"
+                    for number in range(4)]
+        lines = [*repeats[:2], plain_row(1) + "".join(drains) + final, *repeats[2:]]
+        builds = builds_of(lines)
+        self.assertEqual((builds["synchronous"]["builds"], builds["ordinary"]["builds"]), (3, 1))
+        self.assertEqual(builds["synchronous"]["lists_built"], 8)
+        self.assertEqual(builds["synchronous"]["replay_missing_sync"], 4)
+        self.assertEqual(builds["ordinary"]["lists_built"], 6)
+        self.assertEqual(builds["ordinary"]["replay_missing_ordinary"], 5)
+        self.assertEqual(builds["total"]["builds"], 4)
+
+    def test_builds_are_summed_over_the_window_and_skip_dropped_updates(self):
+        lines = [plain_row(1) + offer(False, built=1) + offer(True, built=2),
+                 plain_row(2, 0.9, 1) + offer(False, built=100) + offer(True, built=200),
+                 plain_row(3) + offer(False, built=4)]
+        builds = builds_of(lines, 1, 3)
+        self.assertEqual((builds["ordinary"]["builds"], builds["synchronous"]["builds"]), (2, 1))
+        self.assertEqual((builds["ordinary"]["lists_built"], builds["synchronous"]["lists_built"]),
+                         (5, 2))
+
+    def test_missing_replay_detail_is_distinct_from_zero_misses(self):
+        legacy = " offscreen_offer_targets=0.001 lists_replayed=0 lists_built=3 replay_sync=0"
+        zero = offer(False, built=3)
+        absent = builds_of([plain_row(1) + legacy])["ordinary"]
+        explicit = builds_of([plain_row(1) + zero])["ordinary"]
+        self.assertEqual(absent["without_replay_detail"], 1)
+        self.assertIsNone(absent["replay_missing_sync"])
+        self.assertEqual(absent["lists_built"], 3)
+        self.assertEqual(explicit["without_replay_detail"], 0)
+        self.assertEqual(explicit["replay_missing_sync"], 0)
+
+    def test_kinds_without_any_build_report_no_data_rather_than_zero(self):
+        builds = builds_of([plain_row(1) + offer(False, built=1)])
+        self.assertEqual(builds["synchronous"]["builds"], 0)
+        self.assertIsNone(builds["synchronous"]["lists_built"])
+        self.assertIsNone(builds["synchronous"]["replay_eligible"])
+        none = builds_of([plain_row(1)])
+        self.assertEqual(none["total"]["builds"], 0)
+        self.assertIsNone(none["total"]["lists_built"])
+
+    def test_builds_without_a_replay_sync_flag_are_unclassified_not_ordinary(self):
+        bare = " offscreen_offer_targets=0.001 lists_replayed=1 lists_built=2"
+        builds = builds_of([plain_row(1) + bare + offer(True, built=5)])
+        self.assertEqual(builds["unclassified"]["builds"], 1)
+        self.assertEqual(builds["unclassified"]["lists_built"], 2)
+        self.assertEqual(builds["unclassified"]["without_replay_detail"], 1)
+        self.assertEqual(builds["ordinary"]["builds"], 0)
+        self.assertEqual(builds["total"]["lists_built"], 7)
+
+    def test_negative_or_invalid_replay_fields_fail(self):
+        for bad in (" replay_sync=2", " replay_eligible=-1"):
+            with self.assertRaises(ValueError):
+                summarize([plain_row(1) + offer(False) + bad], 1, 1)
+
+    def test_cli_prints_the_ordinary_and_synchronous_split(self):
+        line = plain_row(1) + offer(False, built=2) + offer(True, built=7, missing_sync=3)
+        result = subprocess.run(cli_command("-"), input=(line + "\n").encode("utf-8"),
+                                capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        builds = json.loads(result.stdout)["builds"]
+        self.assertEqual(builds["synchronous"]["replay_missing_sync"], 3)
+        self.assertEqual(builds["ordinary"]["lists_built"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

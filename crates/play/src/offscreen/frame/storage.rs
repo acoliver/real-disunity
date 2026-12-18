@@ -1,6 +1,6 @@
 //! Storage lent to one mapping pass and returned after the build consumes its input.
 
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::{Arc, Weak};
 
 use worldrunner_render_program::ids::{MaterialId, RendererId};
@@ -20,8 +20,8 @@ pub(in crate::offscreen) struct FrameStorage {
     placements: Vec<Placed>,
     // Clear would release every B-tree node. Track writes in this pass and remove any unwritten
     // entries before handing the frame to the builder. Previous values never supply a mapping.
-    pub(super) materials_written: HashSet<MaterialId>,
-    pub(super) material_sources: HashMap<MaterialId, Weak<Material>>,
+    pub(super) materials_written: FxHashSet<MaterialId>,
+    pub(super) material_sources: FxHashMap<MaterialId, Weak<Material>>,
     pub(super) globals: GlobalCache,
     pub(super) log_counts: bool,
     cache: DrainCache,
@@ -31,7 +31,7 @@ pub(in crate::offscreen) struct FrameStorage {
     // The previous update's mapping of each renderer, by snapshot index.
     renderer_cache: Vec<Option<Cached>>,
     pub(in crate::offscreen) empty_slots: Arc<Vec<MaterialId>>,
-    pub(super) renderers_written: HashSet<RendererId>,
+    pub(super) renderers_written: FxHashSet<RendererId>,
     pub(super) slots: Vec<Vec<MaterialId>>,
     pub(in crate::offscreen) draws: Vec<Vec<ListDraw>>,
     /// The buffer the lists collect their candidates in, empty between lists.

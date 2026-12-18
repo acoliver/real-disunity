@@ -10,6 +10,7 @@ use super::{
     buffers::BufferVersions,
     validation::{TextureAccess, Versions},
 };
+use rustc_hash::{FxBuildHasher, FxHashSet};
 use std::sync::OnceLock;
 
 // For short schedules the prefix scan costs less than allocating and hashing every ID.
@@ -92,7 +93,7 @@ impl ResourceRegistry {
         let mut textures = Versions::default();
         let mut buffers = BufferVersions::default();
         let mut operation_ids = (operations.len() > OPERATION_ID_HASH_THRESHOLD)
-            .then(|| std::collections::HashSet::with_capacity(operations.len()));
+            .then(|| FxHashSet::with_capacity_and_hasher(operations.len(), FxBuildHasher));
         let mut accesses = Vec::with_capacity(operations.len());
         for (index, operation) in operations.iter().enumerate() {
             let duplicate = if let Some(operation_ids) = &mut operation_ids {

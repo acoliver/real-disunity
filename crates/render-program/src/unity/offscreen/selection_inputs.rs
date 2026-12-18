@@ -1,6 +1,7 @@
 //! Exact selection-layer generations, shared by every draw reading the same immutable layer.
 
-use std::collections::{BTreeSet, HashMap};
+use rustc_hash::FxHashMap;
+use std::collections::BTreeSet;
 
 use crate::ids::TextureId;
 use crate::layers::{PropertyLayer, TextureInput};
@@ -25,9 +26,9 @@ pub(super) struct InputStamp {
 pub(super) struct SelectionInputs {
     state_names: BTreeSet<String>,
     active_names: Vec<String>,
-    previous: HashMap<Projection, u64>,
-    current: HashMap<Projection, u64>,
-    prepared: HashMap<usize, u64>,
+    previous: FxHashMap<Projection, u64>,
+    current: FxHashMap<Projection, u64>,
+    prepared: FxHashMap<usize, u64>,
     last_id: u64,
     defaults: [Option<(TextureId, Option<TextureRevision>)>; 3],
     default_revision: u64,

@@ -70,7 +70,7 @@ public sealed partial class RectTransform : Transform
         var objectHandle = gameObject.NativeHandle;
         var (width, height) = (DisunityHost.ViewportWidth, DisunityHost.ViewportHeight);
         var context = DisunityHost.ViewportKey;
-        var stamp = PresentationReadCache.Current(gameObject, PresentationReadRevision.Extent, cameraLayout: true);
+        var stamp = PresentationReadCache.Size(gameObject);
         if (!_extent.TryRead(ExtentStamp(stamp), out var value, context))
         {
             stats.Add(RectFlushWork.NativeMiss);

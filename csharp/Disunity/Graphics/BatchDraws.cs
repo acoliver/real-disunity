@@ -92,7 +92,7 @@ internal static unsafe class BatchOutputReader
             return null;
         }
         var visible = new uint[command.visibleCount];
-        new ReadOnlySpan<int>(output.visibleInstances + command.visibleOffset, visible.Length).CopyTo(MemoryMarshal.Cast<uint, int>(visible));
+        new ReadOnlySpan<int>(output.visibleInstances + command.visibleOffset, visible.Length).CopyTo(MemoryMarshal.Cast<uint, int>(visible.AsSpan()));
         return new BatchDraw(mesh, material, command.submeshIndex, batch, visible, filter, command.splitVisibilityMask, command.flags);
     }
 }

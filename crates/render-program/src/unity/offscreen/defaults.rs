@@ -16,7 +16,7 @@
 //! - The components and type are the ones the vertex stage declares for the input. A colour input
 //!   that is not a float has no multiplicative identity to read, so it is not defaulted.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use naga::{Binding, ScalarKind, TypeInner};
 
@@ -57,7 +57,7 @@ pub(super) struct Declared {
 /// The inputs the vertex stage of a program declares, by location. An input the stage declares
 /// with a type no vertex format supplies is listed without a declaration.
 #[derive(Default)]
-pub(super) struct DeclaredInputs(HashMap<u32, Option<Declared>>);
+pub(super) struct DeclaredInputs(FxHashMap<u32, Option<Declared>>);
 
 impl DeclaredInputs {
     pub(super) fn contains(&self, location: u32) -> bool {

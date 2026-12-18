@@ -3,7 +3,7 @@ use super::*;
 use worldrunner_disunity_runtime::PresentationLight;
 use worldrunner_scene_viewer::{
     CameraContinuity, CameraShadowPolicy, RetainedDriver, RetainedHost, RetainedTick,
-    RetainedUpdate, SharedGpu,
+    RetainedUpdate,
 };
 use worldrunner_world_simulation::presentation::{LightKind, LightSettings, LightShadowMode};
 
@@ -86,9 +86,10 @@ fn started_with_lighting(
 /// Whether the first frame of `viewer` drew into any shadow cascade.
 fn draws_casters(viewer: RetainedHost) -> bool {
     let mut driver = Still;
-    let mut run = viewer
-        .windowless(&mut driver, Some(SharedGpu::headless_for_test()))
-        .unwrap();
+    let shared = crate::gpu_device::headless_shared_gpu();
+    let setup = crate::vulkan_setup::VulkanSetup::acquire();
+    let mut run = viewer.windowless(&mut driver, Some(shared)).unwrap();
+    drop(setup);
     assert!(run.frame().unwrap());
     let drew = run
         .host()

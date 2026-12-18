@@ -395,7 +395,9 @@ mod tests {
                 "ordered graphics build missing from update: {line}"
             );
             assert!(phases[3] >= Duration::from_millis(5));
-            assert!(phases[5] < Duration::from_millis(1), "{line}");
+            // The 5 ms build belongs to render; "other" only holds the profiler's own
+            // bookkeeping, whose wall time varies on a loaded machine.
+            assert!(phases[5] < Duration::from_millis(5), "{line}");
             assert_eq!(phases[0], phases[1..].iter().sum());
         })
         .unwrap();

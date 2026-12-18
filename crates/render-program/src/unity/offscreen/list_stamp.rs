@@ -54,12 +54,17 @@ impl Interned {
         Arc::clone(copy)
     }
 
-    fn material(&mut self, frame: &Material) -> Arc<Material> {
-        let copy = self
-            .materials
-            .entry(address(frame))
-            .or_insert_with(|| Arc::new(frame.clone()));
-        Arc::clone(copy)
+    /// The build's copy of the frame's material, which is `held` when that has the same values.
+    fn material_like(&mut self, frame: &Material, held: Option<&Arc<Material>>) -> Arc<Material> {
+        if let Some(copy) = self.materials.get(&address(frame)) {
+            return Arc::clone(copy);
+        }
+        let copy = match held {
+            Some(held) if self.agrees(&**held, frame, same_material) => Arc::clone(held),
+            _ => Arc::new(frame.clone()),
+        };
+        self.materials.insert(address(frame), Arc::clone(&copy));
+        copy
     }
 
     /// Whether `held` and `frame` agree by `same`, compared once for the pair in a build.
@@ -220,6 +225,14 @@ pub(super) fn material_of<'a>(
     Some((id, frame.materials.get(&id)?))
 }
 
+/// The copy `held` keeps of material `id`, if a held draw used it.
+fn held_material(held: &[DrawStamp], id: MaterialId) -> Option<&Arc<Material>> {
+    held.iter()
+        .filter_map(|draw| draw.material.as_ref())
+        .find(|(held_id, _)| *held_id == id)
+        .map(|(_, material)| material)
+}
+
 fn sub_mesh_of(meshes: &MeshTable, renderer: &Renderer, slot: usize) -> Option<(u32, u32, i32)> {
     let sub = meshes.get(renderer.mesh).ok()?.sub_meshes.get(slot)?;
     Some((sub.first, sub.count, sub.base_vertex))
@@ -257,25 +270,12 @@ pub(super) struct Refreshed {
     draws: Vec<DrawStamp>,
 }
 
-impl Refreshed {
-    pub(super) fn capture(
-        env: &Env<'_>,
-        memo: &mut Interned,
-        list: &Arc<super::frame::DrawList>,
-    ) -> Option<Self> {
-        Some(Self {
-            list: (**list).clone(),
-            source: Arc::downgrade(list),
-            draws: capture_draws(env, memo, list)?,
-        })
-    }
-}
-
 /// The inputs of the draws of `list`, one for each renderer, slot and override it uses.
 fn capture_draws(
     env: &Env<'_>,
     memo: &mut Interned,
     list: &super::frame::DrawList,
+    held: &[DrawStamp],
 ) -> Option<Vec<DrawStamp>> {
     // Pass, instance and per-draw values are compared in same_list. The external
     // dependencies below are identical for each use of this renderer, slot and override.
@@ -290,7 +290,7 @@ fn capture_draws(
             first_draw,
             renderer: DrawnRenderer::capture(item.renderer, renderer, env.meshes),
             material: material_of(env.frame, renderer, item)
-                .map(|(id, material)| (id, memo.material(material))),
+                .map(|(id, material)| (id, memo.material_like(material, held_material(held, id)))),
             sub_mesh: sub_mesh_of(env.meshes, renderer, item.slot),
         });
     }
@@ -323,7 +323,7 @@ impl ListStamp {
         let Record::Draws(list) = record else {
             return None;
         };
-        let draws = capture_draws(env, memo, list)?;
+        let draws = capture_draws(env, memo, list, &[])?;
         let textures = texture_ids(env.frame, list, globals)
             .into_iter()
             .map(|id| (id, TextureLook::read(env.textures, id)))
@@ -358,6 +358,22 @@ impl ListStamp {
     }
 
     /// Takes the list and draw inputs the list was repacked under as those it was built with.
+    /// What the stamp takes when `list` is packed again under other values. A material whose
+    /// values are bit for bit the ones the stamp holds keeps the stamp's copy, so an unchanged
+    /// material is compared, not copied, in each build.
+    pub(super) fn refresh(
+        &self,
+        env: &Env<'_>,
+        memo: &mut Interned,
+        list: &Arc<super::frame::DrawList>,
+    ) -> Option<Refreshed> {
+        Some(Refreshed {
+            list: (**list).clone(),
+            source: Arc::downgrade(list),
+            draws: capture_draws(env, memo, list, &self.draws)?,
+        })
+    }
+
     pub(super) fn adopt_values(&mut self, refreshed: Refreshed) {
         self.list = refreshed.list;
         self.source = refreshed.source;
@@ -619,5 +635,91 @@ mod tests {
             stamp.validate(&env, &mut Interned::default(), (&record, &frame.globals)),
             Err(StampMismatch::List)
         );
+    }
+
+    #[test]
+    fn a_refreshed_stamp_keeps_the_copy_of_a_material_whose_values_did_not_change() {
+        let mut frame = OffscreenFrame::default();
+        let id = RendererId(7);
+        frame.renderers.insert(
+            id,
+            Renderer {
+                mesh: MeshId(3),
+                materials: Arc::new(vec![MaterialId(9)]),
+                layer: 1,
+                block: PropertyLayer::default(),
+                slot_blocks: BTreeMap::new(),
+                per_draw: PropertyLayer::default(),
+            },
+        );
+        frame.materials.insert(MaterialId(9), Material::default());
+        let list = Arc::new(DrawList {
+            camera_ui: None,
+            target: Attachments::default(),
+            raster: DrawRaster::default(),
+            values: Arc::default(),
+            front_face: wgpu::FrontFace::Ccw,
+            draws: vec![ListDraw {
+                renderer: id,
+                slot: 0,
+                material: None,
+                pass: PassSelector::Index(0),
+                instances: Instances::Count(1),
+                per_draw: PropertyLayer::default(),
+            }],
+        });
+        let record = Record::Draws(list.clone());
+        let textures = TextureTable::default();
+        let meshes = MeshTable::default();
+        let programs = FxHashMap::default();
+        let env = Env {
+            frame: &frame,
+            textures: &textures,
+            meshes: &meshes,
+            programs: &programs,
+            state_names: 0,
+        };
+        let mut stamp = ListStamp::capture(
+            &env,
+            &mut Interned::default(),
+            (&record, &frame.globals),
+            vec![],
+            GlobalReads::All,
+        )
+        .unwrap();
+        let held = stamp.draws[0].material.clone().unwrap().1;
+
+        // A later build's frame holds its own equal copy of the material.
+        let next = frame.clone();
+        let env = Env {
+            frame: &next,
+            ..env
+        };
+        let refreshed = stamp
+            .refresh(&env, &mut Interned::default(), &list)
+            .unwrap();
+        stamp.adopt_values(refreshed);
+        assert!(Arc::ptr_eq(
+            &held,
+            &stamp.draws[0].material.clone().unwrap().1
+        ));
+
+        let mut changed = next.clone();
+        changed
+            .materials
+            .get_mut(&MaterialId(9))
+            .unwrap()
+            .render_queue = 2;
+        let env = Env {
+            frame: &changed,
+            ..env
+        };
+        let refreshed = stamp
+            .refresh(&env, &mut Interned::default(), &list)
+            .unwrap();
+        stamp.adopt_values(refreshed);
+        let now = stamp.draws[0].material.clone().unwrap().1;
+        assert!(!Arc::ptr_eq(&held, &now));
+        assert_eq!(now.render_queue, 2);
     }
 }

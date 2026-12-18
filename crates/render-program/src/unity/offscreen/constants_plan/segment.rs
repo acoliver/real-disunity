@@ -2,6 +2,7 @@
 //! without packing, hashing or visiting a draw.
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use super::{BuildMetrics, ConstantsPlan, Placement, Tail, hash_bytes};
 
@@ -19,7 +20,9 @@ pub(super) struct BlockEvent {
     pub(super) kind: BlockKind,
     pub(super) hash: blake3::Hash,
     pub(super) at: Placement,
-    pub(super) bytes: Box<[u8]>,
+    /// Shared between a held segment and the segments repacked from it, so a repack copies only
+    /// the bytes it changes.
+    pub(super) bytes: Arc<[u8]>,
 }
 
 #[derive(Default, Clone)]
@@ -72,7 +75,7 @@ impl Segment {
             let event = &mut next.log.events[push];
             if *event.bytes != *bytes {
                 event.hash = hash_bytes(&bytes, metrics);
-                event.bytes = bytes;
+                event.bytes = bytes.into();
             }
         }
         next
@@ -168,5 +171,36 @@ impl ConstantsPlan {
                         .is_ok_and(|placed| placed.at == event.at)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{ConstantsLimits, ConstantsPlan};
+    use super::Arc;
+
+    #[test]
+    fn a_repacked_segment_shares_the_bytes_of_pushes_it_did_not_change() {
+        let mut plan = ConstantsPlan::new(
+            4,
+            ConstantsLimits {
+                block: 64,
+                chunk: 1024,
+                total: 4096,
+            },
+        );
+        let start = plan.start_segment();
+        plan.push(&[1; 8], None).unwrap();
+        plan.push(&[2; 8], None).unwrap();
+        let held = plan.finish_segment(start);
+
+        let next = held.with_bytes([(1, vec![3; 8].into_boxed_slice())], None);
+
+        assert!(Arc::ptr_eq(
+            &held.log.events[0].bytes,
+            &next.log.events[0].bytes
+        ));
+        assert_eq!(next.bytes(1), [3; 8]);
+        assert_eq!(held.bytes(1), [2; 8]);
     }
 }

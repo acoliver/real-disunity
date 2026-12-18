@@ -474,7 +474,12 @@ fn repack(
                 programs: &*svc.programs,
                 state_names: svc.selection_inputs.state_names().len(),
             };
-            Some(Refreshed::capture(&env, &mut svc.lists.interned, list).ok_or_else(refused)?)
+            Some(
+                entry
+                    .stamp
+                    .refresh(&env, &mut svc.lists.interned, list)
+                    .ok_or_else(refused)?,
+            )
         }
     };
     Ok(Repacked {

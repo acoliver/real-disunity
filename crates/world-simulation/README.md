@@ -233,7 +233,7 @@ The world retains derived snapshot sections between takes and invalidates them f
 The camera section tracks the named cameras' settings and target buffers directly, along with pose changes on their objects and ancestors.
 Render-only camera settings refresh the snapshot without invalidating rectangle layout.
 When the captured lists stay the same, a placement change refreshes the views that depend on the changed object. For mesh and sprite lists, changes to renderer descriptions also refresh the affected entries. A material slot edit updates the set of materials the views reach.
-A changed list, missing change history, affected hierarchy change or unattributed layout change forces a rebuild. Lists containing canvas leaves keep the stricter layout and renderer checks.
+A changed list, missing change history, affected hierarchy change or unattributed layout change forces a rebuild. A canvas leaf's view reads its whole canvas, so a refresh after any change re-reads every captured canvas leaf; a leaf that gains or loses its view forces a rebuild.
 Material versions created for individual draws are copied into that take without invalidating the live material cache.
 A take still drains work, record indices and retired textures; the returned snapshot owns shared, copy-on-write sections.
 `GraphicsSnapshot::take_with_materials` also includes the materials, shaders and buffers bound by UI draws.

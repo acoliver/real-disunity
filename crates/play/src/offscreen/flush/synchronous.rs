@@ -13,7 +13,7 @@ use super::{
     OffscreenError, OffscreenHost, OffscreenOperations, PixelAnswer, Prepared, Probe, Report,
     Settling, Wanted, ids, parts,
 };
-use crate::offscreen::adapter::build_for;
+use crate::offscreen::adapter::{Reclaiming, build_for};
 use crate::offscreen::compute::ComputeDispatch;
 use crate::offscreen::frame::{Adapted, is_test_render};
 use crate::offscreen::pass_notes;
@@ -273,6 +273,10 @@ impl OffscreenHost {
                 &self.arena,
                 part,
                 BuildKind::Sync,
+                Some(Reclaiming {
+                    adapter: &mut self.adapter,
+                    settling: Settling::Wait,
+                }),
             );
             // A refused segment still contributes its diagnostics.
             let kept = part
@@ -419,6 +423,10 @@ fn with_segment<T>(
 #[cfg(test)]
 #[path = "../tests/flush/segment_recovery.rs"]
 mod segment_recovery;
+
+#[cfg(test)]
+#[path = "../tests/flush/build_retry.rs"]
+mod build_retry;
 
 #[cfg(test)]
 mod tests {

@@ -1,6 +1,6 @@
 //! CPU-only retained uniform blocks. Placement, limits and uploads belong to the current frame.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::sync::Arc;
 
 use crate::properties::{PropertySet, same_reading};
@@ -14,7 +14,7 @@ use super::plan::ProgramEntry;
 
 #[derive(Default)]
 pub(super) struct PackedBlocks {
-    blocks: HashMap<(u32, u32), Arc<Block>>,
+    blocks: FxHashMap<(u32, u32), Arc<Block>>,
 }
 
 /// The immutable global and view layers used by a draw in this build.
@@ -34,9 +34,9 @@ struct ScopeKey {
 /// programs declare them; addresses identify immutable inputs only within this build.
 #[derive(Default)]
 pub(super) struct GlobalBlocks {
-    layout_ids: HashMap<*const BufferLayout, usize>,
+    layout_ids: FxHashMap<*const BufferLayout, usize>,
     layouts: Vec<BufferLayout>,
-    blocks: HashMap<(ScopeKey, usize, usize), SharedReads>,
+    blocks: FxHashMap<(ScopeKey, usize, usize), SharedReads>,
 }
 
 struct SharedReads {

@@ -1,6 +1,7 @@
 use rustc_hash::FxHashMap;
 use std::hash::Hash;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use super::{AllocationKey, CheckedView, ContractError, ResourceLifetime, Semantic, TextureRange};
 
@@ -57,18 +58,64 @@ impl AllocationIndex {
     }
 }
 
+/// What a cached view selects besides its texture.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct ViewSelection {
+    range: TextureRange,
+    dimension: wgpu::TextureViewDimension,
+    format: wgpu::TextureFormat,
+    usage: wgpu::TextureUsages,
+}
+
+/// Views created for each texture, shared by every registry built from the same import keys so a
+/// steady scene creates its views once. The texture handle is part of the key, so a replaced or
+/// recreated texture never matches an older view; `retain_imported` drops the rest.
+#[derive(Clone, Default)]
+struct ViewCache(Arc<Mutex<FxHashMap<wgpu::Texture, Vec<(ViewSelection, wgpu::TextureView)>>>>);
+
+impl ViewCache {
+    fn get_or_create(
+        &self,
+        texture: &wgpu::Texture,
+        selection: ViewSelection,
+        create: impl FnOnce(&ViewSelection) -> wgpu::TextureView,
+    ) -> wgpu::TextureView {
+        let mut cache = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let views = cache.entry(texture.clone()).or_default();
+        if let Some((_, view)) = views.iter().find(|(known, _)| *known == selection) {
+            return view.clone();
+        }
+        let view = create(&selection);
+        views.push((selection, view.clone()));
+        view
+    }
+
+    fn retain_imported(&self, imported: &FxHashMap<wgpu::Texture, usize>) {
+        let mut cache = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        cache.retain(|texture, _| imported.contains_key(texture));
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        let cache = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        cache.values().map(Vec::len).sum()
+    }
+}
+
 /// Allocation identities from the previous build, indexed by exact GPU backing. Carries no
 /// versions, resource uses, or initialization state into the next registry.
 #[derive(Clone, Default)]
 pub struct ResourceImportKeys {
     textures: FxHashMap<wgpu::Texture, AllocationKey>,
     pub(super) buffers: FxHashMap<wgpu::Buffer, AllocationKey>,
+    views: ViewCache,
 }
 
 /// Physical identity is shared across cloned imports. Replacements invalidate old views.
 #[derive(Clone, Default)]
 pub struct ResourceRegistry {
     pub(super) prior_keys: ResourceImportKeys,
+    views: ViewCache,
     pub(super) allocations: Vec<Allocation>,
     texture_index: AllocationIndex,
     texture_handles: FxHashMap<wgpu::Texture, usize>,
@@ -83,6 +130,7 @@ impl ResourceRegistry {
     /// Each import still declares its current lifetime, lease and initial version.
     pub fn reusing_import_keys(prior_keys: ResourceImportKeys) -> Self {
         Self {
+            views: prior_keys.views.clone(),
             prior_keys,
             ..Self::default()
         }
@@ -91,6 +139,7 @@ impl ResourceRegistry {
     /// Ends import key reuse and returns the identities actually imported in this build.
     pub fn finish_imports(&mut self) -> ResourceImportKeys {
         self.prior_keys = ResourceImportKeys::default();
+        self.views.retain_imported(&self.texture_handles);
         ResourceImportKeys {
             textures: self
                 .allocations
@@ -102,7 +151,13 @@ impl ResourceRegistry {
                 .iter()
                 .map(|a| (a.buffer.clone(), a.key))
                 .collect(),
+            views: self.views.clone(),
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn cached_view_count(&self) -> usize {
+        self.views.len()
     }
 
     fn push_texture(&mut self, entry: Allocation) {
@@ -445,19 +500,31 @@ impl ResourceRegistry {
                 && range.mips.len() == 1
                 && range.layers.len() == 1
         };
-        let view = held.filter(identical).cloned().unwrap_or_else(|| {
-            entry.texture.create_view(&wgpu::TextureViewDescriptor {
-                format: (format != entry.texture.format()).then_some(format),
-                usage: Some(usage),
-                dimension: Some(dimension),
-                aspect: range.aspect,
-                base_mip_level: range.mips.start,
-                mip_level_count: Some(range.mips.end - range.mips.start),
-                base_array_layer: range.layers.start,
-                array_layer_count: Some(range.layers.end - range.layers.start),
-                ..Default::default()
-            })
-        });
+        let view = match held.filter(identical) {
+            Some(held) => held.clone(),
+            None => self.views.get_or_create(
+                &entry.texture,
+                ViewSelection {
+                    range: range.clone(),
+                    dimension,
+                    format,
+                    usage,
+                },
+                |selection| {
+                    entry.texture.create_view(&wgpu::TextureViewDescriptor {
+                        format: (format != entry.texture.format()).then_some(format),
+                        usage: Some(selection.usage),
+                        dimension: Some(dimension),
+                        aspect: range.aspect,
+                        base_mip_level: range.mips.start,
+                        mip_level_count: Some(range.mips.end - range.mips.start),
+                        base_array_layer: range.layers.start,
+                        array_layer_count: Some(range.layers.end - range.layers.start),
+                        ..Default::default()
+                    })
+                },
+            ),
+        };
         Ok(CheckedView {
             allocation: key,
             range,

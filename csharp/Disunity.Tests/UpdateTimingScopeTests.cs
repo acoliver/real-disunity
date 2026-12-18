@@ -19,7 +19,7 @@ internal static class UpdateTimingScopeTests
     {
         // Warm the names, the totals and the runtime's own first-call work, so only per-scope cost is left.
         for (var i = 0; i < 200; i++) Open();
-        using (UpdateTiming.Dispatch("Pigeon", 5)) { }
+        using (UpdateTiming.Dispatch(typeof(Pigeon), 5)) { }
         var before = GC.GetAllocatedBytesForCurrentThread();
         for (var i = 0; i < 1000; i++) Open();
         var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
@@ -30,6 +30,8 @@ internal static class UpdateTimingScopeTests
     private static void Open()
     {
         using (UpdateTiming.Api("GetComponent")) { }
-        using (UpdateTiming.Dispatch("Pigeon", 4)) { }
+        using (UpdateTiming.Dispatch(typeof(Pigeon), 4)) { }
     }
+
+    private sealed class Pigeon;
 }

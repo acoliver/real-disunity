@@ -36,6 +36,9 @@ internal sealed class ComponentTable<T>(Predicate<T>? includeInRoster = null, Co
 
     public bool ContainsKey(ulong key) => _byKey.ContainsKey(key);
 
+    public bool TryGetValue(ulong key, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out T value) =>
+        _byKey.TryGetValue(key, out value);
+
     public void Add(ulong key, T value)
     {
         var owner = value.gameObject ?? throw new InvalidOperationException($"a {value.GetType().Name} needs its GameObject before it is registered");

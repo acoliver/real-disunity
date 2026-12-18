@@ -317,6 +317,67 @@ fn frame_local_material_versions_do_not_invalidate_live_materials() {
     }
 }
 
+/// Where a snapshot holds a material. Comparing addresses across two held snapshots shows whether
+/// a take copied the material or shared the one the previous take held.
+fn held_at(snapshot: &GraphicsSnapshot, id: MaterialId) -> *const WorldMaterial {
+    use std::borrow::Borrow;
+    let held: &WorldMaterial = snapshot
+        .materials
+        .get(&id)
+        .expect("material in snapshot")
+        .borrow();
+    held
+}
+
+// Old World records material versions in most frames. Adding a frame's versions to a snapshot
+// copied every material the frame draws with, properties and all, on every take; the copy was
+// dropped a frame later. A take must share unchanged materials with the previous take, which the
+// caller still holds, and still carry the frame's own versions.
+#[test]
+fn frame_material_versions_share_unchanged_materials_between_takes() {
+    let mut scene = Scene::new();
+    let drawn = object(&mut scene.world);
+    renderer(&mut scene.world, drawn, scene.material);
+    let shader = scene.world.material(scene.material).unwrap().shader;
+    let blit = scene.world.create_material(shader).unwrap();
+    let mut held = Vec::new();
+    for strength in [1.0, 2.0, 3.0] {
+        scene
+            .world
+            .record_offscreen(OffscreenWork::Blit {
+                source: TextureRef::Render(scene.target),
+                target: TargetRef::Render(scene.target),
+                material: Some(blit),
+                pass: -1,
+            })
+            .unwrap();
+        scene
+            .world
+            .edit_material(
+                blit,
+                MaterialEdit::Property(PropertyValue::Float("_Strength".into(), strength)),
+            )
+            .unwrap();
+        let snapshot = scene.frame();
+        let version = material_names(&snapshot.work).next().unwrap();
+        assert!(snapshot.materials.contains_key(&version));
+        held.push(snapshot);
+    }
+    let first = held_at(&held[1], scene.material);
+    assert!(
+        std::ptr::eq(first, held_at(&held[2], scene.material)),
+        "an unchanged material was copied into each take"
+    );
+    scene.change_material();
+    let changed = scene.frame();
+    assert_eq!(
+        *changed.materials[&scene.material],
+        *scene.world.material(scene.material).unwrap(),
+        "a changed material is read again"
+    );
+    assert!(!std::ptr::eq(first, held_at(&changed, scene.material)));
+}
+
 #[test]
 fn scripted_scene_matches_fresh_after_each_change() {
     let mut scene = Scene::new();

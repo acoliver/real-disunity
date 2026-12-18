@@ -98,7 +98,7 @@ impl Scene {
         let settings = Settings::default();
         let retained = adapt_retained(
             (&snapshot).into(),
-            &available,
+            (&available).into(),
             &settings,
             (false, None),
             &mut crate::offscreen::frame::FrameStorage::default(),

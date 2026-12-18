@@ -41,7 +41,7 @@ struct Node {
 }
 
 /// One ancestry cache per set walk or snapshot take. Membership never resolves placement.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct WorldGraphics {
     nodes: FxHashMap<ObjectHandle, Node>,
     placements: FxHashMap<ObjectHandle, UiPlacement>,
@@ -210,11 +210,19 @@ impl Node {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many ancestry nodes were read from the world.
+    pub(crate) static NODE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn read_node(
     world: &World,
     object: ObjectHandle,
     parent: Option<Node>,
 ) -> Result<Node, WorldError> {
+    #[cfg(test)]
+    NODE_READS.with(|reads| reads.set(reads.get() + 1));
     let parts = world.ui_parts_at(object)?;
     let rect = parts.rect;
     let canvas = parts.canvas;

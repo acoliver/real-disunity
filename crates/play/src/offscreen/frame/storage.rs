@@ -149,6 +149,11 @@ impl FrameStorage {
         mut placements: Vec<Placed>,
     ) {
         for renderer in frame.renderers.values_mut().rev() {
+            // A mapping the renderer cache still holds stays in the frame, so that the next
+            // update that reuses it finds its entry in place.
+            if Arc::strong_count(&renderer.materials) > 1 {
+                continue;
+            }
             let slots = std::mem::replace(&mut renderer.materials, Arc::clone(&self.empty_slots));
             if let Some(mut slots) = Arc::into_inner(slots)
                 && slots.capacity() > 0

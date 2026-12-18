@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use worldrunner_render_program::ids::{MaterialId, MeshId};
+use worldrunner_render_program::ids::{MaterialId, MeshId, RendererId};
 use worldrunner_render_program::layers::PropertyLayer;
 use worldrunner_render_program::unity::offscreen::frame::Renderer;
 use worldrunner_world_simulation::graphics::RendererView;
@@ -108,18 +108,21 @@ impl<'a> Mapper<'a> {
     pub(in crate::offscreen) fn reused_renderer(
         &mut self,
         entry: Option<&mut Option<Cached>>,
+        id: RendererId,
         view: &'a RendererView,
-    ) -> Result<Renderer, RendererSkip> {
+    ) -> Result<(), RendererSkip> {
         let Some(entry) = entry else {
             self.report.renderer_remaps += 1;
             self.report.remap_new += 1;
-            return self.renderer(view);
+            let renderer = self.renderer(view)?;
+            self.insert_renderer(id, renderer);
+            return Ok(());
         };
         let reason = match entry.as_mut() {
-            Some(known) => match self.reuse(known, view) {
-                Ok(renderer) => {
+            Some(known) => match self.reuse(known, id, view) {
+                Ok(()) => {
                     self.report.renderers_reused += 1;
-                    return Ok(renderer);
+                    return Ok(());
                 }
                 Err(reason) => reason,
             },
@@ -145,13 +148,20 @@ impl<'a> Mapper<'a> {
             readings: held,
             drawn,
         });
-        Ok(renderer)
+        self.insert_renderer(id, renderer);
+        Ok(())
     }
 
-    /// The renderer `known` maps, when `view` is the same renderer and the mesh, material slots
-    /// and textures its blocks name resolve as they did. The side effects of mapping it are
-    /// repeated: each slot's material is bound, and its blocks note their textures.
-    fn reuse(&mut self, known: &mut Cached, view: &'a RendererView) -> Result<Renderer, Remap> {
+    /// Puts the renderer `known` maps into the frame as renderer `id`, when `view` is the same
+    /// renderer and the mesh, material slots and textures its blocks name resolve as they did.
+    /// The side effects of mapping it are repeated: each slot's material is bound, and its blocks
+    /// note their textures. A frame that already holds this very mapping under `id` keeps it.
+    fn reuse(
+        &mut self,
+        known: &mut Cached,
+        id: RendererId,
+        view: &'a RendererView,
+    ) -> Result<(), Remap> {
         if !same_but_placement(&known.view, view) {
             return Err(Remap::View);
         }
@@ -159,17 +169,12 @@ impl<'a> Mapper<'a> {
         if mesh != known.parts.mesh {
             return Err(Remap::Mesh);
         }
-        let mut slots = self
-            .map_slots(Slots {
-                mesh,
-                materials: &view.materials,
-                queue: view.render_queue,
-            })
-            .map_err(|_| Remap::Slots)?;
-        let same = slots == *known.parts.materials;
-        slots.clear();
-        self.storage.slots.push(slots);
-        if !same {
+        let slots = Slots {
+            mesh,
+            materials: &view.materials,
+            queue: view.render_queue,
+        };
+        if !self.slots_match(slots, &known.parts.materials) {
             return Err(Remap::Slots);
         }
         let mut probe = self.textures.without_notes();
@@ -183,7 +188,11 @@ impl<'a> Mapper<'a> {
             self.count_renderer_draw();
             known.drawn = Self::build_drawn(view, inputs);
         }
-        Ok(Self::renderer_of(
+        if self.frame_holds(id, known, view.layer) {
+            self.storage.renderers_written.insert(id);
+            return Ok(());
+        }
+        let renderer = Self::renderer_of(
             view,
             (mesh, Arc::clone(&known.parts.materials)),
             (
@@ -191,7 +200,21 @@ impl<'a> Mapper<'a> {
                 Arc::clone(&known.parts.slot_blocks),
             ),
             Arc::clone(&known.drawn.values),
-        ))
+        );
+        self.insert_renderer(id, renderer);
+        Ok(())
+    }
+
+    /// Whether the frame's entry for `id` is the mapping `known` holds, sharing every layer.
+    fn frame_holds(&self, id: RendererId, known: &Cached, layer: u32) -> bool {
+        self.frame.renderers.get(&id).is_some_and(|held| {
+            held.mesh == known.parts.mesh
+                && held.layer == layer
+                && Arc::ptr_eq(&held.materials, &known.parts.materials)
+                && Arc::ptr_eq(&held.block, &known.parts.block)
+                && Arc::ptr_eq(&held.slot_blocks, &known.parts.slot_blocks)
+                && Arc::ptr_eq(&held.per_draw, &known.drawn.values)
+        })
     }
 
     /// What the per-draw layer of `view`'s renderer is made from under the frame's cameras and

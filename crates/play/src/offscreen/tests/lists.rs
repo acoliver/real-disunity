@@ -28,6 +28,7 @@ pub(super) const MESH: u64 = 100;
 
 mod bound_targets;
 mod census_keys;
+mod hit_path;
 mod item_allocs;
 mod retained;
 mod shadow;

@@ -69,6 +69,9 @@ pub struct Report {
     pub(crate) per_draw_builds: usize,
     #[cfg(test)]
     pub(crate) mesh_resolutions: usize,
+    /// The renderer entries the frame held that a mapping put another in place of.
+    #[cfg(test)]
+    pub(crate) renderer_entries_replaced: usize,
     #[cfg(test)]
     pub(crate) global_work: [usize; 2],
     /// The records the world listed.

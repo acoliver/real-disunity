@@ -58,11 +58,10 @@ impl<'a> Mapper<'a> {
             {
                 continue;
             }
-            match self.reused_renderer(cache.get_mut(index), view) {
-                Ok(renderer) => {
-                    self.insert_renderer(RendererId(index as u64), renderer);
-                }
-                Err(skip) => *self.report.renderers_skipped.entry(skip).or_default() += 1,
+            if let Err(skip) =
+                self.reused_renderer(cache.get_mut(index), RendererId(index as u64), view)
+            {
+                *self.report.renderers_skipped.entry(skip).or_default() += 1;
             }
         }
         self.storage.keep_renderer_cache(cache);
@@ -183,9 +182,35 @@ impl<'a> Mapper<'a> {
         Ok(slots)
     }
 
+    /// Whether the slots `key` maps are exactly `known`, with the gap and skip rules of
+    /// [`Self::map_slots`]. Each slot's material is bound as mapping them would, so the same
+    /// materials are written to the frame, but no list of the slots is built.
+    pub(super) fn slots_match(&mut self, key: Slots<'_>, known: &[MaterialId]) -> bool {
+        let mut drawn = 0;
+        let mut gap = false;
+        for slot in key.materials {
+            match slot.map(|id| self.material(id, key.queue)) {
+                Some(Ok(named)) => {
+                    if gap || known.get(drawn) != Some(&named) {
+                        return false;
+                    }
+                    drawn += 1;
+                }
+                Some(Err(_)) | None => gap = true,
+            }
+        }
+        drawn == known.len()
+    }
+
     pub(in crate::offscreen) fn insert_renderer(&mut self, id: RendererId, renderer: Renderer) {
         self.storage.renderers_written.insert(id);
-        self.frame.renderers.insert(id, renderer);
+        let replaced = self.frame.renderers.insert(id, renderer);
+        #[cfg(test)]
+        {
+            self.report.renderer_entries_replaced += usize::from(replaced.is_some());
+        }
+        #[cfg(not(test))]
+        drop(replaced);
     }
 
     /// Notes that the frame holds a render texture of `code`.

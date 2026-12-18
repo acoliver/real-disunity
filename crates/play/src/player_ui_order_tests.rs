@@ -639,7 +639,7 @@ fn an_overlay_rebuilt_for_an_order_change_shares_the_unchanged_coverage_texture(
         overlay
             .textures_for_test()
             .find(|(key, _)| *key == UiTexture::Coverage(3))
-            .map(|(_, texture)| texture as *const SceneTexture)
+            .map(|(_, texture)| std::ptr::from_ref::<SceneTexture>(texture))
             .expect("the text draw's coverage texture")
     };
     assert_eq!(glyphs(&first), glyphs(&second));

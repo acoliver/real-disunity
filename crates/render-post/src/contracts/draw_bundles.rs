@@ -53,8 +53,11 @@ struct State {
 }
 
 /// Shared by every clone of an operation, so a list replayed from the same entry keeps its
-/// bundles. A list authored again each update starts with an empty recording and is encoded
-/// once, so it never pays for a bundle.
+/// bundles. An owner that authors an operation again each update may hand the new operation the
+/// recording of the last one: the memo and the bundles are compared with the draws they were
+/// made for, so a changed operation is checked in full and never replays another's bundle. A
+/// list that starts each update with an empty recording is encoded once, so it never pays for
+/// a bundle.
 #[derive(Clone, Default)]
 pub struct DrawRecording(Arc<State>);
 

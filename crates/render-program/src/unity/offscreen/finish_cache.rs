@@ -5,8 +5,9 @@ use std::hash::Hash;
 
 use worldrunner_render_gpu::submission::FrameLease;
 use worldrunner_render_post::contracts::{
-    AllocationKey, BufferBinding, CheckedBindings, CheckedDraw, DrawGeometry, ResourceImportKeys,
-    SamplerBinding, Semantic, TextureBinding, TextureBindingKind, TextureRange,
+    AllocationKey, BufferBinding, CheckedBindings, CheckedDraw, DrawGeometry, DrawRecording,
+    RasterId, ResourceImportKeys, SamplerBinding, Semantic, TextureBinding, TextureBindingKind,
+    TextureRange,
 };
 
 use crate::packet::PipelineRequest;
@@ -20,6 +21,10 @@ pub(super) struct FinishCache {
     imports: ResourceImportKeys,
     pub(super) groups: Recent<GroupKey, CheckedBindings>,
     pub(super) draws: Recent<DrawKey, CheckedDraw>,
+    /// What each draw operation was last admitted against, kept by operation id so an operation
+    /// authored again each build finds it. A different operation under that id differs from what
+    /// the recording remembers and is validated in full.
+    recordings: Recent<RasterId, DrawRecording>,
 }
 
 impl FinishCache {
@@ -33,9 +38,20 @@ impl FinishCache {
         std::mem::take(&mut self.imports)
     }
 
+    /// The recording kept for the draw operation `id`, started on its first use.
+    pub(super) fn recording(&mut self, id: RasterId) -> DrawRecording {
+        if let Some(kept) = self.recordings.get(&id) {
+            return kept;
+        }
+        let started = DrawRecording::default();
+        self.recordings.insert(id, &started);
+        started
+    }
+
     pub(super) fn end(&mut self, imports: ResourceImportKeys) {
         self.groups.sweep();
         self.draws.sweep();
+        self.recordings.sweep();
         self.imports = imports;
     }
 }

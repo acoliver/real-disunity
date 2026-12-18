@@ -116,6 +116,7 @@ impl Finish<'_> {
             },
         );
         operation.buffers = reads.finish(self.tracker)?;
+        operation.recording = self.cache.recording(id);
         Ok(operation)
     }
 

@@ -561,12 +561,15 @@ fn list_miss(why: ListMismatch) -> Result<Verdict, StampMismatch> {
     Err(StampMismatch::List(why))
 }
 
+/// A named change to a retained list.
+type ListEdit = (&'static str, fn(&mut DrawList));
+
 #[test]
 fn replay_metrics_list_miss_is_shape_when_the_list_or_its_draw_count_differs() {
     let mut held = tinted_frame(0.0);
     two_draws(&mut held);
     assert_eq!(list_verdict(&held, |_| {}), Ok(Verdict::Exact));
-    let edits: [(&str, fn(&mut DrawList)); 5] = [
+    let edits: [ListEdit; 5] = [
         ("target", |list| list.target = Attachments::default()),
         ("raster", |list| list.raster.coverage_alpha = true),
         ("front face", |list| list.front_face = wgpu::FrontFace::Cw),
@@ -578,7 +581,7 @@ fn replay_metrics_list_miss_is_shape_when_the_list_or_its_draw_count_differs() {
                 camera: (1, 2, 3),
                 canvas_layer: 0,
                 image: None,
-            })
+            });
         }),
     ];
     for (name, edit) in edits {
@@ -594,14 +597,14 @@ fn replay_metrics_list_miss_is_shape_when_the_list_or_its_draw_count_differs() {
 fn replay_metrics_list_miss_is_draws_when_a_draw_differs_in_what_it_draws() {
     let mut held = tinted_frame(0.0);
     two_draws(&mut held);
-    let edits: [(&str, fn(&mut DrawList)); 5] = [
+    let edits: [ListEdit; 5] = [
         ("instances", |list| {
-            list.draws[1].instances = Instances::Count(2)
+            list.draws[1].instances = Instances::Count(2);
         }),
         ("pass", |list| list.draws[1].pass = PassSelector::Index(3)),
         ("slot", |list| list.draws[0].slot = 1),
         ("material", |list| {
-            list.draws[0].material = Some(MaterialId(4))
+            list.draws[0].material = Some(MaterialId(4));
         }),
         ("order", |list| list.draws.swap(0, 1)),
     ];
@@ -617,7 +620,7 @@ fn replay_metrics_list_miss_is_draws_when_a_draw_differs_in_what_it_draws() {
 #[test]
 fn replay_metrics_list_miss_is_values_when_only_values_other_than_constants_changed() {
     let held = tinted_frame(0.0);
-    let edits: [(&str, fn(&mut DrawList)); 2] = [
+    let edits: [ListEdit; 2] = [
         ("per-draw value", |list| {
             list.draws[0]
                 .per_draw

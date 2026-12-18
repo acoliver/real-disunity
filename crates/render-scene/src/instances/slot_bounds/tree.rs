@@ -4,7 +4,8 @@
 //!
 //! The tree is built once from the live slots and then follows slots as they come and go: a
 //! removed slot leaves its leaf and a placed one joins the leaf its box suits, splitting it when
-//! it overflows, so a change costs in the depth of the tree and not in the size of the batch.
+//! it overflows, so a change costs in the depth of the tree and not in the size of the batch. A
+//! slot whose box moves within its leaf's bounds keeps its place and only refits the boxes above.
 //! The tree is built afresh when the changes since it was built outnumber its slots, which
 //! restores the balance that changes erode.
 
@@ -213,6 +214,37 @@ impl Tree {
         } else {
             self.split_leaf(node, slot, boxes);
         }
+    }
+
+    /// Stores the boxes `boxes` now hold for `slot` in place, when the box around them lies
+    /// inside the bounds of the leaf that holds the slot, refits that leaf and the nodes above
+    /// it to what they now hold, and returns whether it did. A slot that is not in the tree, or
+    /// whose box leaves its leaf, is left as it was. Neither counts as a change: the slot stays
+    /// in the group it was built or inserted into.
+    pub fn update(&mut self, slot: usize, boxes: &[[Vec3; 2]]) -> bool {
+        let Some(&leaf) = self.leaf_of.get(slot).filter(|&&leaf| leaf != NONE) else {
+            return false;
+        };
+        let [min, max] = slot_union(boxes, self.stride, slot);
+        let [low, high] = self.nodes[leaf as usize].bounds;
+        if !(min.cmpge(low).all() && max.cmple(high).all()) {
+            return false;
+        }
+        let stride = self.stride;
+        let first = self.nodes[leaf as usize].first as usize;
+        let used = self.nodes[leaf as usize].count as usize;
+        let at = first
+            + self.slots[first..first + used]
+                .binary_search(&count(slot))
+                .expect("a leaf lists its slots");
+        self.boxes[at * stride..(at + 1) * stride]
+            .copy_from_slice(&boxes[slot * stride..(slot + 1) * stride]);
+        let bounds = self.leaf_bounds(leaf);
+        if bounds != self.nodes[leaf as usize].bounds {
+            self.nodes[leaf as usize].bounds = bounds;
+            self.refit(self.nodes[leaf as usize].parent);
+        }
+        true
     }
 
     /// The child of the inner `node` that grows least, by area, to take `bounds`.
@@ -625,12 +657,13 @@ mod tests {
     }
 
     #[test]
-    fn slots_joining_leaving_and_moving_keep_the_grouping_exact() {
+    fn slots_joining_leaving_and_moving_in_and_out_of_their_leaves_keep_the_grouping_exact() {
         for (stride, grow_to) in [(1, SLOTS), (2, 12), (3, 60)] {
             let mut scatter = Scatter(11 + u64::try_from(stride).unwrap());
             let mut table: Vec<_> = (0..SLOTS).flat_map(|_| scatter.boxes(stride)).collect();
             let mut live: BTreeSet<usize> = (0..grow_to / 2).collect();
             let mut tree = Tree::build(live.iter().copied().collect(), &table, stride);
+            let mut moved_in_place = 0;
             for step in 0..4000 {
                 let slot = scatter.next(grow_to.min(SLOTS));
                 let boxes = scatter.boxes(stride);
@@ -644,7 +677,23 @@ mod tests {
                         tree.remove(slot);
                         live.remove(&slot);
                     }
+                    (true, 1) => {
+                        // A small move, which stays in its leaf unless it is at the leaf's edge.
+                        let shift =
+                            Vec3::X * (f32::from(u8::try_from(scatter.next(3)).unwrap()) - 1.0);
+                        for [min, max] in &mut table[slot * stride..(slot + 1) * stride] {
+                            *min += shift * 0.25;
+                            *max += shift * 0.25;
+                        }
+                        if tree.update(slot, &table) {
+                            moved_in_place += 1;
+                        } else {
+                            tree.remove(slot);
+                            tree.insert(slot, &table);
+                        }
+                    }
                     (true, _) => {
+                        assert!(!tree.update(slot + SLOTS, &table), "a slot not in the tree");
                         tree.remove(slot);
                         table[slot * stride..(slot + 1) * stride].copy_from_slice(&boxes);
                         tree.insert(slot, &table);
@@ -655,6 +704,7 @@ mod tests {
                 }
             }
             assert_groups(&tree, &table, &live);
+            assert!(moved_in_place > 100, "{moved_in_place} moves in place");
             assert!(tree.is_degraded());
             let rebuilt = Tree::build(live.iter().copied().collect(), &table, stride);
             assert_groups(&rebuilt, &table, &live);

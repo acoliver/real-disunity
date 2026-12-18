@@ -69,7 +69,8 @@ fn move_some(instances: &mut Instances, count: usize, to: i64) -> (usize, usize)
     for (index, handle) in handles.into_iter().enumerate() {
         let (object, _) = instances.get(handle).unwrap();
         let moved = object.with_transform(SceneTransform {
-            position_millimeters: [to + 100 * i64::try_from(index).unwrap(), 2_000, 3_000],
+            // Each further placement goes as far again, so no two share a leaf's bounds.
+            position_millimeters: [to * (i64::try_from(index).unwrap() + 1), 2_000, 3_000],
             ..*object.transform()
         });
         instances.set_object(handle, moved).unwrap();
@@ -84,6 +85,9 @@ fn move_some(instances: &mut Instances, count: usize, to: i64) -> (usize, usize)
 }
 
 /// Moves the first live placement and returns how many slots its batch holds.
+/// A move this far, in millimetres, leaves every leaf of the test world.
+const FAR: i64 = 10_000_000;
+
 fn move_one(instances: &mut Instances, to: i64) -> usize {
     move_some(instances, 1, to).0
 }
@@ -135,7 +139,7 @@ fn one_moved_placement_refreshes_its_batch_slots_and_rejoins_the_tree_without_a_
 }
 
 #[test]
-fn moved_placements_leave_and_rejoin_the_tree_once_each() {
+fn placements_moved_out_of_their_leaves_leave_and_rejoin_the_tree_once_each() {
     let source = world(3_000, 20, 5);
     let mut instances = Instances::new(&source);
     let meshes = meshes_of(&source);
@@ -149,14 +153,10 @@ fn moved_placements_leave_and_rejoin_the_tree_once_each() {
     );
 
     let before = walked();
-    move_some(&mut instances, 5, 1_000);
+    // Ten kilometres away, outside every leaf of the test world.
+    move_some(&mut instances, 5, FAR);
     let edited = walked();
-    assert_eq!(
-        edited[3] - before[3],
-        5,
-        "each move takes its slot out of the tree"
-    );
-    assert_eq!(edited[2], before[2], "an edit puts no slot back");
+    assert_eq!(edited, before, "an edit leaves the tree as it is");
     select(
         (&instances, &meshes),
         &rows,
@@ -167,11 +167,10 @@ fn moved_placements_leave_and_rejoin_the_tree_once_each() {
     let after = walked();
     assert_eq!(after[0] - edited[0], 5, "the moved slots alone are walked");
     assert_eq!(
-        after[2] - edited[2],
-        5,
-        "each moved slot rejoins the tree once"
+        [after[2] - edited[2], after[3] - edited[3]],
+        [5, 5],
+        "each slot moved out of its leaf leaves the tree and rejoins it once"
     );
-    assert_eq!(after[3], edited[3], "a refresh takes no slot out");
     assert_eq!(after[1], edited[1], "no tree is built afresh");
 }
 
@@ -306,11 +305,13 @@ fn a_tree_is_built_afresh_once_its_moves_outnumber_half_its_slots() {
         1,
     );
     let (_, live) = move_some(&mut instances, 0, 0);
-    // A move counts twice, as the slot leaves the tree on the edit and as it rejoins on the
-    // refresh, which builds afresh once the changes before it exceed the slots built.
-    let moves = live.max(16).div_ceil(2) + 1;
+    // A move out of its leaf counts twice, as the slot leaves the tree and rejoins it, both in
+    // the refresh. A refresh builds afresh once the changes made before it exceed the slots
+    // built: after N moves 2 * (N - 1) changes precede the N-th refresh.
+    let moves = live.max(16) / 2 + 2;
     for frame in 1..=moves {
-        move_one(&mut instances, 1_000 * i64::try_from(frame).unwrap());
+        // Each move goes further than the last, so it leaves the leaf the previous one joined.
+        move_one(&mut instances, FAR * i64::try_from(frame).unwrap());
         let before = walked();
         select(
             (&instances, &meshes),

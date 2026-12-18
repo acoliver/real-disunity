@@ -40,7 +40,9 @@ fn walked(index: usize) {
 /// slots alone. The batch's relief scales and input shape depend only on its mesh and
 /// materials, so a change of either discards every entry. The tree groups the live slots by
 /// position and follows the slots whose boxes change and those added or removed, until its
-/// grouping has worn enough to build it afresh.
+/// grouping has worn enough to build it afresh. A written slot keeps its old boxes in the tree
+/// until the refresh, which updates them in place when they stay inside their leaf and
+/// otherwise moves the slot to the leaf its new box suits.
 #[derive(Debug, Default)]
 pub(crate) struct SlotBounds {
     /// Distinct relief scales by bit pattern; each slot stores one box per scale.
@@ -63,7 +65,6 @@ impl SlotBounds {
             *valid = false;
         }
         self.levels.forget(position);
-        self.tree.remove(position);
         self.stale = true;
         if position >= self.listed.len() {
             self.listed.resize(position + 1, false);
@@ -121,7 +122,7 @@ impl SlotBounds {
         for &position in &written {
             self.listed[position] = false;
         }
-        // The slots to group afresh, or those that changed and are not in the grouping.
+        // The slots to group afresh, or those whose boxes changed.
         let mut joining = Vec::new();
         if rebuild {
             for (position, placement) in slots.iter().enumerate() {
@@ -134,10 +135,13 @@ impl SlotBounds {
             // Ascending, as a walk of every slot would meet them.
             written.sort_unstable();
             for &position in &written {
-                if let Some(placement) = &slots[position]
-                    && self.fill_slot(position, placement, &mut fill)
-                {
-                    joining.push(position);
+                match &slots[position] {
+                    Some(placement) => {
+                        if self.fill_slot(position, placement, &mut fill) {
+                            joining.push(position);
+                        }
+                    }
+                    None => self.tree.remove(position),
                 }
             }
         }
@@ -150,7 +154,10 @@ impl SlotBounds {
             self.tree = Tree::build(joining, &self.boxes, reliefs.len());
         } else {
             for position in joining {
-                self.tree.insert(position, &self.boxes);
+                if !self.tree.update(position, &self.boxes) {
+                    self.tree.remove(position);
+                    self.tree.insert(position, &self.boxes);
+                }
             }
         }
         self.stale = false;

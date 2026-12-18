@@ -36,6 +36,8 @@ mod registry;
 #[cfg(test)]
 mod registry_tests;
 mod texture_hazards;
+#[cfg(test)]
+mod view_cache_tests;
 pub use declared_texture::DeclaredTexture;
 pub(crate) mod stock;
 #[cfg(debug_assertions)]

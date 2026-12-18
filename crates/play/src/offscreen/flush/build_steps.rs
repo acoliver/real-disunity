@@ -134,6 +134,10 @@ impl super::OffscreenHost {
         &mut self,
         pending: Box<PendingBuild>,
     ) -> Result<FrameBuild, Refusal> {
+        #[cfg(test)]
+        {
+            self.built_on = Some(std::thread::current().id());
+        }
         let PendingBuild {
             live_before,
             mut adapted,

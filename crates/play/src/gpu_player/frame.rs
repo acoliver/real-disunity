@@ -9,8 +9,8 @@ use worldrunner_render_program::unity::offscreen::{OffscreenOperations, PendingI
 
 use super::{GpuWorkReport, PlayerGpu};
 use crate::offscreen::{
-    Assets, AuthoredProducerRequest, BuiltOperations, FrameBuild, FrameWork, ProducerDiagnostic,
-    Settling, UiBatch, UiFrame,
+    AdaptStep, Assets, AuthoredProducerRequest, BuildJob, BuiltOperations, FrameBuild, FrameWork,
+    ProducerDiagnostic, Settling, UiBatch, UiFrame,
 };
 use crate::target_read::{Finished, finish, refuse};
 use crate::{PlayError, TargetRead};
@@ -74,6 +74,14 @@ impl Delivery {
 }
 
 impl PlayerGpu {
+    /// Builds an adapted frame on the build thread and waits for it. The host's lock must be free.
+    fn build_on_worker(&self, step: AdaptStep) -> Result<FrameBuild, Refusal> {
+        match step {
+            AdaptStep::Done(built) => Ok(*built),
+            AdaptStep::Build(pending) => self.builder.run(BuildJob::Pending(pending)),
+        }
+    }
+
     /// Takes the frame's snapshot and runs its offscreen work: records it, submits it and waits
     /// for it on the player's own. A frame with none returns at once and leaves the device alone.
     ///
@@ -192,12 +200,12 @@ impl PlayerGpu {
             ui,
             batch: UiBatch::Final(&prior_ui),
         };
-        let built = match capture {
+        let adapted = match capture {
             Capture::None => self
                 .host_checked()?
-                .frame(work, assets, settling, &reads)
-                .map_err(Refusal::from),
-            Capture::Terminal(request) => self.host_checked()?.frame_with_terminal(
+                .adapt_frame(work, assets, settling, &reads)
+                .map_err(|refusal| Refusal::from(refusal.error)),
+            Capture::Terminal(request) => self.host_checked()?.adapt_terminal_frame(
                 work,
                 assets,
                 settling,
@@ -205,6 +213,7 @@ impl PlayerGpu {
                 host_work_count,
             ),
         };
+        let built = adapted.and_then(|step| self.build_on_worker(step));
         if built.is_ok() {
             self.ui_atlas.set(ui.map(UiFrame::atlas_size));
         }

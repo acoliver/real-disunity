@@ -54,8 +54,7 @@ use super::{AuthoredProducerRequest, FrameWork};
 #[cfg(test)]
 mod budget_submission;
 mod build_steps;
-use build_steps::AdaptStep;
-#[cfg(test)]
+pub(crate) use build_steps::AdaptStep;
 pub(crate) use build_steps::PendingBuild;
 mod parts;
 mod screen_view;
@@ -236,6 +235,9 @@ pub struct OffscreenHost {
     /// The most draws a build plans before the flush submits them and plans the next (see
     /// [`set_draw_budget`](Self::set_draw_budget)).
     draw_budget: usize,
+    /// The thread the last frame was built on.
+    #[cfg(test)]
+    pub(crate) built_on: Option<std::thread::ThreadId>,
 }
 
 impl OffscreenHost {
@@ -306,6 +308,8 @@ impl OffscreenHost {
             screen_flushed: None,
             game_buffers: GpuBuffers::default(),
             draw_budget: DRAW_BUDGET,
+            #[cfg(test)]
+            built_on: None,
         }
     }
 
@@ -462,6 +466,7 @@ impl OffscreenHost {
     ///
     /// # Errors
     /// Fails with the error of the records that are left when they still do not build together.
+    #[cfg(test)]
     pub(crate) fn frame(
         &mut self,
         work: FrameWork<'_>,
@@ -473,18 +478,39 @@ impl OffscreenHost {
             .map_err(|refusal| refusal.error)
     }
 
-    pub(crate) fn frame_with_terminal(
+    /// Adapts the records of `snapshot` for the scene's next frame, up to the build the player's
+    /// build thread runs ([`BuildWorker`](super::build_worker::BuildWorker)).
+    ///
+    /// # Errors
+    /// Fails when the frame cannot be adapted.
+    pub(crate) fn adapt_frame(
+        &mut self,
+        work: FrameWork<'_>,
+        assets: &dyn Assets,
+        settling: Settling,
+        reads: &[crate::TargetRead],
+    ) -> Result<AdaptStep, Refusal> {
+        self.adapt_for_build(work, assets, settling, FrameGoal::Ordinary(reads))
+    }
+
+    /// Adapts a terminal frame, up to the build the player's build thread runs.
+    ///
+    /// # Errors
+    /// Fails when the frame cannot be adapted.
+    pub(crate) fn adapt_terminal_frame(
         &mut self,
         work: FrameWork<'_>,
         assets: &dyn Assets,
         settling: Settling,
         request: Option<&AuthoredProducerRequest>,
         host_work_count: usize,
-    ) -> Result<FrameBuild, Refusal> {
+    ) -> Result<AdaptStep, Refusal> {
         let goal = FrameGoal::Terminal(request.map(|request| (request, host_work_count)));
-        self.build_frame(work, assets, settling, goal)
+        self.adapt_for_build(work, assets, settling, goal)
     }
 
+    /// Adapts and builds a frame on the calling thread, for tests of the host alone.
+    #[cfg(test)]
     fn build_frame(
         &mut self,
         work: FrameWork<'_>,

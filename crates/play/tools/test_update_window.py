@@ -42,7 +42,8 @@ def cli_command(log):
 
 
 REPLAY_FIELDS = ("eligible", "disabled", "missing_none", "missing_ordinary", "missing_sync",
-                 "effects", "stamp_list", "stamp_globals", "stamp_state_names",
+                 "effects", "effects_imports", "effects_tracker", "effects_constants",
+                 "stamp_list", "stamp_globals", "stamp_state_names",
                  "stamp_record", "stamp_draws", "stamp_world")
 
 

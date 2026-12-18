@@ -134,13 +134,15 @@ Use `records_planned` plus `records_reused` for the total record count. Matching
 `replay_sync` identifies the current build: 0 for an ordinary frame, 1 for a synchronous segment. Check each group before summing:
 
 - `replay_eligible + replay_disabled = lists_replayed + lists_built`. Eligible lists attempted a lookup, including misses.
-- `lists_built` equals `replay_disabled` plus all `replay_missing_*`, `replay_stamp_*` and `replay_effects` counts.
+- `lists_built` equals `replay_disabled` plus all `replay_missing_*` and `replay_stamp_*` counts and `replay_effects`.
+- `replay_effects` equals `replay_effects_imports + replay_effects_tracker + replay_effects_constants`.
 
 `replay_missing_none`, `replay_missing_ordinary` and `replay_missing_sync` count absent entries by the last build that published retained lists in this arena.
 Consecutive ordinary builds with equal list counts look up lists in draw order. Other transitions use the record index.
 `list_runs` always reports current record positions, including when a list moved and replayed.
 A missing entry after a synchronous build alone cannot establish that the preceding frame had a reusable entry there.
 For a present entry, only the first differing stamp input counts. `replay_effects` counts matching stamps whose effects could not be applied.
+Its parts name the first check that refused them: `replay_effects_imports` when a texture or buffer import gave another allocation, `replay_effects_tracker` when an allocation the list touched was at other writes or versions, and `replay_effects_constants` when the list's constant blocks would not land where they did.
 `replay_repacked` counts replayed lists whose only changed input was the value of a global their constants read. They kept their operation and packed those constants again. They are part of `lists_replayed` and `replay_eligible`, and are not misses.
 
 For a windowed retained update, `prior_submission` follows the oldest incomplete frame ticket at tick entry.

@@ -27,7 +27,7 @@ COUNTERS = ("drains", "lists_replayed", "lists_built", "draws_replayed", "draws_
 BUILD_COUNTS = ("lists_replayed", "lists_built")
 REPLAY_FIELDS = tuple(f"replay_{name}" for name in (
     "eligible", "disabled", "missing_none", "missing_ordinary", "missing_sync", "effects",
-    "stamp_list", "stamp_globals", "stamp_state_names", "stamp_record", "stamp_draws",
+    "effects_imports", "effects_tracker", "effects_constants", "stamp_list", "stamp_globals", "stamp_state_names", "stamp_record", "stamp_draws",
     "stamp_world"))
 BUILD_FIELDS = BUILD_COUNTS + REPLAY_FIELDS
 BUILD_KEYS = BUILD_FIELDS + ("replay_sync",)

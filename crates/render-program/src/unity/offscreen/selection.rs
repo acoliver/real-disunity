@@ -1,7 +1,8 @@
 //! Retained selections contain only CPU descriptions and resource names/handles. Applying one
 //! still imports resources, checks their current state and builds new tracker views.
 
-use std::collections::{BTreeSet, HashMap};
+use rustc_hash::FxHashMap;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use crate::ids::{CameraId, MaterialId, MeshId, RendererId, ShaderId, TextureId};
@@ -150,7 +151,7 @@ pub(super) struct RetainedPlanning {
 #[derive(Default)]
 struct RetainedRecord {
     key: Option<RecordKey>,
-    passes: HashMap<PassSelector, HashMap<DrawSource, DrawOccurrences>>,
+    passes: FxHashMap<PassSelector, FxHashMap<DrawSource, DrawOccurrences>>,
     views: Option<Arc<AttachmentViews>>,
 }
 
@@ -227,7 +228,7 @@ impl RetainedPlanning {
     pub(super) fn draw_slot(&mut self, spec: &DrawSpec<'_>) -> &mut RetainedDraw {
         let passes = &mut self.records[self.record].passes;
         if !passes.contains_key(spec.selector) {
-            passes.insert(spec.selector.clone(), HashMap::new());
+            passes.insert(spec.selector.clone(), FxHashMap::default());
         }
         passes
             .get_mut(spec.selector)

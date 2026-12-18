@@ -55,7 +55,8 @@ namespace Disunity.Native
         /// <summary>
         ///  Runs the registered callback, if any, so that all pending offscreen work has executed when
         ///  this returns. Without a callback nothing happens and the compute buffers keep the contents
-        ///  the CPU wrote.
+        ///  the CPU wrote. With no pending offscreen work there is nothing to execute, so the callback is
+        ///  not called: what a graphics take would clear stays for the frame's own take.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_gpu_flush", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_gpu_flush(ulong world);

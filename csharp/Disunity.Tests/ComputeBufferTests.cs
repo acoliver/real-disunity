@@ -111,9 +111,11 @@ internal static class ComputeBufferTests
         Expect.Equal(1, Executed.Count, "the executor took the one dispatch");
         Expect.That(BindingNames.Contains("_Output"), "the executor read the buffer binding of the dispatch");
         Get(buffer);
-        Expect.Equal(2, Flushes, "each GetData flushes");
+        Expect.Equal(1, Flushes, "a GetData with nothing pending does not call the host");
         Expect.Equal(1, Executed.Count, "work already taken does not run again");
         Reset(Behavior.Fail);
+        // A failed flush leaves the dispatch pending, so each GetData below asks the host again.
+        shader.Dispatch(0, 3, 2, 1);
         using (var log = new GraphicsTestSupport.LogRecorder())
         {
             Expect.Sequence(new[] { 6, 1, 1, 1 }, Get(buffer), "a failed flush does not fail GetData, which returns the CPU contents");

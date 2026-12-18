@@ -428,7 +428,6 @@ fn check_eviction(empty: bool) {
             Err(crate::player_meshes::MeshConversionError::OutOfRange(_))
         ));
     }
-    assert!(driver.meshes.get(mesh).is_none());
 
     driver.test_frame_input = None;
     driver

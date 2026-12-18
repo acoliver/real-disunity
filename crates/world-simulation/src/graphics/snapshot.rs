@@ -126,7 +126,9 @@ impl RendererView {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GraphicsSnapshot {
     pub shaders: SharedSection<BTreeMap<ShaderId, WorldShader>>,
-    pub materials: SharedSection<BTreeMap<MaterialId, WorldMaterial>>,
+    /// Each material the frame draws with. A material is shared with earlier takes until it
+    /// changes, so adding a frame's material versions copies no unchanged material.
+    pub materials: SharedSection<BTreeMap<MaterialId, Arc<WorldMaterial>>>,
     /// Every live render texture, and each one destroyed after a record of the frame named it,
     /// in every snapshot, including one with no work.
     pub render_textures: SharedSection<BTreeMap<RenderTextureId, WorldRenderTexture>>,
@@ -359,7 +361,9 @@ impl GraphicsSnapshot {
                     .make_mut()
                     .insert(material.shader, shader.clone());
             }
-            self.materials.make_mut().insert(id, material.clone());
+            self.materials
+                .make_mut()
+                .insert(id, Arc::new(material.clone()));
             added = true;
         }
         if added {

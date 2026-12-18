@@ -97,14 +97,14 @@ fn same_slot_blocks(
             .all(|((a_slot, a), (b_slot, b))| a_slot == b_slot && changed.layer(a, b))
 }
 
-/// Whether two list draws are equal but for the values of their layers, which `changed` notes.
-fn same_draw(a: &ListDraw, b: &ListDraw, changed: &mut Changed) -> bool {
+/// Whether two list draws draw the same renderer slot with the same material override, pass and
+/// instances. The values of their layers are compared by [`Changed::layer`].
+fn same_draw(a: &ListDraw, b: &ListDraw) -> bool {
     a.renderer == b.renderer
         && a.slot == b.slot
         && a.material == b.material
         && a.pass == b.pass
         && a.instances == b.instances
-        && changed.layer(&a.per_draw, &b.per_draw)
 }
 
 /// A drawn renderer's fields.
@@ -290,7 +290,7 @@ fn capture_draws(
     memo: &mut Interned,
     list: &super::frame::DrawList,
 ) -> Option<Vec<DrawStamp>> {
-    // Pass, instance and per-draw values are compared in same_list. The external
+    // Pass, instance and per-draw values are compared in list_mismatch. The external
     // dependencies below are identical for each use of this renderer, slot and override.
     let mut draws = Vec::new();
     let mut seen = FxHashSet::default();
@@ -392,10 +392,13 @@ impl ListStamp {
         let mut changed = Changed::default();
         // A Weak keeps the allocation identity unique. A copy-on-write edit detaches
         // it. Even on an identity hit, resources outside the list can have changed.
-        let unchanged = std::ptr::eq(self.source.as_ptr(), Arc::as_ptr(list))
-            || (self.same_list(list, memo, &mut changed) && self.reads_changes(&changed));
-        if !unchanged {
-            return Err(StampMismatch::List(ListMismatch::Shape));
+        if !std::ptr::eq(self.source.as_ptr(), Arc::as_ptr(list)) {
+            if let Some(why) = self.list_mismatch(list, memo, &mut changed) {
+                return Err(StampMismatch::List(why));
+            }
+            if !self.reads_changes(&changed) {
+                return Err(StampMismatch::List(ListMismatch::Values));
+            }
         }
         let change = if memo.agrees(&*self.globals, globals, same_globals) {
             ReadChange::Same
@@ -447,26 +450,39 @@ impl ListStamp {
         Ok(())
     }
 
-    fn same_list(
+    /// Why `list` is not the list held, or `None` when it is but for values that `changed` notes.
+    fn list_mismatch(
         &self,
         list: &super::frame::DrawList,
         memo: &mut Interned,
         changed: &mut Changed,
-    ) -> bool {
+    ) -> Option<ListMismatch> {
         let held = &self.list;
-        held.camera_ui == list.camera_ui
+        let same_shape = held.camera_ui == list.camera_ui
             && held.target == list.target
             && held.raster == list.raster
             && held.front_face == list.front_face
-            && held.draws.len() == list.draws.len()
-            && held
-                .draws
-                .iter()
-                .zip(&list.draws)
-                .all(|(a, b)| same_draw(a, b, changed))
+            && held.draws.len() == list.draws.len();
+        if !same_shape {
+            return Some(ListMismatch::Shape);
+        }
+        if !held
+            .draws
+            .iter()
+            .zip(&list.draws)
+            .all(|(a, b)| same_draw(a, b))
+        {
+            return Some(ListMismatch::Draws);
+        }
+        let same_values = held
+            .draws
+            .iter()
+            .zip(&list.draws)
+            .all(|(a, b)| changed.layer(&a.per_draw, &b.per_draw))
             && (Arc::ptr_eq(&held.values, &list.values)
                 || memo.agrees(&*held.values, &*list.values, PropertyLayer::same_bits)
-                || changed.layer(&held.values, &list.values))
+                || changed.layer(&held.values, &list.values));
+        (!same_values).then_some(ListMismatch::Values)
     }
 
     fn draws_match(

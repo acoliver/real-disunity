@@ -51,7 +51,7 @@ fn replay_fields(replay: ReplayMetrics, kind: BuildKind) -> impl std::fmt::Displ
             let Self(replay, kind) = self;
             write!(
                 out,
-                "replay_sync={} replay_eligible={} replay_disabled={} replay_missing_none={} replay_missing_ordinary={} replay_missing_sync={} replay_effects={} replay_effects_imports={} replay_effects_tracker={} replay_effects_constants={} replay_stamp_list={} replay_stamp_globals={} replay_stamp_state_names={} replay_stamp_record={} replay_stamp_draws={} replay_stamp_world={} replay_repacked={}",
+                "replay_sync={} replay_eligible={} replay_disabled={} replay_missing_none={} replay_missing_ordinary={} replay_missing_sync={} replay_effects={} replay_effects_imports={} replay_effects_tracker={} replay_effects_constants={} replay_stamp_list={} replay_stamp_list_shape={} replay_stamp_list_draws={} replay_stamp_list_values={} replay_stamp_globals={} replay_stamp_state_names={} replay_stamp_record={} replay_stamp_draws={} replay_stamp_world={} replay_repacked={}",
                 u8::from(*kind == BuildKind::Sync),
                 replay.eligible,
                 replay.disabled,
@@ -63,6 +63,9 @@ fn replay_fields(replay: ReplayMetrics, kind: BuildKind) -> impl std::fmt::Displ
                 replay.effects_tracker,
                 replay.effects_constants,
                 replay.stamp_list,
+                replay.stamp_list_shape,
+                replay.stamp_list_draws,
+                replay.stamp_list_values,
                 replay.stamp_globals,
                 replay.stamp_state_names,
                 replay.stamp_record,

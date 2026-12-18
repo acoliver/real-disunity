@@ -3,7 +3,9 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use super::super::frame::{CameraUiDraw, DrawList, DrawRaster, GlobalState, Instances, ListDraw, Renderer};
+use super::super::frame::{
+    CameraUiDraw, DrawList, DrawRaster, GlobalState, Instances, ListDraw, Renderer,
+};
 use super::super::list_stamp::{Env, Interned, ListMismatch, ListStamp, StampMismatch, Verdict};
 use super::super::{BuildKind, BuildMetrics, BuildOffer, ReplayMetrics};
 use super::{Attachment, Attachments, Clear, OffscreenFrame, Record, Rig, SCREEN, target};
@@ -415,7 +417,14 @@ fn replay_metrics_stamp_dependencies_are_exclusive_in_original_order() {
     Arc::make_mut(draws).raster.coverage_alpha = true;
     let initial = &*inputs.globals;
     let cases = [
-        (&stamp, 1, &draws_changed, &changed, &globals, Err(list_shape)),
+        (
+            &stamp,
+            1,
+            &draws_changed,
+            &changed,
+            &globals,
+            Err(list_shape),
+        ),
         (&stamp, 1, &draws_changed, same, &globals, Err(Globals)),
         (&stamp, 1, &draws_changed, same, initial, Err(StateNames)),
         (&stamp, 0, &draws_changed, same, initial, Err(RecordKey)),
@@ -503,7 +512,10 @@ fn tinted_frame(tint: f32) -> OffscreenFrame {
         unreachable!()
     };
     let list = Arc::make_mut(list);
-    list.draws[0].per_draw.values.set("_Tint", PropertyValue::Float(tint));
+    list.draws[0]
+        .per_draw
+        .values
+        .set("_Tint", PropertyValue::Float(tint));
     let mut values = PropertyLayer::default();
     values.values.set("_Fade", PropertyValue::Float(tint));
     list.values = Arc::new(values);
@@ -561,14 +573,20 @@ fn replay_metrics_list_miss_is_shape_when_the_list_or_its_draw_count_differs() {
         ("draw count", |list| {
             list.draws.pop();
         }),
-        ("camera ui", |list| list.camera_ui = Some(CameraUiDraw {
-            camera: (1, 2, 3),
-            canvas_layer: 0,
-            image: None,
-        })),
+        ("camera ui", |list| {
+            list.camera_ui = Some(CameraUiDraw {
+                camera: (1, 2, 3),
+                canvas_layer: 0,
+                image: None,
+            })
+        }),
     ];
     for (name, edit) in edits {
-        assert_eq!(list_verdict(&held, edit), list_miss(ListMismatch::Shape), "{name}");
+        assert_eq!(
+            list_verdict(&held, edit),
+            list_miss(ListMismatch::Shape),
+            "{name}"
+        );
     }
 }
 
@@ -577,14 +595,22 @@ fn replay_metrics_list_miss_is_draws_when_a_draw_differs_in_what_it_draws() {
     let mut held = tinted_frame(0.0);
     two_draws(&mut held);
     let edits: [(&str, fn(&mut DrawList)); 5] = [
-        ("instances", |list| list.draws[1].instances = Instances::Count(2)),
+        ("instances", |list| {
+            list.draws[1].instances = Instances::Count(2)
+        }),
         ("pass", |list| list.draws[1].pass = PassSelector::Index(3)),
         ("slot", |list| list.draws[0].slot = 1),
-        ("material", |list| list.draws[0].material = Some(MaterialId(4))),
+        ("material", |list| {
+            list.draws[0].material = Some(MaterialId(4))
+        }),
         ("order", |list| list.draws.swap(0, 1)),
     ];
     for (name, edit) in edits {
-        assert_eq!(list_verdict(&held, edit), list_miss(ListMismatch::Draws), "{name}");
+        assert_eq!(
+            list_verdict(&held, edit),
+            list_miss(ListMismatch::Draws),
+            "{name}"
+        );
     }
 }
 
@@ -593,7 +619,10 @@ fn replay_metrics_list_miss_is_values_when_only_values_other_than_constants_chan
     let held = tinted_frame(0.0);
     let edits: [(&str, fn(&mut DrawList)); 2] = [
         ("per-draw value", |list| {
-            list.draws[0].per_draw.values.set("_Tint", PropertyValue::Float(1.0));
+            list.draws[0]
+                .per_draw
+                .values
+                .set("_Tint", PropertyValue::Float(1.0));
         }),
         ("list value", |list| {
             let mut values = PropertyLayer::default();
@@ -602,6 +631,10 @@ fn replay_metrics_list_miss_is_values_when_only_values_other_than_constants_chan
         }),
     ];
     for (name, edit) in edits {
-        assert_eq!(list_verdict(&held, edit), list_miss(ListMismatch::Values), "{name}");
+        assert_eq!(
+            list_verdict(&held, edit),
+            list_miss(ListMismatch::Values),
+            "{name}"
+        );
     }
 }

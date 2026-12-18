@@ -4,6 +4,7 @@ use std::{
     cell::RefCell,
     marker::PhantomData,
     rc::Rc,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -20,6 +21,10 @@ struct Records {
     dropped: u64,
     covered: Duration,
     updates: Option<Updates>,
+    /// Where a worker thread's rows go instead of `rows`.
+    sink: Option<SharedSink>,
+    /// Merged rows for updates that have not started, released by `start_update`.
+    ahead: Vec<CpuSpan>,
 }
 
 struct Updates {
@@ -72,6 +77,8 @@ impl CpuProfile {
                 dropped: 0,
                 covered: Duration::ZERO,
                 updates: None,
+                sink: None,
+                ahead: Vec::new(),
             });
             Some(Self(PhantomData))
         })
@@ -177,6 +184,7 @@ impl CpuProfile {
                 updates.start = Some(now);
                 updates.previous = Some(now);
                 records.clear_rows();
+                records.ahead.clear();
             }
         });
     }
@@ -190,6 +198,7 @@ impl CpuProfile {
             {
                 records.frame = frame;
                 updates.gap = Some(previous.elapsed());
+                records.release_ahead(frame);
             }
         });
     }
@@ -240,6 +249,9 @@ impl CpuProfile {
         ACTIVE.with_borrow_mut(|active| {
             if let Some(records) = active {
                 records.frame = frame;
+                if let Some(sink) = &records.sink {
+                    locked(sink).frame = frame;
+                }
             }
         });
     }
@@ -282,13 +294,32 @@ impl CpuProfile {
     }
 }
 
-/// Collects spans recorded on another thread. Sendable so a worker can own it.
-pub struct WorkerSpans(());
+/// Rows a worker thread recorded, shared between its recorder and the collector's owner.
+struct Sink {
+    rows: Vec<CpuSpan>,
+    dropped: u64,
+    frame: u64,
+}
 
-/// Spans a worker recorded, ready to merge into the profile thread's update.
+const WORKER_LIMIT: usize = 4096;
+
+type SharedSink = Arc<Mutex<Sink>>;
+
+fn locked(sink: &SharedSink) -> MutexGuard<'_, Sink> {
+    sink.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Collects spans recorded on another thread. It is `Send` so the worker can own it, and
+/// `take` hands its rows to the profile thread for `CpuProfile::merge`.
+pub struct WorkerSpans(SharedSink);
+
+/// Spans a worker recorded, ready to merge into the profile thread's update. Each row keeps the
+/// frame it was recorded for; `frame` is the worker's frame when the batch was taken.
+#[derive(Debug)]
 pub struct SpanBatch {
     pub frame: u64,
     pub rows: Vec<CpuSpan>,
+    /// Rows the worker's own bound refused.
     pub dropped: u64,
 }
 
@@ -298,28 +329,62 @@ pub struct WorkerRecorder(PhantomData<Rc<()>>);
 impl CpuProfile {
     /// A collector a worker thread installs to record its spans.
     pub fn worker() -> WorkerSpans {
-        WorkerSpans(())
+        WorkerSpans(Arc::new(Mutex::new(Sink {
+            rows: Vec::new(),
+            dropped: 0,
+            frame: 0,
+        })))
     }
 
-    /// Add a worker's spans to the update their rows name.
+    /// Add a worker's spans to the update their rows name, counting them against this
+    /// recorder's row bound. Rows for an update that has not started wait for it; rows for an
+    /// update already emitted go out with the next line under their own frame.
     pub fn merge(batch: SpanBatch) {
-        drop(batch);
+        ACTIVE.with_borrow_mut(|active| {
+            if let Some(records) = active {
+                records.merge(batch);
+            }
+        });
     }
 }
 
 impl WorkerSpans {
-    /// Record this thread's spans into the collector.
+    /// Record this thread's spans into the collector. A thread that already records its own
+    /// profile cannot also host a worker.
     pub fn install(&self) -> Option<WorkerRecorder> {
-        Some(WorkerRecorder(PhantomData))
+        ACTIVE.with_borrow_mut(|active| {
+            if active.is_some() {
+                return None;
+            }
+            let frame = locked(&self.0).frame;
+            *active = Some(Records {
+                rows: Vec::new(),
+                limit: WORKER_LIMIT,
+                frame,
+                dropped: 0,
+                covered: Duration::ZERO,
+                updates: None,
+                sink: Some(Arc::clone(&self.0)),
+                ahead: Vec::new(),
+            });
+            Some(WorkerRecorder(PhantomData))
+        })
     }
 
-    /// Hand over the spans recorded so far.
+    /// Hand over the spans recorded so far, leaving the collector empty.
     pub fn take(&self) -> SpanBatch {
+        let mut sink = locked(&self.0);
         SpanBatch {
-            frame: 0,
-            rows: Vec::new(),
-            dropped: 0,
+            frame: sink.frame,
+            rows: std::mem::take(&mut sink.rows),
+            dropped: std::mem::take(&mut sink.dropped),
         }
+    }
+}
+
+impl Drop for WorkerRecorder {
+    fn drop(&mut self) {
+        drop(ACTIVE.with_borrow_mut(Option::take));
     }
 }
 
@@ -337,11 +402,42 @@ impl Records {
     }
 
     fn push(&mut self, row: CpuSpan) {
-        if self.rows.len() < self.limit {
+        if let Some(sink) = &self.sink {
+            let mut sink = locked(sink);
+            if sink.rows.len() < self.limit {
+                sink.rows.push(row);
+            } else {
+                sink.dropped = sink.dropped.saturating_add(1);
+            }
+        } else if self.has_room() {
             self.rows.push(row);
         } else {
             self.dropped = self.dropped.saturating_add(1);
         }
+    }
+
+    fn merge(&mut self, batch: SpanBatch) {
+        self.dropped = self.dropped.saturating_add(batch.dropped);
+        for row in batch.rows {
+            if self.updates.is_some() && row.frame > self.frame && self.has_room() {
+                self.ahead.push(row);
+            } else {
+                self.push(row);
+            }
+        }
+    }
+
+    fn has_room(&self) -> bool {
+        self.rows.len() + self.ahead.len() < self.limit
+    }
+
+    /// Move merged rows for updates up to `frame` into the update that just started.
+    fn release_ahead(&mut self, frame: u64) {
+        let (ready, later) = std::mem::take(&mut self.ahead)
+            .into_iter()
+            .partition(|row| row.frame <= frame);
+        self.ahead = later;
+        self.rows.extend(ready);
     }
 }
 

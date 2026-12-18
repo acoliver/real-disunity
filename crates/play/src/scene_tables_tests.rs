@@ -741,3 +741,6 @@ mod substitution;
 
 #[path = "scene_tables_tests/retained.rs"]
 mod retained;
+
+#[path = "scene_tables_tests/block_textures.rs"]
+mod block_textures;

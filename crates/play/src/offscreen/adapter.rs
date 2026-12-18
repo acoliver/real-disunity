@@ -18,13 +18,11 @@ use worldrunner_render_program::unity::offscreen::{
     BuildKind, BuildMetrics, BuildOffer, OffscreenError, OffscreenOperations, OffscreenState,
 };
 use worldrunner_world_simulation::graphics::{
-    ComputeBufferId, OffscreenWork, PropertyValue, RendererView, ShaderId as WorldShaderId,
-    TextureRef, WorldShader,
+    ComputeBufferId, ShaderId as WorldShaderId, WorldShader,
 };
 
 use self::list_plan::classify_play_draw_list;
 use super::assets::Assets;
-use super::bounds::Bounds;
 use super::defaults::DefaultTexture;
 use super::frame::FrameStorage;
 use super::frame::{
@@ -32,9 +30,8 @@ use super::frame::{
     ShaderInfo, adapt_retained,
 };
 use super::ids;
-use super::script::temporary_ids;
+use super::residency::{FrameAssets, Residency, Stored};
 use super::shaders::{ShaderLoader, ShaderSupply, load_world_shader};
-use super::stand_ins::StandInReason;
 use super::ui_snapshot::is_snapshot_copy;
 use super::{FrameWork, UiFrame};
 use worldrunner_world_simulation::graphics::GraphicsSnapshot;
@@ -46,6 +43,8 @@ mod offer_detail;
 mod reclaim;
 #[cfg(test)]
 mod reclaim_targets_test;
+#[cfg(test)]
+mod residency_tests;
 mod terminal;
 mod textures;
 
@@ -72,15 +71,8 @@ pub struct OffscreenAdapter {
     settings: Settings,
     shaders: BTreeMap<WorldShaderId, RegisteredShader>,
     materials: MaterialCache,
-    meshes: BTreeMap<u64, Stored>,
+    residency: Residency,
     generated_ids: meshes::GeneratedIds,
-    /// The box of each uploaded mesh's vertices.
-    bounds: BTreeMap<u64, Bounds>,
-    /// The index count of each sub-mesh of each uploaded mesh, by range number.
-    sub_meshes: BTreeMap<u64, Vec<u32>>,
-    textures: BTreeMap<u64, Stored>,
-    /// The stored textures that could not be uploaded, by why.
-    refused: BTreeMap<u64, StandInReason>,
     /// The default textures that were registered.
     defaults: BTreeSet<DefaultTexture>,
     /// The default textures to register: all of them, unless a test holds some back.
@@ -105,19 +97,6 @@ struct RegisteredShader {
     revision: u64,
 }
 
-/// A stored mesh or texture the adapter has read: the generation, the generation of the sampler
-/// it was uploaded with (0 for a mesh), and whether it can be drawn.
-#[derive(Clone, Copy)]
-struct Stored {
-    generation: u64,
-    sampler_generation: u64,
-    usable: bool,
-    /// Whether it was read and has nothing to draw, which is not a failure (a mesh only).
-    empty: bool,
-    /// The epoch of the last snapshot that named it.
-    last_named: u64,
-}
-
 impl OffscreenAdapter {
     /// An adapter that loads shaders from the player's `data_directory`.
     #[must_use]
@@ -134,12 +113,8 @@ impl OffscreenAdapter {
             settings,
             shaders: BTreeMap::new(),
             materials: MaterialCache::default(),
-            meshes: BTreeMap::new(),
+            residency: Residency::default(),
             generated_ids: meshes::GeneratedIds::default(),
-            bounds: BTreeMap::new(),
-            sub_meshes: BTreeMap::new(),
-            textures: BTreeMap::new(),
-            refused: BTreeMap::new(),
             defaults: BTreeSet::new(),
             wanted_defaults: DefaultTexture::ALL.into_iter().collect(),
             blit_mesh: false,
@@ -186,7 +161,11 @@ impl OffscreenAdapter {
 
     #[cfg(test)]
     pub(super) fn mesh_metadata_counts(&self) -> (usize, usize, usize) {
-        (self.meshes.len(), self.bounds.len(), self.sub_meshes.len())
+        (
+            self.residency.meshes.len(),
+            self.residency.bounds.len(),
+            self.residency.sub_meshes.len(),
+        )
     }
 
     #[cfg(test)]
@@ -228,30 +207,10 @@ impl OffscreenAdapter {
     ) -> Adapted {
         let _phase = crate::update_timing::Profile::span("adapter_mapping");
         let _span = worldrunner_scene_viewer::cpu_profile::CpuProfile::span("adapt");
-        let snapshot = work.snapshot;
         self.epoch += 1;
         let mut notes = Report::default();
-        let mut available = Available::default();
-        let prior_textures = self.retain_targets(&work, gpu);
-        self.register_shaders(snapshot, gpu.state, &mut available, &mut notes);
-        let mut meshes = self.named_meshes(snapshot, &mut available, &mut notes);
-        meshes
-            .ids
-            .extend(work.ui.into_iter().flat_map(UiFrame::meshes));
-        let mut wanted = stored_textures(&work);
-        wanted.extend(
-            prior_textures
-                .into_iter()
-                .filter_map(ids::stored_texture_of),
-        );
-        // What the snapshot names is stamped before anything is uploaded, so that making room for
-        // one upload never gives back another the snapshot is about to use.
-        self.stamp(&meshes.ids, &wanted);
-        self.register_meshes(meshes, assets, gpu, &mut notes, inputs.settling);
-        self.generated_ids.retain_uploaded(&self.meshes);
-        self.register_defaults(gpu.state, gpu.runtime, &mut notes);
-        self.register_textures(&wanted, assets, gpu, &mut notes, inputs.settling);
-        self.available_assets(&mut available, &wanted);
+        let (mut available, wanted) =
+            self.register_frame_assets(&work, assets, gpu, &mut notes, inputs.settling);
         available.default_textures = self.defaults.clone();
         available.test_variants = inputs.probe && !self.variants_made;
         available.buffers.clone_from(inputs.buffers);
@@ -266,7 +225,7 @@ impl OffscreenAdapter {
         }
         let mut adapted = adapt_retained(
             work,
-            &available,
+            FrameAssets::resident(&available, &self.residency, &wanted),
             &self.settings,
             (inputs.probe, inputs.producer),
             &mut self.frame_storage,
@@ -295,14 +254,61 @@ impl OffscreenAdapter {
         adapted
     }
 
+    fn register_frame_assets(
+        &mut self,
+        work: &FrameWork<'_>,
+        assets: &dyn Assets,
+        gpu: &mut Gpu<'_>,
+        notes: &mut Report,
+        settling: Settling,
+    ) -> (Available, BTreeSet<u64>) {
+        let snapshot = work.snapshot;
+        let mut available = Available::default();
+        let texture_references = reclaim::texture_references(work);
+        let prior_textures = self.retain_targets(
+            work,
+            gpu,
+            texture_references.targets,
+            &texture_references.temporaries,
+        );
+        self.register_shaders(snapshot, gpu.state, &mut available, notes);
+        let mut meshes = self.named_meshes(
+            snapshot,
+            &texture_references.draw_meshes,
+            &mut available,
+            notes,
+        );
+        meshes
+            .ids
+            .extend(work.ui.into_iter().flat_map(UiFrame::meshes));
+        let mut wanted = texture_references.stored;
+        wanted.extend(
+            prior_textures
+                .into_iter()
+                .filter_map(ids::stored_texture_of),
+        );
+        // What the snapshot names is stamped before anything is uploaded, so that making room for
+        // one upload never gives back another the snapshot is about to use.
+        self.stamp(&meshes.ids, &wanted);
+        self.register_meshes(meshes, assets, gpu, notes, settling);
+        self.register_defaults(gpu.state, gpu.runtime, notes);
+        self.register_textures(&wanted, assets, gpu, notes, settling);
+        (available, wanted)
+    }
+
     pub(super) fn recycle_frame(&mut self, adapted: Adapted) -> Report {
         self.frame_storage
             .recycle(adapted.frame, adapted.placements);
         adapted.report
     }
 
-    fn retain_targets(&mut self, work: &FrameWork<'_>, gpu: &mut Gpu<'_>) -> BTreeSet<TextureId> {
-        let snapshot = work.snapshot;
+    fn retain_targets(
+        &mut self,
+        work: &FrameWork<'_>,
+        gpu: &mut Gpu<'_>,
+        named_targets: BTreeSet<TextureId>,
+        temporaries: &BTreeSet<TextureId>,
+    ) -> BTreeSet<TextureId> {
         // A render texture the script destroyed has nothing left to draw; its storage goes back
         // to the budget before this snapshot's textures are made.
         let mut live_targets: BTreeSet<_> = work
@@ -310,7 +316,6 @@ impl OffscreenAdapter {
             .ids()
             .map(ids::render_texture)
             .collect();
-        let temporaries = temporary_ids(&snapshot.work);
         live_targets.extend(temporaries.iter().copied());
         let prior_textures: BTreeSet<_> = work
             .batch
@@ -330,50 +335,15 @@ impl OffscreenAdapter {
         live_targets.extend(screen.iter().copied());
         gpu.state.retain_render_textures(gpu.runtime, &live_targets);
         self.stamp_targets(
-            reclaim::named_targets(work)
+            named_targets
                 .into_iter()
-                .chain(temporaries)
+                .chain(temporaries.iter().copied())
                 .chain(screen)
                 .chain(frozen)
                 .chain(work.ui.map(|_| ids::render_texture(super::atlas_id()))),
             &live_targets,
         );
         prior_textures
-    }
-
-    fn available_assets(&self, available: &mut Available, wanted: &BTreeSet<u64>) {
-        available.meshes = usable(&self.meshes);
-        available.bounds = self
-            .bounds
-            .iter()
-            .filter(|(identity, _)| available.meshes.contains(identity))
-            .map(|(identity, bounds)| (*identity, *bounds))
-            .collect();
-        available.sub_meshes = self
-            .sub_meshes
-            .iter()
-            .filter(|(identity, _)| available.meshes.contains(identity))
-            .map(|(identity, counts)| (*identity, counts.clone()))
-            .collect();
-        available.empty_meshes = self
-            .meshes
-            .iter()
-            .filter(|(_, held)| held.empty)
-            .map(|(identity, _)| *identity)
-            .collect();
-        available.textures = usable(&self.textures);
-        available
-            .texture_revisions
-            .extend(wanted.iter().filter_map(|id| {
-                let texture = self.textures.get(id)?;
-                Some((*id, (texture.generation, texture.sampler_generation)))
-            }));
-        available.refused_textures = self
-            .refused
-            .iter()
-            .filter(|(identity, _)| wanted.contains(identity))
-            .map(|(identity, reason)| (*identity, *reason))
-            .collect();
     }
 
     fn register_shaders(
@@ -454,67 +424,6 @@ impl OffscreenAdapter {
             }
         }
     }
-}
-
-fn usable(stored: &BTreeMap<u64, Stored>) -> BTreeSet<u64> {
-    stored
-        .iter()
-        .filter(|(_, held)| held.usable)
-        .map(|(identity, _)| *identity)
-        .collect()
-}
-
-/// The identities of the stored textures the snapshot's properties and records name.
-fn stored_textures(FrameWork { snapshot, ui, .. }: &FrameWork<'_>) -> BTreeSet<u64> {
-    let mut found = BTreeSet::new();
-    let mut note = |texture: &TextureRef| {
-        if let TextureRef::Asset(identity) = texture {
-            found.insert(*identity);
-        }
-    };
-    let properties = snapshot
-        .materials
-        .values()
-        .map(|material| &material.properties)
-        .chain(snapshot.renderers.iter().flat_map(RendererView::blocks))
-        .chain(snapshot.global.iter().map(|global| &global.properties));
-    for properties in properties {
-        for (_, slot) in &properties.textures {
-            note(&slot.texture);
-        }
-    }
-    // The cube the scene's reflection reads, which a draw binds as `unity_SpecCube0`.
-    if let Some(reflection) = &snapshot.environment.reflection {
-        note(reflection.source());
-    }
-    for work in snapshot
-        .work
-        .iter()
-        .chain(ui.iter().flat_map(|frame| frame.work()))
-    {
-        match work {
-            OffscreenWork::Blit { source, .. }
-            | OffscreenWork::CopyTexture { source, .. }
-            | OffscreenWork::CopyTextureRegion { source, .. } => {
-                note(source);
-            }
-            OffscreenWork::Dispatch { bindings, .. } => {
-                for (_, slot) in &bindings.properties.textures {
-                    note(&slot.texture);
-                }
-            }
-            OffscreenWork::DrawMesh {
-                block: Some(block), ..
-            } => {
-                for (_, slot) in &block.textures {
-                    note(&slot.texture);
-                }
-            }
-            OffscreenWork::SetGlobal(PropertyValue::Texture(_, slot)) => note(&slot.texture),
-            _ => {}
-        }
-    }
-    found
 }
 
 /// The mesh a blit draws: a quad over clip space as two triangles with no indices. Its texture

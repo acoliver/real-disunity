@@ -123,7 +123,7 @@ fn stock_material() -> SceneMaterial {
     textured_material(|_| {})
 }
 
-fn push_u8(bytes: &mut Vec<u8>, value: u8) {
+pub(crate) fn push_u8(bytes: &mut Vec<u8>, value: u8) {
     bytes.push(value);
 }
 
@@ -131,21 +131,21 @@ fn push_u16(bytes: &mut Vec<u8>, value: u16) {
     bytes.extend_from_slice(&value.to_le_bytes());
 }
 
-fn push_u32(bytes: &mut Vec<u8>, value: u32) {
+pub(crate) fn push_u32(bytes: &mut Vec<u8>, value: u32) {
     bytes.extend_from_slice(&value.to_le_bytes());
 }
 
-fn push_u64(bytes: &mut Vec<u8>, value: u64) {
+pub(crate) fn push_u64(bytes: &mut Vec<u8>, value: u64) {
     bytes.extend_from_slice(&value.to_le_bytes());
 }
 
 /// Appends an `f32` as its IEEE 754 bit pattern, little-endian.
-fn push_f32(bytes: &mut Vec<u8>, value: f32) {
+pub(crate) fn push_f32(bytes: &mut Vec<u8>, value: f32) {
     bytes.extend_from_slice(&value.to_bits().to_le_bytes());
 }
 
 /// Appends a boolean as one byte.
-fn push_bool(bytes: &mut Vec<u8>, value: bool) {
+pub(crate) fn push_bool(bytes: &mut Vec<u8>, value: bool) {
     bytes.push(u8::from(value));
 }
 
@@ -272,7 +272,7 @@ fn push_mipmap_filter_mode(bytes: &mut Vec<u8>, filter: wgpu::MipmapFilterMode) 
 
 /// The explicit byte for a `wgpu::CompareFunction` variant. The match is exhaustive over
 /// every variant of the pinned wgpu-types version, so a new variant fails to compile.
-fn push_compare_function(bytes: &mut Vec<u8>, compare: wgpu::CompareFunction) {
+pub(crate) fn push_compare_function(bytes: &mut Vec<u8>, compare: wgpu::CompareFunction) {
     let byte = match compare {
         wgpu::CompareFunction::Never => 0,
         wgpu::CompareFunction::Less => 1,
@@ -342,7 +342,7 @@ fn push_pipeline_key(bytes: &mut Vec<u8>, key: PipelineKey) {
 }
 
 /// A collection length as a fixed-width integer.
-fn count(len: usize) -> u64 {
+pub(crate) fn count(len: usize) -> u64 {
     u64::try_from(len).expect("a test artefact has fewer than 2^64 parts")
 }
 
@@ -748,7 +748,127 @@ fn artefacts() -> Vec<(String, Vec<u8>)> {
     push_binding_set_artefacts(&mut artefacts);
 
     crate::stock_digest_context_artefacts::push_context_artefacts(&mut artefacts);
+    push_key_table_artefact(&mut artefacts);
+    push_program_key_artefact(&mut artefacts);
+    push_celestial_artefacts(&mut artefacts);
     artefacts
+}
+
+// 7. Every stock pipeline key and the celestial sources.
+
+/// Appends a length-prefixed UTF-8 string.
+fn push_text(bytes: &mut Vec<u8>, text: &str) {
+    push_u64(bytes, count(text.len()));
+    bytes.extend_from_slice(text.as_bytes());
+}
+
+/// Every key of `PipelineKey::ALL` in its stable order: the key, its feature set, its fragment
+/// entry point and its fragment override constants at one and four samples, as names with
+/// `f64::to_bits`.
+fn push_key_table_artefact(artefacts: &mut Vec<(String, Vec<u8>)>) {
+    let mut bytes = Vec::new();
+    push_u64(&mut bytes, count(PipelineKey::ALL.len()));
+    for key in PipelineKey::ALL {
+        push_pipeline_key(&mut bytes, key);
+        let names: Vec<String> = key
+            .features()
+            .into_iter()
+            .map(|feature| feature.as_str().to_owned())
+            .collect();
+        push_u64(&mut bytes, count(names.len()));
+        for name in &names {
+            push_text(&mut bytes, name);
+        }
+        push_text(&mut bytes, key.fragment_entry());
+        for samples in [1, 4] {
+            for (name, value) in key.fragment_constants(samples) {
+                push_text(&mut bytes, name);
+                push_u64(&mut bytes, value.to_bits());
+            }
+        }
+    }
+    artefacts.push(("pipeline_keys".to_owned(), bytes));
+}
+
+/// The program cache's key classes. A context caches one vertex stage per `GeometryLayout` and
+/// one program per `(GeometryLayout, key.features())`, with caster contexts remapping the key
+/// through `caster_key` first (`object/program.rs:495-507,531-548`). For each layout, caster or
+/// not, and each key of `PipelineKey::ALL`, the artefact records the index of the program the
+/// key shares, numbered by first occurrence, so a change that merges or splits stock programs
+/// changes it.
+fn push_program_key_artefact(artefacts: &mut Vec<(String, Vec<u8>)>) {
+    use crate::object::program::caster_key;
+    let mut bytes = Vec::new();
+    for geometry in [GeometryLayout::Static, GeometryLayout::Skinned] {
+        // The vertex cache key: one vertex stage per layout.
+        push_u8(
+            &mut bytes,
+            match geometry {
+                GeometryLayout::Static => 0,
+                GeometryLayout::Skinned => 1,
+            },
+        );
+        for caster in [false, true] {
+            let mut programs = Vec::new();
+            for key in PipelineKey::ALL {
+                let key = if caster { caster_key(key) } else { key };
+                let features = key.features();
+                let class = programs
+                    .iter()
+                    .position(|known| *known == features)
+                    .unwrap_or_else(|| {
+                        programs.push(features);
+                        programs.len() - 1
+                    });
+                push_u64(&mut bytes, count(class));
+            }
+            push_u64(&mut bytes, count(programs.len()));
+        }
+    }
+    artefacts.push(("program_key_classes".to_owned(), bytes));
+}
+
+/// The celestial body source for every composition, with and without the anchored vertex, at
+/// neutral and at a fixture lighting. Celestial contexts sit outside the object context
+/// enumeration.
+fn push_celestial_artefacts(artefacts: &mut Vec<(String, Vec<u8>)>) {
+    use crate::sky::lighting::Composition;
+    use worldrunner_render_plan::SceneCelestialLighting;
+    let lightings = [
+        ("neutral", SceneCelestialLighting::NEUTRAL),
+        (
+            "fixture",
+            SceneCelestialLighting::new(500_000, 2_000_000, 3_000_000)
+                .expect("the fixture lighting is in range"),
+        ),
+    ];
+    for physical in [false, true] {
+        for separate in [false, true] {
+            for object_exposure in [false, true] {
+                let composition = Composition {
+                    physical,
+                    separate,
+                    object_exposure,
+                };
+                for anchored in [false, true] {
+                    for (lighting_name, lighting) in lightings {
+                        let source =
+                            crate::renderer::celestial_source(composition, lighting, anchored);
+                        artefacts.push((
+                            format!(
+                                "celestial_physical{}_separate{}_exposure{}_anchored{}_{lighting_name}",
+                                u8::from(physical),
+                                u8::from(separate),
+                                u8::from(object_exposure),
+                                u8::from(anchored),
+                            ),
+                            source.into_bytes(),
+                        ));
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -760,7 +880,7 @@ fn hex(bytes: &[u8]) -> String {
     text
 }
 
-fn digest(bytes: &[u8]) -> String {
+pub(crate) fn digest(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 

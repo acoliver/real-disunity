@@ -10,11 +10,12 @@ use super::*;
 use crate::compositor::terms::{CaptureTerm, pipelines_for};
 use crate::object::program::Context;
 use crate::renderer::depth::DepthMode;
-use crate::stock_digest_context_artefacts::{configuration_key, entry_key};
+use crate::stock_digest_context_artefacts::{configuration_key, depth_key, entry_key};
 use crate::stock_digest_contexts::{
     Construction, DeviceRow, Frame, PRODUCER_NORMAL_BIAS, TodayContext, buildable,
     configuration_set, contexts_of, text_inputs,
 };
+use crate::stock_digest_tests::digest;
 use worldrunner_render_plan::{
     SceneBlendKind, SceneDepthAdoption, SceneDepthFitting, SceneDepthMinimumSpan, SceneDepthSplits,
     SceneSsaoReceiver, SceneSsr,
@@ -295,6 +296,8 @@ struct Report {
     contexts: usize,
     skipped: std::collections::BTreeMap<String, usize>,
     mismatches: Vec<String>,
+    /// Per context name and depth mode, the distinct digests of its pipeline state tables.
+    states: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
 }
 
 impl Report {
@@ -395,6 +398,8 @@ fn live_admitted(device: &wgpu::Device, built: &mut Built, frame: Frame) -> bool
 /// The rows of one construction at one limit, compared against the live renderer.
 fn compare_group(context: &GpuContext, built: &mut Built, rows: &[Row], report: &mut Report) {
     let device = context.device();
+    // Pipeline state tables, memoised per context: lazy siblings are cached on their parent.
+    let mut states = std::collections::HashMap::new();
     for &(construction, ref row, receiver, frame) in rows {
         let key = configuration_key(construction, row, receiver, frame);
         if row.backend == wgpu::Backend::Gl {
@@ -406,9 +411,9 @@ fn compare_group(context: &GpuContext, built: &mut Built, rows: &[Row], report: 
             continue;
         }
         let live = live_admitted(device, built, frame);
-        let digest = buildable(construction, row, frame).is_ok();
-        if live != digest {
-            report.mismatch(&key, &format!("admission digest {digest} live {live}"));
+        let enumerated = buildable(construction, row, frame).is_ok();
+        if live != enumerated {
+            report.mismatch(&key, &format!("admission digest {enumerated} live {live}"));
             continue;
         }
         if !live {
@@ -424,6 +429,18 @@ fn compare_group(context: &GpuContext, built: &mut Built, rows: &[Row], report: 
         };
         let stored = read_live(device, built, frame, receiver);
         report.compare(&key, &expected, &stored);
+        for context in &stored {
+            let table = states.entry(context.context.id()).or_insert_with(|| {
+                digest(&crate::stock_digest_state::pipeline_state_bytes(
+                    &context.context,
+                ))
+            });
+            report
+                .states
+                .entry(format!("{} depth={}", context.name, depth_key(frame.depth)))
+                .or_default()
+                .insert(table.clone());
+        }
     }
 }
 
@@ -510,4 +527,47 @@ fn required_gpu_stock_contexts_store_the_enumerated_sources() {
     eprintln!("{report}");
     assert!(report.mismatches.is_empty(), "{report}");
     assert!(report.compared > 0, "no row was compared:\n{report}");
+    check_pipeline_states(&report);
+}
+
+/// Pipeline state is pinned on the adapter's rows only: the state tables are read from live
+/// contexts, so they live in their own expectation file, rewritten with the stock digest's
+/// `RENDER_SCENE_UPDATE_DIGEST=1`.
+fn check_pipeline_states(report: &Report) {
+    let lines: Vec<String> = report
+        .states
+        .iter()
+        .map(|(context, tables)| {
+            let tables: Vec<&str> = tables.iter().map(String::as_str).collect();
+            format!("{context} {}", tables.join(" "))
+        })
+        .collect();
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("src")
+        .join("stock_pipeline_state.expected");
+    if std::env::var("RENDER_SCENE_UPDATE_DIGEST").is_ok() {
+        std::fs::write(&path, lines.join("\n") + "\n")
+            .expect("the pipeline state expectation file is writable");
+        return;
+    }
+    let recorded = std::fs::read_to_string(&path)
+        .expect("run with RENDER_SCENE_UPDATE_DIGEST=1 to record the pipeline state file");
+    let recorded: Vec<&str> = recorded.lines().filter(|line| !line.is_empty()).collect();
+    let differing: Vec<String> = lines
+        .iter()
+        .map(String::as_str)
+        .filter(|line| !recorded.contains(line))
+        .chain(
+            recorded
+                .iter()
+                .copied()
+                .filter(|line| !lines.iter().any(|own| own == line)),
+        )
+        .map(|line| line.split(' ').take(2).collect::<Vec<_>>().join(" "))
+        .collect();
+    assert!(
+        differing.is_empty(),
+        "stock pipeline state differs for: {}",
+        differing.join(", ")
+    );
 }

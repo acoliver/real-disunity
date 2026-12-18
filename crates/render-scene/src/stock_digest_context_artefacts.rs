@@ -179,7 +179,7 @@ pub(crate) fn configuration_key(
     )
 }
 
-fn depth_key(depth: crate::renderer::depth::DepthMode) -> &'static str {
+pub(crate) fn depth_key(depth: crate::renderer::depth::DepthMode) -> &'static str {
     match depth {
         crate::renderer::depth::DepthMode::Independent => "independent",
         crate::renderer::depth::DepthMode::Shared => "shared",

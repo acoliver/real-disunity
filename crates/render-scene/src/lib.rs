@@ -73,4 +73,6 @@ mod stock_digest_context_artefacts;
 #[cfg(test)]
 mod stock_digest_contexts;
 #[cfg(test)]
+mod stock_digest_state;
+#[cfg(test)]
 mod stock_digest_tests;

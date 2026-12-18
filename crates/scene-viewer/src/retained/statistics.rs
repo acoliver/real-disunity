@@ -37,7 +37,7 @@ pub struct RetainedFrameStatistics {
 impl super::RetainedHost {
     /// A single replaceable snapshot, initially absent. Reading does not consume it.
     pub fn statistics(&self) -> Option<&RetainedFrameStatistics> {
-        self.statistics.as_ref()
+        self.render.statistics.as_ref()
     }
 }
 impl super::RetainedEventHost<'_> {

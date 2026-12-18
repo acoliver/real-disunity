@@ -53,18 +53,8 @@ impl RetainedHost {
             work: super::work::WorkServices::default(),
             timers: super::timers::Timers::default(),
             audio: super::AudioService::default(),
-            statistics: None,
-            gpu_timing: super::timing::GpuTimings::new(options.gpu_timing),
-            light_diagnostics: super::light_diagnostics::LightDiagnosticsState::default(),
+            render: super::RenderHost::new(capture_pool, options.gpu_timing),
             captures: capture::Captures::default(),
-            first_drawable_generation: None,
-            first_drawable_events: std::collections::VecDeque::new(),
-            capture_pool,
-            offscreen: super::offscreen_slot::OffscreenSlot::default(),
-            game_screen: None,
-            world_procedural: None,
-            ui_layers: None,
-            ui_targets: Vec::new(),
             readiness: initial_readiness(scene.as_ref(), &options),
             initial_scene: scene.clone(),
             scene,
@@ -124,9 +114,9 @@ impl RetainedHost {
                 self.initial_scene = Some(bundle.scene);
                 let candidate = candidate?;
                 self.options = candidate.options;
-                self.capture_pool = candidate.capture_pool;
+                self.render.capture_pool = candidate.capture_pool;
                 self.captures
-                    .resolve_frame(&self.options, self.capture_pool)?;
+                    .resolve_frame(&self.options, self.render.capture_pool)?;
             }
             return Ok(());
         }
@@ -139,7 +129,7 @@ impl RetainedHost {
         let scene = candidate.scene_override.unwrap_or(bundle.scene);
         self.readiness = initial_readiness(Some(&scene), &candidate.options);
         self.options = candidate.options;
-        self.capture_pool = candidate.capture_pool;
+        self.render.capture_pool = candidate.capture_pool;
         self.validate_initial_captures()?;
         self.size = context.surface_extent;
         self.input_state.surface_extent = Some(context.surface_extent);

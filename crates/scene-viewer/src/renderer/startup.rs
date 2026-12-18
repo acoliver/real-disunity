@@ -67,7 +67,7 @@ pub(super) fn resolve<'a>(
     }
     let mut startup = Startup::from(&host.options);
     startup.recipes = true;
-    startup.capture_pool = host.capture_pool;
+    startup.capture_pool = host.render.capture_pool;
     Ok(Resolved {
         scene: Cow::Borrowed(host.initial_scene()),
         shadows: host.options.shadows,

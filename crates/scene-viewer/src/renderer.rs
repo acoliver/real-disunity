@@ -261,7 +261,7 @@ impl Renderer {
         dispatch: HostDispatch<'_>,
     ) -> Result<Option<FrameOutput>, ViewerError> {
         use execution::SurfaceOutput;
-        if host.offscreen.is_some() && !self.admit_retained_offscreen(host)? {
+        if host.render.offscreen.is_some() && !self.admit_retained_offscreen(host)? {
             return Ok(None);
         }
         let output = if host.keep_drawing_while_occluded && host.occluded {
@@ -276,7 +276,7 @@ impl Renderer {
         let Some(admitted) = admitted else {
             return Ok(None);
         };
-        if host.offscreen.is_none() {
+        if host.render.offscreen.is_none() {
             self.publish_retained(host)?;
         }
         self.apply_retained_shadow_policy(host)?;
@@ -308,13 +308,18 @@ impl Renderer {
                 &self.context,
                 &mut self.resident,
                 &mut self.presentation,
-                &host.ui_targets,
+                &host.render.ui_targets,
                 host.readiness.overlay.as_ref(),
             )?;
         }
-        self.game_screen
-            .offer(host.as_deref().and_then(|host| host.game_screen.as_ref()));
-        self.bind_ui_layers(host.as_deref().and_then(|host| host.ui_layers.as_ref()))?;
+        self.game_screen.offer(
+            host.as_deref()
+                .and_then(|host| host.render.game_screen.as_ref()),
+        );
+        self.bind_ui_layers(
+            host.as_deref()
+                .and_then(|host| host.render.ui_layers.as_ref()),
+        )?;
         let capture::HostCapture {
             request: mut retained_capture,
             misses,
@@ -350,10 +355,10 @@ impl Renderer {
             .and_then(|host| self.prepare_first_drawable(host, frame.is_some(), shape));
         let (offscreen, settlement) = host
             .as_deref_mut()
-            .map_or((None, None), |host| host.offscreen.take());
+            .map_or((None, None), |host| host.render.offscreen.take());
         self.light_capture.arm(
             host.as_deref()
-                .is_some_and(|host| host.light_diagnostics.has_request()),
+                .is_some_and(|host| host.render.light_diagnostics.has_request()),
             self.streaming.captures.next_frame(),
         );
         let prepared = self.encode_prepared(
@@ -372,7 +377,7 @@ impl Renderer {
         if self.light_capture.take_spent(prepared.is_ok())
             && let Some(host) = host.as_deref_mut()
         {
-            host.light_diagnostics.consume();
+            host.render.light_diagnostics.consume();
         }
         let native_drawable = frame.as_ref().is_some_and(|frame| frame.surface.is_some())
             || drawable
@@ -502,7 +507,7 @@ impl Renderer {
         self.presentation
             .scheduler
             .encoding()
-            .set_world_procedural_frame(host.and_then(|host| host.world_procedural.clone()));
+            .set_world_procedural_frame(host.and_then(|host| host.render.world_procedural.clone()));
         if let Some(host) = host {
             self.prepare_camera_history(host);
         }

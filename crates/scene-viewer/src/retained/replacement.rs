@@ -95,14 +95,14 @@ impl RetainedHost {
         self.options.frame_profile = frame.frame_profile;
         self.options.shadows = frame.shadows;
         self.options.presentation_budget = frame.presentation_budget;
-        self.capture_pool = capture_pool;
+        self.render.capture_pool = capture_pool;
         self.captures.geometry_ready = false;
         self.initial_scene = None;
         self.scene = Some((*scene).clone());
         self.derive_maps(scene);
         self.objects_stale = false;
-        self.game_screen = None;
-        self.world_procedural = None;
+        self.render.game_screen = None;
+        self.render.world_procedural = None;
         self.readiness.camera = (camera.pose, camera.lens, camera.convention);
         self.readiness.world_view = None;
         self.readiness.shadow_policy = None;

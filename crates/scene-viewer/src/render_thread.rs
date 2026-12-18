@@ -71,7 +71,9 @@ impl<P: Send + 'static, R: Send + 'static> RenderThread<P, R> {
                 let closing = Arc::clone(&closing);
                 move || run(build, work, inbox, outbox, ready, &closing, &spans)
             })
-            .map_err(|error| ViewerError::Driver(format!("render thread did not start: {error}")))?;
+            .map_err(|error| {
+                ViewerError::Driver(format!("render thread did not start: {error}"))
+            })?;
         let mut render = Self {
             messages: Some(messages),
             finished,

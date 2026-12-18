@@ -206,7 +206,7 @@ fn capture_holds_scene_and_passes_until_its_last_sample() {
             panic!("old capture must complete on the held generation");
         };
         assert_eq!((actual, captured), (id, old));
-        assert!(host.first_drawable_events.is_empty());
+        assert!(host.render.first_drawable_events.is_empty());
         let old_sample = products.srgb8.unwrap();
         assert_eq!(old_sample.viewport, before.viewport);
         assert_eq!(pixel(&old_sample, [18, 18]), pixel(&before, [18, 18]));
@@ -249,13 +249,13 @@ fn capture_holds_scene_and_passes_until_its_last_sample() {
 
 fn assert_drawable_waits_for_capture(host: &RetainedHost, old: u64, generation: u64) {
     assert!(host.captures.holds_generation(old));
-    assert_eq!(host.first_drawable_generation, Some(generation));
-    assert!(host.first_drawable_events.is_empty());
+    assert_eq!(host.render.first_drawable_generation, Some(generation));
+    assert!(host.render.first_drawable_events.is_empty());
 }
 
 fn assert_drawable_failed_offscreen(host: &mut RetainedHost, generation: u64) {
     assert_eq!(
-        host.first_drawable_events.pop_front(),
+        host.render.first_drawable_events.pop_front(),
         Some(RetainedEvent::FirstPresentedDrawable {
             generation,
             outcome: crate::FirstPresentedDrawableOutcome::Failed(
@@ -263,7 +263,7 @@ fn assert_drawable_failed_offscreen(host: &mut RetainedHost, generation: u64) {
             ),
         })
     );
-    assert!(host.first_drawable_events.is_empty());
+    assert!(host.render.first_drawable_events.is_empty());
 }
 
 fn pixel(image: &RgbaImage, [x, y]: [usize; 2]) -> [u8; 4] {
@@ -296,8 +296,8 @@ fn factory_refusal_keeps_old_frame() {
         "{event:?}"
     );
     assert_eq!(
-        host.first_drawable_events.front(),
-        Some(&RetainedEvent::FirstPresentedDrawable {
+        host.render.first_drawable_events.pop_front(),
+        Some(RetainedEvent::FirstPresentedDrawable {
             generation: rejected,
             outcome: crate::FirstPresentedDrawableOutcome::Failed(
                 crate::FirstPresentedDrawableFailure::Superseded,
@@ -307,7 +307,7 @@ fn factory_refusal_keeps_old_frame() {
     assert_eq!(host.ready_generation(), 0);
     assert_eq!(renderer.presentation.scheduler.budget(), budget);
     assert_eq!(capture(&mut host, &mut renderer, 0), before);
-    assert_eq!(host.first_drawable_events.len(), 1);
+    assert!(!host.render.first_drawable_events.is_empty());
     let accepted = replace(&mut host, &a);
     assert!(accepted > rejected);
     assert_eq!(

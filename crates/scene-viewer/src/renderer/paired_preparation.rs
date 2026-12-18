@@ -418,9 +418,9 @@ impl Renderer {
         let host = host.ok_or_else(|| ViewerError::Driver("paired frame has no host".into()))?;
         original
             .screen_route
-            .validate_offer(host.game_screen.as_ref())?;
+            .validate_offer(host.render.game_screen.as_ref())?;
         let identity = original.check_packet(
-            host.offscreen.as_ref(),
+            host.render.offscreen.as_ref(),
             self.context.device(),
             self.context.submission(),
         )?;
@@ -482,7 +482,7 @@ impl Renderer {
             deadline: original.deadline,
             original,
             screen_route: &original.screen_route,
-            offered_layers: host.ui_layers.clone(),
+            offered_layers: host.render.ui_layers.clone(),
         })
     }
 }

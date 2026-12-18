@@ -142,10 +142,10 @@ impl Renderer {
     /// The requested generation when it is the published selected generation and no first
     /// readback or terminal event exists for it yet.
     pub(super) fn first_drawable_for_frame(&self, host: &RetainedHost) -> Option<u64> {
-        host.first_drawable_generation.filter(|generation| {
+        host.render.first_drawable_generation.filter(|generation| {
             *generation == host.readiness.published
                 && self.first_drawable_pending.is_none()
-                && host.first_drawable_events.is_empty()
+                && host.render.first_drawable_events.is_empty()
         })
     }
 
@@ -217,7 +217,7 @@ impl Renderer {
         host: &mut RetainedHost,
         failure: crate::FirstPresentedDrawableFailure,
     ) {
-        if let Some(generation) = host.first_drawable_generation {
+        if let Some(generation) = host.render.first_drawable_generation {
             Self::first_drawable_failure(host, generation, failure);
         }
         self.first_drawable_capture = None;
@@ -228,14 +228,15 @@ impl Renderer {
         generation: u64,
         failure: crate::FirstPresentedDrawableFailure,
     ) {
-        if !host.first_drawable_events.iter().any(|event| {
-            matches!(event, crate::RetainedEvent::FirstPresentedDrawable { generation: queued, .. } if *queued == generation)
-        }) {
-            host.first_drawable_events
-                .push_back(crate::RetainedEvent::FirstPresentedDrawable {
-                    generation,
-                    outcome: crate::FirstPresentedDrawableOutcome::Failed(failure),
-                });
+        if !host
+            .render
+            .first_drawable_events
+            .contains_generation(generation)
+        {
+            host.render.first_drawable_events.push(
+                generation,
+                crate::FirstPresentedDrawableOutcome::Failed(failure),
+            );
         }
     }
 
@@ -348,11 +349,9 @@ impl Renderer {
         let frame = pending.frame;
         match pending.capture.try_read() {
             Ok(Some(image)) => {
-                host.first_drawable_events.push_back(
-                    crate::RetainedEvent::FirstPresentedDrawable {
-                        generation,
-                        outcome: crate::FirstPresentedDrawableOutcome::Completed { frame, image },
-                    },
+                host.render.first_drawable_events.push(
+                    generation,
+                    crate::FirstPresentedDrawableOutcome::Completed { frame, image },
                 );
             }
             Ok(None) => {
@@ -407,8 +406,9 @@ impl Renderer {
     }
 
     pub fn collect_retained(&mut self, host: &mut RetainedHost) -> Result<bool, ViewerError> {
-        self.collect_timing(host)?;
-        self.collect_light_diagnostics(host);
+        host.stage_render();
+        self.collect_timing(&mut host.render)?;
+        self.collect_light_diagnostics(&mut host.render);
         self.streaming
             .collect(self.context.submission().completed_serial());
         self.streaming.captures.collect(host)?;
@@ -423,7 +423,7 @@ impl Renderer {
         &self,
         host: &RetainedHost,
     ) -> Result<(), ViewerError> {
-        if host.offscreen.is_some() && self.resident.depth_fitting_enabled() {
+        if host.render.offscreen.is_some() && self.resident.depth_fitting_enabled() {
             return Err(ViewerError::UnsupportedScene(
                 "player offscreen work with same-frame depth fitting",
             ));
@@ -452,6 +452,7 @@ impl Renderer {
         host: &mut RetainedHost,
         dispatch: HostDispatch<'_>,
     ) -> Result<Option<FrameOutput>, ViewerError> {
+        host.stage_render();
         #[cfg(test)]
         self.test_hooks.run();
         let _render = crate::cpu_profile::CpuProfile::span("viewer_render");
@@ -467,7 +468,7 @@ impl Renderer {
             ));
         }
         // Publication and offscreen preflight precede both capture routes.
-        if host.offscreen.is_some() && !self.admit_retained_offscreen(host)? {
+        if host.render.offscreen.is_some() && !self.admit_retained_offscreen(host)? {
             return Ok(None);
         }
         #[cfg(all(test, feature = "test-support", target_os = "linux"))]

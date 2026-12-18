@@ -117,12 +117,12 @@ fn stage_scene(
                 context.device(),
                 context.submission(),
                 overlay,
-                &host.ui_targets,
+                &host.render.ui_targets,
             )?;
             gpu.bind_ui_layers(
                 context.device(),
                 context.submission(),
-                host.ui_layers.as_ref(),
+                host.render.ui_layers.as_ref(),
             )?;
         }
         environment::bindings(

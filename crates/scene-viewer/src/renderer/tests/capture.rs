@@ -254,7 +254,7 @@ pub(super) fn first_drawable_is_bound_to_queued_generation(
     renderer.publish_retained(&mut host).unwrap();
     assert_eq!(host.readiness.published, 2);
     assert!(renderer.first_drawable_pending.is_some());
-    assert!(host.first_drawable_events.is_empty());
+    assert!(host.render.first_drawable_events.is_empty());
     assert!(renderer.render_retained(&mut host).unwrap().is_some());
     assert_eq!(renderer.submitted_frame(), requested_frame + 1);
     let event = collect_first_drawable(&mut renderer, &mut host);
@@ -269,7 +269,7 @@ pub(super) fn first_drawable_is_bound_to_queued_generation(
     assert_eq!(requested_frame, frame);
     let center = ((size.height / 2 * size.width + size.width / 2) * 4) as usize;
     assert_eq!(&image.pixels[center..center + 4], &[255, 0, 0, 255]);
-    host.first_drawable_generation = None;
+    host.render.first_drawable_generation = None;
     assert_offscreen_first_drawable_failure(&mut renderer, &mut host, dimensions);
     renderer.drain().unwrap();
 }
@@ -279,7 +279,7 @@ fn collect_first_drawable(renderer: &mut Renderer, host: &mut RetainedHost) -> R
     loop {
         renderer.poll().unwrap();
         renderer.collect_retained(host).unwrap();
-        if let Some(event) = host.first_drawable_events.pop_front() {
+        if let Some(event) = host.render.first_drawable_events.pop_front() {
             return event;
         }
         assert!(
@@ -312,7 +312,7 @@ fn assert_offscreen_first_drawable_failure(
             Some(FrameOutput::Offscreen)
         ));
         assert!(matches!(
-            host.first_drawable_events.pop_front(),
+            host.render.first_drawable_events.pop_front(),
             Some(RetainedEvent::FirstPresentedDrawable {
                 generation: 3,
                 outcome: crate::FirstPresentedDrawableOutcome::Failed(
@@ -320,7 +320,7 @@ fn assert_offscreen_first_drawable_failure(
                 ),
             })
         ));
-        assert!(host.first_drawable_events.is_empty());
+        assert!(host.render.first_drawable_events.is_empty());
         assert!(renderer.first_drawable_capture.is_none());
         assert!(renderer.first_drawable_pending.is_none());
     }

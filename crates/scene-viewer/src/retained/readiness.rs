@@ -458,17 +458,16 @@ impl RetainedHost {
         ) = self.readiness.camera;
         self.cancel_preparations();
         self.captures.cancel_from(first);
-        self.offscreen.cancel_pending();
-        if let Some(generation) = self.first_drawable_generation
+        self.render.offscreen.cancel_pending();
+        if let Some(generation) = self.render.first_drawable_generation
             && generation >= first
         {
-            self.first_drawable_events
-                .push_back(RetainedEvent::FirstPresentedDrawable {
-                    generation,
-                    outcome: crate::FirstPresentedDrawableOutcome::Failed(
-                        crate::FirstPresentedDrawableFailure::Superseded,
-                    ),
-                });
+            self.render.first_drawable_events.push(
+                generation,
+                crate::FirstPresentedDrawableOutcome::Failed(
+                    crate::FirstPresentedDrawableFailure::Superseded,
+                ),
+            );
         }
         self.readiness.refused_settings = Some(first);
         true

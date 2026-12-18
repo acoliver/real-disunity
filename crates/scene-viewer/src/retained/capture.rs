@@ -476,7 +476,7 @@ pub(crate) fn ao_format_from_settings(
 
 impl RetainedHost {
     pub(crate) fn capture_pool_bytes(&self) -> u64 {
-        self.capture_pool
+        self.render.capture_pool
     }
 
     pub(crate) fn capture_ready(&self, request: &(u64, u64, bool), pages: bool) -> bool {
@@ -528,7 +528,7 @@ impl RetainedHost {
         Self::validate_capture_features(metadata.capture_features, &recipe)?;
         recipe.ao_format = metadata.capture_ao_format;
         let reserved: u64 = self.captures.reservations.values().sum();
-        let limit = self.capture_pool;
+        let limit = self.render.capture_pool;
         // Queued recipes can begin at any extent within the declared maximum.
         let required = self
             .options
@@ -578,7 +578,7 @@ impl RetainedHost {
         }
         self.captures.recipes = recipes;
         self.captures
-            .resolve_frame(&self.options, self.capture_pool)?;
+            .resolve_frame(&self.options, self.render.capture_pool)?;
         Ok(())
     }
 

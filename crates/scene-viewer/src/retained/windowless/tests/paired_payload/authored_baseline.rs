@@ -66,7 +66,7 @@ fn authored_stock_baseline_uses_the_original_guarded_first_redraw_and_refuses_su
     let accumulated = run.host().captures.has_waiting_accumulated_recipe();
     assert!(!accumulated);
     assert!(!paired_recipe_waiting(false, accumulated));
-    assert!(run.host().game_screen.is_none());
+    assert!(run.host().render.game_screen.is_none());
 
     let frame = run.paired_next_frame().unwrap();
     let expected = ExpectedPending {

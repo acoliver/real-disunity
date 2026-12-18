@@ -346,10 +346,10 @@ impl super::Renderer {
             .get(&id)
             .map_or(&[][..], crate::RetainedCaptureRecipe::outputs);
         if super::capture::Products::requires_stock_scene(outputs)
-            && self
-                .game_screen
-                .ledger
-                .will_show(self.game_screen.writes_offered(host.offscreen.as_ref()))
+            && self.game_screen.ledger.will_show(
+                self.game_screen
+                    .writes_offered(host.render.offscreen.as_ref()),
+            )
         {
             return Err(ViewerError::UnsupportedScene(
                 "capture of frame attachments while the game screen replaces the stock scene",

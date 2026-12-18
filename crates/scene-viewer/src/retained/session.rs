@@ -89,7 +89,7 @@ impl<'a> Session<'a> {
             && self.failure.is_none()
             && !self.closed
             && !host.exit
-            && host.statistics.is_none()
+            && host.render.statistics.is_none()
             && host.readiness.accepted == 0
             && host.readiness.ready == 0
             && host.readiness.published == 0
@@ -106,8 +106,8 @@ impl<'a> Session<'a> {
                 HostDispatch::Ordinary
             )
             && self.paired_original.is_none()
-            && host.offscreen.is_none()
-            && host.game_screen.is_none()
+            && host.render.offscreen.is_none()
+            && host.render.game_screen.is_none()
     }
 
     pub fn new(host: RetainedHost, driver: &'a mut dyn RetainedDriver) -> Self {
@@ -244,14 +244,15 @@ impl<'a> Session<'a> {
     fn take_notification(&mut self) -> Option<RetainedEvent> {
         let event = self
             .host
+            .render
             .first_drawable_events
             .pop_front()
             .or_else(|| self.host.captures.take_event())
             .or_else(|| self.host.take_replacement_event());
         if let Some(RetainedEvent::FirstPresentedDrawable { generation, .. }) = &event
-            && self.host.first_drawable_generation == Some(*generation)
+            && self.host.render.first_drawable_generation == Some(*generation)
         {
-            self.host.first_drawable_generation = None;
+            self.host.render.first_drawable_generation = None;
         }
         event
     }
@@ -355,22 +356,20 @@ impl Content for Session<'_> {
         }
         self.closed = true;
         self.host.exit = true;
-        self.host.offscreen.close();
+        self.host.render.offscreen.close();
         self.host.timers.shutdown();
         self.host.audio.shutdown();
         self.host.work.shutdown();
         self.host.captures.cancel();
-        if self.host.first_drawable_events.is_empty()
-            && let Some(generation) = self.host.first_drawable_generation
+        if self.host.render.first_drawable_events.is_empty()
+            && let Some(generation) = self.host.render.first_drawable_generation
         {
-            self.host
-                .first_drawable_events
-                .push_back(RetainedEvent::FirstPresentedDrawable {
-                    generation,
-                    outcome: crate::FirstPresentedDrawableOutcome::Failed(
-                        crate::FirstPresentedDrawableFailure::Shutdown,
-                    ),
-                });
+            self.host.render.first_drawable_events.push(
+                generation,
+                crate::FirstPresentedDrawableOutcome::Failed(
+                    crate::FirstPresentedDrawableFailure::Shutdown,
+                ),
+            );
         }
         self.host.cancel_preparations();
         self.notifications()?;
@@ -501,7 +500,7 @@ impl Content for Session<'_> {
         let frame_drawn = renderer.render_retained(&mut self.host);
         if let Some(output) = self.frame_output(frame_drawn)? {
             self.frame = renderer.submitted_frame();
-            self.host.statistics = Some(super::RetainedFrameStatistics {
+            self.host.render.statistics = Some(super::RetainedFrameStatistics {
                 frame: self.frame,
                 generation: self.host.readiness.published,
                 scene: renderer.take_statistics(),

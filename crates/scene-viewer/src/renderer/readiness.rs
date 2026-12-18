@@ -123,7 +123,7 @@ impl Renderer {
                 host,
                 self.viewport,
             )?;
-            if let Some(generation) = host.first_drawable_generation
+            if let Some(generation) = host.render.first_drawable_generation
                 && generation != host.readiness.published
                 && !host
                     .readiness

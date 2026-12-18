@@ -80,18 +80,18 @@ impl super::RetainedHost {
     /// and yields one outcome, measured or not. A later call replaces the remaining count; zero
     /// cancels frames not yet drawn.
     pub fn request_local_light_diagnostics(&mut self, frames: u32) {
-        self.light_diagnostics.requested = frames;
+        self.render.light_diagnostics.requested = frames;
     }
 
     /// Requested frames not yet drawn.
     pub fn pending_local_light_diagnostics(&self) -> u32 {
-        self.light_diagnostics.requested
+        self.render.light_diagnostics.requested
     }
 
     /// Every outcome that became ready since the previous call. Outcomes that need no readback
     /// can precede earlier frames' reports, so order by `frame_id` when it matters.
     pub fn take_local_light_diagnostics(&mut self) -> Vec<FrameLightDiagnostics> {
-        self.light_diagnostics.untaken.drain(..).collect()
+        self.render.light_diagnostics.untaken.drain(..).collect()
     }
 }
 

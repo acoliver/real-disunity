@@ -84,14 +84,14 @@ impl GpuTimings {
 
 impl super::RetainedHost {
     pub fn gpu_timing(&self) -> GpuTiming {
-        self.gpu_timing.status
+        self.render.gpu_timing.status
     }
 
     /// Every frame whose timestamps completed since the previous call, oldest first, each with
     /// its frame id. Durations are nanoseconds, scaled by the queue timestamp period. Unusable
     /// counter pairs arrive as `InvalidTimestampPair`, never as fake zeros.
     pub fn take_gpu_timings(&mut self) -> Vec<FrameGpuTiming> {
-        self.gpu_timing.take()
+        self.render.gpu_timing.take()
     }
 }
 impl super::RetainedEventHost<'_> {

@@ -90,7 +90,7 @@ impl Renderer {
         if !host.captures.has_waiting_accumulated_recipe() {
             return Ok(None);
         }
-        if host.offscreen.is_none() {
+        if host.render.offscreen.is_none() {
             self.publish_retained(host)?;
         }
         let Some(view) = host.view()? else {
@@ -186,7 +186,7 @@ impl Renderer {
         self.presentation
             .scheduler
             .encoding()
-            .set_world_procedural_frame(host.world_procedural.clone());
+            .set_world_procedural_frame(host.render.world_procedural.clone());
         self.apply_retained_shadow_policy(host)?;
         let readiness = self.retained_pages_ready(host, &view)?;
         let waits_pages =
@@ -228,8 +228,8 @@ impl Renderer {
             .frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
-        self.game_screen.offer(host.game_screen.as_ref());
-        let (offscreen, settlement) = host.offscreen.take();
+        self.game_screen.offer(host.render.game_screen.as_ref());
+        let (offscreen, settlement) = host.render.offscreen.take();
         let ticket = Settlement::finish(
             settlement,
             self.encode_frame(view, offscreen, &output, Some(&mut image), misses)
@@ -281,8 +281,8 @@ impl Renderer {
             .frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
-        self.game_screen.offer(host.game_screen.as_ref());
-        let (offscreen, settlement) = host.offscreen.take();
+        self.game_screen.offer(host.render.game_screen.as_ref());
+        let (offscreen, settlement) = host.render.offscreen.take();
         let ticket = Settlement::finish(
             settlement,
             self.encode_frame(view, offscreen, &output, None, misses)

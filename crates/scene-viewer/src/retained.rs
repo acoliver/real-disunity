@@ -6,12 +6,8 @@ mod camera;
 mod camera_tests;
 use crate::{ViewerError, ViewerOptions};
 pub use camera::{CameraContinuity, TemporalHistoryReset};
-use offscreen_slot::OffscreenSlot;
-use std::{
-    collections::{BTreeMap, VecDeque},
-    time::Duration,
-};
-use worldrunner_render_gpu::flight::CompletionTicket;
+pub(crate) use offscreen_slot::OffscreenSlot;
+use std::{collections::BTreeMap, time::Duration};
 use worldrunner_render_plan::world_procedural::WorldProceduralFrame;
 use worldrunner_render_plan::{RenderScene, SceneCamera, SceneEffects, SceneObject};
 use worldrunner_render_program::offscreen::PendingOffscreen;
@@ -20,6 +16,8 @@ use worldrunner_render_scene::{CameraPose, SceneView, Viewport};
 pub(crate) mod accessibility;
 mod audio;
 mod clipboard;
+mod render_host;
+pub(crate) use render_host::RenderHost;
 #[cfg(test)]
 mod clipboard_tests;
 mod startup;
@@ -387,22 +385,9 @@ pub struct RetainedHost {
 
     timers: timers::Timers,
     audio: AudioService,
-    pub(crate) gpu_timing: timing::GpuTimings,
-    pub(crate) light_diagnostics: light_diagnostics::LightDiagnosticsState,
-    pub(crate) statistics: Option<RetainedFrameStatistics>,
     pub(crate) captures: capture::Captures,
-    pub(crate) first_drawable_generation: Option<u64>,
-    pub(crate) first_drawable_events: VecDeque<RetainedEvent>,
-    pub(crate) capture_pool: u64,
-    /// The player's queued offscreen work and its observable submission receipt.
-    pub(crate) offscreen: OffscreenSlot<PendingOffscreen, CompletionTicket>,
-    /// The game's screen the viewer shows in place of the stock scene, if the player offers one.
-    pub(crate) game_screen: Option<crate::GameScreen>,
-    pub(crate) world_procedural: Option<std::sync::Arc<WorldProceduralFrame>>,
-    /// The texture the player's runs of UI draws were drawn into, which the overlay shows.
-    pub(crate) ui_layers: Option<wgpu::Texture>,
-    /// The render textures of the player the UI draws read, which the overlay binds.
-    pub(crate) ui_targets: Vec<worldrunner_render_scene::simulation::UiTarget>,
+    /// What the renderer reads and writes during a frame; see [`RenderHost`].
+    pub(crate) render: RenderHost,
     pub(crate) scene: Option<RenderScene>,
     pub(crate) initial_scene: Option<RenderScene>,
     initial_content: Option<startup::Supplier>,
@@ -427,7 +412,8 @@ impl RetainedHost {
     /// Publish a fresh list after each simulation update; an empty list clears previous draws.
     /// The latest list survives a skipped presentation and is cleared on scene replacement.
     pub fn set_world_procedural_frame(&mut self, frame: WorldProceduralFrame) {
-        self.world_procedural = (!frame.draws().is_empty()).then(|| std::sync::Arc::new(frame));
+        self.render.world_procedural =
+            (!frame.draws().is_empty()).then(|| std::sync::Arc::new(frame));
     }
 
     /// Effective startup options, including any selected-adapter frame decision.
@@ -456,7 +442,7 @@ impl RetainedHost {
         if self.exit {
             return Err(FirstPresentedDrawableRequestError::Exiting);
         }
-        if self.first_drawable_generation.is_some() {
+        if self.render.first_drawable_generation.is_some() {
             return Err(FirstPresentedDrawableRequestError::AlreadyPending);
         }
         if generation > self.readiness.accepted {
@@ -484,7 +470,7 @@ impl RetainedHost {
                 .map_or(self.readiness.accepted, |entry| entry.generation);
             return Err(FirstPresentedDrawableRequestError::Superseded { generation, by });
         }
-        self.first_drawable_generation = Some(generation);
+        self.render.first_drawable_generation = Some(generation);
         Ok(())
     }
 
@@ -848,13 +834,13 @@ impl RetainedHost {
     /// completion ticket for the submission that enqueued the offer. The operations must come from
     /// a runtime on the device the window draws on, such as one [`crate::SharedGpu::device`] made.
     pub fn offer_program_entries(&mut self, operations: PendingOffscreen) -> OffscreenReceipt {
-        self.offscreen.offer(operations).into_public()
+        self.render.offscreen.offer(operations).into_public()
     }
 
     /// Borrows the packet awaiting a viewer frame without taking or settling its offer.
     #[cfg(feature = "test-support")]
     pub fn queued_offscreen_for_test(&self) -> Option<&PendingOffscreen> {
-        self.offscreen.as_ref()
+        self.render.offscreen.as_ref()
     }
 
     /// Offers the game's own screen, or withdraws it with `None`, for the frames the viewer renders
@@ -868,7 +854,7 @@ impl RetainedHost {
     /// frame attachments the stock scene writes, such as depth and normals, is refused with
     /// [`crate::ViewerError::UnsupportedScene`] while the screen can replace that scene.
     pub fn show_game_screen(&mut self, screen: Option<crate::GameScreen>) {
-        self.game_screen = screen;
+        self.render.game_screen = screen;
     }
 
     /// Offers the texture that holds the runs of UI draws the player drew with a game's shader,
@@ -889,7 +875,7 @@ impl RetainedHost {
                 "UI layers that are not a single-sample sampled Rgba8UnormSrgb texture",
             )?;
         }
-        self.ui_layers = layers;
+        self.render.ui_layers = layers;
         Ok(())
     }
 
@@ -903,7 +889,7 @@ impl RetainedHost {
         &mut self,
         targets: Vec<worldrunner_render_scene::simulation::UiTarget>,
     ) {
-        self.ui_targets = targets;
+        self.render.ui_targets = targets;
     }
 
     /// Runs once on the main thread, on the event loop `start` made and on the device it made, if

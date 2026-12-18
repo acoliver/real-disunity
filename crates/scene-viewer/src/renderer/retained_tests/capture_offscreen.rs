@@ -40,7 +40,7 @@ fn capture_offscreen(ordinary_prewarm_frames: usize) {
     assert!(renderer.render_retained(&mut host).unwrap().is_none());
     assert_eq!(authority.submitted_serial(), before + 1);
     assert!(
-        host.offscreen.is_none(),
+        host.render.offscreen.is_none(),
         "the admitted sample took the packet"
     );
     assert!(host.captures.waiting.iter().any(|request| request.0 == id));
@@ -50,7 +50,10 @@ fn capture_offscreen(ordinary_prewarm_frames: usize) {
     let after_first = authority.submitted_serial();
     assert!(renderer.render_retained(&mut host).unwrap().is_none());
     assert_eq!(authority.submitted_serial(), after_first + 1);
-    assert!(host.offscreen.is_none(), "the packet is not replayed");
+    assert!(
+        host.render.offscreen.is_none(),
+        "the packet is not replayed"
+    );
 }
 
 #[test]
@@ -93,7 +96,7 @@ fn accumulated_capture_keeps_offscreen_packet_when_admission_is_blocked() {
         .unwrap(),
     )
     .unwrap();
-    let packet = std::ptr::from_ref(host.offscreen.as_ref().unwrap());
+    let packet = std::ptr::from_ref(host.render.offscreen.as_ref().unwrap());
     let before = authority.submitted_serial();
     let first = renderer
         .execution
@@ -116,11 +119,14 @@ fn accumulated_capture_keeps_offscreen_packet_when_admission_is_blocked() {
 
     assert!(renderer.render_retained(&mut host).unwrap().is_none());
     assert_eq!(authority.submitted_serial(), before);
-    assert!(std::ptr::eq(packet, host.offscreen.as_ref().unwrap()));
+    assert!(std::ptr::eq(
+        packet,
+        host.render.offscreen.as_ref().unwrap()
+    ));
     drop((first, second));
     assert!(renderer.render_retained(&mut host).unwrap().is_none());
     assert_eq!(authority.submitted_serial(), before + 1);
-    assert!(host.offscreen.is_none());
+    assert!(host.render.offscreen.is_none());
     renderer.drain().unwrap();
     assert!(is_cleared(&image.bytes(&device)));
 }

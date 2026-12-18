@@ -5,6 +5,7 @@ use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_post::contracts::encode_stats::{self, EncodeStats};
 use worldrunner_render_program::ids::RendererId;
 use worldrunner_render_program::unity::offscreen::frame::OffscreenFrame;
+use worldrunner_render_program::unity::offscreen::{BuildKind, BuildOffer, OffscreenOperations};
 
 use super::camera::{CAMERA, LEFT, TARGET, halves};
 use super::rig::{Rig, layer};
@@ -24,6 +25,26 @@ fn noop() -> Rig {
 /// and the encode did.
 fn run_frame(rig: &mut Rig, frame: &OffscreenFrame) -> EncodeStats {
     let operations = rig.build(frame).unwrap();
+    admit_and_encode(rig, operations)
+}
+
+/// As [`run_frame`], built as work of `kind`.
+fn run_kind(rig: &mut Rig, frame: &OffscreenFrame, kind: BuildKind) -> EncodeStats {
+    let operations = rig
+        .state
+        .build_offer(
+            &mut rig.runtime,
+            &rig.arena,
+            frame,
+            BuildOffer { kind, replay: None },
+            None,
+        )
+        .map_err(|refusal| refusal.error)
+        .unwrap();
+    admit_and_encode(rig, operations)
+}
+
+fn admit_and_encode(rig: &Rig, operations: OffscreenOperations) -> EncodeStats {
     let authority = rig.gpu.authority.clone();
     let encoder = authority.begin(&rig.gpu.device).unwrap();
     encode_stats::take();
@@ -121,4 +142,24 @@ fn camera_frames_after_a_memoized_run_match_a_cold_rig_for_a_changed_list_and_a_
     let mut cold = Rig::new();
     let cold_frame = halves(&mut cold, 1 << LEFT);
     assert_eq!(warm, image(&mut cold, &cold_frame), "changed list");
+}
+
+#[test]
+fn a_synchronous_build_between_ordinary_ones_keeps_their_camera_memo() {
+    let mut rig = noop();
+    let frame = halves(&mut rig, BOTH);
+    // The synchronous segment draws its camera pass, under the same operation id, with another
+    // mask, so it uses none of the ordinary build's checked draws. A set of them shared with the
+    // segment is swept by its end, and the next ordinary build checks its draws again and is
+    // admitted as changed.
+    let segment = halves(&mut rig, 1 << LEFT);
+    for _ in 0..3 {
+        run_kind(&mut rig, &frame, BuildKind::Ordinary);
+    }
+    run_kind(&mut rig, &segment, BuildKind::Sync);
+    let after = run_kind(&mut rig, &frame, BuildKind::Ordinary);
+    let (reused, fresh, unremembered, changed) = only_draw_op(&after);
+    assert_eq!((fresh, unremembered, changed), (0, 0, 0), "{after:?}");
+    assert!(reused >= 1, "{after:?}");
+    assert_eq!(after.draws_validated, 0, "{after:?}");
 }

@@ -13,46 +13,72 @@ use worldrunner_render_post::contracts::{
 use crate::packet::PipelineRequest;
 use crate::pipeline_key::Key;
 
+use super::build_metrics::BuildKind;
 use super::tracker::Tracker;
 
 #[derive(Default)]
 pub(super) struct FinishCache {
     lease: Option<FrameLease>,
-    imports: ResourceImportKeys,
-    pub(super) groups: Recent<GroupKey, CheckedBindings>,
-    pub(super) draws: Recent<DrawKey, CheckedDraw>,
-    /// What each draw operation was last admitted against, kept by operation id so an operation
+    /// The identities the last build of each kind imported. A retained list names the identities
+    /// of its own kind's build, so a build of the other kind must not replace them.
+    imports: [ResourceImportKeys; 2],
+    /// What each kind's builds checked and admitted. Every build sweeps what it did not use, so
+    /// one shared set would lose an ordinary build's checked draws, and with them the identity
+    /// the camera operation's admission memo compares, whenever a synchronous build between two
+    /// ordinary ones drew something else.
+    books: [Book; 2],
+    /// The kind of the build in progress, which names its book.
+    kind: BuildKind,
+}
+
+#[derive(Default)]
+struct Book {
+    groups: Recent<GroupKey, CheckedBindings>,
+    draws: Recent<DrawKey, CheckedDraw>,
+    /// What each draw operation was last admitted against, by operation id so an operation
     /// authored again each build finds it. A different operation under that id differs from what
     /// the recording remembers and is validated in full.
     recordings: Recent<RasterId, DrawRecording>,
 }
 
 impl FinishCache {
-    pub(super) fn begin(&mut self, lease: &FrameLease) -> ResourceImportKeys {
+    pub(super) fn begin(&mut self, lease: &FrameLease, kind: BuildKind) -> ResourceImportKeys {
         if !self.lease.as_ref().is_some_and(|old| old.same_owner(lease)) {
             *self = Self {
                 lease: Some(lease.clone()),
                 ..Self::default()
             };
         }
-        std::mem::take(&mut self.imports)
+        self.kind = kind;
+        std::mem::take(&mut self.imports[kind.slot()])
     }
 
-    /// The recording kept for the draw operation `id`, started on its first use.
+    pub(super) fn groups(&mut self) -> &mut Recent<GroupKey, CheckedBindings> {
+        &mut self.books[self.kind.slot()].groups
+    }
+
+    pub(super) fn draws(&mut self) -> &mut Recent<DrawKey, CheckedDraw> {
+        &mut self.books[self.kind.slot()].draws
+    }
+
+    /// The recording kept for the draw operation `id` of the build in progress, started on its
+    /// first use.
     pub(super) fn recording(&mut self, id: RasterId) -> DrawRecording {
-        if let Some(kept) = self.recordings.get(&id) {
+        let recordings = &mut self.books[self.kind.slot()].recordings;
+        if let Some(kept) = recordings.get(&id) {
             return kept;
         }
         let started = DrawRecording::default();
-        self.recordings.insert(id, &started);
+        recordings.insert(id, &started);
         started
     }
 
-    pub(super) fn end(&mut self, imports: ResourceImportKeys) {
-        self.groups.sweep();
-        self.draws.sweep();
-        self.recordings.sweep();
-        self.imports = imports;
+    pub(super) fn end(&mut self, kind: BuildKind, imports: ResourceImportKeys) {
+        let book = &mut self.books[kind.slot()];
+        book.groups.sweep();
+        book.draws.sweep();
+        book.recordings.sweep();
+        self.imports[kind.slot()] = imports;
     }
 }
 

@@ -219,7 +219,7 @@ impl Finish<'_> {
         group_key: &mut GroupKey,
     ) -> Result<CheckedBindings, OffscreenError> {
         group_key.refill(self.tracker, textures, buffers, samplers);
-        if let Some(group) = self.cache.groups.get(group_key) {
+        if let Some(group) = self.cache.groups().get(group_key) {
             self.runtime.counters.offscreen_group_hit();
             return Ok(group);
         }
@@ -231,7 +231,9 @@ impl Finish<'_> {
         self.runtime.counters.bind_group_built();
 
         group_key.shrink_to_fit();
-        self.cache.groups.insert(std::mem::take(group_key), &group);
+        self.cache
+            .groups()
+            .insert(std::mem::take(group_key), &group);
         Ok(group)
     }
 
@@ -290,7 +292,7 @@ impl Finish<'_> {
             groups: std::mem::take(group_handles),
             geometry: draw.geometry.with_instances(draw.instances.clone()),
         };
-        let checked = if let Some(checked) = self.cache.draws.get(&key) {
+        let checked = if let Some(checked) = self.cache.draws().get(&key) {
             *group_handles = key.groups;
             self.runtime.counters.offscreen_draw_hit();
             checked
@@ -302,7 +304,7 @@ impl Finish<'_> {
                 std::mem::take(bindings),
             )?;
             self.runtime.counters.draw_prepared();
-            self.cache.draws.insert(key, &checked);
+            self.cache.draws().insert(key, &checked);
             checked
         };
         // Dynamic commands always reflect the current draw.

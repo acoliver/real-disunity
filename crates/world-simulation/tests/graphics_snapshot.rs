@@ -415,7 +415,7 @@ fn a_frame_with_no_work_copies_the_materials_it_is_asked_to_include() {
 
     idle.include_materials(&world, [panel]);
 
-    assert_eq!(idle.materials[&panel], *world.material(panel).unwrap());
+    assert_eq!(*idle.materials[&panel], *world.material(panel).unwrap());
     assert_eq!(idle.shaders[&shader], *world.shader(shader).unwrap());
     assert!(
         idle.global.is_some(),

@@ -29,6 +29,7 @@ mod finish_cache;
 mod format;
 pub mod frame;
 mod frame_draws;
+mod global_diff;
 mod keywords;
 mod list_effects;
 mod list_globals;

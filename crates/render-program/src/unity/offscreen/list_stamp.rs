@@ -16,6 +16,7 @@ use crate::resources::BufferHandle;
 use crate::sampler::SamplerState;
 
 use super::frame::{GlobalState, ListDraw, Material, OffscreenFrame, Record, Renderer};
+use super::global_diff::GlobalDiff;
 use super::list_globals::{GlobalReads, ReadChange};
 use super::list_values::Changed;
 use super::meshes::MeshTable;
@@ -39,6 +40,10 @@ pub(super) struct Interned {
     globals: FxHashMap<usize, Arc<GlobalState>>,
     materials: FxHashMap<usize, Arc<Material>>,
     verdicts: FxHashMap<(usize, usize), bool>,
+    diffs: FxHashMap<(usize, usize), Arc<GlobalDiff>>,
+    /// How many global diffs this build computed.
+    #[cfg(test)]
+    pub(super) diff_computes: usize,
 }
 
 fn address<T>(value: &T) -> usize {
@@ -73,6 +78,21 @@ impl Interned {
             .verdicts
             .entry((address(frame), address(held)))
             .or_insert_with(|| same(held, frame))
+    }
+
+    /// The global diff of the `held` and `current` pair, computed once for the pair in a build.
+    pub(super) fn diff(&mut self, held: &GlobalState, current: &GlobalState) -> Arc<GlobalDiff> {
+        let key = (address(current), address(held));
+        if let Some(diff) = self.diffs.get(&key) {
+            return Arc::clone(diff);
+        }
+        #[cfg(test)]
+        {
+            self.diff_computes += 1;
+        }
+        let diff = Arc::new(super::global_diff::of(held, current));
+        self.diffs.insert(key, Arc::clone(&diff));
+        diff
     }
 }
 
@@ -403,7 +423,7 @@ impl ListStamp {
         let change = if memo.agrees(&*self.globals, globals, same_globals) {
             ReadChange::Same
         } else {
-            self.global_reads.compare(&self.globals, globals)
+            self.global_reads.compare(memo, &self.globals, globals)
         };
         if change == ReadChange::Differs {
             return Err(StampMismatch::Globals);

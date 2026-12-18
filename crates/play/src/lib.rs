@@ -58,6 +58,7 @@ mod textures;
 #[cfg(test)]
 mod textures_tests;
 mod unresolved;
+mod vulkan_setup;
 mod window_script;
 
 pub use driver::{Capture, play_game_window};

@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use super::admit_memo::Admitted;
 use super::encode_stats::{self, Count};
+use super::pass_state::PassState;
 use super::raster::DrawsLivePass;
 use super::{CheckedDraw, RasterPass, TypedOperation};
 
@@ -184,9 +185,8 @@ impl Replay {
                     }
                 }
                 Segment::Bundle(run) => {
-                    run.changes.set(render.pass_mut());
                     encode_stats::add(Count::BundlesExecuted, 1);
-                    render.pass_mut().execute_bundles([&run.bundle]);
+                    render.execute_bundle(&run.changes, &run.bundle);
                     for draw in &self.0.draws[run.draws.clone()] {
                         #[cfg(feature = "test-support")]
                         draw.observe_witnessed(render);
@@ -292,7 +292,7 @@ fn close(
 
 /// What a draw sets in the pass, as a difference from what the pass holds.
 #[derive(Clone, Copy, Default, PartialEq)]
-struct Changes {
+pub(super) struct Changes {
     stencil_reference: Option<u32>,
     viewport: Option<[f32; 4]>,
     scissor: Option<[u32; 4]>,
@@ -309,15 +309,15 @@ impl Changes {
         }
     }
 
-    fn set(&self, pass: &mut wgpu::RenderPass<'_>) {
+    pub(super) fn set(&self, pass: &mut wgpu::RenderPass<'_>, state: &mut PassState) {
         if let Some(reference) = self.stencil_reference {
-            pass.set_stencil_reference(reference);
+            state.set_stencil_reference(pass, reference);
         }
-        if let Some([x, y, width, height]) = self.viewport {
-            pass.set_viewport(x, y, width, height, 0.0, 1.0);
+        if let Some(rect) = self.viewport {
+            state.set_viewport(pass, rect);
         }
-        if let Some([x, y, width, height]) = self.scissor {
-            pass.set_scissor_rect(x, y, width, height);
+        if let Some(rect) = self.scissor {
+            state.set_scissor(pass, rect);
         }
     }
 

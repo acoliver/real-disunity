@@ -174,18 +174,20 @@ impl DrawGeometry {
             bundle.draw(self.elements.clone(), self.instances.clone());
         }
     }
-    pub(super) fn encode(&self, pass: &mut wgpu::RenderPass<'_>) {
+    pub(super) fn encode(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        state: &mut super::pass_state::PassState,
+    ) {
         for (slot, view) in self.vertex_buffers.iter().enumerate() {
-            pass.set_vertex_buffer(
+            state.set_vertex_buffer(
+                pass,
                 u32::try_from(slot).expect("checked vertex slot"),
-                view.buffer.slice(view.range.clone()),
+                view,
             );
         }
         if let Some(index) = &self.index {
-            pass.set_index_buffer(
-                index.view.buffer.slice(index.view.range.clone()),
-                index.format,
-            );
+            state.set_index_buffer(pass, index);
             pass.draw_indexed(
                 self.elements.clone(),
                 self.base_vertex,

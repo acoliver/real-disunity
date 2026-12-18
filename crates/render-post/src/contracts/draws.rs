@@ -356,26 +356,31 @@ impl CheckedDraw {
         super::operations::record_draw(self, Some(pass.reborrow().provenance()));
     }
 
-    pub(super) fn encode_commands(&self, pass: &mut wgpu::RenderPass<'_>) {
+    pub(super) fn encode_commands(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        state: &mut super::pass_state::PassState,
+    ) {
         super::encode_stats::add(super::encode_stats::Count::DrawsRecorded, 1);
-        pass.set_pipeline(&self.data.pipeline);
+        state.set_pipeline(pass, &self.data.pipeline);
         if let Some(reference) = self.stencil_reference {
-            pass.set_stencil_reference(reference);
+            state.set_stencil_reference(pass, reference);
         }
-        if let Some([x, y, width, height]) = self.viewport {
-            pass.set_viewport(x, y, width, height, 0.0, 1.0);
+        if let Some(rect) = self.viewport {
+            state.set_viewport(pass, rect);
         }
-        if let Some([x, y, width, height]) = self.scissor {
-            pass.set_scissor_rect(x, y, width, height);
+        if let Some(rect) = self.scissor {
+            state.set_scissor(pass, rect);
         }
         for (index, binding) in self.data.bindings.iter().enumerate() {
-            pass.set_bind_group(
+            state.set_bind_group(
+                pass,
                 u32::try_from(index).expect("bounded binding count"),
                 binding.group(),
                 binding.dynamic_offsets(),
             );
         }
-        self.data.geometry.encode(pass);
+        self.data.geometry.encode(pass, state);
     }
 
     #[cfg(feature = "test-support")]

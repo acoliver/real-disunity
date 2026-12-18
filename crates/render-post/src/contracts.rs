@@ -10,6 +10,7 @@ pub use encode_stats::{EncodeStats, take as take_encode_stats};
 pub mod intervals;
 mod layout_limits;
 mod leases;
+mod pass_state;
 pub use draw_bundles::DrawRecording;
 pub use draws::CheckedDraw;
 mod capture;

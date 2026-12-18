@@ -186,7 +186,8 @@ impl RasterPass {
                 bindings.dynamic_offsets(),
             );
         }
-        draw(&mut DrawsLivePass::new(&mut pass, &opened));
+        let mut state = super::pass_state::PassState::new();
+        draw(&mut DrawsLivePass::new(&mut pass, &opened, &mut state));
     }
 
     #[cfg(feature = "test-support")]
@@ -264,29 +265,50 @@ impl<'a> DrawsOpenedRaster<'a> {
 pub(super) struct DrawsLivePass<'draw, 'opened, 'pass> {
     pass: &'draw mut wgpu::RenderPass<'pass>,
     opened: &'opened DrawsOpenedRaster<'opened>,
+    state: &'draw mut super::pass_state::PassState,
 }
 
 impl<'draw, 'opened, 'pass> DrawsLivePass<'draw, 'opened, 'pass> {
     fn new(
         pass: &'draw mut wgpu::RenderPass<'pass>,
         opened: &'opened DrawsOpenedRaster<'opened>,
+        state: &'draw mut super::pass_state::PassState,
     ) -> Self {
-        Self { pass, opened }
+        Self {
+            pass,
+            opened,
+            state,
+        }
     }
 
     pub(super) fn reborrow(&mut self) -> DrawsLivePass<'_, '_, 'pass> {
         DrawsLivePass {
             pass: &mut *self.pass,
             opened: self.opened,
+            state: &mut *self.state,
         }
     }
 
+    /// The raw pass, for recording this state knows nothing of: it forgets what the pass holds.
     pub(super) fn pass_mut(&mut self) -> &mut wgpu::RenderPass<'pass> {
+        self.state.forget_all();
         self.pass
     }
 
     pub(super) fn encode_draw(&mut self, draw: &super::CheckedDraw) {
-        draw.encode_commands(self.pass);
+        draw.encode_commands(self.pass, self.state);
+    }
+
+    /// Sets what a bundled run changes and executes the bundle, which clears the pipeline, groups
+    /// and buffers the pass holds.
+    pub(super) fn execute_bundle(
+        &mut self,
+        changes: &super::draw_bundles::Changes,
+        bundle: &wgpu::RenderBundle,
+    ) {
+        changes.set(self.pass, self.state);
+        self.pass.execute_bundles([bundle]);
+        self.state.forget_bundled();
     }
 
     #[cfg(feature = "test-support")]

@@ -81,3 +81,65 @@ pub(super) fn add(count: Count, amount: usize) {
 pub fn take() -> EncodeStats {
     STATS.replace(EncodeStats::default())
 }
+
+/// The render-pass set calls one thread has recorded or skipped since the counts were last taken.
+/// A call is skipped when the pass already holds the value it would set.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SetStats {
+    /// Set calls recorded into a pass: pipelines, groups, streams, indices and pass state.
+    pub recorded: usize,
+    /// Set calls left out because the pass already held the value.
+    pub skipped: usize,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static SETS: std::cell::Cell<SetStats> = const { std::cell::Cell::new(SetStats {
+        recorded: 0,
+        skipped: 0,
+    }) };
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub(super) fn add_set(skipped: bool) {
+    let mut stats = SETS.get();
+    if skipped {
+        stats.skipped += 1;
+    } else {
+        stats.recorded += 1;
+    }
+    SETS.set(stats);
+}
+
+#[cfg(not(any(test, feature = "test-support")))]
+#[inline(always)]
+pub(super) fn add_set(_: bool) {}
+
+/// The set-call counts of this thread since the last call, which resets them.
+#[cfg(any(test, feature = "test-support"))]
+pub fn take_sets() -> SetStats {
+    SETS.replace(SetStats::default())
+}
+
+/// Whether this thread records every set call of every draw, as a reference recording to compare
+/// the pixels of the skipping one with.
+#[cfg(any(test, feature = "test-support"))]
+pub fn record_full_state(full: bool) {
+    FULL_STATE.set(full);
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static FULL_STATE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub(super) fn full_state() -> bool {
+    FULL_STATE.get()
+}
+
+#[cfg(not(any(test, feature = "test-support")))]
+#[inline(always)]
+pub(super) fn full_state() -> bool {
+    false
+}

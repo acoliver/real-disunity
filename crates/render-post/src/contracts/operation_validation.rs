@@ -7,6 +7,9 @@ mod operation_cost_tests;
 #[cfg(test)]
 #[path = "operation_encode_cost_tests.rs"]
 mod operation_encode_cost_tests;
+#[cfg(test)]
+#[path = "pass_state_tests.rs"]
+mod pass_state_tests;
 
 use super::{
     AccessMode, BufferUse, BufferUseKind, CompiledOperations, ContractError, RasterPass,

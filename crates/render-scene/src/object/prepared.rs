@@ -228,6 +228,7 @@ impl PreparedObjects {
         context: &Context,
         pipeline: usize,
         material: usize,
+        _whole: bool,
     ) -> (usize, usize) {
         if !context.is_caster() {
             return (pipeline, material);
@@ -344,7 +345,7 @@ impl PreparedObjects {
             if FILTER_ALPHA && !self.accepts(context, material) {
                 continue;
             }
-            let (index, material) = self.recorded_as(context, index, material);
+            let (index, material) = self.recorded_as(context, index, material, false);
             self.pipeline(context, index, material, geometry)?;
         }
         Ok(())

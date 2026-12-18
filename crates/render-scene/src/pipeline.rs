@@ -38,6 +38,16 @@ pub(crate) const fn mirrored(index: usize) -> bool {
     index >= WINDING_OFFSET
 }
 
+/// Stub: a shadow caster index that names the program without a fragment stage.
+pub(crate) const fn with_depth_only(index: usize) -> usize {
+    index
+}
+
+/// Stub: whether a caster index names the program without a fragment stage.
+pub(crate) const fn depth_only(_index: usize) -> bool {
+    false
+}
+
 pub(crate) const fn material_key(index: usize) -> PipelineKey {
     PipelineKey::ALL[index % WINDING_OFFSET]
 }

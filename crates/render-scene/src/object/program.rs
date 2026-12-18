@@ -347,6 +347,10 @@ impl Context {
             .clone()
     }
 
+    /// Stub: makes every caster draw of the context use the coverage fragment stage.
+    #[cfg(test)]
+    pub(crate) fn keep_fragments_for_test(&self) {}
+
     #[cfg(test)]
     pub(crate) fn has_stock_forward_program(&self, layout: &BindGroupLayout) -> bool {
         matches!(self.0.description.entry, Entry::Forward)
@@ -498,6 +502,19 @@ impl Context {
         )?;
         self.0.vertex.write().insert(geometry, vertex.clone());
         Ok(vertex)
+    }
+
+    /// The program a pipeline index names, built on first use.
+    ///
+    /// # Errors
+    /// As [`Self::program`].
+    pub(crate) fn program_at(
+        &self,
+        runtime: &ProgramRuntime,
+        index: usize,
+        geometry: GeometryLayout,
+    ) -> Result<GraphicsProgram, ProgramError> {
+        self.program(runtime, crate::pipeline::material_key(index), geometry)
     }
 
     /// The program of `key` for `geometry`, built on first use.

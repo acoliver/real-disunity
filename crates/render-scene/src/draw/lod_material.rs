@@ -66,6 +66,8 @@ pub(super) struct Draw {
     /// The vertex a level's indices count from in the vertex buffer the walk named.
     pub base_vertex: i32,
     pub instances: Range<u32>,
+    /// Stub: whether no instance of the draw has a fragment that a coverage or fade test drops.
+    pub whole: bool,
 }
 
 /// Where the draws of a selection go. The walk over a selection says which buffers a draw reads
@@ -211,6 +213,7 @@ impl SceneGpu {
                     indices: first + slot.indices().start..first + slot.indices().end,
                     base_vertex,
                     instances: range.slots.clone(),
+                    whole: false,
                 });
                 drawn.draw(self.resource_counters.impostors[material], instances);
             }
@@ -222,6 +225,7 @@ impl SceneGpu {
                 indices: first..first + lod.index_count,
                 base_vertex,
                 instances: range.slots.clone(),
+                whole: false,
             });
             drawn.draw(self.resource_counters.impostors[material], instances);
         }

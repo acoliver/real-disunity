@@ -20,6 +20,7 @@ fn stock_compilation_does_not_validate_admitted_packet_operations_again() {
         EncodeStats {
             operations_validated: OPERATIONS as usize,
             draws_validated: OPERATIONS as usize,
+            draw_ops_fresh: OPERATIONS as usize,
             ..EncodeStats::default()
         },
         "admission validates each operation and draw once"

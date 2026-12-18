@@ -282,7 +282,7 @@ impl ProgramRuntime {
         allocations.buffer("render-program block transfer", size, 1);
         let reservation =
             Arc::new(self.admit(&allocations, Note::new("block transfer staging", ""))?);
-        let buffer = self.guarded(|| {
+        let buffer = self.guarded_allocation(&reservation, || {
             self.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("render-program block transfer"),
                 size,

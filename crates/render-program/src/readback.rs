@@ -544,7 +544,7 @@ impl ProgramRuntime {
 
     fn staging(&self, size: u64, allocations: &AllocationSet) -> Result<Staged, ProgramError> {
         let reservation = self.admit(allocations, Note::new("readback staging", ""))?;
-        let buffer = self.guarded(|| {
+        let buffer = self.guarded_allocation(&reservation, || {
             self.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("render-program readback"),
                 size,

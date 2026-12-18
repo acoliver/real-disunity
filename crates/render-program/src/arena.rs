@@ -203,11 +203,9 @@ impl ProgramRuntime {
         let arena = reservation
             .bytes(&self.device.limits())
             .map_err(ProgramError::InvalidAllocation)?;
-        if self.budget.0 > arena {
-            return Err(ProgramError::ArenaTooSmall {
-                budget: self.budget.0,
-                arena,
-            });
+        let budget = self.budget().0;
+        if budget > arena {
+            return Err(ProgramError::ArenaTooSmall { budget, arena });
         }
         let backing = Arc::new(reservation);
         let id = self.ledger.open_arena(backing.clone())?;

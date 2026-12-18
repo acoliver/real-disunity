@@ -627,7 +627,14 @@ fn when_the_snapshot_names_every_render_texture_none_is_given_back_and_the_frame
         ),
         "{built:?}"
     );
-    assert_eq!(reclaimed, Reclaimed::default());
+    // Nothing could go, but the reclaim still waited for the GPU to find that out.
+    assert_eq!(
+        reclaimed,
+        Reclaimed {
+            waits: 1,
+            ..Reclaimed::default()
+        }
+    );
     assert_eq!(room.held(), [Targets::id(a), Targets::id(b)]);
 }
 

@@ -246,7 +246,10 @@ fn a_mesh_given_back_and_named_again_is_counted_as_uploaded_again() {
     assert_eq!(first.reclaimed.reuploaded_meshes, 0, "a fresh identity");
     let second = room.adapt_against(&engine, &scene.drawing(&[OTHER]));
     assert_eq!(second.reclaimed.meshes, 1);
-    assert_eq!(second.reclaimed.reuploaded_meshes, 0, "OTHER was never held");
+    assert_eq!(
+        second.reclaimed.reuploaded_meshes, 0,
+        "OTHER was never held"
+    );
 
     let third = room.adapt_against(&engine, &scene.drawing(&[MESH]));
     assert_eq!(third.reclaimed.meshes, 1);

@@ -21,7 +21,7 @@ pub(super) struct Stored {
 /// The most identities one kind of storage remembers having given back. Past it the identity given
 /// back longest ago is forgotten, so a long run cannot grow the record without bound; a forgotten
 /// identity that comes back is uploaded without being counted as uploaded again.
-const EVICTED_LIMIT: usize = 65_536;
+pub(super) const EVICTED_LIMIT: usize = 65_536;
 
 /// The stored textures or meshes a reclaim gave back, by identity, with the bytes the budget
 /// charged for each and the epoch of the reclaim. An identity leaves the record when it is

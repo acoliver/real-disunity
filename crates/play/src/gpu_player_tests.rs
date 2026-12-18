@@ -883,7 +883,11 @@ fn the_storage_line_and_each_work_line_say_what_came_back_and_what_waited() {
         ..WorkTrace::default()
     };
     assert!(work.line(7).starts_with("flush 7: "));
-    assert!(work.line(7).contains(&format!(", {given}")), "{}", work.line(7));
+    assert!(
+        work.line(7).contains(&format!(", {given}")),
+        "{}",
+        work.line(7)
+    );
 
     let mut report = GpuWorkReport::default();
     report.add(

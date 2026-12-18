@@ -248,6 +248,7 @@
     {"entry":"TransformAccessArrayTests.Run","arguments":""},
     {"entry":"RenderEntryPointTests.Run","arguments":""},
     {"entry":"SceneManagerTests.Run","arguments":""},
+    {"entry":"WorldMatrixReuseTests.Run","arguments":""},
     {"entry":"SceneHandleTests.Run","arguments":""},
     {"entry":"SceneSwitchTests.Run","arguments":""},
     {"entry":"SubsystemTests.Run","arguments":""},

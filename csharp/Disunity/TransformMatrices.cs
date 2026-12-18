@@ -1,4 +1,5 @@
 using Disunity.Hosting;
+using Disunity.Native;
 
 namespace UnityEngine;
 
@@ -7,8 +8,13 @@ public partial class Transform
     private readonly record struct MatrixInputs(ulong Transform, ulong Rect, ulong ParentMatrix, Transform? Parent,
         (PresentationStamp Stamp, ulong Viewport) ParentExtent);
 
+    /// <summary>How many world matrices were composed from a parent's matrix and local values; tests use it to see
+    /// that descendants of an unmoved ancestor keep theirs.</summary>
+    internal static long MatrixCompositions;
+
     private MatrixInputs _matrixInputs;
     private Matrix4x4 _worldMatrix;
+    private DisunityTransform _local;
     private Vector3 _worldScale;
     private ulong _worldVersion;
     private ulong _matrixExtent;
@@ -66,6 +72,28 @@ public partial class Transform
         while (chain.TryPop(out var entry)) entry.Node.RefreshWorldMatrix(entry.Parent, entry.Extent);
     }
 
+    // A revision on the chain can move without moving anything: a value written and written back, or a parent rectangle
+    // resized around a child anchored where it was. When the same parent kept its pose and the local values are the
+    // same bits, the world pose is the one already held, so the version stays and descendants keep their matrices.
+    private bool Unmoved(MatrixInputs inputs, DisunityTransform local) =>
+        _worldVersion != 0 && ReferenceEquals(inputs.Parent, _matrixInputs.Parent) &&
+        inputs.ParentMatrix == _matrixInputs.ParentMatrix && SameBits(local, _local);
+
+    private static bool SameBits(DisunityTransform first, DisunityTransform second) =>
+        System.Runtime.InteropServices.MemoryMarshal.AsBytes(new ReadOnlySpan<DisunityTransform>(in first))
+            .SequenceEqual(System.Runtime.InteropServices.MemoryMarshal.AsBytes(new ReadOnlySpan<DisunityTransform>(in second)));
+
+    private void Compose(Transform? ancestor, DisunityTransform local)
+    {
+        MatrixCompositions++;
+        var matrix = Matrix4x4.TRS(new(local.x, local.y, local.z), new(local.qx, local.qy, local.qz, local.qw),
+            new(local.sx, local.sy, local.sz));
+        _worldMatrix = ancestor is null ? matrix : ancestor._worldMatrix * matrix;
+        _worldScale = _worldMatrix.lossyScale;
+        _local = local;
+        _worldVersion++;
+    }
+
     private void RefreshWorldMatrix(Transform? ancestor, ulong extent)
     {
         var rectParent = this is RectTransform ? ancestor as RectTransform : null;
@@ -76,11 +104,7 @@ public partial class Transform
         {
             PresentationReadInstrumentation.Record(PresentationReadKind.WorldMatrix);
             var local = ReadLocal(ancestor);
-            var matrix = Matrix4x4.TRS(new(local.x, local.y, local.z), new(local.qx, local.qy, local.qz, local.qw),
-                new(local.sx, local.sy, local.sz));
-            _worldMatrix = ancestor is null ? matrix : ancestor._worldMatrix * matrix;
-            _worldScale = _worldMatrix.lossyScale;
-            _worldVersion++;
+            if (!Unmoved(inputs, local)) Compose(ancestor, local);
             _matrixInputs = inputs with { ParentExtent = rectParent?.ExtentInputs ?? default };
         }
         _matrixExtent = extent;

@@ -17,6 +17,7 @@ fn unadmitted(device: &wgpu::Device, operations: Vec<TypedOperation>) -> Compile
         reads: Vec::new(),
         device: device.clone(),
         staging: std::sync::OnceLock::new(),
+        run: std::sync::OnceLock::new(),
     }
 }
 

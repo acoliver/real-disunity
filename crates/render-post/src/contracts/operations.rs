@@ -296,6 +296,8 @@ pub struct CompiledOperations {
     pub(super) reads: Vec<ResourceUse>,
     pub(super) device: wgpu::Device,
     pub(super) staging: std::sync::OnceLock<Vec<Option<wgpu::Buffer>>>,
+    /// The packet's net effect on a stock timeline, once a stock schedule has asked for it.
+    pub(super) run: std::sync::OnceLock<Option<super::run_summary::RunSummary>>,
 }
 impl CompiledOperations {
     /// Restricted adapter entry point. Raw raster callbacks must use the legacy entry point.

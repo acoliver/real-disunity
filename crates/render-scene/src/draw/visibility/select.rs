@@ -79,24 +79,24 @@ fn flags(placement: Option<&(SceneObject, bool)>) -> u8 {
 }
 
 /// What a view reads of each batch besides its placements and bounds, in the order of the
-/// batches. None of it depends on the eye or the view, so it holds from one frame to the next
-/// until a placement or a table changes, and a frame then reads it from one dense list instead
-/// of deriving it from every batch.
+/// batches. None of it depends on the eye or the view, so a batch's row holds from one frame to
+/// the next until one of its placements or a table changes, and a frame then reads it from one
+/// list instead of deriving it from every placement.
 #[derive(Debug, Default)]
 pub(in crate::draw) struct PlacementRows {
     at: Option<LayoutStamp>,
     rows: Vec<Row>,
     live: usize,
-    /// The flags of every batch's slots, one batch after another.
-    flags: Vec<u8>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 struct Row {
     key: BatchKey,
-    /// Where this batch's flags start in the list of every batch's, and how many it has.
-    flags_at: usize,
-    slots: usize,
+    /// The edit count of the batch the row was derived from.
+    edits: u64,
+    /// The flags of the batch's slots.
+    flags: Vec<u8>,
+    live: usize,
     largest_relief: f32,
     fade_reach: FadeReach,
     small: bool,
@@ -105,7 +105,8 @@ struct Row {
 
 impl PlacementRows {
     /// Makes the rows those of `instances` in the state `stamp` names, from the bounds and
-    /// placements of its batches in order, which `refresh_all` has made current.
+    /// placements of its batches in order, which `refresh_all` has made current. Only the rows
+    /// of batches edited since are derived again, unless the tables or meshes changed.
     fn refresh<'b>(
         &mut self,
         stamp: LayoutStamp,
@@ -123,35 +124,47 @@ impl PlacementRows {
             );
             return;
         }
+        if !self.at.is_some_and(|at| at.same_tables(stamp)) {
+            self.rows.clear();
+        }
         // A mesh's slots fade placements the same whichever material the placement draws with.
         let mut slot_reaches: Vec<Option<FadeReach>> = vec![None; meshes.len()];
-        self.rows.clear();
-        self.flags.clear();
-        self.live = 0;
-        for ((&key, _), (bounds, placements)) in instances.batches.iter().zip(batches) {
+        for (index, ((&key, batch), (bounds, placements))) in
+            instances.batches.iter().zip(batches).enumerate()
+        {
+            let edits = batch.edits();
+            if self
+                .rows
+                .get(index)
+                .is_some_and(|row| row.key == key && row.edits == edits)
+            {
+                continue;
+            }
+            #[cfg(test)]
+            ROW_WORK.with(|work| work.set([work.get()[0] + placements.len(), work.get()[1]]));
             let slot_reach = *slot_reaches[key.1]
                 .get_or_insert_with(|| meshes[key.1].slot_fade_reach(&instances.fades));
             let live = bounds.tree().len();
-            self.live += live;
-            #[cfg(test)]
-            ROW_WORK.with(|work| work.set([work.get()[0] + placements.len(), work.get()[1]]));
-            let flags_at = self.flags.len();
-            self.flags
-                .extend(placements.iter().map(Option::as_ref).map(flags));
-            let view_flags = self.flags[flags_at..]
-                .iter()
-                .copied()
-                .fold(0, |union, slot_flags| union | slot_flags);
-            self.rows.push(Row {
+            let flags: Vec<u8> = placements.iter().map(Option::as_ref).map(flags).collect();
+            let row = Row {
                 key,
-                flags_at,
-                slots: placements.len(),
+                edits,
+                view_flags: flags
+                    .iter()
+                    .copied()
+                    .fold(0, |union, slot_flags| union | slot_flags),
+                flags,
+                live,
                 largest_relief: largest_relief(bounds.reliefs()),
                 fade_reach: slot_reach.with(instances.fades[key.2]),
                 small: live <= SMALL_LEAF,
-                view_flags,
-            });
+            };
+            match self.rows.get_mut(index) {
+                Some(kept) => *kept = row,
+                None => self.rows.push(row),
+            }
         }
+        self.live = self.rows.iter().map(|row| row.live).sum();
         self.at = Some(stamp);
     }
 }
@@ -205,7 +218,7 @@ pub(in crate::draw) fn with_placements<R>(
             .map(|((bounds, placements), row)| IndexedBatch {
                 key: row.key,
                 placements,
-                flags: &rows.flags[row.flags_at..row.flags_at + row.slots],
+                flags: &row.flags,
                 view_flags: row.view_flags,
                 bounds,
                 largest_relief: row.largest_relief,

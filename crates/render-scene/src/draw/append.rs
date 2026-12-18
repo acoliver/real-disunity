@@ -458,6 +458,7 @@ impl SceneGpu {
             ));
         }
         self.admit_skins(&prepared)?;
+        super::admission::admit(device, authority.census(), &prepared.allocations())?;
         let (textures, new_views) = upload_textures(device, authority, &prepared.textures)?;
         let old_count = self.retained.textures.len();
         let (uniforms, tables) = {
@@ -482,7 +483,7 @@ impl SceneGpu {
         };
         let meshes = self
             .arena
-            .upload(device, authority.census(), &prepared.meshes);
+            .upload(device, authority.census(), &prepared.meshes)?;
         self.decals.append(source)?;
         self.resource_counters
             .append(&prepared.texture_bytes(), &prepared.mesh_bytes());

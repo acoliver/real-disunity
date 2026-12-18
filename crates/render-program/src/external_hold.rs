@@ -30,9 +30,29 @@ impl ProgramRuntime {
     /// # Errors
     /// Fails, with nothing counted, when the bytes would pass the budget, or are zero.
     pub fn hold_external(&self, label: &str, bytes: u64) -> Result<ExternalHold, ProgramError> {
+        self.hold(bytes, Note::new(label, "external"))
+    }
+
+    /// [`hold_external`](Self::hold_external) for bytes the owner also counts in the authority's
+    /// memory census, such as a buffer created through `census().create_buffer`. Admission
+    /// takes the census's bytes that are not the runtime's own off the budget (see
+    /// [`viewer_bytes`](Self::viewer_bytes)), and these are the runtime's own, so they come off
+    /// once, not twice. Call it before the census counts the resource, as `hold_external` is.
+    ///
+    /// # Errors
+    /// As [`hold_external`](Self::hold_external).
+    pub fn hold_counted_external(
+        &self,
+        label: &str,
+        bytes: u64,
+    ) -> Result<ExternalHold, ProgramError> {
+        self.hold(bytes, Note::new(label, "external").also_in_census())
+    }
+
+    fn hold(&self, bytes: u64, note: Note) -> Result<ExternalHold, ProgramError> {
         let mut allocations = AllocationSet::default();
         allocations.external("render-program external resource", bytes);
-        let reservation = self.admit(&allocations, Note::new(label, "external"))?;
+        let reservation = self.admit(&allocations, note)?;
         Ok(ExternalHold {
             _reservation: reservation,
         })

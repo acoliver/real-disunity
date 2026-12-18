@@ -14,8 +14,6 @@ use super::{
 };
 use crate::plan_hash::PlanMap;
 
-type CellState = (Option<u32>, Option<u32>);
-
 /// What a run asks of one cell and what it leaves there.
 struct CellRun {
     cell: Cell,
@@ -24,7 +22,7 @@ struct CellRun {
     /// The version of the run's first write, which the cell's last version must be below.
     first_write: Option<u32>,
     /// The state after the run's writes, once it has written the cell.
-    left: Option<CellState>,
+    left: Option<(Option<u32>, Option<u32>)>,
 }
 
 impl CellRun {

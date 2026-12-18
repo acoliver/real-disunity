@@ -23,7 +23,7 @@ use super::build_metrics::ListPlanSpan;
 use super::camera_steps;
 use super::dots::DotsDraw;
 use super::error::{OffscreenError, Refusal};
-use super::frame::{CameraUiDraw, GlobalState, OffscreenFrame, Record};
+use super::frame::{CameraUiDraw, GlobalState, Material, OffscreenFrame, Record, Renderer};
 use super::frame_draws::{CameraDrawIndex, DrawIndex};
 use super::list_replay::{self, Replayed};
 use super::list_steps::{self, Written};
@@ -306,21 +306,13 @@ pub(super) fn planned_draw(
     let shader = material
         .shader
         .ok_or(OffscreenError::NoShader(material_id))?;
-    let mut layers = [look.globals.layer; MAX_DRAW_LAYERS];
-    let mut layer_count = 0;
-    push_layer(&mut layers, &mut layer_count, look.own);
-    push_layer(&mut layers, &mut layer_count, Some(&renderer.per_draw));
-    push_layer(&mut layers, &mut layer_count, Some(look.values));
-    push_layer(
-        &mut layers,
-        &mut layer_count,
-        renderer.slot_blocks.get(&slot),
+    let layers = DrawLayers::new(
+        renderer,
+        material,
+        slot,
+        (look.own, look.values),
+        look.globals.layer,
     );
-    push_layer(&mut layers, &mut layer_count, Some(&renderer.block));
-    push_layer(&mut layers, &mut layer_count, Some(&material.properties));
-    push_layer(&mut layers, &mut layer_count, Some(&material.fallback));
-    push_layer(&mut layers, &mut layer_count, Some(look.globals.layer));
-    push_layer(&mut layers, &mut layer_count, Some(&material.below_globals));
     let spec = DrawSpec {
         shader,
         source: super::selection::DrawSource::Renderer(
@@ -331,7 +323,7 @@ pub(super) fn planned_draw(
         ),
         keywords: svc.keywords((material_id, material), look.globals, look.dots.is_some()),
         selector: look.selector,
-        layers: Layers::new(&layers[..layer_count]),
+        layers: layers.all(),
         global_scope: super::packed_blocks::GlobalScope {
             globals: &look.globals.layer.values,
             view: Some(&look.values.values),
@@ -358,14 +350,50 @@ pub(super) fn planned_draw(
 
 pub(super) const MAX_DRAW_LAYERS: usize = 9;
 
-fn push_layer<'a>(
-    layers: &mut [&'a PropertyLayer; MAX_DRAW_LAYERS],
-    count: &mut usize,
-    layer: Option<&'a PropertyLayer>,
-) {
-    if let Some(layer) = layer {
-        layers[*count] = layer;
-        *count += 1;
+/// The renderer draw stack, with the global layer's position explicit for read projection.
+pub(super) struct DrawLayers<'a> {
+    layers: [&'a PropertyLayer; MAX_DRAW_LAYERS],
+    globals: usize,
+}
+
+impl<'a> DrawLayers<'a> {
+    pub(super) fn new(
+        renderer: &'a Renderer,
+        material: &'a Material,
+        slot: usize,
+        (own, view): (Option<&'a PropertyLayer>, &'a PropertyLayer),
+        globals: &'a PropertyLayer,
+    ) -> Self {
+        let mut layers = [globals; MAX_DRAW_LAYERS];
+        let mut index = 0;
+        for layer in [
+            own,
+            Some(&renderer.per_draw),
+            Some(view),
+            renderer.slot_blocks.get(&slot),
+            Some(&renderer.block),
+            Some(&material.properties),
+            Some(&material.fallback),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            layers[index] = layer;
+            index += 1;
+        }
+        layers[index + 1] = &material.below_globals;
+        Self {
+            layers,
+            globals: index,
+        }
+    }
+
+    pub(super) fn all(&self) -> Layers<'_> {
+        Layers::new(&self.layers[..self.globals + 2])
+    }
+
+    pub(super) fn above_globals(&self) -> Layers<'_> {
+        Layers::new(&self.layers[..self.globals])
     }
 }
 

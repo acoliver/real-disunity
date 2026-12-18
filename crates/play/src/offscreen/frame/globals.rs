@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use worldrunner_render_program::unity::offscreen::frame::GlobalState;
 use worldrunner_world_simulation::graphics::{
-    GlobalShaderState, GraphicsSnapshot, TextureRef, WorldLight,
+    GlobalShaderState, GraphicsSnapshot, SharedSection, TextureRef, WorldLight,
     environment::{Environment, Reflection},
 };
 
@@ -22,7 +22,7 @@ pub(super) struct GlobalCache {
 }
 
 struct Initial {
-    global: Option<GlobalShaderState>,
+    global: SharedSection<Option<GlobalShaderState>>,
     environment: Environment,
     lights: Vec<WorldLight>,
     supplied: Vec<SuppliedGlobal>,
@@ -40,7 +40,7 @@ impl GlobalCache {
         textures: &mut Textures<'_>,
     ) -> (ReflectionCube, bool) {
         let rebuild = self.entry.as_ref().is_none_or(|held| {
-            held.global != *snapshot.global
+            !held.same_globals(snapshot)
                 || held.environment != *snapshot.environment
                 || held.lights != *snapshot.lights
                 || held.supplied != settings.supplied
@@ -64,6 +64,19 @@ impl GlobalCache {
 }
 
 impl Initial {
+    // Direct writes advance the generation even for identical values. A clear can also
+    // change the starting properties without changing the starting generation.
+    fn same_globals(&self, snapshot: &GraphicsSnapshot) -> bool {
+        self.global.ptr_eq(&snapshot.global)
+            || match (self.global.as_ref(), snapshot.global.as_ref()) {
+                (Some(a), Some(b)) => {
+                    a.keywords == b.keywords && a.properties.same_bits(&b.properties)
+                }
+                (None, None) => true,
+                _ => false,
+            }
+    }
+
     fn map(snapshot: &GraphicsSnapshot, settings: &Settings, textures: &Textures<'_>) -> Self {
         let mut local = textures.without_notes();
         let mut values = snapshot
@@ -81,7 +94,7 @@ impl Initial {
             .as_ref()
             .map_or_else(Vec::new, |global| global.keywords.clone());
         Self {
-            global: (*snapshot.global).clone(),
+            global: snapshot.global.clone(),
             environment: (*snapshot.environment).clone(),
             lights: (*snapshot.lights).clone(),
             supplied: settings.supplied.clone(),

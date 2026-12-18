@@ -241,6 +241,105 @@ fn drawn_frame() -> OffscreenFrame {
     inputs
 }
 
+#[test]
+fn replay_metrics_moved_list_hits_until_an_empty_frame_replaces_it() {
+    use BuildKind::Ordinary;
+    let mut rig = Rig::new();
+    let mut inputs = frame(vec![list()]);
+    measure(&mut rig, &inputs, Ordinary);
+
+    inputs.records.insert(0, Record::Globals(Arc::default()));
+    let hit = ReplayMetrics {
+        eligible: 1,
+        ..Default::default()
+    };
+    assert_eq!(measure(&mut rig, &inputs, Ordinary), hit);
+    assert_eq!(measure(&mut rig, &inputs, Ordinary), hit);
+    inputs.records.remove(0);
+    assert_eq!(measure(&mut rig, &inputs, Ordinary), hit);
+
+    // Even an empty ordinary publication replaces the previous list.
+    measure(&mut rig, &frame(vec![]), Ordinary);
+    assert_eq!(
+        measure(&mut rig, &inputs, Ordinary),
+        ReplayMetrics {
+            eligible: 1,
+            missing_ordinary: 1,
+            ..Default::default()
+        }
+    );
+    assert_eq!(
+        measure(&mut rig, &inputs, Ordinary),
+        ReplayMetrics {
+            eligible: 1,
+            ..Default::default()
+        }
+    );
+}
+
+#[test]
+fn replay_metrics_skipped_draw_hits_until_global_keywords_change() {
+    use BuildKind::Ordinary;
+    let mut rig = Rig::new();
+    let mut inputs = drawn_frame();
+    measure(&mut rig, &inputs, Ordinary);
+    assert_eq!(
+        measure(&mut rig, &inputs, Ordinary),
+        ReplayMetrics {
+            eligible: 1,
+            ..Default::default()
+        }
+    );
+
+    // A draw skipped for lack of slot material leaves global read coverage uncertain.
+    inputs.globals = Arc::new(GlobalState {
+        keywords: vec!["changed".into()],
+        ..Default::default()
+    });
+    assert_eq!(
+        measure(&mut rig, &inputs, Ordinary),
+        ReplayMetrics {
+            eligible: 1,
+            stamp_globals: 1,
+            ..Default::default()
+        }
+    );
+}
+
+#[test]
+fn replay_metrics_empty_list_hits_after_preceding_global_keywords_change() {
+    use BuildKind::Ordinary;
+    let mut clipped = list();
+    let Record::Draws(empty) = &mut clipped else {
+        unreachable!()
+    };
+    Arc::make_mut(empty).raster.scissor = Some([4096.0, 0.0, 1.0, 1.0]);
+    for draws in [list(), clipped] {
+        check_empty_list(&draws, Ordinary);
+    }
+}
+
+fn check_empty_list(draws: &Record, kind: BuildKind) {
+    let mut rig = Rig::new();
+    let with_keyword = |keyword: &str| {
+        frame(vec![
+            Record::Globals(Arc::new(GlobalState {
+                keywords: vec![keyword.into()],
+                ..Default::default()
+            })),
+            draws.clone(),
+        ])
+    };
+    measure(&mut rig, &with_keyword("initial"), kind);
+    assert_eq!(
+        measure(&mut rig, &with_keyword("unrelated"), kind),
+        ReplayMetrics {
+            eligible: 1,
+            ..Default::default()
+        }
+    );
+}
+
 fn capture_stamp(rig: &Rig, inputs: &OffscreenFrame) -> ListStamp {
     let env = Env {
         frame: inputs,
@@ -254,6 +353,7 @@ fn capture_stamp(rig: &Rig, inputs: &OffscreenFrame) -> ListStamp {
         &mut Interned::default(),
         (&inputs.records[0], &inputs.globals),
         Vec::new(),
+        super::super::list_globals::GlobalReads::All,
     )
     .unwrap()
 }

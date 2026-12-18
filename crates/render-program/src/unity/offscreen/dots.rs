@@ -67,7 +67,7 @@ pub(super) struct DotsDraw<'a> {
     pub(super) from: usize,
 }
 
-impl DotsDraw<'_> {
+impl<'a> DotsDraw<'a> {
     pub(super) fn size_class(self) -> u64 {
         let window = &self.batch.window;
         let len = window.end.saturating_sub(window.start);
@@ -109,33 +109,49 @@ impl DotsDraw<'_> {
         layers: &[&PropertySet],
     ) -> Result<PropertySet, OffscreenError> {
         let mut set = PropertySet::new();
-        let block = layout.name.resolve(&[])?;
-        if METADATA_BLOCKS.contains(&block) {
-            for member in &layout.members {
-                let name = member.name.resolve(&[])?;
-                if let Some(word) = self.word(name) {
-                    set.set(name, PropertyValue::Int(word.cast_signed()));
+        match self.uniform_overrides(layout)? {
+            UniformOverrides::Visibility => {
+                let indexes = self
+                    .indexes(capacity(layout)?)
+                    .iter()
+                    .map(|index| [index.cast_signed(), 0, 0, 0])
+                    .collect();
+                set.set(VISIBLE_MEMBER, PropertyValue::IntVectorArray(indexes));
+            }
+            overrides @ (UniformOverrides::Metadata(_) | UniformOverrides::Globals) => {
+                let mut builtin = String::new();
+                for member in &layout.members {
+                    let name = member.name.resolve(&[])?;
+                    match overrides.declared(name) {
+                        Some(UniformOverride::Metadata(word)) => {
+                            set.set(name, PropertyValue::Int(word.cast_signed()));
+                        }
+                        Some(UniformOverride::Builtin(suffix)) => {
+                            if let Some(value) = lookup(layers, builtin_name(&mut builtin, suffix))
+                            {
+                                set.set(name, value.clone());
+                            }
+                        }
+                        _ => {}
+                    }
                 }
             }
-        } else if block == VISIBILITY_BLOCK {
-            let indexes = self
-                .indexes(capacity(layout)?)
-                .iter()
-                .map(|index| [index.cast_signed(), 0, 0, 0])
-                .collect();
-            set.set(VISIBLE_MEMBER, PropertyValue::IntVectorArray(indexes));
-        } else if block == GLOBAL_VALUES_BLOCK {
-            for member in &layout.members {
-                let name = member.name.resolve(&[])?;
-                let builtin = name
-                    .strip_prefix(GLOBAL_VALUE_PREFIX)
-                    .map(|rest| format!("unity_{rest}"));
-                if let Some(value) = builtin.and_then(|builtin| lookup(layers, &builtin)) {
-                    set.set(name, value.clone());
-                }
-            }
+            UniformOverrides::None => {}
         }
         Ok(set)
+    }
+
+    pub(super) fn uniform_overrides(
+        self,
+        layout: &BufferLayout,
+    ) -> Result<UniformOverrides<'a>, OffscreenError> {
+        let block = layout.name.resolve(&[])?;
+        Ok(match block {
+            VISIBILITY_BLOCK => UniformOverrides::Visibility,
+            GLOBAL_VALUES_BLOCK => UniformOverrides::Globals,
+            block if METADATA_BLOCKS.contains(&block) => UniformOverrides::Metadata(self),
+            _ => UniformOverrides::None,
+        })
     }
 
     /// The word the game gave the property that metadata member `member` is named for.
@@ -148,6 +164,56 @@ impl DotsDraw<'_> {
             .iter()
             .find_map(|(name, word)| (name == property).then_some(*word))
     }
+}
+
+/// The batch's layer above the ordinary packing layers.
+#[derive(Clone, Copy)]
+pub(super) enum UniformOverrides<'a> {
+    None,
+    Visibility,
+    Metadata(DotsDraw<'a>),
+    Globals,
+}
+
+pub(super) enum UniformOverride<'a> {
+    Visibility,
+    Metadata(u32),
+    Builtin(&'a str),
+}
+
+impl UniformOverrides<'_> {
+    fn declared(self, name: &str) -> Option<UniformOverride<'_>> {
+        match self {
+            Self::Visibility if name == VISIBLE_MEMBER => Some(UniformOverride::Visibility),
+            Self::Metadata(draw) => draw.word(name).map(UniformOverride::Metadata),
+            Self::Globals => name
+                .strip_prefix(GLOBAL_VALUE_PREFIX)
+                .map(UniformOverride::Builtin),
+            _ => None,
+        }
+    }
+
+    pub(super) fn member<'n>(
+        self,
+        layout: &BufferLayout,
+        name: &'n str,
+    ) -> Option<UniformOverride<'n>> {
+        let source = self.declared(name)?;
+        // Only visibility is supplied unconditionally, including for a struct member.
+        (matches!(source, UniformOverride::Visibility)
+            || layout
+                .members
+                .iter()
+                .any(|member| member.name.resolve(&[]).ok() == Some(name)))
+        .then_some(source)
+    }
+}
+
+pub(super) fn builtin_name<'a>(scratch: &'a mut String, suffix: &str) -> &'a str {
+    scratch.clear();
+    scratch.push_str("unity_");
+    scratch.push_str(suffix);
+    scratch
 }
 
 /// How many instances one draw of the variant `entry` can show: the length of the visibility
@@ -168,7 +234,7 @@ fn capacity(layout: &BufferLayout) -> Result<usize, OffscreenError> {
 
 /// The draws of a batch: one for each run of visible instances that fits the variant's
 /// visibility block, in order. The instance index of a draw starts at 0, so each draw's block
-/// holds the indexes of its own run.
+/// holds the indexes of its own run. Returns whether the batch drew every index and was nonempty.
 ///
 /// # Errors
 /// Fails with the refusal that planning a draw gives. A draw left out for a counted cause ends
@@ -177,11 +243,9 @@ pub(super) fn draws(
     svc: &mut Services<'_>,
     frame: &OffscreenFrame,
     look: &Look<'_>,
-    material: MaterialId,
-    renderer: RendererId,
-    slot: usize,
+    object: (MaterialId, RendererId, usize),
     batch: &DotsBatch,
-) -> Result<(), OffscreenError> {
+) -> Result<bool, OffscreenError> {
     let mut from = 0;
     while from < batch.visible.len() {
         let dots = DotsDraw { batch, from };
@@ -189,8 +253,8 @@ pub(super) fn draws(
             dots: Some(dots),
             ..*look
         };
-        let Some(index) = planned_draw(svc, frame, &look, (material, renderer, slot))? else {
-            break;
+        let Some(index) = planned_draw(svc, frame, &look, object)? else {
+            return Ok(false);
         };
         let draw = &svc.draws.camera[index.0];
         let entry = &svc.draws.plan(draw.plan).entry;
@@ -201,5 +265,5 @@ pub(super) fn draws(
         svc.draws.camera[index.0].instances = 0..count;
         from += taken;
     }
-    Ok(())
+    Ok(from > 0)
 }

@@ -3,7 +3,6 @@
 
 use std::sync::Arc;
 
-use std::collections::BTreeMap;
 use std::ops::Range;
 
 use rustc_hash::FxHashMap;

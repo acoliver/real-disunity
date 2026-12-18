@@ -644,7 +644,8 @@ mod tests {
     fn update_report_includes_encode_counters() {
         let detail = concat!(
             "operations_validated=2 operations_reused=5 draws_validated=9 draws_recorded=3 ",
-            "bundles_built=1 bundles_executed=4 passes_begun=6"
+            "bundles_built=1 bundles_executed=4 passes_begun=6 draw_ops_fresh=7 ",
+            "draw_ops_unremembered=8 draw_ops_changed=1"
         );
         let (line, _) = format_update(&UpdateSpans {
             frame: 42,

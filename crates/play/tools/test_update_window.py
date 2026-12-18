@@ -251,7 +251,8 @@ class UpdateWindow(unittest.TestCase):
             return (f" operations_validated={validated} operations_reused={reused}"
                     f" draws_validated={validated * 3} draws_recorded={recorded}"
                     f" bundles_built={built} bundles_executed={executed}"
-                    f" passes_begun={passes}")
+                    f" passes_begun={passes} draw_ops_fresh={passes - 1}"
+                    f" draw_ops_unremembered=0 draw_ops_changed={validated}")
         lines = [row(1, 0.1) + counters(4, 0, 40, 0, 0, 5),
                  row(2, 0.1) + counters(0, 4, 0, 2, 6, 5),
                  row(3, 0.9, 1) + counters(99, 99, 99, 99, 99, 99),
@@ -259,7 +260,8 @@ class UpdateWindow(unittest.TestCase):
         encode = summarize(lines, 1, 4)["encode_counters"]
         self.assertEqual(set(encode), {
             "operations_validated", "operations_reused", "draws_validated",
-            "draws_recorded", "bundles_built", "bundles_executed", "passes_begun"})
+            "draws_recorded", "bundles_built", "bundles_executed", "passes_begun",
+            "draw_ops_fresh", "draw_ops_unremembered", "draw_ops_changed"})
         self.assertEqual(encode["operations_validated"],
                          {"samples": 3, "sum": 4, "median": 0, "p90": 4})
         self.assertEqual(encode["operations_reused"]["median"], 4)
@@ -268,6 +270,8 @@ class UpdateWindow(unittest.TestCase):
         self.assertEqual(encode["bundles_built"]["median"], 0)
         self.assertEqual(encode["bundles_executed"]["median"], 6)
         self.assertEqual(encode["passes_begun"]["median"], 5)
+        self.assertEqual(encode["draw_ops_fresh"]["median"], 4)
+        self.assertEqual(encode["draw_ops_changed"]["sum"], 4)
         self.assertNotIn("operations_validated", summarize(lines, 1, 4)["counters"])
 
     def test_repeated_encode_counters_sum_within_an_update_and_absence_is_not_zero(self):

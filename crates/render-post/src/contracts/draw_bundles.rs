@@ -73,11 +73,21 @@ impl DrawRecording {
     /// Whether `operation` is the one last admitted through this recording, against the same
     /// views, so its operation-local checks already hold.
     pub(super) fn was_admitted(&self, device: &wgpu::Device, operation: &TypedOperation) -> bool {
-        self.0.admitted.lock().is_ok_and(|admitted| {
-            admitted
-                .as_ref()
-                .is_some_and(|a| a.admits(device, operation))
-        })
+        let remembered = self
+            .0
+            .admitted
+            .lock()
+            .map(|admitted| admitted.as_ref().map(|a| a.admits(device, operation)));
+        let reason = match remembered {
+            Ok(Some(true)) => return true,
+            Ok(Some(false)) => super::encode_stats::Count::DrawsChanged,
+            _ if self.0.admissions.load(Ordering::Relaxed) => {
+                super::encode_stats::Count::DrawsUnremembered
+            }
+            _ => super::encode_stats::Count::DrawsFresh,
+        };
+        super::encode_stats::add(reason, 1);
+        false
     }
 
     /// Remembers what `operation` was admitted against. The first admission only notes that the

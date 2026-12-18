@@ -244,3 +244,57 @@ fn a_different_lease_owner_checks_the_operation_in_full() {
     assert_eq!(stats.operations_validated, 1);
     assert_eq!(stats.operations_reused, 0);
 }
+
+#[test]
+fn each_full_check_of_a_draw_operation_says_why_its_memo_did_not_apply() {
+    let mut rig = noop_rig();
+    let operations = rig.chain(3, 2);
+
+    let (result, stats) = admit(&rig, operations.clone());
+    result.unwrap();
+    assert_eq!(
+        (
+            stats.draw_ops_fresh,
+            stats.draw_ops_unremembered,
+            stats.draw_ops_changed
+        ),
+        (3, 0, 0),
+        "a recording admitted for the first time"
+    );
+    let (result, stats) = admit(&rig, operations.clone());
+    result.unwrap();
+    assert_eq!(
+        (
+            stats.draw_ops_fresh,
+            stats.draw_ops_unremembered,
+            stats.draw_ops_changed
+        ),
+        (0, 3, 0),
+        "admitted once before, so nothing is remembered yet"
+    );
+    let (result, stats) = admit(&rig, operations.clone());
+    result.unwrap();
+    assert_eq!(
+        (
+            stats.draw_ops_fresh,
+            stats.draw_ops_unremembered,
+            stats.draw_ops_changed
+        ),
+        (0, 0, 0)
+    );
+    assert_eq!(stats.operations_reused, 3);
+
+    let mut changed = operations[0].clone();
+    draws_of(&mut changed).pop();
+    let (result, stats) = admit(&rig, vec![changed]);
+    result.unwrap();
+    assert_eq!(
+        (
+            stats.draw_ops_fresh,
+            stats.draw_ops_unremembered,
+            stats.draw_ops_changed
+        ),
+        (0, 0, 1),
+        "the remembered operation differs from this one"
+    );
+}

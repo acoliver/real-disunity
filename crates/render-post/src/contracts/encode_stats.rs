@@ -19,6 +19,14 @@ pub struct EncodeStats {
     pub bundles_executed: usize,
     /// Render passes begun for typed work.
     pub passes_begun: usize,
+    /// Draw operations checked in full because their recording was never admitted before: the
+    /// operation was authored this update.
+    pub draw_ops_fresh: usize,
+    /// Draw operations checked in full because their recording was admitted once and nothing is
+    /// remembered yet.
+    pub draw_ops_unremembered: usize,
+    /// Draw operations checked in full because they differ from what their recording remembers.
+    pub draw_ops_changed: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -30,6 +38,9 @@ pub(super) enum Count {
     BundlesBuilt,
     BundlesExecuted,
     PassesBegun,
+    DrawsFresh,
+    DrawsUnremembered,
+    DrawsChanged,
 }
 
 thread_local! {
@@ -41,6 +52,9 @@ thread_local! {
         bundles_built: 0,
         bundles_executed: 0,
         passes_begun: 0,
+        draw_ops_fresh: 0,
+        draw_ops_unremembered: 0,
+        draw_ops_changed: 0,
     }) };
 }
 
@@ -55,6 +69,9 @@ pub(super) fn add(count: Count, amount: usize) {
         Count::BundlesBuilt => &mut stats.bundles_built,
         Count::BundlesExecuted => &mut stats.bundles_executed,
         Count::PassesBegun => &mut stats.passes_begun,
+        Count::DrawsFresh => &mut stats.draw_ops_fresh,
+        Count::DrawsUnremembered => &mut stats.draw_ops_unremembered,
+        Count::DrawsChanged => &mut stats.draw_ops_changed,
     };
     *field += amount;
     STATS.set(stats);

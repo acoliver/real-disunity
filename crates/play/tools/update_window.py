@@ -25,7 +25,8 @@ COUNTERS = ("drains", "lists_replayed", "lists_built", "draws_replayed", "draws_
             "renderer_list_calls", "mesh_list_calls", "renderer_list_plan_calls",
             "mesh_list_plan_calls")
 ENCODE_COUNTERS = ("operations_validated", "operations_reused", "draws_validated",
-                   "draws_recorded", "bundles_built", "bundles_executed", "passes_begun")
+                   "draws_recorded", "bundles_built", "bundles_executed", "passes_begun",
+                   "draw_ops_fresh", "draw_ops_unremembered", "draw_ops_changed")
 BUILD_COUNTS = ("lists_replayed", "lists_built")
 REPLAY_FIELDS = tuple(f"replay_{name}" for name in (
     "eligible", "disabled", "missing_none", "missing_ordinary", "missing_sync", "effects",

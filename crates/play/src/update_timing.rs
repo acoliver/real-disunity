@@ -10,7 +10,8 @@ pub(crate) fn encode_counters() {
         format!(
             concat!(
                 "operations_validated={} operations_reused={} draws_validated={} ",
-                "draws_recorded={} bundles_built={} bundles_executed={} passes_begun={}"
+                "draws_recorded={} bundles_built={} bundles_executed={} passes_begun={} ",
+                "draw_ops_fresh={} draw_ops_unremembered={} draw_ops_changed={}"
             ),
             stats.operations_validated,
             stats.operations_reused,
@@ -19,6 +20,9 @@ pub(crate) fn encode_counters() {
             stats.bundles_built,
             stats.bundles_executed,
             stats.passes_begun,
+            stats.draw_ops_fresh,
+            stats.draw_ops_unremembered,
+            stats.draw_ops_changed,
         )
     });
 }
@@ -54,6 +58,9 @@ mod tests {
                 "bundles_built",
                 "bundles_executed",
                 "passes_begun",
+                "draw_ops_fresh",
+                "draw_ops_unremembered",
+                "draw_ops_changed",
             ]
         );
         assert!(

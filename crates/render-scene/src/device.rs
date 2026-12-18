@@ -168,6 +168,11 @@ impl GpuContext {
 
         let submission =
             worldrunner_render_gpu::submission::SubmissionAuthority::new(queue.clone());
+        // Scene uploads are admitted against the memory the adapter can draw from, where the
+        // platform publishes it.
+        if let Some(bytes) = AdapterIdentity::from(adapter.get_info()).gpu_usable_memory() {
+            submission.census().set_device_local(bytes);
+        }
         let report_loss = submission.device_loss_reporter();
         device.set_device_lost_callback(move |reason, message| {
             report_loss(format!("{reason:?}: {message}"));

@@ -157,8 +157,14 @@ impl OffscreenAdapter {
             };
             let Some(stored) = stored else { continue };
             let upload = self.upload_mesh(identity, &stored, gpu, notes, settling);
-            if generated.is_some() && matches!(upload, MeshUpload::Held { .. }) {
-                notes.note_many("generated mesh uploads", 1);
+            if matches!(upload, MeshUpload::Held { .. }) {
+                if generated.is_some() {
+                    notes.note_many("generated mesh uploads", 1);
+                }
+                if let Some(bytes) = self.residency.evicted_meshes.take(identity) {
+                    notes.reclaimed.reuploaded_meshes += 1;
+                    notes.reclaimed.reuploaded_bytes += bytes;
+                }
             }
             self.note_mesh(identity, stored.generation, upload, gpu);
         }

@@ -17,9 +17,19 @@ use worldrunner_render_plan::SceneFadeReference;
 
 #[cfg(test)]
 thread_local! {
-    /// Slots `refresh` has walked and trees it has built afresh on this thread, so tests can
-    /// pin how much an edit costs.
-    pub(crate) static WALKED: std::cell::Cell<[usize; 2]> = const { std::cell::Cell::new([0; 2]) };
+    /// Slots `refresh` has walked, trees it has built afresh, and slots that joined and left a
+    /// tree on this thread, so tests can pin how much an edit costs.
+    pub(crate) static WALKED: std::cell::Cell<[usize; 4]> = const { std::cell::Cell::new([0; 4]) };
+}
+
+/// Adds one to the `index`th count of [`WALKED`].
+#[cfg(test)]
+fn walked(index: usize) {
+    WALKED.with(|walked| {
+        let mut counts = walked.get();
+        counts[index] += 1;
+        walked.set(counts);
+    });
 }
 
 /// World-space boxes for the allocated slots of one batch, one box per relief scale, and
@@ -100,7 +110,7 @@ impl SlotBounds {
         let mut slots = Vec::new();
         for (position, placement) in live {
             #[cfg(test)]
-            WALKED.with(|walked| walked.set([walked.get()[0] + 1, walked.get()[1]]));
+            walked(0);
             if position >= self.valid.len() {
                 self.valid.resize(position + 1, false);
                 self.boxes.resize((position + 1) * stride, [Vec3::ZERO; 2]);
@@ -122,7 +132,7 @@ impl SlotBounds {
         self.levels.grow(self.valid.len());
         if rebuild {
             #[cfg(test)]
-            WALKED.with(|walked| walked.set([walked.get()[0], walked.get()[1] + 1]));
+            walked(1);
             self.tree = Tree::build(slots, &self.boxes, stride);
         } else {
             for position in slots {

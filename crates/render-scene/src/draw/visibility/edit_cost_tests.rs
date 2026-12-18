@@ -24,7 +24,7 @@ fn ranges(selection: &Selection) -> Vec<(BatchKey, usize, std::ops::Range<u32>)>
         .collect()
 }
 
-fn walked() -> [usize; 2] {
+fn walked() -> [usize; 4] {
     WALKED.with(std::cell::Cell::get)
 }
 
@@ -55,29 +55,37 @@ fn select(
     selection
 }
 
+/// Moves the first `count` live placements of the first placement's batch and returns how many
+/// slots that batch has allocated and how many of them are live.
+fn move_some(instances: &mut Instances, count: usize, to: i64) -> (usize, usize) {
+    let first = instances.handles().next().unwrap();
+    let (key, _) = instances.location(first).unwrap();
+    let handles: Vec<_> = instances
+        .handles()
+        .filter(|&handle| instances.location(handle).unwrap().0 == key)
+        .take(count)
+        .collect();
+    assert_eq!(handles.len(), count, "the batch has {count} placements");
+    for (index, handle) in handles.into_iter().enumerate() {
+        let (object, _) = instances.get(handle).unwrap();
+        let moved = object.with_transform(SceneTransform {
+            position_millimeters: [to + 100 * i64::try_from(index).unwrap(), 2_000, 3_000],
+            ..*object.transform()
+        });
+        instances.set_object(handle, moved).unwrap();
+        assert_eq!(
+            instances.location(handle).unwrap().0,
+            key,
+            "a move keeps the batch"
+        );
+    }
+    let batch = &instances.batches[&key];
+    (batch.slots().len(), batch.placements().count())
+}
+
 /// Moves the first live placement and returns how many slots its batch holds.
 fn move_one(instances: &mut Instances, to: i64) -> usize {
-    let edits: Vec<u64> = instances
-        .batches
-        .values()
-        .map(crate::instances::batch::InstanceBatch::edits)
-        .collect();
-    let handle = instances.handles().next().unwrap();
-    let (object, _) = instances.get(handle).unwrap();
-    let moved = object.with_transform(SceneTransform {
-        position_millimeters: [to, 2_000, 3_000],
-        ..*object.transform()
-    });
-    instances.set_object(handle, moved).unwrap();
-    let changed: Vec<usize> = instances
-        .batches
-        .values()
-        .zip(&edits)
-        .filter(|(batch, before)| batch.edits() != **before)
-        .map(|(batch, _)| batch.slots().len())
-        .collect();
-    assert_eq!(changed.len(), 1, "a move edits one batch");
-    changed[0]
+    move_some(instances, 1, to).0
 }
 
 #[test]
@@ -105,6 +113,7 @@ fn one_moved_placement_refreshes_its_batch_slots_and_rejoins_the_tree_without_a_
     assert_eq!(walked(), before, "a moving camera refreshes no slot");
 
     let batch_slots = move_one(&mut instances, 1_000);
+    assert!(batch_slots > 1, "the batch holds other slots");
     let before = walked();
     select(
         (&instances, meshes.as_slice()),
@@ -116,13 +125,93 @@ fn one_moved_placement_refreshes_its_batch_slots_and_rejoins_the_tree_without_a_
     let after = walked();
     assert_eq!(
         after[0] - before[0],
-        batch_slots,
-        "the edited batch's slots are walked, and no other batch's"
+        1,
+        "the moved slot is walked, and no other slot of any batch"
     );
     assert_eq!(
         after[1], before[1],
         "the moved slot rejoins the tree; none is built afresh"
     );
+}
+
+#[test]
+fn moved_placements_leave_and_rejoin_the_tree_once_each() {
+    let source = world(3_000, 20, 5);
+    let mut instances = Instances::new(&source);
+    let meshes = meshes_of(&source);
+    let rows = parking_lot::RwLock::default();
+    select(
+        (&instances, &meshes),
+        &rows,
+        0,
+        super::test_hooks::tasks(),
+        1,
+    );
+
+    let before = walked();
+    move_some(&mut instances, 5, 1_000);
+    let edited = walked();
+    assert_eq!(
+        edited[3] - before[3],
+        5,
+        "each move takes its slot out of the tree"
+    );
+    assert_eq!(edited[2], before[2], "an edit puts no slot back");
+    select(
+        (&instances, &meshes),
+        &rows,
+        1,
+        super::test_hooks::tasks(),
+        1,
+    );
+    let after = walked();
+    assert_eq!(after[0] - edited[0], 5, "the moved slots alone are walked");
+    assert_eq!(
+        after[2] - edited[2],
+        5,
+        "each moved slot rejoins the tree once"
+    );
+    assert_eq!(after[3], edited[3], "a refresh takes no slot out");
+    assert_eq!(after[1], edited[1], "no tree is built afresh");
+}
+
+#[test]
+fn a_tree_is_built_afresh_once_its_moves_outnumber_half_its_slots() {
+    let source = world(3_000, 20, 5);
+    let mut instances = Instances::new(&source);
+    let meshes = meshes_of(&source);
+    let rows = parking_lot::RwLock::default();
+    select(
+        (&instances, &meshes),
+        &rows,
+        0,
+        super::test_hooks::tasks(),
+        1,
+    );
+    let (_, live) = move_some(&mut instances, 0, 0);
+    // A move counts twice, as the slot leaves the tree on the edit and as it rejoins on the
+    // refresh, which builds afresh once the changes before it exceed the slots built.
+    let moves = live.max(16).div_ceil(2) + 1;
+    for frame in 1..=moves {
+        move_one(&mut instances, 1_000 * i64::try_from(frame).unwrap());
+        let before = walked();
+        select(
+            (&instances, &meshes),
+            &rows,
+            u16::try_from(frame).unwrap(),
+            super::test_hooks::tasks(),
+            1,
+        );
+        let after = walked();
+        let built = after[1] - before[1];
+        assert_eq!(
+            built,
+            usize::from(frame == moves),
+            "frame {frame} of {moves}"
+        );
+        let expected = if frame == moves { live } else { 1 };
+        assert_eq!(after[0] - before[0], expected, "frame {frame} walks");
+    }
 }
 
 #[test]

@@ -182,6 +182,8 @@ impl Tree {
             self.leaf_of.get(slot).is_none_or(|&leaf| leaf == NONE),
             "a slot joins the tree once"
         );
+        #[cfg(test)]
+        super::walked(2);
         let bounds = slot_union(boxes, self.stride, slot);
         self.live += 1;
         self.changes += 1;
@@ -283,6 +285,8 @@ impl Tree {
         let Some(&leaf) = self.leaf_of.get(slot).filter(|&&leaf| leaf != NONE) else {
             return;
         };
+        #[cfg(test)]
+        super::walked(3);
         self.leaf_of[slot] = NONE;
         self.live -= 1;
         self.changes += 1;

@@ -167,7 +167,9 @@ impl Lifecycle {
         messages: &mut [T],
         script_of: impl Fn(&T) -> ComponentHandle,
     ) {
-        messages.sort_by_key(|message| {
+        // Each key is a script table lookup, so read it once per message instead of once per
+        // comparison. The cached sort keeps equal keys in their original order.
+        messages.sort_by_cached_key(|message| {
             self.scripts
                 .get(&script_of(message))
                 .map_or((0, 0), |state| (state.execution_order, state.registered))

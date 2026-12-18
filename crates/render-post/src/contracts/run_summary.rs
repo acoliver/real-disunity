@@ -59,6 +59,10 @@ impl CellRun {
         }
         match &self.left {
             Some((_, Some(last))) if version <= *last => return None,
+            // The stock schedule reads a written cell's readability after each program, and
+            // the summary leaves only the run's last state; they agree only while every write
+            // of the cell stores or every write discards.
+            Some((stored, _)) if stored.is_some() != usage.store => return None,
             Some(_) => {}
             None => self.first_write = Some(version),
         }
@@ -187,5 +191,70 @@ impl RunSummary {
         }
         self.buffers.apply(buffers);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Builder;
+    use crate::contracts::{
+        ResourceLifetime, ResourceRegistry, ResourceUse, Semantic, TextureRange, UseKind,
+    };
+
+    /// Two writes of one cell at versions 1 and 2, the second storing as `second_stores`.
+    fn summarised(first_stores: bool, second_stores: bool) -> bool {
+        let (device, _queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("run summary fixture"),
+            size: wgpu::Extent3d {
+                width: 4,
+                height: 4,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let mut registry = ResourceRegistry::default();
+        let key = registry
+            .import(
+                &texture,
+                ResourceLifetime::FrameLocal,
+                Semantic::LinearColor,
+                None,
+                &[],
+            )
+            .unwrap();
+        let write = |version, store| {
+            let view = registry
+                .view(
+                    key,
+                    TextureRange::single(0, 0, wgpu::TextureAspect::All),
+                    version,
+                )
+                .unwrap();
+            ResourceUse {
+                store,
+                ..ResourceUse::write(view, UseKind::Attachment)
+            }
+        };
+        let mut builder = Builder::default();
+        builder.texture(&write(1, first_stores)).is_some()
+            && builder.texture(&write(2, second_stores)).is_some()
+    }
+
+    #[test]
+    fn a_run_whose_writes_of_a_cell_all_store_or_all_discard_is_summarised() {
+        assert!(summarised(true, true));
+        assert!(summarised(false, false));
+    }
+
+    #[test]
+    fn a_run_that_changes_whether_a_cell_is_stored_is_walked_one_operation_at_a_time() {
+        assert!(!summarised(true, false));
+        assert!(!summarised(false, true));
     }
 }

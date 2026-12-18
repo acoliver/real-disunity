@@ -52,7 +52,7 @@ fn triangle_winding_is_kept_because_the_camera_is_left_handed() {
 }
 
 #[test]
-fn given_normals_and_uvs_become_micro_units() {
+fn given_normals_and_uvs_become_micro_units_with_v_measured_from_the_top() {
     let mut mesh = triangle();
     mesh.normals = vec![[0., 0., -1.], [0.6, 0.8, 0.], [0., 1., 0.]];
     mesh.uvs = vec![[0., 0.25], [1., 0.5], [-0.5, 2.]];
@@ -60,15 +60,15 @@ fn given_normals_and_uvs_become_micro_units() {
     let vertices = lod.vertices();
     assert_eq!(vertices[0].normal_micro, [0, 0, -1_000_000]);
     assert_eq!(vertices[1].normal_micro, [600_000, 800_000, 0]);
-    assert_eq!(vertices[0].texcoord_micro, [0, 250_000]);
-    assert_eq!(vertices[2].texcoord_micro, [-500_000, 2_000_000]);
+    assert_eq!(vertices[0].texcoord_micro, [0, 750_000]);
+    assert_eq!(vertices[2].texcoord_micro, [-500_000, -1_000_000]);
 }
 
 #[test]
-fn missing_uvs_are_zero_and_missing_normals_follow_the_triangles() {
+fn missing_uvs_are_the_bottom_left_corner_and_missing_normals_follow_the_triangles() {
     let lod = level(&triangle());
     for vertex in lod.vertices() {
-        assert_eq!(vertex.texcoord_micro, [0, 0]);
+        assert_eq!(vertex.texcoord_micro, [0, 1_000_000]);
         assert_eq!(
             vertex.normal_micro,
             [0, 0, 1_000_000],

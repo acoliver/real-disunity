@@ -5,7 +5,7 @@ using Disunity.Hosting;
 /// lands inside the numbers being measured.</summary>
 internal static class UpdateTimingScopeTests
 {
-    [ManagedTest("update-timing-scopes", Library = LibraryUse.Before, InFullRun = true, Order = 282)]
+    [ManagedTest("update-timing-scopes", Library = LibraryUse.Before, InFullRun = true, Order = 100)]
     public static void Run()
     {
         var counts = ReadPixelsTests.Observe(RepeatedScopes);

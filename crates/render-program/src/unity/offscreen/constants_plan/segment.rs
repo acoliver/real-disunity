@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use super::{BuildMetrics, ConstantsPlan, Placement, hash_bytes};
+use super::{BuildMetrics, ConstantsPlan, Placement, Tail, hash_bytes};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum BlockKind {
@@ -44,9 +44,16 @@ pub(in crate::unity::offscreen) struct Segment {
     log: SegmentLog,
     blocks: usize,
     shared: usize,
+    /// Where the plan ended after the list.
+    end: Option<Tail>,
 }
 
 impl Segment {
+    /// Where the plan ended after the list.
+    pub(in crate::unity::offscreen) fn end(&self) -> Option<Tail> {
+        self.end
+    }
+
     /// The pushes the list made, including those of skipped draws.
     pub(in crate::unity::offscreen) fn pushes(&self) -> usize {
         self.log.events.len()
@@ -90,7 +97,20 @@ impl ConstantsPlan {
             log: self.log.take().unwrap_or_default(),
             blocks: self.blocks - start.0,
             shared: self.shared_blocks - start.1,
+            end: self.tail(),
         }
+    }
+
+    /// Keeps the lists after a list planned again where they were: the plan ends no earlier than
+    /// `previous`, the end the list had when the lists after it were planned, and the segment
+    /// takes the end it now has.
+    pub(in crate::unity::offscreen) fn stabilize(
+        &mut self,
+        segment: &mut Segment,
+        previous: Option<Tail>,
+    ) {
+        self.hold_to(previous);
+        segment.end = self.tail();
     }
 
     /// Puts the blocks of `segment` in the plan as the push of each did, when every one lands where
@@ -103,6 +123,7 @@ impl ConstantsPlan {
             self.rewind(mark);
             return false;
         }
+        self.hold_to(segment.end);
         self.blocks += segment.blocks;
         self.shared_blocks += segment.shared;
         true

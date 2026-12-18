@@ -12,6 +12,21 @@ mod segment;
 pub(super) use segment::Segment;
 use segment::{BlockEvent, BlockKind, SegmentLog};
 
+/// Where the constants of a plan end: the last chunk and how many of its bytes are taken, or
+/// held back for the list that came next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Tail {
+    chunk: usize,
+    len: usize,
+}
+
+/// Where the next block goes in a chunk: its start, and the bytes it adds to the plan.
+struct Slot {
+    opened: bool,
+    start: usize,
+    added: usize,
+}
+
 /// The sizes a frame's constants must stay within.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ConstantsLimits {
@@ -54,6 +69,7 @@ pub(super) struct ConstantsMark {
     journal: usize,
     log: usize,
     total: u64,
+    floor: Option<Tail>,
 }
 
 struct IdentityMemo {
@@ -67,6 +83,17 @@ struct IdentityMemo {
 /// A block goes at the next multiple of the uniform offset alignment of the last chunk, or at the
 /// start of a new chunk when it does not fit there. A block whose bytes equal an earlier block's
 /// takes that block's place.
+///
+/// The arena is append-only, so a list planned again with a different byte count would move
+/// every list after it, and the retained lists that follow could not replay: each bound its
+/// blocks at the offsets it was planned with. A list planned again that ends before the end it had
+/// last build holds that end back (the `floor`), and the next block placed in that chunk starts
+/// at or after it. The lists after it keep their offsets and replay as they are. A list that ends
+/// later moves the lists after it, once. Replaying the lists at other offsets instead would mean
+/// building their bind groups and operations again, which is the work replay saves. The floor is
+/// no more than a position the chunk once reached, a block that does not fit with it or within
+/// the total ignores it, and so the arena never holds more than the lists have had at their
+/// widest.
 pub(super) struct ConstantsPlan {
     chunks: Vec<Vec<u8>>,
     alignment: usize,
@@ -81,6 +108,8 @@ pub(super) struct ConstantsPlan {
     shared_blocks: usize,
     /// The blocks pushed while a segment is being noted.
     log: Option<SegmentLog>,
+    /// The end of the last chunk the next block starts at or after, when that is past its bytes.
+    floor: Option<Tail>,
 }
 
 impl ConstantsPlan {
@@ -97,6 +126,7 @@ impl ConstantsPlan {
             blocks: 0,
             shared_blocks: 0,
             log: None,
+            floor: None,
         }
     }
 
@@ -127,6 +157,7 @@ impl ConstantsPlan {
             journal: self.journal.len(),
             log: self.log.as_ref().map_or(0, |log| log.events.len()),
             total: self.total,
+            floor: self.floor,
         }
     }
 
@@ -154,6 +185,65 @@ impl ConstantsPlan {
             }
         }
         self.total = mark.total;
+        self.floor = mark.floor;
+    }
+
+    /// Where the next block starts from: the end of the last chunk, or the floor held in it.
+    pub(super) fn tail(&self) -> Option<Tail> {
+        let last = self.chunks.len().checked_sub(1)?;
+        Some(Tail {
+            chunk: last,
+            len: self.chunks[last].len().max(self.floor_len()),
+        })
+    }
+
+    /// Holds the end of the last chunk back to `end` when `end` is further along in the same chunk,
+    /// so that blocks placed next start where they did when the plan reached `end` before.
+    pub(super) fn hold_to(&mut self, end: Option<Tail>) {
+        let (Some(now), Some(end)) = (self.tail(), end) else {
+            return;
+        };
+        if end.chunk == now.chunk && end.len > now.len {
+            self.floor = Some(end);
+        }
+    }
+
+    fn floor_len(&self) -> usize {
+        self.floor
+            .filter(|floor| floor.chunk + 1 == self.chunks.len())
+            .map_or(0, |floor| floor.len)
+    }
+
+    /// Where a block of `len` bytes goes, from the end of the last chunk or `floor`.
+    fn slot(&self, len: usize, floor: usize) -> Slot {
+        let last = self.chunks.last().map_or(0, Vec::len);
+        let start = last.max(floor).next_multiple_of(self.alignment);
+        let opened = self.chunks.is_empty() || (start + len) as u64 > self.limits.chunk;
+        if opened {
+            Slot {
+                opened,
+                start: 0,
+                added: len,
+            }
+        } else {
+            Slot {
+                opened,
+                start,
+                added: start + len - last,
+            }
+        }
+    }
+
+    /// The slot after the floor, or after the bytes alone when the block does not fit chunk and
+    /// total with the floor held back.
+    fn choose_slot(&self, len: usize) -> Slot {
+        let slot = self.slot(len, self.floor_len());
+        if self.floor_len() > 0
+            && (slot.opened || self.total + slot.added as u64 > self.limits.total)
+        {
+            return self.slot(len, 0);
+        }
+        slot
     }
 
     /// Places `slice` and says where.
@@ -248,15 +338,11 @@ impl ConstantsPlan {
     ) -> Result<LivePlacement, OffscreenError> {
         #[cfg(not(feature = "test-support"))]
         let _ = metrics;
-        let last = self.chunks.last().map_or(0, Vec::len);
-        let start = last.next_multiple_of(self.alignment);
-        let opened = self.chunks.is_empty() || (start + slice.len()) as u64 > self.limits.chunk;
-        let start = if opened { 0 } else { start };
-        let added = if opened {
-            slice.len()
-        } else {
-            start + slice.len() - last
-        };
+        let Slot {
+            opened,
+            start,
+            added,
+        } = self.choose_slot(slice.len());
         let needed = self.total + added as u64;
         if needed > self.limits.total {
             return Err(OffscreenError::ConstantsOverBudget {
@@ -279,6 +365,7 @@ impl ConstantsPlan {
         chunk.resize(start, 0);
         chunk.extend(slice);
         self.total = needed;
+        self.floor = None;
         let placement = LivePlacement {
             at: Placement {
                 chunk: chunk_index,
@@ -434,6 +521,45 @@ mod tests {
             assert_eq!(changed.push(&[3; 8], None).unwrap(), at(0, 8));
             assert_eq!(changed.block_counts(), (2, 0));
         }
+    }
+
+    #[test]
+    fn a_held_end_moves_the_next_block_to_it_and_one_that_does_not_fit_ignores_it() {
+        let mut plan = plan(32, 40);
+        plan.push(&[1; 8], None).unwrap();
+        plan.hold_to(Some(Tail { chunk: 0, len: 24 }));
+        assert_eq!(plan.tail(), Some(Tail { chunk: 0, len: 24 }));
+        assert_eq!(plan.push(&[2; 4], None).unwrap(), at(0, 24));
+        // The hold is spent by the block, so the next one follows its bytes.
+        assert_eq!(plan.push(&[3; 4], None).unwrap(), at(0, 28));
+
+        let mut tight = self::plan(32, 24);
+        tight.push(&[1; 8], None).unwrap();
+        tight.hold_to(Some(Tail { chunk: 0, len: 28 }));
+        // With the hold the block would pass the chunk and the total, without it it fits both.
+        assert_eq!(tight.push(&[2; 8], None).unwrap(), at(0, 8));
+        assert_eq!(tight.total_bytes(), 16);
+    }
+
+    #[test]
+    fn taking_back_a_draw_gives_back_the_held_end_it_spent() {
+        let mut plan = plan(64, 1024);
+        plan.push(&[1; 8], None).unwrap();
+        plan.hold_to(Some(Tail { chunk: 0, len: 32 }));
+        let mark = plan.mark();
+        plan.push(&[2; 8], None).unwrap();
+        plan.rollback(mark);
+        assert_eq!(plan.tail(), Some(Tail { chunk: 0, len: 32 }));
+        assert_eq!(plan.push(&[3; 8], None).unwrap(), at(0, 32));
+    }
+
+    #[test]
+    fn an_end_in_another_chunk_or_before_the_bytes_is_not_held() {
+        let mut plan = plan(16, 1024);
+        plan.push(&[1; 12], None).unwrap();
+        plan.hold_to(Some(Tail { chunk: 1, len: 8 }));
+        plan.hold_to(Some(Tail { chunk: 0, len: 4 }));
+        assert_eq!(plan.tail(), Some(Tail { chunk: 0, len: 12 }));
     }
 
     #[test]

@@ -18,7 +18,7 @@ use crate::ids::ShaderId;
 use crate::stats::Counters;
 
 use super::build_metrics::{BuildKind, BuildOffer, ReplayMetrics};
-use super::constants_plan::Segment;
+use super::constants_plan::{Segment, Tail};
 use super::counts::DrawCounts;
 use super::error::OffscreenError;
 use super::frame::{GlobalState, OffscreenFrame, Record};
@@ -458,8 +458,10 @@ pub(super) fn build(
     let Record::Draws(list) = record else {
         return Err(OffscreenError::Unknown("a draw list".to_owned()));
     };
-    svc.lists.built += 1;
     let retains = svc.lists.mode.retains_lists();
+    // Where the plan ended after this list last build, taken before the list is counted as planned.
+    let previous_end = retains.then(|| previous_end(svc, index)).flatten();
+    svc.lists.built += 1;
     // An empty list reads no globals. Only an actual skipped item makes coverage incomplete.
     let mut reads = GlobalReads::capture(retains);
     if !retains {
@@ -468,7 +470,8 @@ pub(super) fn build(
     svc.lists.repack.start(true);
     let scope = Scope::open(svc);
     let planned = list_steps::list_step(svc, frame, index, globals, list, &mut reads);
-    let closed = scope.close(svc);
+    let mut closed = scope.close(svc);
+    svc.constants.stabilize(&mut closed.segment, previous_end);
     // The log is spent whether or not the list is kept, so later pushes are not noted.
     let repack = svc.lists.repack.finish(closed.segment.pushes());
     let planned = planned?;
@@ -482,6 +485,14 @@ pub(super) fn build(
         );
     }
     Ok(planned)
+}
+
+/// Where the constants plan ended after the list the build before kept in the place of the list at
+/// `index`.
+fn previous_end(svc: &Services<'_>, index: usize) -> Option<Tail> {
+    let book = svc.list_book?;
+    let entry = book.entry(svc.lists.previous(book, index))?;
+    entry.effects.segment().end()
 }
 
 /// Keeps the list just planned, including the dependencies of draws it left out.

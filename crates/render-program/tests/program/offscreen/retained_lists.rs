@@ -26,6 +26,9 @@ mod shift;
 #[path = "retained_effects.rs"]
 mod effects;
 
+#[path = "retained_stable.rs"]
+mod stable;
+
 const VIEW_TINT: [f32; 4] = [0.9, 0.8, 0.1, 1.0];
 const PLACE: [f32; 4] = [0.25, 1.0, 0.0, 0.0];
 

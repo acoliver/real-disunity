@@ -11,6 +11,7 @@ pub(super) fn material_names(work: &[OffscreenWork]) -> impl Iterator<Item = Mat
     work.iter().filter_map(|work| match work {
         OffscreenWork::Blit { material, .. } => *material,
         OffscreenWork::DrawMesh { material, .. }
+        | OffscreenWork::DrawMeshIndirect { material, .. }
         | OffscreenWork::DrawMeshBatch { material, .. }
         | OffscreenWork::DrawProcedural { material, .. } => Some(*material),
         _ => None,
@@ -73,6 +74,9 @@ impl ComputeNames {
             match record {
                 OffscreenWork::DrawMeshBatch { batch, .. } => {
                     names.buffers.insert(batch.buffer);
+                }
+                OffscreenWork::DrawMeshIndirect { args, .. } => {
+                    names.buffers.insert(*args);
                 }
                 OffscreenWork::Dispatch {
                     shader, bindings, ..

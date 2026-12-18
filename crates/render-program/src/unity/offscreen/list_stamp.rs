@@ -225,10 +225,23 @@ fn sub_mesh_of(meshes: &MeshTable, renderer: &Renderer, slot: usize) -> Option<(
     Some((sub.first, sub.count, sub.base_vertex))
 }
 
+/// Why a retained list no longer is the list in the frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ListMismatch {
+    /// The record is not a draw list, or its camera UI, target, raster, front face or number of
+    /// draws differ.
+    Shape,
+    /// The draws are as many but one differs in renderer, slot, material override, pass or
+    /// instances, which includes a reordering.
+    Draws,
+    /// Shape and draws agree and values differ that more than constants read.
+    Values,
+}
+
 /// The first dependency of a retained list that no longer matches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum StampMismatch {
-    List,
+    List(ListMismatch),
     Globals,
     StateNames,
     Record,
@@ -374,7 +387,7 @@ impl ListStamp {
         (record, globals): (&Record, &GlobalState),
     ) -> Result<Verdict, StampMismatch> {
         let Record::Draws(list) = record else {
-            return Err(StampMismatch::List);
+            return Err(StampMismatch::List(ListMismatch::Shape));
         };
         let mut changed = Changed::default();
         // A Weak keeps the allocation identity unique. A copy-on-write edit detaches
@@ -382,7 +395,7 @@ impl ListStamp {
         let unchanged = std::ptr::eq(self.source.as_ptr(), Arc::as_ptr(list))
             || (self.same_list(list, memo, &mut changed) && self.reads_changes(&changed));
         if !unchanged {
-            return Err(StampMismatch::List);
+            return Err(StampMismatch::List(ListMismatch::Shape));
         }
         let change = if memo.agrees(&*self.globals, globals, same_globals) {
             ReadChange::Same
@@ -617,7 +630,7 @@ mod tests {
         Arc::make_mut(list).draws[1].instances = Instances::Count(2);
         assert_eq!(
             stamp.validate(&env, &mut Interned::default(), (&record, &frame.globals)),
-            Err(StampMismatch::List)
+            Err(StampMismatch::List(ListMismatch::Draws))
         );
     }
 }

@@ -15,11 +15,12 @@ use worldrunner_render_program::runtime::ProgramRuntime;
 use worldrunner_render_program::unity::offscreen::frame::OffscreenFrame;
 use worldrunner_render_program::unity::offscreen::{OffscreenError, OffscreenState};
 use worldrunner_world_simulation::graphics::{
-    GraphicsSnapshot, OffscreenWork, PropertyValue, RenderTextureId, RendererView, TextureRef,
+    OffscreenWork, PropertyValue, RenderTextureId, TextureRef,
 };
 
 use super::super::frame::{Reclaimed, Report};
 use super::super::ids;
+use super::texture_refs::{SectionNames, SectionReferences};
 use super::{OffscreenAdapter, Stored};
 
 /// The bytes by which the budget refused an allocation, when that is why `error` is.
@@ -122,11 +123,15 @@ pub(super) fn visit_work(work: &[OffscreenWork], mut visit: impl FnMut(&Offscree
 }
 
 /// Finds stored assets and live or retained retired render textures named by the snapshot.
-pub(super) fn texture_references(work: &super::FrameWork<'_>) -> TextureReferences {
+pub(super) fn texture_references(
+    sections: &mut SectionReferences,
+    work: &super::FrameWork<'_>,
+) -> TextureReferences {
     let snapshot = work.snapshot;
-    let mut stored = BTreeSet::new();
-    let mut targets = BTreeSet::new();
-    snapshot_texture_references(snapshot, &mut stored, &mut targets);
+    let SectionNames {
+        mut stored,
+        mut targets,
+    } = sections.names(snapshot);
     let (temporaries, draw_meshes, inspections) =
         visit_texture_references(&snapshot.work, &mut stored, &mut targets);
     for record in work.ui.into_iter().flat_map(super::UiFrame::work) {
@@ -145,37 +150,6 @@ pub(super) fn texture_references(work: &super::FrameWork<'_>) -> TextureReferenc
         targets,
         temporaries,
         draw_meshes,
-    }
-}
-
-fn snapshot_texture_references(
-    snapshot: &GraphicsSnapshot,
-    stored: &mut BTreeSet<u64>,
-    targets: &mut BTreeSet<RenderTextureId>,
-) {
-    for properties in snapshot
-        .materials
-        .values()
-        .map(|material| &material.properties)
-        .chain(snapshot.renderers.iter().flat_map(RendererView::blocks))
-        .chain(snapshot.global.iter().map(|global| &global.properties))
-    {
-        for (_, slot) in &properties.textures {
-            match &slot.texture {
-                TextureRef::Asset(identity) => {
-                    stored.insert(*identity);
-                }
-                TextureRef::Render(id) => {
-                    targets.insert(*id);
-                }
-                _ => {}
-            }
-        }
-    }
-    if let Some(reflection) = &snapshot.environment.reflection
-        && let TextureRef::Asset(identity) = reflection.source()
-    {
-        stored.insert(*identity);
     }
 }
 

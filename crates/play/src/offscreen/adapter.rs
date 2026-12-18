@@ -46,6 +46,7 @@ mod reclaim_targets_test;
 #[cfg(test)]
 mod residency_tests;
 mod terminal;
+mod texture_refs;
 mod textures;
 
 pub(super) struct Gpu<'a> {
@@ -89,6 +90,8 @@ pub struct OffscreenAdapter {
     /// The epoch of the last snapshot or frame that named each render texture the state may hold.
     targets: BTreeMap<TextureId, u64>,
     frame_storage: FrameStorage,
+    /// What the shared sections of the last snapshot named, while the sections stay the same.
+    texture_sections: texture_refs::SectionReferences,
 }
 
 struct RegisteredShader {
@@ -123,6 +126,7 @@ impl OffscreenAdapter {
             epoch: 0,
             collections: 0,
             targets: BTreeMap::new(),
+            texture_sections: texture_refs::SectionReferences::default(),
             frame_storage: FrameStorage::with_counts(
                 std::env::var_os("DISUNITY_OFFSCREEN_ADAPTER_COUNTS")
                     .is_some_and(|value| value == "1"),
@@ -264,7 +268,7 @@ impl OffscreenAdapter {
     ) -> (Available, BTreeSet<u64>) {
         let snapshot = work.snapshot;
         let mut available = Available::default();
-        let texture_references = reclaim::texture_references(work);
+        let texture_references = reclaim::texture_references(&mut self.texture_sections, work);
         let prior_textures = self.retain_targets(
             work,
             gpu,

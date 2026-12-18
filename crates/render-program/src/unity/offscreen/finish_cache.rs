@@ -1,6 +1,6 @@
 //! Reuse immutable checked resources within one arena; pass uses and uploads stay frame-local.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::hash::Hash;
 
 use worldrunner_render_gpu::submission::FrameLease;
@@ -40,11 +40,11 @@ impl FinishCache {
     }
 }
 
-pub(super) struct Recent<K, V>(HashMap<K, (V, bool)>);
+pub(super) struct Recent<K, V>(FxHashMap<K, (V, bool)>);
 
 impl<K, V> Default for Recent<K, V> {
     fn default() -> Self {
-        Self(HashMap::new())
+        Self(FxHashMap::default())
     }
 }
 
@@ -338,7 +338,7 @@ mod tests {
         let warm = fingerprints.key_of_shape(valid_shape("offscreen camera", 1), collide);
         assert_eq!(warm.key, camera.key);
         assert!(!warm.hashed);
-        let pipelines = std::collections::HashMap::from([
+        let pipelines = rustc_hash::FxHashMap::from_iter([
             (camera.key, "camera"),
             (fullscreen.key, "fullscreen"),
         ]);

@@ -25,8 +25,8 @@ rspirv = "0.13.0"
 # `naga-ir` accepts the parsed module as a shader source.
 wgpu = { workspace = true, features = ["naga-ir"] }
 blake3.workspace = true
-thiserror.workspace = true
 rustc-hash.workspace = true
+thiserror.workspace = true
 
 [dev-dependencies]
 allocation-counter = "0.8.1"

@@ -78,6 +78,12 @@ impl OffscreenAdapter {
             };
             let upload =
                 self.upload_texture(id, &stored, stored_sampler.as_ref(), gpu, notes, settling);
+            if matches!(upload, TextureUpload::Held)
+                && let Some(bytes) = self.residency.evicted_textures.take(identity)
+            {
+                notes.reclaimed.reuploaded_textures += 1;
+                notes.reclaimed.reuploaded_bytes += bytes;
+            }
             let generations = (
                 stored.generation,
                 stored_sampler.map_or(0, |found| found.generation),

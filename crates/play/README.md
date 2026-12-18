@@ -141,6 +141,7 @@ Consecutive ordinary builds with equal list counts look up lists in draw order. 
 `list_runs` always reports current record positions, including when a list moved and replayed.
 A missing entry after a synchronous build alone cannot establish that the preceding frame had a reusable entry there.
 For a present entry, only the first differing stamp input counts. `replay_effects` counts matching stamps whose effects could not be applied.
+`replay_repacked` counts replayed lists whose only changed input was the value of a global their constants read. They kept their operation and packed those constants again. They are part of `lists_replayed` and `replay_eligible`, and are not misses.
 
 For a windowed retained update, `prior_submission` follows the oldest incomplete frame ticket at tick entry.
 Its values are `none_pending`, `completed_during_tick` and `still_pending`.

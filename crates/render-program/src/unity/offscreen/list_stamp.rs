@@ -15,7 +15,7 @@ use crate::resources::BufferHandle;
 use crate::sampler::SamplerState;
 
 use super::frame::{GlobalState, ListDraw, Material, OffscreenFrame, Record, Renderer};
-use super::list_globals::GlobalReads;
+use super::list_globals::{GlobalReads, ReadChange};
 use super::meshes::MeshTable;
 use super::plan::ProgramEntry;
 use super::selection::{RecordKey, TextureRevision};
@@ -44,7 +44,7 @@ fn address<T>(value: &T) -> usize {
 }
 
 impl Interned {
-    fn globals(&mut self, frame: &GlobalState) -> Arc<GlobalState> {
+    pub(super) fn globals(&mut self, frame: &GlobalState) -> Arc<GlobalState> {
         let copy = self
             .globals
             .entry(address(frame))
@@ -226,6 +226,15 @@ pub(super) enum StampMismatch {
     World,
 }
 
+/// What a list that passed validation needs of the build before it is replayed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Verdict {
+    /// Everything the list reads is as it was.
+    Exact,
+    /// Only the values its constants read differ: its constants must be packed again.
+    Repack,
+}
+
 pub(super) struct ListStamp {
     record: RecordKey,
     list: super::frame::DrawList,
@@ -297,13 +306,20 @@ impl ListStamp {
         })
     }
 
-    /// Checks the list under `globals`, stopping at its first differing dependency.
+    /// Takes the globals the list was repacked under as those it was built with.
+    pub(super) fn adopt_globals(&mut self, globals: Arc<GlobalState>) {
+        self.globals = globals;
+    }
+
+    /// Checks the list under `globals`, stopping at its first differing dependency. A list whose
+    /// only difference is in the values its constants read is checked against every other
+    /// dependency too, and a failure of any is reported as the globals' change.
     pub(super) fn validate(
         &self,
         env: &Env<'_>,
         memo: &mut Interned,
         (record, globals): (&Record, &GlobalState),
-    ) -> Result<(), StampMismatch> {
+    ) -> Result<Verdict, StampMismatch> {
         let Record::Draws(list) = record else {
             return Err(StampMismatch::List);
         };
@@ -312,11 +328,36 @@ impl ListStamp {
         if !std::ptr::eq(self.source.as_ptr(), Arc::as_ptr(list)) && !self.same_list(list, memo) {
             return Err(StampMismatch::List);
         }
-        if !memo.agrees(&*self.globals, globals, same_globals)
-            && !self.global_reads.matches(&self.globals, globals)
-        {
+        let change = if memo.agrees(&*self.globals, globals, same_globals) {
+            ReadChange::Same
+        } else {
+            self.global_reads.compare(&self.globals, globals)
+        };
+        if change == ReadChange::Differs {
             return Err(StampMismatch::Globals);
         }
+        let verdict = if change == ReadChange::Same {
+            Verdict::Exact
+        } else {
+            Verdict::Repack
+        };
+        self.validate_rest(env, memo, (record, list))
+            .map(|()| verdict)
+            .map_err(|why| {
+                if verdict == Verdict::Repack {
+                    StampMismatch::Globals
+                } else {
+                    why
+                }
+            })
+    }
+
+    fn validate_rest(
+        &self,
+        env: &Env<'_>,
+        memo: &mut Interned,
+        (record, list): (&Record, &super::frame::DrawList),
+    ) -> Result<(), StampMismatch> {
         if self.state_names != env.state_names {
             return Err(StampMismatch::StateNames);
         }
@@ -474,7 +515,7 @@ mod tests {
         assert_eq!(stamp.draws.len(), 3);
         assert_eq!(
             stamp.validate(&env, &mut Interned::default(), (&record, &frame.globals)),
-            Ok(())
+            Ok(Verdict::Exact)
         );
         let independent = match &record {
             Record::Draws(list) => Record::Draws(Arc::new((**list).clone())),
@@ -486,7 +527,7 @@ mod tests {
                 &mut Interned::default(),
                 (&independent, &frame.globals)
             ),
-            Ok(())
+            Ok(Verdict::Exact)
         );
         let mut changed = frame.clone();
         changed.renderers.get_mut(&id).unwrap().layer = 2;

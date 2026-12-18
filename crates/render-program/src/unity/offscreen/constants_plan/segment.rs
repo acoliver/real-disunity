@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use super::{ConstantsPlan, Placement};
+use super::{BuildMetrics, ConstantsPlan, Placement, hash_bytes};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum BlockKind {
@@ -14,6 +14,7 @@ pub(super) enum BlockKind {
 }
 
 /// One block a list pushed and where it went.
+#[derive(Clone)]
 pub(super) struct BlockEvent {
     pub(super) kind: BlockKind,
     pub(super) hash: blake3::Hash,
@@ -21,7 +22,7 @@ pub(super) struct BlockEvent {
     pub(super) bytes: Box<[u8]>,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct SegmentLog {
     pub(super) events: Vec<BlockEvent>,
     // Non-overlapping ranges, one for each skipped draw that pushed blocks.
@@ -38,10 +39,42 @@ impl SegmentLog {
 }
 
 /// The pushes of a list in order, including those of skipped draws, and how the plan counted them.
+#[derive(Clone)]
 pub(in crate::unity::offscreen) struct Segment {
     log: SegmentLog,
     blocks: usize,
     shared: usize,
+}
+
+impl Segment {
+    /// The pushes the list made, including those of skipped draws.
+    pub(in crate::unity::offscreen) fn pushes(&self) -> usize {
+        self.log.events.len()
+    }
+
+    /// The same pushes with the bytes of each push `changed` names replaced, and each replaced
+    /// block hashed again. A push keeps its kind: the plan decides on replay whether the new bytes
+    /// still land as it did.
+    pub(in crate::unity::offscreen) fn with_bytes(
+        &self,
+        changed: impl IntoIterator<Item = (usize, Box<[u8]>)>,
+        metrics: Option<&BuildMetrics>,
+    ) -> Self {
+        let mut next = self.clone();
+        for (push, bytes) in changed {
+            let event = &mut next.log.events[push];
+            if *event.bytes != *bytes {
+                event.hash = hash_bytes(&bytes, metrics);
+                event.bytes = bytes;
+            }
+        }
+        next
+    }
+
+    /// The bytes the push `push` put in the plan.
+    pub(in crate::unity::offscreen) fn bytes(&self, push: usize) -> &[u8] {
+        &self.log.events[push].bytes
+    }
 }
 
 impl ConstantsPlan {

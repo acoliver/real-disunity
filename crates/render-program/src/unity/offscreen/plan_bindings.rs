@@ -5,13 +5,13 @@ use std::sync::Arc;
 use crate::layout::Slot;
 
 use super::build_metrics::BuildSpan;
+use super::constant_sets::{DerivedSets, SetStack};
 use super::error::OffscreenError;
 use super::frame_draws::BindingRanges;
-use super::packed_blocks::PackedBlocks;
+use super::packed_blocks::{Block, GlobalScope, PackedBlocks};
 use super::plan::{BindingAction, DrawPlan, DrawSpec, PendingConstant, ProgramEntry, Services};
 use super::sampling;
 use super::selection::Selection;
-use super::texel_size;
 
 impl Services<'_> {
     /// Reuse retained binding descriptions when valid, otherwise build a complete new plan.
@@ -231,45 +231,23 @@ impl Services<'_> {
         let _pack_span = BuildSpan::start(self.metrics.map(|metrics| &metrics.pack_constants));
         let target = &entry.constants[index];
         let min_len = usize::try_from(slot.min_size).unwrap_or(usize::MAX);
-        let texel_sizes = texel_size::texel_sizes(
-            self.textures,
-            self.undeclared_textures,
-            &spec.layers,
+        let sets = DerivedSets::new(
+            (self.textures, self.undeclared_textures),
+            (spec.layers, spec.dots),
             &target.buffer,
-        );
-        let mut sets = [&texel_sizes; super::steps::MAX_DRAW_LAYERS + 2];
-        let layers = spec.layers.as_slice();
-        for (set, layer) in sets[1..].iter_mut().zip(layers) {
-            *set = &layer.values;
-        }
-        let end = layers.len() + 2;
-        let values = &sets[1..end];
-        let dots = spec
-            .dots
-            .map(|dots| dots.values(&target.buffer, values))
-            .transpose()?;
-        // The batch's own values come first: they are what the draw's variant is for.
-        let values = if let Some(set) = &dots {
-            sets[0] = set;
-            &sets[..end]
-        } else {
-            values
-        };
-        let counters = &self.runtime.counters;
-        let block = match self.global_blocks.get(
-            spec.global_scope,
-            blocks,
-            (entry, index, min_len),
-            values,
-            counters,
-            self.metrics,
-        )? {
-            Some(shared) => shared,
-            None => blocks
-                .get((entry, index, min_len), values, counters, self.metrics)?
-                .clone(),
-        };
+        )?;
+        let stack = sets.stack(spec.layers);
+        let block =
+            self.packed_block(spec.global_scope, (entry, index, min_len), &stack, blocks)?;
+        let values = stack.values();
         let packed = &block.packed;
+        if self.lists.repack.is_active() {
+            let reads = stack.reads_globals(&target.buffer);
+            let at = reads.then_some((entry, index, min_len));
+            self.lists
+                .repack
+                .note(at, spec.dots.map(|dots| dots.from), &packed.missing);
+        }
         if let Some(facts) = plan.facts.as_mut() {
             facts.note_constants(&target.buffer, packed, slot.visibility, values);
         }
@@ -287,5 +265,31 @@ impl Services<'_> {
             len: packed.bytes.len() as u64,
         });
         Ok(())
+    }
+
+    /// The block `entry`'s constants `index` hold for a draw, packed once for equal reads.
+    pub(super) fn packed_block(
+        &mut self,
+        scope: GlobalScope<'_>,
+        (entry, index, min_len): (&Arc<ProgramEntry>, usize, usize),
+        stack: &SetStack<'_>,
+        blocks: &mut PackedBlocks,
+    ) -> Result<Arc<Block>, OffscreenError> {
+        let values = stack.values();
+        let counters = &self.runtime.counters;
+        let shared = self.global_blocks.get(
+            scope,
+            blocks,
+            (entry, index, min_len),
+            values,
+            counters,
+            self.metrics,
+        )?;
+        Ok(match shared {
+            Some(shared) => shared,
+            None => blocks
+                .get((entry, index, min_len), values, counters, self.metrics)?
+                .clone(),
+        })
     }
 }

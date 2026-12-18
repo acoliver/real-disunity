@@ -178,10 +178,13 @@ impl Effects {
     /// Does what planning the list did, when it would come out as it did. Nothing is done and the
     /// answer is `false` when any part would differ.
     pub(super) fn apply(&self, svc: &mut Services<'_>) -> bool {
-        if !self.imports_agree(svc)
-            || !self.tracker_agrees(svc)
-            || !svc.constants.replay(&self.segment)
-        {
+        self.apply_with(svc, &self.segment)
+    }
+
+    /// As [`apply`](Self::apply), with the constants of `segment` in place of those the list was
+    /// planned with. The segment must hold the pushes of the list's own segment.
+    pub(super) fn apply_with(&self, svc: &mut Services<'_>, segment: &Segment) -> bool {
+        if !self.imports_agree(svc) || !self.tracker_agrees(svc) || !svc.constants.replay(segment) {
             return false;
         }
         for event in &self.events {
@@ -192,6 +195,16 @@ impl Effects {
         svc.counts.absorb(&self.counts);
         svc.missing.extend(self.missing.iter().cloned());
         true
+    }
+
+    /// The constants the list pushed when it was planned.
+    pub(super) fn segment(&self) -> &Segment {
+        &self.segment
+    }
+
+    /// Takes the constants of a list that was replayed packed again as the ones it was planned with.
+    pub(super) fn adopt_segment(&mut self, segment: Segment) {
+        self.segment = segment;
     }
 
     /// Imports again what the list imported, which is harmless whatever follows, and checks that

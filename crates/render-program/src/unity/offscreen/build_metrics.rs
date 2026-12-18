@@ -44,6 +44,9 @@ pub struct ReplayMetrics {
     pub stamp_record: usize,
     pub stamp_draws: usize,
     pub stamp_world: usize,
+    /// Hits whose retained operation was kept and only its global-dependent constants were packed
+    /// again. Counted within `eligible`, not as a miss.
+    pub repacked: usize,
 }
 
 /// Additive measurements for a caller's offered build.

@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use super::super::frame::{DrawList, DrawRaster, GlobalState, Instances, ListDraw, Renderer};
-use super::super::list_stamp::{Env, Interned, ListStamp, StampMismatch};
+use super::super::list_stamp::{Env, Interned, ListStamp, StampMismatch, Verdict};
 use super::super::{BuildKind, BuildMetrics, BuildOffer, ReplayMetrics};
 use super::{Attachment, Attachments, Clear, OffscreenFrame, Record, Rig, SCREEN, target};
 use crate::ids::{MeshId, RendererId, TextureId};
@@ -390,7 +390,7 @@ fn replay_metrics_stamp_dependencies_are_exclusive_in_original_order() {
         (&stamp, 0, &draws_changed, same, initial, Err(RecordKey)),
         (&updated, 0, &draws_changed, same, initial, Err(Draws)),
         (&updated, 0, &world_changed, same, initial, Err(World)),
-        (&updated, 0, &inputs, same, initial, Ok(())),
+        (&updated, 0, &inputs, same, initial, Ok(Verdict::Exact)),
     ];
     let env = Env {
         frame: &inputs,
@@ -417,7 +417,7 @@ fn assert_stamp(
     stamp: &ListStamp,
     env: &Env<'_>,
     inputs: (&Record, &GlobalState),
-    expected: Result<(), StampMismatch>,
+    expected: Result<Verdict, StampMismatch>,
 ) {
     assert_eq!(
         stamp.validate(env, &mut Interned::default(), inputs),

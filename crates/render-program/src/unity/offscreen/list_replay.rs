@@ -18,12 +18,14 @@ use crate::ids::ShaderId;
 use crate::stats::Counters;
 
 use super::build_metrics::{BuildKind, BuildOffer, ReplayMetrics};
+use super::constants_plan::Segment;
 use super::counts::DrawCounts;
 use super::error::OffscreenError;
-use super::frame::{OffscreenFrame, Record};
+use super::frame::{GlobalState, OffscreenFrame, Record};
 use super::list_effects::{Closed, Effects};
 use super::list_globals::GlobalReads;
-use super::list_stamp::{Env, Interned, ListStamp, StampMismatch};
+use super::list_repack::{RepackLog, RepackPlan};
+use super::list_stamp::{Env, Interned, ListStamp, StampMismatch, Verdict};
 use super::list_steps;
 use super::plan::{ProgramEntry, Services};
 use super::steps::{Globals, Step};
@@ -55,6 +57,21 @@ pub(super) struct ListEntry {
     draws: usize,
     /// The constants buffers the operation binds, as (chunk, allocation key).
     constants: Vec<(usize, AllocationKey)>,
+    /// What packs the constants a global value can change, when the list's reads are named.
+    repack: Option<RepackPlan>,
+}
+
+/// What a list replayed under other global values holds in place of what it was planned with.
+pub(super) struct Repacked {
+    segment: Segment,
+    globals: Arc<GlobalState>,
+}
+
+impl ListEntry {
+    fn adopt(&mut self, repacked: Repacked) {
+        self.stamp.adopt_globals(repacked.globals);
+        self.effects.adopt_segment(repacked.segment);
+    }
 }
 
 /// The lists the last successful build kept, by record index, for the arena it ran in.
@@ -111,6 +128,11 @@ impl ListBook {
         for (previous, current) in build.replayed {
             next[current] = self.slots[previous].take();
         }
+        for (current, repacked) in build.repacked {
+            if let Some(entry) = next[current].as_mut() {
+                entry.adopt(repacked);
+            }
+        }
         for kept in build.captured {
             let operation = operations[uploads + kept.step].clone();
             let used = constants
@@ -130,6 +152,7 @@ impl ListBook {
                 operation,
                 draws: kept.draws,
                 constants: used,
+                repack: kept.repack,
             });
         }
         self.positions = build.positions;
@@ -145,6 +168,7 @@ struct Kept {
     stamp: ListStamp,
     effects: Effects,
     draws: usize,
+    repack: Option<RepackPlan>,
 }
 
 /// What one build replayed and planned of its lists.
@@ -153,6 +177,10 @@ pub(super) struct ListBuild {
     interned: Interned,
     positions: Vec<usize>,
     replayed: Vec<(usize, usize)>,
+    /// The replayed lists, by their record index, whose constants were packed again.
+    repacked: Vec<(usize, Repacked)>,
+    /// The constants of the list being planned that a global value can change.
+    pub(super) repack: RepackLog,
     replayed_draws: usize,
     /// The lists planned from their inputs.
     built: usize,
@@ -189,6 +217,8 @@ impl ListBuild {
             interned: Interned::default(),
             positions: Vec::new(),
             replayed: Vec::new(),
+            repacked: Vec::new(),
+            repack: RepackLog::default(),
             replayed_draws: 0,
             built: 0,
             misses: measured.then(ReplayMetrics::default),
@@ -211,6 +241,12 @@ impl ListBuild {
         if let (Some(measured), Some(mut counts)) = (measured, self.misses) {
             counts.eligible = self.built + self.replayed.len() - counts.disabled;
             measured.set(counts);
+        }
+    }
+
+    fn repacked(&mut self) {
+        if let Some(counts) = &mut self.misses {
+            counts.repacked += 1;
         }
     }
 
@@ -310,7 +346,7 @@ pub(super) fn replay(
     if !matches!(record, Record::Draws(_)) {
         return None;
     }
-    let (previous, entry) = match replay_entry(svc, frame, (index, record), globals) {
+    let (previous, entry, repacked) = match replay_entry(svc, frame, (index, record), globals) {
         Ok(entry) => entry,
         Err(why) => {
             svc.lists.miss(why);
@@ -326,6 +362,10 @@ pub(super) fn replay(
     operation.id.occurrence = u32::try_from(index).unwrap_or(u32::MAX);
     pass.id = operation.id;
     svc.lists.replayed.push((previous, index));
+    if let Some(repacked) = repacked {
+        svc.lists.repacked.push((index, repacked));
+        svc.lists.repacked();
+    }
     svc.lists.replayed_draws += entry.draws;
     Some(Step::Replay(Box::new(Replayed {
         operation,
@@ -339,7 +379,7 @@ fn replay_entry<'a>(
     frame: &OffscreenFrame,
     (index, record): (usize, &Record),
     globals: Globals<'_>,
-) -> Result<(usize, &'a ListEntry), ReplayMiss> {
+) -> Result<(usize, &'a ListEntry, Option<Repacked>), ReplayMiss> {
     if svc.lists.mode != ListMode::Replay {
         return Err(ReplayMiss::Disabled);
     }
@@ -355,14 +395,49 @@ fn replay_entry<'a>(
         programs: &*svc.programs,
         state_names: svc.selection_inputs.state_names().len(),
     };
-    entry
+    let verdict = entry
         .stamp
         .validate(&env, &mut svc.lists.interned, (record, globals.source))
         .map_err(ReplayMiss::Stamp)?;
-    if !entry.effects.apply(svc) {
-        return Err(ReplayMiss::Effects);
+    let repacked = match verdict {
+        Verdict::Exact => None,
+        Verdict::Repack => Some(repack(svc, frame, entry, (record, globals))?),
+    };
+    let applied = match &repacked {
+        Some(repacked) => entry.effects.apply_with(svc, &repacked.segment),
+        None => entry.effects.apply(svc),
+    };
+    if !applied {
+        // A repacked list whose constants do not land as they did is a miss of its globals.
+        return Err(if repacked.is_some() {
+            ReplayMiss::Stamp(StampMismatch::Globals)
+        } else {
+            ReplayMiss::Effects
+        });
     }
-    Ok((previous, entry))
+    Ok((previous, entry, repacked))
+}
+
+/// The constants `entry` pushed, packed again under the globals in force.
+fn repack(
+    svc: &mut Services<'_>,
+    frame: &OffscreenFrame,
+    entry: &ListEntry,
+    (record, globals): (&Record, Globals<'_>),
+) -> Result<Repacked, ReplayMiss> {
+    let refused = ReplayMiss::Stamp(StampMismatch::Globals);
+    let Record::Draws(list) = record else {
+        return Err(refused);
+    };
+    let segment = entry
+        .repack
+        .as_ref()
+        .and_then(|plan| plan.segment(svc, frame, (list, globals), entry.effects.segment()))
+        .ok_or(refused)?;
+    Ok(Repacked {
+        segment,
+        globals: svc.lists.interned.globals(globals.source),
+    })
 }
 
 /// Plans the list `record` holds, and keeps what planning it left when the build keeps lists.
@@ -383,9 +458,12 @@ pub(super) fn build(
     if !retains {
         return list_steps::list_step(svc, frame, index, globals, list, &mut reads);
     }
+    svc.lists.repack.start(true);
     let scope = Scope::open(svc);
     let planned = list_steps::list_step(svc, frame, index, globals, list, &mut reads);
     let closed = scope.close(svc);
+    // The log is spent whether or not the list is kept, so later pushes are not noted.
+    let repack = svc.lists.repack.finish(closed.segment.pushes());
     let planned = planned?;
     if let Step::Camera { draws, .. } = &planned {
         keep(
@@ -393,7 +471,7 @@ pub(super) fn build(
             frame,
             (index, record, globals),
             (step, draws.clone()),
-            (closed, reads),
+            (closed, reads, repack),
         );
     }
     Ok(planned)
@@ -405,13 +483,14 @@ fn keep(
     frame: &OffscreenFrame,
     (index, record, globals): (usize, &Record, Globals<'_>),
     (step, draws): (usize, Range<usize>),
-    (closed, reads): (Closed, GlobalReads),
+    (closed, reads, repack): (Closed, GlobalReads, Option<RepackPlan>),
 ) {
     let global_reads = if closed.complete() {
         reads
     } else {
         GlobalReads::All
     };
+    let repack = repack.filter(|_| global_reads.is_named());
     let programs = programs_of(svc, &draws);
     let env = Env {
         frame,
@@ -436,6 +515,7 @@ fn keep(
         stamp,
         effects,
         draws: draws.len(),
+        repack,
     });
 }
 

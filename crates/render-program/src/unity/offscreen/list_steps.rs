@@ -396,7 +396,8 @@ fn list_draws(
     reads: &mut GlobalReads,
 ) -> Result<Range<usize>, OffscreenError> {
     let start = svc.draws.reserve(list.draws.len());
-    for item in &list.draws {
+    for (position, item) in list.draws.iter().enumerate() {
+        svc.lists.repack.at_item(position);
         let renderer = frame
             .renderers
             .get(&item.renderer)

@@ -569,7 +569,8 @@ fn tinted(frame: &mut OffscreenFrame, level: Level, x: f32) {
 }
 
 /// Warms a rig with a tint of +0.0 in the first component, edits only its sign, and checks that
-/// the build after the edit rebuilds the list that reads it and uploads the bits of a cold build.
+/// the build after the edit makes the list that reads it again, or for a value the globals hold
+/// packs its constants again, and uploads the bits of a cold build.
 fn sign_of_zero_edit(level: Level) {
     let mut rig = noop();
     let mut frame = lists_frame(&mut rig);
@@ -581,7 +582,12 @@ fn sign_of_zero_edit(level: Level) {
     assert_ne!(positive, negative, "{level:?}: the sign reaches the upload");
     let transition = measured(&mut rig, &frame);
     let warm = transition.outcome;
-    assert!(warm.built >= 1, "{level:?}: {warm:?}");
+    if matches!(level, Level::Globals) {
+        assert_eq!((warm.built, warm.planned_draws), (0, 0), "{warm:?}");
+        assert!(warm.packed >= 1, "{warm:?}");
+    } else {
+        assert!(warm.built >= 1, "{level:?}: {warm:?}");
+    }
     assert_eq!(warm.built + warm.replayed, 3, "{level:?}: {warm:?}");
     assert_eq!(transition.uploads, negative, "{level:?}: {warm:?}");
 }

@@ -47,18 +47,40 @@ impl GlobalReads {
     }
 
     /// Called only when exact global equality failed. The verdict belongs to this list alone.
-    pub(super) fn matches(&self, held: &GlobalState, current: &GlobalState) -> bool {
+    pub(super) fn compare(&self, held: &GlobalState, current: &GlobalState) -> ReadChange {
         match self {
-            Self::All => false,
-            Self::Names(names) => names.matches(held, current),
+            Self::All => ReadChange::Differs,
+            Self::Names(names) => names.compare(held, current),
         }
     }
+
+    /// Whether the reads are known, so that a change confined to constant values can be repacked.
+    pub(super) fn is_named(&self) -> bool {
+        matches!(self, Self::Names(_))
+    }
+}
+
+/// How the globals a list reads differ from those it was planned under.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ReadChange {
+    /// Every global the list reads is as it was.
+    Same,
+    /// Only values that the list's constants read differ. Its keywords, textures, buffers and
+    /// render state are as they were, so only those constants can come out differently.
+    Constants,
+    Differs,
 }
 
 #[derive(Default)]
 pub(super) struct ReadNames {
     keywords: BTreeSet<String>,
+    /// Values a pass reads as render state, which choose its pipeline.
+    state_values: BTreeSet<String>,
+    /// Values read only by constant blocks.
     values: BTreeSet<String>,
+    /// Values whose presence in the globals decides which other names the list reads: a builtin
+    /// that beats the member it stands for, and a texel size that a value shadows.
+    presence: BTreeSet<String>,
     textures: BTreeSet<String>,
     texel_textures: BTreeSet<String>,
     none_textures: BTreeSet<String>,
@@ -105,7 +127,11 @@ impl ReadNames {
                     remember(&mut self.keywords, name);
                 }
             })?;
-            shader.visit_pass_state_properties(entry.pass, |name| self.add_value(&layers, name));
+            shader.visit_pass_state_properties(entry.pass, |name| {
+                if layers.above_globals().value(name).is_none() {
+                    remember(&mut self.state_values, name);
+                }
+            });
             self.add_bindings(svc, entry, &layers, dots, &mut builtin)?;
         }
         Some(())
@@ -169,6 +195,12 @@ impl ReadNames {
         Some(())
     }
 
+    fn add_presence(&mut self, layers: &DrawLayers<'_>, name: &str) {
+        if layers.above_globals().value(name).is_none() {
+            remember(&mut self.presence, name);
+        }
+    }
+
     fn add_value(&mut self, layers: &DrawLayers<'_>, name: &str) {
         if layers.above_globals().value(name).is_none() {
             remember(&mut self.values, name);
@@ -195,6 +227,7 @@ impl ReadNames {
                     let alias = dots::builtin_name(builtin, suffix);
                     // The alias beats even a higher layer's direct value when supplied.
                     self.add_value(layers, alias);
+                    self.add_presence(layers, alias);
                     if layers.all().value(alias).is_some()
                         || self.add_implicit_texel(svc, layout, layers, alias)
                     {
@@ -221,6 +254,7 @@ impl ReadNames {
             return false;
         };
         let all = layers.all();
+        self.add_presence(layers, name);
         if all.value(name).is_some()
             || !texel_size::inputs(layout).any(|(member, _)| member == name)
         {
@@ -242,15 +276,18 @@ impl ReadNames {
         }
     }
 
-    fn matches(&self, held: &GlobalState, current: &GlobalState) -> bool {
+    fn compare(&self, held: &GlobalState, current: &GlobalState) -> ReadChange {
         let (a, b) = (&held.values, &current.values);
-        self.keywords
-            .iter()
-            .all(|name| held.keywords.contains(name) == current.keywords.contains(name))
-            && self
-                .values
+        let same_values = |names: &BTreeSet<String>| {
+            names
                 .iter()
                 .all(|name| same_reading(a.values.get(name), b.values.get(name)))
+        };
+        let fixed = self
+            .keywords
+            .iter()
+            .all(|name| held.keywords.contains(name) == current.keywords.contains(name))
+            && same_values(&self.state_values)
             && self.textures.iter().all(|name| {
                 a.textures.get(name) == b.textures.get(name)
                     && a.stand_ins.get(name) == b.stand_ins.get(name)
@@ -266,7 +303,19 @@ impl ReadNames {
             && self
                 .buffers
                 .iter()
-                .all(|name| a.buffers.get(name) == b.buffers.get(name))
+                .all(|name| a.buffers.get(name) == b.buffers.get(name));
+        // A value that appears or goes decides which names a plan reads, so a plan made without
+        // knowing it is made again.
+        let present = |names: &BTreeSet<String>| {
+            names
+                .iter()
+                .all(|name| a.values.get(name).is_some() == b.values.get(name).is_some())
+        };
+        match (fixed && present(&self.presence), same_values(&self.values)) {
+            (false, _) => ReadChange::Differs,
+            (true, true) => ReadChange::Same,
+            (true, false) => ReadChange::Constants,
+        }
     }
 }
 

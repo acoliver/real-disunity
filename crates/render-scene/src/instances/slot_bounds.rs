@@ -15,6 +15,13 @@ pub(crate) use inputs::{Shape, Slot, SlotFade, SlotMut, distinct};
 pub(crate) use tree::{Node, Tree};
 use worldrunner_render_plan::SceneFadeReference;
 
+#[cfg(test)]
+thread_local! {
+    /// Slots `refresh` has walked and trees it has built afresh on this thread, so tests can
+    /// pin how much an edit costs.
+    pub(crate) static WALKED: std::cell::Cell<[usize; 2]> = const { std::cell::Cell::new([0; 2]) };
+}
+
 /// World-space boxes for the allocated slots of one batch, one box per relief scale, and
 /// each slot's level inputs.
 ///
@@ -92,6 +99,8 @@ impl SlotBounds {
         // The slots to group afresh, or those that changed and are not in the grouping.
         let mut slots = Vec::new();
         for (position, placement) in live {
+            #[cfg(test)]
+            WALKED.with(|walked| walked.set([walked.get()[0] + 1, walked.get()[1]]));
             if position >= self.valid.len() {
                 self.valid.resize(position + 1, false);
                 self.boxes.resize((position + 1) * stride, [Vec3::ZERO; 2]);
@@ -112,6 +121,8 @@ impl SlotBounds {
         }
         self.levels.grow(self.valid.len());
         if rebuild {
+            #[cfg(test)]
+            WALKED.with(|walked| walked.set([walked.get()[0], walked.get()[1] + 1]));
             self.tree = Tree::build(slots, &self.boxes, stride);
         } else {
             for position in slots {

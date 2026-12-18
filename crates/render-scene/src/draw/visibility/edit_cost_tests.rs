@@ -175,6 +175,123 @@ fn moved_placements_leave_and_rejoin_the_tree_once_each() {
     assert_eq!(after[1], edited[1], "no tree is built afresh");
 }
 
+/// The live slots of `key`'s tree whose boxes lie inside their leaf by more
+/// than `margin` metres on every side.
+fn inner_slots(instances: &Instances, key: BatchKey, margin: f32) -> Vec<usize> {
+    use crate::instances::slot_bounds::Node;
+    let bounds = instances.batches[&key].bounds.read();
+    let tree = bounds.tree();
+    let stride = tree.stride();
+    let mut inner = Vec::new();
+    let mut stack: Vec<usize> = tree.root().into_iter().collect();
+    while let Some(index) = stack.pop() {
+        match tree.node(index) {
+            Node::Inner { children, .. } => stack.extend(children),
+            Node::Leaf {
+                bounds: [low, high],
+                slots,
+                boxes,
+            } => {
+                for (&slot, boxes) in slots.iter().zip(boxes.chunks_exact(stride)) {
+                    let inside = boxes.iter().all(|[min, max]| {
+                        min.cmpgt(low + margin).all() && max.cmplt(high - margin).all()
+                    });
+                    if inside {
+                        inner.push(slot as usize);
+                    }
+                }
+            }
+        }
+    }
+    inner
+}
+
+/// Moves the placement at `position` of batch `key` by `step` millimetres along x.
+fn nudge(instances: &mut Instances, key: BatchKey, position: usize, step: i64) {
+    let handle = instances
+        .handles()
+        .find(|&handle| instances.location(handle).unwrap() == (key, position))
+        .unwrap();
+    let (object, _) = instances.get(handle).unwrap();
+    let mut transform = *object.transform();
+    transform.position_millimeters[0] += step;
+    instances
+        .set_object(handle, object.with_transform(transform))
+        .unwrap();
+}
+
+#[test]
+fn small_moves_inside_a_leaf_update_the_tree_in_place_and_count_no_change() {
+    let source = world(3_000, 20, 5);
+    let mut instances = Instances::new(&source);
+    let meshes = meshes_of(&source);
+    let rows = parking_lot::RwLock::default();
+    select(
+        (&instances, &meshes),
+        &rows,
+        0,
+        super::test_hooks::tasks(),
+        1,
+    );
+    let first = instances.handles().next().unwrap();
+    let (key, _) = instances.location(first).unwrap();
+    let inner = inner_slots(&instances, key, 0.01);
+    assert!(inner.len() >= 5, "the batch has slots inside their leaves");
+    // Each frame moves the same slots a millimetre there and back, far more moves in all than
+    // the tree has slots, so moves that counted would build the tree afresh.
+    let live = instances.batches[&key].placements().count();
+    for frame in 1..=u16::try_from(live).unwrap() {
+        let before = walked();
+        for &position in &inner[..5] {
+            nudge(
+                &mut instances,
+                key,
+                position,
+                if frame % 2 == 1 { 1 } else { -1 },
+            );
+        }
+        assert_eq!(walked()[3], before[3], "an edit takes no slot out");
+        select(
+            (&instances, &meshes),
+            &rows,
+            frame,
+            super::test_hooks::tasks(),
+            1,
+        );
+        let after = walked();
+        assert_eq!(
+            after[0] - before[0],
+            5,
+            "frame {frame} walks the moved slots"
+        );
+        assert_eq!(
+            [after[1], after[2], after[3]],
+            [before[1], before[2], before[3]],
+            "frame {frame}: no build, insert or removal"
+        );
+    }
+
+    let before = walked();
+    nudge(&mut instances, key, inner[0], 50_000_000);
+    select(
+        (&instances, &meshes),
+        &rows,
+        0,
+        super::test_hooks::tasks(),
+        1,
+    );
+    let after = walked();
+    assert_eq!(
+        [
+            after[1] - before[1],
+            after[2] - before[2],
+            after[3] - before[3]
+        ],
+        [0, 1, 1],
+        "a move out of its leaf leaves the tree and rejoins it once"
+    );
+}
+
 #[test]
 fn a_tree_is_built_afresh_once_its_moves_outnumber_half_its_slots() {
     let source = world(3_000, 20, 5);

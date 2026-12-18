@@ -353,6 +353,22 @@ impl Context {
             .clone()
     }
 
+    /// The source this context stores, before the decal and skin composition of `vertex`.
+    #[cfg(test)]
+    pub(crate) fn stored_source(&self) -> &str {
+        &self.0.description.source
+    }
+
+    #[cfg(test)]
+    pub(crate) fn entry(&self) -> Entry {
+        self.0.description.entry
+    }
+
+    #[cfg(test)]
+    pub(crate) fn writes_previous_transforms(&self) -> bool {
+        self.0.description.previous_transforms
+    }
+
     #[cfg(test)]
     pub(crate) fn has_stock_forward_program(&self, layout: &BindGroupLayout) -> bool {
         matches!(self.0.description.entry, Entry::Forward)

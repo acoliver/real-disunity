@@ -68,7 +68,7 @@ impl DistinctSources {
 
 /// The explicit text of a context's entry. The caster's compare and bias are pipeline state,
 /// not entry points, so the entry text names only the variant.
-fn entry_key(entry: crate::object::program::Entry) -> &'static str {
+pub(crate) fn entry_key(entry: crate::object::program::Entry) -> &'static str {
     use crate::object::program::Entry;
     use worldrunner_render_plan::SceneBlendKind;
     match entry {
@@ -154,7 +154,7 @@ pub(crate) fn push_context_artefacts(artefacts: &mut Vec<(String, Vec<u8>)>) {
 }
 
 /// The explicit text of one configuration's every axis value. No `Debug` text is digested.
-fn configuration_key(
+pub(crate) fn configuration_key(
     construction: Construction,
     device: &DeviceRow,
     receiver: worldrunner_render_plan::SceneSsaoReceiver,

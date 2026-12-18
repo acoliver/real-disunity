@@ -354,7 +354,7 @@ fn forward_named(name: &'static str, stored: String) -> TodayContext {
 
 /// The normal bias the producer formats into its text. No stock value exists in render-scene;
 /// this is the shipped game's `normal_bias_meters` (`crates/play/src/scene_light.rs:89`).
-const PRODUCER_NORMAL_BIAS: f32 = 0.02;
+pub(crate) const PRODUCER_NORMAL_BIAS: f32 = 0.02;
 
 /// The receiver producer context, exactly `ReceiverPayload::new` builds it
 /// (`scene_metadata/receiver/targets.rs:28-61`): the producer sources over the frame's metadata

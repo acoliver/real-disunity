@@ -193,5 +193,7 @@ mod tests;
 #[cfg(test)]
 thread_local! {
     pub(super) static CASTER_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Changed objects whose subtrees a sync walked looking for casters.
+    pub(super) static ROOT_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static BOX_UPDATES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }

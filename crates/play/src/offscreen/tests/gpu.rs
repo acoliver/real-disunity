@@ -351,7 +351,7 @@ impl Rig {
     }
 }
 
-pub(super) fn shader(
+pub(in crate::offscreen) fn shader(
     world: &mut World,
     file: &str,
 ) -> worldrunner_world_simulation::graphics::ShaderId {

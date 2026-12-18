@@ -22,8 +22,8 @@
 //!   A camera a script sets up after the frame's renderers were made does not count.
 //! * Mesh, procedural and batch draws use the frame light: `z` is 1 when the frame has a main light.
 
+use rustc_hash::FxHashMap;
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use worldrunner_render_program::layers::PropertyLayer;
@@ -147,9 +147,9 @@ pub(super) fn item_layer(
 #[derive(Debug, Default)]
 pub(super) struct LightMemo {
     /// The main light each camera culling mask picks.
-    picks: RefCell<HashMap<u32, MainLight>>,
+    picks: RefCell<FxHashMap<u32, MainLight>>,
     /// What the cameras agree on for a (layer, rendering layer mask).
-    agreements: RefCell<HashMap<(u32, u32), Option<bool>>>,
+    agreements: RefCell<FxHashMap<(u32, u32), Option<bool>>>,
     /// Set by tests to compare against the plain computation.
     bypassed: bool,
     counts: std::cell::Cell<[usize; 3]>,

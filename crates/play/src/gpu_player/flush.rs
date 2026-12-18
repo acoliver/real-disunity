@@ -46,8 +46,21 @@ fn run(
     report.note_budget(offscreen);
     let outcome = outcome.inspect_err(|message| {
         *report.errors.entry(message.clone()).or_default() += 1;
-    })?;
-    report.add(&outcome.report, "flush");
+    });
+    if let Ok(done) = &outcome {
+        report.add(&done.report, "flush");
+    }
+    // The end-of-run report may never print when a harness stops the run, so a long load says
+    // where the budget went as it goes.
+    let progress_line = report.budget_progress(
+        offscreen.viewer_bytes(),
+        offscreen.live_bytes(),
+        Instant::now(),
+    );
+    if let Some(line) = progress_line {
+        eprintln!("[gpu] {line}");
+    }
+    let outcome = outcome?;
     report.buffers_written += outcome.writes.len();
     report.nonzero_values += outcome
         .writes

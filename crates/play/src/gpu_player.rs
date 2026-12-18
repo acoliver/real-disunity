@@ -35,6 +35,7 @@ use worldrunner_render_program::runtime::ProgramRuntime;
 use worldrunner_render_program::unity::offscreen::ListDraws;
 use worldrunner_scene_viewer::GameScreen;
 
+mod budget_line;
 mod flush;
 mod frame;
 #[cfg(test)]
@@ -164,6 +165,8 @@ pub struct GpuWorkReport {
     pub refusal_frame: u64,
     /// The uploaded textures and meshes given back to make room.
     pub reclaimed: Reclaimed,
+    /// When the budget line last printed.
+    budget_cadence: budget_line::BudgetCadence,
     /// The records of frames and flushes the GPU refused whole. Their other counts are not in the
     /// totals above, which a refused piece of work never reaches.
     pub refused_records: usize,

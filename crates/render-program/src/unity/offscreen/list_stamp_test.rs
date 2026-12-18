@@ -85,7 +85,7 @@ fn repeated_passes_share_dependencies_but_keep_individual_draw_inputs() {
     Arc::make_mut(list).draws[1].instances = Instances::Count(2);
     assert_eq!(
         stamp.validate(&env, &mut Interned::default(), (&record, &frame.globals)),
-        Err(StampMismatch::List)
+        Err(StampMismatch::List(ListMismatch::Draws))
     );
 }
 

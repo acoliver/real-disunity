@@ -164,15 +164,15 @@ impl MaterialMoves {
     }
 }
 
-/// Whether two list draws are equal but for the values of their layers, which `changed` notes,
-/// and a material override that `moves` lets move to a new id.
-fn same_draw(a: &ListDraw, b: &ListDraw, changed: &mut Changed, moves: &mut MaterialMoves) -> bool {
+/// Whether two list draws draw the same renderer slot with the same material override, or one
+/// that `moves` lets move to a new id, pass and instances. The values of their layers are compared
+/// by [`Changed::layer`].
+fn same_draw(a: &ListDraw, b: &ListDraw, moves: &mut MaterialMoves) -> bool {
     a.renderer == b.renderer
         && a.slot == b.slot
         && moves.follow(a.material, b.material)
         && a.pass == b.pass
         && a.instances == b.instances
-        && changed.layer(&a.per_draw, &b.per_draw)
 }
 
 /// A drawn renderer's fields.
@@ -301,10 +301,23 @@ fn sub_mesh_of(meshes: &MeshTable, renderer: &Renderer, slot: usize) -> Option<(
     Some((sub.first, sub.count, sub.base_vertex))
 }
 
+/// Why a retained list no longer is the list in the frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ListMismatch {
+    /// The record is not a draw list, or its camera UI, target, raster, front face or number of
+    /// draws differ.
+    Shape,
+    /// The draws are as many but one differs in renderer, slot, material override, pass or
+    /// instances, which includes a reordering.
+    Draws,
+    /// Shape and draws agree and values differ that more than constants read.
+    Values,
+}
+
 /// The first dependency of a retained list that no longer matches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum StampMismatch {
-    List,
+    List(ListMismatch),
     Globals,
     StateNames,
     Record,
@@ -340,7 +353,7 @@ fn capture_draws(
     list: &super::frame::DrawList,
     held: &[DrawStamp],
 ) -> Option<Vec<DrawStamp>> {
-    // Pass, instance and per-draw values are compared in same_list. The external
+    // Pass, instance and per-draw values are compared in list_mismatch. The external
     // dependencies below are identical for each use of this renderer, slot and override.
     let mut draws = Vec::new();
     let mut seen = FxHashSet::default();
@@ -453,17 +466,19 @@ impl ListStamp {
         (record, globals): (&Record, &GlobalState),
     ) -> Result<Verdict, StampMismatch> {
         let Record::Draws(list) = record else {
-            return Err(StampMismatch::List);
+            return Err(StampMismatch::List(ListMismatch::Shape));
         };
         let mut changed = Changed::default();
         let mut moves = MaterialMoves::default();
         // A Weak keeps the allocation identity unique. A copy-on-write edit detaches
         // it. Even on an identity hit, resources outside the list can have changed.
-        let unchanged = std::ptr::eq(self.source.as_ptr(), Arc::as_ptr(list))
-            || (self.same_list(list, memo, &mut changed, &mut moves)
-                && self.reads_changes(&changed));
-        if !unchanged {
-            return Err(StampMismatch::List);
+        if !std::ptr::eq(self.source.as_ptr(), Arc::as_ptr(list)) {
+            if let Some(why) = self.list_mismatch(list, memo, &mut changed, &mut moves) {
+                return Err(StampMismatch::List(why));
+            }
+            if !self.reads_changes(&changed) {
+                return Err(StampMismatch::List(ListMismatch::Values));
+            }
         }
         let change = if memo.agrees(&*self.globals, globals, same_globals) {
             ReadChange::Same
@@ -516,28 +531,41 @@ impl ListStamp {
         Ok(())
     }
 
-    fn same_list(
+    /// Why `list` is not the list held, or `None` when it is but for values that `changed` notes.
+    fn list_mismatch(
         &self,
         list: &super::frame::DrawList,
         memo: &mut Interned,
         changed: &mut Changed,
         moves: &mut MaterialMoves,
-    ) -> bool {
+    ) -> Option<ListMismatch> {
         let held = &self.list;
-        held.camera_ui == list.camera_ui
+        let same_shape = held.camera_ui == list.camera_ui
             && held.target == list.target
             && held.raster == list.raster
             && held.front_face == list.front_face
-            && held.draws.len() == list.draws.len()
-            && held
-                .draws
-                .iter()
-                .zip(&list.draws)
-                .all(|(a, b)| same_draw(a, b, changed, moves))
-            && moves.consistent(&held.draws, &list.draws)
+            && held.draws.len() == list.draws.len();
+        if !same_shape {
+            return Some(ListMismatch::Shape);
+        }
+        if !(held
+            .draws
+            .iter()
+            .zip(&list.draws)
+            .all(|(a, b)| same_draw(a, b, moves))
+            && moves.consistent(&held.draws, &list.draws))
+        {
+            return Some(ListMismatch::Draws);
+        }
+        let same_values = held
+            .draws
+            .iter()
+            .zip(&list.draws)
+            .all(|(a, b)| changed.layer(&a.per_draw, &b.per_draw))
             && (Arc::ptr_eq(&held.values, &list.values)
                 || memo.agrees(&*held.values, &*list.values, PropertyLayer::same_bits)
-                || changed.layer(&held.values, &list.values))
+                || changed.layer(&held.values, &list.values));
+        (!same_values).then_some(ListMismatch::Values)
     }
 
     fn draws_match(

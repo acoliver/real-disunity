@@ -41,6 +41,7 @@ fn lists_after_a_list_planned_again_with_more_constants_are_refused_by_the_const
         ReplayMetrics {
             eligible: 3,
             stamp_list: 1,
+            stamp_list_shape: 1,
             effects: 2,
             effects_constants: 2,
             ..ReplayMetrics::default()
@@ -101,6 +102,7 @@ fn lists_after_a_list_that_wrote_another_target_are_refused_by_the_tracker() {
         ReplayMetrics {
             eligible: 3,
             stamp_list: 1,
+            stamp_list_shape: 1,
             effects: 2,
             effects_tracker: 2,
             ..ReplayMetrics::default()

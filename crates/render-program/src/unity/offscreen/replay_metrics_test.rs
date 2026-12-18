@@ -183,7 +183,9 @@ fn replay_metrics_diagnostics_refusals_and_disabled_builds_do_not_publish() {
             eligible: 2,
             missing_sync: 1,
             effects: 1,
-            effects_tracker: 1,
+            // The refused build left other allocations behind, so the first check, the imports,
+            // already differs.
+            effects_imports: 1,
             ..Default::default()
         }
     );

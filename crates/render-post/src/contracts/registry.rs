@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::hash::Hash;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -26,7 +26,7 @@ pub(super) struct Allocation {
 
 /// Keys include the generation, and the slot is unchanged by replacement.
 #[derive(Clone, Default)]
-pub(super) struct AllocationIndex(HashMap<AllocationKey, usize>);
+pub(super) struct AllocationIndex(FxHashMap<AllocationKey, usize>);
 
 impl AllocationIndex {
     pub(super) fn slot(&self, key: AllocationKey) -> Result<usize, ContractError> {
@@ -61,8 +61,8 @@ impl AllocationIndex {
 /// versions, resource uses, or initialization state into the next registry.
 #[derive(Clone, Default)]
 pub struct ResourceImportKeys {
-    textures: HashMap<wgpu::Texture, AllocationKey>,
-    pub(super) buffers: HashMap<wgpu::Buffer, AllocationKey>,
+    textures: FxHashMap<wgpu::Texture, AllocationKey>,
+    pub(super) buffers: FxHashMap<wgpu::Buffer, AllocationKey>,
 }
 
 /// Physical identity is shared across cloned imports. Replacements invalidate old views.
@@ -71,10 +71,10 @@ pub struct ResourceRegistry {
     pub(super) prior_keys: ResourceImportKeys,
     pub(super) allocations: Vec<Allocation>,
     texture_index: AllocationIndex,
-    texture_handles: HashMap<wgpu::Texture, usize>,
+    texture_handles: FxHashMap<wgpu::Texture, usize>,
     pub(super) buffers: Vec<super::buffers::BufferAllocation>,
     pub(super) buffer_index: AllocationIndex,
-    pub(super) buffer_handles: HashMap<wgpu::Buffer, usize>,
+    pub(super) buffer_handles: FxHashMap<wgpu::Buffer, usize>,
     pub(super) retired_buffers: Vec<(AllocationKey, wgpu::Buffer)>,
     retired: Vec<(AllocationKey, wgpu::Texture)>,
 }
@@ -471,14 +471,14 @@ impl ResourceRegistry {
     }
 }
 
-fn indexed_slot<K: Eq + Hash>(index: &HashMap<K, usize>, key: &K) -> Option<usize> {
+fn indexed_slot<K: Eq + Hash>(index: &FxHashMap<K, usize>, key: &K) -> Option<usize> {
     #[cfg(test)]
     super::registry_tests::probe();
     index.get(key).copied()
 }
 
 fn join_slot<H: Eq + Hash>(
-    handles: &HashMap<H, usize>,
+    handles: &FxHashMap<H, usize>,
     keys: &AllocationIndex,
     handle: &H,
     key: AllocationKey,
@@ -493,7 +493,7 @@ fn join_slot<H: Eq + Hash>(
 }
 
 pub(super) fn replace_handle<H: Eq + Hash + Clone>(
-    handles: &mut HashMap<H, usize>,
+    handles: &mut FxHashMap<H, usize>,
     old: &H,
     new: &H,
     slot: usize,

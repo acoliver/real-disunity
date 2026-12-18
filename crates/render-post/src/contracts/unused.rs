@@ -3,13 +3,13 @@ use super::{
     AccessMode, AllocationKey, BufferUse, CompiledOperations, ContractError, RasterId,
     ResourceLifetime, ResourceRegistry, ResourceUse, TypedWork, UseKind,
 };
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::ops::Range;
 
 #[derive(Default)]
 struct Consumers {
-    textures: HashMap<AllocationKey, Vec<super::TextureRange>>,
-    buffers: HashMap<AllocationKey, Vec<Range<u64>>>,
+    textures: FxHashMap<AllocationKey, Vec<super::TextureRange>>,
+    buffers: FxHashMap<AllocationKey, Vec<Range<u64>>>,
 }
 
 impl Consumers {

@@ -651,6 +651,8 @@ impl PlayerRetainedDriver {
         navigation
             .start(options.pose, orbit_limits())
             .map_err(|error| PlayError::Invalid(error.to_string()))?;
+        // The window's textures go to the device the player shares with the viewer.
+        let player_textures = PlayerTextures::for_features(gpu.features());
         Ok(Self {
             host,
             accepted_base: None,
@@ -661,7 +663,7 @@ impl PlayerRetainedDriver {
             test_frame_input: None,
             tables: SceneTables::new().map_err(|error| scene_error("the tables", &error))?,
             meshes: PlayerMeshes::default(),
-            player_textures: PlayerTextures::default(),
+            player_textures,
             ui: PlayerUi::default(),
             sprites: SpriteTextures::default(),
             navigation,

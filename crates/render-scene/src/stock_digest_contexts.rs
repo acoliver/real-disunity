@@ -203,7 +203,7 @@ fn alpha_source(selected: &str, shadowed: bool, diagnostics: bool) -> String {
         crate::shader::ENVIRONMENT_WGSL
     };
     let stock = if diagnostics {
-        crate::renderer::diagnostics_source_for_digest(stock)
+        crate::renderer::local_light_diagnostics::source(stock)
     } else {
         stock.to_owned()
     };
@@ -280,7 +280,7 @@ pub(crate) fn contexts_of(inputs: TextInputs) -> Result<Vec<TodayContext>, &'sta
     if inputs.diagnostics {
         contexts.push(forward_named(
             "forward_diagnostics",
-            crate::renderer::diagnostics_source_for_digest(&selected),
+            crate::renderer::local_light_diagnostics::source(&selected),
         ));
     }
     contexts.push(forward_named("forward", parent));
@@ -302,13 +302,13 @@ pub(crate) fn contexts_of(inputs: TextInputs) -> Result<Vec<TodayContext>, &'sta
     if metadata_resident(construction) {
         contexts.push(forward_named(
             "prepass",
-            crate::scene_metadata::geometry_sources_for_digest(MetadataOutput::Normal).object,
+            crate::scene_metadata::sources(MetadataOutput::Normal).object,
         ));
     }
     if construction.reflections {
         contexts.push(forward_named(
             "prepass_merged",
-            crate::scene_metadata::geometry_sources_for_digest(MetadataOutput::Merged).object,
+            crate::scene_metadata::sources(MetadataOutput::Merged).object,
         ));
     }
     if construction.receivers {

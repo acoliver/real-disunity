@@ -53,7 +53,7 @@ const SHADOWED_TERRAIN_WGSL: &str = concat!(
     include_str!("../shader/terrain.wgsl")
 );
 
-pub(super) fn shadowed_terrain_source() -> &'static str {
+pub(crate) fn shadowed_terrain_source() -> &'static str {
     static SOURCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     SOURCE.get_or_init(|| {
         crate::scene_metadata::receiver::terrain_local_source(SHADOWED_TERRAIN_WGSL)

@@ -9,11 +9,7 @@ use crate::{frame::FrameUniform, renderer::ScenePipelines};
 pub(crate) use geometry::pipelines;
 #[cfg(test)]
 pub(crate) use geometry::pipelines_from_sources;
-#[cfg(test)]
 pub(crate) use geometry::sources;
-/// The metadata prepass object sources, for the stock digest contexts.
-#[cfg(test)]
-pub(crate) use geometry::sources as geometry_sources_for_digest;
 #[cfg(test)]
 pub(crate) use output::single_fragment;
 pub(crate) use output::{MERGED_MARKER, MetadataOutput};

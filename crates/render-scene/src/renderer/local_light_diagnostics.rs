@@ -29,13 +29,7 @@ pub(super) fn frame_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     })
 }
 
-/// The local-light diagnostics source, for the stock digest contexts.
-#[cfg(test)]
-pub(crate) fn source_for_digest(input: &str) -> String {
-    source(input)
-}
-
-pub(super) fn source(source: &str) -> String {
+pub(crate) fn source(source: &str) -> String {
     const NAME: &str = "local-light histogram variant";
     let source = source
         .anchored(NAME, 1,

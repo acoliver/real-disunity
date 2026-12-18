@@ -18,8 +18,8 @@ fn per_record_isolation_does_not_clone_the_renderer_table() {
                         mesh: MeshId(id),
                         materials: Arc::default(),
                         layer: 0,
-                        block: Default::default(),
-                        slot_blocks: Default::default(),
+                        block: Arc::default(),
+                        slot_blocks: Arc::default(),
                         per_draw: std::sync::Arc::new(PropertyLayer::default()),
                     },
                 )

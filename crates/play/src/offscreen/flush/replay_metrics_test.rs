@@ -591,8 +591,8 @@ fn producer_lists() -> Adapted {
                 mesh: MeshId(0),
                 layer: 0,
                 materials: Arc::default(),
-                block: Default::default(),
-                slot_blocks: Default::default(),
+                block: Arc::default(),
+                slot_blocks: Arc::default(),
                 per_draw: std::sync::Arc::new(PropertyLayer::default()),
             },
         );

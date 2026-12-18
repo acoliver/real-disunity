@@ -72,7 +72,9 @@ impl ProgramRuntime {
             | wgpu::BufferUsages::INDEX
             | wgpu::BufferUsages::COPY_SRC
             | wgpu::BufferUsages::COPY_DST;
-        let buffer = self.guarded(|| upload_buffer(&self.device, label, usage, &contents))?;
+        let buffer = self.guarded_allocation(&reservation, || {
+            upload_buffer(&self.device, label, usage, &contents)
+        })?;
         Ok((buffer, reservation))
     }
 
@@ -114,7 +116,7 @@ impl ProgramRuntime {
         let mut allocations = AllocationSet::default();
         allocations.buffer("render-program write", len, 1);
         let staged = Arc::new(self.admit(&allocations, Note::new("write staging", ""))?);
-        let staging = self.guarded(|| {
+        let staging = self.guarded_allocation(&staged, || {
             upload_buffer(
                 &self.device,
                 "render-program write",
@@ -292,7 +294,7 @@ impl ProgramRuntime {
             format!("{}x{}x{} {format:?}", size[0], size[1], size[2]),
         );
         let reservation = self.admit(&allocations, note)?;
-        let texture = self.guarded(|| {
+        let texture = self.guarded_allocation(&reservation, || {
             upload.upload(
                 &self.device,
                 &self.authority,
@@ -364,7 +366,7 @@ impl ProgramRuntime {
         );
         let note = Note::new(label, format!("{}x{} {format:?}", size[0], size[1]));
         let reservation = self.admit(&allocations, note)?;
-        let texture = self.guarded(|| {
+        let texture = self.guarded_allocation(&reservation, || {
             upload.upload(
                 &self.device,
                 &self.authority,
@@ -421,13 +423,17 @@ impl ProgramRuntime {
         );
         let reservation = self.admit(&allocations, note)?;
         let attachment = wgpu::TextureUsages::RENDER_ATTACHMENT;
-        let color = self.new_texture(
-            label,
-            size,
-            color,
-            attachment | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::TEXTURE_BINDING,
-        );
-        let depth = depth.map(|format| entry(self.new_texture(label, size, format, attachment)));
+        let (color, depth) = self.guarded_allocation(&reservation, || {
+            let color = self.new_texture(
+                label,
+                size,
+                color,
+                attachment | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::TEXTURE_BINDING,
+            );
+            let depth = depth.map(|format| self.new_texture(label, size, format, attachment));
+            (color, depth)
+        })?;
+        let depth = depth.map(entry);
         let target = TargetEntry {
             color: entry(color),
             depth,
@@ -463,7 +469,7 @@ impl ProgramRuntime {
             ),
         );
         let reservation = self.admit(&allocations, note)?;
-        let texture = self.guarded(|| {
+        let texture = self.guarded_allocation(&reservation, || {
             self.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
                 size: wgpu::Extent3d {
@@ -525,7 +531,7 @@ impl ProgramRuntime {
             ),
         );
         let reservation = self.admit(&allocations, note)?;
-        let texture = self.guarded(|| {
+        let texture = self.guarded_allocation(&reservation, || {
             self.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
                 size: wgpu::Extent3d {

@@ -406,7 +406,9 @@ fn uncached_storage_maps_every_renderer_each_time() {
 
 #[test]
 fn unchanged_snapshot_builds_no_per_draw_layer_again() {
-    for mut scene in [Scene::new(), Scene::lit()] {
+    // One scene at a time: an array of two would put more than 16 KB on the stack.
+    for make in [Scene::new as fn() -> Scene, Scene::lit] {
+        let mut scene = make();
         let first = scene.take();
         let before = scene.step(&first);
         assert_eq!(before.report.per_draw_builds, 12);

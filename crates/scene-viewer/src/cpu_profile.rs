@@ -582,7 +582,10 @@ mod tests {
             row("viewer_scene_encode"),
             row("viewer_submit"),
         );
-        assert_eq!(outer.2, outer.3, "a worker span must not reduce this thread's span");
+        assert_eq!(
+            outer.2, outer.3,
+            "a worker span must not reduce this thread's span"
+        );
         assert_eq!(child.2, child.3);
         assert_eq!(parent.3 + child.3, parent.2);
         assert!(parent.3 >= Duration::from_millis(2));

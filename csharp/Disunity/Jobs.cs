@@ -25,27 +25,41 @@ namespace Unity.Jobs
     }
 
     /// <summary>
-    /// A scheduled job. Jobs run to completion on the thread that schedules them, after the
-    /// jobs they depend on, so every handle is complete. That is one of the orders Unity can
-    /// run them in: code may not use a job's containers between scheduling it and completing it.
+    /// A scheduled job. A job runs on a worker thread after the jobs it depends on; <see cref="Complete"/> waits for it and
+    /// throws what it threw, as often as it is called. A default handle is a finished job, and with no job workers
+    /// (<see cref="JobsUtility.JobWorkerCount"/> of 0) a job runs to completion when it is scheduled. Code may not use a
+    /// job's containers between scheduling it and completing it. The handle holds a fence id, not a reference, so a
+    /// <c>NativeArray&lt;JobHandle&gt;</c> can hold it.
     /// </summary>
     public struct JobHandle : IEquatable<JobHandle>
     {
-        public readonly bool IsCompleted => true;
-        public readonly void Complete() { }
-        public static void CompleteAll(ref JobHandle job0, ref JobHandle job1) { }
-        public static void CompleteAll(ref JobHandle job0, ref JobHandle job1, ref JobHandle job2) { }
-        public static void CompleteAll(NativeArray<JobHandle> jobs) { }
+        private readonly long _id;
+
+        internal JobHandle(long id) => _id = id;
+        internal readonly long Id => _id;
+
+        public readonly bool IsCompleted => JobScheduler.Find(_id) is not { IsDone: false };
+        public readonly void Complete() => JobScheduler.Find(_id)?.Complete();
+        public static void CompleteAll(ref JobHandle job0, ref JobHandle job1) => JobScheduler.CompleteAll([job0, job1]);
+        public static void CompleteAll(ref JobHandle job0, ref JobHandle job1, ref JobHandle job2) => JobScheduler.CompleteAll([job0, job1, job2]);
+        public static void CompleteAll(NativeArray<JobHandle> jobs) => JobScheduler.CompleteAll(jobs.AsReadOnlySpan());
+        /// <summary>Jobs start when they are scheduled, so there is nothing to flush.</summary>
         public static void ScheduleBatchedJobs() { }
-        public static JobHandle CombineDependencies(JobHandle job0, JobHandle job1) => default;
-        public static JobHandle CombineDependencies(JobHandle job0, JobHandle job1, JobHandle job2) => default;
-        public static JobHandle CombineDependencies(NativeArray<JobHandle> jobs) => default;
-        public static JobHandle CombineDependencies(NativeSlice<JobHandle> jobs) => default;
+        public static JobHandle CombineDependencies(JobHandle job0, JobHandle job1) => JobScheduler.Combine([job0, job1]);
+        public static JobHandle CombineDependencies(JobHandle job0, JobHandle job1, JobHandle job2) => JobScheduler.Combine([job0, job1, job2]);
+        public static JobHandle CombineDependencies(NativeArray<JobHandle> jobs) => JobScheduler.Combine(jobs.AsReadOnlySpan());
+
+        public static JobHandle CombineDependencies(NativeSlice<JobHandle> jobs)
+        {
+            var handles = new JobHandle[jobs.Length];
+            for (var i = 0; i < handles.Length; i++) handles[i] = jobs[i];
+            return JobScheduler.Combine(handles);
+        }
+
         public static bool CheckFenceIsDependencyOrDidSyncFence(JobHandle jobHandle, JobHandle dependsOn) => true;
-        // Every handle is a completed job, so all handles are equal.
-        public readonly bool Equals(JobHandle other) => true;
-        public override readonly bool Equals(object? obj) => obj is JobHandle;
-        public override readonly int GetHashCode() => 0;
+        public readonly bool Equals(JobHandle other) => _id == other._id;
+        public override readonly bool Equals(object? obj) => obj is JobHandle other && Equals(other);
+        public override readonly int GetHashCode() => _id.GetHashCode();
         public static bool operator ==(JobHandle a, JobHandle b) => a.Equals(b);
         public static bool operator !=(JobHandle a, JobHandle b) => !a.Equals(b);
     }
@@ -53,11 +67,21 @@ namespace Unity.Jobs
     public static class IJobExtensions
     {
         public static void EarlyJobInit<T>() where T : struct, IJob { }
-        public static JobHandle Schedule<T>(this T jobData, JobHandle dependsOn = default) where T : struct, IJob => RunByRef(ref jobData);
-        public static JobHandle ScheduleByRef<T>(ref this T jobData, JobHandle dependsOn = default) where T : struct, IJob => RunByRef(ref jobData);
+        public static JobHandle Schedule<T>(this T jobData, JobHandle dependsOn = default) where T : struct, IJob => ScheduleByRef(ref jobData, dependsOn);
         public static void Run<T>(this T jobData) where T : struct, IJob => RunByRef(ref jobData);
 
-        /// <summary>Runs a copy of the job, as Unity runs a job on its own copy of the data.</summary>
+        /// <summary>Schedules the job as one part on a worker. It runs on a copy of the data taken now.</summary>
+        public static JobHandle ScheduleByRef<T>(ref this T jobData, JobHandle dependsOn = default) where T : struct, IJob
+        {
+            var snapshot = jobData;
+            return JobScheduler.Schedule(dependsOn, () =>
+            {
+                var copy = snapshot;
+                copy.Execute();
+            });
+        }
+
+        /// <summary>Runs a copy of the job on this thread, as Unity runs a job on its own copy of the data.</summary>
         public static JobHandle RunByRef<T>(ref this T jobData) where T : struct, IJob
         {
             var copy = jobData;
@@ -71,10 +95,20 @@ namespace Unity.Jobs
         public static void EarlyJobInit<T>() where T : struct, IJobParallelFor { }
 
         public static JobHandle Schedule<T>(this T jobData, int arrayLength, int innerloopBatchCount, JobHandle dependsOn = default)
-            where T : struct, IJobParallelFor => RunByRef(ref jobData, arrayLength);
+            where T : struct, IJobParallelFor => ScheduleByRef(ref jobData, arrayLength, innerloopBatchCount, dependsOn);
 
+        /// <summary>Splits the indexes into batches of <paramref name="innerloopBatchCount"/> that parts on the workers take in
+        /// turn, each part on its own copy of the job taken now.</summary>
         public static JobHandle ScheduleByRef<T>(ref this T jobData, int arrayLength, int innerloopBatchCount, JobHandle dependsOn = default)
-            where T : struct, IJobParallelFor => RunByRef(ref jobData, arrayLength);
+            where T : struct, IJobParallelFor
+        {
+            var snapshot = jobData;
+            return JobScheduler.ScheduleParallelFor(dependsOn, arrayLength, innerloopBatchCount, () =>
+            {
+                var copy = snapshot;
+                return index => copy.Execute(index);
+            });
+        }
 
         public static void Run<T>(this T jobData, int arrayLength) where T : struct, IJobParallelFor => RunByRef(ref jobData, arrayLength);
 
@@ -92,16 +126,33 @@ namespace Unity.Jobs
         public static void Run<T>(this T jobData, int arrayLength) where T : struct, IJobFor => RunByRef(ref jobData, arrayLength);
 
         public static JobHandle Schedule<T>(this T jobData, int arrayLength, JobHandle dependency) where T : struct, IJobFor =>
-            RunByRef(ref jobData, arrayLength);
+            ScheduleByRef(ref jobData, arrayLength, dependency);
 
         public static JobHandle ScheduleParallel<T>(this T jobData, int arrayLength, int innerloopBatchCount, JobHandle dependency)
-            where T : struct, IJobFor => RunByRef(ref jobData, arrayLength);
+            where T : struct, IJobFor => ScheduleParallelByRef(ref jobData, arrayLength, innerloopBatchCount, dependency);
 
-        public static JobHandle ScheduleByRef<T>(ref this T jobData, int arrayLength, JobHandle dependency) where T : struct, IJobFor =>
-            RunByRef(ref jobData, arrayLength);
+        /// <summary>Schedules the indexes as one part on a worker, which visits them in order.</summary>
+        public static JobHandle ScheduleByRef<T>(ref this T jobData, int arrayLength, JobHandle dependency) where T : struct, IJobFor
+        {
+            if (arrayLength <= 0) return dependency;
+            var snapshot = jobData;
+            return JobScheduler.Schedule(dependency, () =>
+            {
+                var copy = snapshot;
+                for (var i = 0; i < arrayLength; i++) copy.Execute(i);
+            });
+        }
 
         public static JobHandle ScheduleParallelByRef<T>(ref this T jobData, int arrayLength, int innerloopBatchCount, JobHandle dependency)
-            where T : struct, IJobFor => RunByRef(ref jobData, arrayLength);
+            where T : struct, IJobFor
+        {
+            var snapshot = jobData;
+            return JobScheduler.ScheduleParallelFor(dependency, arrayLength, innerloopBatchCount, () =>
+            {
+                var copy = snapshot;
+                return index => copy.Execute(index);
+            });
+        }
 
         public static JobHandle RunByRef<T>(ref this T jobData, int arrayLength) where T : struct, IJobFor
         {
@@ -147,8 +198,9 @@ namespace Unity.Jobs.LowLevel.Unsafe
     /// The job system's low-level entry points for job producers. A producer registers the
     /// delegate that runs its jobs, Unity's <c>ExecuteJobFunction(ref T data, IntPtr
     /// additionalPtr, IntPtr bufferRangePatchData, ref JobRanges ranges, int jobIndex)</c>, and
-    /// schedules a pointer to the job's data. Jobs run on the scheduling thread as one job
-    /// that takes every batch of iterations; there are no worker threads.
+    /// schedules a pointer to the job's data. A job takes a copy of the data when it is
+    /// scheduled and runs as one job that takes every batch of iterations, on the
+    /// scheduling thread for <see cref="ScheduleMode.Run"/> and on a worker otherwise.
     /// </summary>
     public static unsafe class JobsUtility
     {
@@ -175,14 +227,19 @@ namespace Unity.Jobs.LowLevel.Unsafe
         private static readonly ConcurrentDictionary<Type, MethodInfo> Readers = new();
         private static long _nextReflection;
 
-        public static bool IsExecutingJob => false;
+        public static bool IsExecutingJob => JobWorkers.IsExecuting;
         public static bool JobDebuggerEnabled { get; set; }
         public static bool JobCompilerEnabled { get; set; } = true;
-        public static int JobWorkerMaximumCount => 0;
-        public static int JobWorkerCount { get => 0; set { } }
-        public static int ThreadIndex => 0;
-        public static int ThreadIndexCount => 1;
-        public static void ResetJobWorkerCount() { }
+        public static int JobWorkerMaximumCount => JobWorkers.Maximum;
+
+        /// <summary>The workers jobs may use, from 0 to <see cref="JobWorkerMaximumCount"/>; a value outside that is clamped.
+        /// With 0 every job runs on the scheduling thread when it is scheduled.</summary>
+        public static int JobWorkerCount { get => JobWorkers.Count; set => JobWorkers.Count = value; }
+
+        /// <summary>0 on the main thread and 1 to <see cref="JobWorkerMaximumCount"/> on a worker.</summary>
+        public static int ThreadIndex => JobWorkers.ThreadIndex;
+        public static int ThreadIndexCount => JobWorkers.Maximum + 1;
+        public static void ResetJobWorkerCount() => JobWorkers.Count = JobWorkers.Maximum;
 
         public static IntPtr CreateJobReflectionData(Type type, JobType jobType, object managedJobFunction0, object? managedJobFunction1 = null, object? managedJobFunction2 = null) =>
             Register(managedJobFunction0);
@@ -204,18 +261,18 @@ namespace Unity.Jobs.LowLevel.Unsafe
             return id;
         }
 
-        public static JobHandle Schedule(ref JobScheduleParameters parameters) => Execute(parameters, 1, 1);
+        public static JobHandle Schedule(ref JobScheduleParameters parameters) => Launch(parameters, () => 1, 1);
 
         public static JobHandle ScheduleParallelFor(ref JobScheduleParameters parameters, int arrayLength, int innerloopBatchCount) =>
-            Execute(parameters, arrayLength, innerloopBatchCount);
+            Launch(parameters, () => arrayLength, innerloopBatchCount);
 
-        /// <summary>A parallel-for over a list's length when the job runs: <paramref name="listData"/>
-        /// points at the list's <c>UnsafeList</c> pointer, whose length follows its buffer pointer.</summary>
+        /// <summary>A parallel-for over a list's length when the job runs, after its dependency: <paramref name="listData"/>
+        /// points at the list's <c>UnsafeList</c> pointer, whose length follows its buffer pointer. The list stays valid
+        /// until the job has run.</summary>
         public static JobHandle ScheduleParallelForDeferArraySize(ref JobScheduleParameters parameters, int innerloopBatchCount, void* listData, void* listDataAtomicSafetyHandle)
         {
-            var list = *(byte**)listData;
-            var length = *(int*)(list + sizeof(void*));
-            return Execute(parameters, length, innerloopBatchCount);
+            var list = (IntPtr)listData;
+            return Launch(parameters, () => ReadListLength(list), innerloopBatchCount);
         }
 
         public static bool GetWorkStealingRange(ref JobRanges ranges, int jobIndex, out int beginIndex, out int endIndex)
@@ -233,21 +290,44 @@ namespace Unity.Jobs.LowLevel.Unsafe
             endIndex = ranges.TotalIterationCount;
         }
 
-        private static JobHandle Execute(JobScheduleParameters parameters, int length, int batchSize)
+        /// <summary>
+        /// Takes the job's data now, since the caller's memory may be gone when the job runs, then runs the job as one part:
+        /// at once on this thread for <see cref="ScheduleMode.Run"/>, otherwise on a worker after its dependency. The length
+        /// is read when the job starts.
+        /// </summary>
+        private static JobHandle Launch(JobScheduleParameters parameters, Func<int> length, int batchSize)
+        {
+            var (execute, job) = Prepare(parameters);
+            void Body() => Invoke(execute, job, length(), batchSize);
+            return parameters.ScheduleMode == (int)ScheduleMode.Run
+                ? JobScheduler.RunNow(parameters.Dependency, Body)
+                : JobScheduler.Schedule(parameters.Dependency, Body);
+        }
+
+        private static (Delegate Execute, object Job) Prepare(JobScheduleParameters parameters)
         {
             if (!Reflection.TryGetValue(parameters.ReflectionData, out var execute))
                 throw new InvalidOperationException("the job's reflection data was not created by JobsUtility.CreateJobReflectionData");
             var data = execute.Method.GetParameters()[0].ParameterType.GetElementType()!;
             var reader = Readers.GetOrAdd(data, type => typeof(JobsUtility).GetMethod(nameof(ReadJob), BindingFlags.NonPublic | BindingFlags.Static)!
                 .MakeGenericMethod(type));
-            var job = reader.Invoke(null, [parameters.JobDataPtr]);
+            return (execute, reader.Invoke(null, [parameters.JobDataPtr])!);
+        }
+
+        private static void Invoke(Delegate execute, object job, int length, int batchSize)
+        {
             var ranges = new JobRanges { BatchSize = batchSize, NumJobs = 1, TotalIterationCount = length };
             try { execute.DynamicInvoke(job, IntPtr.Zero, IntPtr.Zero, ranges, 0); }
             catch (TargetInvocationException error) when (error.InnerException is { } inner)
             {
                 System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(inner).Throw();
             }
-            return default;
+        }
+
+        private static int ReadListLength(IntPtr listData)
+        {
+            var list = *(byte**)listData;
+            return *(int*)(list + sizeof(void*));
         }
 
         /// <summary>A copy of the job's data, which the job runs on, as Unity copies it when scheduling.</summary>

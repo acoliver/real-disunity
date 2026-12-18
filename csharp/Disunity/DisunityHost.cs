@@ -263,6 +263,8 @@ public static partial class DisunityHost
 
     public static void UnloadWorld()
     {
+        // Jobs may still use native memory that teardown frees. Nobody completed the ones still pending, so their failures go unreported.
+        Unity.Jobs.JobScheduler.WaitForAll();
         try { UnloadWorldCore(); }
         finally { ResetLifecycleTrace(); }
     }

@@ -274,17 +274,24 @@ impl Finish<'_> {
             .fingerprints
             .key_of("offscreen camera", &request, bindings);
         #[cfg(feature = "test-support")]
-        if fingerprint.hashed
-            && let Some(metrics) = self.metrics
-        {
+        if let Some(metrics) = self.metrics {
             metrics
                 .pipeline_key_hashes
-                .set(metrics.pipeline_key_hashes.get() + 1);
+                .set(metrics.pipeline_key_hashes.get() + usize::from(fingerprint.hashed));
+            metrics
+                .pipeline_shapes_built
+                .set(metrics.pipeline_shapes_built.get() + usize::from(fingerprint.shaped));
         }
         // A miss keeps both vectors in the cache. On a hit we can refill them for the next draw.
         group_handles.clear();
         group_handles.reserve_exact(bindings.len());
         group_handles.extend(bindings.iter().map(|group| group.group().clone()));
+        #[cfg(feature = "test-support")]
+        if let Some(metrics) = self.metrics {
+            metrics
+                .draw_geometry_clones
+                .set(metrics.draw_geometry_clones.get() + 1);
+        }
         let key = DrawKey {
             pipeline: fingerprint.key,
             groups: std::mem::take(group_handles),
@@ -409,12 +416,13 @@ impl Finish<'_> {
             .fingerprints
             .key_of("offscreen fullscreen", &request, bindings);
         #[cfg(feature = "test-support")]
-        if fingerprint.hashed
-            && let Some(metrics) = self.metrics
-        {
+        if let Some(metrics) = self.metrics {
             metrics
                 .pipeline_key_hashes
-                .set(metrics.pipeline_key_hashes.get() + 1);
+                .set(metrics.pipeline_key_hashes.get() + usize::from(fingerprint.hashed));
+            metrics
+                .pipeline_shapes_built
+                .set(metrics.pipeline_shapes_built.get() + usize::from(fingerprint.shaped));
         }
         let key = fingerprint.key;
         if let Some(CachedPipeline::Fullscreen(pipeline)) = self.pipelines.get(&key) {

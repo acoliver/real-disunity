@@ -188,6 +188,9 @@ pub(super) struct PipelineFingerprint {
     /// it; a production build has no reader, so the field exists only where one does.
     #[cfg(any(test, feature = "test-support"))]
     pub(super) hashed: bool,
+    /// Whether this call built an owned shape: `false` when a held shape matched in place.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) shaped: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -287,6 +290,8 @@ impl PipelineFingerprints {
                 key: *key,
                 #[cfg(any(test, feature = "test-support"))]
                 hashed: false,
+                #[cfg(any(test, feature = "test-support"))]
+                shaped: true,
             };
         }
         let digest = digest(&shape);
@@ -303,6 +308,8 @@ impl PipelineFingerprints {
             key,
             #[cfg(any(test, feature = "test-support"))]
             hashed: true,
+            #[cfg(any(test, feature = "test-support"))]
+            shaped: true,
         }
     }
 }

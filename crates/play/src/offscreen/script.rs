@@ -198,7 +198,7 @@ pub(super) struct Script {
     /// The renderer lists made so far.
     pub(super) lists: BTreeMap<u64, Arc<RendererListDesc>>,
     /// The renderers a list asked the frame to hold, and whether it could.
-    pub(super) renderers: BTreeMap<usize, Result<(), RendererSkip>>,
+    pub(super) renderers: Vec<Option<Result<(), RendererSkip>>>,
     /// How many mesh draws have made a renderer of their own.
     pub(super) mesh_draws: u64,
     /// The screen of the host, if it has one.
@@ -219,7 +219,7 @@ impl Script {
             culls: BTreeMap::new(),
             cull_masks: BTreeMap::new(),
             lists: BTreeMap::new(),
-            renderers: BTreeMap::new(),
+            renderers: Vec::new(),
             mesh_draws: 0,
             screen: screen.map(Screen::new),
         }

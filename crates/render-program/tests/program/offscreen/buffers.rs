@@ -169,9 +169,9 @@ fn item(material: u64, instances: u32) -> ListDraw {
         renderer: RendererId(1),
         slot: 0,
         material: Some(MaterialId(material)),
-        pass: alpha(),
+        pass: alpha().into(),
         instances: Instances::Count(instances),
-        per_draw: PropertyLayer::default(),
+        per_draw: PropertyLayer::default().into(),
     }
 }
 

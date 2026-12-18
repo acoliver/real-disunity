@@ -28,6 +28,7 @@ pub(super) const MESH: u64 = 100;
 
 mod bound_targets;
 mod census_keys;
+mod item_allocs;
 mod retained;
 mod shadow;
 mod shadows_only;
@@ -428,7 +429,7 @@ fn a_drawing_list_admits_by_layer_queue_and_pass_tag_and_counts_the_rest_by_reas
     drawn.sort_unstable();
     assert_eq!(drawn, [(0, 0), (4, 0)]);
     assert_eq!(
-        listed[0].draws[0].pass,
+        *listed[0].draws[0].pass,
         PassSelector::TagWithUntagged {
             key: "LightMode".to_owned(),
             values: vec![FORWARD.to_owned()],
@@ -586,7 +587,7 @@ fn an_override_material_draws_every_admitted_slot_with_the_pass_it_names() {
     );
     for draw in &listed[0].draws {
         assert_eq!(draw.material, Some(ids::material(over)));
-        assert_eq!(draw.pass, PassSelector::Index(2));
+        assert_eq!(*draw.pass, PassSelector::Index(2));
     }
     assert_eq!(
         adapted.report.lists.draws_by_tag,

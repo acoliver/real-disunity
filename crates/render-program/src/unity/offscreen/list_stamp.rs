@@ -433,9 +433,9 @@ mod tests {
                     renderer: id,
                     slot: usize::from(pass == 2),
                     material: (pass == 3).then_some(MaterialId(9)),
-                    pass: PassSelector::Index(pass),
+                    pass: PassSelector::Index(pass).into(),
                     instances: Instances::Count(1),
-                    per_draw: PropertyLayer::default(),
+                    per_draw: PropertyLayer::default().into(),
                 })
                 .collect(),
         }));

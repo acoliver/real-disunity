@@ -561,9 +561,9 @@ fn producer_lists() -> Adapted {
                 renderer: *renderer,
                 slot: 0,
                 material: None,
-                pass: PassSelector::Index(0),
+                pass: PassSelector::Index(0).into(),
                 instances: Instances::Count(1),
-                per_draw: PropertyLayer::default(),
+                per_draw: PropertyLayer::default().into(),
             })
             .collect();
         Record::Draws(Arc::new(list))

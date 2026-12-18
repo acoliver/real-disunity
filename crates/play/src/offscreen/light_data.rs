@@ -24,6 +24,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use worldrunner_render_program::layers::PropertyLayer;
 use worldrunner_render_program::properties::PropertyValue;
@@ -112,20 +113,31 @@ pub(super) fn lit_draw_layer(local_to_world: &[f32; 16], lit: Option<bool>) -> P
     per_draw
 }
 
-/// The values a list item carries above its renderer's own, for the renderer on `layer` under
-/// the main light `main`.
-pub(super) fn item_values(
-    main: &MainLight,
-    layer: u32,
-    rendering_mask: Option<u32>,
-) -> PropertyLayer {
-    let mut values = PropertyLayer::default();
-    let lit = rendering_mask.map_or_else(
+/// Whether the main light `main` affects a list item for the renderer on `layer`, which is all
+/// that the values the item carries above its renderer's own depend on.
+pub(super) fn item_lit(main: &MainLight, layer: u32, rendering_mask: Option<u32>) -> Option<bool> {
+    rendering_mask.map_or_else(
         || main.affects(layer),
         |mask| main.affects_rendering_layer(layer, mask),
-    );
-    add_light_data(&mut values, lit);
-    values
+    )
+}
+
+/// The values a list item carries above its renderer's own when the main light affects it as
+/// `lit` says. Only three layers exist, so a storage keeps them and items share them.
+pub(super) fn item_layer(
+    held: &mut [Option<Arc<PropertyLayer>>; 3],
+    lit: Option<bool>,
+) -> Arc<PropertyLayer> {
+    let slot = match lit {
+        None => 0,
+        Some(false) => 1,
+        Some(true) => 2,
+    };
+    Arc::clone(held[slot].get_or_insert_with(|| {
+        let mut values = PropertyLayer::default();
+        add_light_data(&mut values, lit);
+        Arc::new(values)
+    }))
 }
 
 /// What one mapping pass has worked out about the main light, so thousands of renderers do not

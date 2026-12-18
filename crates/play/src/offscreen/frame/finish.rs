@@ -44,7 +44,12 @@ impl<'a> Mapper<'a> {
             .fold(0_u32, |mask, camera| mask | camera.culling_mask);
         let mut cache = std::mem::take(&mut self.renderer_cache);
         for (index, view) in self.snapshot.renderers.iter().enumerate() {
-            if self.script.renderers.contains_key(&index) {
+            if self
+                .script
+                .renderers
+                .get(index)
+                .is_some_and(Option::is_some)
+            {
                 continue;
             }
             if mask

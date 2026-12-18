@@ -31,9 +31,9 @@ fn item(renderer: u64, pass: PassSelector) -> ListDraw {
         renderer: RendererId(renderer),
         slot: 0,
         material: None,
-        pass,
+        pass: pass.into(),
         instances: Instances::Count(1),
-        per_draw: PropertyLayer::default(),
+        per_draw: PropertyLayer::default().into(),
     }
 }
 
@@ -434,7 +434,7 @@ fn crowded(frame: &OffscreenFrame, count: u16) -> Vec<Record> {
     let mut crowd = (**last).clone();
     crowd.draws = (0..count)
         .map(|at| ListDraw {
-            per_draw: layer(&[("_Place", [0.25, 1.0, f32::from(at) * 0.01, 0.0])]),
+            per_draw: layer(&[("_Place", [0.25, 1.0, f32::from(at) * 0.01, 0.0])]).into(),
             ..item(3, alpha())
         })
         .collect();
@@ -561,7 +561,7 @@ fn tinted(frame: &mut OffscreenFrame, level: Level, x: f32) {
             list.values = Arc::new(layer(&[("_Tint", tint)]));
         }),
         Level::Item => edit_last(&mut records, |list| {
-            list.draws[0].per_draw = layer(&[("_Tint", tint)]);
+            list.draws[0].per_draw = layer(&[("_Tint", tint)]).into();
         }),
         _ => {}
     }

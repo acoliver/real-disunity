@@ -376,9 +376,9 @@ fn material_stencil_frame(consume_mark: bool) -> OffscreenFrame {
                 renderer: RendererId(id),
                 slot: 0,
                 material: None,
-                pass: alpha(),
+                pass: alpha().into(),
                 instances: Instances::Count(1),
-                per_draw: PropertyLayer::default(),
+                per_draw: PropertyLayer::default().into(),
             }],
         })));
     }

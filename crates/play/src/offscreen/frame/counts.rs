@@ -90,7 +90,7 @@ impl<'a> Counts<'a> {
                         .material
                         .or_else(|| renderer.materials.get(draw.slot).copied())
                     {
-                        self.draw(id, Some(renderer.mesh), (&draw.pass).into());
+                        self.draw(id, Some(renderer.mesh), (&*draw.pass).into());
                     }
                 }
             }

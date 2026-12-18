@@ -228,9 +228,9 @@ impl Mapper<'_> {
             renderer,
             slot,
             material: Some(plan.material),
-            pass,
+            pass: Arc::new(pass),
             instances: prepared.instances.clone(),
-            per_draw: PropertyLayer::default(),
+            per_draw: Arc::default(),
         }));
         Ok(vec![Record::Draws(Arc::new(DrawList {
             camera_ui: None,

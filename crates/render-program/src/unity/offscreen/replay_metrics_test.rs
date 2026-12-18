@@ -234,9 +234,9 @@ fn drawn_frame() -> OffscreenFrame {
         renderer: RENDERER,
         slot: 0,
         material: None,
-        pass: crate::unity::shader::PassSelector::Index(0),
+        pass: crate::unity::shader::PassSelector::Index(0).into(),
         instances: Instances::Count(1),
-        per_draw: PropertyLayer::default(),
+        per_draw: PropertyLayer::default().into(),
     });
     inputs
 }

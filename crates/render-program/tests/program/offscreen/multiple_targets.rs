@@ -55,9 +55,9 @@ fn item(renderer: u64) -> ListDraw {
         renderer: RendererId(renderer),
         slot: 0,
         material: None,
-        pass: alpha(),
+        pass: alpha().into(),
         instances: Instances::Count(1),
-        per_draw: PropertyLayer::default(),
+        per_draw: PropertyLayer::default().into(),
     }
 }
 

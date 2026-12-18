@@ -34,6 +34,10 @@ pub(in crate::offscreen) struct FrameStorage {
     pub(super) renderers_written: HashSet<RendererId>,
     pub(super) slots: Vec<Vec<MaterialId>>,
     pub(in crate::offscreen) draws: Vec<Vec<ListDraw>>,
+    /// The buffer the lists collect their candidates in, empty between lists.
+    pub(in crate::offscreen) candidates: Vec<crate::offscreen::lists::Candidate>,
+    /// The layers list items carry for each answer of the main light, which every update shares.
+    pub(in crate::offscreen) item_layers: [Option<Arc<PropertyLayer>>; 3],
 }
 
 /// What taking the renderer cache did, for the report.

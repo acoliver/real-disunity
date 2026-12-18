@@ -12,10 +12,9 @@ use super::{FORWARD, MESH, draw, drawing, placed, scene, shaders, snapshot, with
 
 /// One renderer: its slots as indexes of the scene's shaders (`None` for an empty slot) and its
 /// render queue.
-type Spec = (Vec<Option<usize>>, Option<i32>);
 
 /// Renderers of the given specs, drawn by a forward list under a cull that keeps every layer.
-fn scene_of(specs: &[Spec]) -> GraphicsSnapshot {
+fn scene_of(specs: &[(Vec<Option<usize>>, Option<i32>)]) -> GraphicsSnapshot {
     let mut world = world();
     let materials = shaders(&mut world);
     for (number, (slots, queue)) in specs.iter().enumerate() {
@@ -45,7 +44,7 @@ fn scene_of(specs: &[Spec]) -> GraphicsSnapshot {
     current
 }
 
-fn plain(renderers: usize) -> Vec<Spec> {
+fn plain(renderers: usize) -> Vec<(Vec<Option<usize>>, Option<i32>)> {
     (0..renderers)
         .map(|_| (vec![Some(0), Some(0)], None))
         .collect()
@@ -150,7 +149,10 @@ fn a_hit_allocates_nothing_per_renderer() {
 
 /// Adapts `specs` three times, then again with `edit` applied to what the host has available,
 /// and returns the report of the last, whose frame matched an adapt that keeps nothing.
-fn after_edit(specs: &[Spec], edit: impl Fn(&mut Available)) -> crate::offscreen::frame::Report {
+fn after_edit(
+    specs: &[(Vec<Option<usize>>, Option<i32>)],
+    edit: impl Fn(&mut Available),
+) -> crate::offscreen::frame::Report {
     let current = scene_of(specs);
     let mut storage = FrameStorage::default();
     for _ in 0..3 {
@@ -237,7 +239,7 @@ fn a_gap_that_opens_in_a_view_maps_again() {
 
 #[test]
 fn queued_material_ids_renumbered_between_updates_map_as_an_uncached_adapt_does() {
-    let specs: Vec<Spec> = vec![
+    let specs: Vec<(Vec<Option<usize>>, Option<i32>)> = vec![
         (vec![Some(0)], None),
         (vec![Some(0)], Some(2100)),
         (vec![Some(2)], Some(2100)),

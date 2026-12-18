@@ -19,15 +19,12 @@ use crate::offscreen::ids;
 
 type MaterialsSection = SharedSection<BTreeMap<WorldMaterialId, Arc<WorldMaterial>>>;
 
-/// The world material and render queue a frame material was bound from.
-pub(super) type Pair = (WorldMaterialId, Option<i32>);
-
 #[derive(Default)]
 pub(in crate::offscreen) struct Kept {
     materials: Option<MaterialsSection>,
     shaders: BTreeSet<ShaderId>,
     queued: BTreeMap<(WorldMaterialId, i32), MaterialId>,
-    bindings: FxHashMap<MaterialId, Pair>,
+    bindings: FxHashMap<MaterialId, (WorldMaterialId, Option<i32>)>,
     epoch: u64,
     /// The queued ids this update has met, which are the first `seen` ids.
     seen: usize,
@@ -114,11 +111,11 @@ impl Kept {
         self.renumber_from_seen();
     }
 
-    pub(super) fn bound(&mut self, named: MaterialId, pair: Pair) {
+    pub(super) fn bound(&mut self, named: MaterialId, pair: (WorldMaterialId, Option<i32>)) {
         self.bindings.insert(named, pair);
     }
 
-    pub(super) fn pair_of(&self, named: MaterialId) -> Option<Pair> {
+    pub(super) fn pair_of(&self, named: MaterialId) -> Option<(WorldMaterialId, Option<i32>)> {
         self.bindings.get(&named).copied()
     }
 

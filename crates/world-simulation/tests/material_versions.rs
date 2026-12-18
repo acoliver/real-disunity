@@ -251,7 +251,12 @@ fn every_kind_of_draw_sees_the_material_as_it_was_for_every_kind_of_change() {
             let snapshot = GraphicsSnapshot::take(&mut world).unwrap();
             let held: Vec<_> = draws(&snapshot)
                 .into_iter()
-                .map(|work| snapshot.materials.get(&named(work)).cloned())
+                .map(|work| {
+                    snapshot
+                        .materials
+                        .get(&named(work))
+                        .map(|held| (**held).clone())
+                })
                 .collect();
             assert_eq!(
                 held,

@@ -71,10 +71,11 @@ fn replayed_lists_of_steady_frames_hit_the_admit_memo() {
         eprintln!("frame {index}: {stats:?}\n  first differing field per list: {differing:?}");
     }
 
+    // The one operation still validated is the constants upload, which is not a draw list.
     let steady = frames[4].0;
     assert_eq!(
-        (steady.operations_validated, steady.operations_reused),
-        (0, lists),
+        (steady.operations_reused, steady.draws_validated),
+        (lists, 0),
         "{steady:?}"
     );
 }

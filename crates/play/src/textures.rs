@@ -155,14 +155,15 @@ pub fn stored_format_name(texture: &PlayerTexture) -> String {
 }
 
 /// A texture the managed engine stored, as a scene texture with its mip levels and its rows top
-/// first. RGBA32, RGB24 and Alpha8 become RGBA8 texels (Alpha8 as white with that alpha, or with the coverage of its distance field when the texture holds one). DXT1,
-/// DXT5 and BC4 follow `path`: DX10 DDS containers in their sRGB forms when the texture is not
-/// linear (BC4 holds data and is always linear), or decoded RGBA8 texels (BC4 as red). BC7 is only
-/// drawn decoded. Every level the texture holds is carried, each turned over alone; a texture
-/// whose `mips` count is more than its size has levels for is refused with
-/// [`PlayerTextureError::Mips`], and one whose bytes stop short of its levels with
-/// [`PlayerTextureError::Levels`]. A texture of layers (an array, a cube or a volume) is refused: a
-/// sprite, a UI graphic or a mesh slot draws one image.
+/// first. RGBA32, RGB24 and Alpha8 become RGBA8 texels (Alpha8 as white with that alpha, or with
+/// the coverage of its distance field when the texture holds one). DXT1, DXT5 and BC4 follow
+/// `path`: DX10 DDS containers in their sRGB forms when the texture is not linear (BC4 holds data
+/// and is always linear), or decoded RGBA8 texels (BC4 as red). BC7 is decoded on both paths,
+/// because turning its blocks over would mean re-encoding them. Every level the texture holds is
+/// carried, each turned over alone; a texture whose `mips` count is more than its size has levels
+/// for is refused with [`PlayerTextureError::Mips`], and one whose bytes stop short of its levels
+/// with [`PlayerTextureError::Levels`]. A texture of layers (an array, a cube or a volume) is
+/// refused: a sprite, a UI graphic or a mesh slot draws one image.
 pub fn player_scene_texture(
     texture: &PlayerTexture,
     path: BlockPath,
@@ -172,8 +173,10 @@ pub fn player_scene_texture(
             dimension: texture.dimension,
         });
     }
+    // BC7 blocks cannot be turned over without re-encoding them, so BC7 is decoded on every path.
     if path == BlockPath::Dds
         && let Some((format, layout)) = block_format(texture.format)
+        && layout != BlockLayout::Bc7
     {
         return block(texture, format, layout);
     }
@@ -378,11 +381,6 @@ fn block(
     format: &'static str,
     layout: BlockLayout,
 ) -> Result<SceneTexture, PlayerTextureError> {
-    if layout == BlockLayout::Bc7 {
-        return Err(PlayerTextureError::Unsupported {
-            format: format.into(),
-        });
-    }
     let chain = levels(texture)?;
     let mut payload = Vec::new();
     for level in &chain {

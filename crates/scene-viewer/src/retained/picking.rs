@@ -2,7 +2,10 @@
 use super::{ObjectId, PickHit, RetainedEventHost, RetainedHost, RetainedUpdate, SceneObjectEdit};
 use std::{
     collections::BTreeMap,
-    sync::{Arc, OnceLock},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 use worldrunner_camera::ResolvedView;
 use worldrunner_render_plan::{PickIndex, RenderScene, SceneObject};
@@ -29,8 +32,7 @@ struct Snapshot {
 #[derive(Default)]
 struct LazyIndex {
     built: OnceLock<PickIndex>,
-    #[cfg(test)]
-    builds: Arc<std::sync::atomic::AtomicUsize>,
+    builds: Arc<AtomicUsize>,
 }
 
 impl LazyIndex {
@@ -40,9 +42,7 @@ impl LazyIndex {
         objects: &BTreeMap<ObjectId, SceneObject>,
     ) -> &PickIndex {
         self.built.get_or_init(|| {
-            #[cfg(test)]
-            self.builds
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.builds.fetch_add(1, Ordering::Relaxed);
             PickIndex::new(
                 snapshot_scene,
                 objects.iter().map(|(&id, &object)| (id, object)),
@@ -62,14 +62,14 @@ pub(super) struct Picking {
     since_presented: BTreeMap<ObjectId, Option<SceneObject>>,
     presented: Option<Snapshot>,
     pub(super) windowless: bool,
-    #[cfg(test)]
-    index_builds: Arc<std::sync::atomic::AtomicUsize>,
+    /// Indexes built over this host's lifetime, shared with every snapshot's lazy index.
+    index_builds: Arc<AtomicUsize>,
 }
 
 impl Picking {
     #[cfg(test)]
     pub(super) fn index_builds(&self) -> usize {
-        self.index_builds.load(std::sync::atomic::Ordering::Relaxed)
+        self.index_builds.load(Ordering::Relaxed)
     }
 
     pub(super) fn initialize(
@@ -152,7 +152,6 @@ impl Picking {
     fn new_index(&self) -> Arc<LazyIndex> {
         Arc::new(LazyIndex {
             built: OnceLock::new(),
-            #[cfg(test)]
             builds: self.index_builds.clone(),
         })
     }

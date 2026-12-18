@@ -114,13 +114,12 @@ impl Rng {
         self.0
     }
 
-    fn below(&mut self, bound: u64) -> u64 {
-        self.next() % bound
+    fn below(&mut self, bound: u32) -> u32 {
+        u32::try_from(self.next() % u64::from(bound)).unwrap()
     }
 
-    #[expect(clippy::cast_precision_loss, reason = "test values are small")]
     fn unit(&mut self) -> f32 {
-        (self.below(1_000_001) as f32) / 1_000_000.0
+        f32::from(u16::try_from(self.below(65_536)).unwrap()) / 65_535.0
     }
 
     fn range(&mut self, low: f32, high: f32) -> f32 {
@@ -128,10 +127,9 @@ impl Rng {
     }
 }
 
-#[expect(clippy::cast_possible_wrap, reason = "test values are small")]
-fn random_object(rng: &mut Rng, span: i64) -> SceneObject {
-    let position = [0; 3].map(|_| rng.below(span as u64) as i64 * 1000 - span * 500);
-    let magnitude = 500_000 + rng.below(1_500_000) as i64;
+fn random_object(rng: &mut Rng, span: u32) -> SceneObject {
+    let position = [0; 3].map(|_| i64::from(rng.below(span)) * 1000 - i64::from(span) * 500);
+    let magnitude = 500_000 + i64::from(rng.below(1_500_000));
     let sign = |rng: &mut Rng| if rng.below(3) == 0 { -1 } else { 1 };
     let basis = [
         [magnitude * sign(rng), 0, 0],
@@ -139,8 +137,8 @@ fn random_object(rng: &mut Rng, span: i64) -> SceneObject {
         [0, 0, magnitude * sign(rng)],
     ];
     placement(
-        rng.below(2) as u32,
-        rng.below(2) as u32,
+        rng.below(2),
+        rng.below(2),
         SceneTransform::from_basis(position, basis),
     )
 }
@@ -150,7 +148,7 @@ fn random_ray(rng: &mut Rng, span: f32) -> ScreenRay {
     let mut direction = [0; 3].map(|_| rng.range(-1.0, 1.0));
     if rng.below(4) == 0 {
         // Axis-aligned rays exercise the zero-direction slab branch.
-        direction[rng.below(3) as usize] = 0.0;
+        direction[usize::try_from(rng.below(3)).unwrap()] = 0.0;
     }
     ray(origin, direction)
 }
@@ -161,20 +159,25 @@ fn indexed_pick_matches_per_placement_pick() {
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
     let (mut hits, mut misses) = (0, 0);
     for round in 0..40 {
-        let span = 4 + rng.below(10) as i64;
-        let mut objects: Vec<_> = (0..(5 + rng.below(120)))
-            .map(|id| (ObjectId(id * 7 % 131), random_object(&mut rng, span)))
+        let span = 4 + rng.below(10);
+        let count = 5 + rng.below(120);
+        let mut objects: Vec<_> = (0..count)
+            .map(|id| {
+                (
+                    ObjectId(u64::from(id * 7 % 131)),
+                    random_object(&mut rng, span),
+                )
+            })
             .collect();
         // Coincident duplicates with distinct IDs force exact distance ties.
-        for index in 0..objects.len().min(6) {
-            let (id, object) = objects[index];
-            objects.push((ObjectId(id.0 + 1000 + index as u64), object));
+        for (offset, (id, object)) in objects.clone().into_iter().take(6).enumerate() {
+            objects.push((ObjectId(id.0 + 1000 + offset as u64), object));
         }
         let index = PickIndex::new(&scene, objects.iter().copied());
         assert_eq!(index.len(), objects.len());
         for _ in 0..60 {
-            let ray = random_ray(&mut rng, span as f32 * 0.7);
-            let keep = rng.below(4) as u64;
+            let ray = random_ray(&mut rng, f32::from(u16::try_from(span).unwrap()) * 0.7);
+            let keep = u64::from(rng.below(4));
             let include = |id: ObjectId| keep == 0 || id.0 % 4 != keep;
             let expected = scene.pick(ray, objects.iter().copied(), include);
             let actual = scene.pick_indexed(ray, &index, include);
@@ -234,7 +237,7 @@ fn separated_groups(groups: i64, per_group: i64) -> Vec<(ObjectId, SceneObject)>
         .map(|id| {
             let (group, member) = (id / per_group, id % per_group);
             let object = at(group * 1_000_000 + member % 8 * 2500, member / 8 * 2500, 0);
-            (ObjectId(id as u64), object)
+            (ObjectId(id.cast_unsigned()), object)
         })
         .collect()
 }

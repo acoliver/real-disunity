@@ -896,6 +896,10 @@ The `gap` is already part of `total`.
 The host timings overlap the submission phases; do not add them to those phases or add the inclusive host total to its parts.
 If any host record is present for a frame but a stage or the footer is missing, `host_incomplete_frames` lists the frame and its host timings are excluded.
 Repeated build counters are summed within each update.
+`builds` splits the offscreen builds of the interval into `ordinary` and `synchronous` by each build's `replay_sync` flag, and sums `lists_replayed`, `lists_built` and the `replay_*` counts for each kind.
+Builds without a flag are `unclassified`, `total` covers all three, and `total.lists_built` equals `counters.lists_built`.
+Each build is read once from its group in the `[upd]` row; the `[drain-phase]` and `[list-runs]` rows repeat the same builds and are ignored.
+A field is `null` when no build of that kind reports it, and `without_replay_detail` counts builds that lack at least one `replay_*` field, so missing detail does not look like zero misses.
 Missing or duplicate updates invalidate the range.
 
 For draw-list costs, read `details_ms.renderer_list` and `details_ms.mesh_list` alongside `details_ms.adapt`.

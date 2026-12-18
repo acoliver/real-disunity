@@ -15,6 +15,7 @@ worldrunner-render-plan = { path = "../render-plan" }
 worldrunner-render-gpu = { path = "../render-gpu" }
 wgpu.workspace = true
 thiserror.workspace = true
+rustc-hash.workspace = true
 smallvec = "1.16.3"
 
 [dev-dependencies]

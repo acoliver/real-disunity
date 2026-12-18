@@ -11,7 +11,7 @@ use std::sync::Arc;
 use rustc_hash::{FxHashMap, FxHashSet};
 use worldrunner_render_program::ids::MaterialId;
 use worldrunner_world_simulation::graphics::{
-    MaterialId as WorldMaterialId, SharedSection, ShaderId, WorldMaterial,
+    MaterialId as WorldMaterialId, ShaderId, SharedSection, WorldMaterial,
 };
 
 use super::Available;

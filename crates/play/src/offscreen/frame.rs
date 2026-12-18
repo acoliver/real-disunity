@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use worldrunner_render_program::ids::{CameraId, MaterialId, MeshId, RendererId};
+use worldrunner_render_program::ids::{CameraId, MeshId, RendererId};
 use worldrunner_render_program::runtime::BufferHandle;
 use worldrunner_render_program::unity::offscreen::CameraProbe;
 use worldrunner_render_program::unity::offscreen::frame::{

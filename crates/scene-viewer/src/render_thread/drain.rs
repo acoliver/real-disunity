@@ -33,6 +33,12 @@ impl RenderDrain {
     pub fn drain(&self) -> Result<(), ViewerError> {
         self.0.as_ref().map_or(Ok(()), |drain| drain())
     }
+
+    /// Whether a render thread stands behind this handle.
+    #[must_use]
+    pub fn is_attached(&self) -> bool {
+        self.0.is_some()
+    }
 }
 
 impl Default for RenderDrain {

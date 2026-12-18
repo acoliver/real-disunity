@@ -77,8 +77,12 @@ fn run(
 
 /// Waits for the render thread to finish every packet sent so far, then for the submissions made
 /// through the shared authority, so the flush neither meets a frame still preparing nor reads what
-/// the previous frame has yet to write.
+/// the previous frame has yet to write. With no render thread the flush runs as it always has: the
+/// frames it could meet were prepared on this thread before it.
 fn sync_render_drain(drain: &RenderDrain, authority: &SubmissionAuthority) -> Result<(), String> {
+    if !drain.is_attached() {
+        return Ok(());
+    }
     let _span = crate::update_timing::Profile::span("sync_render_drain");
     drain
         .drain()

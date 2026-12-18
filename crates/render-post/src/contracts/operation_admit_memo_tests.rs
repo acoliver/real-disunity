@@ -298,3 +298,42 @@ fn each_full_check_of_a_draw_operation_says_why_its_memo_did_not_apply() {
         "the remembered operation differs from this one"
     );
 }
+
+/// What render-program does each update: a new operation for each pass that carries the kept
+/// recording of the operation with the same id.
+fn authored_again(operation: &TypedOperation) -> TypedOperation {
+    let mut again = TypedOperation::new(operation.id, operation.work.clone());
+    again.textures.clone_from(&operation.textures);
+    again.buffers.clone_from(&operation.buffers);
+    again.recording = operation.recording.clone();
+    again
+}
+
+#[test]
+fn operations_authored_again_with_their_kept_recording_are_memoized_and_still_refused_when_stale() {
+    let mut rig = noop_rig();
+    let operations = rig.chain(3, 2);
+    for _ in 0..2 {
+        let again: Vec<_> = operations.iter().map(authored_again).collect();
+        let (result, stats) = admit(&rig, again);
+        result.unwrap();
+        assert_eq!(stats.operations_validated, 3);
+    }
+    let again: Vec<_> = operations.iter().map(authored_again).collect();
+    let (result, stats) = admit(&rig, again);
+    result.unwrap();
+    assert_eq!(stats.operations_reused, 3);
+    assert_eq!(stats.draw_ops_fresh, 0);
+
+    let stale = vec![authored_again(&operations[1])];
+    let (result, stats) = admit(&rig, stale);
+    assert!(refused_for_producer(result));
+    assert_eq!(stats.operations_validated, 0, "refused on the memoized path");
+
+    let mut edited = authored_again(&operations[0]);
+    draws_of(&mut edited).pop();
+    let (result, stats) = admit(&rig, vec![edited]);
+    result.unwrap();
+    assert_eq!(stats.draw_ops_changed, 1);
+    assert_eq!(stats.operations_reused, 0);
+}

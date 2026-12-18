@@ -1,11 +1,12 @@
 //! The synchronous prefix of a player frame, preserving possible camera UI placement.
 
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 
 use worldrunner_disunity_runtime::{DisunityHost, GpuFlush};
 
-use super::{GpuWorkReport, PlayerGpu};
+use super::{GpuWorkReport, PlayerGpu, lock_host};
 use crate::PlayError;
 use crate::offscreen::{FrameWork, OffscreenHost, UiBatch, UiProgress};
 
@@ -13,13 +14,13 @@ impl PlayerGpu {
     /// Registers the flush handler for the current and subsequent worlds. A retained caller
     /// tracks list sites for final presentation; headless work only executes the host commands.
     pub fn install(&self, host: &mut DisunityHost, retained: bool) -> Result<(), PlayError> {
-        let offscreen = Rc::clone(&self.offscreen);
+        let offscreen = Arc::clone(&self.offscreen);
         let report = Rc::clone(&self.report);
         let progress = Rc::clone(&self.flushed_ui);
         host.set_gpu_flush(Box::new(move |flush| {
             run(
                 flush,
-                &mut offscreen.borrow_mut(),
+                &mut *lock_host(&offscreen).map_err(|error| error.to_string())?,
                 &mut report.borrow_mut(),
                 retained.then(|| progress.borrow_mut()).as_deref_mut(),
             )

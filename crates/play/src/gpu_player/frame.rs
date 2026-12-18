@@ -194,11 +194,10 @@ impl PlayerGpu {
         };
         let built = match capture {
             Capture::None => self
-                .offscreen
-                .borrow_mut()
+                .host_checked()?
                 .frame(work, assets, settling, &reads)
                 .map_err(Refusal::from),
-            Capture::Terminal(request) => self.offscreen.borrow_mut().frame_with_terminal(
+            Capture::Terminal(request) => self.host_checked()?.frame_with_terminal(
                 work,
                 assets,
                 settling,
@@ -209,7 +208,7 @@ impl PlayerGpu {
         if built.is_ok() {
             self.ui_atlas.set(ui.map(UiFrame::atlas_size));
         }
-        report.keep_traces(self.offscreen.borrow_mut().drain_traces());
+        report.keep_traces(self.host().drain_traces());
         let handed = self.process_build(
             &mut report,
             built,
@@ -217,7 +216,7 @@ impl PlayerGpu {
             &reads,
             matches!(capture, Capture::Terminal(_)),
         );
-        report.peak_runtime_bytes = self.offscreen.borrow().peak_bytes();
+        report.peak_runtime_bytes = self.host().peak_bytes();
         self.note_drawn_screen(report.frames);
         report.frame_time += started.elapsed();
         report.frames += 1;
@@ -248,7 +247,7 @@ impl PlayerGpu {
     fn begin(&self, delivery: Delivery) {
         if delivery == Delivery::Viewer {
             let _span = worldrunner_scene_viewer::cpu_profile::CpuProfile::span("offscreen_poll");
-            self.offscreen.borrow_mut().collect_completed();
+            self.host().collect_completed();
         }
     }
 
@@ -284,8 +283,7 @@ impl PlayerGpu {
         };
         if terminal {
             if !self
-                .offscreen
-                .borrow()
+                .host_checked()?
                 .export_screen(&mut operations)
                 .map_err(|error| PlayError::Invalid(error.to_string()))?
             {
@@ -294,7 +292,7 @@ impl PlayerGpu {
                 ));
             }
             // Same handoff bookkeeping as the ordinary viewer route. No submit occurs here.
-            self.offscreen.borrow_mut().frame_submitted();
+            self.host().frame_submitted();
             return Ok(Some(BuiltOperations {
                 operations,
                 diagnostic,
@@ -332,16 +330,16 @@ impl PlayerGpu {
         frame_reads: FrameReads<'_>,
     ) -> Option<OffscreenOperations> {
         if delivery == Delivery::Viewer {
-            if let Err(error) = self.offscreen.borrow().export_screen(&mut operations) {
+            if let Err(error) = self.host().export_screen(&mut operations) {
                 *report.errors.entry(error.to_string()).or_default() += 1;
             }
             // The viewer runs them in the frame this update's capture waits for.
-            self.offscreen.borrow_mut().frame_submitted();
+            self.host().frame_submitted();
             return Some(operations);
         }
         let submitted = Instant::now();
         let ran = self.run(operations, frame_reads);
-        self.offscreen.borrow_mut().settle();
+        self.host().settle();
         if let Some(work) = report.work.last_mut() {
             work.phases.submit += submitted.elapsed();
         }
@@ -392,7 +390,7 @@ impl PlayerGpu {
             .submit()
             .and_then(|submitted| submitted.index())
             .map_err(|error| error.to_string())?;
-        self.offscreen.borrow_mut().frame_submitted();
+        self.host().frame_submitted();
         self.device
             .poll(wgpu::PollType::Wait {
                 submission_index: Some(submission),

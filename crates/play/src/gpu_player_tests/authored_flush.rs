@@ -172,7 +172,7 @@ fn player_flush_reads_authored_camera_and_dispatch_in_call_order() {
     let request = fixture(stage.path());
     for (budget, planned) in [(usize::MAX, 2), (1, 1)] {
         let gpu = PlayerGpu::headless(stage.path(), &GpuLaunch::default()).unwrap();
-        gpu.offscreen.borrow_mut().set_draw_budget(budget);
+        gpu.host().set_draw_budget(budget);
         let mut host = booted_fixture_host();
         gpu.install(&mut host, false).unwrap();
         let trace = observe(|| host.run_slice(&request).unwrap());
@@ -238,10 +238,7 @@ fn authored_headless_draw_and_tap_share_one_submission() {
     let (size, bytes) = crate::retained_driver::screen_run_tests::decoded(&file);
     assert_eq!(size, [8, 4]);
     assert_eq!(bytes, [0, 0, 255, 255].repeat(32));
-    assert_eq!(
-        gpu.offscreen.borrow_mut().read_screen(0).unwrap().rgba,
-        bytes
-    );
+    assert_eq!(gpu.host().read_screen(0).unwrap().rgba, bytes);
     let before_idle = gpu.authority.submitted_serial();
     let idle = observe(|| gpu.frame(&mut host).unwrap());
     assert!(idle.recordings.is_empty());
@@ -255,7 +252,7 @@ fn authored_headless_refusal_leaves_the_target_read_unwritten() {
     let request = marker_resources(stage.path(), "headless");
     let gpu = PlayerGpu::headless(stage.path(), &GpuLaunch::default()).unwrap();
     gpu.set_screen(Some([8, 4]));
-    gpu.offscreen.borrow_mut().set_constants_limit(8);
+    gpu.host().set_constants_limit(8);
     let file = stage.path().join("refused.png");
     gpu.set_reads(vec![crate::TargetRead {
         frame: 0,

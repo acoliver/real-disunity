@@ -348,7 +348,7 @@ fn a_frame_that_clears_the_screen_numbers_it_and_frames_after_it_leave_the_numbe
         Some(0),
         "both clears were in the first frame's work"
     );
-    let image = gpu.offscreen.borrow_mut().read_screen(0).unwrap();
+    let image = gpu.host().read_screen(0).unwrap();
     assert_eq!((image.width, image.height), (8, 4));
     assert!(
         image
@@ -394,8 +394,8 @@ fn a_screen_taken_away_after_a_flush_wrote_it_gives_the_next_frame_no_number() {
         .unwrap();
     // A flush in the middle of an update draws the screen before the frame is built.
     let snapshot = host.graphics_snapshot().unwrap();
-    gpu.offscreen.borrow_mut().flush(&snapshot, &host).unwrap();
-    assert!(gpu.offscreen.borrow().screen_written());
+    gpu.host().flush(&snapshot, &host).unwrap();
+    assert!(gpu.host().screen_written());
 
     gpu.set_screen(None);
     gpu.frame(&mut host).unwrap();
@@ -422,15 +422,11 @@ fn a_player_on_a_callers_device_submits_through_the_callers_authority() {
     .unwrap();
     assert!(gpu.authority.same_authority(&authority));
     assert!(
-        gpu.offscreen
-            .borrow()
-            .authority()
-            .same_authority(&authority),
+        gpu.host().authority().same_authority(&authority),
         "the program runtime records and submits through the caller's authority"
     );
     assert!(
-        !gpu.offscreen
-            .borrow()
+        !gpu.host()
             .authority()
             .same_authority(&SubmissionAuthority::new(shared.queue.clone())),
         "a second authority on the same queue is a different one"
@@ -779,7 +775,7 @@ fn a_flush_the_player_submitted_marks_the_offered_screen_as_written() {
     host.run_slice(&root.join("csharp/PortableFixture/screen.fixture"))
         .unwrap();
     let snapshot = host.graphics_snapshot().unwrap();
-    gpu.offscreen.borrow_mut().flush(&snapshot, &host).unwrap();
+    gpu.host().flush(&snapshot, &host).unwrap();
 
     let screen = gpu.game_screen().expect("the flush made the screen");
 
@@ -792,7 +788,7 @@ fn a_flush_the_player_submitted_marks_the_offered_screen_as_written() {
     let offered = gpu.game_screen().unwrap();
     assert_eq!(offered.flush_writer(), Some((serial, writer)));
 
-    gpu.offscreen.borrow_mut().flush(&snapshot, &host).unwrap();
+    gpu.host().flush(&snapshot, &host).unwrap();
     let repeated = gpu.game_screen().unwrap();
     let (next, overwrite) = repeated.flush_writer().expect("second flush");
     assert_eq!(screen.texture(), repeated.texture());
@@ -804,8 +800,7 @@ fn a_flush_the_player_submitted_marks_the_offered_screen_as_written() {
 
     gpu.set_screen(Some([16, 8]));
     let frame = gpu
-        .offscreen
-        .borrow_mut()
+        .host()
         .frame((&snapshot).into(), &host, Settling::Wait, &[])
         .unwrap();
     assert!(frame.built.is_some());

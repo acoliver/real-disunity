@@ -34,6 +34,7 @@ use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_program::runtime::ProgramRuntime;
 use worldrunner_render_program::unity::offscreen::ListDraws;
 use worldrunner_scene_viewer::GameScreen;
+use worldrunner_scene_viewer::RenderDrain;
 
 mod flush;
 mod frame;
@@ -532,6 +533,8 @@ pub struct PlayerGpu {
     ui_atlas: Cell<Option<[u32; 2]>>,
     /// The reads of a record's target the run was asked for, which the frames they name make.
     reads: RefCell<Vec<crate::TargetRead>>,
+    /// What a synchronous flush waits on before it executes; shared with the flush handler.
+    render_drain: Rc<RefCell<RenderDrain>>,
 }
 
 fn selected_adapter_line(info: &wgpu::AdapterInfo) -> String {
@@ -752,7 +755,14 @@ impl PlayerGpu {
             flushed_ui: Rc::default(),
             ui_atlas: Cell::new(None),
             reads: RefCell::new(Vec::new()),
+            render_drain: Rc::default(),
         })
+    }
+
+    /// Sets what a synchronous flush waits on before it executes. A player with no render thread
+    /// keeps the default, which returns at once.
+    pub fn set_render_drain(&self, drain: RenderDrain) {
+        *self.render_drain.borrow_mut() = drain;
     }
 
     /// Sets the size of the screen a `CameraTarget` with no camera texture draws into, or takes

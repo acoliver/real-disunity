@@ -5,10 +5,13 @@
 //! worked on. `Drain` is acknowledged once everything before it has been worked on, and `Shutdown`
 //! drops whatever is still queued (settling its receipts as cancelled) and ends the thread.
 
+mod drain;
 #[cfg(test)]
 pub(crate) mod gate;
 #[cfg(test)]
 mod tests;
+
+pub use drain::RenderDrain;
 
 use crate::{
     ViewerError,

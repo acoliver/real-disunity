@@ -484,6 +484,29 @@ mod tests {
         assert_eq!(phases[5], Duration::ZERO);
     }
     #[test]
+    fn the_update_line_shows_the_time_a_flush_waits_for_the_render_thread() {
+        use worldrunner_scene_viewer::cpu_profile::CpuSpan;
+
+        let total = Duration::from_millis(20);
+        let (line, phases) = format_update(&UpdateSpans {
+            frame: 7,
+            total,
+            elapsed: total,
+            gap: Duration::ZERO,
+            rows: &[CpuSpan {
+                stage: "sync_render_drain",
+                frame: 7,
+                duration: Duration::from_millis(4),
+                exclusive: Duration::from_millis(4),
+                detail: None,
+            }],
+            dropped: 0,
+        });
+        assert!(line.contains(" sync_render_drain=0.004000"), "{line}");
+        assert_eq!(phases[3], Duration::from_millis(4), "counts toward render");
+    }
+
+    #[test]
     fn steady_update_report_includes_build_spans_and_cache_counts() {
         let fields = [
             "offscreen_offer_targets=0.001000",

@@ -285,3 +285,91 @@ fn authored_headless_refusal_leaves_the_target_read_unwritten() {
     assert_eq!(gpu.drawn_screen(), None);
     assert!(!file.exists());
 }
+
+/// Runs the authored flush fixture once on a player whose drain is `drain`, returning the player
+/// and the result of the slice.
+fn flush_with(
+    stage: &Path,
+    drain: Option<worldrunner_scene_viewer::RenderDrain>,
+) -> (PlayerGpu, Result<(), String>) {
+    let request = fixture(stage);
+    let gpu = PlayerGpu::headless(stage, &GpuLaunch::default()).unwrap();
+    if let Some(drain) = drain {
+        gpu.set_render_drain(drain);
+    }
+    let mut host = booted_fixture_host();
+    gpu.install(&mut host, false).unwrap();
+    let outcome = host
+        .run_slice(&request)
+        .map(drop)
+        .map_err(|e| e.to_string());
+    (gpu, outcome)
+}
+
+#[test]
+fn flush_drains_the_render_thread_before_executing() {
+    use std::sync::{Arc, Mutex};
+    let _turn = fixture_turn();
+    let stage = tempfile::tempdir().unwrap();
+    let request = fixture(stage.path());
+    let gpu = PlayerGpu::headless(stage.path(), &GpuLaunch::default()).unwrap();
+    // The submission serial the drain sees: execute has not submitted anything yet.
+    let authority = gpu.authority.clone();
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&log);
+    gpu.set_render_drain(worldrunner_scene_viewer::RenderDrain::new(move || {
+        seen.lock().unwrap().push(authority.submitted_serial());
+        Ok(())
+    }));
+    let before = gpu.authority.submitted_serial();
+    let mut host = booted_fixture_host();
+    gpu.install(&mut host, false).unwrap();
+    host.run_slice(&request).unwrap();
+    assert_eq!(
+        *log.lock().unwrap(),
+        [before],
+        "one drain, before any submission"
+    );
+    assert!(
+        gpu.authority.submitted_serial() > before,
+        "the flush executed after the drain"
+    );
+    let report = gpu.report();
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert_eq!(report.flushes, 1);
+    assert_eq!(report.buffers_written, 1);
+}
+
+#[test]
+fn flush_with_no_render_thread_executes_without_waiting() {
+    let _turn = fixture_turn();
+    let stage = tempfile::tempdir().unwrap();
+    let (gpu, outcome) = flush_with(stage.path(), None);
+    outcome.unwrap();
+    let report = gpu.report();
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert_eq!(report.flushes, 1);
+    assert_eq!(report.buffers_written, 1);
+    assert_eq!(report.pixel_reads, 2);
+}
+
+#[test]
+fn a_drain_error_fails_the_flush_and_skips_execute() {
+    use worldrunner_scene_viewer::{RenderDrain, ViewerError};
+    let _turn = fixture_turn();
+    let stage = tempfile::tempdir().unwrap();
+    let drain = RenderDrain::new(|| Err(ViewerError::Driver("render thread ended".into())));
+    let (gpu, _outcome) = flush_with(stage.path(), Some(drain));
+    let report = gpu.report();
+    let (message, count) = report
+        .errors
+        .iter()
+        .next()
+        .expect("the drain error is counted");
+    assert!(message.contains("render thread ended"), "{message}");
+    assert_eq!(*count, 1);
+    assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
+    assert_eq!(report.buffers_written, 0, "execute did not run");
+    assert_eq!(report.pixel_reads, 0, "execute did not run");
+    assert_eq!(gpu.authority.submitted_serial(), 0, "nothing was submitted");
+}

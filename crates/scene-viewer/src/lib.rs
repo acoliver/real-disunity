@@ -35,6 +35,7 @@ mod window_size;
 pub use presentation::planning::{PresentationCapture, PresentationPlanning, plan_presentation};
 pub use window_size::{DisplayInfo, WindowMode, WindowSizeUnit};
 mod render_thread;
+pub use render_thread::RenderDrain;
 mod renderer;
 mod retained;
 mod start;

@@ -239,19 +239,28 @@ impl Mapper<'_> {
 
     /// The per-draw values of a draw with no layer at `local_to_world`.
     pub(super) fn layerless_draw(&self, local_to_world: &[f32; 16]) -> PropertyLayer {
-        self.with_layerless_light(draw_layer(local_to_world))
+        Self::layerless_draw_lit(local_to_world, self.layerless_light())
     }
 
-    /// The per-draw values of a batch draw use the frame light. The shader reads each instance's
-    /// matrices from the batch's buffer.
-    pub(super) fn layerless_batch_draw(&self) -> PropertyLayer {
-        self.with_layerless_light(instanced_draw_layer())
+    /// Whether the frame has a main light for a draw with no layer, the only input of the light
+    /// factor of its per-draw values.
+    pub(super) fn layerless_light(&self) -> bool {
+        self.light_memo
+            .main_light(&self.snapshot.lights, u32::MAX)
+            .exists
     }
 
-    /// `per_draw` with the light factor of a draw with no layer.
-    fn with_layerless_light(&self, mut per_draw: PropertyLayer) -> PropertyLayer {
-        let any = self.light_memo.main_light(&self.snapshot.lights, u32::MAX);
-        add_light_data(&mut per_draw, any.exists.then_some(true));
+    /// The per-draw values of a draw with no layer at `local_to_world` under light answer `lit`.
+    pub(super) fn layerless_draw_lit(local_to_world: &[f32; 16], lit: bool) -> PropertyLayer {
+        let mut per_draw = draw_layer(local_to_world);
+        add_light_data(&mut per_draw, lit.then_some(true));
+        per_draw
+    }
+
+    /// The per-draw values of a batch draw under light answer `lit`.
+    pub(super) fn layerless_batch_lit(lit: bool) -> PropertyLayer {
+        let mut per_draw = instanced_draw_layer();
+        add_light_data(&mut per_draw, lit.then_some(true));
         per_draw
     }
 

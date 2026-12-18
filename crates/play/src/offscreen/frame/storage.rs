@@ -31,7 +31,9 @@ pub(in crate::offscreen) struct FrameStorage {
     // The previous update's mapping of each renderer, by snapshot index.
     renderer_cache: Vec<Option<Cached>>,
     pub(in crate::offscreen) empty_slots: Arc<Vec<MaterialId>>,
-    pub(super) renderers_written: FxHashSet<RendererId>,
+    /// What the script mesh draws of the last update made, which the next shares.
+    pub(in crate::offscreen) mesh_draws: crate::offscreen::mesh_draw_memory::MeshDrawMemory,
+    pub(in crate::offscreen) renderers_written: FxHashSet<RendererId>,
     pub(super) slots: Vec<Vec<MaterialId>>,
     pub(in crate::offscreen) draws: Vec<Vec<ListDraw>>,
     /// The buffer the lists collect their candidates in, empty between lists.

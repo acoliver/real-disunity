@@ -20,6 +20,7 @@ use worldrunner_render_program::runtime::BufferHandle;
 use worldrunner_render_program::sampler::SamplerState;
 use worldrunner_world_simulation::graphics::{
     ComputeBufferId, PropertyValue as WorldValue, RenderTextureId, ShaderProperties, TextureRef,
+    TextureSlot,
 };
 
 use super::assets::sampler_of_world;
@@ -286,15 +287,32 @@ pub(super) fn readings<'p>(
 ) -> Vec<Reading> {
     blocks
         .flat_map(|block| &block.textures)
-        .map(|(_, slot)| {
-            let found = textures.resolve(&slot.texture);
-            let missing = found
-                .is_none()
-                .then(|| textures.why_missing(&slot.texture))
-                .flatten();
-            Reading { found, missing }
-        })
+        .map(|(_, slot)| read_slot(slot, textures))
         .collect()
+}
+
+fn read_slot(slot: &TextureSlot, textures: &mut Textures<'_>) -> Reading {
+    let found = textures.resolve(&slot.texture);
+    let missing = found
+        .is_none()
+        .then(|| textures.why_missing(&slot.texture))
+        .flatten();
+    Reading { found, missing }
+}
+
+/// Whether [`readings`] of `blocks` is `known`, without building the list.
+pub(super) fn readings_match<'p>(
+    blocks: impl Iterator<Item = &'p ShaderProperties>,
+    textures: &mut Textures<'_>,
+    known: &[Reading],
+) -> bool {
+    let mut known = known.iter();
+    for (_, slot) in blocks.flat_map(|block| &block.textures) {
+        if known.next() != Some(&read_slot(slot, textures)) {
+            return false;
+        }
+    }
+    known.next().is_none()
 }
 
 /// The layer of `properties`.

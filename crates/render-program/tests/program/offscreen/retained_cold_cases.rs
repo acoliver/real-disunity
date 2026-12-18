@@ -17,7 +17,7 @@ enum Work {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-struct Operation {
+pub(super) struct Operation {
     id: RasterId,
     work: Work,
     textures: Vec<TextureAccess>,
@@ -67,8 +67,13 @@ impl From<&ResourceUse> for TextureAccess {
 }
 
 fn signature(rig: &mut Rig, frame: &OffscreenFrame) -> Vec<Operation> {
-    rig.build(frame)
-        .unwrap()
+    signature_of(&rig.build(frame).unwrap())
+}
+
+pub(super) fn signature_of(
+    operations: &worldrunner_render_program::unity::offscreen::OffscreenOperations,
+) -> Vec<Operation> {
+    operations
         .operations()
         .iter()
         .map(|operation| {

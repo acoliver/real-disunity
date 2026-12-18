@@ -594,13 +594,16 @@ fn depth_modes() -> [DepthMode; 4] {
 pub(crate) fn object_inputs(
     construction: Construction,
     device: &DeviceRow,
+    receiver: SceneSsaoReceiver,
     frame: Frame,
 ) -> (
     crate::object::contexts::enumeration::ObjectContextConfig,
+    crate::object::contexts::enumeration::ObjectSceneInputs,
     crate::object::contexts::enumeration::ObjectFrameInputs,
 ) {
     use crate::object::contexts::enumeration::{
-        ObjectContextConfig, ObjectEffects, ObjectFrameInputs, PayloadFrame, ReflectionForward,
+        ObjectContextConfig, ObjectEffects, ObjectFrameInputs, ObjectSceneInputs, PayloadFrame,
+        ReflectionForward,
     };
     let config = ObjectContextConfig {
         effects: ObjectEffects {
@@ -617,14 +620,18 @@ pub(crate) fn object_inputs(
         limits: device.limits.clone(),
         backend: device.backend,
     };
+    let scene = ObjectSceneInputs {
+        ssao_receiver: receiver,
+    };
     let inputs = ObjectFrameInputs {
         depth: frame.depth,
+        diagnostics: frame.diagnostics,
         payload: construction.receivers.then_some(PayloadFrame {
             bias_bits: PRODUCER_NORMAL_BIAS.to_bits(),
             transmission: frame.receiver_layout == ReceiverLayout::Opposing,
         }),
     };
-    (config, inputs)
+    (config, scene, inputs)
 }
 
 #[cfg(test)]
@@ -658,7 +665,7 @@ mod tests {
                 continue;
             }
             let hand = text_inputs(construction, &device, receiver, frame);
-            let (config, inputs) = object_inputs(construction, &device, frame);
+            let (config, _, inputs) = object_inputs(construction, &device, receiver, frame);
             let row = format!("{construction:?} {:?} {frame:?}", device.backend);
             forward_origins_agree(&config, construction, &hand, &row);
             payload_contexts_agree(&config, &inputs, construction, frame, &hand, &row);
@@ -819,5 +826,171 @@ mod tests {
             732,
             "every distinct composed source of the digest"
         );
+    }
+
+    fn entry_class_key(class: crate::object::contexts::EntryClass) -> &'static str {
+        use crate::object::contexts::EntryClass;
+        use worldrunner_render_plan::SceneBlendKind;
+        match class {
+            EntryClass::Forward => "forward",
+            EntryClass::Blend(SceneBlendKind::Straight, false) => "blend_straight",
+            EntryClass::Blend(SceneBlendKind::Straight, true) => "blend_straight_depth_write",
+            EntryClass::Blend(SceneBlendKind::Premultiplied, false) => "blend_premultiplied",
+            EntryClass::Blend(SceneBlendKind::Premultiplied, true) => {
+                "blend_premultiplied_depth_write"
+            }
+            EntryClass::Blend(SceneBlendKind::Additive, false) => "blend_additive",
+            EntryClass::Blend(SceneBlendKind::Additive, true) => "blend_additive_depth_write",
+            EntryClass::Contour => "contour",
+            EntryClass::Caster => "caster",
+        }
+    }
+
+    fn first_difference(expected: &str, actual: &str) -> String {
+        for (index, (left, right)) in expected.lines().zip(actual.lines()).enumerate() {
+            if left != right {
+                return format!("line {}:\n  hand: {left}\n  enum: {right}", index + 1);
+            }
+        }
+        format!(
+            "line count differs: hand {} vs enum {}",
+            expected.lines().count(),
+            actual.lines().count()
+        )
+    }
+
+    /// `object_context_sources` produces the same refusal or the exact same ordered contexts,
+    /// entries, motion flags and stored texts as `contexts_of` over every buildable row of the
+    /// configuration set.
+    #[test]
+    fn object_context_sources_equal_the_hand_enumeration() {
+        use crate::object::contexts::enumeration::{effective_receiver, object_context_sources};
+        use crate::stock_digest_context_artefacts::configuration_key;
+
+        type DerivedKey = (
+            crate::object::contexts::ForwardOrigin,
+            Option<crate::object::contexts::ForwardOrigin>,
+            Option<crate::object::contexts::ForwardOrigin>,
+            Option<ReceiverSibling>,
+            Option<ProducerInputs>,
+            [TermInputs; 6],
+            bool,
+            worldrunner_render_plan::SceneSsaoReceiver,
+            bool,
+        );
+
+        let mut rows = 0usize;
+        let mut buildable_rows = 0usize;
+        let mut by_hand = std::collections::BTreeMap::new();
+        let mut by_derived: Vec<(DerivedKey, _)> = Vec::new();
+
+        for (construction, device, receiver, frame) in configuration_set() {
+            rows += 1;
+            if buildable(construction, &device, frame).is_err() {
+                continue;
+            }
+            buildable_rows += 1;
+            let row = configuration_key(construction, &device, receiver, frame);
+            let hand = text_inputs(construction, &device, receiver, frame);
+            let (config, scene, frame_inputs) =
+                object_inputs(construction, &device, receiver, frame);
+            let derived: DerivedKey = (
+                config.plain(),
+                config.reflection(),
+                config.shadowed(),
+                config.receiver_sibling(&frame_inputs),
+                config.producer(&frame_inputs),
+                TERMS.map(|term| config.term(term)),
+                config.effects.metadata(),
+                effective_receiver(&config, scene),
+                frame_inputs.diagnostics,
+            );
+            let hand_key = hand.key();
+            if let Some(previous) = by_hand.get(&hand_key) {
+                assert_eq!(previous, &derived, "hand group key disagrees at {row}");
+                continue;
+            }
+            if let Some((_, other_hand)) = by_derived.iter().find(|(key, _)| key == &derived) {
+                panic!(
+                    "two hand keys map to one derived group at {row}: {other_hand:?} vs {hand_key:?}"
+                );
+            }
+            by_hand.insert(hand_key, derived);
+            by_derived.push((derived, hand_key));
+
+            assert_group_equal(
+                &row,
+                contexts_of(hand),
+                object_context_sources(&config, scene, &frame_inputs),
+            );
+        }
+        assert_eq!(rows, 3_072);
+        assert_eq!(buildable_rows, 3_072);
+        assert!(!by_hand.is_empty());
+    }
+
+    fn assert_group_equal(
+        row: &str,
+        expected: Result<Vec<super::TodayContext>, &'static str>,
+        actual: Result<
+            Vec<(
+                crate::object::contexts::enumeration::ObjectContextId,
+                crate::object::contexts::ObjectContextInputs,
+                crate::object::contexts::ObjectContextSource,
+            )>,
+            crate::object::contexts::ContextRefusal,
+        >,
+    ) {
+        use crate::object::contexts::enumeration::ObjectContextId;
+        use crate::object::contexts::object_context_source;
+        use crate::stock_digest_context_artefacts::entry_key;
+        match (expected, actual) {
+            (Err(expected), Err(actual)) => {
+                assert_eq!(actual.to_string(), expected, "refusal at {row}");
+            }
+            (Ok(expected), Ok(actual)) => {
+                let expected_names: Vec<_> = expected.iter().map(|c| c.name).collect();
+                let actual_names: Vec<_> = actual.iter().map(|(id, _, _)| id.name()).collect();
+                assert_eq!(actual_names, expected_names, "names at {row}");
+                let mut order = ObjectContextId::ORDER.iter().peekable();
+                for (today, (id, inputs, source)) in expected.iter().zip(&actual) {
+                    while order.next_if(|&&slot| slot != *id).is_some() {}
+                    assert_eq!(order.next(), Some(id), "ORDER at {row} {}", today.name);
+                    assert_eq!(
+                        entry_class_key(source.entry),
+                        entry_key(today.entry),
+                        "entry at {row} {}",
+                        today.name
+                    );
+                    assert_eq!(
+                        source.previous_transforms, today.previous_transforms,
+                        "motion at {row} {}",
+                        today.name
+                    );
+                    assert!(
+                        source.source == today.stored,
+                        "source mismatch at {row} {}:
+{}",
+                        today.name,
+                        first_difference(&today.stored, &source.source)
+                    );
+                    assert_eq!(
+                        object_context_source(*inputs).expect("enumerated inputs build"),
+                        *source,
+                        "round-trip at {row} {}",
+                        today.name
+                    );
+                }
+            }
+            (expected, actual) => {
+                panic!(
+                    "refusal disagreement at {row}: hand={} enum={}",
+                    expected.err().unwrap_or("ok"),
+                    actual
+                        .err()
+                        .map_or_else(|| "ok".to_owned(), |e| e.to_string())
+                );
+            }
+        }
     }
 }

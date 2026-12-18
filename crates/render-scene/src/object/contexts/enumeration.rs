@@ -3,12 +3,17 @@
 //! reads this module: each knows only its own inputs, and the derivations are the one place the
 //! agreement between those owners is written down.
 
+use worldrunner_render_plan::{SceneBlendKind, SceneSsaoReceiver};
+
 use crate::compositor::terms::CaptureTerm;
 use crate::renderer::depth::DepthMode;
 use crate::scene_metadata::MetadataOutput;
 use crate::scene_metadata::receiver::{self, ReceiverCapture, ReceiverLayout};
 
-use super::{ForwardOrigin, ProducerInputs, ReceiverSibling, TermInputs};
+use super::{
+    ContextRefusal, ForwardInputs, ForwardOrigin, ObjectContextInputs, ObjectContextSource,
+    ProducerInputs, ReceiverSibling, TermInputs, object_context_source, step,
+};
 
 /// The scene colour format every object context draws into: `validate_hdr` fixes the frame
 /// format to `Rgba16Float` (`compositor/hdr.rs:79-81`), and the reflection colour budget is
@@ -68,6 +73,7 @@ pub(crate) struct ObjectContextConfig {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ObjectFrameInputs {
     pub depth: DepthMode,
+    pub diagnostics: bool,
     /// The receiver payload the frame prepared. `None` when receivers or metadata are not
     /// resident, or when `prepare_receiver_gradients` builds none (`receiver.rs:197-202`).
     pub payload: Option<PayloadFrame>,
@@ -192,4 +198,316 @@ impl ObjectContextConfig {
         );
         frame.payload
     }
+}
+
+/// The scene axis that decides which object contexts exist.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ObjectSceneInputs {
+    pub ssao_receiver: SceneSsaoReceiver,
+}
+
+/// Every object context role the enumeration can emit, in the order `object_context_sources`
+/// produces them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ObjectContextId {
+    ForwardConstructed,
+    ForwardReflectionResident,
+    Gather,
+    ForwardDiagnostics,
+    Forward,
+    Alpha,
+    Blend,
+    Contour,
+    Prepass,
+    PrepassMerged,
+    Producer,
+    Term(CaptureTerm),
+    TermGather(CaptureTerm),
+    Caster,
+}
+
+impl ObjectContextId {
+    /// The canonical order of the 24 object context slots.
+    pub(crate) const ORDER: [Self; 24] = [
+        Self::ForwardConstructed,
+        Self::ForwardReflectionResident,
+        Self::Gather,
+        Self::ForwardDiagnostics,
+        Self::Forward,
+        Self::Alpha,
+        Self::Blend,
+        Self::Contour,
+        Self::Prepass,
+        Self::PrepassMerged,
+        Self::Producer,
+        Self::Term(CaptureTerm::Albedo),
+        Self::TermGather(CaptureTerm::Albedo),
+        Self::Term(CaptureTerm::SunVisibility),
+        Self::TermGather(CaptureTerm::SunVisibility),
+        Self::Term(CaptureTerm::DirectDiffuse),
+        Self::TermGather(CaptureTerm::DirectDiffuse),
+        Self::Term(CaptureTerm::AmbientDiffuse),
+        Self::TermGather(CaptureTerm::AmbientDiffuse),
+        Self::Term(CaptureTerm::EnvironmentSpecular),
+        Self::TermGather(CaptureTerm::EnvironmentSpecular),
+        Self::Term(CaptureTerm::SunSpecular),
+        Self::TermGather(CaptureTerm::SunSpecular),
+        Self::Caster,
+    ];
+
+    /// The context name written into the digest's context map and pipeline-state table.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::ForwardConstructed => "forward_constructed",
+            Self::ForwardReflectionResident => "forward_reflection_resident",
+            Self::Gather => "gather",
+            Self::ForwardDiagnostics => "forward_diagnostics",
+            Self::Forward => "forward",
+            Self::Alpha => "alpha",
+            Self::Blend => "blend",
+            Self::Contour => "contour",
+            Self::Prepass => "prepass",
+            Self::PrepassMerged => "prepass_merged",
+            Self::Producer => "producer",
+            Self::Term(term) => term_name(term),
+            Self::TermGather(term) => term_gather_name(term),
+            Self::Caster => "caster",
+        }
+    }
+}
+
+const CAPTURE_TERMS: [CaptureTerm; 6] = [
+    CaptureTerm::Albedo,
+    CaptureTerm::SunVisibility,
+    CaptureTerm::DirectDiffuse,
+    CaptureTerm::AmbientDiffuse,
+    CaptureTerm::EnvironmentSpecular,
+    CaptureTerm::SunSpecular,
+];
+
+fn term_name(term: CaptureTerm) -> &'static str {
+    match term {
+        CaptureTerm::Albedo => "term_albedo",
+        CaptureTerm::SunVisibility => "term_sun_visibility",
+        CaptureTerm::DirectDiffuse => "term_direct_diffuse",
+        CaptureTerm::AmbientDiffuse => "term_ambient_diffuse",
+        CaptureTerm::EnvironmentSpecular => "term_environment_specular",
+        CaptureTerm::SunSpecular => "term_sun_specular",
+    }
+}
+
+fn term_gather_name(term: CaptureTerm) -> &'static str {
+    match term {
+        CaptureTerm::Albedo => "term_albedo_gather",
+        CaptureTerm::SunVisibility => "term_sun_visibility_gather",
+        CaptureTerm::DirectDiffuse => "term_direct_diffuse_gather",
+        CaptureTerm::AmbientDiffuse => "term_ambient_diffuse_gather",
+        CaptureTerm::EnvironmentSpecular => "term_environment_specular_gather",
+        CaptureTerm::SunSpecular => "term_sun_specular_gather",
+    }
+}
+
+/// The scene's effective AO receiver: `scene.ssao_receiver`, or `Nearest` without scene SSAO
+/// (`draw.rs:644-648`). Both the forward gather and the term gather steps read this.
+pub(crate) fn effective_receiver(
+    config: &ObjectContextConfig,
+    scene: ObjectSceneInputs,
+) -> SceneSsaoReceiver {
+    if config.effects.ssao {
+        scene.ssao_receiver
+    } else {
+        SceneSsaoReceiver::Nearest
+    }
+}
+
+/// Every object context a renderer configured with `(config, scene, frame)` can build, in
+/// [`ObjectContextId::ORDER`]. Panics, besides through `depth_source()`
+/// (`renderer/depth.rs:36-39`), when `frame.payload` is `Some` without resident receivers and
+/// metadata.
+pub(crate) fn object_context_sources(
+    config: &ObjectContextConfig,
+    scene: ObjectSceneInputs,
+    frame: &ObjectFrameInputs,
+) -> Result<Vec<(ObjectContextId, ObjectContextInputs, ObjectContextSource)>, ContextRefusal> {
+    let receiver = effective_receiver(config, scene);
+    let mut contexts = Vec::new();
+    forward_chain(config, frame, receiver, &mut contexts)?;
+    metadata_tail(config, frame, receiver, &mut contexts)?;
+    Ok(contexts)
+}
+
+fn push(
+    contexts: &mut Vec<(ObjectContextId, ObjectContextInputs, ObjectContextSource)>,
+    id: ObjectContextId,
+    inputs: ObjectContextInputs,
+) -> Result<(), ContextRefusal> {
+    let source = object_context_source(inputs)?;
+    contexts.push((id, inputs, source));
+    Ok(())
+}
+
+/// Chooses the forward parent and pushes any resident sibling that stays alive beside it.
+fn select_forward_parent(
+    config: &ObjectContextConfig,
+    frame: &ObjectFrameInputs,
+    contexts: &mut Vec<(ObjectContextId, ObjectContextInputs, ObjectContextSource)>,
+) -> Result<ForwardInputs, ContextRefusal> {
+    let bare = |origin| ForwardInputs {
+        origin,
+        receiver: None,
+        gather: None,
+        diagnostics: false,
+    };
+    if let Some(shadowed) = config.shadowed() {
+        let sibling = config.receiver_sibling(frame);
+        if sibling.is_some() {
+            push(
+                contexts,
+                ObjectContextId::ForwardConstructed,
+                ObjectContextInputs::Forward(bare(shadowed)),
+            )?;
+        }
+        if let Some(reflection) = config.reflection() {
+            push(
+                contexts,
+                ObjectContextId::ForwardReflectionResident,
+                ObjectContextInputs::Forward(bare(reflection)),
+            )?;
+        }
+        return Ok(ForwardInputs {
+            origin: shadowed,
+            receiver: sibling,
+            gather: None,
+            diagnostics: false,
+        });
+    }
+    if let Some(reflection) = config.reflection() {
+        push(
+            contexts,
+            ObjectContextId::ForwardConstructed,
+            ObjectContextInputs::Forward(bare(config.plain())),
+        )?;
+        return Ok(bare(reflection));
+    }
+    Ok(bare(config.plain()))
+}
+
+fn forward_chain(
+    config: &ObjectContextConfig,
+    frame: &ObjectFrameInputs,
+    receiver: SceneSsaoReceiver,
+    contexts: &mut Vec<(ObjectContextId, ObjectContextInputs, ObjectContextSource)>,
+) -> Result<(), ContextRefusal> {
+    let parent = select_forward_parent(config, frame, contexts)?;
+    let parent_source = object_context_source(ObjectContextInputs::Forward(parent))?;
+    let selected = if step::gather(&parent_source.source, receiver).is_some() {
+        let gathered = ForwardInputs {
+            gather: Some(receiver),
+            ..parent
+        };
+        push(
+            contexts,
+            ObjectContextId::Gather,
+            ObjectContextInputs::Forward(gathered),
+        )?;
+        gathered
+    } else {
+        parent
+    };
+    if frame.diagnostics {
+        push(
+            contexts,
+            ObjectContextId::ForwardDiagnostics,
+            ObjectContextInputs::Forward(ForwardInputs {
+                diagnostics: true,
+                ..selected
+            }),
+        )?;
+    }
+    contexts.push((
+        ObjectContextId::Forward,
+        ObjectContextInputs::Forward(parent),
+        parent_source,
+    ));
+    let alpha = ForwardInputs {
+        diagnostics: frame.diagnostics,
+        ..selected
+    };
+    push(
+        contexts,
+        ObjectContextId::Alpha,
+        ObjectContextInputs::Alpha(alpha),
+    )?;
+    push(
+        contexts,
+        ObjectContextId::Blend,
+        ObjectContextInputs::Blend {
+            alpha,
+            kind: SceneBlendKind::Straight,
+            depth_write: false,
+        },
+    )?;
+    push(
+        contexts,
+        ObjectContextId::Contour,
+        ObjectContextInputs::Contour(selected),
+    )?;
+    Ok(())
+}
+
+fn metadata_tail(
+    config: &ObjectContextConfig,
+    frame: &ObjectFrameInputs,
+    receiver: SceneSsaoReceiver,
+    contexts: &mut Vec<(ObjectContextId, ObjectContextInputs, ObjectContextSource)>,
+) -> Result<(), ContextRefusal> {
+    if config.effects.metadata() {
+        push(
+            contexts,
+            ObjectContextId::Prepass,
+            ObjectContextInputs::Prepass(MetadataOutput::Normal),
+        )?;
+    }
+    if config.effects.reflections.is_some() {
+        push(
+            contexts,
+            ObjectContextId::PrepassMerged,
+            ObjectContextInputs::Prepass(MetadataOutput::Merged),
+        )?;
+    }
+    if let Some(producer) = config.producer(frame) {
+        push(
+            contexts,
+            ObjectContextId::Producer,
+            ObjectContextInputs::Producer(producer),
+        )?;
+    }
+    for term in CAPTURE_TERMS {
+        let inputs = config.term(term);
+        let source = object_context_source(ObjectContextInputs::Term(inputs))?;
+        let gathered = step::gather(&source.source, receiver).is_some();
+        contexts.push((
+            ObjectContextId::Term(term),
+            ObjectContextInputs::Term(inputs),
+            source,
+        ));
+        if gathered {
+            push(
+                contexts,
+                ObjectContextId::TermGather(term),
+                ObjectContextInputs::Term(TermInputs {
+                    gather: Some(receiver),
+                    ..inputs
+                }),
+            )?;
+        }
+    }
+    if config.effects.receivers {
+        push(
+            contexts,
+            ObjectContextId::Caster,
+            ObjectContextInputs::Caster,
+        )?;
+    }
+    Ok(())
 }

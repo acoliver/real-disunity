@@ -31,7 +31,9 @@ use std::sync::Arc;
 
 use wgpu::{Buffer, BufferDescriptor, BufferUsages, Device, IndexFormat};
 use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass, Tracked};
+use worldrunner_render_gpu::configuration::AllocationScope;
 
+use super::DrawError;
 use super::prepared::PreparedMesh;
 use crate::object::layout::GeometryLayout;
 
@@ -187,11 +189,11 @@ impl MeshArena {
         device: &Device,
         census: &MemoryCensus,
         meshes: &[PreparedMesh],
-    ) -> Vec<GpuMesh> {
+    ) -> Result<Vec<GpuMesh>, DrawError> {
         let requests = requests(meshes);
-        let mut spans = self.pool_spans(device, census, &requests).into_iter();
+        let mut spans = self.pool_spans(device, census, &requests)?.into_iter();
         let mut next = || spans.next().expect("a span for every request");
-        meshes
+        Ok(meshes
             .iter()
             .map(|mesh| GpuMesh {
                 lods: mesh
@@ -207,7 +209,7 @@ impl MeshArena {
                     })
                     .collect(),
             })
-            .collect()
+            .collect())
     }
 
     /// Packs each pool's requests into chunks and returns one span for each request, in order.
@@ -216,7 +218,7 @@ impl MeshArena {
         device: &Device,
         census: &MemoryCensus,
         requests: &[Request<'_>],
-    ) -> Vec<Span> {
+    ) -> Result<Vec<Span>, DrawError> {
         let mut spans: Vec<Option<Span>> = vec![None; requests.len()];
         for pool in Pool::ALL {
             let members: Vec<usize> = (0..requests.len())
@@ -242,9 +244,9 @@ impl MeshArena {
                         .zip(&packed.places)
                         .filter(|(_, place)| place.0 == chunk)
                         .map(|(&member, place)| (place.1, requests[member].bytes));
-                    Arc::new(build_chunk(device, census, pool, bytes, items))
+                    build_chunk(device, census, pool, bytes, items).map(Arc::new)
                 })
-                .collect();
+                .collect::<Result<_, _>>()?;
             for (&member, &(chunk, offset)) in members.iter().zip(&packed.places) {
                 let first =
                     u32::try_from(offset / unit).expect("a chunk holds fewer than 2^32 units");
@@ -254,10 +256,10 @@ impl MeshArena {
                 });
             }
         }
-        spans
+        Ok(spans
             .into_iter()
             .map(|span| span.expect("every request belongs to a pool"))
-            .collect()
+            .collect())
     }
 }
 
@@ -289,13 +291,43 @@ fn requests(meshes: &[PreparedMesh]) -> Vec<Request<'_>> {
 }
 
 /// Makes one chunk of `bytes` bytes and writes each item at its offset.
+///
+/// A device that cannot make the buffer, almost always for lack of memory, hands back an invalid
+/// buffer with no mapped range. The error scope and the mapping failure are reported as
+/// [`DrawError::DeviceAllocation`], which names the pool and the size.
 fn build_chunk<'a>(
     device: &Device,
     census: &MemoryCensus,
     pool: Pool,
     bytes: u64,
     items: impl Iterator<Item = (u64, &'a [u8])>,
-) -> Chunk {
+) -> Result<Chunk, DrawError> {
+    let scope = AllocationScope::new(device);
+    let filled = create_filled(device, pool, bytes, items);
+    let scoped = scope.finish();
+    let reason = match (scoped, filled) {
+        (Err(error), _) => error.to_string(),
+        (Ok(()), Err(reason)) => reason,
+        (Ok(()), Ok(buffer)) => {
+            let entry = census.track(ResourceClass::Mesh, buffer.size());
+            return Ok(Chunk(Tracked::new(buffer, entry)));
+        }
+    };
+    Err(DrawError::DeviceAllocation {
+        label: pool.label(),
+        bytes,
+        reason,
+    })
+}
+
+/// Creates a buffer mapped at creation and copies each item into it. The error is the mapping
+/// failure of a buffer the device did not create.
+fn create_filled<'a>(
+    device: &Device,
+    pool: Pool,
+    bytes: u64,
+    items: impl Iterator<Item = (u64, &'a [u8])>,
+) -> Result<Buffer, String> {
     let buffer = device.create_buffer(&BufferDescriptor {
         label: Some(pool.label()),
         size: bytes,
@@ -306,7 +338,7 @@ fn build_chunk<'a>(
         {
             let mut view = buffer
                 .get_mapped_range_mut(..)
-                .expect("a buffer created mapped has a mapped range");
+                .map_err(|error| error.to_string())?;
             for (offset, contents) in items {
                 let start = usize::try_from(offset).expect("an offset in a mapped chunk");
                 view.slice(start..start + contents.len())
@@ -315,8 +347,7 @@ fn build_chunk<'a>(
         }
         buffer.unmap();
     }
-    let entry = census.track(ResourceClass::Mesh, buffer.size());
-    Chunk(Tracked::new(buffer, entry))
+    Ok(buffer)
 }
 
 #[cfg(test)]

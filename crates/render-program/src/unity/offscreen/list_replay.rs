@@ -79,14 +79,28 @@ impl ListEntry {
     }
 }
 
-/// The lists the last successful build kept, by record index, for the arena it ran in.
+/// The lists the last build of one kind kept, by record index.
 #[derive(Default)]
-pub(super) struct ListBook {
-    lease: Option<FrameLease>,
-    publisher: Option<BuildKind>,
+pub(super) struct Book {
+    /// Whether a build of the book's kind has published, even an empty set of lists.
+    published: bool,
     slots: Vec<Option<ListEntry>>,
     /// Ordinary draw-list positions, including lists that could not be retained.
     positions: Vec<usize>,
+}
+
+impl Book {
+    fn entry(&self, index: usize) -> Option<&ListEntry> {
+        self.slots.get(index)?.as_ref()
+    }
+}
+
+/// The lists the last successful build of each kind kept, for the arena it ran in. A synchronous
+/// segment keeps its own book, so it never displaces the ordinary frame's lists.
+#[derive(Default)]
+pub(super) struct ListBook {
+    lease: Option<FrameLease>,
+    books: [Book; 2],
 }
 
 impl ListBook {
@@ -102,7 +116,7 @@ impl ListBook {
 
     /// Replaced shaders can affect skipped draws that never produced a program entry.
     pub(super) fn invalidate_shader(&mut self, shader: ShaderId) {
-        for slot in &mut self.slots {
+        for slot in self.books.iter_mut().flat_map(|book| &mut book.slots) {
             if slot
                 .as_ref()
                 .is_some_and(|entry| entry.stamp.names_shader(shader))
@@ -112,12 +126,22 @@ impl ListBook {
         }
     }
 
-    fn entry(&self, index: usize) -> Option<&ListEntry> {
-        self.slots.get(index)?.as_ref()
+    fn book(&self, kind: BuildKind) -> &Book {
+        &self.books[kind.slot()]
+    }
+
+    /// The lists both books hold.
+    #[cfg(test)]
+    pub(super) fn retained_entries(&self) -> usize {
+        self.books
+            .iter()
+            .flat_map(|book| &book.slots)
+            .flatten()
+            .count()
     }
 
     /// Keeps the lists a build that succeeded replayed and planned, finished as
-    /// `operations[uploads..]`, and no others.
+    /// `operations[uploads..]`, and no others. The build's kind chooses the book it replaces.
     pub(super) fn publish(
         &mut self,
         build: ListBuild,
@@ -129,9 +153,10 @@ impl ListBook {
         if !build.mode.retains_lists() {
             return;
         }
+        let book = &mut self.books[offer.kind.slot()];
         let mut next: Vec<Option<ListEntry>> = (0..records).map(|_| None).collect();
         for (previous, current) in build.replayed {
-            next[current] = self.slots[previous].take();
+            next[current] = book.slots[previous].take();
         }
         for (current, repacked) in build.repacked {
             if let Some(entry) = next[current].as_mut() {
@@ -160,9 +185,9 @@ impl ListBook {
                 repack: kept.repack,
             });
         }
-        self.positions = build.positions;
-        self.slots = next;
-        self.publisher = Some(offer.kind);
+        book.positions = build.positions;
+        book.slots = next;
+        book.published = true;
     }
 }
 
@@ -179,6 +204,7 @@ struct Kept {
 /// What one build replayed and planned of its lists.
 pub(super) struct ListBuild {
     mode: ListMode,
+    kind: BuildKind,
     interned: Interned,
     positions: Vec<usize>,
     replayed: Vec<(usize, usize)>,
@@ -195,7 +221,7 @@ pub(super) struct ListBuild {
 
 impl ListBuild {
     pub(super) fn for_frame(mode: ListMode, offer: BuildOffer<'_>, frame: &OffscreenFrame) -> Self {
-        let mut build = Self::new(mode, offer.replay.is_some());
+        let mut build = Self::new(mode, offer.kind, offer.replay.is_some());
         if mode.retains_lists() && offer.kind == BuildKind::Ordinary {
             for (index, record) in frame.records.iter().enumerate() {
                 if matches!(record, Record::Draws(_)) {
@@ -208,7 +234,7 @@ impl ListBuild {
 
     // Equal-length ordinary sequences pair once in draw order, even across holes in the book.
     // A segment or changed list count has no such correspondence. Keep exact-slot lookup there.
-    fn previous(&self, book: &ListBook, index: usize) -> usize {
+    fn previous(&self, book: &Book, index: usize) -> usize {
         if self.positions.len() == book.positions.len() && !self.positions.is_empty() {
             book.positions[self.built + self.replayed.len()]
         } else {
@@ -216,9 +242,10 @@ impl ListBuild {
         }
     }
 
-    fn new(mode: ListMode, measured: bool) -> Self {
+    fn new(mode: ListMode, kind: BuildKind, measured: bool) -> Self {
         Self {
             mode,
+            kind,
             interned: Interned::default(),
             positions: Vec::new(),
             replayed: Vec::new(),
@@ -229,6 +256,10 @@ impl ListBuild {
             misses: measured.then(ReplayMetrics::default),
             captured: Vec::new(),
         }
+    }
+
+    pub(super) fn kind(&self) -> BuildKind {
+        self.kind
     }
 
     /// The lists and draws replayed.
@@ -395,11 +426,12 @@ fn replay_entry<'a>(
     if svc.lists.mode != ListMode::Replay {
         return Err(ReplayMiss::Disabled);
     }
-    let book = svc.list_book.ok_or(ReplayMiss::Missing(None))?;
+    let lists = svc.list_book.ok_or(ReplayMiss::Missing(None))?;
+    let book = lists.book(svc.lists.kind);
     let previous = svc.lists.previous(book, index);
-    let entry = book
-        .entry(previous)
-        .ok_or(ReplayMiss::Missing(book.publisher))?;
+    let entry = book.entry(previous).ok_or(ReplayMiss::Missing(
+        book.published.then_some(svc.lists.kind),
+    ))?;
     let env = Env {
         frame,
         textures: svc.textures,
@@ -527,7 +559,7 @@ pub(super) fn build(
 /// Where the constants plan ended after the list the build before kept in the place of the list at
 /// `index`.
 fn previous_end(svc: &Services<'_>, index: usize) -> Option<Tail> {
-    let book = svc.list_book?;
+    let book = svc.list_book?.book(svc.lists.kind);
     let entry = book.entry(svc.lists.previous(book, index))?;
     entry.effects.segment().end()
 }
@@ -588,10 +620,10 @@ fn programs_of(svc: &Services<'_>, draws: &Range<usize>) -> Vec<Arc<ProgramEntry
 
 #[cfg(test)]
 mod tests {
-    use super::{Counters, ListBuild, ListMode};
+    use super::{BuildKind, Counters, ListBuild, ListMode};
 
     fn lists(mode: ListMode, built: usize, replayed_draws: &[usize]) -> ListBuild {
-        let mut tally = ListBuild::new(mode, false);
+        let mut tally = ListBuild::new(mode, BuildKind::Ordinary, false);
         tally.built = built;
         tally
             .replayed
@@ -646,13 +678,15 @@ mod tests {
 mod replay_metrics_test {
     use std::cell::Cell;
 
-    use super::{Counters, EffectsRefusal, ListBuild, ListMode, ReplayMetrics, ReplayMiss};
+    use super::{
+        BuildKind, Counters, EffectsRefusal, ListBuild, ListMode, ReplayMetrics, ReplayMiss,
+    };
 
     #[test]
     fn replay_metrics_effects_refusals_split_by_reason_and_sum_to_the_total() {
         let counters = Counters::default();
         let measured = Cell::default();
-        let mut build = ListBuild::new(ListMode::Replay, true);
+        let mut build = ListBuild::new(ListMode::Replay, BuildKind::Ordinary, true);
         build.built = 4;
         for why in [
             EffectsRefusal::Imports,
@@ -685,11 +719,11 @@ mod replay_metrics_test {
     fn replay_metrics_capture_retry_counts_only_final_disabled_lists() {
         let counters = Counters::default();
         let measured = Cell::default();
-        let mut stale = ListBuild::new(ListMode::Replay, true);
+        let mut stale = ListBuild::new(ListMode::Replay, BuildKind::Ordinary, true);
         stale.replayed.push((0, 0));
         stale.miss(ReplayMiss::Effects(EffectsRefusal::Tracker));
         // A stale attempt is discarded without counting; its capture retry starts a fresh tally.
-        let mut retry = ListBuild::new(ListMode::Capture, true);
+        let mut retry = ListBuild::new(ListMode::Capture, BuildKind::Ordinary, true);
         retry.built = 2;
         retry.miss(ReplayMiss::Disabled);
         retry.miss(ReplayMiss::Disabled);

@@ -13,6 +13,16 @@ pub enum BuildKind {
     Sync,
 }
 
+impl BuildKind {
+    /// The place of this kind among the per-kind state the builder retains.
+    pub(super) fn slot(self) -> usize {
+        match self {
+            Self::Ordinary => 0,
+            Self::Sync => 1,
+        }
+    }
+}
+
 /// The producer of a draw list, as identified by the caller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ListPlanKind {

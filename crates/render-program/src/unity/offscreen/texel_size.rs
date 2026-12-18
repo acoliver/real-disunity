@@ -5,6 +5,7 @@
 //! (`Layers::texture`), and for a name a layer sets to none the frame's 2D default, which the binder
 //! reads for a texture no layer holds.
 
+use crate::ids::TextureId;
 use crate::layers::Layers;
 use crate::properties::{PropertySet, PropertyValue};
 use crate::unity::buffers::BufferLayout;
@@ -23,16 +24,8 @@ pub(super) fn texel_sizes(
     buffer: &BufferLayout,
 ) -> PropertySet {
     let mut sizes = PropertySet::new();
-    for member in &buffer.members {
-        let Ok(name) = member.name.resolve(&[]) else {
-            continue;
-        };
-        let Some(texture) = name.strip_suffix("_TexelSize").and_then(|texture| {
-            layers
-                .texture(texture)
-                .map(|input| input.texture)
-                .or_else(|| layers.is_none(texture).then_some(stand_in.d2).flatten())
-        }) else {
+    for (name, texture) in inputs(buffer) {
+        let Some(texture) = source_texture(*layers, stand_in, texture) else {
             continue;
         };
         if let Ok(info) = textures.get(texture) {
@@ -44,6 +37,29 @@ pub(super) fn texel_sizes(
         }
     }
     sizes
+}
+
+/// Each top-level member with an automatic texel size, and the texture property it reads.
+pub(super) fn inputs(buffer: &BufferLayout) -> impl Iterator<Item = (&str, &str)> {
+    buffer.members.iter().filter_map(|member| {
+        let name = member.name.resolve(&[]).ok()?;
+        Some((name, texture_name(name)?))
+    })
+}
+
+pub(super) fn texture_name(name: &str) -> Option<&str> {
+    name.strip_suffix("_TexelSize")
+}
+
+pub(super) fn source_texture(
+    layers: Layers<'_>,
+    stand_in: UndeclaredTextures,
+    name: &str,
+) -> Option<TextureId> {
+    layers
+        .texture(name)
+        .map(|input| input.texture)
+        .or_else(|| layers.is_none(name).then_some(stand_in.d2).flatten())
 }
 
 /// A side in texels as a float. Sides above 65535 saturate, which no render texture reaches.

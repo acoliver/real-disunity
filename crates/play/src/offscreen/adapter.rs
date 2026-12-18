@@ -165,10 +165,11 @@ impl OffscreenAdapter {
 
     #[cfg(test)]
     pub(super) fn mesh_metadata_counts(&self) -> (usize, usize, usize) {
+        let meshes = self.residency.meshes.values();
         (
-            self.residency.meshes.len(),
-            self.residency.bounds.len(),
-            self.residency.sub_meshes.len(),
+            meshes.clone().count(),
+            meshes.clone().filter(|held| held.bounds.is_some()).count(),
+            meshes.filter(|held| !held.sub_meshes.is_empty()).count(),
         )
     }
 

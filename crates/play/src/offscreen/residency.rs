@@ -18,32 +18,56 @@ pub(super) struct Stored {
     pub(super) last_named: u64,
 }
 
+/// A mesh the adapter has read, with what mapping a draw of it needs. One lookup answers whether it
+/// is usable, whether it is empty, the box of its vertices and the index count of each sub-mesh.
+pub(super) struct ResidentMesh {
+    pub(super) stored: Stored,
+    /// The box of the vertices. Only a usable mesh has one.
+    pub(super) bounds: Option<Bounds>,
+    /// The index count of each sub-mesh. Only a usable mesh has any.
+    pub(super) sub_meshes: Vec<u32>,
+}
+
 #[derive(Default)]
 pub(super) struct Residency {
-    pub(super) meshes: BTreeMap<u64, Stored>,
+    pub(super) meshes: BTreeMap<u64, ResidentMesh>,
     /// Empty and malformed generations have no draw data and expire on their first unnamed frame.
     unusable_meshes: BTreeSet<u64>,
-    pub(super) bounds: BTreeMap<u64, Bounds>,
-    pub(super) sub_meshes: BTreeMap<u64, Vec<u32>>,
     pub(super) textures: BTreeMap<u64, Stored>,
     pub(super) refused: BTreeMap<u64, StandInReason>,
 }
 
 impl Residency {
-    pub(super) fn store_mesh(&mut self, identity: u64, stored: Stored) {
-        if stored.usable {
+    /// Keeps a mesh the upload came to. The box and the sub-mesh counts of a mesh that is not
+    /// usable are dropped, so a mesh with no draw data never offers stale data.
+    pub(super) fn store_mesh(
+        &mut self,
+        identity: u64,
+        stored: Stored,
+        bounds: Option<Bounds>,
+        sub_meshes: Vec<u32>,
+    ) {
+        let resident = if stored.usable {
             self.unusable_meshes.remove(&identity);
+            ResidentMesh {
+                stored,
+                bounds,
+                sub_meshes,
+            }
         } else {
-            self.clear_mesh_draw_data(identity);
             self.unusable_meshes.insert(identity);
-        }
-        self.meshes.insert(identity, stored);
+            ResidentMesh {
+                stored,
+                bounds: None,
+                sub_meshes: Vec::new(),
+            }
+        };
+        self.meshes.insert(identity, resident);
     }
 
     pub(super) fn forget_mesh(&mut self, identity: u64) {
         self.meshes.remove(&identity);
         self.unusable_meshes.remove(&identity);
-        self.clear_mesh_draw_data(identity);
     }
 
     pub(super) fn expire_unnamed_meshes(
@@ -58,11 +82,6 @@ impl Residency {
             self.meshes.remove(&identity);
             retire_id(identity);
         }
-    }
-
-    fn clear_mesh_draw_data(&mut self, identity: u64) {
-        self.bounds.remove(&identity);
-        self.sub_meshes.remove(&identity);
     }
 }
 
@@ -100,24 +119,49 @@ impl<'a> FrameAssets<'a> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static MESH_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts one lookup in a resident mesh map, so tests can hold a draw to one lookup.
+fn counted() {
+    #[cfg(test)]
+    MESH_LOOKUPS.with(|count| count.set(count.get() + 1));
+}
+
+/// The resident mesh map lookups this thread made since the last call.
+#[cfg(test)]
+pub(super) fn take_mesh_lookups() -> usize {
+    MESH_LOOKUPS.with(|count| count.replace(0))
+}
+
 pub(super) enum MeshLookup<'a> {
     Supplied(&'a Available),
     Resident(&'a Residency),
 }
 
 impl<'a> MeshLookup<'a> {
+    fn resident(assets: &'a Residency, id: u64) -> Option<&'a ResidentMesh> {
+        counted();
+        assets.meshes.get(&id)
+    }
+
     pub(super) fn is_usable(&self, id: u64) -> bool {
         match self {
             Self::Supplied(available) => available.meshes.contains(&id),
-            Self::Resident(assets) => assets.meshes.get(&id).is_some_and(|held| held.usable),
+            Self::Resident(assets) => {
+                Self::resident(assets, id).is_some_and(|held| held.stored.usable)
+            }
         }
     }
 
     pub(super) fn bounds(&self, id: u64) -> Option<&'a Bounds> {
         match self {
             Self::Supplied(available) => available.bounds.get(&id),
-            Self::Resident(assets) if self.is_usable(id) => assets.bounds.get(&id),
-            Self::Resident(_) => None,
+            Self::Resident(assets) => Self::resident(assets, id)
+                .filter(|held| held.stored.usable)
+                .and_then(|held| held.bounds.as_ref()),
         }
     }
 
@@ -126,11 +170,15 @@ impl<'a> MeshLookup<'a> {
             Self::Supplied(available) => (
                 available.meshes.contains(&id),
                 available.empty_meshes.contains(&id),
-                &available.sub_meshes,
+                available.sub_meshes.get(&id).map_or(&[][..], Vec::as_slice),
             ),
             Self::Resident(assets) => {
-                let held = assets.meshes.get(&id).ok_or(Skip::MeshUnavailable)?;
-                (held.usable, held.empty, &assets.sub_meshes)
+                let held = Self::resident(assets, id).ok_or(Skip::MeshUnavailable)?;
+                (
+                    held.stored.usable,
+                    held.stored.empty,
+                    held.sub_meshes.as_slice(),
+                )
             }
         };
         if empty {
@@ -139,7 +187,7 @@ impl<'a> MeshLookup<'a> {
         if !usable {
             return Err(Skip::MeshUnavailable);
         }
-        Ok(counts.get(&id).map_or(&[], Vec::as_slice))
+        Ok(counts)
     }
 }
 

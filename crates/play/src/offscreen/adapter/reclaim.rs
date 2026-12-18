@@ -197,14 +197,14 @@ impl OffscreenAdapter {
     /// and that the snapshot does not name is forgotten: the engine gives it again when it is
     /// named, and nothing is lost by reading it again.
     pub(super) fn stamp(&mut self, meshes: &BTreeSet<u64>, textures: &BTreeSet<u64>) {
-        for (named, held) in [
-            (meshes, &mut self.residency.meshes),
-            (textures, &mut self.residency.textures),
-        ] {
-            for identity in named {
-                if let Some(stored) = held.get_mut(identity) {
-                    stored.last_named = self.epoch;
-                }
+        for identity in meshes {
+            if let Some(held) = self.residency.meshes.get_mut(identity) {
+                held.stored.last_named = self.epoch;
+            }
+        }
+        for identity in textures {
+            if let Some(stored) = self.residency.textures.get_mut(identity) {
+                stored.last_named = self.epoch;
             }
         }
         self.residency
@@ -340,9 +340,8 @@ impl OffscreenAdapter {
     }
 
     fn reclaim_candidates(&self, state: &OffscreenState) -> Vec<(u64, Holding)> {
-        let unnamed = |held: &std::collections::BTreeMap<u64, Stored>, texture: bool| {
-            held.iter()
-                .filter(|(_, stored)| stored.usable && stored.last_named < self.epoch)
+        let unnamed = |held: &mut dyn Iterator<Item = (&u64, &Stored)>, texture: bool| {
+            held.filter(|(_, stored)| stored.usable && stored.last_named < self.epoch)
                 .map(|(identity, stored)| {
                     let holding = if texture {
                         Holding::Texture(*identity)
@@ -353,8 +352,15 @@ impl OffscreenAdapter {
                 })
                 .collect::<Vec<_>>()
         };
-        let mut candidates = unnamed(&self.residency.textures, true);
-        candidates.extend(unnamed(&self.residency.meshes, false));
+        let mut candidates = unnamed(&mut self.residency.textures.iter(), true);
+        candidates.extend(unnamed(
+            &mut self
+                .residency
+                .meshes
+                .iter()
+                .map(|(identity, held)| (identity, &held.stored)),
+            false,
+        ));
         candidates.extend(
             state
                 .render_textures_held()

@@ -37,6 +37,7 @@ use crate::upload::upload_texture;
 use crate::upload::upload_type_grid;
 use worldrunner_render_gpu::resource::upload_buffer;
 
+mod admission;
 mod append;
 pub use append::PreparedAppend;
 pub use append::PreparedMeshReplacement;
@@ -181,6 +182,20 @@ pub enum DrawError {
         /// Smaller of the buffer and storage binding limits.
         limit: u64,
     },
+    /// The device refused to create a buffer or texture of a scene upload, almost always because
+    /// it is out of memory.
+    #[error("the device could not allocate {bytes} bytes for {label}: {reason}")]
+    DeviceAllocation {
+        /// What the allocation was for.
+        label: &'static str,
+        /// Bytes the allocation asked for.
+        bytes: u64,
+        /// What the driver reported.
+        reason: String,
+    },
+    /// The upload would not fit in the adapter's device-local memory beside what is resident.
+    #[error("the scene upload does not fit the adapter: {0}")]
+    DeviceMemory(#[from] worldrunner_render_gpu::census::DeviceMemoryExceeded),
     /// The scene's skin palettes need more entries than the shader indexes with 32 bits.
     #[error("skin palettes need {entries} entries, beyond the 32-bit palette index")]
     SkinPalette {
@@ -439,6 +454,7 @@ impl SceneGpu {
     ) -> Result<Self, DrawError> {
         let scene = &prepared.scene;
         prepared.validate_device(device, pipelines)?;
+        admission::admit(device, authority.census(), &prepared.resident_allocations())?;
         let contact_heights = contact::height_buffer(device, &prepared.contact)?;
         let (textures, views) = upload_textures(device, authority, &prepared.textures)?;
         let (placeholder, placeholder_view) = placeholder_with_view(device, authority);
@@ -456,7 +472,7 @@ impl SceneGpu {
         );
         let arena =
             MeshArena::new(mesh_arena::MAX_CHUNK_BYTES.min(device.limits().max_buffer_size));
-        let meshes = arena.upload(device, authority.census(), &prepared.meshes);
+        let meshes = arena.upload(device, authority.census(), &prepared.meshes)?;
         let palette = (!prepared.palette.is_empty()).then(|| {
             upload_buffer(
                 device,

@@ -48,6 +48,10 @@ pub(crate) struct ShadowRoster {
     /// contiguously instead of a tree of indices plus each slot.
     casters: Vec<Option<(u64, ShadowCaster)>>,
     roots: FxHashSet<ObjectHandle>,
+    /// Every caster owner and its ancestors. A changed object outside this set has no caster in
+    /// its subtree. Reparenting can add ancestors; [`Self::sync`] adds them, and the set may keep
+    /// objects that no longer lead to a caster.
+    ancestry: FxHashSet<ObjectHandle>,
     dirty: FxHashMap<usize, bool>,
     needs_index: bool,
     needs_output: bool,
@@ -120,6 +124,7 @@ impl ShadowRoster {
 
     fn index(&mut self, world: &World) {
         self.owners.clear();
+        self.ancestry.clear();
         self.meshes.clear();
         self.casters.clear();
         self.casters.resize(self.slots.len(), None);
@@ -127,6 +132,7 @@ impl ShadowRoster {
         for (index, slot) in self.slots.iter().enumerate() {
             if let Ok(component) = world.component(slot.source.renderer) {
                 self.owners.entry(component.object).or_default().push(index);
+                add_chain(&mut self.ancestry, world, component.object);
                 mark(&mut self.dirty, index, false);
             }
         }
@@ -139,7 +145,18 @@ impl ShadowRoster {
             self.index(world);
         }
         if !self.roots.is_empty() {
-            let roots: Vec<_> = self.roots.drain().collect();
+            let ancestry = &self.ancestry;
+            let roots: Vec<_> = self
+                .roots
+                .drain()
+                .filter(|root| ancestry.contains(root))
+                .collect();
+            // A changed root may have been reparented under objects not yet in the set.
+            for &root in &roots {
+                add_chain(&mut self.ancestry, world, root);
+            }
+            #[cfg(test)]
+            super::gather::ROOT_WALKS.with(|count| count.set(count.get() + roots.len()));
             for owner in world.descendants(&roots).into_iter().chain(roots) {
                 self.mark_owner(owner, true);
             }
@@ -187,6 +204,19 @@ fn unlink_mesh(meshes: &mut FxHashMap<u64, FxHashSet<usize>>, mesh: u64, index: 
         if entry.get().is_empty() {
             entry.remove();
         }
+    }
+}
+
+/// Adds `object` and its ancestors, stopping at the first one already present: the set holds
+/// every ancestor of each member.
+fn add_chain(ancestry: &mut FxHashSet<ObjectHandle>, world: &World, object: ObjectHandle) {
+    let mut node = world.parent(object).ok().flatten();
+    ancestry.insert(object);
+    while let Some(object) = node {
+        if !ancestry.insert(object) {
+            break;
+        }
+        node = world.parent(object).ok().flatten();
     }
 }
 

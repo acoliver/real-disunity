@@ -186,9 +186,12 @@ fn repeated_draws_share_their_pass_selectors_and_layers_with_the_update_before()
     assert_eq!(renderers, 4);
 }
 
+/// An edit of an update's draws, named by the test case it makes.
+type DrawsEdit = fn(&mut Vec<Draw>);
+
 #[test]
 fn a_draw_that_changed_maps_as_an_uncached_adapt_does() {
-    let edits: [(&str, fn(&mut Vec<Draw>)); 4] = [
+    let edits: [(&str, DrawsEdit); 4] = [
         ("moved", |draws| draws[1].column = 9.0),
         ("block value", |draws| draws[2].block = Some(block(3.0))),
         ("pass", |draws| draws[0].pass = 0),

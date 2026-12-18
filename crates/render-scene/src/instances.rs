@@ -118,6 +118,13 @@ pub(crate) struct LayoutStamp {
     meshes: usize,
 }
 
+impl LayoutStamp {
+    /// Whether the tables and meshes are those of `other`, whatever the placements.
+    pub(crate) fn same_tables(self, other: Self) -> bool {
+        (self.tables, self.meshes) == (other.tables, other.meshes)
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Instances {
     scene: u64,

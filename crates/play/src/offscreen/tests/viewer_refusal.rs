@@ -111,6 +111,68 @@ fn viewer_second_list_refusal_keeps_next_pair_equal_to_cold() {
     assert!(control.report().errors.is_empty());
 }
 
+fn cancel_keyword(fixture: &mut Pair) {
+    for enabled in [true, false] {
+        fixture
+            .world
+            .record_offscreen(OffscreenWork::SetGlobalKeyword {
+                name: "VIEWER_REPLAY_UNUSED".into(),
+                enabled,
+            })
+            .unwrap();
+    }
+}
+
+#[test]
+fn viewer_replays_pair_after_redundant_global_keyword_writes() {
+    let warm = noop_player();
+    let (mut fixture, baseline) = seed_pair(&warm, second_offset(&warm));
+    let before = stats(&warm);
+
+    cancel_keyword(&mut fixture);
+    let shifted = offer(&warm, &mut fixture);
+    let after = stats(&warm);
+    assert_lists(before, after, (0, 2));
+    assert_eq!(inspect(&warm, shifted), baseline);
+
+    let unchanged = offer(&warm, &mut fixture);
+    assert_lists(after, stats(&warm), (0, 2));
+    assert_eq!(inspect(&warm, unchanged), baseline);
+}
+
+#[test]
+fn viewer_replays_unchanged_first_list_after_cancelled_keyword_and_second_edit() {
+    let warm = noop_player();
+    let offset = second_offset(&warm);
+    let (mut fixture, baseline) = seed_pair(&warm, offset);
+    let before = stats(&warm);
+
+    cancel_keyword(&mut fixture);
+    fixture.set_second(NEXT[1]);
+    let recovered = inspect(&warm, offer(&warm, &mut fixture));
+    let after = stats(&warm);
+    assert_lists(before, after, (1, 1));
+    assert_eq!(
+        recovered.color, baseline.color,
+        "the target allocation is preserved"
+    );
+    assert_pair(&recovered.commands, NEXT, offset);
+
+    let cold = noop_player();
+    cold.test_offscreen()
+        .set_constants_total_limit(offset + BLOCK);
+    let expected = inspect(&cold, offer(&cold, &mut Pair::new(NEXT)));
+    assert_eq!(recovered.commands, expected.commands);
+    assert_pair(&expected.commands, NEXT, offset);
+    assert_lists(RuntimeStats::default(), stats(&cold), (2, 0));
+
+    let unchanged = inspect(&warm, offer(&warm, &mut fixture));
+    assert_eq!(unchanged, recovered);
+    assert_lists(after, stats(&warm), (0, 2));
+    assert!(warm.report().errors.is_empty());
+    assert!(cold.report().errors.is_empty());
+}
+
 fn refuse_second_list(player: &PlayerGpu, fixture: &mut Pair, second_offset: u64) -> RuntimeStats {
     let before = stats(player);
     // The exact `needed` includes alignment after list one's block. List two fits on

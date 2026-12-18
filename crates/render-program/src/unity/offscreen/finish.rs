@@ -1,7 +1,7 @@
 //! Turning planned steps into typed operations once the constants buffers exist: creating the
 //! bind groups and the checked draws.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use worldrunner_render_post::contracts::{
     AccessMode, AllocationKey, BufferBinding, BufferBindingKind, BufferUse, BufferUseKind,
@@ -38,7 +38,7 @@ pub(super) struct Finish<'a> {
     pub(super) metrics: Option<&'a BuildMetrics>,
     pub(super) runtime: &'a mut ProgramRuntime,
     pub(super) tracker: &'a mut Tracker,
-    pub(super) pipelines: &'a mut HashMap<PipelineCacheKey, CachedPipeline>,
+    pub(super) pipelines: &'a mut FxHashMap<PipelineCacheKey, CachedPipeline>,
     pub(super) fingerprints: &'a mut PipelineFingerprints,
     pub(super) cache: &'a mut FinishCache,
     /// The constants buffers in the registry, one for each chunk of the frame's constants.

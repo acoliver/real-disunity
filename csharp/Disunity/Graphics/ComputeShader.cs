@@ -70,7 +70,8 @@ public sealed class ComputeShader : Object
     }
 
     /// <summary>The thread group size of a kernel: the size the plan states, or the one the host executor stated. A size nobody
-    /// stated is asked of the host by flushing, and still unknown after that it throws <see cref="NotSupportedException"/>.</summary>
+    /// stated is asked of the host by flushing; a host states sizes while it runs pending dispatches, and with nothing pending
+    /// it is not called. Still unknown after that, it throws <see cref="NotSupportedException"/>.</summary>
     public void GetKernelThreadGroupSizes(int kernelIndex, out uint x, out uint y, out uint z)
     {
         Kernel(kernelIndex, nameof(GetKernelThreadGroupSizes));

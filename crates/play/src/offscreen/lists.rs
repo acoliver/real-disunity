@@ -31,7 +31,6 @@ use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use glam::Vec3;
-use worldrunner_render_program::ids::RendererId;
 use worldrunner_render_program::unity::offscreen::frame::DrawList;
 use worldrunner_render_program::unity::offscreen::frame::Instances;
 use worldrunner_render_program::unity::offscreen::frame::ListDraw;
@@ -195,7 +194,7 @@ impl<'a> Mapper<'a> {
         let mut cache = std::mem::take(&mut self.renderer_cache);
         let mapped = self.reused_renderer(
             cache.get_mut(index),
-            RendererId(index as u64),
+            self.renderer_id(index),
             &snapshot.renderers[index],
         );
         self.renderer_cache = cache;
@@ -374,7 +373,7 @@ impl<'a> Mapper<'a> {
         if !self.usable_renderer(index) {
             return;
         }
-        let slots = self.frame.renderers[&RendererId(index as u64)]
+        let slots = self.frame.renderers[&self.renderer_id(index)]
             .materials
             .len();
         for (slot, material) in view.materials.iter().enumerate().take(slots) {
@@ -452,7 +451,7 @@ impl<'a> Mapper<'a> {
     /// that draws a caster. The slots that have none are counted by the reason.
     fn caster_candidates(&mut self, index: usize, candidates: &mut Vec<Candidate>) {
         let view = &self.snapshot.renderers[index];
-        let slots = self.frame.renderers[&RendererId(index as u64)]
+        let slots = self.frame.renderers[&self.renderer_id(index)]
             .materials
             .len();
         for (slot, material) in view.materials.iter().enumerate().take(slots) {
@@ -523,7 +522,7 @@ impl<'a> Mapper<'a> {
             };
             let lit = item_lit(main, renderer.layer, rendering_mask);
             draws.push(ListDraw {
-                renderer: RendererId(candidate.renderer as u64),
+                renderer: self.renderer_id(candidate.renderer),
                 slot: candidate.slot,
                 material: replacement,
                 pass: Arc::clone(selector),

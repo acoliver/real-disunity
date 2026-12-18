@@ -131,16 +131,24 @@ fn storage(frame: &OffscreenFrame) -> Storage {
     }
 }
 
+/// The frame's Debug text with each renderer id of its table renamed to its rank among them. A
+/// reused adapter keeps a renderer's id while the table around it changes, so the same renderers
+/// carry other numbers than a cold adapter gives them; their order and everything else is compared.
+fn canonical(frame: &OffscreenFrame) -> String {
+    let mut text = format!("{frame:?}");
+    for (rank, id) in frame.renderers.keys().enumerate() {
+        text = text.replace(&format!("{id:?}"), &format!("RendererId(#{rank})"));
+    }
+    text
+}
+
 fn compare(rig: &mut Rig, input: &GraphicsSnapshot, drawn: RenderTextureId) -> (Adapted, Vec<u8>) {
     let mut cold = Rig::new();
     let mut expected = adapt(&mut cold, input);
     let mut found = adapt(rig, input);
     // The frame and its nested records derive Debug over all fields. This fixture uses finite
     // floats, so its full structural representation also distinguishes different float bits.
-    assert_eq!(
-        format!("{:#?}", found.frame),
-        format!("{:#?}", expected.frame)
-    );
+    assert_eq!(canonical(&found.frame), canonical(&expected.frame));
     assert_eq!(found.placements, expected.placements);
     assert_eq!(found.authored_producer, expected.authored_producer);
     assert_eq!(found.ui_error, expected.ui_error);

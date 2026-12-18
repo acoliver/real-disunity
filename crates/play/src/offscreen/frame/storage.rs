@@ -14,6 +14,7 @@ use worldrunner_world_simulation::graphics::GraphicsSnapshot;
 
 use super::globals::GlobalCache;
 use super::kept::Kept;
+use super::renderer_ids::RendererIds;
 use super::reuse::Cached;
 use super::{Available, Placed};
 
@@ -39,6 +40,7 @@ pub(in crate::offscreen) struct FrameStorage {
     /// What the script mesh draws of the last update made, which the next shares.
     pub(in crate::offscreen) mesh_draws: crate::offscreen::mesh_draw_memory::MeshDrawMemory,
     pub(in crate::offscreen) renderers_written: FxHashSet<RendererId>,
+    pub(in crate::offscreen) renderer_ids: RendererIds,
     pub(super) slots: Vec<Vec<MaterialId>>,
     pub(in crate::offscreen) draws: Vec<Vec<ListDraw>>,
     /// The buffer the lists collect their candidates in, empty between lists.

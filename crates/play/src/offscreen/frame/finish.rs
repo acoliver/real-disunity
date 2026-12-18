@@ -59,7 +59,7 @@ impl<'a> Mapper<'a> {
                 continue;
             }
             if let Err(skip) =
-                self.reused_renderer(cache.get_mut(index), RendererId(index as u64), view)
+                self.reused_renderer(cache.get_mut(index), self.renderer_id(index), view)
             {
                 *self.report.renderers_skipped.entry(skip).or_default() += 1;
             }
@@ -200,6 +200,11 @@ impl<'a> Mapper<'a> {
             }
         }
         drawn == known.len()
+    }
+
+    /// The frame id of renderer `index` of the snapshot's table.
+    pub(in crate::offscreen) fn renderer_id(&self, index: usize) -> RendererId {
+        self.storage.renderer_ids.of(index)
     }
 
     pub(in crate::offscreen) fn insert_renderer(&mut self, id: RendererId, renderer: Renderer) {

@@ -51,6 +51,7 @@ mod reuse;
 #[cfg(test)]
 mod slot_reuse_tests;
 pub(super) use finish::texture_spec;
+mod renderer_ids;
 mod skip;
 mod storage;
 pub(super) use storage::FrameStorage;
@@ -350,6 +351,7 @@ impl<'a> Mapper<'a> {
         } = assets;
         let mut textures = Textures::with_render(render_textures, textures);
         let (mut frame, placements) = storage.begin(snapshot, available);
+        storage.renderer_ids.begin(&snapshot.renderers);
         let (reflection, rebuilt) = storage.globals.resolve(snapshot, settings, &mut textures);
         #[cfg(not(test))]
         let _ = rebuilt;

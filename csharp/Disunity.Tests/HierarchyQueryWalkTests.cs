@@ -10,7 +10,7 @@ internal static class HierarchyQueryWalkTests
     private sealed class FineProbe : Probe { }
     private sealed class Absent : MonoBehaviour { }
 
-    [ManagedTest("hierarchy-query-walks", Library = LibraryUse.Before, InFullRun = true, Order = 284)]
+    [ManagedTest("hierarchy-query-walks", Library = LibraryUse.Before, InFullRun = true, Order = 200)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

@@ -215,6 +215,7 @@
     {"entry":"GraphicsTargetTests.Run","arguments":""},
     {"entry":"Texture3DTests.Run","arguments":""},
     {"entry":"FontEventTests.Run","arguments":""},
+    {"entry":"HierarchyQueryWalkTests.Run","arguments":""},
     {"entry":"TextGeneratorTests.Run","arguments":""},
     {"entry":"TextLayoutTests.Run","arguments":""},
     {"entry":"TextRichTests.Run","arguments":""},

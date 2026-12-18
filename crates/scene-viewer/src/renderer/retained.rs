@@ -10,7 +10,7 @@ use worldrunner_render_scene::{
     draw::{InstanceHandle, SceneGpu},
 };
 #[cfg(test)]
-mod test_hooks;
+pub(super) mod test_hooks;
 
 pub(super) fn finish_admitted_frame(
     renderer: &mut Renderer,
@@ -452,6 +452,8 @@ impl Renderer {
         host: &mut RetainedHost,
         dispatch: HostDispatch<'_>,
     ) -> Result<Option<FrameOutput>, ViewerError> {
+        #[cfg(test)]
+        self.test_hooks.run();
         let _render = crate::cpu_profile::CpuProfile::span("viewer_render");
         {
             let _poll = crate::cpu_profile::CpuProfile::span("viewer_poll");

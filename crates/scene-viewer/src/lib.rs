@@ -34,6 +34,7 @@ pub use presentation_budget::{PresentationBudget, PresentationBudgetPolicy};
 mod window_size;
 pub use presentation::planning::{PresentationCapture, PresentationPlanning, plan_presentation};
 pub use window_size::{DisplayInfo, WindowMode, WindowSizeUnit};
+mod render_thread;
 mod renderer;
 mod retained;
 mod start;

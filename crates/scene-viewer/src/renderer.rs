@@ -84,6 +84,8 @@ pub(super) struct Renderer {
     first_drawable_capture: Option<readback::Capture>,
     first_drawable_pending: Option<readback::FirstDrawable>,
     light_capture: light_diagnostics::LightCaptures,
+    #[cfg(test)]
+    pub(crate) test_hooks: retained::test_hooks::RenderHooks,
 }
 
 enum Resident {

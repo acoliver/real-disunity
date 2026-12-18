@@ -11,6 +11,7 @@ mod ordinary_capture;
 mod overlay;
 pub(crate) mod pages;
 mod paired_payload;
+mod render_thread;
 pub(crate) use paired_payload::opaque_overlay;
 mod picking;
 mod shadow_policy;

@@ -282,6 +282,18 @@ impl WindowlessRetained<'_> {
             drain
         })
     }
+    /// Holds the render work of every frame at `gate`.
+    #[cfg(test)]
+    pub(crate) fn hold_render_work(&mut self, gate: crate::render_thread::gate::Gate) {
+        self.renderer.test_hooks.gate = Some(gate);
+    }
+
+    /// Makes the render work of the next frame panic.
+    #[cfg(test)]
+    pub(crate) fn panic_in_render_work(&mut self) {
+        self.renderer.test_hooks.panic_once = true;
+    }
+
     fn ensure_open(&self) -> Result<(), ViewerError> {
         if self.closed {
             return Err(ViewerError::Driver("windowless host is closed".into()));

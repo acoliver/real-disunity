@@ -133,6 +133,8 @@ impl PlacementRows {
                 .get_or_insert_with(|| meshes[key.1].slot_fade_reach(&instances.fades));
             let live = bounds.tree().len();
             self.live += live;
+            #[cfg(test)]
+            ROW_WORK.with(|work| work.set([work.get()[0] + placements.len(), work.get()[1]]));
             let flags_at = self.flags.len();
             self.flags
                 .extend(placements.iter().map(Option::as_ref).map(flags));
@@ -152,6 +154,13 @@ impl PlacementRows {
         }
         self.at = Some(stamp);
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Slots whose flags `PlacementRows::refresh` has derived on this thread, and chunks
+    /// `select_chunk` has selected on it.
+    pub(super) static ROW_WORK: std::cell::Cell<[usize; 2]> = const { std::cell::Cell::new([0; 2]) };
 }
 
 #[cfg(not(test))]
@@ -228,6 +237,8 @@ impl Selection {
         view: ViewTests<'_>,
         batches: Range<usize>,
     ) -> Selection {
+        #[cfg(test)]
+        ROW_WORK.with(|work| work.set([work.get()[0], work.get()[1] + 1]));
         let mut chosen = Selection::default();
         chosen.stats.drawn_per_lod = vec![0; self.stats.drawn_per_lod.len()];
         let mut admitted = Admitted::default();

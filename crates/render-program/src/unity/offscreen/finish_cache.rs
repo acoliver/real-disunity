@@ -12,31 +12,34 @@ use worldrunner_render_post::contracts::{
 use crate::packet::PipelineRequest;
 use crate::pipeline_key::Key;
 
+use super::build_metrics::BuildKind;
 use super::tracker::Tracker;
 
 #[derive(Default)]
 pub(super) struct FinishCache {
     lease: Option<FrameLease>,
-    imports: ResourceImportKeys,
+    /// The identities the last build of each kind imported. A retained list names the identities
+    /// of its own kind's build, so a build of the other kind must not replace them.
+    imports: [ResourceImportKeys; 2],
     pub(super) groups: Recent<GroupKey, CheckedBindings>,
     pub(super) draws: Recent<DrawKey, CheckedDraw>,
 }
 
 impl FinishCache {
-    pub(super) fn begin(&mut self, lease: &FrameLease) -> ResourceImportKeys {
+    pub(super) fn begin(&mut self, lease: &FrameLease, kind: BuildKind) -> ResourceImportKeys {
         if !self.lease.as_ref().is_some_and(|old| old.same_owner(lease)) {
             *self = Self {
                 lease: Some(lease.clone()),
                 ..Self::default()
             };
         }
-        std::mem::take(&mut self.imports)
+        std::mem::take(&mut self.imports[kind.slot()])
     }
 
-    pub(super) fn end(&mut self, imports: ResourceImportKeys) {
+    pub(super) fn end(&mut self, kind: BuildKind, imports: ResourceImportKeys) {
         self.groups.sweep();
         self.draws.sweep();
-        self.imports = imports;
+        self.imports[kind.slot()] = imports;
     }
 }
 

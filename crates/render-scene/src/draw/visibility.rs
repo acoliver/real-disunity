@@ -468,6 +468,9 @@ mod group_tests;
 mod pin_tests;
 
 #[cfg(test)]
+mod edit_cost_tests;
+
+#[cfg(test)]
 mod bend_tests;
 
 impl MeshSelection {

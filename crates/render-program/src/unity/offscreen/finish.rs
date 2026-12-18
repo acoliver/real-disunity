@@ -107,6 +107,9 @@ impl Finish<'_> {
             {
                 reads.add(usage);
             }
+            if let Some(view) = &draw.indirect {
+                reads.add(&BufferUse::read(view.clone(), BufferUseKind::Indirect));
+            }
         }
         let mut operation = TypedOperation::new(
             id,
@@ -287,7 +290,9 @@ impl Finish<'_> {
         let key = DrawKey {
             pipeline: fingerprint.key,
             groups: std::mem::take(group_handles),
-            geometry: draw.geometry.with_instances(draw.instances.clone()),
+            geometry: draw
+                .geometry
+                .with_indirect(draw.instances.clone(), draw.indirect.clone()),
         };
         let checked = if let Some(checked) = self.cache.draws.get(&key) {
             *group_handles = key.groups;

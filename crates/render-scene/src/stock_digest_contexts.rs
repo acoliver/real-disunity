@@ -4,7 +4,7 @@
 //! written against this HEAD). Every text below is produced by calling the same pure WGSL-text
 //! function the renderer calls, in the same order; no text is copied or reimplemented here.
 //! Device-gated decisions (the reflection-velocity colour budget and the relief-card admission)
-//! are decided from plain values through the `*_for_digest` wrappers, never from a `Device`.
+//! are decided from plain values by the renderer's own predicates, never from a `Device`.
 //! Celestial contexts are out of scope.
 
 use worldrunner_render_plan::{SceneBlendKind, SceneSsaoReceiver};
@@ -92,19 +92,16 @@ pub(crate) fn text_inputs(
     receiver: SceneSsaoReceiver,
     frame: Frame,
 ) -> TextInputs {
-    let admitted = crate::scene_metadata::receiver::card_reject_admitted_for_digest(
+    let admitted = crate::scene_metadata::receiver::card_reject(
         &device.limits,
         device.backend,
-        crate::scene_metadata::receiver::metadata_colors_for_digest(metadata_output(construction)),
+        crate::scene_metadata::receiver::metadata_colors(metadata_output(construction)),
     );
     TextInputs {
         construction,
         reflection_velocity: construction.taa_velocity && reflection_gate(&device.limits),
         card_reject: construction.receivers
-            && crate::scene_metadata::receiver::selects_card_reject_for_digest(
-                admitted,
-                frame.depth,
-            ),
+            && crate::scene_metadata::receiver::selects_card_reject(admitted, frame.depth),
         // A draw selects its AO receiver from the scene's SSAO effect and falls back to
         // `Nearest` without one (`draw.rs:640-648`), so the gather sibling exists only with SSAO.
         receiver: if construction.ssao {
@@ -363,12 +360,12 @@ pub(crate) const PRODUCER_NORMAL_BIAS: f32 = 0.02;
 /// transmission and a non-zero bias (`receiver.rs:198-202`), so transmission follows the layout.
 fn producer_context(output: MetadataOutput, layout: ReceiverLayout) -> TodayContext {
     let transmission = layout == ReceiverLayout::Opposing;
-    let capture = crate::scene_metadata::receiver::capture_select_for_digest(
+    let capture = crate::scene_metadata::receiver::ReceiverCapture::select(
         layout,
         PRODUCER_NORMAL_BIAS,
         transmission,
     );
-    let stored = crate::scene_metadata::receiver::producer_sources_for_digest(
+    let stored = crate::scene_metadata::receiver::producer_sources(
         output,
         layout,
         PRODUCER_NORMAL_BIAS,
@@ -505,9 +502,7 @@ pub(crate) fn buildable(
         && crate::scene_metadata::receiver::validate_for_digest(
             &device.limits,
             frame.receiver_layout,
-            crate::scene_metadata::receiver::metadata_colors_for_digest(metadata_output(
-                construction,
-            )),
+            crate::scene_metadata::receiver::metadata_colors(metadata_output(construction)),
         )
         .is_err()
     {
@@ -590,4 +585,239 @@ fn depth_modes() -> [DepthMode; 4] {
         DepthMode::Prepass,
         DepthMode::Reuse,
     ]
+}
+
+/// The R-1 inputs of one configuration row: the whole configuration and the frame. Receivers
+/// rows fit depth when neither SSAO nor reflections give them metadata, as `metadata_resident`
+/// models them, and prepare a payload at the shipped bias with transmission exactly when the
+/// row's layout is `Opposing`.
+pub(crate) fn object_inputs(
+    construction: Construction,
+    device: &DeviceRow,
+    frame: Frame,
+) -> (
+    crate::object::contexts::enumeration::ObjectContextConfig,
+    crate::object::contexts::enumeration::ObjectFrameInputs,
+) {
+    use crate::object::contexts::enumeration::{
+        ObjectContextConfig, ObjectEffects, ObjectFrameInputs, PayloadFrame, ReflectionForward,
+    };
+    let config = ObjectContextConfig {
+        effects: ObjectEffects {
+            taa_velocity: construction.taa_velocity,
+            ssao: construction.ssao,
+            reflections: construction.reflections.then(|| ReflectionForward {
+                application_ao: worldrunner_render_plan::SceneSsr::default().depth_relative_ao,
+            }),
+            receivers: construction.receivers,
+            depth_fitting: construction.receivers
+                && !construction.ssao
+                && !construction.reflections,
+        },
+        limits: device.limits.clone(),
+        backend: device.backend,
+    };
+    let inputs = ObjectFrameInputs {
+        depth: frame.depth,
+        payload: construction.receivers.then_some(PayloadFrame {
+            bias_bits: PRODUCER_NORMAL_BIAS.to_bits(),
+            transmission: frame.receiver_layout == ReceiverLayout::Opposing,
+        }),
+    };
+    (config, inputs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        Construction, Frame, PRODUCER_NORMAL_BIAS, TextInputs, buildable, composed,
+        configuration_set, contexts_of, metadata_output, metadata_resident, object_inputs,
+        text_inputs, two_decal_shapes,
+    };
+    use crate::compositor::terms::CaptureTerm;
+    use crate::object::contexts::enumeration::{ObjectContextConfig, ObjectFrameInputs};
+    use crate::object::contexts::{ForwardOrigin, ProducerInputs, ReceiverSibling, TermInputs};
+    use crate::scene_metadata::receiver::{ReceiverCapture, ReceiverLayout};
+
+    const TERMS: [CaptureTerm; 6] = [
+        CaptureTerm::Albedo,
+        CaptureTerm::SunVisibility,
+        CaptureTerm::DirectDiffuse,
+        CaptureTerm::AmbientDiffuse,
+        CaptureTerm::EnvironmentSpecular,
+        CaptureTerm::SunSpecular,
+    ];
+
+    /// Every derivation agrees, field by field, with the inputs the hand enumeration builds the
+    /// same row's texts from.
+    #[test]
+    fn derivations_agree_with_the_hand_text_inputs() {
+        let mut compared = 0;
+        for (construction, device, receiver, frame) in configuration_set() {
+            if buildable(construction, &device, frame).is_err() {
+                continue;
+            }
+            let hand = text_inputs(construction, &device, receiver, frame);
+            let (config, inputs) = object_inputs(construction, &device, frame);
+            let row = format!("{construction:?} {:?} {frame:?}", device.backend);
+            forward_origins_agree(&config, construction, &hand, &row);
+            payload_contexts_agree(&config, &inputs, construction, frame, &hand, &row);
+            for term in TERMS {
+                let TermInputs {
+                    term: built,
+                    shadowed,
+                    screen,
+                    gather,
+                } = config.term(term);
+                assert_eq!(built, term, "{row}");
+                assert_eq!(shadowed, construction.receivers, "{row}");
+                let expected = metadata_resident(construction).then_some(construction.reflections);
+                assert_eq!(screen, expected, "{row}");
+                assert_eq!(gather, None, "{row}");
+            }
+            compared += 1;
+        }
+        assert_eq!(
+            compared, 3_072,
+            "every row of the configuration set is buildable"
+        );
+    }
+
+    fn forward_origins_agree(
+        config: &ObjectContextConfig,
+        construction: Construction,
+        hand: &TextInputs,
+        row: &str,
+    ) {
+        let ForwardOrigin::Plain { taa_velocity, ssao } = config.plain() else {
+            panic!("the plain constructor builds a plain forward: {row}");
+        };
+        assert_eq!(
+            (taa_velocity, ssao),
+            (construction.taa_velocity, construction.ssao),
+            "{row}"
+        );
+        match config.reflection() {
+            None => assert!(!construction.reflections, "{row}"),
+            Some(ForwardOrigin::Reflection {
+                velocity,
+                application_ao,
+            }) => {
+                assert!(construction.reflections, "{row}");
+                assert_eq!(velocity, hand.reflection_velocity, "{row}");
+                let stock = worldrunner_render_plan::SceneSsr::default().depth_relative_ao;
+                assert_eq!(application_ao, stock, "{row}");
+            }
+            Some(other) => panic!("the reflection forward is {other:?}: {row}"),
+        }
+        match config.shadowed() {
+            None => assert!(!construction.receivers, "{row}"),
+            Some(ForwardOrigin::Shadowed {
+                ssao,
+                reflection,
+                velocity,
+            }) => {
+                assert!(construction.receivers, "{row}");
+                assert_eq!(ssao, construction.ssao, "{row}");
+                assert_eq!(reflection, construction.reflections, "{row}");
+                let expected = if construction.reflections {
+                    hand.reflection_velocity
+                } else {
+                    construction.taa_velocity
+                };
+                assert_eq!(velocity, expected, "{row}");
+            }
+            Some(other) => panic!("the shadowed forward is {other:?}: {row}"),
+        }
+    }
+
+    fn payload_contexts_agree(
+        config: &ObjectContextConfig,
+        inputs: &ObjectFrameInputs,
+        construction: Construction,
+        frame: Frame,
+        hand: &TextInputs,
+        row: &str,
+    ) {
+        let sibling = config.receiver_sibling(inputs);
+        assert_eq!(sibling.is_some(), construction.receivers, "{row}");
+        assert_eq!(
+            sibling.is_some_and(|s| s.card_reject),
+            hand.card_reject,
+            "{row}"
+        );
+        if let Some(ReceiverSibling {
+            layout,
+            card_reject: _,
+        }) = sibling
+        {
+            assert_eq!(layout, frame.receiver_layout, "{row}");
+        }
+        let producer = config.producer(inputs);
+        assert_eq!(producer.is_some(), construction.receivers, "{row}");
+        if let Some(ProducerInputs {
+            output,
+            layout,
+            bias_bits,
+            capture,
+        }) = producer
+        {
+            assert_eq!(output, metadata_output(construction), "{row}");
+            assert_eq!(layout, frame.receiver_layout, "{row}");
+            assert_eq!(bias_bits, PRODUCER_NORMAL_BIAS.to_bits(), "{row}");
+            let transmission = layout == ReceiverLayout::Opposing;
+            let expected = ReceiverCapture::select(layout, PRODUCER_NORMAL_BIAS, transmission);
+            assert_eq!(capture, expected, "{row}");
+        }
+    }
+
+    /// The composer gives every stored context of the set the text `composed` gives it, for
+    /// static geometry and, where the context does not write object motion, skinned geometry.
+    #[test]
+    fn the_composer_matches_the_vertex_composition() {
+        use crate::object::compose::{ContextText, compose_object_source};
+        use crate::object::layout::GeometryLayout;
+        // Composition reads the limits only through the decal shapes, so one device per shape
+        // class and one build per distinct text-input key cover every stored text of the set.
+        let mut devices = std::collections::BTreeMap::new();
+        let mut keys = std::collections::BTreeSet::new();
+        let mut stored = std::collections::BTreeMap::new();
+        for (construction, device, receiver, frame) in configuration_set() {
+            if buildable(construction, &device, frame).is_err() {
+                continue;
+            }
+            devices
+                .entry(two_decal_shapes(&device.limits))
+                .or_insert_with(|| device.limits.clone());
+            let inputs = text_inputs(construction, &device, receiver, frame);
+            if !keys.insert(inputs.key()) {
+                continue;
+            }
+            for context in contexts_of(inputs).into_iter().flatten() {
+                stored
+                    .entry(context.stored)
+                    .or_insert((context.name, context.previous_transforms));
+            }
+        }
+        assert_eq!(devices.len(), 2, "the set varies the decal shapes");
+        let mut distinct = std::collections::BTreeSet::new();
+        for limits in devices.values() {
+            for (source, (name, previous_transforms)) in &stored {
+                let text = ContextText { source };
+                let static_text = compose_object_source(text, limits, GeometryLayout::Static);
+                assert_eq!(static_text, composed(source, limits, false), "{name}");
+                distinct.insert(static_text);
+                if !previous_transforms {
+                    let skinned_text = compose_object_source(text, limits, GeometryLayout::Skinned);
+                    assert_eq!(skinned_text, composed(source, limits, true), "{name}");
+                    distinct.insert(skinned_text);
+                }
+            }
+        }
+        assert_eq!(
+            distinct.len(),
+            732,
+            "every distinct composed source of the digest"
+        );
+    }
 }

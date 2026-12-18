@@ -1,5 +1,6 @@
 //! Lossless primitive receiver displacements, produced once at pixel centres.
 mod admission;
+pub(crate) use admission::{card_reject, metadata_colors, selects_card_reject};
 #[cfg(test)]
 mod arithmetic_reference;
 #[cfg(test)]
@@ -41,6 +42,16 @@ pub(crate) enum ReceiverLayout {
     Opposing,
 }
 impl ReceiverLayout {
+    /// The layout a frame's receivers need: opposing sides when a non-zero normal bias meets
+    /// transmissive content, the front side otherwise.
+    pub(crate) fn select(bias: f32, transmission: bool) -> Self {
+        if bias != 0.0 && transmission {
+            Self::Opposing
+        } else {
+            Self::Front
+        }
+    }
+
     pub(crate) const fn sides(self) -> u32 {
         match self {
             Self::Front => 1,
@@ -102,7 +113,7 @@ pub(crate) enum ReceiverCapture {
     MainArithmetic,
 }
 impl ReceiverCapture {
-    fn select(layout: ReceiverLayout, bias: f32, transmission: bool) -> Self {
+    pub(crate) fn select(layout: ReceiverLayout, bias: f32, transmission: bool) -> Self {
         if bias == 0.0 && layout == ReceiverLayout::Front && !transmission {
             Self::Position
         } else {
@@ -131,52 +142,6 @@ pub(crate) fn card_reject_source(source: &str, layout: ReceiverLayout) -> String
     reject::card_reject_source(source, layout)
 }
 
-/// The producer sources for the stock digest contexts, built from plain values.
-#[cfg(test)]
-pub(crate) fn producer_sources_for_digest(
-    output: super::MetadataOutput,
-    layout: ReceiverLayout,
-    bias: f32,
-    capture: ReceiverCapture,
-) -> ForwardSourceSet {
-    producer_sources(output, layout, bias, capture)
-}
-
-/// The producer capture selection, for the stock digest contexts.
-#[cfg(test)]
-pub(crate) fn capture_select_for_digest(
-    layout: ReceiverLayout,
-    bias: f32,
-    transmission: bool,
-) -> ReceiverCapture {
-    ReceiverCapture::select(layout, bias, transmission)
-}
-
-/// The relief-card admission of the device and metadata colours, for the stock digest.
-#[cfg(test)]
-pub(crate) fn card_reject_admitted_for_digest(
-    limits: &wgpu::Limits,
-    backend: wgpu::Backend,
-    metadata_colors: u32,
-) -> bool {
-    admission::card_reject_admitted_for_digest(limits, backend, metadata_colors)
-}
-
-/// The metadata colours of the output, for the stock digest.
-#[cfg(test)]
-pub(crate) fn metadata_colors_for_digest(output: super::MetadataOutput) -> u32 {
-    admission::metadata_colors_for_digest(output)
-}
-
-/// The relief-card selection of the frame, for the stock digest.
-#[cfg(test)]
-pub(crate) fn selects_card_reject_for_digest(
-    admitted: bool,
-    depth: crate::renderer::depth::DepthMode,
-) -> bool {
-    admission::selects_card_reject(admitted, depth)
-}
-
 /// The receiver admission of the device and layout, for the stock digest.
 #[cfg(test)]
 pub(crate) fn validate_for_digest(
@@ -200,11 +165,7 @@ impl crate::compositor::FrameRenderer {
                 screen.receiver = None;
                 return Ok(());
             }
-            let layout = if bias != 0.0 && gpu.has_transmission() {
-                ReceiverLayout::Opposing
-            } else {
-                ReceiverLayout::Front
-            };
+            let layout = ReceiverLayout::select(bias, gpu.has_transmission());
             if !self.receiver_gradients.admits(layout) {
                 return Err(worldrunner_render_post::FrameError::UnsupportedEffect(
                     "receiver displacements exceed configured reservation",

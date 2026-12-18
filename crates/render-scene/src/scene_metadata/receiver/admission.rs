@@ -24,7 +24,7 @@ pub(super) fn validate(
 
 /// Whether object relief cards may sample the Opaque depth they are tested against. The
 /// receiver stays admitted when this is false; the cards then keep the plain consumer.
-pub(super) fn card_reject(
+pub(crate) fn card_reject(
     limits: &wgpu::Limits,
     backend: wgpu::Backend,
     metadata_colors: u32,
@@ -38,12 +38,12 @@ pub(super) fn card_reject(
 /// Whether a frame's colour pass draws with the card reject: the device admitted it and the
 /// pass reuses the prepass depth, the only mode that attaches it read-only. Shared,
 /// independent and multisampled depth never qualify.
-pub(super) fn selects_card_reject(admitted: bool, depth: DepthMode) -> bool {
+pub(crate) fn selects_card_reject(admitted: bool, depth: DepthMode) -> bool {
     admitted && depth == DepthMode::Reuse
 }
 
 /// Metadata color targets the receiver consumer reads: merged output adds the reflection target.
-pub(super) fn metadata_colors(output: super::super::MetadataOutput) -> u32 {
+pub(crate) fn metadata_colors(output: super::super::MetadataOutput) -> u32 {
     if output == super::super::MetadataOutput::Merged {
         2
     } else {
@@ -59,16 +59,6 @@ fn screen(metadata_colors: u32) -> Screen {
     }
 }
 
-/// The relief-card admission for the stock digest contexts, decided from plain values.
-#[cfg(test)]
-pub(super) fn card_reject_admitted_for_digest(
-    limits: &wgpu::Limits,
-    backend: wgpu::Backend,
-    metadata_colors: u32,
-) -> bool {
-    card_reject(limits, backend, metadata_colors)
-}
-
 /// The receiver admission for the stock digest contexts, decided from plain values with no
 /// terrain surface; the object text does not depend on the terrain surface.
 #[cfg(test)]
@@ -78,12 +68,6 @@ pub(super) fn validate_for_digest(
     metadata_colors: u32,
 ) -> Result<(), FrameError> {
     validate(limits, layout, metadata_colors, None)
-}
-
-/// The metadata colours of the output, for the stock digest contexts.
-#[cfg(test)]
-pub(super) fn metadata_colors_for_digest(output: super::super::MetadataOutput) -> u32 {
-    metadata_colors(output)
 }
 
 #[cfg(test)]

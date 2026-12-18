@@ -7,6 +7,12 @@
 
 mod blend;
 mod casting;
+// The composer and the context inputs have no production caller until the constructors record
+// their inputs; the stock digest and the tests use them.
+#[cfg_attr(not(test), expect(dead_code))]
+pub(crate) mod compose;
+#[cfg_attr(not(test), expect(dead_code))]
+pub(crate) mod contexts;
 pub(crate) mod layout;
 pub(crate) mod prepared;
 pub(crate) mod program;

@@ -307,7 +307,10 @@ fn factory_refusal_keeps_old_frame() {
     assert_eq!(host.ready_generation(), 0);
     assert_eq!(renderer.presentation.scheduler.budget(), budget);
     assert_eq!(capture(&mut host, &mut renderer, 0), before);
-    assert!(!host.render.first_drawable_events.is_empty());
+    assert!(
+        host.render.first_drawable_events.is_empty(),
+        "exactly one event was queued"
+    );
     let accepted = replace(&mut host, &a);
     assert!(accepted > rejected);
     assert_eq!(

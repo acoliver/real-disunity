@@ -285,6 +285,17 @@ impl Renderer {
             .map(Some)
     }
 
+    /// Shows the game's screen and UI layers the host offered, if any.
+    fn offer_host_screens(
+        &mut self,
+        host: Option<&crate::RetainedHost>,
+    ) -> Result<(), ViewerError> {
+        let render = host.map(|host| &host.render);
+        self.game_screen
+            .offer(render.and_then(|render| render.game_screen.as_ref()));
+        self.bind_ui_layers(render.and_then(|render| render.ui_layers.as_ref()))
+    }
+
     /// Records the admitted frame. A surface frame acquires its drawable while encoding, after
     /// every pass that does not draw into it: only then does it wait for the lane to present the
     /// previous drawable.
@@ -312,14 +323,7 @@ impl Renderer {
                 host.readiness.overlay.as_ref(),
             )?;
         }
-        self.game_screen.offer(
-            host.as_deref()
-                .and_then(|host| host.render.game_screen.as_ref()),
-        );
-        self.bind_ui_layers(
-            host.as_deref()
-                .and_then(|host| host.render.ui_layers.as_ref()),
-        )?;
+        self.offer_host_screens(host.as_deref())?;
         let capture::HostCapture {
             request: mut retained_capture,
             misses,

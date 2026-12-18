@@ -749,6 +749,7 @@ fn mixed_pressure_evicts_old_source_and_target_but_preserves_a_global_target() {
         .make_mut()
         .values_mut()
         .next()
+        .map(std::sync::Arc::make_mut)
         .unwrap()
         .properties
         .textures

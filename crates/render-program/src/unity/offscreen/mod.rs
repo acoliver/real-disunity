@@ -36,6 +36,7 @@ mod list_repack;
 mod list_replay;
 mod list_stamp;
 mod list_steps;
+mod list_values;
 mod meshes;
 mod mips;
 mod operations;

@@ -143,7 +143,7 @@ Consecutive ordinary builds with equal list counts look up lists in draw order. 
 A missing entry after a synchronous build alone cannot establish that the preceding frame had a reusable entry there.
 For a present entry, only the first differing stamp input counts. `replay_effects` counts matching stamps whose effects could not be applied.
 Its parts name the first check that refused them: `replay_effects_imports` when a texture or buffer import gave another allocation, `replay_effects_tracker` when an allocation the list touched was at other writes or versions, and `replay_effects_constants` when the list's constant blocks would not land where they did.
-`replay_repacked` counts replayed lists whose only changed input was the value of a global their constants read. They kept their operation and packed those constants again. They are part of `lists_replayed` and `replay_eligible`, and are not misses.
+`replay_repacked` counts replayed lists whose only changed inputs were values their constants read: a global, a per-draw value, a renderer property block, a material property or the list view. They kept their operation and packed those constants again. They are part of `lists_replayed` and `replay_eligible`, and are not misses.
 
 For a windowed retained update, `prior_submission` follows the oldest incomplete frame ticket at tick entry.
 Its values are `none_pending`, `completed_during_tick` and `still_pending`.

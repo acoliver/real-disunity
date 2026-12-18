@@ -24,8 +24,8 @@ use super::error::OffscreenError;
 use super::frame::{GlobalState, OffscreenFrame, Record};
 use super::list_effects::{Closed, Effects, EffectsRefusal};
 use super::list_globals::GlobalReads;
-use super::list_repack::{RepackLog, RepackPlan};
-use super::list_stamp::{Env, Interned, ListStamp, StampMismatch, Verdict};
+use super::list_repack::{Reach, RepackLog, RepackPlan};
+use super::list_stamp::{Env, Interned, ListStamp, Refreshed, StampMismatch, Verdict};
 use super::list_steps;
 use super::plan::{ProgramEntry, Services};
 use super::steps::{Globals, Step};
@@ -61,15 +61,20 @@ pub(super) struct ListEntry {
     repack: Option<RepackPlan>,
 }
 
-/// What a list replayed under other global values holds in place of what it was planned with.
+/// What a list replayed under other values holds in place of what it was planned with.
 pub(super) struct Repacked {
     segment: Segment,
     globals: Arc<GlobalState>,
+    /// The list and draw inputs, when values of those differ.
+    refreshed: Option<Refreshed>,
 }
 
 impl ListEntry {
     fn adopt(&mut self, repacked: Repacked) {
         self.stamp.adopt_globals(repacked.globals);
+        if let Some(refreshed) = repacked.refreshed {
+            self.stamp.adopt_values(refreshed);
+        }
         self.effects.adopt_segment(repacked.segment);
     }
 }
@@ -408,42 +413,74 @@ fn replay_entry<'a>(
         .map_err(ReplayMiss::Stamp)?;
     let repacked = match verdict {
         Verdict::Exact => None,
-        Verdict::Repack => Some(repack(svc, frame, entry, (record, globals))?),
+        Verdict::Repack => Some(repack(
+            svc,
+            frame,
+            entry,
+            (record, globals),
+            Reach::Globals,
+        )?),
+        Verdict::RepackValues => Some(repack(svc, frame, entry, (record, globals), Reach::Draws)?),
     };
     let applied = match &repacked {
         Some(repacked) => entry.effects.apply_with(svc, &repacked.segment),
         None => entry.effects.apply(svc),
     };
     if let Err(refusal) = applied {
-        // A repacked list whose constants do not land as they did is a miss of its globals.
-        return Err(if repacked.is_some() {
-            ReplayMiss::Stamp(StampMismatch::Globals)
-        } else {
-            ReplayMiss::Effects(refusal)
+        // A repacked list whose constants do not land as they did is a miss of what it was
+        // repacked for.
+        return Err(match verdict {
+            Verdict::Exact => ReplayMiss::Effects(refusal),
+            Verdict::Repack => ReplayMiss::Stamp(StampMismatch::Globals),
+            Verdict::RepackValues => ReplayMiss::Stamp(StampMismatch::Draws),
         });
     }
     Ok((previous, entry, repacked))
 }
 
-/// The constants `entry` pushed, packed again under the globals in force.
+/// The constants `entry` pushed, packed again under the values in force. `reach` tells which
+/// blocks can differ.
 fn repack(
     svc: &mut Services<'_>,
     frame: &OffscreenFrame,
     entry: &ListEntry,
     (record, globals): (&Record, Globals<'_>),
+    reach: Reach,
 ) -> Result<Repacked, ReplayMiss> {
-    let refused = ReplayMiss::Stamp(StampMismatch::Globals);
+    let refused = || {
+        ReplayMiss::Stamp(match reach {
+            Reach::Globals => StampMismatch::Globals,
+            Reach::Draws => StampMismatch::Draws,
+        })
+    };
     let Record::Draws(list) = record else {
-        return Err(refused);
+        return Err(refused());
     };
     let segment = entry
         .repack
         .as_ref()
-        .and_then(|plan| plan.segment(svc, frame, (list, globals), entry.effects.segment()))
-        .ok_or(refused)?;
+        .and_then(|plan| {
+            let held = (entry.effects.segment(), reach);
+            plan.segment(svc, frame, (list, globals), held)
+        })
+        .ok_or_else(refused)?;
+    let refreshed = match reach {
+        Reach::Globals => None,
+        Reach::Draws => {
+            let env = Env {
+                frame,
+                textures: svc.textures,
+                meshes: svc.meshes,
+                programs: &*svc.programs,
+                state_names: svc.selection_inputs.state_names().len(),
+            };
+            Some(Refreshed::capture(&env, &mut svc.lists.interned, list).ok_or_else(refused)?)
+        }
+    };
     Ok(Repacked {
         segment,
         globals: svc.lists.interned.globals(globals.source),
+        refreshed,
     })
 }
 

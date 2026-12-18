@@ -52,8 +52,9 @@ pub struct ReplayMetrics {
     pub stamp_record: usize,
     pub stamp_draws: usize,
     pub stamp_world: usize,
-    /// Hits whose retained operation was kept and only its global-dependent constants were packed
-    /// again. Counted within `eligible`, not as a miss.
+    /// Hits whose retained operation was kept and only constants that read changed values were
+    /// packed again, those of globals or of the draws' per-draw values, property blocks,
+    /// materials and view. Counted within `eligible`, not as a miss.
     pub repacked: usize,
 }
 

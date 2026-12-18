@@ -243,10 +243,12 @@ impl Services<'_> {
         let packed = &block.packed;
         if self.lists.repack.is_active() {
             let reads = stack.reads_globals(&target.buffer);
-            let at = reads.then_some((entry, index, min_len));
-            self.lists
-                .repack
-                .note(at, spec.dots.map(|dots| dots.from), &packed.missing);
+            self.lists.repack.note(
+                (entry, index, min_len),
+                reads,
+                spec.dots.map(|dots| dots.from),
+                &packed.missing,
+            );
         }
         if let Some(facts) = plan.facts.as_mut() {
             facts.note_constants(&target.buffer, packed, slot.visibility, values);

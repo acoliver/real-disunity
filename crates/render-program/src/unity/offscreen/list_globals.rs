@@ -9,6 +9,7 @@ use crate::unity::buffers::BufferLayout;
 use super::dots::{self, DotsDraw, UniformOverride};
 use super::frame::{GlobalState, Instances, ListDraw, OffscreenFrame};
 use super::list_stamp::material_of;
+use super::list_values::Changed;
 use super::packed_blocks::member_names;
 use super::plan::{BindingAction, ProgramEntry, Services};
 use super::steps::{CameraDraw, DrawLayers};
@@ -58,6 +59,17 @@ impl GlobalReads {
     pub(super) fn is_named(&self) -> bool {
         matches!(self, Self::Names(_))
     }
+
+    /// Whether a change of the values of `changed` in the layers of the list's draws can only
+    /// change the bytes of its constant blocks.
+    pub(super) fn reads_only_as_constants(&self, changed: &Changed) -> bool {
+        match self {
+            Self::All => false,
+            Self::Names(names) => changed
+                .names()
+                .all(|name| names.constants.contains(name) && !names.state_reads.contains(name)),
+        }
+    }
 }
 
 /// How the globals a list reads differ from those it was planned under.
@@ -78,6 +90,10 @@ pub(super) struct ReadNames {
     state_values: BTreeSet<String>,
     /// Values read only by constant blocks.
     values: BTreeSet<String>,
+    /// Every name a constant block reads from any layer, whichever layer supplies it now.
+    constants: BTreeSet<String>,
+    /// Every name a pass reads as render state from any layer.
+    state_reads: BTreeSet<String>,
     /// Values whose presence in the globals decides which other names the list reads: a builtin
     /// that beats the member it stands for, and a texel size that a value shadows.
     presence: BTreeSet<String>,
@@ -128,6 +144,7 @@ impl ReadNames {
                 }
             })?;
             shader.visit_pass_state_properties(entry.pass, |name| {
+                remember(&mut self.state_reads, name);
                 if layers.above_globals().value(name).is_none() {
                     remember(&mut self.state_values, name);
                 }
@@ -225,6 +242,7 @@ impl ReadNames {
                 Some(UniformOverride::Visibility | UniformOverride::Metadata(_)) => continue,
                 Some(UniformOverride::Builtin(suffix)) => {
                     let alias = dots::builtin_name(builtin, suffix);
+                    remember(&mut self.constants, alias);
                     // The alias beats even a higher layer's direct value when supplied.
                     self.add_value(layers, alias);
                     self.add_presence(layers, alias);
@@ -236,6 +254,7 @@ impl ReadNames {
                 }
                 None => {}
             }
+            remember(&mut self.constants, name);
             self.add_value(layers, name);
             self.add_implicit_texel(svc, layout, layers, name);
         }

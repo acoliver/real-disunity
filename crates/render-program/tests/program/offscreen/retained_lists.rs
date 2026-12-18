@@ -29,6 +29,9 @@ mod effects;
 #[path = "retained_stable.rs"]
 mod stable;
 
+#[path = "retained_values.rs"]
+mod values;
+
 const VIEW_TINT: [f32; 4] = [0.9, 0.8, 0.1, 1.0];
 const PLACE: [f32; 4] = [0.25, 1.0, 0.0, 0.0];
 
@@ -278,23 +281,6 @@ fn a_third_build_replays_again_after_a_second_that_replayed() {
 }
 
 #[test]
-fn a_changed_material_property_rebuilds_only_the_list_that_draws_it() {
-    changes(
-        |_, frame| {
-            frame
-                .materials
-                .get_mut(&MaterialId(3))
-                .unwrap()
-                .properties
-                .values
-                .set("_Tint", PropertyValue::Vector([0.25, 0.25, 0.25, 1.0]));
-        },
-        1,
-        no_change,
-    );
-}
-
-#[test]
 fn a_replaced_mesh_rebuilds_only_the_list_that_draws_it() {
     changes(
         |rig, _| set_separate_mesh(rig, 0.25),
@@ -315,35 +301,9 @@ fn a_renderer_that_names_another_mesh_rebuilds_only_its_list() {
 }
 
 #[test]
-fn a_moved_renderer_rebuilds_only_its_list() {
-    changes(
-        |_, frame| {
-            frame
-                .renderers
-                .get_mut(&RendererId(3))
-                .unwrap()
-                .per_draw
-                .values
-                .set("_Place", PropertyValue::Vector([0.5, 1.0, 0.0, 0.0]));
-        },
-        1,
-        no_change,
-    );
-}
-
-#[test]
 fn a_changed_global_rebuilds_only_the_lists_in_force_of_it() {
     changes(
         |_, frame| frame.records = records(frame, 0.0, VIEW_TINT),
-        1,
-        no_change,
-    );
-}
-
-#[test]
-fn a_changed_view_rebuilds_only_the_list_that_carries_it() {
-    changes(
-        |_, frame| frame.records = records(frame, 15.0, [0.1, 0.2, 0.3, 1.0]),
         1,
         no_change,
     );
@@ -383,7 +343,7 @@ fn a_texture_upload_rebuilds_only_the_list_that_samples_it() {
 }
 
 #[test]
-fn a_list_whose_constants_shared_a_slice_of_another_rebuilds_with_it() {
+fn a_list_whose_constants_shared_a_slice_of_a_list_that_changes_is_planned_afresh() {
     let mut rig = noop();
     let mut frame = lists_frame(&mut rig);
     // Materials 1 and 3 pack equal bytes, so the third list takes the slice the first placed.
@@ -405,7 +365,9 @@ fn a_list_whose_constants_shared_a_slice_of_another_rebuilds_with_it() {
     frame.records = records(&frame, 15.0, VIEW_TINT);
     let transition = measured(&mut rig, &frame);
     let warm = transition.outcome;
-    assert_eq!((warm.built, warm.replayed), (2, 1), "{warm:?}");
+    // The first list packs its new tint again. The third one's block would now be a slice of its
+    // own, which the constants plan does not give a list that replays.
+    assert_eq!((warm.built, warm.replayed), (1, 2), "{warm:?}");
     assert_eq!(transition.uploads, cold_uploads(&frame, no_change));
     assert_eq!(uploads(&mut rig, &frame), cold_uploads(&frame, no_change));
 }
@@ -575,8 +537,8 @@ fn tinted(frame: &mut OffscreenFrame, level: Level, x: f32) {
 }
 
 /// Warms a rig with a tint of +0.0 in the first component, edits only its sign, and checks that
-/// the build after the edit makes the list that reads it again, or for a value the globals hold
-/// packs its constants again, and uploads the bits of a cold build.
+/// the build after the edit packs the constants of the list that reads it again, and uploads the
+/// bits of a cold build.
 fn sign_of_zero_edit(level: Level) {
     let mut rig = noop();
     let mut frame = lists_frame(&mut rig);
@@ -588,38 +550,38 @@ fn sign_of_zero_edit(level: Level) {
     assert_ne!(positive, negative, "{level:?}: the sign reaches the upload");
     let transition = measured(&mut rig, &frame);
     let warm = transition.outcome;
-    if matches!(level, Level::Globals) {
-        assert_eq!((warm.built, warm.planned_draws), (0, 0), "{warm:?}");
-        assert!(warm.packed >= 1, "{warm:?}");
-    } else {
-        assert!(warm.built >= 1, "{level:?}: {warm:?}");
-    }
+    assert_eq!(
+        (warm.built, warm.planned_draws),
+        (0, 0),
+        "{level:?}: {warm:?}"
+    );
+    assert!(warm.packed >= 1, "{level:?}: {warm:?}");
     assert_eq!(warm.built + warm.replayed, 3, "{level:?}: {warm:?}");
     assert_eq!(transition.uploads, negative, "{level:?}: {warm:?}");
 }
 
 #[test]
-fn a_sign_only_edit_of_a_material_value_rebuilds_with_the_cold_bits() {
+fn a_sign_only_edit_of_a_material_value_packs_the_cold_bits() {
     sign_of_zero_edit(Level::Material);
 }
 
 #[test]
-fn a_sign_only_edit_of_a_renderer_value_rebuilds_with_the_cold_bits() {
+fn a_sign_only_edit_of_a_renderer_value_packs_the_cold_bits() {
     sign_of_zero_edit(Level::Renderer);
 }
 
 #[test]
-fn a_sign_only_edit_of_a_view_value_rebuilds_with_the_cold_bits() {
+fn a_sign_only_edit_of_a_view_value_packs_the_cold_bits() {
     sign_of_zero_edit(Level::View);
 }
 
 #[test]
-fn a_sign_only_edit_of_a_global_value_rebuilds_with_the_cold_bits() {
+fn a_sign_only_edit_of_a_global_value_packs_the_cold_bits() {
     sign_of_zero_edit(Level::Globals);
 }
 
 #[test]
-fn a_sign_only_edit_of_a_list_item_value_rebuilds_with_the_cold_bits() {
+fn a_sign_only_edit_of_a_list_item_value_packs_the_cold_bits() {
     sign_of_zero_edit(Level::Item);
 }
 
@@ -783,7 +745,7 @@ fn lists_replay_while_a_camera_record_beside_them_plans_its_draws_as_a_cold_buil
         "the camera's draws reuse their selections"
     );
 
-    // A moved renderer rebuilds its own list while the other lists replay.
+    // A moved renderer packs its own list's constants again while every list replays.
     frame
         .renderers
         .get_mut(&RendererId(3))
@@ -793,8 +755,8 @@ fn lists_replay_while_a_camera_record_beside_them_plans_its_draws_as_a_cold_buil
         .set("_Place", PropertyValue::Vector([0.5, 1.0, 0.0, 0.0]));
     frame.records = lists_then_camera(&frame);
     let moved = build(&mut rig, &frame);
-    assert_eq!((moved.built, moved.replayed), (1, 2), "{moved:?}");
-    assert_eq!(moved.planned_draws, 3, "one list draw and the camera's two");
+    assert_eq!((moved.built, moved.replayed), (0, 3), "{moved:?}");
+    assert_eq!(moved.planned_draws, 2, "the camera's two");
     let mut fresh = noop();
     lists_frame(&mut fresh);
     assert_eq!(uploads(&mut rig, &frame), uploads(&mut fresh, &frame));

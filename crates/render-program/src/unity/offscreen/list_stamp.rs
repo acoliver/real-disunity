@@ -17,6 +17,7 @@ use crate::sampler::SamplerState;
 
 use super::frame::{GlobalState, ListDraw, Material, OffscreenFrame, Record, Renderer};
 use super::list_globals::{GlobalReads, ReadChange};
+use super::list_values::Changed;
 use super::meshes::MeshTable;
 use super::plan::ProgramEntry;
 use super::selection::{RecordKey, TextureRevision};
@@ -88,21 +89,22 @@ fn same_material(a: &Material, b: &Material) -> bool {
 fn same_slot_blocks(
     a: &BTreeMap<usize, PropertyLayer>,
     b: &BTreeMap<usize, PropertyLayer>,
+    changed: &mut Changed,
 ) -> bool {
     a.len() == b.len()
         && a.iter()
             .zip(b)
-            .all(|((a_slot, a), (b_slot, b))| a_slot == b_slot && a.same_bits(b))
+            .all(|((a_slot, a), (b_slot, b))| a_slot == b_slot && changed.layer(a, b))
 }
 
-/// Whether two list draws are equal, comparing the values of their layers by their bits.
-fn same_draw(a: &ListDraw, b: &ListDraw) -> bool {
+/// Whether two list draws are equal but for the values of their layers, which `changed` notes.
+fn same_draw(a: &ListDraw, b: &ListDraw, changed: &mut Changed) -> bool {
     a.renderer == b.renderer
         && a.slot == b.slot
         && a.material == b.material
         && a.pass == b.pass
         && a.instances == b.instances
-        && a.per_draw.same_bits(&b.per_draw)
+        && changed.layer(&a.per_draw, &b.per_draw)
 }
 
 /// A drawn renderer's fields.
@@ -131,15 +133,22 @@ impl DrawnRenderer {
         }
     }
 
-    fn matches(&self, id: RendererId, renderer: &Renderer, meshes: &MeshTable) -> bool {
+    /// Whether the renderer is the one captured but for the values of its layers, which
+    /// `changed` notes.
+    fn matches(
+        &self,
+        (id, renderer): (RendererId, &Renderer),
+        meshes: &MeshTable,
+        changed: &mut Changed,
+    ) -> bool {
         self.id == id
             && self.mesh == renderer.mesh
             && self.layer == renderer.layer
             && self.materials == renderer.materials.as_slice()
             && self.buffer == mesh_buffer(meshes, renderer.mesh)
-            && self.per_draw.same_bits(&renderer.per_draw)
-            && self.block.same_bits(&renderer.block)
-            && same_slot_blocks(&self.slot_blocks, &renderer.slot_blocks)
+            && changed.layer(&self.per_draw, &renderer.per_draw)
+            && changed.layer(&self.block, &renderer.block)
+            && same_slot_blocks(&self.slot_blocks, &renderer.slot_blocks, changed)
     }
 }
 
@@ -232,8 +241,60 @@ pub(super) enum StampMismatch {
 pub(super) enum Verdict {
     /// Everything the list reads is as it was.
     Exact,
-    /// Only the values its constants read differ: its constants must be packed again.
+    /// Only the values of globals its constants read differ: those constants must be packed
+    /// again.
     Repack,
+    /// Values of the layers of its draws differ, and of globals perhaps, and only constants read
+    /// them: every constant block must be packed again, and the stamp takes the new values.
+    RepackValues,
+}
+
+/// What a stamp holds of a list and its draws, copied again when the list is packed again under
+/// other values.
+pub(super) struct Refreshed {
+    list: super::frame::DrawList,
+    source: std::sync::Weak<super::frame::DrawList>,
+    draws: Vec<DrawStamp>,
+}
+
+impl Refreshed {
+    pub(super) fn capture(
+        env: &Env<'_>,
+        memo: &mut Interned,
+        list: &Arc<super::frame::DrawList>,
+    ) -> Option<Self> {
+        Some(Self {
+            list: (**list).clone(),
+            source: Arc::downgrade(list),
+            draws: capture_draws(env, memo, list)?,
+        })
+    }
+}
+
+/// The inputs of the draws of `list`, one for each renderer, slot and override it uses.
+fn capture_draws(
+    env: &Env<'_>,
+    memo: &mut Interned,
+    list: &super::frame::DrawList,
+) -> Option<Vec<DrawStamp>> {
+    // Pass, instance and per-draw values are compared in same_list. The external
+    // dependencies below are identical for each use of this renderer, slot and override.
+    let mut draws = Vec::new();
+    let mut seen = FxHashSet::default();
+    for (first_draw, item) in list.draws.iter().enumerate() {
+        if list.draws.len() > 1 && !seen.insert((item.renderer, item.slot, item.material)) {
+            continue;
+        }
+        let renderer = env.frame.renderers.get(&item.renderer)?;
+        draws.push(DrawStamp {
+            first_draw,
+            renderer: DrawnRenderer::capture(item.renderer, renderer, env.meshes),
+            material: material_of(env.frame, renderer, item)
+                .map(|(id, material)| (id, memo.material(material))),
+            sub_mesh: sub_mesh_of(env.meshes, renderer, item.slot),
+        });
+    }
+    Some(draws)
 }
 
 pub(super) struct ListStamp {
@@ -262,23 +323,7 @@ impl ListStamp {
         let Record::Draws(list) = record else {
             return None;
         };
-        // Pass, instance and per-draw values are compared in same_list. The external
-        // dependencies below are identical for each use of this renderer, slot and override.
-        let mut draws = Vec::new();
-        let mut seen = FxHashSet::default();
-        for (first_draw, item) in list.draws.iter().enumerate() {
-            if list.draws.len() > 1 && !seen.insert((item.renderer, item.slot, item.material)) {
-                continue;
-            }
-            let renderer = env.frame.renderers.get(&item.renderer)?;
-            draws.push(DrawStamp {
-                first_draw,
-                renderer: DrawnRenderer::capture(item.renderer, renderer, env.meshes),
-                material: material_of(env.frame, renderer, item)
-                    .map(|(id, material)| (id, memo.material(material))),
-                sub_mesh: sub_mesh_of(env.meshes, renderer, item.slot),
-            });
-        }
+        let draws = capture_draws(env, memo, list)?;
         let textures = texture_ids(env.frame, list, globals)
             .into_iter()
             .map(|id| (id, TextureLook::read(env.textures, id)))
@@ -312,6 +357,13 @@ impl ListStamp {
         self.globals = globals;
     }
 
+    /// Takes the list and draw inputs the list was repacked under as those it was built with.
+    pub(super) fn adopt_values(&mut self, refreshed: Refreshed) {
+        self.list = refreshed.list;
+        self.source = refreshed.source;
+        self.draws = refreshed.draws;
+    }
+
     /// Checks the list under `globals`, stopping at its first differing dependency. A list whose
     /// only difference is in the values its constants read is checked against every other
     /// dependency too, and a failure of any is reported as the globals' change.
@@ -324,9 +376,12 @@ impl ListStamp {
         let Record::Draws(list) = record else {
             return Err(StampMismatch::List);
         };
+        let mut changed = Changed::default();
         // A Weak keeps the allocation identity unique. A copy-on-write edit detaches
         // it. Even on an identity hit, resources outside the list can have changed.
-        if !std::ptr::eq(self.source.as_ptr(), Arc::as_ptr(list)) && !self.same_list(list, memo) {
+        if !std::ptr::eq(self.source.as_ptr(), Arc::as_ptr(list))
+            && !(self.same_list(list, memo, &mut changed) && self.reads_changes(&changed))
+        {
             return Err(StampMismatch::List);
         }
         let change = if memo.agrees(&*self.globals, globals, same_globals) {
@@ -337,20 +392,24 @@ impl ListStamp {
         if change == ReadChange::Differs {
             return Err(StampMismatch::Globals);
         }
-        let verdict = if change == ReadChange::Same {
-            Verdict::Exact
-        } else {
-            Verdict::Repack
-        };
-        self.validate_rest(env, memo, (record, list))
-            .map(|()| verdict)
+        self.validate_rest(env, memo, (record, list), &mut changed)
             .map_err(|why| {
-                if verdict == Verdict::Repack {
+                if change == ReadChange::Constants {
                     StampMismatch::Globals
                 } else {
                     why
                 }
-            })
+            })?;
+        Ok(match (change, changed.is_empty()) {
+            (_, false) => Verdict::RepackValues,
+            (ReadChange::Same, true) => Verdict::Exact,
+            (_, true) => Verdict::Repack,
+        })
+    }
+
+    /// Whether the values that differ in the layers of the draws are read only by constants.
+    fn reads_changes(&self, changed: &Changed) -> bool {
+        changed.is_empty() || self.global_reads.reads_only_as_constants(changed)
     }
 
     fn validate_rest(
@@ -358,6 +417,7 @@ impl ListStamp {
         env: &Env<'_>,
         memo: &mut Interned,
         (record, list): (&Record, &super::frame::DrawList),
+        changed: &mut Changed,
     ) -> Result<(), StampMismatch> {
         if self.state_names != env.state_names {
             return Err(StampMismatch::StateNames);
@@ -365,7 +425,7 @@ impl ListStamp {
         if self.record != RecordKey::read(env.textures, env.frame, record) {
             return Err(StampMismatch::Record);
         }
-        if !self.draws_match(env, memo, list) {
+        if !(self.draws_match(env, memo, list, changed) && self.reads_changes(changed)) {
             return Err(StampMismatch::Draws);
         }
         if !self.world_matches(env) {
@@ -374,7 +434,12 @@ impl ListStamp {
         Ok(())
     }
 
-    fn same_list(&self, list: &super::frame::DrawList, memo: &mut Interned) -> bool {
+    fn same_list(
+        &self,
+        list: &super::frame::DrawList,
+        memo: &mut Interned,
+        changed: &mut Changed,
+    ) -> bool {
         let held = &self.list;
         held.camera_ui == list.camera_ui
             && held.target == list.target
@@ -385,9 +450,10 @@ impl ListStamp {
                 .draws
                 .iter()
                 .zip(&list.draws)
-                .all(|(a, b)| same_draw(a, b))
+                .all(|(a, b)| same_draw(a, b, changed))
             && (Arc::ptr_eq(&held.values, &list.values)
-                || memo.agrees(&*held.values, &*list.values, PropertyLayer::same_bits))
+                || memo.agrees(&*held.values, &*list.values, PropertyLayer::same_bits)
+                || changed.layer(&held.values, &list.values))
     }
 
     fn draws_match(
@@ -395,6 +461,7 @@ impl ListStamp {
         env: &Env<'_>,
         memo: &mut Interned,
         list: &super::frame::DrawList,
+        changed: &mut Changed,
     ) -> bool {
         self.draws.iter().all(|held| {
             let item = &list.draws[held.first_draw];
@@ -404,12 +471,16 @@ impl ListStamp {
             let material = match (&held.material, material_of(env.frame, renderer, item)) {
                 (None, None) => true,
                 (Some((id, held)), Some((now, frame))) => {
-                    *id == now && memo.agrees(&**held, frame, same_material)
+                    *id == now
+                        && (memo.agrees(&**held, frame, same_material)
+                            || changed.material(held, frame))
                 }
                 _ => false,
             };
             material
-                && held.renderer.matches(item.renderer, renderer, env.meshes)
+                && held
+                    .renderer
+                    .matches((item.renderer, renderer), env.meshes, changed)
                 && held.sub_mesh == sub_mesh_of(env.meshes, renderer, item.slot)
         })
     }

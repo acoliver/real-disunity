@@ -1,13 +1,14 @@
-//! A retained list whose only changed input is the value of a global its constants read keeps its
-//! operation and packs those constants again.
+//! A retained list whose only changed inputs are values its constants read, from a global, a
+//! per-draw layer, a property block, a material or the list's view, keeps its operation and packs
+//! those constants again.
 //!
-//! Planning a list notes each constant block it pushes whose members a global can supply: the
-//! program's buffer, and the item and instances it was packed for. A list that is replayed under
-//! other values packs each such block again from the same inputs the planner uses, with the
-//! planner's own packing, and puts the bytes where the blocks went. The constants plan accepts
-//! them only where a cold build would put them at the same place with the same sharing, so the
-//! frame holds the bytes a cold build makes, and the finished operation, which names buffers and
-//! offsets and no values, is the one the list had.
+//! Planning a list notes each constant block it pushes: the program's buffer, the item and
+//! instances it was packed for, and whether a global can supply any of its members. A list that
+//! is replayed under other values packs again each block that can differ, from the same inputs
+//! the planner uses and with the planner's own packing, and puts the bytes where the blocks went.
+//! The constants plan accepts them only where a cold build would put them at the same place with
+//! the same sharing, so the frame holds the bytes a cold build makes, and the finished
+//! operation, which names buffers and offsets and no values, is the one the list had.
 
 use std::sync::Arc;
 
@@ -31,6 +32,9 @@ struct RepackBlock {
     entry: Arc<ProgramEntry>,
     index: usize,
     min_len: usize,
+    /// Whether the globals, or a layer below them, can supply a member. A block that none can
+    /// supply changes only with the values of the draw's own layers.
+    reads_globals: bool,
     /// The members no layer had a value for.
     missing: Vec<String>,
 }
@@ -62,25 +66,31 @@ impl RepackLog {
         self.item = item;
     }
 
-    /// Notes the next push. `reads` names the block's program, constant and size when a global
-    /// can supply any of its members.
+    /// Notes the next push, a block of the program, constant and size `block`. `reads_globals`
+    /// tells whether a global can supply any of its members.
     pub(super) fn note(
         &mut self,
-        reads: Option<(&Arc<ProgramEntry>, usize, usize)>,
+        (entry, index, min_len): (&Arc<ProgramEntry>, usize, usize),
+        reads_globals: bool,
         from: Option<usize>,
         missing: &[String],
     ) {
-        if let Some((entry, index, min_len)) = reads {
-            self.blocks.push(RepackBlock {
-                push: self.pushes,
-                item: self.item,
-                from,
-                entry: Arc::clone(entry),
-                index,
-                min_len,
-                missing: missing.to_vec(),
-            });
-        }
+        self.blocks.push(RepackBlock {
+            push: self.pushes,
+            item: self.item,
+            from,
+            entry: Arc::clone(entry),
+            index,
+            min_len,
+            reads_globals,
+            missing: missing.to_vec(),
+        });
+        self.pushes += 1;
+    }
+
+    /// Notes a push that nothing packs again, which keeps the list from being repacked.
+    #[cfg(test)]
+    fn note_unpackable(&mut self) {
         self.pushes += 1;
     }
 
@@ -91,25 +101,38 @@ impl RepackLog {
     }
 }
 
-/// The blocks of one list a global value can change.
+/// The constant blocks of one list that a global value or a value of a draw's layers can change.
 pub(super) struct RepackPlan {
     blocks: Vec<RepackBlock>,
 }
 
+/// Which blocks of a list differ in what they read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Reach {
+    /// Only a global value differs, so only the blocks a global can supply are packed again.
+    Globals,
+    /// A value of a draw's layers differs, which any block can read.
+    Draws,
+}
+
 impl RepackPlan {
-    /// The constants `held` pushed, with each noted block packed again under `globals`, or `None`
-    /// when a block would not come out as the same kind of block, which a build plans afresh.
+    /// The constants `held` pushed, with each block `reach` covers packed again under `globals`,
+    /// or `None` when a block would not come out as the same kind of block, which a build plans
+    /// afresh.
     pub(super) fn segment(
         &self,
         svc: &mut Services<'_>,
         frame: &OffscreenFrame,
         (list, globals): (&DrawList, Globals<'_>),
-        held: &Segment,
+        (held, reach): (&Segment, Reach),
     ) -> Option<Segment> {
         let _span = BuildSpan::start(svc.metrics.map(|metrics| &metrics.pack_constants));
         let mut blocks = PackedBlocks::default();
         let mut changed = Vec::with_capacity(self.blocks.len());
         for block in &self.blocks {
+            if reach == Reach::Globals && !block.reads_globals {
+                continue;
+            }
             let bytes = block.pack(svc, frame, (list, globals), &mut blocks)?;
             let before = held.bytes(block.push);
             if bytes.len() != before.len() {
@@ -173,16 +196,16 @@ mod tests {
     fn a_list_is_repackable_only_when_every_push_was_noted() {
         let mut log = RepackLog::default();
         log.start(true);
-        log.note(None, None, &[]);
-        log.note(None, None, &[]);
+        log.note_unpackable();
+        log.note_unpackable();
         assert!(log.finish(2).is_some());
 
         log.start(true);
-        log.note(None, None, &[]);
+        log.note_unpackable();
         assert!(log.finish(2).is_none(), "a push that was not noted");
 
         log.start(false);
-        log.note(None, None, &[]);
+        log.note_unpackable();
         assert!(log.finish(1).is_none(), "a build that keeps no lists");
     }
 

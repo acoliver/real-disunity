@@ -136,10 +136,10 @@ Use `records_planned` plus `records_reused` for the total record count. Matching
 - `replay_eligible + replay_disabled = lists_replayed + lists_built`. Eligible lists attempted a lookup, including misses.
 - `lists_built` equals `replay_disabled` plus all `replay_missing_*`, `replay_stamp_*` and `replay_effects` counts.
 
-`replay_missing_none`, `replay_missing_ordinary` and `replay_missing_sync` count absent entries by the last build that published retained lists in this arena.
+`replay_missing_none`, `replay_missing_ordinary` and `replay_missing_sync` count absent entries by the build kind that kept the lists a lookup consulted. An ordinary frame consults the last ordinary build and a synchronous segment the last segment. A kind that has not published yet counts as `none`, so an ordinary frame after a segment never reports `replay_missing_sync`.
 Consecutive ordinary builds with equal list counts look up lists in draw order. Other transitions use the record index.
 `list_runs` always reports current record positions, including when a list moved and replayed.
-A missing entry after a synchronous build alone cannot establish that the preceding frame had a reusable entry there.
+A missing entry alone cannot establish that the preceding build of the same kind had a reusable entry there.
 For a present entry, only the first differing stamp input counts. `replay_effects` counts matching stamps whose effects could not be applied.
 
 For a windowed retained update, `prior_submission` follows the oldest incomplete frame ticket at tick entry.

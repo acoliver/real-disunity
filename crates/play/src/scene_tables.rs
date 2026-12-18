@@ -303,10 +303,9 @@ impl SceneTables {
         self.meshes = 0;
         self.pending = SceneAppend::default();
         self.placed.clear();
-        self.object_views.clear();
-        self.object_white.clear();
+        self.frame.reset();
         self.stale = Changes::default();
-        self.census.end_frame(FrameCensus::default());
+        self.census.end_frame(self.frame.census().clone());
     }
 
     /// The edits that turn the viewer's scene into the one `objects` list, reading the contents

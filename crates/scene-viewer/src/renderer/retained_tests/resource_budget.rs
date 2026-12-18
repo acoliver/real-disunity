@@ -104,7 +104,7 @@ impl Budgeted {
                 &self.context,
                 &mut self.resident,
                 &mut self.presentation,
-                &mut self.host,
+                &mut self.host.render,
                 None,
             )?;
             assert!(std::time::Instant::now() < deadline);
@@ -305,7 +305,7 @@ fn rejected_opaque_settings_leave_the_live_scheduler_unchanged() {
     host.apply(RetainedUpdate::Settings(Box::new(effects)))
         .unwrap();
     assert!(matches!(
-        renderer.publish_retained(&mut host),
+        renderer.publish_retained(&mut host.render),
         Err(ViewerError::Shadow(
             worldrunner_render_scene::shadows::ShadowError::InvalidSettings
         ))

@@ -60,6 +60,7 @@ fn authored_stock_baseline_uses_the_original_guarded_first_redraw_and_refuses_su
     assert_eq!(cohort.expected_generation, 2);
     assert!(
         run.host()
+            .render
             .captures
             .paired_plain_waiting(cohort.capture_id, cohort.expected_generation,)
     );

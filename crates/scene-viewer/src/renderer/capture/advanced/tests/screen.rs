@@ -153,7 +153,13 @@ fn preparation_preserves_the_screen_writer_for_the_first_capture_sample() {
         host.render.offscreen.is_some(),
         "preparation took the screen writer"
     );
-    assert!(host.render.captures.waiting.iter().any(|request| request.0 == id));
+    assert!(
+        host.render
+            .captures
+            .waiting
+            .iter()
+            .any(|request| request.0 == id)
+    );
     renderer.drain().unwrap();
 
     assert!(renderer.render_retained(&mut host).unwrap().is_none());

@@ -56,7 +56,7 @@ fn start_native_readback(
         .unwrap();
     let generation = host.accepted_generation();
     host.request_first_presented_drawable(generation).unwrap();
-    renderer.publish_retained(&mut host).unwrap();
+    renderer.publish_retained(&mut host.render).unwrap();
     assert_eq!(host.ready_generation(), generation);
     render_one_native_submission(&mut renderer, &mut host);
     assert!(renderer.first_drawable_pending.is_some());

@@ -1,12 +1,12 @@
 #[cfg(test)]
 mod sample_tests;
 use super::{Products, accumulation::Accumulation};
+#[cfg(test)]
+use crate::RetainedHost;
 use crate::renderer::{Renderer, game_screen::ViewMisses};
 use crate::retained::CaptureCompletion;
 use crate::retained::offscreen_slot::Settlement;
-use crate::{RetainedCaptureRecipe, RenderHost, ViewerError};
-#[cfg(test)]
-use crate::RetainedHost;
+use crate::{RenderHost, RetainedCaptureRecipe, ViewerError};
 use std::time::Duration;
 use worldrunner_render_gpu::flight::CompletionTicket;
 use worldrunner_render_scene::{SceneView, Viewport};
@@ -85,10 +85,7 @@ impl Renderer {
         self.submit_recipe_sample(host).map(Some)
     }
 
-    fn start_queued_recipe(
-        &mut self,
-        host: &mut RenderHost,
-    ) -> Result<Option<bool>, ViewerError> {
+    fn start_queued_recipe(&mut self, host: &mut RenderHost) -> Result<Option<bool>, ViewerError> {
         if !host.captures.has_waiting_accumulated_recipe() {
             return Ok(None);
         }

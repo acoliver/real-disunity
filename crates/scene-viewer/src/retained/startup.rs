@@ -118,7 +118,8 @@ impl RetainedHost {
                 let candidate = candidate?;
                 self.options = candidate.options;
                 self.render.capture_pool = candidate.capture_pool;
-                self.render.captures
+                self.render
+                    .captures
                     .resolve_frame(&self.options, self.render.capture_pool)?;
             }
             return Ok(());

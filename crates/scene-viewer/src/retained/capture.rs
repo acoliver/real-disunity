@@ -314,9 +314,10 @@ impl Captures {
 
     pub(crate) fn accepts_result(&self, id: u64) -> bool {
         self.outstanding.contains_key(&id)
-            && !self.events.iter().any(|e| {
-                e.id == id && matches!(e.outcome, RetainedCaptureOutcome::Cancelled)
-            })
+            && !self
+                .events
+                .iter()
+                .any(|e| e.id == id && matches!(e.outcome, RetainedCaptureOutcome::Cancelled))
     }
 
     #[cfg(feature = "test-support")]
@@ -562,7 +563,13 @@ impl RetainedHost {
 
     pub(super) fn validate_initial_captures(&mut self) -> Result<(), super::ViewerError> {
         for (_, generation, pages) in &self.render.captures.waiting {
-            if *pages && !self.render.readiness.capture_metadata(*generation)?.pages_enabled {
+            if *pages
+                && !self
+                    .render
+                    .readiness
+                    .capture_metadata(*generation)?
+                    .pages_enabled
+            {
                 return Err(CaptureRequestError::PagingDisabled {
                     generation: *generation,
                 }
@@ -571,14 +578,18 @@ impl RetainedHost {
         }
         let mut recipes = self.render.captures.recipes.clone();
         for recipe in recipes.values_mut() {
-            Self::validate_capture_features(self.render.readiness.metadata.capture_features, recipe)?;
+            Self::validate_capture_features(
+                self.render.readiness.metadata.capture_features,
+                recipe,
+            )?;
             recipe.ao_format = self.render.readiness.metadata.capture_ao_format;
             if recipe.outputs.iter().any(|output| output.term().is_some()) && recipe.accumulated() {
                 return Err(CaptureRequestError::UnsupportedRecipe.into());
             }
         }
         self.render.captures.recipes = recipes;
-        self.render.captures
+        self.render
+            .captures
             .resolve_frame(&self.options, self.render.capture_pool)?;
         Ok(())
     }
@@ -661,7 +672,8 @@ impl RetainedHost {
         let id = self.render.captures.next;
         self.render.captures.next = id.checked_add(1).expect("capture ID overflow");
         self.render.captures.outstanding.insert(id, generation);
-        self.render.captures
+        self.render
+            .captures
             .waiting
             .push_back((id, generation, require_pages));
         Ok(id)

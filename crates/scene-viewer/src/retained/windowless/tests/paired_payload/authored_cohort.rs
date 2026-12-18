@@ -139,6 +139,7 @@ fn admission_state(host: &RetainedHost) -> AdmissionState {
         })
         .collect();
     let captures_waiting = host
+        .render
         .captures
         .waiting
         .iter()

@@ -84,7 +84,7 @@ fn delivered_image_keeps_its_ticket_across_later_submission_or_cancellation() {
         let serial = image.submitted().serial();
         captures
             .submitted(
-                &mut host,
+                &mut host.render,
                 Some((id, mapped)),
                 image,
                 &CaptureCompletion {
@@ -100,7 +100,7 @@ fn delivered_image_keeps_its_ticket_across_later_submission_or_cancellation() {
         }
         let later = submit(&device, &authority);
         assert_ne!(serial, later.submitted().serial());
-        captures.collect(&mut host).unwrap();
+        captures.collect(&mut host.render).unwrap();
         let Some(RetainedEvent::Capture { outcome, .. }) = host.render.captures.take_event() else {
             panic!("capture")
         };
@@ -161,7 +161,7 @@ fn accumulated_image_keeps_first_statistics_and_last_contributing_ticket() {
     let mut first = Products::mapped_pixel(2);
     first.bind_scene(3, None);
     active.pending = Some((first, submit(&device, &authority), 7));
-    assert!(active.collect(&mut host).unwrap().is_none());
+    assert!(active.collect(&mut host.render).unwrap().is_none());
     assert!(host.render.captures.take_event().is_none());
     let warmup = submit(&device, &authority);
     let (prefix, suffix) = split(&device, &authority);
@@ -177,8 +177,8 @@ fn accumulated_image_keeps_first_statistics_and_last_contributing_ticket() {
     active.pending = Some((mapped, last, 9));
     let later = submit(&device, &authority);
     assert_ne!(serial, later.submitted().serial());
-    let sample = active.collect(&mut host).unwrap().unwrap();
-    active.finish(&mut host, sample);
+    let sample = active.collect(&mut host.render).unwrap().unwrap();
+    active.finish(&mut host.render, sample);
     let Some(RetainedEvent::Capture {
         outcome:
             RetainedCaptureOutcome::RecipeCompleted {

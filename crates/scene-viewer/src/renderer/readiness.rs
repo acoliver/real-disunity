@@ -132,14 +132,18 @@ impl Renderer {
                     .queue
                     .iter()
                     .any(|entry| entry.generation == generation)
-                && host.readiness.replacement_events.iter().any(|(refused, outcome)| {
-                    *refused == generation
-                        && matches!(
-                            outcome,
-                            crate::SceneReplacementOutcome::Rejected { .. }
-                                | crate::SceneReplacementOutcome::Cancelled
-                        )
-                })
+                && host
+                    .readiness
+                    .replacement_events
+                    .iter()
+                    .any(|(refused, outcome)| {
+                        *refused == generation
+                            && matches!(
+                                outcome,
+                                crate::SceneReplacementOutcome::Rejected { .. }
+                                    | crate::SceneReplacementOutcome::Cancelled
+                            )
+                    })
             {
                 self.fail_first_drawable(host, crate::FirstPresentedDrawableFailure::Superseded);
             }

@@ -2,8 +2,6 @@ use super::{AllocationScope, PreparedResident, Presentation, QueuedUpdate, Resid
 use crate::presentation::{Extents, PresentationPlan, PresentationPolicy, receiver_reservation};
 use crate::renderer::{GpuContext, environment, shared::validate_scene_device};
 use crate::{CapturePoolPolicy, RenderHost, ViewerError};
-#[cfg(test)]
-use crate::RetainedHost;
 use worldrunner_render_scene::{Viewport, compositor::SceneFrameConfiguration};
 
 impl Streaming {

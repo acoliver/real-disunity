@@ -14,7 +14,7 @@ fn capture_readback_uses_submission_statistics_after_later_frames() {
     let later = h.frame();
     assert_ne!(h.resident.scene_mut().statistics(), source);
     later.wait(h.context.device()).unwrap();
-    h.streaming.captures.collect(&mut h.host).unwrap();
+    h.streaming.captures.collect(&mut h.host.render).unwrap();
     let Some(RetainedEvent::Capture {
         id: actual,
         outcome: RetainedCaptureOutcome::Completed {
@@ -287,7 +287,7 @@ impl Harness {
                 &self.context,
                 &mut self.resident,
                 &mut self.presentation,
-                &mut self.host,
+                &mut self.host.render,
                 None,
             )
             .unwrap();
@@ -348,7 +348,7 @@ impl Harness {
         };
         self.streaming
             .captures
-            .submitted(&mut self.host, capture, ticket.clone(), &completion)
+            .submitted(&mut self.host.render, capture, ticket.clone(), &completion)
             .unwrap();
         ticket
     }
@@ -357,7 +357,7 @@ impl Harness {
             .captures
             .prepare(
                 self.context.device(),
-                &mut self.host,
+                &mut self.host.render,
                 crate::renderer::execution::OutputShape::of(&self.output),
                 &self.presentation.scheduler,
                 false,
@@ -366,7 +366,10 @@ impl Harness {
     }
     fn poll(&mut self) {
         self.context.device().poll(wgpu::PollType::Poll).unwrap();
-        self.streaming.captures.collect(&mut self.host).unwrap();
+        self.streaming
+            .captures
+            .collect(&mut self.host.render)
+            .unwrap();
     }
     fn result(&mut self) -> (u64, u64, u64, RgbaImage) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -466,6 +469,7 @@ fn production_collection_retains_replaced_resident_and_submitted_capture() {
     // Finish CPU preparation without publishing or polling GPU completion.
     let receive = h
         .host
+        .render
         .readiness
         .queue
         .front()
@@ -484,7 +488,7 @@ fn production_collection_retains_replaced_resident_and_submitted_capture() {
     let serial = h.context.submission().submitted_serial();
     assert!(!ticket.is_complete());
     assert!(h.context.submission().completed_serial() < serial);
-    h.streaming.captures.collect(&mut h.host).unwrap();
+    h.streaming.captures.collect(&mut h.host.render).unwrap();
     assert_eq!(h.streaming.captures.pending.len(), 1);
     h.publish();
     assert_eq!(h.host.ready_generation(), 1);

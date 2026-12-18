@@ -460,7 +460,7 @@ fn publish(
     while host.ready_generation() != host.accepted_generation() {
         context.device().poll(wgpu::PollType::Poll).unwrap();
         streaming
-            .publish(context, resident, &mut presentation, host, None)
+            .publish(context, resident, &mut presentation, &mut host.render, None)
             .unwrap();
         assert!(std::time::Instant::now() < deadline);
         std::thread::yield_now();

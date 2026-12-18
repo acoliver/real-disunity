@@ -123,6 +123,7 @@ fn terrain_preparations_keep_each_atomic_generation_and_obey_pressure() {
     ));
     for (index, expected) in [Some(first), Some(second), None].iter().enumerate() {
         let prepared = host
+            .render
             .readiness
             .queue
             .front()

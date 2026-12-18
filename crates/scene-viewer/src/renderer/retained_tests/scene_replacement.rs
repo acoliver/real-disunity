@@ -149,7 +149,7 @@ fn capture(host: &mut RetainedHost, renderer: &mut Renderer, generation: u64) ->
 fn outcome(host: &mut RetainedHost, renderer: &mut Renderer) -> RetainedEvent {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        renderer.publish_retained(host).unwrap();
+        renderer.publish_retained(&mut host.render).unwrap();
         if let Some(event) = host.take_replacement_event() {
             return event;
         }
@@ -190,7 +190,7 @@ fn capture_holds_scene_and_passes_until_its_last_sample() {
         assert_drawable_waits_for_capture(&host, old, generation);
         host.input(RetainedInput::Resized(size));
         renderer.resize(size).unwrap();
-        renderer.publish_retained(&mut host).unwrap();
+        renderer.publish_retained(&mut host.render).unwrap();
         assert_eq!(host.ready_generation(), old);
         assert!(b.targets.lock().unwrap().is_empty());
         assert!(a.targets.lock().unwrap().iter().all(|t| *t == old_target));
@@ -211,7 +211,7 @@ fn capture_holds_scene_and_passes_until_its_last_sample() {
         assert_eq!(old_sample.viewport, before.viewport);
         assert_eq!(pixel(&old_sample, [18, 18]), pixel(&before, [18, 18]));
         renderer.resize([0, 0]).unwrap();
-        renderer.publish_retained(&mut host).unwrap();
+        renderer.publish_retained(&mut host.render).unwrap();
         assert!(host.take_replacement_event().is_none());
         renderer.resize(size).unwrap();
         assert_eq!(

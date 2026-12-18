@@ -263,8 +263,24 @@ fn streamed_page_dependency_accepts_camera_work() {
     })
     .unwrap();
     assert_eq!(host.accepted_generation(), 1);
-    assert!(host.render.readiness.queue.front().unwrap().dependencies.pages);
-    assert!(host.render.readiness.queue.front().unwrap().dependencies.geometry);
+    assert!(
+        host.render
+            .readiness
+            .queue
+            .front()
+            .unwrap()
+            .dependencies
+            .pages
+    );
+    assert!(
+        host.render
+            .readiness
+            .queue
+            .front()
+            .unwrap()
+            .dependencies
+            .geometry
+    );
     host.request_capture_with_pages(1).unwrap();
 }
 

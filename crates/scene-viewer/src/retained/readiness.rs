@@ -1,9 +1,9 @@
+use super::CaptureRequestError;
 use super::replacement::Replacement;
 use super::{
     BTreeMap, CameraPose, ObjectId, RenderScene, RetainedHost, RetainedUpdate, SceneCamera,
     SceneEffects, SceneObject, ViewerError, ViewerOptions,
 };
-use super::CaptureRequestError;
 use std::{
     collections::VecDeque,
     sync::{Arc, mpsc},
@@ -269,7 +269,12 @@ impl RetainedHost {
         let accepted = self.accepted_generation();
         self.apply_edit(update)?;
         if self.accepted_generation() != accepted {
-            let back = self.render.readiness.queue.back_mut().expect("accepted update");
+            let back = self
+                .render
+                .readiness
+                .queue
+                .back_mut()
+                .expect("accepted update");
             back.dependencies = dependencies;
         }
         Ok(())

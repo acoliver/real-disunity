@@ -62,7 +62,8 @@ fn terrain_publication_and_capture_wait_for_preparation_without_blocking_frames(
         .windowless(&mut driver, None)
         .unwrap();
     let (send, receive) = std::sync::mpsc::sync_channel(1);
-    run.host_mut().render.readiness.preparation_hook = Some(Box::new(move || receive.recv().unwrap()));
+    run.host_mut().render.readiness.preparation_hook =
+        Some(Box::new(move || receive.recv().unwrap()));
     run.host_mut()
         .apply(RetainedUpdate::Terrain(Some(terrain)))
         .unwrap();

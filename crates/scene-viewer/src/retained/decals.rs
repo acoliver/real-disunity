@@ -154,6 +154,12 @@ mod tests {
         assert!(host.apply(edit(DecalUpdate::Remove(7))).is_err());
         assert_eq!(host.scene(), &original);
         assert_eq!(host.render.readiness.queue.len(), 3);
-        assert!(host.render.readiness.queue.iter().all(|p| p.scene.is_none()));
+        assert!(
+            host.render
+                .readiness
+                .queue
+                .iter()
+                .all(|p| p.scene.is_none())
+        );
     }
 }

@@ -286,10 +286,7 @@ impl Renderer {
     }
 
     /// Shows the game's screen and UI layers the host offered, if any.
-    fn offer_host_screens(
-        &mut self,
-        host: Option<&crate::RenderHost>,
-    ) -> Result<(), ViewerError> {
+    fn offer_host_screens(&mut self, host: Option<&crate::RenderHost>) -> Result<(), ViewerError> {
         let render = host;
         self.game_screen
             .offer(render.and_then(|render| render.game_screen.as_ref()));

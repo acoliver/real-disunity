@@ -147,7 +147,6 @@ impl RetainedHost {
                 hit,
             })
     }
-
 }
 impl RetainedEventHost<'_> {
     /// Immutable view used by the displayed frame, for annotation extraction.

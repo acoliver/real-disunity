@@ -498,7 +498,10 @@ fn paired_plain_cannot_reappear_after_cancel_or_event_delivery() {
     let mut host = host();
     let cancelled = host.request_capture(0).unwrap();
     host.render.captures.cancel();
-    host.render.captures.waiting.push_back((cancelled, 0, false));
+    host.render
+        .captures
+        .waiting
+        .push_back((cancelled, 0, false));
     assert!(!host.render.captures.paired_plain_waiting(cancelled, 0));
     // Even losing the queued notification cannot revive the origin marker.
     let event = host.render.captures.events.pop_front().unwrap();

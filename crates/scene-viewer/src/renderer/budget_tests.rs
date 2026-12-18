@@ -109,7 +109,7 @@ fn native_rcas_settings_publish_once_with_an_earlier_frame_in_flight() {
     let effects = host.scene().effects().unwrap().clone();
     host.apply(crate::RetainedUpdate::Settings(Box::new(effects)))
         .unwrap();
-    renderer.publish_retained(&mut host).unwrap();
+    renderer.publish_retained(&mut host.render).unwrap();
     assert_eq!(host.ready_generation(), host.accepted_generation());
     assert_eq!(
         renderer

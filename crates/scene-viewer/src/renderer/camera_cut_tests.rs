@@ -85,12 +85,12 @@ fn prepare(renderer: &mut Renderer, host: &mut RetainedHost) -> (SceneView, exec
         admission: admitted.admission,
         frame,
     };
-    renderer.publish_retained(host).unwrap();
+    renderer.publish_retained(&mut host.render).unwrap();
     let view = host.view().unwrap().unwrap();
     renderer
         .prepare_frame(&view, ready.admission.slot())
         .unwrap();
-    renderer.prepare_camera_history(host);
+    renderer.prepare_camera_history(&host.render);
     (view, ready)
 }
 
@@ -114,7 +114,7 @@ fn retained_cut_resets_warm_history_and_jitter_before_first_submission() {
         .encode_frame(&view, None, &output, None, ViewMisses::default())
         .unwrap();
     renderer.execution.submit_prepared(ready, prepared).unwrap();
-    renderer.submitted_camera_history(&mut host);
+    renderer.submitted_camera_history(&mut host.render);
     renderer.streaming.captures.advance_frame();
     assert!(renderer.presentation.scheduler.has_temporal_history());
     assert_eq!(renderer.presentation.scheduler.projection_jitter_index(), 1);

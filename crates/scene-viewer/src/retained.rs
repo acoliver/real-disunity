@@ -697,7 +697,12 @@ impl RetainedHost {
         self.objects_stale = false;
         self.enqueue(update, rebuild);
         if settings {
-            let entry = self.render.readiness.queue.back_mut().expect("queued settings");
+            let entry = self
+                .render
+                .readiness
+                .queue
+                .back_mut()
+                .expect("queued settings");
             entry.before_settings = previous.map(Box::new);
         }
         Ok(())

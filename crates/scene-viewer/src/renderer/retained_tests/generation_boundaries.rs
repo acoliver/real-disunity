@@ -22,7 +22,7 @@ fn capture_hold_keeps_queued_fitting_disable_from_admitting_offscreen_work() {
     )))
     .unwrap();
     assert!(host.render.captures.holds_generation(0));
-    renderer.publish_retained(&mut host).unwrap();
+    renderer.publish_retained(&mut host.render).unwrap();
     assert_eq!(host.ready_generation(), 0);
     assert_eq!(host.accepted_generation(), 1);
     assert!(renderer.resident.depth_fitting_enabled());

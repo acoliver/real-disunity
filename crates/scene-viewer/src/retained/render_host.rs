@@ -10,16 +10,16 @@ use super::{
     CameraContinuity, OffscreenSlot, RetainedEvent, RetainedFrameStatistics, RetainedUpdate,
     SceneReplacementOutcome, ViewerError, capture,
 };
-use std::sync::Arc;
-use worldrunner_camera::ViewConvention;
-use worldrunner_render_plan::{RenderScene, SceneCamera};
-use worldrunner_render_scene::CameraPose;
-use worldrunner_render_scene::{SceneView, Viewport};
 use crate::FirstPresentedDrawableOutcome;
 use std::collections::VecDeque;
+use std::sync::Arc;
+use worldrunner_camera::ViewConvention;
 use worldrunner_render_gpu::flight::CompletionTicket;
 use worldrunner_render_plan::world_procedural::WorldProceduralFrame;
+use worldrunner_render_plan::{RenderScene, SceneCamera};
 use worldrunner_render_program::offscreen::PendingOffscreen;
+use worldrunner_render_scene::CameraPose;
+use worldrunner_render_scene::{SceneView, Viewport};
 
 /// First-drawable outcomes the renderer produced, in order, until main delivers them as
 /// [`RetainedEvent::FirstPresentedDrawable`]. Holding the outcomes rather than the events keeps
@@ -85,9 +85,15 @@ pub(crate) enum MainEffect {
         scene: Arc<RenderScene>,
     },
     /// The frame presented `view`; picking answers against it.
-    Present { view: SceneViewResolved, published: u64 },
+    Present {
+        view: SceneViewResolved,
+        published: u64,
+    },
     /// A capture finished from `view`; windowless hosts present it for picking.
-    PresentCaptured { view: SceneViewResolved, published: u64 },
+    PresentCaptured {
+        view: SceneViewResolved,
+        published: u64,
+    },
     /// A refused settings edit: main returns to the scene before it.
     RestoreSettings {
         scene: Box<RenderScene>,

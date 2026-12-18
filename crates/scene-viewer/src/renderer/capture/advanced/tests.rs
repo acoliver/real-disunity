@@ -39,7 +39,10 @@ fn capture_with_invalidated_page() -> (RetainedHost, Renderer, u64, SceneView) {
         .unwrap();
     // A queued recipe can only start with its dependencies ready. Invalidate the sole
     // terrain page after startup so the active recipe sees a real residency miss.
-    assert_eq!(renderer.start_queued_recipe(&mut host).unwrap(), Some(true));
+    assert_eq!(
+        renderer.start_queued_recipe(&mut host.render).unwrap(),
+        Some(true)
+    );
     let view = invalidate_only_page(&host, &mut renderer);
 
     (host, renderer, id, view)
@@ -65,7 +68,13 @@ fn accumulated_capture_offscreen_packet_is_handed_off_during_capture_page_warmup
         active.pending.is_none(),
         "warm-up produced no capture sample"
     );
-    assert!(host.render.captures.waiting.iter().any(|request| request.0 == id));
+    assert!(
+        host.render
+            .captures
+            .waiting
+            .iter()
+            .any(|request| request.0 == id)
+    );
     assert_eq!(host.render.captures.submitted_sample, None);
     renderer.drain().unwrap();
     assert!(renderer.view_pages_ready(&view).unwrap());

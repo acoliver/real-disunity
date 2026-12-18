@@ -187,7 +187,10 @@ fn cut_and_camera_become_visible_in_the_same_published_generation() {
     assert_eq!(host.ready_generation(), 1);
     let reset = Cell::new(false);
     assert_eq!(
-        host.render.readiness.camera_history.prepare(|| reset.set(true)),
+        host.render
+            .readiness
+            .camera_history
+            .prepare(|| reset.set(true)),
         TemporalHistoryReset::CameraCut
     );
     assert!(reset.get());
@@ -295,7 +298,8 @@ fn existing_camera_updates_default_to_continuous() {
     host.render.readiness.publish_front();
     let calls = Cell::new(0);
     assert_eq!(
-        host.render.readiness
+        host.render
+            .readiness
             .camera_history
             .prepare(|| calls.set(calls.get() + 1)),
         TemporalHistoryReset::None
@@ -317,7 +321,8 @@ fn cuts_wait_for_publication_and_collapse_before_submission() {
         host.render.readiness.publish_front();
     }
     assert_eq!(
-        host.render.readiness
+        host.render
+            .readiness
             .camera_history
             .prepare(|| calls.set(calls.get() + 1)),
         TemporalHistoryReset::CameraCut
@@ -326,7 +331,8 @@ fn cuts_wait_for_publication_and_collapse_before_submission() {
     assert_eq!(host.ready_generation(), 3);
     host.render.readiness.camera_history.submitted();
     assert_eq!(
-        host.render.readiness
+        host.render
+            .readiness
             .camera_history
             .prepare(|| calls.set(calls.get() + 1)),
         TemporalHistoryReset::None
@@ -342,7 +348,8 @@ fn abandoned_preparation_keeps_cut_until_submission() {
     let calls = Cell::new(0);
     for _ in 0..2 {
         assert_eq!(
-            host.render.readiness
+            host.render
+                .readiness
                 .camera_history
                 .prepare(|| calls.set(calls.get() + 1)),
             TemporalHistoryReset::CameraCut

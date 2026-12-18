@@ -291,7 +291,7 @@ fn an_append_over_the_budget_fails_and_changes_nothing() {
             &fixture.context,
             &mut fixture.resident,
             &mut presentation,
-            &mut fixture.host,
+            &mut fixture.host.render,
             None,
         )
         .unwrap_err();
@@ -329,7 +329,7 @@ fn an_append_inside_the_budget_is_admitted() {
             &fixture.context,
             &mut fixture.resident,
             &mut presentation,
-            &mut fixture.host,
+            &mut fixture.host.render,
             None,
         )
         .unwrap();
@@ -358,7 +358,7 @@ fn the_edit_after_a_resource_edit_publishes_in_the_same_frame() {
     })
     .unwrap();
     assert_eq!(host.accepted_generation(), 3);
-    renderer.publish_retained(&mut host).unwrap();
+    renderer.publish_retained(&mut host.render).unwrap();
     assert_eq!(
         host.ready_generation(),
         3,
@@ -425,7 +425,7 @@ fn every_ready_object_edit_publishes_in_one_frame() {
         })
         .unwrap();
     }
-    renderer.publish_retained(&mut host).unwrap();
+    renderer.publish_retained(&mut host.render).unwrap();
     assert_eq!(host.ready_generation(), 2);
 }
 
@@ -440,7 +440,7 @@ fn a_driver_sending_two_updates_a_frame_never_meets_back_pressure() {
             })
             .unwrap();
         }
-        renderer.publish_retained(&mut host).unwrap();
+        renderer.publish_retained(&mut host.render).unwrap();
         assert_eq!(host.ready_generation(), host.accepted_generation());
     }
 }
@@ -542,7 +542,7 @@ fn an_append_prepared_for_other_tables_is_refused_and_changes_nothing() {
             &fixture.context,
             &mut fixture.resident,
             &mut presentation,
-            &mut fixture.host,
+            &mut fixture.host.render,
             None,
         )
         .unwrap_err();

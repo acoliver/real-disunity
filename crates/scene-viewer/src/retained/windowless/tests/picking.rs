@@ -54,7 +54,7 @@ fn picking_tracks_presented_objects_and_not_accepted_or_renderer_published_edits
     assert_eq!(run.host().pick(center, |_| true).unwrap().generation, 0);
     // Publishing to renderer residency alone must not replace the displayed snapshot.
     run.renderer
-        .publish_retained(&mut run.session.host)
+        .publish_retained(&mut run.session.host.render)
         .unwrap();
     assert_eq!(run.host().ready_generation(), 1);
     assert_eq!(run.host().pick(center, |_| true).unwrap().generation, 0);

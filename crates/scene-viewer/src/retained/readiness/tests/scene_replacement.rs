@@ -1,4 +1,5 @@
 use super::*;
+use crate::RetainedEvent;
 use crate::{
     CaptureJitter, CaptureOutput, CaptureRequestError, FrameSettings, RetainedCaptureRecipe,
     SceneContent,
@@ -100,7 +101,8 @@ fn seeded_host() -> (RetainedHost, Arc<UiOverlay>) {
     host.render.readiness.world_view = Some(view);
     host.render.readiness.shadow_policy = Some(crate::CameraShadowPolicy::Disabled);
     host.picking.windowless = true;
-    host.present_captured_pick(view.resolved_view());
+    host.render.present_captured_pick(view.resolved_view());
+    host.apply_render_effects();
     assert_eq!(
         host.pick([400.0, 300.0], |_| true).unwrap().hit.object,
         ObjectId(0)
@@ -150,7 +152,8 @@ fn assert_committed(host: &mut RetainedHost, content: &SceneContent, overlay: &A
         wgpu::TextureFormat::Rg32Float
     );
     let view = host.view().unwrap().unwrap();
-    host.present_captured_pick(view.resolved_view());
+    host.render.present_captured_pick(view.resolved_view());
+    host.apply_render_effects();
     let hit = host.pick([400.0, 300.0], |_| true).unwrap();
     assert_eq!((hit.hit.object, hit.generation), (ObjectId(0), 4));
 }
@@ -209,7 +212,10 @@ fn replace_scene_uses_one_slot_and_commits_all_fields_together() {
     assert!(!host.publication_blocked());
     host.set_render_clock(crate::RenderClock::Fixed(Duration::from_secs(3)));
     host.publish_front();
-    assert_eq!((host.render.readiness.published, host.ready_generation()), (4, 4));
+    assert_eq!(
+        (host.render.readiness.published, host.ready_generation()),
+        (4, 4)
+    );
     assert!(host.capture_pool_bytes() > old_pool);
     assert_committed(&mut host, &content, &prior_ui);
     let recipe_id = host.request_capture_recipe(5, recipe()).unwrap();
@@ -259,7 +265,10 @@ fn rejected_replacement_keeps_published_scene_and_unblocks_ui() {
     host.reject_replacement("test admission refusal".into());
     assert_eq!(host.scene(), &old);
     assert_eq!(host.options.frame_profile, crate::tests::CLAMP);
-    assert_eq!((host.render.readiness.published, host.ready_generation()), (0, 0));
+    assert_eq!(
+        (host.render.readiness.published, host.ready_generation()),
+        (0, 0)
+    );
     assert_eq!(host.preparations_in_flight(), 1);
     assert_eq!(
         host.request_capture_recipe(1, recipe()),
@@ -279,7 +288,10 @@ fn rejected_replacement_keeps_published_scene_and_unblocks_ui() {
     assert_eq!(host.accepted_generation(), 3);
     host.publish_front();
     assert_eq!(host.ready_generation(), 2);
-    assert!(Arc::ptr_eq(host.render.readiness.overlay.as_ref().unwrap(), &ui));
+    assert!(Arc::ptr_eq(
+        host.render.readiness.overlay.as_ref().unwrap(),
+        &ui
+    ));
     host.publish_front();
     assert_eq!(host.ready_generation(), 3);
     assert_eq!(

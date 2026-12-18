@@ -1,4 +1,5 @@
 use super::*;
+use crate::RetainedEvent;
 use std::time::Duration;
 
 fn host(limit: usize) -> RetainedHost {

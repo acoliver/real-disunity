@@ -2,8 +2,6 @@
 use super::paired_recipe_waiting;
 use super::{FrameOutput, HostDispatch, Renderer, Resident};
 use crate::{ObjectId, RenderHost, RetainedUpdate, SceneObjectEdit, ViewerError};
-#[cfg(test)]
-use crate::RetainedHost;
 use std::collections::BTreeMap;
 use worldrunner_render_gpu::flight::CompletionTicket;
 use worldrunner_render_plan::SceneEffects;
@@ -230,10 +228,7 @@ impl Renderer {
         generation: u64,
         failure: crate::FirstPresentedDrawableFailure,
     ) {
-        if !host
-            .first_drawable_events
-            .contains_generation(generation)
-        {
+        if !host.first_drawable_events.contains_generation(generation) {
             host.first_drawable_events.push(
                 generation,
                 crate::FirstPresentedDrawableOutcome::Failed(failure),
@@ -421,7 +416,10 @@ impl Renderer {
         result
     }
 
-    pub(super) fn collect_render_host(&mut self, host: &mut RenderHost) -> Result<bool, ViewerError> {
+    pub(super) fn collect_render_host(
+        &mut self,
+        host: &mut RenderHost,
+    ) -> Result<bool, ViewerError> {
         self.collect_timing(host)?;
         self.collect_light_diagnostics(host);
         self.streaming

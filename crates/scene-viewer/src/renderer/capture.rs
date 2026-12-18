@@ -6,12 +6,12 @@ mod paired_pending;
 #[cfg(all(test, feature = "test-support"))]
 pub(crate) use paired_pending::ExpectedPending;
 mod products;
+#[cfg(test)]
+use crate::RetainedHost;
 use crate::retained::CaptureCompletion;
 #[cfg(feature = "test-support")]
 use crate::{DisplayDiagnostic, DisplayDiagnosticError, DisplayDiagnosticSignature};
-use crate::{RetainedCaptureProducts, RenderHost, ViewerError};
-#[cfg(test)]
-use crate::RetainedHost;
+use crate::{RenderHost, RetainedCaptureProducts, ViewerError};
 #[cfg(all(test, feature = "test-support", target_os = "linux"))]
 pub(super) use products::DisplayRoute;
 pub(super) use products::Products;

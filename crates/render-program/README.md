@@ -705,8 +705,17 @@ When consecutive ordinary builds in an arena have the same number of draw lists,
 An intervening globals record can move a list without changing its inputs. The operation and draw pass both use the current record index.
 If the list counts differ or either build is synchronous, lookup uses the record index instead.
 A successful synchronous segment can replace the entries left by an ordinary frame, even when the segment keeps no lists.
-A missing entry alone does not establish that the previous build discarded a reusable list.
+A missing entry alone does not establish that the previous build discarded a reusable list. The last publisher can have a different kind of record at that index.
 If the slot exists, the first input mismatch ends the comparison. Only a matching stamp reaches the check that applies the retained effects.
+A list can replay its packets and skip diagnostics when some draws had no matching pass, lacked a texture input, buffer input or mesh channel, or sampled an overlapping attachment.
+The partial list compares the full globals, and replacing a shader invalidates any list that names it, including lists that only name it in skipped draws.
+A texture input that names nonresident storage still refuses the build at its record when binding reaches that input.
+
+For a complete list, the globals check covers the active pass's keyword choices, render state, bound uniform blocks (including PGlobals and derived texel sizes), sampled textures and structured buffers.
+It ignores unrelated global entries and reads shadowed by higher layers; property values compare bit for bit, including signed zeros and NaN payloads.
+A DOTS batch can produce several draws. Replay needs coverage of every item, since one batch's extra draws can hide a skipped item in the total draw count.
+Without that coverage, the full globals in force at the list's record must match exactly.
+The check follows the same ambient inputs as constant packing. For example, a draw that supplies `unity_SHAr` overrides the global value used for `unity_DOTS_SHAr`.
 
 Retained draw selection compares interned keyword sets; each material's keywords are combined with an active global keyword layer once per build.
 Each immutable property layer is prepared once per build for fixed-function state and resource bindings.
@@ -718,7 +727,8 @@ Draws with the same PGlobals layout, global layer and view can share packed cons
 Each sharer retains the packed block for the next build, and one pack supplies the shared block when its effective readings change.
 Other blocks, including object constants, reuse their retained bytes when the layout and the properties they read are unchanged.
 A build resolves the placement of each validated packed block once and shares bytes across distinct blocks only after exact comparison.
-Taking back a refused draw releases its added placements and invalidates references to those placements.
+Taking back a skipped draw releases its added placements and invalidates references to those placements.
+Replay checks the skipped draw's tentative pushes against the current prefix and constants limits before taking them back, preserving both the push and sharing counts.
 A sampled texture's generation can invalidate its read description without invalidating a write-only attachment that still has the same allocation.
 Draws can share checked geometry and sampled binding data within one build.
 The planner reads the tracker in record order, so a write between two draws can change which mip levels the later draw binds and the versions it declares.

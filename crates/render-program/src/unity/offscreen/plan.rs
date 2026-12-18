@@ -104,6 +104,15 @@ impl ProgramEntry {
         self.inputs.count()
     }
 
+    /// The property that names the sampled texture `slot` binds, if a parameter does.
+    pub(super) fn texture_name(&self, slot: &Slot) -> Result<Option<&str>, OffscreenError> {
+        let found = self
+            .textures
+            .iter()
+            .find(|t| (t.set, t.binding) == (slot.set, slot.binding));
+        Ok(found.map(|t| t.name.resolve(&[])).transpose()?)
+    }
+
     /// The property that names the structured buffer `slot` binds, if a parameter does.
     pub(super) fn buffer_name(&self, slot: &Slot) -> Result<Option<&str>, OffscreenError> {
         let found = self

@@ -318,3 +318,76 @@ fn shadow_gather_only_walks_dirty_casters_in_a_large_hierarchy() {
     );
     assert_eq!((steady, animated, churn), ((0, 0), (32, 32), (0, 0)));
 }
+
+/// A caster under `parent`, with the roster warm.
+fn caster_under(world: &mut World, parent: ObjectHandle) -> (ObjectHandle, CasterSource) {
+    let owner = object(world);
+    world
+        .set_parent(owner, Some(parent), ParentSpace::KeepLocal)
+        .unwrap();
+    let source = source(world, owner);
+    (owner, source)
+}
+
+// Old World builds and moves thousands of UI objects during its END YEAR turn. Each changed
+// object made the roster walk its subtree for casters, about 9% of the turn's game phase in
+// RomeTurn42 (gpujob 001560). Subtrees with no caster in them need no walk.
+#[test]
+fn changes_outside_every_casters_ancestry_walk_no_subtree() {
+    let mut world = world();
+    let parent = object(&mut world);
+    let (_, source) = caster_under(&mut world, parent);
+    let mut kept = Vec::new();
+    check_gather(&mut world, &[source], true, &mut kept);
+    let ui = object(&mut world);
+    for _ in 0..64 {
+        let child = object(&mut world);
+        world
+            .set_parent(child, Some(ui), ParentSpace::KeepLocal)
+            .unwrap();
+        move_to(&mut world, child, Vec3::Y);
+    }
+    move_to(&mut world, ui, Vec3::X);
+    ROOT_WALKS.with(|count| count.set(0));
+    check_gather(&mut world, &[source], false, &mut kept);
+    assert_eq!(ROOT_WALKS.with(std::cell::Cell::get), 0);
+
+    move_to(&mut world, parent, Vec3::Z);
+    ROOT_WALKS.with(|count| count.set(0));
+    check_gather(&mut world, &[source], false, &mut kept);
+    assert_eq!(ROOT_WALKS.with(std::cell::Cell::get), 1);
+}
+
+// check_gather compares every gather with a full scan, so these follow the bounds.
+#[test]
+fn a_caster_follows_ancestors_gained_by_reparenting() {
+    let mut world = world();
+    let parent = object(&mut world);
+    let (owner, source) = caster_under(&mut world, parent);
+    let mut kept = Vec::new();
+    check_gather(&mut world, &[source], true, &mut kept);
+
+    // A new grandparent, then a move of it.
+    let grandparent = object(&mut world);
+    world
+        .set_parent(parent, Some(grandparent), ParentSpace::KeepLocal)
+        .unwrap();
+    check_gather(&mut world, &[source], false, &mut kept);
+    move_to(&mut world, grandparent, Vec3::X * 3.0);
+    check_gather(&mut world, &[source], false, &mut kept);
+
+    // The caster itself moves to another new parent, which then moves.
+    let other = object(&mut world);
+    world
+        .set_parent(owner, Some(other), ParentSpace::KeepLocal)
+        .unwrap();
+    check_gather(&mut world, &[source], false, &mut kept);
+    move_to(&mut world, other, Vec3::Y * 5.0);
+    check_gather(&mut world, &[source], false, &mut kept);
+
+    // Deactivating and reactivating an ancestor.
+    world.set_active(other, false).unwrap();
+    check_gather(&mut world, &[source], false, &mut kept);
+    world.set_active(other, true).unwrap();
+    check_gather(&mut world, &[source], false, &mut kept);
+}

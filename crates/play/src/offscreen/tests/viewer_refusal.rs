@@ -98,7 +98,8 @@ fn viewer_second_list_refusal_keeps_next_pair_equal_to_cold() {
     assert!(cold.report().errors.is_empty());
     assert_lists(RuntimeStats::default(), stats(&cold), (2, 0));
 
-    // With the same effective limit and material edit, and no refused offer, list one replays.
+    // With the same effective limit and material edit, and no refused offer, list one replays and
+    // list two packs its edited constants again.
     let control = noop_player();
     let (mut fixture, baseline) = seed_pair(&control, second_offset);
     let before = stats(&control);
@@ -106,7 +107,7 @@ fn viewer_second_list_refusal_keeps_next_pair_equal_to_cold() {
     let edited = inspect(&control, offer(&control, &mut fixture));
     assert_eq!(edited.commands, expected.commands);
     assert_eq!(edited.color, baseline.color);
-    assert_lists(before, stats(&control), (1, 1));
+    assert_lists(before, stats(&control), (0, 2));
     assert!(control.report().errors.is_empty());
 }
 

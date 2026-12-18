@@ -1,7 +1,8 @@
 //! Hold synthetic acknowledgements so each boundary sees a different FIFO head.
 use super::OffscreenHost;
-use super::{Adapted, OffscreenError, ProgramError, Report, build};
+use super::{Adapted, OffscreenError, ProgramError, Report};
 use crate::offscreen::adapter::OffscreenAdapter;
+use crate::offscreen::adapter::build;
 use crate::offscreen::compute::{ComputeAdapter, NoKernels};
 use crate::update_timing::Profile;
 use worldrunner_render_gpu::configuration::{AllocationBudget, AllocationSet, Configuration};
@@ -238,6 +239,7 @@ fn screen_clear(host: &mut OffscreenHost, size: [u32; 2]) -> super::OffscreenOpe
         &host.arena,
         &mut adapted,
         BuildKind::Sync,
+        None,
     )
     .unwrap()
 }

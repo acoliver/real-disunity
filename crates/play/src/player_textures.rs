@@ -111,6 +111,22 @@ impl PlayerTextures {
         Ok(())
     }
 
+    /// Drops the converted player textures that are not in `drawn`, and forgets their
+    /// generations so a later refresh converts them again.
+    pub fn release_unless_drawn(&mut self, drawn: &BTreeSet<u64>, textures: &mut SpriteTextures) {
+        let held: Vec<u64> = textures
+            .textures
+            .keys()
+            .copied()
+            .filter(|identity| *identity >= FIRST_PLAYER_TEXTURE && !drawn.contains(identity))
+            .collect();
+        for identity in held {
+            textures.textures.remove(&identity);
+            self.generations.remove(&identity);
+            self.changed.remove(&identity);
+        }
+    }
+
     pub(crate) fn convert(
         &mut self,
         identity: u64,

@@ -119,6 +119,7 @@ impl SceneGpu {
             ));
         }
         self.admit_replacement(&replacement)?;
+        crate::draw::admission::admit(device, &self.instances.census, &replacement.allocations())?;
         let bytes = mesh_payload_bytes(&replacement.mesh);
         let uploaded = self
             .arena
@@ -126,7 +127,7 @@ impl SceneGpu {
                 device,
                 &self.instances.census,
                 std::slice::from_ref(&replacement.mesh),
-            )
+            )?
             .pop()
             .expect("one mesh uploaded");
         self.resource_counters.replace_mesh(index, bytes);

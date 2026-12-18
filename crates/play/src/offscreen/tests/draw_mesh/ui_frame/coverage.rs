@@ -2,7 +2,7 @@
 
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_plan::simulation::SpriteTextures;
-use worldrunner_render_scene::device::{DeviceRequest, GpuContext};
+use worldrunner_render_scene::device::GpuContext;
 use worldrunner_render_scene::draw::SceneGpu;
 use worldrunner_render_scene::frame::FrameUniform;
 use worldrunner_render_scene::offscreen::OffscreenTarget;
@@ -67,7 +67,7 @@ fn check_composed_frame(mask: f32) {
         draws: vec![parent, child],
         ..UiPresentation::default()
     };
-    let context = pollster::block_on(GpuContext::request(&DeviceRequest::default())).unwrap();
+    let context = crate::gpu_device::test_gpu_context();
     let (overlay, atlas) = player_layers(&mut world, plan, &context);
     let pixels = compose(&context, &overlay, &atlas);
     for (index, pixel) in pixels.chunks_exact(4).enumerate() {

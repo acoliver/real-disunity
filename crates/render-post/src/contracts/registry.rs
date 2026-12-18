@@ -71,7 +71,10 @@ struct ViewSelection {
 /// steady scene creates its views once. The texture handle is part of the key, so a replaced or
 /// recreated texture never matches an older view; `retain_imported` drops the rest.
 #[derive(Clone, Default)]
-struct ViewCache(Arc<Mutex<FxHashMap<wgpu::Texture, Vec<(ViewSelection, wgpu::TextureView)>>>>);
+struct ViewCache(Arc<Mutex<ViewsByTexture>>);
+
+/// The views made of each texture, with what each selects.
+type ViewsByTexture = FxHashMap<wgpu::Texture, Vec<(ViewSelection, wgpu::TextureView)>>;
 
 impl ViewCache {
     fn get_or_create(
@@ -90,9 +93,10 @@ impl ViewCache {
         view
     }
 
-    fn retain_imported(&self, imported: &FxHashMap<wgpu::Texture, usize>) {
+    /// Drops the views of every texture `registry` did not import.
+    fn retain_imported(&self, registry: &ResourceRegistry) {
         let mut cache = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        cache.retain(|texture, _| imported.contains_key(texture));
+        cache.retain(|texture, _| registry.texture_handles.contains_key(texture));
     }
 
     #[cfg(test)]
@@ -139,7 +143,7 @@ impl ResourceRegistry {
     /// Ends import key reuse and returns the identities actually imported in this build.
     pub fn finish_imports(&mut self) -> ResourceImportKeys {
         self.prior_keys = ResourceImportKeys::default();
-        self.views.retain_imported(&self.texture_handles);
+        self.views.retain_imported(self);
         ResourceImportKeys {
             textures: self
                 .allocations

@@ -328,7 +328,10 @@ fn operations_authored_again_with_their_kept_recording_are_memoized_and_still_re
     let stale = vec![authored_again(&operations[1])];
     let (result, stats) = admit(&rig, stale);
     assert!(refused_for_producer(result));
-    assert_eq!(stats.operations_validated, 0, "refused on the memoized path");
+    assert_eq!(
+        stats.operations_validated, 0,
+        "refused on the memoized path"
+    );
 
     let mut edited = authored_again(&operations[0]);
     draws_of(&mut edited).pop();

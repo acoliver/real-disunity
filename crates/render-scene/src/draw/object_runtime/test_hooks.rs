@@ -55,7 +55,7 @@ impl SceneGpu {
         );
         let target = crate::terrain::program::RuntimeTarget {
             device: context.device(),
-            authority: &self.authority,
+            authority: self.objects.authority(),
         };
         context.family().with_objects(target, |runtime| {
             sink.drawn

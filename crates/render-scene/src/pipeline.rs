@@ -30,22 +30,30 @@ pub struct PipelineKey {
 /// Raster winding is an instance property; the shader/material key stays unchanged.
 const WINDING_OFFSET: usize = PipelineKey::ALL.len();
 
+/// A shadow caster's index names its fragment stage as well: the indices below this are the
+/// casters that run the coverage or alpha fragment stage, and the same indices plus this offset
+/// are the casters with no fragment stage. Only opaque, non-impostor keys have the second form:
+/// the two caster keys that differ in double-sidedness, in both windings. A caster context so has
+/// at most twenty pipeline indices per material and vertex format, where it had sixteen. Forward
+/// passes never use the offset.
+const DEPTH_ONLY_OFFSET: usize = 2 * WINDING_OFFSET;
+
 pub(crate) const fn with_winding(index: usize, mirrored: bool) -> usize {
     index % WINDING_OFFSET + if mirrored { WINDING_OFFSET } else { 0 }
 }
 
 pub(crate) const fn mirrored(index: usize) -> bool {
-    index >= WINDING_OFFSET
+    index % DEPTH_ONLY_OFFSET >= WINDING_OFFSET
 }
 
-/// Stub: a shadow caster index that names the program without a fragment stage.
+/// The caster index `index` names with its fragment stage removed, which keeps its winding.
 pub(crate) const fn with_depth_only(index: usize) -> usize {
-    index
+    index % DEPTH_ONLY_OFFSET + DEPTH_ONLY_OFFSET
 }
 
-/// Stub: whether a caster index names the program without a fragment stage.
-pub(crate) const fn depth_only(_index: usize) -> bool {
-    false
+/// Whether a caster index names the program without a fragment stage.
+pub(crate) const fn depth_only(index: usize) -> bool {
+    index >= DEPTH_ONLY_OFFSET
 }
 
 pub(crate) const fn material_key(index: usize) -> PipelineKey {

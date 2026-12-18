@@ -8,13 +8,13 @@ use std::collections::BTreeSet;
 use glam::Mat4;
 use wgpu::TextureFormat;
 use worldrunner_render_plan::{
-    RenderScene, SceneFadeBand, SceneFadeCoverage, SceneFadeDirection, SceneGeometry,
-    SceneParts, SceneResources, SceneTexture, TexelFormat, TextureColorSpace, TextureHandle,
+    RenderScene, SceneFadeBand, SceneFadeCoverage, SceneFadeDirection, SceneGeometry, SceneParts,
+    SceneResources, SceneTexture, TexelFormat, TextureColorSpace, TextureHandle,
 };
 
+use super::Rig;
 use super::casters::{capture, cascades, settings};
 use super::scenes::{Alpha, Sampling, Spec, material, scene};
-use super::Rig;
 use crate::dynamic::capture_tests::context;
 
 const COVERAGE_TEST: &str = "fs_depth_opaque";
@@ -105,7 +105,13 @@ fn with_fade_band(source: &RenderScene, faded: usize) -> RenderScene {
         .objects()
         .iter()
         .enumerate()
-        .map(|(index, object)| if index == faded { object.with_fade(band) } else { *object })
+        .map(|(index, object)| {
+            if index == faded {
+                object.with_fade(band)
+            } else {
+                *object
+            }
+        })
         .collect();
     RenderScene::new(SceneParts {
         resources: source.resources().clone(),
@@ -169,7 +175,10 @@ fn a_keeping_threshold_fade_keeps_the_coverage_test() {
         caster_entries(&with_threshold_fade(&source, SceneFadeDirection::Keep)),
         entries(&[Some(COVERAGE_TEST)])
     );
-    for direction in [SceneFadeDirection::Inclusive, SceneFadeDirection::Complement] {
+    for direction in [
+        SceneFadeDirection::Inclusive,
+        SceneFadeDirection::Complement,
+    ] {
         assert_eq!(
             caster_entries(&with_threshold_fade(&source, direction)),
             entries(&[None]),
@@ -212,7 +221,10 @@ fn depth_only_casters_write_the_depth_the_coverage_test_writes() {
             rig.gpu.caster_fragment_entries(&tested, cascade),
         );
         if covers {
-            assert!(new.drawn != new.untouched, "cascade {name}: no card reached the map");
+            assert!(
+                new.drawn != new.untouched,
+                "cascade {name}: no card reached the map"
+            );
             assert_eq!(fresh, entries(&[None]), "cascade {name}");
             assert_eq!(kept, entries(&[Some(COVERAGE_TEST)]), "cascade {name}");
         } else {

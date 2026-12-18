@@ -13,13 +13,9 @@ const COVERAGE_TEST: &str = "fs_depth_opaque";
 fn caster_entries(source: &RenderScene) -> BTreeSet<Option<String>> {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
-    let pipelines = ScenePipelines::new(
-        context.device(),
-        ScenePipelineOptions::new(SCENE_FORMAT, 1),
-    )
-    .unwrap();
-    let mut gpu =
-        upload_scene(context.device(), context.submission(), source, &pipelines).unwrap();
+    let pipelines =
+        ScenePipelines::new(context.device(), ScenePipelineOptions::new(SCENE_FORMAT, 1)).unwrap();
+    let mut gpu = upload_scene(context.device(), context.submission(), source, &pipelines).unwrap();
     gpu.set_frame(context.submission(), frame_from(pose()));
     gpu.flush_instances(context.device(), context.submission())
         .unwrap();
@@ -37,12 +33,13 @@ fn caster_entries(source: &RenderScene) -> BTreeSet<Option<String>> {
         settings,
         worldrunner_render_plan::SceneShadowSampling::default(),
     );
-    let matrix = glam::camera::rh::proj::directx::orthographic(-50.0, 50.0, -50.0, 50.0, 0.1, 200.0)
-        * glam::camera::rh::view::look_at_mat4(
-            glam::Vec3::new(0.0, 0.0, 100.0),
-            glam::Vec3::ZERO,
-            glam::Vec3::Y,
-        );
+    let matrix =
+        glam::camera::rh::proj::directx::orthographic(-50.0, 50.0, -50.0, 50.0, 0.1, 200.0)
+            * glam::camera::rh::view::look_at_mat4(
+                glam::Vec3::new(0.0, 0.0, 100.0),
+                glam::Vec3::ZERO,
+                glam::Vec3::Y,
+            );
     gpu.caster_fragment_entries(&live, crate::draw::ShadowCascade { index: 0, matrix })
 }
 

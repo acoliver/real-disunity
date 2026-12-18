@@ -1,13 +1,14 @@
 //! Reuse immutable checked resources within one arena; pass uses and uploads stay frame-local.
 
 use rustc_hash::FxHashMap;
-use std::hash::Hash;
+use std::hash::{Hash, Hasher};
+use std::ops::Range;
+use std::sync::Arc;
 
 use worldrunner_render_gpu::submission::FrameLease;
 use worldrunner_render_post::contracts::{
-    AllocationKey, BufferBinding, CheckedBindings, CheckedDraw, DrawGeometry, DrawRecording,
-    RasterId, ResourceImportKeys, SamplerBinding, Semantic, TextureBinding, TextureBindingKind,
-    TextureRange,
+    AllocationKey, BufferBinding, CheckedBindings, CheckedDraw, DrawRecording, RasterId,
+    ResourceImportKeys, SamplerBinding, Semantic, TextureBinding, TextureBindingKind, TextureRange,
 };
 
 use crate::packet::PipelineRequest;
@@ -15,6 +16,7 @@ use crate::pipeline_key::Key;
 
 use super::build_metrics::BuildKind;
 use super::tracker::Tracker;
+use super::vertices::PlannedGeometry;
 
 #[derive(Default)]
 pub(super) struct FinishCache {
@@ -197,11 +199,43 @@ impl From<&SamplerBinding> for SamplerKey {
     }
 }
 
-#[derive(PartialEq, Eq, Hash)]
+/// A checked draw's identity: its pipeline, bind groups and the geometry's buffers, ranges and
+/// instances. The geometry is shared with the planned draw, so a lookup clones no buffer views
+/// and only the instance range, which a draw sets for itself, stands in for the geometry's own.
 pub(super) struct DrawKey {
     pub(super) pipeline: PipelineCacheKey,
     pub(super) groups: Vec<wgpu::BindGroup>,
-    pub(super) geometry: DrawGeometry,
+    pub(super) geometry: Arc<PlannedGeometry>,
+    pub(super) instances: Range<u32>,
+}
+
+impl PartialEq for DrawKey {
+    fn eq(&self, other: &Self) -> bool {
+        let (a, b) = (&self.geometry.draw, &other.geometry.draw);
+        self.pipeline == other.pipeline
+            && self.instances == other.instances
+            && self.groups == other.groups
+            && (Arc::ptr_eq(&self.geometry, &other.geometry)
+                || (a.vertex_buffers == b.vertex_buffers
+                    && a.index == b.index
+                    && a.elements == b.elements
+                    && a.base_vertex == b.base_vertex))
+    }
+}
+
+impl Eq for DrawKey {}
+
+impl Hash for DrawKey {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        let draw = &self.geometry.draw;
+        self.pipeline.hash(state);
+        self.groups.hash(state);
+        draw.vertex_buffers.hash(state);
+        draw.index.hash(state);
+        draw.elements.hash(state);
+        draw.base_vertex.hash(state);
+        self.instances.hash(state);
+    }
 }
 
 /// The content key of a pipeline request and its ordered bind-group layouts, kept across frames
@@ -214,6 +248,9 @@ pub(super) struct PipelineFingerprint {
     /// it; a production build has no reader, so the field exists only where one does.
     #[cfg(any(test, feature = "test-support"))]
     pub(super) hashed: bool,
+    /// Whether this call built an owned shape: `false` when a held shape matched in place.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) shaped: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -242,6 +279,44 @@ struct PipelineShape {
 }
 
 impl PipelineShape {
+    /// Whether `of(kind, request, bindings)` would equal this shape, compared field by field
+    /// without building it.
+    fn matches(
+        &self,
+        kind: &'static str,
+        request: &PipelineRequest<'_>,
+        bindings: &[CheckedBindings],
+    ) -> bool {
+        self.kind == kind
+            && self.program == request.program.identity
+            && self.signature == request.signature
+            && self.primitive == request.primitive
+            && self.colors == request.colors
+            && self.layouts.len() == request.layouts.len()
+            && self.groups.len() == bindings.len()
+            && self.state == *request.state
+            && self.layouts.iter().zip(request.layouts).all(
+                |((stride, step, attributes), layout)| {
+                    *stride == layout.stride
+                        && *step == layout.step
+                        && attributes.as_slice() == layout.attributes
+                },
+            )
+            && self
+                .groups
+                .iter()
+                .zip(bindings)
+                .all(|(entries, group)| entries.as_slice() == group.layout_entries())
+    }
+
+    fn index(&self) -> ShapeIndex {
+        ShapeIndex {
+            kind: self.kind,
+            program: self.program,
+            signature: self.signature,
+        }
+    }
+
     fn of(kind: &'static str, request: &PipelineRequest<'_>, bindings: &[CheckedBindings]) -> Self {
         Self {
             kind,
@@ -283,52 +358,109 @@ impl PipelineShape {
     }
 }
 
+/// What narrows the held shapes a request can equal: its kind, program and target signature.
+/// A shape's index is part of the shape, so a request equal to a shape has that shape's index.
+#[derive(PartialEq, Eq, Hash)]
+struct ShapeIndex {
+    kind: &'static str,
+    program: blake3::Hash,
+    signature: crate::packet::TargetSignature,
+}
+
 /// The pipeline keys of an arena, kept while the arena lives. A key is stored once per distinct
 /// input shape; a request whose inputs equal a held shape returns that shape's key without
-/// hashing, and a request with a new shape hashes once and joins the table.
+/// hashing or building a shape, and a request with a new shape hashes once and joins the table.
 #[derive(Default)]
-pub(super) struct PipelineFingerprints(Vec<(PipelineShape, PipelineCacheKey)>);
+pub(super) struct PipelineFingerprints {
+    held: Vec<(PipelineShape, PipelineCacheKey)>,
+    /// The positions in `held` of the shapes with each index.
+    by_index: FxHashMap<ShapeIndex, Vec<usize>>,
+}
 
 impl PipelineFingerprints {
     /// The key of `request` over `bindings`: the key of an equal held shape, or a newly hashed
-    /// one. Under test or test-support, `hashed` says whether this call hashed; a warm draw
-    /// with unchanged inputs is not hashed.
+    /// one. Under test or test-support, `hashed` says whether this call hashed and `shaped`
+    /// whether it built a shape; a warm draw with unchanged inputs does neither.
     pub(super) fn key_of(
         &mut self,
         kind: &'static str,
         request: &PipelineRequest<'_>,
         bindings: &[CheckedBindings],
     ) -> PipelineFingerprint {
-        let shape = PipelineShape::of(kind, request, bindings);
-        self.key_of_shape(shape, PipelineShape::key)
+        let index = ShapeIndex {
+            kind,
+            program: request.program.identity,
+            signature: request.signature,
+        };
+        if let Some(key) = self.find(&index, |held| held.matches(kind, request, bindings)) {
+            return PipelineFingerprint {
+                key,
+                #[cfg(any(test, feature = "test-support"))]
+                hashed: false,
+                #[cfg(any(test, feature = "test-support"))]
+                shaped: false,
+            };
+        }
+        self.insert(
+            PipelineShape::of(kind, request, bindings),
+            PipelineShape::key,
+        )
     }
 
+    fn find(
+        &self,
+        index: &ShapeIndex,
+        matches: impl Fn(&PipelineShape) -> bool,
+    ) -> Option<PipelineCacheKey> {
+        self.by_index
+            .get(index)?
+            .iter()
+            .map(|&at| &self.held[at])
+            .find(|(held, _)| matches(held))
+            .map(|(_, key)| *key)
+    }
+
+    #[cfg(test)]
     fn key_of_shape(
         &mut self,
         shape: PipelineShape,
         digest: impl FnOnce(&PipelineShape) -> blake3::Hash,
     ) -> PipelineFingerprint {
-        if let Some((_, key)) = self.0.iter().find(|(held, _)| held == &shape) {
+        if let Some(key) = self.find(&shape.index(), |held| held == &shape) {
             return PipelineFingerprint {
-                key: *key,
-                #[cfg(any(test, feature = "test-support"))]
+                key,
                 hashed: false,
+                shaped: true,
             };
         }
+        self.insert(shape, digest)
+    }
+
+    fn insert(
+        &mut self,
+        shape: PipelineShape,
+        digest: impl FnOnce(&PipelineShape) -> blake3::Hash,
+    ) -> PipelineFingerprint {
         let digest = digest(&shape);
         let key = PipelineCacheKey {
             digest,
             collision: self
-                .0
+                .held
                 .iter()
                 .filter(|(_, held)| held.digest == digest)
                 .count(),
         };
-        self.0.push((shape, key));
+        self.by_index
+            .entry(shape.index())
+            .or_default()
+            .push(self.held.len());
+        self.held.push((shape, key));
         PipelineFingerprint {
             key,
             #[cfg(any(test, feature = "test-support"))]
             hashed: true,
+            #[cfg(any(test, feature = "test-support"))]
+            shaped: true,
         }
     }
 }
@@ -434,5 +566,42 @@ mod tests {
         assert_ne!(camera.key, target.key);
         assert_ne!(camera.key, primitive.key);
         assert_ne!(camera.key, color.key);
+    }
+
+    #[test]
+    fn an_indexed_lookup_agrees_with_a_scan_of_every_held_shape() {
+        let formats = [
+            wgpu::TextureFormat::Rgba8Unorm,
+            wgpu::TextureFormat::Bgra8Unorm,
+        ];
+        let mut shapes = Vec::new();
+        for kind in ["offscreen camera", "offscreen fullscreen"] {
+            for program in 0..3 {
+                for format in formats {
+                    for mask in [wgpu::ColorWrites::ALL, wgpu::ColorWrites::RED] {
+                        let mut shape = valid_shape(kind, program);
+                        shape.signature =
+                            crate::packet::TargetSignature::new(&[format], None, 1).unwrap();
+                        shape.colors[0].write_mask = mask;
+                        shapes.push(shape);
+                    }
+                }
+            }
+        }
+        let collide = |_: &PipelineShape| blake3::Hash::from_bytes([0; 32]);
+        let mut fingerprints = PipelineFingerprints::default();
+        let keys: Vec<_> = shapes
+            .iter()
+            .map(|shape| fingerprints.key_of_shape(shape.clone(), collide).key)
+            .collect();
+        for (at, shape) in shapes.iter().enumerate() {
+            let again = fingerprints.key_of_shape(shape.clone(), collide);
+            assert!(!again.hashed, "shape {at}");
+            assert_eq!(again.key, keys[at], "shape {at}");
+            let scanned = shapes.iter().position(|held| held == shape).unwrap();
+            assert_eq!(scanned, at);
+        }
+        let distinct: std::collections::HashSet<_> = keys.iter().collect();
+        assert_eq!(distinct.len(), shapes.len());
     }
 }

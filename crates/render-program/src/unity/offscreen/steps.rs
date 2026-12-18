@@ -3,9 +3,9 @@
 
 use std::sync::Arc;
 
-use std::collections::BTreeMap;
 use std::ops::Range;
 
+use rustc_hash::FxHashMap;
 use worldrunner_render_post::StageId;
 use worldrunner_render_post::contracts::{
     AllocationKey, BufferUse, BufferUseKind, RasterId, RasterPass, ResourceUse, TypedOperation,
@@ -582,7 +582,7 @@ pub(super) fn push_buffer_use(uses: &mut Vec<BufferUse>, usage: BufferUse) {
 /// conflict, so the span stands for each of the reads in it.
 #[derive(Default)]
 pub(super) struct BufferReads {
-    places: BTreeMap<(AllocationKey, u32, u8), usize>,
+    places: FxHashMap<(AllocationKey, u32, u8), usize>,
     spans: Vec<(BufferUse, Range<u64>)>,
 }
 
@@ -601,16 +601,16 @@ impl BufferReads {
         }
     }
 
-    /// The merged uses, in the order their buffers were first read.
-    pub(super) fn finish(self, tracker: &Tracker) -> Result<Vec<BufferUse>, OffscreenError> {
-        self.spans
-            .into_iter()
-            .map(|(usage, span)| {
-                let view =
-                    tracker.buffer_view(usage.view.allocation(), span, usage.view.version())?;
-                Ok(BufferUse { view, ..usage })
-            })
-            .collect()
+    /// The merged uses, in the order their buffers were first read. The reads start empty again
+    /// and keep their capacity for the next pass.
+    pub(super) fn finish(&mut self, tracker: &Tracker) -> Result<Vec<BufferUse>, OffscreenError> {
+        self.places.clear();
+        let mut merged = Vec::with_capacity(self.spans.len());
+        for (usage, span) in self.spans.drain(..) {
+            let view = tracker.buffer_view(usage.view.allocation(), span, usage.view.version())?;
+            merged.push(BufferUse { view, ..usage });
+        }
+        Ok(merged)
     }
 }
 

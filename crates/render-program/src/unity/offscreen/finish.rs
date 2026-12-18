@@ -54,6 +54,7 @@ struct BindingScratch {
     checked: Vec<CheckedBindings>,
     groups: Vec<wgpu::BindGroup>,
     group_key: GroupKey,
+    reads: BufferReads,
 }
 
 impl Finish<'_> {
@@ -87,7 +88,7 @@ impl Finish<'_> {
         draws: &[CameraDraw],
         scratch: &mut BindingScratch,
     ) -> Result<TypedOperation, OffscreenError> {
-        let mut reads = BufferReads::default();
+        let mut reads = std::mem::take(&mut scratch.reads);
         let mut checked = Vec::with_capacity(draws.len());
         for draw in draws {
             let plan = frame.plan(draw.plan);
@@ -116,6 +117,7 @@ impl Finish<'_> {
             },
         );
         operation.buffers = reads.finish(self.tracker)?;
+        scratch.reads = reads;
         operation.recording = self.cache.recording(id);
         Ok(operation)
     }
@@ -276,12 +278,13 @@ impl Finish<'_> {
             .fingerprints
             .key_of("offscreen camera", &request, bindings);
         #[cfg(feature = "test-support")]
-        if fingerprint.hashed
-            && let Some(metrics) = self.metrics
-        {
+        if let Some(metrics) = self.metrics {
             metrics
                 .pipeline_key_hashes
-                .set(metrics.pipeline_key_hashes.get() + 1);
+                .set(metrics.pipeline_key_hashes.get() + usize::from(fingerprint.hashed));
+            metrics
+                .pipeline_shapes_built
+                .set(metrics.pipeline_shapes_built.get() + usize::from(fingerprint.shaped));
         }
         // A miss keeps both vectors in the cache. On a hit we can refill them for the next draw.
         group_handles.clear();
@@ -290,19 +293,23 @@ impl Finish<'_> {
         let key = DrawKey {
             pipeline: fingerprint.key,
             groups: std::mem::take(group_handles),
-            geometry: draw.geometry.with_instances(draw.instances.clone()),
+            geometry: draw.geometry.clone(),
+            instances: draw.instances.clone(),
         };
         let checked = if let Some(checked) = self.cache.draws().get(&key) {
             *group_handles = key.groups;
             self.runtime.counters.offscreen_draw_hit();
             checked
         } else {
-            let checked = self.pipeline_draw(
-                &request,
-                &fingerprint,
-                &key.geometry,
-                std::mem::take(bindings),
-            )?;
+            let geometry = key.geometry.with_instances(key.instances.clone());
+            #[cfg(feature = "test-support")]
+            if let Some(metrics) = self.metrics {
+                metrics
+                    .draw_geometry_clones
+                    .set(metrics.draw_geometry_clones.get() + 1);
+            }
+            let checked =
+                self.pipeline_draw(&request, &fingerprint, &geometry, std::mem::take(bindings))?;
             self.runtime.counters.draw_prepared();
             self.cache.draws().insert(key, &checked);
             checked
@@ -411,12 +418,13 @@ impl Finish<'_> {
             .fingerprints
             .key_of("offscreen fullscreen", &request, bindings);
         #[cfg(feature = "test-support")]
-        if fingerprint.hashed
-            && let Some(metrics) = self.metrics
-        {
+        if let Some(metrics) = self.metrics {
             metrics
                 .pipeline_key_hashes
-                .set(metrics.pipeline_key_hashes.get() + 1);
+                .set(metrics.pipeline_key_hashes.get() + usize::from(fingerprint.hashed));
+            metrics
+                .pipeline_shapes_built
+                .set(metrics.pipeline_shapes_built.get() + usize::from(fingerprint.shaped));
         }
         let key = fingerprint.key;
         if let Some(CachedPipeline::Fullscreen(pipeline)) = self.pipelines.get(&key) {

@@ -34,7 +34,7 @@ pub(super) const PROGRAM: ShaderId = ShaderId(1);
 pub(super) const TARGET: TextureId = TextureId(10);
 const SIDE: u32 = 6;
 const CELLS: u32 = 3;
-const PROPERTIES: &str = "_Properties";
+pub(super) const PROPERTIES: &str = "_Properties";
 
 const FIRST: [u8; 4] = [200, 40, 90, 255];
 const SECOND: [u8; 4] = [30, 220, 60, 255];
@@ -73,7 +73,7 @@ struct VOut {{
 /// A shader whose vertex stage reads the `_Properties` entry of the instance, declared with the
 /// WGSL `access` and type `ty`, and whose parameters say `stages` use it. The fragment stage
 /// returns the vertex colour.
-fn reading(access: &str, ty: &str, stages: u8) -> ProgramShader {
+pub(super) fn reading(access: &str, ty: &str, stages: u8) -> ProgramShader {
     declared(access, ty, stages, ("props[i]", "in.color"))
 }
 
@@ -92,7 +92,7 @@ fn declared(access: &str, ty: &str, stages: u8, (color, fragment): (&str, &str))
     program(&wgsl(&resource, color, fragment), parameters)
 }
 
-const COLORS: &str = "array<vec4<f32>>";
+pub(super) const COLORS: &str = "array<vec4<f32>>";
 
 /// A shader with no resources whose colour is red, green or blue for instance 0, 1 or 2.
 fn counting() -> ProgramShader {

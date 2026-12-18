@@ -10,34 +10,41 @@ use super::super::assets::sampler_of_world;
 use super::super::frame::{Mapper, Skip};
 use super::super::properties::set_value;
 
-/// The global values and keywords as the commands left them, and whether a record has yet to
-/// carry the change.
+/// The commands' current globals and the state already visible to frame records.
 pub(super) struct Globals {
     state: Arc<GlobalState>,
-    dirty: bool,
+    emitted: Arc<GlobalState>,
+    edits: Edits,
+}
+
+enum Edits {
+    None,
+    One,
+    Multiple,
 }
 
 impl Globals {
     pub(super) fn new(state: Arc<GlobalState>) -> Self {
         Self {
+            emitted: Arc::clone(&state),
             state,
-            dirty: false,
+            edits: Edits::None,
         }
     }
-}
 
-impl Globals {
     fn edit(&mut self, report: &mut crate::offscreen::Report) -> &mut GlobalState {
-        let globals = self;
-        globals.dirty = true;
-        if Arc::strong_count(&globals.state) > 1 {
+        self.edits = match self.edits {
+            Edits::None => Edits::One,
+            Edits::One | Edits::Multiple => Edits::Multiple,
+        };
+        if Arc::strong_count(&self.state) > 1 {
             report.globals_clones += 1;
             #[cfg(test)]
             {
                 report.global_work[1] += 1;
             }
         }
-        Arc::make_mut(&mut globals.state)
+        Arc::make_mut(&mut self.state)
     }
 }
 
@@ -123,10 +130,18 @@ impl Mapper<'_> {
     /// The globals record that carries the changes since the last one, if there are any.
     pub(in crate::offscreen) fn pending_globals(&mut self) -> Option<Record> {
         let globals = &mut self.script.globals;
-        if !globals.dirty {
-            return None;
+        // A single effective edit cannot cancel out. Only compare layers after multiple edits.
+        match std::mem::replace(&mut globals.edits, Edits::None) {
+            Edits::None => return None,
+            Edits::Multiple
+                if globals.state.keywords == globals.emitted.keywords
+                    && globals.state.values.same_bits(&globals.emitted.values) =>
+            {
+                return None;
+            }
+            _ => {}
         }
-        globals.dirty = false;
+        globals.emitted = Arc::clone(&globals.state);
         self.report.globals_records += 1;
         Some(Record::Globals(Arc::clone(&globals.state)))
     }

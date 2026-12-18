@@ -122,6 +122,7 @@ fn a_stale_version_read_in_a_packet_is_still_refused_when_the_stock_schedule_com
         reads: Vec::new(),
         device: device.clone(),
         staging: std::sync::OnceLock::new(),
+        run: std::sync::OnceLock::new(),
     };
     let entries = FrameEntries::ProgramThenFeatures {
         packet: &packet,

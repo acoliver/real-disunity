@@ -29,6 +29,7 @@ pub mod dependencies;
 mod layout_cost_tests;
 mod operation_validation;
 mod operations;
+mod run_summary;
 #[cfg(feature = "test-support")]
 pub(crate) use operations::native_trace::ProgramTrace;
 mod raster;

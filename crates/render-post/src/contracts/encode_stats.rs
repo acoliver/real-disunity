@@ -1,5 +1,5 @@
-//! Counts of the work admission and encoding do, so tests can show what a repeated encode skips.
-//! Without the `test-support` feature, and outside tests, every count compiles away.
+//! Counts of the work admission and encoding do, so tests and run profiles can show what a
+//! repeated encode skips. Each thread keeps its own counts in plain cells.
 
 /// What one thread has validated and recorded since the counts were last taken.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -32,7 +32,6 @@ pub(super) enum Count {
     PassesBegun,
 }
 
-#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static STATS: std::cell::Cell<EncodeStats> = const { std::cell::Cell::new(EncodeStats {
         operations_validated: 0,
@@ -46,7 +45,6 @@ thread_local! {
 }
 
 /// Adds `amount` to one count of this thread.
-#[cfg(any(test, feature = "test-support"))]
 pub(super) fn add(count: Count, amount: usize) {
     let mut stats = STATS.get();
     let field = match count {
@@ -62,12 +60,7 @@ pub(super) fn add(count: Count, amount: usize) {
     STATS.set(stats);
 }
 
-#[cfg(not(any(test, feature = "test-support")))]
-#[inline(always)]
-pub(super) fn add(_: Count, _: usize) {}
-
 /// The counts of this thread since the last call, which resets them.
-#[cfg(any(test, feature = "test-support"))]
 pub fn take() -> EncodeStats {
     STATS.replace(EncodeStats::default())
 }

@@ -6,6 +6,7 @@ mod admit_memo;
 mod draw_bundles;
 mod draws;
 pub mod encode_stats;
+pub use encode_stats::{EncodeStats, take as take_encode_stats};
 pub mod intervals;
 mod layout_limits;
 mod leases;

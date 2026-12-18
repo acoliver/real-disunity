@@ -160,3 +160,46 @@ fn a_recorded_bundle_is_not_replayed_for_draws_that_changed() {
     assert_eq!(stats.bundles_executed, 0);
     assert_eq!(stats.draws_recorded, 2);
 }
+
+#[test]
+fn taking_the_encode_stats_returns_what_admissions_and_an_encode_counted_and_then_zero() {
+    let (rig, vertex) = noop_rig();
+    let draws = (0..2).map(|_| plain(&rig, &vertex)).collect();
+    let operation = list(&rig, &vertex, draws);
+    crate::contracts::take_encode_stats();
+
+    // A recording takes two admissions to remember an operation; the third skips its own checks.
+    let mut compiled = None;
+    for _ in 0..3 {
+        compiled = Some(
+            rig.registry
+                .compile_operations(&rig.device, vec![operation.clone()])
+                .unwrap(),
+        );
+    }
+    let mut encoder = rig
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    compiled
+        .unwrap()
+        .encode(&rig.registry, &mut encoder, None, |_, _| {})
+        .unwrap();
+    rig.queue.submit([encoder.finish()]);
+
+    let totals = crate::contracts::take_encode_stats();
+    assert_eq!(
+        totals,
+        EncodeStats {
+            operations_validated: 2,
+            operations_reused: 1,
+            draws_validated: 4,
+            draws_recorded: 2,
+            passes_begun: 1,
+            ..EncodeStats::default()
+        }
+    );
+    assert_eq!(
+        crate::contracts::take_encode_stats(),
+        EncodeStats::default()
+    );
+}

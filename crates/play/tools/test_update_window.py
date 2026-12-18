@@ -222,6 +222,45 @@ class UpdateWindow(unittest.TestCase):
         self.assertEqual(zero["counters"]["renderer_list_calls"], 0)
         self.assertEqual(zero["counters"]["mesh_list_calls"], 0)
 
+    def test_encode_counters_report_per_update_medians_and_exclude_dropped_updates(self):
+        def counters(validated, reused, recorded, built, executed, passes):
+            return (f" operations_validated={validated} operations_reused={reused}"
+                    f" draws_validated={validated * 3} draws_recorded={recorded}"
+                    f" bundles_built={built} bundles_executed={executed}"
+                    f" passes_begun={passes}")
+        lines = [row(1, 0.1) + counters(4, 0, 40, 0, 0, 5),
+                 row(2, 0.1) + counters(0, 4, 0, 2, 6, 5),
+                 row(3, 0.9, 1) + counters(99, 99, 99, 99, 99, 99),
+                 row(4, 0.1) + counters(0, 4, 0, 0, 8, 7)]
+        encode = summarize(lines, 1, 4)["encode_counters"]
+        self.assertEqual(set(encode), {
+            "operations_validated", "operations_reused", "draws_validated",
+            "draws_recorded", "bundles_built", "bundles_executed", "passes_begun"})
+        self.assertEqual(encode["operations_validated"],
+                         {"samples": 3, "sum": 4, "median": 0, "p90": 4})
+        self.assertEqual(encode["operations_reused"]["median"], 4)
+        self.assertEqual(encode["draws_validated"]["sum"], 12)
+        self.assertEqual(encode["draws_recorded"]["sum"], 40)
+        self.assertEqual(encode["bundles_built"]["median"], 0)
+        self.assertEqual(encode["bundles_executed"]["median"], 6)
+        self.assertEqual(encode["passes_begun"]["median"], 5)
+        self.assertNotIn("operations_validated", summarize(lines, 1, 4)["counters"])
+
+    def test_repeated_encode_counters_sum_within_an_update_and_absence_is_not_zero(self):
+        absent = summarize([row(1, 0.1)], 1, 1)
+        self.assertEqual(absent["encode_counters"], {})
+        twice = summarize([row(1, 0.1) + " bundles_executed=3 passes_begun=1"
+                           " bundles_executed=4 passes_begun=2",
+                           row(2, 0.1) + " bundles_executed=0"], 1, 2)["encode_counters"]
+        self.assertEqual(twice["bundles_executed"],
+                         {"samples": 2, "sum": 7, "median": 3.5, "p90": 7})
+        self.assertEqual(twice["passes_begun"]["samples"], 1)
+
+    def test_negative_or_malformed_encode_counters_fail(self):
+        for detail in ("operations_reused=-1", "draws_recorded=1.5", "bundles_built=x"):
+            with self.subTest(detail=detail), self.assertRaises(ValueError):
+                summarize([row(1, 0.1) + " " + detail], 1, 1)
+
     def test_plan_timings_and_offscreen_offer_timings_sum_and_keep_existing_fields(self):
         measured = (
             " renderer_list_ns=1200000 renderer_list_calls=2"

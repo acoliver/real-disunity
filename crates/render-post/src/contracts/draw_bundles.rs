@@ -10,7 +10,7 @@
 //! therefore not recorded into a bundle: it is recorded one by one between the runs.
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use super::admit_memo::Admitted;
 use super::encode_stats::{self, Count};
@@ -44,11 +44,23 @@ struct Recorded {
     segments: Vec<Segment>,
 }
 
+/// The encode that did not match the recording, kept to see whether the next one repeats it.
+struct Unmatched {
+    target: BundleTarget,
+    draws: Vec<CheckedDraw>,
+}
+
+#[derive(Default)]
+struct Held {
+    recorded: Option<Arc<Recorded>>,
+    unmatched: Option<Unmatched>,
+}
+
 #[derive(Default)]
 struct State {
     encoded: AtomicBool,
     admissions: AtomicBool,
-    recorded: OnceLock<Recorded>,
+    held: Mutex<Held>,
     admitted: Mutex<Option<Admitted>>,
 }
 
@@ -57,20 +69,24 @@ struct State {
 /// recording of the last one: the memo and the bundles are compared with the draws they were
 /// made for, so a changed operation is checked in full and never replays another's bundle. A
 /// list that starts each update with an empty recording is encoded once, so it never pays for
-/// a bundle.
+/// a bundle. Draws that changed are recorded again once two encodes in a row repeat them, so a
+/// list that flickers between encodes never rebuilds its bundles.
 #[derive(Clone, Default)]
 pub struct DrawRecording(Arc<State>);
 
 impl std::fmt::Debug for DrawRecording {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("DrawRecording")
-            .field("recorded", &self.0.recorded.get().is_some())
+            .field(
+                "recorded",
+                &self.0.held.lock().is_ok_and(|held| held.recorded.is_some()),
+            )
             .finish()
     }
 }
 
 /// The bundles to execute for one encode.
-pub(super) struct Replay<'a>(&'a Recorded);
+pub(super) struct Replay(Arc<Recorded>);
 
 impl DrawRecording {
     /// Whether `operation` is the one last admitted through this recording, against the same
@@ -107,32 +123,50 @@ impl DrawRecording {
     }
 
     /// The bundles that stand for `draws` when they were encoded before, recorded now if this is
-    /// the second encode. `None` means the draws are recorded one by one: this is the first
-    /// encode, the draws are not the ones recorded, or there are none.
+    /// the second encode, or the second identical encode since the draws last changed. `None`
+    /// means the draws are recorded one by one: this is the first encode, the draws are not the
+    /// ones recorded and have not repeated, or there are none.
     pub(super) fn replay(
         &self,
         device: &wgpu::Device,
         pass: &RasterPass,
         draws: &[CheckedDraw],
-    ) -> Option<Replay<'_>> {
+    ) -> Option<Replay> {
         let first = !self.0.encoded.swap(true, Ordering::Relaxed);
         if draws.is_empty() {
             return None;
         }
         let target = BundleTarget::of(pass, draws);
-        let recorded = match self.0.recorded.get() {
-            Some(recorded) => recorded,
+        let mut held = self.0.held.lock().ok()?;
+        match &held.recorded {
+            Some(recorded) if recorded.matches(&target, draws) => {
+                let recorded = recorded.clone();
+                held.unmatched = None;
+                return Some(Replay(recorded));
+            }
+            Some(_)
+                if !held
+                    .unmatched
+                    .as_ref()
+                    .is_some_and(|last| last.matches(&target, draws)) =>
+            {
+                held.unmatched = Some(Unmatched {
+                    target,
+                    draws: draws.to_vec(),
+                });
+                return None;
+            }
             None if first => return None,
-            None => self
-                .0
-                .recorded
-                .get_or_init(|| Recorded::build(device, target.clone(), draws)),
-        };
-        recorded.matches(&target, draws).then_some(Replay(recorded))
+            _ => {}
+        }
+        let recorded = Arc::new(Recorded::build(device, target, draws));
+        held.recorded = Some(recorded.clone());
+        held.unmatched = None;
+        Some(Replay(recorded))
     }
 }
 
-impl Replay<'_> {
+impl Replay {
     /// Issues every draw of the list in order. `issued` runs after each draw is issued; a
     /// bundled draw is also reported to the test-support trace here, as a draw recorded one by
     /// one reports itself.
@@ -220,10 +254,25 @@ impl Recorded {
     }
 
     fn matches(&self, target: &BundleTarget, draws: &[CheckedDraw]) -> bool {
-        self.target == *target
-            && self.draws.len() == draws.len()
-            && self.draws.iter().zip(draws).all(|(a, b)| a.same_packet(b))
+        same_draws(&self.target, &self.draws, target, draws)
     }
+}
+
+impl Unmatched {
+    fn matches(&self, target: &BundleTarget, draws: &[CheckedDraw]) -> bool {
+        same_draws(&self.target, &self.draws, target, draws)
+    }
+}
+
+fn same_draws(
+    target: &BundleTarget,
+    draws: &[CheckedDraw],
+    other_target: &BundleTarget,
+    other: &[CheckedDraw],
+) -> bool {
+    target == other_target
+        && draws.len() == other.len()
+        && draws.iter().zip(other).all(|(a, b)| a.same_packet(b))
 }
 
 fn close(

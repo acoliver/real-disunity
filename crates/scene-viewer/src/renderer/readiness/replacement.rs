@@ -1,7 +1,9 @@
 use super::{AllocationScope, PreparedResident, Presentation, QueuedUpdate, Resident, Streaming};
 use crate::presentation::{Extents, PresentationPlan, PresentationPolicy, receiver_reservation};
 use crate::renderer::{GpuContext, environment, shared::validate_scene_device};
-use crate::{CapturePoolPolicy, RetainedHost, ViewerError};
+use crate::{CapturePoolPolicy, RenderHost, ViewerError};
+#[cfg(test)]
+use crate::RetainedHost;
 use worldrunner_render_scene::{Viewport, compositor::SceneFrameConfiguration};
 
 impl Streaming {
@@ -10,7 +12,7 @@ impl Streaming {
         context: &GpuContext,
         resident: &mut Resident,
         presentation: &mut Presentation,
-        host: &mut RetainedHost,
+        host: &mut RenderHost,
         viewport: Viewport,
     ) -> Result<(), ViewerError> {
         if let Err(error) = self.try_replacement(context, resident, presentation, host, viewport) {
@@ -29,7 +31,7 @@ impl Streaming {
         context: &GpuContext,
         resident: &mut Resident,
         presentation: &mut Presentation,
-        host: &mut RetainedHost,
+        host: &mut RenderHost,
         viewport: Viewport,
     ) -> Result<(), ViewerError> {
         let front = host.readiness.queue.front().expect("front replacement");
@@ -105,7 +107,7 @@ impl Streaming {
 fn stage_scene(
     context: &GpuContext,
     pending: &mut PreparedResident,
-    host: &RetainedHost,
+    host: &RenderHost,
     plan: &PresentationPlan,
 ) -> Result<Option<worldrunner_render_scene::compositor::EnvironmentBindings>, ViewerError> {
     let scope = AllocationScope::new(context.device());
@@ -117,12 +119,12 @@ fn stage_scene(
                 context.device(),
                 context.submission(),
                 overlay,
-                &host.render.ui_targets,
+                &host.ui_targets,
             )?;
             gpu.bind_ui_layers(
                 context.device(),
                 context.submission(),
-                host.render.ui_layers.as_ref(),
+                host.ui_layers.as_ref(),
             )?;
         }
         environment::bindings(

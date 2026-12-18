@@ -148,7 +148,7 @@ fn event_thread_picking_supports_both_handedness_conventions() {
     ] {
         let mut host = host(crate::renderer::retained_tests::source());
         host.options.camera_convention = worldrunner_camera::ViewConvention { handedness };
-        host.readiness.camera.2 = host.options.camera_convention;
+        host.render.readiness.camera.2 = host.options.camera_convention;
         let mut driver = Picker;
         let mut run = host.windowless(&mut driver, None).unwrap();
         present_generation(&mut run, 0);
@@ -164,7 +164,7 @@ fn picking_keeps_displayed_resources_while_preparation_is_held() {
     present_generation(&mut run, 0);
     let center = [32.0; 2];
     let (release, wait) = std::sync::mpsc::channel();
-    run.host_mut().readiness.preparation_hook = Some(Box::new(move || {
+    run.host_mut().render.readiness.preparation_hook = Some(Box::new(move || {
         wait.recv().unwrap();
     }));
     let lod = &source.geometry().meshes()[0].lods()[0];

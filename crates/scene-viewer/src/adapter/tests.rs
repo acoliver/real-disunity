@@ -103,7 +103,7 @@ fn adapter_frame_derived_pool_uses_resolved_sample_count() {
     options.adapter_callback = Some(AdapterCallback::new(|_| Ok(Some(settings()))));
     let mut host = crate::RetainedHost::new(crate::tests::scene(false), options).unwrap();
     let initial = host.capture_pool_bytes();
-    host.captures.recipes.insert(0, recipe());
+    host.render.captures.recipes.insert(0, recipe());
     resolve_host(&mut host).unwrap();
     let expected = host
         .options
@@ -112,7 +112,7 @@ fn adapter_frame_derived_pool_uses_resolved_sample_count() {
         .unwrap();
     assert!(expected > initial);
     assert_eq!(host.capture_pool_bytes(), expected);
-    assert_eq!(host.captures.recipes[&0].frame_samples, 4);
+    assert_eq!(host.render.captures.recipes[&0].frame_samples, 4);
 }
 
 #[test]
@@ -206,9 +206,9 @@ fn adapter_frame_compatible_prequeued_settings_resolve_without_gpu() {
         host.apply(crate::RetainedUpdate::Settings(Box::new(initial)))
             .unwrap();
         queue_ssr(&mut host);
-        let queued = host.readiness.queue.len();
+        let queued = host.render.readiness.queue.len();
         resolve_host(&mut host).unwrap();
         assert_eq!(host.options().frame_profile, profile);
-        assert_eq!(host.readiness.queue.len(), queued);
+        assert_eq!(host.render.readiness.queue.len(), queued);
     }
 }

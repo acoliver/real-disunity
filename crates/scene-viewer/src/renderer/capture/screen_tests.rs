@@ -60,7 +60,7 @@ fn assert_refused(host: &mut RetainedHost, renderer: &mut Renderer) {
         "nothing was submitted"
     );
     assert_eq!(
-        host.captures.waiting.len(),
+        host.render.captures.waiting.len(),
         1,
         "the request was not consumed"
     );
@@ -112,7 +112,7 @@ fn attachments_are_captured_from_the_stock_scene_while_the_screen_has_no_content
         id: actual,
         outcome: RetainedCaptureOutcome::RecipeCompleted { products, .. },
         ..
-    }) = host.captures.take_event()
+    }) = host.render.captures.take_event()
     else {
         panic!("recipe result");
     };
@@ -190,7 +190,7 @@ fn mixed_display_and_lighting_capture_completes_after_the_screen_is_withdrawn() 
         id: completed,
         outcome: RetainedCaptureOutcome::RecipeCompleted { products, .. },
         ..
-    }) = host.captures.take_event()
+    }) = host.render.captures.take_event()
     else {
         panic!("expected the refused request to complete on the stock frame");
     };
@@ -217,7 +217,7 @@ fn attachments_are_captured_when_the_queued_writer_exports_another_texture() {
         id: actual,
         outcome: RetainedCaptureOutcome::RecipeCompleted { products, .. },
         ..
-    }) = host.captures.take_event()
+    }) = host.render.captures.take_event()
     else {
         panic!("recipe result");
     };

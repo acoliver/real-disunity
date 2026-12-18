@@ -56,7 +56,7 @@ impl Renderer {
         let scene = host.initial_scene();
         let options = &host.options;
         super::shared::validate_scene_device(&context, scene, options.shadows)?;
-        let shadow_policy = host.readiness.shadow_policy;
+        let shadow_policy = host.render.readiness.shadow_policy;
         let errors = device_errors(context.device(), context.submission());
         let extents = Extents::new(
             options.size,

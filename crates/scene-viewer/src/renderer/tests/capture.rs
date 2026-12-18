@@ -29,7 +29,7 @@ pub(super) fn retained_page_capture_present(event_loop: &EventLoop<()>, window: 
     let id = host.request_capture_with_pages(1).unwrap();
     present_retained(&mut renderer, &mut host);
     assert_eq!(host.ready_generation(), 0);
-    assert_eq!(host.captures.waiting.len(), 1);
+    assert_eq!(host.render.captures.waiting.len(), 1);
     assert!(matches!(
         host.request_capture_with_pages(1),
         Err(crate::CaptureRequestError::BackPressure { limit: 1 })
@@ -51,7 +51,7 @@ fn cancel_waiting_pages(renderer: &mut Renderer, mut host: RetainedHost) {
         .invalidate_terrain_pages([0.0; 2], [1.0; 2]);
     let id = host.request_capture_with_pages(1).unwrap();
     present_retained(renderer, &mut host);
-    assert_eq!(host.captures.waiting.len(), 1);
+    assert_eq!(host.render.captures.waiting.len(), 1);
     let cancelled = Rc::new(RefCell::new(None));
     let mut consumer = Consumer(cancelled.clone());
     let mut session = Session::new(host, &mut consumer);
@@ -74,7 +74,7 @@ fn page_result(
             id: actual,
             outcome: RetainedCaptureOutcome::Completed { frame, image, .. },
             ..
-        }) = host.captures.take_event()
+        }) = host.render.captures.take_event()
         {
             assert_eq!(actual, id);
             return (frame, image);
@@ -252,7 +252,7 @@ pub(super) fn first_drawable_is_bound_to_queued_generation(
     let requested_frame = renderer.submitted_frame();
     renderer.drain().unwrap();
     renderer.publish_retained(&mut host).unwrap();
-    assert_eq!(host.readiness.published, 2);
+    assert_eq!(host.render.readiness.published, 2);
     assert!(renderer.first_drawable_pending.is_some());
     assert!(host.render.first_drawable_events.is_empty());
     assert!(renderer.render_retained(&mut host).unwrap().is_some());

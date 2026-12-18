@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests;
 
-use super::{RenderScene, RetainedHost, ViewerError, ViewerOptions, capture, readiness};
+use super::{RenderScene, RetainedHost, ViewerError, ViewerOptions, readiness};
 use crate::scene_content::validate_scene_content;
 use crate::{FrameSettings, InitialContext, SceneContent, SceneStartCamera};
 use std::sync::Arc;
@@ -53,9 +53,12 @@ impl RetainedHost {
             work: super::work::WorkServices::default(),
             timers: super::timers::Timers::default(),
             audio: super::AudioService::default(),
-            render: super::RenderHost::new(capture_pool, options.gpu_timing),
-            captures: capture::Captures::default(),
-            readiness: initial_readiness(scene.as_ref(), &options),
+            render: super::RenderHost::new(
+                capture_pool,
+                &options,
+                initial_readiness(scene.as_ref(), &options),
+                scene.is_some(),
+            ),
             initial_scene: scene.clone(),
             scene,
             initial_content: supplier,
@@ -115,7 +118,7 @@ impl RetainedHost {
                 let candidate = candidate?;
                 self.options = candidate.options;
                 self.render.capture_pool = candidate.capture_pool;
-                self.captures
+                self.render.captures
                     .resolve_frame(&self.options, self.render.capture_pool)?;
             }
             return Ok(());
@@ -127,7 +130,7 @@ impl RetainedHost {
         let bundle = supplier(context).map_err(ViewerError::InitialContent)?;
         let candidate = validate_scene_content(self.options.clone(), &bundle)?;
         let scene = candidate.scene_override.unwrap_or(bundle.scene);
-        self.readiness = initial_readiness(Some(&scene), &candidate.options);
+        self.render.readiness = initial_readiness(Some(&scene), &candidate.options);
         self.options = candidate.options;
         self.render.capture_pool = candidate.capture_pool;
         self.validate_initial_captures()?;

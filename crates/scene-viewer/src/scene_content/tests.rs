@@ -39,7 +39,7 @@ fn viewer_options_reach_retained_initial_settings() {
         .unwrap();
     assert_eq!(host.scene().effects().unwrap().ssr(), Some(&next));
     let rebuilds =
-        |host: &crate::RetainedHost| host.readiness.queue.back().unwrap().scene.is_some();
+        |host: &crate::RetainedHost| host.render.readiness.queue.back().unwrap().scene.is_some();
     assert!(!rebuilds(&host), "SSR parameters apply without a rebuild");
     let off = effects
         .with_ssr(SceneSsr {

@@ -62,7 +62,7 @@ fn terrain_publication_and_capture_wait_for_preparation_without_blocking_frames(
         .windowless(&mut driver, None)
         .unwrap();
     let (send, receive) = std::sync::mpsc::sync_channel(1);
-    run.host_mut().readiness.preparation_hook = Some(Box::new(move || receive.recv().unwrap()));
+    run.host_mut().render.readiness.preparation_hook = Some(Box::new(move || receive.recv().unwrap()));
     run.host_mut()
         .apply(RetainedUpdate::Terrain(Some(terrain)))
         .unwrap();
@@ -120,7 +120,7 @@ fn geometry_capture_and_generation_wait_for_submitted_residency() {
     let id = run.host_mut().request_capture_with_geometry(1).unwrap();
     run.frame().unwrap();
     assert_eq!(run.host().ready_generation(), 0);
-    assert!(run.host().captures.waiting.iter().any(|r| r.0 == id));
+    assert!(run.host().render.captures.waiting.iter().any(|r| r.0 == id));
     let deadline = Instant::now() + Duration::from_secs(10);
     while !events.borrow().iter().any(|event| {
         matches!(event, RetainedEvent::Capture {

@@ -40,6 +40,7 @@ mod retained;
 mod start;
 pub use start::{SharedGpu, ViewerStart};
 mod world_edits;
+pub(crate) use retained::RenderHost;
 pub use retained::{
     AudioCommand, AudioError, AudioReply, AudioService, AudioServiceError, AudioStatus,
     AudioUnavailable, BusConfig, CameraContinuity, CameraShadowPolicy, CancelToken, CaptureJitter,

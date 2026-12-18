@@ -4,7 +4,17 @@
 //! driver update mutates stays in [`super::RetainedHost`]; a value both sides need has a main-side
 //! original and a copy that [`super::RetainedHost::stage_render`] writes here once per update.
 
-use super::{OffscreenSlot, RetainedEvent, RetainedFrameStatistics};
+use super::readiness::{QueuedUpdate, Readiness};
+use super::replacement::Replacement;
+use super::{
+    CameraContinuity, OffscreenSlot, RetainedEvent, RetainedFrameStatistics, RetainedUpdate,
+    SceneReplacementOutcome, ViewerError, capture,
+};
+use std::sync::Arc;
+use worldrunner_camera::ViewConvention;
+use worldrunner_render_plan::{RenderScene, SceneCamera};
+use worldrunner_render_scene::CameraPose;
+use worldrunner_render_scene::{SceneView, Viewport};
 use crate::FirstPresentedDrawableOutcome;
 use std::collections::VecDeque;
 use worldrunner_render_gpu::flight::CompletionTicket;
@@ -40,7 +50,63 @@ impl DrawableEvents {
     }
 }
 
+/// What main wrote into [`RenderHost`] at the start of the frame. The renderer reads these and
+/// main does not touch them again until the frame returns.
+pub(crate) struct StagedInputs {
+    pub(crate) shadows: Option<worldrunner_render_scene::shadows::DirectionalShadowSettings>,
+    pub(crate) size: [u32; 2],
+    pub(crate) occluded: bool,
+    pub(crate) keep_drawing_while_occluded: bool,
+    /// Whether main has a scene, which a view needs.
+    pub(crate) has_scene: bool,
+}
+
+impl StagedInputs {
+    pub(crate) fn visibility_allows_drawing(&self) -> bool {
+        !self.occluded || self.keep_drawing_while_occluded
+    }
+
+    pub(crate) fn has_view_extent(&self) -> bool {
+        self.has_scene && !self.size.contains(&0) && self.visibility_allows_drawing()
+    }
+}
+
+/// A change to main-owned state the renderer decided on while it drew. Main applies the outbox
+/// after the frame, in the order the effects happened.
+pub(crate) enum MainEffect {
+    /// An edit published: picking takes the edit and the scene snapshot it was made against.
+    PublishEdit {
+        update: RetainedUpdate,
+        pick_scene: Option<Arc<RenderScene>>,
+    },
+    /// A whole-scene replacement published: main commits the scene and the options it carried.
+    InstallReplacement {
+        replacement: Replacement,
+        scene: Arc<RenderScene>,
+    },
+    /// The frame presented `view`; picking answers against it.
+    Present { view: SceneViewResolved, published: u64 },
+    /// A capture finished from `view`; windowless hosts present it for picking.
+    PresentCaptured { view: SceneViewResolved, published: u64 },
+    /// A refused settings edit: main returns to the scene before it.
+    RestoreSettings {
+        scene: Box<RenderScene>,
+        decal_ids: Vec<u64>,
+        camera: (CameraPose, SceneCamera, ViewConvention),
+    },
+}
+
+type SceneViewResolved = worldrunner_camera::ResolvedView;
+
 pub(crate) struct RenderHost {
+    /// Accepted updates and the generations they reach. Main enqueues; the renderer publishes.
+    pub(crate) readiness: Readiness,
+    /// Capture requests, waiters and finished results.
+    pub(crate) captures: capture::Captures,
+    pub(crate) staged: StagedInputs,
+    /// Effects on main-owned state, in the order they happened, until main applies them.
+    outbox: Vec<MainEffect>,
+
     pub(crate) gpu_timing: super::timing::GpuTimings,
     pub(crate) light_diagnostics: super::light_diagnostics::LightDiagnosticsState,
     pub(crate) statistics: Option<RetainedFrameStatistics>,
@@ -61,8 +127,24 @@ pub(crate) struct RenderHost {
 }
 
 impl RenderHost {
-    pub(super) fn new(capture_pool: u64, gpu_timing_requested: bool) -> Self {
+    pub(super) fn new(
+        capture_pool: u64,
+        options: &crate::ViewerOptions,
+        readiness: Readiness,
+        has_scene: bool,
+    ) -> Self {
+        let gpu_timing_requested = options.gpu_timing;
         Self {
+            readiness,
+            captures: capture::Captures::default(),
+            staged: StagedInputs {
+                shadows: options.shadows,
+                size: options.size,
+                occluded: false,
+                keep_drawing_while_occluded: false,
+                has_scene,
+            },
+            outbox: Vec::new(),
             gpu_timing: super::timing::GpuTimings::new(gpu_timing_requested),
             light_diagnostics: super::light_diagnostics::LightDiagnosticsState::default(),
             statistics: None,
@@ -79,11 +161,272 @@ impl RenderHost {
     }
 }
 
+impl RenderHost {
+    /// Whether a staged scene has nonzero extent and visibility allows drawing.
+    pub(crate) fn has_view_extent(&self) -> bool {
+        self.staged.has_view_extent()
+    }
+
+    pub(crate) fn size(&self) -> [u32; 2] {
+        self.staged.size
+    }
+
+    pub(crate) fn view(&self) -> Result<Option<SceneView>, ViewerError> {
+        self.view_with(self.staged.has_view_extent(), self.staged.size)
+    }
+
+    /// The view of the readiness camera or latest world frame at `size`, if `has_extent`.
+    pub(super) fn view_with(
+        &self,
+        has_extent: bool,
+        size: [u32; 2],
+    ) -> Result<Option<SceneView>, ViewerError> {
+        if !has_extent {
+            return Ok(None);
+        }
+        if let Some(view) = self.readiness.world_view {
+            return Ok(Some(view));
+        }
+        Ok(Some(SceneView::with_convention(
+            self.readiness.camera.0,
+            self.readiness.camera.1,
+            Viewport {
+                width: size[0],
+                height: size[1],
+            },
+            self.readiness.camera.2,
+        )?))
+    }
+
+    pub(crate) fn publication_blocked(&self) -> bool {
+        self.readiness.page_wait
+            || self.readiness.geometry_wait
+            || self.captures.holds_generation(self.readiness.published)
+    }
+
+    pub(crate) fn capture_pool_bytes(&self) -> u64 {
+        self.capture_pool
+    }
+
+    pub(crate) fn capture_ready(&self, request: &(u64, u64, bool), pages: bool) -> bool {
+        request.1 == self.readiness.ready
+            && !self.readiness.page_wait
+            && !self.readiness.geometry_wait
+            && (!request.2 || pages)
+            && (!self.captures.geometry.contains(&request.0) || self.captures.geometry_ready)
+    }
+
+    /// Queues an effect for main, after every effect already queued.
+    pub(crate) fn push_effect(&mut self, effect: MainEffect) {
+        self.outbox.push(effect);
+    }
+
+    /// The effects since the last take, in the order they happened.
+    pub(crate) fn take_effects(&mut self) -> Vec<MainEffect> {
+        std::mem::take(&mut self.outbox)
+    }
+
+    pub(crate) fn present_pick(&mut self, view: &worldrunner_camera::ResolvedView) {
+        let published = self.readiness.published;
+        self.push_effect(MainEffect::Present {
+            view: view.clone(),
+            published,
+        });
+    }
+
+    pub(crate) fn present_captured_pick(&mut self, view: &worldrunner_camera::ResolvedView) {
+        let published = self.readiness.published;
+        self.push_effect(MainEffect::PresentCaptured {
+            view: view.clone(),
+            published,
+        });
+    }
+
+    /// Publishes the queue front only after its renderer update succeeded.
+    pub(crate) fn publish_front(&mut self) {
+        let front = self.readiness.publish_front();
+        match front.update {
+            QueuedUpdate::Edit(update) => self.push_effect(MainEffect::PublishEdit {
+                update,
+                pick_scene: front.pick_scene,
+            }),
+            QueuedUpdate::ReplaceScene(candidate) => {
+                self.install_replacement(
+                    candidate,
+                    front.pick_scene.expect("validated replacement scene"),
+                );
+            }
+        }
+    }
+
+    /// Switches the renderer's side of a whole-scene replacement; main commits its side from the
+    /// queued effect.
+    fn install_replacement(&mut self, replacement: Replacement, scene: Arc<RenderScene>) {
+        let camera = replacement.camera;
+        self.staged.shadows = replacement.frame.shadows;
+        self.capture_pool = replacement.capture_pool;
+        self.captures.geometry_ready = false;
+        self.game_screen = None;
+        self.world_procedural = None;
+        self.readiness.camera = (camera.pose, camera.lens, camera.convention);
+        self.readiness.world_view = None;
+        self.readiness.shadow_policy = None;
+        self.readiness.camera_history.publish(CameraContinuity::Cut);
+        self.readiness.rebase_ui();
+        self.scene_replacement_event(self.readiness.published, SceneReplacementOutcome::Published);
+        self.push_effect(MainEffect::InstallReplacement { replacement, scene });
+    }
+
+    pub(crate) fn reject_replacement(&mut self, reason: String) {
+        let front = self.readiness.queue.pop_front().expect("front replacement");
+        assert!(matches!(front.update, QueuedUpdate::ReplaceScene(_)));
+        self.readiness.rebase_ui();
+        self.scene_replacement_event(
+            front.generation,
+            SceneReplacementOutcome::Rejected { reason },
+        );
+    }
+
+    pub(crate) fn cancel_preparations(&mut self) {
+        if let Some(generation) = self.readiness.pending_replacement() {
+            self.scene_replacement_event(generation, SceneReplacementOutcome::Cancelled);
+        }
+        self.readiness.queue.clear();
+    }
+
+    fn scene_replacement_event(&mut self, generation: u64, outcome: SceneReplacementOutcome) {
+        self.readiness
+            .replacement_events
+            .push_back((generation, outcome));
+    }
+
+    /// Only a settings head has a saved scene. Earlier generations have published by now, so
+    /// picking owns the matching object table and readiness owns the matching camera.
+    pub(crate) fn reject_settings(&mut self, error: &ViewerError) -> bool {
+        use worldrunner_render_gpu::configuration::ConfigurationError;
+        if !matches!(
+            error,
+            ViewerError::Configuration(ConfigurationError::Budget { .. })
+        ) {
+            return false;
+        }
+        let Some(front) = self.readiness.queue.front_mut() else {
+            return false;
+        };
+        let Some(scene) = front.before_settings.take() else {
+            return false;
+        };
+        let first = front.generation;
+        let decal_ids = front.decal_ids.clone();
+        self.push_effect(MainEffect::RestoreSettings {
+            scene,
+            decal_ids,
+            camera: self.readiness.camera,
+        });
+        self.cancel_preparations();
+        self.captures.cancel_from(first);
+        self.offscreen.cancel_pending();
+        if let Some(generation) = self.first_drawable_generation
+            && generation >= first
+        {
+            self.first_drawable_events.push(
+                generation,
+                crate::FirstPresentedDrawableOutcome::Failed(
+                    crate::FirstPresentedDrawableFailure::Superseded,
+                ),
+            );
+        }
+        self.readiness.refused_settings = Some(first);
+        true
+    }
+}
+
 impl super::RetainedHost {
     /// Writes the main-owned values the renderer reads into `render`, once per update, before the
     /// renderer takes the frame. This is the single point that becomes the frame packet.
     pub(crate) fn stage_render(&mut self) {
         self.render.gpu_timing_requested = self.options.gpu_timing;
+        self.render.staged = StagedInputs {
+            shadows: self.options.shadows,
+            size: self.size,
+            occluded: self.occluded,
+            keep_drawing_while_occluded: self.keep_drawing_while_occluded,
+            has_scene: self.scene.is_some(),
+        };
+    }
+
+    /// Applies what the renderer did to main-owned state, in the order it happened.
+    pub(crate) fn apply_render_effects(&mut self) {
+        for effect in self.render.take_effects() {
+            match effect {
+                MainEffect::PublishEdit { update, pick_scene } => {
+                    self.picking.publish(update, pick_scene);
+                }
+                MainEffect::InstallReplacement { replacement, scene } => {
+                    self.install_replacement(replacement, scene);
+                }
+                MainEffect::Present { view, published } => self.picking.present(&view, published),
+                MainEffect::PresentCaptured { view, published } => {
+                    if self.picking.windowless {
+                        self.picking.present(&view, published);
+                    }
+                }
+                MainEffect::RestoreSettings {
+                    scene,
+                    decal_ids,
+                    camera,
+                } => self.restore_settings(scene, decal_ids, camera),
+            }
+        }
+    }
+
+    /// Publishes the queue front and applies its effects on main.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn publish_front(&mut self) {
+        self.render.publish_front();
+        self.apply_render_effects();
+    }
+
+    /// Refuses a settings head: the renderer side now, main's side at once.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn reject_settings(&mut self, error: &crate::ViewerError) -> bool {
+        let rejected = self.render.reject_settings(error);
+        self.apply_render_effects();
+        rejected
+    }
+
+    #[cfg(test)]
+    pub(crate) fn reject_replacement(&mut self, reason: String) {
+        self.render.reject_replacement(reason);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn publication_blocked(&self) -> bool {
+        self.render.publication_blocked()
+    }
+
+    pub(crate) fn capture_pool_bytes(&self) -> u64 {
+        self.render.capture_pool_bytes()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn capture_ready(&self, request: &(u64, u64, bool), pages: bool) -> bool {
+        self.render.capture_ready(request, pages)
+    }
+
+    pub(crate) fn cancel_preparations(&mut self) {
+        self.render.cancel_preparations();
+    }
+
+    pub(crate) fn take_replacement_event(&mut self) -> Option<RetainedEvent> {
+        self.render
+            .readiness
+            .replacement_events
+            .pop_front()
+            .map(|(generation, outcome)| RetainedEvent::SceneReplacement {
+                generation,
+                outcome,
+            })
     }
 }
 

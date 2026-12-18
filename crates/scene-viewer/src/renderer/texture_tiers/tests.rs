@@ -156,7 +156,7 @@ fn texture_edits_with_a_policy_queue_a_complete_tier_recalculation() {
         options.texture_tiers = tiers().policy;
         let mut host = crate::RetainedHost::new(source.scene().clone(), options).unwrap();
         host.apply(update).unwrap();
-        let pending = host.readiness.queue.back().unwrap();
+        let pending = host.render.readiness.queue.back().unwrap();
         assert!(
             pending.scene.is_some(),
             "texture edits must reselect the tier"
@@ -190,7 +190,7 @@ fn frame_statistics_follow_the_committed_texture_generation() {
     let initial = run.host().statistics().unwrap().texture_tier.unwrap();
     assert_eq!(initial.authored_bytes, 21_844);
     let (send, receive) = std::sync::mpsc::sync_channel(1);
-    run.host_mut().readiness.preparation_hook = Some(Box::new(move || {
+    run.host_mut().render.readiness.preparation_hook = Some(Box::new(move || {
         receive.recv_timeout(Duration::from_secs(10)).unwrap();
     }));
     let replacement = super::super::retained_tests::source()

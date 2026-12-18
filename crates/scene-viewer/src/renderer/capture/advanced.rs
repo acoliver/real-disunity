@@ -4,7 +4,9 @@ use super::{Products, accumulation::Accumulation};
 use crate::renderer::{Renderer, game_screen::ViewMisses};
 use crate::retained::CaptureCompletion;
 use crate::retained::offscreen_slot::Settlement;
-use crate::{RetainedCaptureRecipe, RetainedHost, ViewerError};
+use crate::{RetainedCaptureRecipe, RenderHost, ViewerError};
+#[cfg(test)]
+use crate::RetainedHost;
 use std::time::Duration;
 use worldrunner_render_gpu::flight::CompletionTicket;
 use worldrunner_render_scene::{SceneView, Viewport};
@@ -25,7 +27,7 @@ pub(in crate::renderer) struct Active {
 impl Active {
     pub(super) fn collect(
         &mut self,
-        host: &mut RetainedHost,
+        host: &mut RenderHost,
     ) -> Result<Option<crate::RetainedCaptureSample>, ViewerError> {
         let Some((image, ticket, frame)) = &mut self.pending else {
             return Ok(None);
@@ -52,7 +54,7 @@ impl Active {
         host.captures.waiting.remove(index);
         Ok(Some(sample))
     }
-    pub(super) fn finish(self, host: &mut RetainedHost, sample: crate::RetainedCaptureSample) {
+    pub(super) fn finish(self, host: &mut RenderHost, sample: crate::RetainedCaptureSample) {
         host.present_captured_pick(self.view.resolved_view());
         host.captures.complete_recipe(
             self.id,
@@ -71,7 +73,7 @@ impl Renderer {
     /// Returns None when ordinary frame execution should continue.
     pub(in crate::renderer) fn render_recipe(
         &mut self,
-        host: &mut RetainedHost,
+        host: &mut RenderHost,
     ) -> Result<Option<bool>, ViewerError> {
         if self.streaming.captures.active.is_none() {
             match self.start_queued_recipe(host)? {
@@ -85,12 +87,12 @@ impl Renderer {
 
     fn start_queued_recipe(
         &mut self,
-        host: &mut RetainedHost,
+        host: &mut RenderHost,
     ) -> Result<Option<bool>, ViewerError> {
         if !host.captures.has_waiting_accumulated_recipe() {
             return Ok(None);
         }
-        if host.render.offscreen.is_none() {
+        if host.offscreen.is_none() {
             self.publish_retained(host)?;
         }
         let Some(view) = host.view()? else {
@@ -120,7 +122,7 @@ impl Renderer {
 
     fn start_recipe(
         &mut self,
-        host: &mut RetainedHost,
+        host: &mut RenderHost,
         view: &SceneView,
         id: u64,
         recipe: RetainedCaptureRecipe,
@@ -148,7 +150,7 @@ impl Renderer {
         });
         Ok(())
     }
-    fn submit_recipe_sample(&mut self, host: &mut RetainedHost) -> Result<bool, ViewerError> {
+    fn submit_recipe_sample(&mut self, host: &mut RenderHost) -> Result<bool, ViewerError> {
         let active = self
             .streaming
             .captures
@@ -186,7 +188,7 @@ impl Renderer {
         self.presentation
             .scheduler
             .encoding()
-            .set_world_procedural_frame(host.render.world_procedural.clone());
+            .set_world_procedural_frame(host.world_procedural.clone());
         self.apply_retained_shadow_policy(host)?;
         let readiness = self.retained_pages_ready(host, &view)?;
         let waits_pages =
@@ -211,7 +213,7 @@ impl Renderer {
     }
     fn encode_recipe_sample(
         &mut self,
-        host: &mut RetainedHost,
+        host: &mut RenderHost,
         view: &SceneView,
         ready: crate::renderer::execution::ReadyFrame,
         outputs: &[crate::CaptureOutput],
@@ -228,8 +230,8 @@ impl Renderer {
             .frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
-        self.game_screen.offer(host.render.game_screen.as_ref());
-        let (offscreen, settlement) = host.render.offscreen.take();
+        self.game_screen.offer(host.game_screen.as_ref());
+        let (offscreen, settlement) = host.offscreen.take();
         let ticket = Settlement::finish(
             settlement,
             self.encode_frame(view, offscreen, &output, Some(&mut image), misses)
@@ -268,7 +270,7 @@ impl Renderer {
     }
     fn warm_recipe_pages(
         &mut self,
-        host: &mut RetainedHost,
+        host: &mut RenderHost,
         view: &SceneView,
         ready: crate::renderer::execution::ReadyFrame,
         misses: ViewMisses,
@@ -281,8 +283,8 @@ impl Renderer {
             .frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
-        self.game_screen.offer(host.render.game_screen.as_ref());
-        let (offscreen, settlement) = host.render.offscreen.take();
+        self.game_screen.offer(host.game_screen.as_ref());
+        let (offscreen, settlement) = host.offscreen.take();
         let ticket = Settlement::finish(
             settlement,
             self.encode_frame(view, offscreen, &output, None, misses)

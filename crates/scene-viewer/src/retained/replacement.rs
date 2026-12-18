@@ -1,5 +1,5 @@
 use super::readiness::{Dependencies, QueuedUpdate, SceneReadiness};
-use super::{CameraContinuity, ObjectId, RenderScene, RetainedEvent, RetainedHost};
+use super::{ObjectId, RenderScene, RetainedHost};
 use crate::{
     FrameSettings, GameRendering, SceneContent, SceneStartCamera, ViewerError,
     scene_content::validate_scene_content,
@@ -27,10 +27,6 @@ pub(crate) struct Replacement {
 }
 
 impl RetainedHost {
-    pub(crate) fn take_replacement_event(&mut self) -> Option<RetainedEvent> {
-        self.readiness.replacement_events.pop_front()
-    }
-
     pub(super) fn enqueue_replacement(
         &mut self,
         content: SceneContent,
@@ -76,7 +72,8 @@ impl RetainedHost {
         Ok(())
     }
 
-    /// Commits CPU state after the renderer has exchanged its resident and frame configuration.
+    /// Commits main's side of a whole-scene replacement after the renderer has exchanged its
+    /// resident and frame configuration.
     pub(super) fn install_replacement(
         &mut self,
         replacement: Replacement,
@@ -86,7 +83,7 @@ impl RetainedHost {
             camera,
             game,
             frame,
-            capture_pool,
+            capture_pool: _,
         } = replacement;
         self.options.pose = camera.pose;
         self.options.camera = camera.lens;
@@ -95,45 +92,34 @@ impl RetainedHost {
         self.options.frame_profile = frame.frame_profile;
         self.options.shadows = frame.shadows;
         self.options.presentation_budget = frame.presentation_budget;
-        self.render.capture_pool = capture_pool;
-        self.captures.geometry_ready = false;
         self.initial_scene = None;
         self.scene = Some((*scene).clone());
         self.derive_maps(scene);
         self.objects_stale = false;
-        self.render.game_screen = None;
-        self.render.world_procedural = None;
-        self.readiness.camera = (camera.pose, camera.lens, camera.convention);
-        self.readiness.world_view = None;
-        self.readiness.shadow_policy = None;
-        self.readiness.camera_history.publish(CameraContinuity::Cut);
-        self.readiness.rebase_ui();
-        self.scene_replacement_event(self.readiness.published, SceneReplacementOutcome::Published);
     }
 
-    pub(crate) fn reject_replacement(&mut self, reason: String) {
-        let front = self.readiness.queue.pop_front().expect("front replacement");
-        assert!(matches!(front.update, QueuedUpdate::ReplaceScene(_)));
-        self.readiness.rebase_ui();
-        self.scene_replacement_event(
-            front.generation,
-            SceneReplacementOutcome::Rejected { reason },
-        );
-    }
-
-    pub(super) fn cancel_preparations(&mut self) {
-        if let Some(generation) = self.readiness.pending_replacement() {
-            self.scene_replacement_event(generation, SceneReplacementOutcome::Cancelled);
-        }
-        self.readiness.queue.clear();
-    }
-
-    fn scene_replacement_event(&mut self, generation: u64, outcome: SceneReplacementOutcome) {
-        self.readiness
-            .replacement_events
-            .push_back(RetainedEvent::SceneReplacement {
-                generation,
-                outcome,
-            });
+    /// Returns main to the scene before a refused settings edit.
+    pub(super) fn restore_settings(
+        &mut self,
+        scene: Box<RenderScene>,
+        decal_ids: Vec<u64>,
+        camera: (
+            worldrunner_render_scene::CameraPose,
+            worldrunner_render_plan::SceneCamera,
+            worldrunner_camera::ViewConvention,
+        ),
+    ) {
+        self.decals = decal_ids
+            .into_iter()
+            .zip(scene.decals().iter().copied())
+            .collect();
+        self.scene = Some(*scene);
+        self.objects.clone_from(self.picking.published_objects());
+        self.objects_stale = true;
+        (
+            self.options.pose,
+            self.options.camera,
+            self.options.camera_convention,
+        ) = camera;
     }
 }

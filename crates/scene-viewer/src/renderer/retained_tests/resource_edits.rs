@@ -387,7 +387,7 @@ fn prepared_rebuild(host: &mut RetainedHost) {
     let prepared = worldrunner_render_scene::draw::PreparedScene::new(host.scene()).unwrap();
     let (send, receive) = std::sync::mpsc::sync_channel(1);
     send.send(Ok(prepared)).unwrap();
-    host.readiness.queue.back_mut().unwrap().scene = Some(receive);
+    host.render.readiness.queue.back_mut().unwrap().scene = Some(receive);
 }
 
 #[test]

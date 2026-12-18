@@ -43,7 +43,7 @@ fn capture_offscreen(ordinary_prewarm_frames: usize) {
         host.render.offscreen.is_none(),
         "the admitted sample took the packet"
     );
-    assert!(host.captures.waiting.iter().any(|request| request.0 == id));
+    assert!(host.render.captures.waiting.iter().any(|request| request.0 == id));
     renderer.drain().unwrap();
     assert!(is_cleared(&image.bytes(&device)));
 

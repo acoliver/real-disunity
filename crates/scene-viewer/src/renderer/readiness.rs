@@ -1,6 +1,8 @@
 use super::game_screen::ViewMisses;
 use super::texture_tiers::TextureTiers;
 use super::{Presentation, Renderer, Resident, ViewerError, Viewport};
+use crate::RenderHost;
+#[cfg(test)]
 use crate::RetainedHost;
 use crate::retained::readiness::Preparation;
 use crate::retained::readiness::QueuedUpdate;
@@ -46,7 +48,7 @@ impl Renderer {
     /// renderer.
     pub(super) fn retained_pages_ready(
         &mut self,
-        host: &mut RetainedHost,
+        host: &mut RenderHost,
         view: &worldrunner_render_scene::SceneView,
     ) -> Result<ViewReadiness, ViewerError> {
         let needs_pages = host.readiness.page_wait
@@ -94,7 +96,7 @@ pub(super) struct ViewReadiness {
 impl Renderer {
     pub(super) fn admit_retained_offscreen(
         &mut self,
-        host: &mut RetainedHost,
+        host: &mut RenderHost,
     ) -> Result<bool, ViewerError> {
         let serial = self.context.submission().submitted_serial();
         self.publish_retained(host)?;
@@ -112,7 +114,7 @@ impl Renderer {
     /// grow until it refuses updates. Publishing stops at the first generation that is not ready
     /// (a scene still preparing, a page or geometry wait) and at one a capture holds, so a
     /// requested capture still sees its own generation.
-    pub(crate) fn publish_retained(&mut self, host: &mut RetainedHost) -> Result<(), ViewerError> {
+    pub(crate) fn publish_retained(&mut self, host: &mut RenderHost) -> Result<(), ViewerError> {
         let _span = crate::cpu_profile::CpuProfile::span("viewer_scene");
         while self.first_drawable_for_frame(host).is_none() {
             let queued = host.readiness.queue.len();
@@ -123,15 +125,20 @@ impl Renderer {
                 host,
                 self.viewport,
             )?;
-            if let Some(generation) = host.render.first_drawable_generation
+            if let Some(generation) = host.first_drawable_generation
                 && generation != host.readiness.published
                 && !host
                     .readiness
                     .queue
                     .iter()
                     .any(|entry| entry.generation == generation)
-                && host.readiness.replacement_events.iter().any(|event| {
-                    matches!(event, crate::RetainedEvent::SceneReplacement { generation: refused, outcome: crate::SceneReplacementOutcome::Rejected { .. } | crate::SceneReplacementOutcome::Cancelled } if *refused == generation)
+                && host.readiness.replacement_events.iter().any(|(refused, outcome)| {
+                    *refused == generation
+                        && matches!(
+                            outcome,
+                            crate::SceneReplacementOutcome::Rejected { .. }
+                                | crate::SceneReplacementOutcome::Cancelled
+                        )
                 })
             {
                 self.fail_first_drawable(host, crate::FirstPresentedDrawableFailure::Superseded);
@@ -151,7 +158,7 @@ impl Streaming {
         context: &super::GpuContext,
         resident: &mut Resident,
         presentation: &mut Presentation,
-        host: &mut RetainedHost,
+        host: &mut RenderHost,
         viewport: Option<Viewport>,
     ) -> Result<(), ViewerError> {
         let result = self.try_publish(context, resident, presentation, host, viewport);
@@ -176,7 +183,7 @@ impl Streaming {
         context: &super::GpuContext,
         resident: &mut Resident,
         presentation: &mut Presentation,
-        host: &mut RetainedHost,
+        host: &mut RenderHost,
         viewport: Option<Viewport>,
     ) -> Result<(), ViewerError> {
         self.collect(context.submission().completed_serial());

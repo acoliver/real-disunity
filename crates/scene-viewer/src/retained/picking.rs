@@ -48,7 +48,7 @@ impl Picking {
         &self.objects
     }
 
-    fn publish(&mut self, update: RetainedUpdate, scene: Option<Arc<RenderScene>>) {
+    pub(super) fn publish(&mut self, update: RetainedUpdate, scene: Option<Arc<RenderScene>>) {
         if scene.is_some() {
             self.scene = scene;
         }
@@ -82,7 +82,7 @@ impl Picking {
         }
     }
 
-    fn present(&mut self, view: &ResolvedView, generation: u64) {
+    pub(super) fn present(&mut self, view: &ResolvedView, generation: u64) {
         let mut objects = match self.presented.take() {
             Some(previous) => previous.objects,
             None => self.objects.clone(),
@@ -148,28 +148,6 @@ impl RetainedHost {
             })
     }
 
-    /// Publishes the queue front only after its renderer update succeeded.
-    pub(crate) fn publish_front(&mut self) {
-        use super::readiness::QueuedUpdate;
-        let front = self.readiness.publish_front();
-        match front.update {
-            QueuedUpdate::Edit(update) => self.picking.publish(update, front.pick_scene),
-            QueuedUpdate::ReplaceScene(candidate) => self.install_replacement(
-                candidate,
-                front.pick_scene.expect("validated replacement scene"),
-            ),
-        }
-    }
-
-    pub(crate) fn present_captured_pick(&mut self, view: &ResolvedView) {
-        if self.picking.windowless {
-            self.present_pick(view);
-        }
-    }
-
-    pub(crate) fn present_pick(&mut self, view: &ResolvedView) {
-        self.picking.present(view, self.readiness.published);
-    }
 }
 impl RetainedEventHost<'_> {
     /// Immutable view used by the displayed frame, for annotation extraction.

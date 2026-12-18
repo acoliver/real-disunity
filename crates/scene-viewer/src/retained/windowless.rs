@@ -185,13 +185,13 @@ impl WindowlessRetained<'_> {
     /// yield `None`. Polling for readback does not change the submission.
     #[must_use]
     pub fn submitted_recipe_sample(&self) -> Option<u64> {
-        self.session.host.captures.submitted_sample
+        self.session.host.render.captures.submitted_sample
     }
 
     /// Requests one update/submission through the same session as desktop mode.
     /// Returns false if no ordinary frame is submitted, including capture-only subframes.
     pub fn frame(&mut self) -> Result<bool, ViewerError> {
-        self.session.host.captures.submitted_sample = None;
+        self.session.host.render.captures.submitted_sample = None;
         if !self.begin()? {
             return Ok(false);
         }

@@ -161,9 +161,9 @@ fn derived_pool_is_constant_across_smaller_and_larger_surfaces() {
     let mut host = crate::RetainedHost::new(crate::tests::scene(false), options).unwrap();
     assert_eq!(host.capture_pool_bytes(), expected);
     let id = host.request_capture_recipe(0, recipe()).unwrap();
-    host.captures.cancel();
+    host.render.captures.cancel();
     assert!(
-        matches!(host.captures.take_event(), Some(crate::RetainedEvent::Capture { id: actual, .. }) if actual == id)
+        matches!(host.render.captures.take_event(), Some(crate::RetainedEvent::Capture { id: actual, .. }) if actual == id)
     );
     let mut driver = Driver;
     let mut run = host.windowless(&mut driver, None).unwrap();

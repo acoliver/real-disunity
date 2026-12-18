@@ -385,13 +385,11 @@ pub struct RetainedHost {
 
     timers: timers::Timers,
     audio: AudioService,
-    pub(crate) captures: capture::Captures,
     /// What the renderer reads and writes during a frame; see [`RenderHost`].
     pub(crate) render: RenderHost,
     pub(crate) scene: Option<RenderScene>,
     pub(crate) initial_scene: Option<RenderScene>,
     initial_content: Option<startup::Supplier>,
-    pub(crate) readiness: readiness::Readiness,
     pub(crate) options: ViewerOptions,
     objects: BTreeMap<ObjectId, SceneObject>,
     /// `scene`'s object list predates edits to `objects`; see `materialize_objects`.
@@ -445,29 +443,31 @@ impl RetainedHost {
         if self.render.first_drawable_generation.is_some() {
             return Err(FirstPresentedDrawableRequestError::AlreadyPending);
         }
-        if generation > self.readiness.accepted {
+        if generation > self.render.readiness.accepted {
             return Err(FirstPresentedDrawableRequestError::UnknownGeneration { generation });
         }
-        if generation < self.readiness.published {
+        if generation < self.render.readiness.published {
             return Err(FirstPresentedDrawableRequestError::StaleGeneration {
                 generation,
-                published: self.readiness.published,
+                published: self.render.readiness.published,
             });
         }
-        if generation == self.readiness.published {
+        if generation == self.render.readiness.published {
             return Err(FirstPresentedDrawableRequestError::AlreadyPresented { generation });
         }
         if !self
+            .render
             .readiness
             .queue
             .iter()
             .any(|entry| entry.generation == generation)
         {
             let by = self
+                .render
                 .readiness
                 .queue
                 .back()
-                .map_or(self.readiness.accepted, |entry| entry.generation);
+                .map_or(self.render.readiness.accepted, |entry| entry.generation);
             return Err(FirstPresentedDrawableRequestError::Superseded { generation, by });
         }
         self.render.first_drawable_generation = Some(generation);
@@ -697,7 +697,7 @@ impl RetainedHost {
         self.objects_stale = false;
         self.enqueue(update, rebuild);
         if settings {
-            let entry = self.readiness.queue.back_mut().expect("queued settings");
+            let entry = self.render.readiness.queue.back_mut().expect("queued settings");
             entry.before_settings = previous.map(Box::new);
         }
         Ok(())
@@ -810,21 +810,7 @@ impl RetainedHost {
     }
 
     pub fn view(&self) -> Result<Option<SceneView>, ViewerError> {
-        if !self.has_view_extent() {
-            return Ok(None);
-        }
-        if let Some(view) = self.readiness.world_view {
-            return Ok(Some(view));
-        }
-        Ok(Some(SceneView::with_convention(
-            self.readiness.camera.0,
-            self.readiness.camera.1,
-            Viewport {
-                width: self.size[0],
-                height: self.size[1],
-            },
-            self.readiness.camera.2,
-        )?))
+        self.render.view_with(self.has_view_extent(), self.size)
     }
 
     /// Hands the player's offscreen work for the next frame the viewer renders. That frame admits

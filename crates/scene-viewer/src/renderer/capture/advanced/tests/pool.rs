@@ -155,7 +155,7 @@ fn capture_pool_in_flight_shrink_keeps_inventory_through_delivery() {
         assert_inventory(&renderer, pool_bytes(), [128, 128]);
     }
     assert!(
-        matches!(host.captures.take_event(), Some(RetainedEvent::Capture {
+        matches!(host.render.captures.take_event(), Some(RetainedEvent::Capture {
         id: actual, outcome: RetainedCaptureOutcome::RecipeCompleted { products, .. }, ..
     }) if actual == id && products.srgb8.as_ref().unwrap().viewport.width == 64)
     );

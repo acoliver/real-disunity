@@ -25,7 +25,7 @@ fn ordinary_capture(host: &mut RetainedHost, renderer: &mut Renderer) -> RgbaIma
             id: actual,
             outcome: RetainedCaptureOutcome::Completed { image, .. },
             ..
-        }) = host.captures.take_event()
+        }) = host.render.captures.take_event()
         {
             assert_eq!(actual, id);
             return image;

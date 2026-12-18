@@ -72,7 +72,7 @@ fn assert_single_sample_generation(renderer: &mut Renderer, host: &mut crate::Re
     assert_eq!(renderer.presentation.scheduler.generation(), generation);
     renderer.drain().unwrap();
     renderer.collect_retained(host).unwrap();
-    assert!(matches!(host.captures.take_event(),
+    assert!(matches!(host.render.captures.take_event(),
         Some(crate::RetainedEvent::Capture { id: actual,
             outcome: crate::RetainedCaptureOutcome::RecipeCompleted { .. }, .. }) if actual == id));
 }

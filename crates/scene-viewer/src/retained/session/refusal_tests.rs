@@ -28,7 +28,7 @@ impl RetainedDriver for Driver {
 }
 
 fn refuse(session: &mut Session<'_>) {
-    session.host.readiness.refused_settings = Some(7);
+    session.host.render.readiness.refused_settings = Some(7);
     let error = ViewerError::Configuration(ConfigurationError::Budget {
         required: 10,
         budget: 9,

@@ -62,7 +62,7 @@ fn check_deferred(check_presentation: bool) {
     .unwrap();
     let (send, receive) = std::sync::mpsc::channel();
     send.send(Ok(PreparedScene::new(&next).unwrap())).unwrap();
-    host.readiness.queue.front_mut().unwrap().scene = Some(receive);
+    host.render.readiness.queue.front_mut().unwrap().scene = Some(receive);
     let mut streaming = Streaming::new(None, profile);
     streaming
         .publish(&context, &mut resident, &mut presentation, &mut host, None)

@@ -21,7 +21,7 @@ fn capture_readback_uses_submission_statistics_after_later_frames() {
             frame, observation, ..
         },
         ..
-    }) = h.host.captures.take_event()
+    }) = h.host.render.captures.take_event()
     else {
         panic!("completed capture");
     };
@@ -102,7 +102,7 @@ fn recipe_result(h: &mut Harness, request: u64) -> crate::RetainedCaptureProduct
                 RetainedCaptureOutcome::RecipeCompleted {
                     frame, products, ..
                 },
-        }) = h.host.captures.take_event()
+        }) = h.host.render.captures.take_event()
         {
             assert_eq!((id, generation, frame), (request, 1, 0));
             return *products;
@@ -163,7 +163,7 @@ fn continuous_ready_requests_cannot_starve_a_successor_capture() {
             id,
             generation,
             outcome,
-        }) = h.host.captures.take_event()
+        }) = h.host.render.captures.take_event()
         {
             let RetainedCaptureOutcome::Completed { image, .. } = outcome else {
                 panic!("accepted capture was cancelled");
@@ -376,7 +376,7 @@ impl Harness {
                 id,
                 generation,
                 outcome: RetainedCaptureOutcome::Completed { frame, image, .. },
-            }) = self.host.captures.take_event()
+            }) = self.host.render.captures.take_event()
             {
                 return (id, generation, frame, image);
             }
@@ -432,14 +432,14 @@ fn requested_generation_waits_for_publication_and_returns_its_completed_pixels()
     assert_eq!((id, generation, frame), (initial, 0, 0));
     assert_eq!(center(&image), [255, 255, 255, 255]);
     let (release, gate) = std::sync::mpsc::sync_channel(1);
-    h.host.readiness.preparation_hook = Some(Box::new(move || gate.recv().unwrap()));
+    h.host.render.readiness.preparation_hook = Some(Box::new(move || gate.recv().unwrap()));
     h.replacement([255, 0, 0, 255]);
     let red = h.host.request_capture(1).unwrap();
     for _ in 0..3 {
         h.frame().wait(h.context.device()).unwrap();
         h.poll();
         assert_eq!(h.host.ready_generation(), 0);
-        assert!(h.host.captures.take_event().is_none());
+        assert!(h.host.render.captures.take_event().is_none());
     }
     release.send(()).unwrap();
     h.wait_prepared();
@@ -479,7 +479,7 @@ fn production_collection_retains_replaced_resident_and_submitted_capture() {
         .unwrap();
     let (send, receive) = std::sync::mpsc::sync_channel(1);
     send.send(Ok(prepared)).unwrap();
-    h.host.readiness.queue.front_mut().unwrap().scene = Some(receive);
+    h.host.render.readiness.queue.front_mut().unwrap().scene = Some(receive);
     let ticket = h.frame();
     let serial = h.context.submission().submitted_serial();
     assert!(!ticket.is_complete());
@@ -549,12 +549,12 @@ fn three_gpu_slots_are_reused_without_skipping_waiting_generation() {
     assert_eq!(h.streaming.captures.pending.len(), 3);
     h.frame().wait(h.context.device()).unwrap();
     assert_eq!(h.host.ready_generation(), 0);
-    assert_eq!(h.host.captures.waiting.len(), 1);
+    assert_eq!(h.host.render.captures.waiting.len(), 1);
     h.poll();
     assert_eq!(h.streaming.captures.spare.len(), 3);
     h.frame().wait(h.context.device()).unwrap();
     h.poll();
-    assert!(h.host.captures.waiting.is_empty());
+    assert!(h.host.render.captures.waiting.is_empty());
     assert_eq!(h.streaming.captures.spare.len(), 3);
     h.wait_prepared();
     assert_eq!(h.host.ready_generation(), 1);

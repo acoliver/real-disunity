@@ -257,14 +257,14 @@ impl Renderer {
     /// and publication, so a frame that is not admitted resolves no camera.
     fn render_admitted(
         &mut self,
-        host: &mut crate::RetainedHost,
+        host: &mut crate::RenderHost,
         dispatch: HostDispatch<'_>,
     ) -> Result<Option<FrameOutput>, ViewerError> {
         use execution::SurfaceOutput;
-        if host.render.offscreen.is_some() && !self.admit_retained_offscreen(host)? {
+        if host.offscreen.is_some() && !self.admit_retained_offscreen(host)? {
             return Ok(None);
         }
-        let output = if host.keep_drawing_while_occluded && host.occluded {
+        let output = if host.staged.keep_drawing_while_occluded && host.staged.occluded {
             SurfaceOutput::Offscreen
         } else {
             SurfaceOutput::Drawable
@@ -276,7 +276,7 @@ impl Renderer {
         let Some(admitted) = admitted else {
             return Ok(None);
         };
-        if host.render.offscreen.is_none() {
+        if host.offscreen.is_none() {
             self.publish_retained(host)?;
         }
         self.apply_retained_shadow_policy(host)?;
@@ -288,9 +288,9 @@ impl Renderer {
     /// Shows the game's screen and UI layers the host offered, if any.
     fn offer_host_screens(
         &mut self,
-        host: Option<&crate::RetainedHost>,
+        host: Option<&crate::RenderHost>,
     ) -> Result<(), ViewerError> {
-        let render = host.map(|host| &host.render);
+        let render = host;
         self.game_screen
             .offer(render.and_then(|render| render.game_screen.as_ref()));
         self.bind_ui_layers(render.and_then(|render| render.ui_layers.as_ref()))
@@ -303,7 +303,7 @@ impl Renderer {
         &mut self,
         admitted: execution::AdmittedFrame,
         view: &SceneView,
-        mut host: Option<&mut crate::RetainedHost>,
+        mut host: Option<&mut crate::RenderHost>,
         dispatch: HostDispatch<'_>,
     ) -> Result<FrameOutput, ViewerError> {
         let execution::AdmittedFrame { admission, output } = admitted;
@@ -319,7 +319,7 @@ impl Renderer {
                 &self.context,
                 &mut self.resident,
                 &mut self.presentation,
-                &host.render.ui_targets,
+                &host.ui_targets,
                 host.readiness.overlay.as_ref(),
             )?;
         }
@@ -359,10 +359,10 @@ impl Renderer {
             .and_then(|host| self.prepare_first_drawable(host, frame.is_some(), shape));
         let (offscreen, settlement) = host
             .as_deref_mut()
-            .map_or((None, None), |host| host.render.offscreen.take());
+            .map_or((None, None), |host| host.offscreen.take());
         self.light_capture.arm(
             host.as_deref()
-                .is_some_and(|host| host.render.light_diagnostics.has_request()),
+                .is_some_and(|host| host.light_diagnostics.has_request()),
             self.streaming.captures.next_frame(),
         );
         let prepared = self.encode_prepared(
@@ -381,7 +381,7 @@ impl Renderer {
         if self.light_capture.take_spent(prepared.is_ok())
             && let Some(host) = host.as_deref_mut()
         {
-            host.render.light_diagnostics.consume();
+            host.light_diagnostics.consume();
         }
         let native_drawable = frame.as_ref().is_some_and(|frame| frame.surface.is_some())
             || drawable
@@ -455,12 +455,12 @@ impl Renderer {
 
     fn apply_retained_shadow_policy(
         &mut self,
-        host: &crate::RetainedHost,
+        host: &crate::RenderHost,
     ) -> Result<(), ViewerError> {
         let policy = self
             .streaming
             .shadow_policy
-            .unwrap_or(match host.options.shadows {
+            .unwrap_or(match host.staged.shadows {
                 Some(_) => crate::CameraShadowPolicy::Enabled,
                 None => crate::CameraShadowPolicy::Disabled,
             });
@@ -502,7 +502,7 @@ impl Renderer {
         &mut self,
         view: &SceneView,
         slot: usize,
-        host: Option<&crate::RetainedHost>,
+        host: Option<&crate::RenderHost>,
     ) -> Result<(), ViewerError> {
         if let Some(host) = host {
             self.reject_offscreen_depth_fitting(host)?;
@@ -511,7 +511,7 @@ impl Renderer {
         self.presentation
             .scheduler
             .encoding()
-            .set_world_procedural_frame(host.and_then(|host| host.render.world_procedural.clone()));
+            .set_world_procedural_frame(host.and_then(|host| host.world_procedural.clone()));
         if let Some(host) = host {
             self.prepare_camera_history(host);
         }

@@ -161,7 +161,7 @@ fn retained_continuous_camera_keeps_history_and_matches_existing_path_bytes() {
             id: actual,
             outcome: crate::RetainedCaptureOutcome::Completed { image, .. },
             ..
-        } = host.captures.take_event().unwrap()
+        } = host.render.captures.take_event().unwrap()
         else {
             panic!("capture")
         };
@@ -195,7 +195,7 @@ fn retained_cut_survives_abandoned_and_cancelled_frames() {
     assert!(!renderer.presentation.scheduler.has_temporal_history());
     assert_eq!(renderer.presentation.scheduler.projection_jitter_index(), 0);
     assert_eq!(
-        host.readiness.camera_history.reset_reason(),
+        host.render.readiness.camera_history.reset_reason(),
         TemporalHistoryReset::CameraCut
     );
     submit(&mut renderer, &mut host);
@@ -265,7 +265,7 @@ fn retained_cut_capture_freezes_reset_after_later_frames() {
         id: actual,
         outcome: crate::RetainedCaptureOutcome::Completed { observation, .. },
         ..
-    } = host.captures.take_event().unwrap()
+    } = host.render.captures.take_event().unwrap()
     else {
         panic!("completed capture")
     };

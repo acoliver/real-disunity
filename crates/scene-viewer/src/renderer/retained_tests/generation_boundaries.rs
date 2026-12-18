@@ -21,7 +21,7 @@ fn capture_hold_keeps_queued_fitting_disable_from_admitting_offscreen_work() {
         source().effects().unwrap().clone(),
     )))
     .unwrap();
-    assert!(host.captures.holds_generation(0));
+    assert!(host.render.captures.holds_generation(0));
     renderer.publish_retained(&mut host).unwrap();
     assert_eq!(host.ready_generation(), 0);
     assert_eq!(host.accepted_generation(), 1);
@@ -69,7 +69,7 @@ fn offscreen_work_added_between_accumulated_samples_is_rejected_while_fitted() {
     assert!(renderer.render_retained(&mut host).unwrap().is_none());
     renderer.drain().unwrap();
     renderer.collect_retained(&mut host).unwrap();
-    assert!(host.captures.holds_generation(0));
+    assert!(host.render.captures.holds_generation(0));
     assert!(renderer.streaming.captures.active.is_some());
 
     let device = renderer.context.device().clone();

@@ -65,8 +65,8 @@ fn accumulated_capture_offscreen_packet_is_handed_off_during_capture_page_warmup
         active.pending.is_none(),
         "warm-up produced no capture sample"
     );
-    assert!(host.captures.waiting.iter().any(|request| request.0 == id));
-    assert_eq!(host.captures.submitted_sample, None);
+    assert!(host.render.captures.waiting.iter().any(|request| request.0 == id));
+    assert_eq!(host.render.captures.submitted_sample, None);
     renderer.drain().unwrap();
     assert!(renderer.view_pages_ready(&view).unwrap());
     assert!(
@@ -111,7 +111,7 @@ fn depth_fitted_recipe_then_ordinary_frame_and_plain_capture_keep_frame_identity
     renderer.drain().unwrap();
     renderer.collect_retained(&mut host).unwrap();
     assert!(
-        matches!(host.captures.take_event(), Some(RetainedEvent::Capture {
+        matches!(host.render.captures.take_event(), Some(RetainedEvent::Capture {
         id: actual, outcome: RetainedCaptureOutcome::Completed { frame: 3, .. }, ..
     }) if actual == plain)
     );
@@ -234,7 +234,7 @@ fn await_capture(
             id: actual,
             outcome: RetainedCaptureOutcome::RecipeCompleted { products, .. },
             ..
-        }) = host.captures.take_event()
+        }) = host.render.captures.take_event()
         {
             assert_eq!(id, actual);
             return *products;
@@ -368,15 +368,15 @@ fn cancellation_during_accumulation_preserves_request_and_drops_no_completion() 
         .unwrap();
     assert!(renderer.render_retained(&mut host).unwrap().is_none());
     assert!(renderer.streaming.captures.active.is_some());
-    assert!(host.captures.waiting.iter().any(|r| r.0 == id));
-    host.captures.cancel();
+    assert!(host.render.captures.waiting.iter().any(|r| r.0 == id));
+    host.render.captures.cancel();
     renderer.drain().unwrap();
     renderer.collect_retained(&mut host).unwrap();
     assert!(renderer.streaming.captures.active.is_none());
     assert!(
-        matches!(host.captures.take_event(), Some(RetainedEvent::Capture { id: actual, outcome: RetainedCaptureOutcome::Cancelled, .. }) if actual == id)
+        matches!(host.render.captures.take_event(), Some(RetainedEvent::Capture { id: actual, outcome: RetainedCaptureOutcome::Cancelled, .. }) if actual == id)
     );
-    assert!(host.captures.take_event().is_none());
+    assert!(host.render.captures.take_event().is_none());
 }
 #[test]
 fn subframe_clock_is_fixed_or_advances_at_declared_sixty_hertz() {
@@ -514,13 +514,13 @@ fn temporal_accumulation_pins_generation_until_last_sample() {
         renderer.poll().unwrap();
         renderer.collect_retained(&mut host).unwrap();
         assert_eq!(host.ready_generation(), 0);
-        assert!(host.captures.holds_generation(0));
+        assert!(host.render.captures.holds_generation(0));
         assert!(renderer.render_retained(&mut host).unwrap().is_none());
     }
     renderer.drain().unwrap();
     renderer.poll().unwrap();
     renderer.collect_retained(&mut host).unwrap();
-    assert!(!host.captures.holds_generation(0));
+    assert!(!host.render.captures.holds_generation(0));
     let _ = renderer.render_retained(&mut host).unwrap();
     assert_eq!(host.ready_generation(), 1);
 }
@@ -556,7 +556,7 @@ fn accumulated_capture_freezes_left_handed_camera_across_queued_edit_and_resize(
         generation: 0,
         outcome: RetainedCaptureOutcome::RecipeCompleted { products, .. },
         ..
-    }) = host.captures.take_event()
+    }) = host.render.captures.take_event()
     else {
         panic!("fixed capture");
     };
@@ -585,7 +585,7 @@ fn assert_recipe_observation(
                 ..
             },
         ..
-    }) = host.captures.take_event()
+    }) = host.render.captures.take_event()
     else {
         panic!("recipe completion");
     };

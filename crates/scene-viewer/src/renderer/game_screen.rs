@@ -12,7 +12,9 @@
 
 use super::Resident;
 use crate::game_screen::{GAME_SCREEN, GameScreen, Ledger};
-use crate::{RetainedHost, ViewerError, presentation::Targets};
+use crate::{RenderHost, ViewerError, presentation::Targets};
+#[cfg(test)]
+use crate::RetainedHost;
 use worldrunner_render_program::offscreen::{ExportWriter, PendingOffscreen};
 use worldrunner_render_scene::{
     SceneView,
@@ -337,7 +339,7 @@ impl super::Renderer {
     /// leaves both with the host.
     pub(super) fn reject_stale_attachments(
         &self,
-        host: &RetainedHost,
+        host: &RenderHost,
         id: u64,
     ) -> Result<(), ViewerError> {
         let outputs = host
@@ -348,7 +350,7 @@ impl super::Renderer {
         if super::capture::Products::requires_stock_scene(outputs)
             && self.game_screen.ledger.will_show(
                 self.game_screen
-                    .writes_offered(host.render.offscreen.as_ref()),
+                    .writes_offered(host.offscreen.as_ref()),
             )
         {
             return Err(ViewerError::UnsupportedScene(

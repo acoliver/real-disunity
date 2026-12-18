@@ -295,7 +295,7 @@ fn camera_convention_is_validated_queued_published_and_retained_on_resize() {
     })
     .unwrap();
     assert_eq!(host.view().unwrap().unwrap(), initial);
-    host.readiness.publish_front();
+    host.render.readiness.publish_front();
     let right = host.view().unwrap().unwrap();
     assert_camera_mirror_and_default_bytes(&initial, &right, pose, lens);
     host.apply(RetainedUpdate::Camera {
@@ -304,7 +304,7 @@ fn camera_convention_is_validated_queued_published_and_retained_on_resize() {
         convention: left,
     })
     .unwrap();
-    host.readiness.publish_front();
+    host.render.readiness.publish_front();
     host.input(RetainedInput::Resized([0, 0]));
     assert!(host.view().unwrap().is_none());
     host.input(RetainedInput::Resized([48, 32]));

@@ -156,12 +156,12 @@ fn refused_settings_report_once_without_submitting_or_stalling_the_next_tick() {
             budget: 268_615_936,
         })
     };
-    session.host.readiness.refused_settings = Some(7);
+    session.host.render.readiness.refused_settings = Some(7);
     assert!(session.frame_output(Err(refused())).unwrap().is_none());
     assert!(!session.pending);
     assert_eq!(session.frame, 0);
     assert!(session.host.statistics().is_none());
-    assert_eq!(session.host.captures.waiting.len(), 1);
+    assert_eq!(session.host.render.captures.waiting.len(), 1);
     session.tick().unwrap();
     assert!(session.pending);
     assert!(matches!(
@@ -198,7 +198,7 @@ fn shutdown_delivers_cancellation_for_waiting_and_dispatched_requests() {
     })
     .unwrap();
     let second = host.request_capture(1).unwrap();
-    host.captures.waiting.pop_front();
+    host.render.captures.waiting.pop_front();
     let mut session = Session::new(host, &mut driver);
     session.shutdown().unwrap();
     session.shutdown().unwrap();

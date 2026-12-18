@@ -48,7 +48,7 @@ fn assert_capture(renderer: &mut Renderer, host: &mut RetainedHost, id: u64, sou
     let event = loop {
         renderer.poll().unwrap();
         renderer.collect_retained(host).unwrap();
-        if let Some(event) = host.captures.take_event() {
+        if let Some(event) = host.render.captures.take_event() {
             break event;
         }
         assert!(

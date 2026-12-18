@@ -90,14 +90,14 @@ impl<'a> Session<'a> {
             && !self.closed
             && !host.exit
             && host.render.statistics.is_none()
-            && host.readiness.accepted == 0
-            && host.readiness.ready == 0
-            && host.readiness.published == 0
-            && host.readiness.queue.is_empty()
-            && host.readiness.world_view.is_none()
-            && !host.readiness.page_wait
-            && !host.readiness.geometry_wait
-            && host.captures.startup_untouched()
+            && host.render.readiness.accepted == 0
+            && host.render.readiness.ready == 0
+            && host.render.readiness.published == 0
+            && host.render.readiness.queue.is_empty()
+            && host.render.readiness.world_view.is_none()
+            && !host.render.readiness.page_wait
+            && !host.render.readiness.geometry_wait
+            && host.render.captures.startup_untouched()
             && host.scene.is_some()
             && host.initial_content.is_none()
             && !host.objects_stale
@@ -220,7 +220,7 @@ impl<'a> Session<'a> {
     ) -> Result<Option<FrameOutput>, ViewerError> {
         use worldrunner_render_gpu::configuration::ConfigurationError;
 
-        match (self.host.readiness.refused_settings.take(), result) {
+        match (self.host.render.readiness.refused_settings.take(), result) {
             (
                 Some(generation),
                 Err(ViewerError::Configuration(ConfigurationError::Budget { required, budget })),
@@ -247,7 +247,7 @@ impl<'a> Session<'a> {
             .render
             .first_drawable_events
             .pop_front()
-            .or_else(|| self.host.captures.take_event())
+            .or_else(|| self.host.render.captures.take_event())
             .or_else(|| self.host.take_replacement_event());
         if let Some(RetainedEvent::FirstPresentedDrawable { generation, .. }) = &event
             && self.host.render.first_drawable_generation == Some(*generation)
@@ -360,7 +360,7 @@ impl Content for Session<'_> {
         self.host.timers.shutdown();
         self.host.audio.shutdown();
         self.host.work.shutdown();
-        self.host.captures.cancel();
+        self.host.render.captures.cancel();
         if self.host.render.first_drawable_events.is_empty()
             && let Some(generation) = self.host.render.first_drawable_generation
         {
@@ -471,7 +471,7 @@ impl Content for Session<'_> {
             .render_clock()
             .unwrap_or(self.host.options.render_clock);
         renderer.set_clock(clock);
-        self.host.readiness.refused_settings = None;
+        self.host.render.readiness.refused_settings = None;
         #[cfg(all(test, feature = "test-support", target_os = "linux"))]
         let frame_drawn = {
             let original = self.paired_original.take();
@@ -502,7 +502,7 @@ impl Content for Session<'_> {
             self.frame = renderer.submitted_frame();
             self.host.render.statistics = Some(super::RetainedFrameStatistics {
                 frame: self.frame,
-                generation: self.host.readiness.published,
+                generation: self.host.render.readiness.published,
                 scene: renderer.take_statistics(),
                 temporal_history_reset: renderer.temporal_history_reset(),
                 presentation_budget_bytes: renderer.presentation_budget_bytes(),

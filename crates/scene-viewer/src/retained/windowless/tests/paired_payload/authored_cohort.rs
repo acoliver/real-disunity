@@ -125,7 +125,7 @@ pub(super) fn admit_authored_cohort(
 }
 
 fn admission_state(host: &RetainedHost) -> AdmissionState {
-    let readiness = &host.readiness;
+    let readiness = &host.render.readiness;
     let queue = readiness
         .queue
         .iter()
@@ -154,7 +154,7 @@ fn admission_state(host: &RetainedHost) -> AdmissionState {
         published: readiness.published,
         queue,
         captures_waiting,
-        capture_events: host.captures.events.len(),
+        capture_events: host.render.captures.events.len(),
     }
 }
 
@@ -163,10 +163,10 @@ fn queue_has_exact_authored_updates(
     expected_world: &Arc<WorldSceneContribution>,
     expected_ui: &Arc<UiOverlay>,
 ) -> bool {
-    if host.readiness.queue.len() != 2 {
+    if host.render.readiness.queue.len() != 2 {
         return false;
     }
-    let mut queued = host.readiness.queue.iter();
+    let mut queued = host.render.readiness.queue.iter();
     let (Some(world), Some(ui)) = (queued.next(), queued.next()) else {
         return false;
     };

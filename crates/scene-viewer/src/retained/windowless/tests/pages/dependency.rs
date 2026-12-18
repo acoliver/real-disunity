@@ -110,7 +110,7 @@ fn camera_jump_page_capture_waits_and_matches_first_resident_and_warm_frames() {
         let mut driver = Driver::default();
         let events = driver.events.clone();
         let mut host = paged_host();
-        host.readiness.camera.0 = worldrunner_render_scene::CameraPose {
+        host.render.readiness.camera.0 = worldrunner_render_scene::CameraPose {
             eye_millimeters: [100_000, 100_000, 2000],
             target_millimeters: [100_000, 102_000, 0],
         };
@@ -129,7 +129,7 @@ fn camera_jump_page_capture_waits_and_matches_first_resident_and_warm_frames() {
         run.renderer.drain().unwrap();
         run.poll().unwrap();
         assert!(completed(&events, id).is_none());
-        assert_eq!(run.host().captures.waiting.len(), 1);
+        assert_eq!(run.host().render.captures.waiting.len(), 1);
         assert_eq!(
             run.host().ready_generation(),
             u64::from(!generation_dependency)
@@ -152,12 +152,12 @@ fn waiting_page_dependency_preserves_bounds_and_shutdown_cancellation() {
         let mut driver = Driver::default();
         let events = driver.events.clone();
         let mut host = paged_host().with_capture_limit(1).unwrap();
-        host.readiness.limit = 1;
+        host.render.readiness.limit = 1;
         let mut run = host.windowless(&mut driver, None).unwrap();
         jump(&mut run, true);
         let id = run.host_mut().request_capture_with_pages(1).unwrap();
         run.frame().unwrap();
-        assert!(run.host().readiness.page_wait);
+        assert!(run.host().render.readiness.page_wait);
         assert_eq!(run.host().preparations_in_flight(), 1);
         assert!(matches!(
             run.host_mut().request_capture_with_pages(1),
@@ -263,8 +263,8 @@ fn streamed_page_dependency_accepts_camera_work() {
     })
     .unwrap();
     assert_eq!(host.accepted_generation(), 1);
-    assert!(host.readiness.queue.front().unwrap().dependencies.pages);
-    assert!(host.readiness.queue.front().unwrap().dependencies.geometry);
+    assert!(host.render.readiness.queue.front().unwrap().dependencies.pages);
+    assert!(host.render.readiness.queue.front().unwrap().dependencies.geometry);
     host.request_capture_with_pages(1).unwrap();
 }
 
@@ -385,7 +385,7 @@ fn replacement_terrain_rejects_page_dependent_edits_without_accepting_work() {
     assert_eq!(host.preparations_in_flight(), 0);
     host.apply_with_geometry(camera_update).unwrap();
     assert_eq!(host.accepted_generation(), 1);
-    let front = host.readiness.queue.front().unwrap();
+    let front = host.render.readiness.queue.front().unwrap();
     assert!(front.dependencies.geometry);
     assert!(!front.dependencies.pages);
 }
@@ -454,8 +454,8 @@ fn replacement_terrain_rejects_queued_stock_page_capture() {
     let id = host.request_capture_with_geometry(1).unwrap();
     assert_eq!(host.accepted_generation(), 1);
     assert_eq!(host.ready_generation(), 0);
-    assert_eq!(host.captures.waiting.front(), Some(&(id, 1, false)));
-    assert!(host.captures.geometry.contains(&id));
+    assert_eq!(host.render.captures.waiting.front(), Some(&(id, 1, false)));
+    assert!(host.render.captures.geometry.contains(&id));
 }
 
 fn game_with_replacement(
@@ -564,7 +564,7 @@ fn deferred_startup_stock_resolution_retains_queued_request() {
     assert!(host.initial_scene.is_some());
     assert_eq!(host.accepted_generation(), 0);
     assert_eq!(host.ready_generation(), 0);
-    assert_eq!(host.captures.waiting.front(), Some(&(id, 0, true)));
+    assert_eq!(host.render.captures.waiting.front(), Some(&(id, 0, true)));
 }
 
 #[test]
@@ -604,7 +604,7 @@ fn whole_scene_dependencies_use_candidate_terrain_and_pass_inventory() {
         .unwrap();
     assert!(host.scene().terrain().is_none());
     host.publish_front(); // CPU half of an acknowledged renderer exchange.
-    assert!(host.readiness.page_wait && host.readiness.geometry_wait);
+    assert!(host.render.readiness.page_wait && host.render.readiness.geometry_wait);
     assert_eq!(host.ready_generation(), 0);
     assert!(host.request_capture_with_pages(1).is_ok());
 }

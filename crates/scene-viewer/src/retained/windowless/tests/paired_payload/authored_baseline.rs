@@ -63,7 +63,7 @@ fn authored_stock_baseline_uses_the_original_guarded_first_redraw_and_refuses_su
             .captures
             .paired_plain_waiting(cohort.capture_id, cohort.expected_generation,)
     );
-    let accumulated = run.host().captures.has_waiting_accumulated_recipe();
+    let accumulated = run.host().render.captures.has_waiting_accumulated_recipe();
     assert!(!accumulated);
     assert!(!paired_recipe_waiting(false, accumulated));
     assert!(run.host().render.game_screen.is_none());

@@ -498,8 +498,25 @@ fn toggle_shadow_only(instances: &mut Instances, rng: &mut Rng, every: usize) {
     }
 }
 
+/// Moves a fifth of the placements by up to 30 centimetres, as walking animals do between
+/// frames, so most stay inside their leaf and some cross its edge.
+fn jitter(instances: &mut Instances, rng: &mut Rng) {
+    let handles: Vec<InstanceHandle> = instances.handles().collect();
+    for _ in 0..handles.len() / 5 {
+        let handle = handles[rng.index(handles.len())];
+        let Ok((object, _)) = instances.get(handle) else {
+            continue;
+        };
+        let mut transform: SceneTransform = *object.transform();
+        transform.position_millimeters[0] += rng.millimeters(-300, 600);
+        transform.position_millimeters[1] += rng.millimeters(-300, 600);
+        instances.set_transform(handle, transform).unwrap();
+    }
+}
+
 /// Shadow-only placements leave the camera views and stay in the cascades, in the full scan
-/// and in the tree walk alike, as placements turn shadow-only and back between frames.
+/// and in the tree walk alike, as placements turn shadow-only and back and move a little or
+/// far between frames.
 #[test]
 fn shadow_only_placements_leave_the_cameras_alike_in_the_walk_and_the_full_scan() {
     let source = world(3_000, 24, 31);
@@ -534,6 +551,10 @@ fn shadow_only_placements_leave_the_cameras_alike_in_the_walk_and_the_full_scan(
         let frame = super::large_scene::walk(round * 9);
         assert_frame_matches_scan(&rows, both, &meshes, &frame, None);
         toggle_shadow_only(&mut instances, &mut rng, 10);
+        jitter(&mut instances, &mut rng);
+        let both = (&instances, fades.as_slice());
+        assert_frame_matches_scan(&rows, both, &meshes, &random_frame(&mut rng), None);
+        jitter(&mut instances, &mut rng);
         edit(&mut instances, &mut rng, &mut added);
     }
 }

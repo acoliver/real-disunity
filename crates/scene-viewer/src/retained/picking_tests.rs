@@ -129,3 +129,84 @@ fn presenting_twice_without_edits_keeps_the_same_objects() {
     assert_eq!(hit(&host, 1500), Some((ObjectId(0), 1)));
     assert_eq!(hit(&host, 0), None);
 }
+
+fn add_distant_objects(host: &mut RetainedHost, count: u64) {
+    let edits = (0..count)
+        .map(|index| SceneObjectEdit::Add {
+            id: ObjectId(100 + index),
+            object: SceneObject::new(
+                SceneTransform::from_uniform_scale(
+                    [200_000 + i64::try_from(index).unwrap() * 4000, 0, 0],
+                    1_000_000,
+                ),
+                MeshHandle::from_raw(0),
+                MaterialHandle::from_raw(0),
+            ),
+        })
+        .collect();
+    host.apply(RetainedUpdate::Objects(edits)).unwrap();
+    publish_all(host);
+}
+
+#[test]
+fn a_miss_on_the_presented_snapshot_does_no_scene_wide_work() {
+    let mut host = host();
+    add_distant_objects(&mut host, 40);
+    present(&mut host);
+    let mut consulted = 0;
+    let miss = host.pick(pixel(&host, 1500), |_| {
+        consulted += 1;
+        true
+    });
+    assert!(miss.is_none());
+    assert_eq!(consulted, 0, "a miss consulted the include predicate");
+    assert_eq!(hit(&host, 0), Some((ObjectId(0), 1)));
+}
+
+#[test]
+fn repeated_picks_of_one_presentation_build_the_index_once() {
+    let mut host = host();
+    assert_eq!(host.picking.index_builds(), 0);
+    present(&mut host);
+    assert_eq!(
+        host.picking.index_builds(),
+        0,
+        "building is deferred to the first pick"
+    );
+    for _ in 0..3 {
+        assert_eq!(hit(&host, 0), Some((ObjectId(0), 0)));
+        assert_eq!(hit(&host, 1500), None);
+    }
+    assert_eq!(host.picking.index_builds(), 1);
+    present(&mut host);
+    assert_eq!(hit(&host, 0), Some((ObjectId(0), 0)));
+    assert_eq!(
+        host.picking.index_builds(),
+        1,
+        "an unchanged scene and objects keep the index"
+    );
+}
+
+#[test]
+fn an_edit_is_indexed_only_for_the_presentation_that_carries_it() {
+    let mut host = host();
+    present(&mut host);
+    assert_eq!(hit(&host, 0), Some((ObjectId(0), 0)));
+    host.apply(RetainedUpdate::Replace {
+        id: ObjectId(0),
+        object: object_at(1500),
+    })
+    .unwrap();
+    publish_all(&mut host);
+    assert_eq!(hit(&host, 1500), None);
+    assert_eq!(hit(&host, 0), Some((ObjectId(0), 0)));
+    assert_eq!(
+        host.picking.index_builds(),
+        1,
+        "a published edit does not rebuild the shown index"
+    );
+    present(&mut host);
+    assert_eq!(hit(&host, 1500), Some((ObjectId(0), 1)));
+    assert_eq!(hit(&host, 0), None);
+    assert_eq!(host.picking.index_builds(), 2);
+}

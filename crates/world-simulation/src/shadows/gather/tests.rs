@@ -319,6 +319,51 @@ fn shadow_gather_only_walks_dirty_casters_in_a_large_hierarchy() {
     assert_eq!((steady, animated, churn), ((0, 0), (32, 32), (0, 0)));
 }
 
+#[test]
+fn a_middle_caster_leaving_and_returning_keeps_roster_order_and_pending_output() {
+    let mut world = world();
+    let owners: Vec<_> = (0..5).map(|_| object(&mut world)).collect();
+    let roster: Vec<_> = owners
+        .iter()
+        .map(|&owner| source(&mut world, owner))
+        .collect();
+    let mut kept = Vec::new();
+    check_gather(&mut world, &roster, true, &mut kept);
+    let mut renderer = MeshRenderer::default();
+    for enabled in [false, true] {
+        renderer.switches.enabled = enabled;
+        world
+            .set_component(
+                roster[2].renderer,
+                ComponentDesc::MeshRenderer(renderer.clone()),
+            )
+            .unwrap();
+        check_gather(&mut world, &roster, false, &mut kept);
+        assert_eq!(kept.len(), if enabled { 5 } else { 4 });
+    }
+    // A visitor that stops taking records leaves the output pending, so the next call emits
+    // every caster again even though nothing changed.
+    move_to(&mut world, owners[4], Vec3::X);
+    let mut refused = 0;
+    assert!(
+        world.visit_shadow_casters(None::<std::iter::Empty<_>>, |_, _| {
+            refused += 1;
+            refused < 3
+        })
+    );
+    let mut again = Vec::new();
+    assert!(
+        world.visit_shadow_casters(None::<std::iter::Empty<_>>, |id, caster| {
+            again.push((id, caster));
+            true
+        })
+    );
+    assert_eq!(
+        again.iter().map(|&(id, _)| id).collect::<Vec<_>>(),
+        vec![0, 1, 2, 3, 4]
+    );
+}
+
 /// A caster under `parent`, with the roster warm.
 fn caster_under(world: &mut World, parent: ObjectHandle) -> (ObjectHandle, CasterSource) {
     let owner = object(world);

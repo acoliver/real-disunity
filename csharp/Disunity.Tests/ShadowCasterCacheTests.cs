@@ -47,8 +47,14 @@ internal static class ShadowCasterCacheTests
         Console.WriteLine("PASS: batch parity for nested transforms and all renderer kinds");
         InFreshWorld(WorldChangesInvalidateTheSharedGather);
         Console.WriteLine("PASS: transform and renderer changes invalidate the shared shadow gather");
+        InFreshWorld(AChangedGatherAllocatesNothing);
+        Console.WriteLine("PASS: a gather after the casters move reuses its buffer and allocates nothing");
+        InFreshWorld(ShadowSourceParity.MatchOldBuild);
+        Console.WriteLine("PASS: shadow sources match the old build for every renderer kind and every destroyed state");
 #if DEBUG
         InFreshWorld(ShadowGatherParity.CountCrossings);
+        InFreshWorld(ShadowSourceParity.CountGetComponentCalls);
+        Console.WriteLine("PASS: building shadow sources makes no GetComponent call");
 #endif
     }
 
@@ -101,6 +107,34 @@ internal static class ShadowCasterCacheTests
         var results = context.Cull(ref parameters);
         Expect.That(results.GetShadowCasterBounds(0, out var bounds), "the sun has casters");
         return bounds;
+    }
+
+    // Old World's casters move every frame, and each new gather copied every caster record into a new array
+    // (about 1,400 samples, 2.3% of the main thread in RomeTurn42, gpujob 001548). Readers use the records only
+    // while they ask, so the gather can hand out its own buffer.
+    private static void AChangedGatherAllocatesNothing()
+    {
+        NewCamera();
+        NewSun();
+        var cubes = new GameObject[200];
+        for (var i = 0; i < cubes.Length; i++) cubes[i] = NewCube(new Vector3(i % 20, 0f, 10f + i / 20));
+        var count = 0;
+        for (var frame = 0; frame < 3; frame++)
+        {
+            cubes[0].transform.position = new Vector3(0f, frame, 10f);
+            DisunityHost.Step(0.016f);
+            count = ShadowCasterCache.Get().Length;
+        }
+        Expect.Equal(cubes.Length, count, "every cube is a caster");
+        cubes[0].transform.position = new Vector3(0f, 9f, 10f);
+        DisunityHost.Step(0.016f);
+        var gathers = ShadowCasterCache.Gathers;
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var casters = ShadowCasterCache.Get();
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Expect.Equal(gathers + 1, ShadowCasterCache.Gathers, "the moved cube made a new gather");
+        Expect.Equal(cubes.Length, casters.Length, "the new gather still lists every cube");
+        Expect.That(allocated < 1024, $"a gather of {casters.Length} moved casters allocated {allocated} bytes");
     }
 
     private static void TwoCullsInOneFrameGatherOnce()
@@ -219,9 +253,9 @@ internal static class ShadowCasterCacheTests
     {
         var cube = NewCube(new Vector3(0f, 0f, 10f));
         var renderer = cube.GetComponent<MeshRenderer>()!;
-        var initial = ShadowCasterCache.Get();
+        var initial = ShadowCasterCache.Get().ToArray();
         var gatherCount = ShadowCasterCache.Gathers;
-        Expect.That(ReferenceEquals(initial, ShadowCasterCache.Get()), "an unchanged world reuses the gathered array");
+        Expect.That(initial.AsSpan().SequenceEqual(ShadowCasterCache.Get()), "an unchanged world reuses the gathered casters");
         Expect.Equal(gatherCount, ShadowCasterCache.Gathers, "repeated gather count");
 
         cube.transform.position = new Vector3(4f, 0f, 10f);

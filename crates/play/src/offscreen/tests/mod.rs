@@ -53,6 +53,7 @@ mod probe;
 mod procedural;
 mod properties;
 mod raster_state;
+mod readback_written;
 mod rebuild;
 mod reclaim;
 mod record_time_gpu;

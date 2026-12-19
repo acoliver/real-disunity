@@ -147,6 +147,54 @@ internal static class CanvasMemberTests
         b.enabled = true;
         a.enabled = false;
         Expect.That(b.isRootCanvas && ReferenceEquals(c.rootCanvas, b), "a disabled top canvas is skipped");
+        a.enabled = true;
+        RepeatedRootReads(a, c);
+        RootAfterHierarchyEdits(a, b, plain, c);
+        RootAfterCanvasEdits(a, b, plain, c);
+    }
+
+    // Old World reads rootCanvas for every graphic it clips or hit-tests each frame; an unchanged hierarchy must
+    // not look up the Canvas component of each ancestor again.
+    private static void RepeatedRootReads(Canvas top, Canvas leaf)
+    {
+        Expect.That(ReferenceEquals(leaf.rootCanvas, top), "root before the repeated reads");
+        var before = Canvas.CanvasLookups;
+        for (var i = 0; i < 1000; i++)
+            Expect.That(ReferenceEquals(leaf.rootCanvas, top) && !leaf.isRootCanvas && top.isRootCanvas, "repeated root reads");
+        Expect.That(Canvas.CanvasLookups == before, $"1000 unchanged root reads looked up {Canvas.CanvasLookups - before} canvases");
+    }
+
+    private static void RootAfterHierarchyEdits(Canvas a, Canvas b, GameObject plain, Canvas c)
+    {
+        var other = NewCanvas();
+        b.transform.SetParent(other.transform, false);
+        Expect.That(ReferenceEquals(c.rootCanvas, other) && ReferenceEquals(b.rootCanvas, other), "moving an ancestor under another canvas");
+        b.transform.SetParent(null, false);
+        Expect.That(ReferenceEquals(c.rootCanvas, b) && b.isRootCanvas, "moving an ancestor out of every canvas");
+        b.transform.SetParent(a.transform, false);
+        Expect.That(ReferenceEquals(c.rootCanvas, a), "moving the ancestor back");
+        plain.transform.DetachChildren();
+        Expect.That(c.isRootCanvas && ReferenceEquals(c.rootCanvas, c), "DetachChildren leaves the canvas its own root");
+        c.transform.SetParent(plain.transform, false);
+        var copy = UnityEngine.Object.Instantiate(b.gameObject, other.transform, false);
+        var copiedLeaf = copy.GetComponentsInChildren<Canvas>(true).Single(value => !ReferenceEquals(value.gameObject, copy));
+        Expect.That(ReferenceEquals(copiedLeaf.rootCanvas, other), "an instantiated nested canvas finds the canvas it was placed under");
+        UnityEngine.Object.DestroyImmediate(other.gameObject);
+        Expect.That(ReferenceEquals(c.rootCanvas, a), "destroying an unrelated root keeps the original root");
+    }
+
+    private static void RootAfterCanvasEdits(Canvas a, Canvas b, GameObject plain, Canvas c)
+    {
+        var added = plain.AddComponent<Canvas>();
+        a.enabled = false;
+        b.enabled = false;
+        Expect.That(ReferenceEquals(c.rootCanvas, added), "a canvas added on an ancestor becomes the root above disabled ones");
+        UnityEngine.Object.DestroyImmediate(added);
+        Expect.That(c.isRootCanvas, "destroying that canvas component removes it from the chain");
+        b.enabled = true;
+        Expect.That(ReferenceEquals(c.rootCanvas, b), "re-enabling a canvas puts it back");
+        a.enabled = true;
+        Expect.That(ReferenceEquals(c.rootCanvas, a), "re-enabling the top canvas restores it as the root");
     }
 
     private static void PixelRect()

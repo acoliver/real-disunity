@@ -17,29 +17,36 @@ internal static class ShadowCasterCache
 
     private static Stamp _stamp;
     private static RosterStamp _rosterStamp;
-    private static DisunityShadowCaster[] _lastResult = [];
     private static bool _hasRoster;
+    // The native gather writes into this buffer and leaves it untouched when nothing changed, so the first _count records are
+    // always the last complete result. Readers use them only while they ask, so no copy is handed out.
     private static DisunityShadowCaster[] _buffer = [];
-    private static DisunityShadowCaster[]? _casters;
+    private static int _count;
+    private static bool _current;
 
     /// <summary>How many times the renderers were gathered; tests read it.</summary>
     internal static int Gathers { get; private set; }
 
-    /// <summary>The casters of the world as of this frame, gathered if no shared gather is current.</summary>
-    public static DisunityShadowCaster[] Get()
+    /// <summary>How many gathers received new records from the native gather; tests read it.</summary>
+    internal static int Writes { get; private set; }
+
+    /// <summary>The casters of the world as of this frame, gathered if no shared gather is current. The records stay valid
+    /// until the next call.</summary>
+    public static ReadOnlySpan<DisunityShadowCaster> Get()
     {
         var stamp = new Stamp(DisunityHost.WorldHandle, Time.Frame, DisunityHost.NativeComponentVersion<Renderer>(),
             DisunityHost.NativeComponentVersion<MeshFilter>(), DisunityHost.ImmediateDestructions);
-        if (_casters is null || stamp != _stamp)
+        if (!_current || stamp != _stamp)
         {
-            _casters = Gather(new(stamp.World, stamp.Renderers, stamp.Filters, stamp.Destructions));
+            Gather(new(stamp.World, stamp.Renderers, stamp.Filters, stamp.Destructions));
             _stamp = stamp;
+            _current = true;
         }
-        return _casters;
+        return _buffer.AsSpan(0, _count);
     }
 
     /// <summary>Forgets the gathered casters; the next shadow query gathers again.</summary>
-    public static void Invalidate() => _casters = null;
+    public static void Invalidate() => _current = false;
 
     /// <summary>
     /// Invalidates only when a change can affect a renderer's gathered caster record. With nothing gathered there is nothing
@@ -47,7 +54,7 @@ internal static class ShadowCasterCache
     /// </summary>
     internal static void InvalidateForRendererSubtree(GameObject root)
     {
-        if (_casters is not null && root.GetComponentInChildren<Renderer>(true) is not null) Invalidate();
+        if (_current && root.GetComponentInChildren<Renderer>(true) is not null) Invalidate();
     }
 
 #if DEBUG
@@ -64,10 +71,10 @@ internal static class ShadowCasterCache
     {
         InvalidateSources();
         _buffer = [];
-        _lastResult = [];
+        _count = 0;
     }
 
-    private static unsafe DisunityShadowCaster[] Gather(RosterStamp stamp)
+    private static unsafe void Gather(RosterStamp stamp)
     {
         Gathers++;
         DisunityShadowSource[]? replacement = null;
@@ -90,7 +97,8 @@ internal static class ShadowCasterCache
         }
         _hasRoster = true;
         _rosterStamp = stamp;
-        if (written != uint.MaxValue) _lastResult = _buffer.AsSpan(0, (int)written).ToArray();
-        return _lastResult;
+        if (written == uint.MaxValue) return;
+        _count = (int)written;
+        Writes++;
     }
 }

@@ -353,6 +353,12 @@ impl World {
         Ok(())
     }
 
+    /// How many components this world has removed, including unwound inserts. It never decreases,
+    /// so an unchanged count means every component handle that was live is still live.
+    pub fn component_removals(&self) -> u64 {
+        self.components.removals()
+    }
+
     pub fn component(&self, handle: ComponentHandle) -> Result<&ComponentSnapshot, WorldError> {
         if handle.0.world != self.identity {
             return Err(WorldError::WrongWorld);

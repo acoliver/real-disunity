@@ -22,6 +22,9 @@ pub(crate) struct ComponentStore {
     #[cfg(feature = "ui")]
     // Component identity preserves arena slot order and distinguishes pending retirements.
     material_renderers: BTreeMap<MaterialId, BTreeMap<ComponentHandle, ObjectHandle>>,
+    /// How many components have left the store. It only grows, so a holder of component handles
+    /// can tell whether any handle may have become stale since it last looked.
+    removals: u64,
 }
 
 impl ComponentStore {
@@ -33,7 +36,12 @@ impl ComponentStore {
             lights: std::collections::BTreeSet::new(),
             #[cfg(feature = "ui")]
             material_renderers: BTreeMap::new(),
+            removals: 0,
         }
+    }
+
+    pub(crate) fn removals(&self) -> u64 {
+        self.removals
     }
 
     pub(crate) fn vacancy(&self, world: u64) -> Result<Identity, crate::WorldError> {
@@ -124,6 +132,7 @@ impl ComponentStore {
         self.global_lights.remove(&id);
         self.lights.remove(&id);
         self.arena.remove(id);
+        self.removals += 1;
     }
 
     pub(crate) fn unwind_insert(&mut self, id: Identity) {
@@ -133,6 +142,7 @@ impl ComponentStore {
         self.global_lights.remove(&id);
         self.lights.remove(&id);
         self.arena.unwind_insert(id);
+        self.removals += 1;
     }
 
     #[cfg(feature = "ui")]

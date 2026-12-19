@@ -1,5 +1,6 @@
 use super::*;
 use crate::player_ui::{PlayerUi, Screen};
+use std::sync::Arc;
 use worldrunner_render_plan::{SceneTexture, TexelFormat, TextureColorSpace};
 use worldrunner_scene_viewer::RetainedUpdate;
 use worldrunner_world_simulation::ui::UiTexture;
@@ -10,14 +11,14 @@ fn fixture() -> (UiPresentation, SpriteTextures) {
     let mut textures = SpriteTextures::default();
     textures.textures.insert(
         identity,
-        SceneTexture::Texels {
+        Arc::new(SceneTexture::Texels {
             format: TexelFormat::Rgba8Unorm,
             color_space: TextureColorSpace::Linear,
             width: 1,
             height: 1,
             mips: 1,
             bytes: vec![255; 4].into(),
-        },
+        }),
     );
     let plan = UiPresentation {
         draws: vec![UiDraw {

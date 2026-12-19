@@ -5,7 +5,7 @@ use super::{DynamicGpu, ExternalTexture, prepare_dynamic_texture};
 use crate::dynamic::{DynamicError, gpu_work::upload_texture, sampling::create_sampler};
 use crate::simulation::{UiOverlay, UiTarget};
 use crate::texture::prepare_texture;
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 use wgpu::{Device, Sampler, Texture};
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_plan::{SceneTexture, TextureSampler};
@@ -62,7 +62,7 @@ impl DynamicGpu {
             .map(|(index, (source, previous_slot))| {
                 let resident = previous_slot.zip(previous).and_then(|(slot, (plan, gpu))| {
                     let old = &plan.textures[slot];
-                    (std::ptr::eq(source, old) || source.payload() == old.payload())
+                    (Arc::ptr_eq(source, old) || same_payload(source, old))
                         .then(|| gpu.textures[slot].clone())
                 });
                 if let Some(texture) = resident {
@@ -124,6 +124,26 @@ impl DynamicGpu {
         self.stream_slots = residency.stage(plan.streams);
         Ok(())
     }
+}
+
+fn same_payload(source: &SceneTexture, old: &SceneTexture) -> bool {
+    #[cfg(all(test, feature = "test-support"))]
+    PAYLOAD_COMPARISONS.set(PAYLOAD_COMPARISONS.get() + 1);
+    source.payload() == old.payload()
+}
+
+#[cfg(all(test, feature = "test-support"))]
+thread_local! {
+    static PAYLOAD_COMPARISONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many resident-texture decisions `action` made by comparing texel payloads. Sharing an
+/// allocation across overlays decides without one.
+#[cfg(all(test, feature = "test-support"))]
+pub(crate) fn count_payload_comparisons(action: impl FnOnce()) -> usize {
+    PAYLOAD_COMPARISONS.set(0);
+    action();
+    PAYLOAD_COMPARISONS.take()
 }
 
 fn previous_slots(overlay: &UiOverlay, previous: Option<&UiOverlay>) -> Vec<Option<usize>> {

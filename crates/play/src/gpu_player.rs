@@ -668,8 +668,7 @@ impl PlayerGpu {
     /// device the player did not make is assumed not to, and its indirect draws are counted as
     /// left out.
     fn set_indirect_draws(&self, supported: bool) {
-        self.offscreen
-            .borrow_mut()
+        self.host()
             .runtime_mut()
             .set_indirect_draws_supported(supported);
     }

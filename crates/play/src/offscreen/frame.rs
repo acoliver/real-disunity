@@ -42,8 +42,11 @@ mod drain_tests;
 mod finish;
 mod globals;
 #[cfg(test)]
+mod light_tests;
+#[cfg(test)]
 mod material_tests;
 mod materials;
+mod reuse;
 pub(super) use finish::texture_spec;
 mod skip;
 mod storage;
@@ -324,6 +327,11 @@ pub(super) struct Mapper<'a> {
     variants: usize,
     /// The flagged render textures written and waiting for their mips.
     pub(super) auto_mips: AutoMips,
+    /// The main-light work shared by the draws of this pass.
+    pub(super) light_memo: super::light_data::LightMemo,
+    /// The previous update's mapping of each renderer, by snapshot index, for the renderers the
+    /// lists and the cameras map. `renderers` puts it back in the storage.
+    pub(super) renderer_cache: Vec<Option<reuse::Cached>>,
 }
 
 impl<'a> Mapper<'a> {
@@ -347,6 +355,15 @@ impl<'a> Mapper<'a> {
         let _ = rebuilt;
         frame.globals = Arc::clone(storage.globals.state());
         let script = Script::new(Arc::clone(&frame.globals), settings.screen);
+        let renderer_cache = storage.take_renderer_cache(snapshot.renderers.len());
+        #[cfg(test)]
+        let light_memo = if storage.unmemoized_lights {
+            super::light_data::LightMemo::bypassed()
+        } else {
+            super::light_data::LightMemo::default()
+        };
+        #[cfg(not(test))]
+        let light_memo = super::light_data::LightMemo::default();
         Self {
             snapshot,
             available,
@@ -375,6 +392,8 @@ impl<'a> Mapper<'a> {
             scratch: BTreeSet::new(),
             variants: 0,
             auto_mips: AutoMips::default(),
+            light_memo,
+            renderer_cache,
         }
     }
 
@@ -557,6 +576,7 @@ impl<'a> Mapper<'a> {
             let id = CameraId(self.frame.cameras.len() as u64);
             let camera = self.camera(view, size, set.renderers);
             self.frame.cameras.insert(id, camera);
+            self.light_memo.cameras_changed();
             self.cameras.insert(key, id);
             id
         };
@@ -600,6 +620,7 @@ impl<'a> Mapper<'a> {
             .map(|scratch| {
                 let id = CameraId(self.frame.cameras.len() as u64);
                 self.frame.cameras.insert(id, camera.clone());
+                self.light_memo.cameras_changed();
                 Record::CameraRender {
                     camera: id,
                     target: scratch,

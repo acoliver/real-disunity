@@ -57,6 +57,7 @@ mod bounds;
 mod builtins;
 mod camera;
 mod census;
+mod census_text;
 mod compute;
 mod defaults;
 mod environment;

@@ -24,11 +24,13 @@ pub(super) fn validate(operation: &TypedOperation) -> Result<(), ContractError> 
             note(&mut seen, usage)?;
         }
     }
-    for usage in operation
-        .buffers
-        .iter()
-        .filter(|usage| matches!(usage.kind, BufferUseKind::Vertex | BufferUseKind::Index))
-    {
+    for usage in operation.buffers.iter().filter(|usage| {
+        is_writable(usage)
+            || matches!(
+                usage.kind,
+                BufferUseKind::Vertex | BufferUseKind::Index | BufferUseKind::Indirect
+            )
+    }) {
         note(&mut seen, usage)?;
     }
     Ok(())

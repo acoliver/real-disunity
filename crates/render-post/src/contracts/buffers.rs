@@ -34,6 +34,8 @@ pub enum BufferUseKind {
     Storage,
     Vertex,
     Index,
+    /// Draw args read by an indirect draw.
+    Indirect,
     Copy,
 }
 #[derive(Clone, Debug)]
@@ -384,6 +386,7 @@ fn validate_usage(allocation: &BufferAllocation, usage: &BufferUse) -> Result<()
         (BufferUseKind::Storage, _) => wgpu::BufferUsages::STORAGE,
         (BufferUseKind::Vertex, AccessMode::Read) => wgpu::BufferUsages::VERTEX,
         (BufferUseKind::Index, AccessMode::Read) => wgpu::BufferUsages::INDEX,
+        (BufferUseKind::Indirect, AccessMode::Read) => wgpu::BufferUsages::INDIRECT,
         (BufferUseKind::Copy, AccessMode::Read) => wgpu::BufferUsages::COPY_SRC,
         (BufferUseKind::Copy, AccessMode::Write) => wgpu::BufferUsages::COPY_DST,
         _ => return Err(ContractError::Binding(allocation.key)),

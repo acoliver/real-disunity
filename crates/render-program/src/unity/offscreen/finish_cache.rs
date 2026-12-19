@@ -7,8 +7,9 @@ use std::sync::Arc;
 
 use worldrunner_render_gpu::submission::FrameLease;
 use worldrunner_render_post::contracts::{
-    AllocationKey, BufferBinding, CheckedBindings, CheckedDraw, DrawRecording, RasterId,
-    ResourceImportKeys, SamplerBinding, Semantic, TextureBinding, TextureBindingKind, TextureRange,
+    AllocationKey, BufferBinding, BufferView, CheckedBindings, CheckedDraw, DrawRecording,
+    RasterId, ResourceImportKeys, SamplerBinding, Semantic, TextureBinding, TextureBindingKind,
+    TextureRange,
 };
 
 use crate::packet::PipelineRequest;
@@ -207,6 +208,8 @@ pub(super) struct DrawKey {
     pub(super) groups: Vec<wgpu::BindGroup>,
     pub(super) geometry: Arc<PlannedGeometry>,
     pub(super) instances: Range<u32>,
+    /// The draw args buffer a compute dispatch writes, which replaces `instances` when present.
+    pub(super) indirect: Option<BufferView>,
 }
 
 impl PartialEq for DrawKey {
@@ -214,6 +217,7 @@ impl PartialEq for DrawKey {
         let (a, b) = (&self.geometry.draw, &other.geometry.draw);
         self.pipeline == other.pipeline
             && self.instances == other.instances
+            && self.indirect == other.indirect
             && self.groups == other.groups
             && (Arc::ptr_eq(&self.geometry, &other.geometry)
                 || (a.vertex_buffers == b.vertex_buffers
@@ -235,6 +239,7 @@ impl Hash for DrawKey {
         draw.elements.hash(state);
         draw.base_vertex.hash(state);
         self.instances.hash(state);
+        self.indirect.hash(state);
     }
 }
 

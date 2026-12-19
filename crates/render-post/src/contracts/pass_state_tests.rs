@@ -77,6 +77,7 @@ fn indexed(
         elements,
         base_vertex: 0,
         instances: 0..1,
+        indirect: None,
     }
 }
 

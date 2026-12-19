@@ -74,6 +74,7 @@ impl GpuBuffers {
             .flat_map(|material| material.buffers.iter().map(|(_, id)| *id));
         let batches = snapshot.work.iter().filter_map(|work| match work {
             OffscreenWork::DrawMeshBatch { batch, .. } => Some(batch.buffer),
+            OffscreenWork::DrawMeshIndirect { args, .. } => Some(*args),
             _ => None,
         });
         for id in materials.chain(batches) {

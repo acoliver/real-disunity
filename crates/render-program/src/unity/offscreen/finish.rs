@@ -108,6 +108,9 @@ impl Finish<'_> {
             {
                 reads.add(usage);
             }
+            if let Some(view) = &draw.indirect {
+                reads.add(&BufferUse::read(view.clone(), BufferUseKind::Indirect));
+            }
         }
         let mut operation = TypedOperation::new(
             id,
@@ -295,13 +298,16 @@ impl Finish<'_> {
             groups: std::mem::take(group_handles),
             geometry: draw.geometry.clone(),
             instances: draw.instances.clone(),
+            indirect: draw.indirect.clone(),
         };
         let checked = if let Some(checked) = self.cache.draws().get(&key) {
             *group_handles = key.groups;
             self.runtime.counters.offscreen_draw_hit();
             checked
         } else {
-            let geometry = key.geometry.with_instances(key.instances.clone());
+            let geometry = key
+                .geometry
+                .with_indirect(key.instances.clone(), key.indirect.clone());
             #[cfg(feature = "test-support")]
             if let Some(metrics) = self.metrics {
                 metrics

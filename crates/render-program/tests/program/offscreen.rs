@@ -20,6 +20,7 @@ mod depth_only;
 mod dots_instances;
 mod dots_window;
 mod formats;
+mod indirect;
 mod keep;
 mod layers;
 mod lifetime;

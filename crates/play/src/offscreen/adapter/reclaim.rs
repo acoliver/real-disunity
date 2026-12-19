@@ -106,6 +106,9 @@ fn note_work_assets(work: &OffscreenWork, stored: &mut BTreeSet<u64>) {
         }
         OffscreenWork::DrawMesh {
             block: Some(block), ..
+        }
+        | OffscreenWork::DrawMeshIndirect {
+            block: Some(block), ..
         } => {
             for (_, slot) in &block.textures {
                 note(&slot.texture);
@@ -172,7 +175,9 @@ fn visit_texture_references(
             OffscreenWork::AllocateTemporary { name_id, .. } => {
                 temporaries.insert(allocations.allocate(*name_id));
             }
-            OffscreenWork::DrawMesh { mesh, .. } | OffscreenWork::DrawMeshBatch { mesh, .. } => {
+            OffscreenWork::DrawMesh { mesh, .. }
+            | OffscreenWork::DrawMeshIndirect { mesh, .. }
+            | OffscreenWork::DrawMeshBatch { mesh, .. } => {
                 draw_meshes.push(*mesh);
             }
             _ => {}

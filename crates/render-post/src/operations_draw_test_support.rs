@@ -287,6 +287,7 @@ pub(super) fn geometry(stream: BufferView) -> DrawGeometry {
         elements: 0..6,
         base_vertex: 0,
         instances: 0..1,
+        indirect: None,
     }
 }
 

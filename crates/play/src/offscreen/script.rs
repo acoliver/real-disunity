@@ -196,7 +196,7 @@ pub(super) struct Script {
     /// The culling mask each culling record gave, which picks the main light of its draws.
     pub(super) cull_masks: BTreeMap<u64, u32>,
     /// The renderer lists made so far.
-    pub(super) lists: BTreeMap<u64, RendererListDesc>,
+    pub(super) lists: BTreeMap<u64, Arc<RendererListDesc>>,
     /// The renderers a list asked the frame to hold, and whether it could.
     pub(super) renderers: BTreeMap<usize, Result<(), RendererSkip>>,
     /// How many mesh draws have made a renderer of their own.

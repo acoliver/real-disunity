@@ -7,6 +7,10 @@ use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[path = "census/ledger.rs"]
+mod ledger;
+pub use ledger::{HEADROOM_BYTES, MemoryRefusal, Reservation};
+
 /// What a GPU resource is for. Each class is reported separately.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ResourceClass {
@@ -69,6 +73,10 @@ pub struct MemoryCensus {
     counters: Arc<Counters>,
     /// The adapter's device-local bytes, or zero while they are unknown.
     device_local: Arc<AtomicU64>,
+    /// What the host states the device can hold, or zero to derive it from `device_local`.
+    stated: Arc<AtomicU64>,
+    /// Bytes reserved for resources planned but not yet created.
+    reserved: Arc<AtomicU64>,
 }
 
 impl fmt::Debug for MemoryCensus {
@@ -320,6 +328,10 @@ impl<T> std::ops::Deref for Tracked<T> {
         &self.resource
     }
 }
+
+#[cfg(test)]
+#[path = "census/ledger_tests.rs"]
+mod ledger_tests;
 
 #[cfg(test)]
 mod tests {

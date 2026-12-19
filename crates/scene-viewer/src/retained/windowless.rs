@@ -307,7 +307,11 @@ impl WindowlessRetained<'_> {
         &mut self,
         work: impl FnOnce(&mut Renderer, &mut crate::RenderHost) -> T,
     ) -> T {
-        work(&mut self.renderer, &mut self.session.host.render)
+        // As a frame would: main's staged inputs go in first and the renderer's effects come back.
+        self.session.host.stage_render();
+        let result = work(&mut self.renderer, &mut self.session.host.render);
+        self.session.host.apply_render_effects();
+        result
     }
 
     fn ensure_open(&self) -> Result<(), ViewerError> {

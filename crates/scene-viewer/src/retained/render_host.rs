@@ -447,6 +447,7 @@ impl super::RetainedHost {
 
     pub(crate) fn cancel_preparations(&mut self) {
         self.render.cancel_preparations();
+        self.apply_render_effects();
     }
 
     pub(crate) fn take_replacement_event(&mut self) -> Option<RetainedEvent> {

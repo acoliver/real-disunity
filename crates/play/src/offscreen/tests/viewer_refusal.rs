@@ -151,7 +151,9 @@ fn viewer_replays_unchanged_first_list_after_cancelled_keyword_and_second_edit()
     fixture.set_second(NEXT[1]);
     let recovered = inspect(&warm, offer(&warm, &mut fixture));
     let after = stats(&warm);
-    assert_lists(before, after, (1, 1));
+    // List two's repack shares the bytes of the pushes it did not change, so it fits the same
+    // limit and replays; its commands match a cold build below.
+    assert_lists(before, after, (0, 2));
     assert_eq!(
         recovered.color, baseline.color,
         "the target allocation is preserved"

@@ -77,6 +77,14 @@ impl GpuTimings {
         }
     }
 
+    /// The frames since the last take, with the status, for main.
+    pub(crate) fn take_return(&mut self) -> Self {
+        Self {
+            status: self.status,
+            untaken: std::mem::take(&mut self.untaken),
+        }
+    }
+
     /// Moves the renderer's frames and status into main's copy.
     pub(crate) fn hand_over(&mut self, main: &mut Self) {
         main.status = self.status;

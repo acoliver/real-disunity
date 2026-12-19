@@ -69,6 +69,14 @@ impl LightDiagnosticsState {
         }
     }
 
+    /// The outcomes since the last take, with the remaining count, for main.
+    pub(crate) fn take_return(&mut self) -> Self {
+        Self {
+            requested: self.requested,
+            untaken: std::mem::take(&mut self.untaken),
+        }
+    }
+
     pub(crate) fn has_request(&self) -> bool {
         self.requested > 0
     }

@@ -101,7 +101,7 @@ fn finish(
 
 fn pages_ready(run: &mut WindowlessRetained<'_>) -> bool {
     let view = run.host().view().unwrap().unwrap();
-    run.with_renderer(|renderer| renderer.view_pages_ready(&view))
+    run.with_renderer(move |renderer| renderer.view_pages_ready(&view))
         .unwrap()
 }
 
@@ -130,7 +130,7 @@ fn camera_jump_page_capture_waits_and_matches_first_resident_and_warm_frames() {
         run.with_renderer(|renderer| renderer.drain()).unwrap();
         run.poll().unwrap();
         assert!(completed(&events, id).is_none());
-        assert_eq!(run.host().render.captures.waiting.len(), 1);
+        assert_eq!(run.host_mut().lent().captures.waiting.len(), 1);
         assert_eq!(
             run.host().ready_generation(),
             u64::from(!generation_dependency)
@@ -158,7 +158,7 @@ fn waiting_page_dependency_preserves_bounds_and_shutdown_cancellation() {
         jump(&mut run, true);
         let id = run.host_mut().request_capture_with_pages(1).unwrap();
         run.frame().unwrap();
-        assert!(run.host().render.readiness.page_wait);
+        assert!(run.host_mut().lent().readiness.page_wait);
         assert_eq!(run.host().preparations_in_flight(), 1);
         assert!(matches!(
             run.host_mut().request_capture_with_pages(1),

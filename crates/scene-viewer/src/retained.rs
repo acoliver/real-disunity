@@ -398,8 +398,20 @@ pub struct RetainedHost {
     pub(crate) light_diagnostics: light_diagnostics::LightDiagnosticsState,
     /// Main's copy of the GPU timing status and frames the renderer handed over.
     pub(crate) gpu_timing: timing::GpuTimings,
+    /// The renderer on its own thread, when the session runs windowless. `render` then holds the
+    /// host only while main has borrowed it back.
+    pub(crate) remote: Option<crate::render_thread::remote::Remote>,
+    /// The render thread's frame admission, for tick profiling.
+    pub(crate) remote_flight: Option<worldrunner_render_gpu::flight::FrameAdmission>,
+    /// Frames the render thread finished whose returns main applied but has not finished yet.
+    pub(crate) finished_frames: std::collections::VecDeque<(
+        Result<Option<crate::renderer::FrameOutput>, ViewerError>,
+        session::FrameFacts,
+    )>,
+    /// A render-thread failure met while borrowing the host back, reported by the next call.
+    pub(crate) remote_failure: Option<ViewerError>,
     /// Capture notifications the renderer handed over, not yet delivered to the driver.
-    pub(crate) capture_events: std::collections::VecDeque<RetainedEvent>,
+    pub(crate) capture_events: std::collections::VecDeque<capture::CaptureEvent>,
     /// The latest submitted frame's statistics, which main builds from the frame's result.
     pub(crate) statistics: Option<RetainedFrameStatistics>,
     /// The generation whose first presented drawable main asked for, until its outcome arrives.

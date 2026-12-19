@@ -416,7 +416,7 @@ impl Renderer {
         result
     }
 
-    pub(super) fn collect_render_host(
+    pub(crate) fn collect_render_host(
         &mut self,
         host: &mut RenderHost,
     ) -> Result<bool, ViewerError> {
@@ -451,6 +451,14 @@ impl Renderer {
         host: &mut crate::RetainedHost,
     ) -> Result<Option<FrameOutput>, ViewerError> {
         self.render_retained_with(host, HostDispatch::ordinary())
+    }
+
+    /// Draws one frame against `host`, which main staged; the caller hands its returns to main.
+    pub(crate) fn render_frame(
+        &mut self,
+        host: &mut RenderHost,
+    ) -> Result<Option<FrameOutput>, ViewerError> {
+        self.render_retained_inner(host, HostDispatch::ordinary())
     }
 
     fn render_retained_with(

@@ -191,7 +191,7 @@ fn frame_statistics_follow_the_committed_texture_generation() {
     let initial = run.host().statistics().unwrap().texture_tier.unwrap();
     assert_eq!(initial.authored_bytes, 21_844);
     let (send, receive) = std::sync::mpsc::sync_channel(1);
-    run.host_mut().render.readiness.preparation_hook = Some(Box::new(move || {
+    run.host_mut().lent().readiness.preparation_hook = Some(Box::new(move || {
         receive.recv_timeout(Duration::from_secs(10)).unwrap();
     }));
     let replacement = super::super::retained_tests::source()

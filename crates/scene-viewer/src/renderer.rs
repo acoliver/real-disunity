@@ -44,6 +44,7 @@ mod target;
 pub(crate) mod timing;
 mod ui_targets;
 mod windowless;
+pub(crate) use windowless::WindowlessStart;
 use worldrunner_render_plan::{RenderScene, SceneEffects, SceneTexture};
 use worldrunner_render_program::offscreen::PendingOffscreen;
 use worldrunner_render_scene::{

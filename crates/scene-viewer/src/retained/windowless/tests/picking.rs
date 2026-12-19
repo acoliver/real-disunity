@@ -163,7 +163,7 @@ fn picking_keeps_displayed_resources_while_preparation_is_held() {
     present_generation(&mut run, 0);
     let center = [32.0; 2];
     let (release, wait) = std::sync::mpsc::channel();
-    run.host_mut().render.readiness.preparation_hook = Some(Box::new(move || {
+    run.host_mut().lent().readiness.preparation_hook = Some(Box::new(move || {
         wait.recv().unwrap();
     }));
     let lod = &source.geometry().meshes()[0].lods()[0];

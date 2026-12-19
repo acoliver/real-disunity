@@ -248,7 +248,12 @@ impl<'a> Session<'a> {
             .host
             .drawable_events
             .pop_front()
-            .or_else(|| self.host.capture_events.pop_front())
+            .or_else(|| {
+                self.host
+                    .capture_events
+                    .pop_front()
+                    .map(super::capture::CaptureEvent::into_event)
+            })
             .or_else(|| self.host.take_replacement_event());
         if let Some(RetainedEvent::FirstPresentedDrawable { generation, .. }) = &event
             && self.host.first_drawable_request == Some(*generation)
@@ -504,6 +509,94 @@ impl Content for Session<'_> {
         let frame_drawn = renderer.render_retained(&mut self.host);
         let facts = FrameFacts::of(renderer, &frame_drawn);
         self.finish_frame(frame_drawn, facts)
+    }
+}
+
+impl Session<'_> {
+    /// Sends the next frame to the render thread and finishes the frames it already drew.
+    pub(super) fn redraw_remote(&mut self) -> Result<bool, ViewerError> {
+        if let Some(error) = self.failure.take() {
+            return Err(ViewerError::Driver(error));
+        }
+        if self.finish_remote()? {
+            return Ok(true);
+        }
+        if !self.pending {
+            use crate::cpu_profile::CpuProfile;
+            let flight = self
+                .host
+                .remote_flight
+                .clone()
+                .expect("a remote renderer's flight");
+            CpuProfile::with_tick(&flight, || self.tick())?;
+            if !self.pending {
+                return Ok(true);
+            }
+        }
+        let clock = self
+            .driver
+            .render_clock()
+            .unwrap_or(self.host.options.render_clock);
+        self.host.refused_settings = None;
+        let packet = self.host.stage_packet();
+        let parked = self.host.parked_render();
+        let host = &mut self.host;
+        host.remote
+            .as_mut()
+            .expect("a remote renderer")
+            .send_frame(&mut host.render, parked, packet, clock)?;
+        // The update is on its way; a frame that comes back undrawn asks for it again.
+        self.pending = false;
+        self.finish_remote()
+    }
+
+    /// Finishes every frame the render thread drew, in order.
+    pub(super) fn finish_remote(&mut self) -> Result<bool, ViewerError> {
+        if let Some(remote) = self.host.remote.as_mut() {
+            for frame in remote.finished()? {
+                self.host.take_finished(frame);
+            }
+        }
+        if let Some(error) = self.host.remote_failure.take() {
+            return Err(error);
+        }
+        while let Some((drawn, facts)) = self.host.finished_frames.pop_front() {
+            let undrawn = matches!(drawn, Ok(None));
+            self.finish_frame(drawn, facts)?;
+            if undrawn {
+                self.pending = true;
+            }
+        }
+        Ok(self.host.exit)
+    }
+
+    /// Collects completed work on the render thread and finishes the frames it drew.
+    pub(super) fn poll_remote(&mut self) -> Result<bool, ViewerError> {
+        let pending = self.collect_remote()?;
+        self.notifications()?;
+        Ok(pending)
+    }
+
+    /// Collects completed work on the render thread without notifying the driver.
+    pub(super) fn collect_remote(&mut self) -> Result<bool, ViewerError> {
+        let packet = self.host.stage_packet();
+        let parked = self.host.parked_render();
+        let host = &mut self.host;
+        let (frames, (pending, returns)) = host
+            .remote
+            .as_mut()
+            .expect("a remote renderer")
+            .call_with_host(&mut host.render, parked, packet, |renderer, render| {
+                renderer
+                    .poll()
+                    .and_then(|()| renderer.collect_render_host(render))
+            })?;
+        for frame in frames {
+            self.host.take_finished(frame);
+        }
+        self.host.apply_returns(returns);
+        self.finish_remote()?;
+        pending
     }
 
     /// Main's part after the renderer drew (or did not draw) a frame: the frame's statistics and

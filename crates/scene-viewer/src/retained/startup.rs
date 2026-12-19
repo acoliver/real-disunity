@@ -53,6 +53,10 @@ impl RetainedHost {
             changed_inputs: super::render_host::ChangedInputs::default(),
             statistics: None,
             capture_events: std::collections::VecDeque::new(),
+            remote: None,
+            remote_flight: None,
+            finished_frames: std::collections::VecDeque::new(),
+            remote_failure: None,
             light_diagnostics: super::light_diagnostics::LightDiagnosticsState::default(),
             gpu_timing: super::timing::GpuTimings::new(options.gpu_timing),
             first_drawable_request: None,
@@ -198,7 +202,10 @@ fn concrete_content(
     }
 }
 
-fn initial_readiness(scene: Option<&RenderScene>, options: &ViewerOptions) -> readiness::Readiness {
+pub(super) fn initial_readiness(
+    scene: Option<&RenderScene>,
+    options: &ViewerOptions,
+) -> readiness::Readiness {
     readiness::Readiness {
         queue: std::collections::VecDeque::new(),
         accepted: 0,

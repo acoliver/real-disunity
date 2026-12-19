@@ -220,6 +220,16 @@ pub(crate) struct CaptureEvent {
     pub(crate) outcome: RetainedCaptureOutcome,
 }
 
+impl CaptureEvent {
+    pub(crate) fn into_event(self) -> RetainedEvent {
+        RetainedEvent::Capture {
+            id: self.id,
+            generation: self.generation,
+            outcome: self.outcome,
+        }
+    }
+}
+
 pub(crate) struct Captures {
     pub(crate) submitted_sample: Option<u64>,
     pub waiting: VecDeque<(u64, u64, bool)>,
@@ -397,12 +407,15 @@ impl Captures {
             },
         });
     }
+    #[cfg(test)]
     pub(crate) fn take_event(&mut self) -> Option<RetainedEvent> {
-        let CaptureEvent {
-            id,
-            generation,
-            outcome,
-        } = self.events.pop_front()?;
+        self.take_finished().map(CaptureEvent::into_event)
+    }
+
+    /// The next finished capture, with the renderer's bookkeeping for it released.
+    fn take_finished(&mut self) -> Option<CaptureEvent> {
+        let event = self.events.pop_front()?;
+        let id = event.id;
         self.outstanding.remove(&id).expect("outstanding capture");
         #[cfg(feature = "test-support")]
         self.display_diagnostics.remove(&id);
@@ -411,16 +424,12 @@ impl Captures {
         self.recipes.remove(&id);
         self.geometry.remove(&id);
         self.reservations.remove(&id);
-        Some(RetainedEvent::Capture {
-            id,
-            generation,
-            outcome,
-        })
+        Some(event)
     }
     /// Moves every finished capture's notification to main. Its slot counts against the limit on
     /// main until the driver takes it.
-    pub(crate) fn hand_over_events(&mut self, main: &mut VecDeque<RetainedEvent>) {
-        while let Some(event) = self.take_event() {
+    pub(crate) fn hand_over_events(&mut self, main: &mut VecDeque<CaptureEvent>) {
+        while let Some(event) = self.take_finished() {
             main.push_back(event);
         }
     }

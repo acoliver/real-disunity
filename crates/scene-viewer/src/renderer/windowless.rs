@@ -36,8 +36,9 @@ impl Renderer {
         exhausted && flight.is_idle()
     }
 
-    /// A renderer with no window, on `shared`'s device when one is given, otherwise on a device
-    /// of its own.
+    /// A renderer with no window built on the calling thread, for tests that drive the renderer
+    /// directly.
+    #[cfg(test)]
     pub(crate) async fn windowless(
         host: &mut crate::RetainedHost,
         shared: Option<super::Shared>,
@@ -45,8 +46,8 @@ impl Renderer {
         Self::windowless_with_format(host, shared, crate::presentation::COLOR).await
     }
 
-    /// A windowless renderer whose output stands in for a surface of `format`: the frame chain
-    /// is built for `format` and every frame it draws targets a texture of that format.
+    /// Like [`Self::windowless`], with output standing in for a surface of `format`.
+    #[cfg(test)]
     pub(crate) async fn windowless_with_format(
         host: &mut crate::RetainedHost,
         shared: Option<super::Shared>,

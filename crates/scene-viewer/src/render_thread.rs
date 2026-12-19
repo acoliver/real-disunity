@@ -9,6 +9,7 @@ mod drain;
 pub(crate) mod frame;
 #[cfg(test)]
 pub(crate) mod gate;
+pub(crate) mod remote;
 #[cfg(test)]
 mod tests;
 
@@ -103,6 +104,23 @@ impl<P: Send + 'static, R: Send + 'static> RenderThread<P, R> {
             Ok(()) => Ok(Queued::Sent),
             Err(TrySendError::Full(Message::Frame(packet))) => Ok(Queued::Full(packet)),
             Err(_) => Err(self.panic_error()),
+        }
+    }
+
+    /// Queues one frame, waiting for room when one is already queued.
+    ///
+    /// # Errors
+    /// Fails when the thread has panicked or ended.
+    pub(crate) fn send_waiting(&mut self, packet: P) -> Result<(), ViewerError> {
+        self.check()?;
+        let sent = match &self.messages {
+            Some(messages) => messages.send(Message::Frame(packet)).is_ok(),
+            None => return Err(ViewerError::Driver("render thread is closed".into())),
+        };
+        if sent {
+            Ok(())
+        } else {
+            Err(self.panic_error())
         }
     }
 

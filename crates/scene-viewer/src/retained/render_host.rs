@@ -4,7 +4,7 @@
 //! driver update mutates stays in [`super::RetainedHost`]; a value both sides need has a main-side
 //! original and a copy that [`super::RetainedHost::stage_render`] writes here once per update.
 
-use super::readiness::{Publication, QueuedUpdate, Readiness};
+use super::readiness::{Preparation, Publication, QueuedUpdate, Readiness};
 use super::replacement::Replacement;
 use super::{
     CameraContinuity, OffscreenSlot, RetainedEvent, RetainedUpdate, SceneReplacementOutcome,
@@ -99,6 +99,39 @@ impl ChangedInputs {
             render.light_diagnostics.request(frames);
         }
     }
+}
+
+/// What main hands the renderer for one frame: see [`super::RetainedHost::stage_packet`].
+pub(crate) struct StagePacket {
+    preparations: Vec<Preparation>,
+    changed: ChangedInputs,
+    offscreen: OffscreenSlot<PendingOffscreen, CompletionTicket>,
+    accepted: u64,
+    gpu_timing_requested: bool,
+    staged: StagedInputs,
+}
+
+impl StagePacket {
+    pub(crate) fn apply(self, render: &mut RenderHost) {
+        render.readiness.queue.extend(self.preparations);
+        self.changed.apply(render);
+        let mut offscreen = self.offscreen;
+        render.offscreen.hand_over(&mut offscreen);
+        render.readiness.accepted = self.accepted;
+        render.gpu_timing_requested = self.gpu_timing_requested;
+        render.staged = self.staged;
+    }
+}
+
+/// What the renderer hands back to main after a frame or a renderer call: its effects in order,
+/// and the notifications and copies main keeps. It is `Send`.
+pub(crate) struct RenderReturns {
+    effects: Vec<MainEffect>,
+    drawable: DrawableEvents,
+    replacements: VecDeque<(u64, SceneReplacementOutcome)>,
+    light: super::light_diagnostics::LightDiagnosticsState,
+    timing: super::timing::GpuTimings,
+    captures: VecDeque<capture::CaptureEvent>,
 }
 
 impl StagedInputs {
@@ -277,6 +310,24 @@ impl RenderHost {
         replacements.append(&mut self.readiness.replacement_events);
     }
 
+    /// Everything main is owed since the last take.
+    pub(crate) fn take_returns(&mut self) -> RenderReturns {
+        let effects = self.take_effects();
+        let mut drawable = DrawableEvents::default();
+        let mut replacements = VecDeque::new();
+        self.take_notifications(&mut drawable, &mut replacements);
+        let mut captures = VecDeque::new();
+        self.captures.hand_over_events(&mut captures);
+        RenderReturns {
+            effects,
+            drawable,
+            replacements,
+            light: self.light_diagnostics.take_return(),
+            timing: self.gpu_timing.take_return(),
+            captures,
+        }
+    }
+
     /// The effects since the last take, in the order they happened.
     pub(crate) fn take_effects(&mut self) -> Vec<MainEffect> {
         std::mem::take(&mut self.outbox)
@@ -410,22 +461,28 @@ impl super::RetainedHost {
     /// Writes the main-owned values the renderer reads into `render`, once per update, before the
     /// renderer takes the frame. This is the single point that becomes the frame packet.
     pub(crate) fn stage_render(&mut self) {
-        self.render
-            .readiness
-            .queue
-            .extend(self.staged_preparations.drain(..));
-        std::mem::take(&mut self.changed_inputs).apply(&mut self.render);
-        self.render.offscreen.hand_over(&mut self.offscreen_offer);
-        // The renderer sees the generations main had accepted when it staged the frame.
-        self.render.readiness.accepted = self.accepted_generation;
-        self.render.gpu_timing_requested = self.options.gpu_timing;
-        self.render.staged = StagedInputs {
-            shadows: self.options.shadows,
-            size: self.size,
-            occluded: self.occluded,
-            keep_drawing_while_occluded: self.keep_drawing_while_occluded,
-            has_scene: self.scene.is_some(),
-        };
+        let packet = self.stage_packet();
+        packet.apply(&mut self.render);
+    }
+
+    /// Everything main hands the renderer for the next frame. It is `Send`, so it can travel to
+    /// the render thread with the frame.
+    pub(crate) fn stage_packet(&mut self) -> StagePacket {
+        StagePacket {
+            preparations: self.staged_preparations.drain(..).collect(),
+            changed: std::mem::take(&mut self.changed_inputs),
+            offscreen: self.offscreen_offer.take_offer(),
+            // The renderer sees the generations main had accepted when it staged the frame.
+            accepted: self.accepted_generation,
+            gpu_timing_requested: self.options.gpu_timing,
+            staged: StagedInputs {
+                shadows: self.options.shadows,
+                size: self.size,
+                occluded: self.occluded,
+                keep_drawing_while_occluded: self.keep_drawing_while_occluded,
+                has_scene: self.scene.is_some(),
+            },
+        }
     }
 
     /// Gives every queued preparation the published metadata, as the renderer does for its own.
@@ -441,7 +498,21 @@ impl super::RetainedHost {
 
     /// Applies what the renderer did to main-owned state, in the order it happened.
     pub(crate) fn apply_render_effects(&mut self) {
-        for effect in self.render.take_effects() {
+        let returns = self.render.take_returns();
+        self.apply_returns(returns);
+    }
+
+    /// Applies what the renderer handed back, effects first in the order they happened.
+    pub(crate) fn apply_returns(&mut self, returns: RenderReturns) {
+        let RenderReturns {
+            effects,
+            mut drawable,
+            mut replacements,
+            light,
+            timing,
+            mut captures,
+        } = returns;
+        for effect in effects {
             match effect {
                 MainEffect::PublishEdit { update, pick_scene } => {
                     self.picking.publish(update, pick_scene);
@@ -479,23 +550,50 @@ impl super::RetainedHost {
                 } => self.restore_settings(scene, decal_ids, camera),
             }
         }
-        self.render
-            .take_notifications(&mut self.drawable_events, &mut self.replacement_events);
+        self.drawable_events.append(&mut drawable);
+        self.replacement_events.append(&mut replacements);
         let light_request = self.changed_inputs.light_diagnostics.is_some();
-        self.render
-            .light_diagnostics
-            .hand_over(&mut self.light_diagnostics, light_request);
-        self.render.gpu_timing.hand_over(&mut self.gpu_timing);
-        self.render
-            .captures
-            .hand_over_events(&mut self.capture_events);
+        let mut light = light;
+        light.hand_over(&mut self.light_diagnostics, light_request);
+        let mut timing = timing;
+        timing.hand_over(&mut self.gpu_timing);
+        self.capture_events.append(&mut captures);
     }
 
     /// The renderer's own state, for rare requests main makes between frames (capture requests,
     /// limits, startup and shutdown). With the render thread this waits for the frame in flight
     /// and borrows the state back until the next frame is staged; per-update paths never use it.
     pub(crate) fn lent(&mut self) -> &mut RenderHost {
+        if let Some(remote) = self.remote.as_mut() {
+            match remote.lend(&mut self.render) {
+                Ok(frames) => {
+                    for frame in frames {
+                        self.take_finished(frame);
+                    }
+                }
+                Err(error) => self.remote_failure = Some(error),
+            }
+        }
         &mut self.render
+    }
+
+    /// Applies a frame's returns and keeps the frame for the session to finish.
+    pub(crate) fn take_finished(&mut self, frame: crate::render_thread::remote::FrameDone) {
+        self.apply_returns(frame.returns);
+        self.finished_frames.push_back((frame.drawn, frame.facts));
+    }
+
+    /// A stand-in left on main while the render thread holds the host.
+    pub(crate) fn parked_render(&self) -> impl FnOnce() -> RenderHost + use<> {
+        let options = self.options.clone();
+        move || {
+            RenderHost::new(
+                0,
+                &options,
+                super::startup::initial_readiness(None, &options),
+                false,
+            )
+        }
     }
 
     /// The next capture notification, whether main already holds it or the renderer still does.
@@ -503,6 +601,7 @@ impl super::RetainedHost {
     pub(crate) fn take_capture_event(&mut self) -> Option<RetainedEvent> {
         self.capture_events
             .pop_front()
+            .map(capture::CaptureEvent::into_event)
             .or_else(|| self.render.captures.take_event())
     }
 
@@ -582,4 +681,8 @@ impl super::RetainedHost {
 
 /// Fails to compile unless the render host may move to the renderer's thread.
 const fn assert_send<T: Send>() {}
-const _: () = assert_send::<RenderHost>();
+const _: () = {
+    assert_send::<RenderHost>();
+    assert_send::<StagePacket>();
+    assert_send::<RenderReturns>();
+};

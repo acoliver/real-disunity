@@ -118,6 +118,14 @@ impl<P, T> OffscreenSlot<P, T> {
         self.cancel_pending();
     }
 
+    /// Moves the offer out into a slot of its own, leaving this one empty but as closed as it was.
+    pub(super) fn take_offer(&mut self) -> Self {
+        Self {
+            pending: self.pending.take(),
+            closed: false,
+        }
+    }
+
     /// Moves `from`'s offer here as a later offer would, replacing an offer no frame took.
     pub(super) fn hand_over(&mut self, from: &mut Self) {
         if let Some(offer) = from.pending.take() {

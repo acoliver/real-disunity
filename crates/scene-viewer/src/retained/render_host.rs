@@ -133,6 +133,7 @@ pub(crate) struct RenderReturns {
     timing: super::timing::GpuTimings,
     captures: VecDeque<capture::CaptureEvent>,
     submitted_sample: Option<u64>,
+    capture_pool: u64,
 }
 
 impl StagedInputs {
@@ -327,6 +328,7 @@ impl RenderHost {
             timing: self.gpu_timing.take_return(),
             captures,
             submitted_sample: self.captures.submitted_sample.take(),
+            capture_pool: self.capture_pool,
         }
     }
 
@@ -514,7 +516,9 @@ impl super::RetainedHost {
             timing,
             mut captures,
             submitted_sample,
+            capture_pool,
         } = returns;
+        self.capture_pool = capture_pool;
         if submitted_sample.is_some() {
             self.submitted_sample = submitted_sample;
         }
@@ -672,7 +676,7 @@ impl super::RetainedHost {
     }
 
     pub(crate) fn capture_pool_bytes(&self) -> u64 {
-        self.render.capture_pool_bytes()
+        self.capture_pool
     }
 
     pub(crate) fn cancel_preparations(&mut self) {

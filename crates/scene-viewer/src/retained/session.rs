@@ -372,7 +372,8 @@ impl Content for Session<'_> {
         self.host.work.shutdown();
         self.host.lent().captures.cancel();
         // Outcomes the renderer still holds come to main first, so a request fails only once.
-        self.host.apply_render_effects();
+        let returns = self.host.lent().take_returns();
+        self.host.apply_returns(returns);
         if self.host.drawable_events.is_empty()
             && let Some(generation) = self.host.first_drawable_request
         {

@@ -246,6 +246,8 @@ mod tests {
         host.options.gpu_timing = true;
         host.stage_render();
         renderer.collect_timing(&mut host.render).unwrap();
+        let returns = host.render.take_returns();
+        host.apply_returns(returns);
         assert_eq!(
             host.gpu_timing(),
             GpuTiming::MissingFeatures(wgpu::Features::TIMESTAMP_QUERY)

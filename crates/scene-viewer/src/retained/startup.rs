@@ -61,6 +61,7 @@ impl RetainedHost {
             preparation_hook: None,
             collect_pending: None,
             submitted_sample: None,
+            capture_pool,
             light_diagnostics: super::light_diagnostics::LightDiagnosticsState::default(),
             gpu_timing: super::timing::GpuTimings::new(options.gpu_timing),
             first_drawable_request: None,
@@ -141,6 +142,7 @@ impl RetainedHost {
                 let candidate = candidate?;
                 self.options = candidate.options;
                 let options = self.options.clone();
+                self.capture_pool = candidate.capture_pool;
                 let render = self.lent();
                 render.capture_pool = candidate.capture_pool;
                 render
@@ -160,6 +162,7 @@ impl RetainedHost {
         self.published = readiness::Publication::of(&self.lent().readiness);
         self.options = candidate.options;
         self.lent().capture_pool = candidate.capture_pool;
+        self.capture_pool = candidate.capture_pool;
         self.validate_initial_captures()?;
         self.size = context.surface_extent;
         self.input_state.surface_extent = Some(context.surface_extent);

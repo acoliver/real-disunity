@@ -118,11 +118,7 @@ fn initialize(
         shared,
         crate::presentation::COLOR,
     ));
-    let remote = start.and_then(|start| {
-        let parked = host.parked_render()();
-        let render = std::mem::replace(&mut host.render, parked);
-        crate::render_thread::remote::Remote::spawn(start, render)
-    });
+    let remote = start.and_then(crate::render_thread::remote::Remote::spawn);
     let mut session = Session::new(host, driver);
     let mut remote = match remote {
         Ok(remote) => remote,

@@ -413,6 +413,8 @@ pub struct RetainedHost {
     pub(crate) preparation_hook: Option<Box<dyn FnOnce() + Send>>,
     /// The outcome of the last collection the render thread ran between frames, not yet read.
     pub(crate) collect_pending: Option<Result<bool, ViewerError>>,
+    /// Main's copy of the capture pool size the renderer works with.
+    pub(crate) capture_pool: u64,
     /// The frame whose accumulated sample the renderer last submitted.
     pub(crate) submitted_sample: Option<u64>,
     /// A render-thread failure met while borrowing the host back, reported by the next call.

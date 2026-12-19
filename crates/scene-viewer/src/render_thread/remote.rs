@@ -56,19 +56,21 @@ impl Remote {
     ///
     /// # Errors
     /// Fails when the renderer cannot be built or the thread cannot start.
-    pub(crate) fn spawn(start: WindowlessStart, host: RenderHost) -> Result<Self, ViewerError> {
+    /// Main keeps the render host until the first frame or call carries it over, so a renderer
+    /// that cannot be built leaves main with everything it had.
+    pub(crate) fn spawn(start: WindowlessStart) -> Result<Self, ViewerError> {
         let thread = RenderThread::spawn(
             move || {
                 Ok(RenderState {
                     renderer: Renderer::build_windowless(start)?,
-                    host: Some(host),
+                    host: None,
                 })
             },
             |state: &mut RenderState, job: Job| job(state),
         )?;
         Ok(Self {
             thread,
-            lent: false,
+            lent: true,
             outstanding: 0,
         })
     }

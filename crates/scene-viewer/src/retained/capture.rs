@@ -572,11 +572,8 @@ impl RetainedHost {
         }
         let mut recipes = self.render.captures.recipes.clone();
         for recipe in recipes.values_mut() {
-            Self::validate_capture_features(
-                self.render.readiness.metadata.capture_features,
-                recipe,
-            )?;
-            recipe.ao_format = self.render.readiness.metadata.capture_ao_format;
+            Self::validate_capture_features(self.published.metadata.capture_features, recipe)?;
+            recipe.ao_format = self.published.metadata.capture_ao_format;
             if recipe.outputs.iter().any(|output| output.term().is_some()) && recipe.accumulated() {
                 return Err(CaptureRequestError::UnsupportedRecipe.into());
             }
@@ -647,7 +644,7 @@ impl RetainedHost {
         // Main answers from its own mirror, which includes preparations not yet staged.
         let published = self.progress().published;
         if generation == published {
-            return Ok(self.render.readiness.metadata);
+            return Ok(self.published.metadata);
         }
         if generation < published {
             return Err(CaptureRequestError::Superseded {

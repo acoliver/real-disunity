@@ -50,6 +50,7 @@ impl RetainedHost {
             accepted_generation: initial_readiness(scene.as_ref(), &options).accepted,
             queued: std::collections::VecDeque::new(),
             staged_preparations: std::collections::VecDeque::new(),
+            published: readiness::Publication::of(&initial_readiness(scene.as_ref(), &options)),
             refused_settings: None,
             clipboard: super::clipboard::HostClipboard::default(),
             accessibility: super::accessibility::Accessibility::default(),
@@ -137,6 +138,7 @@ impl RetainedHost {
         let candidate = validate_scene_content(self.options.clone(), &bundle)?;
         let scene = candidate.scene_override.unwrap_or(bundle.scene);
         self.render.readiness = initial_readiness(Some(&scene), &candidate.options);
+        self.published = readiness::Publication::of(&self.render.readiness);
         self.options = candidate.options;
         self.render.capture_pool = candidate.capture_pool;
         self.validate_initial_captures()?;

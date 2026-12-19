@@ -4,7 +4,7 @@
 //! driver update mutates stays in [`super::RetainedHost`]; a value both sides need has a main-side
 //! original and a copy that [`super::RetainedHost::stage_render`] writes here once per update.
 
-use super::readiness::{QueuedUpdate, Readiness};
+use super::readiness::{Publication, QueuedUpdate, Readiness};
 use super::replacement::Replacement;
 use super::{
     CameraContinuity, OffscreenSlot, RetainedEvent, RetainedFrameStatistics, RetainedUpdate,
@@ -97,7 +97,9 @@ pub(crate) enum MainEffect {
     /// The renderer refused the settings of this generation.
     RefusedSettings(u64),
     /// One accepted preparation published; main drops it from its queue mirror.
-    Published(u64),
+    Published(Publication),
+    /// The published generation's waits changed without a new publication.
+    Progress(Publication),
     /// The renderer dropped every queued preparation; main clears its queue mirror.
     QueueCleared,
     /// The renderer dropped the front of its queue without publishing it; main drops its mirror front.
@@ -256,10 +258,15 @@ impl RenderHost {
         });
     }
 
+    /// Tells main the published generation's waits or ready generation changed.
+    pub(crate) fn report_progress(&mut self) {
+        self.push_effect(MainEffect::Progress(Publication::of(&self.readiness)));
+    }
+
     /// Publishes the queue front only after its renderer update succeeded.
     pub(crate) fn publish_front(&mut self) {
         let front = self.readiness.publish_front();
-        self.push_effect(MainEffect::Published(front.generation));
+        self.push_effect(MainEffect::Published(Publication::of(&self.readiness)));
         match front.update {
             QueuedUpdate::Edit(update) => self.push_effect(MainEffect::PublishEdit {
                 update,
@@ -378,6 +385,17 @@ impl super::RetainedHost {
         };
     }
 
+    /// Gives every queued preparation the published metadata, as the renderer does for its own.
+    fn rebase_queued(&mut self) {
+        let metadata = self.published.metadata;
+        for queued in &mut self.queued {
+            queued.metadata = metadata;
+        }
+        for staged in &mut self.staged_preparations {
+            staged.metadata = metadata;
+        }
+    }
+
     /// Applies what the renderer did to main-owned state, in the order it happened.
     pub(crate) fn apply_render_effects(&mut self) {
         for effect in self.render.take_effects() {
@@ -386,6 +404,7 @@ impl super::RetainedHost {
                     self.picking.publish(update, pick_scene);
                 }
                 MainEffect::InstallReplacement { replacement, scene } => {
+                    self.rebase_queued();
                     self.install_replacement(replacement, scene);
                 }
                 MainEffect::Present { view, published } => self.picking.present(&view, published),
@@ -398,14 +417,18 @@ impl super::RetainedHost {
                 MainEffect::QueueCleared => self.queued.clear(),
                 MainEffect::QueuePopped => {
                     self.queued.pop_front();
+                    // The renderer rebases the UI edits left behind a refused replacement.
+                    self.rebase_queued();
                 }
-                MainEffect::Published(generation) => {
+                MainEffect::Published(publication) => {
                     let front = self
                         .queued
                         .pop_front()
                         .expect("published generation queued");
-                    debug_assert_eq!(front.generation, generation);
+                    debug_assert_eq!(front.generation, publication.generation);
+                    self.published = publication;
                 }
+                MainEffect::Progress(publication) => self.published = publication,
                 MainEffect::RestoreSettings {
                     scene,
                     decal_ids,

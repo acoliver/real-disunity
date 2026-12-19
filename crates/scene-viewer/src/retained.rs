@@ -394,6 +394,8 @@ pub struct RetainedHost {
     pub(crate) queued: std::collections::VecDeque<readiness::Queued>,
     /// Preparations main accepted since the last staged frame, handed to the renderer in order.
     pub(crate) staged_preparations: std::collections::VecDeque<readiness::Preparation>,
+    /// Main's mirror of the renderer's publication progress, updated through the effect outbox.
+    pub(crate) published: readiness::Publication,
     /// The generation whose settings the renderer refused, delivered through the effect outbox.
     pub(crate) refused_settings: Option<u64>,
     /// Bounds accepted updates on main; a full queue returns `ViewerError::BackPressure`.

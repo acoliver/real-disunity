@@ -68,6 +68,11 @@ impl Renderer {
             pages: needs_pages && !ready,
             geometry: !host.captures.geometry_ready,
         };
+        let before = (
+            host.readiness.page_wait,
+            host.readiness.geometry_wait,
+            host.readiness.ready,
+        );
         if ready {
             host.readiness.page_wait = false;
         }
@@ -76,6 +81,15 @@ impl Renderer {
         }
         if !host.readiness.page_wait && !host.readiness.geometry_wait {
             host.readiness.ready = host.readiness.published;
+        }
+        if before
+            != (
+                host.readiness.page_wait,
+                host.readiness.geometry_wait,
+                host.readiness.ready,
+            )
+        {
+            host.report_progress();
         }
         Ok(ViewReadiness {
             pages_ready: ready,

@@ -35,6 +35,28 @@ impl SceneReadiness {
     }
 }
 
+/// What main knows of the renderer's publication progress, sent with each change.
+#[derive(Clone, Copy)]
+pub(crate) struct Publication {
+    pub generation: u64,
+    pub ready: u64,
+    pub metadata: SceneReadiness,
+    pub page_wait: bool,
+    pub geometry_wait: bool,
+}
+
+impl Publication {
+    pub(crate) fn of(readiness: &Readiness) -> Self {
+        Self {
+            generation: readiness.published,
+            ready: readiness.ready,
+            metadata: readiness.metadata,
+            page_wait: readiness.page_wait,
+            geometry_wait: readiness.geometry_wait,
+        }
+    }
+}
+
 /// What main knows of one accepted preparation the renderer has not yet published.
 #[derive(Clone, Copy)]
 #[allow(dead_code)]
@@ -181,13 +203,13 @@ impl RetainedHost {
 
     /// What main may know of the renderer's readiness progress.
     pub(crate) fn progress(&self) -> Progress {
-        let readiness = &self.render.readiness;
+        let published = &self.published;
         Progress {
             accepted: self.accepted_generation,
-            ready: readiness.ready,
-            published: readiness.published,
-            page_wait: readiness.page_wait,
-            geometry_wait: readiness.geometry_wait,
+            ready: published.ready,
+            published: published.generation,
+            page_wait: published.page_wait,
+            geometry_wait: published.geometry_wait,
             queued: self.queued.len(),
         }
     }

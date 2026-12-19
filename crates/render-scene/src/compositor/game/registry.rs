@@ -200,6 +200,14 @@ impl GamePasses {
         self.factories.len()
     }
 
+    /// The device memory the inventory's factories may hold: every factory's resource budget,
+    /// the ceiling each runtime is held to. A renderer counts it before it uploads a scene.
+    pub fn resource_budget_bytes(&self) -> u64 {
+        self.factories.iter().fold(0, |bytes: u64, factory| {
+            bytes.saturating_add(factory.resource_budget().0)
+        })
+    }
+
     /// The opaque snapshots any factory of the inventory declared it reads.
     pub(crate) fn snapshot_reads(&self) -> SnapshotReads {
         self.factories

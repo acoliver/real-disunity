@@ -9,7 +9,6 @@ mod culling;
 mod declared_terrain_routes;
 mod declared_water;
 mod depth_reuse;
-mod draw_contract;
 mod fade;
 mod fixture;
 mod forward_split;

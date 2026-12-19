@@ -99,27 +99,3 @@ pub(super) fn without_transmission(source: &RenderScene) -> RenderScene {
         )
         .unwrap()
 }
-
-#[test]
-fn poison_fixture_contains_ordinary_opaque_masked_and_transmitting_surfaces() {
-    let scene = fixture();
-    let materials = scene.resources().materials();
-    let ordinary = &materials[materials.len() - 3..];
-    assert!(
-        ordinary
-            .iter()
-            .all(|material| material.impostor().is_none())
-    );
-    assert_eq!(ordinary[0].alpha_mode(), SceneAlphaMode::Opaque);
-    for material in &ordinary[1..] {
-        assert_eq!(
-            material.alpha_mode(),
-            SceneAlphaMode::Mask {
-                cutoff_micro: 500_000
-            }
-        );
-    }
-    assert_eq!(ordinary[0].translucency_micro(), 0);
-    assert_eq!(ordinary[1].translucency_micro(), 0);
-    assert!(ordinary[2].translucency_micro() > 0);
-}

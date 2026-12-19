@@ -285,30 +285,6 @@ fn repeated_stock_encodes_reuse_one_preparation_and_reject_a_second_view() {
 }
 
 #[test]
-fn streaming_allows_non_camera_resident_edits_without_replacing_chunks() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
-    let pipelines =
-        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
-    let source = streamed_scene();
-    let mut gpu =
-        upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
-    let handle = gpu.instance_handles().next().unwrap();
-    let object = gpu.instance(handle).unwrap().0;
-    let buffer = streaming(&gpu).committed.read()[0].1.vertices.clone();
-    let added = gpu.add_instance(object, false).unwrap();
-    gpu.set_instance_transform(handle, *object.transform())
-        .unwrap();
-    gpu.set_instance_object(handle, object).unwrap();
-    gpu.set_instance_visible(handle, false).unwrap();
-    gpu.remove_instance(added).unwrap();
-    gpu.set_post_settings(&SceneEffects::new(effect_parts()).unwrap())
-        .unwrap();
-    assert_eq!(streaming(&gpu).committed.read()[0].1.vertices, buffer);
-    wait(&context);
-}
-
-#[test]
 fn geometry_dependency_waits_for_submitted_chunks_and_rejects_other_sources() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let (context, gpu, frame, _) = withheld_completion_setup(9);

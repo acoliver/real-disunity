@@ -285,6 +285,7 @@ fn an_append_over_the_budget_fails_and_changes_nothing() {
             },
         ))
         .unwrap();
+    fixture.host.stage_render();
     let error = fixture
         .streaming
         .publish(
@@ -295,6 +296,7 @@ fn an_append_over_the_budget_fails_and_changes_nothing() {
             None,
         )
         .unwrap_err();
+    fixture.host.apply_render_effects();
     assert!(
         matches!(
             error,
@@ -323,6 +325,7 @@ fn an_append_inside_the_budget_is_admitted() {
             },
         ))
         .unwrap();
+    fixture.host.stage_render();
     fixture
         .streaming
         .publish(
@@ -333,6 +336,7 @@ fn an_append_inside_the_budget_is_admitted() {
             None,
         )
         .unwrap();
+    fixture.host.apply_render_effects();
     assert_eq!(fixture.resident.scene_mut().resource_base().textures, 2);
 }
 
@@ -538,6 +542,7 @@ fn an_append_prepared_for_other_tables_is_refused_and_changes_nothing() {
             height: 64,
         },
     );
+    fixture.host.stage_render();
     let error = fixture
         .streaming
         .publish(
@@ -548,6 +553,7 @@ fn an_append_prepared_for_other_tables_is_refused_and_changes_nothing() {
             None,
         )
         .unwrap_err();
+    fixture.host.apply_render_effects();
     assert!(
         matches!(
             error,

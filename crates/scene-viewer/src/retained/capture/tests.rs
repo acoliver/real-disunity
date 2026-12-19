@@ -57,7 +57,7 @@ fn first_drawable_rejects_a_generation_older_than_publication() {
     let mut host = host();
     host.render.readiness.accepted = 2;
     host.accepted_generation = 2;
-    host.render.readiness.published = 2;
+    host.published.generation = 2;
     assert_eq!(
         host.request_first_presented_drawable(1),
         Err(crate::FirstPresentedDrawableRequestError::StaleGeneration {

@@ -60,7 +60,7 @@ fn start_native_readback(
     assert_eq!(host.ready_generation(), generation);
     render_one_native_submission(&mut renderer, &mut host);
     assert!(renderer.first_drawable_pending.is_some());
-    assert!(host.render.first_drawable_events.is_empty());
+    assert!(host.drawable_events.is_empty());
     (renderer, host)
 }
 
@@ -153,7 +153,7 @@ pub(super) fn first_drawable_reports_device_loss_after_handoff(
     let generation = host.accepted_generation();
     renderer.drain().unwrap();
     assert!(renderer.first_drawable_pending.is_some());
-    assert!(host.render.first_drawable_events.is_empty());
+    assert!(host.drawable_events.is_empty());
     renderer.context.device().destroy();
     let _ = renderer.context.device().poll(wgpu::PollType::Wait {
         submission_index: None,

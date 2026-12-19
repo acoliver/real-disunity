@@ -189,7 +189,7 @@ fn budget_refusal_drops_the_settings_suffix_and_allows_a_fresh_publication() {
         );
         assert!(host.render.captures.take_event().is_none());
         assert_eq!(
-            host.render.first_drawable_events.pop_front(),
+            host.drawable_events.pop_front(),
             Some(RetainedEvent::FirstPresentedDrawable {
                 generation: 2,
                 outcome: FirstPresentedDrawableOutcome::Failed(

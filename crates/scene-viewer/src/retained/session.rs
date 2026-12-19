@@ -358,11 +358,11 @@ impl Content for Session<'_> {
         self.closed = true;
         self.host.exit = true;
         self.host.offscreen_offer.close();
-        self.host.render.offscreen.close();
+        self.host.lent().offscreen.close();
         self.host.timers.shutdown();
         self.host.audio.shutdown();
         self.host.work.shutdown();
-        self.host.render.captures.cancel();
+        self.host.lent().captures.cancel();
         // Outcomes the renderer still holds come to main first, so a request fails only once.
         self.host.apply_render_effects();
         if self.host.drawable_events.is_empty()

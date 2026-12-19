@@ -409,7 +409,7 @@ impl RetainedHost {
             // GPU objects remain on the event thread. CPU content preparation
             // runs here; publication never joins or waits for this worker.
             #[cfg(test)]
-            let hook = self.render.readiness.preparation_hook.take();
+            let hook = self.lent().readiness.preparation_hook.take();
             std::thread::spawn(move || {
                 #[cfg(test)]
                 if let Some(hook) = hook {

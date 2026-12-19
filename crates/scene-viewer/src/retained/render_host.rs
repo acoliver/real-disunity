@@ -491,6 +491,13 @@ impl super::RetainedHost {
             .hand_over_events(&mut self.capture_events);
     }
 
+    /// The renderer's own state, for rare requests main makes between frames (capture requests,
+    /// limits, startup and shutdown). With the render thread this waits for the frame in flight
+    /// and borrows the state back until the next frame is staged; per-update paths never use it.
+    pub(crate) fn lent(&mut self) -> &mut RenderHost {
+        &mut self.render
+    }
+
     /// The next capture notification, whether main already holds it or the renderer still does.
     #[cfg(test)]
     pub(crate) fn take_capture_event(&mut self) -> Option<RetainedEvent> {

@@ -132,10 +132,12 @@ impl RetainedHost {
                 self.initial_scene = Some(bundle.scene);
                 let candidate = candidate?;
                 self.options = candidate.options;
-                self.render.capture_pool = candidate.capture_pool;
-                self.render
+                let options = self.options.clone();
+                let render = self.lent();
+                render.capture_pool = candidate.capture_pool;
+                render
                     .captures
-                    .resolve_frame(&self.options, self.render.capture_pool)?;
+                    .resolve_frame(&options, candidate.capture_pool)?;
             }
             return Ok(());
         }
@@ -146,10 +148,10 @@ impl RetainedHost {
         let bundle = supplier(context).map_err(ViewerError::InitialContent)?;
         let candidate = validate_scene_content(self.options.clone(), &bundle)?;
         let scene = candidate.scene_override.unwrap_or(bundle.scene);
-        self.render.readiness = initial_readiness(Some(&scene), &candidate.options);
-        self.published = readiness::Publication::of(&self.render.readiness);
+        self.lent().readiness = initial_readiness(Some(&scene), &candidate.options);
+        self.published = readiness::Publication::of(&self.lent().readiness);
         self.options = candidate.options;
-        self.render.capture_pool = candidate.capture_pool;
+        self.lent().capture_pool = candidate.capture_pool;
         self.validate_initial_captures()?;
         self.size = context.surface_extent;
         self.input_state.surface_extent = Some(context.surface_extent);

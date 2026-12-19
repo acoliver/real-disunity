@@ -29,7 +29,8 @@ pub struct MeshObject {
     /// live material draws with that material's current colour and main texture, as the slot's
     /// own property block and then the renderer's property block override them; any other slot
     /// draws white with no texture.
-    pub slots: Vec<DrawnMaterial>,
+    /// Shared, so a reader that copies the row out copies no slots.
+    pub slots: std::sync::Arc<[DrawnMaterial]>,
     /// The layer of the renderer's object, which a camera's culling mask tests.
     pub layer: u32,
     /// The world material of each slot, one per slot in the order of `slots`. A slot has none
@@ -169,7 +170,7 @@ fn renderers<'a>(
 fn drawn_slots(
     world: &World,
     renderer: &MeshRenderer,
-) -> (Vec<Option<MaterialId>>, Vec<DrawnMaterial>) {
+) -> (Vec<Option<MaterialId>>, std::sync::Arc<[DrawnMaterial]>) {
     let materials: Vec<_> = (0..renderer.material_count as usize)
         .map(|slot| live_material(world, renderer.slot_materials.get(slot).copied().flatten()))
         .collect();

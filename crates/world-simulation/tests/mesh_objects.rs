@@ -86,8 +86,8 @@ fn an_enabled_renderer_with_a_drawn_mesh_is_listed_with_its_mesh_and_slots() {
     assert_eq!(listed.len(), 1);
     assert_eq!((listed[0].object, listed[0].mesh), (object, MESH));
     assert_eq!(
-        listed[0].slots,
-        vec![
+        *listed[0].slots,
+        [
             colored([0.1, 0.5, 0.25, 1.0]),
             DrawnMaterial {
                 color: [0.2, 0.5, 0.25, 1.0],
@@ -167,7 +167,7 @@ fn an_empty_slot_draws_white_with_texture_zero_and_there_is_one_slot_per_materia
     add_mesh_object(&mut world, MESH, renderer(3), ObjectDesc::default());
     add_mesh_object(&mut world, MESH, renderer(0), ObjectDesc::default());
     let listed = extract_mesh_objects(&world).unwrap();
-    assert_eq!(listed[0].slots, vec![WHITE; 3]);
+    assert_eq!(*listed[0].slots, [WHITE; 3]);
     assert!(listed[1].slots.is_empty());
 }
 
@@ -261,7 +261,7 @@ fn slots_of(world: &World) -> Vec<Vec<DrawnMaterial>> {
     extract_mesh_objects(world)
         .unwrap()
         .into_iter()
-        .map(|o| o.slots)
+        .map(|o| o.slots.to_vec())
         .collect()
 }
 

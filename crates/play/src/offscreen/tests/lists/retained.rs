@@ -53,7 +53,10 @@ fn step(storage: &mut FrameStorage, current: &GraphicsSnapshot) -> Report {
 fn step_of(storage: &mut FrameStorage, current: &GraphicsSnapshot, renderers: usize) -> Report {
     let fresh = adapt_with(current, &mut FrameStorage::uncached());
     let retained = adapt_with(current, storage);
-    assert_eq!(retained.frame, fresh.frame);
+    assert_eq!(
+        crate::offscreen::frame::canonical(&retained.frame),
+        crate::offscreen::frame::canonical(&fresh.frame)
+    );
     assert_eq!(retained.report.lists.drawn, fresh.report.lists.drawn);
     assert_eq!(retained.frame.renderers.len(), renderers);
     storage.recycle(retained.frame, retained.placements);

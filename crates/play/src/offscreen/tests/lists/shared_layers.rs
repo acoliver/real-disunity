@@ -5,9 +5,8 @@
 use std::collections::BTreeMap;
 
 use glam::{Mat4, Vec3};
-use worldrunner_render_program::ids::RendererId;
 use worldrunner_render_program::layers::PropertyLayer;
-use worldrunner_render_program::unity::offscreen::frame::Renderer;
+use worldrunner_render_program::unity::offscreen::frame::{OffscreenFrame, Renderer};
 use worldrunner_world_simulation::graphics::GraphicsSnapshot;
 
 use super::super::super::frame::FrameStorage;
@@ -73,24 +72,25 @@ fn a_moved_renderer_keeps_its_block_layers_and_gets_a_new_per_draw_layer() {
     let mut storage = FrameStorage::default();
     let first = adapt_with(&scene_of(6, 0.0), &mut storage);
     let second = adapt_with(&scene_of(6, 5.5), &mut storage);
-    let moved = RendererId(0);
-    let [block, slot_blocks, per_draw] = layer_addresses(&first.frame.renderers[&moved]);
+    // Renderer ids follow each renderer's component, so pick the renderers out by their meshes,
+    // which `scene_of` numbers in placement order.
+    let moved = 0;
+    let [block, slot_blocks, per_draw] = layer_addresses(by_number(&first.frame, moved));
     let [block_now, slot_blocks_now, per_draw_now] =
-        layer_addresses(&second.frame.renderers[&moved]);
+        layer_addresses(by_number(&second.frame, moved));
     assert_eq!(block_now, block);
     assert_eq!(slot_blocks_now, slot_blocks);
     assert_ne!(per_draw_now, per_draw);
     assert_ne!(
-        second.frame.renderers[&moved].per_draw,
-        first.frame.renderers[&moved].per_draw
+        by_number(&second.frame, moved).per_draw,
+        by_number(&first.frame, moved).per_draw
     );
     // The renderers that stayed put share all three.
     for number in 1..6 {
-        let id = RendererId(number);
         assert_eq!(
-            layer_addresses(&second.frame.renderers[&id]),
-            layer_addresses(&first.frame.renderers[&id]),
-            "renderer {id:?}"
+            layer_addresses(by_number(&second.frame, number)),
+            layer_addresses(by_number(&first.frame, number)),
+            "renderer {number}"
         );
     }
 }
@@ -124,4 +124,12 @@ fn a_cached_adapt_allocates_no_layer_copies_per_renderer() {
         large <= small + SLACK,
         "allocations grew from {small} at 16 renderers to {large} at 64"
     );
+}
+
+/// The renderer `scene_of` placed `number`th, found by its mesh: meshes are numbered in placement
+/// order, while renderer ids are not.
+fn by_number(frame: &OffscreenFrame, number: usize) -> &Renderer {
+    let mut renderers: Vec<&Renderer> = frame.renderers.values().collect();
+    renderers.sort_by_key(|renderer| renderer.mesh);
+    renderers[number]
 }

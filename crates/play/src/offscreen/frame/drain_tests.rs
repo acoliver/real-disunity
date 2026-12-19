@@ -157,7 +157,10 @@ impl Scene {
         );
         let retained = self.adapt(current);
         assert_eq!(retained.frame.materials, fresh.frame.materials);
-        assert_eq!(retained.frame, fresh.frame);
+        assert_eq!(
+            super::canonical(&retained.frame),
+            super::canonical(&fresh.frame)
+        );
         assert_eq!(
             retained.report.unresolved_textures,
             fresh.report.unresolved_textures

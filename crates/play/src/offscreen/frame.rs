@@ -701,3 +701,53 @@ impl<'a> Mapper<'a> {
         }
     }
 }
+
+/// The frame's Debug text with each renderer id renamed to its rank by the renderer's own content.
+/// A retained adapter keeps a renderer's id while the table around it changes, so the same
+/// renderers carry other numbers, and sort in another order, than a cold adapter gives them. The
+/// renderers are listed by content, and every reference to an id in the rest of the frame is
+/// renamed the same way, so what each record draws is still compared.
+#[cfg(test)]
+pub(in crate::offscreen) fn canonical(frame: &OffscreenFrame) -> String {
+    let mut rest = frame.clone();
+    let renderers = std::mem::take(&mut rest.renderers);
+    let mut listed: Vec<(String, RendererId)> = renderers
+        .iter()
+        .map(|(id, renderer)| (format!("{renderer:?}"), *id))
+        .collect();
+    listed.sort();
+    let mut text = format!("{rest:?}");
+    for (rank, (_, id)) in listed.iter().enumerate() {
+        text = text.replace(&format!("{id:?}"), &format!("RendererId(#{rank})"));
+    }
+    let contents: Vec<&str> = listed.iter().map(|(content, _)| content.as_str()).collect();
+    format!("{}\nrenderers: {contents:?}", sorted_id_sets(&text))
+}
+
+/// `text` with every set of renamed renderer ids, which Debug prints in id order, listed by rank.
+#[cfg(test)]
+fn sorted_id_sets(text: &str) -> String {
+    const OPEN: &str = "{RendererId(#";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(OPEN) {
+        let Some(len) = rest[at..].find('}') else {
+            break;
+        };
+        out.push_str(&rest[..at]);
+        let inner = &rest[at + 1..at + len];
+        let mut ids: Vec<&str> = inner.split(", ").collect();
+        ids.sort_by_key(|id| {
+            id.trim_start_matches("RendererId(#")
+                .trim_end_matches(')')
+                .parse::<usize>()
+                .unwrap_or(usize::MAX)
+        });
+        out.push('{');
+        out.push_str(&ids.join(", "));
+        out.push('}');
+        rest = &rest[at + len + 1..];
+    }
+    out.push_str(rest);
+    out
+}

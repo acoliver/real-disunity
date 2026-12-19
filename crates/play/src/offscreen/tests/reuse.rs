@@ -10,7 +10,7 @@ use worldrunner_world_simulation::graphics::{
 use worldrunner_world_simulation::{MeshRenderer, ObjectHandle, World};
 
 use super::super::adapter::{Gpu, Settling, build};
-use super::super::frame::Adapted;
+use super::super::frame::{Adapted, canonical};
 use super::super::ids;
 use super::gpu::{MESH, Quad, Rig, SIDE, shader, target, vector};
 use super::lists_gpu::pipeline;
@@ -129,17 +129,6 @@ fn storage(frame: &OffscreenFrame) -> Storage {
         slots,
         draws,
     }
-}
-
-/// The frame's Debug text with each renderer id of its table renamed to its rank among them. A
-/// reused adapter keeps a renderer's id while the table around it changes, so the same renderers
-/// carry other numbers than a cold adapter gives them; their order and everything else is compared.
-fn canonical(frame: &OffscreenFrame) -> String {
-    let mut text = format!("{frame:?}");
-    for (rank, id) in frame.renderers.keys().enumerate() {
-        text = text.replace(&format!("{id:?}"), &format!("RendererId(#{rank})"));
-    }
-    text
 }
 
 fn compare(rig: &mut Rig, input: &GraphicsSnapshot, drawn: RenderTextureId) -> (Adapted, Vec<u8>) {

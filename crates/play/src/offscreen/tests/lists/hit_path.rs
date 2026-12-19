@@ -10,10 +10,9 @@ use worldrunner_world_simulation::graphics::GraphicsSnapshot;
 use super::super::super::frame::{Adapted, Available, FrameStorage, Settings, adapt_retained};
 use super::{FORWARD, MESH, draw, drawing, placed, scene, shaders, snapshot, with_modes, world};
 
-/// One renderer: its slots as indexes of the scene's shaders (`None` for an empty slot) and its
-/// render queue.
-
-/// Renderers of the given specs, drawn by a forward list under a cull that keeps every layer.
+/// Renderers of the given specs, drawn by a forward list under a cull that keeps every layer. A
+/// spec is one renderer: its slots as indexes of the scene's shaders (`None` for an empty slot) and
+/// its render queue.
 fn scene_of(specs: &[(Vec<Option<usize>>, Option<i32>)]) -> GraphicsSnapshot {
     let mut world = world();
     let materials = shaders(&mut world);
@@ -76,7 +75,10 @@ fn step(
     edit(&mut available);
     let fresh = adapt_in(current, &available, &mut FrameStorage::uncached());
     let retained = adapt_in(current, &available, storage);
-    assert_eq!(retained.frame, fresh.frame);
+    assert_eq!(
+        crate::offscreen::frame::canonical(&retained.frame),
+        crate::offscreen::frame::canonical(&fresh.frame)
+    );
     assert_eq!(
         retained.report.renderers_skipped,
         fresh.report.renderers_skipped

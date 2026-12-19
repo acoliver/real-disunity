@@ -502,18 +502,25 @@ impl Content for Session<'_> {
         };
         #[cfg(not(all(test, feature = "test-support", target_os = "linux")))]
         let frame_drawn = renderer.render_retained(&mut self.host);
+        let facts = FrameFacts::of(renderer, &frame_drawn);
+        self.finish_frame(frame_drawn, facts)
+    }
+
+    /// Main's part after the renderer drew (or did not draw) a frame: the frame's statistics and
+    /// notification, the driver's notifications and a surface recreation. It reads only what the
+    /// renderer reported, so it can run when a frame drawn on the render thread comes back.
+    fn finish_frame(
+        &mut self,
+        frame_drawn: Result<Option<FrameOutput>, ViewerError>,
+        facts: FrameFacts,
+    ) -> Result<bool, ViewerError> {
         if let Some(output) = self.frame_output(frame_drawn)? {
-            self.frame = renderer.submitted_frame();
+            let drawn = facts.drawn.expect("a drawn frame reports its facts");
+            self.frame = drawn.submitted_frame;
             self.host.statistics = Some(super::RetainedFrameStatistics {
                 frame: self.frame,
                 generation: self.host.progress().published,
-                scene: renderer.take_statistics(),
-                temporal_history_reset: renderer.temporal_history_reset(),
-                presentation_budget_bytes: renderer.presentation_budget_bytes(),
-                capture_pool_bytes: renderer.capture_pool_bytes(),
-                resident_bytes: renderer.resident_bytes(),
-                texture_tier: renderer.texture_tier(),
-                upload_staging: renderer.upload_staging(),
+                ..drawn.statistics
             });
             let frame = self.frame;
             let event = match output {
@@ -525,10 +532,49 @@ impl Content for Session<'_> {
             self.pending = false;
         }
         self.notifications()?;
-        if renderer.take_surface_recreated() {
+        if facts.surface_recreated {
             self.input(RetainedInput::SurfaceRecreated);
         }
         Ok(self.host.exit)
+    }
+}
+
+/// What the renderer reports about one frame for main to finish it.
+pub(crate) struct FrameFacts {
+    /// Set when the frame was drawn: its submitted number and statistics (frame and generation
+    /// are main's to fill in).
+    pub(crate) drawn: Option<DrawnFrame>,
+    pub(crate) surface_recreated: bool,
+}
+
+pub(crate) struct DrawnFrame {
+    pub(crate) submitted_frame: u64,
+    pub(crate) statistics: super::RetainedFrameStatistics,
+}
+
+impl FrameFacts {
+    pub(crate) fn of(
+        renderer: &mut Renderer,
+        frame_drawn: &Result<Option<FrameOutput>, ViewerError>,
+    ) -> Self {
+        let drawn = matches!(frame_drawn, Ok(Some(_))).then(|| DrawnFrame {
+            submitted_frame: renderer.submitted_frame(),
+            statistics: super::RetainedFrameStatistics {
+                frame: 0,
+                generation: 0,
+                scene: renderer.take_statistics(),
+                temporal_history_reset: renderer.temporal_history_reset(),
+                presentation_budget_bytes: renderer.presentation_budget_bytes(),
+                capture_pool_bytes: renderer.capture_pool_bytes(),
+                resident_bytes: renderer.resident_bytes(),
+                texture_tier: renderer.texture_tier(),
+                upload_staging: renderer.upload_staging(),
+            },
+        });
+        Self {
+            drawn,
+            surface_recreated: renderer.take_surface_recreated(),
+        }
     }
 }
 

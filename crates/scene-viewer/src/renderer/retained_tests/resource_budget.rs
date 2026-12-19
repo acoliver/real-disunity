@@ -110,6 +110,7 @@ impl Budgeted {
     ) -> Result<(), crate::ViewerError> {
         while self.host.ready_generation() != self.host.accepted_generation() {
             self.context.device().poll(wgpu::PollType::Poll).unwrap();
+            self.host.stage_render();
             self.streaming.publish(
                 &self.context,
                 &mut self.resident,
@@ -117,6 +118,7 @@ impl Budgeted {
                 &mut self.host.render,
                 None,
             )?;
+            self.host.apply_render_effects();
             assert!(std::time::Instant::now() < deadline);
             std::thread::yield_now();
         }

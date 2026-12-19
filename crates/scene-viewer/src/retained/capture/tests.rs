@@ -163,7 +163,7 @@ fn unknown_superseded_and_exiting_requests_are_typed() {
         lens: crate::tests::options().camera,
     })
     .unwrap();
-    host.render.readiness.publish_front();
+    host.publish_front();
     assert_eq!(
         host.request_capture(0),
         Err(CaptureRequestError::Superseded {

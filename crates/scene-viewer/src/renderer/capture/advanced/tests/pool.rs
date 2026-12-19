@@ -27,6 +27,7 @@ fn default_capture_pool_plain_execution_after_resize_preserves_driver_error() {
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     });
+    host.stage_render();
     let result = renderer.streaming.captures.prepare(
         device,
         &mut host.render,
@@ -34,6 +35,7 @@ fn default_capture_pool_plain_execution_after_resize_preserves_driver_error() {
         &renderer.presentation.scheduler,
         true,
     );
+    host.apply_render_effects();
     assert!(matches!(result, Err(crate::ViewerError::Driver(message))
         if message == "capture recipe requires 314572800 bytes, limit is 268435456"));
 }

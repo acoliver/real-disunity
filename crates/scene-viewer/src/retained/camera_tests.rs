@@ -73,7 +73,7 @@ fn shadow_policy_publishes_with_camera_and_survives_legacy_updates() {
     .unwrap();
     assert_eq!(host.render.readiness.shadow_policy, None);
     assert_eq!(host.view().unwrap().unwrap().view_matrix(), before);
-    host.render.readiness.publish_front();
+    host.publish_front();
     assert_eq!(host.render.readiness.shadow_policy, Some(policy));
     assert_ne!(host.view().unwrap().unwrap().view_matrix(), before);
 
@@ -84,7 +84,7 @@ fn shadow_policy_publishes_with_camera_and_survives_legacy_updates() {
     })
     .unwrap();
     assert_eq!(host.render.readiness.shadow_policy, Some(policy));
-    host.render.readiness.publish_front();
+    host.publish_front();
     assert_eq!(host.render.readiness.shadow_policy, Some(policy));
 }
 
@@ -135,7 +135,7 @@ fn plain_scene_accepts_shadow_disable_without_shadow_resources() {
     host.apply(update).unwrap();
 
     assert_eq!(host.render.readiness.shadow_policy, None);
-    host.render.readiness.publish_front();
+    host.publish_front();
     assert_eq!(
         host.render.readiness.shadow_policy,
         Some(crate::CameraShadowPolicy::Disabled)
@@ -182,7 +182,7 @@ fn cut_and_camera_become_visible_in_the_same_published_generation() {
         host.render.readiness.camera_history.reset_reason(),
         TemporalHistoryReset::None
     );
-    host.render.readiness.publish_front();
+    host.publish_front();
     assert_ne!(host.view().unwrap().unwrap().view_matrix(), before);
     assert_eq!(host.ready_generation(), 1);
     let reset = Cell::new(false);
@@ -211,7 +211,7 @@ fn no_camera_update_keeps_published_shadow_policy_and_camera_generation() {
         Some(policy),
     ))
     .unwrap();
-    host.render.readiness.publish_front();
+    host.publish_front();
     let generation = host.render.readiness.published;
 
     assert_eq!(host.view().unwrap().unwrap().view_matrix(), before);
@@ -267,7 +267,7 @@ fn queued_shadow_requests_preserve_omission_and_cut_until_submission() {
         .into_iter()
         .enumerate()
     {
-        host.render.readiness.publish_front();
+        host.publish_front();
         assert_eq!(host.render.readiness.published, index as u64 + 1);
         assert_eq!(host.render.readiness.camera.0, poses[index]);
         assert_eq!(host.render.readiness.shadow_policy, Some(policy));
@@ -295,7 +295,7 @@ fn existing_camera_updates_default_to_continuous() {
     };
     assert_eq!(CameraContinuity::default(), CameraContinuity::Continuous);
     host.apply(update).unwrap();
-    host.render.readiness.publish_front();
+    host.publish_front();
     let calls = Cell::new(0);
     assert_eq!(
         host.render
@@ -318,7 +318,7 @@ fn cuts_wait_for_publication_and_collapse_before_submission() {
     assert_eq!(history.prepare(|| calls.set(1)), TemporalHistoryReset::None);
     assert_eq!(calls.get(), 0);
     while host.progress().queued != 0 {
-        host.render.readiness.publish_front();
+        host.publish_front();
     }
     assert_eq!(
         host.render
@@ -344,7 +344,7 @@ fn cuts_wait_for_publication_and_collapse_before_submission() {
 fn abandoned_preparation_keeps_cut_until_submission() {
     let mut host = host();
     host.apply(update(CameraContinuity::Cut)).unwrap();
-    host.render.readiness.publish_front();
+    host.publish_front();
     let calls = Cell::new(0);
     for _ in 0..2 {
         assert_eq!(

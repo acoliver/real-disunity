@@ -114,7 +114,9 @@ fn retained_cut_resets_warm_history_and_jitter_before_first_submission() {
         .encode_frame(&view, None, &output, None, ViewMisses::default())
         .unwrap();
     renderer.execution.submit_prepared(ready, prepared).unwrap();
+    host.stage_render();
     renderer.submitted_camera_history(&mut host.render);
+    host.apply_render_effects();
     renderer.streaming.captures.advance_frame();
     assert!(renderer.presentation.scheduler.has_temporal_history());
     assert_eq!(renderer.presentation.scheduler.projection_jitter_index(), 1);

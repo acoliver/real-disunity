@@ -39,10 +39,12 @@ fn capture_with_invalidated_page() -> (RetainedHost, Renderer, u64, SceneView) {
         .unwrap();
     // A queued recipe can only start with its dependencies ready. Invalidate the sole
     // terrain page after startup so the active recipe sees a real residency miss.
+    host.stage_render();
     assert_eq!(
         renderer.start_queued_recipe(&mut host.render).unwrap(),
         Some(true)
     );
+    host.apply_render_effects();
     let view = invalidate_only_page(&host, &mut renderer);
 
     (host, renderer, id, view)

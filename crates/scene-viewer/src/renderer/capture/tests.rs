@@ -14,7 +14,9 @@ fn capture_readback_uses_submission_statistics_after_later_frames() {
     let later = h.frame();
     assert_ne!(h.resident.scene_mut().statistics(), source);
     later.wait(h.context.device()).unwrap();
+    h.host.stage_render();
     h.streaming.captures.collect(&mut h.host.render).unwrap();
+    h.host.apply_render_effects();
     let Some(RetainedEvent::Capture {
         id: actual,
         outcome: RetainedCaptureOutcome::Completed {
@@ -282,6 +284,7 @@ impl Harness {
         }
     }
     fn publish(&mut self) {
+        self.host.stage_render();
         self.streaming
             .publish(
                 &self.context,
@@ -291,6 +294,7 @@ impl Harness {
                 None,
             )
             .unwrap();
+        self.host.apply_render_effects();
     }
     fn frame(&mut self) -> CompletionTicket {
         self.publish();
@@ -346,10 +350,12 @@ impl Harness {
             scene: self.resident.scene_mut().statistics(),
             temporal_history_reset: crate::TemporalHistoryReset::None,
         };
+        self.host.stage_render();
         self.streaming
             .captures
             .submitted(&mut self.host.render, capture, ticket.clone(), &completion)
             .unwrap();
+        self.host.apply_render_effects();
         ticket
     }
     fn prepare_capture(&mut self) -> Option<(u64, super::Products)> {
@@ -366,10 +372,12 @@ impl Harness {
     }
     fn poll(&mut self) {
         self.context.device().poll(wgpu::PollType::Poll).unwrap();
+        self.host.stage_render();
         self.streaming
             .captures
             .collect(&mut self.host.render)
             .unwrap();
+        self.host.apply_render_effects();
     }
     fn result(&mut self) -> (u64, u64, u64, RgbaImage) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -490,7 +498,9 @@ fn production_collection_retains_replaced_resident_and_submitted_capture() {
     let serial = h.context.submission().submitted_serial();
     assert!(!ticket.is_complete());
     assert!(h.context.submission().completed_serial() < serial);
+    h.host.stage_render();
     h.streaming.captures.collect(&mut h.host.render).unwrap();
+    h.host.apply_render_effects();
     assert_eq!(h.streaming.captures.pending.len(), 1);
     h.publish();
     assert_eq!(h.host.ready_generation(), 1);

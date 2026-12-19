@@ -140,7 +140,7 @@ fn terrain_preparations_keep_each_atomic_generation_and_obey_pressure() {
             )),
             None => assert!(prepared.scene().terrain().is_none()),
         }
-        host.render.readiness.publish_front();
+        host.publish_front();
         assert_eq!(host.ready_generation(), index as u64 + 1);
     }
 }

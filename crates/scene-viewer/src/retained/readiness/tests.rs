@@ -62,10 +62,10 @@ fn generation_order_is_acceptance_order_even_when_later_preparation_finishes_fir
     assert_eq!(host.ready_generation(), 0);
     assert_eq!(host.preparations_in_flight(), 2);
     // Publishing is the renderer's; main's mirror keeps step through the effect it reports.
-    host.render.publish_front();
+    host.publish_front();
     host.apply_render_effects();
     assert_eq!(host.ready_generation(), 1);
-    host.render.publish_front();
+    host.publish_front();
     host.apply_render_effects();
     assert_eq!(host.ready_generation(), 2);
     assert_eq!(host.preparations_in_flight(), 0);

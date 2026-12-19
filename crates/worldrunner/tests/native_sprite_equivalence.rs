@@ -196,14 +196,14 @@ fn textures() -> SpriteTextures {
     SpriteTextures {
         textures: std::collections::BTreeMap::from([(
             7,
-            SceneTexture::Texels {
+            std::sync::Arc::new(SceneTexture::Texels {
                 format: TexelFormat::Rgba8Unorm,
                 color_space: TextureColorSpace::Srgb,
                 width: 8,
                 height: 8,
                 mips: 1,
                 bytes: vec![255; 8 * 8 * 4].into_boxed_slice(),
-            },
+            }),
         )]),
     }
 }

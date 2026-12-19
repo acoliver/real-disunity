@@ -19,7 +19,7 @@ use worldrunner_render_plan::world_procedural::WorldProceduralFrame;
 use worldrunner_render_plan::{RenderScene, SceneCamera};
 use worldrunner_render_program::offscreen::PendingOffscreen;
 use worldrunner_render_scene::CameraPose;
-use worldrunner_render_scene::{SceneView, Viewport};
+use worldrunner_render_scene::SceneView;
 
 /// First-drawable outcomes the renderer produced, in order, until main delivers them as
 /// [`RetainedEvent::FirstPresentedDrawable`]. Holding the outcomes rather than the events keeps
@@ -59,6 +59,33 @@ pub(crate) struct StagedInputs {
     pub(crate) keep_drawing_while_occluded: bool,
     /// Whether main has a scene, which a view needs.
     pub(crate) has_scene: bool,
+}
+
+/// Inputs main changed since the last staged frame. `Some` replaces the renderer's value when
+/// the frame is staged; `None` leaves it as it was.
+#[derive(Default)]
+pub(crate) struct ChangedInputs {
+    pub(crate) game_screen: Option<Option<crate::GameScreen>>,
+    pub(crate) world_procedural: Option<Option<Arc<WorldProceduralFrame>>>,
+    pub(crate) ui_layers: Option<Option<wgpu::Texture>>,
+    pub(crate) ui_targets: Option<Vec<worldrunner_render_scene::simulation::UiTarget>>,
+}
+
+impl ChangedInputs {
+    fn apply(self, render: &mut RenderHost) {
+        if let Some(screen) = self.game_screen {
+            render.game_screen = screen;
+        }
+        if let Some(frame) = self.world_procedural {
+            render.world_procedural = frame;
+        }
+        if let Some(layers) = self.ui_layers {
+            render.ui_layers = layers;
+        }
+        if let Some(targets) = self.ui_targets {
+            render.ui_targets = targets;
+        }
+    }
 }
 
 impl StagedInputs {
@@ -197,21 +224,7 @@ impl RenderHost {
         has_extent: bool,
         size: [u32; 2],
     ) -> Result<Option<SceneView>, ViewerError> {
-        if !has_extent {
-            return Ok(None);
-        }
-        if let Some(view) = self.readiness.world_view {
-            return Ok(Some(view));
-        }
-        Ok(Some(SceneView::with_convention(
-            self.readiness.camera.0,
-            self.readiness.camera.1,
-            Viewport {
-                width: size[0],
-                height: size[1],
-            },
-            self.readiness.camera.2,
-        )?))
+        Publication::of(&self.readiness).view(has_extent, size)
     }
 
     pub(crate) fn publication_blocked(&self) -> bool {
@@ -296,6 +309,7 @@ impl RenderHost {
         self.readiness.camera_history.publish(CameraContinuity::Cut);
         self.readiness.rebase_ui();
         self.scene_replacement_event(self.readiness.published, SceneReplacementOutcome::Published);
+        self.report_progress();
         self.push_effect(MainEffect::InstallReplacement { replacement, scene });
     }
 
@@ -373,6 +387,7 @@ impl super::RetainedHost {
             .readiness
             .queue
             .extend(self.staged_preparations.drain(..));
+        std::mem::take(&mut self.changed_inputs).apply(&mut self.render);
         // The renderer sees the generations main had accepted when it staged the frame.
         self.render.readiness.accepted = self.accepted_generation;
         self.render.gpu_timing_requested = self.options.gpu_timing;

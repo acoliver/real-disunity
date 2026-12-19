@@ -394,6 +394,8 @@ pub struct RetainedHost {
     pub(crate) queued: std::collections::VecDeque<readiness::Queued>,
     /// Preparations main accepted since the last staged frame, handed to the renderer in order.
     pub(crate) staged_preparations: std::collections::VecDeque<readiness::Preparation>,
+    /// Inputs main changed since the last staged frame, handed to the renderer with it.
+    pub(crate) changed_inputs: render_host::ChangedInputs,
     /// Main's mirror of the renderer's publication progress, updated through the effect outbox.
     pub(crate) published: readiness::Publication,
     /// The generation whose settings the renderer refused, delivered through the effect outbox.
@@ -423,8 +425,8 @@ impl RetainedHost {
     /// Publish a fresh list after each simulation update; an empty list clears previous draws.
     /// The latest list survives a skipped presentation and is cleared on scene replacement.
     pub fn set_world_procedural_frame(&mut self, frame: WorldProceduralFrame) {
-        self.render.world_procedural =
-            (!frame.draws().is_empty()).then(|| std::sync::Arc::new(frame));
+        self.changed_inputs.world_procedural =
+            Some((!frame.draws().is_empty()).then(|| std::sync::Arc::new(frame)));
     }
 
     /// Effective startup options, including any selected-adapter frame decision.
@@ -822,7 +824,7 @@ impl RetainedHost {
     }
 
     pub fn view(&self) -> Result<Option<SceneView>, ViewerError> {
-        self.render.view_with(self.has_view_extent(), self.size)
+        self.published.view(self.has_view_extent(), self.size)
     }
 
     /// Hands the player's offscreen work for the next frame the viewer renders. That frame admits
@@ -852,7 +854,7 @@ impl RetainedHost {
     /// frame attachments the stock scene writes, such as depth and normals, is refused with
     /// [`crate::ViewerError::UnsupportedScene`] while the screen can replace that scene.
     pub fn show_game_screen(&mut self, screen: Option<crate::GameScreen>) {
-        self.render.game_screen = screen;
+        self.changed_inputs.game_screen = Some(screen);
     }
 
     /// Offers the texture that holds the runs of UI draws the player drew with a game's shader,
@@ -873,7 +875,7 @@ impl RetainedHost {
                 "UI layers that are not a single-sample sampled Rgba8UnormSrgb texture",
             )?;
         }
-        self.render.ui_layers = layers;
+        self.changed_inputs.ui_layers = Some(layers);
         Ok(())
     }
 
@@ -887,7 +889,7 @@ impl RetainedHost {
         &mut self,
         targets: Vec<worldrunner_render_scene::simulation::UiTarget>,
     ) {
-        self.render.ui_targets = targets;
+        self.changed_inputs.ui_targets = Some(targets);
     }
 
     /// Runs once on the main thread, on the event loop `start` made and on the device it made, if

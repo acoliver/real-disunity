@@ -43,6 +43,10 @@ pub(crate) struct Publication {
     pub metadata: SceneReadiness,
     pub page_wait: bool,
     pub geometry_wait: bool,
+    /// The published camera, which the view uses when no world frame names one.
+    pub camera: (CameraPose, SceneCamera, worldrunner_camera::ViewConvention),
+    /// The view of the latest published world frame.
+    pub world_view: Option<worldrunner_render_scene::SceneView>,
 }
 
 impl Publication {
@@ -53,7 +57,33 @@ impl Publication {
             metadata: readiness.metadata,
             page_wait: readiness.page_wait,
             geometry_wait: readiness.geometry_wait,
+            camera: readiness.camera,
+            world_view: readiness.world_view,
         }
+    }
+
+    /// The view drawn at `size`, or none without an extent to draw at.
+    pub(crate) fn view(
+        &self,
+        has_extent: bool,
+        size: [u32; 2],
+    ) -> Result<Option<worldrunner_render_scene::SceneView>, ViewerError> {
+        if !has_extent {
+            return Ok(None);
+        }
+        if let Some(view) = self.world_view {
+            return Ok(Some(view));
+        }
+        let (pose, lens, convention) = self.camera;
+        Ok(Some(worldrunner_render_scene::SceneView::with_convention(
+            pose,
+            lens,
+            worldrunner_render_scene::Viewport {
+                width: size[0],
+                height: size[1],
+            },
+            convention,
+        )?))
     }
 }
 

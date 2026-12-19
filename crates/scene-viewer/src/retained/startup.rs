@@ -50,6 +50,7 @@ impl RetainedHost {
             accepted_generation: initial_readiness(scene.as_ref(), &options).accepted,
             queued: std::collections::VecDeque::new(),
             staged_preparations: std::collections::VecDeque::new(),
+            changed_inputs: super::render_host::ChangedInputs::default(),
             published: readiness::Publication::of(&initial_readiness(scene.as_ref(), &options)),
             refused_settings: None,
             clipboard: super::clipboard::HostClipboard::default(),

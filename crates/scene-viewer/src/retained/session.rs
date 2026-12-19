@@ -95,7 +95,7 @@ impl<'a> Session<'a> {
             && progress.ready == 0
             && progress.published == 0
             && progress.queued == 0
-            && host.render.readiness.world_view.is_none()
+            && host.published.world_view.is_none()
             && !progress.page_wait
             && !progress.geometry_wait
             && host.render.captures.startup_untouched()

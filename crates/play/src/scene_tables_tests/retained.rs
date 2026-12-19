@@ -60,7 +60,9 @@ fn a_material_edit_prepares_only_that_object_and_matches_a_fresh_scene() {
         object(2, 100, at(2.0, 0.0, 0.0)),
     ];
     let mut revised = initial.clone();
-    revised[0].slots[0].texture = 20;
+    let mut slots = revised[0].slots.to_vec();
+    slots[0].texture = 20;
+    revised[0].slots = slots.into();
     let mut content = content(&[100]);
     content.textures.insert(20, texture(64));
     let mut retained = SceneTables::new().unwrap();
@@ -184,7 +186,9 @@ fn moving_an_object_while_clearing_its_mesh_removes_the_old_draw() {
 #[test]
 fn a_released_table_removes_what_it_sent_and_sends_it_again_from_the_start() {
     let mut objects = [object(1, 100, at(0.0, 0.0, 0.0))];
-    objects[0].slots[0].texture = 20;
+    let mut slots = objects[0].slots.to_vec();
+    slots[0].texture = 20;
+    objects[0].slots = slots.into();
     let mut content = content(&[100]);
     content.textures.insert(20, texture(64));
     let mut tables = SceneTables::new().unwrap();

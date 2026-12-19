@@ -163,7 +163,7 @@ Ordered graphics building, submission, and CPU result application count toward `
 `driver_step` counts retained driver setup, diagnostics, and capture bookkeeping toward `scene`.
 `other` is the time outside the named spans, including the unmeasured part of `gap`.
 `mesh_rows_reused=true` means Play kept the mesh rows of the last accepted presentation.
-Play still checks resource generations and revisits the scene tables for changed resources or unresolved objects.
+Play still checks resource generations and revisits the scene tables for changed resources or unresolved objects. The scene tables keep an entry for each listed object and update in time proportional to the objects that changed: they compare an unchanged frame with the last one by walking both lists together, and they place again only objects whose view changed, new objects, objects using a changed texture or a mesh whose content appeared or went, and objects the viewer does not show yet. Removed objects are dropped from the same entries, with no per-frame set of all ids.
 The parts of the scene step, `presentation_export`, `scene_fetch`, `ui_prepare`, `scene_tables`, `ui_update` and `lights_camera`, nest inside `play_scene` and report their exclusive wall time in the scene phase. `play_scene` keeps only the time outside them and outside `snapshot` and `adapt`.
 
 For the UI work inside `extract_ui_refresh`, `[upd]` reports `ui_leaf_patches` in objects and `ui_whole_refreshes` in partitions. `ui_fallbacks` counts the subset of whole refreshes that followed a failed patch. See the [prepare profile](../disunity-ffi/abi/prepare-profile.md) for the counting rules.

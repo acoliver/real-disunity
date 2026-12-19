@@ -32,7 +32,7 @@ fn textured(id: u64, texture: u64) -> MeshObjectView {
 
 fn without_slot(id: u64) -> MeshObjectView {
     let mut view = object(id, 100, at(0., 0., 0.));
-    view.slots.clear();
+    view.slots = std::sync::Arc::from([]);
     view
 }
 

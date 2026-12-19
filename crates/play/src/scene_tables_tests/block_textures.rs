@@ -64,7 +64,9 @@ fn resident_texture_bytes(mut textures: PlayerTextures) -> u64 {
     let scene = SceneTables::initial_scene(None).unwrap();
     let mut viewer = RetainedHost::new(scene, viewer_options(&window())).unwrap();
     let mut view = object(1, 100, at(0., 0., 0.));
-    view.slots[0].texture = FIRST_PLAYER_TEXTURE;
+    let mut slots = view.slots.to_vec();
+    slots[0].texture = FIRST_PLAYER_TEXTURE;
+    view.slots = slots.into();
     let mut tables = SceneTables::new().unwrap();
     for edit in update(&mut tables, &[view], &content).into_updates() {
         viewer.apply(edit).unwrap();

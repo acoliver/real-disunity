@@ -50,7 +50,7 @@ fn retained_configuration_replacement_preserves_captured_generations() {
     assert_eq!(steady.scene.textures.resident_bytes, 4);
     assert_eq!(steady.scene.textures.uploaded_bytes, 0);
     run.with_renderer(|renderer| renderer.drain()).unwrap();
-    run.poll().unwrap();
+    run.poll_settled().unwrap();
     for capture in &captures {
         assert_completed_capture(&events.borrow(), capture);
     }

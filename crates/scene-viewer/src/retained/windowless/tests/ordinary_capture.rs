@@ -183,7 +183,7 @@ fn await_capture(
     let mut watchdog = CaptureWatchdog::new(run, format!("delayed capture {id}"));
     loop {
         run.with_renderer(|renderer| renderer.drain()).unwrap();
-        run.poll().unwrap();
+        run.poll_settled().unwrap();
         let result = delivered(events, id);
         watchdog.check(run, result.is_some());
         if let Some(result) = result {

@@ -316,6 +316,14 @@ impl WindowlessRetained<'_> {
         Ok(self.session.frame != before)
     }
 
+    /// Like [`Self::poll`], then waits for the collection it queued and delivers what completed.
+    #[cfg(test)]
+    pub(crate) fn poll_settled(&mut self) -> Result<bool, ViewerError> {
+        self.poll()?;
+        self.settle()?;
+        self.poll()
+    }
+
     /// Waits for the frames sent so far and finishes them on main.
     #[cfg(test)]
     pub(crate) fn settle(&mut self) -> Result<(), ViewerError> {

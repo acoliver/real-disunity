@@ -53,7 +53,7 @@ fn retained_reduced_texture_survives_capture_reconfiguration() {
     assert_tier_generation(&steady, 2, mesh_residency.unwrap());
     assert_generation(&steady, 2);
     run.with_renderer(|renderer| renderer.drain()).unwrap();
-    run.poll().unwrap();
+    run.poll_settled().unwrap();
     for capture in &captures {
         assert_completed_capture(&events.borrow(), capture);
     }
@@ -71,7 +71,7 @@ fn warm_every_frame_slot(run: &mut WindowlessRetained<'_>) {
     for _ in 0..2 * MOST_FRAME_SLOTS {
         assert!(run.frame_settled().unwrap());
         run.with_renderer(|renderer| renderer.drain()).unwrap();
-        run.poll().unwrap();
+        run.poll_settled().unwrap();
     }
 }
 

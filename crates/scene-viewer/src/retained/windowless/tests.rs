@@ -397,7 +397,7 @@ fn native_recipe_reports_only_the_sample_that_supplied_the_image() {
     assert!(run.frame_settled().unwrap());
     assert_eq!(run.submitted_recipe_sample(), None);
     run.with_renderer(|renderer| renderer.drain()).unwrap();
-    run.poll().unwrap();
+    run.poll_settled().unwrap();
     let recipe = crate::RetainedCaptureRecipe::new(
         1,
         1,
@@ -469,7 +469,7 @@ fn temporal_subframes_never_emit_presented_and_shutdown_cancels_accumulation() {
     assert!(!run.frame_settled().unwrap());
     assert_eq!(run.submitted_recipe_sample(), Some(0));
     run.with_renderer(|renderer| renderer.drain()).unwrap();
-    run.poll().unwrap();
+    run.poll_settled().unwrap();
     assert!(!run.frame_settled().unwrap());
     assert_eq!(run.submitted_recipe_sample(), Some(1));
     assert!(

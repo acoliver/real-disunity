@@ -212,7 +212,7 @@ fn windowless_accumulated_capture_publishes_picking_without_presented_event() {
     loop {
         assert!(!run.frame_settled().unwrap());
         run.with_renderer(|renderer| renderer.drain()).unwrap();
-        run.poll().unwrap();
+        run.poll_settled().unwrap();
         if events.borrow().iter().any(
             |event| matches!(event, RetainedEvent::Capture { id: actual, .. } if *actual == id),
         ) {

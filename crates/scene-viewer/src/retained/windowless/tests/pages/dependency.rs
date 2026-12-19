@@ -84,7 +84,7 @@ fn finish(
         let first_ready = pages_ready(run).then_some(run.session.frame);
         run.frame_settled().unwrap();
         run.with_renderer(|renderer| renderer.drain()).unwrap();
-        run.poll().unwrap();
+        run.poll_settled().unwrap();
         let result = completed(events, id);
         watchdog.check(run, result.is_some());
         if let Some(result) = result {
@@ -118,7 +118,7 @@ fn camera_jump_page_capture_waits_and_matches_first_resident_and_warm_frames() {
         let mut run = host.windowless(&mut driver, None).unwrap();
         run.frame_settled().unwrap();
         run.with_renderer(|renderer| renderer.drain()).unwrap();
-        run.poll().unwrap();
+        run.poll_settled().unwrap();
         let before_jump = run.session.frame;
         jump(&mut run, generation_dependency);
         let id = if generation_dependency {
@@ -128,7 +128,7 @@ fn camera_jump_page_capture_waits_and_matches_first_resident_and_warm_frames() {
         };
         assert!(run.frame_settled().unwrap());
         run.with_renderer(|renderer| renderer.drain()).unwrap();
-        run.poll().unwrap();
+        run.poll_settled().unwrap();
         assert!(completed(&events, id).is_none());
         assert_eq!(run.host_mut().lent().captures.waiting.len(), 1);
         assert_eq!(
@@ -233,7 +233,7 @@ fn recipes_share_page_dependency_admission_and_accumulation_waits_for_residency(
         loop {
             run.frame_settled().unwrap();
             run.with_renderer(|renderer| renderer.drain()).unwrap();
-            run.poll().unwrap();
+            run.poll_settled().unwrap();
             let delivered = events.borrow().iter().any(|event| matches!(event,
                 RetainedEvent::Capture { id: actual, outcome: RetainedCaptureOutcome::RecipeCompleted { products, .. }, .. }
                     if *actual == id && products.srgb8.as_ref().unwrap().viewport.width == 64));
@@ -319,7 +319,7 @@ fn streamed_accumulation_combines_geometry_and_page_dependencies() {
         }
         run.frame_settled().unwrap();
         run.with_renderer(|renderer| renderer.drain()).unwrap();
-        run.poll().unwrap();
+        run.poll_settled().unwrap();
     }
     run.shutdown().unwrap();
 }
@@ -340,7 +340,7 @@ fn observations_freeze_selected_page_readiness_at_capture_submission() {
         assert!(Instant::now() < deadline);
     }
     run.with_renderer(|renderer| renderer.drain()).unwrap();
-    run.poll().unwrap();
+    run.poll_settled().unwrap();
     let settled = run.host().statistics().unwrap().scene.terrain_pages;
     assert!(settled.requested > 0);
     assert_eq!(settled.resident, settled.requested);

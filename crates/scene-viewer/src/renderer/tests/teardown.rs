@@ -10,14 +10,8 @@ pub(super) fn assert_pending_submission_cleanup(mut renderer: Renderer) {
         )
         .unwrap()
         .expect("native surface must admit a frame");
-    let frame = renderer
-        .execution
-        .acquire_drawable(&renderer.context)
-        .unwrap();
-    assert!(
-        frame.surface.is_some(),
-        "native surface must supply a frame"
-    );
+    let frame = admitted.output;
+    assert!(frame.presents, "a native surface frame presents");
     let ready = super::super::execution::ReadyFrame {
         admission: admitted.admission,
         frame,

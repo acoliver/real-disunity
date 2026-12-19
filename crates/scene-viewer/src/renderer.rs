@@ -38,6 +38,9 @@ mod resource_edit;
 mod retained;
 mod shared;
 pub(crate) use shared::Shared;
+mod drawable_blit;
+#[cfg(test)]
+mod drawable_blit_tests;
 mod light_diagnostics;
 mod surface_lifecycle;
 mod target;
@@ -308,8 +311,7 @@ impl Renderer {
         let _ = &dispatch;
         self.prepare_admitted_scene(view, admission.slot(), host.as_deref())?;
         let (shape, frame) = output.into_parts();
-        let output = frame.as_ref().map(execution::OutputFrame::view);
-        let mut drawable = None;
+        let output = frame.view();
         // The offer comes first: capture preparation refuses what a screen frame cannot supply,
         // and it does so before the frame takes the host's queued operations.
         if let Some(host) = host.as_deref() {
@@ -329,15 +331,10 @@ impl Renderer {
         #[cfg(all(test, feature = "test-support", target_os = "linux"))]
         let pre_take = match dispatch {
             HostDispatch::Guarded(guarded) => {
-                let (Some(frame), Some(output)) = (frame.as_ref(), output.as_ref()) else {
-                    return Err(ViewerError::Driver(
-                        "paired delivery draws into an offscreen output".into(),
-                    ));
-                };
-                self.validate_paired_output_geometry(view, frame, output, guarded)?;
+                self.validate_paired_output_geometry(view, &frame, &output, guarded)?;
                 Some(self.pre_take(
-                    frame,
-                    output,
+                    &frame,
+                    &output,
                     host.as_deref(),
                     retained_capture.as_ref(),
                     guarded,
@@ -354,7 +351,7 @@ impl Renderer {
         let mut evidence = None;
         let drawable_generation = host
             .as_deref_mut()
-            .and_then(|host| self.prepare_first_drawable(host, frame.is_some(), shape));
+            .and_then(|host| self.prepare_first_drawable(host, !frame.presents, shape));
         let (offscreen, settlement) = host
             .as_deref_mut()
             .map_or((None, None), |host| host.offscreen.take());
@@ -365,7 +362,10 @@ impl Renderer {
         );
         let prepared = self.encode_prepared(
             view,
-            target::FrameTarget::new(output.as_ref(), &mut drawable),
+            target::FrameTarget {
+                view: &output,
+                presents: frame.presents,
+            },
             game_screen::ScreenWork {
                 operations: offscreen,
                 misses,
@@ -381,16 +381,16 @@ impl Renderer {
         {
             host.light_diagnostics.consume();
         }
-        let native_drawable = frame.as_ref().is_some_and(|frame| frame.surface.is_some())
-            || drawable
-                .as_ref()
-                .is_some_and(|frame| frame.surface.is_some());
         let windowed = self.window.is_some();
         let submit_span = crate::cpu_profile::CpuProfile::span("viewer_submit");
         let submitted = prepared.and_then(|prepared| {
             self.execution
-                .submit_frame(windowed, admission, frame.or(drawable), prepared)
+                .submit_frame(windowed, admission, frame, prepared, &self.context)
         });
+        let native_drawable = windowed
+            && submitted
+                .as_ref()
+                .is_ok_and(|(_, output)| matches!(output, FrameOutput::Presented));
         drop(submit_span);
         let frame_output = submitted
             .as_ref()
@@ -436,7 +436,7 @@ impl Renderer {
             expected_format: crate::presentation::COLOR,
             exact_offscreen_backing: self.execution.owns_offscreen_texture(backing),
             original_view_backing: output.texture() == backing,
-            no_surface_frame: frame.surface.is_none(),
+            no_surface_frame: !frame.presents,
         })
         .map_err(|reason| {
             ViewerError::Driver(format!("paired output geometry refusal: {reason:?}"))
@@ -483,7 +483,10 @@ impl Renderer {
     ) -> Result<worldrunner_render_gpu::submission::PreparedFrame, ViewerError> {
         self.encode_frame_preparation(
             view,
-            target::FrameTarget::View(output),
+            target::FrameTarget {
+                view: output,
+                presents: false,
+            },
             retained,
             game_screen::ScreenWork {
                 operations: offscreen,
@@ -600,7 +603,8 @@ pub(crate) fn surface_policy(
     let policy = SurfacePolicy {
         format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-            | (capabilities.usages & wgpu::TextureUsages::COPY_SRC),
+            | (capabilities.usages
+                & (wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST)),
         size,
         present_mode: startup.present_mode,
         desired_maximum_frame_latency: startup.desired_maximum_frame_latency,

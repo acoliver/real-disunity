@@ -10,12 +10,21 @@ impl SurfaceExecution {
         context: &GpuContext,
         acknowledge: impl FnOnce(worldrunner_render_gpu::submission::Completion) + Send + 'static,
     ) -> worldrunner_render_gpu::flight::CompletionTicket {
+        assert!(ready.frame.presents, "a presenting frame");
+        let mut surface = NativeSurface {
+            execution: self,
+            context,
+            output: SurfaceOutput::Drawable,
+        };
+        let AcquiredFrame::Frame(drawable) = surface.acquire_drawable().unwrap() else {
+            panic!("native surface must supply a drawable");
+        };
         self.window().pre_present_notify();
         let ticket = self.flight.submit_with_completion(
             ready.admission,
             context.submission(),
             [commands],
-            Some(ready.frame.surface.expect("surface frame")),
+            Some(drawable),
             acknowledge,
         );
         self.presenting = Some(ticket.submitted().clone());

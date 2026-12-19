@@ -21,36 +21,26 @@ pub(super) struct ReadyFrame {
     pub frame: OutputFrame,
 }
 
+/// The texture a frame draws its output into. A windowed frame draws into its slot of the
+/// surface's output ring; the drawable is acquired only at submit, which copies the ring
+/// texture into it, so encoding never touches the surface.
 pub(super) struct OutputFrame {
     pub texture: wgpu::Texture,
-    pub surface: Option<wgpu::SurfaceTexture>,
+    /// Whether submit should present this output in the surface's next drawable.
+    pub presents: bool,
 }
 
 /// An admitted frame and what it will draw its output into.
 pub(super) struct AdmittedFrame {
     pub admission: Admission,
-    pub output: Output,
+    pub output: OutputFrame,
 }
 
-pub(super) enum Output {
-    /// A texture that exists at admission: the offscreen output.
-    Now(OutputFrame),
-    /// The surface's next drawable. wgpu allows one acquired drawable per surface and the
-    /// submission lane presents the previous frame's, so it is acquired by
-    /// [`SurfaceExecution::acquire_drawable`] only once everything that does not draw into it is
-    /// recorded.
-    NextDrawable(OutputShape),
-}
-impl Output {
-    /// The output's shape, and its texture when it exists now.
-    pub(super) fn into_parts(self) -> (OutputShape, Option<OutputFrame>) {
-        match self {
-            Self::Now(frame) => (OutputShape::of(&frame.texture), Some(frame)),
-            Self::NextDrawable(shape) => (shape, None),
-        }
-    }
-}
 impl OutputFrame {
+    /// The output's shape and the output.
+    pub(super) fn into_parts(self) -> (OutputShape, Self) {
+        (OutputShape::of(&self.texture), self)
+    }
     pub(super) fn view(&self) -> wgpu::TextureView {
         self.texture
             .create_view(&wgpu::TextureViewDescriptor::default())
@@ -88,6 +78,10 @@ pub(super) struct SurfaceExecution {
     presenting: Option<Submitted>,
     recreated: bool,
     offscreen: Option<wgpu::Texture>,
+    /// Each admission slot's output texture for frames that present.
+    ring: Vec<Option<wgpu::Texture>>,
+    /// The copy into a drawable that cannot be a copy destination.
+    blit: Option<super::drawable_blit::DrawableBlit>,
     #[cfg(all(test, target_os = "linux"))]
     pub(super) acquisitions: std::collections::VecDeque<wgpu::CurrentSurfaceTexture>,
     _event_thread: PhantomData<Rc<()>>,
@@ -109,6 +103,8 @@ impl SurfaceExecution {
             presenting: None,
             recreated: false,
             offscreen: None,
+            ring: Vec::new(),
+            blit: None,
             flight: FrameAdmission::new(capacity)
                 .map_err(|error| ViewerError::Gpu(error.to_string()))?,
             #[cfg(all(test, target_os = "linux"))]
@@ -139,14 +135,22 @@ impl SurfaceExecution {
         self.window.as_ref().expect("attached surface window")
     }
 
-    /// Pushes the frame to the submission lane, which presents the drawable right after the
-    /// frame's submit; acquire and the window notification stay on this thread.
+    /// Pushes the frame to the submission lane. A presenting frame acquires the surface's next
+    /// drawable here and copies its output into it in the frame's own submission; the lane
+    /// presents it right after. A surface with no drawable to give (occluded, outdated, lost,
+    /// timed out or resized since admission) leaves the frame drawn offscreen. Returns whether
+    /// the frame presents.
     pub fn submit_prepared(
         &mut self,
         ready: ReadyFrame,
-        prepared: worldrunner_render_gpu::submission::PreparedFrame,
-    ) -> Result<worldrunner_render_gpu::flight::CompletionTicket, ViewerError> {
-        let present = ready.frame.surface;
+        mut prepared: worldrunner_render_gpu::submission::PreparedFrame,
+        context: &GpuContext,
+    ) -> Result<(worldrunner_render_gpu::flight::CompletionTicket, bool), ViewerError> {
+        let present = if ready.frame.presents {
+            self.drawable_for(&ready.frame.texture, &mut prepared, context)?
+        } else {
+            None
+        };
         let presents = present.is_some();
         if presents {
             let _span = crate::cpu_profile::CpuProfile::span("present");
@@ -159,7 +163,48 @@ impl SurfaceExecution {
         if presents {
             self.presenting = Some(ticket.submitted().clone());
         }
-        Ok(ticket)
+        Ok((ticket, presents))
+    }
+
+    /// The next drawable with `output` copied into it by commands recorded after the frame, or
+    /// `None` when the surface has none of the output's shape to give.
+    fn drawable_for(
+        &mut self,
+        output: &wgpu::Texture,
+        prepared: &mut worldrunner_render_gpu::submission::PreparedFrame,
+        context: &GpuContext,
+    ) -> Result<Option<wgpu::SurfaceTexture>, ViewerError> {
+        let _span = crate::cpu_profile::CpuProfile::span("surface_acquire");
+        self.wait_presented()?;
+        let mut surface = NativeSurface {
+            execution: self,
+            context,
+            output: SurfaceOutput::Drawable,
+        };
+        let AcquiredFrame::Frame(drawable) = surface.acquire_drawable()? else {
+            return Ok(None);
+        };
+        let target = &drawable.texture;
+        if [target.width(), target.height()] != [output.width(), output.height()]
+            || target.format() != output.format()
+        {
+            return Ok(None);
+        }
+        if target.usage().contains(wgpu::TextureUsages::COPY_DST) {
+            prepared.record_after(|encoder| {
+                encoder.copy_texture_to_texture(
+                    output.as_image_copy(),
+                    target.as_image_copy(),
+                    output.size(),
+                );
+            });
+        } else {
+            let blit = self
+                .blit
+                .get_or_insert_with(|| super::drawable_blit::DrawableBlit::new(context.device()));
+            blit.record(context.device(), prepared, output, target);
+        }
+        Ok(Some(drawable))
     }
 
     /// Waits until the lane has presented the last drawable it was given, the only wait for the
@@ -172,29 +217,6 @@ impl SurfaceExecution {
             .index()
             .map(drop)
             .map_err(|error| ViewerError::Gpu(error.to_string()))
-    }
-
-    /// The surface's next drawable for an admitted frame whose other passes are recorded. A
-    /// surface that has none to give (occluded, outdated, lost or timed out since admission)
-    /// leaves the frame drawn offscreen; recovery applies at the next admission.
-    pub fn acquire_drawable(&mut self, context: &GpuContext) -> Result<OutputFrame, ViewerError> {
-        let _span = crate::cpu_profile::CpuProfile::span("surface_acquire");
-        self.wait_presented()?;
-        let mut surface = NativeSurface {
-            execution: self,
-            context,
-            output: SurfaceOutput::Drawable,
-        };
-        Ok(match surface.acquire_drawable()? {
-            AcquiredFrame::Frame(frame) => {
-                surface.execution.offscreen = None;
-                OutputFrame {
-                    texture: frame.texture.clone(),
-                    surface: Some(frame),
-                }
-            }
-            _ => surface.offscreen_frame(),
-        })
     }
 
     /// Waits until the lane has run every queued job, so none still holds a drawable. A lost
@@ -248,7 +270,7 @@ trait SurfaceOps {
     fn suspended(&self) -> bool;
     fn pending(&self) -> bool;
     fn apply(&mut self) -> Result<(), ViewerError>;
-    fn acquire(&mut self) -> Result<Option<Self::Frame>, ViewerError>;
+    fn acquire(&mut self, slot: usize) -> Result<Option<Self::Frame>, ViewerError>;
 }
 
 /// This synchronous boundary propagates acquisition failures without a response channel.
@@ -270,7 +292,7 @@ fn acquire_frame<S: SurfaceOps>(
         Err(AdmissionError::WouldBlock) => return Ok(None),
         Err(error) => return Err(ViewerError::Gpu(error.to_string())),
     };
-    let Some(frame) = surface.acquire()? else {
+    let Some(frame) = surface.acquire(admission.slot())? else {
         return Ok(None);
     };
     Ok(Some((admission, frame)))
@@ -298,12 +320,33 @@ impl NativeSurface<'_> {
         }
         OutputFrame {
             texture: target.as_ref().expect("offscreen output allocated").clone(),
-            surface: None,
+            presents: false,
+        }
+    }
+
+    /// The output ring's texture for admission `slot`, in the surface's current shape.
+    fn ring_frame(&mut self, slot: usize) -> OutputFrame {
+        let config = self.execution.presenter.configuration();
+        let size = [config.width, config.height];
+        let format = config.format;
+        let ring = &mut self.execution.ring;
+        if ring.len() <= slot {
+            ring.resize_with(slot + 1, || None);
+        }
+        let texture = &mut ring[slot];
+        if texture.as_ref().is_none_or(|texture| {
+            [texture.width(), texture.height()] != size || texture.format() != format
+        }) {
+            *texture = Some(super::target::texture(self.context.device(), size, format));
+        }
+        OutputFrame {
+            texture: texture.as_ref().expect("ring output allocated").clone(),
+            presents: true,
         }
     }
 }
 impl SurfaceOps for NativeSurface<'_> {
-    type Frame = Output;
+    type Frame = OutputFrame;
     fn suspended(&self) -> bool {
         self.execution.presenter.is_suspended()
     }
@@ -334,16 +377,11 @@ impl SurfaceOps for NativeSurface<'_> {
         }
         Ok(())
     }
-    fn acquire(&mut self) -> Result<Option<Self::Frame>, ViewerError> {
-        if self.output == SurfaceOutput::Offscreen {
-            return Ok(Some(Output::Now(self.offscreen_frame())));
-        }
-        let config = self.execution.presenter.configuration();
-        Ok(Some(Output::NextDrawable(OutputShape {
-            size: [config.width, config.height],
-            format: config.format,
-            usage: config.usage,
-        })))
+    fn acquire(&mut self, slot: usize) -> Result<Option<Self::Frame>, ViewerError> {
+        Ok(Some(match self.output {
+            SurfaceOutput::Offscreen => self.offscreen_frame(),
+            SurfaceOutput::Drawable => self.ring_frame(slot),
+        }))
     }
 }
 

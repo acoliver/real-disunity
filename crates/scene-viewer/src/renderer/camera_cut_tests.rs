@@ -78,9 +78,7 @@ fn prepare(renderer: &mut Renderer, host: &mut RetainedHost) -> (SceneView, exec
         .acquire(&renderer.context, super::execution::SurfaceOutput::Drawable)
         .unwrap()
         .unwrap();
-    let execution::Output::Now(frame) = admitted.output else {
-        panic!("a windowless renderer admits frames with their output texture");
-    };
+    let frame = admitted.output;
     let ready = execution::ReadyFrame {
         admission: admitted.admission,
         frame,
@@ -113,7 +111,10 @@ fn retained_cut_resets_warm_history_and_jitter_before_first_submission() {
     let prepared = renderer
         .encode_frame(&view, None, &output, None, ViewMisses::default())
         .unwrap();
-    renderer.execution.submit_prepared(ready, prepared).unwrap();
+    renderer
+        .execution
+        .submit_prepared(ready, prepared, &renderer.context)
+        .unwrap();
     host.stage_render();
     renderer.submitted_camera_history(&mut host.render);
     host.apply_render_effects();

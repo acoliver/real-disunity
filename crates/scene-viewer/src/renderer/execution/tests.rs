@@ -67,7 +67,7 @@ impl SurfaceOps for Surface {
         self.state.configured();
         Ok(())
     }
-    fn acquire(&mut self) -> Result<Option<Self::Frame>, ViewerError> {
+    fn acquire(&mut self, _slot: usize) -> Result<Option<Self::Frame>, ViewerError> {
         assert_eq!(self.owner, std::thread::current().id());
         assert!(!self.panic_acquire, "injected acquisition panic");
         Ok(self

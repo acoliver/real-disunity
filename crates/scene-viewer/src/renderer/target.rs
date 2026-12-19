@@ -1,6 +1,6 @@
 use super::{
     FrameOutput, GpuContext, ViewerError,
-    execution::{AdmittedFrame, Output, OutputFrame, ReadyFrame, SurfaceExecution, SurfaceOutput},
+    execution::{AdmittedFrame, OutputFrame, ReadyFrame, SurfaceExecution, SurfaceOutput},
 };
 use worldrunner_render_gpu::flight::{Admission, AdmissionError, CompletionTicket, FrameAdmission};
 use worldrunner_render_gpu::submission::{PreparedFrame, SubmissionAuthority};
@@ -63,21 +63,11 @@ impl Execution {
                 };
                 Ok(Some(AdmittedFrame {
                     admission,
-                    output: Output::Now(OutputFrame {
+                    output: OutputFrame {
                         texture: texture.clone(),
-                        surface: None,
-                    }),
+                        presents: false,
+                    },
                 }))
-            }
-        }
-    }
-    /// The surface's next drawable for a frame admitted with [`Output::NextDrawable`], which only
-    /// a surface admits.
-    pub fn acquire_drawable(&mut self, context: &GpuContext) -> Result<OutputFrame, ViewerError> {
-        match self {
-            Self::Surface(surface) => surface.acquire_drawable(context),
-            Self::Offscreen { .. } => {
-                unreachable!("an offscreen execution admits frames with their output texture")
             }
         }
     }
@@ -93,16 +83,19 @@ impl Execution {
         }
         Ok(())
     }
+    /// Submits a frame; returns whether it presents.
     pub fn submit_prepared(
         &mut self,
         ready: ReadyFrame,
         prepared: PreparedFrame,
-    ) -> Result<CompletionTicket, ViewerError> {
+        context: &GpuContext,
+    ) -> Result<(CompletionTicket, bool), ViewerError> {
         self.check_owner(&prepared)?;
         match self {
-            Self::Surface(surface) => surface.submit_prepared(ready, prepared),
+            Self::Surface(surface) => surface.submit_prepared(ready, prepared, context),
             Self::Offscreen { flight, .. } => flight
                 .submit_prepared(ready.admission, prepared, None)
+                .map(|ticket| (ticket, false))
                 .map_err(|e| ViewerError::Gpu(e.to_string())),
         }
     }
@@ -129,27 +122,43 @@ impl Execution {
             admission,
             frame: OutputFrame {
                 texture: texture(context.device(), size, format),
-                surface: None,
+                presents: false,
             },
         }))
     }
-    /// Submits an encoded frame with the output it drew into. A windowed frame that has no
-    /// drawable was drawn offscreen.
+    /// Submits an encoded frame with the output it drew into. A windowed frame that got no
+    /// drawable at submit was drawn offscreen.
     pub fn submit_frame(
         &mut self,
         windowed: bool,
         admission: Admission,
-        frame: Option<OutputFrame>,
+        frame: OutputFrame,
         prepared: PreparedFrame,
+        context: &GpuContext,
     ) -> Result<(CompletionTicket, FrameOutput), ViewerError> {
-        let frame = frame.expect("an encoded frame has its output");
-        let output = if windowed && frame.surface.is_none() {
+        let (ticket, presented) =
+            self.submit_prepared(ReadyFrame { admission, frame }, prepared, context)?;
+        let output = if windowed && !presented {
             FrameOutput::Offscreen
         } else {
             FrameOutput::Presented
         };
-        let ticket = self.submit_prepared(ReadyFrame { admission, frame }, prepared)?;
         Ok((ticket, output))
+    }
+    /// Submits an offscreen frame, which never presents.
+    #[cfg(test)]
+    pub fn submit_prepared_now(
+        &mut self,
+        ready: ReadyFrame,
+        prepared: PreparedFrame,
+    ) -> Result<CompletionTicket, ViewerError> {
+        self.check_owner(&prepared)?;
+        match self {
+            Self::Surface(_) => unreachable!("a surface frame submits with its context"),
+            Self::Offscreen { flight, .. } => flight
+                .submit_prepared(ready.admission, prepared, None)
+                .map_err(|e| ViewerError::Gpu(e.to_string())),
+        }
     }
     pub fn submit_capture(
         &self,
@@ -168,41 +177,10 @@ impl Execution {
         }
     }
 }
-/// What a frame draws its output into.
-pub(super) enum FrameTarget<'a> {
-    View(&'a wgpu::TextureView),
-    /// The surface's next drawable, acquired into the slot once every pass that does not draw
-    /// into it is recorded.
-    Drawable(&'a mut Option<OutputFrame>),
-}
-impl<'a> FrameTarget<'a> {
-    pub(super) fn new(
-        view: Option<&'a wgpu::TextureView>,
-        drawable: &'a mut Option<OutputFrame>,
-    ) -> Self {
-        match view {
-            Some(view) => Self::View(view),
-            None => Self::Drawable(drawable),
-        }
-    }
-    /// The view the output passes draw into, acquiring the drawable now if that is the target.
-    pub(super) fn view<'v>(
-        self,
-        execution: &mut Execution,
-        context: &GpuContext,
-        acquired: &'v mut Option<wgpu::TextureView>,
-    ) -> Result<(&'v wgpu::TextureView, bool), ViewerError>
-    where
-        'a: 'v,
-    {
-        Ok(match self {
-            Self::View(view) => (view, false),
-            Self::Drawable(slot) => {
-                let frame = slot.insert(execution.acquire_drawable(context)?);
-                (acquired.insert(frame.view()), frame.surface.is_some())
-            }
-        })
-    }
+/// What a frame draws its output into, and whether submit presents it.
+pub(super) struct FrameTarget<'a> {
+    pub(super) view: &'a wgpu::TextureView,
+    pub(super) presents: bool,
 }
 
 pub(super) fn texture(
@@ -233,7 +211,7 @@ mod authority_tests {
                 admission: execution.flight().try_acquire().unwrap(),
                 frame: OutputFrame {
                     texture: output.clone(),
-                    surface: None,
+                    presents: false,
                 },
             };
             let mut owner = None;
@@ -246,7 +224,7 @@ mod authority_tests {
             let result = if recipe {
                 execution.submit_capture(ready, prepared)
             } else {
-                execution.submit_prepared(ready, prepared)
+                execution.submit_prepared_now(ready, prepared)
             };
             let draw = owner.unwrap();
             if lane.same_authority(&foreign) {

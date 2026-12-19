@@ -573,6 +573,16 @@ impl super::RetainedHost {
     /// The renderer's own state, for rare requests main makes between frames (capture requests,
     /// limits, startup and shutdown). With the render thread this waits for the frame in flight
     /// and borrows the state back until the next frame is staged; per-update paths never use it.
+    /// Takes the host back from the render thread for shutdown, dropping queued frames undrawn.
+    pub(crate) fn stop_render(&mut self) {
+        if let Some(remote) = self.remote.as_mut() {
+            match remote.stop(&mut self.render) {
+                Ok(finished) => self.take_all(finished),
+                Err(error) => self.remote_failure = Some(error),
+            }
+        }
+    }
+
     pub(crate) fn lent(&mut self) -> &mut RenderHost {
         if let Some(remote) = self.remote.as_mut() {
             match remote.lend(&mut self.render) {

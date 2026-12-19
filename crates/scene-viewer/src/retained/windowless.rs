@@ -298,8 +298,12 @@ impl WindowlessRetained<'_> {
         self.closed = true;
         crate::activity::release_after(&mut self.activity, || {
             let shutdown = self.session.shutdown();
+            // The renderer drains its GPU work here and stays until the run is dropped, as it did
+            // when the run owned it; dropping the remote ends the thread.
             let drain = match self.session.host.remote.as_mut() {
-                Some(remote) => remote.shutdown().map(drop),
+                Some(remote) => remote
+                    .call(|renderer| renderer.drain())
+                    .and_then(|(_, drained)| drained),
                 None => Ok(()),
             };
             shutdown?;

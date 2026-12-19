@@ -365,6 +365,7 @@ impl Content for Session<'_> {
         }
         self.closed = true;
         self.host.exit = true;
+        self.host.stop_render();
         self.host.offscreen_offer.close();
         self.host.lent().offscreen.close();
         self.host.timers.shutdown();

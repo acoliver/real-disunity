@@ -12,6 +12,8 @@ use crate::renderer::{FrameOutput, Renderer, WindowlessStart};
 use crate::retained::render_host::{RenderHost, RenderReturns, StagePacket};
 use crate::retained::session::FrameFacts;
 use std::any::Any;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// What the thread owns.
 pub(crate) struct RenderState {
@@ -49,6 +51,8 @@ pub(crate) struct Remote {
     lent: bool,
     /// Frames and collections sent that have not come back.
     outstanding: usize,
+    /// Set at shutdown: frames still queued are dropped undrawn, which cancels their packets.
+    cancel: Arc<AtomicBool>,
 }
 
 impl Remote {
@@ -72,6 +76,7 @@ impl Remote {
             thread,
             lent: true,
             outstanding: 0,
+            cancel: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -88,6 +93,7 @@ impl Remote {
     ) -> Result<(), ViewerError> {
         let returning = self.lent.then(|| std::mem::replace(home, parked()));
         self.lent = false;
+        let cancel = Arc::clone(&self.cancel);
         let job: Job = Box::new(move |state: &mut RenderState| {
             if let Some(host) = returning {
                 state.host = Some(host);
@@ -96,9 +102,14 @@ impl Remote {
                 .host
                 .as_mut()
                 .expect("the render thread holds the host");
-            packet.apply(host);
-            state.renderer.set_clock(clock);
-            let drawn = state.renderer.render_frame(host);
+            let drawn = if cancel.load(Ordering::SeqCst) {
+                drop(packet);
+                Ok(None)
+            } else {
+                packet.apply(host);
+                state.renderer.set_clock(clock);
+                state.renderer.render_frame(host)
+            };
             let facts = FrameFacts::of(&mut state.renderer, &drawn);
             let returns = host.take_returns();
             Box::new(FrameDone {
@@ -159,6 +170,16 @@ impl Remote {
     ///
     /// # Errors
     /// Fails when the thread has panicked.
+    /// Drops the frames still queued undrawn and borrows the host back once the frame being
+    /// drawn is done, for shutdown.
+    ///
+    /// # Errors
+    /// Fails when the thread has panicked.
+    pub(crate) fn stop(&mut self, home: &mut RenderHost) -> Result<Vec<Finished>, ViewerError> {
+        self.cancel.store(true, Ordering::SeqCst);
+        self.lend(home)
+    }
+
     pub(crate) fn lend(&mut self, home: &mut RenderHost) -> Result<Vec<Finished>, ViewerError> {
         if self.lent {
             return Ok(Vec::new());

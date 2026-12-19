@@ -4,6 +4,9 @@ use crate::{ComponentDesc, ComponentHandle, ObjectHandle, World, WorldError};
 use glam::{Mat4, UVec2, Vec2, Vec3};
 use std::collections::BTreeMap;
 
+/// Room reserved for an object's ancestor chain before walking it.
+const ANCESTRY_CAPACITY: usize = 32;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct RectLayout {
     pub object: ObjectHandle,
@@ -217,7 +220,9 @@ impl World {
 
     /// The object and its ancestors, root first.
     pub(super) fn ancestry(&self, object: ObjectHandle) -> Result<Vec<ObjectHandle>, WorldError> {
-        let mut chain = Vec::new();
+        // Every rectangle query builds one, so reserve room for a deep interface chain up front
+        // instead of growing the vector one parent at a time.
+        let mut chain = Vec::with_capacity(ANCESTRY_CAPACITY);
         let mut current = Some(object);
         while let Some(node) = current {
             chain.push(node);

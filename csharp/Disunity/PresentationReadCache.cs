@@ -5,7 +5,7 @@ namespace Disunity.Hosting;
 
 internal enum PresentationReadRevision
 {
-    Parent, Children, Flags, Enabled, Rect, Transform, Camera, Canvas, CanvasRenderer, Extent,
+    Parent, Children, Flags, Enabled, Rect, Transform, Camera, Canvas, CanvasRenderer, Extent, Size,
     Count
 }
 
@@ -80,6 +80,15 @@ internal static unsafe class PresentationReadCache
         return new(Volatile.Read(ref row[(int)PresentationReadRevision.Extent]),
             Volatile.Read(ref row[(int)PresentationReadRevision.Flags]),
             Volatile.Read(ref row[(int)PresentationReadRevision.Enabled]));
+    }
+
+    // A resolved size and pivot. The size revision covers this object's and its ancestors' size inputs; the
+    // object's own rect revision covers its pivot, which no size input counts. Moves change neither.
+    internal static PresentationStamp Size(GameObject owner)
+    {
+        var row = Row(owner);
+        return new(Volatile.Read(ref row[(int)PresentationReadRevision.Size]), CameraLayoutRevision,
+            Volatile.Read(ref row[(int)PresentationReadRevision.Rect]));
     }
 
     internal static ulong Local(GameObject owner, PresentationReadRevision kind) =>

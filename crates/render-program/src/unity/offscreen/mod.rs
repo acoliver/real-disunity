@@ -10,6 +10,7 @@
 //! submission.
 
 mod blit_steps;
+mod block_sources;
 mod build;
 mod build_metrics;
 mod camera_steps;
@@ -694,3 +695,6 @@ mod retained_terminal_tests;
 
 #[cfg(test)]
 mod fullscreen_tests;
+
+#[cfg(test)]
+mod block_sources_tests;

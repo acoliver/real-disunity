@@ -135,3 +135,28 @@ fn slots_after_the_first_are_counted_and_named_in_the_report_when_there_are_any(
         "a frame with every slot drawn says nothing"
     );
 }
+
+#[test]
+fn a_frame_census_that_takes_back_what_it_counted_equals_an_empty_one() {
+    let renderers = [
+        Counted::Drawn {
+            white: Some(WhiteReason::TextureZero),
+            slots_not_drawn: 2,
+        },
+        Counted::Drawn {
+            white: None,
+            slots_not_drawn: 0,
+        },
+        Counted::LeftOut(LeftOut::MeshNotArrived),
+        Counted::Nothing,
+    ];
+    let mut census = FrameCensus::default();
+    for counted in renderers {
+        census.count(counted);
+    }
+    assert_ne!(census, FrameCensus::default());
+    for counted in renderers {
+        census.uncount(counted);
+    }
+    assert_eq!(census, FrameCensus::default());
+}

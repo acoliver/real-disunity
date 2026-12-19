@@ -6,11 +6,13 @@ mod controller_view;
 mod handedness;
 mod resolved;
 mod segment;
+mod triangle_box;
 pub use resolved::{
     CameraLens, CameraPose, CameraState, DepthConvention, Projection, ResolvedView, ScreenRay,
     ViewError, resolve,
 };
 pub use segment::{Segment, SegmentHit, TriangleHit};
+pub use triangle_box::triangle_touches_box;
 pub mod profile;
 pub use handedness::ViewHandedness;
 pub use profile::{

@@ -57,8 +57,9 @@ pub enum ComponentDesc {
     FlareLayer {
         enabled: bool,
     },
-    /// An animator. Its controller and settings stay in the managed component; the world holds
-    /// the enabled flag and the component's place on its object.
+    /// An animator. The world holds the enabled flag and the component's place on its object;
+    /// the controller it plays, its speed and its state are its playback (see
+    /// [`crate::animation`]). Its other settings stay in the managed component.
     Animator {
         enabled: bool,
     },

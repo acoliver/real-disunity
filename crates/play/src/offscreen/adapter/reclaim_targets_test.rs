@@ -2,13 +2,14 @@ use std::collections::BTreeMap;
 
 use glam::{Quat, Vec3};
 use worldrunner_world_simulation::graphics::{
-    DrawBatch, OffscreenWork, PropertyValue, RenderTextureId, ShaderProperties, TextureRef,
-    WorldRenderTexture, WorldSampler,
+    DrawBatch, GraphicsSnapshot, MaterialId, OffscreenWork, PropertyValue, RenderTextureId,
+    ShaderProperties, TargetRef, TextureRef, WorldRenderTexture, WorldSampler,
 };
 use worldrunner_world_simulation::presentation::Camera;
 use worldrunner_world_simulation::{MeshRenderer, World};
 
 use super::reclaim::{texture_references, visit_work};
+use super::texture_refs::SectionReferences;
 use crate::offscreen::ids;
 use crate::offscreen::tests::support::{
     IDENTITY, camera, compute_buffer, material, render_texture, renderer_with, set,
@@ -119,7 +120,7 @@ fn named_targets_include_global_material_and_draw_block_references_only() {
         "only the cull and draw belong to this take"
     );
     let frame = (&snapshot).into();
-    let references = texture_references(&frame);
+    let references = texture_references(&mut SectionReferences::default(), &frame);
     let named = references.targets;
     let stored = references.stored;
 
@@ -201,7 +202,7 @@ fn one_work_visit_collects_draw_meshes_and_temporary_allocations() {
     }
     let snapshot = snapshot(&mut world);
     let frame = (&snapshot).into();
-    let references = texture_references(&frame);
+    let references = texture_references(&mut SectionReferences::default(), &frame);
 
     assert_eq!(
         references.temporaries,
@@ -225,4 +226,128 @@ fn work_reference_visitor_visits_each_record_once_in_order() {
     });
 
     assert_eq!(names, [-8, 4]);
+}
+
+fn walked(
+    sections: &mut SectionReferences,
+    snapshot: &GraphicsSnapshot,
+) -> super::reclaim::TextureReferences {
+    texture_references(sections, &snapshot.into())
+}
+
+fn material_with_texture(world: &mut World, name: &str, texture_ref: TextureRef) -> MaterialId {
+    let shader = shader(world, "cached");
+    let material = material(world, shader);
+    set(world, material, texture(name, texture_ref));
+    draw_with(world, material);
+    material
+}
+
+/// A draw with `material`, which is what puts a material in a take.
+fn draw_with(world: &mut World, material: MaterialId) {
+    world
+        .record_offscreen(OffscreenWork::DrawMesh {
+            mesh: 1,
+            matrix: IDENTITY,
+            material,
+            submesh: 0,
+            pass: 0,
+            block: None,
+            instances: 1,
+        })
+        .unwrap();
+}
+
+#[test]
+fn frames_sharing_their_sections_walk_them_once_and_still_read_their_own_work() {
+    let mut world = world();
+    let target = render_texture(&mut world, [4, 4]);
+    material_with_texture(&mut world, "_Material", TextureRef::Render(target));
+    let first = snapshot(&mut world);
+    let mut second = first.clone();
+    second.work.make_mut().push(OffscreenWork::Blit {
+        source: TextureRef::Asset(77),
+        target: TargetRef::CameraTarget,
+        material: None,
+        pass: 0,
+    });
+    let mut sections = SectionReferences::default();
+
+    let before = walked(&mut sections, &first);
+    let after = walked(&mut sections, &second);
+
+    assert_eq!(sections.walks(), 1, "the second frame reused the sections");
+    assert_eq!(before.targets, [ids::render_texture(target)].into());
+    assert_eq!(after.targets, before.targets);
+    assert!(!before.stored.contains(&77));
+    assert!(after.stored.contains(&77), "work is read on every frame");
+}
+
+#[test]
+fn an_edited_material_is_walked_again_and_its_new_texture_is_named() {
+    let mut world = world();
+    let material = material_with_texture(&mut world, "_Old", TextureRef::Asset(31));
+    let first = snapshot(&mut world);
+    set(&mut world, material, texture("_New", TextureRef::Asset(32)));
+    draw_with(&mut world, material);
+    let second = snapshot(&mut world);
+    let mut sections = SectionReferences::default();
+
+    let before = walked(&mut sections, &first);
+    let after = walked(&mut sections, &second);
+
+    assert_eq!(sections.walks(), 2);
+    assert_eq!(before.stored, [31].into());
+    assert_eq!(after.stored, [31, 32].into());
+}
+
+#[test]
+fn a_changed_renderer_block_is_walked_again_and_its_new_texture_is_named() {
+    let mut world = world();
+    let [block, slot] = std::array::from_fn(|_| render_texture(&mut world, [4, 4]));
+    add_renderer_references(&mut world, block, slot);
+    let first = snapshot(&mut world);
+    let mut second = first.clone();
+    let mut properties = ShaderProperties::default();
+    properties
+        .set(texture("_Changed", TextureRef::Asset(91)))
+        .unwrap();
+    second.renderers.make_mut()[0].property_block = Some(properties);
+    let mut sections = SectionReferences::default();
+
+    let before = walked(&mut sections, &first);
+    let after = walked(&mut sections, &second);
+
+    assert_eq!(sections.walks(), 2);
+    assert_eq!(before.stored, [13, 14].into());
+    assert_eq!(after.stored, [14, 91].into());
+    assert_eq!(after.targets, [ids::render_texture(slot)].into());
+}
+
+/// A take with a record that names no texture, which gives it the global state.
+fn take_with_work(world: &mut World) -> GraphicsSnapshot {
+    world
+        .record_offscreen(OffscreenWork::ReleaseTemporary { name_id: 1 })
+        .unwrap();
+    snapshot(world)
+}
+
+#[test]
+fn a_changed_global_or_environment_is_walked_again() {
+    let mut world = world();
+    set_global_in_earlier_take(&mut world, texture("_Global", TextureRef::Asset(41)));
+    let first = take_with_work(&mut world);
+    set_global_in_earlier_take(&mut world, texture("_Global", TextureRef::Asset(42)));
+    let second = take_with_work(&mut world);
+    let mut third = second.clone();
+    third.environment.make_mut().reflection = None;
+    let mut sections = SectionReferences::default();
+
+    let named =
+        [&first, &second, &second, &third].map(|snapshot| walked(&mut sections, snapshot).stored);
+
+    assert_eq!(sections.walks(), 3, "the repeated second snapshot reused");
+    assert_eq!(named[0], [41].into());
+    assert_eq!(named[1], [42].into());
+    assert_eq!(named[2], named[1]);
 }

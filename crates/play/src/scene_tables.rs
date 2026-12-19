@@ -25,9 +25,12 @@ use worldrunner_render_plan::{
 };
 use worldrunner_scene_viewer::{ObjectId, RetainedUpdate, SceneObjectEdit};
 
+#[cfg(test)]
+pub(crate) use crate::scene_frame::Probes;
 use crate::{
     player_meshes::round_to_i64,
-    scene_census::{FrameCensus, LeftOut, SubstitutionCensus, WhiteReason},
+    scene_census::{Counted, LeftOut, SubstitutionCensus, WhiteReason},
+    scene_frame::FrameTracker,
     scene_transform::scene_transform,
 };
 
@@ -118,15 +121,26 @@ pub struct SceneTables {
     pending: SceneAppend,
     /// What the viewer shows for each object identity.
     placed: BTreeMap<u64, (ObjectId, SceneObject)>,
-    /// The last exported view and white-texture reason used to prepare each placed object.
-    object_views: BTreeMap<u64, MeshObjectView>,
-    object_white: BTreeMap<u64, Option<WhiteReason>>,
+    /// The objects of the last frame, with the views they were prepared from.
+    frame: FrameTracker,
+    /// Whether the viewer's objects were rebuilt since the last update, so `placed` may name
+    /// objects the next frame does not list.
+    rebased: bool,
     next_id: u64,
     /// Meshes and textures the viewer holds whose contents changed since the last send.
     stale: Changes,
     census: SubstitutionCensus,
     #[cfg(test)]
     pub(crate) reconciliations: usize,
+}
+
+/// What placing an object's renderer came to.
+enum Placement {
+    Shown {
+        object: SceneObject,
+        white: Option<WhiteReason>,
+    },
+    LeftOut(LeftOut),
 }
 
 fn white_texture() -> SceneTexture {
@@ -176,8 +190,8 @@ impl SceneTables {
             meshes: 0,
             pending: SceneAppend::default(),
             placed: BTreeMap::new(),
-            object_views: BTreeMap::new(),
-            object_white: BTreeMap::new(),
+            frame: FrameTracker::default(),
+            rebased: false,
             next_id: 0,
             stale: Changes::default(),
             census: SubstitutionCensus::default(),
@@ -236,8 +250,8 @@ impl SceneTables {
 
         // An object removed in the discarded suffix has lost its player identity.
         // Remove that restored ID before adding any live objects under fresh IDs.
-        self.object_views.clear();
-        self.object_white.clear();
+        self.frame.reset();
+        self.rebased = true;
         let mut restored: BTreeMap<_, _> = objects.collect();
         self.placed.retain(|_, (id, held)| {
             let Some(object) = restored.remove(id) else {
@@ -289,10 +303,9 @@ impl SceneTables {
         self.meshes = 0;
         self.pending = SceneAppend::default();
         self.placed.clear();
-        self.object_views.clear();
-        self.object_white.clear();
+        self.frame.reset();
         self.stale = Changes::default();
-        self.census.end_frame(FrameCensus::default());
+        self.census.end_frame(self.frame.census().clone());
     }
 
     /// The edits that turn the viewer's scene into the one `objects` list, reading the contents
@@ -312,57 +325,66 @@ impl SceneTables {
             self.reconciliations += 1;
         }
         self.note_changes(changes);
-        let mut resolved = BTreeMap::new();
-        let mut skipped = Vec::new();
-        let mut census = FrameCensus::default();
-        let live: BTreeSet<_> = objects.iter().map(|view| view.object).collect();
-        self.object_views
-            .retain(|identity, _| live.contains(identity));
-        self.object_white
-            .retain(|identity, _| live.contains(identity));
-        let mut prepared_objects = 0;
-        for view in objects {
-            let changed_texture = view
-                .slots
-                .iter()
-                .any(|slot| changes.textures.contains(&slot.texture));
-            // A cleared mesh keeps its handle, so the handle alone is not proof of content.
-            let reusable = !changed_texture
-                && self.object_views.get(&view.object) == Some(view)
-                && self.placed.contains_key(&view.object)
-                && content.mesh(view.mesh).is_some();
-            if reusable {
-                let (_, object) = self.placed[&view.object];
-                census.drawn(self.object_white[&view.object]);
-                census.slots_not_drawn(view.slots.len().saturating_sub(1));
-                resolved.insert(view.object, object);
-            } else {
-                prepared_objects += 1;
-                match self.place(view, content, &mut census) {
-                    Ok(Some(object)) => {
-                        resolved.insert(view.object, object);
-                    }
-                    Ok(None) => {}
-                    Err(reason) => skipped.push(Skipped {
-                        object: view.object,
-                        reason,
-                    }),
-                }
-            }
-            if self.object_views.get(&view.object) != Some(view) {
-                self.object_views.insert(view.object, view.clone());
-            }
+        let mut gone = self.frame.observe(objects, content, changes);
+        if std::mem::take(&mut self.rebased) {
+            gone.extend(
+                self.placed
+                    .keys()
+                    .copied()
+                    .filter(|identity| !self.frame.contains(*identity)),
+            );
         }
-        self.census.end_frame(census);
+        let mut skipped = Vec::new();
+        let resolved = self.prepare(objects, content, &mut skipped);
+        self.census.end_frame(self.frame.census().clone());
         let append = std::mem::take(&mut self.pending);
         FrameUpdate {
             append: (!append.is_empty()).then_some(append),
             replaced_textures: self.replaced_textures(content),
             replaced_meshes: self.replaced_meshes(content),
-            edits: self.diff(&resolved),
+            prepared_objects: resolved.len(),
+            edits: self.diff(&gone, resolved),
             skipped,
-            prepared_objects,
         }
+    }
+
+    /// Places the objects the frame marked, in the frame's order so that new handles are handed
+    /// out in the order the objects list their resources. Returns what each one resolved to.
+    fn prepare(
+        &mut self,
+        objects: &[MeshObjectView],
+        content: &impl FrameContent,
+        skipped: &mut Vec<Skipped>,
+    ) -> Vec<(u64, Option<SceneObject>)> {
+        let marked = self.frame.take_marked();
+        let mut resolved = Vec::with_capacity(marked.len());
+        for &(position, slot) in &marked {
+            let view = &objects[position];
+            let (counted, object) = match self.place(view, content) {
+                Ok(Placement::Shown { object, white }) => {
+                    let slots_not_drawn = view.slots.len().saturating_sub(1);
+                    (
+                        Counted::Drawn {
+                            white,
+                            slots_not_drawn,
+                        },
+                        Some(object),
+                    )
+                }
+                Ok(Placement::LeftOut(reason)) => (Counted::LeftOut(reason), None),
+                Err(reason) => {
+                    skipped.push(Skipped {
+                        object: view.object,
+                        reason,
+                    });
+                    (Counted::Nothing, None)
+                }
+            };
+            self.frame.record(slot, counted, object.is_some());
+            resolved.push((view.object, object));
+        }
+        self.frame.recycle(marked);
+        resolved
     }
 
     /// Records which of the meshes and textures the viewer holds have new contents.
@@ -408,21 +430,17 @@ impl SceneTables {
             .collect()
     }
 
-    /// The scene object a frame's renderer becomes. `None` while its mesh has no scene mesh yet.
-    /// `census` counts the renderer as drawn, with the reason it is white, or as left out.
+    /// What a frame's renderer becomes: a scene object, or nothing while its mesh has no scene
+    /// mesh yet.
     fn place(
         &mut self,
         view: &MeshObjectView,
         content: &impl FrameContent,
-        census: &mut FrameCensus,
-    ) -> Result<Option<SceneObject>, String> {
+    ) -> Result<Placement, String> {
         let transform = scene_transform(&view.local_to_world).map_err(|error| error.to_string())?;
         let mesh = match self.mesh_handle(view.mesh, content) {
             Ok(mesh) => mesh,
-            Err(reason) => {
-                census.left_out(reason);
-                return Ok(None);
-            }
+            Err(reason) => return Ok(Placement::LeftOut(reason)),
         };
         let slot = view.slots.first();
         let (texture, white) = match slot {
@@ -436,17 +454,13 @@ impl SceneTables {
             [slot.color[0], slot.color[1], slot.color[2]].map(tint_channel)
         });
         let tint = SceneTint::new(tint).map_err(|error| error.to_string())?;
-        census.drawn(white);
-        self.object_white.insert(view.object, white);
-        census.slots_not_drawn(view.slots.len().saturating_sub(1));
-        Ok(Some(
-            SceneObject::new(
-                transform,
-                MeshHandle::from_raw(mesh),
-                MaterialHandle::from_raw(material),
-            )
-            .with_tint(tint),
-        ))
+        let object = SceneObject::new(
+            transform,
+            MeshHandle::from_raw(mesh),
+            MaterialHandle::from_raw(material),
+        )
+        .with_tint(tint);
+        Ok(Placement::Shown { object, white })
     }
 
     /// The mesh handle of player mesh `identity`, or why the renderer cannot be shown.
@@ -505,45 +519,74 @@ impl SceneTables {
         Ok(index)
     }
 
-    /// The additions, replacements and removals that turn the placed objects into `wanted`, which
-    /// then become the placed objects.
-    fn diff(&mut self, wanted: &BTreeMap<u64, SceneObject>) -> Vec<SceneObjectEdit> {
-        let mut edits = Vec::new();
-        self.placed.retain(|identity, (id, _)| {
-            let kept = wanted.contains_key(identity);
-            if !kept {
-                edits.push(SceneObjectEdit::Remove(*id));
+    /// The removals, additions and replacements that turn the placed objects into the frame's.
+    /// `gone` lists the objects the frame dropped and `resolved` what each placed object now
+    /// resolves to, `None` for one the viewer should not show. Placed objects not named stay as
+    /// they are. Removals come first and each group is in identity order, so the viewer ids of
+    /// added objects follow identity order.
+    fn diff(
+        &mut self,
+        gone: &[u64],
+        resolved: Vec<(u64, Option<SceneObject>)>,
+    ) -> Vec<SceneObjectEdit> {
+        let mut removed = Vec::new();
+        let mut wanted = Vec::new();
+        let dropped = gone.iter().map(|identity| (*identity, None));
+        for (identity, object) in dropped.chain(resolved) {
+            if let Some(object) = object {
+                wanted.push((identity, object));
+                continue;
             }
-            kept
-        });
-        for (identity, object) in wanted {
-            match self.placed.get_mut(identity) {
-                None => {
-                    let id = ObjectId(self.next_id);
-                    self.next_id += 1;
-                    self.placed.insert(*identity, (id, *object));
-                    edits.push(SceneObjectEdit::Add {
-                        id,
-                        object: *object,
-                    });
-                }
-                Some((id, held)) if held != object => {
-                    *held = *object;
-                    edits.push(SceneObjectEdit::Replace {
-                        id: *id,
-                        object: *object,
-                    });
-                }
-                Some(_) => {}
+            #[cfg(test)]
+            {
+                self.frame.probes.lookups += 1;
+            }
+            if let Some((id, _)) = self.placed.remove(&identity) {
+                removed.push((identity, id));
             }
         }
+        removed.sort_unstable_by_key(|(identity, _)| *identity);
+        wanted.sort_unstable_by_key(|(identity, _)| *identity);
+        let mut edits: Vec<_> = removed
+            .into_iter()
+            .map(|(_, id)| SceneObjectEdit::Remove(id))
+            .collect();
+        for (identity, object) in wanted {
+            self.show(identity, object, &mut edits);
+        }
         edits
+    }
+
+    /// Adds the object under a new id, or replaces the one the viewer holds if it differs.
+    fn show(&mut self, identity: u64, object: SceneObject, edits: &mut Vec<SceneObjectEdit>) {
+        #[cfg(test)]
+        {
+            self.frame.probes.lookups += 1;
+        }
+        match self.placed.get_mut(&identity) {
+            None => {
+                let id = ObjectId(self.next_id);
+                self.next_id += 1;
+                self.placed.insert(identity, (id, object));
+                edits.push(SceneObjectEdit::Add { id, object });
+            }
+            Some((id, held)) if *held != object => {
+                *held = object;
+                edits.push(SceneObjectEdit::Replace { id: *id, object });
+            }
+            Some(_) => {}
+        }
     }
 }
 
 #[cfg(test)]
 impl SceneTables {
     /// The viewer ID Play currently associates with this renderer.
+    #[must_use]
+    pub(crate) fn probes(&self) -> Probes {
+        self.frame.probes
+    }
+
     #[must_use]
     pub(crate) fn placed_id(&self, identity: u64) -> Option<ObjectId> {
         self.placed.get(&identity).map(|&(id, _)| id)

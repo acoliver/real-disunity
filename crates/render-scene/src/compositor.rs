@@ -3,11 +3,17 @@ mod capture;
 mod contours;
 pub(crate) use contours::{ContourEncoding, ContourScene};
 #[cfg(all(test, feature = "test-support"))]
+mod overlay_pass_state_gpu_tests;
+#[cfg(all(test, feature = "test-support"))]
+mod overlay_quad_reuse_gpu_tests;
+#[cfg(all(test, feature = "test-support"))]
 mod overlay_stream_gpu_tests;
 #[cfg(test)]
 mod overlay_target_gpu_tests;
 #[cfg(test)]
 mod overlay_tests;
+#[cfg(all(test, feature = "test-support"))]
+mod overlay_texture_residency_gpu_tests;
 pub mod terms;
 pub use capture::FeatureCapture;
 pub use capture::FeatureTarget;

@@ -60,6 +60,9 @@ pub struct PrepareContext<'a> {
     pub(super) staged: Vec<Staged>,
     pub(super) views: Vec<AttachmentView>,
     resource_index: PlanMap<ResourceRef, usize>,
+    /// The positions in `views`, ordered by texture and then by position, so a texture's views
+    /// are one run found by binary search.
+    pub(super) texture_views: Vec<usize>,
     pub(super) passes: &'a [PassDeclaration],
     pub(super) completed: Vec<PassEntry>,
     /// Whether features are preparing, the only time prepared commands may be staged.
@@ -84,6 +87,7 @@ impl<'a> PrepareContext<'a> {
             staged: Vec::new(),
             views: Vec::new(),
             resource_index: PlanMap::default(),
+            texture_views: Vec::new(),
             passes: &[],
             completed: Vec::new(),
             preparing: false,
@@ -114,11 +118,24 @@ impl<'a> PrepareContext<'a> {
             resource_index.insert(view.resource(), position);
         }
         self.resource_index = resource_index;
+        let mut texture_views: Vec<usize> = (0..views.len()).collect();
+        texture_views.sort_by(|&a, &b| views[a].texture().cmp(views[b].texture()).then(a.cmp(&b)));
+        self.texture_views = texture_views;
     }
     pub(crate) fn set_passes(&mut self, passes: &'a [PassDeclaration]) {
         self.passes = passes;
     }
     /// Frame-local checked inputs, available only after full plan validation.
+    /// The positions of the views of `texture`, in view order; empty when the frame shows none.
+    pub(super) fn views_of(&self, texture: &wgpu::Texture) -> &[usize] {
+        let start = self
+            .texture_views
+            .partition_point(|&position| self.views[position].texture() < texture);
+        let end = self
+            .texture_views
+            .partition_point(|&position| self.views[position].texture() <= texture);
+        &self.texture_views[start..end]
+    }
     pub fn resource(&self, resource: ResourceRef) -> Result<&AttachmentView, FrameError> {
         self.resource_index
             .get(&resource)

@@ -3,12 +3,17 @@ use stream_images::StreamPlaneSet;
 pub(crate) use stream_images::StreamResidency;
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 mod textures;
+#[cfg(all(test, feature = "test-support"))]
+pub(crate) use quad_upload::count_quad_packs;
 pub(crate) use textures::OverlayImages;
 use textures::OverlayTextureCache;
+#[cfg(all(test, feature = "test-support"))]
+pub(crate) use textures::count_payload_comparisons;
 
 #[path = "gpu/helpers.rs"]
 mod helpers;
 pub(crate) use helpers::OverlayPipelines;
+mod pass_state;
 mod quad_upload;
 use quad_upload::{DistanceBinding, OverlayUniforms, QuadBytes};
 #[cfg(test)]
@@ -17,6 +22,8 @@ use quad_upload::{pack_corner_colors, pack_quad};
 #[cfg(all(test, feature = "test-support"))]
 #[path = "../compositor/overlay/indexed.rs"]
 mod overlay_indexed;
+#[cfg(all(test, feature = "test-support"))]
+pub(crate) use overlay_indexed::{Recording, Scope, keeping_repeated_sets};
 #[cfg(all(test, feature = "test-support", target_os = "linux"))]
 #[path = "owner_snapshot_tests.rs"]
 mod owner_snapshot_tests;
@@ -90,6 +97,9 @@ struct QuadBindings<'a> {
     views: Vec<std::sync::OnceLock<TextureView>>,
     fallback_view: std::sync::OnceLock<TextureView>,
     overlay: Option<&'a OverlayStaging<'a>>,
+    /// The material groups this staging made or carried over, so groups that sample the same
+    /// view with the same sampler bind one group and the pass records it once.
+    materials: std::cell::RefCell<Vec<(TextureView, Sampler, BindGroup)>>,
 }
 
 /// One instanced draw of adjacent compatible quads: what it draws with, and how many instances.
@@ -102,8 +112,11 @@ struct QuadDraw {
     clip_rect: Option<[u32; 4]>,
     stream_slot: Option<usize>,
     material: Option<BindGroup>,
-    distance: Option<DistanceBinding>,
-    bytes: Option<QuadBytes>,
+    distance: Option<Arc<DistanceBinding>>,
+    bytes: Option<Arc<QuadBytes>>,
+    /// The overlay's quads this draw was staged from, so the next overlay can tell that it
+    /// would stage the same.
+    quads: Option<Arc<[DynamicQuad]>>,
     external: bool,
     depth_test: bool,
     back_buffer: Option<UiDrawKind>,
@@ -273,6 +286,7 @@ impl DynamicGpu {
             views: vec![std::sync::OnceLock::new(); self.textures.len() + self.external.len()],
             fallback_view: std::sync::OnceLock::new(),
             overlay: overlay.as_ref(),
+            materials: std::cell::RefCell::default(),
         };
         let draws: Vec<_> = ordered
             .chunk_by(|a, b| compatible(a, b))
@@ -584,18 +598,6 @@ fn sampler_creation(source: TextureSampler) -> crate::compositor::overlay_trace:
             TextureFilter::Trilinear => wgpu::MipmapFilterMode::Linear,
         },
     }
-}
-
-/// Clips the next draws to `clip`, a lower-left pixel rectangle, or to the whole target without
-/// one. Returns the exact top-first rectangle applied, or `None` when it leaves nothing to draw.
-fn set_scissor(
-    pass: &mut RenderPass<'_>,
-    clip: Option<[u32; 4]>,
-    size: [u32; 2],
-) -> Option<[u32; 4]> {
-    let [x, y, width, height] = scissor_rect(clip, size)?;
-    pass.set_scissor_rect(x, y, width, height);
-    Some([x, y, width, height])
 }
 
 fn validate_back_buffer_order(quads: &[&DynamicQuad]) -> Result<(), DynamicError> {

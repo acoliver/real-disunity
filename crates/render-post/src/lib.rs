@@ -39,6 +39,8 @@ mod operations_draw_tests;
 #[cfg(test)]
 mod operations_fullscreen_streams_tests;
 #[cfg(test)]
+mod operations_indirect_tests;
+#[cfg(test)]
 mod operations_padding_tests;
 #[cfg(test)]
 mod operations_reads_tests;

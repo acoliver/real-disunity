@@ -15,11 +15,12 @@ use worldrunner_render_program::runtime::ProgramRuntime;
 use worldrunner_render_program::unity::offscreen::frame::OffscreenFrame;
 use worldrunner_render_program::unity::offscreen::{OffscreenError, OffscreenState};
 use worldrunner_world_simulation::graphics::{
-    GraphicsSnapshot, OffscreenWork, PropertyValue, RenderTextureId, RendererView, TextureRef,
+    OffscreenWork, PropertyValue, RenderTextureId, TextureRef,
 };
 
 use super::super::frame::{Reclaimed, Report};
 use super::super::ids;
+use super::texture_refs::{SectionNames, SectionReferences};
 use super::{OffscreenAdapter, Stored};
 
 /// The bytes by which the budget refused an allocation, when that is why `error` is.
@@ -105,6 +106,9 @@ fn note_work_assets(work: &OffscreenWork, stored: &mut BTreeSet<u64>) {
         }
         OffscreenWork::DrawMesh {
             block: Some(block), ..
+        }
+        | OffscreenWork::DrawMeshIndirect {
+            block: Some(block), ..
         } => {
             for (_, slot) in &block.textures {
                 note(&slot.texture);
@@ -122,11 +126,15 @@ pub(super) fn visit_work(work: &[OffscreenWork], mut visit: impl FnMut(&Offscree
 }
 
 /// Finds stored assets and live or retained retired render textures named by the snapshot.
-pub(super) fn texture_references(work: &super::FrameWork<'_>) -> TextureReferences {
+pub(super) fn texture_references(
+    sections: &mut SectionReferences,
+    work: &super::FrameWork<'_>,
+) -> TextureReferences {
     let snapshot = work.snapshot;
-    let mut stored = BTreeSet::new();
-    let mut targets = BTreeSet::new();
-    snapshot_texture_references(snapshot, &mut stored, &mut targets);
+    let SectionNames {
+        mut stored,
+        mut targets,
+    } = sections.names(snapshot);
     let (temporaries, draw_meshes, inspections) =
         visit_texture_references(&snapshot.work, &mut stored, &mut targets);
     for record in work.ui.into_iter().flat_map(super::UiFrame::work) {
@@ -145,37 +153,6 @@ pub(super) fn texture_references(work: &super::FrameWork<'_>) -> TextureReferenc
         targets,
         temporaries,
         draw_meshes,
-    }
-}
-
-fn snapshot_texture_references(
-    snapshot: &GraphicsSnapshot,
-    stored: &mut BTreeSet<u64>,
-    targets: &mut BTreeSet<RenderTextureId>,
-) {
-    for properties in snapshot
-        .materials
-        .values()
-        .map(|material| &material.properties)
-        .chain(snapshot.renderers.iter().flat_map(RendererView::blocks))
-        .chain(snapshot.global.iter().map(|global| &global.properties))
-    {
-        for (_, slot) in &properties.textures {
-            match &slot.texture {
-                TextureRef::Asset(identity) => {
-                    stored.insert(*identity);
-                }
-                TextureRef::Render(id) => {
-                    targets.insert(*id);
-                }
-                _ => {}
-            }
-        }
-    }
-    if let Some(reflection) = &snapshot.environment.reflection
-        && let TextureRef::Asset(identity) = reflection.source()
-    {
-        stored.insert(*identity);
     }
 }
 
@@ -198,7 +175,9 @@ fn visit_texture_references(
             OffscreenWork::AllocateTemporary { name_id, .. } => {
                 temporaries.insert(allocations.allocate(*name_id));
             }
-            OffscreenWork::DrawMesh { mesh, .. } | OffscreenWork::DrawMeshBatch { mesh, .. } => {
+            OffscreenWork::DrawMesh { mesh, .. }
+            | OffscreenWork::DrawMeshIndirect { mesh, .. }
+            | OffscreenWork::DrawMeshBatch { mesh, .. } => {
                 draw_meshes.push(*mesh);
             }
             _ => {}
@@ -223,14 +202,14 @@ impl OffscreenAdapter {
     /// and that the snapshot does not name is forgotten: the engine gives it again when it is
     /// named, and nothing is lost by reading it again.
     pub(super) fn stamp(&mut self, meshes: &BTreeSet<u64>, textures: &BTreeSet<u64>) {
-        for (named, held) in [
-            (meshes, &mut self.residency.meshes),
-            (textures, &mut self.residency.textures),
-        ] {
-            for identity in named {
-                if let Some(stored) = held.get_mut(identity) {
-                    stored.last_named = self.epoch;
-                }
+        for identity in meshes {
+            if let Some(held) = self.residency.meshes.get_mut(identity) {
+                held.stored.last_named = self.epoch;
+            }
+        }
+        for identity in textures {
+            if let Some(stored) = self.residency.textures.get_mut(identity) {
+                stored.last_named = self.epoch;
             }
         }
         self.residency
@@ -396,9 +375,8 @@ impl OffscreenAdapter {
     }
 
     fn reclaim_candidates(&self, state: &OffscreenState) -> Vec<(u64, Holding)> {
-        let unnamed = |held: &std::collections::BTreeMap<u64, Stored>, texture: bool| {
-            held.iter()
-                .filter(|(_, stored)| stored.usable && stored.last_named < self.epoch)
+        let unnamed = |held: &mut dyn Iterator<Item = (&u64, &Stored)>, texture: bool| {
+            held.filter(|(_, stored)| stored.usable && stored.last_named < self.epoch)
                 .map(|(identity, stored)| {
                     let holding = if texture {
                         Holding::Texture(*identity)
@@ -409,8 +387,15 @@ impl OffscreenAdapter {
                 })
                 .collect::<Vec<_>>()
         };
-        let mut candidates = unnamed(&self.residency.textures, true);
-        candidates.extend(unnamed(&self.residency.meshes, false));
+        let mut candidates = unnamed(&mut self.residency.textures.iter(), true);
+        candidates.extend(unnamed(
+            &mut self
+                .residency
+                .meshes
+                .iter()
+                .map(|(identity, held)| (identity, &held.stored)),
+            false,
+        ));
         candidates.extend(
             state
                 .render_textures_held()

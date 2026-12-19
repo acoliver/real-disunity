@@ -196,7 +196,7 @@ pub(super) struct Script {
     /// The culling mask each culling record gave, which picks the main light of its draws.
     pub(super) cull_masks: BTreeMap<u64, u32>,
     /// The renderer lists made so far.
-    pub(super) lists: BTreeMap<u64, RendererListDesc>,
+    pub(super) lists: BTreeMap<u64, Arc<RendererListDesc>>,
     /// The renderers a list asked the frame to hold, and whether it could.
     pub(super) renderers: BTreeMap<usize, Result<(), RendererSkip>>,
     /// How many mesh draws have made a renderer of their own.
@@ -251,6 +251,7 @@ pub(super) fn kind(work: &OffscreenWork) -> &'static str {
         OffscreenWork::DisableScissor => "DisableScissor",
         OffscreenWork::SetDepthBias { .. } => "SetDepthBias",
         OffscreenWork::DrawMesh { .. } => "DrawMesh",
+        OffscreenWork::DrawMeshIndirect { .. } => "DrawMeshIndirect",
         OffscreenWork::DrawMeshBatch { .. } => "DrawMeshBatch",
         OffscreenWork::DrawProcedural { .. } => "DrawProcedural",
         OffscreenWork::GenerateMips { .. } => "GenerateMips",
@@ -311,6 +312,7 @@ impl Mapper<'_> {
                 block.as_deref(),
                 *instances,
             ),
+            OffscreenWork::DrawMeshIndirect { .. } => self.draw_mesh_indirect_work(work),
             OffscreenWork::DrawMeshBatch {
                 mesh,
                 material,

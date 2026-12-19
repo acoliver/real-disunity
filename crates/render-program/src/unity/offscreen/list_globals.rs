@@ -84,7 +84,7 @@ impl ReadNames {
             globals,
         );
         let dots = match &item.instances {
-            Instances::Count(_) => None,
+            Instances::Count(_) | Instances::Indirect(_) => None,
             Instances::Dots(batch) => Some(DotsDraw { batch, from: 0 }),
         };
         let mut builtin = String::new();

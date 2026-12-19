@@ -44,7 +44,7 @@ pub use compute::{
     MAX_COMPUTE_TOTAL_BYTES, WorldComputeBuffer, WorldComputeShader,
 };
 pub use context::MAX_CULL_PLANES;
-pub use draw_batch::{DrawBatch, MAX_BATCH_PASS_TAGS, MAX_BATCH_VISIBLE};
+pub use draw_batch::{DrawBatch, INDIRECT_ARGS_BYTES, MAX_BATCH_PASS_TAGS, MAX_BATCH_VISIBLE};
 pub use environment::Environment;
 pub use material::{GlobalShaderState, MaterialEdit, WorldMaterial};
 pub use offscreen::{DrawTopology, MAX_OFFSCREEN_WORK, OffscreenWork};

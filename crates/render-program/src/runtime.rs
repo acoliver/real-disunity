@@ -136,6 +136,8 @@ pub struct ProgramRuntime {
     pub(crate) counters: Counters,
     /// The staging buffer of block-image transfers, made by the first and reused after.
     pub(crate) block_staging: Mutex<Option<crate::block_transfer::Staging>>,
+    /// Whether the device runs draws whose instance counts a buffer holds.
+    indirect_draws: bool,
 }
 
 /// Receives a completed renderer wall-time span on the calling thread.
@@ -200,7 +202,19 @@ impl ProgramRuntime {
             compute_pipelines: HashMap::new(),
             counters: Counters::default(),
             block_staging: Mutex::new(None),
+            indirect_draws: false,
         }
+    }
+
+    /// Records whether the device runs indirect draws, which render-gpu's negotiated device
+    /// reports. Without it a draw whose count a buffer holds is refused when it is planned.
+    pub fn set_indirect_draws_supported(&mut self, supported: bool) {
+        self.indirect_draws = supported;
+    }
+
+    #[must_use]
+    pub fn supports_indirect_draws(&self) -> bool {
+        self.indirect_draws
     }
 
     #[must_use]

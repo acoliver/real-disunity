@@ -47,6 +47,7 @@ mod reclaim_targets_test;
 #[cfg(test)]
 mod residency_tests;
 mod terminal;
+mod texture_refs;
 mod textures;
 
 pub(super) struct Gpu<'a> {
@@ -90,6 +91,8 @@ pub struct OffscreenAdapter {
     /// The epoch of the last snapshot or frame that named each render texture the state may hold.
     targets: BTreeMap<TextureId, u64>,
     frame_storage: FrameStorage,
+    /// What the shared sections of the last snapshot named, while the sections stay the same.
+    texture_sections: texture_refs::SectionReferences,
 }
 
 struct RegisteredShader {
@@ -124,6 +127,7 @@ impl OffscreenAdapter {
             epoch: 0,
             collections: 0,
             targets: BTreeMap::new(),
+            texture_sections: texture_refs::SectionReferences::default(),
             frame_storage: FrameStorage::with_counts(
                 std::env::var_os("DISUNITY_OFFSCREEN_ADAPTER_COUNTS")
                     .is_some_and(|value| value == "1"),
@@ -162,10 +166,11 @@ impl OffscreenAdapter {
 
     #[cfg(test)]
     pub(super) fn mesh_metadata_counts(&self) -> (usize, usize, usize) {
+        let meshes = self.residency.meshes.values();
         (
-            self.residency.meshes.len(),
-            self.residency.bounds.len(),
-            self.residency.sub_meshes.len(),
+            meshes.clone().count(),
+            meshes.clone().filter(|held| held.bounds.is_some()).count(),
+            meshes.filter(|held| !held.sub_meshes.is_empty()).count(),
         )
     }
 
@@ -220,6 +225,7 @@ impl OffscreenAdapter {
             .device()
             .features()
             .contains(wgpu::Features::FLOAT32_FILTERABLE);
+        available.indirect_draws = gpu.runtime.supports_indirect_draws();
         if !self.blit_mesh {
             let blit = gpu.state.set_mesh(gpu.runtime, BLIT_MESH, &blit_mesh());
             self.blit_mesh = blit.is_ok();
@@ -265,7 +271,7 @@ impl OffscreenAdapter {
     ) -> (Available, BTreeSet<u64>) {
         let snapshot = work.snapshot;
         let mut available = Available::default();
-        let texture_references = reclaim::texture_references(work);
+        let texture_references = reclaim::texture_references(&mut self.texture_sections, work);
         let prior_textures = self.retain_targets(
             work,
             gpu,

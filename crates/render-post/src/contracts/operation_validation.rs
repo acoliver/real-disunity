@@ -166,6 +166,9 @@ impl ResourceRegistry {
         } else {
             self.validate_accesses(device, accesses.non_raster_textures(operation), textures)?;
         }
+        // Exclusivity comes first: a writable storage use overlapping a read of the same buffer is
+        // a usage error before it is a byte hazard.
+        super::buffer_scopes::validate(operation)?;
         let buffers_used = accesses.buffers(operation);
         validate_buffers(self, buffers_used, buffers)?;
         validate_packets(self, operation, buffers_used)?;
@@ -183,7 +186,7 @@ impl ResourceRegistry {
             };
             super::validation::validate_resolve(self, device, source, destination, &pass)?;
         }
-        super::buffer_scopes::validate(operation)
+        Ok(())
     }
 }
 fn validate_packets(

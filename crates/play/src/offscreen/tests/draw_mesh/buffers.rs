@@ -27,11 +27,11 @@ use super::{
 
 mod pool;
 
-const PROPERTIES: &str = "_Properties";
+pub(super) const PROPERTIES: &str = "_Properties";
 
-const FIRST: [u8; 4] = [200, 40, 90, 255];
-const SECOND: [u8; 4] = [30, 220, 60, 255];
-const THIRD: [u8; 4] = [90, 70, 250, 255];
+pub(super) const FIRST: [u8; 4] = [200, 40, 90, 255];
+pub(super) const SECOND: [u8; 4] = [30, 220, 60, 255];
+pub(super) const THIRD: [u8; 4] = [90, 70, 250, 255];
 /// What a channel of 0.25 stores in the 8-bit target: 63.75, rounded.
 const QUARTER: u8 = 64;
 
@@ -81,7 +81,7 @@ pub(super) fn instanced_passes() -> SyntheticShader {
 }
 
 /// A mesh of one rectangle over all of clip space.
-fn whole() -> super::MeshChannels {
+pub(super) fn whole() -> super::MeshChannels {
     mesh_of(&[Rectangle {
         x: (-1.0, 1.0),
         y: (-1.0, 1.0),
@@ -99,7 +99,10 @@ fn color_bytes(colors: &[[u8; 4]]) -> Vec<u8> {
 
 /// A compute buffer holding `colors`, bound to a new material of the `instanced` shader under
 /// `_Properties`.
-fn material_over(world: &mut World, colors: &[[u8; 4]]) -> (MaterialId, ComputeBufferId) {
+pub(super) fn material_over(
+    world: &mut World,
+    colors: &[[u8; 4]],
+) -> (MaterialId, ComputeBufferId) {
     let bytes = color_bytes(colors);
     let count = u32::try_from(bytes.len() / 4).unwrap();
     let buffer = world.create_compute_buffer(count, 4, 0).unwrap();

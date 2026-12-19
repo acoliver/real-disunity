@@ -6,7 +6,8 @@ using static GraphicsTestSupport;
 /// <summary>CommandBuffer.DrawMeshInstancedIndirect records one DrawMesh whose instance count is the second of the five argument
 /// ints the args buffer holds when the command buffer runs, through a real world and the public execution paths. The call
 /// refuses what DrawMesh refuses and an args buffer or offset that cannot hold five ints; when the buffer runs it refuses
-/// arguments that do not draw one whole sub-mesh from instance 0, and arguments a GPU kernel may have written.</summary>
+/// arguments that do not draw one whole sub-mesh from instance 0. An args buffer a GPU kernel may write is recorded as an indirect
+/// draw that names the buffer, and its contents are never read.</summary>
 internal static class CommandBufferInstancedIndirectTests
 {
     private const string Member = "CommandBuffer.DrawMeshInstancedIndirect";
@@ -28,7 +29,11 @@ internal static class CommandBufferInstancedIndirectTests
             TheCallRefusesWhatDrawMeshRefuses();
             TheCallRefusesAnArgsBufferOrOffsetThatCannotHoldFiveInts();
             ArgsThatDoNotDrawTheWholeSubMeshAreRefusedWhenTheBufferRuns();
-            ArgsAKernelMayHaveWrittenAreRefusedWhenTheBufferRuns();
+            ArgsAKernelMayHaveWrittenAreRecordedAsAnIndirectDraw();
+            TheByteOffsetAndBlockOfAnIndirectDrawAreRecorded();
+            TwoDrawsOfOneKernelBoundBufferAreTwoRows();
+            AReleasedKernelBoundBufferStillThrowsWhenTheBufferRuns();
+            ABadOffsetOrSizeIsRefusedForAKernelBoundBuffer();
         }
         finally { DisunityHost.UnloadWorld(); }
     }
@@ -213,20 +218,95 @@ internal static class CommandBufferInstancedIndirectTests
         Console.WriteLine("PASS: DrawMeshInstancedIndirect refuses, naming the field, args that do not draw the whole sub-mesh from instance 0");
     }
 
-    private static void ArgsAKernelMayHaveWrittenAreRefusedWhenTheBufferRuns()
+    private static string IndirectLine(Mesh mesh, Material material, ComputeBuffer args, int offset, int submesh = 0, int pass = 0, string block = "-") =>
+        $"DrawMeshIndirect mesh={mesh.RendererIdentity} matrix={Identity} material={material.WorldLink.Id} submesh={submesh} pass={pass} args={args.WorldLink.Id} offset={offset} block=[{block}]";
+
+    /// <summary>Binds the buffer to a compute kernel, which may write it on the GPU.</summary>
+    private static void BindToKernel(ComputeBuffer args) => ComputeTestSupport.Planned(ComputeTestSupport.TerrainPlan).SetBuffer(0, "_Args", args);
+
+    private static void ArgsAKernelMayHaveWrittenAreRecordedAsAnIndirectDraw()
+    {
+        var (mesh, material) = (Quads(2), new Material(Material.SpriteLit));
+        var args = ArgsBuffer(ArgsOf(mesh, 1, 8));
+        var buffer = new CommandBuffer();
+        buffer.DrawMeshInstancedIndirect(mesh, 1, material, 2, args, 0, null!);
+        Expect.Sequence(new[] { Line(mesh, material, " instances=8", submesh: 1, pass: 2) }, Execute(buffer), "before a kernel binds the buffer");
+        BindToKernel(args);
+        Expect.Sequence(new[] { IndirectLine(mesh, material, args, 0, submesh: 1, pass: 2) }, Execute(buffer),
+            "a buffer a kernel binds records one draw that names the args buffer, whatever the CPU copy holds");
+        args.SetData(ArgsOf(mesh, 1, 0));
+        Expect.Sequence(new[] { IndirectLine(mesh, material, args, 0, submesh: 1, pass: 2) }, Execute(buffer),
+            "the CPU copy is not read, so zero there changes nothing");
+        args.SetData(new[] { 1, 2, 3, 4, 5 });
+        Expect.Sequence(new[] { IndirectLine(mesh, material, args, 0, submesh: 1, pass: 2) }, Execute(buffer),
+            "CPU copy args that do not draw the whole sub-mesh are not refused, since the GPU's are not known");
+        args.Release();
+        Console.WriteLine("PASS: DrawMeshInstancedIndirect records an indirect mesh draw over an args buffer a compute kernel is bound to");
+    }
+
+    private static void TheByteOffsetAndBlockOfAnIndirectDrawAreRecorded()
     {
         var (mesh, material) = (Quads(), new Material(Material.SpriteLit));
-        var args = ArgsBuffer(ArgsOf(mesh, 0, 8));
+        var args = ArgsBuffer([.. ArgsOf(mesh, 0, 3), .. ArgsOf(mesh, 0, 9)]);
+        BindToKernel(args);
+        var block = new MaterialPropertyBlock();
+        block.SetFloat("_Fade", 0.5f);
         var buffer = new CommandBuffer();
-        buffer.DrawMeshInstancedIndirect(mesh, 0, material, 0, args, 0, null!);
-        Expect.Sequence(new[] { Line(mesh, material, " instances=8") }, Execute(buffer), "before a kernel binds the buffer");
-        var shader = ComputeTestSupport.Planned(ComputeTestSupport.TerrainPlan);
-        shader.SetBuffer(0, "_Args", args);
-        GraphicsProbe.Take();
-        var error = Expect.Catch<NotSupportedException>(() => Graphics.ExecuteCommandBuffer(buffer), "a buffer a kernel binds");
-        Ensure(error.Message.Contains(Member) && error.Message.Contains("GPU"), $"the refusal names the member and the GPU: {error.Message}");
-        Ensure(GraphicsProbe.Take().Length == 0, "a refused draw records nothing");
+        buffer.DrawMeshInstancedIndirect(mesh, 0, material, -1, args, 20, block);
+        buffer.DrawMeshInstancedIndirect(mesh, 0, material, -1, args, 0, null!);
+        Expect.Sequence(new[] { IndirectLine(mesh, material, args, 20, pass: -1, block: "_Fade=float (0.5)"), IndirectLine(mesh, material, args, 0, pass: -1) },
+            Execute(buffer), "each draw carries its own byte offset and block");
         args.Release();
-        Console.WriteLine("PASS: DrawMeshInstancedIndirect refuses args in a buffer a compute kernel is bound to, since the CPU copy may not be current");
+        Console.WriteLine("PASS: an indirect mesh draw carries the byte offset of its args and its property block");
+    }
+
+    private static void TwoDrawsOfOneKernelBoundBufferAreTwoRows()
+    {
+        var (mesh, material) = (Quads(), new Material(Material.SpriteLit));
+        var args = ArgsBuffer(ArgsOf(mesh, 0, 2));
+        BindToKernel(args);
+        var buffer = new CommandBuffer();
+        buffer.DrawMesh(mesh, Matrix4x4.identity, material, 0, 0);
+        buffer.DrawMeshInstancedIndirect(mesh, 0, material, 0, args, 0, null!);
+        buffer.DrawMeshInstancedIndirect(mesh, 0, material, 0, args, 0, null!);
+        Expect.Sequence(new[] { Line(mesh, material, ""), IndirectLine(mesh, material, args, 0), IndirectLine(mesh, material, args, 0) }, Execute(buffer),
+            "two calls on one buffer record two rows in order");
+        args.Release();
+        Console.WriteLine("PASS: two indirect draws of one args buffer record two rows");
+    }
+
+    private static void AReleasedKernelBoundBufferStillThrowsWhenTheBufferRuns()
+    {
+        var (mesh, material) = (Quads(), new Material(Material.SpriteLit));
+        var args = ArgsBuffer(ArgsOf(mesh, 0, 2));
+        BindToKernel(args);
+        var block = new MaterialPropertyBlock();
+        block.SetFloat("_Fade", 0.25f);
+        var buffer = new CommandBuffer();
+        buffer.DrawMeshInstancedIndirect(mesh, 0, material, 0, args, 0, block);
+        args.Release();
+        Throws<ObjectDisposedException>(() => Graphics.ExecuteCommandBuffer(buffer), "a released kernel-bound args buffer", "ComputeBuffer");
+        var plain = new CommandBuffer();
+        plain.DrawMesh(mesh, Matrix4x4.identity, material, 0, 0);
+        Expect.Sequence(new[] { Line(mesh, material, "") }, Execute(plain), "the refused draw leaves no block for the next draw");
+        Console.WriteLine("PASS: DrawMeshInstancedIndirect throws ObjectDisposedException for a released kernel-bound args buffer and records nothing");
+    }
+
+    private static void ABadOffsetOrSizeIsRefusedForAKernelBoundBuffer()
+    {
+        var (mesh, material) = (Quads(), new Material(Material.SpriteLit));
+        var args = ArgsBuffer([.. ArgsOf(mesh, 0, 1), .. ArgsOf(mesh, 0, 1)]);
+        var small = new ComputeBuffer(4, 4, ComputeBufferType.DrawIndirect);
+        BindToKernel(args);
+        BindToKernel(small);
+        var buffer = new CommandBuffer();
+        Throws<ArgumentException>(() => buffer.DrawMeshInstancedIndirect(mesh, 0, material, 0, args, 2, null!), "an unaligned offset", "argsOffset");
+        Throws<ArgumentException>(() => buffer.DrawMeshInstancedIndirect(mesh, 0, material, 0, args, -4, null!), "a negative offset", "argsOffset");
+        Throws<ArgumentException>(() => buffer.DrawMeshInstancedIndirect(mesh, 0, material, 0, args, 24, null!), "an offset that leaves four ints", "argsOffset");
+        Throws<ArgumentException>(() => buffer.DrawMeshInstancedIndirect(mesh, 0, material, 0, small, 0, null!), "a buffer of four ints", "argsOffset");
+        Expect.Equal(0, buffer.commandCount, "refused calls record nothing");
+        args.Release();
+        small.Release();
+        Console.WriteLine("PASS: DrawMeshInstancedIndirect refuses a bad offset or buffer size when the buffer is bound to a kernel");
     }
 }

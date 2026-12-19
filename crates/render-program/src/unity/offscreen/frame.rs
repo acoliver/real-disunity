@@ -278,6 +278,18 @@ pub enum Instances {
     Count(u32),
     /// Instances whose data is in a raw buffer, drawn through the shader's DOTS instancing variant.
     Dots(DotsBatch),
+    /// The sub-mesh repeated as many times as the draw args in a buffer say. A kernel may have
+    /// written them on the GPU, so their value is never read here. The mesh must be indexed.
+    Indirect(IndirectArgs),
+}
+
+/// Where the five 32-bit words of an indexed draw's args are: index count, instance count, first
+/// index, base vertex and first instance. A draw whose first instance is not 0 draws nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IndirectArgs {
+    pub buffer: BufferHandle,
+    /// The byte offset of the first word: a multiple of 4 that leaves 20 bytes in the buffer.
+    pub offset: u64,
 }
 
 /// A batch of instances a game shader reads from a raw buffer, as the game's own code laid it out.

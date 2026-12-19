@@ -74,7 +74,7 @@ fn page_result(
             id: actual,
             outcome: RetainedCaptureOutcome::Completed { frame, image, .. },
             ..
-        }) = host.render.captures.take_event()
+        }) = host.take_capture_event()
         {
             assert_eq!(actual, id);
             return (frame, image);

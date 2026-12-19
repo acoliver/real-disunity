@@ -103,7 +103,7 @@ fn delivered_image_keeps_its_ticket_across_later_submission_or_cancellation() {
         host.stage_render();
         captures.collect(&mut host.render).unwrap();
         host.apply_render_effects();
-        let Some(RetainedEvent::Capture { outcome, .. }) = host.render.captures.take_event() else {
+        let Some(RetainedEvent::Capture { outcome, .. }) = host.take_capture_event() else {
             panic!("capture")
         };
         if cancel {
@@ -124,7 +124,7 @@ fn delivered_image_keeps_its_ticket_across_later_submission_or_cancellation() {
             );
             assert_eq!(observation.final_sample.submission, serial);
         }
-        assert!(host.render.captures.take_event().is_none());
+        assert!(host.take_capture_event().is_none());
     }
 }
 
@@ -166,7 +166,7 @@ fn accumulated_image_keeps_first_statistics_and_last_contributing_ticket() {
     host.stage_render();
     assert!(active.collect(&mut host.render).unwrap().is_none());
     host.apply_render_effects();
-    assert!(host.render.captures.take_event().is_none());
+    assert!(host.take_capture_event().is_none());
     let warmup = submit(&device, &authority);
     let (prefix, suffix) = split(&device, &authority);
     let scene = prefix.serial();
@@ -196,7 +196,7 @@ fn accumulated_image_keeps_first_statistics_and_last_contributing_ticket() {
                 ..
             },
         ..
-    }) = host.render.captures.take_event()
+    }) = host.take_capture_event()
     else {
         panic!("completed recipe")
     };

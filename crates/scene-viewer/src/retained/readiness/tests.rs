@@ -180,14 +180,14 @@ fn budget_refusal_drops_the_settings_suffix_and_allows_a_fresh_publication() {
         assert_eq!(host.scene(), &scene);
         assert_eq!(host.object(ObjectId(0)), Some(object));
         assert_eq!(
-            host.render.captures.take_event(),
+            host.take_capture_event(),
             Some(RetainedEvent::Capture {
                 id,
                 generation: 3,
                 outcome: RetainedCaptureOutcome::Cancelled,
             })
         );
-        assert!(host.render.captures.take_event().is_none());
+        assert!(host.take_capture_event().is_none());
         assert_eq!(
             host.drawable_events.pop_front(),
             Some(RetainedEvent::FirstPresentedDrawable {

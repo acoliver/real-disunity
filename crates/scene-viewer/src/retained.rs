@@ -398,6 +398,8 @@ pub struct RetainedHost {
     pub(crate) light_diagnostics: light_diagnostics::LightDiagnosticsState,
     /// Main's copy of the GPU timing status and frames the renderer handed over.
     pub(crate) gpu_timing: timing::GpuTimings,
+    /// Capture notifications the renderer handed over, not yet delivered to the driver.
+    pub(crate) capture_events: std::collections::VecDeque<RetainedEvent>,
     /// The latest submitted frame's statistics, which main builds from the frame's result.
     pub(crate) statistics: Option<RetainedFrameStatistics>,
     /// The generation whose first presented drawable main asked for, until its outcome arrives.

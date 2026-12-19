@@ -486,6 +486,17 @@ impl super::RetainedHost {
             .light_diagnostics
             .hand_over(&mut self.light_diagnostics, light_request);
         self.render.gpu_timing.hand_over(&mut self.gpu_timing);
+        self.render
+            .captures
+            .hand_over_events(&mut self.capture_events);
+    }
+
+    /// The next capture notification, whether main already holds it or the renderer still does.
+    #[cfg(test)]
+    pub(crate) fn take_capture_event(&mut self) -> Option<RetainedEvent> {
+        self.capture_events
+            .pop_front()
+            .or_else(|| self.render.captures.take_event())
     }
 
     /// Publishes the queue front and applies its effects on main.

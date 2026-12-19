@@ -52,6 +52,7 @@ impl RetainedHost {
             staged_preparations: std::collections::VecDeque::new(),
             changed_inputs: super::render_host::ChangedInputs::default(),
             statistics: None,
+            capture_events: std::collections::VecDeque::new(),
             light_diagnostics: super::light_diagnostics::LightDiagnosticsState::default(),
             gpu_timing: super::timing::GpuTimings::new(options.gpu_timing),
             first_drawable_request: None,

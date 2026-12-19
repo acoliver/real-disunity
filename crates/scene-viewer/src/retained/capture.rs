@@ -417,6 +417,14 @@ impl Captures {
             outcome,
         })
     }
+    /// Moves every finished capture's notification to main. Its slot counts against the limit on
+    /// main until the driver takes it.
+    pub(crate) fn hand_over_events(&mut self, main: &mut VecDeque<RetainedEvent>) {
+        while let Some(event) = self.take_event() {
+            main.push_back(event);
+        }
+    }
+
     /// Leave dispatched and earlier captures alone. Normal delivery releases reservations.
     pub(super) fn cancel_from(&mut self, first: u64) {
         self.waiting.retain(|&(id, generation, _)| {
@@ -587,7 +595,10 @@ impl RetainedHost {
 
     /// Configures the bound before issuing requests. Notifications count until delivered.
     pub fn with_capture_limit(mut self, limit: usize) -> Result<Self, super::ViewerError> {
-        if limit == 0 || !self.render.captures.outstanding.is_empty() {
+        if limit == 0
+            || !self.render.captures.outstanding.is_empty()
+            || !self.capture_events.is_empty()
+        {
             return Err(super::ViewerError::InvalidOptions(
                 "capture limit must be positive and configured before requests",
             ));
@@ -677,7 +688,8 @@ impl RetainedHost {
             return Err(CaptureRequestError::PagingDisabled { generation });
         }
         if (generation == self.ready_generation() && self.progress().queued != 0)
-            || self.render.captures.outstanding.len() == self.render.captures.limit
+            || self.render.captures.outstanding.len() + self.capture_events.len()
+                == self.render.captures.limit
         {
             return Err(CaptureRequestError::BackPressure {
                 limit: self.render.captures.limit,

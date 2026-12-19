@@ -23,7 +23,7 @@ fn capture_readback_uses_submission_statistics_after_later_frames() {
             frame, observation, ..
         },
         ..
-    }) = h.host.render.captures.take_event()
+    }) = h.host.take_capture_event()
     else {
         panic!("completed capture");
     };
@@ -104,7 +104,7 @@ fn recipe_result(h: &mut Harness, request: u64) -> crate::RetainedCaptureProduct
                 RetainedCaptureOutcome::RecipeCompleted {
                     frame, products, ..
                 },
-        }) = h.host.render.captures.take_event()
+        }) = h.host.take_capture_event()
         {
             assert_eq!((id, generation, frame), (request, 1, 0));
             return *products;
@@ -165,7 +165,7 @@ fn continuous_ready_requests_cannot_starve_a_successor_capture() {
             id,
             generation,
             outcome,
-        }) = h.host.render.captures.take_event()
+        }) = h.host.take_capture_event()
         {
             let RetainedCaptureOutcome::Completed { image, .. } = outcome else {
                 panic!("accepted capture was cancelled");
@@ -387,7 +387,7 @@ impl Harness {
                 id,
                 generation,
                 outcome: RetainedCaptureOutcome::Completed { frame, image, .. },
-            }) = self.host.render.captures.take_event()
+            }) = self.host.take_capture_event()
             {
                 return (id, generation, frame, image);
             }
@@ -450,7 +450,7 @@ fn requested_generation_waits_for_publication_and_returns_its_completed_pixels()
         h.frame().wait(h.context.device()).unwrap();
         h.poll();
         assert_eq!(h.host.ready_generation(), 0);
-        assert!(h.host.render.captures.take_event().is_none());
+        assert!(h.host.take_capture_event().is_none());
     }
     release.send(()).unwrap();
     h.wait_prepared();

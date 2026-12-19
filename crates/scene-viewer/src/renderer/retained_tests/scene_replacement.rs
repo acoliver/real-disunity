@@ -137,7 +137,7 @@ fn capture(host: &mut RetainedHost, renderer: &mut Renderer, generation: u64) ->
             id: actual,
             generation: observed,
             outcome: RetainedCaptureOutcome::Completed { image, .. },
-        }) = host.render.captures.take_event()
+        }) = host.take_capture_event()
         {
             assert_eq!((actual, observed), (id, generation));
             return image;
@@ -201,7 +201,7 @@ fn capture_holds_scene_and_passes_until_its_last_sample() {
             id: actual,
             generation: captured,
             outcome: RetainedCaptureOutcome::RecipeCompleted { products, .. },
-        }) = host.render.captures.take_event()
+        }) = host.take_capture_event()
         else {
             panic!("old capture must complete on the held generation");
         };

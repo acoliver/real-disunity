@@ -122,7 +122,7 @@ fn depth_fitted_recipe_then_ordinary_frame_and_plain_capture_keep_frame_identity
     renderer.drain().unwrap();
     renderer.collect_retained(&mut host).unwrap();
     assert!(
-        matches!(host.render.captures.take_event(), Some(RetainedEvent::Capture {
+        matches!(host.take_capture_event(), Some(RetainedEvent::Capture {
         id: actual, outcome: RetainedCaptureOutcome::Completed { frame: 3, .. }, ..
     }) if actual == plain)
     );
@@ -245,7 +245,7 @@ fn await_capture(
             id: actual,
             outcome: RetainedCaptureOutcome::RecipeCompleted { products, .. },
             ..
-        }) = host.render.captures.take_event()
+        }) = host.take_capture_event()
         {
             assert_eq!(id, actual);
             return *products;
@@ -385,9 +385,9 @@ fn cancellation_during_accumulation_preserves_request_and_drops_no_completion() 
     renderer.collect_retained(&mut host).unwrap();
     assert!(renderer.streaming.captures.active.is_none());
     assert!(
-        matches!(host.render.captures.take_event(), Some(RetainedEvent::Capture { id: actual, outcome: RetainedCaptureOutcome::Cancelled, .. }) if actual == id)
+        matches!(host.take_capture_event(), Some(RetainedEvent::Capture { id: actual, outcome: RetainedCaptureOutcome::Cancelled, .. }) if actual == id)
     );
-    assert!(host.render.captures.take_event().is_none());
+    assert!(host.take_capture_event().is_none());
 }
 #[test]
 fn subframe_clock_is_fixed_or_advances_at_declared_sixty_hertz() {
@@ -567,7 +567,7 @@ fn accumulated_capture_freezes_left_handed_camera_across_queued_edit_and_resize(
         generation: 0,
         outcome: RetainedCaptureOutcome::RecipeCompleted { products, .. },
         ..
-    }) = host.render.captures.take_event()
+    }) = host.take_capture_event()
     else {
         panic!("fixed capture");
     };
@@ -596,7 +596,7 @@ fn assert_recipe_observation(
                 ..
             },
         ..
-    }) = host.render.captures.take_event()
+    }) = host.take_capture_event()
     else {
         panic!("recipe completion");
     };

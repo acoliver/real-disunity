@@ -176,7 +176,7 @@ fn preparation_preserves_the_screen_writer_for_the_first_capture_sample() {
         id: actual,
         generation: 1,
         outcome: RetainedCaptureOutcome::RecipeCompleted { products, .. },
-    }) = host.render.captures.take_event()
+    }) = host.take_capture_event()
     else {
         panic!("first sample did not complete")
     };
@@ -237,7 +237,7 @@ fn screen_warmup_restores_the_missing_page_and_the_capture_completes() {
                 observation,
                 products,
             },
-    }) = host.render.captures.take_event()
+    }) = host.take_capture_event()
     else {
         panic!("two samples after warmup did not complete");
     };

@@ -248,7 +248,7 @@ impl<'a> Session<'a> {
             .host
             .drawable_events
             .pop_front()
-            .or_else(|| self.host.render.captures.take_event())
+            .or_else(|| self.host.capture_events.pop_front())
             .or_else(|| self.host.take_replacement_event());
         if let Some(RetainedEvent::FirstPresentedDrawable { generation, .. }) = &event
             && self.host.first_drawable_request == Some(*generation)

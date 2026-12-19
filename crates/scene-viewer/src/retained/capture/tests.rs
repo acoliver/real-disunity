@@ -23,7 +23,7 @@ fn first_drawable_request_accepts_only_an_exact_queued_generation_once() {
         Err(crate::FirstPresentedDrawableRequestError::AlreadyPending)
     );
     host.render.captures.cancel();
-    host.render.captures.take_event();
+    host.take_capture_event();
 }
 
 #[test]
@@ -91,7 +91,7 @@ fn recipe_admission_is_bounded_and_cancelled_reservations_release_on_delivery() 
     host.render.captures.cancel();
     assert!(!host.render.captures.reservations.is_empty());
     assert!(
-        matches!(host.render.captures.take_event(), Some(RetainedEvent::Capture { id: actual, outcome: RetainedCaptureOutcome::Cancelled, .. }) if actual == id)
+        matches!(host.take_capture_event(), Some(RetainedEvent::Capture { id: actual, outcome: RetainedCaptureOutcome::Cancelled, .. }) if actual == id)
     );
     assert!(host.render.captures.reservations.is_empty());
     host.request_capture_recipe(0, hdr()).unwrap();
@@ -143,7 +143,7 @@ fn requests_are_bounded_until_notification_delivery() {
         Err(CaptureRequestError::BackPressure { limit: 2 })
     );
     assert!(
-        matches!(host.render.captures.take_event(), Some(RetainedEvent::Capture {
+        matches!(host.take_capture_event(), Some(RetainedEvent::Capture {
         id, generation: 0, outcome: RetainedCaptureOutcome::Cancelled,
     }) if id == first)
     );
@@ -282,7 +282,7 @@ fn feature_availability_uses_requested_generation_and_counts_native_storage() {
                 .unwrap()
     );
     host.render.captures.cancel();
-    host.render.captures.take_event().unwrap();
+    host.take_capture_event().unwrap();
     assert!(host.render.captures.reservations.is_empty());
     host.size = [2048, 2048];
     host.request_capture_recipe(1, make(CaptureOutput::Normals))
@@ -412,7 +412,7 @@ fn capture_completion_keeps_submitted_readiness_and_generation() {
         },
         generation,
         ..
-    } = host.render.captures.take_event().unwrap()
+    } = host.take_capture_event().unwrap()
     else {
         panic!("completed capture")
     };
@@ -509,7 +509,7 @@ fn paired_plain_cannot_reappear_after_cancel_or_event_delivery() {
     assert!(!host.render.captures.paired_plain_waiting(cancelled, 0));
     host.render.captures.events.push_back(event);
     host.render.captures.waiting.clear();
-    host.render.captures.take_event().unwrap();
+    host.take_capture_event().unwrap();
 
     let delivered = host.request_capture(0).unwrap();
     let removed = host.render.captures.waiting.pop_front().unwrap();
@@ -518,7 +518,7 @@ fn paired_plain_cannot_reappear_after_cancel_or_event_delivery() {
         generation: 0,
         outcome: RetainedCaptureOutcome::Cancelled,
     });
-    host.render.captures.take_event().unwrap();
+    host.take_capture_event().unwrap();
     host.render.captures.waiting.push_back(removed);
     host.render.captures.outstanding.insert(delivered, 0);
     assert!(!host.render.captures.paired_plain_waiting(delivered, 0));

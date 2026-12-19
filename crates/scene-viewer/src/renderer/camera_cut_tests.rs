@@ -163,7 +163,7 @@ fn retained_continuous_camera_keeps_history_and_matches_existing_path_bytes() {
             id: actual,
             outcome: crate::RetainedCaptureOutcome::Completed { image, .. },
             ..
-        } = host.render.captures.take_event().unwrap()
+        } = host.take_capture_event().unwrap()
         else {
             panic!("capture")
         };
@@ -267,7 +267,7 @@ fn retained_cut_capture_freezes_reset_after_later_frames() {
         id: actual,
         outcome: crate::RetainedCaptureOutcome::Completed { observation, .. },
         ..
-    } = host.render.captures.take_event().unwrap()
+    } = host.take_capture_event().unwrap()
     else {
         panic!("completed capture")
     };

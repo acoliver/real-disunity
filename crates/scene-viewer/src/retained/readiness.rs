@@ -158,8 +158,6 @@ pub(crate) struct Readiness {
     pub world_view: Option<worldrunner_render_scene::SceneView>,
     pub shadow_policy: Option<super::CameraShadowPolicy>,
     pub camera_history: super::camera::CameraHistory,
-    #[cfg(test)]
-    pub preparation_hook: Option<Box<dyn FnOnce() + Send>>,
 }
 
 impl Readiness {
@@ -409,7 +407,7 @@ impl RetainedHost {
             // GPU objects remain on the event thread. CPU content preparation
             // runs here; publication never joins or waits for this worker.
             #[cfg(test)]
-            let hook = self.lent().readiness.preparation_hook.take();
+            let hook = self.preparation_hook.take();
             std::thread::spawn(move || {
                 #[cfg(test)]
                 if let Some(hook) = hook {

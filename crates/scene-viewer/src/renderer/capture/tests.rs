@@ -443,7 +443,7 @@ fn requested_generation_waits_for_publication_and_returns_its_completed_pixels()
     assert_eq!((id, generation, frame), (initial, 0, 0));
     assert_eq!(center(&image), [255, 255, 255, 255]);
     let (release, gate) = std::sync::mpsc::sync_channel(1);
-    h.host.render.readiness.preparation_hook = Some(Box::new(move || gate.recv().unwrap()));
+    h.host.preparation_hook = Some(Box::new(move || gate.recv().unwrap()));
     h.replacement([255, 0, 0, 255]);
     let red = h.host.request_capture(1).unwrap();
     for _ in 0..3 {

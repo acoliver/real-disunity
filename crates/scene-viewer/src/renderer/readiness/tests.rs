@@ -320,7 +320,7 @@ fn enqueue_replacement(
         bytes: vec![255, 0, 0, 255].into_boxed_slice(),
     };
     let (send, receive) = std::sync::mpsc::sync_channel(1);
-    host.render.readiness.preparation_hook = Some(Box::new(move || receive.recv().unwrap()));
+    host.preparation_hook = Some(Box::new(move || receive.recv().unwrap()));
     host.apply(RetainedUpdate::Resources {
         resources: SceneResources::new(textures, source.resources().materials().to_vec()).unwrap(),
         meshes: source.geometry().meshes().to_vec(),
@@ -391,7 +391,7 @@ fn asynchronous_rebuilds_complete_in_reverse_but_publish_in_order() {
     );
     let mut streaming = Streaming::new(None, crate::tests::CLAMP);
     let (release, gate) = std::sync::mpsc::sync_channel(1);
-    host.render.readiness.preparation_hook = Some(Box::new(move || gate.recv().unwrap()));
+    host.preparation_hook = Some(Box::new(move || gate.recv().unwrap()));
     for _ in 0..2 {
         host.apply(RetainedUpdate::Resources {
             resources: source.resources().clone(),

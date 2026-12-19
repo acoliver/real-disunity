@@ -408,6 +408,9 @@ pub struct RetainedHost {
         Result<Option<crate::renderer::FrameOutput>, ViewerError>,
         session::FrameFacts,
     )>,
+    /// Runs on the next preparation worker before it prepares, so tests can hold it.
+    #[cfg(test)]
+    pub(crate) preparation_hook: Option<Box<dyn FnOnce() + Send>>,
     /// The outcome of the last collection the render thread ran between frames, not yet read.
     pub(crate) collect_pending: Option<Result<bool, ViewerError>>,
     /// The frame whose accumulated sample the renderer last submitted.

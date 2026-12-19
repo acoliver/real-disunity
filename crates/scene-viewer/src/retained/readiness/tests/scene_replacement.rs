@@ -165,7 +165,7 @@ fn replace_scene_uses_one_slot_and_commits_all_fields_together() {
     let old = host.scene().clone();
     let old_pool = host.capture_pool_bytes();
     let (resume, blocked) = mpsc::channel();
-    host.render.readiness.preparation_hook = Some(Box::new(move || {
+    host.preparation_hook = Some(Box::new(move || {
         let _ = blocked.recv();
     }));
     let object = host.object(ObjectId(0)).unwrap();

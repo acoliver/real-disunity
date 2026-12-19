@@ -57,6 +57,8 @@ impl RetainedHost {
             remote_flight: None,
             finished_frames: std::collections::VecDeque::new(),
             remote_failure: None,
+            #[cfg(test)]
+            preparation_hook: None,
             collect_pending: None,
             submitted_sample: None,
             light_diagnostics: super::light_diagnostics::LightDiagnosticsState::default(),
@@ -222,7 +224,5 @@ pub(super) fn initial_readiness(
         world_view: None,
         shadow_policy: None,
         camera_history: super::camera::CameraHistory::default(),
-        #[cfg(test)]
-        preparation_hook: None,
     }
 }

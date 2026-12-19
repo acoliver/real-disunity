@@ -641,3 +641,18 @@ fn replay_metrics_list_miss_is_values_when_only_values_other_than_constants_chan
         );
     }
 }
+
+#[test]
+fn a_publication_retires_the_lists_it_replaces_and_nothing_else() {
+    use BuildKind::Ordinary;
+    let mut rig = Rig::new();
+    let inputs = frame(vec![list()]);
+    measure(&mut rig, &inputs, Ordinary);
+    // The first book held nothing, and a replay takes every entry it keeps.
+    assert_eq!(rig.state.lists.retired_batches(), 0);
+    measure(&mut rig, &inputs, Ordinary);
+    assert_eq!(rig.state.lists.retired_batches(), 0);
+    // An empty publication replaces the list, which goes to the freeing thread.
+    measure(&mut rig, &frame(vec![]), Ordinary);
+    assert_eq!(rig.state.lists.retired_batches(), 1);
+}

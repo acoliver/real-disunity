@@ -52,6 +52,7 @@ pub mod producer;
 mod raster;
 mod readback;
 mod resample;
+mod retire;
 mod sampled_payloads;
 mod sampling;
 mod selection;

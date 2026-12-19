@@ -30,6 +30,7 @@ use super::list_stamp::{
 };
 use super::list_steps;
 use super::plan::{ProgramEntry, Services};
+use super::retire::Retirement;
 use super::steps::{Globals, Step};
 
 /// What a build does with the lists it plans.
@@ -103,17 +104,32 @@ impl Book {
 pub(super) struct ListBook {
     lease: Option<FrameLease>,
     books: [Book; 2],
+    /// Frees the entries a publication or another arena replaces, off the thread that builds.
+    retired: Retirement<Vec<Option<ListEntry>>>,
 }
 
 impl ListBook {
     /// Forgets the entries of another arena, whose allocations this arena does not have.
     pub(super) fn begin(&mut self, lease: &FrameLease) {
         if !self.lease.as_ref().is_some_and(|old| old.same_owner(lease)) {
-            *self = Self {
-                lease: Some(lease.clone()),
-                ..Self::default()
-            };
+            self.lease = Some(lease.clone());
+            for book in std::mem::take(&mut self.books) {
+                self.retire(book.slots);
+            }
         }
+    }
+
+    /// Hands `slots` to the freeing thread unless every entry was taken from it.
+    fn retire(&mut self, slots: Vec<Option<ListEntry>>) {
+        if slots.iter().any(Option::is_some) {
+            self.retired.retire(slots);
+        }
+    }
+
+    /// The batches of replaced entries handed to the freeing thread.
+    #[cfg(test)]
+    pub(super) fn retired_batches(&self) -> usize {
+        self.retired.retired
     }
 
     /// Replaced shaders can affect skipped draws that never produced a program entry.
@@ -188,8 +204,9 @@ impl ListBook {
             });
         }
         book.positions = build.positions;
-        book.slots = next;
+        let replaced = std::mem::replace(&mut book.slots, next);
         book.published = true;
+        self.retire(replaced);
     }
 }
 

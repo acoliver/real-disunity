@@ -91,6 +91,7 @@ pub struct WorldSnapshot {
 /// The sole owner of live object and component state for a simulation session.
 #[cfg_attr(test, derive(Clone))]
 pub struct World {
+    pub(crate) animation: crate::animation::Animation,
     pub(crate) assets: crate::assets::Assets,
     pub(crate) assets_limit: u32,
     pub(crate) clock: crate::Clock,
@@ -182,6 +183,7 @@ impl World {
 
     pub fn new(settings: WorldSettings) -> Result<Self, WorldError> {
         Ok(Self {
+            animation: crate::animation::Animation::default(),
             assets: crate::assets::Assets::default(),
             assets_limit: settings.max_objects,
             clock: crate::Clock::default(),
@@ -296,6 +298,11 @@ impl World {
             transform: object.transform,
             local_transform: self.local_transform(handle)?,
         })
+    }
+
+    /// The name of a live object, without copying it.
+    pub(crate) fn object_name(&self, handle: ObjectHandle) -> Result<&str, WorldError> {
+        Ok(&self.live_object(handle)?.name)
     }
 
     /// The layer of a live object.

@@ -649,17 +649,19 @@ fn for_receiver_records_term_gather_and_keeps_non_gathering_parents() {
 
 #[test]
 fn every_enumerated_context_lacks_the_decal_shapes_marker() {
-    use crate::stock_digest_contexts::{buildable, configuration_set, object_inputs, text_inputs};
-    let mut keys = std::collections::BTreeSet::new();
+    use crate::stock_digest_contexts::{
+        buildable, configuration_set, enumeration_key, object_inputs,
+    };
+    let mut seen = std::collections::BTreeSet::new();
     let mut checked = 0usize;
     for (construction, device, receiver, frame) in configuration_set() {
         if buildable(construction, &device, frame).is_err() {
             continue;
         }
-        if !keys.insert(text_inputs(construction, &device, receiver, frame).key()) {
+        let (config, scene, frame_inputs) = object_inputs(construction, &device, receiver, frame);
+        if !seen.insert(enumeration_key(&config, scene, &frame_inputs)) {
             continue;
         }
-        let (config, scene, frame_inputs) = object_inputs(construction, &device, receiver, frame);
         let contexts = super::enumeration::object_context_sources(&config, scene, &frame_inputs)
             .expect("configuration_set rows build");
         for (id, _, context) in contexts {

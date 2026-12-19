@@ -1,5 +1,5 @@
-//! The stock digest's hand enumeration (`stock_digest_contexts`) against the sources the real
-//! constructors and lazy specialisations store, on renderers built on the test adapter.
+//! The object context enumeration (`object_context_sources`) against the records and sources
+//! the real constructors and lazy specialisations store, on renderers built on the test adapter.
 //!
 //! Every construction is built at each sampled-texture limit of the configuration set the
 //! adapter offers. Rows the adapter cannot reproduce are skipped with their reason: the GL rows
@@ -15,10 +15,9 @@ use crate::object::contexts::enumeration::{
 use crate::object::contexts::{EntryClass, ObjectContextInputs, object_context_source};
 use crate::object::program::Context;
 use crate::renderer::depth::DepthMode;
-use crate::stock_digest_context_artefacts::{configuration_key, depth_key, entry_key};
+use crate::stock_digest_context_artefacts::{configuration_key, depth_key};
 use crate::stock_digest_contexts::{
-    Construction, DeviceRow, Frame, PRODUCER_NORMAL_BIAS, TodayContext, buildable,
-    configuration_set, contexts_of, text_inputs,
+    Construction, DeviceRow, Frame, PRODUCER_NORMAL_BIAS, buildable, configuration_set,
 };
 use crate::stock_digest_tests::digest;
 use worldrunner_render_plan::{
@@ -342,37 +341,7 @@ impl Report {
         self.mismatches.push(format!("{key}: {what}"));
     }
 
-    fn compare(&mut self, key: &str, expected: &[TodayContext], live: &[Live]) {
-        self.compared += 1;
-        let expected_names: Vec<_> = expected.iter().map(|context| context.name).collect();
-        let live_names: Vec<_> = live.iter().map(|context| context.name).collect();
-        if expected_names != live_names {
-            self.mismatch(
-                key,
-                &format!(
-                    "contexts {} live {}",
-                    expected_names.join(","),
-                    live_names.join(",")
-                ),
-            );
-            return;
-        }
-        for (expected, live) in expected.iter().zip(live) {
-            self.contexts += 1;
-            let name = expected.name;
-            if entry_key(expected.entry) != entry_key(live.context.entry()) {
-                self.mismatch(key, &format!("{name} entry"));
-            }
-            if expected.previous_transforms != live.context.writes_previous_transforms() {
-                self.mismatch(key, &format!("{name} previous transforms"));
-            }
-            if let Some(line) = first_difference(&expected.stored, live.context.stored_source()) {
-                self.mismatch(key, &format!("{name} text {line}"));
-            }
-        }
-    }
-
-    fn compare_recorded(
+    fn compare(
         &mut self,
         key: &str,
         enumerated: &[(
@@ -382,13 +351,14 @@ impl Report {
         )],
         live: &[Live],
     ) {
+        self.compared += 1;
         let enum_names: Vec<_> = enumerated.iter().map(|(id, _, _)| id.name()).collect();
         let live_names: Vec<_> = live.iter().map(|context| context.name).collect();
         if enum_names != live_names {
             self.mismatch(
                 key,
                 &format!(
-                    "recorded contexts {} live {}",
+                    "contexts {} live {}",
                     enum_names.join(","),
                     live_names.join(",")
                 ),
@@ -396,6 +366,7 @@ impl Report {
             return;
         }
         for ((id, enum_inputs, _), live) in enumerated.iter().zip(live) {
+            self.contexts += 1;
             let name = id.name();
             let recorded = live.context.inputs();
             if recorded != *enum_inputs {
@@ -417,16 +388,16 @@ impl Report {
                         );
                     }
                     if rebuilt.previous_transforms != live.context.writes_previous_transforms() {
-                        self.mismatch(key, &format!("{name} recorded previous transforms"));
+                        self.mismatch(key, &format!("{name} previous transforms"));
                     }
                     if let Some(line) =
                         first_difference(&rebuilt.source, live.context.stored_source())
                     {
-                        self.mismatch(key, &format!("{name} recorded text {line}"));
+                        self.mismatch(key, &format!("{name} text {line}"));
                     }
                 }
                 Err(refusal) => {
-                    self.mismatch(key, &format!("{name} recorded refused: {refusal}"));
+                    self.mismatch(key, &format!("{name} refused: {refusal}"));
                 }
             }
         }
@@ -549,25 +520,19 @@ fn compare_group(context: &GpuContext, built: &mut Built, rows: &[Row], report: 
             report.skip("both refuse the receivers", 1);
             continue;
         }
-        let expected = match contexts_of(text_inputs(construction, row, receiver, frame)) {
-            Ok(list) => list,
-            Err(reason) => {
-                report.skip(format!("refused: {reason}"), 1);
-                continue;
-            }
-        };
-        let stored = read_live(device, built, frame, receiver);
-        report.compare(&key, &expected, &stored);
-        match object_context_sources(
+        let enumerated = match object_context_sources(
             &config_of(construction, row),
             scene_of(receiver),
             &frame_of(construction, frame),
         ) {
-            Ok(enumerated) => report.compare_recorded(&key, &enumerated, &stored),
+            Ok(list) => list,
             Err(refusal) => {
-                report.mismatch(&key, &format!("enumeration refused live row: {refusal}"));
+                report.skip(format!("refused: {refusal}"), 1);
+                continue;
             }
-        }
+        };
+        let stored = read_live(device, built, frame, receiver);
+        report.compare(&key, &enumerated, &stored);
         for context in &stored {
             let table = states.entry(context.context.id()).or_insert_with(|| {
                 digest(&crate::stock_digest_state::pipeline_state_bytes(

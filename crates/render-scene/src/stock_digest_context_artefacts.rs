@@ -6,28 +6,18 @@ use std::{collections::BTreeMap, fmt::Write};
 
 // 6. Context sources: the composed WGSL text of every object context.
 use crate::object::compose::{ContextText, compose_object_source};
-use crate::object::contexts::EntryClass;
-use crate::object::contexts::enumeration::{
-    ObjectContextConfig, ObjectFrameInputs, ObjectSceneInputs, object_context_sources,
-};
+use crate::object::contexts::enumeration::{ObjectContextId, object_context_sources};
+use crate::object::contexts::{EntryClass, ObjectContextInputs, ObjectContextSource};
 use crate::object::layout::GeometryLayout;
 use crate::stock_digest_contexts::{
-    Construction, DeviceRow, Frame, buildable, configuration_set, object_inputs, text_inputs,
+    Construction, DeviceRow, Frame, buildable, configuration_set, enumeration_key, object_inputs,
     two_decal_shapes,
 };
 
-/// The memo key of a group of configurations: their text inputs and the decal step's class.
-type GroupKey = (
-    (
-        Construction,
-        bool,
-        bool,
-        u8,
-        crate::scene_metadata::receiver::ReceiverLayout,
-        bool,
-    ),
-    bool,
-);
+/// The memo key of a group of configurations: every value the enumeration reads
+/// ([`enumeration_key`]) and the decal step's class. The key is never written to an artefact,
+/// and `DistinctSources` deduplicates by text, so the digest bytes do not depend on grouping.
+type GroupKey = (String, bool);
 
 /// One context of a group: its name and the indices of its composed static and skinned
 /// sources, the skinned one absent where the context refuses skinned geometry.
@@ -77,26 +67,8 @@ impl DistinctSources {
     }
 }
 
-/// The explicit text of a context's entry. The caster's compare and bias are pipeline state,
-/// not entry points, so the entry text names only the variant.
-pub(crate) fn entry_key(entry: crate::object::program::Entry) -> &'static str {
-    use crate::object::program::Entry;
-    use worldrunner_render_plan::SceneBlendKind;
-    match entry {
-        Entry::Forward => "forward",
-        Entry::Blend(SceneBlendKind::Straight, false) => "blend_straight",
-        Entry::Blend(SceneBlendKind::Straight, true) => "blend_straight_depth_write",
-        Entry::Blend(SceneBlendKind::Premultiplied, false) => "blend_premultiplied",
-        Entry::Blend(SceneBlendKind::Premultiplied, true) => "blend_premultiplied_depth_write",
-        Entry::Blend(SceneBlendKind::Additive, false) => "blend_additive",
-        Entry::Blend(SceneBlendKind::Additive, true) => "blend_additive_depth_write",
-        Entry::Contour => "contour",
-        Entry::Caster(_) => "caster",
-        Entry::Celestial => "celestial",
-    }
-}
-
-/// The explicit text of an entry class, matching [`entry_key`] byte for byte.
+/// The explicit text of a context's entry class. The caster's compare and bias are pipeline
+/// state, not entry points, so the entry text names only the variant.
 fn entry_class_key(entry: EntryClass) -> &'static str {
     use worldrunner_render_plan::SceneBlendKind;
     match entry {
@@ -112,26 +84,23 @@ fn entry_class_key(entry: EntryClass) -> &'static str {
     }
 }
 
-/// Composes every context of one group, or the refusal one of its contexts hits.
+/// Composes every context of one enumerated group.
 fn compose_group(
     artefacts: &mut Vec<(String, Vec<u8>)>,
     sources: &mut DistinctSources,
-    config: &ObjectContextConfig,
-    scene: ObjectSceneInputs,
-    frame: &ObjectFrameInputs,
-) -> Result<Vec<ComposedContext>, String> {
-    let contexts =
-        object_context_sources(config, scene, frame).map_err(|refusal| refusal.to_string())?;
-    Ok(contexts
-        .into_iter()
+    contexts: &[(ObjectContextId, ObjectContextInputs, ObjectContextSource)],
+    limits: &wgpu::Limits,
+) -> Vec<ComposedContext> {
+    contexts
+        .iter()
         .map(|(id, _, context)| ComposedContext {
             name: id.name(),
             entry: entry_class_key(context.entry),
-            static_source: sources.index(artefacts, &context.source, &config.limits, false),
+            static_source: sources.index(artefacts, &context.source, limits, false),
             skinned_source: (!context.previous_transforms)
-                .then(|| sources.index(artefacts, &context.source, &config.limits, true)),
+                .then(|| sources.index(artefacts, &context.source, limits, true)),
         })
-        .collect())
+        .collect()
 }
 
 /// The context sources of every configuration: one artefact per distinct composed source in
@@ -149,13 +118,16 @@ pub(crate) fn push_context_artefacts(artefacts: &mut Vec<(String, Vec<u8>)>) {
             writeln!(map, "{key} refused {reason}").expect("writing to a String cannot fail");
             continue;
         }
-        let inputs = text_inputs(construction, &device, receiver, frame);
+        let (config, scene, frame_inputs) = object_inputs(construction, &device, receiver, frame);
         let group = groups
-            .entry((inputs.key(), two_decal_shapes(&device.limits)))
+            .entry((
+                enumeration_key(&config, scene, &frame_inputs),
+                two_decal_shapes(&device.limits),
+            ))
             .or_insert_with(|| {
-                let (config, scene, frame_inputs) =
-                    object_inputs(construction, &device, receiver, frame);
-                compose_group(artefacts, &mut sources, &config, scene, &frame_inputs)
+                object_context_sources(&config, scene, &frame_inputs)
+                    .map(|list| compose_group(artefacts, &mut sources, &list, &device.limits))
+                    .map_err(|refusal| refusal.to_string())
             });
         let list = match group {
             Ok(list) => list,

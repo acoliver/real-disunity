@@ -53,7 +53,7 @@ pub(crate) struct WorldGraphics {
 
 impl WorldGraphics {
     fn node(&mut self, world: &World, object: ObjectHandle) -> Result<Node, WorldError> {
-        let epoch = world.ui_parts_epoch();
+        let epoch = world.ui_epoch();
         let mut parent = uncached_chain(world, &self.nodes, &mut self.chain, object, epoch)?;
         for &at in self.chain.iter().rev() {
             let node = read_node(world, at, parent, epoch)?;
@@ -64,7 +64,7 @@ impl WorldGraphics {
     }
 
     fn placement(&mut self, world: &World, object: ObjectHandle) -> Result<Mat4, WorldError> {
-        let epoch = world.ui_parts_epoch();
+        let epoch = world.ui_epoch();
         let mut parent = uncached_chain(world, &self.placements, &mut self.chain, object, epoch)?;
         for &at in self.chain.iter().rev() {
             let placed = world

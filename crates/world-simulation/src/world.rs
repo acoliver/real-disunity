@@ -646,8 +646,10 @@ impl World {
         Ok(())
     }
 
-    /// The epoch an ancestry cache stamps its nodes with.
-    pub(crate) fn ui_parts_epoch(&self) -> u64 {
+    /// The epoch an ancestry cache stamps its nodes with, which the edits that change what a
+    /// node reads move.
+    #[cfg(feature = "ui")]
+    pub(crate) fn ui_epoch(&self) -> u64 {
         self.graphics.ui_parts_epoch
     }
 

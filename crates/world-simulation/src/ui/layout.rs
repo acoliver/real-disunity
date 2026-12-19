@@ -563,7 +563,7 @@ impl World {
         rect: Option<&RectTransform>,
         parent: Option<UiPlacement>,
     ) -> Result<UiPlacement, WorldError> {
-        let parts_epoch = self.ui_parts_epoch();
+        let parts_epoch = self.ui_epoch();
         let mut local = self.local_transform(object)?;
         let mut size = Vec2::ZERO;
         let pivot = rect.map_or(Vec2::ZERO, |r| r.pivot);

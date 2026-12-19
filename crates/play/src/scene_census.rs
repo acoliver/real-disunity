@@ -63,6 +63,32 @@ impl LeftOut {
     }
 }
 
+/// What one renderer adds to a frame's census.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Counted {
+    /// The renderer is in no count: its placement failed.
+    #[default]
+    Nothing,
+    /// The renderer is drawn, with the reason it uses the white texture if it does.
+    Drawn {
+        white: Option<WhiteReason>,
+        slots_not_drawn: usize,
+    },
+    /// The renderer is left out.
+    LeftOut(LeftOut),
+}
+
+/// Takes one from the count of `key`, dropping the entry when it reaches zero so a census that
+/// has taken back everything it counted equals one that never counted.
+fn take_one<K: Ord>(counts: &mut BTreeMap<K, usize>, key: &K) {
+    if let Some(count) = counts.get_mut(key) {
+        *count -= 1;
+        if *count == 0 {
+            counts.remove(key);
+        }
+    }
+}
+
 /// What one frame's renderers drew with, as the tables place them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FrameCensus {
@@ -89,6 +115,39 @@ impl FrameCensus {
     /// Counts a renderer the frame leaves out.
     pub fn left_out(&mut self, reason: LeftOut) {
         *self.left_out.entry(reason).or_default() += 1;
+    }
+
+    /// Adds what one renderer contributes.
+    pub fn count(&mut self, counted: Counted) {
+        match counted {
+            Counted::Nothing => {}
+            Counted::Drawn {
+                white,
+                slots_not_drawn,
+            } => {
+                self.drawn(white);
+                self.slots_not_drawn(slots_not_drawn);
+            }
+            Counted::LeftOut(reason) => self.left_out(reason),
+        }
+    }
+
+    /// Takes back what [`FrameCensus::count`] added for one renderer.
+    pub fn uncount(&mut self, counted: Counted) {
+        match counted {
+            Counted::Nothing => {}
+            Counted::Drawn {
+                white,
+                slots_not_drawn,
+            } => {
+                self.drawn -= 1;
+                if let Some(reason) = white {
+                    take_one(&mut self.white, &reason);
+                }
+                self.slots_not_drawn -= slots_not_drawn;
+            }
+            Counted::LeftOut(reason) => take_one(&mut self.left_out, &reason),
+        }
     }
 }
 

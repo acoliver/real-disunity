@@ -3,7 +3,8 @@
 use super::{Available, FrameAssets, OffscreenAdapter, Settings, Stored};
 use crate::offscreen::bounds::Bounds;
 use crate::offscreen::frame::Skip;
-use crate::offscreen::residency::{EVICTED_LIMIT, TextureStatus};
+use crate::offscreen::residency::ResidentMesh;
+use crate::offscreen::residency::{EVICTED_LIMIT, TextureStatus, take_mesh_lookups};
 use crate::offscreen::stand_ins::StandInReason;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -26,8 +27,9 @@ fn stored(usable: bool, empty: bool) -> Stored {
 fn mapper_reads_the_resident_submesh_slice_in_place() {
     let mut adapter = adapter();
     let mesh = 10;
-    adapter.residency.meshes.insert(mesh, stored(true, false));
-    adapter.residency.sub_meshes.insert(mesh, vec![6, 0, 3]);
+    adapter
+        .residency
+        .store_mesh(mesh, stored(true, false), None, vec![6, 0, 3]);
 
     let available = Available::default();
     let wanted = BTreeSet::new();
@@ -35,7 +37,10 @@ fn mapper_reads_the_resident_submesh_slice_in_place() {
     let counts = meshes.submeshes_for_draw(mesh).unwrap();
     assert_eq!(counts, [6, 0, 3]);
     assert!(
-        std::ptr::eq(counts, adapter.residency.sub_meshes[&mesh].as_slice()),
+        std::ptr::eq(
+            counts,
+            adapter.residency.meshes[&mesh].sub_meshes.as_slice()
+        ),
         "mapping must borrow the resident submesh slice"
     );
 }
@@ -44,19 +49,24 @@ fn mapper_reads_the_resident_submesh_slice_in_place() {
 fn only_usable_resident_meshes_offer_bounds_and_submesh_counts() {
     let mut adapter = adapter();
     let (held, empty, malformed, absent) = (10, 11, 12, 13);
-    adapter.residency.meshes.insert(held, stored(true, false));
-    adapter.residency.meshes.insert(empty, stored(false, true));
-    adapter
-        .residency
-        .meshes
-        .insert(malformed, stored(false, false));
     let bounds = Bounds {
         min: [-1.0, 0.0, -3.0],
         max: [1.0, 2.0, 3.0],
     };
-    for mesh in [held, empty, malformed, absent] {
-        adapter.residency.bounds.insert(mesh, bounds);
-        adapter.residency.sub_meshes.insert(mesh, vec![3]);
+    // Whatever a mesh that is not usable holds is never offered.
+    for (mesh, usable, empty) in [
+        (held, true, false),
+        (empty, false, true),
+        (malformed, false, false),
+    ] {
+        adapter.residency.meshes.insert(
+            mesh,
+            ResidentMesh {
+                stored: stored(usable, empty),
+                bounds: Some(bounds),
+                sub_meshes: vec![3],
+            },
+        );
     }
 
     let available = Available::default();
@@ -73,6 +83,35 @@ fn only_usable_resident_meshes_offer_bounds_and_submesh_counts() {
         assert!(!meshes.is_usable(mesh));
         assert_eq!(meshes.bounds(mesh), None);
         assert_eq!(meshes.submeshes_for_draw(mesh), Err(skip));
+    }
+}
+
+#[test]
+fn each_question_about_a_resident_mesh_is_one_lookup() {
+    let mut adapter = adapter();
+    let (held, empty, absent) = (10, 11, 12);
+    let bounds = Bounds {
+        min: [-1.0; 3],
+        max: [1.0; 3],
+    };
+    adapter
+        .residency
+        .store_mesh(held, stored(true, false), Some(bounds), vec![6]);
+    adapter
+        .residency
+        .store_mesh(empty, stored(false, true), None, Vec::new());
+
+    let available = Available::default();
+    let wanted = BTreeSet::new();
+    let meshes = FrameAssets::resident(&available, &adapter.residency, &wanted).meshes;
+    take_mesh_lookups();
+    for mesh in [held, empty, absent] {
+        meshes.is_usable(mesh);
+        assert_eq!(take_mesh_lookups(), 1, "is_usable of {mesh}");
+        let _ = meshes.bounds(mesh);
+        assert_eq!(take_mesh_lookups(), 1, "bounds of {mesh}");
+        let _ = meshes.submeshes_for_draw(mesh);
+        assert_eq!(take_mesh_lookups(), 1, "submeshes_for_draw of {mesh}");
     }
 }
 

@@ -100,6 +100,8 @@ pub(crate) enum MainEffect {
     Published(u64),
     /// The renderer dropped every queued preparation; main clears its queue mirror.
     QueueCleared,
+    /// The renderer dropped the front of its queue without publishing it; main drops its mirror front.
+    QueuePopped,
     /// A refused settings edit: main returns to the scene before it.
     RestoreSettings {
         scene: Box<RenderScene>,
@@ -294,6 +296,7 @@ impl RenderHost {
         let front = self.readiness.queue.pop_front().expect("front replacement");
         assert!(matches!(front.update, QueuedUpdate::ReplaceScene(_)));
         self.readiness.rebase_ui();
+        self.push_effect(MainEffect::QueuePopped);
         self.scene_replacement_event(
             front.generation,
             SceneReplacementOutcome::Rejected { reason },
@@ -389,6 +392,9 @@ impl super::RetainedHost {
                 }
                 MainEffect::RefusedSettings(generation) => self.refused_settings = Some(generation),
                 MainEffect::QueueCleared => self.queued.clear(),
+                MainEffect::QueuePopped => {
+                    self.queued.pop_front();
+                }
                 MainEffect::Published(generation) => {
                     let front = self
                         .queued

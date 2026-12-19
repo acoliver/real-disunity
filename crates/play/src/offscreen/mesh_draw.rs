@@ -198,7 +198,7 @@ impl Mapper<'_> {
         }
         let (target, raster) = self.draw_target()?;
         let tags = match instanced {
-            Instanced::Batch(batch) => batch.pass_tags.as_slice(),
+            Instanced::Batch(batch) => &batch.pass_tags[..],
             Instanced::Count { .. } => &[],
         };
         let plan = self.mesh_plan(draw, tags)?;

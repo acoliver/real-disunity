@@ -32,6 +32,18 @@ pub(super) struct Resolved<'a> {
     pub startup: Startup,
 }
 
+impl Resolved<'_> {
+    /// The same startup with its own copy of the scene, so it can outlive the host it came from.
+    pub(super) fn into_owned(self) -> Resolved<'static> {
+        Resolved {
+            scene: Cow::Owned(self.scene.into_owned()),
+            shadows: self.shadows,
+            profile: self.profile,
+            startup: self.startup,
+        }
+    }
+}
+
 pub(super) fn resolve_retained(
     host: &mut crate::RetainedHost,
     identity: &crate::AdapterIdentity,

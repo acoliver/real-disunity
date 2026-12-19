@@ -175,8 +175,21 @@ impl Renderer {
             Option<&[wgpu::Backend]>,
         ) -> Result<Resolved<'a>, ViewerError>,
     ) -> Result<Self, ViewerError> {
-        let (instance, surface, context, policy, resolved) =
-            shared::surface_context(display, window.clone(), shared, resolve).await?;
+        let start = WindowedStart::of(display, window, shared, resolve).await?;
+        Self::build_windowed(start)
+    }
+
+    /// Builds the windowed renderer from what the event loop resolved: the surface, the device
+    /// and the startup scene and options. Nothing here needs the event-loop thread.
+    pub(crate) fn build_windowed(start: WindowedStart) -> Result<Self, ViewerError> {
+        let WindowedStart {
+            instance,
+            surface,
+            window,
+            context,
+            policy,
+            resolved,
+        } = start;
         shared::validate_scene_device(&context, &resolved.scene, resolved.shadows)?;
         let errors = device_errors(context.device(), context.submission());
         let extents = Extents::for_device(policy.size, context.device())?;
@@ -795,6 +808,47 @@ mod backend_census_tests;
 
 #[cfg(test)]
 pub(crate) mod sdsm_tests;
+
+/// What the event loop resolves before a windowed renderer is built. It is `Send`, so the build
+/// can run on the render thread.
+pub(crate) struct WindowedStart {
+    instance: wgpu::Instance,
+    surface: wgpu::Surface<'static>,
+    window: Arc<Window>,
+    context: GpuContext,
+    policy: SurfacePolicy,
+    resolved: startup::Resolved<'static>,
+}
+
+impl WindowedStart {
+    /// Creates the window's surface and device and resolves the startup against the adapter.
+    async fn of<'a>(
+        display: OwnedDisplayHandle,
+        window: Arc<Window>,
+        shared: Option<Shared>,
+        resolve: impl FnOnce(
+            &wgpu::Adapter,
+            [u32; 2],
+            Option<&[wgpu::Backend]>,
+        ) -> Result<startup::Resolved<'a>, ViewerError>,
+    ) -> Result<Self, ViewerError> {
+        let (instance, surface, context, policy, resolved) =
+            shared::surface_context(display, window.clone(), shared, resolve).await?;
+        Ok(Self {
+            instance,
+            surface,
+            window,
+            context,
+            policy,
+            resolved: resolved.into_owned(),
+        })
+    }
+}
+
+const _: () = {
+    const fn send<T: Send>() {}
+    send::<WindowedStart>();
+};
 
 #[derive(Clone, Debug)]
 pub(crate) struct Startup {

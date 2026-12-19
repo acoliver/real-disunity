@@ -134,7 +134,7 @@ impl QuadDraw {
 
 impl QuadDraw {
     /// This draw again for the next overlay, sharing its resources and bytes.
-    fn carried(&self, bindings: &QuadBindings<'_>, quad: &DynamicQuad) -> Self {
+    fn carried(&self, _bindings: &QuadBindings<'_>, _quad: &DynamicQuad) -> Self {
         Self {
             resources: self.resources.clone(),
             instance_count: self.instance_count,
@@ -152,8 +152,8 @@ impl QuadDraw {
             #[cfg(all(feature = "test-support", target_os = "linux"))]
             vertex_uv_bytes: self.vertex_uv_bytes.clone(),
             #[cfg(all(feature = "test-support", target_os = "linux"))]
-            sampler_creation: quad.texture.and_then(|index| {
-                bindings
+            sampler_creation: _quad.texture.and_then(|index| {
+                _bindings
                     .geometry
                     .sampler_creations
                     .get(index)

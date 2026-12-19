@@ -408,6 +408,10 @@ pub struct RetainedHost {
         Result<Option<crate::renderer::FrameOutput>, ViewerError>,
         session::FrameFacts,
     )>,
+    /// The outcome of the last collection the render thread ran between frames, not yet read.
+    pub(crate) collect_pending: Option<Result<bool, ViewerError>>,
+    /// The frame whose accumulated sample the renderer last submitted.
+    pub(crate) submitted_sample: Option<u64>,
     /// A render-thread failure met while borrowing the host back, reported by the next call.
     pub(crate) remote_failure: Option<ViewerError>,
     /// Capture notifications the renderer handed over, not yet delivered to the driver.

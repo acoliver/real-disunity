@@ -77,6 +77,8 @@ pub(crate) struct Session<'a> {
     paired_delivery: paired_delivery_original::Delivery,
     #[cfg(all(test, feature = "test-support", target_os = "linux"))]
     paired_original: Option<OriginalGuard>,
+    /// Frames handed to the render thread; a frame counts as submitted from then on.
+    pub(super) frames_sent: u64,
     primary_touch: Option<(DeviceId, u64)>,
 }
 
@@ -127,6 +129,7 @@ impl<'a> Session<'a> {
             paired_delivery: paired_delivery_original::Delivery::new(),
             #[cfg(all(test, feature = "test-support", target_os = "linux"))]
             paired_original: None,
+            frames_sent: 0,
             primary_touch: None,
         }
     }
@@ -263,7 +266,7 @@ impl<'a> Session<'a> {
         event
     }
 
-    fn notifications(&mut self) -> Result<(), ViewerError> {
+    pub(super) fn notifications(&mut self) -> Result<(), ViewerError> {
         while let Some(event) = self.take_notification() {
             let result = self.notify(&event);
             if let Err(error) = result {
@@ -554,6 +557,7 @@ impl Session<'_> {
             .send_frame(&mut host.render, parked, packet, clock)?;
         // The update is on its way; a frame that comes back undrawn asks for it again.
         self.pending = false;
+        self.frames_sent += 1;
         self.finish_remote()
     }
 
@@ -602,9 +606,7 @@ impl Session<'_> {
                 let facts = FrameFacts::of(renderer, &drawn);
                 (drawn, facts, original)
             })?;
-        for frame in frames {
-            self.host.take_finished(frame);
-        }
+        self.host.take_all(frames);
         self.host.apply_returns(returns);
         if matches!(drawn, Ok(None)) {
             self.paired_original = original;
@@ -616,9 +618,8 @@ impl Session<'_> {
     /// Finishes every frame the render thread drew, in order.
     pub(super) fn finish_remote(&mut self) -> Result<bool, ViewerError> {
         if let Some(remote) = self.host.remote.as_mut() {
-            for frame in remote.finished()? {
-                self.host.take_finished(frame);
-            }
+            let finished = remote.finished()?;
+            self.host.take_all(finished);
         }
         if let Some(error) = self.host.remote_failure.take() {
             return Err(error);
@@ -633,11 +634,35 @@ impl Session<'_> {
         Ok(self.host.exit)
     }
 
-    /// Collects completed work on the render thread and finishes the frames it drew.
+    /// Finishes the frames the render thread drew and, when it is idle, has it collect completed
+    /// GPU work. Never waits for the thread: a frame in flight keeps completion polling pending.
     pub(super) fn poll_remote(&mut self) -> Result<bool, ViewerError> {
-        let pending = self.collect_remote()?;
+        self.finish_remote()?;
+        let remote = self.host.remote.as_mut().expect("a remote renderer");
+        if remote.is_lent() {
+            let pending = self.collect_remote()?;
+            self.notifications()?;
+            return Ok(pending);
+        }
+        if !remote.busy() {
+            let packet = self.host.stage_packet();
+            self.host
+                .remote
+                .as_mut()
+                .expect("a remote renderer")
+                .collect(packet)?;
+        }
+        let collected = match self.host.collect_pending.take() {
+            Some(pending) => pending?,
+            None => false,
+        };
+        let busy = self
+            .host
+            .remote
+            .as_ref()
+            .is_some_and(|remote| remote.busy());
         self.notifications()?;
-        Ok(pending)
+        Ok(collected || busy)
     }
 
     /// Collects completed work on the render thread without notifying the driver.
@@ -654,9 +679,7 @@ impl Session<'_> {
                     .poll()
                     .and_then(|()| renderer.collect_render_host(render))
             })?;
-        for frame in frames {
-            self.host.take_finished(frame);
-        }
+        self.host.take_all(frames);
         self.host.apply_returns(returns);
         self.finish_remote()?;
         pending

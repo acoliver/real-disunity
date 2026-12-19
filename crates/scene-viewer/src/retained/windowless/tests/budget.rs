@@ -11,12 +11,12 @@ fn windowless_derived_budget_is_observable_and_tracks_resize() {
     };
     host.options.window_size_unit = crate::WindowSizeUnit::Physical;
     let mut run = host.windowless(&mut driver, None).unwrap();
-    assert!(run.frame().unwrap());
+    assert!(run.frame_settled().unwrap());
     let first = run.host().statistics().unwrap().presentation_budget_bytes;
     assert!(first > 256 * 1024 * 1024);
     assert_eq!(first % 256, 0);
     run.resize([128, 96]).unwrap();
-    assert!(run.frame().unwrap());
+    assert!(run.frame_settled().unwrap());
     let next = run.host().statistics().unwrap().presentation_budget_bytes;
     assert!(next > first);
     assert_eq!(next % 256, 0);
@@ -29,7 +29,7 @@ fn windowless_statistics_report_resident_bytes_by_class() {
     let mut driver = Driver::default();
     let host = host(crate::renderer::retained_tests::source());
     let mut run = host.windowless(&mut driver, None).unwrap();
-    assert!(run.frame().unwrap());
+    assert!(run.frame_settled().unwrap());
     let resident = run.host().statistics().unwrap().resident_bytes;
     // The scene's placements are drawn from instance buffers, which the census counts.
     assert!(resident.get(ResourceClass::Instance) > 0, "{resident}");
@@ -53,7 +53,7 @@ fn windowless_steady_frames_reuse_upload_staging() {
     let deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
     while staging.len() < 24 {
         assert!(std::time::Instant::now() < deadline, "{staging:?}");
-        if run.frame().unwrap() {
+        if run.frame_settled().unwrap() {
             staging.push(run.host().statistics().unwrap().upload_staging);
         } else {
             run.poll().unwrap();
@@ -75,7 +75,7 @@ fn windowless_steady_frames_reuse_upload_staging() {
     while settled.len() < 8 {
         assert!(std::time::Instant::now() < deadline, "{settled:?}");
         run.with_renderer(|renderer| renderer.drain()).unwrap();
-        if run.frame().unwrap() {
+        if run.frame_settled().unwrap() {
             settled.push(run.host().statistics().unwrap().upload_staging);
         } else {
             run.poll().unwrap();

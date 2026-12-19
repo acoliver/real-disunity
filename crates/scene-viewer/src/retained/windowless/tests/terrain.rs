@@ -69,7 +69,7 @@ fn terrain_publication_and_capture_wait_for_preparation_without_blocking_frames(
         .unwrap();
     let request = run.host_mut().request_capture(1).unwrap();
     for _ in 0..4 {
-        run.frame().unwrap();
+        run.frame_settled().unwrap();
         run.poll().unwrap();
         assert_eq!(run.host().ready_generation(), 0);
     }
@@ -119,7 +119,7 @@ fn geometry_capture_and_generation_wait_for_submitted_residency() {
         })
         .unwrap();
     let id = run.host_mut().request_capture_with_geometry(1).unwrap();
-    run.frame().unwrap();
+    run.frame_settled().unwrap();
     assert_eq!(run.host().ready_generation(), 0);
     assert!(
         run.host_mut()
@@ -136,7 +136,7 @@ fn geometry_capture_and_generation_wait_for_submitted_residency() {
     } if *actual == id)
     }) {
         assert!(Instant::now() < deadline);
-        run.frame().unwrap();
+        run.frame_settled().unwrap();
         run.poll().unwrap();
         std::thread::yield_now();
     }

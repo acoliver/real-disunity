@@ -169,7 +169,7 @@ fn derived_pool_is_constant_across_smaller_and_larger_surfaces() {
     let mut run = host.windowless(&mut driver, None).unwrap();
     for extent in [[128, 96], [3000, 1600]] {
         run.resize(extent).unwrap();
-        assert!(run.frame().unwrap());
+        assert!(run.frame_settled().unwrap());
         assert_eq!(
             run.host().statistics().unwrap().capture_pool_bytes,
             expected

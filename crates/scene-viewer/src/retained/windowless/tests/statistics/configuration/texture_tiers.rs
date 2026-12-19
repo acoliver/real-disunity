@@ -44,7 +44,7 @@ fn retained_reduced_texture_survives_capture_reconfiguration() {
     assert_stock_plan_reused_after_reconfiguration(&plans);
     warm_every_frame_slot(&mut run);
     let before_steady = run.with_renderer(|renderer| renderer.stock_plan_statistics());
-    assert!(run.frame().unwrap());
+    assert!(run.frame_settled().unwrap());
     let steady = *run.host().statistics().unwrap();
     let after_steady = run.with_renderer(|renderer| renderer.stock_plan_statistics());
     assert_stock_plan_reused_for_steady_frame(before_steady, after_steady);
@@ -69,7 +69,7 @@ const MOST_FRAME_SLOTS: usize = 3;
 /// gives it.
 fn warm_every_frame_slot(run: &mut WindowlessRetained<'_>) {
     for _ in 0..2 * MOST_FRAME_SLOTS {
-        assert!(run.frame().unwrap());
+        assert!(run.frame_settled().unwrap());
         run.with_renderer(|renderer| renderer.drain()).unwrap();
         run.poll().unwrap();
     }

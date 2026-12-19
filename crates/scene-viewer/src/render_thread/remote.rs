@@ -30,10 +30,25 @@ pub(crate) struct FrameDone {
     pub(crate) returns: RenderReturns,
 }
 
+/// A collection of finished GPU work the thread ran between frames.
+pub(crate) struct Collected {
+    /// Whether completion polling is still needed.
+    pub(crate) pending: Result<bool, ViewerError>,
+    pub(crate) returns: RenderReturns,
+}
+
+/// What came back from the thread, in the order it was sent.
+pub(crate) enum Finished {
+    Frame(FrameDone),
+    Collected(Collected),
+}
+
 pub(crate) struct Remote {
     thread: RenderThread<Job, Done>,
     /// Whether main holds the host (lent back), so the next frame carries it to the thread.
     lent: bool,
+    /// Frames and collections sent that have not come back.
+    outstanding: usize,
 }
 
 impl Remote {
@@ -54,6 +69,7 @@ impl Remote {
         Ok(Self {
             thread,
             lent: false,
+            outstanding: 0,
         })
     }
 
@@ -92,21 +108,48 @@ impl Remote {
         self.send(job)
     }
 
-    /// Frames the thread finished since the last call, in order, without waiting.
+    /// What the thread finished since the last call, in order, without waiting.
     ///
     /// # Errors
     /// Fails once the thread has panicked.
-    pub(crate) fn finished(&mut self) -> Result<Vec<FrameDone>, ViewerError> {
-        Ok(self
-            .thread
-            .results()?
-            .into_iter()
-            .map(|done| {
-                *done
-                    .downcast::<FrameDone>()
-                    .expect("only frames run unawaited")
-            })
-            .collect())
+    pub(crate) fn finished(&mut self) -> Result<Vec<Finished>, ViewerError> {
+        let results = self.thread.results()?;
+        self.outstanding -= results.len();
+        Ok(results.into_iter().map(finished).collect())
+    }
+
+    /// Whether frames or collections are on their way back.
+    pub(crate) fn busy(&self) -> bool {
+        self.outstanding != 0
+    }
+
+    /// Whether main holds the host.
+    pub(crate) fn is_lent(&self) -> bool {
+        self.lent
+    }
+
+    /// Collects finished GPU work on the thread without waiting for it. The host must be on the
+    /// thread.
+    ///
+    /// # Errors
+    /// Fails when the thread has panicked or ended.
+    pub(crate) fn collect(&mut self, packet: StagePacket) -> Result<(), ViewerError> {
+        debug_assert!(!self.lent, "collect runs with the host on the thread");
+        self.send(Box::new(move |state: &mut RenderState| {
+            let host = state
+                .host
+                .as_mut()
+                .expect("the render thread holds the host");
+            packet.apply(host);
+            let pending = state
+                .renderer
+                .poll()
+                .and_then(|()| state.renderer.collect_render_host(host));
+            Box::new(Collected {
+                pending,
+                returns: host.take_returns(),
+            }) as Done
+        }))
     }
 
     /// Borrows the host back after every frame sent so far. Returns those frames for main to
@@ -114,7 +157,7 @@ impl Remote {
     ///
     /// # Errors
     /// Fails when the thread has panicked.
-    pub(crate) fn lend(&mut self, home: &mut RenderHost) -> Result<Vec<FrameDone>, ViewerError> {
+    pub(crate) fn lend(&mut self, home: &mut RenderHost) -> Result<Vec<Finished>, ViewerError> {
         if self.lent {
             return Ok(Vec::new());
         }
@@ -133,7 +176,7 @@ impl Remote {
     pub(crate) fn call<T: Send + 'static>(
         &mut self,
         work: impl FnOnce(&mut Renderer) -> T + Send + 'static,
-    ) -> Result<(Vec<FrameDone>, T), ViewerError> {
+    ) -> Result<(Vec<Finished>, T), ViewerError> {
         self.call_on_state(move |state| work(&mut state.renderer))
     }
 
@@ -148,7 +191,7 @@ impl Remote {
         parked: impl FnOnce() -> RenderHost,
         packet: StagePacket,
         work: impl FnOnce(&mut Renderer, &mut RenderHost) -> T + Send + 'static,
-    ) -> Result<(Vec<FrameDone>, (T, RenderReturns)), ViewerError> {
+    ) -> Result<(Vec<Finished>, (T, RenderReturns)), ViewerError> {
         let returning = self.lent.then(|| std::mem::replace(home, parked()));
         self.lent = false;
         self.call_on_state(move |state| {
@@ -169,7 +212,7 @@ impl Remote {
     ///
     /// # Errors
     /// Fails when the thread had panicked.
-    pub(crate) fn shutdown(&mut self) -> Result<Vec<FrameDone>, ViewerError> {
+    pub(crate) fn shutdown(&mut self) -> Result<Vec<Finished>, ViewerError> {
         let frames = self.settle()?;
         self.thread.shutdown()?;
         Ok(frames)
@@ -179,7 +222,7 @@ impl Remote {
     ///
     /// # Errors
     /// Fails when the thread has panicked.
-    pub(crate) fn settle(&mut self) -> Result<Vec<FrameDone>, ViewerError> {
+    pub(crate) fn settle(&mut self) -> Result<Vec<Finished>, ViewerError> {
         self.thread.drain()?;
         self.finished()
     }
@@ -187,32 +230,38 @@ impl Remote {
     fn call_on_state<T: Send + 'static>(
         &mut self,
         work: impl FnOnce(&mut RenderState) -> T + Send + 'static,
-    ) -> Result<(Vec<FrameDone>, T), ViewerError> {
+    ) -> Result<(Vec<Finished>, T), ViewerError> {
         self.send(Box::new(move |state: &mut RenderState| {
             Box::new(work(state)) as Done
         }))?;
         self.thread.drain()?;
         let mut results = self.thread.results()?;
+        self.outstanding -= results.len();
         let value = results
             .pop()
             .and_then(|done| done.downcast::<T>().ok())
             .expect("the call's result comes last");
-        let frames = results
-            .into_iter()
-            .map(|done| {
-                *done
-                    .downcast::<FrameDone>()
-                    .expect("earlier results are frames")
-            })
-            .collect();
-        Ok((frames, *value))
+        Ok((results.into_iter().map(finished).collect(), *value))
     }
 
     /// One job may run and one wait; a further one waits for room.
     fn send(&mut self, job: Job) -> Result<(), ViewerError> {
         match self.thread.send(job)? {
-            Queued::Sent => Ok(()),
-            Queued::Full(job) => self.thread.send_waiting(job),
+            Queued::Sent => {}
+            Queued::Full(job) => self.thread.send_waiting(job)?,
         }
+        self.outstanding += 1;
+        Ok(())
+    }
+}
+
+fn finished(done: Done) -> Finished {
+    match done.downcast::<FrameDone>() {
+        Ok(frame) => Finished::Frame(*frame),
+        Err(done) => Finished::Collected(
+            *done
+                .downcast::<Collected>()
+                .expect("unawaited results are frames or collections"),
+        ),
     }
 }

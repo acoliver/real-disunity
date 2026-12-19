@@ -209,14 +209,14 @@ impl WindowlessRetained<'_> {
     /// successful `frame` call. Admission stalls, page warmup and ordinary frames
     /// yield `None`. Polling for readback does not change the submission.
     #[must_use]
-    pub fn submitted_recipe_sample(&mut self) -> Option<u64> {
-        self.session.host.lent().captures.submitted_sample
+    pub fn submitted_recipe_sample(&self) -> Option<u64> {
+        self.session.host.submitted_sample
     }
 
     /// Requests one update/submission through the same session as desktop mode.
     /// Returns false if no ordinary frame is submitted, including capture-only subframes.
     pub fn frame(&mut self) -> Result<bool, ViewerError> {
-        self.session.host.lent().captures.submitted_sample = None;
+        self.session.host.submitted_sample = None;
         if !self.begin()? {
             return Ok(false);
         }
@@ -224,12 +224,12 @@ impl WindowlessRetained<'_> {
             self.poll()?;
             return Ok(false);
         }
-        let before = self.session.frame;
+        let (before, sent) = (self.session.frame, self.session.frames_sent);
         let result = self.session.redraw_remote();
         if self.finish(result)? {
             self.shutdown()?;
         }
-        Ok(self.session.frame != before)
+        Ok(self.session.frame != before || self.session.frames_sent != sent)
     }
     /// Completes existing work and delivers notifications, without requesting a frame.
     pub fn poll(&mut self) -> Result<bool, ViewerError> {
@@ -310,6 +310,36 @@ impl WindowlessRetained<'_> {
             drain
         })
     }
+    /// Like [`Self::frame`], then waits for the render thread to draw the frames sent so far and
+    /// finishes them. Returns whether a frame was drawn, for tests that inspect its results.
+    #[cfg(test)]
+    pub(crate) fn frame_settled(&mut self) -> Result<bool, ViewerError> {
+        let before = self.session.frame;
+        self.frame()?;
+        self.settle()?;
+        Ok(self.session.frame != before)
+    }
+
+    /// Waits for the frames sent so far and finishes them on main.
+    #[cfg(test)]
+    pub(crate) fn settle(&mut self) -> Result<(), ViewerError> {
+        if self.closed {
+            return Ok(());
+        }
+        let remote = self
+            .session
+            .host
+            .remote
+            .as_mut()
+            .expect("a remote renderer");
+        let result = remote
+            .settle()
+            .map(|finished| self.session.host.take_all(finished))
+            .and_then(|()| self.session.finish_remote())
+            .and_then(|_| self.session.notifications());
+        self.finish(result)
+    }
+
     /// Holds the render work of every frame at `gate`.
     #[cfg(test)]
     pub(crate) fn hold_render_work(&mut self, gate: crate::render_thread::gate::Gate) {
@@ -344,9 +374,7 @@ impl WindowlessRetained<'_> {
             .as_mut()
             .expect("a remote renderer");
         let (frames, value) = remote.call(work)?;
-        for frame in frames {
-            self.session.host.take_finished(frame);
-        }
+        self.session.host.take_all(frames);
         Ok(value)
     }
 
@@ -364,9 +392,7 @@ impl WindowlessRetained<'_> {
         let (frames, (value, returns)) = remote
             .call_with_host(&mut host.render, parked, packet, work)
             .expect("the render thread runs the call");
-        for frame in frames {
-            host.take_finished(frame);
-        }
+        host.take_all(frames);
         host.apply_returns(returns);
         value
     }

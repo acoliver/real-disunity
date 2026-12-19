@@ -99,7 +99,7 @@ fn authored_stock_baseline_uses_the_original_guarded_first_redraw_and_refuses_su
         .paired_delivery_arm((expected, original))
         .expect("the first guarded redraw should arm once");
 
-    let refused = run.frame();
+    let refused = run.frame_settled();
     assert!(
         matches!(
             &refused,

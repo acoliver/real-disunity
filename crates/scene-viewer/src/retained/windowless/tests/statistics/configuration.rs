@@ -43,7 +43,7 @@ fn retained_configuration_replacement_preserves_captured_generations() {
         captures.push(capture);
     }
     run.with_renderer(|renderer| renderer.drain()).unwrap();
-    assert!(run.frame().unwrap());
+    assert!(run.frame_settled().unwrap());
     let steady = *run.host().statistics().unwrap();
     assert!(steady.frame > previous_frame.unwrap());
     assert_generation(&steady, 2);
@@ -145,7 +145,7 @@ fn submit_capture(run: &mut WindowlessRetained<'_>, center: u8) -> QueuedCapture
         .unwrap();
     let mut watchdog = CaptureWatchdog::new(run, format!("generation {generation}"));
     loop {
-        let submitted = run.frame().unwrap();
+        let submitted = run.frame_settled().unwrap();
         let statistics = run
             .host()
             .statistics()

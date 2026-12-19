@@ -128,7 +128,7 @@ fn take_outcomes(
             "only {} outcomes",
             outcomes.len()
         );
-        run.frame().unwrap();
+        run.frame_settled().unwrap();
         run.poll().unwrap();
         outcomes.extend(run.host_mut().take_local_light_diagnostics());
     }
@@ -161,7 +161,7 @@ fn assert_distinct_ascending(reports: &[crate::LocalLightDiagnostics]) {
 
 fn assert_nothing_more(run: &mut WindowlessRetained<'_>) {
     for _ in 0..4 {
-        run.frame().unwrap();
+        run.frame_settled().unwrap();
         run.poll().unwrap();
     }
     assert!(run.host_mut().take_local_light_diagnostics().is_empty());
@@ -184,7 +184,7 @@ fn requested_frames_report_under_their_presented_and_timing_frame_ids() {
     let mut run = light_host(lit_source(), true, false)
         .windowless(&mut driver, None)
         .unwrap();
-    run.frame().unwrap();
+    run.frame_settled().unwrap();
     run.poll().unwrap();
     assert!(run.host_mut().take_local_light_diagnostics().is_empty());
     run.host_mut().request_local_light_diagnostics(3);
@@ -223,7 +223,7 @@ fn requested_frames_report_under_their_presented_and_timing_frame_ids() {
                     .iter()
                     .map(crate::FrameGpuTiming::frame_id),
             );
-            run.frame().unwrap();
+            run.frame_settled().unwrap();
             run.poll().unwrap();
         }
     }
@@ -302,7 +302,7 @@ fn measured_frames_draw_the_same_pixels_as_unmeasured_frames() {
             measured_frames.len()
         );
         run.poll().unwrap();
-        run.frame().unwrap();
+        run.frame_settled().unwrap();
         for outcome in run.host_mut().take_local_light_diagnostics() {
             match outcome {
                 crate::FrameLightDiagnostics::Complete(report) => reports.push(report.frame_id),

@@ -96,7 +96,7 @@ fn show(run: &mut WindowlessRetained<'_>, look: Look) {
     // A queued edit closes capture admission until it is published.
     let mut watchdog = CaptureWatchdog::new(run, "camera publication".to_string());
     loop {
-        run.frame().unwrap();
+        run.frame_settled().unwrap();
         run.poll().unwrap();
         let published = run.host().ready_generation() == run.host().accepted_generation();
         watchdog.check(run, published);
@@ -217,7 +217,7 @@ fn undisturbed(
 fn submit_frame(run: &mut WindowlessRetained<'_>) {
     let mut watchdog = CaptureWatchdog::new(run, "frame submission".to_string());
     loop {
-        let submitted = run.frame().unwrap();
+        let submitted = run.frame_settled().unwrap();
         watchdog.check(run, submitted);
         if submitted {
             return;

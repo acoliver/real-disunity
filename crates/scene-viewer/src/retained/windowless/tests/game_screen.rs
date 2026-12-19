@@ -75,7 +75,7 @@ fn a_screen_the_handed_operations_wrote_replaces_the_stock_scene_and_the_ui_draw
     let mut submitted = false;
     let shown = super::capture_with(&mut run, &events, |run| {
         if !submitted {
-            submitted = run.frame().unwrap();
+            submitted = run.frame_settled().unwrap();
         }
     })
     .1;
@@ -278,7 +278,7 @@ fn an_ordinary_frame_that_shows_the_screen_is_one_submission_and_no_readback() {
 
     for frame in 0..3 {
         let before = authority.submitted_serial();
-        assert!(run.frame().unwrap());
+        assert!(run.frame_settled().unwrap());
         assert_eq!(
             authority.submitted_serial() - before,
             1,

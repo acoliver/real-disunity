@@ -187,7 +187,7 @@ fn frame_statistics_follow_the_committed_texture_generation() {
     let host = crate::RetainedHost::new(prepared(&[0]).scene().clone(), options).unwrap();
     let mut driver = Driver;
     let mut run = host.windowless(&mut driver, None).unwrap();
-    run.frame().unwrap();
+    run.frame_settled().unwrap();
     let initial = run.host().statistics().unwrap().texture_tier.unwrap();
     assert_eq!(initial.authored_bytes, 21_844);
     let (send, receive) = std::sync::mpsc::sync_channel(1);
@@ -204,13 +204,13 @@ fn frame_statistics_follow_the_committed_texture_generation() {
             texture: replacement,
         })
         .unwrap();
-    run.frame().unwrap();
+    run.frame_settled().unwrap();
     assert_eq!(run.host().statistics().unwrap().generation, 0);
     assert_eq!(run.host().statistics().unwrap().texture_tier, Some(initial));
     send.send(()).unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     while run.host().statistics().unwrap().generation == 0 {
-        run.frame().unwrap();
+        run.frame_settled().unwrap();
         run.poll().unwrap();
         assert!(Instant::now() < deadline);
     }

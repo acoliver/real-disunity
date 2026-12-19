@@ -57,6 +57,8 @@ impl RetainedHost {
             remote_flight: None,
             finished_frames: std::collections::VecDeque::new(),
             remote_failure: None,
+            collect_pending: None,
+            submitted_sample: None,
             light_diagnostics: super::light_diagnostics::LightDiagnosticsState::default(),
             gpu_timing: super::timing::GpuTimings::new(options.gpu_timing),
             first_drawable_request: None,

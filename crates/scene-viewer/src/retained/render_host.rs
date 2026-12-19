@@ -132,6 +132,7 @@ pub(crate) struct RenderReturns {
     light: super::light_diagnostics::LightDiagnosticsState,
     timing: super::timing::GpuTimings,
     captures: VecDeque<capture::CaptureEvent>,
+    submitted_sample: Option<u64>,
 }
 
 impl StagedInputs {
@@ -325,6 +326,7 @@ impl RenderHost {
             light: self.light_diagnostics.take_return(),
             timing: self.gpu_timing.take_return(),
             captures,
+            submitted_sample: self.captures.submitted_sample.take(),
         }
     }
 
@@ -511,7 +513,11 @@ impl super::RetainedHost {
             light,
             timing,
             mut captures,
+            submitted_sample,
         } = returns;
+        if submitted_sample.is_some() {
+            self.submitted_sample = submitted_sample;
+        }
         for effect in effects {
             match effect {
                 MainEffect::PublishEdit { update, pick_scene } => {
@@ -566,21 +572,28 @@ impl super::RetainedHost {
     pub(crate) fn lent(&mut self) -> &mut RenderHost {
         if let Some(remote) = self.remote.as_mut() {
             match remote.lend(&mut self.render) {
-                Ok(frames) => {
-                    for frame in frames {
-                        self.take_finished(frame);
-                    }
-                }
+                Ok(finished) => self.take_all(finished),
                 Err(error) => self.remote_failure = Some(error),
             }
         }
         &mut self.render
     }
 
-    /// Applies a frame's returns and keeps the frame for the session to finish.
-    pub(crate) fn take_finished(&mut self, frame: crate::render_thread::remote::FrameDone) {
-        self.apply_returns(frame.returns);
-        self.finished_frames.push_back((frame.drawn, frame.facts));
+    /// Applies what came back from the render thread, keeping frames for the session to finish.
+    pub(crate) fn take_all(&mut self, finished: Vec<crate::render_thread::remote::Finished>) {
+        use crate::render_thread::remote::Finished;
+        for done in finished {
+            match done {
+                Finished::Frame(frame) => {
+                    self.apply_returns(frame.returns);
+                    self.finished_frames.push_back((frame.drawn, frame.facts));
+                }
+                Finished::Collected(collected) => {
+                    self.apply_returns(collected.returns);
+                    self.collect_pending = Some(collected.pending);
+                }
+            }
+        }
     }
 
     /// A stand-in left on main while the render thread holds the host.

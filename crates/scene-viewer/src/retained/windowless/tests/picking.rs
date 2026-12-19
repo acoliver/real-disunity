@@ -21,7 +21,7 @@ fn present_until(
 ) {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        run.frame().unwrap();
+        run.frame_settled().unwrap();
         run.poll().unwrap();
         if run.host().statistics().is_some_and(&presented) {
             break;
@@ -181,7 +181,7 @@ fn picking_keeps_displayed_resources_while_preparation_is_held() {
             meshes: vec![mesh],
         })
         .unwrap();
-    assert!(run.frame().unwrap());
+    assert!(run.frame_settled().unwrap());
     assert_eq!(run.host().accepted_generation(), 1);
     assert_eq!(run.host().ready_generation(), 0);
     assert_eq!(run.host().pick(center, |_| true).unwrap().generation, 0);
@@ -210,7 +210,7 @@ fn windowless_accumulated_capture_publishes_picking_without_presented_event() {
     let id = run.host_mut().request_capture_recipe(0, recipe).unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        assert!(!run.frame().unwrap());
+        assert!(!run.frame_settled().unwrap());
         run.with_renderer(|renderer| renderer.drain()).unwrap();
         run.poll().unwrap();
         if events.borrow().iter().any(

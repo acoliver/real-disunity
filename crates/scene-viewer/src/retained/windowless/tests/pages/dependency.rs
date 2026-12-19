@@ -153,7 +153,7 @@ fn waiting_page_dependency_preserves_bounds_and_shutdown_cancellation() {
         let mut driver = Driver::default();
         let events = driver.events.clone();
         let mut host = paged_host().with_capture_limit(1).unwrap();
-        host.render.readiness.limit = 1;
+        host.preparation_limit = 1;
         let mut run = host.windowless(&mut driver, None).unwrap();
         jump(&mut run, true);
         let id = run.host_mut().request_capture_with_pages(1).unwrap();

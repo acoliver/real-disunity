@@ -85,7 +85,6 @@ pub(crate) struct Progress {
 
 pub(crate) struct Readiness {
     pub queue: VecDeque<Preparation>,
-    pub limit: usize,
     pub accepted: u64,
     pub ready: u64,
     pub published: u64,
@@ -197,7 +196,7 @@ impl RetainedHost {
             ));
         }
         let mut host = Self::new(scene, options)?;
-        host.render.readiness.limit = limit;
+        host.preparation_limit = limit;
         Ok(host)
     }
 
@@ -277,9 +276,9 @@ impl RetainedHost {
         {
             return Err(ViewerError::PendingScene { generation });
         }
-        if self.preparations_in_flight() == self.render.readiness.limit {
+        if self.preparations_in_flight() == self.preparation_limit {
             return Err(ViewerError::BackPressure {
-                limit: self.render.readiness.limit,
+                limit: self.preparation_limit,
             });
         }
         if let RetainedUpdate::ReplaceScene(content) = update {

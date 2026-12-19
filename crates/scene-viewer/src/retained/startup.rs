@@ -61,6 +61,7 @@ impl RetainedHost {
             ),
             initial_scene: scene.clone(),
             scene,
+            preparation_limit: 64,
             initial_content: supplier,
             objects: super::BTreeMap::new(),
             objects_stale: false,
@@ -183,7 +184,6 @@ fn concrete_content(
 fn initial_readiness(scene: Option<&RenderScene>, options: &ViewerOptions) -> readiness::Readiness {
     readiness::Readiness {
         queue: std::collections::VecDeque::new(),
-        limit: 64,
         accepted: 0,
         ready: 0,
         published: 0,

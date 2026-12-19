@@ -387,6 +387,8 @@ pub struct RetainedHost {
     audio: AudioService,
     /// What the renderer reads and writes during a frame; see [`RenderHost`].
     pub(crate) render: RenderHost,
+    /// Bounds accepted updates on main; a full queue returns `ViewerError::BackPressure`.
+    pub(crate) preparation_limit: usize,
     pub(crate) scene: Option<RenderScene>,
     pub(crate) initial_scene: Option<RenderScene>,
     initial_content: Option<startup::Supplier>,

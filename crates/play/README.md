@@ -134,8 +134,9 @@ Use `records_planned` plus `records_reused` for the total record count. Matching
 `replay_sync` identifies the current build: 0 for an ordinary frame, 1 for a synchronous segment. Check each group before summing:
 
 - `replay_eligible + replay_disabled = lists_replayed + lists_built`. Eligible lists attempted a lookup, including misses.
-- `lists_built` equals `replay_disabled` plus all `replay_missing_*` and `replay_stamp_*` counts and `replay_effects`.
+- `lists_built` equals `replay_disabled` plus all `replay_missing_*` counts, `replay_effects`, and the `replay_stamp_*` counts other than the three parts of `replay_stamp_list`.
 - `replay_effects` equals `replay_effects_imports + replay_effects_tracker + replay_effects_constants`.
+- `replay_stamp_list` equals `replay_stamp_list_shape + replay_stamp_list_draws + replay_stamp_list_values`.
 
 `replay_missing_none`, `replay_missing_ordinary` and `replay_missing_sync` count absent entries by the build kind that kept the lists a lookup consulted. An ordinary frame consults the last ordinary build and a synchronous segment the last segment. A kind that has not published yet counts as `none`, so an ordinary frame after a segment never reports `replay_missing_sync`.
 Consecutive ordinary builds with equal list counts look up lists in draw order. Other transitions use the record index.
@@ -143,6 +144,7 @@ Consecutive ordinary builds with equal list counts look up lists in draw order. 
 A missing entry alone cannot establish that the preceding build of the same kind had a reusable entry there.
 For a present entry, only the first differing stamp input counts. `replay_effects` counts matching stamps whose effects could not be applied.
 Its parts name the first check that refused them: `replay_effects_imports` when a texture or buffer import gave another allocation, `replay_effects_tracker` when an allocation the list touched was at other writes or versions, and `replay_effects_constants` when the list's constant blocks would not land where they did.
+`replay_stamp_list` counts entries whose retained list differs from the frame's list. Its parts name the reason: `replay_stamp_list_shape` when the record is not a draw list or its camera UI, target, raster, front face or number of draws differ, `replay_stamp_list_draws` when the draws are as many but one differs in renderer, slot, material override, pass or instances (a reordering counts here), and `replay_stamp_list_values` when shape and draws agree but values in the draws' layers or the list's layer differ in names that more than constants read.
 `replay_repacked` counts replayed lists whose only changed inputs were values their constants read: a global, a per-draw value, a renderer property block, a material property or the list view. They kept their operation and packed those constants again. They are part of `lists_replayed` and `replay_eligible`, and are not misses.
 
 For a windowed retained update, `prior_submission` follows the oldest incomplete frame ticket at tick entry.

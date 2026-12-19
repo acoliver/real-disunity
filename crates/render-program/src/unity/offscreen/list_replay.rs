@@ -25,7 +25,9 @@ use super::frame::{GlobalState, OffscreenFrame, Record};
 use super::list_effects::{Closed, Effects, EffectsRefusal};
 use super::list_globals::GlobalReads;
 use super::list_repack::{Reach, RepackLog, RepackPlan};
-use super::list_stamp::{Env, Interned, ListStamp, Refreshed, StampMismatch, Verdict};
+use super::list_stamp::{
+    Env, Interned, ListMismatch, ListStamp, Refreshed, StampMismatch, Verdict,
+};
 use super::list_steps;
 use super::plan::{ProgramEntry, Services};
 use super::steps::{Globals, Step};
@@ -304,7 +306,14 @@ impl ListBuild {
                 }
             }
             ReplayMiss::Stamp(why) => match why {
-                StampMismatch::List => &mut counts.stamp_list,
+                StampMismatch::List(why) => {
+                    counts.stamp_list += 1;
+                    match why {
+                        ListMismatch::Shape => &mut counts.stamp_list_shape,
+                        ListMismatch::Draws => &mut counts.stamp_list_draws,
+                        ListMismatch::Values => &mut counts.stamp_list_values,
+                    }
+                }
                 StampMismatch::Globals => &mut counts.stamp_globals,
                 StampMismatch::StateNames => &mut counts.stamp_state_names,
                 StampMismatch::Record => &mut counts.stamp_record,
@@ -506,7 +515,12 @@ fn repack(
                 programs: &*svc.programs,
                 state_names: svc.selection_inputs.state_names().len(),
             };
-            Some(Refreshed::capture(&env, &mut svc.lists.interned, list).ok_or_else(refused)?)
+            Some(
+                entry
+                    .stamp
+                    .refresh(&env, &mut svc.lists.interned, list)
+                    .ok_or_else(refused)?,
+            )
         }
     };
     Ok(Repacked {

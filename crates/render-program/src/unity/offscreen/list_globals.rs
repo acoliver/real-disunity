@@ -3,11 +3,13 @@
 use std::collections::BTreeSet;
 
 use crate::layers::{Layers, PropertyLayer};
+#[cfg(test)]
 use crate::properties::same_reading;
 use crate::unity::buffers::BufferLayout;
 
 use super::dots::{self, DotsDraw, UniformOverride};
 use super::frame::{GlobalState, Instances, ListDraw, OffscreenFrame};
+use super::global_diff::GlobalDiff;
 use super::list_stamp::material_of;
 use super::list_values::Changed;
 use super::packed_blocks::member_names;
@@ -48,10 +50,16 @@ impl GlobalReads {
     }
 
     /// Called only when exact global equality failed. The verdict belongs to this list alone.
-    pub(super) fn compare(&self, held: &GlobalState, current: &GlobalState) -> ReadChange {
+    /// The build's `memo` holds the pair's global diff, computed once for every list.
+    pub(super) fn compare(
+        &self,
+        memo: &mut super::list_stamp::Interned,
+        held: &GlobalState,
+        current: &GlobalState,
+    ) -> ReadChange {
         match self {
             Self::All => ReadChange::Differs,
-            Self::Names(names) => names.compare(held, current),
+            Self::Names(names) => names.compare(&memo.diff(held, current)),
         }
     }
 
@@ -295,7 +303,30 @@ impl ReadNames {
         }
     }
 
-    fn compare(&self, held: &GlobalState, current: &GlobalState) -> ReadChange {
+    /// Checks this list's names against the names the pair of states differ in.
+    fn compare(&self, diff: &GlobalDiff) -> ReadChange {
+        let any = |names: &BTreeSet<String>, set: &BTreeSet<String>| {
+            names.iter().any(|name| set.contains(name))
+        };
+        let fixed = !any(&self.keywords, &diff.keywords)
+            && !any(&self.state_values, &diff.values)
+            && !any(&self.textures, &diff.textures)
+            && !any(&self.texel_textures, &diff.texel_textures)
+            && !any(&self.none_textures, &diff.none_textures)
+            && !any(&self.buffers, &diff.buffers);
+        // A value that appears or goes decides which names a plan reads, so a plan made without
+        // knowing it is made again.
+        let present = any(&self.presence, &diff.presence);
+        match (fixed && !present, any(&self.values, &diff.values)) {
+            (false, _) => ReadChange::Differs,
+            (true, false) => ReadChange::Same,
+            (true, true) => ReadChange::Constants,
+        }
+    }
+
+    /// The name walk this list's compare replaces, kept as the oracle for the equivalence test.
+    #[cfg(test)]
+    fn compare_by_walk(&self, held: &GlobalState, current: &GlobalState) -> ReadChange {
         let (a, b) = (&held.values, &current.values);
         let same_values = |names: &BTreeSet<String>| {
             names
@@ -323,8 +354,6 @@ impl ReadNames {
                 .buffers
                 .iter()
                 .all(|name| a.buffers.get(name) == b.buffers.get(name));
-        // A value that appears or goes decides which names a plan reads, so a plan made without
-        // knowing it is made again.
         let present = |names: &BTreeSet<String>| {
             names
                 .iter()
@@ -338,6 +367,7 @@ impl ReadNames {
     }
 }
 
+#[cfg(test)]
 fn texture_id(layer: &PropertyLayer, name: &str) -> Option<crate::ids::TextureId> {
     layer.textures.get(name).map(|input| input.texture)
 }
@@ -345,5 +375,142 @@ fn texture_id(layer: &PropertyLayer, name: &str) -> Option<crate::ids::TextureId
 fn remember(names: &mut BTreeSet<String>, name: &str) {
     if !names.contains(name) {
         names.insert(name.to_owned());
+    }
+}
+
+#[cfg(test)]
+mod diff_tests {
+    use std::collections::BTreeSet;
+
+    use crate::properties::PropertyValue;
+
+    use super::super::frame::GlobalState;
+    use super::super::list_stamp::Interned;
+    use super::{GlobalReads, ReadChange, ReadNames};
+
+    fn names(list: &[&str]) -> BTreeSet<String> {
+        list.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    fn reads() -> ReadNames {
+        ReadNames {
+            keywords: names(&["_FOG"]),
+            state_values: names(&["_Cull"]),
+            values: names(&["_Time"]),
+            presence: names(&["_Builtin"]),
+            none_textures: names(&["_Mask"]),
+            ..Default::default()
+        }
+    }
+
+    fn base() -> GlobalState {
+        let mut state = GlobalState::default();
+        for (name, value) in [
+            ("_Cull", 2.0),
+            ("_Time", 1.0),
+            ("_Builtin", 1.0),
+            ("_Other", 3.0),
+        ] {
+            state.values.values.set(name, PropertyValue::Float(value));
+        }
+        state.keywords.push("_FOG".to_owned());
+        state
+    }
+
+    /// One change to the current state for each kind of global, and one the list does not read.
+    /// A named change to the current global state.
+    type Edit = (&'static str, fn(&mut GlobalState));
+
+    fn edits() -> Vec<Edit> {
+        vec![
+            ("nothing", |_| {}),
+            ("keyword", |s| s.keywords.clear()),
+            ("other keyword", |s| s.keywords.push("_RAIN".to_owned())),
+            ("state value", |s| {
+                s.values.values.set("_Cull", PropertyValue::Float(1.0));
+            }),
+            ("constant value", |s| {
+                s.values.values.set("_Time", PropertyValue::Float(2.0));
+            }),
+            ("unread value", |s| {
+                s.values.values.set("_Other", PropertyValue::Float(4.0));
+            }),
+            ("presence", |s| {
+                s.values.values = crate::properties::PropertySet::default();
+                for (name, value) in [("_Cull", 2.0), ("_Time", 1.0), ("_Other", 3.0)] {
+                    s.values.values.set(name, PropertyValue::Float(value));
+                }
+            }),
+            ("none texture", |s| {
+                s.values.none_textures.insert("_Mask".to_owned());
+            }),
+            ("unread none texture", |s| {
+                s.values.none_textures.insert("_Else".to_owned());
+            }),
+        ]
+    }
+
+    #[test]
+    fn the_diff_compare_agrees_with_the_name_walk_for_every_kind_of_change() {
+        let held = base();
+        let reads = reads();
+        let edits = edits();
+        for (name, edit) in &edits {
+            for (other, second) in &edits {
+                let mut current = base();
+                edit(&mut current);
+                second(&mut current);
+                let mut memo = Interned::default();
+                let diff = memo.diff(&held, &current);
+                assert_eq!(
+                    reads.compare(&diff),
+                    reads.compare_by_walk(&held, &current),
+                    "{name} then {other}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_constant_value_change_is_constants_and_an_unread_change_is_same() {
+        let held = base();
+        let reads = reads();
+        let mut memo = Interned::default();
+        let mut current = base();
+        current
+            .values
+            .values
+            .set("_Time", PropertyValue::Float(2.0));
+        assert_eq!(
+            reads.compare(&memo.diff(&held, &current)),
+            ReadChange::Constants
+        );
+        let mut unread = base();
+        unread
+            .values
+            .values
+            .set("_Other", PropertyValue::Float(9.0));
+        assert_eq!(reads.compare(&memo.diff(&held, &unread)), ReadChange::Same);
+    }
+
+    #[test]
+    fn a_build_computes_the_diff_of_one_pair_once_for_every_list() {
+        let held = base();
+        let mut current = base();
+        current
+            .values
+            .values
+            .set("_Time", PropertyValue::Float(2.0));
+        let lists: Vec<GlobalReads> = (0..70)
+            .map(|_| GlobalReads::Names(Box::new(reads())))
+            .collect();
+        let mut memo = Interned::default();
+        for list in &lists {
+            assert_eq!(
+                list.compare(&mut memo, &held, &current),
+                ReadChange::Constants
+            );
+        }
+        assert_eq!(memo.diff_computes, 1);
     }
 }

@@ -45,3 +45,20 @@ fn a_buffer_the_device_cannot_create_is_refused_and_holds_nothing() {
     vertices(&resources, 512).unwrap();
     assert_eq!(resources.bytes(), 512);
 }
+
+#[test]
+fn a_declaration_the_device_memory_cannot_hold_is_refused_by_name_before_creation() {
+    let resources = resources();
+    let census = resources.authority.census().clone();
+    census.set_capacity(1000);
+    let refused = vertices(&resources, 1024).unwrap_err();
+    assert!(
+        matches!(&refused, GameResourceError::Memory(refusal)
+            if refusal.owner == "DL_Mesh vertices" && refusal.bytes == 1024 && refusal.free == 1000),
+        "{refused}"
+    );
+    assert_eq!(census.snapshot().total(), 0);
+    assert_eq!(resources.runtime().live_bytes(), 0);
+    vertices(&resources, 512).unwrap();
+    assert_eq!(census.free(), Some(1000 - 512));
+}

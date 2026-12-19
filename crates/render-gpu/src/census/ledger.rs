@@ -46,6 +46,20 @@ impl MemoryCensus {
             .map(|capacity| u64::try_from(u128::from(capacity).saturating_sub(held)).unwrap_or(0))
     }
 
+    /// Whether `bytes` more fit, counting nothing: for a caller that creates the resource
+    /// itself and counts it as it does.
+    ///
+    /// # Errors
+    /// [`MemoryRefusal`] when they do not fit beside what is live and reserved.
+    pub fn admits(
+        &self,
+        class: ResourceClass,
+        owner: &str,
+        bytes: u64,
+    ) -> Result<(), MemoryRefusal> {
+        self.admit_bytes(class, owner, bytes)
+    }
+
     /// Admits `bytes` for `owner`, or refuses them. Admits everything while the capacity is
     /// unknown.
     fn admit_bytes(
@@ -148,6 +162,16 @@ impl Reservation {
     ) -> Result<Tracked<wgpu::Texture>, MemoryRefusal> {
         self.release_for(texture_backing_bytes(descriptor))?;
         Ok(self.census.create_texture(device, self.class, descriptor))
+    }
+
+    /// Counts `bytes` of a resource created outside the census, such as by a crate without a
+    /// census, from this reservation. The rest of the reservation is released.
+    ///
+    /// # Errors
+    /// [`MemoryRefusal`] when `bytes` exceed the reservation and the rest does not fit.
+    pub fn count(self, bytes: u64) -> Result<super::CensusEntry, MemoryRefusal> {
+        self.release_for(bytes)?;
+        Ok(self.census.track(self.class, bytes))
     }
 
     /// Moves `bytes` out of the reservation for a resource about to be counted; what exceeds

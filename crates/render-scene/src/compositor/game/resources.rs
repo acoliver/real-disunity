@@ -98,6 +98,9 @@ pub enum GameResourceError {
         held: u64,
         budget: u64,
     },
+    /// The device's memory cannot hold the declaration beside everything live and reserved.
+    #[error(transparent)]
+    Memory(#[from] worldrunner_render_gpu::census::MemoryRefusal),
     /// A write outside the buffer, or not aligned to four bytes.
     #[error("write of {len} bytes at {offset} into game buffer {label} of {size} bytes")]
     Write {
@@ -276,6 +279,11 @@ impl GameResources {
     /// Whether `bytes` more fit the budget with everything the runtime's ledger holds, counting
     /// nothing: for staging the runtime admits itself when the frame records it.
     fn fits(&self, label: &str, bytes: u64) -> Result<(), GameResourceError> {
+        // The device first: what the game may hold is bounded by what the card has left. The
+        // refusal names the declaration; the census counts each resource under its own class.
+        self.authority
+            .census()
+            .admits(ResourceClass::Uniform, label, bytes)?;
         let held = self.runtime.read().live_bytes();
         if held
             .checked_add(bytes)

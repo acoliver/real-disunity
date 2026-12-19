@@ -60,10 +60,15 @@ impl DirectionalShadowSettings {
     /// Device bytes of the cascaded depth map a shadowed scene with `effects` allocates.
     #[must_use]
     pub fn depth_map_bytes(self, effects: Option<&SceneEffects>) -> u64 {
+        self.depth_bytes(cascade_layers(effects))
+    }
+
+    /// Bytes of a `layers`-deep depth map at this resolution.
+    pub(crate) fn depth_bytes(self, layers: u32) -> u64 {
         let texel = worldrunner_render_shadow::DEPTH_FORMAT
             .block_copy_size(None)
             .expect("depth texel size");
-        u64::from(self.resolution).pow(2) * u64::from(texel) * u64::from(cascade_layers(effects))
+        u64::from(self.resolution).pow(2) * u64::from(texel) * u64::from(layers)
     }
 
     /// Validates all fields and the bounded texture size before GPU allocation.

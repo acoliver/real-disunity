@@ -219,6 +219,16 @@ impl ShadowMap {
         layers: u32,
     ) -> Result<Self, DepthMapError> {
         let device = context.device();
+        // The depth map is admitted before it exists; a device that cannot hold it refuses it.
+        let reserved = context
+            .submission()
+            .census()
+            .reserve(
+                worldrunner_render_gpu::census::ResourceClass::ShadowMap,
+                "directional shadow depth",
+                settings.depth_bytes(layers),
+            )
+            .map_err(|refusal| refused(&refusal))?;
         let depth = shadow_depth_map(device, settings, layers)?;
         let sampler = settings.configuration().comparison_sampler(device);
         let slots: Vec<_> = (0..3)
@@ -250,10 +260,11 @@ impl ShadowMap {
                 (uniform, group)
             })
             .collect();
-        let census = context.submission().census().track(
-            worldrunner_render_gpu::census::ResourceClass::ShadowMap,
-            worldrunner_render_gpu::census::texture_bytes(depth.texture()),
-        );
+        let census = reserved
+            .count(worldrunner_render_gpu::census::texture_bytes(
+                depth.texture(),
+            ))
+            .map_err(|refusal| refused(&refusal))?;
         let census_owner = FrameOwner::new(census, context.submission());
         Ok(Self {
             depth,
@@ -271,6 +282,13 @@ impl Drop for ShadowMap {
         if let Some(owner) = self.census_owner.take() {
             owner.detach();
         }
+    }
+}
+
+fn refused(refusal: &worldrunner_render_gpu::census::MemoryRefusal) -> DepthMapError {
+    DepthMapError::TextureBudget {
+        required: refusal.bytes,
+        budget: refusal.free,
     }
 }
 

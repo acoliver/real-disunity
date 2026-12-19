@@ -186,3 +186,25 @@ fn shadow_map_replaced_during_encode_retains_the_recorded_generation() {
     prepared.cancel();
     assert_eq!(census.snapshot().get(ResourceClass::ShadowMap), final_bytes);
 }
+
+#[test]
+fn a_shadow_map_the_device_cannot_hold_is_refused_before_creation() {
+    let _session = SceneTestSession::acquire();
+    let context = context();
+    let census = context.submission().census().clone();
+    let source = scene(&[[0, 0, 1_000]], 600_000, None);
+    let prepared = PreparedScene::new(&source).unwrap();
+    let depth = settings().depth_map_bytes(source.effects());
+    // Room for everything the scene holds except the shadow depth map.
+    let before = census.snapshot().total();
+    census.set_capacity(u64::try_from(before).unwrap() + depth / 2);
+    let refused = super::super::ShadowedScene::new(
+        &context,
+        prepared,
+        settings(),
+        ShadowedTarget::new(OffscreenTarget::COLOR_FORMAT, 1),
+    );
+    let message = refused.err().expect("shadow map refused").to_string();
+    assert!(message.contains(&depth.to_string()), "{message}");
+    assert_eq!(census.snapshot().get(ResourceClass::ShadowMap), 0);
+}

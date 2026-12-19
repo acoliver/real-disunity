@@ -22,6 +22,7 @@ mod hdr;
 mod independent;
 mod jitter;
 mod lighting_terms;
+mod object_records;
 mod observations;
 mod receiver;
 mod retained;

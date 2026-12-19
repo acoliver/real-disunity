@@ -5,9 +5,15 @@
 use std::{collections::BTreeMap, fmt::Write};
 
 // 6. Context sources: the composed WGSL text of every object context.
+use crate::object::compose::{ContextText, compose_object_source};
+use crate::object::contexts::EntryClass;
+use crate::object::contexts::enumeration::{
+    ObjectContextConfig, ObjectFrameInputs, ObjectSceneInputs, object_context_sources,
+};
+use crate::object::layout::GeometryLayout;
 use crate::stock_digest_contexts::{
-    Construction, DeviceRow, Frame, TextInputs, buildable, composed, configuration_set,
-    contexts_of, text_inputs, two_decal_shapes,
+    Construction, DeviceRow, Frame, buildable, configuration_set, object_inputs, text_inputs,
+    two_decal_shapes,
 };
 
 /// The memo key of a group of configurations: their text inputs and the decal step's class.
@@ -52,7 +58,12 @@ impl DistinctSources {
         if let Some(&index) = self.by_input.get(&input) {
             return index;
         }
-        let text = composed(stored, limits, skinned);
+        let geometry = if skinned {
+            GeometryLayout::Skinned
+        } else {
+            GeometryLayout::Static
+        };
+        let text = compose_object_source(ContextText { source: stored }, limits, geometry);
         let next = self.by_text.len();
         let index = *self.by_text.entry(text).or_insert_with_key(|text| {
             artefacts.push((
@@ -85,21 +96,40 @@ pub(crate) fn entry_key(entry: crate::object::program::Entry) -> &'static str {
     }
 }
 
+/// The explicit text of an entry class, matching [`entry_key`] byte for byte.
+fn entry_class_key(entry: EntryClass) -> &'static str {
+    use worldrunner_render_plan::SceneBlendKind;
+    match entry {
+        EntryClass::Forward => "forward",
+        EntryClass::Blend(SceneBlendKind::Straight, false) => "blend_straight",
+        EntryClass::Blend(SceneBlendKind::Straight, true) => "blend_straight_depth_write",
+        EntryClass::Blend(SceneBlendKind::Premultiplied, false) => "blend_premultiplied",
+        EntryClass::Blend(SceneBlendKind::Premultiplied, true) => "blend_premultiplied_depth_write",
+        EntryClass::Blend(SceneBlendKind::Additive, false) => "blend_additive",
+        EntryClass::Blend(SceneBlendKind::Additive, true) => "blend_additive_depth_write",
+        EntryClass::Contour => "contour",
+        EntryClass::Caster => "caster",
+    }
+}
+
 /// Composes every context of one group, or the refusal one of its contexts hits.
 fn compose_group(
     artefacts: &mut Vec<(String, Vec<u8>)>,
     sources: &mut DistinctSources,
-    inputs: TextInputs,
-    limits: &wgpu::Limits,
-) -> Result<Vec<ComposedContext>, &'static str> {
-    Ok(contexts_of(inputs)?
+    config: &ObjectContextConfig,
+    scene: ObjectSceneInputs,
+    frame: &ObjectFrameInputs,
+) -> Result<Vec<ComposedContext>, String> {
+    let contexts =
+        object_context_sources(config, scene, frame).map_err(|refusal| refusal.to_string())?;
+    Ok(contexts
         .into_iter()
-        .map(|context| ComposedContext {
-            name: context.name,
-            entry: entry_key(context.entry),
-            static_source: sources.index(artefacts, &context.stored, limits, false),
+        .map(|(id, _, context)| ComposedContext {
+            name: id.name(),
+            entry: entry_class_key(context.entry),
+            static_source: sources.index(artefacts, &context.source, &config.limits, false),
             skinned_source: (!context.previous_transforms)
-                .then(|| sources.index(artefacts, &context.stored, limits, true)),
+                .then(|| sources.index(artefacts, &context.source, &config.limits, true)),
         })
         .collect())
 }
@@ -109,8 +139,7 @@ fn compose_group(
 /// the refusal the configuration hits), and the row, buildable, context and distinct counts.
 pub(crate) fn push_context_artefacts(artefacts: &mut Vec<(String, Vec<u8>)>) {
     let mut sources = DistinctSources::default();
-    let mut groups: BTreeMap<GroupKey, Result<Vec<ComposedContext>, &'static str>> =
-        BTreeMap::new();
+    let mut groups: BTreeMap<GroupKey, Result<Vec<ComposedContext>, String>> = BTreeMap::new();
     let mut map = String::new();
     let (mut rows, mut built, mut contexts) = (0usize, 0usize, 0usize);
     for (construction, device, receiver, frame) in configuration_set() {
@@ -123,7 +152,11 @@ pub(crate) fn push_context_artefacts(artefacts: &mut Vec<(String, Vec<u8>)>) {
         let inputs = text_inputs(construction, &device, receiver, frame);
         let group = groups
             .entry((inputs.key(), two_decal_shapes(&device.limits)))
-            .or_insert_with(|| compose_group(artefacts, &mut sources, inputs, &device.limits));
+            .or_insert_with(|| {
+                let (config, scene, frame_inputs) =
+                    object_inputs(construction, &device, receiver, frame);
+                compose_group(artefacts, &mut sources, &config, scene, &frame_inputs)
+            });
         let list = match group {
             Ok(list) => list,
             Err(reason) => {

@@ -555,3 +555,121 @@ fn recorded_blend_contexts_record_their_kind_and_entry_class() {
         );
     }
 }
+
+#[test]
+fn for_receiver_records_term_gather_and_keeps_non_gathering_parents() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let gpu = crate::device::GpuContext::shared_for_test().unwrap();
+    let device = gpu.device();
+
+    for screen in [false, true] {
+        let expected_screen = if screen {
+            crate::terrain::program::Screen::ReflectionGather
+        } else {
+            crate::terrain::program::Screen::AmbientGather
+        };
+        let pipelines = crate::compositor::terms::pipelines_for(
+            device,
+            CaptureTerm::Albedo,
+            None,
+            Some(screen),
+        );
+        let nearest = pipelines.for_receiver(SceneSsaoReceiver::Nearest);
+        assert_eq!(
+            nearest.object_context().id(),
+            pipelines.object_context().id()
+        );
+        let gathered = pipelines.for_receiver(SceneSsaoReceiver::DepthAwareGather);
+        let expected = ObjectContextInputs::Term(TermInputs {
+            term: CaptureTerm::Albedo,
+            shadowed: false,
+            screen: Some(screen),
+            gather: Some(SceneSsaoReceiver::DepthAwareGather),
+        });
+        assert_eq!(gathered.object_context().inputs(), expected);
+        assert_eq!(gathered.object_context().stored_source(), source(expected));
+        assert_eq!(gathered.object_context().screen(), Some(expected_screen));
+        assert!(gathered.has_ao_receiver());
+    }
+
+    let plain_term =
+        crate::compositor::terms::pipelines_for(device, CaptureTerm::Albedo, None, None);
+    let plain_selected = plain_term.for_receiver(SceneSsaoReceiver::DepthAwareGather);
+    assert_eq!(
+        plain_selected.object_context().id(),
+        plain_term.object_context().id()
+    );
+
+    let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("r2c gather guard prepass uniform"),
+        size: 256,
+        usage: wgpu::BufferUsages::UNIFORM,
+        mapped_at_creation: false,
+    });
+    let (prepass, _) = crate::scene_metadata::pipelines(device, &uniform, MetadataOutput::Normal);
+    assert_eq!(
+        prepass
+            .for_receiver(SceneSsaoReceiver::DepthAwareGather)
+            .object_context()
+            .id(),
+        prepass.object_context().id()
+    );
+
+    let producer_inputs = ProducerInputs {
+        output: MetadataOutput::Normal,
+        layout: ReceiverLayout::Front,
+        bias_bits: 0.02_f32.to_bits(),
+        capture: ReceiverCapture::Normal,
+    };
+    let producer_sources = crate::scene_metadata::receiver::producer_sources(
+        producer_inputs.output,
+        producer_inputs.layout,
+        f32::from_bits(producer_inputs.bias_bits),
+        producer_inputs.capture,
+    );
+    let producer = crate::renderer::ScenePipelines::from_inputs(
+        device,
+        crate::renderer::SceneTarget {
+            format: wgpu::TextureFormat::Rgba16Float,
+            samples: 1,
+        },
+        ObjectContextInputs::Producer(producer_inputs),
+        &producer_sources.terrain,
+        None,
+        None,
+    );
+    assert_eq!(
+        producer
+            .for_receiver(SceneSsaoReceiver::DepthAwareGather)
+            .object_context()
+            .id(),
+        producer.object_context().id()
+    );
+}
+
+#[test]
+fn every_enumerated_context_lacks_the_decal_shapes_marker() {
+    use crate::stock_digest_contexts::{buildable, configuration_set, object_inputs, text_inputs};
+    let mut keys = std::collections::BTreeSet::new();
+    let mut checked = 0usize;
+    for (construction, device, receiver, frame) in configuration_set() {
+        if buildable(construction, &device, frame).is_err() {
+            continue;
+        }
+        if !keys.insert(text_inputs(construction, &device, receiver, frame).key()) {
+            continue;
+        }
+        let (config, scene, frame_inputs) = object_inputs(construction, &device, receiver, frame);
+        let contexts = super::enumeration::object_context_sources(&config, scene, &frame_inputs)
+            .expect("configuration_set rows build");
+        for (id, _, context) in contexts {
+            assert!(
+                !context.source.contains(crate::draw::decals::SHAPES_MARKER),
+                "{} carried decals::SHAPES_MARKER before composition",
+                id.name()
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > 0);
+}

@@ -8,6 +8,11 @@
 //! text and whether the context writes previous transforms.
 use super::*;
 use crate::compositor::terms::{CaptureTerm, pipelines_for};
+use crate::object::contexts::enumeration::{
+    ObjectContextConfig, ObjectEffects, ObjectFrameInputs, ObjectSceneInputs, PayloadFrame,
+    ReflectionForward, object_context_sources,
+};
+use crate::object::contexts::{EntryClass, ObjectContextInputs, object_context_source};
 use crate::object::program::Context;
 use crate::renderer::depth::DepthMode;
 use crate::stock_digest_context_artefacts::{configuration_key, depth_key, entry_key};
@@ -366,6 +371,102 @@ impl Report {
             }
         }
     }
+
+    fn compare_recorded(
+        &mut self,
+        key: &str,
+        enumerated: &[(
+            crate::object::contexts::enumeration::ObjectContextId,
+            ObjectContextInputs,
+            crate::object::contexts::ObjectContextSource,
+        )],
+        live: &[Live],
+    ) {
+        let enum_names: Vec<_> = enumerated.iter().map(|(id, _, _)| id.name()).collect();
+        let live_names: Vec<_> = live.iter().map(|context| context.name).collect();
+        if enum_names != live_names {
+            self.mismatch(
+                key,
+                &format!(
+                    "recorded contexts {} live {}",
+                    enum_names.join(","),
+                    live_names.join(",")
+                ),
+            );
+            return;
+        }
+        for ((id, enum_inputs, _), live) in enumerated.iter().zip(live) {
+            let name = id.name();
+            let recorded = live.context.inputs();
+            if recorded != *enum_inputs {
+                self.mismatch(
+                    key,
+                    &format!("{name} recorded inputs {recorded:?} != enumerated {enum_inputs:?}"),
+                );
+            }
+            match object_context_source(recorded) {
+                Ok(rebuilt) => {
+                    let live_entry = EntryClass::of(&live.context.entry());
+                    if rebuilt.entry != live_entry {
+                        self.mismatch(
+                            key,
+                            &format!(
+                                "{name} recorded entry {:?} != {live_entry:?}",
+                                rebuilt.entry
+                            ),
+                        );
+                    }
+                    if rebuilt.previous_transforms != live.context.writes_previous_transforms() {
+                        self.mismatch(key, &format!("{name} recorded previous transforms"));
+                    }
+                    if let Some(line) =
+                        first_difference(&rebuilt.source, live.context.stored_source())
+                    {
+                        self.mismatch(key, &format!("{name} recorded text {line}"));
+                    }
+                }
+                Err(refusal) => {
+                    self.mismatch(key, &format!("{name} recorded refused: {refusal}"));
+                }
+            }
+        }
+    }
+}
+
+/// Enumeration inputs matching the scene `effects(construction)` builds for `row`.
+fn config_of(construction: Construction, row: &DeviceRow) -> ObjectContextConfig {
+    ObjectContextConfig {
+        effects: ObjectEffects {
+            taa_velocity: construction.taa_velocity,
+            ssao: construction.ssao,
+            reflections: construction.reflections.then(|| ReflectionForward {
+                application_ao: SceneSsr::default().depth_relative_ao,
+            }),
+            receivers: construction.receivers,
+            depth_fitting: construction.receivers
+                && !construction.ssao
+                && !construction.reflections,
+        },
+        limits: row.limits.clone(),
+        backend: row.backend,
+    }
+}
+
+fn scene_of(receiver: SceneSsaoReceiver) -> ObjectSceneInputs {
+    ObjectSceneInputs {
+        ssao_receiver: receiver,
+    }
+}
+
+fn frame_of(construction: Construction, frame: Frame) -> ObjectFrameInputs {
+    ObjectFrameInputs {
+        depth: frame.depth,
+        diagnostics: frame.diagnostics,
+        payload: construction.receivers.then_some(PayloadFrame {
+            bias_bits: PRODUCER_NORMAL_BIAS.to_bits(),
+            transmission: frame.receiver_layout == ReceiverLayout::Opposing,
+        }),
+    }
 }
 
 /// The first line where two texts differ, or `None` when they are equal.
@@ -457,6 +558,16 @@ fn compare_group(context: &GpuContext, built: &mut Built, rows: &[Row], report: 
         };
         let stored = read_live(device, built, frame, receiver);
         report.compare(&key, &expected, &stored);
+        match object_context_sources(
+            &config_of(construction, row),
+            scene_of(receiver),
+            &frame_of(construction, frame),
+        ) {
+            Ok(enumerated) => report.compare_recorded(&key, &enumerated, &stored),
+            Err(refusal) => {
+                report.mismatch(&key, &format!("enumeration refused live row: {refusal}"));
+            }
+        }
         for context in &stored {
             let table = states.entry(context.context.id()).or_insert_with(|| {
                 digest(&crate::stock_digest_state::pipeline_state_bytes(

@@ -425,6 +425,11 @@ impl Context {
     }
 
     #[cfg(test)]
+    pub(crate) fn screen(&self) -> Option<Screen> {
+        self.0.screen
+    }
+
+    #[cfg(test)]
     pub(crate) fn writes_previous_transforms(&self) -> bool {
         self.0.description.previous_transforms()
     }

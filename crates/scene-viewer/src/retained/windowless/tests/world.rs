@@ -77,7 +77,7 @@ pub(crate) fn contribution(
     };
     WorldSceneContribution::new(
         extract_world(&world, size).unwrap(),
-        &BTreeMap::from([(1, white)]),
+        &BTreeMap::from([(1, std::sync::Arc::new(white))]),
     )
     .unwrap()
 }

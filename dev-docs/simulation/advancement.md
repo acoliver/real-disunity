@@ -14,8 +14,9 @@ The order is:
 4. Dynamic input projection, Start if newly eligible, Update.
 5. Due next-frame, scaled and unscaled coroutine resumptions.
 6. The delayed-tasks callback, when `set_delayed_tasks` names a host identity: one asset callback with `Update` for the host's main-thread work queue. Its identity cannot be a script asset's or zero.
-7. Start if newly eligible, LateUpdate.
-8. Disable/destroy cleanup and native storage retirement.
+7. Animation: every enabled animator on an active object that plays a controller advances its state time by the frame's scaled delta times its own speed and its state's speed, samples the state's clip and writes the sampled channels to the local transforms of the objects its curves name. A state entered by `set_animator_controller` or `play_animator_state` is sampled at its chosen time without advancing. `animator_diagnostics` lists the unsupported curves, unresolved paths and states without a clip of the last evaluation (see `world-simulation::animation`).
+8. Start if newly eligible, LateUpdate.
+9. Disable/destroy cleanup and native storage retirement.
 
 Stable component-handle order determines each ordinary script phase. Contact order is the physics pair/phase order followed by recipient handle order. Contacts reach scripts on collider objects and body owners, with duplicate recipients removed. `Contact2d` carries a native contact ID, resolved with `contact_event`; contact eligibility is checked again before every delivery. A callback mutation can suppress a later contact recipient.
 

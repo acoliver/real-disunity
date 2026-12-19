@@ -67,14 +67,14 @@ fn contribution(size: [u32; 2]) -> WorldSceneContribution {
     let textures = SpriteTextures {
         textures: std::collections::BTreeMap::from([(
             42,
-            SceneTexture::Texels {
+            std::sync::Arc::new(SceneTexture::Texels {
                 format: TexelFormat::Rgba8Unorm,
                 color_space: TextureColorSpace::Srgb,
                 width: 1,
                 height: 1,
                 mips: 1,
                 bytes: vec![128, 64, 32, 128].into_boxed_slice(),
-            },
+            }),
         )]),
     };
     WorldSceneContribution::new(extract_world(&world, size).unwrap(), &textures.textures).unwrap()
@@ -371,14 +371,14 @@ fn global_light_frame(lit: bool, layer: i32, active_light: Option<bool>) -> Worl
     let textures = SpriteTextures {
         textures: std::collections::BTreeMap::from([(
             1,
-            SceneTexture::Texels {
+            std::sync::Arc::new(SceneTexture::Texels {
                 format: TexelFormat::Rgba8Unorm,
                 color_space: TextureColorSpace::Linear,
                 width: 1,
                 height: 1,
                 mips: 1,
                 bytes: vec![255; 4].into_boxed_slice(),
-            },
+            }),
         )]),
     };
     WorldSceneContribution::new(extract_world(&world, [16, 16]).unwrap(), &textures.textures)
@@ -447,7 +447,7 @@ fn sampling_frame(
     };
     let texture = sampler.map_or_else(|| texture.clone(), |s| texture.clone().with_sampler(s));
     let textures = SpriteTextures {
-        textures: std::collections::BTreeMap::from([(1, texture)]),
+        textures: std::collections::BTreeMap::from([(1, std::sync::Arc::new(texture))]),
     };
     let mut frame =
         WorldSceneContribution::new(extract_world(&world, [16, 16]).unwrap(), &textures.textures)

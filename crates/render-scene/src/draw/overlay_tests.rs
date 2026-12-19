@@ -42,20 +42,25 @@ impl Fixture {
     }
 }
 
-pub(super) fn texel(red: u8) -> SceneTexture {
-    SceneTexture::Texels {
+pub(super) fn texel(red: u8) -> std::sync::Arc<SceneTexture> {
+    std::sync::Arc::new(SceneTexture::Texels {
         format: TexelFormat::Rgba8Unorm,
         color_space: TextureColorSpace::Linear,
         width: 1,
         height: 1,
         mips: 1,
         bytes: vec![red, 0, 0, 255].into(),
-    }
+    })
 }
+
+/// The image table every `plan()` draws from, so republished plans hold the same allocations as a
+/// host does between updates.
+static SHARED: std::sync::LazyLock<[std::sync::Arc<SceneTexture>; 2]> =
+    std::sync::LazyLock::new(|| [texel(10), texel(20)]);
 
 pub(super) fn plan() -> UiOverlay {
     UiOverlay {
-        textures: vec![texel(10), texel(20)],
+        textures: SHARED.to_vec(),
         texture_indices: [
             (worldrunner_world_simulation::ui::UiTexture::Image(10), 0),
             (worldrunner_world_simulation::ui::UiTexture::Image(20), 1),

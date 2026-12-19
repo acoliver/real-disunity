@@ -26,6 +26,9 @@ pub(super) struct GpuBuffers {
     pub(super) constants: Vec<BufferHandle>,
     #[cfg(test)]
     pub(super) uploads: [usize; 2],
+    /// The buffers and bytes the last flush staged for readback.
+    #[cfg(test)]
+    pub(super) readbacks: [usize; 2],
 }
 
 #[derive(Default)]
@@ -66,6 +69,7 @@ impl GpuBuffers {
         #[cfg(test)]
         {
             self.uploads = [0; 2];
+            self.readbacks = [0; 2];
         }
         let mut found = MaterialBuffers::default();
         let materials = snapshot
@@ -74,6 +78,7 @@ impl GpuBuffers {
             .flat_map(|material| material.buffers.iter().map(|(_, id)| *id));
         let batches = snapshot.work.iter().filter_map(|work| match work {
             OffscreenWork::DrawMeshBatch { batch, .. } => Some(batch.buffer),
+            OffscreenWork::DrawMeshIndirect { args, .. } => Some(*args),
             _ => None,
         });
         for id in materials.chain(batches) {
@@ -145,20 +150,27 @@ impl GpuBuffers {
         Ok(handle)
     }
 
+    /// Binds `id` for a dispatch. A writable binding puts the buffer in the readback set and
+    /// marks its GPU bytes unknown; a read-only one leaves both as they were.
     pub(super) fn bind_dispatch(
         &mut self,
         runtime: &mut ProgramRuntime,
         snapshot: &GraphicsSnapshot,
         id: ComputeBufferId,
+        writable: bool,
     ) -> Result<BufferHandle, &'static str> {
         let handle = self.upload(runtime, snapshot, id)?;
-        self.dispatched.insert(id);
-        // Even a partially submitted flush may have written this buffer. If the readback fails
-        // or differs from the snapshot, the next update must start from authoritative CPU bytes.
-        self.held.get_mut(&id).unwrap().generation = None;
+        if writable {
+            self.dispatched.insert(id);
+            // Even a partially submitted flush may have written this buffer. If the readback
+            // fails or differs from the snapshot, the next update must start from authoritative
+            // CPU bytes.
+            self.held.get_mut(&id).unwrap().generation = None;
+        }
         Ok(handle)
     }
 
+    /// The buffers some dispatch of this update bound writable.
     pub(super) fn bound(&self) -> impl Iterator<Item = (ComputeBufferId, BufferHandle)> + '_ {
         self.dispatched.iter().map(|id| (*id, self.held[id].handle))
     }

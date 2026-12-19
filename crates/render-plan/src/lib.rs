@@ -9,6 +9,7 @@ pub mod gltf;
 pub mod picking;
 pub use picking::ObjectId;
 pub use picking::PickHit;
+pub use picking::{PickIndex, PickWork};
 pub mod post;
 mod scene;
 pub mod world_procedural;

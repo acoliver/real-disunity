@@ -1,6 +1,6 @@
 //! Explicit requirements and observable optional capability negotiation.
 use thiserror::Error;
-use wgpu::{Device, Features, Limits, Queue};
+use wgpu::{Device, DownlevelFlags, Features, Limits, Queue};
 
 #[derive(Clone, Debug, Default)]
 pub struct DeviceRequirements {
@@ -61,6 +61,19 @@ pub struct NegotiatedDevice {
     pub unavailable_optional: Features,
     pub limits: Limits,
     pub unavailable_optional_limits: Vec<String>,
+    /// What the adapter does beyond the baseline. [`negotiate`] sees no adapter and leaves it
+    /// empty; [`request_device`] fills it from the adapter the device came from.
+    pub downlevel_flags: DownlevelFlags,
+}
+
+impl NegotiatedDevice {
+    /// Whether the device runs indirect draws and dispatches, which take their counts from a
+    /// buffer.
+    #[must_use]
+    pub fn supports_indirect_draws(&self) -> bool {
+        self.downlevel_flags
+            .contains(DownlevelFlags::INDIRECT_EXECUTION)
+    }
 }
 
 #[derive(Debug, Error)]
@@ -128,6 +141,7 @@ pub fn negotiate(
             .difference(available_features),
         limits,
         unavailable_optional_limits,
+        downlevel_flags: DownlevelFlags::empty(),
     })
 }
 
@@ -135,7 +149,8 @@ pub async fn request_device(
     adapter: &wgpu::Adapter,
     requirements: &DeviceRequirements,
 ) -> Result<(Device, Queue, NegotiatedDevice), DeviceError> {
-    let negotiated = negotiate(adapter.features(), &adapter.limits(), requirements)?;
+    let mut negotiated = negotiate(adapter.features(), &adapter.limits(), requirements)?;
+    negotiated.downlevel_flags = adapter.get_downlevel_capabilities().flags;
     let (device, queue) = adapter
         .request_device(&wgpu::DeviceDescriptor {
             label: Some("render-gpu"),

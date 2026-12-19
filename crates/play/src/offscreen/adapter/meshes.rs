@@ -144,7 +144,7 @@ impl OffscreenAdapter {
                 .residency
                 .meshes
                 .get(&identity)
-                .map_or(0, |held| held.generation);
+                .map_or(0, |held| held.stored.generation);
             let generated = named.generated.get(&identity);
             let stored = if let Some(source) = generated {
                 source.changed_mesh(known)
@@ -157,8 +157,14 @@ impl OffscreenAdapter {
             };
             let Some(stored) = stored else { continue };
             let upload = self.upload_mesh(identity, &stored, gpu, notes, settling);
-            if generated.is_some() && matches!(upload, MeshUpload::Held { .. }) {
-                notes.note_many("generated mesh uploads", 1);
+            if matches!(upload, MeshUpload::Held { .. }) {
+                if generated.is_some() {
+                    notes.note_many("generated mesh uploads", 1);
+                }
+                if let Some(bytes) = self.residency.evicted_meshes.take(identity) {
+                    notes.reclaimed.reuploaded_meshes += 1;
+                    notes.reclaimed.reuploaded_bytes += bytes;
+                }
             }
             self.note_mesh(identity, stored.generation, upload, gpu);
         }
@@ -215,15 +221,8 @@ impl OffscreenAdapter {
     /// usable: any other outcome gives back the storage of the mesh that was held and its
     /// metadata, so a replacement that failed leaves no old geometry behind.
     fn note_mesh(&mut self, identity: u64, generation: u64, upload: MeshUpload, gpu: &mut Gpu<'_>) {
-        let (usable, empty) = match upload {
-            MeshUpload::Held { bounds, sub_meshes } => {
-                match bounds {
-                    Some(bounds) => self.residency.bounds.insert(identity, bounds),
-                    None => self.residency.bounds.remove(&identity),
-                };
-                self.residency.sub_meshes.insert(identity, sub_meshes);
-                (true, false)
-            }
+        let (usable, empty, bounds, sub_meshes) = match upload {
+            MeshUpload::Held { bounds, sub_meshes } => (true, false, bounds, sub_meshes),
             MeshUpload::NothingToDraw | MeshUpload::Malformed | MeshUpload::Refused => {
                 gpu.state.release_mesh(gpu.runtime, ids::mesh(identity));
                 if matches!(upload, MeshUpload::Refused) {
@@ -231,7 +230,8 @@ impl OffscreenAdapter {
                     self.forget_mesh(identity);
                     return;
                 }
-                (false, matches!(upload, MeshUpload::NothingToDraw))
+                let empty = matches!(upload, MeshUpload::NothingToDraw);
+                (false, empty, None, Vec::new())
             }
         };
         self.residency.store_mesh(
@@ -243,6 +243,8 @@ impl OffscreenAdapter {
                 empty,
                 last_named: self.epoch,
             },
+            bounds,
+            sub_meshes,
         );
     }
 

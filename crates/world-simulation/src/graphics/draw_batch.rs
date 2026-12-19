@@ -72,3 +72,26 @@ impl World {
         Ok(())
     }
 }
+
+/// Bytes of the five 32-bit words of an indexed draw's args.
+pub const INDIRECT_ARGS_BYTES: u64 = 20;
+
+impl World {
+    /// Checks that `buffer` is live and holds 20 bytes of draw args at `offset`, a multiple of 4.
+    /// The words are never read: a kernel may write them on the GPU.
+    pub(super) fn check_indirect_args(
+        &self,
+        buffer: ComputeBufferId,
+        offset: u64,
+    ) -> Result<(), WorldError> {
+        let held = self.compute_buffer(buffer)?;
+        let fits = offset
+            .checked_add(INDIRECT_ARGS_BYTES)
+            .is_some_and(|end| end <= held.contents.len() as u64);
+        if offset.is_multiple_of(4) && fits {
+            Ok(())
+        } else {
+            Err(GraphicsError::ComputeRange.into())
+        }
+    }
+}

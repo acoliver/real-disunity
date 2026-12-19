@@ -14,7 +14,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use glam::Mat4;
 
@@ -242,8 +242,13 @@ impl GraphicsSnapshot {
         }
         #[cfg(any(test, all(debug_assertions, feature = "verify-graphics-snapshot")))]
         let fresh = {
+            // The comparison read is not part of the take; tests count only the take's reads.
+            #[cfg(test)]
+            let reads = renderers::renderer_view_reads();
             let mut fresh = Self::fresh(world, &frame)?;
             frame.copy_into(&mut fresh);
+            #[cfg(test)]
+            renderers::VIEW_READS.with(|count| count.set(reads));
             fresh
         };
         let attach = world.graphics.phase_start();
@@ -485,6 +490,24 @@ impl RendererViews {
     }
 }
 
+/// The views of a held renderer table that a merge may reuse: an entry is reused once, for its
+/// handle, unless the handle is stale.
+struct HeldViews<'a> {
+    indices: &'a FxHashMap<ComponentHandle, Option<u32>>,
+    views: Vec<Option<RendererView>>,
+    stale: &'a FxHashSet<ComponentHandle>,
+}
+
+impl HeldViews<'_> {
+    fn reuse(&mut self, handle: ComponentHandle) -> Option<RendererView> {
+        if self.stale.contains(&handle) {
+            return None;
+        }
+        let index = (*self.indices.get(&handle)?)?;
+        self.views.get_mut(index as usize)?.take()
+    }
+}
+
 struct RendererBuilder {
     listing: RendererViews,
     placement: DrawPlacement,
@@ -516,9 +539,18 @@ impl RendererBuilder {
     }
 
     fn read(world: &mut World, captured: &[Vec<ComponentHandle>]) -> Result<Self, WorldError> {
+        Self::merge(world, captured, None)
+    }
+
+    /// Lists the captured sets like [`Self::read`], reusing `held` views where it can.
+    fn merge(
+        world: &mut World,
+        captured: &[Vec<ComponentHandle>],
+        mut held: Option<HeldViews<'_>>,
+    ) -> Result<Self, WorldError> {
         let mut builder = Self::new(captured.len());
         for set in captured {
-            let indices = builder.set_indices(world, set)?;
+            let indices = builder.set_indices(world, set, held.as_mut())?;
             builder.listing.sets.make_mut().push(indices);
         }
         Ok(builder)
@@ -529,6 +561,7 @@ impl RendererBuilder {
         &mut self,
         world: &mut World,
         set: &[ComponentHandle],
+        mut held: Option<&mut HeldViews<'_>>,
     ) -> Result<Vec<u32>, WorldError> {
         let mut indices = Vec::with_capacity(set.len());
         for &handle in set {
@@ -536,7 +569,12 @@ impl RendererBuilder {
                 indices.extend(known);
                 continue;
             }
-            let at = self.read_view(world, handle)?.map(|view| {
+            let reused = held.as_deref_mut().and_then(|held| held.reuse(handle));
+            let view = match reused {
+                Some(view) => Some(view),
+                None => self.read_view(world, handle)?,
+            };
+            let at = view.map(|view| {
                 let at = index_of(self.listing.views.len());
                 self.listing.views.make_mut().push(view);
                 at
@@ -552,6 +590,8 @@ impl RendererBuilder {
         world: &mut World,
         handle: ComponentHandle,
     ) -> Result<Option<RendererView>, WorldError> {
+        #[cfg(test)]
+        renderers::VIEW_READS.with(|reads| reads.set(reads.get() + 1));
         let Ok(component) = world.component(handle) else {
             return Ok(None);
         };

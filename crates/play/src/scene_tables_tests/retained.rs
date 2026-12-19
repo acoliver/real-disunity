@@ -1,4 +1,5 @@
 use super::*;
+use worldrunner_scene_viewer::RetainedUpdate;
 
 fn scene_object(
     update: &FrameUpdate,
@@ -59,7 +60,9 @@ fn a_material_edit_prepares_only_that_object_and_matches_a_fresh_scene() {
         object(2, 100, at(2.0, 0.0, 0.0)),
     ];
     let mut revised = initial.clone();
-    revised[0].slots[0].texture = 20;
+    let mut slots = revised[0].slots.to_vec();
+    slots[0].texture = 20;
+    revised[0].slots = slots.into();
     let mut content = content(&[100]);
     content.textures.insert(20, texture(64));
     let mut retained = SceneTables::new().unwrap();
@@ -178,4 +181,55 @@ fn moving_an_object_while_clearing_its_mesh_removes_the_old_draw() {
     update(&mut fresh, &moved, &shown);
     assert_eq!(tables.census().drawn, fresh.census().drawn);
     assert_eq!(tables.census().left_out, fresh.census().left_out);
+}
+
+#[test]
+fn a_released_table_removes_what_it_sent_and_sends_it_again_from_the_start() {
+    let mut objects = [object(1, 100, at(0.0, 0.0, 0.0))];
+    let mut slots = objects[0].slots.to_vec();
+    slots[0].texture = 20;
+    objects[0].slots = slots.into();
+    let mut content = content(&[100]);
+    content.textures.insert(20, texture(64));
+    let mut tables = SceneTables::new().unwrap();
+    let first = update(&mut tables, &objects, &content);
+    assert!(first.append.is_some());
+
+    let released = tables.release(Vec::new()).unwrap();
+    let [
+        RetainedUpdate::Objects(edits),
+        RetainedUpdate::Resources { resources, meshes },
+    ] = released.as_slice()
+    else {
+        panic!("a removal of the object and a reset of the tables: {released:?}");
+    };
+    assert!(matches!(
+        edits.as_slice(),
+        [SceneObjectEdit::Remove(ObjectId(0))]
+    ));
+    assert_eq!(
+        resources.textures().len(),
+        1,
+        "only the white texture stays"
+    );
+    assert_eq!(
+        resources.materials().len(),
+        1,
+        "only the white material stays"
+    );
+    assert!(meshes.is_empty());
+    assert!(
+        tables.release(Vec::new()).unwrap().is_empty(),
+        "a table that holds nothing sends nothing"
+    );
+
+    let again = update(&mut tables, &objects, &content);
+    let append = again.append.as_ref().expect("everything is sent again");
+    assert_eq!((append.meshes.len(), append.textures.len()), (1, 1));
+    assert_eq!(
+        again.edits.len(),
+        1,
+        "the object returns under a fresh ID, never a reused one"
+    );
+    assert!(scene_object(&again, ObjectId(1)).is_some());
 }

@@ -55,6 +55,17 @@ Resolution rejects nonfinite matrices, singular inverses and clip volumes whose 
 
 A zero-length segment is a point: it hits a sphere or box when inside or on it (`t = 0`) and never hits a triangle. Shapes with non-finite coordinates, a negative radius or an inverted box are empty and return `None`.
 
+## Integer triangle and box contact
+
+`worldrunner::scene::camera::triangle_touches_box(triangle, min, max)` tests one triangle against a closed axis-aligned box.
+Supply three vertices and both box corners as `[i32; 3]` points in the same coordinate frame and units.
+The test is exact across the full `i32` range and accepts either winding.
+
+A box that touches the triangle at a single point counts, as does a box that cuts through the triangle’s interior without reaching any of its edges.
+Collinear vertices define a segment, and three identical vertices define a point.
+Equal bounds on any axis are valid, including `min == max` for a point box.
+If `min` exceeds `max` on any axis, the box is empty and the query returns `false`.
+
 ## Controller adapters
 
 `FreeFlyCamera::camera_view` and `RtsCamera::camera_view` apply aspect, clip and FOV normalization and return a `CameraView` built by the common resolver. A non-finite near becomes 0.01 m and a finite near is raised to at least 0.01 m. Inputs that cannot describe a finite invertible camera produce a NaN VP through this non-`Result` interface; `resolved_view(viewport, near, far)` returns the resolution error instead.

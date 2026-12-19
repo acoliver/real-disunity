@@ -44,7 +44,7 @@ pub use compute::{
     MAX_COMPUTE_TOTAL_BYTES, WorldComputeBuffer, WorldComputeShader,
 };
 pub use context::MAX_CULL_PLANES;
-pub use draw_batch::{DrawBatch, MAX_BATCH_PASS_TAGS, MAX_BATCH_VISIBLE};
+pub use draw_batch::{DrawBatch, INDIRECT_ARGS_BYTES, MAX_BATCH_PASS_TAGS, MAX_BATCH_VISIBLE};
 pub use environment::Environment;
 pub use material::{GlobalShaderState, MaterialEdit, WorldMaterial};
 pub use offscreen::{DrawTopology, MAX_OFFSCREEN_WORK, OffscreenWork};
@@ -410,6 +410,8 @@ pub struct GraphicsMeasurements {
     pub drawable_epoch_bumps: u64,
     /// Names of sections rebuilt by the snapshot.
     pub section_rebuilds: Vec<&'static str>,
+    /// Why each renderer table rebuild could not refresh the table it held, one entry per rebuild.
+    pub renderer_rebuild_reasons: Vec<&'static str>,
     /// Nanoseconds each phase of the snapshot take spent since the preceding snapshot, indexed by
     /// [`TakePhase`]; read them through [`GraphicsMeasurements::phases`].
     pub(crate) phase_ns: [u64; TakePhase::COUNT],

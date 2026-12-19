@@ -48,6 +48,11 @@ impl DrawableEvents {
     pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
+
+    /// Moves every event of `other` behind these, in order.
+    pub(crate) fn append(&mut self, other: &mut Self) {
+        self.0.append(&mut other.0);
+    }
 }
 
 /// What main wrote into [`RenderHost`] at the start of the frame. The renderer reads these and
@@ -69,6 +74,7 @@ pub(crate) struct ChangedInputs {
     pub(crate) world_procedural: Option<Option<Arc<WorldProceduralFrame>>>,
     pub(crate) ui_layers: Option<Option<wgpu::Texture>>,
     pub(crate) ui_targets: Option<Vec<worldrunner_render_scene::simulation::UiTarget>>,
+    pub(crate) first_drawable: Option<Option<u64>>,
 }
 
 impl ChangedInputs {
@@ -84,6 +90,9 @@ impl ChangedInputs {
         }
         if let Some(targets) = self.ui_targets {
             render.ui_targets = targets;
+        }
+        if let Some(generation) = self.first_drawable {
+            render.first_drawable_generation = generation;
         }
     }
 }
@@ -248,6 +257,22 @@ impl RenderHost {
     /// Queues an effect for main, after every effect already queued.
     pub(crate) fn push_effect(&mut self, effect: MainEffect) {
         self.outbox.push(effect);
+    }
+
+    /// Moves the first-drawable and replacement notifications to main. A first-drawable request
+    /// whose outcome leaves here is finished on this side.
+    pub(crate) fn take_notifications(
+        &mut self,
+        drawable: &mut DrawableEvents,
+        replacements: &mut VecDeque<(u64, SceneReplacementOutcome)>,
+    ) {
+        if let Some(generation) = self.first_drawable_generation
+            && self.first_drawable_events.contains_generation(generation)
+        {
+            self.first_drawable_generation = None;
+        }
+        drawable.append(&mut self.first_drawable_events);
+        replacements.append(&mut self.readiness.replacement_events);
     }
 
     /// The effects since the last take, in the order they happened.
@@ -451,6 +476,8 @@ impl super::RetainedHost {
                 } => self.restore_settings(scene, decal_ids, camera),
             }
         }
+        self.render
+            .take_notifications(&mut self.drawable_events, &mut self.replacement_events);
     }
 
     /// Publishes the queue front and applies its effects on main.
@@ -518,9 +545,7 @@ impl super::RetainedHost {
     }
 
     pub(crate) fn take_replacement_event(&mut self) -> Option<RetainedEvent> {
-        self.render
-            .readiness
-            .replacement_events
+        self.replacement_events
             .pop_front()
             .map(|(generation, outcome)| RetainedEvent::SceneReplacement {
                 generation,

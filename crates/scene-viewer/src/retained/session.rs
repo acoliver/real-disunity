@@ -245,15 +245,14 @@ impl<'a> Session<'a> {
     fn take_notification(&mut self) -> Option<RetainedEvent> {
         let event = self
             .host
-            .render
-            .first_drawable_events
+            .drawable_events
             .pop_front()
             .or_else(|| self.host.render.captures.take_event())
             .or_else(|| self.host.take_replacement_event());
         if let Some(RetainedEvent::FirstPresentedDrawable { generation, .. }) = &event
-            && self.host.render.first_drawable_generation == Some(*generation)
+            && self.host.first_drawable_request == Some(*generation)
         {
-            self.host.render.first_drawable_generation = None;
+            self.host.first_drawable_request = None;
         }
         event
     }
@@ -362,10 +361,12 @@ impl Content for Session<'_> {
         self.host.audio.shutdown();
         self.host.work.shutdown();
         self.host.render.captures.cancel();
-        if self.host.render.first_drawable_events.is_empty()
-            && let Some(generation) = self.host.render.first_drawable_generation
+        // Outcomes the renderer still holds come to main first, so a request fails only once.
+        self.host.apply_render_effects();
+        if self.host.drawable_events.is_empty()
+            && let Some(generation) = self.host.first_drawable_request
         {
-            self.host.render.first_drawable_events.push(
+            self.host.drawable_events.push(
                 generation,
                 crate::FirstPresentedDrawableOutcome::Failed(
                     crate::FirstPresentedDrawableFailure::Shutdown,

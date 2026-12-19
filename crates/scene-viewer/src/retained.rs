@@ -394,6 +394,12 @@ pub struct RetainedHost {
     pub(crate) queued: std::collections::VecDeque<readiness::Queued>,
     /// Preparations main accepted since the last staged frame, handed to the renderer in order.
     pub(crate) staged_preparations: std::collections::VecDeque<readiness::Preparation>,
+    /// The generation whose first presented drawable main asked for, until its outcome arrives.
+    pub(crate) first_drawable_request: Option<u64>,
+    /// First-drawable outcomes the renderer handed over, not yet delivered to the driver.
+    pub(crate) drawable_events: render_host::DrawableEvents,
+    /// Scene replacement outcomes the renderer handed over, not yet delivered to the driver.
+    pub(crate) replacement_events: std::collections::VecDeque<(u64, SceneReplacementOutcome)>,
     /// Inputs main changed since the last staged frame, handed to the renderer with it.
     pub(crate) changed_inputs: render_host::ChangedInputs,
     /// Main's mirror of the renderer's publication progress, updated through the effect outbox.
@@ -455,7 +461,7 @@ impl RetainedHost {
         if self.exit {
             return Err(FirstPresentedDrawableRequestError::Exiting);
         }
-        if self.render.first_drawable_generation.is_some() {
+        if self.first_drawable_request.is_some() {
             return Err(FirstPresentedDrawableRequestError::AlreadyPending);
         }
         if generation > self.progress().accepted {
@@ -481,7 +487,8 @@ impl RetainedHost {
                 .map_or(self.progress().accepted, |entry| entry.generation);
             return Err(FirstPresentedDrawableRequestError::Superseded { generation, by });
         }
-        self.render.first_drawable_generation = Some(generation);
+        self.first_drawable_request = Some(generation);
+        self.changed_inputs.first_drawable = Some(Some(generation));
         Ok(())
     }
 

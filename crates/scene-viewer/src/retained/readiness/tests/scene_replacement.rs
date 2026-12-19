@@ -262,7 +262,7 @@ fn rejected_replacement_keeps_published_scene_and_unblocks_ui() {
     ));
     host.apply(RetainedUpdate::Ui(Arc::clone(&ui))).unwrap();
     assert_pending_captures(&mut host);
-    // The renderer refuses the replacement through main, so main's mirror drops with it.
+    // The renderer refuses the replacement through main; the queued UI stays in flight.
     host.reject_replacement("test admission refusal".into());
     assert_eq!(host.scene(), &old);
     assert_eq!(host.options.frame_profile, crate::tests::CLAMP);
@@ -270,7 +270,11 @@ fn rejected_replacement_keeps_published_scene_and_unblocks_ui() {
         (host.render.readiness.published, host.ready_generation()),
         (0, 0)
     );
-    assert_eq!(host.preparations_in_flight(), 0, "the refused replacement leaves main none");
+    assert_eq!(
+        host.preparations_in_flight(),
+        1,
+        "the refused replacement leaves the queued UI"
+    );
     assert_eq!(
         host.request_capture_recipe(1, recipe()),
         Err(CaptureRequestError::UnknownGeneration { generation: 1 })

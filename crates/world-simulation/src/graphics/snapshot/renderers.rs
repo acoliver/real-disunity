@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::resources::renderer_materials;
-use super::{GraphicsSnapshot, RendererBuilder, RendererView, RendererViews, rebuilt};
+use super::{GraphicsSnapshot, HeldViews, RendererBuilder, RendererView, RendererViews, rebuilt};
 use crate::graphics::{MaterialId, TakePhase};
 use crate::presentation_revisions::{ACTIVITY, ENABLED, HIERARCHY, PresentationChange};
 use crate::{ComponentDesc, ComponentHandle, ObjectHandle, PresentationKind, World, WorldError};
@@ -194,13 +194,73 @@ impl RetainedRenderers {
             .graphics
             .note_renderer_rebuild(refusal.unwrap_or("view"));
         let started = world.graphics.phase_start();
-        let read = Self::read(world, handles, interpolating);
+        let held = cache
+            .take()
+            .filter(|held| !interpolating && held.can_merge(world));
+        let (read, section) = match held {
+            Some(held) => (held.merge(world, handles, changes), "renderer merge"),
+            None => (Self::read(world, handles, interpolating), "renderers"),
+        };
         world
             .graphics
             .phase_end(TakePhase::RendererRebuild, started);
         *cache = Some(read?);
-        rebuilt(world, "renderers");
+        rebuilt(world, section);
         Ok(())
+    }
+
+    /// Whether a new table can be merged from this one: every view this table holds was read
+    /// against the same resources, and every layout bump since is named in the change ledger.
+    fn can_merge(&self, world: &World) -> bool {
+        let now = RendererRevisions::read(world);
+        self.handles.is_some()
+            && self.revisions.resources_match(&now)
+            && self.revisions.unattributed == now.unattributed
+    }
+
+    /// The table for `handles`, re-reading only the renderers a change can have altered and
+    /// reusing every other held view. It equals a full read: a view depends only on what the
+    /// ledger names (see [`Self::refusal`]), and the canvas leaves are re-read whole.
+    fn merge(
+        self,
+        world: &mut World,
+        handles: &[Vec<ComponentHandle>],
+        changes: &[PresentationChange],
+    ) -> Result<Self, WorldError> {
+        let stale = self.merge_stale(world, changes);
+        let held = HeldViews {
+            indices: &self.indices,
+            views: self.views.views.into_iter().map(Some).collect(),
+            stale: &stale,
+        };
+        let builder = RendererBuilder::merge(world, handles, Some(held))?;
+        Ok(Self::from_builder(world, handles, builder, false))
+    }
+
+    /// The held renderers whose view a merge must read again: those a placement, rect or render
+    /// change may alter, those under an object a hierarchy, activity or enabled change names, and
+    /// after any change every canvas leaf.
+    fn merge_stale(
+        &self,
+        world: &World,
+        changes: &[PresentationChange],
+    ) -> FxHashSet<ComponentHandle> {
+        let mut stale = self.dependencies.dirty(changes).stale;
+        for change in changes {
+            if matches!(
+                change.kind,
+                PresentationKind::Hierarchy
+                    | PresentationKind::Activity
+                    | PresentationKind::Enabled
+            ) && let Some(handles) = self.dependencies.by_object.get(&change.object)
+            {
+                stale.extend(handles);
+            }
+        }
+        if !changes.is_empty() || self.revisions != RendererRevisions::read(world) {
+            stale.extend(&self.dependencies.canvas);
+        }
+        stale
     }
 
     fn read(
@@ -209,20 +269,29 @@ impl RetainedRenderers {
         interpolating: bool,
     ) -> Result<Self, WorldError> {
         let builder = RendererBuilder::read(world, handles)?;
+        Ok(Self::from_builder(world, handles, builder, interpolating))
+    }
+
+    fn from_builder(
+        world: &World,
+        handles: &[Vec<ComponentHandle>],
+        builder: RendererBuilder,
+        interpolating: bool,
+    ) -> Self {
         let materials = renderer_materials(&builder.listing.views).collect();
         let dependencies = if interpolating {
             RendererDependencies::default()
         } else {
             RendererDependencies::read(world, builder.indices.keys().copied())
         };
-        Ok(Self {
+        Self {
             handles: (!interpolating).then(|| handles.to_vec()),
             revisions: RendererRevisions::read(world),
             dependencies,
             indices: builder.indices,
             views: builder.listing,
             materials,
-        })
+        }
     }
 
     /// Whether the table can serve this take by re-reading entries. The captured sets must be the
@@ -312,4 +381,21 @@ impl RetainedRenderers {
         self.views.copy_into(snapshot);
         &self.materials
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static VIEW_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Resets the `read_view` counter. Tests call this before the take they count.
+#[cfg(test)]
+pub(super) fn reset_renderer_view_reads() {
+    VIEW_READS.with(|reads| reads.set(0));
+}
+
+/// The `read_view` calls since the last reset, which a merge must keep to the changed entries.
+#[cfg(test)]
+pub(super) fn renderer_view_reads() -> usize {
+    VIEW_READS.with(std::cell::Cell::get)
 }

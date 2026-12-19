@@ -578,7 +578,10 @@ impl FrameContent for Content<'_> {
     }
 
     fn texture(&self, identity: u64) -> Option<&SceneTexture> {
-        self.textures.textures.get(&identity)
+        self.textures
+            .textures
+            .get(&identity)
+            .map(|shared| &**shared)
     }
 
     fn missing_texture(&self, identity: u64) -> WhiteReason {

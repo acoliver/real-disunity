@@ -442,6 +442,7 @@ impl World {
         let script = matches!(desc, ComponentDesc::Script { .. });
         self.note_drawable_edit(None, desc.draw_input());
         self.physics_population.note_stored(&desc);
+        self.graphics.ui_parts_epoch += 1;
         self.objects
             .get_mut(object.0)
             .expect("validated object")
@@ -563,6 +564,7 @@ impl World {
     /// pending retirement mark: every other step reads the component by handle first, and the
     /// arena removes only the slot's current occupant.
     pub(crate) fn retire_component(&mut self, component: ComponentHandle) {
+        self.graphics.ui_parts_epoch += 1;
         self.lifetime.components.remove(&component);
         self.lifecycle.remove_script(component);
         self.physics.targets.remove(&component);
@@ -605,6 +607,7 @@ impl World {
         let Some(component) = self.components.get(handle.0) else {
             return;
         };
+        self.graphics.ui_parts_epoch += 1;
         let owner = component.object;
         if matches!(component.desc, ComponentDesc::Renderer { .. })
             && let Some(object) = self.objects.get_mut(owner.0)
@@ -641,6 +644,11 @@ impl World {
         self.destroy(handle, crate::DestroyWhen::EndOfFrame)?;
         self.retire_subtree(handle);
         Ok(())
+    }
+
+    /// The epoch an ancestry cache stamps its nodes with.
+    pub(crate) fn ui_parts_epoch(&self) -> u64 {
+        self.graphics.ui_parts_epoch
     }
 
     pub fn local_transform(&self, object: ObjectHandle) -> Result<LocalTransform, WorldError> {

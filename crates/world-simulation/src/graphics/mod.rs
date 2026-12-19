@@ -274,6 +274,9 @@ pub(crate) struct GraphicsState {
     /// Counts the layout revision bumps that carry no change-ledger entry, so a retained
     /// reader cannot tell which object they concern.
     unattributed_layout: u64,
+    /// Counts the edits that change what an ancestry node reads: a component added or removed
+    /// from an object, an object's active flag, or its parent.
+    pub(crate) ui_parts_epoch: u64,
 }
 
 impl GraphicsState {
@@ -332,6 +335,7 @@ impl GraphicsState {
             render_sets: render_sets::RenderSets::new(),
             drawable_epoch: 0,
             unattributed_layout: 0,
+            ui_parts_epoch: 0,
         }
     }
 }

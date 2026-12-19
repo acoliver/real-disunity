@@ -32,6 +32,9 @@ mod order;
 
 #[derive(Clone, Copy)]
 struct Node {
+    /// The `ui_parts_epoch` this node was read at. A cached node older than the world's epoch
+    /// is read again, so an edit that changes what the node reads is never answered from cache.
+    parts_epoch: u64,
     rect: Option<RectTransform>,
     root: Option<(ObjectHandle, CanvasMode)>,
     sorting: (i32, i32),
@@ -50,9 +53,10 @@ pub(crate) struct WorldGraphics {
 
 impl WorldGraphics {
     fn node(&mut self, world: &World, object: ObjectHandle) -> Result<Node, WorldError> {
-        let mut parent = uncached_chain(world, &self.nodes, &mut self.chain, object)?;
+        let epoch = world.ui_parts_epoch();
+        let mut parent = uncached_chain(world, &self.nodes, &mut self.chain, object, epoch)?;
         for &at in self.chain.iter().rev() {
-            let node = read_node(world, at, parent)?;
+            let node = read_node(world, at, parent, epoch)?;
             self.nodes.insert(at, node);
             parent = Some(node);
         }
@@ -60,7 +64,8 @@ impl WorldGraphics {
     }
 
     fn placement(&mut self, world: &World, object: ObjectHandle) -> Result<Mat4, WorldError> {
-        let mut parent = uncached_chain(world, &self.placements, &mut self.chain, object)?;
+        let epoch = world.ui_parts_epoch();
+        let mut parent = uncached_chain(world, &self.placements, &mut self.chain, object, epoch)?;
         for &at in self.chain.iter().rev() {
             let placed = world
                 .ui_placement(at, self.nodes[&at].rect.as_ref(), parent)?
@@ -214,6 +219,7 @@ fn read_node(
     world: &World,
     object: ObjectHandle,
     parent: Option<Node>,
+    parts_epoch: u64,
 ) -> Result<Node, WorldError> {
     let parts = world.ui_parts_at(object)?;
     let rect = parts.rect;
@@ -223,6 +229,7 @@ fn read_node(
     let parent_alpha = parent.map_or(1., |p| p.alpha);
     let own_sorting = canvas.filter(|c| outer.is_none() || (c.enabled && c.override_sorting));
     Ok(Node {
+        parts_epoch,
         rect,
         root: outer.or_else(|| canvas.map(|c| (object, c.mode))),
         sorting: own_sorting.map_or_else(|| parent.map_or((0, 0), |p| p.sorting), sorting),
@@ -248,22 +255,42 @@ fn sorting(canvas: Canvas) -> (i32, i32) {
 }
 
 /// Collect the missing tail and return the first cached ancestor, if any.
-fn uncached_chain<T: Copy>(
+fn uncached_chain<T: Cached + Copy>(
     world: &World,
     cached: &FxHashMap<ObjectHandle, T>,
     chain: &mut Vec<ObjectHandle>,
     object: ObjectHandle,
+    parts_epoch: u64,
 ) -> Result<Option<T>, WorldError> {
     chain.clear();
     let mut current = Some(object);
     while let Some(at) = current {
-        if let Some(value) = cached.get(&at) {
+        if let Some(value) = cached.get(&at)
+            && value.cached_at() >= parts_epoch
+        {
             return Ok(Some(*value));
         }
         chain.push(at);
         current = world.parent(at)?;
     }
     Ok(None)
+}
+
+/// A cached entry the ancestry walk can reuse, which answers the epoch it was read at.
+trait Cached {
+    fn cached_at(&self) -> u64;
+}
+
+impl Cached for Node {
+    fn cached_at(&self) -> u64 {
+        self.parts_epoch
+    }
+}
+
+impl Cached for UiPlacement {
+    fn cached_at(&self) -> u64 {
+        self.parts_epoch
+    }
 }
 
 fn local_clip(relative: Mat4, [x, y, width, height]: [f32; 4]) -> Option<[f32; 4]> {

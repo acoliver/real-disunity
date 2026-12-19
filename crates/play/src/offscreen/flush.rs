@@ -29,12 +29,10 @@ use worldrunner_render_program::error::ProgramError;
 use worldrunner_render_program::offscreen::ExportWriter;
 use worldrunner_render_program::runtime::{ProgramArena, ProgramRuntime, TextureHandle};
 use worldrunner_render_program::unity::offscreen::{
-    BuildKind, CameraDraws, ListDraws, OffscreenError, OffscreenOperations, OffscreenState, Refusal,
+    CameraDraws, ListDraws, OffscreenError, OffscreenOperations, OffscreenState, Refusal,
 };
 use worldrunner_world_simulation::graphics::ComputeBufferId;
 
-#[cfg(test)]
-use super::adapter::build;
 use super::adapter::{AdaptInputs, BuiltOperations, Gpu, OffscreenAdapter, Settling};
 use super::assets::Assets;
 use super::compute::{ComputeAdapter, DispatchTrace, Prepared};

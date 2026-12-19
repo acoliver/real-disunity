@@ -67,14 +67,14 @@ fn image_identity_is_resolved_and_sampled_in_the_overlay_stage() {
     assert!(UiOverlay::new(ui.clone()).is_err());
     let textures = BTreeMap::from([(
         77,
-        SceneTexture::Texels {
+        std::sync::Arc::new(SceneTexture::Texels {
             format: TexelFormat::Rgba8Unorm,
             color_space: TextureColorSpace::Linear,
             width: 1,
             height: 1,
             mips: 1,
             bytes: vec![0, 0, 255, 255].into_boxed_slice(),
-        },
+        }),
     )]);
     ui.graphics[0].graphic.quads[0].color = [1.; 4];
     let overlay = UiOverlay::with_textures(ui, &textures).unwrap();

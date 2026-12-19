@@ -4,7 +4,69 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 thread_local! {
-    static ACTIVE: std::cell::RefCell<Option<Vec<IndexedCommand>>> = const { std::cell::RefCell::new(None) };
+    static ACTIVE: std::cell::RefCell<Option<Recording>> = const { std::cell::RefCell::new(None) };
+    static REPEATS_KEPT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// What a scope has seen of one overlay pass: its draws and the state it set.
+#[derive(Debug, Default)]
+pub struct Recording {
+    pub commands: Vec<IndexedCommand>,
+    pub sets: SetCounts,
+}
+
+/// How many times the pass was told to set each kind of state, by bind group index and vertex
+/// buffer slot.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SetCounts {
+    pub scissor: u32,
+    pub pipeline: u32,
+    pub bind_groups: [u32; 4],
+    pub vertex_buffers: [u32; 4],
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum SetKind {
+    Scissor,
+    Pipeline,
+    BindGroup(u32),
+    VertexBuffer(u32),
+}
+
+impl SetCounts {
+    fn count(&mut self, kind: SetKind) {
+        match kind {
+            SetKind::Scissor => self.scissor += 1,
+            SetKind::Pipeline => self.pipeline += 1,
+            SetKind::BindGroup(index) => self.bind_groups[index as usize] += 1,
+            SetKind::VertexBuffer(slot) => self.vertex_buffers[slot as usize] += 1,
+        }
+    }
+}
+
+/// Records one set call the overlay pass issued.
+pub fn record_set(kind: SetKind) {
+    ACTIVE.with(|active| {
+        if let Ok(mut active) = active.try_borrow_mut()
+            && let Some(recording) = active.as_mut()
+        {
+            recording.sets.count(kind);
+        }
+    });
+}
+
+/// Runs `action` with every set call issued, including repeats of the state the pass already
+/// has, so a test can compare the frame with the one the deduplicated calls draw.
+#[cfg(test)]
+pub(crate) fn keeping_repeated_sets<T>(action: impl FnOnce() -> T) -> T {
+    REPEATS_KEPT.set(true);
+    let result = action();
+    REPEATS_KEPT.set(false);
+    result
+}
+
+pub fn repeats_are_kept() -> bool {
+    REPEATS_KEPT.get()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,7 +90,7 @@ impl Scope {
             if active.is_some() {
                 return None;
             }
-            *active = Some(Vec::new());
+            *active = Some(Recording::default());
             Some(Self {
                 _not_send: PhantomData,
             })
@@ -38,9 +100,13 @@ impl Scope {
     /// Ends the scope and returns the rows it recorded. The scope is dropped here, as before;
     /// naming the drop keeps the consumption explicit.
     pub(crate) fn finish(self) -> Option<Vec<IndexedCommand>> {
-        let commands = ACTIVE.with(|active| active.try_borrow_mut().ok()?.take());
+        self.finish_recording().map(|recording| recording.commands)
+    }
+
+    pub(crate) fn finish_recording(self) -> Option<Recording> {
+        let recording = ACTIVE.with(|active| active.try_borrow_mut().ok()?.take());
         drop(self);
-        commands
+        recording
     }
 }
 
@@ -58,9 +124,9 @@ impl Drop for Scope {
 pub fn record(command: IndexedCommand) {
     ACTIVE.with(|active| {
         if let Ok(mut active) = active.try_borrow_mut()
-            && let Some(commands) = active.as_mut()
+            && let Some(recording) = active.as_mut()
         {
-            commands.push(command);
+            recording.commands.push(command);
         }
     });
 }

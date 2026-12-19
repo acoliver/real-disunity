@@ -142,8 +142,16 @@ emitting `Presented`. Desktop capture-only work leaves the displayed snapshot al
 Snapshots share meshes, textures, materials and unchanged object tables through
 `Arc`. A published object edit copies the previous table only if a displayed
 snapshot still references it. Accepting an edit keeps the existing batch-sized
-cost. There is no GPU readback, physics world or spatial acceleration structure.
-Picking uses undeformed resident LOD-zero triangles and material/LOD-slot sidedness.
+cost. There is no GPU readback or physics world. Each presented snapshot owns a
+render-plan `PickIndex` (a bounding-volume hierarchy over the placements' world
+bounds), built by the first pick against that presentation and shared with later
+presentations that change neither the scene nor any object. Repeated picks of an
+unchanged presentation reuse it, a ray that misses every placement does no
+per-placement work and never consults `include`, and a presentation nobody picks
+against builds nothing. A presentation that carries object edits discards the index
+and the next pick rebuilds it in O(objects log objects); until then the previous
+presentation keeps its own index, so the displayed frame stays pickable while a
+replacement is pending. Picking uses undeformed resident LOD-zero triangles and material/LOD-slot sidedness.
 Texture alpha, shader wind, distance-fade dithering, billboard replacement, terrain,
 water and UI are outside this geometric query. This is suitable for object selection,
 but does not reproduce every shaded pixel. The retained object API has no separate

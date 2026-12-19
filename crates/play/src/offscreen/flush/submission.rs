@@ -124,6 +124,11 @@ impl OffscreenHost {
                 let _span = crate::update_timing::Profile::span("compute_read_resolve");
                 read.resolve(submission.clone())?
             };
+            #[cfg(test)]
+            {
+                self.game_buffers.readbacks[0] += 1;
+                self.game_buffers.readbacks[1] += bytes.len();
+            }
             bytes.truncate(original.contents.len());
             for trace in traces.iter_mut().filter(|trace| trace.outcome == "ran") {
                 for buffer in trace

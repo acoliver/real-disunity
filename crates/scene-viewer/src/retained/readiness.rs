@@ -363,9 +363,7 @@ impl RetainedHost {
         decal_ids: Vec<u64>,
     ) {
         let generation = self
-            .render
-            .readiness
-            .accepted
+            .accepted_generation
             .checked_add(1)
             .expect("retained generation overflow");
         let scene = pick_scene.clone().map(|scene| {

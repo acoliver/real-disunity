@@ -150,7 +150,8 @@ fn admission_state(host: &RetainedHost) -> AdmissionState {
         })
         .collect();
     AdmissionState {
-        accepted: readiness.accepted,
+        // Main owns the accepted generation; the renderer's copy is refreshed when a frame is staged.
+        accepted: host.progress().accepted,
         ready: readiness.ready,
         published: readiness.published,
         queue,

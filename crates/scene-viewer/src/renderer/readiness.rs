@@ -331,7 +331,7 @@ impl Streaming {
                 (self.shadows, self.profile, None)
             }
         };
-        let chosen = self.tiers.apply(context, &mut prepared);
+        let chosen = self.tiers.apply(context, &mut prepared, shadows);
         let scene = prepared.scene().clone();
         let reservation = presentation.prepare_scene(context, &prepared, budget)?;
         let before = context.submission().submitted_serial();

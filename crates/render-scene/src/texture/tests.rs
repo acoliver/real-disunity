@@ -383,7 +383,14 @@ fn assert_bc1_tier(
         );
         assert_eq!(tier.mips(), suffix);
     }
-    assert_eq!(choice, expected);
+    assert_eq!(
+        choice,
+        super::TierChoice {
+            budget_bytes: choice.budget_bytes,
+            other_bytes: choice.other_bytes,
+            ..expected
+        }
+    );
     assert_eq!(selected.tier_bytes(0), expected.kept_bytes);
 }
 
@@ -401,6 +408,7 @@ fn bc1_tier_refuses_an_unaligned_12_to_6_base() {
             authored_bytes: 104,
             kept_bytes: 104,
             fits: false,
+            ..Default::default()
         },
     );
 }
@@ -419,6 +427,7 @@ fn bc1_tier_keeps_an_aligned_16_to_8_base_that_fits() {
             authored_bytes: 160,
             kept_bytes: 32,
             fits: true,
+            ..Default::default()
         },
     );
 }
@@ -436,6 +445,7 @@ fn assert_bc1_alignment_gap(cap: u8, effective_drop: usize, kept_bytes: u64) {
             authored_bytes: 928,
             kept_bytes,
             fits: kept_bytes == 8,
+            ..Default::default()
         },
     );
 }

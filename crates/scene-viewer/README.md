@@ -510,11 +510,14 @@ smallest count that fits the budget. Each texture retains a base of at least
 directly, without resampling. If the maximum reduction still exceeds the budget,
 the maximum is used and the reported choice has `fits: false`.
 
-The choice includes incoming fixed-size scene textures and the device census at
-preparation time. Their sum uses `u128`; a total above the `u64::MAX` budget cap
+The choice includes incoming fixed-size scene textures, the device census at
+preparation time, and what the incoming scene allocates besides its textures
+before any of it exists: meshes, environment storage, terrain layer sources, the
+terrain page pool, the shadow depth map, and the storage the game's own render
+programs declare with `RenderScene::with_program_resident_bytes`. Their sum uses `u128`; a total above the `u64::MAX` budget cap
 cannot fit. During replacement, previous textures remain counted until their
 resident generation retires. This is a texture sizing policy, separate from
-presentation allocation admission. Allocations created after the choice and driver
+presentation allocation admission. Undeclared program allocations and driver
 overhead are outside its estimate. With a policy enabled, retained texture
 replacements and appends containing textures prepare a complete replacement scene,
 so the global tier and its byte totals are recalculated together. Other resource

@@ -217,8 +217,14 @@ The remaining authored bytes upload directly, without resampling. Missing policy
 or unknown adapter memory leaves the chains unchanged. If the maximum reduction
 still exceeds the budget, that maximum is used and `TierChoice::fits` is false.
 
-`TierChoice` reports dropped levels and eligible authored/kept bytes;
-`saved_bytes()` is their difference. Byte estimates use the census arithmetic,
+`TierChoice` reports dropped levels, eligible authored/kept bytes, the budget
+and the `other_resident` bytes it counted; `saved_bytes()` is the authored/kept
+difference. `PreparedScene::resident_bytes_besides_textures` gives a caller the
+bytes a scene allocates besides its material textures (meshes, skin palette,
+environment storage and preparation, terrain layer sources, the terrain page
+pool's budget and the scene's declared program storage), and
+`DirectionalShadowSettings::depth_map_bytes` the shadow depth map, so both can be
+counted before upload. Byte estimates use the census arithmetic,
 including all cube faces and block-compressed mip levels. Allocations absent from
 `other_resident` and driver overhead remain outside this estimate.
 

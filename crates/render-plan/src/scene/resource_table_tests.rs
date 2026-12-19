@@ -305,6 +305,7 @@ fn replacement_revalidates_texture_payloads_before_material_handles() {
         materials: vec![].into(),
         logical_bytes: 0,
         reducible_textures: std::sync::Arc::new([]),
+        program_resident_bytes: 0,
     };
     assert_eq!(
         invalid.with_materials(vec![SceneMaterial::new(material_parts()).unwrap()]),

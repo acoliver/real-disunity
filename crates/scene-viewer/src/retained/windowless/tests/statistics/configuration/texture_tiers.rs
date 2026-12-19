@@ -142,6 +142,8 @@ fn assert_tier_generation(
             kept_bytes: 1_364,
             dropped_levels: 2,
             fits: false,
+            budget_bytes: choice.budget_bytes,
+            other_bytes: choice.other_bytes,
         }
     );
     assert_eq!(choice.saved_bytes(), 20_480);

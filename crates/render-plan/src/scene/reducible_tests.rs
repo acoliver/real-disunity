@@ -62,6 +62,19 @@ fn nothing_is_reducible_until_declared_and_the_declaration_survives_edits() {
 }
 
 #[test]
+fn declared_program_storage_survives_edits() {
+    let scene = scene_with(vec![object(0, 0)], None).unwrap();
+    assert_eq!(scene.resources().program_resident_bytes(), 0);
+    let declared = scene.with_program_resident_bytes(1 << 30);
+    let moved = declared
+        .with_objects_and_effects(vec![object(0, 0)], Some(effects()))
+        .unwrap();
+    assert_eq!(moved.resources().program_resident_bytes(), 1 << 30);
+    let retextured = declared.resources().with_textures(vec![texture()]).unwrap();
+    assert_eq!(retextured.program_resident_bytes(), 1 << 30);
+}
+
+#[test]
 fn a_handle_outside_the_texture_table_is_refused() {
     let scene = scene_with(vec![object(0, 0)], None).unwrap();
     assert!(matches!(

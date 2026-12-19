@@ -61,11 +61,29 @@ fn generation_order_is_acceptance_order_even_when_later_preparation_finishes_fir
     assert_eq!(prepared.scene(), host.scene());
     assert_eq!(host.ready_generation(), 0);
     assert_eq!(host.preparations_in_flight(), 2);
-    host.render.readiness.publish_front();
+    // Publishing is the renderer's; main's mirror keeps step through the effect it reports.
+    host.render.publish_front();
+    host.apply_render_effects();
     assert_eq!(host.ready_generation(), 1);
-    host.render.readiness.publish_front();
+    host.render.publish_front();
+    host.apply_render_effects();
     assert_eq!(host.ready_generation(), 2);
     assert_eq!(host.preparations_in_flight(), 0);
+}
+
+#[test]
+fn main_mirror_tracks_the_renderer_queue_through_publication() {
+    let mut host = host(3);
+    host.apply(camera()).unwrap();
+    host.apply(camera()).unwrap();
+    assert_eq!(host.queued.len(), 2);
+    assert_eq!(host.queued[0].generation, 1);
+    assert_eq!(host.queued[1].generation, 2);
+    host.publish_front();
+    assert_eq!(host.queued.len(), 1);
+    assert_eq!(host.queued[0].generation, 2);
+    assert!(!host.queued[0].replacement);
+    assert_eq!(host.progress().queued, host.render.readiness.queue.len());
 }
 
 #[test]

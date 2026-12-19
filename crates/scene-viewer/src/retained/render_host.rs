@@ -96,6 +96,10 @@ pub(crate) enum MainEffect {
     },
     /// The renderer refused the settings of this generation.
     RefusedSettings(u64),
+    /// One accepted preparation published; main drops it from its queue mirror.
+    Published(u64),
+    /// The renderer dropped every queued preparation; main clears its queue mirror.
+    QueueCleared,
     /// A refused settings edit: main returns to the scene before it.
     RestoreSettings {
         scene: Box<RenderScene>,
@@ -253,6 +257,7 @@ impl RenderHost {
     /// Publishes the queue front only after its renderer update succeeded.
     pub(crate) fn publish_front(&mut self) {
         let front = self.readiness.publish_front();
+        self.push_effect(MainEffect::Published(front.generation));
         match front.update {
             QueuedUpdate::Edit(update) => self.push_effect(MainEffect::PublishEdit {
                 update,
@@ -300,6 +305,7 @@ impl RenderHost {
             self.scene_replacement_event(generation, SceneReplacementOutcome::Cancelled);
         }
         self.readiness.queue.clear();
+        self.push_effect(MainEffect::QueueCleared);
     }
 
     fn scene_replacement_event(&mut self, generation: u64, outcome: SceneReplacementOutcome) {
@@ -382,6 +388,14 @@ impl super::RetainedHost {
                     }
                 }
                 MainEffect::RefusedSettings(generation) => self.refused_settings = Some(generation),
+                MainEffect::QueueCleared => self.queued.clear(),
+                MainEffect::Published(generation) => {
+                    let front = self
+                        .queued
+                        .pop_front()
+                        .expect("published generation queued");
+                    debug_assert_eq!(front.generation, generation);
+                }
                 MainEffect::RestoreSettings {
                     scene,
                     decal_ids,
@@ -394,6 +408,8 @@ impl super::RetainedHost {
     /// Publishes the queue front and applies its effects on main.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn publish_front(&mut self) {
+        // The renderer may hold preparations main has not handed over yet.
+        self.stage_render();
         self.render.publish_front();
         self.apply_render_effects();
     }
@@ -401,6 +417,7 @@ impl super::RetainedHost {
     /// Refuses a settings head: the renderer side now, main's side at once.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn reject_settings(&mut self, error: &crate::ViewerError) -> bool {
+        self.stage_render();
         let rejected = self.render.reject_settings(error);
         self.apply_render_effects();
         rejected
@@ -408,7 +425,9 @@ impl super::RetainedHost {
 
     #[cfg(test)]
     pub(crate) fn reject_replacement(&mut self, reason: String) {
+        self.stage_render();
         self.render.reject_replacement(reason);
+        self.apply_render_effects();
     }
 
     #[cfg(test)]

@@ -262,7 +262,9 @@ fn rejected_replacement_keeps_published_scene_and_unblocks_ui() {
     ));
     host.apply(RetainedUpdate::Ui(Arc::clone(&ui))).unwrap();
     assert_pending_captures(&mut host);
-    host.reject_replacement("test admission refusal".into());
+    // The renderer refuses the replacement, and main applies the effect that drops its mirror.
+    host.render
+        .reject_replacement("test admission refusal".into());
     assert_eq!(host.scene(), &old);
     assert_eq!(host.options.frame_profile, crate::tests::CLAMP);
     assert_eq!(

@@ -36,6 +36,15 @@ impl SceneReadiness {
     }
 }
 
+/// What main knows of one accepted preparation the renderer has not yet published.
+#[derive(Clone, Copy)]
+#[allow(dead_code)]
+pub(crate) struct Queued {
+    pub generation: u64,
+    pub metadata: SceneReadiness,
+    pub replacement: bool,
+}
+
 pub(crate) struct Preparation {
     pub generation: u64,
     /// The scene immediately before a settings edit, moved here until it publishes.
@@ -208,7 +217,7 @@ impl RetainedHost {
             published: readiness.published,
             page_wait: readiness.page_wait,
             geometry_wait: readiness.geometry_wait,
-            queued: readiness.queue.len(),
+            queued: self.queued.len(),
         }
     }
 
@@ -218,6 +227,14 @@ impl RetainedHost {
 
     pub fn accepted_generation(&self) -> u64 {
         self.progress().accepted
+    }
+
+    /// The generation of the queued whole-scene replacement, from main's own mirror.
+    pub(crate) fn pending_replacement(&self) -> Option<u64> {
+        self.queued
+            .iter()
+            .find(|queued| queued.replacement)
+            .map(|queued| queued.generation)
     }
 
     /// Counts accepted updates still awaiting preparation or resource readiness.
@@ -270,7 +287,7 @@ impl RetainedHost {
     ) -> Result<(), ViewerError> {
         self.require_initial_scene()?;
         let waits = dependencies.pages || dependencies.geometry;
-        if let Some(generation) = self.render.readiness.pending_replacement()
+        if let Some(generation) = self.pending_replacement()
             && (waits || !matches!(update, RetainedUpdate::Ui(_)))
         {
             return Err(ViewerError::PendingScene { generation });
@@ -383,6 +400,7 @@ impl RetainedHost {
             });
             receive
         });
+        let replacement = matches!(update, QueuedUpdate::ReplaceScene(_));
         self.render.readiness.queue.push_back(Preparation {
             before_settings: None,
             generation,
@@ -394,6 +412,11 @@ impl RetainedHost {
             ids,
             decal_ids,
             edit: None,
+        });
+        self.queued.push_back(Queued {
+            generation,
+            metadata,
+            replacement,
         });
         self.accepted_generation = generation;
     }

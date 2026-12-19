@@ -568,14 +568,14 @@ impl Session<'_> {
     #[cfg(all(test, feature = "test-support", target_os = "linux"))]
     fn redraw_remote_paired(&mut self, clock: crate::RenderClock) -> Result<bool, ViewerError> {
         enum Paired {
-            Guarded(ExpectedPending, OriginalGuard),
+            Guarded(Box<(ExpectedPending, OriginalGuard)>),
             Refuse,
         }
         let original = self.paired_original.take();
         let paired = match (self.paired_delivery.dispatch_state(), original) {
             (HostDispatch::Guarded(expected), Some(original)) => {
                 original.check_deadline()?;
-                Paired::Guarded(expected.expectation().clone(), original)
+                Paired::Guarded(Box::new((expected.expectation().clone(), original)))
             }
             (HostDispatch::Guarded(_), None) => {
                 return Err(ViewerError::Driver(
@@ -594,7 +594,8 @@ impl Session<'_> {
             .call_with_host(&mut host.render, parked, packet, move |renderer, render| {
                 renderer.set_clock(clock);
                 let (drawn, original) = match paired {
-                    Paired::Guarded(expected, original) => {
+                    Paired::Guarded(guard) => {
+                        let (expected, original) = *guard;
                         let guarded = (&expected, &original);
                         let drawn =
                             renderer.render_frame_paired(render, HostDispatch::Guarded(&guarded));
@@ -662,7 +663,7 @@ impl Session<'_> {
             .host
             .remote
             .as_ref()
-            .is_some_and(|remote| remote.busy());
+            .is_some_and(crate::render_thread::remote::Remote::busy);
         self.notifications()?;
         Ok(collected || busy)
     }

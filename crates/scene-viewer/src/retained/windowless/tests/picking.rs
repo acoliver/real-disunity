@@ -53,7 +53,7 @@ fn picking_tracks_presented_objects_and_not_accepted_or_renderer_published_edits
     assert_eq!(run.host().accepted_generation(), 1);
     assert_eq!(run.host().pick(center, |_| true).unwrap().generation, 0);
     // Publishing to renderer residency alone must not replace the displayed snapshot.
-    run.with_renderer_and_host(|renderer, host| renderer.publish_retained(host))
+    run.with_renderer_and_host(crate::renderer::Renderer::publish_retained)
         .unwrap();
     assert_eq!(run.host().ready_generation(), 1);
     assert_eq!(run.host().pick(center, |_| true).unwrap().generation, 0);

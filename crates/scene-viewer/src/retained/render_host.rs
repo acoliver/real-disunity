@@ -66,34 +66,37 @@ pub(crate) struct StagedInputs {
     pub(crate) has_scene: bool,
 }
 
+/// A value main set since the last staged frame, which replaces the renderer's, `None` included.
+pub(crate) struct Replace<T>(pub(crate) T);
+
 /// Inputs main changed since the last staged frame. `Some` replaces the renderer's value when
 /// the frame is staged; `None` leaves it as it was.
 #[derive(Default)]
 pub(crate) struct ChangedInputs {
-    pub(crate) game_screen: Option<Option<crate::GameScreen>>,
-    pub(crate) world_procedural: Option<Option<Arc<WorldProceduralFrame>>>,
-    pub(crate) ui_layers: Option<Option<wgpu::Texture>>,
+    pub(crate) game_screen: Option<Replace<Option<crate::GameScreen>>>,
+    pub(crate) world_procedural: Option<Replace<Option<Arc<WorldProceduralFrame>>>>,
+    pub(crate) ui_layers: Option<Replace<Option<wgpu::Texture>>>,
     pub(crate) ui_targets: Option<Vec<worldrunner_render_scene::simulation::UiTarget>>,
-    pub(crate) first_drawable: Option<Option<u64>>,
+    pub(crate) first_drawable: Option<u64>,
     pub(crate) light_diagnostics: Option<u32>,
 }
 
 impl ChangedInputs {
     fn apply(self, render: &mut RenderHost) {
-        if let Some(screen) = self.game_screen {
+        if let Some(Replace(screen)) = self.game_screen {
             render.game_screen = screen;
         }
-        if let Some(frame) = self.world_procedural {
+        if let Some(Replace(frame)) = self.world_procedural {
             render.world_procedural = frame;
         }
-        if let Some(layers) = self.ui_layers {
+        if let Some(Replace(layers)) = self.ui_layers {
             render.ui_layers = layers;
         }
         if let Some(targets) = self.ui_targets {
             render.ui_targets = targets;
         }
         if let Some(generation) = self.first_drawable {
-            render.first_drawable_generation = generation;
+            render.first_drawable_generation = Some(generation);
         }
         if let Some(frames) = self.light_diagnostics {
             render.light_diagnostics.request(frames);

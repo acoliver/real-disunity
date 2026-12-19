@@ -86,7 +86,7 @@ mod tests {
             assert_eq!(host.scene(), &scene);
             assert_eq!(host.accepted_generation(), 0);
             assert_eq!(host.preparations_in_flight(), 0);
-            assert!(host.progress().queued == 0);
+            assert_eq!(host.progress().queued, 0);
         }
         host.apply(RetainedUpdate::Decal(DecalUpdate::Add {
             id: 7,

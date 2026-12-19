@@ -178,6 +178,7 @@ impl Execution {
     }
 }
 /// What a frame draws its output into, and whether submit presents it.
+#[derive(Clone, Copy)]
 pub(super) struct FrameTarget<'a> {
     pub(super) view: &'a wgpu::TextureView,
     pub(super) presents: bool,

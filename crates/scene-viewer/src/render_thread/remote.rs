@@ -41,8 +41,8 @@ pub(crate) struct Collected {
 
 /// What came back from the thread, in the order it was sent.
 pub(crate) enum Finished {
-    Frame(FrameDone),
-    Collected(Collected),
+    Frame(Box<FrameDone>),
+    Collected(Box<Collected>),
 }
 
 pub(crate) struct Remote {
@@ -280,10 +280,9 @@ impl Remote {
 
 fn finished(done: Done) -> Finished {
     match done.downcast::<FrameDone>() {
-        Ok(frame) => Finished::Frame(*frame),
+        Ok(frame) => Finished::Frame(frame),
         Err(done) => Finished::Collected(
-            *done
-                .downcast::<Collected>()
+            done.downcast::<Collected>()
                 .expect("unawaited results are frames or collections"),
         ),
     }

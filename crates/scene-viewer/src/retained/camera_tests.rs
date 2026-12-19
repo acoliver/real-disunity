@@ -21,7 +21,7 @@ fn invalid_lens_and_backpressure_leave_shadow_camera_transaction_unaccepted() {
     assert_eq!(host.accepted_generation(), 0);
     assert_eq!(host.render.readiness.shadow_policy, None);
     assert_eq!(host.options().pose, pose);
-    assert!(host.progress().queued == 0);
+    assert_eq!(host.progress().queued, 0);
 
     let valid = RetainedUpdate::camera_with_shadow_policy(
         pose,
@@ -112,7 +112,7 @@ fn plain_scene_rejects_shadow_enable_without_accepting_camera_transaction() {
     assert_eq!(host.accepted_generation(), 0);
     assert_eq!(host.render.readiness.published, 0);
     assert_eq!(host.options().pose, accepted_pose);
-    assert!(host.progress().queued == 0);
+    assert_eq!(host.progress().queued, 0);
     assert_eq!(host.view().unwrap().unwrap().view_matrix(), before);
     assert_eq!(
         host.render.readiness.camera_history.reset_reason(),
@@ -217,7 +217,7 @@ fn no_camera_update_keeps_published_shadow_policy_and_camera_generation() {
     assert_eq!(host.view().unwrap().unwrap().view_matrix(), before);
     assert_eq!(host.render.readiness.shadow_policy, Some(policy));
     assert_eq!(host.render.readiness.published, generation);
-    assert!(host.progress().queued == 0);
+    assert_eq!(host.progress().queued, 0);
 }
 
 fn shadow_camera_host() -> RetainedHost {
@@ -276,7 +276,7 @@ fn queued_shadow_requests_preserve_omission_and_cut_until_submission() {
             TemporalHistoryReset::CameraCut
         );
     }
-    assert!(host.progress().queued == 0);
+    assert_eq!(host.progress().queued, 0);
     host.render.readiness.camera_history.submitted();
     assert_eq!(
         host.render.readiness.camera_history.reset_reason(),

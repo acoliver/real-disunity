@@ -573,6 +573,18 @@ fn prepare_stream_frame(
         .unwrap()
 }
 
+/// Waits until every submission on `context` has run on the GPU.
+fn settle(context: &GpuContext) {
+    context.submission().wait_submitted().unwrap();
+    context
+        .device()
+        .poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: None,
+        })
+        .unwrap();
+}
+
 #[test]
 fn stream_plane_backpressure_defers_depth_change_until_the_slot_is_released() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
@@ -595,16 +607,6 @@ fn stream_plane_backpressure_defers_depth_change_until_the_slot_is_released() {
         crate::presentation::fixtures::presentation(&context, crate::presentation::COLOR, size);
     let mut streaming = Streaming::new(None, crate::tests::CLAMP);
 
-    let settle = |context: &GpuContext| {
-        context.submission().wait_submitted().unwrap();
-        context
-            .device()
-            .poll(wgpu::PollType::Wait {
-                submission_index: None,
-                timeout: None,
-            })
-            .unwrap();
-    };
     // Preparation runs off-thread, so one `publish` call need not install the update; drain to
     // the accepted generation so each snapshot below holds the revision it names.
     let drain = |host: &mut RetainedHost,

@@ -463,8 +463,9 @@ impl RetainedHost {
     /// Publish a fresh list after each simulation update; an empty list clears previous draws.
     /// The latest list survives a skipped presentation and is cleared on scene replacement.
     pub fn set_world_procedural_frame(&mut self, frame: WorldProceduralFrame) {
-        self.changed_inputs.world_procedural =
-            Some((!frame.draws().is_empty()).then(|| std::sync::Arc::new(frame)));
+        self.changed_inputs.world_procedural = Some(render_host::Replace(
+            (!frame.draws().is_empty()).then(|| std::sync::Arc::new(frame)),
+        ));
     }
 
     /// Effective startup options, including any selected-adapter frame decision.
@@ -520,7 +521,7 @@ impl RetainedHost {
             return Err(FirstPresentedDrawableRequestError::Superseded { generation, by });
         }
         self.first_drawable_request = Some(generation);
-        self.changed_inputs.first_drawable = Some(Some(generation));
+        self.changed_inputs.first_drawable = Some(generation);
         Ok(())
     }
 
@@ -896,7 +897,7 @@ impl RetainedHost {
     /// frame attachments the stock scene writes, such as depth and normals, is refused with
     /// [`crate::ViewerError::UnsupportedScene`] while the screen can replace that scene.
     pub fn show_game_screen(&mut self, screen: Option<crate::GameScreen>) {
-        self.changed_inputs.game_screen = Some(screen);
+        self.changed_inputs.game_screen = Some(render_host::Replace(screen));
     }
 
     /// Offers the texture that holds the runs of UI draws the player drew with a game's shader,
@@ -917,7 +918,7 @@ impl RetainedHost {
                 "UI layers that are not a single-sample sampled Rgba8UnormSrgb texture",
             )?;
         }
-        self.changed_inputs.ui_layers = Some(layers);
+        self.changed_inputs.ui_layers = Some(render_host::Replace(layers));
         Ok(())
     }
 

@@ -15,8 +15,8 @@ use worldrunner_world_simulation::World;
 use worldrunner_world_simulation::graphics::{DrawTopology, OffscreenWork, TargetRef};
 use worldrunner_world_simulation::presentation::{Camera, Light, LightKind, LightSettings};
 
-use super::super::frame::{Adapted, Settings, adapt};
-use super::lists::{draw, drawing, lists, placed, run, scene, shaders};
+use super::super::frame::{Adapted, FrameStorage, Settings, adapt, adapt_retained};
+use super::lists::{draw, drawing, lists, placed, run, scene, shaders, with_modes};
 use super::support::{
     available, camera, material, object, render_texture, renderer, renderer_with, shader,
 };
@@ -249,6 +249,57 @@ fn list_frame(mask: u32, lights: &[(LightKind, u32)]) -> Adapted {
     scene(&mut world, Mat4::IDENTITY, mask);
     draw(&mut world, drawing(&["UniversalForward"]));
     run(&mut world, |_| {})
+}
+
+/// `world` adapted with the main-light memo, then without it.
+fn adapted_both_ways(world: &mut World) -> [Adapted; 2] {
+    let snapshot = snapshot(world);
+    let available = with_modes(&snapshot);
+    [FrameStorage::default(), FrameStorage::unmemoized_lights()].map(|mut storage| {
+        adapt_retained(
+            (&snapshot).into(),
+            (&available).into(),
+            &Settings::default(),
+            (false, None),
+            &mut storage,
+            None,
+        )
+    })
+}
+
+#[test]
+fn list_items_and_renderers_equal_those_mapped_without_the_memo() {
+    let lights: [&[(LightKind, u32)]; 4] = [
+        &[
+            (LightKind::Directional, SHARES_NO_LAYER),
+            (LightKind::Directional, BROAD_MASK),
+        ],
+        &[
+            (LightKind::Directional, 1 << 3),
+            (LightKind::Directional, BROAD_MASK),
+        ],
+        &[(LightKind::Point, u32::MAX)],
+        &[],
+    ];
+    for lights in lights {
+        for mask in [CAMERA_MASK, 0b1001, 1 << 0, 0] {
+            let mut world = world();
+            let [lit, ..] = shaders(&mut world);
+            for (number, layer) in [(0, 0), (1, 3), (2, 0)] {
+                placed(&mut world, (number, layer, Vec3::ZERO), &[lit], None);
+            }
+            for (kind, culling_mask) in lights {
+                light(&mut world, *kind, *culling_mask);
+            }
+            scene(&mut world, Mat4::IDENTITY, mask);
+            draw(&mut world, drawing(&["UniversalForward"]));
+            let [memoized, plain] = adapted_both_ways(&mut world);
+            assert_eq!(
+                memoized.frame, plain.frame,
+                "lights {lights:?}, culling result mask {mask:#b}"
+            );
+        }
+    }
 }
 
 #[test]

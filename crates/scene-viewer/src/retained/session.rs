@@ -84,19 +84,20 @@ impl<'a> Session<'a> {
     #[cfg(all(test, feature = "test-support", target_os = "linux"))]
     pub(crate) fn windowless_startup_untouched(&self) -> bool {
         let host = &self.host;
+        let progress = host.progress();
         self.frame == 0
             && !self.pending
             && self.failure.is_none()
             && !self.closed
             && !host.exit
             && host.render.statistics.is_none()
-            && host.render.readiness.accepted == 0
-            && host.render.readiness.ready == 0
-            && host.render.readiness.published == 0
-            && host.render.readiness.queue.is_empty()
+            && progress.accepted == 0
+            && progress.ready == 0
+            && progress.published == 0
+            && progress.queued == 0
             && host.render.readiness.world_view.is_none()
-            && !host.render.readiness.page_wait
-            && !host.render.readiness.geometry_wait
+            && !progress.page_wait
+            && !progress.geometry_wait
             && host.render.captures.startup_untouched()
             && host.scene.is_some()
             && host.initial_content.is_none()
@@ -502,7 +503,7 @@ impl Content for Session<'_> {
             self.frame = renderer.submitted_frame();
             self.host.render.statistics = Some(super::RetainedFrameStatistics {
                 frame: self.frame,
-                generation: self.host.render.readiness.published,
+                generation: self.host.progress().published,
                 scene: renderer.take_statistics(),
                 temporal_history_reset: renderer.temporal_history_reset(),
                 presentation_budget_bytes: renderer.presentation_budget_bytes(),

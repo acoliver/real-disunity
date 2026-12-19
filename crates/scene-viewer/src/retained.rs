@@ -443,16 +443,16 @@ impl RetainedHost {
         if self.render.first_drawable_generation.is_some() {
             return Err(FirstPresentedDrawableRequestError::AlreadyPending);
         }
-        if generation > self.render.readiness.accepted {
+        if generation > self.progress().accepted {
             return Err(FirstPresentedDrawableRequestError::UnknownGeneration { generation });
         }
-        if generation < self.render.readiness.published {
+        if generation < self.progress().published {
             return Err(FirstPresentedDrawableRequestError::StaleGeneration {
                 generation,
-                published: self.render.readiness.published,
+                published: self.progress().published,
             });
         }
-        if generation == self.render.readiness.published {
+        if generation == self.progress().published {
             return Err(FirstPresentedDrawableRequestError::AlreadyPresented { generation });
         }
         if !self
@@ -467,7 +467,7 @@ impl RetainedHost {
                 .readiness
                 .queue
                 .back()
-                .map_or(self.render.readiness.accepted, |entry| entry.generation);
+                .map_or(self.progress().accepted, |entry| entry.generation);
             return Err(FirstPresentedDrawableRequestError::Superseded { generation, by });
         }
         self.render.first_drawable_generation = Some(generation);

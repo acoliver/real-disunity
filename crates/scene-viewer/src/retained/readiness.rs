@@ -72,6 +72,17 @@ pub(super) struct Dependencies {
     pub(super) geometry: bool,
 }
 
+/// What main may know of the renderer's readiness progress.
+#[derive(Clone, Copy)]
+pub(crate) struct Progress {
+    pub accepted: u64,
+    pub ready: u64,
+    pub published: u64,
+    pub page_wait: bool,
+    pub geometry_wait: bool,
+    pub queued: usize,
+}
+
 pub(crate) struct Readiness {
     pub queue: VecDeque<Preparation>,
     pub limit: usize,
@@ -190,18 +201,31 @@ impl RetainedHost {
         Ok(host)
     }
 
+    /// What main may know of the renderer's readiness progress.
+    pub(crate) fn progress(&self) -> Progress {
+        let readiness = &self.render.readiness;
+        Progress {
+            accepted: readiness.accepted,
+            ready: readiness.ready,
+            published: readiness.published,
+            page_wait: readiness.page_wait,
+            geometry_wait: readiness.geometry_wait,
+            queued: readiness.queue.len(),
+        }
+    }
+
     pub(crate) fn ready_generation(&self) -> u64 {
-        self.render.readiness.ready
+        self.progress().ready
     }
 
     pub fn accepted_generation(&self) -> u64 {
-        self.render.readiness.accepted
+        self.progress().accepted
     }
 
     /// Counts accepted updates still awaiting preparation or resource readiness.
     pub fn preparations_in_flight(&self) -> usize {
-        self.render.readiness.queue.len()
-            + usize::from(self.render.readiness.page_wait || self.render.readiness.geometry_wait)
+        let progress = self.progress();
+        progress.queued + usize::from(progress.page_wait || progress.geometry_wait)
     }
 
     /// Accepts an edit whose generation becomes ready only when the current view's

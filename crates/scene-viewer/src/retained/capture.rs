@@ -662,7 +662,7 @@ impl RetainedHost {
         if require_pages && self.scene.is_some() && !pages_enabled {
             return Err(CaptureRequestError::PagingDisabled { generation });
         }
-        if (generation == self.ready_generation() && !self.render.readiness.queue.is_empty())
+        if (generation == self.ready_generation() && self.progress().queued != 0)
             || self.render.captures.outstanding.len() == self.render.captures.limit
         {
             return Err(CaptureRequestError::BackPressure {

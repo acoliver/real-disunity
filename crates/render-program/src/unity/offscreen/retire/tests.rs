@@ -16,7 +16,9 @@ struct Probe {
 impl Drop for Probe {
     fn drop(&mut self) {
         if let Some((entered, release)) = self.gate.take() {
-            entered.send(()).expect("the test waits for the freeing thread");
+            entered
+                .send(())
+                .expect("the test waits for the freeing thread");
             // A bounded wait, so a retirement that frees on the caller fails instead of hanging.
             let _released = release.recv_timeout(std::time::Duration::from_secs(5));
         }
@@ -59,7 +61,9 @@ fn a_full_queue_frees_on_the_caller_without_waiting() {
         gate: Some((entered_sender, release_receiver)),
     });
     // The freeing thread is now inside the first probe's drop, so the queue holds what follows.
-    entered.recv().expect("the freeing thread starts on the first value");
+    entered
+        .recv()
+        .expect("the freeing thread starts on the first value");
     for _ in 0..=WAITING {
         retirement.retire(probe(&freed_on));
     }

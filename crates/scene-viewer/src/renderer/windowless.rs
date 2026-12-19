@@ -52,11 +52,28 @@ impl Renderer {
         shared: Option<super::Shared>,
         format: wgpu::TextureFormat,
     ) -> Result<Self, ViewerError> {
-        let (instance, context) = windowless_context(host, shared).await?;
-        let scene = host.initial_scene();
-        let options = &host.options;
+        let start = WindowlessStart::of(host, shared, format).await?;
+        let renderer = Self::build_windowless(start)?;
+        host.initial_scene = None;
+        Ok(renderer)
+    }
+
+    /// Builds the renderer from what main resolved. Everything here may run on the render thread.
+    pub(crate) fn build_windowless(start: WindowlessStart) -> Result<Self, ViewerError> {
+        let WindowlessStart {
+            instance,
+            context,
+            scene,
+            options,
+            shadow_policy,
+            capture_pool,
+            #[cfg(test)]
+            memory_override,
+            format,
+        } = start;
+        let scene = &scene;
+        let options = &options;
         super::shared::validate_scene_device(&context, scene, options.shadows)?;
-        let shadow_policy = host.render.readiness.shadow_policy;
         let errors = device_errors(context.device(), context.submission());
         let extents = Extents::new(
             options.size,
@@ -72,7 +89,7 @@ impl Renderer {
             &crate::presentation::PresentationPolicy {
                 receiver_gradients: crate::presentation::receiver_reservation(options.shadows),
                 budget: options.presentation_budget,
-                capture_pool: crate::CapturePoolPolicy::Fixed(host.capture_pool_bytes()),
+                capture_pool: crate::CapturePoolPolicy::Fixed(capture_pool),
                 recipes: true,
                 game: options.game.clone(),
             },
@@ -85,7 +102,7 @@ impl Renderer {
         streaming.tiers.policy = options.texture_tiers;
         #[cfg(test)]
         {
-            streaming.tiers.memory_override = host.texture_tier_memory_override;
+            streaming.tiers.memory_override = memory_override;
         }
         let resident = super::environment::new_resident(
             &context,
@@ -115,7 +132,6 @@ impl Renderer {
         })?;
         #[cfg(not(all(test, target_os = "linux")))]
         drop(instance);
-        host.initial_scene = None;
         Ok(renderer)
     }
     pub(crate) fn set_clock(&mut self, clock: crate::RenderClock) {
@@ -164,3 +180,45 @@ fn adopt(
     super::startup::resolve(host, adapter, size, None, None)?;
     Ok((instance, context))
 }
+
+/// What main resolves before a windowless renderer is built: the device, the startup scene and
+/// the options the adapter decided. It is `Send`, so the build can run on the render thread.
+pub(crate) struct WindowlessStart {
+    instance: wgpu::Instance,
+    context: super::GpuContext,
+    scene: worldrunner_render_plan::RenderScene,
+    options: crate::ViewerOptions,
+    shadow_policy: Option<crate::CameraShadowPolicy>,
+    capture_pool: u64,
+    #[cfg(test)]
+    memory_override: Option<u64>,
+    format: wgpu::TextureFormat,
+}
+
+impl WindowlessStart {
+    /// Makes or adopts the device and resolves the host's options against its adapter. The host
+    /// keeps its startup scene until the renderer is built, so a failed build leaves it in place.
+    pub(crate) async fn of(
+        host: &mut crate::RetainedHost,
+        shared: Option<super::Shared>,
+        format: wgpu::TextureFormat,
+    ) -> Result<Self, ViewerError> {
+        let (instance, context) = windowless_context(host, shared).await?;
+        Ok(Self {
+            instance,
+            context,
+            scene: host.initial_scene().clone(),
+            options: host.options.clone(),
+            shadow_policy: host.render.readiness.shadow_policy,
+            capture_pool: host.capture_pool_bytes(),
+            #[cfg(test)]
+            memory_override: host.texture_tier_memory_override,
+            format,
+        })
+    }
+}
+
+const _: () = {
+    const fn send<T: Send>() {}
+    send::<WindowlessStart>();
+};

@@ -59,6 +59,7 @@ mod reclaim;
 mod record_time_gpu;
 mod record_time_lists;
 mod refusal;
+mod resident_lookups;
 mod reuse;
 mod row_order;
 mod screen;

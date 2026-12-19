@@ -9,6 +9,7 @@
 //! # Ok::<(), worldrunner_world_simulation::WorldError>(())
 //! ```
 
+pub mod animation;
 mod assets;
 pub mod audio;
 mod camera_layers;
@@ -130,6 +131,8 @@ pub enum ComponentError {
     InvalidMeshRenderer,
     #[error("component kind cannot be changed")]
     KindMismatch,
+    #[error("invalid animation: {0}")]
+    InvalidAnimation(&'static str),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

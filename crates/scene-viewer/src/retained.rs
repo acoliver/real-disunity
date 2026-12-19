@@ -390,6 +390,8 @@ pub struct RetainedHost {
     /// The latest generation main accepted. The renderer reads only the copy
     /// `stage_render` writes into `render.readiness` per frame.
     pub(crate) accepted_generation: u64,
+    /// The generation whose settings the renderer refused, delivered through the effect outbox.
+    pub(crate) refused_settings: Option<u64>,
     /// Bounds accepted updates on main; a full queue returns `ViewerError::BackPressure`.
     pub(crate) preparation_limit: usize,
     pub(crate) scene: Option<RenderScene>,

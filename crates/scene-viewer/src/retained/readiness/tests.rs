@@ -156,7 +156,7 @@ fn budget_refusal_drops_the_settings_suffix_and_allows_a_fresh_publication() {
                 budget: 268_615_936
             })
         ));
-        assert_eq!(host.render.readiness.refused_settings, Some(2));
+        assert_eq!(host.refused_settings, Some(2));
         assert_eq!(host.preparations_in_flight(), 0);
         assert_eq!(host.ready_generation(), 1);
         assert_eq!(host.scene(), &scene);

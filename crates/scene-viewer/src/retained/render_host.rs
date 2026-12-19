@@ -94,6 +94,8 @@ pub(crate) enum MainEffect {
         view: SceneViewResolved,
         published: u64,
     },
+    /// The renderer refused the settings of this generation.
+    RefusedSettings(u64),
     /// A refused settings edit: main returns to the scene before it.
     RestoreSettings {
         scene: Box<RenderScene>,
@@ -342,7 +344,7 @@ impl RenderHost {
                 ),
             );
         }
-        self.readiness.refused_settings = Some(first);
+        self.push_effect(MainEffect::RefusedSettings(first));
         true
     }
 }
@@ -379,6 +381,7 @@ impl super::RetainedHost {
                         self.picking.present(&view, published);
                     }
                 }
+                MainEffect::RefusedSettings(generation) => self.refused_settings = Some(generation),
                 MainEffect::RestoreSettings {
                     scene,
                     decal_ids,

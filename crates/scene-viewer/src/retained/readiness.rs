@@ -89,7 +89,6 @@ pub(crate) struct Readiness {
     pub ready: u64,
     pub published: u64,
     pub metadata: SceneReadiness,
-    pub(crate) refused_settings: Option<u64>,
     pub(crate) replacement_events: VecDeque<(u64, super::SceneReplacementOutcome)>,
     pub(crate) overlay: Option<Arc<worldrunner_render_scene::simulation::UiOverlay>>,
     pub page_wait: bool,
@@ -478,7 +477,7 @@ impl RetainedHost {
         else {
             unreachable!();
         };
-        let generation = self.render.readiness.refused_settings.take().unwrap();
+        let generation = self.refused_settings.take().unwrap();
         driver
             .event(
                 &mut super::RetainedEventHost { host: self },

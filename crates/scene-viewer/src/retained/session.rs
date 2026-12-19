@@ -221,7 +221,7 @@ impl<'a> Session<'a> {
     ) -> Result<Option<FrameOutput>, ViewerError> {
         use worldrunner_render_gpu::configuration::ConfigurationError;
 
-        match (self.host.render.readiness.refused_settings.take(), result) {
+        match (self.host.refused_settings.take(), result) {
             (
                 Some(generation),
                 Err(ViewerError::Configuration(ConfigurationError::Budget { required, budget })),
@@ -472,7 +472,7 @@ impl Content for Session<'_> {
             .render_clock()
             .unwrap_or(self.host.options.render_clock);
         renderer.set_clock(clock);
-        self.host.render.readiness.refused_settings = None;
+        self.host.refused_settings = None;
         #[cfg(all(test, feature = "test-support", target_os = "linux"))]
         let frame_drawn = {
             let original = self.paired_original.take();

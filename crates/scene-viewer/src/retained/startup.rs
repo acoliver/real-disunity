@@ -48,6 +48,7 @@ impl RetainedHost {
     ) -> Self {
         let mut host = Self {
             accepted_generation: initial_readiness(scene.as_ref(), &options).accepted,
+            refused_settings: None,
             clipboard: super::clipboard::HostClipboard::default(),
             accessibility: super::accessibility::Accessibility::default(),
             picking: super::picking::Picking::default(),
@@ -189,7 +190,6 @@ fn initial_readiness(scene: Option<&RenderScene>, options: &ViewerOptions) -> re
         ready: 0,
         published: 0,
         metadata: readiness::SceneReadiness::new(scene, options),
-        refused_settings: None,
         replacement_events: std::collections::VecDeque::new(),
         overlay: None,
         page_wait: false,

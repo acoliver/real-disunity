@@ -96,19 +96,9 @@ impl CpuProfile {
         ACTIVE.with_borrow(Option::is_some)
     }
 
-    /// Adds rows another thread recorded of work this thread waited for, as this thread's
-    /// current frame. Their time counts as covered, so a span open here keeps only its own.
-    pub fn absorb(rows: Vec<CpuSpan>, dropped: u64) {
-        ACTIVE.with_borrow_mut(|active| {
-            if let Some(records) = active {
-                for mut row in rows {
-                    records.covered += row.exclusive;
-                    row.frame = records.frame;
-                    records.push(row);
-                }
-                records.dropped = records.dropped.saturating_add(dropped);
-            }
-        });
+    /// The update this thread's spans are recorded for, when it records.
+    pub fn current_frame() -> Option<u64> {
+        ACTIVE.with_borrow(|active| active.as_ref().map(|records| records.frame))
     }
 
     pub(crate) fn tracking_updates() -> bool {
@@ -357,6 +347,17 @@ impl CpuProfile {
     pub fn merge(batch: SpanBatch) {
         ACTIVE.with_borrow_mut(|active| {
             if let Some(records) = active {
+                records.merge(batch);
+            }
+        });
+    }
+
+    /// As [`Self::merge`], for spans of work this thread waited for: their time counts as covered,
+    /// so a span open here keeps only its own.
+    pub fn merge_waited(batch: SpanBatch) {
+        ACTIVE.with_borrow_mut(|active| {
+            if let Some(records) = active {
+                records.covered += batch.rows.iter().map(|row| row.exclusive).sum::<Duration>();
                 records.merge(batch);
             }
         });
@@ -629,6 +630,22 @@ mod tests {
         assert!(stages(0).is_empty());
         assert_eq!(stages(1), [(1, "viewer_submit")]);
         assert_eq!(stages(2), [(3, "viewer_finish")]);
+    }
+
+    #[test]
+    fn a_span_around_waited_worker_spans_keeps_only_its_own_time() {
+        let profile = CpuProfile::begin().unwrap();
+        {
+            let _wait = CpuProfile::span("build_wait");
+            CpuProfile::merge_waited(record_on_worker(0, || sleep_span("build", 5)));
+        }
+        let (rows, _) = profile.finish();
+        let row = |stage| rows.iter().find(|row| row.stage == stage).unwrap();
+        let (wait, build) = (row("build_wait"), row("build"));
+        assert_eq!(
+            wait.exclusive,
+            wait.duration.saturating_sub(build.exclusive)
+        );
     }
 
     #[test]

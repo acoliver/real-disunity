@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 
 use worldrunner_render_program::unity::offscreen::{OffscreenError, Refusal};
-use worldrunner_scene_viewer::cpu_profile::{CpuProfile, CpuSpan};
+use worldrunner_scene_viewer::cpu_profile::{CpuProfile, SpanBatch, WorkerSpans};
 #[cfg(any(test, feature = "test-support"))]
 use worldrunner_scene_viewer::entry_observation::{self, Observation};
 
@@ -35,15 +35,15 @@ enum Built {
 /// job the caller waits for, and the caller adds it to its own.
 #[derive(Clone, Copy)]
 struct Watch {
-    profile: bool,
+    /// The update the caller records its spans for, when it is profiling.
+    profile: Option<u64>,
     #[cfg(any(test, feature = "test-support"))]
     observe: bool,
 }
 
 /// What the build thread recorded of one job.
 struct Evidence {
-    rows: Vec<CpuSpan>,
-    dropped: u64,
+    spans: Option<SpanBatch>,
     #[cfg(any(test, feature = "test-support"))]
     observation: Option<Observation>,
 }
@@ -51,7 +51,7 @@ struct Evidence {
 impl Watch {
     fn current() -> Self {
         Self {
-            profile: CpuProfile::enabled(),
+            profile: CpuProfile::current_frame(),
             #[cfg(any(test, feature = "test-support"))]
             observe: entry_observation::observing(),
         }
@@ -59,19 +59,18 @@ impl Watch {
 
     /// Runs `job` on this thread and records what the caller is recording.
     fn record(self, job: impl FnOnce() -> Built) -> (Built, Evidence) {
-        let profile = if self.profile {
-            CpuProfile::begin()
-        } else {
-            None
-        };
+        let spans = self.profile.map(|_| CpuProfile::worker());
+        let recorder = spans.as_ref().and_then(WorkerSpans::install);
+        if let Some(frame) = self.profile {
+            CpuProfile::frame(frame);
+        }
         #[cfg(any(test, feature = "test-support"))]
         let (built, observation) = self.observed(job);
         #[cfg(not(any(test, feature = "test-support")))]
         let built = job();
-        let (rows, dropped) = profile.map(CpuProfile::finish).unwrap_or_default();
+        drop(recorder);
         let evidence = Evidence {
-            rows,
-            dropped,
+            spans: spans.map(|spans| spans.take()),
             #[cfg(any(test, feature = "test-support"))]
             observation,
         };
@@ -92,7 +91,9 @@ impl Watch {
 impl Evidence {
     /// Adds what the build thread recorded to the calling thread's records.
     fn absorb(self) {
-        CpuProfile::absorb(self.rows, self.dropped);
+        if let Some(spans) = self.spans {
+            CpuProfile::merge_waited(spans);
+        }
         #[cfg(any(test, feature = "test-support"))]
         if let Some(observation) = self.observation {
             entry_observation::absorb(observation);

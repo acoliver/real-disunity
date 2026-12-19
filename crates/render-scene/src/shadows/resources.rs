@@ -81,27 +81,40 @@ pub(super) fn object_caster(
     settings: DirectionalShadowSettings,
     sampling: worldrunner_render_plan::SceneShadowSampling,
 ) -> crate::object::program::Context {
-    object_caster_from(
+    caster_context(
         pipelines,
-        &depth_source(),
+        crate::object::contexts::StoredText::built(
+            crate::object::contexts::ObjectContextInputs::Caster,
+        ),
         caster_configuration(settings, sampling),
     )
 }
 
 /// The object casters of `pipelines` over the caster text `source`, with the depth test and bias
 /// of `configuration`.
+#[cfg(test)]
 pub(super) fn object_caster_from(
     pipelines: &ScenePipelines,
     source: &str,
+    configuration: worldrunner_render_shadow::DirectionalShadowConfig,
+) -> crate::object::program::Context {
+    caster_context(
+        pipelines,
+        crate::object::contexts::StoredText::verbatim(source, false),
+        configuration,
+    )
+}
+
+fn caster_context(
+    pipelines: &ScenePipelines,
+    text: crate::object::contexts::StoredText,
     configuration: worldrunner_render_shadow::DirectionalShadowConfig,
 ) -> crate::object::program::Context {
     let objects = pipelines.object_context();
     crate::object::program::Context::new(
         crate::object::program::Description {
             device: objects.device().clone(),
-            text: crate::object::program::DescriptionText::Object(
-                crate::object::contexts::StoredText::verbatim(source, false),
-            ),
+            text: crate::object::program::DescriptionText::Object(text),
             colors: Vec::new(),
             samples: 1,
             front_face: wgpu::FrontFace::Ccw,
@@ -400,10 +413,22 @@ pub(super) fn receiver_pipelines(
             || crate::velocity::reflection_writes_velocity(context.device(), format, true));
     let sources = receiver_sources(screen_layout.is_some(), reflection, velocity);
     let reflection_layout = reflection.then(|| crate::ssr::forward::layout(context.device()));
-    let mut pipelines = ScenePipelines::with_screen_space(
+    let object = crate::object::contexts::ObjectContextInputs::Forward(
+        crate::object::contexts::ForwardInputs {
+            origin: crate::object::contexts::ForwardOrigin::Shadowed {
+                ssao: screen_layout.is_some(),
+                reflection,
+                velocity,
+            },
+            receiver: None,
+            gather: None,
+            diagnostics: false,
+        },
+    );
+    let mut pipelines = ScenePipelines::from_inputs(
         context.device(),
         target,
-        &sources.object,
+        object,
         &sources.terrain,
         Some(shadow_layout),
         reflection_layout.as_ref().or(screen_layout.as_ref()),

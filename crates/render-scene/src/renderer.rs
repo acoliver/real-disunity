@@ -97,10 +97,43 @@ fn object_description(
     std::sync::Arc<str>,
     Vec<TextureFormat>,
 ) {
-    let crate::object::contexts::TextOrigin::Verbatim(undiagnosed) = origin;
-    let stored =
-        crate::object::contexts::StoredText::verbatim(undiagnosed, options.local_light_diagnostics);
-    let targets = source_targets(undiagnosed, target.format);
+    use crate::object::contexts::{
+        ForwardInputs, ObjectContextInputs, StoredText, TextOrigin, built_or_panic,
+        object_context_source,
+    };
+    let (stored, undiagnosed): (StoredText, std::sync::Arc<str>) = match origin {
+        TextOrigin::Inputs(inputs) => {
+            match inputs {
+                ObjectContextInputs::Forward(forward) => assert_eq!(
+                    options.local_light_diagnostics, forward.diagnostics,
+                    "diagnostics option must match the recorded forward inputs"
+                ),
+                other => assert!(
+                    !options.local_light_diagnostics,
+                    "diagnostics option set on non-forward context: {other:?}"
+                ),
+            }
+            let stored = StoredText::built(*inputs);
+            let undiagnosed = match inputs {
+                ObjectContextInputs::Forward(forward) if forward.diagnostics => built_or_panic(
+                    object_context_source(ObjectContextInputs::Forward(ForwardInputs {
+                        diagnostics: false,
+                        ..*forward
+                    })),
+                )
+                .source
+                .into(),
+                _ => stored.source().into(),
+            };
+            (stored, undiagnosed)
+        }
+        #[cfg(test)]
+        TextOrigin::Verbatim(undiagnosed) => (
+            StoredText::verbatim(undiagnosed, options.local_light_diagnostics),
+            undiagnosed.clone(),
+        ),
+    };
+    let targets = source_targets(&undiagnosed, target.format);
     let colors: Vec<TextureFormat> = targets.iter().flatten().map(|t| t.format).collect();
     let description = crate::object::program::Description {
         device: device.clone(),
@@ -115,7 +148,7 @@ fn object_description(
         screen: screen.cloned(),
         entry: crate::object::program::Entry::Forward,
     };
-    (description, undiagnosed.clone(), colors)
+    (description, undiagnosed, colors)
 }
 
 /// The colour format and sample count shared by a scene's pipelines.
@@ -207,28 +240,33 @@ impl ScenePipelines {
         }
         worldrunner_render_post::FrameConfig::new([1, 1], color_format, samples)
             .validate_device(device)?;
-        let (object, terrain) = if taa_velocity {
-            (
-                crate::velocity::object_source(ENVIRONMENT_WGSL),
-                crate::velocity::terrain_source(TERRAIN_WGSL),
-            )
+        let terrain = if taa_velocity {
+            crate::velocity::terrain_source(TERRAIN_WGSL)
         } else {
-            (ENVIRONMENT_WGSL.to_owned(), TERRAIN_WGSL.to_owned())
+            TERRAIN_WGSL.to_owned()
         };
         let target = SceneTarget {
             format: color_format,
             samples,
         };
+        let object = crate::object::contexts::ObjectContextInputs::Forward(
+            crate::object::contexts::ForwardInputs {
+                origin: crate::object::contexts::ForwardOrigin::Plain { taa_velocity, ssao },
+                receiver: None,
+                gather: None,
+                diagnostics: false,
+            },
+        );
         if !ssao {
-            return Ok(Self::with_environment(
-                device, target, &object, &terrain, None,
+            return Ok(Self::from_inputs(
+                device, target, object, &terrain, None, None,
             ));
         }
         let layout = crate::ssao::ambient_layout(device);
-        Ok(Self::with_screen_space(
+        Ok(Self::from_inputs(
             device,
             target,
-            &crate::ssao::ambient_source(&object),
+            object,
             &crate::ssao::ambient_source(&terrain),
             None,
             Some(&layout),
@@ -241,6 +279,36 @@ impl ScenePipelines {
         self.velocity
     }
 
+    /// Pipelines whose object context is built from recorded `object` inputs and whose terrain
+    /// draws `terrain_source`.
+    pub(crate) fn from_inputs(
+        device: &Device,
+        target: SceneTarget,
+        object: crate::object::contexts::ObjectContextInputs,
+        terrain_source: &str,
+        shadow_layout: Option<&BindGroupLayout>,
+        screen_layout: Option<&BindGroupLayout>,
+    ) -> Self {
+        Self::with_constants(
+            device,
+            target,
+            ObjectSources {
+                object: crate::object::contexts::TextOrigin::Inputs(object),
+                terrain: terrain_source,
+            },
+            &specular::ShadowLayouts::shared(shadow_layout),
+            screen_layout,
+            specular::Options {
+                specular: [0; 7],
+                front_face: FrontFace::Ccw,
+                depth: DepthMode::Independent,
+                local_light_diagnostics: false,
+            },
+            &crate::terrain::program::Family::default(),
+        )
+    }
+
+    #[cfg(test)]
     pub(crate) fn with_environment(
         device: &Device,
         target: SceneTarget,
@@ -251,6 +319,7 @@ impl ScenePipelines {
         Self::with_screen_space(device, target, source, terrain_source, shadow_layout, None)
     }
 
+    #[cfg(test)]
     pub(crate) fn with_screen_space(
         device: &Device,
         target: SceneTarget,

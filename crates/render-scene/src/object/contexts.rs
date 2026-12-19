@@ -13,6 +13,7 @@ use crate::scene_metadata::receiver::{ReceiverCapture, ReceiverLayout};
 
 #[cfg(test)]
 mod contexts_tests;
+#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) mod enumeration;
 #[cfg(test)]
 mod enumeration_tests;
@@ -163,25 +164,68 @@ impl std::fmt::Display for ContextRefusal {
     }
 }
 
-/// Where an object context text came from. R-2a carries only `Verbatim`; R-2b adds `Inputs`
-/// and restricts `Verbatim` to test builds.
+/// Where an object context text came from. Production builds carry only `Inputs`.
 #[derive(Clone, Debug)]
 pub(crate) enum TextOrigin {
-    /// Free text from a text-taking entry; holds the undiagnosed text, like
+    /// Recorded constructor inputs, the only origin in non-test builds.
+    Inputs(ObjectContextInputs),
+    /// Free text from a test-only entry; holds the undiagnosed text, like
     /// `Specialization::source`.
+    #[cfg(test)]
     Verbatim(Arc<str>),
 }
 
-/// A stored object context text and its motion flag.
+/// A stored object context text, where it came from, its motion flag and its entry class.
+/// In non-test builds the only constructor is [`Self::of`] (through [`Self::built`]), so
+/// `source == object_context_source(inputs)?.source` holds by type.
 #[derive(Clone, Debug)]
 pub(crate) struct StoredText {
+    origin: TextOrigin,
     source: Arc<str>,
     previous_transforms: bool,
+    /// The entry class `object_context_source` returned; `None` for `Verbatim`.
+    entry: Option<EntryClass>,
 }
 
 impl StoredText {
+    /// Builds a stored text from `inputs` through [`object_context_source`].
+    pub(crate) fn of(inputs: ObjectContextInputs) -> Result<Self, ContextRefusal> {
+        let built = object_context_source(inputs)?;
+        Ok(Self {
+            origin: TextOrigin::Inputs(inputs),
+            source: built.source.into(),
+            previous_transforms: built.previous_transforms,
+            entry: Some(built.entry),
+        })
+    }
+
+    /// [`Self::of`], turning a refusal into a panic through [`built_or_panic`].
+    pub(crate) fn built(inputs: ObjectContextInputs) -> Self {
+        built_or_panic(Self::of(inputs))
+    }
+
+    /// The recorded inputs. Panics on `Verbatim` test texts.
+    #[cfg(test)]
+    pub(crate) fn inputs(&self) -> ObjectContextInputs {
+        match self.origin {
+            TextOrigin::Inputs(inputs) => inputs,
+            TextOrigin::Verbatim(_) => panic!("test text has no recorded inputs"),
+        }
+    }
+
+    /// The origin read by `Context::blend` and `Context::contour` to choose their column.
+    pub(crate) fn origin(&self) -> &TextOrigin {
+        &self.origin
+    }
+
+    /// The entry class `Context::new` checks against `description.entry`.
+    pub(crate) fn entry(&self) -> Option<EntryClass> {
+        self.entry
+    }
+
     /// A stored text from free text `undiagnosed`, instrumented when `diagnostics` is true.
     /// `previous_transforms` is read from the undiagnosed text.
+    #[cfg(test)]
     pub(crate) fn verbatim(undiagnosed: &str, diagnostics: bool) -> Self {
         let source: Arc<str> = if diagnostics {
             step::diagnostics(undiagnosed).into()
@@ -189,8 +233,10 @@ impl StoredText {
             undiagnosed.into()
         };
         Self {
+            origin: TextOrigin::Verbatim(undiagnosed.into()),
             source,
             previous_transforms: undiagnosed.contains(crate::velocity::MARKER),
+            entry: None,
         }
     }
 
@@ -213,7 +259,7 @@ pub(crate) fn built_or_panic<T>(result: Result<T, ContextRefusal>) -> T {
 pub(crate) fn object_context_source(
     inputs: ObjectContextInputs,
 ) -> Result<ObjectContextSource, ContextRefusal> {
-    Ok(match inputs {
+    let built = match inputs {
         ObjectContextInputs::Forward(forward) => forward_context(forward_source(forward)),
         ObjectContextInputs::Alpha(forward) => alpha_context(forward, EntryClass::Forward),
         ObjectContextInputs::Blend {
@@ -247,7 +293,12 @@ pub(crate) fn object_context_source(
         ),
         ObjectContextInputs::Term(term) => forward_context(term_source(term)),
         ObjectContextInputs::Caster => caster_context()?,
-    })
+    };
+    assert!(
+        !built.source.contains(crate::draw::decals::SHAPES_MARKER),
+        "object context text must not carry decal shape bindings before composition: {inputs:?}"
+    );
+    Ok(built)
 }
 
 /// A context built through `ScenePipelines::with_constants`, which takes the motion flag from

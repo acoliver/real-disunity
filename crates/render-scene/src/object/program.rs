@@ -338,6 +338,15 @@ impl std::fmt::Debug for Context {
 
 impl Context {
     pub(crate) fn new(description: Description, family: &Family) -> Self {
+        if let DescriptionText::Object(stored) = &description.text
+            && let Some(expected) = stored.entry()
+        {
+            assert_eq!(
+                crate::object::contexts::EntryClass::of(&description.entry),
+                expected,
+                "context entry must match its recorded inputs"
+            );
+        }
         let screen = description
             .screen
             .as_ref()
@@ -369,12 +378,39 @@ impl Context {
             .write()
             .entry((kind, depth_write))
             .or_insert_with(|| {
+                use crate::object::contexts::{ObjectContextInputs, StoredText, TextOrigin};
                 let mut description = self.0.description.clone();
+                description.text = match &description.text {
+                    DescriptionText::Object(stored) => match stored.origin() {
+                        TextOrigin::Inputs(ObjectContextInputs::Alpha(alpha)) => {
+                            DescriptionText::Object(StoredText::built(ObjectContextInputs::Blend {
+                                alpha: *alpha,
+                                kind,
+                                depth_write,
+                            }))
+                        }
+                        TextOrigin::Inputs(other) => {
+                            panic!("blend of a non-alpha context: {other:?}")
+                        }
+                        #[cfg(test)]
+                        TextOrigin::Verbatim(_) => description.text.clone(),
+                    },
+                    DescriptionText::Celestial(_) => panic!("blend of a celestial context"),
+                };
                 description.entry = Entry::Blend(kind, depth_write);
                 description.colors.truncate(1);
                 Self::new(description, &self.0.family)
             })
             .clone()
+    }
+
+    /// The recorded inputs of this context; panics on test verbatim texts and celestial contexts.
+    #[cfg(test)]
+    pub(crate) fn inputs(&self) -> crate::object::contexts::ObjectContextInputs {
+        match &self.0.description.text {
+            DescriptionText::Object(stored) => stored.inputs(),
+            DescriptionText::Celestial(_) => panic!("celestial contexts have no object inputs"),
+        }
     }
 
     /// The source this context stores, before the decal and skin composition of `vertex`.

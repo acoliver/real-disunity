@@ -375,3 +375,183 @@ fn verbatim_specializations_match_their_step_functions_and_cache_unlit() {
         gathered.object_context().writes_previous_transforms()
     );
 }
+
+#[test]
+fn depth_and_raster_specializations_preserve_non_forward_records() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let gpu = crate::device::GpuContext::shared_for_test().unwrap();
+    let device = gpu.device();
+    let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("r2b test prepass uniform"),
+        size: 256,
+        usage: wgpu::BufferUsages::UNIFORM,
+        mapped_at_creation: false,
+    });
+
+    let (prepass, _) = crate::scene_metadata::pipelines(device, &uniform, MetadataOutput::Normal);
+    let prepass_depth = prepass.for_depth(crate::renderer::depth::DepthMode::Shared);
+    assert_eq!(
+        prepass_depth.object_context().inputs(),
+        ObjectContextInputs::Prepass(MetadataOutput::Normal)
+    );
+
+    let producer_inputs = ProducerInputs {
+        output: MetadataOutput::Merged,
+        layout: ReceiverLayout::Front,
+        bias_bits: 0.02_f32.to_bits(),
+        capture: ReceiverCapture::Normal,
+    };
+    let producer_sources = crate::scene_metadata::receiver::producer_sources(
+        producer_inputs.output,
+        producer_inputs.layout,
+        f32::from_bits(producer_inputs.bias_bits),
+        producer_inputs.capture,
+    );
+    let producer = crate::renderer::ScenePipelines::from_inputs(
+        device,
+        crate::renderer::SceneTarget {
+            format: wgpu::TextureFormat::Rgba16Float,
+            samples: 1,
+        },
+        ObjectContextInputs::Producer(producer_inputs),
+        &producer_sources.terrain,
+        None,
+        None,
+    );
+    let producer_depth = producer.for_depth(crate::renderer::depth::DepthMode::Shared);
+    assert_eq!(
+        producer_depth.object_context().inputs(),
+        ObjectContextInputs::Producer(producer_inputs)
+    );
+
+    let term =
+        crate::compositor::terms::pipelines_for(device, CaptureTerm::Albedo, None, Some(false));
+    let term_raster = term.for_raster(
+        worldrunner_render_plan::SceneSpecularConvention::default(),
+        wgpu::FrontFace::Cw,
+    );
+    assert_eq!(
+        term_raster.object_context().inputs(),
+        ObjectContextInputs::Term(TermInputs {
+            term: CaptureTerm::Albedo,
+            shadowed: false,
+            screen: Some(false),
+            gather: None,
+        })
+    );
+}
+
+#[test]
+fn non_forward_and_gather_order_specializations_panic() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let gpu = crate::device::GpuContext::shared_for_test().unwrap();
+    let device = gpu.device();
+    let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("r2b panic test prepass uniform"),
+        size: 256,
+        usage: wgpu::BufferUsages::UNIFORM,
+        mapped_at_creation: false,
+    });
+    let (prepass, _) = crate::scene_metadata::pipelines(device, &uniform, MetadataOutput::Normal);
+
+    let assert_panics = |label: &str, expected: &str, call: &mut dyn FnMut()| {
+        let payload =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(call)).expect_err(label);
+        let message = payload
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| payload.downcast_ref::<&str>().copied())
+            .unwrap_or("");
+        assert!(
+            message.contains(expected),
+            "{label}: unexpected panic {message:?}"
+        );
+    };
+    assert_panics("receiver sibling", "of a non-forward context", &mut || {
+        let _ = prepass.for_receiver_gradients(ReceiverLayout::Front, false);
+    });
+    assert_panics(
+        "diagnostics variant",
+        "of a non-forward context",
+        &mut || {
+            let _ = prepass.local_light_diagnostics_variant();
+        },
+    );
+    assert_panics("alpha", "of a non-forward context", &mut || {
+        let _ = prepass.alpha_context();
+    });
+
+    let shadow_layout = crate::shadows::local_receiver_layout(device);
+    let screen_layout = crate::ssao::ambient_layout(device);
+    let shadowed_sources = crate::shadows::receiver_sources(true, false, false);
+    let shadowed = crate::renderer::ScenePipelines::from_inputs(
+        device,
+        crate::renderer::SceneTarget {
+            format: wgpu::TextureFormat::Rgba16Float,
+            samples: 1,
+        },
+        ObjectContextInputs::Forward(ForwardInputs {
+            origin: ForwardOrigin::Shadowed {
+                ssao: true,
+                reflection: false,
+                velocity: false,
+            },
+            receiver: None,
+            gather: None,
+            diagnostics: false,
+        }),
+        &shadowed_sources.terrain,
+        Some(&shadow_layout),
+        Some(&screen_layout),
+    );
+    let gathered = shadowed.for_receiver(SceneSsaoReceiver::DepthAwareGather);
+    assert_panics(
+        "receiver sibling on gathered forward",
+        "receiver sibling of a gathered forward",
+        &mut || {
+            let _ = gathered.for_receiver_gradients(ReceiverLayout::Front, false);
+        },
+    );
+}
+
+#[test]
+fn recorded_blend_contexts_record_their_kind_and_entry_class() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let gpu = crate::device::GpuContext::shared_for_test().unwrap();
+    let device = gpu.device();
+    let pipelines = crate::renderer::ScenePipelines::new(
+        device,
+        crate::renderer::ScenePipelineOptions::new(wgpu::TextureFormat::Rgba16Float, 1),
+    )
+    .unwrap();
+    let alpha = pipelines.alpha_context();
+    let expected_forward = ForwardInputs {
+        origin: ForwardOrigin::Plain {
+            taa_velocity: false,
+            ssao: false,
+        },
+        receiver: None,
+        gather: None,
+        diagnostics: false,
+    };
+    assert_eq!(alpha.inputs(), ObjectContextInputs::Alpha(expected_forward));
+
+    for (kind, depth_write) in [
+        (SceneBlendKind::Straight, false),
+        (SceneBlendKind::Additive, true),
+    ] {
+        let blend = alpha.blend(kind, depth_write);
+        assert_eq!(
+            blend.inputs(),
+            ObjectContextInputs::Blend {
+                alpha: expected_forward,
+                kind,
+                depth_write,
+            }
+        );
+        assert_eq!(
+            EntryClass::of(&blend.entry()),
+            EntryClass::Blend(kind, depth_write)
+        );
+    }
+}

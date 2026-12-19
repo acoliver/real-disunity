@@ -124,18 +124,24 @@ mod tests {
     fn every_frame_completed_between_driver_takes_reaches_the_host_in_completion_order() {
         let mut host = host(true);
         let timestamps = TIMESTAMP_QUERY_ONLY;
+        host.stage_render();
         collect(&mut host.render, timestamps, || {
             Ok(vec![frame(0, Some(1.)), frame(1, Some(2.))])
         })
         .unwrap();
+        host.apply_render_effects();
+        host.stage_render();
         collect(&mut host.render, timestamps, || {
             Ok(vec![frame(2, Some(3.))])
         })
         .unwrap();
+        host.apply_render_effects();
+        host.stage_render();
         collect(&mut host.render, timestamps, || {
             Ok(vec![frame(3, Some(4.))])
         })
         .unwrap();
+        host.apply_render_effects();
         assert_eq!(host.gpu_timing(), GpuTiming::Enabled);
         assert_eq!(
             host.take_gpu_timings(),
@@ -143,10 +149,12 @@ mod tests {
                 .map(|(id, ns)| FrameGpuTiming::Complete(frame(id, Some(ns))))
         );
         assert!(host.take_gpu_timings().is_empty());
+        host.stage_render();
         collect(&mut host.render, timestamps, || {
             Ok(vec![frame(4, Some(5.))])
         })
         .unwrap();
+        host.apply_render_effects();
         assert_eq!(
             host.take_gpu_timings()
                 .iter()
@@ -160,10 +168,12 @@ mod tests {
     fn unusable_counter_pairs_are_typed_and_keep_their_place_among_completed_frames() {
         let mut host = host(true);
         let pass_id = PassId::Geometry(PassEntry::new(PassSlot::Opaque));
+        host.stage_render();
         collect(&mut host.render, TIMESTAMP_QUERY_ONLY, || {
             Ok(vec![frame(6, Some(1.)), frame(7, None), frame(8, Some(1.))])
         })
         .unwrap();
+        host.apply_render_effects();
         assert_eq!(
             host.take_gpu_timings(),
             [
@@ -182,10 +192,12 @@ mod tests {
         let mut host = host(true);
         let total = u64::try_from(crate::MAX_UNTAKEN_GPU_TIMINGS).unwrap() + 3;
         for id in 0..total {
+            host.stage_render();
             collect(&mut host.render, TIMESTAMP_QUERY_ONLY, || {
                 Ok(vec![frame(id, Some(1.))])
             })
             .unwrap();
+            host.apply_render_effects();
         }
         assert_eq!(
             host.take_gpu_timings()
@@ -199,20 +211,24 @@ mod tests {
     #[test]
     fn missing_features_and_disabled_requests_never_take_from_the_timer() {
         let mut requested = host(true);
+        requested.stage_render();
         collect(&mut requested.render, wgpu::Features::empty(), || {
             panic!("a device without timestamps has no timer")
         })
         .unwrap();
+        requested.apply_render_effects();
         assert_eq!(
             requested.gpu_timing(),
             GpuTiming::MissingFeatures(wgpu::Features::TIMESTAMP_QUERY)
         );
         assert!(requested.take_gpu_timings().is_empty());
         let mut disabled = host(false);
+        disabled.stage_render();
         collect(&mut disabled.render, TIMESTAMP_QUERY_ONLY, || {
             panic!("a disabled request has no timer")
         })
         .unwrap();
+        disabled.apply_render_effects();
         assert_eq!(disabled.gpu_timing(), GpuTiming::Disabled);
     }
 

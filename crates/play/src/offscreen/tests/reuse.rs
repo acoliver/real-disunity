@@ -66,7 +66,11 @@ fn reserve(frame: &mut OffscreenFrame) {
     frame.records.reserve(512);
     frame.render_textures.reserve(512);
     for renderer in frame.renderers.values_mut() {
-        Arc::get_mut(&mut renderer.materials).unwrap().reserve(512);
+        // A renderer the cache holds shares its slots with the cache, which keeps them across
+        // updates; only slots the frame owns can be given room here.
+        if let Some(slots) = Arc::get_mut(&mut renderer.materials) {
+            slots.reserve(512);
+        }
     }
     for record in &mut frame.records {
         if let Record::Draws(list) = record {

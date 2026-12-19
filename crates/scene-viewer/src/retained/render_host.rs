@@ -351,6 +351,8 @@ impl super::RetainedHost {
     /// Writes the main-owned values the renderer reads into `render`, once per update, before the
     /// renderer takes the frame. This is the single point that becomes the frame packet.
     pub(crate) fn stage_render(&mut self) {
+        // The renderer sees the generations main had accepted when it staged the frame.
+        self.render.readiness.accepted = self.accepted_generation;
         self.render.gpu_timing_requested = self.options.gpu_timing;
         self.render.staged = StagedInputs {
             shadows: self.options.shadows,

@@ -47,6 +47,7 @@ impl RetainedHost {
         supplier: Option<Supplier>,
     ) -> Self {
         let mut host = Self {
+            accepted_generation: initial_readiness(scene.as_ref(), &options).accepted,
             clipboard: super::clipboard::HostClipboard::default(),
             accessibility: super::accessibility::Accessibility::default(),
             picking: super::picking::Picking::default(),

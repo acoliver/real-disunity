@@ -204,7 +204,7 @@ impl RetainedHost {
     pub(crate) fn progress(&self) -> Progress {
         let readiness = &self.render.readiness;
         Progress {
-            accepted: readiness.accepted,
+            accepted: self.accepted_generation,
             ready: readiness.ready,
             published: readiness.published,
             page_wait: readiness.page_wait,
@@ -398,7 +398,7 @@ impl RetainedHost {
             decal_ids,
             edit: None,
         });
-        self.render.readiness.accepted = generation;
+        self.accepted_generation = generation;
     }
 }
 

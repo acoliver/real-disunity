@@ -3,7 +3,7 @@ using Unity.Collections;
 using UnityEngine;
 using static ComputeTestSupport;
 
-/// <summary>ComputeBuffer contents: SetData and GetData move bytes through the world's compute buffer, GetData flushes first,
+/// <summary>ComputeBuffer contents: SetData and GetData move bytes through the world's compute buffer, GetData of a buffer a kernel binds flushes first,
 /// and the shape is checked by the world.</summary>
 internal static class ComputeBufferTests
 {
@@ -25,6 +25,8 @@ internal static class ComputeBufferTests
             Console.WriteLine("PASS: ComputeBuffer SetData and GetData refuse a range outside the array or the buffer, counted in bytes of the array's elements");
             ElementsNeedNotMatchTheStride();
             Console.WriteLine("PASS: ComputeBuffer SetData and GetData move the bytes of elements of any size, as long as the byte range fits the buffer");
+            GetDataOfABufferNoKernelBindsDoesNotFlush();
+            Console.WriteLine("PASS: GetData of a ComputeBuffer or GraphicsBuffer no kernel binds reads the CPU contents and leaves pending GPU work for a later flush");
             GetDataFlushesAndReadsWhatTheHostWrote();
             Console.WriteLine("PASS: ComputeBuffer.GetData runs the GPU flush before it copies, and a flush that fails is logged once per reason and GetData returns the CPU contents");
             ReleaseAndShape();
@@ -133,6 +135,33 @@ internal static class ComputeBufferTests
         Unregister(world);
         Expect.Sequence(new[] { 6, 1, 1, 1 }, Get(buffer), "with no executor GetData returns the CPU contents");
         Expect.Equal(0, Flushes, "an unregistered executor is not called");
+    }
+
+    // Only a kernel writes a buffer on the GPU: draws refuse writable storage buffers. A buffer no kernel binds holds what the CPU
+    // wrote, so reading it needs no flush, and the pending work waits for the frame's own.
+    private static void GetDataOfABufferNoKernelBindsDoesNotFlush()
+    {
+        var world = DisunityHost.WorldHandle;
+        var shader = Planned(TerrainPlan);
+        using var bound = new ComputeBuffer(4, 4);
+        using var plain = new ComputeBuffer(4, 4);
+        using var graphics = new GraphicsBuffer(GraphicsBuffer.Target.Structured, 4, 4);
+        bound.SetData(new[] { 1, 1, 1, 1 });
+        plain.SetData(new[] { 5, 6, 7, 8 });
+        graphics.SetData(new[] { 9, 10, 11, 12 });
+        Reset(Behavior.ExecuteDispatches);
+        Register(world);
+        shader.SetBuffer(0, "_Output", bound);
+        shader.Dispatch(0, 3, 2, 1);
+        Expect.Sequence(new[] { 5, 6, 7, 8 }, Get(plain), "a ComputeBuffer no kernel binds reads what the CPU wrote");
+        var read = new int[4];
+        graphics.GetData(read);
+        Expect.Sequence(new[] { 9, 10, 11, 12 }, read, "a GraphicsBuffer reads what the CPU wrote");
+        Expect.Equal(0, Flushes, "reading buffers no kernel binds leaves the dispatch pending");
+        Expect.Sequence(new[] { 6, 1, 1, 1 }, Get(bound), "the bound buffer still sees the dispatch");
+        Expect.Equal(1, Flushes, "the bound buffer's read flushes once");
+        Reset(Behavior.Nothing);
+        Unregister(world);
     }
 
     private static void ElementsNeedNotMatchTheStride()

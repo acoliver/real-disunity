@@ -392,6 +392,8 @@ pub struct RetainedHost {
     pub(crate) accepted_generation: u64,
     /// Main's mirror of the accepted preparations the renderer has not published yet.
     pub(crate) queued: std::collections::VecDeque<readiness::Queued>,
+    /// Preparations main accepted since the last staged frame, handed to the renderer in order.
+    pub(crate) staged_preparations: std::collections::VecDeque<readiness::Preparation>,
     /// The generation whose settings the renderer refused, delivered through the effect outbox.
     pub(crate) refused_settings: Option<u64>,
     /// Bounds accepted updates on main; a full queue returns `ViewerError::BackPressure`.
@@ -465,16 +467,12 @@ impl RetainedHost {
             return Err(FirstPresentedDrawableRequestError::AlreadyPresented { generation });
         }
         if !self
-            .render
-            .readiness
-            .queue
+            .queued
             .iter()
             .any(|entry| entry.generation == generation)
         {
             let by = self
-                .render
-                .readiness
-                .queue
+                .queued
                 .back()
                 .map_or(self.progress().accepted, |entry| entry.generation);
             return Err(FirstPresentedDrawableRequestError::Superseded { generation, by });
@@ -707,9 +705,7 @@ impl RetainedHost {
         self.enqueue(update, rebuild);
         if settings {
             let entry = self
-                .render
-                .readiness
-                .queue
+                .staged_preparations
                 .back_mut()
                 .expect("queued settings");
             entry.before_settings = previous.map(Box::new);

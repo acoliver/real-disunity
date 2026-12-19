@@ -265,19 +265,17 @@ fn streamed_page_dependency_accepts_camera_work() {
     .unwrap();
     assert_eq!(host.accepted_generation(), 1);
     assert!(
-        host.render
-            .readiness
-            .queue
-            .front()
+        host.preparations_for_test()
+            .into_iter()
+            .next()
             .unwrap()
             .dependencies
             .pages
     );
     assert!(
-        host.render
-            .readiness
-            .queue
-            .front()
+        host.preparations_for_test()
+            .into_iter()
+            .next()
             .unwrap()
             .dependencies
             .geometry
@@ -402,7 +400,7 @@ fn replacement_terrain_rejects_page_dependent_edits_without_accepting_work() {
     assert_eq!(host.preparations_in_flight(), 0);
     host.apply_with_geometry(camera_update).unwrap();
     assert_eq!(host.accepted_generation(), 1);
-    let front = host.render.readiness.queue.front().unwrap();
+    let front = host.preparations_for_test().into_iter().next().unwrap();
     assert!(front.dependencies.geometry);
     assert!(!front.dependencies.pages);
 }

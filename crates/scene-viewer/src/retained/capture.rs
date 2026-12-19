@@ -563,13 +563,7 @@ impl RetainedHost {
 
     pub(super) fn validate_initial_captures(&mut self) -> Result<(), super::ViewerError> {
         for (_, generation, pages) in &self.render.captures.waiting {
-            if *pages
-                && !self
-                    .render
-                    .readiness
-                    .capture_metadata(*generation)?
-                    .pages_enabled
-            {
+            if *pages && !self.capture_metadata(*generation)?.pages_enabled {
                 return Err(CaptureRequestError::PagingDisabled {
                     generation: *generation,
                 }
@@ -650,7 +644,30 @@ impl RetainedHost {
         if self.exit {
             return Err(CaptureRequestError::Exiting);
         }
-        self.render.readiness.capture_metadata(generation)
+        // Main answers from its own mirror, which includes preparations not yet staged.
+        let published = self.progress().published;
+        if generation == published {
+            return Ok(self.render.readiness.metadata);
+        }
+        if generation < published {
+            return Err(CaptureRequestError::Superseded {
+                generation,
+                ready: published,
+            });
+        }
+        let entry = self
+            .queued
+            .iter()
+            .find(|entry| entry.generation == generation)
+            .ok_or(CaptureRequestError::UnknownGeneration { generation })?;
+        if let Some(pending) = self.pending_replacement()
+            && generation >= pending
+        {
+            return Err(CaptureRequestError::PendingScene {
+                generation: pending,
+            });
+        }
+        Ok(entry.metadata)
     }
 
     fn admit_capture(

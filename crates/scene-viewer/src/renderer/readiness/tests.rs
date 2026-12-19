@@ -103,6 +103,7 @@ fn ssr_parameter_settings_publish_without_a_rebuild() {
         .unwrap();
     host.apply(RetainedUpdate::Settings(Box::new(next.clone())))
         .unwrap();
+    host.stage_render();
     assert!(host.render.readiness.queue.back().unwrap().scene.is_none());
     streaming
         .publish(
@@ -390,6 +391,7 @@ fn asynchronous_rebuilds_complete_in_reverse_but_publish_in_order() {
         })
         .unwrap();
     }
+    host.stage_render();
     let second = host.render.readiness.queue[1]
         .scene
         .as_ref()
@@ -399,6 +401,7 @@ fn asynchronous_rebuilds_complete_in_reverse_but_publish_in_order() {
         .unwrap();
     let (send, receive) = std::sync::mpsc::sync_channel(1);
     send.send(Ok(second)).unwrap();
+    host.stage_render();
     host.render.readiness.queue[1].scene = Some(receive);
     streaming
         .publish(
@@ -601,6 +604,7 @@ fn stream_plane_backpressure_defers_depth_change_until_the_slot_is_released() {
             assert!(std::time::Instant::now() < deadline);
             std::thread::yield_now();
         }
+        host.stage_render();
         assert!(host.render.readiness.queue.is_empty());
     };
     // Each revision is published and its frame finished before the next one, so the only thing
@@ -650,6 +654,7 @@ fn stream_plane_backpressure_defers_depth_change_until_the_slot_is_released() {
     }
     assert_eq!(host.ready_generation(), ready);
     assert_eq!(host.render.readiness.published, published);
+    host.stage_render();
     assert_eq!(
         host.render.readiness.queue.front().unwrap().generation,
         accepted

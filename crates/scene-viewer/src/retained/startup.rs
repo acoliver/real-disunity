@@ -49,6 +49,7 @@ impl RetainedHost {
         let mut host = Self {
             accepted_generation: initial_readiness(scene.as_ref(), &options).accepted,
             queued: std::collections::VecDeque::new(),
+            staged_preparations: std::collections::VecDeque::new(),
             refused_settings: None,
             clipboard: super::clipboard::HostClipboard::default(),
             accessibility: super::accessibility::Accessibility::default(),

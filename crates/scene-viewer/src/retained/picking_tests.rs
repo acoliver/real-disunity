@@ -37,7 +37,7 @@ fn present(host: &mut RetainedHost) {
 }
 
 fn publish_all(host: &mut RetainedHost) {
-    while !host.render.readiness.queue.is_empty() {
+    while host.progress().queued != 0 {
         host.publish_front();
     }
 }

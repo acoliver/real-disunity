@@ -42,6 +42,7 @@ fn offscreen_preparation_pending_rejects_fitted_generation_without_frame_submiss
     )
     .unwrap()))
         .unwrap();
+    host.stage_render();
     host.render.readiness.queue.front_mut().unwrap().scene = Some(receive);
     host.apply(RetainedUpdate::Settings(Box::new(
         crate::renderer::sdsm_tests::fitted_scene()
@@ -76,6 +77,7 @@ fn assert_preparation_pending(
     assert_eq!(renderer.context.submission().submitted_serial(), serial + 2);
     assert_eq!(host.accepted_generation(), 2);
     assert_eq!(host.render.readiness.published, 0);
+    host.stage_render();
     assert_eq!(host.render.readiness.queue.front().unwrap().generation, 1);
     assert!(renderer.streaming.preparing.is_some());
     assert!(std::ptr::eq(

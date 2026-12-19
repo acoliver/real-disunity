@@ -85,8 +85,7 @@ fn prepare(renderer: &mut Renderer, host: &mut RetainedHost) -> (SceneView, exec
         admission: admitted.admission,
         frame,
     };
-    renderer.publish_retained(&mut host.render).unwrap();
-    host.apply_render_effects();
+    host.publish_with(renderer).unwrap();
     let view = host.view().unwrap().unwrap();
     renderer
         .prepare_frame(&view, ready.admission.slot())

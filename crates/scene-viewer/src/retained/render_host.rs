@@ -362,6 +362,10 @@ impl super::RetainedHost {
     /// Writes the main-owned values the renderer reads into `render`, once per update, before the
     /// renderer takes the frame. This is the single point that becomes the frame packet.
     pub(crate) fn stage_render(&mut self) {
+        self.render
+            .readiness
+            .queue
+            .extend(self.staged_preparations.drain(..));
         // The renderer sees the generations main had accepted when it staged the frame.
         self.render.readiness.accepted = self.accepted_generation;
         self.render.gpu_timing_requested = self.options.gpu_timing;
@@ -436,6 +440,29 @@ impl super::RetainedHost {
         self.apply_render_effects();
     }
 
+    /// Stages, lets `renderer` publish what is ready, then applies its effects, as a frame would.
+    #[cfg(test)]
+    pub(crate) fn publish_with(
+        &mut self,
+        renderer: &mut crate::renderer::Renderer,
+    ) -> Result<(), crate::ViewerError> {
+        self.stage_render();
+        let published = renderer.publish_retained(&mut self.render);
+        self.apply_render_effects();
+        published
+    }
+
+    /// Every accepted preparation not yet published: the renderer's queue, then those still staged.
+    #[cfg(test)]
+    pub(crate) fn preparations_for_test(&self) -> Vec<&super::readiness::Preparation> {
+        self.render
+            .readiness
+            .queue
+            .iter()
+            .chain(&self.staged_preparations)
+            .collect()
+    }
+
     #[cfg(test)]
     pub(crate) fn publication_blocked(&self) -> bool {
         self.render.publication_blocked()
@@ -446,6 +473,8 @@ impl super::RetainedHost {
     }
 
     pub(crate) fn cancel_preparations(&mut self) {
+        // Staged preparations are cancelled with the renderer's, so each reports its outcome once.
+        self.stage_render();
         self.render.cancel_preparations();
         self.apply_render_effects();
     }

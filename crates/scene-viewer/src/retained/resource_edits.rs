@@ -77,9 +77,7 @@ impl RetainedHost {
         if rebuild {
             return Ok(());
         }
-        self.render
-            .readiness
-            .queue
+        self.staged_preparations
             .back_mut()
             .expect("accepted update")
             .edit = Some(edit);

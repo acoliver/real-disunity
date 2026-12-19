@@ -467,6 +467,7 @@ fn production_collection_retains_replaced_resident_and_submitted_capture() {
     h.host.request_capture(0).unwrap();
     h.replacement([255, 0, 0, 255]);
     // Finish CPU preparation without publishing or polling GPU completion.
+    h.host.stage_render();
     let receive = h
         .host
         .render
@@ -483,6 +484,7 @@ fn production_collection_retains_replaced_resident_and_submitted_capture() {
         .unwrap();
     let (send, receive) = std::sync::mpsc::sync_channel(1);
     send.send(Ok(prepared)).unwrap();
+    h.host.stage_render();
     h.host.render.readiness.queue.front_mut().unwrap().scene = Some(receive);
     let ticket = h.frame();
     let serial = h.context.submission().submitted_serial();

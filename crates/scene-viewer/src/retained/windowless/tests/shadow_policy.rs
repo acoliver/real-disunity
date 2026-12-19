@@ -159,7 +159,7 @@ fn disabled_policy_survives_resource_resident_rebuild() {
         })
         .unwrap();
     assert!(frame_after_completion(&mut run));
-    while !run.host().render.readiness.queue.is_empty() {
+    while run.host().progress().queued != 0 {
         assert!(frame_after_completion(&mut run));
     }
     assert!(!has_shadow_draws(&run));

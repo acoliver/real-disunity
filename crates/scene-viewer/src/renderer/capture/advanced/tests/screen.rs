@@ -122,6 +122,7 @@ fn screen_preparation_fixture() -> (RetainedHost, Renderer) {
         .unwrap();
     let (send, receive) = std::sync::mpsc::sync_channel(1);
     send.send(Ok(PreparedScene::new(&next).unwrap())).unwrap();
+    host.stage_render();
     host.render.readiness.queue.front_mut().unwrap().scene = Some(receive);
     (host, renderer)
 }

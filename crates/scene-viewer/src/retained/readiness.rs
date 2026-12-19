@@ -1,4 +1,3 @@
-use super::CaptureRequestError;
 use super::replacement::Replacement;
 use super::{
     BTreeMap, CameraPose, ObjectId, RenderScene, RetainedHost, RetainedUpdate, SceneCamera,
@@ -116,34 +115,6 @@ impl Readiness {
         self.queue.iter().find_map(|front| {
             matches!(front.update, QueuedUpdate::ReplaceScene(_)).then_some(front.generation)
         })
-    }
-
-    pub(super) fn capture_metadata(
-        &self,
-        generation: u64,
-    ) -> Result<SceneReadiness, CaptureRequestError> {
-        if generation == self.published {
-            return Ok(self.metadata);
-        }
-        if generation < self.published {
-            return Err(CaptureRequestError::Superseded {
-                generation,
-                ready: self.published,
-            });
-        }
-        let entry = self
-            .queue
-            .iter()
-            .find(|entry| entry.generation == generation)
-            .ok_or(CaptureRequestError::UnknownGeneration { generation })?;
-        if let Some(pending) = self.pending_replacement()
-            && generation >= pending
-        {
-            return Err(CaptureRequestError::PendingScene {
-                generation: pending,
-            });
-        }
-        Ok(entry.metadata)
     }
 
     pub(super) fn rebase_ui(&mut self) {
@@ -309,9 +280,7 @@ impl RetainedHost {
         self.apply_edit(update)?;
         if self.accepted_generation() != accepted {
             let back = self
-                .render
-                .readiness
-                .queue
+                .staged_preparations
                 .back_mut()
                 .expect("accepted update");
             back.dependencies = dependencies;
@@ -401,7 +370,7 @@ impl RetainedHost {
             receive
         });
         let replacement = matches!(update, QueuedUpdate::ReplaceScene(_));
-        self.render.readiness.queue.push_back(Preparation {
+        self.staged_preparations.push_back(Preparation {
             before_settings: None,
             generation,
             pick_scene,
@@ -479,7 +448,7 @@ impl RetainedHost {
 
     /// Publish accepted edits through the normal CPU object and overlay tables without a renderer.
     pub fn publish_edits_for_test(&mut self) {
-        while !self.render.readiness.queue.is_empty() {
+        while !self.queued.is_empty() {
             self.publish_next_edit_for_test();
         }
     }
@@ -518,7 +487,7 @@ impl RetainedHost {
 
     /// The visible CPU scene after publication or rollback, including incremental object edits.
     pub fn published_scene_for_test(&self) -> RenderScene {
-        assert!(self.render.readiness.queue.is_empty());
+        assert!(self.queued.is_empty());
         self.scene_with_objects_for_test(self.picking.published_objects())
     }
 

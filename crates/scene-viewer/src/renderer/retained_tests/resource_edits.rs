@@ -358,7 +358,7 @@ fn the_edit_after_a_resource_edit_publishes_in_the_same_frame() {
     })
     .unwrap();
     assert_eq!(host.accepted_generation(), 3);
-    renderer.publish_retained(&mut host.render).unwrap();
+    host.publish_with(&mut renderer).unwrap();
     assert_eq!(
         host.ready_generation(),
         3,
@@ -387,6 +387,7 @@ fn prepared_rebuild(host: &mut RetainedHost) {
     let prepared = worldrunner_render_scene::draw::PreparedScene::new(host.scene()).unwrap();
     let (send, receive) = std::sync::mpsc::sync_channel(1);
     send.send(Ok(prepared)).unwrap();
+    host.stage_render();
     host.render.readiness.queue.back_mut().unwrap().scene = Some(receive);
 }
 
@@ -425,7 +426,7 @@ fn every_ready_object_edit_publishes_in_one_frame() {
         })
         .unwrap();
     }
-    renderer.publish_retained(&mut host.render).unwrap();
+    host.publish_with(&mut renderer).unwrap();
     assert_eq!(host.ready_generation(), 2);
 }
 
@@ -441,8 +442,7 @@ fn a_driver_sending_two_updates_a_frame_never_meets_back_pressure() {
             .unwrap();
         }
         // Publishing without a frame leaves main its effects to apply.
-        renderer.publish_retained(&mut host.render).unwrap();
-        host.apply_render_effects();
+        host.publish_with(&mut renderer).unwrap();
         assert_eq!(host.ready_generation(), host.accepted_generation());
     }
 }

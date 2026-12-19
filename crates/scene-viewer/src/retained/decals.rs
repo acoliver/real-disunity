@@ -86,7 +86,7 @@ mod tests {
             assert_eq!(host.scene(), &scene);
             assert_eq!(host.accepted_generation(), 0);
             assert_eq!(host.preparations_in_flight(), 0);
-            assert!(host.render.readiness.queue.is_empty());
+            assert!(host.progress().queued == 0);
         }
         host.apply(RetainedUpdate::Decal(DecalUpdate::Add {
             id: 7,
@@ -105,7 +105,7 @@ mod tests {
         );
         assert_eq!(host.scene(), &previous);
         assert_eq!(host.accepted_generation(), 1);
-        assert_eq!(host.render.readiness.queue.len(), 1);
+        assert_eq!(host.progress().queued, 1);
     }
     #[test]
     fn retained_decal_edits_are_ordered_atomic_without_scene_preparation() {
@@ -153,11 +153,9 @@ mod tests {
         host.apply(edit(DecalUpdate::Remove(7))).unwrap();
         assert!(host.apply(edit(DecalUpdate::Remove(7))).is_err());
         assert_eq!(host.scene(), &original);
-        assert_eq!(host.render.readiness.queue.len(), 3);
+        assert_eq!(host.progress().queued, 3);
         assert!(
-            host.render
-                .readiness
-                .queue
+            host.preparations_for_test()
                 .iter()
                 .all(|p| p.scene.is_none())
         );

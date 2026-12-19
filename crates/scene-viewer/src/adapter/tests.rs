@@ -206,9 +206,11 @@ fn adapter_frame_compatible_prequeued_settings_resolve_without_gpu() {
         host.apply(crate::RetainedUpdate::Settings(Box::new(initial)))
             .unwrap();
         queue_ssr(&mut host);
+        host.stage_render();
         let queued = host.render.readiness.queue.len();
         resolve_host(&mut host).unwrap();
         assert_eq!(host.options().frame_profile, profile);
+        host.stage_render();
         assert_eq!(host.render.readiness.queue.len(), queued);
     }
 }

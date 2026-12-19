@@ -251,7 +251,7 @@ pub(super) fn first_drawable_is_bound_to_queued_generation(
     );
     let requested_frame = renderer.submitted_frame();
     renderer.drain().unwrap();
-    renderer.publish_retained(&mut host.render).unwrap();
+    host.publish_with(&mut renderer).unwrap();
     assert_eq!(host.render.readiness.published, 2);
     assert!(renderer.first_drawable_pending.is_some());
     assert!(host.render.first_drawable_events.is_empty());

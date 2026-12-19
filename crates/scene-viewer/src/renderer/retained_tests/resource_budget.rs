@@ -315,7 +315,7 @@ fn rejected_opaque_settings_leave_the_live_scheduler_unchanged() {
     host.apply(RetainedUpdate::Settings(Box::new(effects)))
         .unwrap();
     assert!(matches!(
-        renderer.publish_retained(&mut host.render),
+        host.publish_with(&mut renderer),
         Err(ViewerError::Shadow(
             worldrunner_render_scene::shadows::ShadowError::InvalidSettings
         ))

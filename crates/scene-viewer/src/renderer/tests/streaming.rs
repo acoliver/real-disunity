@@ -29,6 +29,7 @@ pub(super) fn streaming_present(event_loop: &EventLoop<()>, window: &Arc<Window>
     })
     .unwrap();
     let (send, receive) = std::sync::mpsc::sync_channel(1);
+    host.stage_render();
     host.render.readiness.queue.front_mut().unwrap().scene = Some(receive);
     let before_view = host.view().unwrap().unwrap().view_matrix();
     let mut options = crate::tests::options();

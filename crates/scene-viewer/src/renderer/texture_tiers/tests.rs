@@ -156,6 +156,7 @@ fn texture_edits_with_a_policy_queue_a_complete_tier_recalculation() {
         options.texture_tiers = tiers().policy;
         let mut host = crate::RetainedHost::new(source.scene().clone(), options).unwrap();
         host.apply(update).unwrap();
+        host.stage_render();
         let pending = host.render.readiness.queue.back().unwrap();
         assert!(
             pending.scene.is_some(),

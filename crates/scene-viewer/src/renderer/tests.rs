@@ -96,6 +96,7 @@ fn edit_retained_settings(
     )))
     .unwrap();
     present_retained(renderer, host);
+    host.stage_render();
     assert!(host.render.readiness.queue.is_empty());
     assert_eq!(
         renderer

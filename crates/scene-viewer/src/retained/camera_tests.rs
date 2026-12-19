@@ -21,7 +21,7 @@ fn invalid_lens_and_backpressure_leave_shadow_camera_transaction_unaccepted() {
     assert_eq!(host.accepted_generation(), 0);
     assert_eq!(host.render.readiness.shadow_policy, None);
     assert_eq!(host.options().pose, pose);
-    assert!(host.render.readiness.queue.is_empty());
+    assert!(host.progress().queued == 0);
 
     let valid = RetainedUpdate::camera_with_shadow_policy(
         pose,
@@ -46,7 +46,7 @@ fn invalid_lens_and_backpressure_leave_shadow_camera_transaction_unaccepted() {
     ));
     assert_eq!(host.accepted_generation(), 1);
     assert_eq!(host.options().pose, pose);
-    assert_eq!(host.render.readiness.queue.len(), 1);
+    assert_eq!(host.progress().queued, 1);
     assert_eq!(host.render.readiness.shadow_policy, None);
 }
 
@@ -112,7 +112,7 @@ fn plain_scene_rejects_shadow_enable_without_accepting_camera_transaction() {
     assert_eq!(host.accepted_generation(), 0);
     assert_eq!(host.render.readiness.published, 0);
     assert_eq!(host.options().pose, accepted_pose);
-    assert!(host.render.readiness.queue.is_empty());
+    assert!(host.progress().queued == 0);
     assert_eq!(host.view().unwrap().unwrap().view_matrix(), before);
     assert_eq!(
         host.render.readiness.camera_history.reset_reason(),
@@ -217,7 +217,7 @@ fn no_camera_update_keeps_published_shadow_policy_and_camera_generation() {
     assert_eq!(host.view().unwrap().unwrap().view_matrix(), before);
     assert_eq!(host.render.readiness.shadow_policy, Some(policy));
     assert_eq!(host.render.readiness.published, generation);
-    assert!(host.render.readiness.queue.is_empty());
+    assert!(host.progress().queued == 0);
 }
 
 fn shadow_camera_host() -> RetainedHost {
@@ -276,7 +276,7 @@ fn queued_shadow_requests_preserve_omission_and_cut_until_submission() {
             TemporalHistoryReset::CameraCut
         );
     }
-    assert!(host.render.readiness.queue.is_empty());
+    assert!(host.progress().queued == 0);
     host.render.readiness.camera_history.submitted();
     assert_eq!(
         host.render.readiness.camera_history.reset_reason(),
@@ -317,7 +317,7 @@ fn cuts_wait_for_publication_and_collapse_before_submission() {
     let history = &host.render.readiness.camera_history;
     assert_eq!(history.prepare(|| calls.set(1)), TemporalHistoryReset::None);
     assert_eq!(calls.get(), 0);
-    while !host.render.readiness.queue.is_empty() {
+    while host.progress().queued != 0 {
         host.render.readiness.publish_front();
     }
     assert_eq!(

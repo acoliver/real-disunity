@@ -7,11 +7,33 @@ public sealed partial class Canvas
 {
     /// <summary>Updates the script-visible pose of each screen-space root before UI callbacks, so world
     /// queries under the canvas agree with the camera and layout that draw it.</summary>
+    /// <summary>How many times the canvas update searched every canvas for screen roots; tests use it to see an
+    /// unchanged hierarchy is searched once.</summary>
+    internal static long ScreenRootScans;
+
+    // The active, enabled root canvases in update order, and the world counts they were found under. Whether a canvas
+    // is one depends only on the hierarchy, activation, enabled states and which canvases exist.
+    private static (Canvas Canvas, RectTransform Rect)[] _screenRoots = [];
+    private static (ulong World, ulong Hierarchy, ulong Activity, ulong Enabled, int Canvases) _screenRootsKey = (0, 0, 0, 0, -1);
+
+    private static (Canvas Canvas, RectTransform Rect)[] ScreenRoots()
+    {
+        var (hierarchy, activity, enabled) = PresentationReadCache.Membership;
+        var key = (DisunityHost.WorldHandle, hierarchy, activity, enabled, DisunityHost.NativeComponentVersion<Canvas>());
+        if (key == _screenRootsKey) return _screenRoots;
+        ScreenRootScans++;
+        var roots = new List<(Canvas, RectTransform)>();
+        foreach (var canvas in DisunityHost.NativeComponentsOf<Canvas>())
+            if (canvas.isActiveAndEnabled && canvas.isRootCanvas && canvas.transform is RectTransform rect) roots.Add((canvas, rect));
+        (_screenRoots, _screenRootsKey) = (roots.ToArray(), key);
+        return _screenRoots;
+    }
+
     internal static void DriveScreenRoots()
     {
-        foreach (var canvas in DisunityHost.NativeComponentsOf<Canvas>())
+        foreach (var (canvas, rect) in ScreenRoots())
         {
-            if (!canvas.isActiveAndEnabled || !canvas.isRootCanvas || canvas.transform is not RectTransform rect) continue;
+            if (canvas.Life >= ComponentLife.Hidden || canvas.gameObject.IsDestroyed) continue;
             var mode = (RenderMode)canvas.Read().mode;
             if (mode == RenderMode.ScreenSpaceCamera)
             {

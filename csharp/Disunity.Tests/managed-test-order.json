@@ -165,6 +165,7 @@
     {"entry":"CommandBufferMeshArrayTests.Run","arguments":""},
     {"entry":"CommandBufferRenderPassTests.Run","arguments":""},
     {"entry":"SubPassDescriptorTests.Run","arguments":""},
+    {"entry":"CanvasRootTests.Run","arguments":""},
     {"entry":"ObjectModelTests.Run","arguments":""},
     {"entry":"TransformMemberTests.Run","arguments":""},
     {"entry":"HierarchyQueryTests.Run","arguments":""},

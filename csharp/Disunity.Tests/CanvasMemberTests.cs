@@ -157,11 +157,13 @@ internal static class CanvasMemberTests
     // not look up the Canvas component of each ancestor again.
     private static void RepeatedRootReads(Canvas top, Canvas leaf)
     {
-        Expect.That(ReferenceEquals(leaf.rootCanvas, top), "root before the repeated reads");
+        Expect.That(ReferenceEquals(leaf.rootCanvas, top) && top.isRootCanvas, "roots before the repeated reads");
         var before = Canvas.CanvasLookups;
+        var searches = Canvas.RootSearches;
         for (var i = 0; i < 1000; i++)
             Expect.That(ReferenceEquals(leaf.rootCanvas, top) && !leaf.isRootCanvas && top.isRootCanvas, "repeated root reads");
         Expect.That(Canvas.CanvasLookups == before, $"1000 unchanged root reads looked up {Canvas.CanvasLookups - before} canvases");
+        Expect.That(Canvas.RootSearches == searches, $"1000 unchanged root reads walked the parents {Canvas.RootSearches - searches} times");
     }
 
     private static void RootAfterHierarchyEdits(Canvas a, Canvas b, GameObject plain, Canvas c)

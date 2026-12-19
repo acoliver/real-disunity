@@ -61,7 +61,8 @@ impl Streaming {
             overlay.is_some_and(|overlay| overlay.needs_depth()),
         )?;
         plan.settings.validate(context)?;
-        if !self.advance_preparation(context, None, presentation, front)?
+        let beside = replacement_beside(&plan.settings, &context.device().limits());
+        if !self.advance_preparation(context, None, (presentation, beside), front)?
             || host.publication_blocked()
         {
             return Ok(());
@@ -136,3 +137,21 @@ fn stage_scene(
         .map_err(worldrunner_render_post::PostError::from)?;
     result
 }
+
+/// What a scene replacement allocates beside its scene: the renderer generation built while the
+/// live one still holds its storage, game targets included (a new scene keeps none of the live
+/// store), and what the incoming game passes may hold. A plan past the device limits fills it.
+fn replacement_beside(
+    settings: &worldrunner_render_scene::compositor::RendererConfiguration,
+    limits: &wgpu::Limits,
+) -> u64 {
+    settings
+        .allocations()
+        .validate(limits)
+        .unwrap_or(u64::MAX)
+        .saturating_add(settings.game_passes.resource_budget_bytes())
+}
+
+#[cfg(test)]
+#[path = "replacement_tests.rs"]
+mod tests;

@@ -19,7 +19,7 @@ impl TextureTiers {
         context: &super::GpuContext,
         prepared: &mut PreparedScene,
         shadows: Option<DirectionalShadowSettings>,
-        game: u64,
+        beside: u64,
     ) -> Option<TierChoice> {
         self.policy?;
         #[cfg(test)]
@@ -29,7 +29,7 @@ impl TextureTiers {
         #[cfg(not(test))]
         let memory = context.adapter_identity().gpu_usable_memory();
         let resident = context.submission().census().snapshot();
-        let planned = planned_bytes(prepared, &context.device().limits(), shadows, game);
+        let planned = planned_bytes(prepared, &context.device().limits(), shadows, beside);
         self.prepare(prepared, memory, resident, planned)
     }
 
@@ -53,13 +53,14 @@ impl TextureTiers {
 }
 
 /// Bytes the incoming scene allocates besides its textures: its meshes, environment, terrain
-/// sources and page pool, the shadow depth map, and `game`, what the game passes may hold. A
-/// scene whose allocations exceed the device limits counts as filling the device.
+/// sources and page pool, the shadow depth map, and `beside`: what the game passes may hold and,
+/// for a replacement, the renderer generation built beside the live one. A scene whose
+/// allocations exceed the device limits counts as filling the device.
 fn planned_bytes(
     prepared: &PreparedScene,
     limits: &wgpu::Limits,
     shadows: Option<DirectionalShadowSettings>,
-    game: u64,
+    beside: u64,
 ) -> u64 {
     let scene = prepared
         .resident_bytes_besides_textures(limits)
@@ -67,7 +68,7 @@ fn planned_bytes(
     let depth = shadows.map_or(0, |settings| {
         settings.depth_map_bytes(prepared.scene().effects())
     });
-    scene.saturating_add(depth).saturating_add(game)
+    scene.saturating_add(depth).saturating_add(beside)
 }
 
 #[cfg(test)]

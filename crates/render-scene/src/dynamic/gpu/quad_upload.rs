@@ -22,6 +22,8 @@ pub(super) struct QuadBytes {
 
 impl QuadBytes {
     fn pack(group: &[&DynamicQuad], overlay: bool) -> Self {
+        #[cfg(all(test, feature = "test-support"))]
+        QUAD_PACKS.set(QUAD_PACKS.get() + 1);
         let quad = group[0];
         let vertices = pack_quad(quad);
         let mut instances = Vec::new();
@@ -46,6 +48,20 @@ impl QuadBytes {
     }
 }
 
+#[cfg(all(test, feature = "test-support"))]
+thread_local! {
+    static QUAD_PACKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many quad groups `action` packed into vertex, instance and tint bytes. A group the
+/// previous overlay already drew unchanged is carried over without packing.
+#[cfg(all(test, feature = "test-support"))]
+pub(crate) fn count_quad_packs(action: impl FnOnce()) -> usize {
+    QUAD_PACKS.set(0);
+    action();
+    QUAD_PACKS.take()
+}
+
 impl QuadDraw {
     pub(super) fn stage(
         device: &Device,
@@ -56,7 +72,6 @@ impl QuadDraw {
     ) -> Self {
         let quad = group[0];
         let is_overlay = bindings.overlay.is_some();
-        let bytes = QuadBytes::pack(group, is_overlay);
         let texture = bindings.texture(quad.texture);
         let upload = QuadUpload {
             device,
@@ -64,12 +79,17 @@ impl QuadDraw {
             bindings,
             old,
         };
+        if let Some(draw) = upload.carried_over(group, &texture) {
+            upload.share_material(&draw);
+            return draw;
+        }
+        let bytes = QuadBytes::pack(group, is_overlay);
         let resources = upload.resources(quad, &bytes, &texture);
         let material = bindings
             .overlay
             .filter(|_| quad.stream_slot.is_none())
             .map(|overlay| upload.material_group(overlay.layout, &resources, &texture));
-        let distance = is_overlay.then(|| upload.distance_group(quad));
+        let distance = is_overlay.then(|| Arc::new(upload.distance_group(quad)));
         #[cfg(all(feature = "test-support", target_os = "linux"))]
         let vertex_uv_bytes = project_vertex_uvs(&bytes.vertices);
         #[cfg(all(feature = "test-support", target_os = "linux"))]
@@ -83,7 +103,8 @@ impl QuadDraw {
         });
         Self {
             resources: Arc::new(resources),
-            bytes: is_overlay.then_some(bytes),
+            bytes: is_overlay.then(|| Arc::new(bytes)),
+            quads: is_overlay.then(|| group.iter().map(|quad| **quad).collect()),
             external: texture.external,
             instance_count: u32::try_from(group.len()).expect("quad count was validated"),
             clip_rect: quad.clip_rect,
@@ -107,6 +128,40 @@ impl QuadDraw {
             vertex_uv_bytes,
             #[cfg(all(feature = "test-support", target_os = "linux"))]
             geometry_creation,
+        }
+    }
+}
+
+impl QuadDraw {
+    /// This draw again for the next overlay, sharing its resources and bytes.
+    fn carried(&self, bindings: &QuadBindings<'_>, quad: &DynamicQuad) -> Self {
+        Self {
+            resources: self.resources.clone(),
+            instance_count: self.instance_count,
+            clip_rect: self.clip_rect,
+            stream_slot: self.stream_slot,
+            material: self.material.clone(),
+            distance: self.distance.clone(),
+            bytes: self.bytes.clone(),
+            quads: self.quads.clone(),
+            external: self.external,
+            depth_test: self.depth_test,
+            back_buffer: self.back_buffer,
+            #[cfg(all(feature = "test-support", target_os = "linux"))]
+            texture_slot: self.texture_slot,
+            #[cfg(all(feature = "test-support", target_os = "linux"))]
+            vertex_uv_bytes: self.vertex_uv_bytes.clone(),
+            #[cfg(all(feature = "test-support", target_os = "linux"))]
+            sampler_creation: quad.texture.and_then(|index| {
+                bindings
+                    .geometry
+                    .sampler_creations
+                    .get(index)
+                    .copied()
+                    .flatten()
+            }),
+            #[cfg(all(feature = "test-support", target_os = "linux"))]
+            geometry_creation: self.geometry_creation.clone(),
         }
     }
 }
@@ -183,6 +238,38 @@ struct QuadUpload<'a> {
 }
 
 impl QuadUpload<'_> {
+    /// The previous overlay's draw at this position when staging `group` would rebuild it
+    /// exactly: the same quads over the same texture, sampler, index and material buffers.
+    /// Staging then needs neither the packed bytes nor the comparison against the old ones.
+    fn carried_over(
+        &self,
+        group: &[&DynamicQuad],
+        source: &TextureBinding<'_>,
+    ) -> Option<QuadDraw> {
+        let old = self.old?;
+        let overlay = self.bindings.geometry.overlay_uniforms.as_ref()?;
+        let resources = &old.resources;
+        let unchanged = self.bindings.overlay.is_some()
+            && old.quads.as_deref()?.len() == group.len()
+            && old
+                .quads
+                .iter()
+                .flat_map(|quads| quads.iter())
+                .zip(group)
+                .all(|(a, b)| a == *b)
+            && old.external == source.external
+            && resources.albedo == *source.texture
+            && resources.sampler == *source.sampler
+            && resources.indices == *self.bindings.indices
+            && resources.material == overlay.material
+            && old.distance.as_ref()?.premultiplied == self.premultiplied(group[0]);
+        unchanged.then(|| old.carried(self.bindings, group[0]))
+    }
+
+    fn premultiplied(&self, quad: &DynamicQuad) -> bool {
+        quad.texture.is_some() && quad.texture == self.bindings.geometry.layer
+    }
+
     fn resources(
         &self,
         quad: &DynamicQuad,
@@ -287,6 +374,9 @@ impl QuadUpload<'_> {
             .overlay_uniforms
             .as_ref()
             .expect("overlay uniforms");
+        if let Some(group) = self.shared_material(&resources.albedo_view, source.sampler) {
+            return group;
+        }
         if let Some(group) = self
             .old
             .filter(|old| {
@@ -295,20 +385,49 @@ impl QuadUpload<'_> {
             })
             .and_then(|old| old.material.as_ref())
         {
+            self.remember_material(&resources.albedo_view, source.sampler, group);
             return group.clone();
         }
         let mut bound = [&uniforms.placeholder; 5];
         bound[0] = &resources.albedo_view;
         #[cfg(all(test, feature = "test-support"))]
         super::super::gpu_work::observe(|work| work.material_bindings += 1);
-        material_group(
+        let group = material_group(
             self.device,
             layout,
             &resources.material,
             &bound,
             source.sampler,
             &uniforms.heights,
-        )
+        );
+        self.remember_material(&resources.albedo_view, source.sampler, &group);
+        group
+    }
+
+    fn shared_material(&self, view: &TextureView, sampler: &Sampler) -> Option<BindGroup> {
+        let materials = self.bindings.materials.borrow();
+        let (_, _, group) = materials
+            .iter()
+            .find(|(held_view, held_sampler, _)| held_view == view && held_sampler == sampler)?;
+        Some(group.clone())
+    }
+
+    fn remember_material(&self, view: &TextureView, sampler: &Sampler, group: &BindGroup) {
+        self.bindings
+            .materials
+            .borrow_mut()
+            .push((view.clone(), sampler.clone(), group.clone()));
+    }
+
+    /// Lets the groups staged after a carried-over draw bind the material it already has.
+    fn share_material(&self, draw: &QuadDraw) {
+        if let Some(group) = draw.material.as_ref()
+            && self
+                .shared_material(&draw.resources.albedo_view, &draw.resources.sampler)
+                .is_none()
+        {
+            self.remember_material(&draw.resources.albedo_view, &draw.resources.sampler, group);
+        }
     }
 
     fn distance_group(&self, quad: &DynamicQuad) -> DistanceBinding {
@@ -318,7 +437,7 @@ impl QuadUpload<'_> {
             .overlay_uniforms
             .as_ref()
             .expect("overlay uniforms");
-        let premultiplied = quad.texture.is_some() && quad.texture == self.bindings.geometry.layer;
+        let premultiplied = self.premultiplied(quad);
         let bytes = super::super::distance::pack(
             quad.distance_field,
             premultiplied,
@@ -347,6 +466,7 @@ impl QuadUpload<'_> {
             uniform,
             group,
             bytes,
+            premultiplied,
         }
     }
 }
@@ -356,6 +476,7 @@ pub(super) struct DistanceBinding {
     uniform: Buffer,
     pub(super) group: BindGroup,
     pub(super) bytes: Vec<u8>,
+    premultiplied: bool,
 }
 
 #[derive(Clone, Debug)]

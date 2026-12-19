@@ -2,7 +2,10 @@
 use super::overlay_indexed;
 #[cfg(all(feature = "test-support", target_os = "linux"))]
 use super::{Draw, PassWitness};
-use super::{DynamicGpu, QuadDraw, RenderPass, set_scissor, stream_images::StreamPlaneSet};
+use super::{
+    DynamicGpu, QuadDraw, RenderPass, pass_state::OverlayPassState, scissor_rect,
+    stream_images::StreamPlaneSet,
+};
 use crate::upload::MATERIAL_GROUP;
 use std::{ops::Range, sync::Arc};
 use worldrunner_world_simulation::ui::presentation::{UiBlur, UiDrawKind};
@@ -69,13 +72,18 @@ impl DynamicGpu {
         }
         let index_buffer = self.indices.as_ref().expect("resident quads have indices");
         pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+        let mut state = OverlayPassState::default();
+        let context = OverlayContext {
+            pipelines,
+            viewport,
+            stream_slots: &self.stream_slots,
+        };
         for draw in &self.draws[range] {
             let Some(depth_tested) = record_overlay_item(
                 pass,
+                &mut state,
                 draw,
-                pipelines,
-                viewport,
-                &self.stream_slots,
+                context,
                 #[cfg(all(feature = "test-support", target_os = "linux"))]
                 witness,
             ) else {
@@ -90,23 +98,18 @@ impl DynamicGpu {
     }
 }
 
-fn record_overlay_item(
-    pass: &mut RenderPass<'_>,
-    draw: &QuadDraw,
-    pipelines: OverlayPipelines<'_>,
+#[derive(Clone, Copy)]
+struct OverlayContext<'a> {
+    pipelines: OverlayPipelines<'a>,
     viewport: [u32; 2],
-    stream_slots: &[Arc<StreamPlaneSet>],
-    #[cfg(all(feature = "test-support", target_os = "linux"))] witness: Option<&PassWitness<'_>>,
-) -> Option<bool> {
-    // The applied scissor is recorded by the Linux witness or the cross-platform test recorder.
-    #[cfg(all(feature = "test-support", any(test, target_os = "linux")))]
-    let effective_scissor = set_scissor(pass, draw.clip_rect, viewport)?;
-    #[cfg(not(all(feature = "test-support", any(test, target_os = "linux"))))]
-    set_scissor(pass, draw.clip_rect, viewport)?;
-    let blur = draw
-        .back_buffer
-        .map(|_| pipelines.blur.expect("prepared blur capture"));
-    let selected_pipeline = if let Some((pipeline, _)) = blur {
+    stream_slots: &'a [Arc<StreamPlaneSet>],
+}
+
+fn select_pipeline<'a>(
+    draw: &QuadDraw,
+    pipelines: OverlayPipelines<'a>,
+) -> &'a wgpu::RenderPipeline {
+    if let Some((pipeline, _)) = draw.back_buffer.and(pipelines.blur) {
         pipeline
     } else if draw.stream_slot.is_some() {
         pipelines.stream.expect("prepared stream pipeline")
@@ -116,31 +119,55 @@ fn record_overlay_item(
             .expect("prepared depth-tested overlay pipeline")
     } else {
         pipelines.ordinary
-    };
-    pass.set_pipeline(selected_pipeline);
+    }
+}
+
+fn bind_groups(
+    pass: &mut RenderPass<'_>,
+    state: &mut OverlayPassState,
+    draw: &QuadDraw,
+    context: OverlayContext<'_>,
+) {
     if let Some(slot) = draw.stream_slot {
-        pass.set_bind_group(3, &stream_slots[slot].group, &[]);
+        state.set_bind_group(pass, 3, &context.stream_slots[slot].group);
     } else {
-        if let Some((_, group)) = blur {
-            pass.set_bind_group(3, group, &[]);
+        if let Some((_, group)) = draw.back_buffer.and(context.pipelines.blur) {
+            state.set_bind_group(pass, 3, group);
         }
         let material = draw
             .material
             .as_ref()
             .expect("ordinary overlay material group");
-        pass.set_bind_group(MATERIAL_GROUP, material, &[]);
+        state.set_bind_group(pass, MATERIAL_GROUP, material);
     }
     let distance = draw.distance.as_ref().expect("overlay distance group");
-    pass.set_bind_group(2, &distance.group, &[]);
+    state.set_bind_group(pass, 2, &distance.group);
+}
+
+fn record_overlay_item(
+    pass: &mut RenderPass<'_>,
+    state: &mut OverlayPassState,
+    draw: &QuadDraw,
+    context: OverlayContext<'_>,
+    #[cfg(all(feature = "test-support", target_os = "linux"))] witness: Option<&PassWitness<'_>>,
+) -> Option<bool> {
+    let effective_scissor = scissor_rect(draw.clip_rect, context.viewport)?;
+    state.set_scissor(pass, effective_scissor);
+    if draw.back_buffer.is_some() {
+        assert!(context.pipelines.blur.is_some(), "prepared blur capture");
+    }
+    let selected_pipeline = select_pipeline(draw, context.pipelines);
+    state.set_pipeline(pass, selected_pipeline);
+    bind_groups(pass, state, draw, context);
     let resources = &draw.resources;
     let corners = resources
         .corner_colors
         .as_ref()
         .expect("overlay quads carry corner colours");
-    pass.set_vertex_buffer(0, resources.vertices.slice(..));
-    pass.set_vertex_buffer(1, resources.instance.slice(..));
-    pass.set_vertex_buffer(2, resources.tint.slice(..));
-    pass.set_vertex_buffer(3, corners.slice(..));
+    state.set_vertex_buffer(pass, 0, &resources.vertices);
+    state.set_vertex_buffer(pass, 1, &resources.instance);
+    state.set_vertex_buffer(pass, 2, &resources.tint);
+    state.set_vertex_buffer(pass, 3, corners);
     let (first_index, end_index) = (0, resources.index_count);
     let base_vertex = 0;
     let (first_instance, end_instance) = (0, draw.instance_count);
@@ -154,7 +181,7 @@ fn record_overlay_item(
         record_witness(
             draw,
             selected_pipeline,
-            viewport,
+            context.viewport,
             effective_scissor,
             witness,
         );

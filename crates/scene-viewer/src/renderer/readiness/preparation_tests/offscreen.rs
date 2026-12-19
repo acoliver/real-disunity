@@ -56,6 +56,8 @@ fn offscreen_preparation_pending_rejects_fitted_generation_without_frame_submiss
     let authority = renderer.context.submission().clone();
     let (operations, _image, _runtime) = clearing_operations(&device, &authority);
     host.offer_program_entries(operations);
+    // The offer moves into the renderer's slot when a frame is staged; the packet stays put there.
+    host.stage_render();
     let packet = std::ptr::from_ref(host.queued_offscreen_for_test().unwrap());
     let serial = authority.submitted_serial();
     let capture_frame = renderer.streaming.captures.next_frame();

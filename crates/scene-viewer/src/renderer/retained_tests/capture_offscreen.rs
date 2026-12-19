@@ -102,6 +102,8 @@ fn accumulated_capture_keeps_offscreen_packet_when_admission_is_blocked() {
         .unwrap(),
     )
     .unwrap();
+    // The offer moves into the renderer's slot when a frame is staged; the packet stays put there.
+    host.stage_render();
     let packet = std::ptr::from_ref(host.queued_offscreen_for_test().unwrap());
     let before = authority.submitted_serial();
     let first = renderer

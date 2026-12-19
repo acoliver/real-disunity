@@ -135,6 +135,8 @@ impl QuadDraw {
 impl QuadDraw {
     /// This draw again for the next overlay, sharing its resources and bytes.
     fn carried(&self, bindings: &QuadBindings<'_>, quad: &DynamicQuad) -> Self {
+        #[cfg(not(all(feature = "test-support", target_os = "linux")))]
+        let _ = (bindings, quad);
         Self {
             resources: self.resources.clone(),
             instance_count: self.instance_count,

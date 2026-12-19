@@ -12,6 +12,7 @@ use worldrunner_world_simulation::graphics::{ComputeBindings, OffscreenWork, Tex
 use worldrunner_world_simulation::ui::presentation::CanvasCamera;
 
 use super::UiFrame;
+use super::census_text;
 use super::frame::{Mapper, Placed, ProducerSelection, Skip, is_scratch_render};
 use super::ids;
 use super::pixels::{self, Wanted};
@@ -123,11 +124,7 @@ impl Mapper<'_> {
                 return;
             }
         };
-        *self
-            .report
-            .built_by_kind
-            .entry(kind(work).to_owned())
-            .or_default() += 1;
+        census_text::count(&mut self.report.built_by_kind, kind(work), 1);
         if let (Some(owner), OffscreenWork::DrawMesh { block, .. }) = (owner, work) {
             let image = block.as_ref().and_then(|block| {
                 block
@@ -154,11 +151,11 @@ impl Mapper<'_> {
 
     fn count_skipped(&mut self, work: &OffscreenWork, skip: Skip) {
         *self.report.skipped.entry(skip).or_default() += 1;
-        *self
-            .report
-            .skipped_by_kind
-            .entry(format!("{}: {skip:?}", kind(work)))
-            .or_default() += 1;
+        census_text::count(
+            &mut self.report.skipped_by_kind,
+            census_text::skipped(kind(work), skip),
+            1,
+        );
     }
 
     fn append_records(&mut self, records: Vec<Record>, selected: Option<(usize, ColorOutput)>) {

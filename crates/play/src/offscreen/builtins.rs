@@ -208,7 +208,7 @@ const SINGULAR: f32 = 1.0e-12;
 #[must_use]
 pub fn instanced_draw_layer() -> PropertyLayer {
     let mut layer = PropertyLayer::default();
-    layer.values.set(
+    layer.values.set_static(
         WORLD_TRANSFORM_PARAMS,
         PropertyValue::Vector([0.0, 0.0, 0.0, 1.0]),
     );
@@ -219,18 +219,19 @@ pub fn instanced_draw_layer() -> PropertyLayer {
 #[must_use]
 pub fn draw_layer(local_to_world: &[f32; 16]) -> PropertyLayer {
     let matrix = Mat4::from_cols_array(local_to_world);
+    let determinant = matrix.determinant();
     let mut layer = instanced_draw_layer();
     layer
         .values
-        .set(OBJECT_TO_WORLD, PropertyValue::Matrix(*local_to_world));
-    if matrix.determinant() < 0.0 {
-        layer.values.set(
+        .set_static(OBJECT_TO_WORLD, PropertyValue::Matrix(*local_to_world));
+    if determinant < 0.0 {
+        layer.values.set_static(
             WORLD_TRANSFORM_PARAMS,
             PropertyValue::Vector([0.0, 0.0, 0.0, -1.0]),
         );
     }
-    if matrix.determinant().abs() > SINGULAR {
-        layer.values.set(
+    if determinant.abs() > SINGULAR {
+        layer.values.set_static(
             WORLD_TO_OBJECT,
             PropertyValue::Matrix(matrix.inverse().to_cols_array()),
         );
@@ -257,7 +258,7 @@ pub fn blit_layer() -> PropertyLayer {
     for name in [OBJECT_TO_WORLD, WORLD_TO_OBJECT, VIEW_PROJECTION] {
         layer
             .values
-            .set(name, PropertyValue::Matrix(Mat4::IDENTITY.to_cols_array()));
+            .set_static(name, PropertyValue::Matrix(Mat4::IDENTITY.to_cols_array()));
     }
     layer.values.set(
         PROJECTION_PARAMS,

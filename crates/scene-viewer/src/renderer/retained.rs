@@ -461,6 +461,16 @@ impl Renderer {
         self.render_retained_inner(host, HostDispatch::ordinary())
     }
 
+    /// Like [`Self::render_frame`], under a paired-delivery dispatch.
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+    pub(crate) fn render_frame_paired(
+        &mut self,
+        host: &mut RenderHost,
+        dispatch: HostDispatch<'_>,
+    ) -> Result<Option<FrameOutput>, ViewerError> {
+        self.render_retained_inner(host, dispatch)
+    }
+
     fn render_retained_with(
         &mut self,
         host: &mut crate::RetainedHost,

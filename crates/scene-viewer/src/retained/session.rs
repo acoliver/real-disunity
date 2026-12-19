@@ -538,6 +538,13 @@ impl Session<'_> {
             .render_clock()
             .unwrap_or(self.host.options.render_clock);
         self.host.refused_settings = None;
+        #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+        if !matches!(
+            self.paired_delivery.dispatch_state(),
+            HostDispatch::Ordinary
+        ) {
+            return self.redraw_remote_paired(clock);
+        }
         let packet = self.host.stage_packet();
         let parked = self.host.parked_render();
         let host = &mut self.host;
@@ -548,6 +555,62 @@ impl Session<'_> {
         // The update is on its way; a frame that comes back undrawn asks for it again.
         self.pending = false;
         self.finish_remote()
+    }
+
+    /// A paired-delivery frame: drawn on the render thread under the session's frozen
+    /// expectation and original guard, after every frame already sent, and finished at once.
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+    fn redraw_remote_paired(&mut self, clock: crate::RenderClock) -> Result<bool, ViewerError> {
+        enum Paired {
+            Guarded(ExpectedPending, OriginalGuard),
+            Refuse,
+        }
+        let original = self.paired_original.take();
+        let paired = match (self.paired_delivery.dispatch_state(), original) {
+            (HostDispatch::Guarded(expected), Some(original)) => {
+                original.check_deadline()?;
+                Paired::Guarded(expected.expectation().clone(), original)
+            }
+            (HostDispatch::Guarded(_), None) => {
+                return Err(ViewerError::Driver(
+                    "paired delivery lock has no armed original guard".into(),
+                ));
+            }
+            _ => Paired::Refuse,
+        };
+        let packet = self.host.stage_packet();
+        let parked = self.host.parked_render();
+        let host = &mut self.host;
+        let (frames, ((drawn, facts, original), returns)) = host
+            .remote
+            .as_mut()
+            .expect("a remote renderer")
+            .call_with_host(&mut host.render, parked, packet, move |renderer, render| {
+                renderer.set_clock(clock);
+                let (drawn, original) = match paired {
+                    Paired::Guarded(expected, original) => {
+                        let guarded = (&expected, &original);
+                        let drawn =
+                            renderer.render_frame_paired(render, HostDispatch::Guarded(&guarded));
+                        (drawn, Some(original))
+                    }
+                    Paired::Refuse => (
+                        renderer.render_frame_paired(render, HostDispatch::Refuse),
+                        None,
+                    ),
+                };
+                let facts = FrameFacts::of(renderer, &drawn);
+                (drawn, facts, original)
+            })?;
+        for frame in frames {
+            self.host.take_finished(frame);
+        }
+        self.host.apply_returns(returns);
+        if matches!(drawn, Ok(None)) {
+            self.paired_original = original;
+        }
+        self.finish_remote()?;
+        self.finish_frame(drawn, facts)
     }
 
     /// Finishes every frame the render thread drew, in order.

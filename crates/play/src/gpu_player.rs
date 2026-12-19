@@ -545,7 +545,7 @@ fn lock_host(host: &Mutex<OffscreenHost>) -> Result<MutexGuard<'_, OffscreenHost
 pub struct PlayerGpu {
     offscreen: Arc<Mutex<OffscreenHost>>,
     /// The thread that builds every frame of `offscreen`.
-    builder: crate::offscreen::BuildWorker,
+    builder: Rc<crate::offscreen::BuildWorker>,
     report: Rc<RefCell<GpuWorkReport>>,
     authority: SubmissionAuthority,
     device: wgpu::Device,
@@ -786,7 +786,7 @@ impl PlayerGpu {
             .map_err(|error| format!("the offscreen build thread did not start: {error}"))?;
         Ok(Self {
             offscreen,
-            builder,
+            builder: Rc::new(builder),
             report: Rc::new(RefCell::new(GpuWorkReport {
                 device: device_line,
                 supplied_globals,

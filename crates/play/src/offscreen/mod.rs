@@ -114,7 +114,7 @@ pub use assets::sampler_of_stored;
 pub use assets::sampler_of_world;
 pub use assets::texture_of;
 pub use bounds::Bounds;
-pub(crate) use build_worker::{BuildJob, BuildWorker};
+pub(crate) use build_worker::BuildWorker;
 pub use builtins::CAMERA_POSITION;
 pub use builtins::MAIN_LIGHT_COLOR;
 pub use builtins::MAIN_LIGHT_POSITION;
@@ -163,6 +163,8 @@ pub use flush::FlushError;
 pub use flush::FlushOutcome;
 pub(crate) use flush::FrameBuild;
 pub use flush::OffscreenHost;
+#[cfg(test)]
+pub(crate) use flush::PendingFlush;
 pub use flush::UiRead;
 pub use frame::Adapted;
 pub use frame::Available;

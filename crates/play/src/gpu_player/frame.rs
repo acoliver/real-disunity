@@ -9,7 +9,7 @@ use worldrunner_render_program::unity::offscreen::{OffscreenOperations, PendingI
 
 use super::{GpuWorkReport, PlayerGpu};
 use crate::offscreen::{
-    AdaptStep, Assets, AuthoredProducerRequest, BuildJob, BuiltOperations, FrameBuild, FrameWork,
+    AdaptStep, Assets, AuthoredProducerRequest, BuiltOperations, FrameBuild, FrameWork,
     ProducerDiagnostic, Settling, UiBatch, UiFrame,
 };
 use crate::target_read::{Finished, finish, refuse};
@@ -78,7 +78,7 @@ impl PlayerGpu {
     fn build_on_worker(&self, step: AdaptStep) -> Result<FrameBuild, Refusal> {
         match step {
             AdaptStep::Done(built) => Ok(*built),
-            AdaptStep::Build(pending) => self.builder.run(BuildJob::Pending(pending)),
+            AdaptStep::Build(pending) => self.builder.run(pending),
         }
     }
 

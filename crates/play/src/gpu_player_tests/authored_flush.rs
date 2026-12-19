@@ -282,3 +282,20 @@ fn authored_headless_refusal_leaves_the_target_read_unwritten() {
     assert_eq!(gpu.drawn_screen(), None);
     assert!(!file.exists());
 }
+
+#[test]
+fn no_flush_is_built_on_the_calling_thread() {
+    let _turn = fixture_turn();
+    let stage = tempfile::tempdir().unwrap();
+    let request = fixture(stage.path());
+    let gpu = PlayerGpu::headless(stage.path(), &GpuLaunch::default()).unwrap();
+    let mut host = booted_fixture_host();
+    gpu.install(&mut host, false).unwrap();
+    host.run_slice(&request).unwrap();
+    let report = gpu.report();
+    assert_eq!(report.flushes, 1);
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    let built = gpu.host().built_on;
+    assert!(built.is_some(), "the flush was built");
+    assert_ne!(built, Some(std::thread::current().id()));
+}

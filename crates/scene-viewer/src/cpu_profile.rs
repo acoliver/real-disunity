@@ -89,6 +89,21 @@ impl CpuProfile {
         ACTIVE.with_borrow(Option::is_some)
     }
 
+    /// Adds rows another thread recorded of work this thread waited for, as this thread's
+    /// current frame. Their time counts as covered, so a span open here keeps only its own.
+    pub fn absorb(rows: Vec<CpuSpan>, dropped: u64) {
+        ACTIVE.with_borrow_mut(|active| {
+            if let Some(records) = active {
+                for mut row in rows {
+                    records.covered += row.exclusive;
+                    row.frame = records.frame;
+                    records.push(row);
+                }
+                records.dropped = records.dropped.saturating_add(dropped);
+            }
+        });
+    }
+
     pub(crate) fn tracking_updates() -> bool {
         ACTIVE.with_borrow(|active| {
             active

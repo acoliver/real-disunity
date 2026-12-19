@@ -54,6 +54,7 @@ mod budget_submission;
 mod build_steps;
 pub(crate) use build_steps::AdaptStep;
 pub(crate) use build_steps::PendingBuild;
+pub(crate) use synchronous::PendingFlush;
 mod parts;
 mod screen_view;
 mod submission;

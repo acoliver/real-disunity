@@ -10,20 +10,100 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 
 use worldrunner_render_program::unity::offscreen::{OffscreenError, Refusal};
+use worldrunner_scene_viewer::cpu_profile::{CpuProfile, CpuSpan};
+#[cfg(any(test, feature = "test-support"))]
+use worldrunner_scene_viewer::entry_observation::{self, Observation};
 
-use super::flush::PendingBuild;
-use super::{FrameBuild, OffscreenHost};
+use super::flush::{PendingBuild, PendingFlush};
+use super::{FlushError, FlushOutcome, FrameBuild, OffscreenHost};
 
 /// Work for the build thread.
 pub(crate) enum BuildJob {
     /// The build half of a frame the caller adapted.
     Pending(Box<PendingBuild>),
+    /// The build, submission and read back of a GPU flush the caller adapted.
+    Flush(Box<PendingFlush>),
+}
+
+/// What the build thread gives back for a job.
+enum Built {
+    Frame(Box<Result<FrameBuild, Refusal>>),
+    Flush(Box<Result<FlushOutcome, FlushError>>),
+}
+
+/// What the caller is recording of its own thread's work. The build thread records the same of a
+/// job the caller waits for, and the caller adds it to its own.
+#[derive(Clone, Copy)]
+struct Watch {
+    profile: bool,
+    #[cfg(any(test, feature = "test-support"))]
+    observe: bool,
+}
+
+/// What the build thread recorded of one job.
+struct Evidence {
+    rows: Vec<CpuSpan>,
+    dropped: u64,
+    #[cfg(any(test, feature = "test-support"))]
+    observation: Option<Observation>,
+}
+
+impl Watch {
+    fn current() -> Self {
+        Self {
+            profile: CpuProfile::enabled(),
+            #[cfg(any(test, feature = "test-support"))]
+            observe: entry_observation::observing(),
+        }
+    }
+
+    /// Runs `job` on this thread and records what the caller is recording.
+    fn record(self, job: impl FnOnce() -> Built) -> (Built, Evidence) {
+        let profile = if self.profile {
+            CpuProfile::begin()
+        } else {
+            None
+        };
+        #[cfg(any(test, feature = "test-support"))]
+        let (built, observation) = self.observed(job);
+        #[cfg(not(any(test, feature = "test-support")))]
+        let built = job();
+        let (rows, dropped) = profile.map(CpuProfile::finish).unwrap_or_default();
+        let evidence = Evidence {
+            rows,
+            dropped,
+            #[cfg(any(test, feature = "test-support"))]
+            observation,
+        };
+        (built, evidence)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn observed(self, job: impl FnOnce() -> Built) -> (Built, Option<Observation>) {
+        if !self.observe {
+            return (job(), None);
+        }
+        let mut built = None;
+        let observation = entry_observation::observe(|| built = Some(job()));
+        (built.expect("the observed job ran"), Some(observation))
+    }
+}
+
+impl Evidence {
+    /// Adds what the build thread recorded to the calling thread's records.
+    fn absorb(self) {
+        CpuProfile::absorb(self.rows, self.dropped);
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(observation) = self.observation {
+            entry_observation::absorb(observation);
+        }
+    }
 }
 
 /// The build thread, and the channels to it.
 pub(crate) struct BuildWorker {
-    jobs: Option<SyncSender<BuildJob>>,
-    done: Receiver<Result<FrameBuild, Refusal>>,
+    jobs: Option<SyncSender<(BuildJob, Watch)>>,
+    done: Receiver<(Built, Evidence)>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -50,15 +130,36 @@ impl BuildWorker {
     ///
     /// # Errors
     /// Fails with the build's refusal, or with a frame-wide refusal when the thread has stopped.
-    pub(crate) fn run(&self, job: BuildJob) -> Result<FrameBuild, Refusal> {
+    pub(crate) fn run(&self, pending: Box<PendingBuild>) -> Result<FrameBuild, Refusal> {
+        match self.exchange(BuildJob::Pending(pending)) {
+            Some(Built::Frame(built)) => *built,
+            _ => Err(stopped()),
+        }
+    }
+
+    /// Runs a flush on the build thread and waits for its outcome. The caller must not hold the
+    /// host's lock.
+    ///
+    /// # Errors
+    /// Fails as the flush does, or with a refusal when the thread has stopped.
+    pub(crate) fn run_flush(&self, pending: Box<PendingFlush>) -> Result<FlushOutcome, FlushError> {
+        match self.exchange(BuildJob::Flush(pending)) {
+            Some(Built::Flush(outcome)) => *outcome,
+            _ => Err(FlushError::Offscreen(stopped().error)),
+        }
+    }
+
+    /// Sends `job` and waits for what the thread gives back, or `None` when it has stopped. What
+    /// the thread recorded of the job joins this thread's records.
+    fn exchange(&self, job: BuildJob) -> Option<Built> {
+        let watch = Watch::current();
         let sent = self
             .jobs
             .as_ref()
-            .is_some_and(|jobs| jobs.send(job).is_ok());
-        if !sent {
-            return Err(stopped());
-        }
-        self.done.recv().unwrap_or_else(|_| Err(stopped()))
+            .is_some_and(|jobs| jobs.send((job, watch)).is_ok());
+        let (built, evidence) = sent.then(|| self.done.recv().ok()).flatten()?;
+        evidence.absorb();
+        Some(built)
     }
 }
 
@@ -75,17 +176,17 @@ impl Drop for BuildWorker {
 
 fn serve(
     host: &Mutex<OffscreenHost>,
-    inbox: &Receiver<BuildJob>,
-    outbox: &SyncSender<Result<FrameBuild, Refusal>>,
+    inbox: &Receiver<(BuildJob, Watch)>,
+    outbox: &SyncSender<(Built, Evidence)>,
 ) {
-    for job in inbox {
-        let built = match job {
-            BuildJob::Pending(pending) => host
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .build_pending(pending),
-        };
-        if outbox.send(built).is_err() {
+    for (job, watch) in inbox {
+        let mut host = host.lock().unwrap_or_else(PoisonError::into_inner);
+        let done = watch.record(|| match job {
+            BuildJob::Pending(pending) => Built::Frame(Box::new(host.build_pending(pending))),
+            BuildJob::Flush(pending) => Built::Flush(Box::new(host.run_flush(pending))),
+        });
+        drop(host);
+        if outbox.send(done).is_err() {
             break;
         }
     }

@@ -38,3 +38,10 @@ fn dropping_the_player_joins_the_build_worker() {
         "the build thread still holds the host after the player is gone"
     );
 }
+
+#[test]
+fn a_pending_flush_is_send() {
+    fn send<T: Send>() {}
+    send::<crate::offscreen::PendingFlush>();
+    send::<crate::offscreen::FlushOutcome>();
+}

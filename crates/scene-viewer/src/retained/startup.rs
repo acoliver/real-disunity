@@ -51,6 +51,7 @@ impl RetainedHost {
             queued: std::collections::VecDeque::new(),
             staged_preparations: std::collections::VecDeque::new(),
             changed_inputs: super::render_host::ChangedInputs::default(),
+            statistics: None,
             first_drawable_request: None,
             drawable_events: super::render_host::DrawableEvents::default(),
             replacement_events: std::collections::VecDeque::new(),

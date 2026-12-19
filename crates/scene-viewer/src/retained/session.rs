@@ -90,7 +90,7 @@ impl<'a> Session<'a> {
             && self.failure.is_none()
             && !self.closed
             && !host.exit
-            && host.render.statistics.is_none()
+            && host.statistics.is_none()
             && progress.accepted == 0
             && progress.ready == 0
             && progress.published == 0
@@ -502,7 +502,7 @@ impl Content for Session<'_> {
         let frame_drawn = renderer.render_retained(&mut self.host);
         if let Some(output) = self.frame_output(frame_drawn)? {
             self.frame = renderer.submitted_frame();
-            self.host.render.statistics = Some(super::RetainedFrameStatistics {
+            self.host.statistics = Some(super::RetainedFrameStatistics {
                 frame: self.frame,
                 generation: self.host.progress().published,
                 scene: renderer.take_statistics(),

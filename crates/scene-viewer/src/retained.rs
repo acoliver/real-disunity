@@ -394,6 +394,8 @@ pub struct RetainedHost {
     pub(crate) queued: std::collections::VecDeque<readiness::Queued>,
     /// Preparations main accepted since the last staged frame, handed to the renderer in order.
     pub(crate) staged_preparations: std::collections::VecDeque<readiness::Preparation>,
+    /// The latest submitted frame's statistics, which main builds from the frame's result.
+    pub(crate) statistics: Option<RetainedFrameStatistics>,
     /// The generation whose first presented drawable main asked for, until its outcome arrives.
     pub(crate) first_drawable_request: Option<u64>,
     /// First-drawable outcomes the renderer handed over, not yet delivered to the driver.

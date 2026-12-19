@@ -7,8 +7,8 @@
 use super::readiness::{Publication, QueuedUpdate, Readiness};
 use super::replacement::Replacement;
 use super::{
-    CameraContinuity, OffscreenSlot, RetainedEvent, RetainedFrameStatistics, RetainedUpdate,
-    SceneReplacementOutcome, ViewerError, capture,
+    CameraContinuity, OffscreenSlot, RetainedEvent, RetainedUpdate, SceneReplacementOutcome,
+    ViewerError, capture,
 };
 use crate::FirstPresentedDrawableOutcome;
 use std::collections::VecDeque;
@@ -161,7 +161,6 @@ pub(crate) struct RenderHost {
 
     pub(crate) gpu_timing: super::timing::GpuTimings,
     pub(crate) light_diagnostics: super::light_diagnostics::LightDiagnosticsState,
-    pub(crate) statistics: Option<RetainedFrameStatistics>,
     pub(crate) first_drawable_generation: Option<u64>,
     pub(crate) first_drawable_events: DrawableEvents,
     pub(crate) capture_pool: u64,
@@ -199,7 +198,6 @@ impl RenderHost {
             outbox: Vec::new(),
             gpu_timing: super::timing::GpuTimings::new(gpu_timing_requested),
             light_diagnostics: super::light_diagnostics::LightDiagnosticsState::default(),
-            statistics: None,
             first_drawable_generation: None,
             first_drawable_events: DrawableEvents::default(),
             capture_pool,

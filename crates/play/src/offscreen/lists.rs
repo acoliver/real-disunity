@@ -46,6 +46,7 @@ use worldrunner_world_simulation::shadows::SHADOWS_ONLY;
 use super::bounds::enclosing_sphere;
 use super::bounds::outside_planes;
 use super::bounds::touches_sphere;
+use super::census_text;
 use super::frame::LIST_UNTAGGED_LIGHT_MODE;
 use super::frame::Mapper;
 use super::frame::PASS_TAG;
@@ -184,7 +185,10 @@ impl<'a> Mapper<'a> {
             return *known;
         }
         let snapshot = self.snapshot;
-        let result = match self.renderer(&snapshot.renderers[index]) {
+        let mut cache = std::mem::take(&mut self.renderer_cache);
+        let mapped = self.reused_renderer(cache.get_mut(index), &snapshot.renderers[index]);
+        self.renderer_cache = cache;
+        let result = match mapped {
             Ok(renderer) => {
                 self.insert_renderer(RendererId(index as u64), renderer);
                 Ok(())
@@ -201,7 +205,7 @@ impl<'a> Mapper<'a> {
     /// Notes a list for the draw record that names it.
     pub(super) fn create_list(&mut self, id: u64, desc: &RendererListDesc) {
         self.report.lists.created += 1;
-        self.script.lists.insert(id, desc.clone());
+        self.script.lists.insert(id, Arc::new(desc.clone()));
     }
 
     /// Resolves list `id` at this place in the frame into a draw record.
@@ -220,9 +224,9 @@ impl<'a> Mapper<'a> {
             .script
             .lists
             .get(&id)
-            .cloned()
+            .map(Arc::clone)
             .ok_or(Skip::UnknownList)?;
-        let (RendererListDesc::Draw { cull, .. } | RendererListDesc::Shadow { cull, .. }) = &desc;
+        let (RendererListDesc::Draw { cull, .. } | RendererListDesc::Shadow { cull, .. }) = &*desc;
         let culled = self
             .script
             .culls
@@ -232,8 +236,8 @@ impl<'a> Mapper<'a> {
         let (target, raster) = self.draw_target()?;
         let (values, eye) = self.current_view()?;
         let mask = self.script.cull_masks.get(cull).copied().unwrap_or(0);
-        let main = MainLight::picked_by(&self.snapshot.lights, mask);
-        let draws = match &desc {
+        let main = self.light_memo.main_light(&self.snapshot.lights, mask);
+        let draws = match &*desc {
             RendererListDesc::Draw { .. } => self.draw_items(&culled.kept, &desc, (eye, &main)),
             RendererListDesc::Shadow { .. } => self.shadow_items(&culled, &desc, &main),
         };
@@ -242,7 +246,7 @@ impl<'a> Mapper<'a> {
             lists.empty += 1;
             return Ok(Vec::new());
         }
-        if matches!(desc, RendererListDesc::Shadow { .. }) {
+        if matches!(*desc, RendererListDesc::Shadow { .. }) {
             lists.shadow_drawn += 1;
         } else {
             lists.drawn += 1;
@@ -259,22 +263,12 @@ impl<'a> Mapper<'a> {
 
     fn left_out(&mut self, reason: &str, count: usize) {
         if count > 0 {
-            *self
-                .report
-                .lists
-                .left_out
-                .entry(reason.to_owned())
-                .or_default() += count;
+            census_text::count(&mut self.report.lists.left_out, reason, count);
         }
     }
 
     fn drawn_with(&mut self, tag: &str) {
-        *self
-            .report
-            .lists
-            .draws_by_tag
-            .entry(tag.to_owned())
-            .or_default() += 1;
+        census_text::count(&mut self.report.lists.draws_by_tag, tag, 1);
     }
 
     /// The ordinary layers the cull and list both admit. Shadow lists have no extra layer mask.
@@ -542,7 +536,7 @@ impl<'a> Mapper<'a> {
         match self.list_renderer(index) {
             Ok(()) => true,
             Err(skip) => {
-                self.left_out(&format!("renderer {skip:?}"), 1);
+                self.left_out(census_text::renderer_left_out(skip), 1);
                 false
             }
         }

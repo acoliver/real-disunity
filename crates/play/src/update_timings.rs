@@ -413,6 +413,43 @@ mod tests {
     }
 
     #[test]
+    fn worker_thread_spans_count_in_their_stage_total() {
+        let field = |line: &str, name: &str| {
+            line.split_whitespace()
+                .filter_map(|word| word.split_once('='))
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| value.parse::<f64>().unwrap())
+        };
+        let profile = CpuProfile::begin_updates(move |update| {
+            let (line, phases) = format_update(&update);
+            assert!(
+                field(&line, "viewer_submit").is_some_and(|seconds| seconds >= 0.004),
+                "{line}"
+            );
+            assert!(phases[3] >= Duration::from_millis(4), "{line}");
+        })
+        .unwrap();
+        CpuProfile::start_updates();
+        CpuProfile::start_update(9);
+        let spans = CpuProfile::worker();
+        let spans = std::thread::spawn(move || {
+            let recorder = spans.install().unwrap();
+            CpuProfile::frame(9);
+            {
+                let _span = CpuProfile::span("viewer_submit");
+                std::thread::sleep(Duration::from_millis(4));
+            }
+            drop(recorder);
+            spans
+        })
+        .join()
+        .unwrap();
+        CpuProfile::merge(spans.take());
+        CpuProfile::complete_update();
+        drop(profile);
+    }
+
+    #[test]
     fn update_timings_preserve_inclusive_load_burst_fields() {
         use worldrunner_scene_viewer::cpu_profile::CpuSpan;
 

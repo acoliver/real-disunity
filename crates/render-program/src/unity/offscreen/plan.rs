@@ -51,6 +51,7 @@ use super::selection::{
     DrawSource, RetainedDraw, RetainedPlanning, Selection, SelectionKey, mesh_revision,
 };
 use super::selection_inputs::{InputStamp, SelectionInputs};
+use super::selection_reads::StateRead;
 use super::steps::Globals;
 use super::storage_buffers::check_stage_limits;
 use super::storage_buffers::require_buffers;
@@ -390,9 +391,13 @@ impl Services<'_> {
         };
         self.counts.program_time += started.elapsed();
         let mut state_reads = Vec::new();
+        let layers = spec.layers.as_slice();
+        let stamped = stamp.state_names() == self.selection_inputs.state_names().len();
+        let state_names = self.selection_inputs.state_names();
         let mut state = resolve_state_with(&resolved.state, |name| {
-            let value = spec.layers.value(name);
-            state_reads.push((name.to_owned(), value.cloned()));
+            let (read, value) =
+                StateRead::read(name, layers, stamped && state_names.contains(name));
+            state_reads.push(read);
             value
         })?;
         state.state.depth_compare = depth_range::depth_test(state.state.depth_compare);

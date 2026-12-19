@@ -49,6 +49,18 @@ struct Projection {
     stand_ins: Vec<(String, String)>,
 }
 
+impl InputStamp {
+    /// The ids of the draw's layers, highest first, and 0 past the last.
+    pub(super) fn layer_ids(&self) -> &[u64; 9] {
+        &self.layers
+    }
+
+    /// How many state names the layers were projected with.
+    pub(super) fn state_names(&self) -> usize {
+        self.state_names
+    }
+}
+
 impl SelectionInputs {
     pub(super) fn begin(&mut self, textures: &TextureTable, defaults: UndeclaredTextures) {
         self.prepared.clear();

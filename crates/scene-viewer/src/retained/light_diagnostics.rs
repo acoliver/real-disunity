@@ -58,8 +58,23 @@ pub(crate) struct LightDiagnosticsState {
 }
 
 impl LightDiagnosticsState {
+    /// Moves the renderer's outcomes into main's copy and takes its remaining count, unless main
+    /// has a newer request the next frame will hand over.
+    pub(crate) fn hand_over(&mut self, main: &mut Self, request_pending: bool) {
+        if !request_pending {
+            main.requested = self.requested;
+        }
+        for frame in self.untaken.drain(..) {
+            main.deliver(frame);
+        }
+    }
+
     pub(crate) fn has_request(&self) -> bool {
         self.requested > 0
+    }
+
+    pub(crate) fn request(&mut self, frames: u32) {
+        self.requested = frames;
     }
 
     /// Records that one requested frame opened a capture.
@@ -80,18 +95,19 @@ impl super::RetainedHost {
     /// and yields one outcome, measured or not. A later call replaces the remaining count; zero
     /// cancels frames not yet drawn.
     pub fn request_local_light_diagnostics(&mut self, frames: u32) {
-        self.render.light_diagnostics.requested = frames;
+        self.light_diagnostics.requested = frames;
+        self.changed_inputs.light_diagnostics = Some(frames);
     }
 
     /// Requested frames not yet drawn.
     pub fn pending_local_light_diagnostics(&self) -> u32 {
-        self.render.light_diagnostics.requested
+        self.light_diagnostics.requested
     }
 
     /// Every outcome that became ready since the previous call. Outcomes that need no readback
     /// can precede earlier frames' reports, so order by `frame_id` when it matters.
     pub fn take_local_light_diagnostics(&mut self) -> Vec<FrameLightDiagnostics> {
-        self.render.light_diagnostics.untaken.drain(..).collect()
+        self.light_diagnostics.untaken.drain(..).collect()
     }
 }
 

@@ -77,6 +77,17 @@ impl GpuTimings {
         }
     }
 
+    /// Moves the renderer's frames and status into main's copy.
+    pub(crate) fn hand_over(&mut self, main: &mut Self) {
+        main.status = self.status;
+        for frame in self.untaken.drain(..) {
+            if main.untaken.len() == MAX_UNTAKEN_GPU_TIMINGS {
+                main.untaken.pop_front();
+            }
+            main.untaken.push_back(frame);
+        }
+    }
+
     fn take(&mut self) -> Vec<FrameGpuTiming> {
         self.untaken.drain(..).collect()
     }
@@ -84,14 +95,14 @@ impl GpuTimings {
 
 impl super::RetainedHost {
     pub fn gpu_timing(&self) -> GpuTiming {
-        self.render.gpu_timing.status
+        self.gpu_timing.status
     }
 
     /// Every frame whose timestamps completed since the previous call, oldest first, each with
     /// its frame id. Durations are nanoseconds, scaled by the queue timestamp period. Unusable
     /// counter pairs arrive as `InvalidTimestampPair`, never as fake zeros.
     pub fn take_gpu_timings(&mut self) -> Vec<FrameGpuTiming> {
-        self.render.gpu_timing.take()
+        self.gpu_timing.take()
     }
 }
 impl super::RetainedEventHost<'_> {

@@ -394,6 +394,10 @@ pub struct RetainedHost {
     pub(crate) queued: std::collections::VecDeque<readiness::Queued>,
     /// Preparations main accepted since the last staged frame, handed to the renderer in order.
     pub(crate) staged_preparations: std::collections::VecDeque<readiness::Preparation>,
+    /// Main's copy of the light diagnostics request and outcomes the renderer handed over.
+    pub(crate) light_diagnostics: light_diagnostics::LightDiagnosticsState,
+    /// Main's copy of the GPU timing status and frames the renderer handed over.
+    pub(crate) gpu_timing: timing::GpuTimings,
     /// The latest submitted frame's statistics, which main builds from the frame's result.
     pub(crate) statistics: Option<RetainedFrameStatistics>,
     /// The generation whose first presented drawable main asked for, until its outcome arrives.

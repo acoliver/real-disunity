@@ -75,6 +75,7 @@ pub(crate) struct ChangedInputs {
     pub(crate) ui_layers: Option<Option<wgpu::Texture>>,
     pub(crate) ui_targets: Option<Vec<worldrunner_render_scene::simulation::UiTarget>>,
     pub(crate) first_drawable: Option<Option<u64>>,
+    pub(crate) light_diagnostics: Option<u32>,
 }
 
 impl ChangedInputs {
@@ -93,6 +94,9 @@ impl ChangedInputs {
         }
         if let Some(generation) = self.first_drawable {
             render.first_drawable_generation = generation;
+        }
+        if let Some(frames) = self.light_diagnostics {
+            render.light_diagnostics.request(frames);
         }
     }
 }
@@ -477,6 +481,11 @@ impl super::RetainedHost {
         }
         self.render
             .take_notifications(&mut self.drawable_events, &mut self.replacement_events);
+        let light_request = self.changed_inputs.light_diagnostics.is_some();
+        self.render
+            .light_diagnostics
+            .hand_over(&mut self.light_diagnostics, light_request);
+        self.render.gpu_timing.hand_over(&mut self.gpu_timing);
     }
 
     /// Publishes the queue front and applies its effects on main.

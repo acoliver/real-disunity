@@ -6,7 +6,10 @@ mod tests;
 #[path = "player_ui_tests.rs"]
 mod ui_tests;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use worldrunner_disunity_runtime::{DisunityHost, StoredAssetReader};
 use worldrunner_render_plan::simulation::SpriteTextures;
@@ -138,7 +141,7 @@ impl PlayerTextures {
         match player_scene_texture(stored, self.block_path()) {
             Ok(scene) => {
                 self.failures.remove(&identity);
-                textures.textures.insert(identity, scene);
+                textures.textures.insert(identity, Arc::new(scene));
                 self.changed.insert(identity);
             }
             Err(error) => {

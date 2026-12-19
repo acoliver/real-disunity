@@ -513,11 +513,12 @@ the maximum is used and the reported choice has `fits: false`.
 The choice includes incoming fixed-size scene textures, the device census at
 preparation time, and what the incoming scene allocates besides its textures
 before any of it exists: meshes, environment storage, terrain layer sources, the
-terrain page pool, the shadow depth map, and the storage the game's own render
-programs declare with `RenderScene::with_program_resident_bytes`. Their sum uses `u128`; a total above the `u64::MAX` budget cap
+terrain page pool, the shadow depth map, and what the game passes may hold: the
+sum of every `GameFeatureFactory::resource_budget` (`GamePasses::resource_budget_bytes`),
+the ceiling the engine holds each factory's runtime and declared resources to. Their sum uses `u128`; a total above the `u64::MAX` budget cap
 cannot fit. During replacement, previous textures remain counted until their
 resident generation retires. This is a texture sizing policy, separate from
-presentation allocation admission. Undeclared program allocations and driver
+presentation allocation admission. Driver
 overhead are outside its estimate. With a policy enabled, retained texture
 replacements and appends containing textures prepare a complete replacement scene,
 so the global tier and its byte totals are recalculated together. Other resource

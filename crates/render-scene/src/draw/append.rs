@@ -172,11 +172,7 @@ impl PreparedScene {
             .terrain()
             .and_then(worldrunner_render_plan::SceneTerrain::page_policy)
             .map_or(0, worldrunner_render_plan::TerrainPagePolicy::budget_bytes);
-        let program = self.scene.resources().program_resident_bytes();
-        Ok(set
-            .validate(limits)?
-            .saturating_add(pages)
-            .saturating_add(program))
+        Ok(set.validate(limits)?.saturating_add(pages))
     }
 
     fn non_texture_allocations(&self) -> AllocationSet {

@@ -148,12 +148,6 @@ palette maps, layer sources and colorization. Impostor material atlas maps also
 stay authored so dropping levels cannot invalidate their frame grid. UI overlay
 textures are a separate dynamic table and never use scene handles.
 
-`RenderScene::with_program_resident_bytes` declares the device bytes the game's own
-render programs allocate beside the scene, such as a game terrain program's
-storage, which the scene tables never see. It defaults to zero, survives the same
-edits as the reducible declaration, and the renderer counts it before it chooses a
-texture tier.
-
 ## Material anisotropy
 
 `SceneMaterial::with_anisotropy` accepts a validated `TextureAnisotropy` and applies

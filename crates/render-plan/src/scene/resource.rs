@@ -320,9 +320,6 @@ pub struct SceneResources {
     logical_bytes: u64,
     /// Textures the scene declares level-reducible (`RenderScene::with_reducible_textures`).
     pub(super) reducible_textures: std::sync::Arc<[TextureHandle]>,
-    /// Device bytes the game's own render programs keep resident beside this scene
-    /// (`RenderScene::with_program_resident_bytes`).
-    pub(super) program_resident_bytes: u64,
 }
 
 impl SceneResources {

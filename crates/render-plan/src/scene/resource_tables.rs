@@ -18,7 +18,6 @@ impl SceneResources {
             materials,
             logical_bytes,
             reducible_textures: Arc::new([]),
-            program_resident_bytes: 0,
         };
         resources.validate_from(resources.textures.len(), 0)?;
         Ok(resources)
@@ -42,7 +41,6 @@ impl SceneResources {
             materials: Arc::new(materials),
             logical_bytes: self.logical_bytes,
             reducible_textures: self.reducible_textures,
-            program_resident_bytes: self.program_resident_bytes,
         };
         resources.validate()?;
         Ok(resources)
@@ -60,7 +58,6 @@ impl SceneResources {
     pub fn with_textures(&self, textures: Vec<SceneTexture>) -> Result<Self, SceneValidationError> {
         let mut resources = Self::adopt(Arc::new(textures), Arc::clone(&self.materials))?;
         resources.reducible_textures = Arc::clone(&self.reducible_textures);
-        resources.program_resident_bytes = self.program_resident_bytes;
         Ok(resources)
     }
 

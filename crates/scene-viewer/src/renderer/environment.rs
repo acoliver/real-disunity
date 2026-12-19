@@ -49,7 +49,8 @@ pub(super) fn new_resident(
     tiers: &mut super::texture_tiers::TextureTiers,
 ) -> Result<Resident, ViewerError> {
     let mut prepared = worldrunner_render_scene::draw::PreparedScene::new(scene)?;
-    let chosen = tiers.apply(context, &mut prepared, shadows);
+    let game = presentation.game_resource_budget();
+    let chosen = tiers.apply(context, &mut prepared, shadows, game);
     let reservation = presentation.prepare_scene(context, &prepared, None)?;
     let mut resident = Resident::from_prepared(context, prepared, shadows, profile, None)?;
     resident

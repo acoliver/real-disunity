@@ -79,21 +79,19 @@ fn storage_the_scene_allocates_besides_textures_deepens_the_tier() {
 }
 
 #[test]
-fn declared_program_storage_and_shadow_maps_are_planned_before_upload() {
+fn game_pass_budgets_and_shadow_maps_are_planned_before_upload() {
     let limits = wgpu::Limits::default();
     let source = prepared(&[0]);
-    let base = planned_bytes(&source, &limits, None);
-    let declared = source.scene().with_program_resident_bytes(1_000_000_000);
-    let declared = PreparedScene::new(&declared).unwrap();
+    let base = planned_bytes(&source, &limits, None, 0);
     assert_eq!(
-        planned_bytes(&declared, &limits, None),
+        planned_bytes(&source, &limits, None, 1_000_000_000),
         base + 1_000_000_000
     );
     let shadows = super::super::retained_tests::shadow_settings();
-    let depth = shadows.depth_map_bytes(declared.scene().effects());
+    let depth = shadows.depth_map_bytes(source.scene().effects());
     assert!(depth >= u64::from(shadows.resolution).pow(2) * 4);
     assert_eq!(
-        planned_bytes(&declared, &limits, Some(shadows)),
+        planned_bytes(&source, &limits, Some(shadows), 1_000_000_000),
         base + 1_000_000_000 + depth
     );
 }

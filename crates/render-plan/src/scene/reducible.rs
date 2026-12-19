@@ -12,13 +12,6 @@ impl SceneResources {
     pub fn reducible_textures(&self) -> &[TextureHandle] {
         &self.reducible_textures
     }
-
-    /// Device bytes the game's own render programs keep resident beside the scene; zero until
-    /// declared.
-    #[must_use]
-    pub fn program_resident_bytes(&self) -> u64 {
-        self.program_resident_bytes
-    }
 }
 
 impl RenderScene {
@@ -40,19 +33,6 @@ impl RenderScene {
         };
         scene.validate()?;
         Ok(scene)
-    }
-
-    /// Declares the device bytes the game's own render programs allocate beside this scene
-    /// (terrain or other program storage the scene tables never see), replacing any earlier
-    /// declaration. The renderer counts them before it chooses a texture tier.
-    #[must_use]
-    pub fn with_program_resident_bytes(&self, bytes: u64) -> Self {
-        let mut resources = self.resources.clone();
-        resources.program_resident_bytes = bytes;
-        Self {
-            resources,
-            ..self.clone()
-        }
     }
 
     pub(super) fn validate_reducible(&self) -> Result<(), SceneValidationError> {

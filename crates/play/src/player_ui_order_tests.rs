@@ -1,6 +1,7 @@
 use super::*;
 use crate::offscreen::{AssetError, Assets};
 use crate::player_textures::FIRST_PLAYER_TEXTURE;
+use std::sync::Arc;
 use worldrunner_disunity_runtime::{MeshChannels, PlayerTexture};
 use worldrunner_render_plan::{
     SceneTexture, TexelFormat, TextureColorSpace, TextureFilter, TextureSampler, TextureWrap,
@@ -136,14 +137,14 @@ fn update_three_times(
     let mut textures = SpriteTextures::default();
     textures.textures.insert(
         FIRST_PLAYER_TEXTURE,
-        SceneTexture::Texels {
+        Arc::new(SceneTexture::Texels {
             format: TexelFormat::Rgba8Unorm,
             color_space: TextureColorSpace::Linear,
             width: 1,
             height: 1,
             mips: 1,
             bytes: vec![255; 4].into(),
-        },
+        }),
     );
     let images = PlayerTextures::default();
     let (mut lines, mut updates) = (Vec::new(), Vec::new());
@@ -233,14 +234,14 @@ fn game_material_graphics_with_unavailable_images_are_left_out_and_named_once() 
     let mut textures = SpriteTextures::default();
     textures.textures.insert(
         FIRST_PLAYER_TEXTURE,
-        SceneTexture::Texels {
+        Arc::new(SceneTexture::Texels {
             format: TexelFormat::Rgba8Unorm,
             color_space: TextureColorSpace::Linear,
             width: 1,
             height: 1,
             mips: 1,
             bytes: vec![255; 4].into(),
-        },
+        }),
     );
 
     let mut player = PlayerUi::default();
@@ -508,14 +509,14 @@ fn sprite_textures() -> SpriteTextures {
     let mut textures = SpriteTextures::default();
     textures.textures.insert(
         FIRST_PLAYER_TEXTURE,
-        SceneTexture::Texels {
+        Arc::new(SceneTexture::Texels {
             format: TexelFormat::Rgba8Unorm,
             color_space: TextureColorSpace::Linear,
             width: 1,
             height: 1,
             mips: 1,
             bytes: vec![255; 4].into(),
-        },
+        }),
     );
     textures
 }
@@ -614,4 +615,32 @@ fn a_coverage_only_change_refreshes_the_overlay_once_and_then_skips() {
     assert_eq!(ui.frames, 1, "no layer was repacked and no frame rebuilt");
     assert_eq!(run_mesh(&ui), mesh, "the run mesh is the first one");
     assert_eq!(ui.layers, layers, "the layers are the first ones");
+}
+
+#[test]
+fn an_overlay_rebuilt_for_an_order_change_shares_the_unchanged_coverage_texture() {
+    let mut plan = covered_plan();
+    let mut ui = PlayerUi::default();
+    let (textures, images) = (sprite_textures(), PlayerTextures::default());
+    let viewport = screen(64, 4096);
+    let mut update = |plan: UiPresentation| {
+        let Some(RetainedUpdate::Ui(overlay)) = ui
+            .update(plan, viewport, &textures, &images, |line| panic!("{line}"))
+            .unwrap()
+        else {
+            panic!("the plan changed, so the overlay is rebuilt");
+        };
+        overlay
+    };
+    let first = update(plan.clone());
+    plan.draws[0].sorting_order += 1;
+    let second = update(plan);
+    let glyphs = |overlay: &UiOverlay| {
+        overlay
+            .textures_for_test()
+            .find(|(key, _)| *key == UiTexture::Coverage(3))
+            .map(|(_, texture)| std::ptr::from_ref::<SceneTexture>(texture))
+            .expect("the text draw's coverage texture")
+    };
+    assert_eq!(glyphs(&first), glyphs(&second));
 }

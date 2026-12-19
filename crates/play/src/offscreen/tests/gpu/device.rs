@@ -32,11 +32,15 @@ pub(in crate::offscreen::tests) fn gpu_with_budget(budget: u64) -> Gpu {
             | wgpu::Features::DEPTH32FLOAT_STENCIL8,
         ..DeviceRequirements::default()
     };
-    let (device, queue, _) = pollster::block_on(request_device(&adapter, &requirements)).unwrap();
+    let (device, queue, negotiated) =
+        pollster::block_on(request_device(&adapter, &requirements)).unwrap();
     drop(setup);
     let authority = SubmissionAuthority::new(queue);
     let budget = AllocationBudget(budget);
-    on_device(device, authority, budget)
+    let mut gpu = on_device(device, authority, budget);
+    gpu.runtime
+        .set_indirect_draws_supported(negotiated.supports_indirect_draws());
+    gpu
 }
 
 pub(in crate::offscreen::tests) fn on_device(

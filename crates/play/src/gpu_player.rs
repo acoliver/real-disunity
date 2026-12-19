@@ -623,11 +623,12 @@ impl PlayerGpu {
         setup: VulkanSetup,
     ) -> Result<Self, String> {
         let wanted = player_device(adapter, inputs);
-        let (device, queue, _) = pollster::block_on(request_device(adapter, &wanted.requirements))
-            .map_err(|error| format!("no device: {error}"))?;
+        let (device, queue, negotiated) =
+            pollster::block_on(request_device(adapter, &wanted.requirements))
+                .map_err(|error| format!("no device: {error}"))?;
         drop(setup);
         let info = adapter.get_info();
-        Self::build(
+        let player = Self::build(
             device,
             SubmissionAuthority::new(queue),
             AllocationBudget(wanted.choice.bytes),
@@ -635,7 +636,19 @@ impl PlayerGpu {
             &format!("adapter {} ({:?})", info.name, info.backend),
             wanted.choice.source,
             settings,
-        )
+        )?;
+        player.set_indirect_draws(negotiated.supports_indirect_draws());
+        Ok(player)
+    }
+
+    /// Tells the runtime whether the device draws with an instance count a buffer holds. A
+    /// device the player did not make is assumed not to, and its indirect draws are counted as
+    /// left out.
+    fn set_indirect_draws(&self, supported: bool) {
+        self.offscreen
+            .borrow_mut()
+            .runtime_mut()
+            .set_indirect_draws_supported(supported);
     }
 
     /// The host on the one device `source` makes for a window: the adapter's requirements and
@@ -669,7 +682,7 @@ impl PlayerGpu {
         let (device, authority) = source.device(&wanted.requirements)?;
         let info = adapter.get_info();
         eprintln!("{}", selected_adapter_line(&info));
-        Self::build(
+        let player = Self::build(
             device,
             authority,
             AllocationBudget(wanted.choice.bytes),
@@ -680,7 +693,14 @@ impl PlayerGpu {
             ),
             wanted.choice.source,
             settings,
-        )
+        )?;
+        player.set_indirect_draws(
+            adapter
+                .get_downlevel_capabilities()
+                .flags
+                .contains(wgpu::DownlevelFlags::INDIRECT_EXECUTION),
+        );
+        Ok(player)
     }
 
     /// The host on a device and submission authority the caller already has, such as the

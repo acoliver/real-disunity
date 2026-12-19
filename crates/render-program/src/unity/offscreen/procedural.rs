@@ -111,6 +111,7 @@ fn generated(
         topology: draw.topology,
         plan,
         instances: geometry.draw.instances.clone(),
+        indirect: None,
         geometry,
         signature,
         front_face: draw.front_face,

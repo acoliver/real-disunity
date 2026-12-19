@@ -341,6 +341,17 @@ namespace Disunity.Native
         [DllImport(__DllName, EntryPoint = "disunity_offscreen_draw_mesh_instanced", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_offscreen_draw_mesh_instanced(ulong world, ulong mesh, float* matrix, ulong material, uint submesh, int pass, uint instances);
         /// <summary>
+        ///  Records the draw of `disunity_offscreen_draw_mesh` whose instance count the compute buffer
+        ///  `args` holds: five 32-bit words of indexed draw args at `byte_offset`, which a kernel may have
+        ///  written on the GPU and the call never reads. The buffer must be live, `byte_offset` a multiple
+        ///  of 4 and 20 bytes from it inside the buffer.
+        ///
+        ///  # Safety
+        ///  `matrix` is readable for 16 floats.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_offscreen_draw_mesh_indirect", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_offscreen_draw_mesh_indirect(ulong world, ulong mesh, float* matrix, ulong material, uint submesh, int pass, ulong args, ulong byte_offset);
+        /// <summary>
         ///  Records a draw of `vertex_count` generated vertices, `instance_count` times, with `matrix`
         ///  (16 floats, column-major) and the `material`'s `pass` (-1 for every pass), into the bound
         ///  targets with the current view and projection. `topology` is 0 for a triangle list and 1 for a

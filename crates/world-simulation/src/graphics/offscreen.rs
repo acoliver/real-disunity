@@ -5,9 +5,9 @@ use super::draw_batch::DrawBatch;
 use super::readback::Rect;
 use super::renderer_lists::RendererListDesc;
 use super::{
-    CameraBuffers, ComputeBindings, ComputeShaderId, GlobalShaderState, GraphicsError, MaterialId,
-    PropertyValue, RenderTextureId, ShaderProperties, TargetRef, TextureRef, WorldMaterial,
-    WorldRenderTexture,
+    CameraBuffers, ComputeBindings, ComputeBufferId, ComputeShaderId, GlobalShaderState,
+    GraphicsError, MaterialId, PropertyValue, RenderTextureId, ShaderProperties, TargetRef,
+    TextureRef, WorldMaterial, WorldRenderTexture,
 };
 use crate::{ComponentDesc, ComponentHandle, World, WorldError};
 
@@ -187,6 +187,21 @@ pub enum OffscreenWork {
         block: Option<Box<ShaderProperties>>,
         instances: u32,
     },
+    /// Draws the mesh the identity `mesh` names as [`DrawMesh`](Self::DrawMesh) does, with an
+    /// instance count the five 32-bit words of indexed draw args at byte `offset` of the compute
+    /// buffer `args` hold, which a kernel may have written on the GPU: the world never reads
+    /// them. The world checks that the buffer is live, that `offset` is a multiple of 4 and that 20
+    /// bytes from it lie inside the buffer.
+    DrawMeshIndirect {
+        mesh: u64,
+        matrix: [f32; 16],
+        material: MaterialId,
+        submesh: u32,
+        pass: i32,
+        block: Option<Box<ShaderProperties>>,
+        args: ComputeBufferId,
+        offset: u64,
+    },
     /// Draws instances of one sub-mesh of the mesh the identity `mesh` names, with the material's
     /// pass (-1 for every pass), into the bound targets with the current view and projection. The
     /// shader reads each instance's data from `batch`: the world checks that the buffer is live,
@@ -253,6 +268,9 @@ impl OffscreenWork {
                 property_render_textures(&bindings.properties).any(matches)
             }
             Self::DrawMesh {
+                block: Some(block), ..
+            }
+            | Self::DrawMeshIndirect {
                 block: Some(block), ..
             } => property_render_textures(block).any(matches),
             Self::SetRenderTarget { color, depth, .. } => color

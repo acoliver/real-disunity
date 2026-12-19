@@ -8,7 +8,8 @@ use std::ops::Range;
 
 use worldrunner_render_post::StageId;
 use worldrunner_render_post::contracts::{
-    AllocationKey, BufferUse, BufferUseKind, RasterId, RasterPass, ResourceUse, TypedOperation,
+    AllocationKey, BufferUse, BufferUseKind, BufferView, RasterId, RasterPass, ResourceUse,
+    TypedOperation,
 };
 
 use crate::ids::{MaterialId, MeshId, ShaderId, TextureId};
@@ -50,6 +51,8 @@ pub(super) struct CameraDraw {
     pub(super) plan: DrawIndex,
     pub(super) geometry: Arc<PlannedGeometry>,
     pub(super) instances: Range<u32>,
+    /// The draw args the instance count comes from, when a buffer holds them.
+    pub(super) indirect: Option<BufferView>,
     pub(super) signature: TargetSignature,
     pub(super) front_face: wgpu::FrontFace,
     /// The scissor and depth bias the record that made the draw set.
@@ -533,6 +536,7 @@ pub(super) fn camera_draw(
         topology: wgpu::PrimitiveTopology::TriangleList,
         plan,
         instances: geometry.draw.instances.clone(),
+        indirect: None,
         geometry,
         signature,
         front_face,
@@ -621,5 +625,6 @@ fn kind_rank(kind: BufferUseKind) -> u8 {
         BufferUseKind::Vertex => 2,
         BufferUseKind::Index => 3,
         BufferUseKind::Copy => 4,
+        BufferUseKind::Indirect => 5,
     }
 }

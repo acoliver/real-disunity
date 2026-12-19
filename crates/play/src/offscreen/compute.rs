@@ -326,6 +326,22 @@ impl Prepared {
     }
 }
 
+/// Whether a dispatch can write the buffer bound at `target`. A binding the program's layout does
+/// not describe as read-only storage counts as writable, so its bytes come back.
+fn writable(kernel: &Kernel, target: &BufferTarget) -> bool {
+    !matches!(
+        kernel
+            .program
+            .layout()
+            .slot(target.set, target.binding)
+            .map(|slot| slot.ty),
+        Some(wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only: true },
+            ..
+        })
+    )
+}
+
 /// The buffers `kernel` declares, bound by name to the buffers the dispatch bound.
 fn bind_buffers(
     buffers: &mut GpuBuffers,
@@ -351,7 +367,7 @@ fn bind_buffers(
             .find(|(bound, _)| bound == name)
             .ok_or_else(|| "UnboundBuffer".to_owned())?;
         let handle = buffers
-            .bind_dispatch(runtime, snapshot, *buffer)
+            .bind_dispatch(runtime, snapshot, *buffer, writable(kernel, target))
             .map_err(str::to_owned)?;
         let original = &snapshot.compute_buffers[buffer].contents;
         let entry = trace.buffers.last_mut().unwrap();

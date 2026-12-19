@@ -306,6 +306,56 @@ fn measure_pick_cost() {
             start.elapsed()
         );
     }
+    print_visit_counts(&scene, &objects);
+}
+
+/// Placement bounds tests for a full miss, a localized hit and heavy overlap, per placement
+/// versus through `PickIndex`. `pick` calls `include` once per placement before its bounds
+/// test, so the call count is its visit count.
+fn print_visit_counts(scene: &RenderScene, overlapping: &[(ObjectId, SceneObject)]) {
+    let sparse: Vec<_> = (0..1000_i64)
+        .map(|id| {
+            let (group, member) = (id / 40, id % 40);
+            let x = group * 1_000_000 + member % 8 * 2500;
+            let placed = object(0).with_transform(SceneTransform::from_uniform_scale(
+                [x, member / 8 * 2500, 0],
+                1_000_000,
+            ));
+            (ObjectId(id.cast_unsigned()), placed)
+        })
+        .collect();
+    let at = |x: f32, y: f32, z: f32, direction: Vec3| ScreenRay {
+        origin_meters: Vec3::new(x, y, z),
+        direction,
+    };
+    let cases = [
+        (
+            "sparse full miss",
+            sparse.as_slice(),
+            at(0.0, -50_000.0, 500.0, Vec3::Z),
+        ),
+        (
+            "sparse localized hit",
+            sparse.as_slice(),
+            at(5000.0, 0.0, 10.0, Vec3::NEG_Z),
+        ),
+        ("overlap, all hit", overlapping, ray()),
+    ];
+    for (label, objects, ray) in cases {
+        let index = PickIndex::new(scene, objects.iter().copied());
+        let mut per_placement = 0;
+        let expected = scene.pick(ray, objects.iter().copied(), |_| {
+            per_placement += 1;
+            true
+        });
+        let (hit, work) = scene.pick_indexed_measured(ray, &index, |_| true);
+        assert_eq!(hit, expected, "{label}");
+        eprintln!(
+            "visits {label}: {} placements, per-placement {per_placement}, indexed {}",
+            objects.len(),
+            work.bounds_tests
+        );
+    }
 }
 
 #[test]

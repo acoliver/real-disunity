@@ -51,6 +51,7 @@ mod sampled_payloads;
 mod sampling;
 mod selection;
 mod selection_inputs;
+mod selection_reads;
 mod slot_dimension;
 mod steps;
 mod storage_buffers;

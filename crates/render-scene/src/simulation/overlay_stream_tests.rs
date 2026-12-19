@@ -89,14 +89,14 @@ fn stream_snapshot_resolves_to_an_independent_top_row_quad_slot() {
     };
     let images = [(
         7,
-        SceneTexture::Texels {
+        std::sync::Arc::new(SceneTexture::Texels {
             format: TexelFormat::Rgba8Unorm,
             color_space: TextureColorSpace::Linear,
             width: 1,
             height: 1,
             mips: 1,
             bytes: vec![255; 4].into(),
-        },
+        }),
     )]
     .into();
     let layers = plan.layers([5, 3], 4096);

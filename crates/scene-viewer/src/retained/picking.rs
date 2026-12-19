@@ -1,8 +1,14 @@
 //! Presented CPU geometry. Accepted edits never mutate the displayed snapshot.
 use super::{ObjectId, PickHit, RetainedEventHost, RetainedHost, RetainedUpdate, SceneObjectEdit};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
 use worldrunner_camera::ResolvedView;
-use worldrunner_render_plan::{RenderScene, SceneObject};
+use worldrunner_render_plan::{PickIndex, RenderScene, SceneObject};
 
 /// A geometric hit against the last presented (or windowless captured) generation.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -15,8 +21,34 @@ pub struct RetainedPickHit {
 struct Snapshot {
     scene: Arc<RenderScene>,
     objects: BTreeMap<ObjectId, SceneObject>,
+    /// Shared with the next presentation when it changes neither scene nor objects.
+    index: Arc<LazyIndex>,
     view: ResolvedView,
     generation: u64,
+}
+
+/// Spatial index of one scene and object table, built by the first pick that needs it so a
+/// presentation nobody picks against costs nothing.
+#[derive(Default)]
+struct LazyIndex {
+    built: OnceLock<PickIndex>,
+    builds: Arc<AtomicUsize>,
+}
+
+impl LazyIndex {
+    fn get(
+        &self,
+        snapshot_scene: &RenderScene,
+        objects: &BTreeMap<ObjectId, SceneObject>,
+    ) -> &PickIndex {
+        self.built.get_or_init(|| {
+            self.builds.fetch_add(1, Ordering::Relaxed);
+            PickIndex::new(
+                snapshot_scene,
+                objects.iter().map(|(&id, &object)| (id, object)),
+            )
+        })
+    }
 }
 /// The newest published geometry plus the way to bring the displayed snapshot up to it.
 /// The snapshot owns its own object table, and presenting replays the edits published since
@@ -30,9 +62,16 @@ pub(super) struct Picking {
     since_presented: BTreeMap<ObjectId, Option<SceneObject>>,
     presented: Option<Snapshot>,
     pub(super) windowless: bool,
+    /// Indexes built over this host's lifetime, shared with every snapshot's lazy index.
+    index_builds: Arc<AtomicUsize>,
 }
 
 impl Picking {
+    #[cfg(test)]
+    pub(super) fn index_builds(&self) -> usize {
+        self.index_builds.load(Ordering::Relaxed)
+    }
+
     pub(super) fn initialize(
         &mut self,
         scene: Arc<RenderScene>,
@@ -83,9 +122,14 @@ impl Picking {
     }
 
     fn present(&mut self, view: &ResolvedView, generation: u64) {
-        let mut objects = match self.presented.take() {
-            Some(previous) => previous.objects,
-            None => self.objects.clone(),
+        let scene = self.scene.clone().expect("resolved initial scene");
+        let edited = !self.since_presented.is_empty();
+        let (mut objects, reusable) = match self.presented.take() {
+            Some(previous) => {
+                let same_scene = Arc::ptr_eq(&previous.scene, &scene);
+                (previous.objects, same_scene.then_some(previous.index))
+            }
+            None => (self.objects.clone(), None),
         };
         for (id, object) in std::mem::take(&mut self.since_presented) {
             match object {
@@ -93,12 +137,23 @@ impl Picking {
                 None => objects.remove(&id),
             };
         }
+        let index = reusable
+            .filter(|_| !edited)
+            .unwrap_or_else(|| self.new_index());
         self.presented = Some(Snapshot {
-            scene: self.scene.clone().expect("resolved initial scene"),
+            scene,
             objects,
+            index,
             view: *view,
             generation,
         });
+    }
+
+    fn new_index(&self) -> Arc<LazyIndex> {
+        Arc::new(LazyIndex {
+            built: OnceLock::new(),
+            builds: self.index_builds.clone(),
+        })
     }
 }
 
@@ -134,11 +189,8 @@ impl RetainedHost {
             .view
             .screen_ray(glam::DVec2::from_array(point).as_vec2())
             .ok()?;
-        let hit = snapshot.scene.pick(
-            ray,
-            snapshot.objects.iter().map(|(&id, &object)| (id, object)),
-            include,
-        )?;
+        let index = snapshot.index.get(&snapshot.scene, &snapshot.objects);
+        let hit = snapshot.scene.pick_indexed(ray, index, include)?;
         snapshot
             .view
             .contains_point(hit.point_meters)

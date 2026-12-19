@@ -288,6 +288,12 @@ impl OffscreenHost {
         self.game_buffers.uploads
     }
 
+    /// The buffers and bytes the last flush staged for readback.
+    #[cfg(test)]
+    pub(crate) fn game_buffer_readbacks(&self) -> [usize; 2] {
+        self.game_buffers.readbacks
+    }
+
     /// The authority the runtime records and submits through.
     #[cfg(test)]
     pub(crate) fn authority(&self) -> &worldrunner_render_gpu::submission::SubmissionAuthority {

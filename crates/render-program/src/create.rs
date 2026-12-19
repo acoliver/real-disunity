@@ -52,8 +52,8 @@ impl ProgramRuntime {
         })
     }
 
-    /// Admits and uploads `bytes` to a new buffer usable as uniform, storage, vertex and index
-    /// data.
+    /// Admits and uploads `bytes` to a new buffer usable as uniform, storage, vertex, index and
+    /// indirect-args data.
     fn upload(
         &self,
         label: &str,
@@ -70,6 +70,7 @@ impl ProgramRuntime {
             | wgpu::BufferUsages::STORAGE
             | wgpu::BufferUsages::VERTEX
             | wgpu::BufferUsages::INDEX
+            | wgpu::BufferUsages::INDIRECT
             | wgpu::BufferUsages::COPY_SRC
             | wgpu::BufferUsages::COPY_DST;
         let buffer = self.guarded_allocation(&reservation, || {

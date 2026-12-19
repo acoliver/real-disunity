@@ -50,6 +50,7 @@ impl CheckedDraw {
                 elements: vertices,
                 base_vertex: 0,
                 instances,
+                indirect: None,
             },
         )
     }
@@ -137,6 +138,7 @@ impl CheckedDraw {
     }
 
     /// Whether this checked draw has indexed elements, instances and a nonempty write mask at `slot`.
+    /// An indirect draw counts: its instance count is unknown, so it may write.
     pub fn has_indexed_color_write(&self, slot: usize) -> bool {
         self.data.geometry.index.is_some()
             && self.data.geometry.elements.start < self.data.geometry.elements.end
@@ -175,7 +177,7 @@ impl CheckedDraw {
                 || self.scissor.is_some()
                 || self.viewport.is_some(),
         };
-        facts.matches().then(|| {
+        (self.data.geometry.indirect.is_none() && facts.matches()).then(|| {
             (
                 self.data.geometry.elements.clone(),
                 self.data.geometry.instances.clone(),

@@ -204,6 +204,8 @@ pub struct Available {
     /// Whether the device filters 32-bit float textures, which decides whether the mips of one
     /// can be generated.
     pub float32_filterable: bool,
+    /// Whether the device draws with an instance count a buffer holds.
+    pub indirect_draws: bool,
 }
 
 impl Available {

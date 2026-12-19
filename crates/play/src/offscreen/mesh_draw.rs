@@ -18,10 +18,10 @@ use std::time::Instant;
 use worldrunner_render_program::ids::MaterialId;
 use worldrunner_render_program::layers::PropertyLayer;
 use worldrunner_render_program::unity::offscreen::frame::{
-    DotsBatch, DrawList, Instances, ListDraw, Record,
+    DotsBatch, DrawList, IndirectArgs, Instances, ListDraw, Record,
 };
 use worldrunner_world_simulation::graphics::{
-    DrawBatch, MaterialId as WorldMaterialId, ShaderProperties,
+    ComputeBufferId, DrawBatch, MaterialId as WorldMaterialId, OffscreenWork, ShaderProperties,
 };
 
 use super::frame::{Mapper, Skip};
@@ -36,6 +36,14 @@ enum Instanced<'a> {
         matrix: &'a [f32; 16],
         block: Option<&'a ShaderProperties>,
         instances: u32,
+    },
+    /// The sub-mesh repeated as many times as the draw args at byte `offset` of compute buffer
+    /// `args` say, with `matrix` and the record's own `block`.
+    Indirect {
+        matrix: &'a [f32; 16],
+        block: Option<&'a ShaderProperties>,
+        args: ComputeBufferId,
+        offset: u64,
     },
     /// The instances a shader reads from a window of a compute buffer.
     Batch(&'a DrawBatch),
@@ -122,6 +130,58 @@ impl Mapper<'_> {
         self.mesh_draw(draw, &counted)
     }
 
+    /// The record of `work`, an [`OffscreenWork::DrawMeshIndirect`]; any other work has none.
+    pub(super) fn draw_mesh_indirect_work(
+        &mut self,
+        work: &OffscreenWork,
+    ) -> Result<Vec<Record>, Skip> {
+        let OffscreenWork::DrawMeshIndirect {
+            mesh,
+            matrix,
+            material,
+            submesh,
+            pass,
+            block,
+            args,
+            offset,
+        } = work
+        else {
+            return Ok(Vec::new());
+        };
+        self.draw_mesh_indirect(
+            MeshDraw {
+                mesh: *mesh,
+                submesh: *submesh,
+                material: *material,
+                pass: *pass,
+            },
+            matrix,
+            block.as_deref(),
+            (*args, *offset),
+        )
+    }
+
+    /// The record of a mesh draw whose instance count is in the draw args at byte `offset` of
+    /// compute buffer `args`, which a kernel may write on the device between the draws that read
+    /// them. Unlike a counted draw it is never dropped for a count of 0: the count is not known
+    /// here. A buffer the host does not hold, or a device that cannot draw with a count a buffer
+    /// holds, leaves the draw out.
+    pub(super) fn draw_mesh_indirect(
+        &mut self,
+        draw: MeshDraw,
+        matrix: &[f32; 16],
+        block: Option<&ShaderProperties>,
+        args: (ComputeBufferId, u64),
+    ) -> Result<Vec<Record>, Skip> {
+        let indirect = Instanced::Indirect {
+            matrix,
+            block,
+            args: args.0,
+            offset: args.1,
+        };
+        self.mesh_draw(draw, &indirect)
+    }
+
     /// The record of mesh `mesh`, its sub-mesh `submesh` drawn as `material` for each instance
     /// `batch` lists, which the shader reads from the batch's window of its buffer. A buffer the
     /// host does not hold leaves the draw out; a batch that lists no instance draws nothing and
@@ -198,7 +258,7 @@ impl Mapper<'_> {
         let (target, raster) = self.draw_target()?;
         let tags = match instanced {
             Instanced::Batch(batch) => batch.pass_tags.as_slice(),
-            Instanced::Count { .. } => &[],
+            Instanced::Count { .. } | Instanced::Indirect { .. } => &[],
         };
         let plan = self.mesh_plan(draw, tags)?;
         let (values, _) = self.current_view()?;
@@ -210,7 +270,7 @@ impl Mapper<'_> {
         self.script.mesh_draws += 1;
         let layer = match instanced {
             Instanced::Batch(batch) => batch.layer,
-            Instanced::Count { .. } => 0,
+            Instanced::Count { .. } | Instanced::Indirect { .. } => 0,
         };
         self.place_mesh_draw(
             renderer,
@@ -297,6 +357,31 @@ impl Mapper<'_> {
                     block,
                     per_draw,
                     instances: Instances::Count(*instances),
+                }))
+            }
+            Instanced::Indirect {
+                matrix,
+                block,
+                args,
+                offset,
+            } => {
+                if !self.available.indirect_draws {
+                    return Err(Skip::IndirectUnsupported);
+                }
+                let buffer = *self
+                    .available
+                    .buffers
+                    .get(args)
+                    .ok_or(Skip::BufferUnavailable)?;
+                let number = usize::try_from(number).unwrap_or(usize::MAX);
+                let (block, per_draw) = self.counted_layers(number, matrix, *block);
+                Ok(Some(Prepared {
+                    block,
+                    per_draw,
+                    instances: Instances::Indirect(IndirectArgs {
+                        buffer,
+                        offset: *offset,
+                    }),
                 }))
             }
             Instanced::Batch(batch) => {

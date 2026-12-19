@@ -56,9 +56,15 @@ pub(super) struct PlannedGeometry {
 }
 
 impl PlannedGeometry {
-    pub(super) fn with_instances(&self, instances: Range<u32>) -> DrawGeometry {
+    /// The geometry drawn `instances` times, or as many times as the draw args `indirect` name.
+    pub(super) fn with_indirect(
+        &self,
+        instances: Range<u32>,
+        indirect: Option<BufferView>,
+    ) -> DrawGeometry {
         DrawGeometry {
             instances,
+            indirect,
             ..self.draw.clone()
         }
     }
@@ -318,6 +324,7 @@ impl GeometryDescription {
             elements: self.elements.clone(),
             base_vertex: self.base_vertex,
             instances: self.instances.clone(),
+            indirect: None,
         };
         Ok(PlannedGeometry {
             vertices,

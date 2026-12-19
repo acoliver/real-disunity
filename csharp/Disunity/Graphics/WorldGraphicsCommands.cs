@@ -119,6 +119,17 @@ internal static unsafe partial class WorldGraphics
         Check(NativeBindings.disunity_offscreen_draw_mesh_instanced(World, mesh, columns, material, (uint)draw.Submesh, draw.Pass, instances));
     }
 
+    /// <summary>Records a draw of a stored mesh whose instance count the five 32-bit draw args at <paramref name="byteOffset"/> of the
+    /// compute buffer <paramref name="args"/> hold, which a kernel may have written on the GPU and the call never reads.</summary>
+    internal static void RecordDrawMeshIndirect(ulong mesh, Matrix4x4 matrix, ulong material, (int Submesh, int Pass) draw, Link args, ulong byteOffset)
+    {
+        var columns = stackalloc float[16];
+        for (var column = 0; column < 4; column++)
+            for (var row = 0; row < 4; row++)
+                columns[column * 4 + row] = matrix[row, column];
+        Check(NativeBindings.disunity_offscreen_draw_mesh_indirect(World, mesh, columns, material, (uint)draw.Submesh, draw.Pass, args.Id, byteOffset));
+    }
+
     /// <summary>Records a draw of generated vertices with the matrix column by column, as the world holds it. Topology 0 is a
     /// triangle list and 1 a line list.</summary>
     internal static void RecordDrawProcedural(Matrix4x4 matrix, ulong material, int pass, uint topology, (int Vertices, int Instances) counts)

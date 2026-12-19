@@ -1,7 +1,8 @@
 //! Exact selection-layer generations, shared by every draw reading the same immutable layer.
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHasher};
 use std::collections::BTreeSet;
+use std::hash::{Hash, Hasher};
 
 use crate::ids::TextureId;
 use crate::layers::{PropertyLayer, TextureInput};
@@ -26,13 +27,19 @@ pub(super) struct InputStamp {
 pub(super) struct SelectionInputs {
     state_names: BTreeSet<String>,
     active_names: Vec<String>,
-    previous: FxHashMap<Projection, u64>,
-    current: FxHashMap<Projection, u64>,
+    previous: Projections,
+    current: Projections,
     prepared: FxHashMap<usize, u64>,
     last_id: u64,
     defaults: [Option<(TextureId, Option<TextureRevision>)>; 3],
     default_revision: u64,
+    /// How many owned projection keys were built.
+    #[cfg(test)]
+    keys_built: usize,
 }
+
+/// The projections a build has given ids, by the hash of their content.
+type Projections = FxHashMap<u64, Vec<(Projection, u64)>>;
 
 #[derive(Default, Hash, PartialEq, Eq)]
 struct Projection {
@@ -106,66 +113,154 @@ impl SelectionInputs {
         }
     }
 
+    /// The id of what selection reads in `layer`. The layer's content is hashed and compared
+    /// where it lies; an owned key is built only for content neither build has seen.
     fn project(&mut self, layer: &PropertyLayer, textures: &TextureTable) -> u64 {
-        let values = if layer.values.is_empty() {
-            Vec::new()
-        } else {
-            self.active_names
-                .iter()
-                .enumerate()
-                .filter_map(|(index, name)| {
-                    layer
-                        .values
-                        .get(name)
-                        .map(|value| (index, StateValue::from(value)))
-                })
-                .collect()
+        let view = LayerView {
+            layer,
+            names: &self.active_names,
+            textures,
         };
-        if values.is_empty()
-            && layer.textures.is_empty()
-            && layer.buffers.is_empty()
-            && layer.stand_ins.is_empty()
-        {
+        if view.is_empty() {
             return 0;
         }
-        let projection = Projection {
-            values,
-            textures: layer
-                .textures
-                .iter()
-                .map(|(name, input)| {
-                    (
-                        name.clone(),
-                        *input,
-                        TextureRevision::read(textures, input.texture),
-                    )
-                })
-                .collect(),
-            buffers: layer
-                .buffers
-                .iter()
-                .map(|(name, &value)| (name.clone(), value))
-                .collect(),
-            stand_ins: layer
-                .stand_ins
-                .iter()
-                .map(|(name, value)| (name.clone(), value.clone()))
-                .collect(),
-        };
-        if let Some(&id) = self.current.get(&projection) {
+        let hash = view.hash();
+        if let Some(id) = find(&self.current, hash, &view) {
             return id;
         }
-        let id = self.previous.get(&projection).copied().unwrap_or_else(|| {
+        let projection = take(&mut self.previous, hash, &view).unwrap_or_else(|| {
+            #[cfg(test)]
+            {
+                self.keys_built += 1;
+            }
             self.last_id = advance(self.last_id);
-            self.last_id
+            (view.owned(), self.last_id)
         });
-        self.current.insert(projection, id);
+        let id = projection.1;
+        self.current.entry(hash).or_default().push(projection);
         id
     }
 }
 
+/// The id of the projection of `view` among `projections`, if it is there.
+fn find(projections: &Projections, hash: u64, view: &LayerView<'_>) -> Option<u64> {
+    projections
+        .get(&hash)?
+        .iter()
+        .find(|(projection, _)| view.is(projection))
+        .map(|(_, id)| *id)
+}
+
+/// Takes the projection of `view` and its id out of `projections`, if it is there.
+fn take(
+    projections: &mut Projections,
+    hash: u64,
+    view: &LayerView<'_>,
+) -> Option<(Projection, u64)> {
+    let candidates = projections.get_mut(&hash)?;
+    let index = candidates
+        .iter()
+        .position(|(projection, _)| view.is(projection))?;
+    Some(candidates.swap_remove(index))
+}
+
+/// What selection reads of a layer, read where the layer lies.
+struct LayerView<'a> {
+    layer: &'a PropertyLayer,
+    names: &'a [String],
+    textures: &'a TextureTable,
+}
+
+impl LayerView<'_> {
+    /// The values of the state names the layer sets, by the name's index.
+    fn values(&self) -> impl Iterator<Item = (usize, StateValue)> + '_ {
+        let values = &self.layer.values;
+        let names = if values.is_empty() {
+            &[][..]
+        } else {
+            self.names
+        };
+        names.iter().enumerate().filter_map(|(index, name)| {
+            values
+                .get(name)
+                .map(|value| (index, StateValue::from(value)))
+        })
+    }
+
+    fn textures(
+        &self,
+    ) -> impl Iterator<Item = (&String, &TextureInput, Option<TextureRevision>)> + '_ {
+        self.layer.textures.iter().map(|(name, input)| {
+            (
+                name,
+                input,
+                TextureRevision::read(self.textures, input.texture),
+            )
+        })
+    }
+
+    fn is_empty(&self) -> bool {
+        self.layer.textures.is_empty()
+            && self.layer.buffers.is_empty()
+            && self.layer.stand_ins.is_empty()
+            && self.values().next().is_none()
+    }
+
+    fn hash(&self) -> u64 {
+        let mut hasher = FxHasher::default();
+        self.values().for_each(|value| value.hash(&mut hasher));
+        self.textures()
+            .for_each(|texture| texture.hash(&mut hasher));
+        self.layer.buffers.hash(&mut hasher);
+        self.layer.stand_ins.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    /// Whether `projection` is this layer's.
+    fn is(&self, projection: &Projection) -> bool {
+        self.values().eq(projection
+            .values
+            .iter()
+            .map(|(index, value)| (*index, *value)))
+            && self.textures().eq(projection
+                .textures
+                .iter()
+                .map(|(name, input, revision)| (name, input, *revision)))
+            && self.layer.buffers.iter().eq(projection
+                .buffers
+                .iter()
+                .map(|(name, buffer)| (name, buffer)))
+            && self.layer.stand_ins.iter().eq(projection
+                .stand_ins
+                .iter()
+                .map(|(name, value)| (name, value)))
+    }
+
+    fn owned(&self) -> Projection {
+        Projection {
+            values: self.values().collect(),
+            textures: self
+                .textures()
+                .map(|(name, input, revision)| (name.clone(), *input, revision))
+                .collect(),
+            buffers: self
+                .layer
+                .buffers
+                .iter()
+                .map(|(name, &buffer)| (name.clone(), buffer))
+                .collect(),
+            stand_ins: self
+                .layer
+                .stand_ins
+                .iter()
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect(),
+        }
+    }
+}
+
 /// State resolution accepts floats and small signed integers. Every other type is rejected.
-#[derive(Hash, PartialEq, Eq)]
+#[derive(Clone, Copy, Hash, PartialEq, Eq)]
 enum StateValue {
     Float(u32),
     Int(i32),
@@ -187,3 +282,7 @@ fn advance(revision: u64) -> u64 {
         .checked_add(1)
         .expect("selection generation exhausted")
 }
+
+#[cfg(test)]
+#[path = "selection_inputs_test.rs"]
+mod tests;

@@ -1,6 +1,6 @@
 use super::WorldGraphics;
 use crate::handles::arena_visits;
-use crate::ui::{Canvas, CanvasGroup, CanvasMode, CanvasRenderer, RectTransform};
+use crate::ui::{Canvas, CanvasMode, CanvasRenderer, RectTransform};
 use crate::{
     ComponentDesc, ComponentHandle, ObjectDesc, ObjectHandle, ParentSpace, World, WorldSettings,
 };

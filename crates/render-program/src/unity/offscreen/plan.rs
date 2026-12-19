@@ -200,7 +200,7 @@ pub(super) struct Services<'a> {
     pub(super) selection_inputs: &'a mut SelectionInputs,
     pub(super) global_blocks: GlobalBlocks,
     pub(super) keyword_sets: &'a mut KeywordSets,
-    pub(super) prepared_keywords: PreparedKeywords,
+    pub(super) prepared_keywords: &'a mut PreparedKeywords,
     pub(super) missing: &'a mut BTreeSet<String>,
     pub(super) counts: &'a mut DrawCounts,
     /// The reservations of the storage the frame uses, which the frame holds.

@@ -158,6 +158,8 @@ pub struct OffscreenState {
     retired_constants: Vec<BufferHandle>,
     planning: selection::RetainedPlanning,
     keyword_sets: keywords::KeywordSets,
+    /// The keyword sets of materials under the global keywords they were prepared for.
+    prepared_keywords: keywords::PreparedKeywords,
     selection_inputs: selection_inputs::SelectionInputs,
     /// The draw lists the last successful build kept.
     lists: list_replay::ListBook,
@@ -199,6 +201,7 @@ impl OffscreenState {
             retired_constants: Vec::new(),
             planning: selection::RetainedPlanning::default(),
             keyword_sets: keywords::KeywordSets::default(),
+            prepared_keywords: keywords::PreparedKeywords::default(),
             selection_inputs: selection_inputs::SelectionInputs::default(),
             lists: list_replay::ListBook::default(),
         }
@@ -407,6 +410,7 @@ impl OffscreenState {
     ) -> Result<PlannedRecords, Refusal> {
         self.selection_inputs
             .begin(&self.textures, frame.undeclared_textures);
+        self.prepared_keywords.begin_build();
         let mut services = Services {
             metrics: storage.metrics,
             runtime,
@@ -425,7 +429,7 @@ impl OffscreenState {
             selection_inputs: &mut self.selection_inputs,
             global_blocks: packed_blocks::GlobalBlocks::default(),
             keyword_sets: &mut self.keyword_sets,
-            prepared_keywords: keywords::PreparedKeywords::default(),
+            prepared_keywords: &mut self.prepared_keywords,
             missing: &mut storage.missing,
             counts: &mut storage.counts,
             shares: &mut storage.shares,

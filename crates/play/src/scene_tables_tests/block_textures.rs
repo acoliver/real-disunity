@@ -55,7 +55,11 @@ fn resident_texture_bytes(mut textures: PlayerTextures) -> u64 {
     textures.convert(FIRST_PLAYER_TEXTURE, &dxt5_texture(), &mut sprites);
     let content = Content {
         meshes: BTreeMap::from([(100, mesh(1000))]),
-        textures: sprites.textures,
+        textures: sprites
+            .textures
+            .into_iter()
+            .map(|(identity, texture)| (identity, std::sync::Arc::unwrap_or_clone(texture)))
+            .collect(),
     };
     let scene = SceneTables::initial_scene(None).unwrap();
     let mut viewer = RetainedHost::new(scene, viewer_options(&window())).unwrap();

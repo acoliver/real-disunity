@@ -32,6 +32,7 @@ fn converted(mut textures: PlayerTextures, stored: &PlayerTexture) -> SceneTextu
     scene
         .textures
         .remove(&FIRST_PLAYER_TEXTURE)
+        .map(std::sync::Arc::unwrap_or_clone)
         .expect("the texture converts")
 }
 

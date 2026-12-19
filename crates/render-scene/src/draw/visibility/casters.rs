@@ -369,7 +369,7 @@ mod tests {
         bounds.refresh(
             &[0.0_f32.to_bits()],
             &crate::instances::slot_bounds::Shape::default(),
-            (0..boxes.len()).map(|slot| (slot, &transform)),
+            &vec![Some(transform); boxes.len()],
             |_, stored, _| stored[0] = *next.next().unwrap(),
         );
         (

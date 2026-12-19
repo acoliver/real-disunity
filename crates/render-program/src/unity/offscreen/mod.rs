@@ -33,6 +33,7 @@ mod list_effects;
 mod list_globals;
 mod list_replay;
 mod list_stamp;
+mod retire;
 mod list_steps;
 mod meshes;
 mod mips;

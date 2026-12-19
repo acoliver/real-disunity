@@ -50,7 +50,7 @@ fn panel(fonts: &FontBook, run: &TextRun, effect: UiTextEffect) -> UiPresentatio
         .unwrap();
     l.finish().unwrap()
 }
-fn textures() -> BTreeMap<u64, SceneTexture> {
+fn textures() -> BTreeMap<u64, std::sync::Arc<SceneTexture>> {
     let tex = |width, height, bytes: Vec<u8>| {
         SceneTexture::Texels {
             format: TexelFormat::Rgba8Unorm,
@@ -65,6 +65,7 @@ fn textures() -> BTreeMap<u64, SceneTexture> {
             wrap_u: TextureWrap::Clamp,
             wrap_v: TextureWrap::Clamp,
         })
+        .into()
     };
     BTreeMap::from([
         (1, tex(4, 4, [0, 0, 255, 255].repeat(16))),

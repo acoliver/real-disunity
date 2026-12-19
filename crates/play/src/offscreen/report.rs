@@ -22,6 +22,15 @@ pub struct Reclaimed {
     pub targets: usize,
     /// Their bytes, as the budget counted them.
     pub bytes: u64,
+    /// Textures and meshes uploaded again after an earlier reclaim gave them back, and their
+    /// bytes as the budget counted them when they were given back. A fresh identity, or one
+    /// nothing names again, is not counted.
+    pub reuploaded_textures: usize,
+    pub reuploaded_meshes: usize,
+    pub reuploaded_bytes: u64,
+    /// The reclaims that waited for the GPU to finish with what they gave back. A reclaim that
+    /// takes only what the GPU has already finished is not counted.
+    pub waits: usize,
 }
 
 impl Reclaimed {
@@ -31,6 +40,29 @@ impl Reclaimed {
         self.meshes += other.meshes;
         self.targets += other.targets;
         self.bytes += other.bytes;
+        self.reuploaded_textures += other.reuploaded_textures;
+        self.reuploaded_meshes += other.reuploaded_meshes;
+        self.reuploaded_bytes += other.reuploaded_bytes;
+        self.waits += other.waits;
+    }
+
+    /// The counts as the report's line about storage given back: what went, what came back
+    /// again, and how many reclaims waited for the GPU.
+    #[must_use]
+    pub fn line(&self) -> String {
+        format!(
+            "given back to make room: {} textures, {} render textures, {} meshes, {} bytes; \
+             uploaded again after being given back: {} textures, {} meshes, {} bytes; \
+             reclaims that waited for the GPU: {}",
+            self.textures,
+            self.targets,
+            self.meshes,
+            self.bytes,
+            self.reuploaded_textures,
+            self.reuploaded_meshes,
+            self.reuploaded_bytes,
+            self.waits
+        )
     }
 }
 
@@ -41,6 +73,16 @@ pub struct Report {
     pub(crate) material_rebuilds: usize,
     #[cfg(test)]
     pub(crate) renderer_mappings: usize,
+    /// The renderers of the frame mapped from their views, not reused from the update before.
+    #[cfg(test)]
+    pub(crate) renderer_remaps: usize,
+    #[cfg(test)]
+    pub(crate) main_light_picks: usize,
+    #[cfg(test)]
+    pub(crate) agreements: usize,
+    /// The per-draw layers of renderers built, not reused from the update before.
+    #[cfg(test)]
+    pub(crate) per_draw_builds: usize,
     #[cfg(test)]
     pub(crate) mesh_resolutions: usize,
     #[cfg(test)]

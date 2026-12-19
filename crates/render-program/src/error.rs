@@ -242,6 +242,11 @@ pub enum ProgramError {
     DeviceLost(String),
     #[error("the GPU rejected the operation: {0}")]
     Gpu(String),
+    /// The device could not allocate memory for something the runtime does not count in its
+    /// budget, such as a pipeline or a bind group. A failed buffer or texture allocation lowers
+    /// the budget to the bytes held and is reported as [`ProgramError::OverBudget`].
+    #[error("the device is out of memory: {0}")]
+    OutOfDeviceMemory(String),
     #[error("reading back from the GPU failed: {0}")]
     Readback(String),
 }

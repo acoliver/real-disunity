@@ -10,7 +10,7 @@
 //! [`ShaderSupply`]: super::shaders::ShaderSupply
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use worldrunner_render_program::error::{ProgramError, StorageImageError};
 use worldrunner_render_program::ids::TextureId;
@@ -247,7 +247,7 @@ impl ComputeLoadError {
 }
 
 /// Where the compiled kernels of a player's compute shaders come from.
-pub trait ComputeSupply {
+pub trait ComputeSupply: Send {
     /// The stage program of kernel `kernel` of `shader`.
     ///
     /// # Errors
@@ -287,7 +287,7 @@ struct Kernel {
 struct Held {
     generation: u64,
     /// The kernel, or the name of the error that stopped it.
-    kernel: Result<Rc<Kernel>, String>,
+    kernel: Result<Arc<Kernel>, String>,
 }
 
 /// What the adapter keeps between frames: the kernels it has loaded.
@@ -309,7 +309,7 @@ pub struct ComputeDispatch<'a> {
 
 /// A dispatch ready to record.
 pub struct Prepared {
-    kernel: Rc<Kernel>,
+    kernel: Arc<Kernel>,
     bindings: Vec<BoundResource>,
     groups: [u32; 3],
 }
@@ -559,7 +559,7 @@ impl ComputeAdapter {
         id: ComputeShaderId,
         shader: &WorldComputeShader,
         index: u32,
-    ) -> Result<Rc<Kernel>, String> {
+    ) -> Result<Arc<Kernel>, String> {
         if let Some(held) = self.kernels.get(&(id, index))
             && held.generation == shader.generation
         {
@@ -581,7 +581,7 @@ impl ComputeAdapter {
         runtime: &ProgramRuntime,
         shader: &WorldComputeShader,
         index: u32,
-    ) -> Result<Rc<Kernel>, String> {
+    ) -> Result<Arc<Kernel>, String> {
         if index as usize >= shader.kernels.len() {
             return Err(ComputeLoadError::NoSuchKernel(index).name().to_owned());
         }
@@ -595,7 +595,7 @@ impl ComputeAdapter {
             .and_then(|neutral| runtime.compute_program(&neutral))
             .map_err(|error| program_cause(&error).to_owned())?;
         let layout = |_| "TargetLayout".to_owned();
-        Ok(Rc::new(Kernel {
+        Ok(Arc::new(Kernel {
             program,
             constants: stage.constant_buffer_targets().map_err(layout)?,
             textures: stage.texture_targets().map_err(layout)?,

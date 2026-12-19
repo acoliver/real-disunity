@@ -15,20 +15,43 @@ pub(crate) use inputs::{Shape, Slot, SlotFade, SlotMut, distinct};
 pub(crate) use tree::{Node, Tree};
 use worldrunner_render_plan::SceneFadeReference;
 
+#[cfg(test)]
+thread_local! {
+    /// Slots `refresh` has walked, trees it has built afresh, and slots that joined and left a
+    /// tree on this thread, so tests can pin how much an edit costs.
+    pub(crate) static WALKED: std::cell::Cell<[usize; 4]> = const { std::cell::Cell::new([0; 4]) };
+}
+
+/// Adds one to the `index`th count of [`WALKED`].
+#[cfg(test)]
+fn walked(index: usize) {
+    WALKED.with(|walked| {
+        let mut counts = walked.get();
+        counts[index] += 1;
+        walked.set(counts);
+    });
+}
+
 /// World-space boxes for the allocated slots of one batch, one box per relief scale, and
 /// each slot's level inputs.
 ///
 /// Visibility selection fills every live slot's boxes and inputs before it selects, and every
-/// write to a slot clears them. The batch's relief scales and input shape depend only on its
-/// mesh and materials, so a change of either discards every entry. The tree groups the live
-/// slots by position and follows the slots whose boxes change and those added or removed,
-/// until its grouping has worn enough to build it afresh.
+/// write to a slot clears them and lists the slot, so that the next refresh visits the listed
+/// slots alone. The batch's relief scales and input shape depend only on its mesh and
+/// materials, so a change of either discards every entry. The tree groups the live slots by
+/// position and follows the slots whose boxes change and those added or removed, until its
+/// grouping has worn enough to build it afresh. A written slot keeps its old boxes in the tree
+/// until the refresh, which updates them in place when they stay inside their leaf and
+/// otherwise moves the slot to the leaf its new box suits.
 #[derive(Debug, Default)]
 pub(crate) struct SlotBounds {
     /// Distinct relief scales by bit pattern; each slot stores one box per scale.
     reliefs: Vec<u32>,
     boxes: Vec<[Vec3; 2]>,
     valid: Vec<bool>,
+    /// The slots written since the last refresh, each once, and whether each slot is listed.
+    written: Vec<usize>,
+    listed: Vec<bool>,
     tree: Tree,
     /// Whether `tree` no longer covers exactly the live slots and their boxes.
     stale: bool,
@@ -42,8 +65,14 @@ impl SlotBounds {
             *valid = false;
         }
         self.levels.forget(position);
-        self.tree.remove(position);
         self.stale = true;
+        if position >= self.listed.len() {
+            self.listed.resize(position + 1, false);
+        }
+        if !self.listed[position] {
+            self.listed[position] = true;
+            self.written.push(position);
+        }
     }
 
     /// Whether `refresh` would find nothing to do for a batch whose materials make these relief
@@ -66,20 +95,20 @@ impl SlotBounds {
 
     /// Fills the boxes and level inputs of every live slot that has none and brings the grouping
     /// of the slots up to date: slots that changed rejoin it, and a grouping that its changes
-    /// have worn, or that a new layout invalidates, is built afresh. `live` lists the batch's
-    /// allocated slots in order with their placements; `fill` computes one placement's boxes,
-    /// one per relief scale, and its inputs laid out by `shape`.
-    pub fn refresh<'a, P: 'a>(
+    /// have worn, or that a new layout invalidates, is built afresh. `slots` holds the batch's
+    /// allocated slots in order, `None` for a removed one; only the slots written since the last
+    /// refresh are visited, unless the grouping is built afresh. `fill` computes one placement's
+    /// boxes, one per relief scale, and its inputs laid out by `shape`.
+    pub fn refresh<P>(
         &mut self,
         reliefs: &[u32],
         shape: &Shape,
-        live: impl Iterator<Item = (usize, &'a P)>,
+        slots: &[Option<P>],
         mut fill: impl FnMut(&P, &mut [[Vec3; 2]], SlotMut<'_>),
     ) {
         if !self.stale && reliefs == self.reliefs && shape == self.inputs.shape() {
             return;
         }
-        let stride = reliefs.len();
         let new_layout = reliefs != self.reliefs || shape != self.inputs.shape();
         if new_layout {
             self.reliefs = reliefs.to_vec();
@@ -89,36 +118,77 @@ impl SlotBounds {
             self.levels.clear();
         }
         let rebuild = new_layout || self.tree.is_degraded();
-        // The slots to group afresh, or those that changed and are not in the grouping.
-        let mut slots = Vec::new();
-        for (position, placement) in live {
-            if position >= self.valid.len() {
-                self.valid.resize(position + 1, false);
-                self.boxes.resize((position + 1) * stride, [Vec3::ZERO; 2]);
-                self.inputs.grow(position + 1);
+        let mut written = std::mem::take(&mut self.written);
+        for &position in &written {
+            self.listed[position] = false;
+        }
+        // The slots to group afresh, or those whose boxes changed.
+        let mut joining = Vec::new();
+        if rebuild {
+            for (position, placement) in slots.iter().enumerate() {
+                if let Some(placement) = placement {
+                    self.fill_slot(position, placement, &mut fill);
+                    joining.push(position);
+                }
             }
-            let changed = !self.valid[position];
-            if changed {
-                fill(
-                    placement,
-                    &mut self.boxes[position * stride..(position + 1) * stride],
-                    self.inputs.slot_mut(position),
-                );
-                self.valid[position] = true;
-            }
-            if rebuild || changed {
-                slots.push(position);
+        } else {
+            // Ascending, as a walk of every slot would meet them.
+            written.sort_unstable();
+            for &position in &written {
+                match &slots[position] {
+                    Some(placement) => {
+                        if self.fill_slot(position, placement, &mut fill) {
+                            joining.push(position);
+                        }
+                    }
+                    None => self.tree.remove(position),
+                }
             }
         }
+        written.clear();
+        self.written = written;
         self.levels.grow(self.valid.len());
         if rebuild {
-            self.tree = Tree::build(slots, &self.boxes, stride);
+            #[cfg(test)]
+            walked(1);
+            self.tree = Tree::build(joining, &self.boxes, reliefs.len());
         } else {
-            for position in slots {
-                self.tree.insert(position, &self.boxes);
+            for position in joining {
+                if !self.tree.update(position, &self.boxes) {
+                    self.tree.remove(position);
+                    self.tree.insert(position, &self.boxes);
+                }
             }
         }
         self.stale = false;
+    }
+
+    /// Fills the boxes and level inputs of the live slot at `position` unless it has them, and
+    /// returns whether it filled them.
+    fn fill_slot<P>(
+        &mut self,
+        position: usize,
+        placement: &P,
+        fill: &mut impl FnMut(&P, &mut [[Vec3; 2]], SlotMut<'_>),
+    ) -> bool {
+        #[cfg(test)]
+        walked(0);
+        let stride = self.reliefs.len();
+        if position >= self.valid.len() {
+            self.valid.resize(position + 1, false);
+            self.boxes.resize((position + 1) * stride, [Vec3::ZERO; 2]);
+            self.inputs.grow(position + 1);
+        }
+        if self.valid[position] {
+            return false;
+        }
+        fill(
+            placement,
+            &mut self.boxes[position * stride..(position + 1) * stride],
+            self.inputs.slot_mut(position),
+        );
+        self.valid[position] = true;
+        true
     }
 
     /// The boxes of a live slot, one per relief scale; call after `refresh`.

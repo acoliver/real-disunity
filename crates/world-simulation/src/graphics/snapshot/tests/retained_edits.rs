@@ -4,17 +4,17 @@
 use super::*;
 use crate::{RendererKind, SkinRoot};
 
-struct Pair {
-    scene: Scene,
-    a: ObjectHandle,
-    a_renderer: ComponentHandle,
+pub(super) struct Pair {
+    pub(super) scene: Scene,
+    pub(super) a: ObjectHandle,
+    pub(super) a_renderer: ComponentHandle,
     a_filter: ComponentHandle,
     b: ObjectHandle,
     b_renderer: ComponentHandle,
     b_filter: ComponentHandle,
 }
 
-fn mesh_object(
+pub(super) fn mesh_object(
     world: &mut World,
     object: ObjectHandle,
     material: MaterialId,
@@ -46,7 +46,7 @@ fn renderer_only(world: &mut World, object: ObjectHandle, material: MaterialId) 
 }
 
 /// Two captured renderers on separate objects, with the retained table already warm.
-fn pair() -> Pair {
+pub(super) fn pair() -> Pair {
     let mut scene = Scene::new();
     let a = object(&mut scene.world);
     let [a_renderer, a_filter] = mesh_object(&mut scene.world, a, scene.material);
@@ -91,7 +91,7 @@ fn second_material(scene: &mut Scene) -> MaterialId {
     scene.world.create_material(shader).unwrap()
 }
 
-fn x_of(view: &RendererView) -> u32 {
+pub(super) fn x_of(view: &RendererView) -> u32 {
     view.local_to_world[12].to_bits()
 }
 
@@ -289,27 +289,27 @@ fn repeated_edits_each_patch_the_current_view() {
 }
 
 #[test]
-fn membership_changes_rebuild_the_table() {
+fn membership_changes_merge_the_table() {
     let mut pair = pair();
     let added = object(&mut pair.scene.world);
     renderer(&mut pair.scene.world, added, pair.scene.material);
     assert_eq!(pair.scene.frame().renderers.len(), 3);
-    assert_eq!(renderer_work(&pair.scene), ["renderers"]);
+    assert_eq!(renderer_work(&pair.scene), ["renderer merge"]);
 
     pair.scene.world.set_active(pair.a, false).unwrap();
     let hidden = pair.scene.frame();
     assert_eq!(hidden.renderers.len(), 2);
-    assert_eq!(renderer_work(&pair.scene), ["renderers"]);
+    assert_eq!(renderer_work(&pair.scene), ["renderer merge"]);
 
     edit_renderer(&mut pair.scene.world, pair.b_renderer, |settings| {
         settings.switches.enabled = false;
     });
     assert_eq!(pair.scene.frame().renderers.len(), 1);
-    assert_eq!(renderer_work(&pair.scene), ["renderers"]);
+    assert_eq!(renderer_work(&pair.scene), ["renderer merge"]);
 }
 
 #[test]
-fn a_removed_and_recycled_renderer_object_rebuilds_the_table() {
+fn a_removed_and_recycled_renderer_object_merges_the_table() {
     let mut pair = pair();
     pair.scene.world.destroy_object(pair.a).unwrap();
     let replacement = object(&mut pair.scene.world);
@@ -319,15 +319,15 @@ fn a_removed_and_recycled_renderer_object_rebuilds_the_table() {
     move_to(&mut pair.scene.world, replacement, Vec3::Z * 2.0);
     let rebuilt = pair.scene.frame();
     assert_eq!(rebuilt.renderers.len(), 2);
-    assert_eq!(renderer_work(&pair.scene), ["renderers"]);
+    assert_eq!(renderer_work(&pair.scene), ["renderer merge"]);
 }
 
 #[test]
-fn a_renderer_losing_its_mesh_rebuilds_the_table() {
+fn a_renderer_losing_its_mesh_merges_the_table() {
     let mut pair = pair();
     pair.scene.world.remove_component(pair.b_filter).unwrap();
     assert_eq!(pair.scene.frame().renderers.len(), 1);
-    assert_eq!(renderer_work(&pair.scene), ["renderers"]);
+    assert_eq!(renderer_work(&pair.scene), ["renderer merge"]);
 }
 
 #[test]
@@ -342,7 +342,7 @@ fn a_layer_change_patches_only_that_view() {
 }
 
 #[test]
-fn reparenting_a_captured_object_rebuilds_the_table() {
+fn reparenting_a_captured_object_merges_the_table() {
     let mut pair = pair();
     let parent = object(&mut pair.scene.world);
     move_to(&mut pair.scene.world, parent, Vec3::X * 5.0);
@@ -352,7 +352,7 @@ fn reparenting_a_captured_object_rebuilds_the_table() {
         .unwrap();
     let parented = pair.scene.frame();
     assert_eq!(x_of(&parented.renderers[1]), 5.0_f32.to_bits());
-    assert_eq!(renderer_work(&pair.scene), ["renderers"]);
+    assert_eq!(renderer_work(&pair.scene), ["renderer merge"]);
 }
 
 #[test]
@@ -374,7 +374,7 @@ fn reparenting_replaces_the_ancestors_a_move_follows() {
         .set_parent(pair.a, Some(new), ParentSpace::KeepLocal)
         .unwrap();
     pair.scene.frame();
-    assert_eq!(renderer_work(&pair.scene), ["renderers"]);
+    assert_eq!(renderer_work(&pair.scene), ["renderer merge"]);
 
     move_to(&mut pair.scene.world, new, Vec3::Y * 2.0);
     let followed = pair.scene.frame();
@@ -406,7 +406,7 @@ fn sprite() -> crate::presentation::SpriteRenderer {
 }
 
 #[test]
-fn a_sprite_edit_patches_only_that_view_and_a_pending_sprite_rebuilds() {
+fn a_sprite_edit_patches_only_that_view_and_a_pending_sprite_merges() {
     let mut pair = pair();
     let holder = object(&mut pair.scene.world);
     let handle = pair
@@ -435,7 +435,7 @@ fn a_sprite_edit_patches_only_that_view_and_a_pending_sprite_rebuilds() {
 
     pair.scene.world.destroy_component(handle).unwrap();
     assert_eq!(pair.scene.frame().renderers.len(), 2);
-    assert_eq!(renderer_work(&pair.scene), ["renderers"]);
+    assert_eq!(renderer_work(&pair.scene), ["renderer merge"]);
 }
 
 #[test]
@@ -449,7 +449,7 @@ fn a_pending_object_keeps_its_views_until_it_retires() {
     assert_eq!(pair.scene.frame().renderers.len(), 2);
     pair.scene.world.finish_phase();
     assert_eq!(pair.scene.frame().renderers.len(), 1);
-    assert_eq!(renderer_work(&pair.scene), ["renderers"]);
+    assert_eq!(renderer_work(&pair.scene), ["renderer merge"]);
 }
 
 #[test]
@@ -517,7 +517,7 @@ fn a_changed_skin_root_is_followed_by_later_moves() {
 }
 
 #[test]
-fn a_skin_losing_its_root_rebuilds_the_table() {
+fn a_skin_losing_its_root_merges_the_table() {
     let mut scene = Scene::new();
     let bone = object(&mut scene.world);
     let skinned = object(&mut scene.world);
@@ -547,7 +547,7 @@ fn a_skin_losing_its_root_rebuilds_the_table() {
     let edited = scene.frame();
     assert_eq!(edited.renderers.len(), 0);
     assert_eq!(edited.skinned_not_drawn, 1);
-    assert_eq!(renderer_work(&scene), ["renderers"]);
+    assert_eq!(renderer_work(&scene), ["renderer merge"]);
 }
 
 #[cfg(feature = "ui")]
@@ -566,8 +566,36 @@ mod canvas {
         std::sync::Arc::new(UiGeometry::new(vertices.into(), vec![0, 1, 2]).unwrap())
     }
 
-    #[test]
-    fn a_canvas_leaf_in_the_table_keeps_every_edit_a_full_rebuild() {
+    struct CanvasTable {
+        pair: Pair,
+        root: ObjectHandle,
+        group: ComponentHandle,
+        leaves: [(ObjectHandle, ComponentHandle); 2],
+    }
+
+    fn leaf(world: &mut World, root: ObjectHandle, alpha: f32) -> (ObjectHandle, ComponentHandle) {
+        use crate::ui::RectTransform;
+        let leaf = object(world);
+        world
+            .set_parent(leaf, Some(root), ParentSpace::KeepLocal)
+            .unwrap();
+        world
+            .add_component(leaf, ComponentDesc::RectTransform(RectTransform::default()))
+            .unwrap();
+        let handle = world.add_component(leaf, canvas_renderer(alpha)).unwrap();
+        (leaf, handle)
+    }
+
+    fn canvas_renderer(alpha: f32) -> ComponentDesc {
+        ComponentDesc::CanvasRenderer(CanvasRenderer {
+            geometry: Some(leaf_geometry()),
+            alpha,
+            ..Default::default()
+        })
+    }
+
+    /// Two mesh renderers and two canvas leaves under one canvas, with the table warm.
+    fn canvas_table() -> CanvasTable {
         use crate::ui::{Canvas, CanvasGroup, RectTransform};
 
         let mut pair = pair();
@@ -582,54 +610,89 @@ mod canvas {
         let group = world
             .add_component(root, ComponentDesc::CanvasGroup(CanvasGroup::default()))
             .unwrap();
-        let leaf = object(world);
-        world
-            .set_parent(leaf, Some(root), ParentSpace::KeepLocal)
-            .unwrap();
-        world
-            .add_component(leaf, ComponentDesc::RectTransform(RectTransform::default()))
-            .unwrap();
-        let handle = world
-            .add_component(
-                leaf,
-                ComponentDesc::CanvasRenderer(CanvasRenderer {
-                    geometry: Some(leaf_geometry()),
-                    ..Default::default()
-                }),
-            )
-            .unwrap();
-        assert_eq!(pair.scene.frame().renderers.len(), 3);
+        let leaves = [leaf(world, root, 1.0), leaf(world, root, 0.75)];
+        assert_eq!(pair.scene.frame().renderers.len(), 4);
+        CanvasTable {
+            pair,
+            root,
+            group,
+            leaves,
+        }
+    }
 
-        // The leaf's own description, and an ancestor's group.
-        pair.scene
+    // Old World captures world canvases with thousands of mesh renderers. Any edit to such a
+    // table rebuilt it whole: 726 rebuilds in a steady RomeTurn42 window and 102 in its END YEAR
+    // turn (gpujob 001564), about 56 ms each. A canvas leaf's view can depend on its whole
+    // canvas, so the table re-reads every leaf instead, and patches only the dirty mesh views.
+    #[test]
+    fn edits_to_a_table_with_canvas_leaves_re_read_entries() {
+        use crate::ui::CanvasGroup;
+
+        let mut table = canvas_table();
+        let scene = &mut table.pair.scene;
+        let [(_, first), _] = table.leaves;
+
+        // The leaf's own description.
+        scene
             .world
-            .set_component(
-                handle,
-                ComponentDesc::CanvasRenderer(CanvasRenderer {
-                    geometry: Some(leaf_geometry()),
-                    alpha: 0.5,
-                    ..Default::default()
-                }),
-            )
+            .set_component(first, canvas_renderer(0.5))
             .unwrap();
-        pair.scene.frame();
-        assert_eq!(renderer_work(&pair.scene), ["renderers"]);
-        pair.scene
+        scene.frame();
+        assert_eq!(renderer_work(scene), ["renderer entries"]);
+
+        // An ancestor's group, which every leaf under it reads.
+        scene
             .world
             .set_component(
-                group,
+                table.group,
                 ComponentDesc::CanvasGroup(CanvasGroup {
                     alpha: 0.25,
                     ..Default::default()
                 }),
             )
             .unwrap();
-        pair.scene.frame();
-        assert_eq!(renderer_work(&pair.scene), ["renderers"]);
+        let grouped = scene.frame();
+        assert_eq!(renderer_work(scene), ["renderer entries"]);
+        assert_eq!(grouped.renderers.len(), 4);
 
-        // Unrelated object churn changes a layout revision, which this table always rebuilds on.
-        object(&mut pair.scene.world);
-        pair.scene.frame();
-        assert_eq!(renderer_work(&pair.scene), ["renderers"]);
+        // A mesh renderer's material, next to the canvas. Creating a material is a
+        // material-membership change; settle it before the edit.
+        let other = second_material(scene);
+        scene.frame();
+        edit_renderer(&mut scene.world, table.pair.a_renderer, |settings| {
+            settings.slot_materials = vec![Some(other)];
+        });
+        scene.frame();
+        assert_eq!(renderer_work(scene), ["renderer entries"]);
+
+        // Unrelated object churn changes a layout revision.
+        object(&mut scene.world);
+        scene.frame();
+        assert!(!renderer_work(scene).contains(&"renderers"));
+
+        // A move of the canvas root.
+        move_to(&mut scene.world, table.root, Vec3::X);
+        scene.frame();
+        assert_eq!(renderer_work(scene), ["renderer entries"]);
+    }
+
+    // Each take is checked against a fresh read, so these only need to run.
+    #[test]
+    fn canvas_leaf_order_and_visibility_changes_match_a_fresh_read() {
+        let mut table = canvas_table();
+        let scene = &mut table.pair.scene;
+        let [(first, _), (second, _)] = table.leaves;
+
+        scene.world.notify_sibling_order(second).unwrap();
+        scene.frame();
+        scene
+            .world
+            .set_parent(second, Some(table.root), ParentSpace::KeepLocal)
+            .unwrap();
+        scene.frame();
+        scene.world.set_active(first, false).unwrap();
+        assert_eq!(scene.frame().renderers.len(), 3);
+        scene.world.set_active(first, true).unwrap();
+        assert_eq!(scene.frame().renderers.len(), 4);
     }
 }

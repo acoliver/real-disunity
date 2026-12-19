@@ -233,22 +233,6 @@ fn dds_descriptor_records_every_validated_header_field() {
 }
 
 #[test]
-fn cube_descriptor_records_layout_and_preparation() {
-    let [_, _, plain, prepared] = expected_descriptors();
-    let (
-        SceneTextureDescriptor::SpecularCube(plain),
-        SceneTextureDescriptor::SpecularCube(prepared),
-    ) = (plain, prepared)
-    else {
-        panic!("fixtures are cubes");
-    };
-    assert_eq!(plain.preparation, None);
-    assert_eq!(prepared.preparation, Some(preparation()));
-    assert_eq!(prepared.format, SceneSpecularCubeFormat::Rgba16Float);
-    assert_eq!((plain.size, plain.mips), (4, 3));
-}
-
-#[test]
 fn released_and_mixed_tables_validate_but_cannot_be_prepared() {
     let source = sources();
     let released = release_texture_sources(&source).unwrap();

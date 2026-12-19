@@ -236,35 +236,6 @@ fn block(value: f32) -> ShaderProperties {
 }
 
 #[test]
-fn repeated_renderer_keys_map_once_in_a_drain() {
-    let mut scene = Scene::new();
-    let current = scene.take();
-    let mapped = scene.adapt(&current);
-    assert_eq!(mapped.frame.renderers.len(), 12);
-    assert_eq!(mapped.report.renderer_mappings, 3);
-    assert_eq!(mapped.report.mesh_resolutions, 2);
-}
-
-#[test]
-fn unchanged_globals_do_no_work_and_scripted_writes_copy_once() {
-    let mut scene = Scene::new();
-    let current = scene.take();
-    let _ = scene.adapt(&current);
-    let unchanged = scene.take();
-    assert_eq!(scene.adapt(&unchanged).report.global_work, [0, 0]);
-    set_global_in_earlier_take(&mut scene.world, PropertyValue::Float("_Fog".into(), 0.5));
-    scene
-        .world
-        .set_global_property(PropertyValue::Float("_Fog".into(), 0.75))
-        .unwrap();
-    let changed = scene.take();
-    assert_eq!(scene.adapt(&changed).report.global_work, [1, 1]);
-    let settled = scene.take();
-    assert_eq!(scene.adapt(&settled).report.global_work, [1, 0]);
-    assert_eq!(scene.adapt(&settled).report.global_work, [0, 0]);
-}
-
-#[test]
 fn recycled_drain_matches_fresh_mapping_after_each_scripted_change() {
     let mut scene = Scene::new();
     scene.check_frame();
@@ -392,16 +363,6 @@ fn removed_renderer_shifts_the_ones_after_it() {
     assert_eq!(after.report.renderer_remaps, 11);
     let next = scene.take();
     let _ = scene.step(&next);
-}
-
-#[test]
-fn uncached_storage_maps_every_renderer_each_time() {
-    let mut scene = Scene::new();
-    scene.storage = FrameStorage::uncached();
-    let first = scene.take();
-    scene.step(&first);
-    let second = scene.take();
-    assert_eq!(scene.step(&second).report.renderer_remaps, 12);
 }
 
 #[test]

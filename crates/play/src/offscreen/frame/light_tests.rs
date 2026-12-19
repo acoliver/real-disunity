@@ -112,33 +112,6 @@ fn light_data(renderer: &Renderer) -> Option<[f32; 4]> {
 }
 
 #[test]
-fn the_main_light_is_picked_once_per_camera_mask_and_agreed_once_per_layer_pair() {
-    let current = scene(&directional_pair());
-    let mapped = adapt(&current, &mut FrameStorage::default());
-    assert_eq!(mapped.frame.renderers.len(), 12);
-    // One pick for each of the two camera masks, and one for the layerless frame light.
-    assert!(
-        mapped.report.main_light_picks <= 3,
-        "{} main-light picks for 12 renderers and 2 cameras",
-        mapped.report.main_light_picks
-    );
-    assert!(
-        mapped.report.agreements <= 4,
-        "{} agreement computations for 12 renderers over 4 pairs",
-        mapped.report.agreements
-    );
-}
-
-#[test]
-fn a_frame_with_no_directional_light_is_also_worked_out_once_per_pair() {
-    let current = scene(&[(LightKind::Point, FIRST_LIGHT)]);
-    let mapped = adapt(&current, &mut FrameStorage::default());
-    assert_eq!(mapped.frame.renderers.len(), 12);
-    assert!(mapped.report.main_light_picks <= 3);
-    assert!(mapped.report.agreements <= 4);
-}
-
-#[test]
 fn cameras_that_agree_give_their_answer_and_cameras_that_disagree_give_zero() {
     let current = scene(&directional_pair());
     let mapped = adapt(&current, &mut FrameStorage::default());

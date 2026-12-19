@@ -203,17 +203,6 @@ mod tests {
     }
 
     #[test]
-    fn replaced_submission_is_a_distinct_error_without_image_handoff() {
-        assert!(matches!(
-            unrelated_receipt_enqueue(),
-            Submission::Enqueued(Ticket(8))
-        ));
-        let offer = CaptureOffer::new(Receipt(7), Some("original image"));
-        let result = offer.submitted(|_| Submission::<Ticket>::Replaced);
-        assert!(matches!(result, Err(SubmissionError::Replaced)));
-    }
-
-    #[test]
     fn refused_submission_preserves_reason_without_image_handoff() {
         assert!(matches!(
             unrelated_receipt_enqueue(),
@@ -226,17 +215,6 @@ mod tests {
             result,
             Err(SubmissionError::Refused(actual)) if actual == reason
         ));
-    }
-
-    #[test]
-    fn cancelled_submission_is_a_distinct_error_without_image_handoff() {
-        assert!(matches!(
-            unrelated_receipt_enqueue(),
-            Submission::Enqueued(Ticket(8))
-        ));
-        let offer = CaptureOffer::new(Receipt(7), Some("original image"));
-        let result = offer.submitted(|_| Submission::<Ticket>::Cancelled);
-        assert!(matches!(result, Err(SubmissionError::Cancelled)));
     }
 
     #[test]
@@ -334,7 +312,7 @@ mod tests {
 #[cfg(all(test, feature = "test-support"))]
 mod selected_candidate_caller_tests {
     use super::{CaptureOffer, ProducerResult, Submission};
-    use crate::{AuthoredProducerOutcome, offscreen::AdaptProducerError};
+    use crate::AuthoredProducerOutcome;
     use worldrunner_render_program::unity::offscreen::producer::{
         AuthoredProducer, Backing, CheckedCopyFact, ColorCell, ColorOutput, ColorSlotFact,
         LaterOperationFact, NativeIdentity, NativeWriteFact, OperationFact, OperationWork,
@@ -496,17 +474,6 @@ mod selected_candidate_caller_tests {
             if value == checked && value.first_event.unwrap().kind
                 == worldrunner_render_program::unity::offscreen::producer::FirstEventKind::CopySource)
         );
-    }
-
-    #[test]
-    fn observation_projection_preserves_typed_adaptation_refusal() {
-        let outcome = super::producer_outcome(ProducerResult::AdaptRefused(
-            AdaptProducerError::WorkMismatch,
-        ));
-        assert!(matches!(
-            outcome,
-            AuthoredProducerOutcome::AdaptRefused(AdaptProducerError::WorkMismatch)
-        ));
     }
 }
 

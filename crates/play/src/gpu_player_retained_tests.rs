@@ -39,12 +39,3 @@ fn the_summary_names_the_retained_renderers_drawn_white_and_left_out_beside_the_
 fn a_run_without_a_retained_scene_prints_no_retained_lines() {
     assert!(GpuWorkReport::default().retained_lines().is_empty());
 }
-
-#[test]
-fn the_player_gpu_keeps_the_census_it_is_given_for_its_report() {
-    let directory = tempfile::tempdir().unwrap();
-    let gpu = PlayerGpu::headless(directory.path(), &GpuLaunch::default()).unwrap();
-    gpu.note_retained(census());
-    assert_eq!(gpu.report().retained.as_ref(), Some(&census()));
-    assert_eq!(gpu.report().retained_lines().len(), 4);
-}

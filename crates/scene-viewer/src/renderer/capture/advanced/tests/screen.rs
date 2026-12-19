@@ -37,7 +37,7 @@ fn an_accumulated_capture_runs_the_queued_screen_writer_and_shows_the_screen() {
         .unwrap();
 
     assert!(
-        host.render.offscreen.is_none(),
+        host.queued_offscreen_for_test().is_none(),
         "the capture's first submission took the queued writer"
     );
     assert!(
@@ -151,7 +151,7 @@ fn preparation_preserves_the_screen_writer_for_the_first_capture_sample() {
     assert_eq!(host.ready_generation(), 0);
     assert_eq!(renderer.streaming.captures.next_frame(), frame);
     assert!(
-        host.render.offscreen.is_some(),
+        host.queued_offscreen_for_test().is_some(),
         "preparation took the screen writer"
     );
     assert!(
@@ -183,7 +183,7 @@ fn preparation_preserves_the_screen_writer_for_the_first_capture_sample() {
     assert_eq!(actual, id);
     let image = products.srgb8.unwrap();
     assert_eq!(host.ready_generation(), 1);
-    assert!(host.render.offscreen.is_none());
+    assert!(host.queued_offscreen_for_test().is_none());
     assert_eq!(image.pixels.len(), 64 * 64 * 4);
     assert!(
         is_all(&image, YELLOW),
@@ -205,7 +205,7 @@ fn screen_warmup_restores_the_missing_page_and_the_capture_completes() {
 
     assert!(renderer.render_retained(&mut host).unwrap().is_none());
     assert_eq!(authority.submitted_serial(), before + 1);
-    assert!(host.render.offscreen.is_none());
+    assert!(host.queued_offscreen_for_test().is_none());
     let active = renderer.streaming.captures.active.as_ref().unwrap();
     assert_eq!((active.id, active.sample), (id, 0));
     assert!(

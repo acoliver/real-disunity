@@ -89,7 +89,7 @@ fn attachments_are_refused_before_the_queued_screen_writer_is_taken() {
     assert_refused(&mut host, &mut renderer);
 
     assert!(
-        host.render.offscreen.is_some(),
+        host.queued_offscreen_for_test().is_some(),
         "the refused frame left the queued write with the host"
     );
 }
@@ -140,7 +140,7 @@ fn lighting_only_capture_is_refused_before_the_screen_writer_is_taken() {
     .unwrap();
     host.request_capture_recipe(0, lighting).unwrap();
     assert_refused(&mut host, &mut renderer);
-    assert!(host.render.offscreen.is_some());
+    assert!(host.queued_offscreen_for_test().is_some());
 }
 
 #[test]

@@ -39,7 +39,7 @@ fn capture_hold_keeps_queued_fitting_disable_from_admitting_offscreen_work() {
         ))
     ));
     assert_eq!(authority.submitted_serial(), serial);
-    assert!(host.render.offscreen.is_some());
+    assert!(host.queued_offscreen_for_test().is_some());
     assert_eq!(host.ready_generation(), 0);
 }
 
@@ -84,6 +84,6 @@ fn offscreen_work_added_between_accumulated_samples_is_rejected_while_fitted() {
         ))
     ));
     assert_eq!(authority.submitted_serial(), serial);
-    assert!(host.render.offscreen.is_some());
+    assert!(host.queued_offscreen_for_test().is_some());
     assert!(renderer.streaming.captures.active.is_some());
 }

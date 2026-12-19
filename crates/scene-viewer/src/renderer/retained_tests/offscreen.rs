@@ -235,7 +235,7 @@ fn queued_fitting_disable_recovers_pending_offscreen_packet_without_readmission(
             "player offscreen work with same-frame depth fitting"
         ))
     ));
-    assert!(host.render.offscreen.is_some());
+    assert!(host.queued_offscreen_for_test().is_some());
 
     host.apply(crate::RetainedUpdate::Settings(Box::new(
         crate::renderer::retained_tests::source()
@@ -304,7 +304,7 @@ fn accumulated_capture_rejects_offscreen_after_queued_fitting_publication() {
     assert_eq!(host.ready_generation(), generation);
     assert!(renderer.resident.depth_fitting_enabled());
     assert_eq!(authority.submitted_serial(), before);
-    assert!(host.render.offscreen.is_some());
+    assert!(host.queued_offscreen_for_test().is_some());
 }
 
 #[test]
@@ -329,5 +329,5 @@ fn offscreen_work_refuses_depth_fitted_frame_before_submission() {
         ))
     ));
     assert_eq!(authority.submitted_serial(), before);
-    assert!(host.render.offscreen.is_some());
+    assert!(host.queued_offscreen_for_test().is_some());
 }

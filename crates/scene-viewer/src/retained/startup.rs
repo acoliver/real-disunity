@@ -53,6 +53,7 @@ impl RetainedHost {
             changed_inputs: super::render_host::ChangedInputs::default(),
             statistics: None,
             first_drawable_request: None,
+            offscreen_offer: super::OffscreenSlot::default(),
             drawable_events: super::render_host::DrawableEvents::default(),
             replacement_events: std::collections::VecDeque::new(),
             published: readiness::Publication::of(&initial_readiness(scene.as_ref(), &options)),

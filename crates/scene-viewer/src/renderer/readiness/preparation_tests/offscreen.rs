@@ -56,7 +56,7 @@ fn offscreen_preparation_pending_rejects_fitted_generation_without_frame_submiss
     let authority = renderer.context.submission().clone();
     let (operations, _image, _runtime) = clearing_operations(&device, &authority);
     host.offer_program_entries(operations);
-    let packet = std::ptr::from_ref(host.render.offscreen.as_ref().unwrap());
+    let packet = std::ptr::from_ref(host.queued_offscreen_for_test().unwrap());
     let serial = authority.submitted_serial();
     let capture_frame = renderer.streaming.captures.next_frame();
 
@@ -82,7 +82,7 @@ fn assert_preparation_pending(
     assert!(renderer.streaming.preparing.is_some());
     assert!(std::ptr::eq(
         packet,
-        host.render.offscreen.as_ref().unwrap()
+        host.queued_offscreen_for_test().unwrap()
     ));
     assert_eq!(renderer.streaming.captures.next_frame(), capture_frame);
     assert!(!renderer.streaming.captures.is_pending());
@@ -106,7 +106,7 @@ fn assert_fitted_rejection(
     assert_eq!(renderer.context.submission().submitted_serial(), serial);
     assert!(std::ptr::eq(
         packet,
-        host.render.offscreen.as_ref().unwrap()
+        host.queued_offscreen_for_test().unwrap()
     ));
     assert_eq!(renderer.streaming.captures.next_frame(), capture_frame);
     assert!(!renderer.streaming.captures.is_pending());

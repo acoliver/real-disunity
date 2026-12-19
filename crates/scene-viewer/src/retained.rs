@@ -402,6 +402,9 @@ pub struct RetainedHost {
     pub(crate) drawable_events: render_host::DrawableEvents,
     /// Scene replacement outcomes the renderer handed over, not yet delivered to the driver.
     pub(crate) replacement_events: std::collections::VecDeque<(u64, SceneReplacementOutcome)>,
+    /// The player's offscreen work offered since the last staged frame.
+    pub(crate) offscreen_offer:
+        OffscreenSlot<PendingOffscreen, worldrunner_render_gpu::flight::CompletionTicket>,
     /// Inputs main changed since the last staged frame, handed to the renderer with it.
     pub(crate) changed_inputs: render_host::ChangedInputs,
     /// Main's mirror of the renderer's publication progress, updated through the effect outbox.
@@ -843,13 +846,16 @@ impl RetainedHost {
     /// completion ticket for the submission that enqueued the offer. The operations must come from
     /// a runtime on the device the window draws on, such as one [`crate::SharedGpu::device`] made.
     pub fn offer_program_entries(&mut self, operations: PendingOffscreen) -> OffscreenReceipt {
-        self.render.offscreen.offer(operations).into_public()
+        self.offscreen_offer.offer(operations).into_public()
     }
 
     /// Borrows the packet awaiting a viewer frame without taking or settling its offer.
     #[cfg(feature = "test-support")]
     pub fn queued_offscreen_for_test(&self) -> Option<&PendingOffscreen> {
-        self.render.offscreen.as_ref()
+        // An offer not yet staged replaces the renderer's when the next frame is staged.
+        self.offscreen_offer
+            .as_ref()
+            .or_else(|| self.render.offscreen.as_ref())
     }
 
     /// Offers the game's own screen, or withdraws it with `None`, for the frames the viewer renders

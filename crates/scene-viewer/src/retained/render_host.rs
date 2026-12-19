@@ -411,6 +411,7 @@ impl super::RetainedHost {
             .queue
             .extend(self.staged_preparations.drain(..));
         std::mem::take(&mut self.changed_inputs).apply(&mut self.render);
+        self.render.offscreen.hand_over(&mut self.offscreen_offer);
         // The renderer sees the generations main had accepted when it staged the frame.
         self.render.readiness.accepted = self.accepted_generation;
         self.render.gpu_timing_requested = self.options.gpu_timing;

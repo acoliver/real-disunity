@@ -107,6 +107,7 @@ impl<'a> Session<'a> {
                 HostDispatch::Ordinary
             )
             && self.paired_original.is_none()
+            && host.offscreen_offer.is_none()
             && host.render.offscreen.is_none()
             && host.render.game_screen.is_none()
     }
@@ -356,6 +357,7 @@ impl Content for Session<'_> {
         }
         self.closed = true;
         self.host.exit = true;
+        self.host.offscreen_offer.close();
         self.host.render.offscreen.close();
         self.host.timers.shutdown();
         self.host.audio.shutdown();

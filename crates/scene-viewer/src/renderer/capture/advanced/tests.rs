@@ -81,7 +81,7 @@ fn accumulated_capture_offscreen_packet_is_handed_off_during_capture_page_warmup
     renderer.drain().unwrap();
     assert!(renderer.view_pages_ready(&view).unwrap());
     assert!(
-        host.render.offscreen.is_none(),
+        host.queued_offscreen_for_test().is_none(),
         "the warm-up frame took the packet"
     );
     assert!(is_cleared(&image.bytes(&device)));

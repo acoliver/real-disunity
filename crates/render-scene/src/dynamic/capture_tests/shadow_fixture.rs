@@ -153,6 +153,3 @@ fn bind<const N: usize>(context: &GpuContext, uniforms: [Vec<u8>; N]) -> [BindGr
         })
     })
 }
-
-#[cfg(test)]
-mod tests {}

@@ -8,6 +8,7 @@
 //! turns the window's pointer and keys into orbit camera poses.
 
 mod application_paths;
+pub mod desktop;
 pub use application_paths::{ApplicationPathError, application_root};
 mod activity;
 pub use activity::ActivityReason;

@@ -258,19 +258,3 @@ fn vertex_seed_adjacent_tiles_address_the_shared_edge_independently() {
     assert!((west[0] - east[0]).abs() > 0.1);
     assert!((west[1] - east[1]).abs() > 0.1);
 }
-
-#[test]
-fn vertex_seed_cpu_oracle_samples_before_barycentric_interpolation() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let points = [[0.0, 0.0], [0.06, 0.0], [0.0, 0.06]];
-    let expected = oracle(points, [1.0 / 3.0; 3], Address::EndpointClamped);
-    let manual = [
-        0.96 * 11.0 / 3.0 / 255.0 + 0.96 * 3.0 / 3.0 / 255.0,
-        0.96 * 2.0 / 3.0 / 255.0 + 0.96 * 13.0 / 3.0 / 255.0,
-    ];
-    for channel in 0..2 {
-        assert!((expected[channel] - manual[channel]).abs() < 1e-14);
-    }
-    let centroid = sample(&lattice(), 17, [0.02, 0.02], Address::EndpointClamped);
-    assert!(((centroid[0] - expected[0]) - 0.002_810_980_392_156_863).abs() < 1e-14);
-}

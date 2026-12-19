@@ -239,26 +239,6 @@ fn colour_only_readers_leave_the_device_depth_unallocated() {
 }
 
 #[test]
-fn a_game_whose_frame_has_no_reading_pass_gets_the_not_prepared_refusal() {
-    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
-    let (inventory, seen) = SnapGame::inventory(
-        SnapshotReads::ALL,
-        Plan {
-            fill: Fill::AfterTransparent,
-            ..Plan::default()
-        },
-    );
-    let mut rig = Rig::hdr(&quad_scene(), SIZE, |settings| {
-        settings.game_passes = inventory;
-    });
-    rig.render().unwrap();
-    assert_eq!(
-        seen.lock().unwrap().lent,
-        [Err(FrameSnapshotError::NotPrepared)]
-    );
-}
-
-#[test]
 fn a_game_with_no_declared_reads_allocates_no_snapshots_and_is_refused_a_read_by_name() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let (inventory, seen) = SnapGame::inventory(

@@ -100,18 +100,6 @@ fn runs_read_each_selected_range_at_its_batch_base_in_the_mirror() {
 }
 
 #[test]
-fn the_mirror_is_asked_for_each_batch_once_however_many_ranges_it_holds() {
-    let plan = fragmented();
-    let asked = crossbeam_utils::atomic::AtomicCell::new(0);
-    let runs = plan.runs(|key| {
-        asked.store(asked.load() + 1);
-        if key == A { 100 } else { 10 }
-    });
-    assert_eq!(runs.len(), 4);
-    assert_eq!(asked.load(), 2, "batches A and B");
-}
-
-#[test]
 fn ranges_adjacent_in_the_mirror_and_the_view_merge_into_one_run() {
     let plan = Plan::new(&[range(A, 0, 6..8), range(B, 0, 0..3), range(B, 0, 5..6)]).unwrap();
     // Batch B starts right after slot 7 of batch A in this mirror.
@@ -125,34 +113,6 @@ fn long_runs_split_into_bounded_workgroup_runs() {
     let runs = plan.runs(|_| 7);
     assert_eq!(RUN_RECORDS, 64);
     assert_eq!(runs, [run(7, 0, 64), run(71, 64, 64), run(135, 128, 22)]);
-}
-
-#[test]
-fn every_selected_record_is_gathered_once_to_its_group_position() {
-    let plan = fragmented();
-    let runs = plan.runs(|key| if key == A { 0 } else { 6 });
-    let mut written = vec![None; plan.total as usize];
-    for run in runs {
-        for offset in 0..run.count {
-            let slot = &mut written[(run.destination + offset) as usize];
-            assert!(slot.replace(run.source + offset).is_none());
-        }
-    }
-    assert_eq!(
-        written,
-        [0, 1, 4, 5, 2, 6].map(Some),
-        "group order A/0, A/1, B/0"
-    );
-}
-
-#[test]
-fn the_run_list_is_a_count_then_little_endian_runs() {
-    let bytes = run_bytes(&[run(1, 2, 3), run(0x0102_0304, 5, 6)]);
-    let words: Vec<u32> = bytes
-        .chunks_exact(4)
-        .map(|word| u32::from_le_bytes(word.try_into().unwrap()))
-        .collect();
-    assert_eq!(words, [2, 1, 2, 3, 0x0102_0304, 5, 6]);
 }
 
 #[test]

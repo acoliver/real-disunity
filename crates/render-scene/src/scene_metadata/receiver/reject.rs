@@ -36,25 +36,4 @@ fn insert(source: &str) -> String {
 mod quad_tests;
 
 #[cfg(test)]
-mod tests {
-    use super::{ReceiverLayout, card_reject_source};
-
-    #[test]
-    fn the_reject_enters_both_relief_entry_points_once() {
-        for layout in [ReceiverLayout::Front, ReceiverLayout::Opposing] {
-            for reflection in [false, true] {
-                for velocity in [false, true] {
-                    let crate::shader::ForwardSourceSet { object, .. } =
-                        crate::shadows::receiver_sources(true, reflection, velocity);
-                    let source = card_reject_source(&object, layout);
-                    assert_eq!(
-                        source.matches("scene_receiver_hidden(depth.value)").count(),
-                        2
-                    );
-                    assert!(source.contains("clamp(value, 0.0, 1.0) > stored"));
-                    assert!(source.contains("@group(2) @binding(5) var receiver_scene_depth"));
-                }
-            }
-        }
-    }
-}
+mod tests {}

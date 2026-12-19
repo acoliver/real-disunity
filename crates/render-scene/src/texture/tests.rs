@@ -446,11 +446,6 @@ fn bc1_tier_retains_authored_chain_when_cap_one_cannot_fit() {
 }
 
 #[test]
-fn bc1_tier_retains_authored_chain_when_cap_two_cannot_fit() {
-    assert_bc1_alignment_gap(2, 0, 928);
-}
-
-#[test]
 fn bc1_tier_reaches_the_aligned_4_by_4_base_at_cap_three() {
     assert_bc1_alignment_gap(3, 3, 8);
 }

@@ -71,9 +71,52 @@ use crate::geometry::{DRAW_INSTANCE_STRIDE, VERTEX_STRIDE};
 use crate::pipeline::PipelineKey;
 #[cfg(test)]
 use crate::shader;
-use crate::shader::{ENVIRONMENT_WGSL, ForwardSources, TERRAIN_WGSL};
+use crate::shader::{ENVIRONMENT_WGSL, TERRAIN_WGSL};
 use crate::upload::{frame_bind_group_layout, material_bind_group_layout};
 use crate::view::Viewport;
+
+/// Object origin and terrain source passed into [`ScenePipelines::with_constants`].
+#[derive(Clone)]
+struct ObjectSources<'a> {
+    object: crate::object::contexts::TextOrigin,
+    terrain: &'a str,
+}
+
+#[expect(clippy::too_many_arguments)]
+fn object_description(
+    device: &Device,
+    target: SceneTarget,
+    origin: &crate::object::contexts::TextOrigin,
+    constants: &[(&'static str, f64)],
+    frame: &BindGroupLayout,
+    shadow: Option<&BindGroupLayout>,
+    screen: Option<&BindGroupLayout>,
+    options: specular::Options,
+) -> (
+    crate::object::program::Description,
+    std::sync::Arc<str>,
+    Vec<TextureFormat>,
+) {
+    let crate::object::contexts::TextOrigin::Verbatim(undiagnosed) = origin;
+    let stored =
+        crate::object::contexts::StoredText::verbatim(undiagnosed, options.local_light_diagnostics);
+    let targets = source_targets(undiagnosed, target.format);
+    let colors: Vec<TextureFormat> = targets.iter().flatten().map(|t| t.format).collect();
+    let description = crate::object::program::Description {
+        device: device.clone(),
+        text: crate::object::program::DescriptionText::Object(stored),
+        colors: colors.clone(),
+        samples: target.samples,
+        front_face: options.front_face,
+        depth: options.depth,
+        constants: constants.to_vec(),
+        frame: frame.clone(),
+        shadow: shadow.cloned(),
+        screen: screen.cloned(),
+        entry: crate::object::program::Entry::Forward,
+    };
+    (description, undiagnosed.clone(), colors)
+}
 
 /// The colour format and sample count shared by a scene's pipelines.
 #[derive(Clone, Copy)]
@@ -219,8 +262,8 @@ impl ScenePipelines {
         Self::with_constants(
             device,
             target,
-            ForwardSources {
-                object: source,
+            ObjectSources {
+                object: crate::object::contexts::TextOrigin::Verbatim(source.into()),
                 terrain: terrain_source,
             },
             &specular::ShadowLayouts::shared(shadow_layout),
@@ -238,26 +281,16 @@ impl ScenePipelines {
     fn with_constants(
         device: &Device,
         target: SceneTarget,
-        sources: ForwardSources<'_>,
+        sources: ObjectSources<'_>,
         shadow_layout: &specular::ShadowLayouts,
         screen_layout: Option<&BindGroupLayout>,
         options: specular::Options,
         family: &crate::terrain::program::Family,
     ) -> Self {
-        let ForwardSources {
-            object: source,
-            terrain: terrain_source,
-        } = sources;
-        let diagnostic_sources =
-            options
-                .local_light_diagnostics
-                .then(|| crate::shader::ForwardSourceSet {
-                    object: local_light_diagnostics::source(source),
-                    terrain: local_light_diagnostics::source(terrain_source),
-                });
-        let forward = diagnostic_sources
-            .as_ref()
-            .map_or(sources, crate::shader::ForwardSourceSet::as_sources);
+        let diagnostic_terrain = options
+            .local_light_diagnostics
+            .then(|| local_light_diagnostics::source(sources.terrain));
+        let terrain_source = diagnostic_terrain.as_deref().unwrap_or(sources.terrain);
         let mut constants = specular::constants(options.specular).to_vec();
         specular::raster_constants(&mut constants, options.front_face);
         let SceneTarget {
@@ -270,43 +303,40 @@ impl ScenePipelines {
             frame_bind_group_layout(device)
         };
         let material_layout = material_bind_group_layout(device);
-        let targets = source_targets(source, color_format);
+        let (object_description, undiagnosed, colors) = object_description(
+            device,
+            target,
+            &sources.object,
+            &constants,
+            &frame_layout,
+            shadow_layout.object.as_ref(),
+            screen_layout,
+            options,
+        );
         let terrain_context = crate::terrain::program::Context::new(
             crate::terrain::program::Description {
                 device: device.clone(),
-                terrain_source: forward.terrain.into(),
-                colors: targets.iter().flatten().map(|t| t.format).collect(),
+                terrain_source: terrain_source.into(),
+                colors: colors.clone(),
                 samples,
                 front_face: options.front_face,
                 depth: options.depth,
-                constants: constants.clone(),
+                constants,
                 frame: frame_layout.clone(),
                 shadow: shadow_layout.terrain.clone(),
                 screen: screen_layout.cloned(),
             },
             family,
         );
-        let object_context = crate::object::program::Context::new(
-            crate::object::program::Description {
-                device: device.clone(),
-                source: forward.object.into(),
-                colors: targets.iter().flatten().map(|t| t.format).collect(),
-                samples,
-                front_face: options.front_face,
-                depth: options.depth,
-                previous_transforms: source.contains(crate::velocity::MARKER),
-                constants: constants.clone(),
-                frame: frame_layout.clone(),
-                shadow: shadow_layout.object.clone(),
-                screen: screen_layout.cloned(),
-                entry: crate::object::program::Entry::Forward,
-            },
-            family,
-        );
+        let object_context = crate::object::program::Context::new(object_description, family);
+        let velocity = undiagnosed.contains(crate::velocity::MARKER);
+        let card_reject = undiagnosed.contains("fn scene_receiver_hidden(");
         Self {
             specialization: specular::Specialization::new(
                 device,
-                sources,
+                sources.object,
+                undiagnosed,
+                sources.terrain,
                 shadow_layout,
                 screen_layout,
                 options,
@@ -318,11 +348,11 @@ impl ScenePipelines {
             samples,
             depth: options.depth,
             ssao: screen_layout.is_some(),
-            velocity: source.contains(crate::velocity::MARKER),
-            card_reject: source.contains("fn scene_receiver_hidden("),
+            velocity,
+            card_reject,
             frame_layout,
             material_layout,
-            unlit_colors: targets.iter().flatten().map(|t| t.format).collect(),
+            unlit_colors: colors,
         }
     }
 

@@ -289,3 +289,89 @@ fn refusals_display_their_exact_messages() {
         "the caster keeps an invariant position after the independent rewrite"
     );
 }
+
+#[test]
+fn verbatim_stored_text_diagnoses_and_keeps_undiagnosed_motion_flag() {
+    use super::StoredText;
+    let plain = crate::shader::ENVIRONMENT_WGSL;
+    let moving = crate::velocity::object_source(plain);
+
+    let plain_diag = StoredText::verbatim(plain, true);
+    assert_eq!(plain_diag.source(), step::diagnostics(plain));
+    assert!(!plain_diag.previous_transforms());
+
+    let moving_diag = StoredText::verbatim(&moving, true);
+    assert_eq!(moving_diag.source(), step::diagnostics(&moving));
+    assert!(moving_diag.previous_transforms());
+}
+
+#[test]
+fn verbatim_specializations_match_their_step_functions_and_cache_unlit() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let gpu = crate::device::GpuContext::shared_for_test().unwrap();
+    let device = gpu.device();
+    let target = crate::renderer::SceneTarget {
+        format: wgpu::TextureFormat::Rgba16Float,
+        samples: 1,
+    };
+    let shadowed_sources = crate::shadows::receiver_sources(true, true, true);
+    let shadow_layout = crate::shadows::local_receiver_layout(device);
+    let screen_layout = crate::ssr::forward::layout(device);
+    let pipelines = crate::renderer::ScenePipelines::with_screen_space(
+        device,
+        target,
+        &shadowed_sources.object,
+        &shadowed_sources.terrain,
+        Some(&shadow_layout),
+        Some(&screen_layout),
+    );
+    assert_eq!(
+        pipelines.unlit_source(),
+        crate::renderer::unlit_source(&shadowed_sources.object)
+    );
+
+    let sibling = pipelines.for_receiver_gradients(ReceiverLayout::Front, false);
+    let expected_sibling = step::receiver(
+        &shadowed_sources.object,
+        ReceiverSibling {
+            layout: ReceiverLayout::Front,
+            card_reject: false,
+        },
+    );
+    assert_eq!(sibling.object_context().stored_source(), expected_sibling);
+
+    let gathered = sibling.for_receiver(SceneSsaoReceiver::DepthAwareGather);
+    let expected_gather =
+        step::gather(&expected_sibling, SceneSsaoReceiver::DepthAwareGather).unwrap();
+    assert_eq!(gathered.object_context().stored_source(), expected_gather);
+
+    let diagnosed = gathered.local_light_diagnostics_variant();
+    assert_eq!(
+        diagnosed.object_context().stored_source(),
+        step::diagnostics(&expected_gather)
+    );
+
+    let alpha = diagnosed.alpha_context();
+    assert_eq!(
+        alpha.stored_source(),
+        step::alpha(&expected_gather, true, true)
+    );
+    assert!(!alpha.writes_previous_transforms());
+
+    let blend = alpha.blend(SceneBlendKind::Straight, false);
+    assert_eq!(blend.stored_source(), alpha.stored_source());
+    assert_eq!(
+        EntryClass::of(&blend.entry()),
+        EntryClass::Blend(SceneBlendKind::Straight, false)
+    );
+
+    let contour = gathered.object_context().contour();
+    assert_eq!(
+        contour.stored_source(),
+        step::contour(&expected_gather).unwrap()
+    );
+    assert_eq!(
+        contour.writes_previous_transforms(),
+        gathered.object_context().writes_previous_transforms()
+    );
+}

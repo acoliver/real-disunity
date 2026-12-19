@@ -99,12 +99,13 @@ pub(super) fn object_caster_from(
     crate::object::program::Context::new(
         crate::object::program::Description {
             device: objects.device().clone(),
-            source: source.into(),
+            text: crate::object::program::DescriptionText::Object(
+                crate::object::contexts::StoredText::verbatim(source, false),
+            ),
             colors: Vec::new(),
             samples: 1,
             front_face: wgpu::FrontFace::Ccw,
             depth: crate::renderer::depth::DepthMode::Independent,
-            previous_transforms: false,
             constants: Vec::new(),
             frame: pipelines.frame_layout().clone(),
             shadow: None,

@@ -2,6 +2,8 @@
 //! plain values. A constructor passes only its own inputs; [`enumeration`] derives every
 //! constructor's value from one whole configuration, for the stock digest and admission.
 
+use std::sync::Arc;
+
 use worldrunner_render_plan::{SceneBlendKind, SceneSsaoReceiver};
 
 use crate::compositor::terms::CaptureTerm;
@@ -159,6 +161,51 @@ impl std::fmt::Display for ContextRefusal {
             }
         })
     }
+}
+
+/// Where an object context text came from. R-2a carries only `Verbatim`; R-2b adds `Inputs`
+/// and restricts `Verbatim` to test builds.
+#[derive(Clone, Debug)]
+pub(crate) enum TextOrigin {
+    /// Free text from a text-taking entry; holds the undiagnosed text, like
+    /// `Specialization::source`.
+    Verbatim(Arc<str>),
+}
+
+/// A stored object context text and its motion flag.
+#[derive(Clone, Debug)]
+pub(crate) struct StoredText {
+    source: Arc<str>,
+    previous_transforms: bool,
+}
+
+impl StoredText {
+    /// A stored text from free text `undiagnosed`, instrumented when `diagnostics` is true.
+    /// `previous_transforms` is read from the undiagnosed text.
+    pub(crate) fn verbatim(undiagnosed: &str, diagnostics: bool) -> Self {
+        let source: Arc<str> = if diagnostics {
+            step::diagnostics(undiagnosed).into()
+        } else {
+            undiagnosed.into()
+        };
+        Self {
+            source,
+            previous_transforms: undiagnosed.contains(crate::velocity::MARKER),
+        }
+    }
+
+    pub(crate) fn source(&self) -> &str {
+        &self.source
+    }
+
+    pub(crate) fn previous_transforms(&self) -> bool {
+        self.previous_transforms
+    }
+}
+
+/// The one place a [`ContextRefusal`] becomes a panic, keeping the exact message string.
+pub(crate) fn built_or_panic<T>(result: Result<T, ContextRefusal>) -> T {
+    result.unwrap_or_else(|refusal| panic!("{refusal}"))
 }
 
 /// The stored source of the context `inputs` describes: the one function every object context

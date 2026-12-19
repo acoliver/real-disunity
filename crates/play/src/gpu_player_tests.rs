@@ -853,3 +853,64 @@ fn the_unread_globals_line_names_the_first_thirty_and_counts_the_rest() {
         None
     );
 }
+
+#[test]
+fn the_summary_names_the_viewers_bytes_and_the_budget_play_is_left() {
+    let report = GpuWorkReport {
+        storage_budget: 5_368_709_120,
+        peak_viewer_bytes: 1_879_048_192,
+        ..GpuWorkReport::default()
+    };
+    assert_eq!(
+        report.viewer_budget_line(),
+        "storage budget 5368709120 bytes, viewer held up to 1879048192 bytes, effective budget 3489660928 bytes"
+    );
+}
+
+#[test]
+fn the_storage_line_and_each_work_line_say_what_came_back_and_what_waited() {
+    let reclaimed = Reclaimed {
+        textures: 3,
+        targets: 1,
+        meshes: 2,
+        bytes: 4096,
+        reuploaded_textures: 2,
+        reuploaded_meshes: 1,
+        reuploaded_bytes: 1024,
+        waits: 5,
+    };
+    let given = "given back to make room: 3 textures, 1 render textures, 2 meshes, 4096 bytes; \
+                 uploaded again after being given back: 2 textures, 1 meshes, 1024 bytes; \
+                 reclaims that waited for the GPU: 5";
+    assert_eq!(reclaimed.line(), given);
+
+    let work = WorkTrace {
+        kind: "flush",
+        reclaimed,
+        ..WorkTrace::default()
+    };
+    assert!(work.line(7).starts_with("flush 7: "));
+    assert!(
+        work.line(7).contains(&format!(", {given}")),
+        "{}",
+        work.line(7)
+    );
+
+    let mut report = GpuWorkReport::default();
+    report.add(
+        &Report {
+            reclaimed,
+            ..Report::default()
+        },
+        "flush",
+    );
+    report.add(
+        &Report {
+            reclaimed,
+            ..Report::default()
+        },
+        "frame",
+    );
+    assert_eq!(report.reclaimed.reuploaded_bytes, 2048);
+    assert_eq!(report.reclaimed.waits, 10);
+}

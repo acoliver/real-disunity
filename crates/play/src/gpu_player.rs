@@ -36,6 +36,7 @@ use worldrunner_render_program::runtime::ProgramRuntime;
 use worldrunner_render_program::unity::offscreen::ListDraws;
 use worldrunner_scene_viewer::GameScreen;
 
+mod budget_line;
 mod flush;
 mod frame;
 #[cfg(test)]
@@ -156,12 +157,18 @@ pub struct GpuWorkReport {
     pub peak_live_bytes: u64,
     /// The most bytes the runtime held at any moment, not only after a flush.
     pub peak_runtime_bytes: u64,
+    /// The most bytes of the shared device's budget the viewer held, and the budget the runtime
+    /// was left with when the run last looked.
+    pub peak_viewer_bytes: u64,
+    pub storage_budget: u64,
     /// What the runtime held when the budget first refused an allocation, and the frame it was
     /// in.
     pub refusal_holdings: Vec<String>,
     pub refusal_frame: u64,
     /// The uploaded textures and meshes given back to make room.
     pub reclaimed: Reclaimed,
+    /// When the budget line last printed.
+    budget_cadence: budget_line::BudgetCadence,
     /// The records of frames and flushes the GPU refused whole. Their other counts are not in the
     /// totals above, which a refused piece of work never reaches.
     pub refused_records: usize,
@@ -225,6 +232,23 @@ pub struct GpuWorkReport {
 }
 
 impl GpuWorkReport {
+    /// Notes the budget the runtime has now and the bytes of it the viewer holds.
+    pub(crate) fn note_budget(&mut self, offscreen: &OffscreenHost) {
+        self.peak_viewer_bytes = self.peak_viewer_bytes.max(offscreen.viewer_bytes());
+        self.storage_budget = offscreen.storage_budget();
+    }
+
+    /// What the viewer takes off the budget and what Play may hold of it, which is the ceiling its
+    /// allocations are refused at.
+    pub(crate) fn viewer_budget_line(&self) -> String {
+        format!(
+            "storage budget {} bytes, viewer held up to {} bytes, effective budget {} bytes",
+            self.storage_budget,
+            self.peak_viewer_bytes,
+            self.storage_budget.saturating_sub(self.peak_viewer_bytes)
+        )
+    }
+
     pub(crate) fn keep_traces(&mut self, traces: impl IntoIterator<Item = WorkTrace>) {
         for trace in traces {
             if trace.error.is_some() {
@@ -412,13 +436,8 @@ impl GpuWorkReport {
             "[gpu] most storage held after a flush {} bytes, at any moment {} bytes",
             self.peak_live_bytes, self.peak_runtime_bytes
         );
-        eprintln!(
-            "[gpu] given back to make room: {} textures, {} render textures, {} meshes, {} bytes",
-            self.reclaimed.textures,
-            self.reclaimed.targets,
-            self.reclaimed.meshes,
-            self.reclaimed.bytes
-        );
+        eprintln!("[gpu] {}", self.viewer_budget_line());
+        eprintln!("[gpu] {}", self.reclaimed.line());
         for line in &self.refusal_holdings {
             eprintln!(
                 "[gpu] held when the budget first refused, in frame {}: {line}",
@@ -724,7 +743,8 @@ impl PlayerGpu {
         source: &str,
         settings: Settings,
     ) -> Result<Self, String> {
-        let runtime = ProgramRuntime::new(device.clone(), authority.clone(), budget);
+        let mut runtime = ProgramRuntime::new(device.clone(), authority.clone(), budget);
+        runtime.count_viewer();
         let limits = device.limits();
         let mut renderer = Configuration::new(
             &authority,
@@ -863,6 +883,11 @@ impl PlayerGpu {
     pub(crate) fn ui_layers(&self) -> Option<wgpu::Texture> {
         let texture = self.host().ui_layers_texture()?;
         (self.ui_atlas.get() == Some([texture.width(), texture.height()])).then_some(texture)
+    }
+
+    /// The features of the player's device, which the viewer shares.
+    pub(crate) fn features(&self) -> wgpu::Features {
+        self.device.features()
     }
 
     /// The largest side of a texture the player's device can make.

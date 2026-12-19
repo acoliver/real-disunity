@@ -5,12 +5,14 @@
 //! half needs, all of it owned data. [`OffscreenHost::build_pending`](super::OffscreenHost::build_pending)
 //! takes it from there: room, build, the origin's raster candidates, and the finished frame.
 
-use worldrunner_render_program::unity::offscreen::{OffscreenError, Refusal};
+use worldrunner_render_program::unity::offscreen::{BuildKind, OffscreenError, Refusal};
 
 use worldrunner_render_program::unity::offscreen::producer::AuthoredProducer;
 
 use super::super::adapter::Settling;
-use super::super::adapter::{AdaptInputs, BuiltOperations, Gpu, build, build_terminal};
+use super::super::adapter::{
+    AdaptInputs, BuiltOperations, Gpu, Reclaiming, build_for, build_terminal,
+};
 use super::super::frame::{AdaptProducerError, Adapted};
 use super::super::taps;
 use super::{FrameBuild, FrameGoal, FrameWork};
@@ -156,11 +158,16 @@ impl super::OffscreenHost {
                 &mut adapted,
                 selection,
             ),
-            BuildGoal::Ordinary => build(
+            BuildGoal::Ordinary => build_for(
                 &mut self.state,
                 &mut self.runtime,
                 &self.arena,
                 &mut adapted,
+                BuildKind::Ordinary,
+                Some(Reclaiming {
+                    adapter: &mut self.adapter,
+                    settling,
+                }),
             )
             .map(|operations| BuiltOperations {
                 operations,

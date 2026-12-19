@@ -67,6 +67,17 @@ fn globals_records(adapted: &Adapted) -> usize {
         .count()
 }
 
+fn draw_positions(adapted: &Adapted) -> Vec<usize> {
+    adapted
+        .frame
+        .records
+        .iter()
+        .enumerate()
+        .filter(|(_, record)| matches!(record, Record::Draws(_) | Record::Procedural(_)))
+        .map(|(index, _)| index)
+        .collect()
+}
+
 fn draw_lists(adapted: &Adapted) -> Vec<Arc<PropertyLayer>> {
     adapted
         .frame
@@ -235,6 +246,101 @@ fn a_keyword_set_to_its_current_state_is_a_no_op() {
         .collect();
     let fog = vec!["FOG".to_owned()];
     assert_eq!(seen, [fog.clone(), fog, vec![], vec![], vec![]]);
+}
+
+#[test]
+fn cancelled_keywords_leave_later_draw_lists_at_the_same_positions() {
+    let mut rig = rig();
+    rig.bind();
+    keyword(&mut rig, "FOG", true);
+    rig.draw_mesh();
+    for _ in 0..3 {
+        keyword(&mut rig, "WATER", true);
+        keyword(&mut rig, "FOG", false);
+        keyword(&mut rig, "WATER", false);
+        keyword(&mut rig, "FOG", true);
+        rig.draw_mesh();
+    }
+    keyword(&mut rig, "FOG", false);
+    rig.draw_mesh();
+    keyword(&mut rig, "FOG", true);
+    rig.draw_mesh();
+
+    let adapted = rig.run();
+    let seen = seen_by_draws(&adapted);
+    assert!(seen[..4].iter().all(|state| state.keywords == ["FOG"]));
+    assert!(seen[4].keywords.is_empty());
+    assert_eq!(seen[5].keywords, ["FOG"]);
+    assert_eq!(draw_positions(&adapted), [1, 2, 3, 4, 6, 8]);
+    assert_eq!(globals_records(&adapted), 3);
+    assert_eq!(adapted.report.globals_records, 3);
+}
+
+#[test]
+fn mixed_cancellations_keep_real_value_and_keyword_changes_ordered() {
+    let mut rig = rig();
+    set_global_in_earlier_take(&mut rig.world, PropertyValue::Float(X.into(), 0.0));
+    rig.bind();
+    rig.draw_mesh();
+    set_x(&mut rig, -0.0);
+    keyword(&mut rig, "FOG", true);
+    set_x(&mut rig, 0.0);
+    keyword(&mut rig, "FOG", false);
+    rig.draw_procedural();
+    set_x(&mut rig, 2.0);
+    set_x(&mut rig, -0.0);
+    rig.draw_mesh();
+    set_x(&mut rig, 0.0);
+    keyword(&mut rig, "FOG", true);
+    set_x(&mut rig, -0.0);
+    rig.draw_procedural();
+    set_x(&mut rig, 0.0);
+    rig.draw_mesh();
+
+    let adapted = rig.run();
+    let seen = seen_by_draws(&adapted);
+    let bits: Vec<_> = seen
+        .iter()
+        .map(|state| x_of(state).unwrap().to_bits())
+        .collect();
+    assert_eq!(bits, [0.0, 0.0, -0.0, -0.0, 0.0].map(f32::to_bits));
+    assert!(seen[..3].iter().all(|state| state.keywords.is_empty()));
+    assert!(seen[3..].iter().all(|state| state.keywords == ["FOG"]));
+    assert_eq!(draw_positions(&adapted), [0, 1, 3, 5, 7]);
+    assert_eq!(globals_records(&adapted), 3);
+}
+
+#[test]
+fn texture_cancellations_preserve_an_explicit_none_marker() {
+    let mut rig = rig();
+    let target = rig.target;
+    rig.bind();
+    let set = |rig: &mut Rig, texture| {
+        rig.record(OffscreenWork::SetGlobal(PropertyValue::Texture(
+            "_T".into(),
+            texture_slot(texture),
+        )));
+    };
+    rig.draw_mesh();
+    for _ in 0..2 {
+        set(&mut rig, TextureRef::Render(target));
+        set(&mut rig, TextureRef::None);
+        rig.draw_mesh();
+    }
+    let adapted = rig.run();
+    let seen = seen_by_draws(&adapted);
+    assert!(
+        seen.iter()
+            .all(|state| !state.values.textures.contains_key("_T"))
+    );
+    assert!(!seen[0].values.none_textures.contains("_T"));
+    assert!(
+        seen[1..]
+            .iter()
+            .all(|state| state.values.none_textures.contains("_T"))
+    );
+    assert_eq!(draw_positions(&adapted), [0, 2, 3]);
+    assert_eq!(globals_records(&adapted), 1);
 }
 
 #[test]

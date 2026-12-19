@@ -226,6 +226,7 @@ impl PlayerGpu {
             matches!(capture, Capture::Terminal(_)),
         );
         report.peak_runtime_bytes = self.host().peak_bytes();
+        report.note_budget(&self.host());
         self.note_drawn_screen(report.frames);
         report.frame_time += started.elapsed();
         report.frames += 1;

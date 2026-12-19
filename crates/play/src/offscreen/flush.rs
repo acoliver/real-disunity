@@ -29,7 +29,7 @@ use worldrunner_render_program::error::ProgramError;
 use worldrunner_render_program::offscreen::ExportWriter;
 use worldrunner_render_program::runtime::{ProgramArena, ProgramRuntime, TextureHandle};
 use worldrunner_render_program::unity::offscreen::{
-    CameraDraws, ListDraws, OffscreenError, OffscreenOperations, OffscreenState, Refusal,
+    BuildKind, CameraDraws, ListDraws, OffscreenError, OffscreenOperations, OffscreenState, Refusal,
 };
 use worldrunner_world_simulation::graphics::ComputeBufferId;
 
@@ -256,6 +256,13 @@ impl OffscreenHost {
         self.runtime.budget().0
     }
 
+    /// The bytes of the shared device's budget that the viewer holds, which Play's runtime does
+    /// not hold itself and cannot give back.
+    #[must_use]
+    pub fn viewer_bytes(&self) -> u64 {
+        self.runtime.viewer_bytes()
+    }
+
     /// The most bytes of GPU storage the runtime has held at once.
     #[must_use]
     pub fn peak_bytes(&self) -> u64 {
@@ -438,6 +445,7 @@ impl OffscreenHost {
                     .sum::<usize>(),
             live_before,
             live_after: self.runtime.live_bytes(),
+            reclaimed: report.reclaimed,
             phases: report.phases,
             error,
         });

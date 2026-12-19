@@ -51,7 +51,7 @@ pub(in crate::offscreen) fn host(directory: &Path) -> OffscreenHost {
 }
 
 /// As `host`, on a runtime that may hold `budget` bytes.
-pub(super) fn host_with_budget(directory: &Path, budget: u64) -> OffscreenHost {
+pub(in crate::offscreen) fn host_with_budget(directory: &Path, budget: u64) -> OffscreenHost {
     let settings = Settings {
         light_modes: vec!["Alpha".to_owned()],
         ..Settings::default()

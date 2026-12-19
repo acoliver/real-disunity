@@ -1,5 +1,6 @@
 mod global_sections;
 mod retained_edits;
+mod retained_merge;
 mod shared_buffers;
 mod typed_take;
 

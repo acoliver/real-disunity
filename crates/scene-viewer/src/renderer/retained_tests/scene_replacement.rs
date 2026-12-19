@@ -150,6 +150,7 @@ fn outcome(host: &mut RetainedHost, renderer: &mut Renderer) -> RetainedEvent {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         renderer.publish_retained(&mut host.render).unwrap();
+        host.apply_render_effects();
         if let Some(event) = host.take_replacement_event() {
             return event;
         }
@@ -191,6 +192,7 @@ fn capture_holds_scene_and_passes_until_its_last_sample() {
         host.input(RetainedInput::Resized(size));
         renderer.resize(size).unwrap();
         renderer.publish_retained(&mut host.render).unwrap();
+        host.apply_render_effects();
         assert_eq!(host.ready_generation(), old);
         assert!(b.targets.lock().unwrap().is_empty());
         assert!(a.targets.lock().unwrap().iter().all(|t| *t == old_target));
@@ -212,6 +214,7 @@ fn capture_holds_scene_and_passes_until_its_last_sample() {
         assert_eq!(pixel(&old_sample, [18, 18]), pixel(&before, [18, 18]));
         renderer.resize([0, 0]).unwrap();
         renderer.publish_retained(&mut host.render).unwrap();
+        host.apply_render_effects();
         assert!(host.take_replacement_event().is_none());
         renderer.resize(size).unwrap();
         assert_eq!(

@@ -440,7 +440,9 @@ fn a_driver_sending_two_updates_a_frame_never_meets_back_pressure() {
             })
             .unwrap();
         }
+        // Publishing without a frame leaves main its effects to apply.
         renderer.publish_retained(&mut host.render).unwrap();
+        host.apply_render_effects();
         assert_eq!(host.ready_generation(), host.accepted_generation());
     }
 }

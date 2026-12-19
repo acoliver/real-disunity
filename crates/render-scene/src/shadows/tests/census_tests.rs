@@ -204,7 +204,10 @@ fn a_shadow_map_the_device_cannot_hold_is_refused_before_creation() {
         settings(),
         ShadowedTarget::new(OffscreenTarget::COLOR_FORMAT, 1),
     );
-    let message = refused.err().expect("shadow map refused").to_string();
+    let Err(error) = refused else {
+        panic!("the shadow map was not refused");
+    };
+    let message = error.to_string();
     assert!(message.contains(&depth.to_string()), "{message}");
     assert_eq!(census.snapshot().get(ResourceClass::ShadowMap), 0);
 }

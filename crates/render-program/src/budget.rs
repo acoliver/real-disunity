@@ -253,5 +253,9 @@ fn refusal(error: ConfigurationError<Infallible>) -> ProgramError {
         ConfigurationError::ForeignDevice => ProgramError::InvalidAllocation("foreign device"),
         ConfigurationError::Allocation(never) => match never {},
         ConfigurationError::Submission(error) => error.into(),
+        ConfigurationError::Memory(refusal) => ProgramError::OverBudget {
+            required: refusal.bytes,
+            budget: refusal.free,
+        },
     }
 }

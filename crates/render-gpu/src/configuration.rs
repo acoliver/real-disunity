@@ -28,6 +28,9 @@ pub enum ConfigurationError<E> {
     ForeignDevice,
     #[error("replacement allocation failed: {0}")]
     Allocation(E),
+    /// The device cannot hold the new generation beside what is live and reserved.
+    #[error(transparent)]
+    Memory(#[from] crate::census::MemoryRefusal),
     #[error(transparent)]
     Submission(#[from] SubmitError),
 }
@@ -440,6 +443,7 @@ pub struct Configuration<T> {
     authority: SubmissionAuthority,
     reservations: Vec<std::sync::Weak<AllocationSet>>,
     census: Option<Counted>,
+    owner: &'static str,
 }
 impl<T> Configuration<T> {
     /// `policy` is a fixed [`AllocationBudget`] or a policy that resolves one from the
@@ -466,7 +470,14 @@ impl<T> Configuration<T> {
             policy,
             authority: authority.clone(),
             census: None,
+            owner: "renderer generation",
         })
+    }
+    /// Names what this configuration holds in a refusal of the device's memory.
+    #[must_use]
+    pub fn owned_by(mut self, owner: &'static str) -> Self {
+        self.owner = owner;
+        self
     }
     /// Counts the GPU bytes of the current and retired generations' admitted allocation sets
     /// in the authority's census under `class`, until each generation retires. Reservations
@@ -479,6 +490,27 @@ impl<T> Configuration<T> {
         });
         self.recount();
         self
+    }
+    /// Holds the device memory of a generation about to be built, while it is built, for a
+    /// counted configuration; an uncounted one only checks that it fits.
+    fn reserve_generation(
+        &self,
+        allocations: &AllocationSet,
+        limits: &wgpu::Limits,
+    ) -> Result<Option<crate::census::Reservation>, crate::census::MemoryRefusal> {
+        let bytes = gpu_total([allocations], limits).unwrap_or(u64::MAX);
+        let census = self.authority.census();
+        let Some(counted) = &self.census else {
+            census.admits(
+                crate::census::ResourceClass::RenderTarget,
+                self.owner,
+                bytes,
+            )?;
+            return Ok(None);
+        };
+        census
+            .reserve(counted.entry.class(), self.owner, bytes)
+            .map(Some)
     }
     fn recount(&mut self) {
         let Some(counted) = &self.census else {
@@ -591,6 +623,8 @@ impl<T> Configuration<T> {
         .map_err(ConfigurationError::Invalid)?;
         let policy = policy.unwrap_or(self.policy);
         let budget = policy.resolve(required)?;
+        // Built while the live generation still holds its storage, so the device must hold both.
+        let _reserved = self.reserve_generation(&allocations, limits)?;
         let replacement = allocate();
         self.authority.check_device()?;
         let replacement = replacement.map_err(ConfigurationError::Allocation)?;

@@ -44,14 +44,14 @@ fn submit(run: &mut WindowlessRetained<'_>, draws: Vec<UiDraw>) {
     };
     let textures = BTreeMap::from([(
         7,
-        SceneTexture::Texels {
+        std::sync::Arc::new(SceneTexture::Texels {
             format: TexelFormat::Rgba8Unorm,
             color_space: TextureColorSpace::Linear,
             width: 1,
             height: 1,
             mips: 1,
             bytes: vec![255; 4].into(),
-        },
+        }),
     )]);
     let overlay = UiOverlay::from_presentation(
         &presentation,

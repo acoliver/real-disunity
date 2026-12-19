@@ -1,7 +1,9 @@
 //! Screen-space native text and graphics for the retained scene compositor.
+use super::CoverageCache;
 use crate::dynamic::{DynamicError, DynamicQuad};
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
+use std::sync::Arc;
 use worldrunner_render_plan::{SceneTexture, TexelFormat, TextureColorSpace};
 use worldrunner_world_simulation::graphics::RenderTextureId;
 use worldrunner_world_simulation::ui::{
@@ -19,7 +21,7 @@ struct TargetQuad {
 /// Validated, pathless lower-left pixel geometry. World canvases use the scene path.
 #[derive(Clone, Debug)]
 pub struct UiOverlay {
-    pub(crate) textures: Vec<SceneTexture>,
+    pub(crate) textures: Vec<Arc<SceneTexture>>,
     pub(crate) texture_indices: BTreeMap<UiTexture, usize>,
     pub(crate) quads: Vec<DynamicQuad>,
     /// Immutable planar snapshots referenced by stream quads.
@@ -46,7 +48,7 @@ impl UiOverlay {
     pub fn textures_for_test(&self) -> impl Iterator<Item = (UiTexture, &SceneTexture)> {
         self.texture_indices
             .iter()
-            .map(|(&key, &slot)| (key, &self.textures[slot]))
+            .map(|(&key, &slot)| (key, &*self.textures[slot]))
     }
 
     /// Whether this overlay samples immutable video-frame snapshots.
@@ -80,7 +82,7 @@ impl UiOverlay {
     /// Resolves graphic texture identities using the existing scene texture contract.
     pub fn with_textures(
         plan: UiRenderPlan,
-        textures: &BTreeMap<u64, SceneTexture>,
+        textures: &BTreeMap<u64, Arc<SceneTexture>>,
     ) -> Result<Self, DynamicError> {
         if plan.texts.iter().any(|t| !t.overlay) || plan.graphics.iter().any(|g| !g.graphic.overlay)
         {
@@ -101,8 +103,19 @@ impl UiOverlay {
     /// position of the run's first draw, and every other draw with a material is left out.
     pub fn from_presentation(
         plan: &UiPresentation,
-        textures: &BTreeMap<u64, SceneTexture>,
+        textures: &BTreeMap<u64, Arc<SceneTexture>>,
         layers: &UiLayers,
+    ) -> Result<Self, DynamicError> {
+        Self::from_presentation_cached(plan, textures, layers, &mut CoverageCache::default())
+    }
+
+    /// As [`Self::from_presentation`], taking each glyph coverage texture from `cache` when the
+    /// atlas is unchanged since an earlier overlay built with it.
+    pub fn from_presentation_cached(
+        plan: &UiPresentation,
+        textures: &BTreeMap<u64, Arc<SceneTexture>>,
+        layers: &UiLayers,
+        cache: &mut CoverageCache,
     ) -> Result<Self, DynamicError> {
         plan.validate_streams()
             .map_err(|_| DynamicError::InvalidQuad {
@@ -119,6 +132,7 @@ impl UiOverlay {
         if vertices > worldrunner_world_simulation::ui::annotations::MAX_ANNOTATION_VERTICES {
             return Err(DynamicError::DeviceLimit("UI frame vertex budget (65536)"));
         }
+        cache.begin();
         let mut result = Self {
             textures: vec![],
             texture_indices: BTreeMap::new(),
@@ -158,7 +172,7 @@ impl UiOverlay {
                     });
                 }
                 _ if draw.material.is_none() => {
-                    result.add_draw(draw, plan, textures, &mut slotted)?;
+                    result.add_draw(draw, plan, textures, cache, &mut slotted)?;
                 }
                 _ if let Some(run) = runs.next_if(|run| run.draws.start == position) => {
                     result.add_run(run, draw, layers.atlas_size);
@@ -177,6 +191,7 @@ impl UiOverlay {
                 result.textures.len() + result.targets.len(),
             )?;
         }
+        cache.finish();
         Ok(result)
     }
 
@@ -186,7 +201,8 @@ impl UiOverlay {
         &mut self,
         draw: &UiDraw,
         plan: &UiPresentation,
-        textures: &BTreeMap<u64, SceneTexture>,
+        textures: &BTreeMap<u64, Arc<SceneTexture>>,
+        cache: &mut CoverageCache,
         slotted: &mut Vec<TargetQuad>,
     ) -> Result<(), DynamicError> {
         let index = self.quads.len();
@@ -198,7 +214,7 @@ impl UiOverlay {
             });
             flipped(dynamic_quad(draw, None))
         } else {
-            let texture = self.texture_index(draw, plan, textures)?;
+            let texture = self.texture_index(draw, plan, textures, cache)?;
             dynamic_quad(draw, texture)
         };
         self.quads.push(quad);
@@ -208,7 +224,7 @@ impl UiOverlay {
     /// Adds the quad that shows `run`, making the atlas's stand-in texture the first time.
     fn add_run(&mut self, run: &UiRun, first: &UiDraw, atlas: [u32; 2]) {
         let slot = *self.layer.get_or_insert_with(|| {
-            self.textures.push(layer_stand_in());
+            self.textures.push(Arc::new(layer_stand_in()));
             self.textures.len() - 1
         });
         self.quads.push(layer_quad(run, first, atlas, slot));
@@ -231,7 +247,8 @@ impl UiOverlay {
         &mut self,
         draw: &UiDraw,
         plan: &UiPresentation,
-        textures: &BTreeMap<u64, SceneTexture>,
+        textures: &BTreeMap<u64, Arc<SceneTexture>>,
+        cache: &mut CoverageCache,
     ) -> Result<Option<usize>, DynamicError> {
         let Some(texture) = draw.texture else {
             if draw.kind == UiDrawKind::Text {
@@ -246,7 +263,7 @@ impl UiOverlay {
         if let Some(&index) = self.texture_indices.get(&key) {
             return Ok(Some(index));
         }
-        let source = draw_texture(draw, plan, textures, self.quads.len())?;
+        let source = draw_texture(draw, plan, textures, cache, self.quads.len())?;
         let index = self.textures.len();
         self.textures.push(source);
         self.texture_indices.insert(key, index);
@@ -370,9 +387,10 @@ fn dynamic_quad(draw: &UiDraw, texture: Option<usize>) -> DynamicQuad {
 fn draw_texture(
     draw: &UiDraw,
     plan: &UiPresentation,
-    textures: &BTreeMap<u64, SceneTexture>,
+    textures: &BTreeMap<u64, Arc<SceneTexture>>,
+    cache: &mut CoverageCache,
     index: usize,
-) -> Result<SceneTexture, DynamicError> {
+) -> Result<Arc<SceneTexture>, DynamicError> {
     let invalid = |field| DynamicError::InvalidQuad { index, field };
     let texture = match draw.texture.expect("textured draw") {
         UiTexture::Image(identity) => {
@@ -393,32 +411,12 @@ fn draw_texture(
     {
         return Err(invalid("glyph coverage dimensions"));
     }
-    Ok(coverage_texture(
-        texture.width,
-        texture.height,
-        &texture.bytes,
-    ))
+    Ok(cache.texture(texture))
 }
 
-fn coverage_texture(width: u32, height: u32, bytes: &[u8]) -> SceneTexture {
-    SceneTexture::Texels {
-        format: TexelFormat::Rgba8Unorm,
-        color_space: TextureColorSpace::Linear,
-        width,
-        height,
-        mips: 1,
-        bytes: bytes
-            .iter()
-            .flat_map(|&alpha| [255, 255, 255, alpha])
-            .collect(),
-    }
-    .with_sampler(worldrunner_render_plan::TextureSampler {
-        filter: worldrunner_render_plan::TextureFilter::Bilinear,
-        wrap_u: worldrunner_render_plan::TextureWrap::Clamp,
-        wrap_v: worldrunner_render_plan::TextureWrap::Clamp,
-    })
-}
-
+#[cfg(test)]
+#[path = "overlay_coverage_tests.rs"]
+mod coverage_tests;
 #[cfg(test)]
 #[path = "overlay_stream_tests.rs"]
 mod stream_tests;

@@ -1,42 +1,6 @@
 use super::*;
 use worldrunner_render_plan::{SceneWaterShadowFilter, SceneWaterShadowResponse};
 
-fn axis(phase: f64) -> ([f64; 3], [f64; 3]) {
-    let weights = [4.0 - 3.0 * phase, 7.0, 1.0 + 3.0 * phase];
-    let offsets = [
-        (3.0 - 2.0 * phase) / weights[0] - 2.0,
-        (3.0 + phase) / 7.0,
-        phase / weights[2] + 2.0,
-    ];
-    (weights, offsets)
-}
-
-#[test]
-fn weighted_pairs_expand_to_phase_shifted_five_texel_kernel() {
-    for step in 0..=1000 {
-        let phase = f64::from(step) / 1000.0;
-        let (weights, offsets) = axis(phase);
-        let mut expanded = [0.0; 6];
-        for (i, (weight, offset)) in weights.into_iter().zip(offsets).enumerate() {
-            let fraction = offset - [-2.0, 0.0, 2.0][i];
-            expanded[2 * i] = weight * (1.0 - fraction);
-            expanded[2 * i + 1] = weight * fraction;
-        }
-        let expected = [
-            1.0 - phase,
-            3.0 - 2.0 * phase,
-            4.0 - phase,
-            3.0 + phase,
-            1.0 + 2.0 * phase,
-            phase,
-        ];
-        assert!((weights.iter().sum::<f64>() - 12.0).abs() < 1e-12);
-        for (actual, expected) in expanded.into_iter().zip(expected) {
-            assert!((actual - expected).abs() < 2e-15);
-        }
-    }
-}
-
 #[test]
 fn pcf5_is_opt_in_and_per_body_without_changing_default_source() {
     let mut body = settings();

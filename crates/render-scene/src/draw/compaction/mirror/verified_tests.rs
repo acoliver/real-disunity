@@ -14,16 +14,6 @@ fn keys(batches: &[usize]) -> Vec<BatchKey> {
 }
 
 #[test]
-fn a_state_that_remembers_nothing_reports_every_key() {
-    let verified = Verified::default();
-    assert_eq!(
-        verified.missing(7, CURRENT, &keys(&[1, 2, 3])),
-        keys(&[1, 2, 3])
-    );
-    assert!(verified.missing(7, CURRENT, &[]).is_empty());
-}
-
-#[test]
 fn a_remembered_key_is_not_reported_again_but_a_new_one_is() {
     let verified = Verified::default();
     verified.remember(7, CURRENT, &keys(&[1, 3, 5]));

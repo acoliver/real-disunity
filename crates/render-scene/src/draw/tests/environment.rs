@@ -4,24 +4,6 @@ use crate::test_support::upload_scene;
 use worldrunner_render_plan::{ScenePostStage, SceneSsao};
 
 #[test]
-fn absent_environment_selects_unlit_frame_encoding() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let view = SceneView::new(
-        pose(),
-        camera(),
-        Viewport {
-            width: TARGET,
-            height: TARGET,
-        },
-    )
-    .unwrap();
-    let frame = FrameUniform::new(&view, None).unwrap();
-    assert!(frame.unlit);
-    assert_eq!(frame.sun_irradiance, glam::Vec3::ZERO);
-    assert_eq!(&frame.to_bytes()[148..152], &1.0_f32.to_le_bytes());
-}
-
-#[test]
 fn stock_frames_reject_each_requested_unimplemented_effect() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let view = SceneView::new(

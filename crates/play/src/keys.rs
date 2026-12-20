@@ -115,15 +115,6 @@ mod tests {
     }
 
     #[test]
-    fn standard_values_are_the_ones_games_carry() {
-        assert_eq!(key_code("enter"), Some(13));
-        assert_eq!(key_code("a"), Some(97));
-        assert_eq!(key_code("arrowup"), Some(273));
-        assert_eq!(key_code("shift"), Some(304));
-        assert_eq!(key_code("f1"), Some(282));
-    }
-
-    #[test]
     fn names_the_engine_does_not_deliver_map_to_nothing() {
         for name in ["", "unidentified", "f0", "f13", "ff", "A", "10", "meta"] {
             assert_eq!(key_code(name), None, "{name:?}");

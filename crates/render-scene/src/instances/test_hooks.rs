@@ -18,9 +18,4 @@ impl Instances {
     pub(crate) fn history_versions(&self) -> u64 {
         self.sum(&self.totals.history, InstanceBatch::history_version)
     }
-
-    /// Makes the batch at `key` with no placement in it, as a batch left empty by removals is.
-    pub(crate) fn add_empty_batch(&mut self, key: BatchKey) {
-        self.batch_for(key);
-    }
 }

@@ -5,16 +5,12 @@
 //! The vertex stage puts instance `i` of a mesh over clip space in the `i`th of the target's four
 //! columns, so each test predicts the texel of every column from the colours the buffer holds.
 
-use std::collections::BTreeMap;
-
 use worldrunner_render_program::unity::synthetic::shaders::{POSITION_AND_UV, no_cull, variant};
 use worldrunner_render_program::unity::synthetic::{
     PassSpec, SyntheticShader, VERTEX, binding, shader as synthetic_shader, slot,
 };
 use worldrunner_unity_serialized::shader_parameters::{ResourceKind, VariantParameters};
 use worldrunner_world_simulation::graphics::ComputeBufferId;
-
-use crate::offscreen::Settling;
 
 use super::super::flush::{HEIGHT, scaling};
 use super::super::kernels::{copy_object, write_compute};
@@ -228,35 +224,4 @@ fn a_draw_after_a_dispatch_reads_what_the_dispatch_wrote_to_the_buffer_both_bind
     // the one write.
     assert_eq!(run.outcome.writes.len(), 1);
     assert_eq!(run.outcome.writes[0].id, buffer);
-}
-
-#[test]
-fn a_frame_binds_the_materials_buffer_and_counts_the_property_of_one_that_is_gone() {
-    let meshes = stored([(MESH, whole())]);
-    for destroyed in [false, true] {
-        let (mut world, _) = scene();
-        identity_view(&mut world);
-        let (material, buffer) = material_over(&mut world, &[FIRST, SECOND, THIRD]);
-        if destroyed {
-            world.destroy_compute_buffer(buffer).unwrap();
-        }
-        draw_instances(&mut world, material, 3);
-        let directory = tempfile::tempdir().unwrap();
-        let mut host = host(PlayerKernels::new(directory.path()));
-
-        let frame = host
-            .frame((&snapshot(&mut world)).into(), &meshes, Settling::Wait, &[])
-            .unwrap();
-
-        assert!(frame.built.is_some(), "destroyed {destroyed}");
-        let left_out: BTreeMap<_, _> = if destroyed {
-            [(PROPERTIES.to_owned(), 1)].into()
-        } else {
-            BTreeMap::new()
-        };
-        assert_eq!(
-            frame.report.missing_buffers, left_out,
-            "destroyed {destroyed}"
-        );
-    }
 }

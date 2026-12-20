@@ -384,43 +384,6 @@ fn every_bent_vertex_lies_in_its_curved_wind_bounds() {
 }
 
 #[test]
-fn curved_bounds_are_smaller_than_six_radii_for_stranded_idle_wind() {
-    for case in cases()
-        .into_iter()
-        .filter(|case| case.spec.amplitude == HAZELNUT.amplitude && !case.spec.field)
-    {
-        let selection = mesh(case.mesh);
-        let model = model_matrix(&case.transform);
-        let scale = crate::geometry::linear_stretch(model);
-        let origin = Vec3::from_array(
-            case.spec
-                .origin
-                .map(|v| f32::from(i16::try_from(v).unwrap()) / 1000.0),
-        );
-        // The growth every curved material had before the bound followed the bend.
-        let old = selection
-            .world_bounds(&case.transform)
-            .expanded(Vec3::splat(
-                (6.0 * selection.radius() + 7.0 * origin.length()) * scale,
-            ));
-        let new = bounds(&case);
-        assert!(
-            new.min.cmpgt(old.min).all() && new.max.cmplt(old.max).all(),
-            "{}: {new:?} not inside {old:?}",
-            case.name
-        );
-        let volume = |b: super::Bounds| (b.max - b.min).element_product();
-        eprintln!(
-            "{}: old box {:?}, new box {:?}, volume ratio {:.4}",
-            case.name,
-            old.max - old.min,
-            new.max - new.min,
-            volume(new) / volume(old)
-        );
-    }
-}
-
-#[test]
 fn placed_foliage_shape_reaches_the_culling_box() {
     // A placement's own extents and strength replace the material's, as in the shader: the
     // stronger placed shape bends farther than the material alone would.

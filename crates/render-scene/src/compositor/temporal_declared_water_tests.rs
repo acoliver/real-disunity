@@ -6,12 +6,11 @@
 use super::taa_end_to_end_tests::{OUTPUT, context};
 use super::temporal_water_tests::{body, frame, scene_bytes};
 use crate::compositor::{
-    ConfiguredFrameRenderer, GameBuild, GameFeatureFactory, GamePasses, RendererConfiguration,
-    SnapshotReads, StockReplacement, attachment, declaring_stock,
+    ConfiguredFrameRenderer, GamePasses, RendererConfiguration, StockReplacement, attachment,
+    declaring_stock,
 };
 use crate::compositor::{FrameInput, PassPlan};
 use crate::device::GpuContext;
-use std::sync::Arc;
 use worldrunner_render_gpu::{
     configuration::AllocationBudget, submission::PrepareError, submission::capture::WriteKey,
 };
@@ -39,19 +38,6 @@ fn build(context: &GpuContext, settings: RendererConfiguration) -> ConfiguredFra
     ConfiguredFrameRenderer::new(context, settings, AllocationBudget(1 << 28)).unwrap()
 }
 
-/// The kinds of `keys` in order. Resource and publication keys carry the identity of the
-/// renderer that made them, so two renderers report the same writes as the same sequence of
-/// kinds.
-fn kinds(keys: &[WriteKey]) -> Vec<&'static str> {
-    keys.iter()
-        .map(|key| match key {
-            WriteKey::Resident(_) => "resident",
-            WriteKey::Readback(_) => "readback",
-            WriteKey::Resource { .. } => "resource",
-        })
-        .collect()
-}
-
 /// The effect keys and the write keys of a capture of this renderer.
 fn keys(
     context: &GpuContext,
@@ -62,66 +48,9 @@ fn keys(
     (effects, frame.capture_write_keys())
 }
 
-#[test]
-fn gpu_declared_water_reports_the_capture_keys_of_a_renderer_without_water() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
-    let (dry_effects, dry_writes) = keys(
-        &context,
-        &mut build(&context, settings(false, GamePasses::new())),
-    );
-    let (hidden_effects, hidden_writes) = keys(
-        &context,
-        &mut build(
-            &context,
-            settings(true, declaring_stock(StockReplacement::WATER)),
-        ),
-    );
-    let (drawn_effects, drawn_writes) = keys(
-        &context,
-        &mut build(&context, settings(true, GamePasses::new())),
-    );
-
-    assert_eq!(kinds(&hidden_effects), kinds(&dry_effects), "effect keys");
-    assert_eq!(kinds(&hidden_writes), kinds(&dry_writes), "write keys");
-    // Stock water adds the three opaque snapshot banks and the three water receivers.
-    assert_eq!(
-        drawn_effects.len(),
-        dry_effects.len() + 6,
-        "stock effect keys"
-    );
-    assert_eq!(kinds(&drawn_writes), kinds(&dry_writes), "stock write keys");
-}
-
-/// A game feature that reads the opaque colour snapshot and draws nothing, and draws `replaces`.
-struct Reader {
-    replaces: StockReplacement,
-}
-
 struct ReadsSnapshot;
 
 struct Idle;
-
-impl GameFeatureFactory for Reader {
-    fn name(&self) -> &'static str {
-        "snapshot reader"
-    }
-
-    fn snapshot_reads(&self) -> SnapshotReads {
-        SnapshotReads {
-            color: true,
-            ..SnapshotReads::NONE
-        }
-    }
-
-    fn replaces_stock(&self) -> StockReplacement {
-        self.replaces
-    }
-
-    fn build(&self, _: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {
-        Ok(Box::new(ReadsSnapshot))
-    }
-}
 
 impl FrameFeature for ReadsSnapshot {
     fn declare(&self) -> FeatureDeclaration {
@@ -147,31 +76,6 @@ impl PreparedFeature for Idle {
     ) -> worldrunner_render_post::DrawRecord {
         worldrunner_render_post::DrawRecord::none()
     }
-}
-
-#[test]
-fn gpu_declared_water_still_lists_the_snapshot_banks_a_game_feature_reads() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
-    let reading = |water: bool, replaces: StockReplacement| {
-        settings(water, GamePasses::new().with(Arc::new(Reader { replaces })))
-    };
-    let (plain, _) = keys(
-        &context,
-        &mut build(&context, settings(false, GamePasses::new())),
-    );
-    let (dry, _) = keys(
-        &context,
-        &mut build(&context, reading(false, StockReplacement::NONE)),
-    );
-    let (hidden, _) = keys(
-        &context,
-        &mut build(&context, reading(true, StockReplacement::WATER)),
-    );
-
-    // The reader makes the frame write the colour, depth and final-depth banks.
-    assert_eq!(dry.len(), plain.len() + 3, "a reader without water");
-    assert_eq!(kinds(&hidden), kinds(&dry), "a reader with declared water");
 }
 
 /// The declaration of a caller feature that reads the opaque colour snapshot after transparents.

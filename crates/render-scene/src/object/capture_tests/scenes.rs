@@ -366,31 +366,6 @@ pub(in crate::object) fn grid(meshes: usize, materials: usize) -> RenderScene {
     .expect("the fixture scene validates")
 }
 
-/// `count` cards that share one material, and so one batch.
-pub(in crate::object) fn shared(spec: Spec, count: usize) -> RenderScene {
-    let objects = (0..count)
-        .map(|index| {
-            SceneObject::new(
-                placement(index, count, 0),
-                MeshHandle::from_raw(u32::from(spec.impostor())),
-                MaterialHandle::from_raw(0),
-            )
-        })
-        .collect();
-    RenderScene::new(SceneParts {
-        resources: SceneResources::new(textures(), vec![material(spec)])
-            .expect("the fixture resources validate"),
-        geometry: SceneGeometry::new(
-            vec![card(None), card(Some(BillboardPolicy::YawLocked))],
-            objects,
-        )
-        .expect("the fixture geometry validates"),
-        terrain: None,
-        effects: Some(effects()),
-    })
-    .expect("the fixture scene validates")
-}
-
 const fn lit(alpha: Alpha, double_sided: bool) -> Spec {
     Spec {
         sampling: Sampling::Surface,

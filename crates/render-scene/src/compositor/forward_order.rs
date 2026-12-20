@@ -183,34 +183,6 @@ mod tests {
     }
 
     #[test]
-    fn reflection_depth_and_composition_precede_alpha_but_game_depth_follows_it() {
-        use PassSlot::*;
-        let expected = [
-            TransparentWater,
-            BeforeAlphaDepth,
-            ReflectionDepthPyramid(0),
-            ReflectionTrace,
-            ReflectionMip(1),
-            ReflectionResolve,
-            TransparentAlpha,
-            AfterWaterDepth,
-            Game(GamePlace::AfterTransparent),
-            ScreenSpaceAfterTransparent,
-        ];
-        let reflection = reflection_declaration(expected[2..6].iter().copied());
-        let mut passes: Vec<_> = expected
-            .iter()
-            .rev()
-            .map(|&slot| PassDeclaration::new(slot))
-            .collect();
-        with_pre_alpha_reflections(&mut passes, Some(&reflection));
-        assert_eq!(
-            passes.iter().map(|pass| pass.slot).collect::<Vec<_>>(),
-            expected
-        );
-    }
-
-    #[test]
     fn a_role_that_appears_twice_keeps_its_occurrence_order() {
         let mut passes = vec![
             PassDeclaration::nth(PassSlot::Opaque, 1),

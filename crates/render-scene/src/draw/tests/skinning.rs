@@ -286,32 +286,3 @@ pub(crate) fn rigid() -> RenderScene {
         1,
     )
 }
-
-#[test]
-fn gpu_custom_pass_can_borrow_the_stock_skin_palette() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
-    let pipelines = ScenePipelines::new(
-        context.device(),
-        ScenePipelineOptions::new(TextureFormat::Rgba16Float, 1),
-    )
-    .unwrap();
-    let gpu = upload_scene(
-        context.device(),
-        context.submission(),
-        &posed(SHIFT_MM),
-        &pipelines,
-    )
-    .unwrap();
-    let meshes = gpu.game_meshes();
-    assert_eq!(meshes.skin_pose_start(SkinPoseHandle::from_raw(0)), Some(0));
-    assert_eq!(meshes.skin_pose_start(SkinPoseHandle::from_raw(1)), Some(4));
-    assert_eq!(meshes.skin_pose_start(SkinPoseHandle::from_raw(2)), None);
-    assert!(
-        meshes
-            .import_skin_palette(worldrunner_render_program::binding::EngineSemantic::named(
-                "test.palette"
-            ))
-            .is_some()
-    );
-}

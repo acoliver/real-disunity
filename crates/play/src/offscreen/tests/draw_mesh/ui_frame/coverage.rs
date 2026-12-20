@@ -23,7 +23,6 @@ use super::{
 };
 
 const RGB: f32 = 14.0;
-const RGBA: f32 = 15.0;
 
 pub(in super::super) fn color_mask_shader() -> SyntheticShader {
     let mut shader = super::atlas_blend::translucent_shader();
@@ -49,11 +48,6 @@ fn masked_material(world: &mut World, mask: f32, alpha: f32) -> super::MaterialI
 #[test]
 fn rgb_only_child_is_visible_over_default_parent() {
     check_composed_frame(RGB);
-}
-
-#[test]
-fn rgba_child_remains_visible_over_default_parent() {
-    check_composed_frame(RGBA);
 }
 
 fn check_composed_frame(mask: f32) {

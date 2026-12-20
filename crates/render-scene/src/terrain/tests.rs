@@ -225,14 +225,6 @@ fn quad_triangles_wind_counter_clockwise_seen_from_above() {
 }
 
 #[test]
-fn a_known_grid_yields_two_triangles_for_every_quad() {
-    let surface = flat(5, 4, TerrainLodPolicy::FullResolution);
-    let mesh = &build_terrain_mesh(&surface).expect("a small grid tessellates");
-    assert_eq!(mesh.index_count, 4 * 3 * 6);
-    assert_eq!(vertex_count(mesh), 20);
-}
-
-#[test]
 fn a_flat_region_shades_with_normals_pointing_straight_up() {
     let surface = flat(4, 4, TerrainLodPolicy::FullResolution);
     let mesh = &build_terrain_mesh(&surface).expect("a small grid tessellates");

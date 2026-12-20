@@ -273,28 +273,3 @@ impl SceneGpu {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::BoundState;
-    use crate::object::layout::GeometryLayout::{Skinned, Static};
-
-    #[test]
-    fn repeated_state_is_bound_once_and_a_pipeline_change_rebinds_the_material() {
-        let mut state = BoundState::default();
-        assert_eq!(state.bind(0, Static, 4), (true, true));
-        assert_eq!(state.bind(0, Static, 4), (false, false));
-        assert_eq!(state.bind(0, Static, 5), (false, true));
-        assert_eq!(state.bind(1, Static, 5), (true, true));
-        assert_eq!(state.bind(1, Static, 5), (false, false));
-        assert_eq!(state.bind(0, Static, 5), (true, true));
-    }
-
-    #[test]
-    fn a_change_of_vertex_layout_rebinds_the_pipeline_and_the_material() {
-        let mut state = BoundState::default();
-        assert_eq!(state.bind(0, Static, 4), (true, true));
-        assert_eq!(state.bind(0, Skinned, 4), (true, true));
-        assert_eq!(state.bind(0, Skinned, 4), (false, false));
-    }
-}

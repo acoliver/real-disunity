@@ -3,7 +3,7 @@ use std::fmt::Write;
 #[cfg(test)]
 mod test_hooks;
 #[cfg(test)]
-pub(super) use test_hooks::{configured_resolve_source, resolve_source, sampled_resolve_source};
+pub(super) use test_hooks::{configured_resolve_source, sampled_resolve_source};
 /// A negative cutoff disables rejection while retaining its magnitude for LOD.
 pub(super) fn roughness_cutoff(settings: &worldrunner_render_plan::SceneSsr) -> f32 {
     let cutoff = scalar(settings.roughness_cutoff_micro) / 1_000_000.0;

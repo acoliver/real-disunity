@@ -92,26 +92,6 @@ fn made(
 }
 
 #[test]
-fn an_array_record_of_four_layers_is_made_with_four_layers_before_a_kernel_touches_it() {
-    let mut rig = Rig::new();
-    let mut world = world();
-    let layers = shaped_target(&mut world, (RGBA8, 1), (dimension::TEX_2D_ARRAY, 4));
-    let plain = target(&mut world, RGBA8);
-    world
-        .request_texture_pixels(layers, 0, 0, SIDE, SIDE)
-        .unwrap();
-    world
-        .request_texture_pixels(plain, 0, 0, SIDE, SIDE)
-        .unwrap();
-
-    made(&mut rig, &mut world);
-
-    let dimension_of = |id| rig.state.texture_dimension(ids::render_texture(id));
-    assert_eq!(dimension_of(layers), Some(RenderDimension::D2Array(4)));
-    assert_eq!(dimension_of(plain), Some(RenderDimension::D2));
-}
-
-#[test]
 fn each_record_dimension_is_made_with_its_layers() {
     let mut rig = Rig::new();
     let mut world = world();

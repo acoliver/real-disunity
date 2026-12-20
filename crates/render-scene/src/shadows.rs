@@ -87,9 +87,11 @@ mod resources;
 pub(crate) use resources::SHADOW_UNIFORM_BYTES;
 #[cfg(test)]
 pub(crate) use resources::depth_source as caster_source;
-pub(crate) use resources::{SHADOWED_WGSL, layout as local_receiver_layout};
 #[cfg(test)]
-pub(crate) use resources::{depth_source, receiver_sources};
+pub(crate) use resources::shadowed_terrain_source;
+pub(crate) use resources::{
+    SHADOWED_WGSL, depth_source, layout as local_receiver_layout, receiver_sources,
+};
 
 mod settings;
 mod terrain_caster;
@@ -265,8 +267,7 @@ impl ShadowedScene {
             previous,
         )?;
         let depth_frames = resources::depth_frames(context, pipelines.frame_layout());
-        let layers =
-            u32::try_from(effects.shadows().extents_millimeters().len()).expect("four cascades");
+        let layers = settings::cascade_layers(Some(effects));
         let map = ShadowMap::new(context, settings, &shadow_layout, layers)?;
         let depth_slots = vec![
             depth_frames.clone(),
@@ -515,8 +516,7 @@ impl ShadowedScene {
     }
 
     fn replacement_map(&self, context: &GpuContext) -> Result<Option<ShadowMap>, ShadowError> {
-        let count = u32::try_from(self.effects.shadows().extents_millimeters().len())
-            .expect("four cascades");
+        let count = settings::cascade_layers(Some(&self.effects));
         if self.map.depth.layers() == count {
             return Ok(None);
         }

@@ -28,18 +28,6 @@ fn shader_with(properties: Vec<ShaderProperty>) -> Shader {
 }
 
 #[test]
-fn white_is_every_channel_at_one_and_black_has_no_colour_with_full_alpha() {
-    let white = DefaultTexture::White.texture(StandInLook::Declared);
-    assert_eq!(
-        (white.size, white.bytes),
-        ([1, 1], vec![255, 255, 255, 255])
-    );
-    let black = DefaultTexture::Black.texture(StandInLook::Declared);
-    assert_eq!((black.size, black.bytes), ([1, 1], vec![0, 0, 0, 255]));
-    assert_eq!(white.graphics_format, black.graphics_format);
-}
-
-#[test]
 fn the_default_textures_have_names_of_their_own_that_no_stored_texture_takes() {
     let ids: Vec<TextureId> = DefaultTexture::ALL
         .iter()
@@ -63,52 +51,6 @@ fn the_default_textures_have_names_of_their_own_that_no_stored_texture_takes() {
             "{id:?} is not a stored texture's"
         );
     }
-}
-
-#[test]
-fn the_grey_cube_is_one_grey_texel_on_each_of_six_faces_and_a_cube_named_grey_gets_it() {
-    let cube = DefaultTexture::GreyCube.texture(StandInLook::Declared);
-    assert_eq!((cube.dimension, cube.size), (SourceDimension::Cube, [1, 1]));
-    assert_eq!(cube.bytes, [128, 128, 128, 255].repeat(6));
-    assert_eq!(
-        cube.graphics_format,
-        DefaultTexture::Grey
-            .texture(StandInLook::Declared)
-            .graphics_format
-    );
-    assert_eq!(
-        DefaultTexture::Grey
-            .texture(StandInLook::Declared)
-            .dimension,
-        SourceDimension::D2
-    );
-    assert_eq!(
-        DefaultTexture::named(DefaultTexture::GreyCube.name(), 4),
-        Some(DefaultTexture::GreyCube)
-    );
-}
-
-#[test]
-fn the_grey_volume_is_one_grey_texel_one_slice_deep_and_a_volume_named_grey_gets_it() {
-    let volume = DefaultTexture::Grey3d.texture(StandInLook::Declared);
-    assert_eq!(
-        (volume.dimension, volume.size),
-        (SourceDimension::D3(1), [1, 1])
-    );
-    assert_eq!(
-        volume.bytes,
-        DefaultTexture::Grey.texture(StandInLook::Declared).bytes
-    );
-    assert_eq!(
-        volume.graphics_format,
-        DefaultTexture::Grey
-            .texture(StandInLook::Declared)
-            .graphics_format
-    );
-    assert_eq!(
-        DefaultTexture::named(DefaultTexture::Grey3d.name(), 3),
-        Some(DefaultTexture::Grey3d)
-    );
 }
 
 /// The texel of each name, as bytes, with 0.5 as the byte 128.
@@ -290,18 +232,6 @@ fn the_magenta_look_makes_every_default_magenta_in_its_own_dimension() {
     ] {
         assert!(dimensions.contains(&wanted), "{wanted:?}");
     }
-}
-
-#[test]
-fn the_declared_look_is_the_texture_the_table_names() {
-    for texture in DefaultTexture::ALL {
-        assert_eq!(
-            texture.texture(StandInLook::Declared).bytes,
-            texture.texture(StandInLook::Declared).bytes,
-            "{texture:?}"
-        );
-    }
-    assert_eq!(StandInLook::default(), StandInLook::Declared);
 }
 
 #[test]

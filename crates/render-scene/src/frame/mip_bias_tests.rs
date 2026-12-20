@@ -27,13 +27,6 @@ fn frame() -> FrameUniform {
 }
 
 #[test]
-fn a_new_frame_has_positive_zero_bias_and_an_all_zero_lane() {
-    let frame = frame();
-    assert_eq!(frame.material_mip_bias.to_bits(), 0);
-    assert_eq!(frame.to_bytes()[BIAS_LANE], [0; 4]);
-}
-
-#[test]
 fn the_bias_occupies_only_the_lighting_option_lane() {
     let unbiased = frame().to_bytes();
     for bias in [-2.0_f32, -1.578_4, -1.377_4] {

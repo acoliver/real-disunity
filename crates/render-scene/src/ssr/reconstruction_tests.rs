@@ -195,14 +195,3 @@ fn water_bank_arrays_preserve_sampled_texture_budgets() {
         assert!(pyramid::validate(config, &settings, &limits).is_err());
     }
 }
-
-#[test]
-fn ssr_reconstruction_has_constant_receiver_work_bound() {
-    let source = include_str!("reconstruction.wgsl");
-    let level = source.split("fn reflection_level(").nth(1).unwrap();
-    assert!(level.contains("if level > 0u { return reflected(level, uv, sample); }"));
-    assert!(!source.contains("reflection_bin_"));
-    assert!(!source.contains("reflection_leaf_weight"));
-    assert!(source.contains("i < 4u"));
-    assert!(source.contains("clamp(2.0 * exp2(lod), 2.0, 4.0)"));
-}

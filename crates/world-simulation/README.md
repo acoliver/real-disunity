@@ -56,6 +56,13 @@ the larger corner magnitude on that axis, past its corner or short of it. It
 equals `[min, max]` when the sums are exact, as for widened ship-scale f32
 corners.
 
+`Segment::try_new(start, end)` checks for non-finite endpoints
+(`NonFiniteSegment`), endpoints beyond `±COORDINATE_LIMIT` (`OutOfRange`) and a
+segment shorter than `MIN_SEGMENT_AXIS` (2^-30 m) on every axis
+(`DegenerateSegment`), in that order. It then stores every smaller component of
+`end - start`, including subnormals and `-0.0`, as `+0.0`. The end moves by less
+than 2^-30 m on that axis, and every value the box test computes stays finite.
+
 ## Short-clip audio
 
 The caller-owned `audio::AudioMixer` holds typed clip and voice identities,

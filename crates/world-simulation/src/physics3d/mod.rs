@@ -10,6 +10,10 @@ use glam::DVec3;
 /// value the ray-box test computes finite, which is what keeps that test free of panics.
 pub const COORDINATE_LIMIT: f64 = 1_099_511_627_776.0;
 
+/// Smallest allowed largest-magnitude component of `end - start`, in metres (2^-30).
+/// Smaller non-zero components of a segment are stored as zero.
+pub const MIN_SEGMENT_AXIS: f64 = 1.0 / 1_073_741_824.0;
+
 /// Axis-aligned box, stored as centre and half extents.
 ///
 /// The box the service queries is `[c - h, c + h]` per axis, computed in f64 from the stored
@@ -35,8 +39,7 @@ impl Box3 {
         if min.cmpgt(max).any() {
             return Err(Physics3dError::InvertedBox);
         }
-        if min.abs().max_element() > COORDINATE_LIMIT || max.abs().max_element() > COORDINATE_LIMIT
-        {
+        if !within_limit(min) || !within_limit(max) {
             return Err(Physics3dError::OutOfRange);
         }
         Ok(Self {
@@ -44,6 +47,44 @@ impl Box3 {
             half_extents: (max - min) * 0.5,
         })
     }
+}
+
+/// A validated segment from `start` to `start + delta`.
+///
+/// Every component of `delta` smaller than `MIN_SEGMENT_AXIS` in magnitude, including a
+/// subnormal and `-0.0`, is stored as `+0.0`. That moves the end by less than 2^-30 m on that
+/// axis, and it keeps every value the box test computes finite.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Segment {
+    start: DVec3,
+    delta: DVec3,
+}
+
+impl Segment {
+    /// Checks, in order: non-finite endpoints (`NonFiniteSegment`), endpoints outside
+    /// `±COORDINATE_LIMIT` (`OutOfRange`), and a largest `|end - start|` component below
+    /// `MIN_SEGMENT_AXIS` (`DegenerateSegment`). Then stores the small components as `+0.0`.
+    pub fn try_new(start: DVec3, end: DVec3) -> Result<Self, Physics3dError> {
+        if !start.is_finite() || !end.is_finite() {
+            return Err(Physics3dError::NonFiniteSegment);
+        }
+        if !within_limit(start) || !within_limit(end) {
+            return Err(Physics3dError::OutOfRange);
+        }
+        let delta = end - start;
+        let small = delta.abs().cmplt(DVec3::splat(MIN_SEGMENT_AXIS));
+        if small.all() {
+            return Err(Physics3dError::DegenerateSegment);
+        }
+        Ok(Self {
+            start,
+            delta: DVec3::select(small, DVec3::ZERO, delta),
+        })
+    }
+}
+
+fn within_limit(point: DVec3) -> bool {
+    point.abs().max_element() <= COORDINATE_LIMIT
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -54,6 +95,10 @@ pub enum Physics3dError {
     InvertedBox,
     #[error("coordinates must lie within ±COORDINATE_LIMIT")]
     OutOfRange,
+    #[error("segment endpoints must be finite")]
+    NonFiniteSegment,
+    #[error("segment is shorter than MIN_SEGMENT_AXIS on every axis")]
+    DegenerateSegment,
 }
 
 #[cfg(test)]

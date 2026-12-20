@@ -11,6 +11,8 @@ use thiserror::Error;
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 #[non_exhaustive]
 pub enum SceneValidationError {
+    #[error("declared vertex format id {id} is outside the scene format table")]
+    UnknownDeclaredFormat { id: u16 },
     #[error("declared vertex format stride must be positive")]
     DeclaredVertexStride,
     #[error("declared vertex attribute {index} extends past its format stride")]

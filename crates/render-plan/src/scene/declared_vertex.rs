@@ -1,5 +1,42 @@
 use super::SceneValidationError;
 
+/// Dense index of a declared vertex format in a scene geometry table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DeclaredFormatId(u16);
+
+impl DeclaredFormatId {
+    /// Adopts one raw table index.
+    #[must_use]
+    pub const fn from_raw(raw: u16) -> Self {
+        Self(raw)
+    }
+
+    /// Returns the raw table index.
+    #[must_use]
+    pub const fn raw(self) -> u16 {
+        self.0
+    }
+}
+
+/// Vertex bytes paired with their scene-declared format.
+#[derive(Clone, Debug)]
+pub struct DeclaredVertices {
+    pub format: DeclaredFormatId,
+    pub bytes: Box<[u8]>,
+    pub unpack: Option<[f32; 4]>,
+}
+
+impl PartialEq for DeclaredVertices {
+    fn eq(&self, other: &Self) -> bool {
+        self.format == other.format
+            && self.bytes == other.bytes
+            && self.unpack.map(|values| values.map(f32::to_bits))
+                == other.unpack.map(|values| values.map(f32::to_bits))
+    }
+}
+
+impl Eq for DeclaredVertices {}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AttributeFormat {
     Sint16x2,

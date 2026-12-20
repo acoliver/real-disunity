@@ -103,7 +103,9 @@ mod error;
 mod foliage_wind;
 #[cfg(test)]
 mod foliage_wind_tests;
-pub use declared_vertex::{AttributeFormat, DeclaredAttribute, DeclaredVertexFormat};
+pub use declared_vertex::{
+    AttributeFormat, DeclaredAttribute, DeclaredFormatId, DeclaredVertexFormat, DeclaredVertices,
+};
 mod geometry;
 mod scene_geometry;
 mod transform;
@@ -250,6 +252,7 @@ impl RenderScene {
                 objects: objects.into_boxed_slice(),
                 skeletons: self.geometry.skeletons.clone(),
                 skin_poses: self.geometry.skin_poses.clone(),
+                declared_formats: self.geometry.declared_formats.clone(),
             },
             terrain: self.terrain.clone(),
             effects,

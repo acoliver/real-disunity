@@ -34,6 +34,7 @@ fn a_command_line_is_forwarded_and_the_reply_line_is_written_back() {
     assert_eq!((result.frame, result.tick), (3, 3));
     assert!(result.error.is_none());
 
+    drop(reader);
     drop(client);
     socket.join();
 }

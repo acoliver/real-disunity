@@ -266,7 +266,9 @@ impl SessionScript {
                 // Handled by the driver after the advance, which owns the UI tree.
                 self.pending_ui = Some(command.clone());
             }
-            SessionCommand::Step { .. } | SessionCommand::RunUntil { .. } | SessionCommand::Quit => {}
+            SessionCommand::Step { .. }
+            | SessionCommand::RunUntil { .. }
+            | SessionCommand::Quit => {}
         }
         Ok(())
     }
@@ -411,7 +413,9 @@ fn parse_button(name: &str) -> Result<PointerButton, PlayError> {
         "left" => Ok(PointerButton::Left),
         "right" => Ok(PointerButton::Right),
         "middle" => Ok(PointerButton::Middle),
-        other => Err(PlayError::Invalid(format!("unknown pointer button `{other}`"))),
+        other => Err(PlayError::Invalid(format!(
+            "unknown pointer button `{other}`"
+        ))),
     }
 }
 

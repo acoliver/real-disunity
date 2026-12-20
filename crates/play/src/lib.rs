@@ -55,6 +55,7 @@ mod scene_transform;
 mod session_driver;
 mod session_script;
 mod session_socket;
+pub use session_driver::play_player_windowless_session;
 #[cfg(test)]
 mod shader_fixture;
 pub mod storage_budget;

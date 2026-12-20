@@ -21,7 +21,7 @@ use crate::retained_driver::PlayerRetainedDriver;
 use crate::session_script::SessionScript;
 use crate::session_socket::SessionSocket;
 use crate::window_script::Turn;
-use crate::{PlayError, PreparedPlayer, PlayerWindow};
+use crate::{PlayError, PlayerWindow, PreparedPlayer};
 
 pub(crate) struct SessionDriver {
     driver: PlayerRetainedDriver,
@@ -73,7 +73,10 @@ impl SessionDriver {
 
     fn on_capture(&mut self, outcome: &worldrunner_scene_viewer::RetainedCaptureOutcome) {
         if self.session.pending_capture()
-            && matches!(outcome, worldrunner_scene_viewer::RetainedCaptureOutcome::Completed { .. })
+            && matches!(
+                outcome,
+                worldrunner_scene_viewer::RetainedCaptureOutcome::Completed { .. }
+            )
         {
             self.session.capture_delivered(&self.driver.host);
         }
@@ -109,7 +112,7 @@ impl RetainedDriver for SessionDriver {
 /// client quits. The socket thread reads JSON lines on its own thread and hands
 /// commands to the update thread through a channel; the update loop never blocks
 /// on the socket.
-pub(crate) fn play_player_windowless_session(
+pub fn play_player_windowless_session(
     prepared: &PreparedPlayer,
     window: &PlayerWindow,
     path: &std::path::Path,
@@ -140,9 +143,8 @@ pub(crate) fn play_player_windowless_session(
     let (viewer, driver, shared) =
         crate::retained_driver::start_driver_for_session(prepared, window)?;
     let mut session_driver = SessionDriver::new(driver, session);
-    let failed = |error: worldrunner_scene_viewer::ViewerError| {
-        PlayError::Invalid(error.to_string())
-    };
+    let failed =
+        |error: worldrunner_scene_viewer::ViewerError| PlayError::Invalid(error.to_string());
     let mut run = viewer
         .windowless(&mut session_driver, Some(shared))
         .map_err(|error| PlayError::Invalid(format!("the viewer cannot start: {error}")))?;

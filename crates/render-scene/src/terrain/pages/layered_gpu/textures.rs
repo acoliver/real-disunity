@@ -139,9 +139,11 @@ fn sampler(repeat: bool) -> wgpu::SamplerDescriptor<'static> {
 impl LayeredGpuSource {
     pub(crate) fn allocations(&self) -> worldrunner_render_gpu::configuration::AllocationSet {
         let mut set = worldrunner_render_gpu::configuration::AllocationSet::default();
+        let mut grid = self.grid.clone();
+        grid.resize(grid.len().next_multiple_of(4), 0);
         for (name, bytes) in [
             ("layered parameters", &self.parameters),
-            ("layered grid", &self.grid),
+            ("layered grid", &grid),
             ("layered image map", &self.images),
         ] {
             set.shared_buffer(name, bytes.len() as u64, 1);
@@ -196,7 +198,9 @@ impl LayeredGpuSource {
         authority: &SubmissionAuthority,
     ) -> Result<ResidentSource, LayeredGpuError> {
         let census = authority.census();
-        let buffers = [&self.parameters, &self.grid, &self.images]
+        let mut grid = self.grid.clone();
+        grid.resize(grid.len().next_multiple_of(4), 0);
+        let buffers = [&self.parameters[..], &grid, &self.images]
             .into_iter()
             .map(|bytes| {
                 census.create_buffer_init(

@@ -430,6 +430,17 @@ fn mesh_selections(scene: &RenderScene) -> Vec<MeshSelection> {
 }
 
 impl SceneGpu {
+    /// The full-resolution terrain type grid for game programs, when terrain is resident.
+    pub fn terrain_type_grid(&self) -> Option<(&wgpu::TextureView, [u32; 2])> {
+        self.terrain.as_ref().map(|terrain| {
+            let scene = terrain.resources.scene.as_ref();
+            (
+                &terrain.resources.grid_view,
+                [scene.columns(), scene.rows()],
+            )
+        })
+    }
+
     /// Every resident scene texture by table index, as one shared snapshot that stays the same
     /// object until an append or a texture replacement changes the table.
     pub(crate) fn lent_textures(&self) -> std::sync::Arc<[Texture]> {

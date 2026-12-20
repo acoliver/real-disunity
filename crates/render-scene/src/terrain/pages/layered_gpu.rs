@@ -108,7 +108,7 @@ impl LayeredGpuSource {
     }
 
     pub fn input_bytes(&self) -> u64 {
-        (self.parameters.len() + self.grid.len() + self.images.len()) as u64
+        (self.parameters.len() + self.grid.len().next_multiple_of(4) + self.images.len()) as u64
             + textures::payload_bytes(&self.arrays)
     }
 

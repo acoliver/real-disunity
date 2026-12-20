@@ -147,6 +147,18 @@ fn layered_type_grid_uses_one_byte_per_sample() {
     let source = LayeredGpuSource::new(&terrain, &resources).unwrap();
 
     assert_eq!(source.grid.len(), 9);
+    let non_grid_bytes = source.parameters.len() as u64
+        + source.images.len() as u64
+        + super::textures::payload_bytes(&source.arrays);
+    assert_eq!(source.input_bytes() - non_grid_bytes, 12);
+    assert_eq!(
+        source
+            .allocations()
+            .validate(&wgpu::Limits::default())
+            .unwrap()
+            - non_grid_bytes,
+        12
+    );
 }
 
 #[test]

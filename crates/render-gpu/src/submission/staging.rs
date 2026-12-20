@@ -253,16 +253,21 @@ impl Staging {
             len,
             || device.limits().max_buffer_size,
             |size| {
-                Arc::new(census.create_buffer(
-                    device,
-                    crate::census::ResourceClass::Staging,
-                    &wgpu::BufferDescriptor {
-                        label: Some("frame upload staging"),
-                        size,
-                        usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
-                        mapped_at_creation: true,
-                    },
-                ))
+                Arc::new(
+                    census
+                        .create_buffer(
+                            device,
+                            "frame upload staging",
+                            crate::census::ResourceClass::Staging,
+                            &wgpu::BufferDescriptor {
+                                label: Some("frame upload staging"),
+                                size,
+                                usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
+                                mapped_at_creation: true,
+                            },
+                        )
+                        .expect("staging chunk fits the device memory"),
+                )
             },
         );
         let buffer: &wgpu::Buffer = &reservation.buffer;

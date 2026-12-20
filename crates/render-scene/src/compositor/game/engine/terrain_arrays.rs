@@ -284,11 +284,18 @@ impl EngineConstants {
         // Counted before the texture exists, so a refused array allocates nothing.
         let bytes = texture_backing_bytes(&descriptor);
         let hold = charge.admit(ARRAY_LABEL, bytes)?;
-        let texture = self.authority.census().create_texture(
-            &self.device,
-            ResourceClass::Texture,
-            &descriptor,
-        );
+        let texture = self
+            .authority
+            .census()
+            .create_texture(
+                &self.device,
+                ARRAY_LABEL,
+                ResourceClass::Texture,
+                &descriptor,
+            )
+            .map_err(|refusal| {
+                TerrainMaterialArrayError::Budget(GameResourceError::from(refusal))
+            })?;
         let view = texture.create_view(&wgpu::TextureViewDescriptor {
             dimension: Some(wgpu::TextureViewDimension::D2Array),
             ..wgpu::TextureViewDescriptor::default()

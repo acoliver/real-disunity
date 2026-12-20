@@ -96,7 +96,7 @@ fn a_five_gib_device_drops_to_a_deeper_tier_for_fixed_and_reducible_textures() {
     let fixed = source.texture_bytes_where(|handle| handle != TextureHandle::from_raw(0));
     // Held leaves room for the tier 2 kept bytes but not for tier 1's.
     let held = 5 * GIB - planned - fixed - 3_000;
-    let _held = census.track(ResourceClass::Mesh, held);
+    let _held = census.track_owned(ResourceClass::Mesh, "held", held);
     let choice = tiers()
         .apply_to_census(&mut source, &census, planned)
         .unwrap();
@@ -117,7 +117,7 @@ fn a_reservation_lowers_the_chosen_tier() {
     let fixed = source.texture_bytes_where(|handle| handle != TextureHandle::from_raw(0));
     // Held leaves room for tier 1's kept bytes but not for the authored chain.
     let held = 5 * GIB - planned - fixed - 20_000;
-    let _held = census.track(ResourceClass::Mesh, held);
+    let _held = census.track_owned(ResourceClass::Mesh, "held", held);
     let first = tiers()
         .apply_to_census(&mut source, &census, planned)
         .unwrap();
@@ -136,8 +136,8 @@ fn a_reservation_lowers_the_chosen_tier() {
 #[test]
 fn cross_class_resident_total_above_u64_max_cannot_fit_a_texture_tier() {
     let census = MemoryCensus::new();
-    let _texture = census.track(ResourceClass::Texture, u64::MAX);
-    let _mesh = census.track(ResourceClass::Mesh, 1);
+    let _texture = census.track_owned(ResourceClass::Texture, "held", u64::MAX);
+    let _mesh = census.track_owned(ResourceClass::Mesh, "held", 1);
     let choice = tiers()
         .prepare(
             &mut prepared(&[0]),
@@ -156,7 +156,7 @@ fn exact_u64_max_resident_total_fits_at_the_maximum_device_budget() {
     let mut source = prepared(&[0]);
     let fixed = source.texture_bytes_where(|handle| handle != TextureHandle::from_raw(0));
     let census = MemoryCensus::new();
-    let _mesh = census.track(ResourceClass::Mesh, u64::MAX - fixed - 5_460);
+    let _mesh = census.track_owned(ResourceClass::Mesh, "held", u64::MAX - fixed - 5_460);
     let choice = tiers()
         .prepare(&mut source, Some(u64::MAX), census.snapshot().total(), 0)
         .unwrap();
@@ -170,7 +170,7 @@ fn fixed_bytes_crossing_u64_max_with_no_eligible_textures_never_fits() {
     let mut source = prepared(&[]);
     let fixed = source.texture_bytes_where(|_| true);
     let census = MemoryCensus::new();
-    let _mesh = census.track(ResourceClass::Mesh, u64::MAX - fixed + 1);
+    let _mesh = census.track_owned(ResourceClass::Mesh, "held", u64::MAX - fixed + 1);
     let choice = tiers()
         .prepare(&mut source, Some(u64::MAX), census.snapshot().total(), 0)
         .unwrap();
@@ -181,7 +181,7 @@ fn fixed_bytes_crossing_u64_max_with_no_eligible_textures_never_fits() {
 #[test]
 fn previous_textures_stay_counted_while_a_replacement_uploads() {
     let census = MemoryCensus::new();
-    let _previous = census.track(ResourceClass::Texture, 30_000);
+    let _previous = census.track_owned(ResourceClass::Texture, "previous", 30_000);
     let choice = tiers()
         .prepare(
             &mut prepared(&[0, 1]),

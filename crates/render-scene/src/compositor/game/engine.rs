@@ -144,9 +144,11 @@ impl EngineConstants {
         let slot = &mut state.placeholders[which.slot()];
         let texture = slot.get_or_insert_with(|| {
             let texture = which.create(&self.device, &self.authority);
-            self.authority
-                .census()
-                .track_texture(ResourceClass::Texture, texture)
+            self.authority.census().track_texture(
+                ResourceClass::Texture,
+                "engine placeholder",
+                texture,
+            )
         });
         Import::texture(
             semantic,
@@ -181,6 +183,7 @@ impl EngineConstants {
                     convention,
                     texture: self.authority.census().track_texture(
                         ResourceClass::Texture,
+                        "brdf table",
                         crate::sky::preparation::table_texture(&self.device, BRDF_TABLE_SIZE),
                     ),
                     integration: Fill::default(),

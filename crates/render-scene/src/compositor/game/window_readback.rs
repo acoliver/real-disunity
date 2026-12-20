@@ -492,10 +492,14 @@ impl GameResources {
             }));
         }
         let hold = self.admit(target, slot_bytes * u64::from(declaration.slots))?;
-        let slots = (0..declaration.slots)
-            .map(|_| Slot {
-                buffer: self.authority.census().create_buffer(
+        let mut slots = Vec::with_capacity(declaration.slots as usize);
+        for _ in 0..declaration.slots {
+            let buffer = self
+                .authority
+                .census()
+                .create_buffer(
                     &self.device,
+                    target,
                     ResourceClass::Staging,
                     &wgpu::BufferDescriptor {
                         label: Some(target),
@@ -503,10 +507,13 @@ impl GameResources {
                         usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
                         mapped_at_creation: false,
                     },
-                ),
+                )
+                .map_err(GameResourceError::from)?;
+            slots.push(Slot {
+                buffer,
                 state: SlotState::Free,
-            })
-            .collect();
+            });
+        }
         let mut store = self.store.write();
         let windows = &mut store.work.windows;
         windows.push(WindowRing {

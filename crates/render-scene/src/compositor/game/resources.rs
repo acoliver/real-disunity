@@ -301,17 +301,22 @@ impl GameResources {
         let bytes =
             (declaration.contents.len() as u64).next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT);
         let hold = self.admit(label, bytes)?;
+        let census = self.authority.census().clone();
+        let device = self.device.clone();
         let create = || {
-            self.authority.census().create_buffer(
-                &self.device,
-                class,
-                &wgpu::BufferDescriptor {
-                    label: Some(label),
-                    size: bytes,
-                    usage: usage | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: true,
-                },
-            )
+            census
+                .create_buffer(
+                    &device,
+                    label,
+                    class,
+                    &wgpu::BufferDescriptor {
+                        label: Some(label),
+                        size: bytes,
+                        usage: usage | wgpu::BufferUsages::COPY_DST,
+                        mapped_at_creation: true,
+                    },
+                )
+                .map_err(|refusal| refusal.to_string())
         };
         let buffer = filled(&self.device, create, declaration.contents).map_err(|reason| {
             GameResourceError::Allocation {
@@ -421,9 +426,17 @@ impl GameResources {
         let texture = match declaration.texels {
             Some(texels) => census.track_texture(
                 ResourceClass::Texture,
+                declaration.label,
                 upload(&self.device, &self.authority, declaration, texels)?,
             ),
-            None => census.create_texture(&self.device, ResourceClass::Texture, &descriptor),
+            None => census
+                .create_texture(
+                    &self.device,
+                    declaration.label,
+                    ResourceClass::Texture,
+                    &descriptor,
+                )
+                .map_err(GameResourceError::from)?,
         };
         let view = texture.create_view(&wgpu::TextureViewDescriptor {
             dimension: Some(declaration.dimension),
@@ -684,11 +697,11 @@ pub use work::{
 /// mapping failure are the reason, so the declaration is refused instead of panicking.
 fn filled(
     device: &wgpu::Device,
-    create: impl FnOnce() -> Tracked<wgpu::Buffer>,
+    create: impl FnOnce() -> Result<Tracked<wgpu::Buffer>, String>,
     contents: &[u8],
 ) -> Result<Tracked<wgpu::Buffer>, String> {
     let scope = worldrunner_render_gpu::configuration::AllocationScope::new(device);
-    let buffer = create();
+    let buffer = create()?;
     let written = buffer
         .get_mapped_range_mut(..)
         .map(|mut view| view.slice(..contents.len()).copy_from_slice(contents))

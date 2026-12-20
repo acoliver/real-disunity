@@ -62,7 +62,7 @@ impl MemoryCensus {
 
     /// Admits `bytes` for `owner`, or refuses them. Admits everything while the capacity is
     /// unknown.
-    fn admit_bytes(
+    pub(super) fn admit_bytes(
         &self,
         class: ResourceClass,
         owner: &str,
@@ -98,36 +98,6 @@ impl MemoryCensus {
             held: Arc::new(AtomicU64::new(bytes)),
         })
     }
-
-    /// Creates a texture for `owner` once its backing bytes are admitted.
-    ///
-    /// # Errors
-    /// [`MemoryRefusal`] when it does not fit; nothing is created.
-    pub fn admit_texture(
-        &self,
-        device: &wgpu::Device,
-        class: ResourceClass,
-        owner: &str,
-        descriptor: &wgpu::TextureDescriptor<'_>,
-    ) -> Result<Tracked<wgpu::Texture>, MemoryRefusal> {
-        self.admit_bytes(class, owner, texture_backing_bytes(descriptor))?;
-        Ok(self.create_texture(device, class, descriptor))
-    }
-
-    /// Creates a buffer for `owner` once its bytes are admitted.
-    ///
-    /// # Errors
-    /// [`MemoryRefusal`] when it does not fit; nothing is created.
-    pub fn admit_buffer(
-        &self,
-        device: &wgpu::Device,
-        class: ResourceClass,
-        owner: &str,
-        descriptor: &wgpu::BufferDescriptor<'_>,
-    ) -> Result<Tracked<wgpu::Buffer>, MemoryRefusal> {
-        self.admit_bytes(class, owner, descriptor.size)?;
-        Ok(self.create_buffer(device, class, descriptor))
-    }
 }
 
 /// Bytes held for an owner's planned resources until they are created or the reservation drops.
@@ -150,7 +120,8 @@ impl Reservation {
         self.held.load(Ordering::Relaxed)
     }
 
-    /// Creates a texture from the reserved bytes, counting it once.
+    /// Creates a texture from the reserved bytes, counting it once under the reservation's
+    /// owner. The census does not admit again: the reservation already did.
     ///
     /// # Errors
     /// [`MemoryRefusal`] when the texture needs more than is left of the reservation and the
@@ -161,7 +132,8 @@ impl Reservation {
         descriptor: &wgpu::TextureDescriptor<'_>,
     ) -> Result<Tracked<wgpu::Texture>, MemoryRefusal> {
         self.release_for(texture_backing_bytes(descriptor))?;
-        Ok(self.census.create_texture(device, self.class, descriptor))
+        self.census
+            .create_texture_reserved(device, &self.owner, self.class, descriptor)
     }
 
     /// Counts `bytes` of a resource created outside the census, such as by a crate without a
@@ -171,7 +143,7 @@ impl Reservation {
     /// [`MemoryRefusal`] when `bytes` exceed the reservation and the rest does not fit.
     pub fn count(self, bytes: u64) -> Result<super::CensusEntry, MemoryRefusal> {
         self.release_for(bytes)?;
-        Ok(self.census.track(self.class, bytes))
+        Ok(self.census.count_named(self.class, &self.owner, bytes))
     }
 
     /// Moves `bytes` out of the reservation for a resource about to be counted; what exceeds

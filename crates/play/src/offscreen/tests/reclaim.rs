@@ -850,11 +850,11 @@ fn room_for_an_upload_leaves_out_the_bytes_the_viewer_holds_on_the_same_device()
     assert_eq!(room.adapter.mesh_metadata_counts(), (1, 1, 1));
     // The viewer fills the device up to what the runtime holds, so no byte is free for it.
     let free = room.runtime.budget().0 - room.runtime.live_bytes();
-    let _viewer = room
-        .runtime
-        .authority()
-        .census()
-        .track(worldrunner_render_gpu::census::ResourceClass::Texture, free);
+    let _viewer = room.runtime.authority().census().track_owned(
+        worldrunner_render_gpu::census::ResourceClass::Texture,
+        "viewer",
+        free,
+    );
 
     let reclaimed =
         room.adapter

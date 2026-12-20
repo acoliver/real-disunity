@@ -83,7 +83,7 @@ fn a_texture_is_admitted_before_it_is_created() {
     let device = device();
     let census = ledger(HEADROOM_BYTES + 1024 * 1024);
     let refused = census
-        .admit_texture(&device, ResourceClass::Texture, "materials", &texture(1024))
+        .create_texture(&device, "materials", ResourceClass::Texture, &texture(1024))
         .unwrap_err();
     assert_eq!(
         (refused.bytes, refused.free),
@@ -91,7 +91,7 @@ fn a_texture_is_admitted_before_it_is_created() {
     );
     assert_eq!(census.snapshot().total(), 0);
     let made = census
-        .admit_texture(&device, ResourceClass::Texture, "materials", &texture(256))
+        .create_texture(&device, "materials", ResourceClass::Texture, &texture(256))
         .unwrap();
     assert_eq!(census.snapshot().get(ResourceClass::Texture), 256 * 256 * 4);
     drop(made);
@@ -134,11 +134,11 @@ fn a_buffer_is_admitted_before_it_is_created() {
         mapped_at_creation: false,
     };
     let refused = census
-        .admit_buffer(&device, ResourceClass::Mesh, "DL_Mesh", &descriptor(8192))
+        .create_buffer(&device, "DL_Mesh", ResourceClass::Mesh, &descriptor(8192))
         .unwrap_err();
     assert_eq!(refused.owner, "DL_Mesh");
     let made = census
-        .admit_buffer(&device, ResourceClass::Mesh, "DL_Mesh", &descriptor(4096))
+        .create_buffer(&device, "DL_Mesh", ResourceClass::Mesh, &descriptor(4096))
         .unwrap();
     assert_eq!(census.free(), Some(0));
     drop(made);

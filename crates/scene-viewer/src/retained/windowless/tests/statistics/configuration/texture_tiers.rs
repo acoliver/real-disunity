@@ -16,13 +16,13 @@ fn retained_reduced_texture_survives_capture_reconfiguration() {
     let mut plans = Vec::new();
     let mut mesh_residency = None;
     for (generation, reach, exposure, center) in GENERATIONS {
-        let prior = run.host().statistics().copied();
+        let prior = run.host().statistics().cloned();
         if generation != 0 {
             let effects = prepass_effects(run.host().scene().effects().unwrap(), reach, exposure);
             run.host_mut()
                 .apply(RetainedUpdate::Settings(Box::new(effects)))
                 .unwrap();
-            assert_eq!(run.host().statistics().copied(), prior);
+            assert_eq!(run.host().statistics().cloned(), prior);
         }
         assert_eq!(run.host().accepted_generation(), generation);
         let capture = submit_capture(&mut run, center);
@@ -45,7 +45,7 @@ fn retained_reduced_texture_survives_capture_reconfiguration() {
     warm_every_frame_slot(&mut run);
     let before_steady = run.renderer.stock_plan_statistics();
     assert!(run.frame().unwrap());
-    let steady = *run.host().statistics().unwrap();
+    let steady = run.host().statistics().unwrap().clone();
     let after_steady = run.renderer.stock_plan_statistics();
     assert_stock_plan_reused_for_steady_frame(before_steady, after_steady);
     assert!(steady.frame > captures.last().unwrap().statistics.frame);

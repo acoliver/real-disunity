@@ -486,7 +486,7 @@ impl<T> Configuration<T> {
     pub fn counted(mut self, class: crate::census::ResourceClass, limits: &wgpu::Limits) -> Self {
         self.census = Some(Counted {
             limits: limits.clone(),
-            entry: self.authority.census().track(class, 0),
+            entry: self.authority.census().count_named(class, self.owner, 0),
         });
         self.recount();
         self
@@ -520,7 +520,10 @@ impl<T> Configuration<T> {
             .chain(self.retired.iter().map(|old| &old.allocations));
         // Admission already validated every set, so a size error cannot occur here.
         let bytes = gpu_total(sets, &counted.limits).unwrap_or(0);
-        let entry = self.authority.census().track(counted.entry.class(), bytes);
+        let entry = self
+            .authority
+            .census()
+            .count_named(counted.entry.class(), self.owner, bytes);
         if let Some(counted) = &mut self.census {
             counted.entry = entry;
         }

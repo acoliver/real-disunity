@@ -377,7 +377,10 @@ fn view_layer_texture_binding_change_under_new_allocation_returns_new_list_equal
     // when its layer differs in a non-value binding.
     let mut changed = current.clone();
     let setup = changed.work.make_mut().iter_mut().find_map(|work| {
-        if let OffscreenWork::SetupCamera { view, projection, .. } = work {
+        if let OffscreenWork::SetupCamera {
+            view, projection, ..
+        } = work
+        {
             Some((*view, *projection))
         } else {
             None

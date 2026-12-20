@@ -195,15 +195,11 @@ impl<'a> Mapper<'a> {
             && held.record == record
             && held.mask == mask
             && held.planes.len() == planes.len()
-            && held
-                .planes
-                .iter()
-                .zip(planes)
-                .all(|(held, plane)| {
-                    held.iter()
-                        .zip(plane)
-                        .all(|(held, current)| held.to_bits() == current.to_bits())
-                })
+            && held.planes.iter().zip(planes).all(|(held, plane)| {
+                held.iter()
+                    .zip(plane)
+                    .all(|(held, current)| held.to_bits() == current.to_bits())
+            })
             && held.candidates == candidate_inputs
         {
             let report = &mut self.report.lists;
@@ -419,7 +415,11 @@ impl<'a> Mapper<'a> {
     }
 
     fn retained_hit(&mut self, inputs: &RetainedInputs<'_>) -> Option<Vec<Record>> {
-        let held = self.storage.retained_lists.get_mut(inputs.position)?.take()?;
+        let held = self
+            .storage
+            .retained_lists
+            .get_mut(inputs.position)?
+            .take()?;
         let result = self.retained_hit_held(&held, inputs);
         self.storage.retained_lists[inputs.position] = Some(held);
         result
@@ -512,9 +512,7 @@ impl<'a> Mapper<'a> {
             let usable = if candidate.usable {
                 self.list_renderer(index).is_ok()
             } else {
-                self.frame
-                    .renderers
-                    .contains_key(&RendererId(index as u64))
+                self.frame.renderers.contains_key(&RendererId(index as u64))
             };
             if usable != candidate.usable {
                 return false;

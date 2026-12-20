@@ -285,6 +285,8 @@ struct ContextState {
     contour_groups: parking_lot::RwLock<BTreeMap<u8, wgpu::BindGroup>>,
     vertex: parking_lot::RwLock<BTreeMap<GeometryLayout, StageProgram>>,
     programs: parking_lot::RwLock<BTreeMap<(GeometryLayout, FeatureSet), GraphicsProgram>>,
+    #[cfg(test)]
+    keep_fragments: std::sync::atomic::AtomicBool,
 }
 
 /// A context that does not keep its programs alive.
@@ -324,6 +326,8 @@ impl Context {
             screen,
             vertex: parking_lot::RwLock::default(),
             programs: parking_lot::RwLock::default(),
+            #[cfg(test)]
+            keep_fragments: std::sync::atomic::AtomicBool::new(false),
         }))
     }
 
@@ -345,6 +349,24 @@ impl Context {
                 Self::new(description, &self.0.family)
             })
             .clone()
+    }
+
+    /// Makes every caster draw of the context use the coverage fragment stage.
+    #[cfg(test)]
+    pub(crate) fn keep_fragments_for_test(&self) {
+        self.0.keep_fragments.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether the casters of the context may draw without a fragment stage.
+    #[cfg(test)]
+    pub(crate) fn casts_depth_only(&self) -> bool {
+        !self.0.keep_fragments.load(Ordering::Relaxed)
+    }
+
+    /// Whether the casters of the context may draw without a fragment stage.
+    #[cfg(not(test))]
+    pub(crate) const fn casts_depth_only(&self) -> bool {
+        true
     }
 
     #[cfg(test)]
@@ -498,6 +520,50 @@ impl Context {
         )?;
         self.0.vertex.write().insert(geometry, vertex.clone());
         Ok(vertex)
+    }
+
+    /// The program a pipeline index names, built on first use: the caster of a depth-only index
+    /// has no fragment stage.
+    ///
+    /// # Errors
+    /// As [`Self::program`].
+    pub(crate) fn program_at(
+        &self,
+        runtime: &ProgramRuntime,
+        index: usize,
+        geometry: GeometryLayout,
+    ) -> Result<GraphicsProgram, ProgramError> {
+        let key = crate::pipeline::material_key(index);
+        if crate::pipeline::depth_only(index) {
+            return self.depth_only_program(runtime, key, geometry);
+        }
+        self.program(runtime, key, geometry)
+    }
+
+    /// The caster of `key` for `geometry` with no fragment stage, built on first use. The vertex
+    /// stage is the one the caster with a fragment stage draws with.
+    fn depth_only_program(
+        &self,
+        runtime: &ProgramRuntime,
+        key: PipelineKey,
+        geometry: GeometryLayout,
+    ) -> Result<GraphicsProgram, ProgramError> {
+        assert!(
+            self.is_caster() && !key.masked && !key.sampling.is_impostor(),
+            "only an opaque caster has a form with no fragment stage"
+        );
+        let mut features = caster_key(key).features();
+        features.insert(FeatureId::new("DEPTH_ONLY"));
+        if let Some(program) = self.0.programs.read().get(&(geometry, features.clone())) {
+            return Ok(program.clone());
+        }
+        let vertex = self.vertex(geometry)?;
+        let program = runtime.vertex_only_program_in(&vertex, &self.external())?;
+        self.0
+            .programs
+            .write()
+            .insert((geometry, features), program.clone());
+        Ok(program)
     }
 
     /// The program of `key` for `geometry`, built on first use.

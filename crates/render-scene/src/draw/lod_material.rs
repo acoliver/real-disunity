@@ -66,6 +66,9 @@ pub(super) struct Draw {
     /// The vertex a level's indices count from in the vertex buffer the walk named.
     pub base_vertex: i32,
     pub instances: Range<u32>,
+    /// Whether no instance of the draw has a fragment that a coverage or fade test drops, so a
+    /// caster of it needs no fragment stage.
+    pub whole: bool,
 }
 
 /// Where the draws of a selection go. The walk over a selection says which buffers a draw reads
@@ -182,6 +185,25 @@ impl SceneGpu {
         }
     }
 
+    /// Whether no instance of a draw of `material` at `level` for the batch of `range` has a
+    /// fragment that the fragment stage's coverage or fade test drops:
+    ///
+    /// * the level's card keeps every fragment, or it has none. The complement of the preceding
+    ///   level, drawn at `level` below the selected one, is the inverse of the card mask and
+    ///   keeps the part the card drops, so it is never whole;
+    /// * no placement of the batch has a fade band, which fades by distance;
+    /// * the material has no band of its own and does not drop the fragments of a threshold at
+    ///   full opacity.
+    fn whole_draw(&self, range: &SelectedRange, level: usize, material: usize) -> bool {
+        let (_, mesh, _) = range.key;
+        let fade = self.instances.fades[material];
+        level == range.lod
+            && self.meshes[mesh].lods[level].card_whole
+            && !self.instances.batches[&range.key].has_fade_band()
+            && !fade.has_band()
+            && !fade.drops_at_full_opacity()
+    }
+
     fn record_lod_slots<const FILTER_ALPHA: bool>(
         &self,
         sink: &mut impl DrawSink,
@@ -211,6 +233,7 @@ impl SceneGpu {
                     indices: first + slot.indices().start..first + slot.indices().end,
                     base_vertex,
                     instances: range.slots.clone(),
+                    whole: self.whole_draw(range, level, material),
                 });
                 drawn.draw(self.resource_counters.impostors[material], instances);
             }
@@ -222,6 +245,7 @@ impl SceneGpu {
                 indices: first..first + lod.index_count,
                 base_vertex,
                 instances: range.slots.clone(),
+                whole: self.whole_draw(range, level, material),
             });
             drawn.draw(self.resource_counters.impostors[material], instances);
         }

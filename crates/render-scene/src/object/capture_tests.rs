@@ -34,6 +34,7 @@ use crate::pipeline::PipelineKey;
 use crate::renderer::ScenePipelines;
 
 mod casters;
+mod depth_only;
 mod gather;
 mod grid;
 pub(in crate::object) mod prepass;

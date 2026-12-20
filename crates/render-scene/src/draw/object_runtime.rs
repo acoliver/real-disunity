@@ -480,10 +480,12 @@ impl<P: PassCommands + ?Sized> DrawSink for PreparedSink<'_, P> {
     }
 
     fn draw(&mut self, mut draw: Draw) {
-        let recorded =
-            self.recorder
-                .objects
-                .recorded_as(self.recorder.context, draw.pipeline, draw.material);
+        let recorded = self.recorder.objects.recorded_as(
+            self.recorder.context,
+            draw.pipeline,
+            draw.material,
+            draw.whole,
+        );
         (draw.pipeline, draw.material) = recorded;
         let names = &self.scratch.names;
         let instances = names.current_instances.expect("a draw names its instances");

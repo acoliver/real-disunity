@@ -1,7 +1,8 @@
 use glam::Vec3;
-use worldrunner_render_shadow::{CascadeRefreshInput, CascadeRefreshState};
+use worldrunner_render_shadow::{CascadeRefreshInput, CascadeRefreshState, RefreshReason};
 
 use super::{DirectionalShadowSettings, cascades::CascadeViews};
+use crate::terrain::streaming::TerrainChunk;
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct RefreshCache {
@@ -14,6 +15,8 @@ pub(super) struct RefreshCache {
     caster_seen: u64,
     /// Slice hull each retained map's casters were culled to; none when unculled.
     slices: [Option<crate::draw::SliceHull>; 4],
+    /// Own chunks each retained map was rendered with; none when its cascade cast the camera's.
+    chunks: [Option<Vec<TerrainChunk>>; 4],
 }
 
 /// Texels a stored slice hull extends beyond the one required, so that small camera motion
@@ -126,6 +129,7 @@ impl RefreshCache {
                 toward_light: sun,
                 resolution: settings.resolution,
                 generation: gpu.shadow_caster_generation(index),
+                casters_changed: gpu.shadow_caster_chunks(index) != self.chunks[index],
                 capture: self.capture,
             };
             *refreshed = self.refresh_cascade(gpu, cascades, index, input, settings);
@@ -133,6 +137,22 @@ impl RefreshCache {
         self.frame = self.frame.wrapping_add(1);
         self.capture = false;
         refresh
+    }
+
+    /// Whether an eligible retained map must redraw. A moved projection only matters without a
+    /// slice: a camera split's slice either still covers the receivers or was invalidated already.
+    /// An animated caster that moves by a texel of the map redraws it whatever the projection.
+    fn eligible_map_moved(
+        &self,
+        gpu: &crate::draw::SceneGpu,
+        cascades: &CascadeViews,
+        index: usize,
+        input: CascadeRefreshInput,
+        settings: DirectionalShadowSettings,
+    ) -> bool {
+        let projection_moved =
+            !cascades.camera_splits && self.states[index].matrix() != Some(input.matrix);
+        projection_moved || gpu.animated_caster_moves_texel(input.matrix, settings.resolution)
     }
 
     /// Records a refresh of cascade `index`, with the slice its casters are culled to, or
@@ -145,16 +165,25 @@ impl RefreshCache {
         input: CascadeRefreshInput,
         settings: DirectionalShadowSettings,
     ) -> bool {
-        let Some(reason) = settings
+        let reason = match settings
             .refresh_policy
             .reason(index, &self.states[index], input)
-        else {
+        {
+            Some(RefreshReason::Interval)
+                if !self.eligible_map_moved(gpu, cascades, index, input, settings) =>
+            {
+                None
+            }
+            reason => reason,
+        };
+        let Some(reason) = reason else {
             cascades.matrices[index] = self.states[index].matrix().expect("rendered cascade");
             cascades.depth_bias[index] = self.bias[index];
             return false;
         };
         self.states[index].record(input, reason);
         self.bias[index] = cascades.depth_bias[index];
+        self.chunks[index] = gpu.shadow_caster_chunks(index);
         let required = cascades.slice_hull(index, input.matrix, settings);
         let slack = SLICE_SLACK_TEXELS * 2.0
             / f32::from(u16::try_from(settings.resolution).expect("bounded resolution"));

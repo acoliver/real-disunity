@@ -95,10 +95,16 @@ fn encode_frame(context: &GpuContext, resident: &mut ShadowedScene, frame: &mut 
     super::ssao::encode(context, resident, frame).unwrap();
 }
 
-/// Frame 1 selects every view; frame 2 repeats it (every selection reused); frame 3 follows a
-/// moved caster (every view selects again). Recorded with this test on engine main 320ecd493,
-/// before draws returned their counts, on Metal.
-const PINNED: [u64; 3] = [17_212_720_575_414_274_461; 3];
+/// Frame 1 selects every view and draws every cascade: the record from engine main 320ecd493,
+/// taken before draws returned their counts, on Metal. Frame 2 repeats the selections and draws
+/// no cascade, since every map is still up to date. Frame 3 follows a moved caster and redraws
+/// only the cascades it reaches, cascades 1 to 3. Frames 2 and 3 are recorded on RADV under the
+/// redraw-only-when-changed contract.
+const PINNED: [u64; 3] = [
+    17_212_720_575_414_274_461,
+    14_054_218_534_152_170_345,
+    4_856_574_461_750_525_625,
+];
 
 #[test]
 fn gpu_draw_contract_keeps_each_frames_passes_counts_and_publications() {

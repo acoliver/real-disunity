@@ -9,7 +9,7 @@ use crate::geometry::{millimeters_to_meters, model_matrix};
 use crate::instances::{BatchKey, Instances};
 #[cfg(test)]
 pub(super) use casters::caster_matrix;
-pub(super) use casters::{CasterScan, FitScratch, caster_placement};
+pub(super) use casters::{CasterScan, FitScratch, animated_reach, caster_placement};
 pub(super) use frustum::{Frustum, Region};
 pub(super) use placement::placement;
 pub(super) use select::{PlacementRows, with_placements};

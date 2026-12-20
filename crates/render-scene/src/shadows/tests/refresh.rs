@@ -327,7 +327,7 @@ fn gpu_refresh_invalidation_capture_and_abandonment() {
 }
 
 #[test]
-fn gpu_camera_motion_waits_for_the_far_slot_and_uploads_map_consistent_matrices() {
+fn gpu_camera_motion_inside_far_slack_keeps_the_map_through_its_slot() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let source = cascades::source_with(
@@ -354,13 +354,12 @@ fn gpu_camera_motion_waits_for_the_far_slot_and_uploads_map_consistent_matrices(
         let moved = translated_view(shift, view().viewport());
         render_target(&mut renderer, &mut scheduler, &context, &moved, &target).unwrap();
         let states = renderer.cascade_refresh_states();
-        if frame < slot {
-            assert_eq!(states[3].last_frame(), Some(0));
-            assert_eq!(states[3].matrix(), initial[3].matrix());
-        } else {
-            assert_eq!(states[3].last_frame(), Some(frame));
-            assert_ne!(states[3].matrix(), initial[3].matrix());
-        }
+        assert_eq!(
+            states[3].last_frame(),
+            Some(0),
+            "the far map stays inside its slack at frame {frame}"
+        );
+        assert_eq!(states[3].matrix(), initial[3].matrix());
         let uniforms = super::scheduler::uniforms(&context, &renderer);
         let values: Vec<_> = uniforms[1]
             .as_chunks::<4>()
@@ -594,7 +593,7 @@ fn default_policy_keeps_far_camera_split_maps_inside_their_slack() {
             "the far map keeps its slack at frame {frame}"
         );
     }
-    let moved = translated_view(2_000, view().viewport());
+    let moved = translated_view(8_000, view().viewport());
     render_target(&mut renderer, &mut scheduler, &context, &moved, &target).unwrap();
     assert_eq!(
         frames(&renderer)[0],
@@ -721,7 +720,7 @@ fn streamed_chunks_that_churn_and_return_to_the_rendered_list_keep_the_map() {
     let context = context();
     let (mut renderer, mut scheduler, target) = settled_streamed_scene(&context);
     let camera = view();
-    let rendered = chunks(&mut renderer);
+    let rendered_chunks = chunks(&mut renderer);
     let before = renderer.cascade_refresh_states();
     // An abandoned frame changes the resident chunks without rendering them.
     let mut abandoned = context.submission().begin(context.device()).unwrap();
@@ -740,7 +739,7 @@ fn streamed_chunks_that_churn_and_return_to_the_rendered_list_keep_the_map() {
     drop(abandoned);
     assert_ne!(
         chunks(&mut renderer),
-        rendered,
+        rendered_chunks,
         "the abandoned frame changes some cascade's chunks"
     );
     render_target(&mut renderer, &mut scheduler, &context, &camera, &target).unwrap();
@@ -748,7 +747,7 @@ fn streamed_chunks_that_churn_and_return_to_the_rendered_list_keep_the_map() {
     let after = renderer.cascade_refresh_states();
     let mut restored = 0;
     for index in 0..4 {
-        if returned[index].is_some() && returned[index] == rendered[index] {
+        if returned[index].is_some() && returned[index] == rendered_chunks[index] {
             restored += 1;
             assert_eq!(
                 after[index].last_frame(),
@@ -769,14 +768,14 @@ fn streamed_chunk_change_refreshes_each_cascade_whose_chunks_changed() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let (mut renderer, mut scheduler, target) = settled_streamed_scene(&context);
-    let rendered = chunks(&mut renderer);
+    let rendered_chunks = chunks(&mut renderer);
     let moved = translated_view(STREAMED_SHIFT, view().viewport());
     render_target(&mut renderer, &mut scheduler, &context, &moved, &target).unwrap();
     let changed = chunks(&mut renderer);
     let states = renderer.cascade_refresh_states();
     let mut moved_cascades = 0;
     for index in 0..4 {
-        if changed[index] != rendered[index] {
+        if changed[index] != rendered_chunks[index] {
             moved_cascades += 1;
             assert_eq!(
                 states[index].last_reason(),

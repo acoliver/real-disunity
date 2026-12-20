@@ -206,6 +206,12 @@ impl SceneGpu {
         }
     }
 
+    /// Whether an animated caster inside the light volume of `matrix` moves by a texel of a map of
+    /// `resolution` texels, so a map drawn with `matrix` is out of date on the next frame.
+    pub(crate) fn animated_caster_moves_texel(&self, matrix: glam::Mat4, resolution: u32) -> bool {
+        super::visibility::animated_reach(&self.instances, &self.mesh_selection, matrix, resolution)
+    }
+
     /// Replaces each receiver with its fit over the casters, as the cascades of a frame ask for
     /// them. Fits made for an unchanged receiver while no placement changed are reused, and the
     /// rest share one borrow of every batch's casters.

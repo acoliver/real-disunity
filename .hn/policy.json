@@ -41,7 +41,6 @@
     "paths": [
       ".hn/",
       ".github/",
-      "crates/xtask/",
       "AGENTS.md",
       "CONTRIBUTING.md",
       "dev-docs/quality-gates.md",

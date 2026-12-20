@@ -29,6 +29,7 @@ pub fn check(root: &Path) -> Result<(), String> {
 fn check_sources(root: &Path, data: &metadata::Metadata) -> Result<(), String> {
     let root = metadata::canonical(root)?;
     let layers = layers::workspace_layers(data)?;
+    let layer_rules = crate::quality_rules::read(&root)?.layers;
     let mut paths = Vec::new();
     let mut cpu_roots = Vec::new();
     for package in data
@@ -48,7 +49,10 @@ fn check_sources(root: &Path, data: &metadata::Metadata) -> Result<(), String> {
         if paths.len() == start {
             return Err(format!("no Rust sources in {}", dir.display()));
         }
-        if layers.get(&package.name).is_some_and(|layer| layer.cpu()) {
+        if layers
+            .get(&package.name)
+            .is_some_and(|layer| layer.cpu(&layer_rules))
+        {
             cpu_roots.push(dir);
         }
     }

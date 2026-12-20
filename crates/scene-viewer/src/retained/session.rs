@@ -808,7 +808,7 @@ impl Session<'_> {
         };
         if let Ok((frames, ((), returns))) =
             remote.call_with_host(&mut host.render, parked, packet, |renderer, render| {
-                renderer.settle_render_drawable_if_device_lost(render)
+                renderer.settle_render_drawable_if_device_lost(render);
             })
         {
             host.take_all(frames);
@@ -901,7 +901,7 @@ impl Surface for Session<'_> {
         self.host
             .remote_flight
             .as_ref()
-            .is_some_and(|flight| flight.has_free_slot())
+            .is_some_and(worldrunner_render_gpu::flight::FrameAdmission::has_free_slot)
             && self.host.remote.as_ref().is_some_and(Remote::has_room)
     }
     #[cfg(target_os = "android")]

@@ -60,7 +60,7 @@ fn start_native_readback<'a>(
         .request_first_presented_drawable(generation)
         .unwrap();
     session
-        .with_renderer_and_host(|renderer, host| renderer.publish_retained(host))
+        .with_renderer_and_host(Renderer::publish_retained)
         .unwrap();
     assert_eq!(Content::host(&mut session).ready_generation(), generation);
     render_one_native_submission(&mut session);

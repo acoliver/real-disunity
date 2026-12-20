@@ -166,6 +166,7 @@ impl Renderer {
         Ok(start)
     }
 
+    #[cfg(all(test, target_os = "linux"))]
     async fn surface<'a>(
         display: OwnedDisplayHandle,
         window: Arc<Window>,
@@ -259,12 +260,6 @@ impl Renderer {
     /// waiting or polling the device.
     pub(crate) fn flight(&self) -> &worldrunner_render_gpu::flight::FrameAdmission {
         self.execution.flight()
-    }
-
-    /// Whether a frame would be admitted now. Completed submissions retire only when the device
-    /// is polled, so call this after [`Self::poll`].
-    pub(crate) fn frame_slot_free(&self) -> bool {
-        self.execution.flight().has_free_slot()
     }
 
     /// Draws the host's view when a frame is admitted. The view is resolved once, after admission

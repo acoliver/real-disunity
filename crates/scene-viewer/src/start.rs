@@ -240,24 +240,6 @@ impl ViewerStart {
         })
     }
 
-    /// An X11 event loop that may run on any thread, for tests that run a whole windowed session
-    /// off the main thread.
-    #[cfg(all(test, target_os = "linux"))]
-    pub(crate) fn x11_any_thread_for_test() -> Result<Self, ViewerError> {
-        use winit::platform::x11::EventLoopBuilderExtX11;
-
-        let mut builder = EventLoop::<UserEvent>::with_user_event();
-        builder.with_x11().with_any_thread(true);
-        let event_loop = builder.build()?;
-        let descriptor = window_instance_descriptor(event_loop.owned_display_handle());
-        let backends = descriptor.backends;
-        let instance = wgpu::Instance::new(descriptor);
-        Ok(Self {
-            event_loop,
-            gpu: SharedGpu::on(instance, backends),
-        })
-    }
-
     /// The event loop and GPU instance for an Android native-activity application.
     /// Call on the Android main thread and pass the result to [`crate::RetainedHost::run`].
     ///

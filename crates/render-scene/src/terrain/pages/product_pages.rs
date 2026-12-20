@@ -35,7 +35,7 @@ impl PageProductDescriptor {
     }
 }
 
-#[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]
+#[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub enum ProductPagesError {
     #[error("page extent dimensions and slot count must be positive")]
     EmptyExtentOrSlots,
@@ -55,6 +55,8 @@ pub enum ProductPagesError {
     UnproducedPages,
     #[error("the page is not part of this stage's production set")]
     UnknownStagedPage,
+    #[error(transparent)]
+    Refused(#[from] worldrunner_render_gpu::census::MemoryRefusal),
 }
 
 pub struct ProductPages {
@@ -102,6 +104,7 @@ impl ProductPages {
             .map(|product| {
                 authority.census().create_texture(
                     device,
+                    product.label,
                     worldrunner_render_gpu::census::ResourceClass::TerrainPage,
                     &wgpu::TextureDescriptor {
                         label: Some(product.label),
@@ -119,7 +122,7 @@ impl ProductPages {
                     },
                 )
             })
-            .collect();
+            .collect::<Result<_, _>>()?;
         Ok(Self {
             extent: page_extent,
             descriptors: products,

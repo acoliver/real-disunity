@@ -205,6 +205,7 @@ impl LayeredGpuSource {
             .map(|bytes| {
                 census.create_buffer_init(
                     device,
+                    "resident layered metadata",
                     ResourceClass::TerrainPage,
                     &wgpu::util::BufferInitDescriptor {
                         label: Some("resident layered metadata"),
@@ -213,7 +214,7 @@ impl LayeredGpuSource {
                     },
                 )
             })
-            .collect();
+            .collect::<Result<_, _>>()?;
         let mut textures = Vec::new();
         for images in &self.arrays {
             let prepared: Vec<_> = images
@@ -226,7 +227,11 @@ impl LayeredGpuSource {
                 "resident layered textures",
                 &prepared,
             )?;
-            textures.push(census.track_texture(ResourceClass::TerrainPage, texture));
+            textures.push(census.track_texture(
+                ResourceClass::TerrainPage,
+                "resident layered textures",
+                texture,
+            ));
         }
         let views = (0..ARRAY_LIMIT as usize)
             .map(|index| {

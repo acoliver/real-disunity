@@ -51,6 +51,7 @@ pub(super) fn allocate(
         .map(|_| {
             authority.census().create_buffer(
                 device,
+                "terrain page draw table",
                 worldrunner_render_gpu::census::ResourceClass::TerrainPage,
                 &wgpu::BufferDescriptor {
                     label: Some("terrain page draw table"),
@@ -60,7 +61,12 @@ pub(super) fn allocate(
                 },
             )
         })
-        .collect();
+        .collect::<Result<_, _>>()
+        .map_err(|refusal| {
+            worldrunner_render_gpu::configuration::DriverAllocationError::OutOfMemory(
+                refusal.to_string(),
+            )
+        })?;
     scope.finish()?;
 
     Ok(tables)

@@ -491,7 +491,7 @@ fn decal_edits_preserve_resident_terrain_pages() {
         .unwrap()
         .unwrap();
     assert!(gpu.terrain_residency_ready(&request).unwrap());
-    let table = gpu.terrain.as_ref().unwrap().pages().unwrap().read().tables[0].clone();
+    let table = (*gpu.terrain.as_ref().unwrap().pages().unwrap().read().tables[0]).clone();
     let d = SceneDecal {
         material: MaterialHandle::from_raw(0),
         ..decal()
@@ -510,7 +510,7 @@ fn decal_edits_preserve_resident_terrain_pages() {
     assert!(gpu.terrain_residency_ready(&request).unwrap());
     assert_eq!(
         table,
-        gpu.terrain.as_ref().unwrap().pages().unwrap().read().tables[0].clone()
+        *gpu.terrain.as_ref().unwrap().pages().unwrap().read().tables[0]
     );
 }
 

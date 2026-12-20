@@ -33,7 +33,7 @@ impl PreparedMeshReplacement {
         require_plain_effects(scene, "mesh", index)?;
         Ok(Self {
             index,
-            mesh: prepared::prepare_mesh(index, mesh)?,
+            mesh: prepared::prepare_mesh(index, mesh, scene.geometry().declared_formats())?,
             selection: MeshSelection::new(mesh),
             skeletons: crate::instances::skin::mesh_skeletons(mesh),
             needs: skin_needs(mesh),

@@ -52,6 +52,9 @@ impl SceneGpu {
             .collect();
         for (pipeline, mesh, material) in keys {
             for (level, slots) in self.mesh_selection[mesh].material_slots.iter().enumerate() {
+                if self.meshes[mesh].lods[level].declared.is_some() {
+                    continue;
+                }
                 let geometry = self.meshes[mesh].lods[level].layout;
                 let pairs: Vec<_> = slots.as_ref().map_or_else(
                     || vec![(pipeline, material)],

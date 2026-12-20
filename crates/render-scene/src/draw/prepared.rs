@@ -26,11 +26,20 @@ pub(super) struct PreparedMesh {
 #[derive(Debug)]
 pub(super) struct PreparedLod {
     /// The vertex format of `vertices`, and of `transition`, which repacks the preceding level.
+    /// A declared level keeps the default layout, which nothing draws it with.
     pub layout: crate::object::layout::GeometryLayout,
+    /// The game-declared format `vertices` are packed in, when the game packed them.
+    pub declared: Option<DeclaredLevel>,
     pub vertices: Vec<u8>,
     pub indices: Vec<u8>,
     pub transition: Option<Vec<u8>>,
     pub index_count: u32,
+}
+/// A level's game-declared vertex format: its index in the scene's table and its stride.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) struct DeclaredLevel {
+    pub id: u16,
+    pub stride: u32,
 }
 #[derive(Debug)]
 pub(super) struct PreparedTerrain {
@@ -255,7 +264,7 @@ fn prepare_meshes(scene: &RenderScene) -> Result<Vec<PreparedMesh>, DrawError> {
         .meshes()
         .iter()
         .enumerate()
-        .map(|(mesh, source)| prepare_mesh(mesh, source))
+        .map(|(mesh, source)| prepare_mesh(mesh, source, scene.geometry().declared_formats()))
         .collect()
 }
 
@@ -263,12 +272,16 @@ fn prepare_meshes(scene: &RenderScene) -> Result<Vec<PreparedMesh>, DrawError> {
 pub(super) fn prepare_mesh(
     mesh: usize,
     source: &worldrunner_render_plan::SceneMesh,
+    formats: &[worldrunner_render_plan::DeclaredVertexFormat],
 ) -> Result<PreparedMesh, DrawError> {
     let lods = source
         .lods()
         .iter()
         .enumerate()
-        .map(|(level, lod)| prepare_lod(mesh, source, level, lod))
+        .map(|(level, lod)| match lod.declared_vertices() {
+            Some(vertices) => prepare_declared(mesh, level, lod, vertices, formats),
+            None => prepare_lod(mesh, source, level, lod),
+        })
         .collect::<Result<Vec<_>, DrawError>>()?;
     Ok(PreparedMesh { lods })
 }
@@ -307,9 +320,36 @@ fn prepare_lod(
     };
     Ok(PreparedLod {
         layout,
+        declared: None,
         vertices,
         indices: pack_indices(lod),
         transition,
+        index_count: u32::try_from(lod.indices().len()).expect("validated index count"),
+    })
+}
+
+/// Takes a level the game packed in a declared format as it is: the engine uploads its bytes
+/// once and never repacks them.
+fn prepare_declared(
+    mesh: usize,
+    level: usize,
+    lod: &worldrunner_render_plan::SceneMeshLod,
+    vertices: &worldrunner_render_plan::DeclaredVertices,
+    formats: &[worldrunner_render_plan::DeclaredVertexFormat],
+) -> Result<PreparedLod, DrawError> {
+    let id = vertices.format.raw();
+    let format = formats
+        .get(usize::from(id))
+        .ok_or(DrawError::UnknownDeclaredFormat { mesh, level, id })?;
+    Ok(PreparedLod {
+        layout: GeometryLayout::Static,
+        declared: Some(DeclaredLevel {
+            id,
+            stride: format.stride,
+        }),
+        vertices: vertices.bytes.to_vec(),
+        indices: pack_indices(lod),
+        transition: None,
         index_count: u32::try_from(lod.indices().len()).expect("validated index count"),
     })
 }

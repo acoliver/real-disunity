@@ -161,6 +161,11 @@ impl SceneGpu {
     ) {
         let (_, mesh, _) = range.key;
         let lod = &self.meshes[mesh].lods[range.lod];
+        // A level in a game-declared format draws only with the game's program, which the
+        // deferred route binds; no engine program reads its vertices.
+        if lod.declared.is_some() {
+            return;
+        }
         sink.vertices(lod.vertices.buffer());
         self.record_lod_slots::<FILTER_ALPHA>(
             sink,

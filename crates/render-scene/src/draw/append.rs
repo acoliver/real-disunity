@@ -78,7 +78,7 @@ impl PreparedAppend {
         let mut meshes = Vec::with_capacity(append.meshes.len());
         let mut selection = Vec::with_capacity(append.meshes.len());
         for (offset, mesh) in append.meshes.iter().enumerate() {
-            meshes.push(prepared::prepare_mesh(base.meshes + offset, mesh)?);
+            meshes.push(prepared::prepare_mesh(base.meshes + offset, mesh, &[])?);
             selection.push(MeshSelection::new(mesh));
         }
         Ok(Self {

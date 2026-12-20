@@ -34,7 +34,7 @@ use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass, Tracked};
 use worldrunner_render_gpu::configuration::AllocationScope;
 
 use super::DrawError;
-use super::prepared::PreparedMesh;
+use super::prepared::{DeclaredLevel, PreparedMesh};
 use crate::object::layout::GeometryLayout;
 
 /// The format of every index in every chunk.
@@ -79,6 +79,9 @@ impl Span {
 pub(super) struct MeshLod {
     /// The vertex format of `vertices`.
     pub layout: GeometryLayout,
+    /// The scene's declared format of `vertices`, for a level the game packed; no engine
+    /// program draws such a level.
+    pub declared: Option<u16>,
     /// The level before this one repacked as the complement of an authored card mask, in the
     /// vertex format of that level.
     pub transition: Option<Span>,
@@ -97,6 +100,8 @@ pub(super) struct GpuMesh {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Pool {
     Vertices(GeometryLayout),
+    /// Vertices a game packed in a declared format, one pool per format.
+    Declared(DeclaredLevel),
     Indices,
 }
 
@@ -111,13 +116,14 @@ impl Pool {
     fn unit(self) -> u64 {
         match self {
             Self::Vertices(layout) => layout.vertex_stride(),
+            Self::Declared(format) => u64::from(format.stride),
             Self::Indices => INDEX_BYTES,
         }
     }
 
     fn usage(self) -> BufferUsages {
         match self {
-            Self::Vertices(_) => BufferUsages::VERTEX,
+            Self::Vertices(_) | Self::Declared(_) => BufferUsages::VERTEX,
             Self::Indices => BufferUsages::INDEX,
         }
     }
@@ -126,6 +132,7 @@ impl Pool {
         match self {
             Self::Vertices(GeometryLayout::Static) => "mesh arena vertices",
             Self::Vertices(GeometryLayout::Skinned) => "mesh arena skinned vertices",
+            Self::Declared(_) => "mesh arena declared vertices",
             Self::Indices => "mesh arena indices",
         }
     }
@@ -199,6 +206,7 @@ impl MeshArena {
                     .iter()
                     .map(|lod| MeshLod {
                         layout: lod.layout,
+                        declared: lod.declared.map(|format| format.id),
                         transition: lod.transition.as_ref().map(|_| next()),
                         vertices: next(),
                         indices: next(),
@@ -217,7 +225,7 @@ impl MeshArena {
         requests: &[Request<'_>],
     ) -> Result<Vec<Span>, DrawError> {
         let mut spans: Vec<Option<Span>> = vec![None; requests.len()];
-        for pool in Pool::ALL {
+        for pool in pools(requests) {
             let members: Vec<usize> = (0..requests.len())
                 .filter(|&index| requests[index].pool == pool)
                 .collect();
@@ -260,6 +268,17 @@ impl MeshArena {
     }
 }
 
+/// The engine pools, then each declared format's pool in the order its first level arrives.
+fn pools(requests: &[Request<'_>]) -> Vec<Pool> {
+    let mut pools = Pool::ALL.to_vec();
+    for request in requests {
+        if matches!(request.pool, Pool::Declared(_)) && !pools.contains(&request.pool) {
+            pools.push(request.pool);
+        }
+    }
+    pools
+}
+
 /// The bytes of every level in the order the levels' buffers were made: for each level its
 /// complement, then its vertices, then its indices.
 fn requests(meshes: &[PreparedMesh]) -> Vec<Request<'_>> {
@@ -275,7 +294,9 @@ fn requests(meshes: &[PreparedMesh]) -> Vec<Request<'_>> {
                 });
             }
             requests.push(Request {
-                pool: Pool::Vertices(lod.layout),
+                pool: lod
+                    .declared
+                    .map_or(Pool::Vertices(lod.layout), Pool::Declared),
                 bytes: &lod.vertices,
             });
             requests.push(Request {

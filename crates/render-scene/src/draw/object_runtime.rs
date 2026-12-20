@@ -641,6 +641,9 @@ impl SceneGpu {
                 continue;
             }
             for (level, slots) in self.mesh_selection[mesh].material_slots.iter().enumerate() {
+                if self.meshes[mesh].lods[level].declared.is_some() {
+                    continue;
+                }
                 let geometry = self.meshes[mesh].lods[level].layout;
                 match slots {
                     Some(slots) => pairs.extend(slots.iter().map(|slot| {

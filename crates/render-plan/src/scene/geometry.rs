@@ -139,7 +139,9 @@ impl SceneMeshLod {
         self.declared.as_ref()
     }
 
-    pub(crate) const fn bounds_millimeters(&self) -> ([i64; 3], [i64; 3]) {
+    /// The level's local bounds, as the minimum and maximum corner in millimeters.
+    #[must_use]
+    pub const fn bounds_millimeters(&self) -> ([i64; 3], [i64; 3]) {
         self.bounds_millimeters
     }
 

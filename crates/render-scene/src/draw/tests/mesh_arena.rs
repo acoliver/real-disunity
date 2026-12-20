@@ -101,7 +101,7 @@ fn index_count(prepared: &super::super::PreparedScene, mesh: usize, level: usize
 
 /// The bytes the upload of `mesh` packs: vertices, indices and complements.
 fn packed_bytes(mesh: &SceneMesh) -> u64 {
-    let prepared = super::super::prepared::prepare_mesh(0, mesh).unwrap();
+    let prepared = super::super::prepared::prepare_mesh(0, mesh, &[]).unwrap();
     prepared
         .lods
         .iter()

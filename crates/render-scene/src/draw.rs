@@ -239,6 +239,12 @@ pub enum DrawError {
         #[source]
         source: TextureError,
     },
+    /// A mesh level names a declared vertex format the scene's table does not have. Appended
+    /// meshes carry no table, so their levels must be in the engine formats.
+    #[error(
+        "mesh {mesh} level {level} names declared vertex format {id}, which the scene does not declare"
+    )]
+    UnknownDeclaredFormat { mesh: usize, level: usize, id: u16 },
     /// One mesh level could not be packed into vertex bytes.
     #[error("mesh {mesh} level {level} could not be packed: {source}")]
     Geometry {

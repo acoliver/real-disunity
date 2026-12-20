@@ -88,7 +88,12 @@ impl SceneGpu {
             .instances
             .contour_members
             .values()
-            .map(|&id| (id, context.contour_group(id, self.objects.authority().census())))
+            .map(|&id| {
+                (
+                    id,
+                    context.contour_group(id, self.objects.authority().census()),
+                )
+            })
             .collect();
         Ok(ContourDraw { context, groups })
     }

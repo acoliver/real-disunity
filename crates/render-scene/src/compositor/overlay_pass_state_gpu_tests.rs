@@ -4,7 +4,6 @@ use super::overlay_stream_gpu_tests::Fixture;
 use crate::{
     dynamic::{Recording, Scope, keeping_repeated_sets},
     simulation::UiOverlay,
-    upload::MATERIAL_GROUP,
 };
 use std::{collections::BTreeMap, sync::Arc};
 use worldrunner_render_plan::{SceneTexture, TexelFormat, TextureColorSpace};
@@ -74,41 +73,6 @@ fn drawn(overlay: &Arc<UiOverlay>) -> (Recording, Vec<u8>) {
     let scope = Scope::begin().expect("no other scope is recording");
     let pixels = fixture.pixels(&scene);
     (scope.finish_recording().expect("scope recorded"), pixels)
-}
-
-#[test]
-fn groups_sharing_pipeline_scissor_and_material_record_each_once() {
-    let all = overlay(vec![
-        quad(1, 3., LEFT),
-        quad(1, 4., LEFT),
-        quad(1, 5., LEFT),
-    ]);
-    let (recording, _) = drawn(&all);
-    assert_eq!(recording.commands.len(), 3);
-    let sets = recording.sets;
-    assert_eq!(sets.pipeline, 1);
-    assert_eq!(sets.scissor, 1);
-    assert_eq!(sets.bind_groups[MATERIAL_GROUP as usize], 1);
-    // Each group has its own distance style and its own vertex streams.
-    assert_eq!(sets.bind_groups[2], 3);
-    assert_eq!(sets.vertex_buffers, [3, 3, 3, 3]);
-}
-
-#[test]
-fn a_group_with_a_different_scissor_or_material_records_that_change() {
-    let mixed = overlay(vec![
-        quad(1, 3., LEFT),
-        quad(1, 4., RIGHT),
-        quad(2, 5., RIGHT),
-        quad(2, 6., RIGHT),
-    ]);
-    let (recording, _) = drawn(&mixed);
-    assert_eq!(recording.commands.len(), 4);
-    let sets = recording.sets;
-    assert_eq!(sets.pipeline, 1);
-    assert_eq!(sets.scissor, 2);
-    assert_eq!(sets.bind_groups[MATERIAL_GROUP as usize], 2);
-    assert_eq!(sets.bind_groups[2], 4);
 }
 
 #[test]

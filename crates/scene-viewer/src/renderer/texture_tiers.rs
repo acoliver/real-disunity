@@ -1,5 +1,6 @@
 use worldrunner_render_gpu::census::CensusSnapshot;
 use worldrunner_render_scene::draw::PreparedScene;
+use worldrunner_render_scene::shadows::DirectionalShadowSettings;
 use worldrunner_render_scene::texture::{TextureTierPolicy, TierChoice};
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -11,10 +12,14 @@ pub(super) struct TextureTiers {
 }
 
 impl TextureTiers {
+    /// Chooses the tier before the incoming scene allocates anything, so the choice counts
+    /// what the scene will hold besides its reducible textures as well as what is resident.
     pub fn apply(
         &self,
         context: &super::GpuContext,
         prepared: &mut PreparedScene,
+        shadows: Option<DirectionalShadowSettings>,
+        game: u64,
     ) -> Option<TierChoice> {
         self.policy?;
         #[cfg(test)]
@@ -24,7 +29,8 @@ impl TextureTiers {
         #[cfg(not(test))]
         let memory = context.adapter_identity().gpu_usable_memory();
         let resident = context.submission().census().snapshot();
-        self.prepare(prepared, memory, resident)
+        let planned = planned_bytes(prepared, &context.device().limits(), shadows, game);
+        self.prepare(prepared, memory, resident, planned)
     }
 
     fn prepare(
@@ -32,17 +38,36 @@ impl TextureTiers {
         prepared: &mut PreparedScene,
         memory: Option<u64>,
         resident: CensusSnapshot,
+        planned: u64,
     ) -> Option<TierChoice> {
         let policy = self.policy?;
         let reducible = prepared.scene().resources().reducible_textures().to_vec();
         let fixed = prepared.texture_bytes_where(|handle| !reducible.contains(&handle));
-        let other = resident.total() + u128::from(fixed);
+        let other = resident.total() + u128::from(fixed) + u128::from(planned);
         Some(
             prepared.apply_texture_tier(Some(policy), memory, other, |handle| {
                 reducible.contains(&handle)
             }),
         )
     }
+}
+
+/// Bytes the incoming scene allocates besides its textures: its meshes, environment, terrain
+/// sources and page pool, the shadow depth map, and `game`, what the game passes may hold. A
+/// scene whose allocations exceed the device limits counts as filling the device.
+fn planned_bytes(
+    prepared: &PreparedScene,
+    limits: &wgpu::Limits,
+    shadows: Option<DirectionalShadowSettings>,
+    game: u64,
+) -> u64 {
+    let scene = prepared
+        .resident_bytes_besides_textures(limits)
+        .unwrap_or(u64::MAX);
+    let depth = shadows.map_or(0, |settings| {
+        settings.depth_map_bytes(prepared.scene().effects())
+    });
+    scene.saturating_add(depth).saturating_add(game)
 }
 
 #[cfg(test)]

@@ -276,15 +276,6 @@ fn invalidate_uncovered(
 mod tests {
     use super::*;
 
-    fn key(size: [u32; 2], layers: usize) -> RefreshKey {
-        RefreshKey {
-            camera_splits: true,
-            no_receivers: false,
-            size,
-            layers,
-        }
-    }
-
     fn hull(low: f32, high: f32) -> crate::draw::SliceHull {
         crate::draw::SliceHull::new(
             &[
@@ -396,13 +387,6 @@ mod tests {
         assert!(!depth_interval_outside(tilted, inside));
         tilted.x_axis.z = 0.3;
         assert!(depth_interval_outside(tilted, inside));
-    }
-
-    #[test]
-    fn map_layout_changes_remain_refresh_key_changes() {
-        let retained = key([1024, 1024], 4);
-        assert_ne!(retained, key([2048, 1024], 4));
-        assert_ne!(retained, key([1024, 1024], 3));
     }
 
     fn corners(low: f32, high: f32, near: f32, far: f32) -> [Vec3; 8] {

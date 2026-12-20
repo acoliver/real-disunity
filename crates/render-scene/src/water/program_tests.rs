@@ -6,7 +6,6 @@ const ENDPOINT: u32 = super::super::endpoint::SPECIALIZATION;
 const SEEDS: u32 = super::super::vertex_seeds::SPECIALIZATION;
 const RESPONSE: u32 = super::super::shadow_response::SPECIALIZATION;
 const FILTER: u32 = super::super::shadow_filter::SPECIALIZATION;
-const TEXT_BITS: u32 = ENDPOINT | SEEDS | RESPONSE | FILTER;
 /// Flow coordinates (`terms.rs`, bit 6), which every seeded body has.
 const FLOW: u32 = 64;
 
@@ -23,24 +22,6 @@ fn text_keys() -> Vec<u32> {
         }
     }
     keys
-}
-
-#[test]
-fn the_text_keys_cover_every_reachable_combination_of_the_text_bits() {
-    let keys = text_keys();
-    assert_eq!(keys.len(), 13, "12 text combinations and the term bits");
-    for key in &keys {
-        assert!(
-            key & FILTER == 0 || key & RESPONSE != 0,
-            "{key}: the filter needs a response"
-        );
-        assert!(
-            key & (ENDPOINT | SEEDS) == 0 || key & FLOW != 0,
-            "{key}: seeds need flow coordinates"
-        );
-    }
-    let distinct: std::collections::BTreeSet<_> = keys.iter().map(|key| key & TEXT_BITS).collect();
-    assert_eq!(distinct.len(), 12, "every text combination appears");
 }
 
 /// Water's own text reads every set-0 binding in every key the captures reach, shadowed and

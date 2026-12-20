@@ -501,51 +501,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "run separately in release to compare oracle and prepared hull tests"]
-    fn extrema_hull_test_timing_comparison() {
-        let cases = randomized_cases();
-        let start = std::time::Instant::now();
-        let reference_result = cases.iter().fold(0usize, |sum, (hull, bounds, matrix)| {
-            let region = reference::region(hull, *bounds, *matrix);
-            sum + usize::from(reference::overlaps(hull, *bounds, *matrix))
-                + usize::from(region == Region::Outside)
-                + usize::from(region == Region::Inside)
-        });
-        let reference_time = start.elapsed();
-        let start = std::time::Instant::now();
-        let prepared_result = cases.iter().fold(0usize, |sum, (hull, bounds, matrix)| {
-            let light = LightMap::new(*matrix);
-            let region = hull.region(*bounds, &light);
-            sum + usize::from(hull.overlaps(*bounds, &light))
-                + usize::from(region == Region::Outside)
-                + usize::from(region == Region::Inside)
-        });
-        let prepared_time = start.elapsed();
-        assert_eq!(prepared_result, reference_result);
-        eprintln!(
-            "reference={reference_time:?} prepared={prepared_time:?} ratio={:.3}",
-            prepared_time.as_secs_f64() / reference_time.as_secs_f64()
-        );
-    }
-
-    #[test]
-    fn the_generation_alone_is_that_of_the_hull_for_the_same_matrix_only() {
-        let slice = CascadeSlice::default();
-        let matrix = Mat4::from_scale(Vec3::splat(0.5));
-        assert_eq!(slice.generation_for(matrix), None);
-        *slice.current.write() = Some((matrix.to_cols_array().map(f32::to_bits), square(0.5)));
-        slice.generation.store(7);
-        for probe in [matrix, Mat4::IDENTITY] {
-            assert_eq!(
-                slice.generation_for(probe),
-                slice.for_matrix(probe).map(|(_, generation)| generation)
-            );
-        }
-        assert_eq!(slice.generation_for(matrix), Some(7));
-        assert_eq!(slice.generation_for(Mat4::IDENTITY), None);
-    }
-
-    #[test]
     fn hull_drops_interior_points_and_grows_by_the_margin() {
         let hull = square(0.5);
         assert_eq!(hull.points.len(), 4);

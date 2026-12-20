@@ -22,8 +22,9 @@
 //!   A camera a script sets up after the frame's renderers were made does not count.
 //! * Mesh, procedural and batch draws use the frame light: `z` is 1 when the frame has a main light.
 
+use rustc_hash::FxHashMap;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::sync::Arc;
 
 use worldrunner_render_program::layers::PropertyLayer;
 use worldrunner_render_program::properties::PropertyValue;
@@ -112,20 +113,31 @@ pub(super) fn lit_draw_layer(local_to_world: &[f32; 16], lit: Option<bool>) -> P
     per_draw
 }
 
-/// The values a list item carries above its renderer's own, for the renderer on `layer` under
-/// the main light `main`.
-pub(super) fn item_values(
-    main: &MainLight,
-    layer: u32,
-    rendering_mask: Option<u32>,
-) -> PropertyLayer {
-    let mut values = PropertyLayer::default();
-    let lit = rendering_mask.map_or_else(
+/// Whether the main light `main` affects a list item for the renderer on `layer`, which is all
+/// that the values the item carries above its renderer's own depend on.
+pub(super) fn item_lit(main: &MainLight, layer: u32, rendering_mask: Option<u32>) -> Option<bool> {
+    rendering_mask.map_or_else(
         || main.affects(layer),
         |mask| main.affects_rendering_layer(layer, mask),
-    );
-    add_light_data(&mut values, lit);
-    values
+    )
+}
+
+/// The values a list item carries above its renderer's own when the main light affects it as
+/// `lit` says. Only three layers exist, so a storage keeps them and items share them.
+pub(super) fn item_layer(
+    held: &mut [Option<Arc<PropertyLayer>>; 3],
+    lit: Option<bool>,
+) -> Arc<PropertyLayer> {
+    let slot = match lit {
+        None => 0,
+        Some(false) => 1,
+        Some(true) => 2,
+    };
+    Arc::clone(held[slot].get_or_insert_with(|| {
+        let mut values = PropertyLayer::default();
+        add_light_data(&mut values, lit);
+        Arc::new(values)
+    }))
 }
 
 /// What one mapping pass has worked out about the main light, so thousands of renderers do not
@@ -135,12 +147,11 @@ pub(super) fn item_values(
 #[derive(Debug, Default)]
 pub(super) struct LightMemo {
     /// The main light each camera culling mask picks.
-    picks: RefCell<HashMap<u32, MainLight>>,
+    picks: RefCell<FxHashMap<u32, MainLight>>,
     /// What the cameras agree on for a (layer, rendering layer mask).
-    agreements: RefCell<HashMap<(u32, u32), Option<bool>>>,
+    agreements: RefCell<FxHashMap<(u32, u32), Option<bool>>>,
     /// Set by tests to compare against the plain computation.
     bypassed: bool,
-    #[cfg(test)]
     counts: std::cell::Cell<[usize; 3]>,
 }
 
@@ -166,7 +177,6 @@ impl LightMemo {
         {
             return *known;
         }
-        #[cfg(test)]
         self.count(0);
         let picked = MainLight::picked_by(lights, mask);
         if self.memoizes() {
@@ -183,7 +193,6 @@ impl LightMemo {
         {
             return *known;
         }
-        #[cfg(test)]
         self.count(1);
         let agreed = compute();
         if self.memoizes() {
@@ -196,7 +205,6 @@ impl LightMemo {
         !self.bypassed
     }
 
-    #[cfg(test)]
     fn count(&self, which: usize) {
         let mut counts = self.counts.get();
         counts[which] += 1;
@@ -205,7 +213,6 @@ impl LightMemo {
 
     /// How many main-light picks, agreement computations and renderer per-draw layers the pass
     /// made.
-    #[cfg(test)]
     pub(super) fn counts(&self) -> [usize; 3] {
         self.counts.get()
     }
@@ -226,26 +233,34 @@ impl Mapper<'_> {
     }
 
     /// Counts a renderer's per-draw layer built, for the tests that check one is not built again.
-    #[cfg(test)]
     pub(super) fn count_renderer_draw(&self) {
         self.light_memo.count(2);
     }
 
     /// The per-draw values of a draw with no layer at `local_to_world`.
     pub(super) fn layerless_draw(&self, local_to_world: &[f32; 16]) -> PropertyLayer {
-        self.with_layerless_light(draw_layer(local_to_world))
+        Self::layerless_draw_lit(local_to_world, self.layerless_light())
     }
 
-    /// The per-draw values of a batch draw use the frame light. The shader reads each instance's
-    /// matrices from the batch's buffer.
-    pub(super) fn layerless_batch_draw(&self) -> PropertyLayer {
-        self.with_layerless_light(instanced_draw_layer())
+    /// Whether the frame has a main light for a draw with no layer, the only input of the light
+    /// factor of its per-draw values.
+    pub(super) fn layerless_light(&self) -> bool {
+        self.light_memo
+            .main_light(&self.snapshot.lights, u32::MAX)
+            .exists
     }
 
-    /// `per_draw` with the light factor of a draw with no layer.
-    fn with_layerless_light(&self, mut per_draw: PropertyLayer) -> PropertyLayer {
-        let any = self.light_memo.main_light(&self.snapshot.lights, u32::MAX);
-        add_light_data(&mut per_draw, any.exists.then_some(true));
+    /// The per-draw values of a draw with no layer at `local_to_world` under light answer `lit`.
+    pub(super) fn layerless_draw_lit(local_to_world: &[f32; 16], lit: bool) -> PropertyLayer {
+        let mut per_draw = draw_layer(local_to_world);
+        add_light_data(&mut per_draw, lit.then_some(true));
+        per_draw
+    }
+
+    /// The per-draw values of a batch draw under light answer `lit`.
+    pub(super) fn layerless_batch_lit(lit: bool) -> PropertyLayer {
+        let mut per_draw = instanced_draw_layer();
+        add_light_data(&mut per_draw, lit.then_some(true));
         per_draw
     }
 

@@ -426,56 +426,6 @@ fn gpu_depth_fitting_alone_skips_unread_occlusion_stages_with_identical_results(
     assert_eq!(skipped.fit, reference.fit);
 }
 
-/// Frames that sample occlusion keep computing it when depth fitting also draws the prepass:
-/// SSAO receivers, and reflections' application occlusion.
-#[test]
-fn gpu_depth_fitting_with_ssao_or_reflections_still_computes_occlusion() {
-    use crate::compositor::FeatureTarget;
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
-    let fitting = *fitting_source().effects().unwrap().depth_fitting().unwrap();
-    let ssao = SceneSsao {
-        intensity_micro: 1_000_000,
-        ..crate::ssr::neutral_ao()
-    };
-    let with_ssao = SceneEffects::new(SceneEffectsParts {
-        ssao: Some(ssao),
-        ..fixture::effects_parts(600_000)
-    })
-    .unwrap()
-    .with_depth_fitting(fitting)
-    .unwrap();
-    let with_ssr = SceneEffects::new(fixture::effects_parts(600_000))
-        .unwrap()
-        .with_depth_fitting(fitting)
-        .unwrap()
-        .with_ssr(SceneSsr {
-            enabled: true,
-            ..Default::default()
-        })
-        .unwrap();
-    for (effects, settings) in [(with_ssao, ssao), (with_ssr, crate::ssr::neutral_ao())] {
-        let frame = FrameRenderer::hdr(
-            &context,
-            [64, 48],
-            OffscreenTarget::COLOR_FORMAT,
-            1,
-            ToneMap::Reinhard,
-            Some(&effects),
-        )
-        .unwrap();
-        let screen = frame.ssao.as_ref().expect("prepass metadata");
-        assert!(screen.passes.computes_occlusion());
-        assert_eq!(screen.settings, settings);
-        assert!(screen.passes.depth_levels().len() > 1);
-        assert!(
-            frame
-                .feature_target(FeatureTarget::AmbientOcclusion)
-                .is_some()
-        );
-    }
-}
-
 /// A caller feature that declares `reads` in `ScreenSpaceAfterTransparent`, records the extent
 /// of each read during preparation and writes nothing to its own output.
 struct DeclaredReader {

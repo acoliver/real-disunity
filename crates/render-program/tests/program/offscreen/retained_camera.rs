@@ -135,8 +135,7 @@ fn a_moved_renderer_selects_no_camera_draw_again_and_packs_its_place() {
         .values_mut()
         .find(|renderer| renderer.materials.first() == Some(&MaterialId(1)))
         .unwrap();
-    moved
-        .per_draw
+    std::sync::Arc::make_mut(&mut moved.per_draw)
         .values
         .set("_Place", PropertyValue::Vector([0.25, 1.0, 0.0, 0.0]));
     all_reused(work(&mut rig, &frame));

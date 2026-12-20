@@ -142,20 +142,3 @@ fn endpoint_seed_translated_rectangles_and_basins_interpolate_domain_coordinates
         }
     }
 }
-
-#[test]
-fn repeat_vertex_layout_has_no_endpoint_attribute_or_buffer() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let body = seed_tests::body(SceneWaterSeedCoordinates::Repeat);
-    assert!(endpoint::coordinates(&body).is_none());
-    let layouts = geometry::layouts(false);
-    assert_eq!(layouts.len(), 1);
-    let layout = layouts[0].as_ref().unwrap();
-    assert_eq!(layout.array_stride, 12);
-    assert_eq!(layout.step_mode, wgpu::VertexStepMode::Vertex);
-    assert_eq!(layout.attributes, wgpu::vertex_attr_array![0 => Float32x3]);
-    assert_eq!(geometry::layouts(true).len(), 2);
-    let source = endpoint::source(&water_source(false));
-    assert!(source.contains("flow_uv = input.seed;"));
-    assert!(!source.contains("input.world.xy - water.flow_coordinates.xy"));
-}

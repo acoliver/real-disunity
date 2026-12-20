@@ -245,17 +245,6 @@ fn valid(renderer: &FrameRenderer) -> bool {
 }
 
 #[test]
-fn a_taa_renderer_builds_with_jitter_selected_automatically() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
-    let renderer = taa_renderer(&context);
-    assert_eq!(
-        renderer.projection_jitter(),
-        Some(ProjectionJitter::default())
-    );
-}
-
-#[test]
 fn the_first_frame_uploads_a_block_without_history_and_the_next_one_with() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();

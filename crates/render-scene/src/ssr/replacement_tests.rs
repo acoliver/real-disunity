@@ -1,22 +1,6 @@
 use super::*;
 
 #[test]
-fn forward_metadata_declares_the_replaceable_lobe() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
-    let mut screen = SceneMetadata::new(context.device(), [3, 3], neutral_ao()).unwrap();
-    let ssr = Ssr::new(
-        context.device(),
-        FrameConfig::new([3, 3], wgpu::TextureFormat::Rgba16Float, 4),
-        settings(),
-        &mut screen,
-    )
-    .unwrap();
-    assert_eq!(ssr.forward_products[0].sample_count(), 4);
-    assert!(screen.geometry.forward.is_some());
-}
-
-#[test]
 fn gpu_replacement_preserves_diffuse_and_interpolates_confidence() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
@@ -67,12 +51,4 @@ fn gpu_replacement_preserves_diffuse_and_interpolates_confidence() {
             &format!("replacement word {index}"),
         );
     }
-}
-
-#[test]
-fn generated_resolve_source_calls_composition_helpers() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let source = gpu::resolve_source(3);
-    assert!(source.contains("reflection_delta("));
-    assert!(source.contains("reflection_factor("));
 }

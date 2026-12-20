@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use worldrunner_render_gpu::configuration::{AllocationBudget, AllocationSet, Configuration};
@@ -160,7 +159,7 @@ fn replay_key(row: &str) -> Vec<&str> {
         .split_whitespace()
         .filter(|s| s.starts_with("replay_"))
         .collect();
-    assert_eq!(fields.len(), 13);
+    assert_eq!(fields.len(), 20);
     fields
 }
 
@@ -619,9 +618,9 @@ fn producer_lists() -> Adapted {
                 renderer: *renderer,
                 slot: 0,
                 material: None,
-                pass: PassSelector::Index(0),
+                pass: PassSelector::Index(0).into(),
                 instances: Instances::Count(1),
-                per_draw: PropertyLayer::default(),
+                per_draw: PropertyLayer::default().into(),
             })
             .collect();
         Record::Draws(Arc::new(list))
@@ -650,9 +649,9 @@ fn producer_lists() -> Adapted {
                 mesh: MeshId(0),
                 layer: 0,
                 materials: Arc::default(),
-                block: PropertyLayer::default(),
-                slot_blocks: BTreeMap::new(),
-                per_draw: PropertyLayer::default(),
+                block: Arc::default(),
+                slot_blocks: Arc::default(),
+                per_draw: std::sync::Arc::new(PropertyLayer::default()),
             },
         );
     }

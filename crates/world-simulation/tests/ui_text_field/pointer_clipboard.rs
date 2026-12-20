@@ -111,7 +111,7 @@ fn clipboard_copy_cut_paste_and_atomic_rejections() {
     assert_eq!(r.text_fields[&object].value(), "AB AB");
     for (value, reason) in [
         ("A", TextReject::MaxLength),
-        ("é", TextReject::Font(UiError::UnsupportedShaping('é'))),
+        ("é", TextReject::Font(UiError::MissingGlyph('é'))),
         ("Z", TextReject::Font(UiError::MissingGlyph('Z'))),
         ("A\nB", TextReject::Font(UiError::UnsupportedShaping('\n'))),
     ] {

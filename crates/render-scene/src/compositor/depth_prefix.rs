@@ -207,7 +207,7 @@ impl FrameRenderer {
                 "stock depth prefix needs screen-space metadata",
             ));
         }
-        self.prepare_scene_inputs(device, gpu);
+        self.prepare_scene_inputs(device, gpu)?;
         self.adopt_scene_velocity(gpu, pipelines);
         let source = self.ssao.as_ref().expect("metadata checked").clone();
         StockDepthPrefix::new(self, source, gpu.has_relief())

@@ -61,7 +61,7 @@ mod idle_flush;
 pub(crate) mod impostor;
 mod impostor_flat_mask;
 mod impostor_mip_bias;
-mod layered_terrain;
+pub(crate) mod layered_terrain;
 mod local_lights;
 mod lod;
 mod lod_material;

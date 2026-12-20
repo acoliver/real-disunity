@@ -1,4 +1,5 @@
 //! Retained scene uploads, pipeline-compatible batches, and draw submission.
+use crossbeam_utils::atomic::AtomicCell;
 use std::array;
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 
@@ -312,7 +313,13 @@ struct GpuTerrain {
     bounds: visibility::Bounds,
     page_bounds: [f32; 4],
     page_elevation: [f32; 2],
-    pages: Option<parking_lot::RwLock<crate::terrain::pages::scene::ScenePages>>,
+    /// The stock page pool, present while the camera passes draw the terrain.
+    pages: parking_lot::RwLock<
+        Option<std::sync::Arc<parking_lot::RwLock<crate::terrain::pages::scene::ScenePages>>>,
+    >,
+    /// What the stock page pool is made from, kept so that it is made again when the terrain
+    /// stops being replaced.
+    page_setup: Option<crate::terrain::pages::scene::PageSetup>,
     layered: Option<std::sync::Arc<crate::terrain::pages::layered_gpu::LayeredGpuSource>>,
     /// What the program runtime draws are lent, held by every draw made from it.
     resources: std::sync::Arc<crate::terrain::prepared::Resources>,
@@ -488,13 +495,7 @@ impl SceneGpu {
             palette,
         );
         objects.warm(pipelines.object_context());
-        let terrain = resources::upload_terrain(
-            device,
-            authority,
-            &prepared.scene,
-            &sampler,
-            (prepared.terrain.as_ref(), previous),
-        )?;
+        let terrain = resources::upload_terrain(device, authority, &prepared, &sampler, previous)?;
         let (decals, frame_slots) =
             decals::Decals::allocate(device, authority, &prepared, pipelines.frame_layout())?;
         let gpu = Self {
@@ -536,7 +537,7 @@ impl SceneGpu {
             tasks: std::sync::Arc::clone(authority.tasks()),
             gather: compaction::Shared::default(),
             terrain,
-            terrain_surface_replaced: crossbeam_utils::atomic::AtomicCell::new(false),
+            terrain_surface_replaced: AtomicCell::new(prepared.terrain_surface_replaced),
             overlay: previous.and_then(|gpu| gpu.overlay.clone()),
             overlay_lineage: overlay::lineage(device, authority, previous),
             dynamic: crate::dynamic::DynamicGpu::default(),

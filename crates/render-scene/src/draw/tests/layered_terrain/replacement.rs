@@ -70,29 +70,39 @@ fn a_replaced_terrain_surface_allocates_no_stock_page_pool_at_upload() {
 }
 
 #[test]
-fn an_unreplaced_terrain_surface_allocates_the_stock_page_pool_at_upload() {
+fn the_stock_pool_is_created_only_after_the_game_declares_its_surface() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
-    let (gpu, bytes) = upload_counting(&context, &paged(TerrainSplatFilter::Bilinear), false);
-    assert!(bytes > 0, "the stock page pool is counted");
+    let (gpu, bytes) = upload_counting(&context, &paged(TerrainSplatFilter::Bilinear), true);
+    assert_eq!(bytes, 0, "upload has no stock surface decision");
+    assert!(!gpu.has_terrain_pages());
+
+    gpu.set_terrain_surface_replaced(context.device(), false)
+        .unwrap();
+    assert!(terrain_pages(&context) > 0, "the stock pool is counted");
     assert!(gpu.has_terrain_pages());
 }
 
 #[test]
-fn a_layered_source_counts_its_gpu_bytes_and_a_replaced_one_counts_none() {
+fn layered_source_gpu_bytes_follow_the_stock_surface_declaration() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let scene = layered_scene(TerrainSplatFilter::Bilinear);
-    let (stock, stock_bytes) = upload_counting(&context, &scene, false);
+    let (stock, stock_bytes) = upload_counting(&context, &scene, true);
+    assert_eq!(stock_bytes, 0, "the source is kept on the CPU at upload");
+    stock
+        .set_terrain_surface_replaced(context.device(), false)
+        .unwrap();
     assert!(
-        stock_bytes > 0,
-        "the layered source's textures and buffers are counted"
+        terrain_pages(&context) > 0,
+        "stock layered copies are counted"
     );
     drop(stock);
+
     let (_replaced, replaced_bytes) = upload_counting(&context, &scene, true);
     assert_eq!(
         replaced_bytes, 0,
-        "a replaced terrain uploads no layered source"
+        "replacement never uploads layered copies"
     );
 }
 

@@ -99,16 +99,30 @@ pub(super) struct OverlayStage {
     back_buffer: Option<BackBuffer>,
 }
 impl super::FrameRenderer {
-    pub(crate) fn prepare_scene_inputs(&mut self, device: &wgpu::Device, scene: &SceneGpu) {
+    /// Takes the frame's scene inputs: the stock surfaces the game replaces, the water, the
+    /// overlay and the metadata depth. The replaced terrain's GPU resources follow the game's
+    /// declaration here, so a frame that draws without the stock terrain allocates none of them.
+    pub(crate) fn prepare_scene_inputs(
+        &mut self,
+        device: &wgpu::Device,
+        scene: &SceneGpu,
+    ) -> Result<(), worldrunner_render_post::FrameError> {
+        scene
+            .set_terrain_surface_replaced(device, self.game.replaces.terrain_surface)
+            .map_err(
+                |error| worldrunner_render_post::FrameError::FeaturePreparation {
+                    feature: "terrain pages",
+                    reason: error.to_string(),
+                },
+            )?;
         self.prepare_metadata_depth(device, scene);
-        scene.set_terrain_surface_replaced(self.game.replaces.terrain_surface);
         self.bind_water_inputs(&scene.water_inputs, scene.pass_counters.water.clone());
         self.overlay.geometry.clone_from(&scene.overlay);
         self.overlay.counter = Some(scene.pass_counters.ui.clone());
         self.overlay.tested_counter = Some(scene.pass_counters.ui_depth_tested.clone());
         let Some(geometry) = &scene.overlay else {
             self.overlay.back_buffer = None;
-            return;
+            return Ok(());
         };
         let size = self.targets().config().output_extent();
         let format = self.output_format;
@@ -141,6 +155,7 @@ impl super::FrameRenderer {
             pipelines.stream = Some((layout.clone(), stream));
         }
         self.overlay.prepare_back_buffer(device);
+        Ok(())
     }
 
     /// Captures the staged fixture roles and owner-selected pass resources before tracing.

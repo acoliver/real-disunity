@@ -1,5 +1,6 @@
 use super::{LayeredError, LayeredGpuError, LayeredGpuSource};
 use crate::texture::{OwnedPreparedTexture, prepare_texture};
+use worldrunner_render_gpu::census::{ResourceClass, Tracked};
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_plan::SceneTexture;
 use worldrunner_render_post::contracts::{
@@ -12,8 +13,8 @@ pub(crate) const ARRAY_LIMIT: u32 = 7;
 
 #[derive(Debug)]
 pub(crate) struct ResidentSource {
-    pub buffers: Vec<wgpu::Buffer>,
-    pub textures: Vec<wgpu::Texture>,
+    pub buffers: Vec<Tracked<wgpu::Buffer>>,
+    pub textures: Vec<Tracked<wgpu::Texture>>,
     pub views: Vec<wgpu::TextureView>,
     pub samplers: [wgpu::Sampler; 2],
     checked_samplers: [CheckedSampler; 2],
@@ -194,14 +195,18 @@ impl LayeredGpuSource {
         device: &wgpu::Device,
         authority: &SubmissionAuthority,
     ) -> Result<ResidentSource, LayeredGpuError> {
+        let census = authority.census();
         let buffers = [&self.parameters, &self.grid, &self.images]
             .into_iter()
             .map(|bytes| {
-                worldrunner_render_gpu::resource::upload_buffer(
+                census.create_buffer_init(
                     device,
-                    "resident layered metadata",
-                    wgpu::BufferUsages::STORAGE,
-                    bytes,
+                    ResourceClass::TerrainPage,
+                    &wgpu::util::BufferInitDescriptor {
+                        label: Some("resident layered metadata"),
+                        contents: bytes,
+                        usage: wgpu::BufferUsages::STORAGE,
+                    },
                 )
             })
             .collect();
@@ -211,12 +216,13 @@ impl LayeredGpuSource {
                 .iter()
                 .map(OwnedPreparedTexture::as_prepared)
                 .collect();
-            textures.push(crate::upload::upload_palette_array(
+            let texture = crate::upload::upload_palette_array(
                 device,
                 authority,
                 "resident layered textures",
                 &prepared,
-            )?);
+            )?;
+            textures.push(census.track_texture(ResourceClass::TerrainPage, texture));
         }
         let views = (0..ARRAY_LIMIT as usize)
             .map(|index| {

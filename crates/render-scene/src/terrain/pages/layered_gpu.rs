@@ -98,6 +98,15 @@ impl LayeredGpuSource {
         source::encode(terrain, resources)
     }
 
+    /// Drops the GPU copies this source keeps for `device`. Holders of a copy keep it alive, so
+    /// the copy's bytes leave the census once the last holder drops.
+    pub(crate) fn release_resident(&self, device: &wgpu::Device) {
+        self.resident
+            .lock()
+            .expect("source residency lock")
+            .remove(device);
+    }
+
     pub fn input_bytes(&self) -> u64 {
         (self.parameters.len() + self.grid.len() + self.images.len()) as u64
             + textures::payload_bytes(&self.arrays)

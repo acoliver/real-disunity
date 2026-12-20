@@ -121,11 +121,7 @@ impl SceneGpu {
     pub fn select_frame_slot(&mut self, slot: usize) {
         self.decals.slot = slot;
         let (buffer, group) = &self.frame_slots[slot];
-        if let Some(pages) = self
-            .terrain
-            .as_ref()
-            .and_then(|terrain| terrain.pages.as_ref())
-        {
+        if let Some(pages) = self.terrain.as_ref().and_then(super::GpuTerrain::pages) {
             pages.write().frame_slot = slot;
         }
         self.frame_buffer = buffer.clone();

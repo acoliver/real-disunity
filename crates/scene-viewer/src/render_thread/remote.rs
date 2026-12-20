@@ -311,7 +311,9 @@ impl Remote {
                 }
             };
             #[cfg(not(feature = "test-support"))]
-            let value = work(state);
+            let value = CallValue { value: work(state) };
+            // The caller downcasts to exactly this type, in every build.
+            let value: CallValue<T> = value;
             Box::new(value) as Done
         }))?;
         self.thread.drain()?;

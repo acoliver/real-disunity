@@ -150,6 +150,11 @@ impl DrawGeometry {
                     .map(|view| (view, BufferUseKind::Indirect)),
             )
     }
+    /// Whether every stream is still the registry's current backing.
+    pub(super) fn check_fresh(&self, registry: &ResourceRegistry) -> Result<(), ContractError> {
+        self.reads()
+            .try_for_each(|(view, _)| registry.check_buffer(view))
+    }
     pub(super) fn validate(
         &self,
         registry: &ResourceRegistry,
@@ -170,18 +175,45 @@ impl DrawGeometry {
         }
         Ok(())
     }
-    pub(super) fn encode(&self, pass: &mut wgpu::RenderPass<'_>) {
+    pub(super) fn encode_bundle<'a>(&'a self, bundle: &mut wgpu::RenderBundleEncoder<'a>) {
         for (slot, view) in self.vertex_buffers.iter().enumerate() {
-            pass.set_vertex_buffer(
+            bundle.set_vertex_buffer(
                 u32::try_from(slot).expect("checked vertex slot"),
                 view.buffer.slice(view.range.clone()),
             );
         }
         if let Some(index) = &self.index {
-            pass.set_index_buffer(
+            bundle.set_index_buffer(
                 index.view.buffer.slice(index.view.range.clone()),
                 index.format,
             );
+            if let Some(args) = &self.indirect {
+                bundle.draw_indexed_indirect(&args.buffer, args.range.start);
+            } else {
+                bundle.draw_indexed(
+                    self.elements.clone(),
+                    self.base_vertex,
+                    self.instances.clone(),
+                );
+            }
+        } else {
+            bundle.draw(self.elements.clone(), self.instances.clone());
+        }
+    }
+    pub(super) fn encode(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        state: &mut super::pass_state::PassState,
+    ) {
+        for (slot, view) in self.vertex_buffers.iter().enumerate() {
+            state.set_vertex_buffer(
+                pass,
+                u32::try_from(slot).expect("checked vertex slot"),
+                view,
+            );
+        }
+        if let Some(index) = &self.index {
+            state.set_index_buffer(pass, index);
             if let Some(args) = &self.indirect {
                 pass.draw_indexed_indirect(&args.buffer, args.range.start);
             } else {

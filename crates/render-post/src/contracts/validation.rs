@@ -44,6 +44,15 @@ pub(super) type Cell = (AllocationKey, u32, u32, u8);
 pub(super) struct Versions(PlanMap<Cell, (Option<u32>, Option<u32>)>);
 
 impl Versions {
+    /// The readable and last versions of one cell: its imported contents until a write.
+    pub(super) fn cell(&self, cell: Cell, initial: Option<u32>) -> (Option<u32>, Option<u32>) {
+        self.0.get(&cell).copied().unwrap_or((initial, initial))
+    }
+
+    pub(super) fn set_cell(&mut self, cell: Cell, state: (Option<u32>, Option<u32>)) {
+        self.0.insert(cell, state);
+    }
+
     pub(super) fn versions_of(
         &self,
         registry: &ResourceRegistry,
@@ -192,7 +201,10 @@ pub(super) fn validate_use(
     validate_versions(allocation, usage, versions)
 }
 
-fn validate_usage(allocation: &Allocation, usage: TextureAccess<'_>) -> Result<(), ContractError> {
+pub(super) fn validate_usage(
+    allocation: &Allocation,
+    usage: TextureAccess<'_>,
+) -> Result<(), ContractError> {
     let writes = usage.access != AccessMode::Read;
     if writes && allocation.lifetime == ResourceLifetime::ImportedReadOnly {
         return Err(ContractError::ReadOnly(allocation.key));

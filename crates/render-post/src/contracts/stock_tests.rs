@@ -5,6 +5,12 @@ use crate::{FrameEntries, PassEntry, PassSlot, ProgramImports};
 #[path = "stock_upload_tests.rs"]
 mod upload_tests;
 
+#[path = "stock_encode_tests.rs"]
+mod encode_tests;
+
+#[path = "stock_run_tests.rs"]
+mod run_tests;
+
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const SOURCE: ResourceRef = ResourceRef::new("mixed source");
 const DESTINATION: ResourceRef = ResourceRef::new("mixed destination");

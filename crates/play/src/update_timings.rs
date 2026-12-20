@@ -159,6 +159,7 @@ fn format_update(update: &UpdateSpans<'_>) -> (String, [Duration; PHASES.len()])
             "offscreen_build_metrics"
                 | "work_counters"
                 | "mapper_counters"
+                | "encode_counters"
                 | "prior_submission"
                 | "budget_submission"
         )
@@ -701,6 +702,33 @@ mod tests {
         let fields: Vec<_> = line.split_whitespace().collect();
         for field in detail.split_whitespace() {
             assert!(fields.contains(&field), "{field} missing from {line}");
+        }
+    }
+
+    #[test]
+    fn update_report_includes_encode_counters() {
+        let detail = concat!(
+            "operations_validated=2 operations_reused=5 draws_validated=9 draws_recorded=3 ",
+            "bundles_built=1 bundles_executed=4 passes_begun=6 draw_ops_fresh=7 ",
+            "draw_ops_unremembered=8 draw_ops_changed=1"
+        );
+        let (line, _) = format_update(&UpdateSpans {
+            frame: 42,
+            elapsed: Duration::ZERO,
+            total: Duration::ZERO,
+            gap: Duration::ZERO,
+            rows: &[worldrunner_scene_viewer::cpu_profile::CpuSpan {
+                frame: 42,
+                stage: "encode_counters",
+                duration: Duration::ZERO,
+                exclusive: Duration::ZERO,
+                detail: Some(detail.into()),
+            }],
+            dropped: 0,
+        });
+        let fields: Vec<_> = line.split_whitespace().collect();
+        for field in detail.split(' ') {
+            assert!(fields.contains(&field), "{line}");
         }
     }
 

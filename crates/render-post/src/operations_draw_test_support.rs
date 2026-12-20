@@ -196,6 +196,43 @@ impl Rig {
         }
     }
 
+    /// `count` operations that each load the target, written by the one before, and draw a quad
+    /// `draws` times over it. Each operation is its own pass, as a replayed list is.
+    pub fn chain(&mut self, count: u32, draws: usize) -> Vec<TypedOperation> {
+        let vertex = self.vertices(&quad([-1.0, 1.0]));
+        (0..count)
+            .map(|index| {
+                let mut pass = self.pass("chained");
+                pass.id = RasterId::new(crate::StageId::new("chained", 0), index);
+                if index > 0 {
+                    let color = pass.colors[0].as_mut().unwrap();
+                    color.view = self
+                        .registry
+                        .view(
+                            color.view.allocation(),
+                            TextureRange::single(0, 0, wgpu::TextureAspect::All),
+                            index + 1,
+                        )
+                        .unwrap();
+                    color.before = Some(index);
+                    color.load = AttachmentLoad::Load;
+                }
+                let draw = self
+                    .draw("fs_plain", Vec::new(), geometry(vertex.clone()))
+                    .unwrap();
+                let mut operation = TypedOperation::new(
+                    pass.id,
+                    TypedWork::Draws {
+                        pass,
+                        draws: vec![draw; draws],
+                    },
+                );
+                operation.buffers = reads(&[], &[&vertex]);
+                operation
+            })
+            .collect()
+    }
+
     /// Runs the operations in one submission and reads the target.
     pub fn run(&self, operations: Vec<TypedOperation>) -> Vec<u8> {
         let compiled = self

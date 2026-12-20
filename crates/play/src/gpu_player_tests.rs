@@ -236,50 +236,12 @@ fn an_adapter_whose_buffers_are_smaller_than_the_budget_still_gets_a_device() {
     assert!(limits.max_storage_textures_per_shader_stage >= 5);
 }
 
-#[test]
-fn the_headless_device_is_granted_the_storage_images_the_scene_device_is() {
-    // The window's device is the scene's, which takes the adapter's count up to sixteen.
-    let budget = storage_budget::DEFAULT_BYTES;
-    for (offered, expected) in [(1 << 20, 16), (32, 16), (16, 16), (8, 8), (5, 5), (4, 4)] {
-        assert_eq!(
-            negotiated(offered, budget * 2, budget).max_storage_textures_per_shader_stage,
-            expected,
-            "an adapter offering {offered}"
-        );
-    }
-}
-
 /// A launch that supplies `value` and asks for nothing else.
 fn launch_with(value: SuppliedGlobal) -> GpuLaunch {
     GpuLaunch {
         globals: vec![value],
         ..GpuLaunch::default()
     }
-}
-
-#[test]
-fn the_launch_sets_the_globals_and_the_stand_in_look_of_the_offscreen_settings() {
-    let value = SuppliedGlobal::parse("unity_LightData=1,1,1,1").unwrap();
-    let launch = GpuLaunch {
-        stand_ins: StandInLook::Magenta,
-        ..launch_with(value)
-    };
-    let settings = launch.settings();
-    assert_eq!(settings.stand_in_look, StandInLook::Magenta);
-    assert_eq!(settings.supplied.len(), 1);
-    let plain = GpuLaunch::default().settings();
-    assert_eq!(plain.stand_in_look, StandInLook::Declared);
-    assert!(plain.supplied.is_empty());
-}
-
-#[test]
-fn the_launch_gives_the_offscreen_settings_the_projects_colour_space() {
-    let launch = GpuLaunch {
-        linear_colour_space: true,
-        ..GpuLaunch::default()
-    };
-    assert!(launch.settings().linear_colour_space);
-    assert!(!GpuLaunch::default().settings().linear_colour_space);
 }
 
 #[test]

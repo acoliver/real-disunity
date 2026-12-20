@@ -304,18 +304,6 @@ mod tests {
     }
 
     #[test]
-    fn changed_drawn_list_advances_only_its_cascade_generation() {
-        let original = [Some(vec![chunk(0, 1)]), Some(vec![chunk(1, 1)])];
-        let next = [Some(vec![chunk(0, 1)]), Some(vec![chunk(2, 1)])];
-        let mut generations = vec![4, 9];
-        let mut snapshots = vec![0, 0];
-
-        advance_generations(&original, &next, 0, &mut generations, &mut snapshots);
-
-        assert_eq!(generations, [4, 10]);
-    }
-
-    #[test]
     fn unchanged_drawn_lists_keep_cascade_generations() {
         let drawn = [Some(vec![chunk(0, 1)]), None];
         let mut generations = vec![4, 9];

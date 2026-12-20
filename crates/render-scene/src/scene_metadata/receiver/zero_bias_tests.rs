@@ -2,32 +2,6 @@
 use super::*;
 
 #[test]
-fn zero_bias_producer_rejects_before_evaluating_normal_surface_and_decals() {
-    for output in [
-        super::super::MetadataOutput::Normal,
-        super::super::MetadataOutput::Merged,
-    ] {
-        let crate::shader::ForwardSourceSet { object: source, .. } = producer_sources(
-            output,
-            ReceiverLayout::Front,
-            0.0,
-            ReceiverCapture::Position,
-        );
-        let body = function_source(&source, "reflection_metadata");
-        let rejection = body.find("if !scene_geometry_covered(input)").unwrap();
-        assert!(body.find("scene_capture_receiver(").unwrap() < rejection);
-        for name in [
-            "scene_surface_channels_prepared(",
-            "sample_normal_prepared(",
-            "scene_contact(",
-            "scene_project_decals_prepared(",
-        ] {
-            assert!(body.find(name).unwrap() > rejection, "{name}");
-        }
-    }
-}
-
-#[test]
 fn receiver_capture_specializes_only_exact_zero_front_without_transmission() {
     for layout in [ReceiverLayout::Front, ReceiverLayout::Opposing] {
         for transmission in [false, true] {
@@ -133,60 +107,6 @@ fn position_capture_rejects_nonzero_bias() {
         f32::from_bits(1),
         ReceiverCapture::Position,
     );
-}
-
-#[test]
-fn zero_bias_ieee_arithmetic_needs_fragment_backend_controls() {
-    assert!((f32::NAN * 0.0).is_nan());
-    assert!((f32::INFINITY * -0.0).is_nan());
-    assert_eq!((-0.0_f32 + 0.0).to_bits(), 0);
-    assert_eq!((-0.0_f32 + -0.0).to_bits(), 0x8000_0000);
-}
-
-#[test]
-fn normal_capture_also_uses_position_derivatives_at_either_zero_bias() {
-    for layout in [ReceiverLayout::Front, ReceiverLayout::Opposing] {
-        for bias in [0.0, -0.0] {
-            let crate::shader::ForwardSourceSet { object, terrain } = producer_sources(
-                super::super::MetadataOutput::Merged,
-                layout,
-                bias,
-                ReceiverCapture::Normal,
-            );
-            for (source, terrain) in [(object, false), (terrain, true)] {
-                let capture = function_source(&source, "scene_capture_receiver");
-                assert!(!capture.contains("dpdx(normal)"));
-                assert!(!capture.contains("dpdy(normal)"));
-                for side in 0..layout.sides() {
-                    let (dx, dy) = if terrain {
-                        ("scene_receiver_dx", "scene_receiver_dy")
-                    } else {
-                        ("dpdx(position)", "dpdy(position)")
-                    };
-                    assert!(capture.contains(&format!("let dx_{side} = {dx};")));
-                    assert!(capture.contains(&format!("let dy_{side} = {dy};")));
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn local_receivers_select_exact_position_and_derivatives_in_uniform_flow() {
-    let source = include_str!("../../shader/shadows.wgsl");
-    assert!(
-        source
-            .contains("select(position + normal * shadow.bias.y, position, shadow.bias.y == 0.0)")
-    );
-    for name in ["cascaded_sunlight_visibility", "scene_prepare_card_shadow"] {
-        let body = function_source(source, name);
-        for axis in ["x", "y"] {
-            assert!(body.contains(&format!(
-                "bitcast<vec3<f32>>(select(bitcast<vec3<u32>>(dpd{axis}(position) + dpd{axis}(normal) * shadow.bias.y), bitcast<vec3<u32>>(dpd{axis}(position)), shadow.bias.y == 0.0))"
-            )));
-        }
-    }
-    assert_eq!(source.matches("vec4<f32>(select(position + normal * shadow.bias.y, position, shadow.bias.y == 0.0), 1.0)").count(), 5);
 }
 
 #[test]

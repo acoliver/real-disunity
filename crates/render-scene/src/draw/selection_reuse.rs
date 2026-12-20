@@ -174,6 +174,7 @@ impl SceneGpu {
                     .map_or(0, |(_, built)| built.ranges.len()),
             );
             selection.casters_only = key.casters_only;
+            selection.gpu_cull_candidates = cascade.is_some();
             selection.slice = self.view_slice(cascade).map(|(hull, _)| hull);
             jobs.push((index, key, Self::view_matrix(cascade, frame), selection));
         }

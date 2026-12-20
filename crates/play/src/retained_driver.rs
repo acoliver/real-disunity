@@ -776,7 +776,12 @@ impl PlayerRetainedDriver {
             self.lighting.allocation_changed();
         }
         self.size = size;
-        self.gpu.set_screen(Some(self.size));
+        // Re-ask only while a screen is still wanted: a screen taken away
+        // with `set_screen(None)` stays away until it is offered again, so
+        // an update whose resize changed nothing does not bring it back.
+        if self.gpu.has_screen() {
+            self.gpu.set_screen(Some(self.size));
+        }
     }
 
     /// Hands the frame's offscreen work to the viewer, which runs it in its next frame, and

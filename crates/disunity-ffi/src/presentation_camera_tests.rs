@@ -4,9 +4,7 @@ use std::sync::Arc;
 use worldrunner_world_simulation::{
     ComponentDesc, ObjectDesc, ParentSpace,
     presentation::Camera,
-    ui::{
-        Canvas, CanvasMode, CanvasRenderer, RectTransform, UiExtraUv, UiGeometry, UiVertex,
-    },
+    ui::{Canvas, CanvasMode, CanvasRenderer, RectTransform, UiExtraUv, UiGeometry, UiVertex},
 };
 
 #[test]

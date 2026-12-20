@@ -1,6 +1,6 @@
 //! The camera-only read and the export header pick the same camera.
 
-use super::extraction::{ScreenCamera, extract_world_in, presented_camera};
+use super::extraction::{ScreenCamera, extract_world_in, presented_camera, retarget_plan_camera};
 use crate::presentation::{Camera, CameraClear};
 use crate::{ComponentDesc, ObjectDesc, World, WorldSettings};
 
@@ -74,4 +74,18 @@ fn presented_camera_matches_the_export_header() {
             "{name}: camera-only read differs from the export header"
         );
     }
+}
+
+#[test]
+fn retargeted_plan_camera_unprojects_like_a_fresh_extraction_at_the_new_size() {
+    let mut world = World::new(WorldSettings::default()).unwrap();
+    add_camera(&mut world, true, Camera::default());
+    let mut stored = extract_world_in(&ScreenCamera::new(&world), VIEWPORT).unwrap();
+    let fresh = extract_world_in(&ScreenCamera::new(&world), [160, 60]).unwrap();
+    assert!(retarget_plan_camera(&mut stored, [160, 60]).unwrap());
+    assert_eq!(stored.camera_state, fresh.camera_state);
+    assert_eq!(stored.camera, fresh.camera);
+    // Retargeting again at the same size keeps the view.
+    assert!(retarget_plan_camera(&mut stored, [160, 60]).unwrap());
+    assert_eq!(stored.camera, fresh.camera);
 }

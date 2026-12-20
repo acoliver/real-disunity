@@ -37,17 +37,11 @@ pub unsafe extern "C" fn disunity_presentation_screen(
         // viewport while the UI above was prepared at the new one, and the
         // compose refuses the mismatch. Retarget the stored camera to the
         // refresh size so the compose sees one viewport.
-        if let Some(state) = plan.camera_state
-            && plan
-                .camera
-                .is_some_and(|camera| (camera.viewport().width, camera.viewport().height) != (width, height))
-        {
-            let mut state = state;
-            state.viewport = worldrunner_camera::Viewport { width, height };
-            plan.camera = Some(worldrunner_camera::resolve(&state).map_err(|error| {
-                crate::errors::AbiError::from(error.to_string())
-            })?);
-        }
+        worldrunner_world_simulation::presentation::extraction::retarget_plan_camera(
+            &mut plan,
+            [width, height],
+        )
+        .map_err(crate::errors::AbiError::from)?;
         crate::presentation::compose_ui(&mut plan, &ui, glyph_floor)?;
         let lights = extract_lights(&s.native).map_err(crate::errors::AbiError::from)?;
         let render_shadows =

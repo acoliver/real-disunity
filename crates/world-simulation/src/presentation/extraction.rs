@@ -35,6 +35,35 @@ pub fn extract_world(world: &World, viewport: [u32; 2]) -> Result<WorldRenderPla
     extract_world_in(&ScreenCamera::new(world), viewport)
 }
 
+/// Retargets a stored plan's camera to `viewport` by re-resolving its stored
+/// camera state there. The stored state is the authoritative pose and lens,
+/// so the retargeted view unprojects overlay corners at the new size exactly
+/// as a fresh extraction at that size would. Returns `Ok(false)` when the
+/// plan carries no camera.
+pub fn retarget_plan_camera(
+    plan: &mut WorldRenderPlan,
+    viewport: [u32; 2],
+) -> Result<bool, WorldError> {
+    let Some(mut state) = plan.camera_state else {
+        return Ok(false);
+    };
+    if plan.camera.is_some_and(|camera| {
+        (camera.viewport().width, camera.viewport().height) == (viewport[0], viewport[1])
+    }) {
+        return Ok(true);
+    }
+    state.viewport = Viewport {
+        width: viewport[0],
+        height: viewport[1],
+    };
+    plan.camera =
+        Some(resolve(&state).map_err(|_| {
+            WorldError::InvalidComponent(crate::ComponentError::InvalidPresentation)
+        })?);
+    plan.camera_state = Some(state);
+    Ok(true)
+}
+
 pub(super) fn extract_world_in(
     screen: &ScreenCamera<'_>,
     viewport: [u32; 2],

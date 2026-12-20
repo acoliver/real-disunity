@@ -229,6 +229,28 @@ impl<B: Clone> Pool<B> {
     }
 }
 
+/// A new staging chunk of `size` bytes, mapped for writing. It is counted but never refused:
+/// staging is transient and every upload needs it, so a full card draws it from the headroom
+/// the census keeps below the device's memory rather than failing the frame's uploads.
+fn chunk(
+    device: &wgpu::Device,
+    census: &crate::census::MemoryCensus,
+    size: u64,
+) -> crate::census::Tracked<wgpu::Buffer> {
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("frame upload staging"),
+        size,
+        usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: true,
+    });
+    let entry = census.track_owned(
+        crate::census::ResourceClass::Staging,
+        "frame upload staging",
+        size,
+    );
+    crate::census::Tracked::new(buffer, entry)
+}
+
 /// A chunk buffer, counted as staging in the authority's census while any clone lives.
 pub(super) type ChunkBuffer = Arc<crate::census::Tracked<wgpu::Buffer>>;
 /// A submitted chunk and the state its requested mapping completes.
@@ -252,23 +274,7 @@ impl Staging {
             transaction,
             len,
             || device.limits().max_buffer_size,
-            |size| {
-                Arc::new(
-                    census
-                        .create_buffer(
-                            device,
-                            "frame upload staging",
-                            crate::census::ResourceClass::Staging,
-                            &wgpu::BufferDescriptor {
-                                label: Some("frame upload staging"),
-                                size,
-                                usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
-                                mapped_at_creation: true,
-                            },
-                        )
-                        .expect("staging chunk fits the device memory"),
-                )
-            },
+            |size| Arc::new(chunk(device, census, size)),
         );
         let buffer: &wgpu::Buffer = &reservation.buffer;
         buffer

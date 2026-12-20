@@ -522,3 +522,21 @@ fn a_replacement_the_device_cannot_hold_is_refused_before_it_is_allocated() {
     assert_eq!(census.snapshot().get(ResourceClass::RenderTarget), 32);
     assert_eq!(census.free(), Some(16));
 }
+
+/// Upload staging is transient and every upload needs it, so a full card counts it without
+/// refusing it: the capacity's headroom is what it draws on.
+#[test]
+fn upload_staging_is_counted_but_never_refused() {
+    use crate::census::ResourceClass;
+    let (device, authority) = fresh_context();
+    let census = authority.census().clone();
+    census.set_capacity(1);
+    let frame = authority
+        .prepare(&device, |_, transaction| {
+            transaction.stage_upload(&device, &[7; 256]);
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+    assert!(census.snapshot().get(ResourceClass::Staging) >= 256);
+    frame.cancel();
+}

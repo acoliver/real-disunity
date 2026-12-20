@@ -21,6 +21,17 @@ impl Resident {
 
 #[cfg(target_os = "linux")]
 impl Renderer {
+    /// Makes the next drawable acquisition report the surface lost, as a compositor reports a
+    /// surface that went away.
+    pub fn lose_surface_on_next_acquire(&mut self) {
+        let target::Execution::Surface(surface) = &mut self.execution else {
+            panic!("windowed renderer");
+        };
+        surface
+            .acquisitions
+            .push_back(wgpu::CurrentSurfaceTexture::Lost);
+    }
+
     pub async fn new(
         display: OwnedDisplayHandle,
         window: Arc<Window>,

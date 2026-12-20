@@ -313,12 +313,7 @@ impl Renderer {
         self.read_first_drawable(host, pending)
     }
 
-    /// Settles pending readback before desktop error handling can close the session.
-    pub(crate) fn settle_drawable_if_device_lost(&mut self, host: &mut crate::RetainedHost) {
-        self.settle_render_drawable_if_device_lost(&mut host.render);
-    }
-
-    fn settle_render_drawable_if_device_lost(&mut self, host: &mut RenderHost) {
+    pub(crate) fn settle_render_drawable_if_device_lost(&mut self, host: &mut RenderHost) {
         use crate::FirstPresentedDrawableFailure;
         if self.first_drawable_pending.is_none() || self.context.submission().check_device().is_ok()
         {
@@ -401,11 +396,8 @@ impl Renderer {
             .applied(self.resident.scene_mut().statistics())
     }
 
-    pub fn take_surface_recreated(&mut self) -> bool {
-        self.execution.take_recreated()
-    }
-
     /// Collects finished GPU work for the retained host and applies what that did to main.
+    #[cfg(test)]
     pub fn collect_retained(
         &mut self,
         host: &mut crate::RetainedHost,
@@ -446,6 +438,7 @@ impl Renderer {
 
     /// Stages main's inputs, draws through the render side and applies what the frame did to
     /// main, even when the frame fails.
+    #[cfg(test)]
     pub fn render_retained(
         &mut self,
         host: &mut crate::RetainedHost,
@@ -471,6 +464,7 @@ impl Renderer {
         self.render_retained_inner(host, dispatch)
     }
 
+    #[cfg(test)]
     fn render_retained_with(
         &mut self,
         host: &mut crate::RetainedHost,
@@ -480,15 +474,6 @@ impl Renderer {
         let result = self.render_retained_inner(&mut host.render, dispatch);
         host.apply_render_effects();
         result
-    }
-
-    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-    pub(crate) fn render_retained_paired_delivery(
-        &mut self,
-        host: &mut crate::RetainedHost,
-        dispatch: HostDispatch<'_>,
-    ) -> Result<Option<FrameOutput>, ViewerError> {
-        self.render_retained_with(host, dispatch)
     }
 
     fn render_retained_inner(

@@ -170,9 +170,10 @@ impl Execution {
             .submit_prepared(ready.admission, prepared, None)
             .map_err(|e| ViewerError::Gpu(e.to_string()))
     }
-    pub fn take_recreated(&mut self) -> bool {
+    /// Whether the surface was lost and waits for main to hand over a replacement.
+    pub fn surface_needed(&self) -> bool {
         match self {
-            Self::Surface(surface) => surface.take_recreated(),
+            Self::Surface(surface) => surface.replacement_needed(),
             Self::Offscreen { .. } => false,
         }
     }

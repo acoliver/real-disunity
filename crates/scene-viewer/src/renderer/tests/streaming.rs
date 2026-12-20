@@ -1,7 +1,7 @@
 use super::*;
 use crate::{RetainedHost, RetainedUpdate};
 
-pub(super) fn streaming_present(event_loop: &EventLoop<()>, window: &Arc<Window>) {
+pub(super) fn streaming_present(event_loop: &EventLoop<UserEvent>, window: &Arc<Window>) {
     let scene = super::super::retained_tests::source();
     let mut renderer = pollster::block_on(Renderer::new(
         event_loop.owned_display_handle(),

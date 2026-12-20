@@ -12,7 +12,7 @@ use crate::ViewerError;
 use crate::entry_observation;
 #[cfg(feature = "test-support")]
 use crate::entry_observation::Observation;
-use crate::renderer::{FrameOutput, Renderer, WindowlessStart};
+use crate::renderer::{FrameOutput, Renderer};
 use crate::retained::render_host::{RenderHost, RenderReturns, StagePacket};
 use crate::retained::session::FrameFacts;
 use std::any::Any;
@@ -71,17 +71,20 @@ pub(crate) struct Remote {
 }
 
 impl Remote {
-    /// Builds the renderer on a new render thread and moves `host` there.
+    /// Builds the renderer with `build` on a new render thread. Every session's renderer starts
+    /// here, so the render thread's setup belongs to this one place.
     ///
     /// # Errors
     /// Fails when the renderer cannot be built or the thread cannot start.
     /// Main keeps the render host until the first frame or call carries it over, so a renderer
     /// that cannot be built leaves main with everything it had.
-    pub(crate) fn spawn(start: WindowlessStart) -> Result<Self, ViewerError> {
+    pub(crate) fn spawn(
+        build: impl FnOnce() -> Result<Renderer, ViewerError> + Send + 'static,
+    ) -> Result<Self, ViewerError> {
         let thread = RenderThread::spawn(
             move || {
                 Ok(RenderState {
-                    renderer: Renderer::build_windowless(start)?,
+                    renderer: build()?,
                     host: None,
                 })
             },
@@ -156,6 +159,11 @@ impl Remote {
     /// Whether frames or collections are on their way back.
     pub(crate) fn busy(&self) -> bool {
         self.outstanding != 0
+    }
+
+    /// Whether another frame may be sent now: one is being drawn and at most one waits behind it.
+    pub(crate) fn has_room(&self) -> bool {
+        self.outstanding < 2
     }
 
     /// Whether main holds the host.

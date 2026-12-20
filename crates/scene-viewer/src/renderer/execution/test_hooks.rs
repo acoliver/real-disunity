@@ -19,7 +19,6 @@ impl SurfaceExecution {
         let AcquiredFrame::Frame(drawable) = surface.acquire_drawable().unwrap() else {
             panic!("native surface must supply a drawable");
         };
-        self.window().pre_present_notify();
         let ticket = self.flight.submit_with_completion(
             ready.admission,
             context.submission(),

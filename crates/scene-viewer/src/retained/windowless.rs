@@ -118,7 +118,9 @@ fn initialize(
         shared,
         crate::presentation::COLOR,
     ));
-    let remote = start.and_then(crate::render_thread::remote::Remote::spawn);
+    let remote = start.and_then(|start| {
+        crate::render_thread::remote::Remote::spawn(move || Renderer::build_windowless(start))
+    });
     let mut session = Session::new(host, driver);
     let mut remote = match remote {
         Ok(remote) => remote,

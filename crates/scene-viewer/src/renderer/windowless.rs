@@ -123,7 +123,6 @@ impl Renderer {
             execution,
             #[cfg(all(test, target_os = "linux"))]
             instance,
-            window: None,
             context,
             presentation,
             resident,

@@ -1,5 +1,4 @@
-use std::{marker::PhantomData, rc::Rc, sync::Arc};
-use winit::window::Window;
+use std::{marker::PhantomData, rc::Rc};
 use worldrunner_render_gpu::{
     flight::{Admission, AdmissionError, FrameAdmission},
     submission::{SubmissionAuthority, Submitted},
@@ -64,19 +63,20 @@ impl OutputShape {
     }
 }
 
-/// Surface and window operations stay on the event-loop thread on every platform.
-/// Completion progress uses nonblocking polling; there is no worker to join on shutdown.
+/// The render thread configures and presents the surface. It holds no window: a window's calls
+/// are valid only on the event loop, so when the surface is lost the renderer waits for main to
+/// make a replacement and hand it over. Completion progress uses nonblocking polling; there is no
+/// worker to join on shutdown.
 pub(super) struct SurfaceExecution {
     pub(super) presenter: Presenter<'static>,
-    instance: wgpu::Instance,
-    window: Option<Arc<Window>>,
     flight: FrameAdmission,
     /// The lane that presents this surface's drawables; drained before the surface goes.
     pub(super) authority: SubmissionAuthority,
     /// The last submission that carries a drawable. The next drawable is acquired, and the
     /// surface configured, only once the lane has presented it.
     presenting: Option<Submitted>,
-    recreated: bool,
+    /// Set once the surface is lost, until main hands over a replacement.
+    replacement_needed: bool,
     offscreen: Option<wgpu::Texture>,
     /// Each admission slot's output texture for frames that present.
     ring: Vec<Option<wgpu::Texture>>,
@@ -90,18 +90,14 @@ pub(super) struct SurfaceExecution {
 impl SurfaceExecution {
     pub fn new(
         presenter: Presenter<'static>,
-        instance: wgpu::Instance,
-        window: Arc<Window>,
         capacity: usize,
         authority: SubmissionAuthority,
     ) -> Result<Self, ViewerError> {
         Ok(Self {
             presenter,
-            instance,
-            window: Some(window),
             authority,
             presenting: None,
-            recreated: false,
+            replacement_needed: false,
             offscreen: None,
             ring: Vec::new(),
             blit: None,
@@ -118,21 +114,45 @@ impl SurfaceExecution {
         // A queued submission may still hold one of this surface's drawables.
         self.drain_lane();
         self.presenter.detach_surface();
-        self.window = None;
+        self.replacement_needed = false;
     }
 
     #[cfg(target_os = "android")]
-    pub(super) fn attach_surface(&mut self, window: Arc<Window>) -> Result<(), ViewerError> {
-        let surface = self.instance.create_surface(window.clone())?;
+    pub(super) fn attach_surface(
+        &mut self,
+        surface: wgpu::Surface<'static>,
+    ) -> Result<(), ViewerError> {
         self.presenter
             .attach_surface(surface)
             .map_err(surface_error)?;
-        self.window = Some(window);
+        self.replacement_needed = false;
         Ok(())
     }
 
-    fn window(&self) -> &Arc<Window> {
-        self.window.as_ref().expect("attached surface window")
+    /// Whether the surface was lost and waits for main to hand over a replacement.
+    pub(super) fn replacement_needed(&self) -> bool {
+        self.replacement_needed
+    }
+
+    /// Binds the replacement main made for a lost surface. A surface that was not waited for is
+    /// dropped and reports `false`.
+    pub(super) fn replace_surface(
+        &mut self,
+        surface: wgpu::Surface<'static>,
+        context: &GpuContext,
+    ) -> Result<bool, ViewerError> {
+        if !self.replacement_needed {
+            return Ok(false);
+        }
+        // Configuration needs the surface's drawables back, and the last one may still wait on the
+        // lane for its present.
+        self.wait_presented()?;
+        let capabilities = surface.get_capabilities(context.adapter());
+        self.presenter
+            .replace_surface(surface, &capabilities, context.device())
+            .map_err(surface_error)?;
+        self.replacement_needed = false;
+        Ok(true)
     }
 
     /// Pushes the frame to the submission lane. A presenting frame acquires the surface's next
@@ -152,10 +172,6 @@ impl SurfaceExecution {
             None
         };
         let presents = present.is_some();
-        if presents {
-            let _span = crate::cpu_profile::CpuProfile::span("present");
-            self.window().pre_present_notify();
-        }
         let ticket = self
             .flight
             .submit_prepared(ready.admission, prepared, present)
@@ -181,7 +197,11 @@ impl SurfaceExecution {
             context,
             output: SurfaceOutput::Drawable,
         };
-        let AcquiredFrame::Frame(drawable) = surface.acquire_drawable()? else {
+        let outcome = surface.acquire_drawable()?;
+        let AcquiredFrame::Frame(drawable) = outcome else {
+            if matches!(outcome, AcquiredFrame::Recreate) {
+                self.replacement_needed = true;
+            }
             return Ok(None);
         };
         let target = &drawable.texture;
@@ -229,10 +249,6 @@ impl SurfaceExecution {
         &self.flight
     }
 
-    pub fn take_recreated(&mut self) -> bool {
-        std::mem::take(&mut self.recreated)
-    }
-
     pub fn resize(&mut self, device: &wgpu::Device, size: [u32; 2]) -> Result<(), ViewerError> {
         self.presenter.resize(device, size).map_err(surface_error)?;
         Ok(())
@@ -269,7 +285,8 @@ trait SurfaceOps {
     type Frame;
     fn suspended(&self) -> bool;
     fn pending(&self) -> bool;
-    fn apply(&mut self) -> Result<(), ViewerError>;
+    /// Applies the pending transition. Returns whether the surface can admit a frame now.
+    fn apply(&mut self) -> Result<bool, ViewerError>;
     fn acquire(&mut self, slot: usize) -> Result<Option<Self::Frame>, ViewerError>;
 }
 
@@ -285,7 +302,9 @@ fn acquire_frame<S: SurfaceOps>(
         if !flight.is_idle() {
             return Ok(None);
         }
-        surface.apply()?;
+        if !surface.apply()? {
+            return Ok(None);
+        }
     }
     let admission = match flight.try_acquire() {
         Ok(admission) => admission,
@@ -353,29 +372,22 @@ impl SurfaceOps for NativeSurface<'_> {
     fn pending(&self) -> bool {
         self.execution.presenter.has_pending_transition()
     }
-    fn apply(&mut self) -> Result<(), ViewerError> {
+    fn apply(&mut self) -> Result<bool, ViewerError> {
         let execution = &mut *self.execution;
         // Configuration needs the surface's drawables back, and a completed frame's may still
         // wait on the lane for its present.
         execution.wait_presented()?;
-        if matches!(
-            execution
-                .presenter
-                .apply_pending(self.context.device())
-                .map_err(surface_error)?,
-            AcquiredFrame::Recreate
-        ) {
-            let surface = execution
-                .instance
-                .create_surface(execution.window().clone())?;
-            let capabilities = surface.get_capabilities(self.context.adapter());
-            execution
-                .presenter
-                .replace_surface(surface, &capabilities, self.context.device())
-                .map_err(surface_error)?;
-            execution.recreated = true;
+        match execution
+            .presenter
+            .apply_pending(self.context.device())
+            .map_err(surface_error)?
+        {
+            AcquiredFrame::Recreate => {
+                execution.replacement_needed = true;
+                Ok(false)
+            }
+            _ => Ok(true),
         }
-        Ok(())
     }
     fn acquire(&mut self, slot: usize) -> Result<Option<Self::Frame>, ViewerError> {
         Ok(Some(match self.output {

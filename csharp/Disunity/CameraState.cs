@@ -41,8 +41,14 @@ public sealed partial class Camera
     {
         get
         {
-            foreach (var (camera, _) in EnabledCameras())
+            // A plain loop: Old World's UI raycaster asks for the main camera on every raycast.
+            var cameras = DisunityHost.Cameras;
+            for (var i = 0; i < cameras.Count; i++)
+            {
+                var camera = (Camera)cameras[i];
+                if (camera.Destroyed || !camera.gameObject.activeInHierarchy || camera.Read().enabled != 1) continue;
                 if (camera.gameObject.CompareTag("MainCamera")) return camera;
+            }
             return null;
         }
     }

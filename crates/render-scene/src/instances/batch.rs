@@ -474,18 +474,21 @@ fn grow(
         "instance buffer exceeds device limit"
     );
     let create = |label, capacity| {
-        census.create_buffer(
-            &device,
-            ResourceClass::Instance,
-            &wgpu::BufferDescriptor {
-                label: Some(label),
-                size: capacity,
-                usage: wgpu::BufferUsages::VERTEX
-                    | wgpu::BufferUsages::COPY_DST
-                    | wgpu::BufferUsages::COPY_SRC,
-                mapped_at_creation: false,
-            },
-        )
+        census
+            .create_buffer(
+                &device,
+                label,
+                ResourceClass::Instance,
+                &wgpu::BufferDescriptor {
+                    label: Some(label),
+                    size: capacity,
+                    usage: wgpu::BufferUsages::VERTEX
+                        | wgpu::BufferUsages::COPY_DST
+                        | wgpu::BufferUsages::COPY_SRC,
+                    mapped_at_creation: false,
+                },
+            )
+            .expect("instance buffer fits the device memory")
     };
     if !current_fits {
         let buffer = create("retained instances", capacity);

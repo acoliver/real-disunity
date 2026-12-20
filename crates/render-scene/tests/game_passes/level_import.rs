@@ -5,7 +5,6 @@ use super::common::{self, texture_binding};
 use super::fixture::{Rig, SIZE, quad_scene};
 use std::sync::Arc;
 use std::time::Duration;
-use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_post::{
     BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
     PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
@@ -317,10 +316,6 @@ impl GameFeatureFactory for LevelGame {
             )
             .with_usage(wgpu::TextureUsages::COPY_SRC),
         ]
-    }
-
-    fn resource_budget(&self) -> AllocationBudget {
-        AllocationBudget(1 << 20)
     }
 
     fn build(&self, context: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {

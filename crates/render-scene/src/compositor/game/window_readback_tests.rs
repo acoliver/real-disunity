@@ -11,10 +11,7 @@ use crate::compositor::game::{
 };
 use std::sync::Arc;
 use std::time::Duration;
-use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_gpu::submission::SubmissionAuthority;
-
-const BUDGET: u64 = 1 << 20;
 
 fn device() -> (wgpu::Device, wgpu::Queue) {
     wgpu::Device::noop(&wgpu::DeviceDescriptor::default())
@@ -24,7 +21,6 @@ fn store(device: &wgpu::Device, queue: &wgpu::Queue) -> GameResources {
     GameResources::new(
         device,
         &SubmissionAuthority::new(queue.clone()),
-        AllocationBudget(BUDGET),
         SharedTextures::default(),
     )
 }
@@ -169,9 +165,13 @@ fn padded_rows_are_unpadded_in_place() {
 }
 
 #[test]
-fn a_ring_declares_every_staging_once_against_the_budget() {
+fn a_ring_declares_every_staging_once_against_the_census() {
     let (device, queue) = device();
     let resources = store(&device, &queue);
+    resources
+        .authority
+        .census()
+        .set_capacity(3 * 512 * 1024 + 3 * 256 * 9 - 1);
     let targets = targets(&device);
     let before = resources.runtime().live_bytes();
     resources
@@ -180,10 +180,14 @@ fn a_ring_declares_every_staging_once_against_the_budget() {
     let staging = 3 * 256 * 9;
     assert_eq!(resources.runtime().live_bytes() - before, staging);
     let too_many = declaration("probe.depth", [128, 1024], 3);
-    assert!(matches!(
-        resources.declare_window_readback(&targets, &too_many),
-        Err(GameResourceError::Budget { bytes, .. }) if bytes == 3 * 512 * 1024
-    ));
+    let refused = resources
+        .declare_window_readback(&targets, &too_many)
+        .unwrap_err();
+    assert!(
+        matches!(&refused, GameResourceError::Memory(refusal)
+            if refusal.owner == "probe.depth" && refusal.bytes == 3 * 512 * 1024),
+        "{refused}"
+    );
     assert_eq!(
         resources.runtime().live_bytes() - before,
         staging,

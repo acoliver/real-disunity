@@ -321,15 +321,12 @@ fn build_chunk<'a>(
     items: impl Iterator<Item = (u64, &'a [u8])>,
 ) -> Result<Chunk, DrawError> {
     let scope = AllocationScope::new(device);
-    let filled = create_filled(device, pool, bytes, items);
+    let filled = create_filled(device, census, pool, bytes, items);
     let scoped = scope.finish();
     let reason = match (scoped, filled) {
         (Err(error), _) => error.to_string(),
         (Ok(()), Err(reason)) => reason,
-        (Ok(()), Ok(buffer)) => {
-            let entry = census.track(ResourceClass::Mesh, buffer.size());
-            return Ok(Chunk(Tracked::new(buffer, entry)));
-        }
+        (Ok(()), Ok(buffer)) => return Ok(Chunk(buffer)),
     };
     Err(DrawError::DeviceAllocation {
         label: pool.label(),
@@ -338,20 +335,29 @@ fn build_chunk<'a>(
     })
 }
 
-/// Creates a buffer mapped at creation and copies each item into it. The error is the mapping
-/// failure of a buffer the device did not create.
+/// Creates a buffer mapped at creation and copies each item into it, counted under the pool's
+/// label. The error is the mapping failure of a buffer the device did not create, or a refusal
+/// of the census.
 fn create_filled<'a>(
     device: &Device,
+    census: &MemoryCensus,
     pool: Pool,
     bytes: u64,
     items: impl Iterator<Item = (u64, &'a [u8])>,
-) -> Result<Buffer, String> {
-    let buffer = device.create_buffer(&BufferDescriptor {
-        label: Some(pool.label()),
-        size: bytes,
-        usage: pool.usage() | BufferUsages::COPY_DST,
-        mapped_at_creation: bytes > 0,
-    });
+) -> Result<Tracked<Buffer>, String> {
+    let buffer = census
+        .create_buffer(
+            device,
+            pool.label(),
+            ResourceClass::Mesh,
+            &BufferDescriptor {
+                label: Some(pool.label()),
+                size: bytes,
+                usage: pool.usage() | BufferUsages::COPY_DST,
+                mapped_at_creation: bytes > 0,
+            },
+        )
+        .map_err(|refusal| refusal.to_string())?;
     if bytes > 0 {
         {
             let mut view = buffer

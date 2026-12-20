@@ -316,7 +316,7 @@ fn observations_freeze_selected_page_readiness_at_capture_submission() {
     let mut run = paged_host().windowless(&mut driver, None).unwrap();
     let id = run.host_mut().request_capture(0).unwrap();
     run.frame().unwrap();
-    let first = *run.host().statistics().unwrap();
+    let first = run.host().statistics().unwrap().clone();
     assert!(first.scene.terrain_pages.pending > 0);
     let deadline = Instant::now() + Duration::from_secs(10);
     while run.host().statistics().unwrap().scene.terrain_pages.pending != 0 {

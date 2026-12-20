@@ -288,6 +288,7 @@ mod tests {
         assert_eq!(set.get(BUILTINS[1]), Some(&value(4)));
     }
 
+    #[cfg(feature = "unity")]
     #[test]
     fn equality_ignores_the_stamp() {
         let mut a = PropertySet::new();

@@ -147,3 +147,42 @@ fn quit_stops_the_session() {
     assert!(script.quit());
     assert_eq!(script.next(&tick()), Turn::Held);
 }
+
+#[test]
+fn click_label_queues_move_press_and_release_at_the_label_centre() {
+    use worldrunner_world_simulation::{
+        ObjectDesc, PointerButton, PointerEvent, World, WorldSettings, ui::UiLabel,
+    };
+
+    let mut world = World::new(WorldSettings::default()).unwrap();
+    let labels = [UiLabel {
+        object: world.create_object(ObjectDesc::default()).unwrap(),
+        text: "Continue".into(),
+        screen_rect: [17.5, 23.0, 80.0, 20.0],
+        visible: true,
+    }];
+    let (_, events) = super::label_click(&labels, "Continue", None).unwrap();
+
+    assert_eq!(
+        events,
+        [
+            PointerEvent::Moved([57.5, 33.0]),
+            PointerEvent::Button {
+                button: PointerButton::Left,
+                pressed: true,
+            },
+            PointerEvent::Button {
+                button: PointerButton::Left,
+                pressed: false,
+            },
+        ]
+    );
+}
+
+#[test]
+fn click_label_unknown_name_returns_an_error_without_input_events() {
+    let labels = [];
+    let result = super::label_click(&labels, "missing", None);
+
+    assert_eq!(result.unwrap_err(), "unknown label `missing`");
+}

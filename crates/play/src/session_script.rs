@@ -342,44 +342,22 @@ impl SessionScript {
                 );
             }
             SessionCommand::Find { label } | SessionCommand::ClickLabel { label, .. } => {
-                let matches = find_labels(&labels, label);
-                if matches.is_empty() {
-                    self.reply_error(format!("unknown label `{label}`"));
-                    return Ok(());
-                }
                 if let SessionCommand::ClickLabel { nth, .. } = command {
-                    let target = match nth {
-                        Some(index) => matches.get(*index),
-                        None => matches.first(),
-                    };
-                    let Some(target) = target else {
+                    match label_click(&labels, label, *nth) {
+                        Ok((target, events)) => {
+                            for event in events {
+                                push_pointer(host, event)?;
+                            }
+                            self.reply_labels(host, vec![target]);
+                        }
+                        Err(error) => self.reply_error(error),
+                    }
+                } else {
+                    let matches = find_labels(&labels, label);
+                    if matches.is_empty() {
                         self.reply_error(format!("unknown label `{label}`"));
                         return Ok(());
-                    };
-                    let [x, y, width, height] = target.screen_rect;
-                    push_pointer(
-                        host,
-                        PointerEvent::Moved([
-                            f64::from(x + width / 2.),
-                            f64::from(y + height / 2.),
-                        ]),
-                    )?;
-                    push_pointer(
-                        host,
-                        PointerEvent::Button {
-                            button: PointerButton::Left,
-                            pressed: true,
-                        },
-                    )?;
-                    push_pointer(
-                        host,
-                        PointerEvent::Button {
-                            button: PointerButton::Left,
-                            pressed: false,
-                        },
-                    )?;
-                    self.reply_labels(host, vec![target.clone()]);
-                } else {
+                    }
                     self.reply_labels(host, matches);
                 }
             }
@@ -492,6 +470,35 @@ pub(crate) fn find_labels(
         exact
     };
     matches.into_iter().cloned().collect()
+}
+
+pub(crate) fn label_click(
+    labels: &[worldrunner_world_simulation::ui::UiLabel],
+    query: &str,
+    nth: Option<usize>,
+) -> Result<(worldrunner_world_simulation::ui::UiLabel, Vec<PointerEvent>), String> {
+    let matches = find_labels(labels, query);
+    let target = match nth {
+        Some(index) => matches.get(index),
+        None => matches.first(),
+    }
+    .ok_or_else(|| format!("unknown label `{query}`"))?;
+    let [x, y, width, height] = target.screen_rect;
+    let centre = [f64::from(x + width / 2.0), f64::from(y + height / 2.0)];
+    Ok((
+        target.clone(),
+        vec![
+            PointerEvent::Moved(centre),
+            PointerEvent::Button {
+                button: PointerButton::Left,
+                pressed: true,
+            },
+            PointerEvent::Button {
+                button: PointerButton::Left,
+                pressed: false,
+            },
+        ],
+    ))
 }
 
 fn parse_button(name: &str) -> Result<PointerButton, PlayError> {

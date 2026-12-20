@@ -3,8 +3,32 @@
 //! Distances are metres. The service has no up axis, no gravity and returns no normals, so
 //! boxes and segments may be given in any Cartesian frame the caller uses consistently for
 //! both. Every box corner and segment endpoint lies within `±COORDINATE_LIMIT`.
+//!
+//! [`QueryService`] is the engine's interface for these queries and [`RapierQueries`] its
+//! implementation on Rapier:
+//!
+//! ```
+//! use glam::DVec3;
+//! use worldrunner_world_simulation::physics3d::{
+//!     Box3, ColliderDesc, ColliderGroup, QueryService, RapierQueries, Segment,
+//! };
+//!
+//! let mut queries = RapierQueries::new();
+//! let wall = Box3::try_from_min_max(DVec3::new(4.0, -1.0, 0.0), DVec3::new(5.0, 1.0, 3.0))?;
+//! queries.replace_group(
+//!     ColliderGroup(1),
+//!     vec![ColliderDesc { id: "wall".into(), shape: wall }],
+//! )?;
+//! let ray = Segment::try_new(DVec3::new(0.0, 0.0, 1.0), DVec3::new(8.0, 0.0, 1.0))?;
+//! let hit = queries.cast_segment(ColliderGroup(1), ray)?.expect("the wall is in the way");
+//! assert_eq!((hit.id, hit.fraction), ("wall", 0.5));
+//! # Ok::<(), worldrunner_world_simulation::physics3d::Physics3dError>(())
+//! ```
 
 use glam::DVec3;
+
+mod rapier;
+pub use rapier::RapierQueries;
 
 /// Bound on every box corner and segment endpoint, per axis, in metres (2^40). It keeps every
 /// value the ray-box test computes finite, which is what keeps that test free of panics.
@@ -83,6 +107,46 @@ impl Segment {
     }
 }
 
+/// A caller-chosen set of colliders that is replaced and queried as a unit. Still Aboard uses
+/// one group per deck. Unrelated to the Unity object layers that 2D physics filters on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ColliderGroup(pub u32);
+
+/// One collider of a group: a box and the id a hit reports.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ColliderDesc {
+    pub id: String,
+    pub shape: Box3,
+}
+
+/// The nearest hit of a segment. `fraction` is the hit's position along the segment, from 0
+/// at the start to 1 at the end; 0 means the start is inside or on the box. `id` borrows the
+/// service, so copy it out before mutating the service again.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SegmentHit<'a> {
+    pub id: &'a str,
+    pub fraction: f64,
+}
+
+/// Segment queries against groups of axis-aligned boxes.
+pub trait QueryService {
+    /// Replaces every collider in `group` with `colliders`, in the given order. Validates the
+    /// whole batch first and changes nothing on error (`DuplicateId`).
+    fn replace_group(
+        &mut self,
+        group: ColliderGroup,
+        colliders: Vec<ColliderDesc>,
+    ) -> Result<(), Physics3dError>;
+
+    /// The nearest collider in `group` hit by `segment`. Equal fractions resolve to the
+    /// collider given earlier to `replace_group`. The only error is `UnknownGroup`.
+    fn cast_segment(
+        &self,
+        group: ColliderGroup,
+        segment: Segment,
+    ) -> Result<Option<SegmentHit<'_>>, Physics3dError>;
+}
+
 fn within_limit(point: DVec3) -> bool {
     point.abs().max_element() <= COORDINATE_LIMIT
 }
@@ -99,6 +163,10 @@ pub enum Physics3dError {
     NonFiniteSegment,
     #[error("segment is shorter than MIN_SEGMENT_AXIS on every axis")]
     DegenerateSegment,
+    #[error("collider id `{id}` appears twice in group {group:?}")]
+    DuplicateId { group: ColliderGroup, id: String },
+    #[error("group {0:?} has not been set")]
+    UnknownGroup(ColliderGroup),
 }
 
 #[cfg(test)]

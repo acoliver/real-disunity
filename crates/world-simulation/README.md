@@ -63,6 +63,15 @@ segment shorter than `MIN_SEGMENT_AXIS` (2^-30 m) on every axis
 `end - start`, including subnormals and `-0.0`, as `+0.0`. The end moves by less
 than 2^-30 m on that axis, and every value the box test computes stays finite.
 
+`RapierQueries` implements the `QueryService` trait on Rapier (`rapier3d-f64`,
+built with only `dim3` and `f64`). `replace_group(group, colliders)` replaces a
+`ColliderGroup`'s boxes in the given order and refuses a batch with two equal
+ids (`DuplicateId`) without changing any group. `cast_segment(group, segment)`
+returns the nearest `SegmentHit { id, fraction }` in that group, refusing a
+group never set (`UnknownGroup`); on equal fractions the collider given earlier
+wins. A start strictly inside a box hits at fraction 0. The feature's
+dependency licences are listed in `THIRD-PARTY-LICENSES.md`.
+
 ## Short-clip audio
 
 The caller-owned `audio::AudioMixer` holds typed clip and voice identities,

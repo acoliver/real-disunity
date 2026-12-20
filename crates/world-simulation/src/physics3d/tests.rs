@@ -1,6 +1,7 @@
 use glam::DVec3;
 
 mod box3;
+mod queries;
 mod segment;
 
 fn bits(v: DVec3) -> [u64; 3] {

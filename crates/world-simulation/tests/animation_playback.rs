@@ -51,8 +51,8 @@ fn line(points: &[(f32, f32)]) -> Curve {
     Curve { keys }
 }
 
-fn constant(value: f32) -> Option<Curve> {
-    Some(line(&[(0.0, value), (1.0, value)]))
+fn constant(value: f32) -> Curve {
+    line(&[(0.0, value), (1.0, value)])
 }
 
 /// The hip slides from x 0 to x 2 over the second, at height 1; the knee turns from rest to a
@@ -60,12 +60,12 @@ fn constant(value: f32) -> Option<Curve> {
 fn swing_clip() -> AnimationClip {
     let hip = CurveTarget::Translation([
         Some(line(&[(0.0, 0.0), (1.0, 2.0)])),
-        constant(1.0),
-        constant(0.0),
+        Some(constant(1.0)),
+        Some(constant(0.0)),
     ]);
     let knee = CurveTarget::Rotation([
-        constant(0.0),
-        constant(0.0),
+        Some(constant(0.0)),
+        Some(constant(0.0)),
         Some(line(&[(0.0, 0.0), (1.0, FRAC_1_SQRT_2)])),
         Some(line(&[(0.0, 1.0), (1.0, FRAC_1_SQRT_2)])),
     ]);
@@ -282,9 +282,9 @@ fn sparse_translation_channels_preserve_the_current_unanimated_axes() {
     frame(&mut world);
     frame(&mut world);
     let after = world.local_transform(rig.hip).unwrap().translation;
-    assert_eq!(after.x, 1.0);
-    assert_eq!(after.y, before.y);
-    assert_eq!(after.z, before.z);
+    assert_eq!(after.x.to_bits(), 1.0_f32.to_bits());
+    assert_eq!(after.y.to_bits(), before.y.to_bits());
+    assert_eq!(after.z.to_bits(), before.z.to_bits());
 }
 
 #[test]
@@ -458,8 +458,11 @@ fn an_inert_clip_is_told_apart_from_a_still_pose() {
     inert.unsupported = vec!["a float curve of m_Materials.Array.data[0] on Body".into()];
     let mut still = swing_clip();
     still.curves.truncate(1);
-    still.curves[0].target =
-        CurveTarget::Translation([constant(0.0), constant(1.0), constant(0.0)]);
+    still.curves[0].target = CurveTarget::Translation([
+        Some(constant(0.0)),
+        Some(constant(1.0)),
+        Some(constant(0.0)),
+    ]);
     let rigs = [rig(&mut world), rig(&mut world)];
     for (rig, clip) in rigs.iter().zip([inert, still]) {
         let clip = world.add_animation_clip(clip).unwrap();
@@ -528,15 +531,15 @@ fn a_clip_whose_keys_are_out_of_order_or_not_finite_is_refused() {
                 },
             ],
         }),
-        constant(0.0),
+        Some(constant(0.0)),
     ]);
     let mut unbounded = swing_clip();
     unbounded.length = f32::INFINITY;
     let mut empty = swing_clip();
     empty.curves[1].target = CurveTarget::Scale([
         Some(Curve { keys: Vec::new() }),
-        constant(1.0),
-        constant(1.0),
+        Some(constant(1.0)),
+        Some(constant(1.0)),
     ]);
     for clip in [unordered, unbounded, empty] {
         assert!(
@@ -625,8 +628,8 @@ fn weighted_key_tangents_use_the_bezier_curve_shape() {
                 },
             ],
         }),
-        constant(1.0),
-        constant(0.0),
+        Some(constant(1.0)),
+        Some(constant(0.0)),
     ]);
     let clip = world.add_animation_clip(clip).unwrap();
     let controller = world

@@ -1,6 +1,6 @@
 //! Sampling curves and clips at a time.
 
-use glam::{DQuat, Quat, Vec3};
+use glam::{DQuat, DVec3, Quat, Vec3};
 
 use super::{AnimationClip, Curve, CurveTarget, Key};
 use crate::LocalTransform;
@@ -109,25 +109,25 @@ fn bezier(points: [f64; 4], t: f64) -> f64 {
         + t.powi(3) * points[3]
 }
 
+fn sampled_channels<const N: usize>(
+    curves: &[Option<Curve>; N],
+    time: f64,
+    current: [f32; N],
+) -> [f64; N] {
+    std::array::from_fn(|i| {
+        curves[i]
+            .as_ref()
+            .map_or_else(|| f64::from(current[i]), |curve| curve.sample(time))
+    })
+}
+
 fn vector(curves: &[Option<Curve>; 3], time: f64, current: Vec3) -> Vec3 {
-    let mut values = current.to_array();
-    for (value, curve) in values.iter_mut().zip(curves) {
-        if let Some(curve) = curve {
-            *value = curve.sample(time) as f32;
-        }
-    }
-    Vec3::from_array(values)
+    DVec3::from_array(sampled_channels(curves, time, current.to_array())).as_vec3()
 }
 
 /// The normalized quaternion the authored channels and current rotation give at `time`.
 fn rotation(curves: &[Option<Curve>; 4], time: f64, current: Quat) -> Option<Quat> {
-    let mut values = current.to_array().map(f64::from);
-    for (value, curve) in values.iter_mut().zip(curves) {
-        if let Some(curve) = curve {
-            *value = curve.sample(time);
-        }
-    }
-    let [x, y, z, w] = values;
+    let [x, y, z, w] = sampled_channels(curves, time, current.to_array());
     let quat = DQuat::from_xyzw(x, y, z, w);
     let length = quat.length();
     (length > f64::EPSILON && length.is_finite()).then(|| (quat / length).as_quat())
@@ -162,7 +162,7 @@ impl AnimationClip {
 pub(super) fn apply(target: &CurveTarget, time: f64, value: &mut LocalTransform) -> bool {
     match target {
         CurveTarget::Translation(curves) => {
-            value.translation = vector(curves, time, value.translation)
+            value.translation = vector(curves, time, value.translation);
         }
         CurveTarget::Scale(curves) => value.scale = vector(curves, time, value.scale),
         CurveTarget::Rotation(curves) => match rotation(curves, time, value.rotation) {

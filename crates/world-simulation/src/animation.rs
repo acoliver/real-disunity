@@ -249,7 +249,7 @@ fn validate_clip(clip: &AnimationClip) -> Result<(), WorldError> {
                 curves.iter().flatten().try_for_each(validate_curve)?;
             }
             CurveTarget::Rotation(curves) => {
-                curves.iter().flatten().try_for_each(validate_curve)?
+                curves.iter().flatten().try_for_each(validate_curve)?;
             }
         }
     }

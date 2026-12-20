@@ -122,3 +122,36 @@ fn a_scene_without_a_route_has_no_gbuffer() {
     frame(&mut renderer, &context);
     assert!(renderer.scene_mut().gbuffer_texture(0).is_none());
 }
+
+/// The G-buffer entry reads the placement's own game record: the declared quad is object 1, so
+/// changing record 1 changes its texels, and changing record 0 (the ground's) does not.
+#[test]
+fn a_declared_placement_reads_its_own_game_record() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let capture = |records: [[f32; 4]; 3]| {
+        let mut program = super::declared_casters::game_program(0);
+        program.instance_data = records
+            .into_iter()
+            .flatten()
+            .flat_map(f32::to_le_bytes)
+            .collect::<Vec<_>>()
+            .into();
+        let mut programs = crate::object::GameMaterialPrograms::default();
+        programs.register(program);
+        let mut renderer = shadowed(&context, &declared_scene(), settings()).unwrap();
+        renderer
+            .scene_mut()
+            .set_game_material_programs(&programs)
+            .unwrap();
+        renderer.scene_mut().set_deferred_route(Some(route()));
+        frame(&mut renderer, &context);
+        let albedo = renderer.scene_mut().gbuffer_texture(0).unwrap();
+        read_rgba8(&context, &albedo)
+    };
+    let quad = [1.0, 0.0, 0.0, 1.0];
+    let red = capture([[0.0; 4], quad, [0.0; 4]]);
+    assert!(red.iter().filter(|&&t| t == [255, 0, 0, 255]).count() > 16);
+    let ground_changed = capture([[0.0, 1.0, 0.0, 1.0], quad, [0.0; 4]]);
+    assert_eq!(ground_changed, red, "record 0 belongs to the ground");
+}

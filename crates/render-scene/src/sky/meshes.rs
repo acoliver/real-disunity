@@ -244,13 +244,14 @@ impl Meshes {
                 crate::object::program::Context::new(
                     crate::object::program::Description {
                         device: self.device.clone(),
-                        source: crate::renderer::celestial_source(composition, lighting, anchored)
-                            .into(),
+                        text: crate::object::program::DescriptionText::Celestial(
+                            crate::renderer::celestial_source(composition, lighting, anchored)
+                                .into(),
+                        ),
                         colors: vec![wgpu::TextureFormat::Rgba16Float],
                         samples: self.samples,
                         front_face,
                         depth: crate::renderer::depth::DepthMode::Independent,
-                        previous_transforms: false,
                         constants: crate::renderer::celestial_constants(raster, lighting),
                         frame: self.scene.frame_layout().clone(),
                         shadow: None,

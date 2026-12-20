@@ -14,6 +14,7 @@ mod deferred_gbuffer;
 mod deferred_lighting;
 mod deferred_lighting_inputs;
 mod deferred_lighting_shadows;
+mod deferred_lighting_vertex;
 mod deferred_msaa;
 mod deferred_plain;
 mod depth_reuse;

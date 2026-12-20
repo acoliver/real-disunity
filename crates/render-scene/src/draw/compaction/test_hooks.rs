@@ -20,6 +20,43 @@ impl CompactionBytes {
 }
 
 impl SceneGpu {
+    pub(crate) fn gathered_bounds_buffer_for_test(&self, view: usize) -> Option<Buffer> {
+        self.views[view]
+            .compaction
+            .committed
+            .read()
+            .gathered_bounds()
+            .cloned()
+    }
+
+    pub(crate) fn gathered_bounds_bytes_for_test(&self, view: usize) -> u64 {
+        let plan = Plan::new(&self.views[view].published.read().ranges).expect("compactable view");
+        u64::from(plan.total) * 32
+    }
+
+    pub(crate) fn gathered_bounds_for_test(&self, view: usize) -> Vec<[[u32; 4]; 2]> {
+        let plan = Plan::new(&self.views[view].published.read().ranges).expect("compactable view");
+        let mut expected = Vec::with_capacity(plan.total as usize);
+        for copy in &plan.copies {
+            let batch = &self.instances.batches[&copy.key];
+            let bounds = batch.bounds.read();
+            for slot in copy.source.clone() {
+                let boxes = bounds.boxes(slot as usize);
+                let mut minimum = boxes[0][0];
+                let mut maximum = boxes[0][1];
+                for bounds in &boxes[1..] {
+                    minimum = minimum.min(bounds[0]);
+                    maximum = maximum.max(bounds[1]);
+                }
+                expected.push([
+                    minimum.extend(0.0).to_array().map(f32::to_bits),
+                    maximum.extend(0.0).to_array().map(f32::to_bits),
+                ]);
+            }
+        }
+        expected
+    }
+
     /// Sizes of the committed mirror, view buffers and run lists.
     pub(crate) fn compaction_bytes(&self) -> CompactionBytes {
         let pair = |current: &Buffer, previous: Option<&Buffer>| {

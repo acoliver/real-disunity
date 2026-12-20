@@ -82,7 +82,22 @@ impl IndirectArgs {
     }
 }
 
+fn append_slot_bounds(bytes: &mut Vec<u8>, boxes: &[[glam::Vec3; 2]]) {
+    let mut minimum = boxes[0][0];
+    let mut maximum = boxes[0][1];
+    for bounds in &boxes[1..] {
+        minimum = minimum.min(bounds[0]);
+        maximum = maximum.max(bounds[1]);
+    }
+    for value in [minimum.extend(0.0), maximum.extend(0.0)] {
+        for component in value.to_array() {
+            bytes.extend_from_slice(&component.to_le_bytes());
+        }
+    }
+}
+
 /// Everything the gathered bytes depend on.
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Key {
     selection: SelectionKey,
@@ -182,6 +197,13 @@ pub(super) struct Resident {
 pub(super) struct IndirectResident {
     buffer: Arc<Tracked<Buffer>>,
     records: Arc<[(SelectedRange, std::ops::Range<u32>, IndirectArgs)]>,
+    bounds: Arc<Tracked<Buffer>>,
+}
+
+impl Resident {
+    pub(crate) fn gathered_bounds(&self) -> Option<&Buffer> {
+        self.indirect.as_ref().map(|indirect| &**indirect.bounds)
+    }
 }
 
 #[derive(Debug)]
@@ -320,7 +342,7 @@ impl SceneGpu {
             return;
         };
         let groups: Arc<[SelectedRange]> = work.plan().groups.as_slice().into();
-        let indirect = self.stage_indirect(context, &groups);
+        let indirect = self.stage_indirect(context, &groups, &work.plan().copies);
         let resident = Resident {
             key: Some(key),
             buffers,
@@ -343,6 +365,7 @@ impl SceneGpu {
         &self,
         context: &mut PrepareContext<'_>,
         groups: &[SelectedRange],
+        copies: &[plan::Gather],
     ) -> Option<IndirectResident> {
         if !self.indirect_draws.load() || groups.is_empty() {
             return None;
@@ -379,10 +402,58 @@ impl SceneGpu {
             bytes.extend_from_slice(&(*args).bytes());
         }
         context.upload_buffer(&buffer, 0, &bytes);
+        let bounds = self.stage_gathered_bounds(context, copies)?;
         Some(IndirectResident {
             buffer,
             records: Arc::from(records),
+            bounds,
         })
+    }
+
+    fn stage_gathered_bounds(
+        &self,
+        context: &mut PrepareContext<'_>,
+        copies: &[plan::Gather],
+    ) -> Option<Arc<Tracked<Buffer>>> {
+        let records: usize = copies
+            .iter()
+            .map(|copy| (copy.source.end - copy.source.start) as usize)
+            .sum();
+        if records == 0 {
+            return None;
+        }
+        let bytes_len = records.checked_mul(32)?;
+        let capacity = u64::try_from(bytes_len).ok()?.checked_next_power_of_two()?;
+        let limits = context.device().limits();
+        if capacity > limits.max_buffer_size {
+            return None;
+        }
+        assert!(
+            capacity <= limits.max_storage_buffer_binding_size,
+            "gathered bounds buffer of {capacity} bytes exceeds the storage binding limit"
+        );
+        let buffer = Arc::new(self.instances.census.create_buffer(
+            context.device(),
+            ResourceClass::Instance,
+            &wgpu::BufferDescriptor {
+                label: Some("view gathered instance bounds"),
+                size: capacity,
+                usage: wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::COPY_DST
+                    | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            },
+        ));
+        let mut bytes = Vec::with_capacity(bytes_len);
+        for copy in copies {
+            let batch = &self.instances.batches[&copy.key];
+            let bounds = batch.bounds.read();
+            for slot in copy.source.clone() {
+                append_slot_bounds(&mut bytes, bounds.boxes(slot as usize));
+            }
+        }
+        context.upload_buffer(&buffer, 0, &bytes);
+        Some(buffer)
     }
 
     /// The indirect argument records for every direct material draw in `group`.
@@ -553,6 +624,7 @@ impl SceneGpu {
             buffers.previous.as_deref().map(|b| &**b),
             buffers.skin.as_deref().map(|b| &**b),
         );
+        let _gathered_bounds = resident.gathered_bounds();
         if let Some(indirect) = resident.indirect.as_ref() {
             sink.indirect(&indirect.buffer, &indirect.records);
         }

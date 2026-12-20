@@ -58,7 +58,7 @@ fn segment(budget: u64, hold_unnamed: bool) -> Segment {
     records.push(copy);
     let expected_kept = records.iter().filter(|record| !is_state(record)).count();
     let mut report = Report::default();
-    let built = host.build_segment(&mut adapted.frame, records, &mut report);
+    let built = host.build_segment(&mut adapted.frame, records, 0, &mut report);
     let live = host.runtime.live_bytes();
     Segment {
         built,

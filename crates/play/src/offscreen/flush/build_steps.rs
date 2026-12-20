@@ -164,6 +164,7 @@ impl super::OffscreenHost {
                 &self.arena,
                 &mut adapted,
                 BuildKind::Ordinary,
+                0,
                 Some(Reclaiming {
                     adapter: &mut self.adapter,
                     settling,

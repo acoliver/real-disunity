@@ -35,6 +35,8 @@ pub enum ListPlanKind {
 #[derive(Clone, Copy, Default)]
 pub struct BuildOffer<'a> {
     pub kind: BuildKind,
+    /// Whole-frame index represented by the first record of this build.
+    pub record_offset: usize,
     /// Receives the tally of the final counted build. Refusals leave it untouched.
     pub replay: Option<&'a Cell<ReplayMetrics>>,
 }

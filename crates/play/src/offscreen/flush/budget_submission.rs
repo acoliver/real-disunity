@@ -239,6 +239,7 @@ fn screen_clear(host: &mut OffscreenHost, size: [u32; 2]) -> super::OffscreenOpe
         &host.arena,
         &mut adapted,
         BuildKind::Sync,
+        0,
         None,
     )
     .unwrap()

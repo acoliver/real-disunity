@@ -405,6 +405,7 @@ impl OffscreenState {
         runtime: &mut ProgramRuntime,
         frame: &OffscreenFrame,
         defaults: DefaultBuffers,
+        record_offset: usize,
         selected: Option<&(AuthoredProducer, producer::ProducerObservation)>,
         storage: &mut AssemblyStorage<'_>,
     ) -> Result<PlannedRecords, Refusal> {
@@ -450,6 +451,7 @@ impl OffscreenState {
             &mut services,
             frame,
             selected.map(|(producer, _)| producer.record_index),
+            record_offset,
         );
         services.planning().finish_frame(frame.records.len());
         let planned = planned?;

@@ -37,6 +37,7 @@ impl Room {
             &self.device.2,
             &mut adapted,
             BuildKind::Ordinary,
+            0,
             reclaiming.then_some(Reclaiming {
                 adapter: &mut self.adapter,
                 settling: Settling::Wait,

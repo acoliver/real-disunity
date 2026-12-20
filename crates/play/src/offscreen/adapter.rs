@@ -515,7 +515,7 @@ pub fn build(
     arena: &ProgramArena,
     adapted: &mut Adapted,
 ) -> Result<OffscreenOperations, OffscreenError> {
-    build_for(state, runtime, arena, adapted, BuildKind::Ordinary, None)
+    build_for(state, runtime, arena, adapted, BuildKind::Ordinary, 0, None)
 }
 
 /// What a build may use to give storage back when the budget refuses the frame: the adapter that
@@ -532,6 +532,7 @@ pub(super) fn build_for(
     arena: &ProgramArena,
     adapted: &mut Adapted,
     kind: BuildKind,
+    record_offset: usize,
     reclaiming: Option<Reclaiming<'_>>,
 ) -> Result<OffscreenOperations, OffscreenError> {
     let _span = crate::update_timing::Profile::span("build");
@@ -543,6 +544,7 @@ pub(super) fn build_for(
     let before = metrics.as_ref().map(|_| runtime.stats());
     let offer = BuildOffer {
         kind,
+        record_offset,
         replay: metrics.as_ref().map(|metrics| &metrics.replay),
     };
     let mut built = state.build_offer(runtime, arena, &adapted.frame, offer, metrics.as_ref());

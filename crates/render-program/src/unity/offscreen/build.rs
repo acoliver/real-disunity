@@ -360,7 +360,14 @@ impl OffscreenState {
             shares: Vec::new(),
             lists: ListBuild::for_frame(attempt.mode, attempt.offer, frame),
         };
-        let records = self.plan_records(runtime, frame, defaults, selected, &mut storage)?;
+        let records = self.plan_records(
+            runtime,
+            frame,
+            defaults,
+            attempt.offer.record_offset,
+            selected,
+            &mut storage,
+        )?;
         let draws = records.steps.iter().map(steps::Step::planned_draws).sum();
         if let Some(metrics) = metrics {
             let (lists, list_draws) = storage.lists.replayed_counts();

@@ -87,7 +87,7 @@ fn replay_metrics_sync_recovery_and_ordinary_offers_use_the_same_row() {
     let profile = Profile::begin().unwrap();
     let segment = adapted.frame.records.clone();
     let (_, kept) = host
-        .build_segment(&mut adapted.frame, segment, &mut adapted.report)
+        .build_segment(&mut adapted.frame, segment, 0, &mut adapted.report)
         .unwrap();
     assert_eq!(kept, 1);
     assert_eq!(adapted.report.phases.refusals, 1);
@@ -187,7 +187,7 @@ fn moving_one_internal_gap_preserves_misses_but_changes_both_endpoints() {
         input.frame.records[omitted] = globals;
         let profile = Profile::begin().unwrap();
         let (_, kept) = host
-            .build_segment(&mut input.frame, sync, &mut input.report)
+            .build_segment(&mut input.frame, sync, 0, &mut input.report)
             .unwrap();
         assert_eq!(kept, 2);
         for _ in 0..2 {
@@ -245,7 +245,7 @@ fn a_synchronous_segment_leaves_the_ordinary_replay_unchanged() {
         build(&mut host.state, &mut host.runtime, &host.arena, &mut input).unwrap();
         let profile = Profile::begin().unwrap();
         if with_segment {
-            host.build_segment(&mut input.frame, vec![list], &mut input.report)
+            host.build_segment(&mut input.frame, vec![list], 0, &mut input.report)
                 .unwrap();
         }
         build(&mut host.state, &mut host.runtime, &host.arena, &mut input).unwrap();
@@ -348,7 +348,7 @@ fn list_runs_distinguish_one_shift_from_many_short_runs() {
         shifted.rotate_right(shift);
         let profile = Profile::begin().unwrap();
         build(&mut host.state, &mut host.runtime, &host.arena, &mut input).unwrap();
-        host.build_segment(&mut input.frame, shifted, &mut input.report)
+        host.build_segment(&mut input.frame, shifted, 0, &mut input.report)
             .unwrap();
         build(&mut host.state, &mut host.runtime, &host.arena, &mut input).unwrap();
         assert_eq!(input.report.phases.refusals, 0);
@@ -419,7 +419,7 @@ fn list_runs_report_only_surviving_slots_and_explicit_empty() {
         Vec::new(),
         vec![Record::Globals(Arc::default())],
     ] {
-        host.build_segment(&mut input.frame, records, &mut input.report)
+        host.build_segment(&mut input.frame, records, 0, &mut input.report)
             .unwrap();
     }
     assert_eq!(input.report.phases.refusals, 1);
@@ -458,7 +458,7 @@ fn recovery_counts_the_final_mixed_build_once_after_two_refusals() {
     let records = vec![invalid.clone(), list.clone(), globals, invalid, list];
     let profile = Profile::begin().unwrap();
     let (_, kept) = host
-        .build_segment(&mut input.frame, records, &mut input.report)
+        .build_segment(&mut input.frame, records, 0, &mut input.report)
         .unwrap();
     assert_eq!(kept, 2);
     assert_eq!(input.report.phases.refusals, 1);
@@ -501,7 +501,7 @@ fn recovery_counts_replayed_work_and_respects_an_intervening_empty_offer() {
         retry,
         surviving,
     ] {
-        host.build_segment(&mut input.frame, records, &mut input.report)
+        host.build_segment(&mut input.frame, records, 0, &mut input.report)
             .unwrap();
     }
     let rows = measured_offers(profile);
@@ -575,7 +575,7 @@ fn recovery_counts_only_the_rest_after_budget_and_record_refusals() {
     let records = vec![list.clone(), invalid, Record::Globals(Arc::default()), list];
     let profile = Profile::begin().unwrap();
     let (_, kept) = host
-        .build_segment(&mut input.frame, records, &mut input.report)
+        .build_segment(&mut input.frame, records, 0, &mut input.report)
         .unwrap();
     assert_eq!(kept, 2);
     assert_eq!(input.report.phases.refusals, 1);
@@ -674,7 +674,7 @@ fn recovery_keeps_initial_list_attempts_but_reports_the_final_work() {
     ];
     let profile = Profile::begin().unwrap();
     let (_, kept) = host
-        .build_segment(&mut input.frame, records, &mut input.report)
+        .build_segment(&mut input.frame, records, 0, &mut input.report)
         .unwrap();
     assert_eq!(kept, 3);
     assert_eq!(input.report.phases.refusals, 1);

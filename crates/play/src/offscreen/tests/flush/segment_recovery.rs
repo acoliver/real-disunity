@@ -110,7 +110,7 @@ fn camera_after_isolated_copy_mismatch_uses_borrowed_tables() {
     let mut segment = vec![copy];
     segment.extend_from_slice(&records);
     let (operations, kept) = host
-        .build_segment(&mut frame, segment, &mut report)
+        .build_segment(&mut frame, segment, 0, &mut report)
         .unwrap();
     assert_copy_isolated(&report);
     assert_eq!(kept, 1);
@@ -127,7 +127,7 @@ fn camera_after_isolated_copy_mismatch_uses_borrowed_tables() {
     });
     let mut next = Report::default();
     let (operations, kept) = host
-        .build_segment(&mut frame, next_segment, &mut next)
+        .build_segment(&mut frame, next_segment, 0, &mut next)
         .unwrap();
     assert_eq!(kept, 1);
     assert!(next.failures.is_empty(), "{:?}", next.failures);

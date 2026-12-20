@@ -143,3 +143,38 @@ fn parts_keep_the_order_of_the_records_around_a_dispatch() {
     assert_eq!(split_before, before);
     assert_eq!(split_after, after);
 }
+#[test]
+fn sync_segments_select_fresh_for_different_global_records() {
+    let directory = tempfile::tempdir().unwrap();
+    write_compute(directory.path(), "heights", vec![(1, copy_object())]);
+    let mut host = host(directory.path());
+    host.set_draw_budget(RENDERS * PER_RENDER);
+    let mut world = world();
+    let first = target(&mut world, HEIGHT);
+    let second = target(&mut world, HEIGHT);
+    camera_render(&mut world, first);
+    camera_render(&mut world, second);
+    let shader = scaling(&mut world);
+    let first_buffer = compute_buffer(&mut world, SIDE * SIDE);
+    let second_buffer = compute_buffer(&mut world, SIDE * SIDE);
+    dispatch(&mut world, shader, (first, first_buffer), [2, 2, 1]);
+    dispatch(&mut world, shader, (second, second_buffer), [2, 2, 1]);
+    let snapshot = snapshot(&mut world);
+    let before = host.test_runtime_stats();
+
+    let outcome = host.flush(&snapshot, &Quad).unwrap();
+    let after = host.test_runtime_stats();
+
+    assert!(
+        outcome.report.failures.is_empty(),
+        "{:?}",
+        outcome.report.failures
+    );
+    assert!(
+        after.plans_selected >= before.plans_selected + 2,
+        "{before:?} -> {after:?}"
+    );
+    outcome.apply(&mut world).unwrap();
+    assert_eq!(floats(&world, first_buffer), expected());
+    assert_eq!(floats(&world, second_buffer), expected());
+}

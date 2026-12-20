@@ -833,7 +833,7 @@ impl Session<'_> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 impl Session<'_> {
     /// Runs `work` on the render thread after the frames sent so far, and returns its value.
     pub(crate) fn with_renderer<T: Send + 'static>(

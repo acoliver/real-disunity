@@ -26,5 +26,8 @@ fn gpu_a_replaced_reflection_plans_the_passes_of_a_scene_without_reflections() {
 fn gpu_a_stock_reflection_plans_passes_the_replaced_one_does_not() {
     let stock = frame(Some(reflections()), StockReplacement::NONE);
     let without = frame(None, StockReplacement::NONE);
-    assert_ne!(stock.passes, without.passes, "the stock reflections plan passes");
+    assert_ne!(
+        stock.passes, without.passes,
+        "the stock reflections plan passes"
+    );
 }

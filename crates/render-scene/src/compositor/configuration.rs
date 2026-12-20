@@ -87,7 +87,7 @@ impl RendererConfiguration {
         }
     }
     fn needs_before_alpha_depth(&self) -> bool {
-        self.mesh_alpha && self.ssr.is_some_and(|ssr| ssr.enabled)
+        self.mesh_alpha && snapshots::stock_reflections(self)
     }
 
     pub fn allocations(&self) -> AllocationSet {
@@ -158,7 +158,9 @@ impl RendererConfiguration {
     fn prepass_metadata(&self) -> Option<super::depth_reuse::Prepass> {
         super::depth_reuse::prepass_metadata(
             self.ssao,
-            self.ssr.as_ref(),
+            self.ssr
+                .as_ref()
+                .filter(|_| !self.game_passes.stock_replacement().reflections),
             self.depth_fitting.is_some(),
         )
     }
@@ -356,7 +358,8 @@ fn screen_hierarchy_allocations(settings: &RendererConfiguration, set: &mut Allo
 }
 fn reflection_allocations(settings: &RendererConfiguration, set: &mut AllocationSet) {
     let [w, h] = settings.frame.size;
-    if let Some(ssr) = settings.ssr.filter(|ssr| ssr.enabled) {
+    let replaced = settings.game_passes.stock_replacement().reflections;
+    if let Some(ssr) = settings.ssr.filter(|ssr| ssr.enabled && !replaced) {
         set.texture(
             "empty reflection environment",
             [1, 1, 6],

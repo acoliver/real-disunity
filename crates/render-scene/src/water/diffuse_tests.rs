@@ -95,6 +95,7 @@ fn water_diffuse_conventions_have_distinct_reused_pipelines() {
         context.submission(),
         FrameConfig::new([32, 32], wgpu::TextureFormat::Rgba16Float, 1),
         vec![settings()],
+        true,
     )
     .unwrap();
     // The fixture clears its shadow map in a submission of its own, before the frame opens.

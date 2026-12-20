@@ -120,7 +120,9 @@ fn finish_renderer(
     carried: Carried<'_>,
 ) -> Result<(), PostError> {
     let device = context.device();
-    renderer.install_reflections(device)?;
+    if !settings.game_passes.stock_replacement().reflections {
+        renderer.install_reflections(device)?;
+    }
     renderer.share_metadata_depth(device);
     install_jitter(renderer, settings)?;
     // The inventory installs first: what its factories draw decides whether the stock water

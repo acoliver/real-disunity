@@ -312,7 +312,7 @@ impl FrameRenderer {
         let bank = &slots[self.frame_slot];
         let lent = FrameSnapshots {
             color: request.color.then(|| SnapshotImage::of(&bank.color)),
-            linear_depth: request.depth.then(|| SnapshotImage::of(&bank.depth)),
+            linear_depth: request.depth.then(|| SnapshotImage::of(bank.depth())),
             device_depth: bank
                 .device_depth
                 .as_ref()
@@ -320,7 +320,7 @@ impl FrameRenderer {
                 .map(|depth| SnapshotImage::of(&depth.texture)),
             post_water_depth: request
                 .final_depth
-                .then(|| SnapshotImage::of(&bank.final_depth)),
+                .then(|| SnapshotImage::of(bank.final_depth())),
             post_water_device_depth: bank
                 .final_device_depth
                 .as_ref()

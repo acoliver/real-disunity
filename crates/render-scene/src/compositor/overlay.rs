@@ -203,7 +203,7 @@ impl OverlayStage {
         self.depth = self.needs_depth().then(|| {
             super::overlay_depth::group(
                 device,
-                &snapshot.expect("scheduled annotation depth").final_depth,
+                snapshot.expect("scheduled annotation depth").final_depth(),
                 frame,
                 self.pipeline.as_ref().expect("prepared overlay").size,
             )

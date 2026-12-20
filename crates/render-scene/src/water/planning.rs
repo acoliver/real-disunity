@@ -159,6 +159,7 @@ fn executor(
         );
     }
     let snapshot = &mut snapshots[slot];
+    snapshot.ensure_depths(device, config, request.depth, request.final_depth);
     if request.before_alpha && raw {
         snapshot.ensure_before_alpha_depth(device, config);
     }

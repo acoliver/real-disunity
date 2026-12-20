@@ -4,8 +4,8 @@ mod cache;
 mod lazy_snapshots;
 mod pins;
 mod post_water_depth;
-mod replaced_reflections;
 mod rebind;
+mod replaced_reflections;
 mod water_draws;
 
 use super::*;

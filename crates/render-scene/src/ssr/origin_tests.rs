@@ -88,7 +88,7 @@ fn probe(
     let water = water_tests::water_fixture(context, config);
     clear_color(
         context,
-        &water.receivers[0][1],
+        &water.receivers()[0][1],
         wgpu::Color {
             r: 0.25,
             g: 0.75,
@@ -192,7 +192,7 @@ fn probe_views(
         .into_iter()
         .chain(ssr.hierarchy.iter())
         .chain([&ssr.source_depth, &ssr.source_depth])
-        .chain([&water.receivers[0][0], &water.receivers[0][1], depth])
+        .chain([&water.receivers()[0][0], &water.receivers()[0][1], depth])
         .collect();
     textures
         .iter()

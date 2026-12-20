@@ -495,14 +495,16 @@ impl FrameRenderer {
             }
         }
         if let Some(water) = self.game.replaces.stock_water(self.water.as_ref()) {
-            textures.extend(water.receivers[self.frame_slot].iter());
+            textures.extend(water.receivers()[self.frame_slot].iter());
         }
         if let Some(ssr) = &self.ssr {
             textures.extend(ssr.textures());
         }
         if let Some(snapshots) = self.snapshots.as_ref().filter(|_| self.snapshots_written()) {
             let snapshot = &snapshots[self.frame_slot];
-            textures.extend([&snapshot.color, &snapshot.depth, &snapshot.final_depth]);
+            textures.push(&snapshot.color);
+            textures.extend(snapshot.linear_depth.iter());
+            textures.extend(snapshot.post_water_depth.iter());
             if stock_mesh_alpha {
                 textures.push(snapshot.before_alpha.as_ref().expect("reflection depth"));
             }

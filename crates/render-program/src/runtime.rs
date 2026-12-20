@@ -15,6 +15,7 @@ use std::task::Context;
 use std::task::Poll;
 use std::task::Waker;
 
+use worldrunner_render_gpu::census::ResourceClass;
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_gpu::configuration::AllocationSet;
 use worldrunner_render_gpu::submission::Publications;
@@ -385,22 +386,33 @@ impl ProgramRuntime {
                             label: Some("render-program storage probe"),
                             entries: &[entry],
                         });
-                let _texture = self.device.create_texture(&wgpu::TextureDescriptor {
-                    label: Some("render-program storage probe"),
-                    size: wgpu::Extent3d {
-                        width: 1,
-                        height: 1,
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format,
-                    usage: wgpu::TextureUsages::STORAGE_BINDING,
-                    view_formats: &[],
-                });
+                self.authority
+                    .census()
+                    .create_texture(
+                        &self.device,
+                        "render-program storage probe",
+                        ResourceClass::Texture,
+                        &wgpu::TextureDescriptor {
+                            label: Some("render-program storage probe"),
+                            size: wgpu::Extent3d {
+                                width: 1,
+                                height: 1,
+                                depth_or_array_layers: 1,
+                            },
+                            mip_level_count: 1,
+                            sample_count: 1,
+                            dimension: wgpu::TextureDimension::D2,
+                            format,
+                            usage: wgpu::TextureUsages::STORAGE_BINDING,
+                            view_formats: &[],
+                        },
+                    )
+                    .map_err(|refusal| ProgramError::OverBudget {
+                        required: refusal.bytes,
+                        budget: refusal.free,
+                    })
             })
-            .is_ok();
+            .is_ok_and(|result| result.is_ok());
         self.storage_support
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

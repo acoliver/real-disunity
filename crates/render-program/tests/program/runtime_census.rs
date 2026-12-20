@@ -32,11 +32,13 @@ fn a_runtime_texture_is_counted_until_its_handle_is_released() {
         census.snapshot().get(ResourceClass::Texture),
         before + bytes
     );
-    assert!(census
-        .snapshot()
-        .owners()
-        .iter()
-        .any(|(owner, held)| owner == "runtime census texture" && *held == bytes));
+    assert!(
+        census
+            .snapshot()
+            .owners()
+            .iter()
+            .any(|(owner, held)| owner == "runtime census texture" && *held == bytes)
+    );
 
     runtime.release_texture(texture).unwrap();
     runtime.collect();
@@ -55,7 +57,9 @@ fn one_runtime_reservation_reduces_another_runtimes_census_capacity() {
 
     first.create_buffer("first runtime", &[0; 12]).unwrap();
     assert_eq!(
-        second.create_buffer("second runtime", &[0; 12]).unwrap_err(),
+        second
+            .create_buffer("second runtime", &[0; 12])
+            .unwrap_err(),
         ProgramError::OverBudget {
             required: 12,
             budget: 8
@@ -71,7 +75,9 @@ fn a_set_already_declared_in_the_census_is_not_counted_twice() {
     let census = gpu.authority.census();
     let before = census.snapshot().get(ResourceClass::Texture);
 
-    let held = runtime.hold_counted_external("declared runtime set", 24).unwrap();
+    let held = runtime
+        .hold_counted_external("declared runtime set", 24)
+        .unwrap();
     let declared = census.track_owned(ResourceClass::Texture, "declared runtime set", 24);
     assert_eq!(census.snapshot().get(ResourceClass::Texture), before + 24);
     assert_eq!(

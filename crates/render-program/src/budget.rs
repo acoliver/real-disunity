@@ -5,10 +5,10 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use worldrunner_render_gpu::census::{CensusEntry, MemoryCensus, ResourceClass};
 use worldrunner_render_gpu::configuration::{
     AllocationBudget, AllocationReservation, AllocationSet, ConfigurationError,
 };
-use worldrunner_render_gpu::census::{CensusEntry, MemoryCensus, ResourceClass};
 use worldrunner_render_gpu::submission::LeaseError;
 
 use crate::error::ProgramError;

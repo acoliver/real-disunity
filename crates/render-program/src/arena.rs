@@ -209,11 +209,10 @@ impl ProgramRuntime {
         if budget > arena {
             return Err(ProgramError::ArenaTooSmall { budget, arena });
         }
-        let census = self.authority.census().track_owned(
-            ResourceClass::Uniform,
-            "program arena",
-            arena,
-        );
+        let census =
+            self.authority
+                .census()
+                .track_owned(ResourceClass::Uniform, "program arena", arena);
         let backing = Arc::new(reservation);
         let id = self.ledger.open_arena(backing.clone())?;
         Ok(ProgramArena {

@@ -12,6 +12,37 @@ namespace Disunity.Native
 {
 
     /// <summary>
+    ///  One palette entry besides its sprite. `collider` is Unity's `Tile.ColliderType`: 0 None,
+    ///  1 Sprite, 2 Grid. The tile transform is the 2D affine `[m00 m01 tx; m10 m11 ty]`.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct DisunityTile
+    {
+        public uint collider;
+        public float r;
+        public float g;
+        public float b;
+        public float a;
+        public float m00;
+        public float m01;
+        public float m10;
+        public float m11;
+        public float tx;
+        public float ty;
+    }
+
+    /// <summary>
+    ///  A cell at (`x`, `y`) using palette entry `tile`.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct DisunityTileCell
+    {
+        public int x;
+        public int y;
+        public uint tile;
+    }
+
+    /// <summary>
     ///  A stored texture's description. `format` is the engine's `TextureFormat` value. `present` is
     ///  zero when a read names an identity nothing stored. `distance_spread` is the spread in texels of
     ///  the signed distance fields in an `Alpha8` atlas (0.5 at a glyph's edge, `1 / (2 * spread)` per

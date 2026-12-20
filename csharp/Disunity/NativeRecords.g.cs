@@ -23,6 +23,50 @@ namespace Disunity.Native
     }
 
     /// <summary>
+    ///  One transform curve of a clip: `path` is the null-terminated path below the animator's
+    ///  object (a u64 address), `target` is 0 for translation, 1 for rotation or 2 for scale,
+    ///  and `curves` is the address of `curve_count` component curves.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct DisunityTransformCurve
+    {
+        public ulong path;
+        public uint target;
+        public uint curve_count;
+        public ulong curves;
+    }
+
+    /// <summary>
+    ///  One state of a controller: its short and full-path name hashes, the registered clip it
+    ///  plays (0 for none) and its own speed.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct DisunityControllerState
+    {
+        public int short_name_hash;
+        public int full_path_hash;
+        public ulong clip;
+        public float speed;
+    }
+
+    /// <summary>
+    ///  An animator's current state, as the world reports it.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct DisunityAnimatorState
+    {
+        public uint present;
+        public int short_name_hash;
+        public int full_path_hash;
+        public ulong clip;
+        public double time;
+        public double normalized_time;
+        public float length;
+        public uint looping;
+        public float speed;
+    }
+
+    /// <summary>
     ///  A camera's serialized settings. `clear_flags` uses Unity's `CameraClearFlags` values:
     ///  1 Skybox, 2 SolidColor, 3 Depth, 4 Nothing. `orthographic` is 1 for an orthographic lens and 0
     ///  for a perspective one with `field_of_view` degrees; both sizes are kept. `culling_mask` is one
@@ -698,37 +742,6 @@ namespace Disunity.Native
         public float gap_y;
         public float anchor_x;
         public float anchor_y;
-    }
-
-    /// <summary>
-    ///  One palette entry besides its sprite. `collider` is Unity's `Tile.ColliderType`: 0 None,
-    ///  1 Sprite, 2 Grid. The tile transform is the 2D affine `[m00 m01 tx; m10 m11 ty]`.
-    /// </summary>
-    [StructLayout(LayoutKind.Sequential)]
-    internal unsafe partial struct DisunityTile
-    {
-        public uint collider;
-        public float r;
-        public float g;
-        public float b;
-        public float a;
-        public float m00;
-        public float m01;
-        public float m10;
-        public float m11;
-        public float tx;
-        public float ty;
-    }
-
-    /// <summary>
-    ///  A cell at (`x`, `y`) using palette entry `tile`.
-    /// </summary>
-    [StructLayout(LayoutKind.Sequential)]
-    internal unsafe partial struct DisunityTileCell
-    {
-        public int x;
-        public int y;
-        public uint tile;
     }
 
 }

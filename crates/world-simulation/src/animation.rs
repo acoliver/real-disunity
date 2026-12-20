@@ -109,9 +109,27 @@ pub struct AnimatorController {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AnimationClipId(u32);
 
+impl AnimationClipId {
+    pub const fn from_u32(value: u32) -> Self {
+        Self(value)
+    }
+    pub const fn to_u32(self) -> u32 {
+        self.0
+    }
+}
+
 /// A controller stored in the world.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AnimatorControllerId(u32);
+
+impl AnimatorControllerId {
+    pub const fn from_u32(value: u32) -> Self {
+        Self(value)
+    }
+    pub const fn to_u32(self) -> u32 {
+        self.0
+    }
+}
 
 /// What kept an animator's last evaluation from moving something.
 #[derive(Clone, Debug, PartialEq, Eq)]

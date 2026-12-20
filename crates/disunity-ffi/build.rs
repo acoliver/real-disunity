@@ -8,6 +8,7 @@ mod build_layout;
 
 const ABI_SOURCES: &[&str] = &[
     "src/abi.rs",
+    "src/animation.rs",
     "src/assets.rs",
     "src/camera.rs",
     "src/canvas.rs",

@@ -13,6 +13,8 @@ pub(super) struct BackBuffer {
     pub(super) size: [u32; 2],
     pub(super) format: gpu::TextureFormat,
     device: gpu::Device,
+    census: worldrunner_render_gpu::census::MemoryCensus,
+    _display: worldrunner_render_gpu::census::Tracked<gpu::Texture>,
     downsample: gpu::RenderPipeline,
     display_source: gpu::BindGroup,
     gaussian: gpu::RenderPipeline,
@@ -20,7 +22,7 @@ pub(super) struct BackBuffer {
     stride_layout: gpu::BindGroupLayout,
     sampler: gpu::Sampler,
     reduced: BTreeMap<u32, Reduced>,
-    strides: BTreeMap<u32, [gpu::BindGroup; 2]>,
+    strides: BTreeMap<u32, [StrideGroup; 2]>,
     present_pipeline: gpu::RenderPipeline,
     present_source: gpu::BindGroup,
 }
@@ -28,17 +30,20 @@ pub(super) struct BackBuffer {
 struct Reduced {
     views: [gpu::TextureView; 2],
     sources: [gpu::BindGroup; 2],
+    _textures: [worldrunner_render_gpu::census::Tracked<gpu::Texture>; 2],
 }
 
 impl BackBuffer {
     pub(super) fn new(
         device: &gpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
         size: [u32; 2],
         format: gpu::TextureFormat,
         material: &gpu::BindGroupLayout,
     ) -> Self {
-        let view = target(
+        let (display, view) = target(
             device,
+            census,
             "UI back buffer",
             size,
             format,
@@ -96,6 +101,8 @@ impl BackBuffer {
             size,
             format,
             device: device.clone(),
+            census: census.clone(),
+            _display: display,
             downsample,
             display_source,
             gaussian,
@@ -120,19 +127,30 @@ impl BackBuffer {
         for key in needed {
             self.reduced.entry(key).or_insert_with(|| {
                 let size = self.size.map(|d| d.div_ceil(key));
-                let views = std::array::from_fn(|_| {
+                let created: [(worldrunner_render_gpu::census::Tracked<gpu::Texture>, gpu::TextureView); 2] = std::array::from_fn(|_| {
                     target(
                         &self.device,
+                        &self.census,
                         "reduced UI blur",
                         size,
                         FILTER_FORMAT,
                         gpu::TextureUsages::empty(),
                     )
                 });
+                let mut created = created.into_iter();
+                let (first_texture, first_view) = created.next().expect("two reduced textures");
+                let (second_texture, second_view) =
+                    created.next().expect("two reduced textures");
+                let views = [first_view, second_view];
+                let _textures = [first_texture, second_texture];
                 let sources = views.each_ref().map(|view| {
                     image_group(&self.device, &self.linear_layout, view, Some(&self.sampler))
                 });
-                Reduced { views, sources }
+                Reduced {
+                    views,
+                    sources,
+                    _textures,
+                }
             });
         }
 
@@ -142,8 +160,18 @@ impl BackBuffer {
             self.strides.entry(radius).or_insert_with(|| {
                 let stride = (f32::from_bits(radius) / 16.) / size;
                 [
-                    stride_group(&self.device, &self.stride_layout, [stride.x, 0.]),
-                    stride_group(&self.device, &self.stride_layout, [0., stride.y]),
+                    stride_group(
+                        &self.device,
+                        &self.census,
+                        &self.stride_layout,
+                        [stride.x, 0.],
+                    ),
+                    stride_group(
+                        &self.device,
+                        &self.census,
+                        &self.stride_layout,
+                        [0., stride.y],
+                    ),
                 ]
             });
         }
@@ -163,6 +191,7 @@ impl BackBuffer {
         super::pass_counts::blur();
         let reduced = &self.reduced[&divisor(filter)];
         let [horizontal, vertical] = &self.strides[&filter.radius_px.to_bits()];
+        let (horizontal, vertical) = (&horizontal.group, &vertical.group);
         fullscreen(
             encoder,
             FILTER_PASS_LABEL,
@@ -201,24 +230,48 @@ impl BackBuffer {
 
 fn stride_group(
     device: &gpu::Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
     layout: &gpu::BindGroupLayout,
     [x, y]: [f32; 2],
-) -> gpu::BindGroup {
+) -> StrideGroup {
     let bytes = [x, y, 0., 0.].map(f32::to_le_bytes).concat();
     let buffer = device.create_buffer_init(&gpu::util::BufferInitDescriptor {
         label: Some("UI Gaussian stride"),
         contents: &bytes,
         usage: gpu::BufferUsages::UNIFORM,
     });
-    device.create_bind_group(&gpu::BindGroupDescriptor {
-        label: Some("UI Gaussian stride"),
-        layout,
-        entries: &[gpu::BindGroupEntry {
-            binding: 0,
-            resource: buffer.as_entire_binding(),
-        }],
-    })
+    let counted = census.track_owned(
+        worldrunner_render_gpu::census::ResourceClass::Uniform,
+        "UI Gaussian stride",
+        buffer.size(),
+    );
+    StrideGroup {
+        group: device.create_bind_group(&gpu::BindGroupDescriptor {
+            label: Some("UI Gaussian stride"),
+            layout,
+            entries: &[gpu::BindGroupEntry {
+                binding: 0,
+                resource: buffer.as_entire_binding(),
+            }],
+        }),
+        _counted: counted,
+    }
 }
+
+/// A stride uniform bind group and the census count that releases when it drops.
+#[derive(Clone, Debug)]
+struct StrideGroup {
+    group: gpu::BindGroup,
+    _counted: worldrunner_render_gpu::census::CensusEntry,
+}
+
+impl PartialEq for StrideGroup {
+    fn eq(&self, other: &Self) -> bool {
+        self.group == other.group
+    }
+}
+
+impl Eq for StrideGroup {}
 
 fn divisor(filter: UiBlur) -> u32 {
     // Half resolution at unit UI scale for narrow kernels. Reduce in powers of two for
@@ -232,29 +285,37 @@ fn divisor(filter: UiBlur) -> u32 {
 
 fn target(
     device: &gpu::Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
     label: &str,
     [width, height]: [u32; 2],
     format: gpu::TextureFormat,
     extra: gpu::TextureUsages,
-) -> gpu::TextureView {
-    device
-        .create_texture(&gpu::TextureDescriptor {
-            label: Some(label),
-            size: gpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
+) -> (worldrunner_render_gpu::census::Tracked<gpu::Texture>, gpu::TextureView) {
+    let texture = census
+        .create_texture(
+            device,
+            label,
+            worldrunner_render_gpu::census::ResourceClass::RenderTarget,
+            &gpu::TextureDescriptor {
+                label: Some(label),
+                size: gpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: gpu::TextureDimension::D2,
+                format,
+                usage: gpu::TextureUsages::RENDER_ATTACHMENT
+                    | gpu::TextureUsages::TEXTURE_BINDING
+                    | extra,
+                view_formats: &[],
             },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: gpu::TextureDimension::D2,
-            format,
-            usage: gpu::TextureUsages::RENDER_ATTACHMENT
-                | gpu::TextureUsages::TEXTURE_BINDING
-                | extra,
-            view_formats: &[],
-        })
-        .create_view(&gpu::TextureViewDescriptor::default())
+        )
+        .expect("UI back buffer texture fits the device memory");
+    let view = texture.create_view(&gpu::TextureViewDescriptor::default());
+    (texture, view)
 }
 
 fn entry(binding: u32, ty: gpu::BindingType) -> gpu::BindGroupLayoutEntry {
@@ -400,8 +461,13 @@ mod tests {
         let context = GpuContext::shared_for_test().unwrap();
         let device = context.device();
         let material = crate::upload::material_bind_group_layout(device);
-        let mut buffer =
-            BackBuffer::new(device, [64, 32], gpu::TextureFormat::Rgba8Unorm, &material);
+        let mut buffer = BackBuffer::new(
+            device,
+            context.submission().census(),
+            [64, 32],
+            gpu::TextureFormat::Rgba8Unorm,
+            &material,
+        );
         let blur = UiBlur {
             radius_px: 16.,
             scale: glam::Vec2::ONE,
@@ -442,5 +508,42 @@ mod tests {
             .unwrap()
             .index()
             .unwrap();
+    }
+
+    #[test]
+    fn back_buffer_and_stride_resources_count_while_the_back_buffer_lives() {
+        use worldrunner_render_gpu::census::{ResourceClass, texture_bytes};
+        let _session = SceneTestSession::acquire();
+        let context = GpuContext::shared_for_test().unwrap();
+        let census = context.submission().census().clone();
+        let before = census.snapshot();
+        let material = crate::upload::material_bind_group_layout(context.device());
+        let mut buffer = BackBuffer::new(
+            context.device(),
+            &census,
+            [64, 32],
+            gpu::TextureFormat::Rgba8Unorm,
+            &material,
+        );
+        let blur = UiBlur {
+            radius_px: 16.,
+            scale: glam::Vec2::ONE,
+        };
+        buffer.prepare(std::iter::once(blur));
+        let snapshot = census.snapshot();
+        let display = texture_bytes(buffer.view.texture());
+        let reduced = texture_bytes(buffer.reduced[&2].views[0].texture());
+        assert_eq!(
+            snapshot.get(ResourceClass::RenderTarget) - before.get(ResourceClass::RenderTarget),
+            display + 2 * reduced,
+            "the display and reduced textures count as render targets"
+        );
+        assert_eq!(
+            snapshot.get(ResourceClass::Uniform) - before.get(ResourceClass::Uniform),
+            32,
+            "each stride pair counts two 16-byte uniform buffers"
+        );
+        drop(buffer);
+        assert_eq!(census.snapshot(), before);
     }
 }

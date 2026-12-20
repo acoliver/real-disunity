@@ -209,6 +209,7 @@ impl OverlayStage {
         {
             self.back_buffer = Some(BackBuffer::new(
                 device,
+                &worldrunner_render_gpu::census::MemoryCensus::new(),
                 pipeline.size,
                 pipeline.format,
                 &geometry.layout,

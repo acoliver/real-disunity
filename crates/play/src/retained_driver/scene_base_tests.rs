@@ -219,7 +219,7 @@ fn advance(driver: &mut PlayerRetainedDriver, viewer: &mut super::RetainedHost, 
                 dt: std::time::Duration::from_millis(16),
             },
         )
-        .unwrap();
+        .unwrap_or_else(|error| panic!("frame {frame}: {error}"));
 }
 
 fn advance_until_offered(driver: &mut PlayerRetainedDriver, viewer: &mut super::RetainedHost) {
@@ -255,7 +255,11 @@ fn check_offer(
     let name = case.name;
     let stages: Vec<_> = rows.iter().map(|row| row.stage).collect();
     let counters = counter_detail(rows);
-    if case.withdrawn && !driver.screen_offered {
+    if case.withdrawn {
+        assert!(
+            !driver.screen_offered,
+            "{name}: screen offer must be withdrawn before checking export"
+        );
         assert!(
             stages.contains(&"presentation_export"),
             "{name}: withdrawal must export: {stages:?}"
@@ -341,14 +345,31 @@ fn the_offered_screen_skips_export_until_withdrawal() {
             case.resize,
         ));
         assert_eq!(viewer.size(), case.resize, "resize applies at once");
+        if case.withdrawn {
+            driver.gpu.set_screen(None);
+        }
         let profile = crate::update_timing::Profile::frame_profile(6).unwrap();
         advance(&mut driver, &mut viewer, 6);
         let (rows, _) = profile.finish();
         assert_eq!(driver.size, case.resize, "the update took the resize");
         check_offer(&case, &mut driver, &mut viewer, &rows, &view);
         if case.withdrawn {
+            driver.gpu.set_screen(Some([64, 64]));
             viewer.input(worldrunner_scene_viewer::RetainedInput::Resized([64, 64]));
             advance(&mut driver, &mut viewer, 7);
+            assert!(driver.screen_offered, "screen re-offered after withdrawal");
+            let profile = crate::update_timing::Profile::frame_profile(8).unwrap();
+            advance(&mut driver, &mut viewer, 8);
+            let (rows, _) = profile.finish();
+            assert!(
+                counter_detail(&rows).contains("presentation=screen"),
+                "re-offer update uses the screen path: {}",
+                counter_detail(&rows)
+            );
+            assert!(
+                !rows.iter().any(|row| row.stage == "presentation_export"),
+                "re-offer update skips export"
+            );
         }
     }
 }

@@ -842,6 +842,13 @@ impl PlayerGpu {
         }
     }
 
+    /// Whether a screen is currently asked for, or was taken away with
+    /// `set_screen(None)` and not yet offered again.
+    #[must_use]
+    pub fn has_screen(&self) -> bool {
+        self.screen_size.get().is_some()
+    }
+
     /// Asks for the reads of a record's target, each made by the player's own frame it names.
     pub fn set_reads(&self, reads: Vec<crate::TargetRead>) {
         *self.reads.borrow_mut() = reads;

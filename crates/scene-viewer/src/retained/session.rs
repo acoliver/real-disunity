@@ -31,11 +31,16 @@ mod work_tests;
 use crate::renderer::{ExpectedPending, HostDispatch, OriginalGuard};
 use crate::{
     RetainedDriver, RetainedEvent, RetainedHost, RetainedInput, RetainedTick, ViewerError,
-    app::Content,
-    renderer::{FrameOutput, Renderer},
+    app::{Content, surface::Surface},
+    render_thread::remote::Remote,
+    renderer::{FrameOutput, Renderer, Shared},
 };
-use std::time::Instant;
-use winit::event::{DeviceEvent, DeviceId, MouseButton, Touch, TouchPhase, WindowEvent};
+use std::{sync::Arc, time::Instant};
+use winit::{
+    event::{DeviceEvent, DeviceId, MouseButton, Touch, TouchPhase, WindowEvent},
+    event_loop::OwnedDisplayHandle,
+    window::Window,
+};
 use worldrunner_render_scene::Viewport;
 
 #[cfg(all(test, feature = "test-support", target_os = "linux"))]
@@ -80,6 +85,25 @@ pub(crate) struct Session<'a> {
     /// Frames handed to the render thread; a frame counts as submitted from then on.
     pub(super) frames_sent: u64,
     primary_touch: Option<(DeviceId, u64)>,
+    /// The surface as the render thread last reported it. Only calls to the thread refresh it, so
+    /// a frame that finishes late cannot put back a view an earlier call replaced.
+    surface: SurfaceView,
+}
+
+/// The surface's extent and viewport, read by main without a round trip to the render thread.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct SurfaceView {
+    extent: [u32; 2],
+    viewport: Option<Viewport>,
+}
+
+impl SurfaceView {
+    fn of(renderer: &Renderer) -> Self {
+        Self {
+            extent: renderer.surface_extent(),
+            viewport: renderer.viewport,
+        }
+    }
 }
 
 impl<'a> Session<'a> {
@@ -131,6 +155,7 @@ impl<'a> Session<'a> {
             paired_original: None,
             frames_sent: 0,
             primary_touch: None,
+            surface: SurfaceView::default(),
         }
     }
 
@@ -354,10 +379,8 @@ impl Content for Session<'_> {
         }
         Ok(())
     }
-    fn poll(&mut self, renderer: &mut Renderer) -> Result<bool, ViewerError> {
-        let pending = renderer.collect_retained(&mut self.host)?;
-        self.notifications()?;
-        Ok(pending)
+    fn poll(&mut self) -> Result<bool, ViewerError> {
+        self.poll_remote()
     }
     fn shutdown(&mut self) -> Result<(), ViewerError> {
         if self.closed {
@@ -469,51 +492,25 @@ impl Content for Session<'_> {
             );
         }
     }
-    fn redraw(&mut self, renderer: &mut Renderer) -> Result<bool, ViewerError> {
-        if let Some(error) = self.failure.take() {
-            return Err(ViewerError::Driver(error));
-        }
-        if !self.pending {
-            use crate::cpu_profile::CpuProfile;
-            CpuProfile::with_tick(renderer.flight(), || self.tick())?;
-            if !self.pending {
-                return Ok(true);
-            }
-        }
-        let clock = self
-            .driver
-            .render_clock()
-            .unwrap_or(self.host.options.render_clock);
-        renderer.set_clock(clock);
-        self.host.refused_settings = None;
-        #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-        let frame_drawn = {
-            let original = self.paired_original.take();
-            let frame_drawn = match (self.paired_delivery.dispatch_state(), original.as_ref()) {
-                (HostDispatch::Guarded(expected), Some(original)) => {
-                    original.check_deadline()?;
-                    let guarded = (expected.expectation(), original);
-                    renderer.render_retained_paired_delivery(
-                        &mut self.host,
-                        HostDispatch::Guarded(&guarded),
-                    )
-                }
-                (HostDispatch::Guarded(_), None) => {
-                    return Err(ViewerError::Driver(
-                        "paired delivery lock has no armed original guard".into(),
-                    ));
-                }
-                (dispatch, _) => renderer.render_retained_paired_delivery(&mut self.host, dispatch),
-            };
-            if matches!(frame_drawn, Ok(None)) {
-                self.paired_original = original;
-            }
-            frame_drawn
-        };
-        #[cfg(not(all(test, feature = "test-support", target_os = "linux")))]
-        let frame_drawn = renderer.render_retained(&mut self.host);
-        let facts = FrameFacts::of(renderer, &frame_drawn);
-        self.finish_frame(frame_drawn, facts)
+    fn redraw(&mut self) -> Result<bool, ViewerError> {
+        self.redraw_remote()
+    }
+    fn surface(&mut self) -> Option<&mut dyn Surface> {
+        Some(self)
+    }
+    fn start_rendering(
+        &mut self,
+        display: OwnedDisplayHandle,
+        window: Arc<Window>,
+        shared: Option<Shared>,
+    ) -> Result<wgpu::Instance, ViewerError> {
+        self.start_remote(display, window, shared)
+    }
+    fn settle_device_lost(&mut self) {
+        self.settle_remote_device_lost();
+    }
+    fn end_rendering(&mut self) -> Result<(), ViewerError> {
+        self.end_remote()
     }
 }
 
@@ -718,6 +715,170 @@ impl Session<'_> {
             self.input(RetainedInput::SurfaceRecreated);
         }
         Ok(self.host.exit)
+    }
+}
+
+impl Session<'_> {
+    /// Runs `work` on the render thread after the frames sent so far, and finishes nothing here:
+    /// the frames it drew wait in the host for the next finish.
+    fn call_renderer<T: Send + 'static>(
+        &mut self,
+        work: impl FnOnce(&mut Renderer) -> T + Send + 'static,
+    ) -> Result<T, ViewerError> {
+        let remote = self.host.remote.as_mut().expect("a remote renderer");
+        let (frames, value) = remote.call(work)?;
+        self.host.take_all(frames);
+        Ok(value)
+    }
+
+    /// Builds the renderer on the render thread from the window's surface and startup, and
+    /// returns the instance its surfaces are made on.
+    fn start_remote(
+        &mut self,
+        display: OwnedDisplayHandle,
+        window: Arc<Window>,
+        shared: Option<Shared>,
+    ) -> Result<wgpu::Instance, ViewerError> {
+        let start = pollster::block_on(Renderer::windowed_start(
+            display,
+            window,
+            &mut self.host,
+            shared,
+        ))?;
+        let instance = start.instance();
+        let mut remote = Remote::spawn(move || Renderer::build_windowed(start))?;
+        let (frames, (flight, view)) =
+            remote.call(|renderer| (renderer.flight().clone(), SurfaceView::of(renderer)))?;
+        self.host.take_all(frames);
+        self.host.remote_flight = Some(flight);
+        self.surface = view;
+        self.host.remote = Some(remote);
+        Ok(instance)
+    }
+
+    /// Settles a readback the lost device will never finish, on the render thread, before the
+    /// session closes.
+    fn settle_remote_device_lost(&mut self) {
+        let packet = self.host.stage_packet();
+        let parked = self.host.parked_render();
+        let host = &mut self.host;
+        let Some(remote) = host.remote.as_mut() else {
+            return;
+        };
+        if let Ok((frames, ((), returns))) = remote.call_with_host(
+            &mut host.render,
+            parked,
+            packet,
+            |renderer, render| renderer.settle_render_drawable_if_device_lost(render),
+        ) {
+            host.take_all(frames);
+            host.apply_returns(returns);
+        }
+    }
+
+    /// Waits for the render thread to finish its work and ends it, which drops the renderer there.
+    fn end_remote(&mut self) -> Result<(), ViewerError> {
+        let Some(remote) = self.host.remote.as_mut() else {
+            return Ok(());
+        };
+        let frames = remote.shutdown()?;
+        self.host.take_all(frames);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+impl Session<'_> {
+    /// Runs `work` on the render thread after the frames sent so far, and returns its value.
+    pub(crate) fn with_renderer<T: Send + 'static>(
+        &mut self,
+        work: impl FnOnce(&mut Renderer) -> T + Send + 'static,
+    ) -> T {
+        self.call_renderer(work).expect("the render thread runs the call")
+    }
+
+    /// Runs `work` on the render thread with its host, as a frame would: main's staged inputs go
+    /// in first and the render side's effects come back.
+    pub(crate) fn with_renderer_and_host<T: Send + 'static>(
+        &mut self,
+        work: impl FnOnce(&mut Renderer, &mut crate::RenderHost) -> T + Send + 'static,
+    ) -> T {
+        let packet = self.host.stage_packet();
+        let parked = self.host.parked_render();
+        let host = &mut self.host;
+        let (frames, (value, returns)) = host
+            .remote
+            .as_mut()
+            .expect("a remote renderer")
+            .call_with_host(&mut host.render, parked, packet, work)
+            .expect("the render thread runs the call");
+        host.take_all(frames);
+        host.apply_returns(returns);
+        value
+    }
+
+    /// Frames the session has finished, drawn or left offscreen.
+    pub(crate) fn frames_finished_for_test(&self) -> u64 {
+        self.frame
+    }
+
+    /// Sends one frame without advancing the driver, for tests whose driver must not tick.
+    pub(crate) fn draw_for_test(&mut self) -> Result<bool, ViewerError> {
+        self.pending = true;
+        self.redraw_remote()
+    }
+
+    /// Waits for the frames and collections sent so far and finishes what came back.
+    pub(crate) fn settle_for_test(&mut self) -> Result<(), ViewerError> {
+        let finished = self
+            .host
+            .remote
+            .as_mut()
+            .expect("a remote renderer")
+            .settle()?;
+        self.host.take_all(finished);
+        self.finish_remote()?;
+        self.notifications()
+    }
+}
+
+impl Surface for Session<'_> {
+    fn extent(&self) -> [u32; 2] {
+        self.surface.extent
+    }
+    fn viewport(&self) -> Option<Viewport> {
+        self.surface.viewport
+    }
+    fn resize(&mut self, size: [u32; 2]) -> Result<(), ViewerError> {
+        let view = self
+            .call_renderer(move |renderer| renderer.resize(size).map(|()| SurfaceView::of(renderer)))?;
+        self.surface = view?;
+        Ok(())
+    }
+    fn frame_slot_free(&self) -> bool {
+        self.host
+            .remote_flight
+            .as_ref()
+            .is_some_and(|flight| flight.has_free_slot())
+            && self.host.remote.as_ref().is_some_and(Remote::has_room)
+    }
+    #[cfg(target_os = "android")]
+    fn detach_surface(&mut self) -> Result<(), ViewerError> {
+        self.surface = self.call_renderer(|renderer| {
+            renderer.detach_surface();
+            SurfaceView::of(renderer)
+        })?;
+        Ok(())
+    }
+    #[cfg(target_os = "android")]
+    fn attach_surface(&mut self, window: Arc<Window>) -> Result<(), ViewerError> {
+        let view = self.call_renderer(move |renderer| {
+            renderer
+                .attach_surface(window)
+                .map(|()| SurfaceView::of(renderer))
+        })?;
+        self.surface = view?;
+        Ok(())
     }
 }
 

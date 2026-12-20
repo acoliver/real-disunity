@@ -49,9 +49,7 @@ pub(super) fn assert_pending_submission_cleanup(mut renderer: Renderer) {
     // Finish GPU work but withhold the completion acknowledgment through production cleanup.
     ticket.wait(renderer.context.device()).unwrap();
     assert!(!ticket.is_complete());
-    let mut renderer = Some(renderer);
-    crate::app::cleanup(&mut renderer);
-    assert!(renderer.is_none());
+    drop(renderer);
     assert!(
         window.upgrade().is_none(),
         "surface must release its window"

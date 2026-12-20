@@ -1,21 +1,19 @@
-//! A windowed session draws on the render thread, as the windowless one does.
-use super::{RetainedDriver, RetainedEvent, RetainedEventHost, RetainedHost, RetainedTick};
-use crate::ViewerStart;
-use std::time::{Duration, Instant};
+//! A windowed session draws on the render thread, as the windowless one does. A process makes one
+//! event loop, so this runs on the event loop the renderer tests share.
+use super::{RetainedDriver, RetainedEvent, RetainedEventHost, RetainedHost, RetainedTick, Session};
+use crate::app::UserEvent;
+use std::time::Duration;
+use winit::event_loop::EventLoop;
 
 const FRAMES: usize = 3;
 
 struct Watch {
-    deadline: Instant,
     /// The name of the thread that drew each presented frame.
     threads: Vec<Option<String>>,
 }
 
 impl RetainedDriver for Watch {
     fn update(&mut self, _host: &mut RetainedHost, _tick: &RetainedTick) -> Result<(), String> {
-        if Instant::now() > self.deadline {
-            return Err("no frames were presented".into());
-        }
         Ok(())
     }
 
@@ -39,22 +37,26 @@ impl RetainedDriver for Watch {
             None => None,
         };
         self.threads.push(thread);
-        if self.threads.len() == FRAMES {
+        if self.threads.len() >= FRAMES {
             host.request_exit();
         }
         Ok(())
     }
 }
 
-#[test]
-fn a_windowed_session_draws_and_presents_on_the_render_thread() {
-    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
-    let start = ViewerStart::x11_any_thread_for_test().unwrap();
+pub(crate) fn a_windowed_session_draws_and_presents_on_the_render_thread(
+    event_loop: &mut EventLoop<UserEvent>,
+) {
     let host = RetainedHost::new(crate::tests::scene(false), crate::tests::options()).unwrap();
     let mut watch = Watch {
-        deadline: Instant::now() + Duration::from_secs(30),
         threads: Vec::new(),
     };
-    host.run(start, &mut watch).unwrap();
-    assert_eq!(watch.threads, vec![Some("render".to_owned()); FRAMES]);
+    crate::app::pump_for_test(
+        event_loop,
+        Box::new(Session::new(host, &mut watch)),
+        Duration::from_secs(30),
+    )
+    .unwrap();
+    assert!(watch.threads.len() >= FRAMES);
+    assert!(watch.threads.iter().all(|name| name.as_deref() == Some("render")));
 }

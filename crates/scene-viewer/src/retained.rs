@@ -64,7 +64,7 @@ pub use event_host::RetainedEventHost;
 mod windowless;
 pub use windowless::WindowlessRetained;
 #[cfg(all(test, target_os = "linux"))]
-mod windowed_tests;
+pub(crate) mod windowed_tests;
 #[cfg(test)]
 pub(crate) use windowless::tests::opaque_overlay;
 #[cfg(test)]

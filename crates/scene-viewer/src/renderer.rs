@@ -144,15 +144,17 @@ fn paired_pre_take_matches(
 }
 
 impl Renderer {
-    /// A renderer for the window of `host`, whose initial scene and options decide the startup.
-    pub async fn from_host(
+    /// What the event loop resolves for the window of `host`: its surface and device, and the
+    /// startup `host`'s initial scene and options decide. The renderer is built from it on the
+    /// render thread.
+    pub(crate) async fn windowed_start(
         display: OwnedDisplayHandle,
         window: Arc<Window>,
         host: &mut crate::RetainedHost,
         shared: Option<Shared>,
-    ) -> Result<Self, ViewerError> {
+    ) -> Result<WindowedStart, ViewerError> {
         let monitor = crate::window_size::display_info(&window);
-        let renderer = Self::surface(
+        let start = WindowedStart::of(
             display,
             window,
             shared,
@@ -162,7 +164,7 @@ impl Renderer {
         )
         .await?;
         host.initial_scene = None;
-        Ok(renderer)
+        Ok(start)
     }
 
     async fn surface<'a>(
@@ -821,6 +823,11 @@ pub(crate) struct WindowedStart {
 }
 
 impl WindowedStart {
+    /// The instance the surface and its replacements are made on.
+    pub(crate) fn instance(&self) -> wgpu::Instance {
+        self.instance.clone()
+    }
+
     /// Creates the window's surface and device and resolves the startup against the adapter.
     async fn of<'a>(
         display: OwnedDisplayHandle,

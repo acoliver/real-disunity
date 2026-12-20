@@ -1,7 +1,7 @@
 use super::*;
 use crate::{RetainedCaptureOutcome, RetainedEvent, RetainedHost};
 
-pub(super) fn retained_depth_fitting(event_loop: &EventLoop<()>, window: &Arc<Window>) {
+pub(super) fn retained_depth_fitting(event_loop: &EventLoop<UserEvent>, window: &Arc<Window>) {
     let scene = super::super::sdsm_tests::fitted_scene();
     let shadows = Some(super::super::retained_tests::shadow_settings());
     let mut renderer = pollster::block_on(Renderer::new(

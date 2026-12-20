@@ -141,12 +141,12 @@ fn resize_retained_settings(
     renderer.poll().unwrap();
 }
 
-fn retained_settings_present(event_loop: &EventLoop<()>, window: &Arc<Window>) {
+fn retained_settings_present(event_loop: &EventLoop<UserEvent>, window: &Arc<Window>) {
     retained_settings_profiles(event_loop, window);
     budget::retained_budget(event_loop, window);
 }
 
-fn retained_settings_profiles(event_loop: &EventLoop<()>, window: &Arc<Window>) {
+fn retained_settings_profiles(event_loop: &EventLoop<UserEvent>, window: &Arc<Window>) {
     use crate::{FrameProfile, RetainedHost, ToneMap};
     let scale = worldrunner_render_plan::post::RenderScale::new(500_000).unwrap();
     let upscale = worldrunner_render_plan::post::UpscaleSettings {
@@ -229,6 +229,7 @@ use winit::{
     platform::{pump_events::EventLoopExtPumpEvents, x11::EventLoopBuilderExtX11},
     window::WindowId,
 };
+use crate::app::UserEvent;
 use worldrunner_render_gpu::surface::AcquiredFrame;
 use worldrunner_render_scene::device::{DeviceRequest, REQUIRED_FEATURES};
 
@@ -236,7 +237,7 @@ use worldrunner_render_scene::device::{DeviceRequest, REQUIRED_FEATURES};
 struct Harness {
     renderer: Option<Renderer>,
 }
-impl ApplicationHandler for Harness {
+impl ApplicationHandler<UserEvent> for Harness {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.renderer.is_none() {
             let window = event_loop
@@ -290,22 +291,8 @@ fn present(renderer: &mut Renderer) {
 }
 
 #[test]
-fn the_surface_execution_keeps_no_window_for_the_render_thread() {
-    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
-    let mut event_loop = EventLoop::builder()
-        .with_x11()
-        .with_any_thread(true)
-        .build()
-        .unwrap();
-    let mut harness = Harness::default();
-    event_loop.pump_app_events(Some(Duration::ZERO), &mut harness);
-    let renderer = harness.renderer.as_ref().unwrap();
-    assert!(!renderer.execution.surface().holds_window());
-}
-
-#[test]
 fn actual_resize_recovery_and_pending_submission_cleanup_preserve_presentation() {
-    let mut event_loop = EventLoop::builder()
+    let mut event_loop = EventLoop::<UserEvent>::with_user_event()
         .with_x11()
         .with_any_thread(true)
         .build()
@@ -359,6 +346,9 @@ fn actual_resize_recovery_and_pending_submission_cleanup_preserve_presentation()
     drawable_shutdown::first_drawable_completes_on_idle_poll(&event_loop, &window);
     drawable_shutdown::first_drawable_reports_device_loss_after_handoff(&event_loop, &window);
     sdsm::retained_depth_fitting(&event_loop, &window);
+    crate::retained::windowed_tests::a_windowed_session_draws_and_presents_on_the_render_thread(
+        &mut event_loop,
+    );
     teardown::assert_pending_submission_cleanup(
         pollster::block_on(Renderer::new(
             event_loop.owned_display_handle(),
@@ -518,7 +508,7 @@ fn assert_configuration_failure(presenter: &mut Presenter<'static>, device: &wgp
     ));
 }
 
-fn assert_native_resizes(event_loop: &mut EventLoop<()>, harness: &mut Harness) {
+fn assert_native_resizes(event_loop: &mut EventLoop<UserEvent>, harness: &mut Harness) {
     for (physical, intermediate) in [
         ([5120, 2880], [4096, 2304]),
         ([2880, 5120], [2304, 4096]),

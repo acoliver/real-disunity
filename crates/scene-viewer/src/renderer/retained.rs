@@ -318,7 +318,7 @@ impl Renderer {
         self.settle_render_drawable_if_device_lost(&mut host.render);
     }
 
-    fn settle_render_drawable_if_device_lost(&mut self, host: &mut RenderHost) {
+    pub(crate) fn settle_render_drawable_if_device_lost(&mut self, host: &mut RenderHost) {
         use crate::FirstPresentedDrawableFailure;
         if self.first_drawable_pending.is_none() || self.context.submission().check_device().is_ok()
         {

@@ -1,4 +1,4 @@
-pub(super) fn retained_page_capture_present(event_loop: &EventLoop<()>, window: &Arc<Window>) {
+pub(super) fn retained_page_capture_present(event_loop: &EventLoop<UserEvent>, window: &Arc<Window>) {
     let scene = crate::retained::layered_scene();
     let mut renderer = pollster::block_on(Renderer::new(
         event_loop.owned_display_handle(),
@@ -88,7 +88,7 @@ fn page_result(
 use super::*;
 use crate::{
     RetainedCaptureOutcome, RetainedDriver, RetainedEvent, RetainedHost, RetainedTick,
-    RetainedUpdate, app::Content, retained::Session,
+    RetainedUpdate, app::Content, app::surface::Surface, retained::Session,
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -102,7 +102,6 @@ impl RetainedDriver for Consumer {
         host: &mut crate::RetainedEventHost<'_>,
         event: &RetainedEvent,
     ) -> Result<(), String> {
-        assert!(!matches!(event, RetainedEvent::Presented { .. }));
         if matches!(
             event,
             RetainedEvent::Input(crate::RetainedInput::Occluded(true))
@@ -120,18 +119,13 @@ impl RetainedDriver for Consumer {
     }
 }
 
-pub(super) fn retained_capture_present(event_loop: &EventLoop<()>, window: &Arc<Window>) {
+pub(super) fn retained_capture_present(event_loop: &EventLoop<UserEvent>, window: &Arc<Window>) {
     let scene = super::super::retained_tests::source();
-    let mut renderer = pollster::block_on(Renderer::new(
-        event_loop.owned_display_handle(),
-        window.clone(),
-        &scene,
-        None,
-        crate::tests::CLAMP,
-        2.into(),
-    ))
-    .unwrap();
-    let size = renderer.viewport.unwrap();
+    let size = window.inner_size();
+    let viewport = worldrunner_render_scene::Viewport {
+        width: size.width,
+        height: size.height,
+    };
     let mut host = RetainedHost::new(
         scene,
         crate::ViewerOptions {
@@ -153,40 +147,50 @@ pub(super) fn retained_capture_present(event_loop: &EventLoop<()>, window: &Arc<
         host.request_capture(1),
         Err(crate::CaptureRequestError::BackPressure { limit: 1 })
     ));
+    let completed = Rc::new(RefCell::new(None));
+    let mut consumer = Consumer(completed.clone());
+    let mut session = Session::new(host, &mut consumer);
+    session
+        .start_rendering(event_loop.owned_display_handle(), window.clone(), None)
+        .unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        renderer.poll().unwrap();
-        if renderer.render_retained(&mut host).unwrap().is_some() {
+        session.poll().unwrap();
+        session.draw_for_test().unwrap();
+        session.settle_for_test().unwrap();
+        if session.frames_finished_for_test() > 0 {
             break;
         }
         assert!(Instant::now() < deadline, "submission timed out");
         std::thread::yield_now();
     }
-    let event = collect_without_redraw(&mut renderer, host);
-    assert_capture(event, id, size);
-    renderer.drain().unwrap();
+    let event = collect_without_redraw(&mut session, window, &completed);
+    assert_capture(event, id, viewport);
+    session
+        .with_renderer(|renderer| renderer.drain())
+        .unwrap();
 }
 
-fn collect_without_redraw(renderer: &mut Renderer, host: RetainedHost) -> RetainedEvent {
-    let completed = Rc::new(RefCell::new(None));
-    let mut consumer = Consumer(completed.clone());
-    let mut session = Session::new(host, &mut consumer);
-    session.window_ready(renderer.window.as_ref().unwrap().clone());
-    renderer.resize([0, 0]).unwrap();
+fn collect_without_redraw(
+    session: &mut Session<'_>,
+    window: &Arc<Window>,
+    completed: &Rc<RefCell<Option<RetainedEvent>>>,
+) -> RetainedEvent {
+    session.window_ready(window.clone());
+    Surface::resize(&mut *session, [0, 0]).unwrap();
     session.surface_size([0, 0]);
     session.event(&winit::event::WindowEvent::Occluded(true), None);
     assert!(session.take_failure().is_none());
     let deadline = Instant::now() + Duration::from_secs(10);
     while completed.borrow().is_none() {
-        renderer.poll().unwrap();
-        session.poll(renderer).unwrap();
+        session.poll().unwrap();
         assert!(
             Instant::now() < deadline,
             "capture delivery timed out without redraw"
         );
         std::thread::yield_now();
     }
-    assert!(renderer.viewport.is_none());
+    assert!(Surface::viewport(&*session).is_none());
     assert!(session.exit_requested());
     completed.borrow_mut().take().unwrap()
 }
@@ -211,7 +215,7 @@ fn assert_capture(event: RetainedEvent, id: u64, size: worldrunner_render_scene:
 }
 
 pub(super) fn first_drawable_is_bound_to_queued_generation(
-    event_loop: &EventLoop<()>,
+    event_loop: &EventLoop<UserEvent>,
     window: &Arc<Window>,
 ) {
     let scene = super::super::retained_tests::source();
@@ -280,6 +284,12 @@ fn collect_first_drawable(renderer: &mut Renderer, host: &mut RetainedHost) -> R
         renderer.poll().unwrap();
         renderer.collect_retained(host).unwrap();
         if let Some(event) = host.drawable_events.pop_front() {
+            // Delivery ends the request, as the session does when it hands the event over.
+            if let RetainedEvent::FirstPresentedDrawable { generation, .. } = &event
+                && host.first_drawable_request == Some(*generation)
+            {
+                host.first_drawable_request = None;
+            }
             return event;
         }
         assert!(

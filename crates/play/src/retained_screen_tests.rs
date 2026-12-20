@@ -84,8 +84,11 @@ fn run_frames(
     let mut submissions = Vec::new();
     while !run.is_closed() {
         let before = authority.submitted_serial();
+        // An update window ends only once its frame has been drawn, as on main:
+        // `frame()` also reports a frame merely sent to the render thread, so
+        // `frame_settled()` is what keeps a not-yet-drawn frame in this window.
         while !run.is_closed() {
-            if run.frame().unwrap() || run.is_closed() {
+            if run.frame_settled().unwrap() || run.is_closed() {
                 break;
             }
             assert!(Instant::now() < deadline, "frame admission timed out");
@@ -93,7 +96,6 @@ fn run_frames(
             std::thread::yield_now();
         }
         if !run.is_closed() {
-            run.settle().unwrap();
             run.poll().unwrap();
         }
         submissions.push(authority.submitted_serial() - before);

@@ -13,6 +13,7 @@ pub struct UiLabel {
 }
 
 pub(super) fn labels(world: &World, viewport: [u32; 2]) -> Result<Vec<UiLabel>, WorldError> {
+    let viewport_size = glam::UVec2::from(viewport).as_vec2();
     let layout = world.ui_layout(viewport.into(), &UiLayoutRules::default())?;
     let groups = groups_by_object(world.published_components());
     let screen = ScreenCamera::new(world);
@@ -28,21 +29,17 @@ pub(super) fn labels(world: &World, viewport: [u32; 2]) -> Result<Vec<UiLabel>, 
             .transpose()?
             .flatten();
         let admitted = rect.is_some_and(|rect| rect.on_screen() && alpha.is_some());
-        let screen_rect = rect.map_or([0.; 4], |rect| screen_rect(rect, viewport[1] as f32));
+        let screen_rect = rect.map_or([0.; 4], |rect| screen_rect(rect, viewport_size.y));
         let clipped = rect.is_some_and(|rect| {
             let [x, y, width, height] = screen_rect;
-            let bounds = rect.clip_bounds.map_or(
-                [
-                    Vec2::ZERO,
-                    Vec2::new(viewport[0] as f32, viewport[1] as f32),
-                ],
-                |bounds| {
+            let bounds = rect
+                .clip_bounds
+                .map_or([Vec2::ZERO, viewport_size], |bounds| {
                     [
-                        Vec2::new(bounds[0].x, viewport[1] as f32 - bounds[1].y),
-                        Vec2::new(bounds[1].x, viewport[1] as f32 - bounds[0].y),
+                        Vec2::new(bounds[0].x, viewport_size.y - bounds[1].y),
+                        Vec2::new(bounds[1].x, viewport_size.y - bounds[0].y),
                     ]
-                },
-            );
+                });
             width > 0.
                 && height > 0.
                 && x < bounds[1].x

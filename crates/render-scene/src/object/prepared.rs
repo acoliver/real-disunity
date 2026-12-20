@@ -14,7 +14,7 @@
 //! Nothing is built in a steady-state frame: pairs are made the first time a frame prepares for
 //! a context, or the first time a draw needs one, and kept as long as the context lives.
 
-mod declared;
+pub(crate) mod declared;
 #[cfg(test)]
 mod test_hooks;
 use crate::terrain::program::RuntimeTarget;

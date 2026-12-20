@@ -64,6 +64,7 @@ pub(crate) mod semantic {
     pub(crate) const WIND_FIELD: &str = "object.wind_field";
     /// The scene palette, bound in the programs of skinned geometry only.
     pub(crate) const SKIN_PALETTE: &str = "object.skin_palette";
+    pub(crate) const DECLARED_UNPACK: &str = "scene.declared_unpack";
     /// Declared by the frame set in the contexts that write the object-motion residual.
     pub(crate) const PREVIOUS_FRAME: &str = "scene.previous_frame";
 }
@@ -284,6 +285,7 @@ struct ContextState {
     family: Family,
     screen: Option<Screen>,
     contour_layout: Option<BindGroupLayout>,
+    declared_unpack_layout: BindGroupLayout,
     contour: parking_lot::RwLock<Option<Context>>,
     blends: parking_lot::RwLock<BTreeMap<(SceneBlendKind, bool), Context>>,
     gbuffers: parking_lot::RwLock<Vec<(Vec<TextureFormat>, Context)>>,
@@ -321,6 +323,7 @@ impl Context {
             id: CONTEXTS.fetch_add(1, Ordering::Relaxed),
             contour_layout: matches!(description.entry, Entry::Contour)
                 .then(|| contour::layout(&description.device)),
+            declared_unpack_layout: declared_unpack_layout(&description.device),
             contour: parking_lot::RwLock::default(),
             blends: parking_lot::RwLock::default(),
             gbuffers: parking_lot::RwLock::default(),
@@ -503,6 +506,25 @@ impl Context {
         sets
     }
 
+    /// The declared-level uniform is lent only to game programs, at a set unused by their
+    /// caster and G-buffer contexts.
+    fn declared_external(&self) -> Vec<ExternalSet> {
+        let mut sets = self.external();
+        let set = 3;
+        let layout = self.0.declared_unpack_layout.clone();
+        sets.push(ExternalSet {
+            set,
+            layout,
+            bindings: ResourceLayout::new(vec![declare(
+                BindingAddress { set, binding: 0 },
+                semantic::DECLARED_UNPACK,
+                ShaderStages::VERTEX,
+                ResourceKind::Uniform { min_size: 16 },
+            )]),
+        });
+        sets
+    }
+
     /// The vertex stage every key of `geometry` shares, parsed once per context.
     fn vertex(&self, geometry: GeometryLayout) -> Result<StageProgram, ProgramError> {
         if let Some(vertex) = self.0.vertex.read().get(&geometry) {
@@ -643,7 +665,7 @@ impl Context {
             declarations(),
         )?;
         if caster && !key.masked {
-            return runtime.vertex_only_program_in(&vertex, &self.external());
+            return runtime.vertex_only_program_in(&vertex, &self.declared_external());
         }
         let entry = if caster {
             &game.masked_caster_entry
@@ -653,8 +675,24 @@ impl Context {
         let fragment = vertex
             .sibling(entry, StageKind::Fragment)?
             .with_declarations(declarations());
-        runtime.graphics_program_in(&vertex, &fragment, &self.external())
+        runtime.graphics_program_in(&vertex, &fragment, &self.declared_external())
     }
+}
+
+fn declared_unpack_layout(device: &Device) -> BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("declared level unpack"),
+        entries: &[wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: ShaderStages::VERTEX,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: true,
+                min_binding_size: std::num::NonZeroU64::new(16),
+            },
+            count: None,
+        }],
+    })
 }
 
 fn declarations(geometry: GeometryLayout) -> StageDeclarations {

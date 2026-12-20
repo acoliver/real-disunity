@@ -15,6 +15,7 @@ use worldrunner_render_program::runtime::ImportTable;
 const GAME_WGSL: &str = "
 struct Frame { view_projection: mat4x4<f32> }
 @group(0) @binding(0) var<uniform> frame: Frame;
+@group(3) @binding(0) var<uniform> declared_unpack: vec4<f32>;
 @vertex fn vs_game(
     @location(0) position: vec3<f32>,
     @location(3) c0: vec4<f32>,
@@ -22,7 +23,8 @@ struct Frame { view_projection: mat4x4<f32> }
     @location(5) c2: vec4<f32>,
     @location(6) c3: vec4<f32>,
 ) -> @builtin(position) vec4<f32> {
-    let world = c0.xyz * position.x + c1.xyz * position.y + c2.xyz * position.z + c3.xyz;
+    let unpacked = position * declared_unpack.xyz;
+    let world = c0.xyz * unpacked.x + c1.xyz * unpacked.y + c2.xyz * unpacked.z + c3.xyz;
     return frame.view_projection * vec4<f32>(world, 1.0);
 }
 @fragment fn fs_gbuffer() -> @location(0) vec4<f32> { return vec4<f32>(0.25, 0.5, 0.75, 1.0); }
@@ -42,7 +44,7 @@ fn position_format() -> DeclaredVertexFormat {
 }
 
 /// The fixture's 0.6 m caster quad, in metres, in the 12-byte position format.
-fn declared_quad() -> SceneMesh {
+fn declared_quad(scale: f32) -> SceneMesh {
     let half = 0.3_f32;
     let corners = [
         [-half, -half, 0.0],
@@ -53,14 +55,14 @@ fn declared_quad() -> SceneMesh {
     let bytes: Vec<u8> = corners
         .iter()
         .flatten()
-        .flat_map(|value: &f32| value.to_le_bytes())
+        .flat_map(|value: &f32| (value / scale).to_le_bytes())
         .collect();
     let lod = SceneMeshLod::declared(
         0,
         DeclaredVertices {
             format: DeclaredFormatId::from_raw(0),
             bytes: bytes.into(),
-            unpack: None,
+            unpack: (scale != 1.0).then_some([scale, scale, scale, 1.0]),
         },
         vec![0, 1, 2, 0, 2, 3].into(),
         ([-300, -300, 0], [300, 300, 0]),
@@ -70,12 +72,19 @@ fn declared_quad() -> SceneMesh {
 
 /// The fixture scene with its caster quad replaced by the declared one.
 pub(super) fn declared_scene() -> RenderScene {
+    declared_scene_with_scale(1.0)
+}
+
+pub(super) fn declared_scene_with_scale(scale: f32) -> RenderScene {
     let engine = scene(&[[0, 0, 1_000]], 600_000, None);
     let objects = vec![
         super::fixture::object([0, 0, 0], 0, 0),
         super::fixture::object([0, 0, 1_000], 1, 1),
     ];
-    let geometry = SceneGeometry::new(vec![super::fixture::quad(3_000), declared_quad()], objects)
+    let geometry = SceneGeometry::new(
+        vec![super::fixture::quad(3_000), declared_quad(scale)],
+        objects,
+    )
         .and_then(|geometry| geometry.with_declared_formats(vec![position_format()]))
         .unwrap();
     RenderScene::new(SceneParts {
@@ -151,6 +160,19 @@ fn a_declared_caster_draws_the_depth_of_the_same_engine_geometry() {
     );
     // Without the game's program nothing draws the declared level, so its shadow is missing.
     assert!(largest_difference(&engine, &unregistered) > 1e-3);
+}
+
+#[test]
+fn declared_caster_unpack_restores_the_stored_position_scale() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let plain = cast(&context, &declared_scene(), Some(programs(0)));
+    let packed = cast(&context, &declared_scene_with_scale(4.0), Some(programs(0)));
+    assert!(
+        largest_difference(&plain, &packed) < 1e-4,
+        "unpack changed caster depth by {}",
+        largest_difference(&plain, &packed)
+    );
 }
 
 #[test]

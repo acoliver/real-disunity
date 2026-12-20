@@ -9,6 +9,10 @@ use worldrunner_render_program::runtime::ImportTable;
 
 /// A game's shader and material resources for one declared vertex format.
 ///
+/// Declared-level position unpack is lent at engine set 3, binding 0, under the semantic
+/// `scene.declared_unpack`. A vertex stage that reads a stored position scale declares a
+/// `vec4<f32>` uniform there and multiplies its position by `.xyz`.
+///
 /// `instance_data` stores one fixed-size record for each scene placement, in scene object order.
 /// The renderer uploads it once with the scene and reads it as an instance vertex buffer.
 #[derive(Clone, Debug)]

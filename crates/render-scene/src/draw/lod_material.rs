@@ -76,6 +76,8 @@ pub(super) struct Draw {
     /// The game-declared format of the level, whose program the game supplies, or `None` for an
     /// engine format.
     pub declared: Option<u16>,
+    /// The aligned engine unpack slot, for a declared level.
+    pub declared_unpack_offset: Option<u32>,
     /// The indices of the draw in the index buffer the walk named, which may hold other levels.
     pub indices: Range<u32>,
     /// The vertex a level's indices count from in the vertex buffer the walk named.
@@ -241,6 +243,11 @@ impl SceneGpu {
                     material,
                     geometry: lod.layout,
                     declared: lod.declared,
+                    declared_unpack_offset: lod.declared.map(|_| {
+                        self.objects
+                            .declared_unpack_offset(mesh, level)
+                            .expect("declared level has an unpack slot")
+                    }),
                     indices: first + slot.indices().start..first + slot.indices().end,
                     base_vertex,
                     instances: range.slots.clone(),
@@ -253,6 +260,11 @@ impl SceneGpu {
                 material,
                 geometry: lod.layout,
                 declared: lod.declared,
+                declared_unpack_offset: lod.declared.map(|_| {
+                    self.objects
+                        .declared_unpack_offset(mesh, level)
+                        .expect("declared level has an unpack slot")
+                }),
                 indices: first..first + lod.index_count,
                 base_vertex,
                 instances: range.slots.clone(),

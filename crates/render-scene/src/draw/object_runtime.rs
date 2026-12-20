@@ -453,6 +453,9 @@ impl<P: PassCommands + ?Sized> Recorder<'_, P> {
         indices: &Buffer,
         instances: &Instances,
     ) {
+        let offset = draw
+            .declared_unpack_offset
+            .expect("declared draw has an unpack offset");
         let (set_pipeline, set_material) =
             self.state
                 .bind_declared(draw.pipeline, (draw.geometry, Some(format)), draw.material);
@@ -465,6 +468,8 @@ impl<P: PassCommands + ?Sized> Recorder<'_, P> {
             self.current = Some(pipeline);
         }
         let pipeline = self.current.as_ref().expect("a draw binds its pipeline");
+        let group = self.objects.declared_unpack_group(self.context);
+        self.pass.set_bind_group(3, &group, &[offset]);
         let indices = BorrowedGeometry::Indexed {
             buffer: indices,
             format: super::mesh_arena::INDEX_FORMAT,

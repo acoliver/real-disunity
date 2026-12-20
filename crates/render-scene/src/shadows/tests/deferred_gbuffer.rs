@@ -1,6 +1,6 @@
 //! The engine G-buffer pass of a deferred route draws the game-declared meshes with the game's
 //! G-buffer entry into the route's targets, and a scene without a route plans no such pass.
-use super::declared_casters::{declared_scene, programs};
+use super::declared_casters::{declared_scene, declared_scene_with_scale, programs};
 use super::fixture::{settings, view};
 use super::*;
 use crate::draw::DeferredRoute;
@@ -88,6 +88,26 @@ fn declared_meshes_draw_into_the_engine_gbuffer_with_the_game_entry() {
         drawn + texels.iter().filter(|&&t| t == [0; 4]).count(),
         texels.len()
     );
+}
+
+#[test]
+fn gbuffer_unpack_restores_the_stored_position_scale() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let capture = |scene| {
+        let mut renderer = shadowed(&context, &scene, settings()).unwrap();
+        renderer
+            .scene_mut()
+            .set_game_material_programs(&programs(0))
+            .unwrap();
+        renderer.scene_mut().set_deferred_route(Some(route()));
+        frame(&mut renderer, &context);
+        let albedo = renderer.scene_mut().gbuffer_texture(0).unwrap();
+        read_rgba8(&context, &albedo)
+    };
+    let plain = capture(declared_scene());
+    let packed = capture(declared_scene_with_scale(4.0));
+    assert_eq!(packed, plain, "unpack restores the same G-buffer texels");
 }
 
 #[test]

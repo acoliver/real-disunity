@@ -39,6 +39,92 @@ pub(crate) struct Declared {
     pipelines: parking_lot::RwLock<BTreeMap<DeclaredKey, (WeakContext, Arc<PreparedPipeline>)>>,
     /// One program per context, format and features, which every material's pipeline shares.
     programs: parking_lot::RwLock<BTreeMap<ProgramKey, (WeakContext, GraphicsProgram)>>,
+    unpack: Option<DeclaredUnpack>,
+}
+
+/// The aligned uniform slots and their scene-wide offsets.
+#[derive(Debug)]
+pub(crate) struct DeclaredUnpack {
+    buffer: worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
+    offsets: Vec<Vec<Option<u32>>>,
+    groups: parking_lot::RwLock<BTreeMap<u64, (WeakContext, wgpu::BindGroup)>>,
+}
+
+impl DeclaredUnpack {
+    pub(crate) fn new(
+        device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
+        scene: &worldrunner_render_plan::RenderScene,
+    ) -> Self {
+        let stride = 16_u64.next_multiple_of(u64::from(device.limits().min_uniform_buffer_offset_alignment));
+        let mut offsets = Vec::new();
+        let mut bytes = Vec::new();
+        for mesh in scene.geometry().meshes() {
+            let mut levels = Vec::new();
+            for lod in mesh.lods() {
+                let unpack = lod.declared_vertices().map(|vertices| {
+                    vertices.unpack.unwrap_or([1.0; 4])
+                });
+                levels.push(unpack.map(|value| {
+                    let offset = u32::try_from(bytes.len()).expect("uniform offsets fit u32");
+                    bytes.resize(bytes.len() + usize::try_from(stride).unwrap(), 0);
+                    for (index, component) in value.into_iter().enumerate() {
+                        let start = usize::try_from(offset).unwrap() + index * 4;
+                        bytes[start..start + 4].copy_from_slice(&component.to_le_bytes());
+                    }
+                    offset
+                }));
+            }
+            offsets.push(levels);
+        }
+        if bytes.is_empty() {
+            bytes.resize(usize::try_from(stride).unwrap(), 0);
+            for (index, component) in [1.0_f32; 4].into_iter().enumerate() {
+                bytes[index * 4..index * 4 + 4].copy_from_slice(&component.to_le_bytes());
+            }
+        }
+        let buffer = census.create_buffer_init(
+            device,
+            worldrunner_render_gpu::census::ResourceClass::Uniform,
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("declared level unpack"),
+                contents: &bytes,
+                usage: wgpu::BufferUsages::UNIFORM,
+            },
+        );
+        Self {
+            buffer,
+            offsets,
+            groups: parking_lot::RwLock::default(),
+        }
+    }
+
+    pub(crate) fn offset(&self, mesh: usize, level: usize) -> Option<u32> {
+        self.offsets.get(mesh)?.get(level).copied().flatten()
+    }
+
+    fn group(&self, context: &Context, layout: &wgpu::BindGroupLayout) -> wgpu::BindGroup {
+        let id = context.id();
+        if let Some((_, group)) = self.groups.read().get(&id) {
+            return group.clone();
+        }
+        let group = context.device().create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("declared level unpack"),
+            layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &self.buffer,
+                    offset: 0,
+                    size: std::num::NonZeroU64::new(16),
+                }),
+            }],
+        });
+        self.groups
+            .write()
+            .insert(id, (context.downgrade(), group.clone()));
+        group
+    }
 }
 
 /// A game program the scene cannot draw with.
@@ -70,9 +156,29 @@ impl std::fmt::Debug for Declared {
 impl PreparedObjects {
     /// These objects for a scene that declares `formats`, by id.
     #[must_use]
-    pub(crate) fn declaring(mut self, formats: &[DeclaredVertexFormat]) -> Self {
+    pub(crate) fn declaring(
+        mut self,
+        formats: &[DeclaredVertexFormat],
+        unpack: DeclaredUnpack,
+    ) -> Self {
         self.declared.formats = formats.to_vec();
+        self.declared.unpack = Some(unpack);
         self
+    }
+
+    pub(crate) fn declared_unpack_offset(&self, mesh: usize, level: usize) -> Option<u32> {
+        self.declared.unpack.as_ref()?.offset(mesh, level)
+    }
+
+    pub(crate) fn declared_unpack_group(&self, context: &Context) -> wgpu::BindGroup {
+        self.declared
+            .unpack
+            .as_ref()
+            .expect("declared unpack resident")
+            .groups
+            .read()[&context.id()]
+            .1
+            .clone()
     }
 
     /// Takes `programs` as the ones declared levels draw with, replacing any registered before,
@@ -152,6 +258,12 @@ impl PreparedObjects {
             },
             |runtime| {
                 let program = self.declared_program(runtime, context, index, id)?;
+                let layout = program.set_layout(3).expect("declared unpack set");
+                self.declared
+                    .unpack
+                    .as_ref()
+                    .expect("declared unpack resident")
+                    .group(context, layout);
                 prepare(runtime, context, (index, material), (&program, &game))
             },
         )?;

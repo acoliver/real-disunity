@@ -6,9 +6,9 @@ use super::*;
 use crate::draw::DeferredRoute;
 
 /// The 0.25, 0.5, 0.75 albedo the test program's G-buffer entry writes, in `Rgba8Unorm`.
-const ALBEDO: [u8; 4] = [64, 128, 191, 255];
+pub(super) const ALBEDO: [u8; 4] = [64, 128, 191, 255];
 
-fn read_rgba8(context: &GpuContext, texture: &wgpu::Texture) -> Vec<[u8; 4]> {
+pub(super) fn read_rgba8(context: &GpuContext, texture: &wgpu::Texture) -> Vec<[u8; 4]> {
     let [width, height] = [texture.width(), texture.height()];
     let row = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
     let buffer = context.device().create_buffer(&wgpu::BufferDescriptor {
@@ -52,7 +52,7 @@ fn read_rgba8(context: &GpuContext, texture: &wgpu::Texture) -> Vec<[u8; 4]> {
         .collect()
 }
 
-fn route() -> DeferredRoute {
+pub(super) fn route() -> DeferredRoute {
     DeferredRoute::new(vec![("albedo", wgpu::TextureFormat::Rgba8Unorm)])
 }
 

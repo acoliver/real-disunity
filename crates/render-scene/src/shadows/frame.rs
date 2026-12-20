@@ -57,6 +57,9 @@ struct SceneFrame {
     selected: ScenePipelines,
     frame: FrameUniform,
     screen: Option<crate::scene_metadata::Geometry>,
+    color_format: wgpu::TextureFormat,
+    depth_format: wgpu::TextureFormat,
+    samples: u32,
 }
 
 struct ShadowWork {
@@ -180,6 +183,9 @@ impl ShadowFrameResources<'_> {
             selected,
             frame,
             screen,
+            color_format: color.format(),
+            depth_format: depth.format(),
+            samples: color.texture().sample_count(),
         })
     }
 
@@ -260,6 +266,9 @@ impl ShadowFrameResources<'_> {
             alpha_shadow: &map.group,
             cascades: shadow.cascades,
             refresh: shadow.refresh,
+            color_format: scene.color_format,
+            depth_format: scene.depth_format,
+            samples: scene.samples,
             frame: scene.frame,
             shadow_uniform: &map.uniform,
             settings: self.settings,
@@ -357,6 +366,9 @@ struct ShadowFeature<'a> {
     alpha_shadow: &'a wgpu::BindGroup,
     cascades: cascades::CascadeViews,
     refresh: [bool; 4],
+    color_format: wgpu::TextureFormat,
+    depth_format: wgpu::TextureFormat,
+    samples: u32,
     frame: FrameUniform,
     shadow_uniform: &'a wgpu::Buffer,
     settings: DirectionalShadowSettings,
@@ -369,6 +381,21 @@ impl worldrunner_render_post::PreparedFeature for ShadowFeature<'_> {
         &mut self,
         _context: &mut worldrunner_render_post::PrepareContext<'_>,
     ) -> Result<(), worldrunner_render_post::FrameError> {
+        if self.gpu.has_deferred_lighting() {
+            self.gpu
+                .prepare_deferred_lighting(
+                    self.pipelines,
+                    self.color_format,
+                    self.depth_format,
+                    self.samples,
+                )
+                .map_err(
+                    |error| worldrunner_render_post::FrameError::FeaturePreparation {
+                        feature: "deferred lighting",
+                        reason: error.to_string(),
+                    },
+                )?;
+        }
         Ok(())
     }
 
@@ -429,6 +456,10 @@ impl worldrunner_render_post::PreparedFeature for ShadowFeature<'_> {
         }
         if context.slot == worldrunner_render_post::PassSlot::DeferredGbuffer {
             self.gpu.draw_gbuffer(pass, self.pipelines);
+            return worldrunner_render_post::DrawRecord::none();
+        }
+        if context.slot == worldrunner_render_post::PassSlot::DeferredLighting {
+            self.gpu.draw_deferred_lighting(pass);
             return worldrunner_render_post::DrawRecord::none();
         }
         #[cfg(test)]

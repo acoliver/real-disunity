@@ -1,10 +1,14 @@
 //! The engine's deferred route: a game names the targets of its G-buffer, and the engine draws
 //! the game-declared meshes into them with the game's material programs in the depth prefix.
+mod lighting;
+use lighting::Lighting;
 use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass, Tracked};
 use worldrunner_render_post::{
     AttachmentLoad, AttachmentView, FeatureDeclaration, FeaturePass, PassDeclaration, PassSlot,
     ResourceRef,
 };
+use worldrunner_render_program::binding::ResourceLayout;
+use worldrunner_render_program::module::StageSource;
 
 /// The depth the G-buffer pass tests and writes, its own until the lighting writes the scene's.
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -14,6 +18,14 @@ const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeferredRoute {
     targets: Vec<(&'static str, wgpu::TextureFormat)>,
+    lighting: Option<LightingStage>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LightingStage {
+    source: StageSource,
+    entry: &'static str,
+    resources: ResourceLayout,
 }
 
 impl DeferredRoute {
@@ -24,7 +36,26 @@ impl DeferredRoute {
     #[must_use]
     pub fn new(targets: Vec<(&'static str, wgpu::TextureFormat)>) -> Self {
         assert!(!targets.is_empty(), "a G-buffer has at least one target");
-        Self { targets }
+        Self {
+            targets,
+            lighting: None,
+        }
+    }
+
+    /// Adds the game's fragment stage for lighting the G-buffer targets.
+    #[must_use]
+    pub fn with_lighting(
+        mut self,
+        source: StageSource,
+        entry: &'static str,
+        resources: ResourceLayout,
+    ) -> Self {
+        self.lighting = Some(LightingStage {
+            source,
+            entry,
+            resources,
+        });
+        self
     }
 
     /// The formats of the targets, in location order.
@@ -38,6 +69,7 @@ impl DeferredRoute {
 pub(super) struct Deferred {
     route: DeferredRoute,
     targets: parking_lot::RwLock<Option<Targets>>,
+    lighting: parking_lot::RwLock<Option<Lighting>>,
 }
 
 #[derive(Debug)]
@@ -129,6 +161,7 @@ impl Deferred {
         Self {
             route,
             targets: parking_lot::RwLock::default(),
+            lighting: parking_lot::RwLock::default(),
         }
     }
 
@@ -149,10 +182,55 @@ impl Deferred {
         if targets.as_ref().is_none_or(|targets| targets.size != size) {
             *targets = Some(Targets::new(device, census, &self.route, size));
         }
-        targets
-            .as_ref()
-            .expect("targets for the planned size")
-            .schedule(passes, views, declaration);
+        let targets = targets.as_ref().expect("targets for the planned size");
+        targets.schedule(passes, views, declaration);
+        if self.route.lighting.is_some() {
+            Self::schedule_lighting(targets, passes, views, declaration);
+        }
+    }
+
+    fn schedule_lighting(
+        targets: &Targets,
+        passes: &mut Vec<PassDeclaration>,
+        _views: &mut Vec<AttachmentView>,
+        declaration: &mut FeatureDeclaration,
+    ) {
+        let (color_attachment, color_format, depth_format, samples) = {
+            let opaque = passes
+                .iter_mut()
+                .find(|pass| pass.slot == PassSlot::Opaque)
+                .expect("lighting is scheduled after opaque");
+            let color = opaque.color.as_mut().expect("opaque color");
+            let depth = opaque.depth.as_mut().expect("opaque depth");
+            let lighting_color = color.clone();
+            color.load = AttachmentLoad::Load;
+            depth.load = AttachmentLoad::Load;
+            (lighting_color, color.format, depth.format, color.samples)
+        };
+        let mut lighting = PassDeclaration::new(PassSlot::DeferredLighting);
+        lighting.color = Some(color_attachment);
+        lighting.depth = passes
+            .iter()
+            .find(|pass| pass.slot == PassSlot::Opaque)
+            .and_then(|pass| pass.depth.clone())
+            .map(|mut depth| {
+                depth.load = AttachmentLoad::ClearDepth(1.0);
+                depth
+            });
+        // The G-buffer views are already in `views` from the G-buffer pass.
+        passes.push(lighting);
+        let mut feature = FeaturePass::new(PassSlot::DeferredLighting);
+        feature.color_format = Some(color_format);
+        feature.depth_format = Some(depth_format);
+        feature.samples = samples;
+        feature.reads.extend(
+            targets
+                .colors
+                .iter()
+                .map(|(view, _)| view.resource())
+                .chain(std::iter::once(targets.depth.0.resource())),
+        );
+        declaration.passes.push(feature);
     }
 
     /// The texture of G-buffer target `index`, once a frame planned it.
@@ -171,6 +249,12 @@ impl super::SceneGpu {
     /// G-buffer pass draws the game-declared meshes into its targets.
     pub fn set_deferred_route(&mut self, route: Option<DeferredRoute>) {
         self.deferred = route.map(Deferred::new);
+    }
+
+    pub(crate) fn has_deferred_lighting(&self) -> bool {
+        self.deferred
+            .as_ref()
+            .is_some_and(|deferred| deferred.route.lighting.is_some())
     }
 
     /// Adds the G-buffer pass of the scene's deferred route, when it has one, to a frame of

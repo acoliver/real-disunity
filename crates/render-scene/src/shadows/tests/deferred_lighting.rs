@@ -1,0 +1,97 @@
+//! The engine lighting pass of a deferred route shades the covered G-buffer texels with the
+//! game's lighting program, and Opaque composes the forward scene over them by depth.
+use super::declared_casters::{declared_scene, programs};
+use super::deferred_gbuffer::{ALBEDO, read_rgba8, route};
+use super::fixture::{settings, view};
+use super::*;
+use std::sync::Arc;
+use worldrunner_render_program::binding::{
+    BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind, ResourceLayout,
+};
+use worldrunner_render_program::module::StageSource;
+
+/// Lights each covered texel with four times its albedo, so the result is distinct from any
+/// colour the forward scene draws there.
+const LIGHTING_WGSL: &str = "
+@group(1) @binding(0) var albedo: texture_2d<f32>;
+@fragment fn fs_light(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
+    return vec4<f32>(textureLoad(albedo, vec2<i32>(at.xy), 0).rgb * 4.0, 1.0);
+}
+";
+
+fn lit_route() -> crate::draw::DeferredRoute {
+    route().with_lighting(
+        StageSource::Wgsl(Arc::from(LIGHTING_WGSL)),
+        "fs_light",
+        ResourceLayout::new(vec![ResourceBinding {
+            at: BindingAddress { set: 1, binding: 0 },
+            source: BindingSource::Engine(EngineSemantic::named("deferred.albedo")),
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            kind: ResourceKind::Texture {
+                dimension: wgpu::TextureViewDimension::D2,
+                sample: wgpu::TextureSampleType::Float { filterable: false },
+                multisampled: false,
+            },
+        }]),
+    )
+}
+
+/// The final image of one shadowed frame of the declared scene with `route`, and the G-buffer
+/// albedo when the route planned one.
+fn render(
+    context: &GpuContext,
+    route: Option<crate::draw::DeferredRoute>,
+) -> (Vec<[u8; 4]>, Option<Vec<[u8; 4]>>) {
+    let mut renderer = shadowed(context, &declared_scene(), settings()).unwrap();
+    let gpu = renderer.scene_mut();
+    gpu.set_game_material_programs(&programs(0)).unwrap();
+    gpu.set_deferred_route(route);
+    let mut target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
+    let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
+    render_target(&mut renderer, &mut scheduler, context, &view(), &target).unwrap();
+    let image = target.read_rgba8(context).unwrap();
+    let image = image
+        .pixels
+        .chunks_exact(4)
+        .map(|texel| [texel[0], texel[1], texel[2], texel[3]])
+        .collect();
+    let albedo = renderer
+        .scene_mut()
+        .gbuffer_texture(0)
+        .map(|texture| read_rgba8(context, &texture));
+    (image, albedo)
+}
+
+#[test]
+fn the_lighting_pass_shades_the_covered_texels_and_leaves_the_rest_to_the_forward_scene() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let (forward, _) = render(&context, None);
+    let (deferred, albedo) = render(&context, Some(lit_route()));
+    let covered: Vec<bool> = albedo
+        .expect("the route plans a G-buffer")
+        .iter()
+        .map(|&texel| texel == ALBEDO)
+        .collect();
+    let lit: Vec<[u8; 4]> = (0..covered.len())
+        .filter(|&i| covered[i])
+        .map(|i| deferred[i])
+        .collect();
+    assert!(
+        lit.len() > 16,
+        "the declared quad covers {} texels",
+        lit.len()
+    );
+    assert!(
+        lit.iter().all(|&texel| texel == lit[0]),
+        "every covered texel is lit alike"
+    );
+    assert!(
+        (0..covered.len()).all(|i| !covered[i] || deferred[i] != forward[i]),
+        "the forward scene drew over a lit texel"
+    );
+    let changed = (0..covered.len())
+        .filter(|&i| !covered[i] && deferred[i] != forward[i])
+        .count();
+    assert_eq!(changed, 0, "uncovered texels the route changed");
+}

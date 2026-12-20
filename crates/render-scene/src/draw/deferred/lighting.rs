@@ -1,0 +1,309 @@
+use super::{Deferred, DeferredRoute, Targets};
+use worldrunner_render_program::binding::{EngineSemantic, ResourceLayout};
+use worldrunner_render_program::error::ProgramError;
+use worldrunner_render_program::module::{
+    StageDeclarations, StageKind, StageModule, StageProgram, StageSource,
+};
+use worldrunner_render_program::runtime::{
+    BorrowedGeometry, Import, ImportTable, Keepalive, PipelineDraw, PreparedPipeline, PreparedSet,
+    TargetSignature, VertexLayoutSpec,
+};
+use worldrunner_render_program::state::{ColorState, DepthState, RasterState, RenderState};
+
+#[derive(Debug)]
+pub(super) struct Lighting {
+    size: [u32; 2],
+    color_format: wgpu::TextureFormat,
+    depth_format: wgpu::TextureFormat,
+    samples: u32,
+    depth_copy_pipeline: wgpu::RenderPipeline,
+    depth_copy_group: wgpu::BindGroup,
+    prepared: PreparedPipeline,
+    layout: VertexLayoutSpec,
+}
+
+#[derive(Clone, Copy)]
+struct PassFormats {
+    color: wgpu::TextureFormat,
+    depth: wgpu::TextureFormat,
+    samples: u32,
+}
+
+impl super::super::SceneGpu {
+    pub(crate) fn prepare_deferred_lighting(
+        &self,
+        pipelines: &crate::renderer::ScenePipelines,
+        color_format: wgpu::TextureFormat,
+        depth_format: wgpu::TextureFormat,
+        samples: u32,
+    ) -> Result<(), ProgramError> {
+        let Some(deferred) = &self.deferred else {
+            return Ok(());
+        };
+        if deferred.route.lighting.is_none() {
+            return Ok(());
+        }
+        let targets = deferred.targets.read();
+        let targets = targets
+            .as_ref()
+            .expect("deferred lighting follows G-buffer planning");
+        let mut cache = deferred.lighting.write();
+        if cache
+            .as_ref()
+            .is_some_and(|ready| ready.matches(targets.size, color_format, depth_format, samples))
+        {
+            return Ok(());
+        }
+        let device = pipelines.object_context().device();
+        let (depth_copy_pipeline, depth_copy_group) =
+            depth_copy(device, targets, color_format, depth_format, samples);
+        let (prepared, layout) = prepare_program(
+            self,
+            deferred,
+            pipelines,
+            targets,
+            PassFormats {
+                color: color_format,
+                depth: depth_format,
+                samples,
+            },
+        )?;
+        *cache = Some(Lighting {
+            size: targets.size,
+            color_format,
+            depth_format,
+            samples,
+            depth_copy_pipeline,
+            depth_copy_group,
+            prepared,
+            layout,
+        });
+        Ok(())
+    }
+
+    pub(crate) fn draw_deferred_lighting(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let deferred = self.deferred.as_ref().expect("planned deferred lighting");
+        let cache = deferred.lighting.read();
+        let lighting = cache.as_ref().expect("prepared deferred lighting");
+        pass.set_pipeline(&lighting.depth_copy_pipeline);
+        pass.set_bind_group(0, &lighting.depth_copy_group, &[]);
+        pass.draw(0..3, 0..1);
+        lighting.prepared.bind(pass);
+        lighting
+            .prepared
+            .draw_borrowed(
+                pass,
+                &lighting.layout,
+                &[],
+                BorrowedGeometry::Vertices { first: 0, count: 3 },
+                0..1,
+            )
+            .expect("full-screen lighting draw has no vertex buffers");
+    }
+}
+
+impl Lighting {
+    fn matches(
+        &self,
+        size: [u32; 2],
+        color: wgpu::TextureFormat,
+        depth: wgpu::TextureFormat,
+        samples: u32,
+    ) -> bool {
+        self.size == size
+            && self.color_format == color
+            && self.depth_format == depth
+            && self.samples == samples
+    }
+}
+
+fn prepare_program(
+    scene: &super::super::SceneGpu,
+    deferred: &Deferred,
+    pipelines: &crate::renderer::ScenePipelines,
+    targets: &Targets,
+    formats: PassFormats,
+) -> Result<(PreparedPipeline, VertexLayoutSpec), ProgramError> {
+    let route_stage = deferred.route.lighting.as_ref().expect("lighting route");
+    let PassFormats {
+        color,
+        depth,
+        samples,
+    } = formats;
+    let context = pipelines.object_context();
+    let depth_view = targets
+        .depth
+        .1
+        .create_view(&wgpu::TextureViewDescriptor::default());
+    context.family().with_objects(
+        crate::terrain::program::RuntimeTarget {
+            device: context.device(),
+            authority: scene.objects.authority(),
+        },
+        |runtime| {
+            let vertex = StageProgram::new(
+                StageModule {
+                    source: StageSource::Wgsl(std::sync::Arc::from(FULLSCREEN_VERTEX)),
+                    entry_point: "vs".into(),
+                    kind: StageKind::Vertex,
+                },
+                StageDeclarations {
+                    resources: ResourceLayout::new(vec![]),
+                    constants: Vec::new(),
+                },
+            )?;
+            let fragment = StageProgram::new(
+                StageModule {
+                    source: route_stage.source.clone(),
+                    entry_point: route_stage.entry.into(),
+                    kind: StageKind::Fragment,
+                },
+                StageDeclarations {
+                    resources: route_stage.resources.clone(),
+                    constants: Vec::new(),
+                },
+            )?;
+            let program = runtime.graphics_program(&vertex, &fragment)?;
+            let table = import_table(&deferred.route, targets, &depth_view);
+            let owners: Vec<Keepalive> = vec![table.clone()];
+            let set: PreparedSet = runtime.prepare_set(&program, 1, &table, owners.clone())?;
+            let layout = VertexLayoutSpec::new(vec![]);
+            let render_state = RenderState {
+                raster: RasterState {
+                    cull: None,
+                    front_face: wgpu::FrontFace::Ccw,
+                    alpha_to_coverage: false,
+                },
+                depth: Some(DepthState {
+                    test: wgpu::CompareFunction::Greater,
+                    write: false,
+                    bias: wgpu::DepthBiasState::default(),
+                }),
+                colors: vec![Some(ColorState {
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                stencil: None,
+            };
+            let signature = TargetSignature::new(&[color], Some(depth), samples)?;
+            let prepared = runtime.prepare_pipeline(
+                &PipelineDraw {
+                    program: &program,
+                    state: &render_state,
+                    layout: &layout,
+                    bindings: &[],
+                    imports: &[],
+                    sets: &[&set],
+                    owners: &owners,
+                },
+                signature,
+            )?;
+            Ok((prepared, layout))
+        },
+    )
+}
+
+fn import_table(
+    route: &DeferredRoute,
+    targets: &Targets,
+    depth: &wgpu::TextureView,
+) -> std::sync::Arc<ImportTable> {
+    let mut table = ImportTable::new();
+    for ((name, _), (view, texture)) in route.targets.iter().zip(&targets.colors) {
+        table.insert(Import::texture(
+            EngineSemantic::named(format!("deferred.{name}")),
+            (**texture).clone(),
+            view.view().clone(),
+        ));
+    }
+    table.insert(Import::texture(
+        EngineSemantic::named("deferred.depth"),
+        (*targets.depth.1).clone(),
+        depth.clone(),
+    ));
+    std::sync::Arc::new(table)
+}
+
+fn depth_copy(
+    device: &wgpu::Device,
+    targets: &Targets,
+    color: wgpu::TextureFormat,
+    depth: wgpu::TextureFormat,
+    samples: u32,
+) -> (wgpu::RenderPipeline, wgpu::BindGroup) {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("deferred depth copy"),
+        source: wgpu::ShaderSource::Wgsl(DEPTH_COPY_SHADER.into()),
+    });
+    let bind_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("deferred depth copy layout"),
+        entries: &[wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Depth,
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        }],
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("deferred depth copy pipeline layout"),
+        bind_group_layouts: &[Some(&bind_layout)],
+        immediate_size: 0,
+    });
+    let view = targets
+        .depth
+        .1
+        .create_view(&wgpu::TextureViewDescriptor::default());
+    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("deferred depth copy group"),
+        layout: &bind_layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: wgpu::BindingResource::TextureView(&view),
+        }],
+    });
+    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("deferred depth copy pipeline"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs"),
+            buffers: &[],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        },
+        primitive: wgpu::PrimitiveState {
+            cull_mode: None,
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: depth,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::Always),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState {
+            count: samples,
+            ..Default::default()
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs"),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: color,
+                blend: None,
+                write_mask: wgpu::ColorWrites::empty(),
+            })],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        }),
+        multiview_mask: None,
+        cache: None,
+    });
+    (pipeline, group)
+}
+
+const FULLSCREEN_VERTEX: &str = "@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> { let p = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0)); return vec4<f32>(p[i], 1.0, 1.0); }";
+const DEPTH_COPY_SHADER: &str = "@group(0) @binding(0) var depth: texture_depth_2d; @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> { let p = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0)); return vec4<f32>(p[i], 0.0, 1.0); } @fragment fn fs(@builtin(position) at: vec4<f32>) -> @builtin(frag_depth) f32 { return textureLoad(depth, vec2<i32>(at.xy), 0); }";

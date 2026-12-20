@@ -147,6 +147,10 @@ struct PreparedList {
 }
 
 impl PreparedObjects {
+    pub(crate) fn authority(&self) -> &SubmissionAuthority {
+        &self.authority
+    }
+
     pub(crate) fn new(
         authority: SubmissionAuthority,
         materials: Vec<LentMaterial>,

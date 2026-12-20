@@ -134,6 +134,14 @@ impl ShadowSchedule {
             card_reject,
         } = completion;
         self.screen_space(scheduler, selected.writes_velocity(), depth_mode)?;
+        if gpu.has_deferred_lighting()
+            && depth_mode != crate::renderer::depth::DepthMode::Independent
+        {
+            return Err(worldrunner_render_post::FrameError::FeaturePreparation {
+                feature: "deferred lighting",
+                reason: "a prepass depth mode is step 3d".to_owned(),
+            });
+        }
         if card_reject {
             debug_assert_eq!(depth_mode, crate::renderer::depth::DepthMode::Reuse);
             self.card_reject_depth();

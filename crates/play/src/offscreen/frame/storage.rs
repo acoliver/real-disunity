@@ -52,10 +52,8 @@ pub(crate) struct RetainedList {
     pub(crate) desc: RendererListDesc,
     pub(crate) target: Attachments,
     pub(crate) raster: DrawRaster,
-    /// The view layer's allocation pointer, and its bits when the pointer
-    /// was the same as the previous pass's.
-    pub(crate) values_ptr: usize,
-    pub(crate) values_bits: Vec<u8>,
+    /// The view layer the resolution drew with.
+    pub(crate) values: Arc<PropertyLayer>,
     pub(crate) eye_bits: [u32; 3],
     pub(crate) main: (bool, u32, u32),
     pub(crate) override_material:

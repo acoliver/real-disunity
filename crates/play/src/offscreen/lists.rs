@@ -105,19 +105,6 @@ fn main_key(main: &MainLight) -> (bool, u32, u32) {
     (main.affects(0).is_some(), ordinary, rendering)
 }
 
-/// The bits of a view layer, for the retained key's fallback compare
-/// when the allocation pointer is the same.
-fn property_layer_bits(layer: &Arc<PropertyLayer>) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    for (name, value) in layer.values.iter() {
-        bytes.extend_from_slice(name.as_bytes());
-        bytes.push(0);
-        bytes.extend_from_slice(&format!("{value:?}").into_bytes());
-        bytes.push(0);
-    }
-    bytes
-}
-
 impl ShaderInfo {
     /// Whether a pass of the shader has the `LightMode` value `mode`, by the rule that selects
     /// the pass ([`tag_values_match`]).
@@ -207,7 +194,16 @@ impl<'a> Mapper<'a> {
         if let Some(held) = self.storage.retained_culls.get(&id)
             && held.record == record
             && held.mask == mask
-            && held.planes.as_slice() == planes
+            && held.planes.len() == planes.len()
+            && held
+                .planes
+                .iter()
+                .zip(planes)
+                .all(|(held, plane)| {
+                    held.iter()
+                        .zip(plane)
+                        .all(|(held, current)| held.to_bits() == current.to_bits())
+                })
             && held.candidates == candidate_inputs
         {
             let report = &mut self.report.lists;
@@ -423,8 +419,18 @@ impl<'a> Mapper<'a> {
     }
 
     fn retained_hit(&mut self, inputs: &RetainedInputs<'_>) -> Option<Vec<Record>> {
+        let held = self.storage.retained_lists.get_mut(inputs.position)?.take()?;
+        let result = self.retained_hit_held(&held, inputs);
+        self.storage.retained_lists[inputs.position] = Some(held);
+        result
+    }
+
+    fn retained_hit_held(
+        &mut self,
+        held: &super::frame::storage::RetainedList,
+        inputs: &RetainedInputs<'_>,
+    ) -> Option<Vec<Record>> {
         let RetainedInputs {
-            position,
             desc,
             culled,
             mask,
@@ -433,55 +439,21 @@ impl<'a> Mapper<'a> {
             values,
             eye,
             main,
+            ..
         } = *inputs;
-        let (
-            held_desc,
-            held_target,
-            held_raster,
-            held_cull_mask,
-            held_culled,
-            held_eye,
-            held_main,
-            held_override,
-            held_values_ptr,
-            held_values_bits,
-            held_counts,
-            held_list,
-            held_culled_arc,
-            held_candidates,
-        ) = {
-            let held = self.storage.retained_lists.get(position)?.as_ref()?;
-            (
-                held.desc.clone(),
-                held.target.clone(),
-                held.raster,
-                held.cull_mask,
-                (*held.culled).clone(),
-                held.eye_bits,
-                held.main,
-                held.override_material,
-                held.values_ptr,
-                held.values_bits.clone(),
-                held.counts.clone(),
-                Arc::clone(&held.list),
-                Arc::clone(&held.culled),
-                held.candidates.clone(),
-            )
-        };
-        if held_desc != *desc
-            || held_target != *target
-            || held_raster != *raster
-            || held_cull_mask != mask
-            || !Arc::ptr_eq(&held_culled_arc, culled)
-            || held_eye != eye.to_array().map(f32::to_bits)
-            || held_main != main_key(main)
-            || held_override != self.override_material_key(desc)
-            || (held_values_ptr != Arc::as_ptr(values).addr()
-                && held_values_bits != property_layer_bits(values))
+        if held.desc != *desc
+            || held.target != *target
+            || held.raster != *raster
+            || held.cull_mask != mask
+            || !Arc::ptr_eq(&held.culled, culled)
+            || held.eye_bits != eye.to_array().map(f32::to_bits)
+            || held.main != main_key(main)
+            || held.override_material != self.override_material_key(desc)
+            || !(Arc::ptr_eq(&held.values, values) || held.values.same_bits(values))
         {
             return None;
         }
-        if !self.candidates_match(&held_culled, &held_candidates, desc) {
+        if !self.candidates_match(&held.culled, &held.candidates, desc) {
             return None;
         }
         if let RendererListDesc::Draw {
@@ -492,24 +464,23 @@ impl<'a> Mapper<'a> {
         {
             return None;
         }
-        for (key, count) in &held_counts.left_out {
+        for (key, count) in &held.counts.left_out {
             census_text::count(&mut self.report.lists.left_out, key, *count);
         }
-        for (key, count) in &held_counts.draws_by_tag {
+        for (key, count) in &held.counts.draws_by_tag {
             census_text::count(&mut self.report.lists.draws_by_tag, key, *count);
         }
-        if held_counts.empty {
+        if held.counts.empty {
             self.report.lists.empty += 1;
             return Some(Vec::new());
         }
-        if held_counts.shadow_drawn {
+        if held.counts.shadow_drawn {
             self.report.lists.shadow_drawn += 1;
-        } else if held_counts.drawn {
+        } else if held.counts.drawn {
             self.report.lists.drawn += 1;
         }
-        self.report.lists.shadow_outside_view += held_counts.shadow_outside_view;
-        let _ = held_culled;
-        Some(vec![Record::Draws(held_list)])
+        self.report.lists.shadow_outside_view += held.counts.shadow_outside_view;
+        Some(vec![Record::Draws(Arc::clone(&held.list))])
     }
 
     fn candidates_match(
@@ -518,62 +489,72 @@ impl<'a> Mapper<'a> {
         held_candidates: &[super::frame::storage::RetainedCandidate],
         desc: &RendererListDesc,
     ) -> bool {
-        let indices: Vec<usize> = match desc {
-            RendererListDesc::Draw { .. } => held_culled.kept.clone(),
+        let expected_len = match desc {
+            RendererListDesc::Draw { .. } => held_culled.kept.len(),
             RendererListDesc::Shadow { .. } => {
-                let mut all = held_culled.kept.clone();
-                all.extend(held_culled.outside_view.iter().copied());
-                all
+                held_culled.kept.len() + held_culled.outside_view.len()
             }
         };
-        if indices.len() != held_candidates.len() {
+        if expected_len != held_candidates.len() {
             return false;
         }
-        for (index, candidate) in indices.iter().zip(held_candidates) {
-            if *index != candidate.index {
+        let mut expected = candidate_indices(held_culled, desc);
+        for candidate in held_candidates {
+            let Some(index) = expected.next() else {
+                return false;
+            };
+            if index != candidate.index {
                 return false;
             }
-            if self.snapshot.renderer_revisions.get(*index).copied() != candidate.revision {
+            if self.snapshot.renderer_revisions.get(index).copied() != candidate.revision {
                 return false;
             }
             let usable = if candidate.usable {
-                self.list_renderer(*index).is_ok()
+                self.list_renderer(index).is_ok()
             } else {
                 self.frame
                     .renderers
-                    .contains_key(&RendererId(*index as u64))
+                    .contains_key(&RendererId(index as u64))
             };
             if usable != candidate.usable {
                 return false;
             }
-            let view = &self.snapshot.renderers[*index];
-            let materials: Vec<_> = view
-                .materials
-                .iter()
-                .filter_map(|material| {
-                    material.map(|id| {
-                        let generation = self
-                            .snapshot
-                            .materials
-                            .get(&id)
-                            .map_or(0, |held| held.generation);
-                        let shader_revision = self
-                            .snapshot
-                            .materials
-                            .get(&id)
-                            .and_then(|held| {
-                                self.available.shader_revisions.get(&held.shader).copied()
-                            })
-                            .unwrap_or(0);
-                        (id, generation, shader_revision)
-                    })
-                })
-                .collect();
-            if materials != candidate.materials {
+            if !self.materials_match(index, &candidate.materials) {
                 return false;
             }
         }
-        true
+        expected.next().is_none()
+    }
+
+    fn materials_match(
+        &self,
+        index: usize,
+        held_materials: &[(worldrunner_world_simulation::graphics::MaterialId, u64, u64)],
+    ) -> bool {
+        let view = &self.snapshot.renderers[index];
+        let mut held = held_materials.iter();
+        for material in view.materials.iter().flatten() {
+            let Some((id, generation, shader_revision)) = held.next() else {
+                return false;
+            };
+            let current_generation = self
+                .snapshot
+                .materials
+                .get(material)
+                .map_or(0, |held| held.generation);
+            let current_shader_revision = self
+                .snapshot
+                .materials
+                .get(material)
+                .and_then(|held| self.available.shader_revisions.get(&held.shader).copied())
+                .unwrap_or(0);
+            if (*id, *generation, *shader_revision)
+                != (*material, current_generation, current_shader_revision)
+            {
+                return false;
+            }
+        }
+        held.next().is_none()
     }
 
     fn retain_list(
@@ -612,8 +593,7 @@ impl<'a> Mapper<'a> {
                 desc: desc.clone(),
                 target: target.clone(),
                 raster: *raster,
-                values_ptr: Arc::as_ptr(values).addr(),
-                values_bits: property_layer_bits(values),
+                values: Arc::clone(values),
                 eye_bits: eye.to_array().map(f32::to_bits),
                 main: main_key(main),
                 override_material: self.override_material_key(desc),
@@ -628,20 +608,11 @@ impl<'a> Mapper<'a> {
     }
 
     fn retained_candidates(
-        &mut self,
+        &self,
         desc: &RendererListDesc,
         culled: &Culled,
     ) -> Vec<super::frame::storage::RetainedCandidate> {
-        let indices: Vec<usize> = match desc {
-            RendererListDesc::Draw { .. } => culled.kept.clone(),
-            RendererListDesc::Shadow { .. } => {
-                let mut all = culled.kept.clone();
-                all.extend(culled.outside_view.iter().copied());
-                all
-            }
-        };
-        indices
-            .into_iter()
+        candidate_indices(culled, desc)
             .map(|index| {
                 let view = &self.snapshot.renderers[index];
                 let materials = view
@@ -1008,4 +979,21 @@ fn sort(candidates: &mut [Candidate], sorting: u32) {
         }
         order
     });
+}
+
+/// The candidate renderer indices of a list, in the order its resolution reads them.
+fn candidate_indices<'a>(
+    culled: &'a Culled,
+    desc: &RendererListDesc,
+) -> Box<dyn Iterator<Item = usize> + 'a> {
+    match desc {
+        RendererListDesc::Draw { .. } => Box::new(culled.kept.iter().copied()),
+        RendererListDesc::Shadow { .. } => Box::new(
+            culled
+                .kept
+                .iter()
+                .copied()
+                .chain(culled.outside_view.iter().copied()),
+        ),
+    }
 }

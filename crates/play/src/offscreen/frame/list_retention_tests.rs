@@ -394,14 +394,22 @@ fn view_layer_texture_binding_change_under_new_allocation_returns_new_list_equal
             _ => None,
         })
         .unwrap();
-    changed.work.make_mut().push(OffscreenWork::SetupCamera {
-        camera,
-        view,
-        projection,
-        target: worldrunner_world_simulation::graphics::TargetRef::CameraTarget,
-        buffers: None,
-        bind_targets: false,
-    });
+    let list_position = changed
+        .work
+        .iter()
+        .position(|work| matches!(work, OffscreenWork::DrawRendererList { .. }))
+        .expect("listed scene draws a renderer list");
+    changed.work.make_mut().insert(
+        list_position,
+        OffscreenWork::SetupCamera {
+            camera,
+            view,
+            projection,
+            target: worldrunner_world_simulation::graphics::TargetRef::CameraTarget,
+            buffers: None,
+            bind_targets: false,
+        },
+    );
     let before = draw_lists(&adapt_with(&current, &mut storage));
     let before_ptr = Arc::as_ptr(&before[0]);
     let (adapted, _) = step(&mut storage, &changed);

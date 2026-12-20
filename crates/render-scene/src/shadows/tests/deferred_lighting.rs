@@ -40,14 +40,23 @@ fn lit_route() -> crate::draw::DeferredRoute {
 /// albedo when the route planned one.
 fn render(
     context: &GpuContext,
+    scene: &RenderScene,
     route: Option<crate::draw::DeferredRoute>,
 ) -> (Vec<[u8; 4]>, Option<Vec<[u8; 4]>>) {
-    let mut renderer = shadowed(context, &declared_scene(), settings()).unwrap();
+    let mut renderer = shadowed(context, scene, settings()).unwrap();
     let gpu = renderer.scene_mut();
     gpu.set_game_material_programs(&programs(0)).unwrap();
     gpu.set_deferred_route(route);
     let mut target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
-    let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
+    let mut scheduler = crate::compositor::FrameRenderer::hdr(
+        context,
+        [view().viewport().width, view().viewport().height],
+        OffscreenTarget::COLOR_FORMAT,
+        1,
+        worldrunner_render_post::ToneMap::Reinhard,
+        scene.effects(),
+    )
+    .unwrap();
     render_target(&mut renderer, &mut scheduler, context, &view(), &target).unwrap();
     let image = target.read_rgba8(context).unwrap();
     let image = image
@@ -66,8 +75,9 @@ fn render(
 fn the_lighting_pass_shades_the_covered_texels_and_leaves_the_rest_to_the_forward_scene() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
-    let (forward, _) = render(&context, None);
-    let (deferred, albedo) = render(&context, Some(lit_route()));
+    let scene = declared_scene();
+    let (forward, _) = render(&context, &scene, None);
+    let (deferred, albedo) = render(&context, &scene, Some(lit_route()));
     let covered: Vec<bool> = albedo
         .expect("the route plans a G-buffer")
         .iter()

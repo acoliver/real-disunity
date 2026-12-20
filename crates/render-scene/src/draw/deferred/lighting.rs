@@ -8,7 +8,9 @@ use worldrunner_render_program::runtime::{
     BorrowedGeometry, Import, ImportTable, Keepalive, PipelineDraw, PreparedPipeline, PreparedSet,
     TargetSignature, VertexLayoutSpec,
 };
-use worldrunner_render_program::state::{ColorState, DepthState, RasterState, RenderState};
+use worldrunner_render_program::state::{
+    ColorState, DepthState, RasterState, RenderState, StencilState as ProgramStencilState,
+};
 
 #[derive(Debug)]
 pub(super) struct Lighting {
@@ -87,6 +89,9 @@ impl super::super::SceneGpu {
         let lighting = cache.as_ref().expect("prepared deferred lighting");
         pass.set_pipeline(&lighting.depth_copy_pipeline);
         pass.set_bind_group(0, &lighting.depth_copy_group, &[]);
+        if lighting.depth_format.has_stencil_aspect() {
+            pass.set_stencil_reference(2);
+        }
         pass.draw(0..3, 0..1);
         lighting.prepared.bind(pass);
         lighting
@@ -168,6 +173,7 @@ fn prepare_program(
             let owners: Vec<Keepalive> = vec![table.clone()];
             let set: PreparedSet = runtime.prepare_set(&program, 1, &table, owners.clone())?;
             let layout = VertexLayoutSpec::new(vec![]);
+            let reused_prefix = depth.has_stencil_aspect();
             let render_state = RenderState {
                 raster: RasterState {
                     cull: None,
@@ -175,7 +181,11 @@ fn prepare_program(
                     alpha_to_coverage: false,
                 },
                 depth: Some(DepthState {
-                    test: wgpu::CompareFunction::Greater,
+                    test: if reused_prefix {
+                        wgpu::CompareFunction::Always
+                    } else {
+                        wgpu::CompareFunction::Greater
+                    },
                     write: false,
                     bias: wgpu::DepthBiasState::default(),
                 }),
@@ -183,9 +193,27 @@ fn prepare_program(
                     blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
-                stencil: None,
+                stencil: reused_prefix.then_some(ProgramStencilState {
+                    ops: wgpu::StencilState {
+                        front: wgpu::StencilFaceState {
+                            compare: wgpu::CompareFunction::Equal,
+                            fail_op: wgpu::StencilOperation::Keep,
+                            depth_fail_op: wgpu::StencilOperation::Keep,
+                            pass_op: wgpu::StencilOperation::Keep,
+                        },
+                        back: wgpu::StencilFaceState {
+                            compare: wgpu::CompareFunction::Equal,
+                            fail_op: wgpu::StencilOperation::Keep,
+                            depth_fail_op: wgpu::StencilOperation::Keep,
+                            pass_op: wgpu::StencilOperation::Keep,
+                        },
+                        read_mask: 2,
+                        write_mask: 0,
+                    },
+                    reference: 2,
+                }),
             };
-            let signature = TargetSignature::new(&[color], Some(depth), samples)?;
+            let signature = TargetSignature::attachments(&[color], Some(depth), samples)?;
             let prepared = runtime.prepare_pipeline(
                 &PipelineDraw {
                     program: &program,
@@ -265,6 +293,26 @@ fn depth_copy(
             resource: wgpu::BindingResource::TextureView(&view),
         }],
     });
+    let stencil = if depth.has_stencil_aspect() {
+        wgpu::StencilState {
+            front: wgpu::StencilFaceState {
+                compare: wgpu::CompareFunction::Always,
+                fail_op: wgpu::StencilOperation::Keep,
+                depth_fail_op: wgpu::StencilOperation::Keep,
+                pass_op: wgpu::StencilOperation::Replace,
+            },
+            back: wgpu::StencilFaceState {
+                compare: wgpu::CompareFunction::Always,
+                fail_op: wgpu::StencilOperation::Keep,
+                depth_fail_op: wgpu::StencilOperation::Keep,
+                pass_op: wgpu::StencilOperation::Replace,
+            },
+            read_mask: 0,
+            write_mask: 2,
+        }
+    } else {
+        wgpu::StencilState::default()
+    };
     let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("deferred depth copy pipeline"),
         layout: Some(&layout),
@@ -281,8 +329,12 @@ fn depth_copy(
         depth_stencil: Some(wgpu::DepthStencilState {
             format: depth,
             depth_write_enabled: Some(true),
-            depth_compare: Some(wgpu::CompareFunction::Always),
-            stencil: wgpu::StencilState::default(),
+            depth_compare: Some(if depth.has_stencil_aspect() {
+                wgpu::CompareFunction::LessEqual
+            } else {
+                wgpu::CompareFunction::Always
+            }),
+            stencil,
             bias: wgpu::DepthBiasState::default(),
         }),
         multisample: wgpu::MultisampleState {
@@ -306,4 +358,4 @@ fn depth_copy(
 }
 
 const FULLSCREEN_VERTEX: &str = "@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> { let p = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0)); return vec4<f32>(p[i], 1.0, 1.0); }";
-const DEPTH_COPY_SHADER: &str = "@group(0) @binding(0) var depth: texture_depth_2d; @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> { let p = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0)); return vec4<f32>(p[i], 0.0, 1.0); } @fragment fn fs(@builtin(position) at: vec4<f32>) -> @builtin(frag_depth) f32 { return textureLoad(depth, vec2<i32>(at.xy), 0); }";
+const DEPTH_COPY_SHADER: &str = "@group(0) @binding(0) var depth: texture_depth_2d; @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> { let p = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0)); return vec4<f32>(p[i], 0.0, 1.0); } @fragment fn fs(@builtin(position) at: vec4<f32>) -> @builtin(frag_depth) f32 { let value = textureLoad(depth, vec2<i32>(at.xy), 0); if value >= 1.0 { discard; } return value; }";

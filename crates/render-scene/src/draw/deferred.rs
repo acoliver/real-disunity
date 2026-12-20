@@ -189,6 +189,8 @@ impl Deferred {
         }
     }
 
+    /// SSAO and SSR read the depth prefix before lighting, so deferred surfaces are not visible
+    /// to those screen-space effects yet.
     fn schedule_lighting(
         targets: &Targets,
         passes: &mut Vec<PassDeclaration>,
@@ -214,7 +216,11 @@ impl Deferred {
             .find(|pass| pass.slot == PassSlot::Opaque)
             .and_then(|pass| pass.depth.clone())
             .map(|mut depth| {
-                depth.load = AttachmentLoad::ClearDepth(1.0);
+                if depth.format.has_stencil_aspect() {
+                    depth.load = AttachmentLoad::Load;
+                } else {
+                    depth.load = AttachmentLoad::ClearDepth(1.0);
+                }
                 depth
             });
         // The G-buffer views are already in `views` from the G-buffer pass.

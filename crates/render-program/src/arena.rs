@@ -214,7 +214,7 @@ impl ProgramRuntime {
                 .census()
                 .track_owned(ResourceClass::Uniform, "program arena", arena);
         let backing = Arc::new(reservation);
-        let id = self.ledger.open_arena(backing.clone())?;
+        let id = self.ledger.open_arena(backing.clone(), arena)?;
         Ok(ProgramArena {
             owner: FrameOwner::new(Hold { _backing: backing }, &self.authority),
             ledger: self.ledger.clone(),

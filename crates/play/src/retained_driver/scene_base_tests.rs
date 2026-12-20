@@ -243,6 +243,8 @@ struct OfferCheck {
     name: &'static str,
     resize: [u32; 2],
     withdrawn: bool,
+    /// Where the game camera's own object moves between the offer and the checked update.
+    moved: Option<[f32; 3]>,
 }
 
 fn check_offer(
@@ -250,7 +252,7 @@ fn check_offer(
     driver: &mut PlayerRetainedDriver,
     viewer: &mut super::RetainedHost,
     rows: &[worldrunner_scene_viewer::cpu_profile::CpuSpan],
-    view: &worldrunner_render_scene::SceneView,
+    old: [i64; 3],
 ) {
     let name = case.name;
     let stages: Vec<_> = rows.iter().map(|row| row.stage).collect();
@@ -303,11 +305,26 @@ fn check_offer(
         driver.start.following(),
         "{name}: window follows the game camera"
     );
+    let eye = queued_eye(driver);
+    let Some(to) = case.moved else {
+        assert_eq!(eye, old, "{name}: queued eye");
+        return;
+    };
+    // The camera moved along x only, so the published eye moves by exactly that much
+    // along x (either sign, as the view convention decides) and nowhere else.
+    let along_x = crate::player_meshes::round_to_i64(f64::from(to[0]) * 1000.).unwrap();
+    assert_ne!(eye, old, "{name}: queued eye follows the moved camera");
     assert_eq!(
-        viewer.view().unwrap().unwrap().eye_millimeters(),
-        view.eye_millimeters(),
-        "{name}: published eye"
+        [(eye[0] - old[0]).abs(), eye[1] - old[1], eye[2] - old[2]],
+        [along_x, 0, 0],
+        "{name}: queued eye {eye:?} from {old:?}"
     );
+}
+
+/// The eye Play last queued for the viewer. These tests run the viewer without a renderer, so
+/// its published view stays the opening one; the queued camera is what the window will show.
+fn queued_eye(driver: &PlayerRetainedDriver) -> [i64; 3] {
+    driver.publication.queued_for_test().0.eye_millimeters
 }
 
 /// While the game screen is offered an update skips the export and fetch,
@@ -320,23 +337,31 @@ fn the_offered_screen_skips_export_until_withdrawal() {
             name: "offered",
             resize: [64, 64],
             withdrawn: false,
+            moved: None,
         },
         OfferCheck {
             name: "withdrawn",
             resize: [128, 64],
             withdrawn: true,
+            moved: None,
         },
         OfferCheck {
             name: "camera",
             resize: [64, 64],
             withdrawn: false,
+            moved: Some([3., 0., -10.]),
         },
     ] {
         let _turn = fixture_turn();
         let (mut viewer, mut driver) = screen_offer_driver();
         advance_until_offered(&mut driver, &mut viewer);
         assert_eq!(viewer.objects().count(), 0, "stock scene released");
-        let view = viewer.view().unwrap().unwrap();
+        let old = queued_eye(&driver);
+        assert_ne!(
+            old,
+            [0, -10_000, 5_000],
+            "the window follows the game camera, not the opening view"
+        );
         assert!(
             driver.gpu.game_screen().is_some(),
             "screen offered before the resize"
@@ -348,11 +373,21 @@ fn the_offered_screen_skips_export_until_withdrawal() {
         if case.withdrawn {
             driver.gpu.set_screen(None);
         }
+        if let Some(to) = case.moved {
+            // ScreenMeshFixture places its camera, and nothing else, at z = -10.
+            let objects = driver.host.export_objects().unwrap();
+            let cameras: Vec<_> = objects
+                .iter()
+                .filter(|o| o.z.to_bits() == (-10_f32).to_bits())
+                .collect();
+            assert_eq!(cameras.len(), 1, "one camera object: {objects:?}");
+            driver.host.set_position(cameras[0].object, to).unwrap();
+        }
         let profile = crate::update_timing::Profile::frame_profile(6).unwrap();
         advance(&mut driver, &mut viewer, 6);
         let (rows, _) = profile.finish();
         assert_eq!(driver.size, case.resize, "the update took the resize");
-        check_offer(&case, &mut driver, &mut viewer, &rows, &view);
+        check_offer(&case, &mut driver, &mut viewer, &rows, old);
         if case.withdrawn {
             driver.gpu.set_screen(Some([64, 64]));
             viewer.input(worldrunner_scene_viewer::RetainedInput::Resized([64, 64]));

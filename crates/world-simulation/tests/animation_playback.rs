@@ -9,7 +9,7 @@ use std::f32::consts::FRAC_1_SQRT_2;
 use glam::{Mat4, Quat, Vec3};
 use worldrunner_world_simulation::animation::{
     AnimationClip, AnimationDiagnostic, AnimatorController, ControllerState, Curve, CurveTarget,
-    Key, TransformCurve, WrapMode,
+    Key, TransformCurve, WeightedMode, WrapMode,
 };
 use worldrunner_world_simulation::graphics::{GraphicsSnapshot, OffscreenWork, RendererMesh};
 use worldrunner_world_simulation::presentation::Camera;
@@ -42,6 +42,9 @@ fn line(points: &[(f32, f32)]) -> Curve {
                 value: points[i].1,
                 in_slope: before.or(after).unwrap_or(0.0),
                 out_slope: after.or(before).unwrap_or(0.0),
+                in_weight: 1.0 / 3.0,
+                out_weight: 1.0 / 3.0,
+                weighted_mode: WeightedMode::None,
             }
         })
         .collect();
@@ -477,12 +480,18 @@ fn a_clip_whose_keys_are_out_of_order_or_not_finite_is_refused() {
                     value: 0.0,
                     in_slope: 0.0,
                     out_slope: 0.0,
+                    in_weight: 1.0 / 3.0,
+                    out_weight: 1.0 / 3.0,
+                    weighted_mode: WeightedMode::None,
                 },
                 Key {
                     time: 0.25,
                     value: 0.0,
                     in_slope: 0.0,
                     out_slope: 0.0,
+                    in_weight: 1.0 / 3.0,
+                    out_weight: 1.0 / 3.0,
+                    weighted_mode: WeightedMode::None,
                 },
             ],
         },
@@ -551,4 +560,58 @@ fn ping_pong_wrap_reverses_the_pose_without_reversing_state_time() {
     }
     assert_time(&world, &rig, 1.5);
     assert_pose(&world, &rig, 0.5);
+}
+
+#[test]
+fn weighted_key_tangents_use_the_bezier_curve_shape() {
+    let mut world = world();
+    let mut clip = swing_clip();
+    clip.curves[0].target = CurveTarget::Translation([
+        Curve {
+            keys: vec![
+                Key {
+                    time: 0.0,
+                    value: 0.0,
+                    in_slope: 0.0,
+                    out_slope: 4.0,
+                    in_weight: 1.0 / 3.0,
+                    out_weight: 0.25,
+                    weighted_mode: WeightedMode::Out,
+                },
+                Key {
+                    time: 1.0,
+                    value: 1.0,
+                    in_slope: 0.0,
+                    out_slope: 0.0,
+                    in_weight: 0.25,
+                    out_weight: 1.0 / 3.0,
+                    weighted_mode: WeightedMode::In,
+                },
+            ],
+        },
+        constant(1.0),
+        constant(0.0),
+    ]);
+    let clip = world.add_animation_clip(clip).unwrap();
+    let controller = world
+        .add_animator_controller(AnimatorController {
+            name: "Weighted".into(),
+            states: vec![ControllerState {
+                short_name_hash: SWING,
+                full_path_hash: SWING_PATH,
+                clip: Some(clip),
+                speed: 1.0,
+            }],
+            default_state: 0,
+        })
+        .unwrap();
+    let rig = rig(&mut world);
+    world
+        .set_animator_controller(rig.animator, Some(controller))
+        .unwrap();
+    for _ in 0..3 {
+        frame(&mut world);
+    }
+    let sampled = world.local_transform(rig.hip).unwrap().translation.x;
+    assert!(close(sampled, 0.875), "weighted Bezier sample: {sampled}");
 }

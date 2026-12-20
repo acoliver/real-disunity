@@ -21,7 +21,16 @@ use std::collections::BTreeMap;
 
 use crate::{ComponentDesc, ComponentError, ComponentHandle, World, WorldError};
 
-/// One key of a curve: a value at a time, with the slopes the curve leaves and enters it by.
+/// Which sides of a key use authored Bezier weights.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WeightedMode {
+    None,
+    In,
+    Out,
+    Both,
+}
+
+/// One key of a curve: value, slopes and optional Bezier tangent weights.
 /// An infinite slope makes the segment it bounds hold its left key's value.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Key {
@@ -29,6 +38,9 @@ pub struct Key {
     pub value: f32,
     pub in_slope: f32,
     pub out_slope: f32,
+    pub in_weight: f32,
+    pub out_weight: f32,
+    pub weighted_mode: WeightedMode,
 }
 
 /// A keyed curve: cubic Hermite segments between keys in ascending time, holding the first key
@@ -187,6 +199,8 @@ fn validate_curve(curve: &Curve) -> Result<(), WorldError> {
             && key.value.is_finite()
             && !key.in_slope.is_nan()
             && !key.out_slope.is_nan()
+            && (0.0..=1.0).contains(&key.in_weight)
+            && (0.0..=1.0).contains(&key.out_weight)
     });
     if !finite {
         return Err(invalid(

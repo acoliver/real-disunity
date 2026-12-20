@@ -24,17 +24,89 @@ impl Curve {
 }
 
 fn segment(left: &Key, right: &Key, time: f64) -> f64 {
-    let (v0, v1) = (f64::from(left.value), f64::from(right.value));
+    let v0 = f64::from(left.value);
     if left.out_slope.is_infinite() || right.in_slope.is_infinite() {
         return v0;
     }
     let span = f64::from(right.time) - f64::from(left.time);
+    let weighted_out = matches!(
+        left.weighted_mode,
+        super::WeightedMode::Out | super::WeightedMode::Both
+    );
+    let weighted_in = matches!(
+        right.weighted_mode,
+        super::WeightedMode::In | super::WeightedMode::Both
+    );
+    if weighted_out || weighted_in {
+        return weighted_segment(left, right, time, span, weighted_out, weighted_in);
+    }
+    hermite(left, right, time, span)
+}
+
+fn hermite(left: &Key, right: &Key, time: f64, span: f64) -> f64 {
+    let (v0, v1) = (f64::from(left.value), f64::from(right.value));
     let s = (time - f64::from(left.time)) / span;
     let (s2, s3) = (s * s, s * s * s);
     (2.0 * s3 - 3.0 * s2 + 1.0) * v0
         + (s3 - 2.0 * s2 + s) * span * f64::from(left.out_slope)
         + (-2.0 * s3 + 3.0 * s2) * v1
         + (s3 - s2) * span * f64::from(right.in_slope)
+}
+
+fn weighted_segment(
+    left: &Key,
+    right: &Key,
+    time: f64,
+    span: f64,
+    weighted_out: bool,
+    weighted_in: bool,
+) -> f64 {
+    let out_weight = if weighted_out {
+        f64::from(left.out_weight)
+    } else {
+        1.0 / 3.0
+    };
+    let in_weight = if weighted_in {
+        f64::from(right.in_weight)
+    } else {
+        1.0 / 3.0
+    };
+    let x = [
+        f64::from(left.time),
+        f64::from(left.time) + span * out_weight,
+        f64::from(right.time) - span * in_weight,
+        f64::from(right.time),
+    ];
+    let y = [
+        f64::from(left.value),
+        f64::from(left.value) + span * out_weight * f64::from(left.out_slope),
+        f64::from(right.value) - span * in_weight * f64::from(right.in_slope),
+        f64::from(right.value),
+    ];
+    let parameter = solve_bezier_time(x, time);
+    bezier(y, parameter)
+}
+
+fn solve_bezier_time(points: [f64; 4], time: f64) -> f64 {
+    let mut low = 0.0;
+    let mut high = 1.0;
+    for _ in 0..48 {
+        let middle = (low + high) * 0.5;
+        if bezier(points, middle) < time {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    (low + high) * 0.5
+}
+
+fn bezier(points: [f64; 4], t: f64) -> f64 {
+    let inverse = 1.0 - t;
+    inverse.powi(3) * points[0]
+        + 3.0 * inverse.powi(2) * t * points[1]
+        + 3.0 * inverse * t.powi(2) * points[2]
+        + t.powi(3) * points[3]
 }
 
 fn vector(curves: &[Curve; 3], time: f64) -> Vec3 {

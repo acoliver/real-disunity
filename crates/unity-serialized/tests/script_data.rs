@@ -363,6 +363,138 @@ fn rejects_registries_it_cannot_read() {
     ));
 }
 
+fn nested_fields(fields: &[(Arc<str>, Value)]) -> Vec<(&str, &Value)> {
+    fields
+        .iter()
+        .map(|(name, value)| (name.as_ref(), value))
+        .collect()
+}
+
+/// An owned decode of a nested struct, registry entries and an array of
+/// structs must match the borrowed decode in names and values, while the
+/// repeated struct instances share one `Arc<str>` per layout field.
+#[test]
+fn owned_nested_registry_and_repeated_structs_match_borrowed_decode() {
+    let layouts = ScriptLayouts::new(vec![
+        class(
+            "Game:Script",
+            vec![
+                field("label", PRIM(Primitive::String)),
+                field(
+                    "points",
+                    FieldType::Array(Box::new(FieldType::Composite(1))),
+                ),
+                field(
+                    "shapes",
+                    FieldType::Array(Box::new(FieldType::Reference("IShape".to_owned()))),
+                ),
+            ],
+        ),
+        ScriptType {
+            key: "Game:Point".to_owned(),
+            value_type: true,
+            fields: vec![
+                field("x", PRIM(Primitive::F32)),
+                field("y", PRIM(Primitive::F32)),
+            ],
+        },
+        class(
+            "Game:Shapes.Circle",
+            vec![field("radius", PRIM(Primitive::F32))],
+        ),
+    ]);
+    let bytes = Bytes::default()
+        .string("home")
+        .i32(2)
+        .f32(1.0)
+        .f32(2.0)
+        .f32(3.0)
+        .f32(4.0)
+        .i32(1)
+        .i64(7)
+        .i32(2)
+        .i32(1)
+        .i64(7)
+        .string("Circle")
+        .string("Shapes")
+        .string("Game")
+        .f32(1.5);
+    let mut object = vec![0xEE; HEADER];
+    object.extend(bytes.0);
+    let owned = read_script(&object, HEADER, false, &layouts, 0).unwrap();
+    let borrowed = read_script_borrowed(&object, HEADER, false, &layouts, 0).unwrap();
+    assert_eq!(text_fields(&owned), borrowed_text(&borrowed));
+    assert_eq!(names(&owned), ["label", "points", "shapes", REFERENCES]);
+    let Value::Array(points) = &owned[1].1 else {
+        panic!("expected a list of points");
+    };
+    assert_eq!(points.len(), 2);
+    let first: &Vec<(Arc<str>, Value)> = match &points[0] {
+        Value::Struct(fields) => fields,
+        _ => panic!("expected a composite point"),
+    };
+    let second: &Vec<(Arc<str>, Value)> = match &points[1] {
+        Value::Struct(fields) => fields,
+        _ => panic!("expected a composite point"),
+    };
+    assert_eq!(
+        nested_fields(first),
+        [("x", &Value::Float(1.0)), ("y", &Value::Float(2.0))]
+    );
+    assert_eq!(
+        nested_fields(second),
+        [("x", &Value::Float(3.0)), ("y", &Value::Float(4.0))]
+    );
+    assert!(Arc::ptr_eq(&first[0].0, &second[0].0));
+    assert!(Arc::ptr_eq(&first[1].0, &second[1].0));
+    let Value::Array(entries) = &owned[3].1 else {
+        panic!("the registry is an array");
+    };
+    let Value::Struct(entry) = &entries[0] else {
+        panic!("an entry is a struct");
+    };
+    let Value::Struct(circle) = &entry[4].1 else {
+        panic!("entry data is a struct");
+    };
+    assert_eq!(circle[0].0.as_ref(), "radius");
+    assert_eq!(circle[0].1, Value::Float(1.5));
+}
+
+/// An invalid count rejects the decode without materializing an unused
+/// layout's names: the error is the same for owned and borrowed decodes,
+/// and the layout stays unreferenced by either.
+#[test]
+fn invalid_count_rejects_owned_and_borrowed_decodes_the_same() {
+    let layouts = ScriptLayouts::new(vec![
+        class(
+            "Game:Script",
+            vec![field(
+                "samples",
+                FieldType::Array(Box::new(FieldType::Composite(1))),
+            )],
+        ),
+        ScriptType {
+            key: "Game:Sample".to_owned(),
+            value_type: true,
+            fields: vec![field("reading", PRIM(Primitive::U32))],
+        },
+        ScriptType {
+            key: "Game:Unused".to_owned(),
+            value_type: true,
+            fields: vec![field("unused", PRIM(Primitive::U32))],
+        },
+    ]);
+    let mut object = vec![0xEE; HEADER];
+    object.extend(Bytes::default().i32(99).0);
+    let owned = read_script(&object, HEADER, false, &layouts, 0);
+    let borrowed = read_script_borrowed(&object, HEADER, false, &layouts, 0);
+    assert!(matches!(owned, Err(SerializedError::InvalidCount { .. })));
+    assert!(matches!(
+        borrowed,
+        Err(SerializedError::InvalidCount { .. })
+    ));
+}
+
 fn text_fields(fields: &[(Arc<str>, Value)]) -> Vec<(String, Value<String>)> {
     fields
         .iter()

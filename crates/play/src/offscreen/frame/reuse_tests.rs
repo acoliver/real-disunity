@@ -4,7 +4,7 @@
 use glam::{Quat, Vec3};
 use worldrunner_world_simulation::graphics::GraphicsSnapshot;
 use worldrunner_world_simulation::{
-    ComponentDesc, MeshFilter, MeshRenderer, World, presentation::Camera,
+    ComponentDesc, MeshFilter, MeshRenderer, presentation::Camera,
 };
 
 use super::super::tests::support::{available, camera, material, object, render_texture, shader, snapshot, world};

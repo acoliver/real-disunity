@@ -166,7 +166,7 @@ pub(super) fn covers(rect: [f32; 4], size: [u32; 2]) -> bool {
 }
 
 /// The renderers a culling record sorted, as indices into the snapshot's renderers.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Culled {
     /// The renderers of the layer mask inside the view volume: what a drawing list draws from.
     pub(super) kept: Vec<usize>,

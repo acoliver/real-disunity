@@ -103,9 +103,7 @@ fn assert_lists_match_cold(storage: &mut FrameStorage, current: &GraphicsSnapsho
 fn second_adapt_of_same_snapshot_returns_same_arc_and_equal_counts() {
     let (current, _) = listed();
     let mut storage = FrameStorage::default();
-    let (_, first_report) = step(&mut storage, &current);
-    let first_lists = draw_lists(&adapt_with(&current, &mut FrameStorage::uncached()));
-    let _ = first_lists;
+    step(&mut storage, &current);
     // First pass through the retained storage.
     let first = adapt_with(&current, &mut storage);
     let first_ptr = Arc::as_ptr(&draw_lists(&first)[0]);

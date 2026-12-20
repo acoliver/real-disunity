@@ -39,6 +39,7 @@ pub(in crate::offscreen) struct FrameStorage {
     /// in the order lists are resolved. A position is the nth `draw_list`
     /// call of the pass, not the list id: ids can be created in any order.
     pub(crate) retained_lists: Vec<Option<RetainedList>>,
+    pub(crate) retained_list_position: usize,
     /// The retained cull results of the previous pass, by cull record id.
     pub(crate) retained_culls: FxHashMap<u64, RetainedCull>,
 }
@@ -116,6 +117,7 @@ impl FrameStorage {
     pub(crate) fn begin(&mut self, available: &Available) -> (OffscreenFrame, Vec<Placed>) {
         self.materials_written.clear();
         self.renderers_written.clear();
+        self.retained_list_position = 0;
         if !self.cache_drain() {
             self.retained_lists.clear();
             self.retained_culls.clear();

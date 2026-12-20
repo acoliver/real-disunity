@@ -311,7 +311,8 @@ impl<'a> Mapper<'a> {
         let (values, eye) = self.current_view()?;
         let mask = self.script.cull_masks.get(cull).copied().unwrap_or(0);
         let main = self.light_memo.main_light(&self.snapshot.lights, mask);
-        let position = self.storage.retained_lists.len();
+        let position = self.storage.retained_list_position;
+        self.storage.retained_list_position += 1;
         if let Some(hit) = self.retained_hit(
             position,
             &desc,
@@ -330,41 +331,25 @@ impl<'a> Mapper<'a> {
             RendererListDesc::Draw { .. } => self.draw_items(&culled.kept, &desc, (eye, &main)),
             RendererListDesc::Shadow { .. } => self.shadow_items(&culled, &desc, &main),
         };
-        let counts = self.list_counts_delta(counts_before);
-        let lists = &mut self.report.lists;
+        let mut counts = self.list_counts_delta(counts_before);
         if draws.is_empty() {
-            lists.empty += 1;
-            return Ok(Vec::new());
-        }
-        if matches!(*desc, RendererListDesc::Shadow { .. }) {
-            lists.shadow_drawn += 1;
+            self.report.lists.empty += 1;
+            counts.empty = true;
+        } else if matches!(*desc, RendererListDesc::Shadow { .. }) {
+            self.report.lists.shadow_drawn += 1;
+            counts.shadow_drawn = true;
         } else {
-            lists.drawn += 1;
+            self.report.lists.drawn += 1;
+            counts.drawn = true;
         }
         let list = self.retain_list(
-            position,
-            &desc,
-            &culled,
-            mask,
-            &target,
-            &raster,
-            &values,
-            eye,
-            &main,
-            counts,
-            draws,
+            position, &desc, &culled, mask, &target, &raster, &values, eye, &main, counts, draws,
         );
-        let list = list.unwrap_or_else(|| {
-            Arc::new(DrawList {
-                camera_ui: None,
-                raster,
-                target,
-                values,
-                front_face: IMAGE_FRONT_FACE,
-                draws: Vec::new(),
-            })
-        });
-        Ok(vec![Record::Draws(list)])
+        if list.draws.is_empty() {
+            Ok(Vec::new())
+        } else {
+            Ok(vec![Record::Draws(list)])
+        }
     }
 
     /// A snapshot of the list-report counters, taken before a resolution.
@@ -441,8 +426,8 @@ impl<'a> Mapper<'a> {
             || !Arc::ptr_eq(&held_culled_arc, culled)
             || held_eye != eye.to_array().map(f32::to_bits)
             || held_main != main_key(main)
-            || held_values_ptr != Arc::as_ptr(values).addr()
-            || held_values_bits != property_layer_bits(values)
+            || (held_values_ptr != Arc::as_ptr(values).addr()
+                && held_values_bits != property_layer_bits(values))
         {
             return None;
         }
@@ -539,7 +524,6 @@ impl<'a> Mapper<'a> {
     }
 
     /// Stores the resolution at `position`, so a later pass can return it.
-    #[allow(clippy::too_many_arguments)]
     fn retain_list(
         &mut self,
         position: usize,
@@ -553,10 +537,7 @@ impl<'a> Mapper<'a> {
         main: &MainLight,
         mut counts: super::frame::storage::RetainedCounts,
         draws: Vec<ListDraw>,
-    ) -> Option<Arc<DrawList>> {
-        if !self.storage.cache_drain() {
-            return None;
-        }
+    ) -> Arc<DrawList> {
         if draws.is_empty() {
             counts.empty = true;
         } else if matches!(desc, RendererListDesc::Shadow { .. }) {
@@ -573,24 +554,26 @@ impl<'a> Mapper<'a> {
             front_face: IMAGE_FRONT_FACE,
             draws,
         });
-        if self.storage.retained_lists.len() <= position {
-            self.storage.retained_lists.resize_with(position + 1, || None);
+        if self.storage.cache_drain() {
+            if self.storage.retained_lists.len() <= position {
+                self.storage.retained_lists.resize_with(position + 1, || None);
+            }
+            self.storage.retained_lists[position] = Some(super::frame::storage::RetainedList {
+                desc: desc.clone(),
+                target: target.clone(),
+                raster: *raster,
+                values_ptr: Arc::as_ptr(values).addr(),
+                values_bits: property_layer_bits(values),
+                eye_bits: eye.to_array().map(f32::to_bits),
+                main: main_key(main),
+                culled: Arc::clone(culled),
+                cull_mask: mask,
+                candidates,
+                list: Arc::clone(&list),
+                counts,
+            });
         }
-        self.storage.retained_lists[position] = Some(super::frame::storage::RetainedList {
-            desc: desc.clone(),
-            target: target.clone(),
-            raster: *raster,
-            values_ptr: Arc::as_ptr(values).addr(),
-            values_bits: property_layer_bits(values),
-            eye_bits: eye.to_array().map(f32::to_bits),
-            main: main_key(main),
-            culled: Arc::clone(culled),
-            cull_mask: mask,
-            candidates,
-            list: Arc::clone(&list),
-            counts,
-        });
-        Some(list)
+        list
     }
 
     /// The candidate inputs of the resolution, in culling order.

@@ -779,10 +779,16 @@ impl Session<'_> {
     /// Hands the render thread a surface made for the window, after it reported the surface lost.
     /// The surface is made here because a window's handle is valid only on the event loop. The
     /// renderer takes it only if it is still waiting, and reports the replacement only then.
+    /// Frames already sent finish first, so no present on the old surface overlaps the new one
+    /// (on macOS both would sit on the same view's layer).
     fn replace_lost_surface(&mut self) -> Result<(), ViewerError> {
         let (Some(instance), Some(window)) = (self.instance.clone(), self.window.clone()) else {
             return Ok(());
         };
+        if let Some(remote) = self.host.remote.as_mut() {
+            let finished = remote.settle()?;
+            self.host.take_all(finished);
+        }
         let surface = instance.create_surface(window)?;
         let replaced = self.call_renderer(move |renderer| {
             renderer

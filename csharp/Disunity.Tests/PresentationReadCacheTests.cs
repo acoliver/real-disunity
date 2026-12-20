@@ -23,6 +23,7 @@ internal static partial class PresentationReadCacheTests
             Capture(failures, () => RectIsRevisionCached(failures));
             Capture(failures, () => TransformIsRevisionCached(failures));
             Capture(failures, () => RectChildTracksParentRect(failures));
+            Capture(failures, () => CameraRectMatrixIsRevisionCached(failures));
             NextTier(failures);
             Capture(failures, () => WorldResetClearsEntries(failures));
         }

@@ -96,9 +96,14 @@ fn read_texture(
     let imported = imported.map_err(|error| format!("record {index}: {error}"))?;
     let source = source_of(texture, imported, colour)?;
     let id = raster_id("offscreen tap", index * 2 + usize::from(!colour));
-    let (operation, pending) =
-        readback_operation(svc.runtime.device(), &mut *svc.tracker, &source, id)
-            .map_err(|error| format!("record {index} target {texture:?}: {error}"))?;
+    let (operation, pending) = readback_operation(
+        svc.runtime.device(),
+        svc.runtime.authority().census(),
+        &mut *svc.tracker,
+        &source,
+        id,
+    )
+    .map_err(|error| format!("record {index} target {texture:?}: {error}"))?;
     steps.push(Step::Ready(operation));
     Ok(pending)
 }

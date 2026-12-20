@@ -458,6 +458,7 @@ pub struct RetainedHost {
     pub(crate) occluded: bool,
     pub(crate) keep_drawing_while_occluded: bool,
     window_level: winit::window::WindowLevel,
+    /// Test census capacity for texture tiers, set on the context before the first resident.
     #[cfg(test)]
     pub(crate) texture_tier_memory_override: Option<u64>,
 }

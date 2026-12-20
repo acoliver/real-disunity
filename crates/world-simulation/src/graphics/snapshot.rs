@@ -148,6 +148,11 @@ pub struct GraphicsSnapshot {
     /// The renderers the frame's camera renders and culls drew, each once, in the order the
     /// frame's sets first name them. A renderer is read as it is when the snapshot is taken.
     pub renderers: SharedSection<Vec<RendererView>>,
+    /// One revision per entry of `renderers`, in the same order. A revision is identity, not
+    /// content: it stays equal across takes while the view's content is equal and changes
+    /// whenever any field of the view changes. It is excluded from content equality by
+    /// construction, since it is a separate section, not a field of [`RendererView`].
+    pub renderer_revisions: SharedSection<Vec<u64>>,
     /// The sets of renderers that camera renders and culls drew when the script called them, each
     /// as indices into `renderers`. A set is listed once however many records share it.
     pub renderer_sets: SharedSection<Vec<Vec<u32>>>,
@@ -256,8 +261,15 @@ impl GraphicsSnapshot {
         world.graphics.phase_end(TakePhase::Attach, attach);
         #[cfg(any(test, all(debug_assertions, feature = "verify-graphics-snapshot")))]
         {
+            // Revisions are identity, not content: the retained path preserves
+            // them across takes, the fresh path numbers them from scratch, so
+            // they differ whenever a view changed. Compare content only.
+            let mut retained = snapshot.clone();
+            let mut fresh = fresh.clone();
+            retained.renderer_revisions = SharedSection::default();
+            fresh.renderer_revisions = SharedSection::default();
             assert_eq!(
-                snapshot, fresh,
+                retained, fresh,
                 "retained graphics snapshot differs from fresh"
             );
             check_renderer_sets(&snapshot)
@@ -477,6 +489,9 @@ fn light_views(
 struct RendererViews {
     views: SharedSection<Vec<RendererView>>,
     sets: SharedSection<Vec<Vec<u32>>>,
+    /// One revision per view in `views`, in the same order. Revisions are identity, not
+    /// content, so content equality of snapshots ignores them.
+    revisions: SharedSection<Vec<u64>>,
     skinned_not_drawn: u32,
     unsupported_clips: u32,
 }
@@ -484,27 +499,42 @@ struct RendererViews {
 impl RendererViews {
     fn copy_into(&self, snapshot: &mut GraphicsSnapshot) {
         snapshot.renderers.clone_from(&self.views);
+        snapshot.renderer_revisions.clone_from(&self.revisions);
         snapshot.renderer_sets.clone_from(&self.sets);
         snapshot.skinned_not_drawn = self.skinned_not_drawn;
         snapshot.canvas_unsupported_clips = self.unsupported_clips;
     }
+
+    /// The revision a new view takes: one past the highest revision the listing holds.
+    /// The caller appends the returned value, so the counter advances only with a view.
+    fn next_revision(&mut self) -> u64 {
+        self.revisions
+            .iter()
+            .copied()
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1)
+    }
 }
 
 /// The views of a held renderer table that a merge may reuse: an entry is reused once, for its
-/// handle, unless the handle is stale.
+/// handle, unless the handle is stale. A reused view carries its held revision.
 struct HeldViews<'a> {
     indices: &'a FxHashMap<ComponentHandle, Option<u32>>,
     views: Vec<Option<RendererView>>,
+    revisions: Vec<Option<u64>>,
     stale: &'a FxHashSet<ComponentHandle>,
 }
 
 impl HeldViews<'_> {
-    fn reuse(&mut self, handle: ComponentHandle) -> Option<RendererView> {
+    fn reuse(&mut self, handle: ComponentHandle) -> Option<(RendererView, u64)> {
         if self.stale.contains(&handle) {
             return None;
         }
         let index = (*self.indices.get(&handle)?)?;
-        self.views.get_mut(index as usize)?.take()
+        let view = self.views.get_mut(index as usize)?.take()?;
+        let revision = self.revisions.get_mut(index as usize)?.take()?;
+        Some((view, revision))
     }
 }
 
@@ -570,13 +600,15 @@ impl RendererBuilder {
                 continue;
             }
             let reused = held.as_deref_mut().and_then(|held| held.reuse(handle));
-            let view = match reused {
-                Some(view) => Some(view),
-                None => self.read_view(world, handle)?,
+            let (view, reused_revision) = match reused {
+                Some((view, revision)) => (Some(view), Some(revision)),
+                None => (self.read_view(world, handle)?, None),
             };
             let at = view.map(|view| {
                 let at = index_of(self.listing.views.len());
+                let revision = reused_revision.unwrap_or_else(|| self.listing.next_revision());
                 self.listing.views.make_mut().push(view);
+                self.listing.revisions.make_mut().push(revision);
                 at
             });
             self.indices.insert(handle, at);

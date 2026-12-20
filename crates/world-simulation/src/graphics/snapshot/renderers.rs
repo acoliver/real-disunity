@@ -231,6 +231,12 @@ impl RetainedRenderers {
         let held = HeldViews {
             indices: &self.indices,
             views: self.views.views.into_iter().map(Some).collect(),
+            revisions: self
+                .views
+                .revisions
+                .into_iter()
+                .map(Some)
+                .collect(),
             stale: &stale,
         };
         let builder = RendererBuilder::merge(world, handles, Some(held))?;
@@ -357,6 +363,17 @@ impl RetainedRenderers {
             }
             let held = &mut self.views.views.make_mut()[index as usize];
             materials_changed |= held.materials != view.materials;
+            if *held != view {
+                let next = self
+                    .views
+                    .revisions
+                    .iter()
+                    .copied()
+                    .max()
+                    .unwrap_or(0)
+                    .saturating_add(1);
+                self.views.revisions.make_mut()[index as usize] = next;
+            }
             *held = view;
         }
         if materials_changed {

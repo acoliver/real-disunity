@@ -53,7 +53,7 @@ mod reuse;
 mod reuse_tests;
 pub(super) use finish::texture_spec;
 mod skip;
-mod storage;
+pub(super) mod storage;
 pub(super) use storage::FrameStorage;
 
 pub(crate) use adaptation::FrameWork;

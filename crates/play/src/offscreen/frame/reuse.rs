@@ -27,6 +27,9 @@ pub(super) struct RendererParts {
 /// The mapping of one view and the readings it was made from.
 pub(in crate::offscreen) struct Cached {
     view: RendererView,
+    /// The snapshot revision of `view`, or `None` when the snapshot carried no
+    /// revision for this renderer (hand-built snapshots in tests).
+    revision: Option<u64>,
     parts: RendererParts,
     readings: Vec<Reading>,
     drawn: Drawn,
@@ -116,6 +119,7 @@ impl<'a> Mapper<'a> {
         );
         *entry = Some(Cached {
             view: view.clone(),
+            revision: self.snapshot_revision_of(view),
             parts,
             readings: held,
             drawn,
@@ -123,11 +127,33 @@ impl<'a> Mapper<'a> {
         Ok(renderer)
     }
 
+    /// The revision of `view` in the snapshot, when the snapshot lists one
+    /// at the view's position. The cache is indexed by snapshot position,
+
+    /// Whether the cached mapping was made from the same revision as `view`.
+    /// An equal revision means the view's content is unchanged, so the
+    /// whole-view compare is skipped. Without a revision the caller falls
+    /// back to `same_but_placement`.
+    fn revision_matches(&self, known: &Cached, view: &RendererView) -> bool {
+        known
+            .revision
+            .is_some_and(|held| Some(held) == self.snapshot_revision_of(view))
+    }
+    /// so a revision lookup needs the view's index; callers pass the
+    /// current view only when the entry was taken from that index.
+    fn snapshot_revision_of(&self, view: &RendererView) -> Option<u64> {
+        self.snapshot
+            .renderers
+            .iter()
+            .position(|held| std::ptr::eq(held, view))
+            .and_then(|index| self.snapshot.renderer_revisions.get(index).copied())
+    }
+
     /// The renderer `known` maps, when `view` is the same renderer and the mesh, material slots
     /// and textures its blocks name resolve as they did. The side effects of mapping it are
     /// repeated: each slot's material is bound, and its blocks note their textures.
     fn reuse(&mut self, known: &mut Cached, view: &'a RendererView) -> Option<Renderer> {
-        if !same_but_placement(&known.view, view) {
+        if !self.revision_matches(known, view) && !same_but_placement(&known.view, view) {
             return None;
         }
         let mesh = self.renderer_mesh(view)?;

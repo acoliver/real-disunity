@@ -198,13 +198,13 @@ impl<'a> Mapper<'a> {
         }
         known.view.local_to_world = view.local_to_world;
         let inputs = self.draw_inputs(view);
-        let revision = if known.drawn.inputs != inputs {
+        let revision = if known.drawn.inputs == inputs {
+            known.produced_revision
+        } else {
             #[cfg(test)]
             self.count_renderer_draw();
             known.drawn = Self::build_drawn(view, inputs);
             self.storage.next_revision()
-        } else {
-            known.produced_revision
         };
         known.produced_revision = revision;
         Some(Self::renderer_of(

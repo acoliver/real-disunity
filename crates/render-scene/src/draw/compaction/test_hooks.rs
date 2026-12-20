@@ -191,6 +191,10 @@ pub(crate) struct Observed {
     pub staged: crossbeam_utils::atomic::AtomicCell<usize>,
     /// Draws of the view that used the compacted groups.
     pub compacted_draws: crossbeam_utils::atomic::AtomicCell<usize>,
+    /// GPU cull dispatches recorded for this view.
+    pub cull_dispatches: crossbeam_utils::atomic::AtomicCell<usize>,
+    /// Last cascade matrix used by the view's GPU culler.
+    pub cull_matrix: crossbeam_utils::atomic::AtomicCell<Option<[u32; 16]>>,
     /// Forces the ranged path, as the reference for pixel comparisons.
     pub ranged_only: crossbeam_utils::atomic::AtomicCell<bool>,
 }

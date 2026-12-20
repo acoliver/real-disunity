@@ -48,6 +48,8 @@ mod blend_summary;
 mod caster_edits;
 mod celestial;
 mod compaction;
+#[cfg(test)]
+pub(crate) use compaction::cull::outside_clip;
 mod contact;
 mod contours;
 pub(crate) mod decals;
@@ -546,6 +548,7 @@ impl SceneGpu {
             terrain,
             terrain_surface_replaced: crossbeam_utils::atomic::AtomicCell::new(false),
             indirect_draws: AtomicCell::new(authority.supports_indirect_draws()),
+
             overlay: previous.and_then(|gpu| gpu.overlay.clone()),
             overlay_lineage: overlay::lineage(device, authority, previous),
             dynamic: crate::dynamic::DynamicGpu::default(),

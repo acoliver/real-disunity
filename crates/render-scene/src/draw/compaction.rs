@@ -43,6 +43,7 @@ use crate::instances::BatchKey;
 use crate::instances::Stamp;
 use crate::skinning::SKIN_INSTANCE_BYTES;
 
+pub(super) mod cull;
 mod gather;
 mod mirror;
 mod plan;
@@ -198,7 +199,11 @@ pub(super) struct IndirectResident {
     buffer: Arc<Tracked<Buffer>>,
     records: Arc<[(SelectedRange, std::ops::Range<u32>, IndirectArgs)]>,
     bounds: Arc<Tracked<Buffer>>,
+    cull_groups: Option<Arc<Tracked<Buffer>>>,
+    culled: Option<Arc<Tracked<Buffer>>>,
 }
+
+type CullBuffers = (Arc<Tracked<Buffer>>, Arc<Tracked<Buffer>>);
 
 impl Resident {
     pub(crate) fn gathered_bounds(&self) -> Option<&Buffer> {
@@ -342,7 +347,13 @@ impl SceneGpu {
             return;
         };
         let groups: Arc<[SelectedRange]> = work.plan().groups.as_slice().into();
-        let indirect = self.stage_indirect(context, &groups, &work.plan().copies);
+        let indirect = self.stage_indirect(
+            context,
+            &groups,
+            &work.plan().copies,
+            buffers.as_ref(),
+            cascade.is_some(),
+        );
         let resident = Resident {
             key: Some(key),
             buffers,
@@ -359,6 +370,70 @@ impl SceneGpu {
         });
     }
 
+    pub(crate) fn dispatch_view_cull(
+        &self,
+        context: &mut PrepareContext<'_>,
+        cascade: ShadowCascade,
+    ) {
+        if !self.indirect_draws.load() {
+            return;
+        }
+        #[cfg(test)]
+        if !cull::enabled() {
+            return;
+        }
+        let compaction = &self.views[selection_reuse::view_index(Some(cascade))].compaction;
+        let resident = compaction.state_in(Some(&context.publications()));
+        let Some(buffers) = resident.buffers else {
+            return;
+        };
+        let Some(indirect) = resident.indirect else {
+            return;
+        };
+        let Some(groups) = indirect.cull_groups.as_ref() else {
+            return;
+        };
+        let Some(output) = indirect.culled.as_ref() else {
+            return;
+        };
+        for index in 0..indirect.records.len() {
+            context.upload_buffer(
+                &indirect.buffer,
+                u64::try_from(index).unwrap() * 20 + 4,
+                &[0; 4],
+            );
+        }
+        let instance_count = indirect
+            .records
+            .iter()
+            .map(|(group, _, _)| group.slots.end - group.slots.start)
+            .sum();
+        cull::dispatch(
+            context,
+            &cull::CullingBuffers {
+                instances: &buffers.current,
+                bounds: &indirect.bounds,
+                groups,
+                arguments: &indirect.buffer,
+                output,
+                matrix: cascade.matrix,
+                instance_count,
+                group_count: u32::try_from(indirect.records.len())
+                    .expect("indirect records fit u32"),
+            },
+        );
+        #[cfg(test)]
+        compaction
+            .observed
+            .cull_matrix
+            .store(Some(cascade.matrix.to_cols_array().map(f32::to_bits)));
+        #[cfg(test)]
+        compaction
+            .observed
+            .cull_dispatches
+            .store(compaction.observed.cull_dispatches.load() + 1);
+    }
+
     /// Builds argument records and a buffer owned by the staged resident. A cancelled gather
     /// therefore cannot overwrite records that an in-flight draw still reads.
     fn stage_indirect(
@@ -366,6 +441,8 @@ impl SceneGpu {
         context: &mut PrepareContext<'_>,
         groups: &[SelectedRange],
         copies: &[plan::Gather],
+        buffers: Option<&Buffers>,
+        cascade: bool,
     ) -> Option<IndirectResident> {
         if !self.indirect_draws.load() || groups.is_empty() {
             return None;
@@ -393,7 +470,10 @@ impl SceneGpu {
             &wgpu::BufferDescriptor {
                 label: Some("view indirect arguments"),
                 size: capacity,
-                usage: wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_DST,
+                usage: wgpu::BufferUsages::INDIRECT
+                    | wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::COPY_DST
+                    | wgpu::BufferUsages::COPY_SRC,
                 mapped_at_creation: false,
             },
         ));
@@ -403,11 +483,85 @@ impl SceneGpu {
         }
         context.upload_buffer(&buffer, 0, &bytes);
         let bounds = self.stage_gathered_bounds(context, copies)?;
+        let cull_buffers = if cascade {
+            Some(self.stage_cull_buffers(context, buffers?.current.as_ref(), &records)?)
+        } else {
+            None
+        };
+        let (cull_groups, culled) = cull_buffers.unzip();
         Some(IndirectResident {
             buffer,
             records: Arc::from(records),
             bounds,
+            cull_groups,
+            culled,
         })
+    }
+
+    fn stage_cull_buffers(
+        &self,
+        context: &mut PrepareContext<'_>,
+        source: &Buffer,
+        records: &[(SelectedRange, std::ops::Range<u32>, IndirectArgs)],
+    ) -> Option<CullBuffers> {
+        let table_size = u64::try_from(records.len()).ok()?.checked_mul(16)?;
+        let limits = context.device().limits();
+        if table_size > limits.max_buffer_size
+            || table_size > limits.max_storage_buffer_binding_size
+            || source.size() > limits.max_storage_buffer_binding_size
+        {
+            return None;
+        }
+        let table = self.instances.census.create_buffer(
+            context.device(),
+            ResourceClass::Instance,
+            &wgpu::BufferDescriptor {
+                label: Some("cascade culling group table"),
+                size: table_size,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            },
+        );
+        Self::upload_cull_groups(context, &table, records);
+        let output = self.instances.census.create_buffer(
+            context.device(),
+            ResourceClass::Instance,
+            &wgpu::BufferDescriptor {
+                label: Some("cascade culled instances"),
+                size: source.size(),
+                usage: wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::VERTEX
+                    | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            },
+        );
+        Some((Arc::new(table), Arc::new(output)))
+    }
+
+    fn upload_cull_groups(
+        context: &mut PrepareContext<'_>,
+        table: &Buffer,
+        records: &[(SelectedRange, std::ops::Range<u32>, IndirectArgs)],
+    ) {
+        let mut bytes = Vec::with_capacity(records.len() * 16);
+        let mut previous = None;
+        let mut owner = 0_u32;
+        for (index, (group, _, args)) in records.iter().enumerate() {
+            let key = (group.key, group.lod, group.slots.clone());
+            if previous.as_ref() != Some(&key) {
+                owner = u32::try_from(index).expect("indirect record index fits u32");
+                previous = Some(key);
+            }
+            for word in [
+                group.slots.start,
+                group.slots.end - group.slots.start,
+                args.first_instance,
+                owner,
+            ] {
+                bytes.extend_from_slice(&word.to_le_bytes());
+            }
+        }
+        context.upload_buffer(table, 0, &bytes);
     }
 
     fn stage_gathered_bounds(
@@ -619,10 +773,15 @@ impl SceneGpu {
         else {
             return drawn;
         };
+        let culled = cascade
+            .and(resident.indirect.as_ref())
+            .and_then(|indirect| indirect.culled.as_deref());
+        #[cfg(test)]
+        let culled = culled.filter(|_| cull::enabled());
         sink.instances(
-            &buffers.current,
-            buffers.previous.as_deref().map(|b| &**b),
-            buffers.skin.as_deref().map(|b| &**b),
+            culled.unwrap_or(&buffers.current),
+            buffers.previous.as_deref().map(|buffer| &**buffer),
+            buffers.skin.as_deref().map(|buffer| &**buffer),
         );
         let _gathered_bounds = resident.gathered_bounds();
         if let Some(indirect) = resident.indirect.as_ref() {
@@ -649,6 +808,46 @@ impl SceneGpu {
     /// Whether the scene draws compacted groups from indirect arguments, set by tests.
     pub(crate) fn set_indirect_draws_for_test(&self, supported: bool) {
         self.indirect_draws.store(supported);
+    }
+
+    pub(crate) fn set_cascade_culling_for_test(enabled: bool) {
+        cull::set_enabled(enabled);
+    }
+
+    pub(crate) fn cascade_cull_dispatches_for_test(&self, view: usize) -> usize {
+        self.views[view].compaction.observed.cull_dispatches.load()
+    }
+
+    pub(crate) fn cascade_cull_matrix_for_test(&self, view: usize) -> Option<glam::Mat4> {
+        self.views[view]
+            .compaction
+            .observed
+            .cull_matrix
+            .load()
+            .map(|bits| glam::Mat4::from_cols_array(&bits.map(f32::from_bits)))
+    }
+
+    pub(crate) fn indirect_cull_ranges_for_test(&self, view: usize) -> Vec<(u32, u32)> {
+        self.views[view]
+            .compaction
+            .committed
+            .read()
+            .indirect
+            .as_ref()
+            .map_or(&[][..], |indirect| indirect.records.as_ref())
+            .iter()
+            .map(|(group, _, _)| (group.slots.start, group.slots.end - group.slots.start))
+            .collect()
+    }
+
+    pub(crate) fn indirect_args_buffer_for_test(&self, view: usize) -> Option<(Buffer, usize)> {
+        self.views[view]
+            .compaction
+            .committed
+            .read()
+            .indirect
+            .as_ref()
+            .map(|indirect| (Buffer::clone(&indirect.buffer), indirect.records.len()))
     }
 
     /// The committed indirect argument records of `view`, paired with the group and indices.

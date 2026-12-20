@@ -12,6 +12,51 @@ namespace Disunity.Native
 {
 
     /// <summary>
+    ///  A text's style. `alignment` is Unity's `TextAnchor` (0 upper left to 8 lower right),
+    ///  `horizontal_overflow` its `HorizontalWrapMode` (0 Wrap, 1 Overflow), `vertical_overflow` its
+    ///  `VerticalWrapMode` (0 Truncate, 1 Overflow) and `font_style` its `FontStyle`. Only the normal
+    ///  font style without best fit is supported; `font` is a handle from `disunity_font_register`.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct DisunityTextStyle
+    {
+        public ulong font;
+        public uint alignment;
+        public uint horizontal_overflow;
+        public uint vertical_overflow;
+        public uint font_style;
+        public uint rich_text;
+        public uint best_fit;
+        public float line_spacing;
+        public float r;
+        public float g;
+        public float b;
+        public float a;
+    }
+
+    /// <summary>
+    ///  A tilemap's renderer settings and grid layout: cell size and gap from its `Grid`, and the
+    ///  tilemap's tile anchor as a fraction of a cell.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct DisunityTilemap
+    {
+        public uint enabled;
+        public int sorting_layer;
+        public int sorting_order;
+        public float r;
+        public float g;
+        public float b;
+        public float a;
+        public float cell_x;
+        public float cell_y;
+        public float gap_x;
+        public float gap_y;
+        public float anchor_x;
+        public float anchor_y;
+    }
+
+    /// <summary>
     ///  One palette entry besides its sprite. `collider` is Unity's `Tile.ColliderType`: 0 None,
     ///  1 Sprite, 2 Grid. The tile transform is the 2D affine `[m00 m01 tx; m10 m11 ty]`.
     /// </summary>
@@ -695,48 +740,6 @@ namespace Disunity.Native
         public float max_z;
         public uint casting_mode;
         public uint layer;
-    }
-
-    /// <summary>
-    ///  The answer to a query. `found` is 1 when casters affect the light and 0 when none does, and
-    ///  then the rest is zero. `plane_count` planes are written to the output buffer. The box of a
-    ///  bounds query and the culling sphere of a directional split are here; the matrices and planes
-    ///  are in the output buffer.
-    /// </summary>
-    [StructLayout(LayoutKind.Sequential)]
-    internal unsafe partial struct DisunityShadowResult
-    {
-        public uint found;
-        public uint plane_count;
-        public float min_x;
-        public float min_y;
-        public float min_z;
-        public float max_x;
-        public float max_y;
-        public float max_z;
-        public float sphere_x;
-        public float sphere_y;
-        public float sphere_z;
-        public float sphere_radius;
-    }
-
-    /// <summary>
-    ///  Managed renderer identity and the compatibility state that determines its local bounds.
-    /// </summary>
-    [StructLayout(LayoutKind.Sequential)]
-    internal unsafe partial struct DisunityShadowSource
-    {
-        public ulong renderer;
-        public ulong filter;
-        public ulong skin_mesh;
-        public uint has_skin_bounds;
-        public uint sprite_mode;
-        public float center_x;
-        public float center_y;
-        public float center_z;
-        public float extent_x;
-        public float extent_y;
-        public float extent_z;
     }
 
 }

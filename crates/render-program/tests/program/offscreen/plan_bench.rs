@@ -655,3 +655,32 @@ fn a_new_texture_between_cached_draws_changes_only_its_own_stripe() {
         );
     }
 }
+
+/// A steady camera pass builds no owned pipeline shape and clones no draw geometry per draw: the
+/// counts of both stay at zero however many draws the pass holds, and a cold frame builds a shape
+/// only for the request it keys and a geometry only for each draw it prepares.
+#[test]
+fn a_steady_camera_pass_builds_no_shapes_or_geometry_clones_whatever_its_draw_count() {
+    for draws in [4_u16, 12, 40] {
+        let mut rig = Rig::new();
+        let mut frame = fingerprint_fixture(&mut rig, draws);
+        let cold = draw_plans(&mut rig, &frame, usize::from(draws));
+        assert_eq!(cold.pipeline_shapes_built.get(), 1, "cold {draws}");
+        assert_eq!(
+            cold.draw_geometry_clones.get(),
+            usize::from(draws),
+            "cold {draws}"
+        );
+        for tick in 0..3 {
+            move_view(&mut frame, tick);
+            let before = rig.runtime.stats();
+            let warm = draw_plans(&mut rig, &frame, usize::from(draws));
+            let after = rig.runtime.stats();
+            if tick > 0 {
+                assert_eq!(after.draws_prepared, before.draws_prepared, "{draws}");
+                assert_eq!(warm.pipeline_shapes_built.get(), 0, "{draws} shapes");
+                assert_eq!(warm.draw_geometry_clones.get(), 0, "{draws} clones");
+            }
+        }
+    }
+}

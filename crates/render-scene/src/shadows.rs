@@ -267,8 +267,7 @@ impl ShadowedScene {
             previous,
         )?;
         let depth_frames = resources::depth_frames(context, pipelines.frame_layout());
-        let layers =
-            u32::try_from(effects.shadows().extents_millimeters().len()).expect("four cascades");
+        let layers = settings::cascade_layers(Some(effects));
         let map = ShadowMap::new(context, settings, &shadow_layout, layers)?;
         let depth_slots = vec![
             depth_frames.clone(),
@@ -517,8 +516,7 @@ impl ShadowedScene {
     }
 
     fn replacement_map(&self, context: &GpuContext) -> Result<Option<ShadowMap>, ShadowError> {
-        let count = u32::try_from(self.effects.shadows().extents_millimeters().len())
-            .expect("four cascades");
+        let count = settings::cascade_layers(Some(&self.effects));
         if self.map.depth.layers() == count {
             return Ok(None);
         }

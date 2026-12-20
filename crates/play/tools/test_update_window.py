@@ -42,7 +42,9 @@ def cli_command(log):
 
 
 REPLAY_FIELDS = ("eligible", "disabled", "missing_none", "missing_ordinary", "missing_sync",
-                 "effects", "stamp_list", "stamp_globals", "stamp_state_names",
+                 "effects", "effects_imports", "effects_tracker", "effects_constants",
+                 "stamp_list", "stamp_list_shape", "stamp_list_draws", "stamp_list_values",
+                 "stamp_globals", "stamp_state_names",
                  "stamp_record", "stamp_draws", "stamp_world")
 
 
@@ -571,9 +573,11 @@ class UpdateWindow(unittest.TestCase):
     def test_ordinary_and_synchronous_builds_are_counted_separately_and_reconcile(self):
         line = (plain_row(1) + offer(False, replayed=2, built=5, eligible=7, disabled=1,
                                      missing_none=1, missing_ordinary=2, effects=3,
-                                     stamp_world=4) +
+                                     stamp_list=6, stamp_list_shape=1, stamp_list_draws=2,
+                                     stamp_list_values=3, stamp_world=4) +
                 offer(True, replayed=1, built=9, eligible=10, missing_sync=6, stamp_list=2,
-                      stamp_globals=1, stamp_state_names=3, stamp_record=4, stamp_draws=5))
+                      stamp_list_shape=1, stamp_list_values=1, stamp_globals=1,
+                      stamp_state_names=3, stamp_record=4, stamp_draws=5))
         result = summarize([line], 1, 1)
         builds = result["builds"]
         self.assertEqual((builds["ordinary"]["builds"], builds["synchronous"]["builds"]), (1, 1))
@@ -587,6 +591,13 @@ class UpdateWindow(unittest.TestCase):
                       *(f"replay_{name}" for name in REPLAY_FIELDS)):
             self.assertEqual(builds["ordinary"][field] + builds["synchronous"][field],
                              builds["total"][field], field)
+        total = builds["total"]
+        self.assertEqual((total["replay_stamp_list"], total["replay_stamp_list_shape"],
+                          total["replay_stamp_list_draws"], total["replay_stamp_list_values"]),
+                         (8, 2, 2, 4))
+        self.assertEqual(total["replay_stamp_list"],
+                         total["replay_stamp_list_shape"] + total["replay_stamp_list_draws"]
+                         + total["replay_stamp_list_values"])
         self.assertEqual(builds["total"]["lists_built"], result["counters"]["lists_built"])
         self.assertEqual(builds["total"]["lists_replayed"], result["counters"]["lists_replayed"])
 

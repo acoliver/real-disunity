@@ -57,6 +57,21 @@ fn step_three_then_capture_advances_three_holds_then_captures_at_update_three() 
 }
 
 #[test]
+fn step_replies_after_its_final_update_is_presented() {
+    let (mut script, inbox, replies) = script();
+    inbox.send(SessionCommand::Step { ticks: 2 }).unwrap();
+
+    assert_eq!(frame_of(&script.next(&tick())), Some(0));
+    script.after_presented(false);
+    assert!(replies.try_recv().is_err());
+    assert_eq!(frame_of(&script.next(&tick())), Some(1));
+    script.after_presented(false);
+    let result = replies.try_recv().unwrap();
+    assert_eq!((result.frame, result.tick), (1, 2));
+    assert!(result.error.is_none());
+}
+
+#[test]
 fn a_capture_waits_while_pending_and_then_a_step_advances_again() {
     let (mut script, inbox, _replies) = script();
     inbox.send(SessionCommand::Step { ticks: 1 }).unwrap();

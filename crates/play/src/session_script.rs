@@ -30,6 +30,7 @@ pub(crate) struct SessionScript {
     pending_ui: Option<SessionCommand>,
     started: Option<Instant>,
     times: Vec<Duration>,
+    pending_step: bool,
     quit: bool,
 }
 
@@ -57,6 +58,7 @@ impl SessionScript {
             pending_ui: None,
             started: None,
             times: Vec::new(),
+            pending_step: false,
             quit: false,
         }
     }
@@ -108,6 +110,10 @@ impl SessionScript {
 
     pub(crate) fn pending_capture(&self) -> bool {
         self.pending_capture.is_some()
+    }
+
+    pub(crate) fn pending_capture_path(&self) -> Option<PathBuf> {
+        self.pending_capture.clone()
     }
 
     pub(crate) fn pending_wait(&self) -> Option<&PendingWait> {
@@ -293,6 +299,9 @@ impl SessionScript {
             self.pending_wait = None;
             self.session.complete_wait();
             self.reply_ok_no_host(None);
+        } else if self.pending_step && self.session.is_idle() {
+            self.pending_step = false;
+            self.reply_ok_no_host(None);
         }
     }
 
@@ -351,6 +360,10 @@ impl SessionScript {
                 Ok(SessionCommand::Quit) => {
                     self.quit = true;
                     self.reply_ok_no_host(None);
+                }
+                Ok(command @ SessionCommand::Step { .. }) => {
+                    self.pending_step = true;
+                    self.session.enqueue(command);
                 }
                 Ok(command) => self.session.enqueue(command),
                 Err(_) => break,

@@ -196,6 +196,10 @@ impl Session {
         self.tick
     }
 
+    pub fn is_idle(&self) -> bool {
+        self.commands.is_empty() && self.due.is_empty() && self.remaining_ticks == 0 && self.wait.is_none()
+    }
+
     pub fn quit_requested(&self) -> bool {
         self.quit
     }

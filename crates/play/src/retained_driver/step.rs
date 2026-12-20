@@ -108,6 +108,9 @@ impl PlayerRetainedDriver {
         };
         let (check, candidate) = shown?;
         self.accepted_base = Some(candidate);
+        if let Some(path) = session.pending_capture_path() {
+            self.script.request_session_capture(viewer, frame, path)?;
+        }
         let captured = self.capture(viewer, frame, check);
         drop(driver);
         captured

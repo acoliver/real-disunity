@@ -5,6 +5,7 @@ use std::{
     fs::File,
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use worldrunner_unity_serialized::{
@@ -45,7 +46,7 @@ use crate::{PlayerError, read_metadata};
 /// One serialized file opened for reading objects.
 pub struct OpenFile {
     pub path: PathBuf,
-    pub file: SerializedFile,
+    pub file: Arc<SerializedFile>,
     handle: File,
     io: Option<crate::plan_io::PlanIo>,
 }
@@ -68,6 +69,37 @@ impl OpenFile {
         } else {
             read_metadata(path)
         }?;
+        Self::from_metadata(path, Arc::new(file), io)
+    }
+
+    /// Opens `path` with metadata from a shared cache, re-reading only when the cache
+    /// does not hold it. A parallel decoder keeps one handle per worker, so the cache
+    /// carries the metadata and each worker opens its own handle. A cache miss is
+    /// recorded, and the caller stores the fresh metadata for later opens.
+    pub(crate) fn open_with_metadata(
+        path: &Path,
+        metadata: Option<Arc<SerializedFile>>,
+        io: Option<crate::plan_io::PlanIo>,
+    ) -> Result<(Self, Option<Arc<SerializedFile>>), PlayerError> {
+        let (file, fresh) = if let Some(file) = metadata {
+            (file, None)
+        } else {
+            let read = if let Some(io) = &io {
+                io.read(|| read_metadata(path))
+            } else {
+                read_metadata(path)
+            }?;
+            let file = Arc::new(read);
+            (file.clone(), Some(file))
+        };
+        Ok((Self::from_metadata(path, file, io)?, fresh))
+    }
+
+    fn from_metadata(
+        path: &Path,
+        file: Arc<SerializedFile>,
+        io: Option<crate::plan_io::PlanIo>,
+    ) -> Result<Self, PlayerError> {
         let handle = File::open(path).map_err(|source| PlayerError::Io {
             path: path.to_owned(),
             source,
@@ -80,18 +112,40 @@ impl OpenFile {
         })
     }
 
+    /// The bytes of one object, read into a caller-supplied buffer.
+    /// The buffer is sized to the object's range and left holding the
+    /// bytes, so a caller that needs the bytes twice can keep one copy
+    /// instead of reading the object once per use. The buffer is reused
+    /// across calls, so its capacity survives the read.
+    ///
+    /// # Errors
+    /// Fails if the object's range cannot be read.
+    pub fn bytes_into(
+        &mut self,
+        object: &ObjectInfo,
+        buffer: &mut Vec<u8>,
+    ) -> Result<(), PlayerError> {
+        if let Some(io) = self.io.clone() {
+            return io.read(|| self.read_bytes_into(object, buffer));
+        }
+        self.read_bytes_into(object, buffer)
+    }
+
     /// The bytes of one object.
     ///
     /// # Errors
     /// Fails if the object's range cannot be read.
     pub fn bytes(&mut self, object: &ObjectInfo) -> Result<Vec<u8>, PlayerError> {
-        if let Some(io) = self.io.clone() {
-            return io.read(|| self.read_bytes(object));
-        }
-        self.read_bytes(object)
+        let mut buffer = Vec::new();
+        self.bytes_into(object, &mut buffer)?;
+        Ok(buffer)
     }
 
-    fn read_bytes(&mut self, object: &ObjectInfo) -> Result<Vec<u8>, PlayerError> {
+    fn read_bytes_into(
+        &mut self,
+        object: &ObjectInfo,
+        buffer: &mut Vec<u8>,
+    ) -> Result<(), PlayerError> {
         let io_error = |source| PlayerError::Io {
             path: self.path.clone(),
             source,
@@ -109,12 +163,13 @@ impl OpenFile {
                 file_size: len,
             }));
         }
-        let mut bytes = vec![0; object.size as usize];
+        buffer.clear();
+        buffer.resize(object.size as usize, 0);
         self.handle
             .seek(SeekFrom::Start(object.offset))
             .map_err(io_error)?;
-        self.handle.read_exact(&mut bytes).map_err(io_error)?;
-        Ok(bytes)
+        self.handle.read_exact(buffer).map_err(io_error)?;
+        Ok(())
     }
 
     /// Decodes the object with this path ID using `T`'s layout.

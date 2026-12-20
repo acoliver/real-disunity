@@ -52,6 +52,7 @@ mod scene_frame;
 mod scene_light;
 mod scene_tables;
 mod scene_transform;
+mod session_script;
 #[cfg(test)]
 mod shader_fixture;
 pub mod storage_budget;

@@ -4524,6 +4524,7 @@ dependencies = [
  "worldrunner-render-program",
  "worldrunner-render-scene",
  "worldrunner-scene-viewer",
+ "worldrunner-session",
  "worldrunner-unity-import",
  "worldrunner-unity-serialized",
  "worldrunner-world-simulation",

@@ -30,6 +30,7 @@ worldrunner-render-plan = { path = "../render-plan", features = ["simulation"] }
 worldrunner-render-program = { path = "../render-program", features = ["unity"] }
 worldrunner-render-scene = { path = "../render-scene" }
 worldrunner-scene-viewer = { path = "../scene-viewer" }
+worldrunner-session = { path = "../session" }
 worldrunner-unity-import = { path = "../unity-import" }
 worldrunner-unity-serialized = { path = "../unity-serialized" }
 worldrunner-world-simulation = { path = "../world-simulation" }

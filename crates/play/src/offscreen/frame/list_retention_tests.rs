@@ -366,3 +366,51 @@ fn eye_moving_for_sorted_list_returns_new_list_equal_to_cold() {
     let drawn = meshes(&adapted, listed[0]);
     assert_eq!(drawn.len(), 3);
 }
+
+#[test]
+fn view_layer_texture_binding_change_under_new_allocation_returns_new_list_equal_to_cold() {
+    let (current, _) = listed();
+    let mut storage = FrameStorage::default();
+    step(&mut storage, &current);
+    // The view layer is built from the last SetupCamera. A second setup with
+    // the same view and projection, under a new allocation, must still miss
+    // when its layer differs in a non-value binding.
+    let mut changed = current.clone();
+    let setup = changed.work.make_mut().iter_mut().find_map(|work| {
+        if let OffscreenWork::SetupCamera { view, projection, .. } = work {
+            Some((*view, *projection))
+        } else {
+            None
+        }
+    });
+    let Some((view, projection)) = setup else {
+        panic!("listed scene has no SetupCamera");
+    };
+    let camera = changed
+        .work
+        .iter()
+        .find_map(|work| match work {
+            OffscreenWork::SetupCamera { camera, .. } => Some(*camera),
+            _ => None,
+        })
+        .unwrap();
+    changed.work.make_mut().push(OffscreenWork::SetupCamera {
+        camera,
+        view,
+        projection,
+        target: worldrunner_world_simulation::graphics::TargetRef::CameraTarget,
+        buffers: None,
+        bind_targets: false,
+    });
+    let before = draw_lists(&adapt_with(&current, &mut storage));
+    let before_ptr = Arc::as_ptr(&before[0]);
+    let (adapted, _) = step(&mut storage, &changed);
+    let after = draw_lists(&adapted);
+    assert_eq!(after.len(), 1);
+    assert!(
+        !std::ptr::eq(before_ptr, Arc::as_ptr(&after[0])),
+        "a new view-layer allocation with a changed binding must not hit"
+    );
+    let cold = adapt_with(&changed, &mut FrameStorage::uncached());
+    assert_eq!(adapted.frame, cold.frame);
+}

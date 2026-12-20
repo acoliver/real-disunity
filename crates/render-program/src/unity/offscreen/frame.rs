@@ -134,8 +134,10 @@ impl RenderTextureSpec {
 }
 
 /// A material: a shader, keywords and properties.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct Material {
+    /// Nonzero content identity supplied by the host; zero compares the material by value.
+    pub revision: u64,
     pub shader: Option<ShaderId>,
     pub keywords: Vec<String>,
     pub properties: PropertyLayer,
@@ -149,10 +151,23 @@ pub struct Material {
     pub render_queue: i32,
 }
 
+impl PartialEq for Material {
+    fn eq(&self, other: &Self) -> bool {
+        self.shader == other.shader
+            && self.keywords == other.keywords
+            && self.properties == other.properties
+            && self.fallback == other.fallback
+            && self.below_globals == other.below_globals
+            && self.render_queue == other.render_queue
+    }
+}
+
 /// A renderer: a mesh with a material for each sub-mesh slot. A sub-mesh without a slot is not
 /// drawn.
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 pub struct Renderer {
+    /// Nonzero content identity supplied by the host; zero compares the renderer by value.
+    pub revision: u64,
     pub mesh: MeshId,
     pub materials: Arc<Vec<MaterialId>>,
     pub layer: u32,
@@ -165,6 +180,17 @@ pub struct Renderer {
     /// The values the caller supplies for this renderer's draws, such as its matrices, under
     /// the names its shaders use.
     pub per_draw: PropertyLayer,
+}
+
+impl PartialEq for Renderer {
+    fn eq(&self, other: &Self) -> bool {
+        self.mesh == other.mesh
+            && self.materials == other.materials
+            && self.layer == other.layer
+            && self.block == other.block
+            && self.slot_blocks == other.slot_blocks
+            && self.per_draw == other.per_draw
+    }
 }
 
 #[cfg(feature = "test-support")]
@@ -185,6 +211,7 @@ impl Clone for Renderer {
         #[cfg(feature = "test-support")]
         RENDERER_CLONES.with(|count| count.set(count.get() + 1));
         Self {
+            revision: self.revision,
             mesh: self.mesh,
             materials: self.materials.clone(),
             layer: self.layer,

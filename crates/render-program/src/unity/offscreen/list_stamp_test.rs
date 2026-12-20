@@ -9,6 +9,7 @@ fn repeated_passes_share_dependencies_but_keep_individual_draw_inputs() {
     frame.renderers.insert(
         id,
         Renderer {
+            revision: 0,
             mesh: MeshId(3),
             materials: Arc::default(),
             layer: 1,
@@ -96,6 +97,7 @@ fn a_refreshed_stamp_keeps_the_copy_of_a_material_whose_values_did_not_change() 
     frame.renderers.insert(
         id,
         Renderer {
+            revision: 0,
             mesh: MeshId(3),
             materials: Arc::new(vec![MaterialId(9)]),
             layer: 1,
@@ -182,6 +184,7 @@ fn override_frame(eleven: Material, ids: [u64; 2]) -> (OffscreenFrame, Record) {
     frame.renderers.insert(
         RendererId(7),
         Renderer {
+            revision: 0,
             mesh: MeshId(3),
             materials: Arc::new(vec![MaterialId(9)]),
             layer: 1,
@@ -281,6 +284,7 @@ fn same_arc_replays_via_identity_path_without_value_compare() {
     frame.renderers.insert(
         id,
         Renderer {
+            revision: 0,
             mesh: MeshId(3),
             materials: Arc::new(vec![MaterialId(9)]),
             layer: 1,
@@ -344,18 +348,21 @@ fn nonzero_renderer_and_material_revisions_identify_unchanged_draw_inputs() {
     frame.renderers.insert(
         id,
         Renderer {
+            revision: 41,
             mesh: MeshId(3),
             materials: Arc::new(vec![MaterialId(9)]),
             layer: 1,
             block: PropertyLayer::default(),
             slot_blocks: BTreeMap::new(),
             per_draw: PropertyLayer::default(),
-            revision: 41,
         },
     );
     frame.materials.insert(
         MaterialId(9),
-        Material { revision: 71, ..Material::default() },
+        Material {
+            revision: 71,
+            ..Material::default()
+        },
     );
     let record = Record::Draws(Arc::new(DrawList {
         camera_ui: None,
@@ -375,45 +382,107 @@ fn nonzero_renderer_and_material_revisions_identify_unchanged_draw_inputs() {
     let textures = TextureTable::default();
     let meshes = MeshTable::default();
     let programs = FxHashMap::default();
-    let env = Env { frame: &frame, textures: &textures, meshes: &meshes, programs: &programs, state_names: 0 };
+    let env = Env {
+        frame: &frame,
+        textures: &textures,
+        meshes: &meshes,
+        programs: &programs,
+        state_names: 0,
+    };
     let stamp = ListStamp::capture(
-        &env, &mut Interned::default(), (&record, &frame.globals), vec![], GlobalReads::All,
-    ).unwrap();
+        &env,
+        &mut Interned::default(),
+        (&record, &frame.globals),
+        vec![],
+        GlobalReads::All,
+    )
+    .unwrap();
+
+    let unchanged = Env {
+        frame: &frame,
+        ..env
+    };
+    assert_eq!(
+        stamp.validate(
+            &unchanged,
+            &mut Interned::default(),
+            (&record, &frame.globals)
+        ),
+        Ok(Verdict::Exact)
+    );
 
     let mut changed = frame.clone();
-    changed.renderers.get_mut(&id).unwrap().block = PropertyLayer::default();
-    changed.materials.get_mut(&MaterialId(9)).unwrap().render_queue = 99;
-    let env = Env { frame: &changed, ..env };
-    assert_eq!(stamp.validate(&env, &mut Interned::default(), (&record, &changed.globals)), Ok(Verdict::Exact));
+    changed.renderers.get_mut(&id).unwrap().revision = 42;
+    changed.materials.get_mut(&MaterialId(9)).unwrap().revision = 72;
+    let env = Env {
+        frame: &changed,
+        ..env
+    };
+    assert_eq!(
+        stamp.validate(&env, &mut Interned::default(), (&record, &changed.globals)),
+        Ok(Verdict::Exact)
+    );
 }
 
 #[test]
 fn changed_nonzero_renderer_revision_still_checks_mesh_identity() {
     let mut frame = OffscreenFrame::default();
     let id = RendererId(18);
-    frame.renderers.insert(id, Renderer {
-        mesh: MeshId(3), materials: Arc::default(), layer: 1,
-        block: PropertyLayer::default(), slot_blocks: BTreeMap::new(),
-        per_draw: PropertyLayer::default(), revision: 1,
-    });
+    frame.renderers.insert(
+        id,
+        Renderer {
+            mesh: MeshId(3),
+            materials: Arc::default(),
+            layer: 1,
+            block: PropertyLayer::default(),
+            slot_blocks: BTreeMap::new(),
+            per_draw: PropertyLayer::default(),
+            revision: 1,
+        },
+    );
     let record = Record::Draws(Arc::new(DrawList {
-        camera_ui: None, target: Attachments::default(), raster: DrawRaster::default(),
-        values: Arc::default(), front_face: wgpu::FrontFace::Ccw,
-        draws: vec![ListDraw { renderer: id, slot: 0, material: None,
-            pass: PassSelector::Index(0), instances: Instances::Count(1),
-            per_draw: PropertyLayer::default() }],
+        camera_ui: None,
+        target: Attachments::default(),
+        raster: DrawRaster::default(),
+        values: Arc::default(),
+        front_face: wgpu::FrontFace::Ccw,
+        draws: vec![ListDraw {
+            renderer: id,
+            slot: 0,
+            material: None,
+            pass: PassSelector::Index(0),
+            instances: Instances::Count(1),
+            per_draw: PropertyLayer::default(),
+        }],
     }));
     let textures = TextureTable::default();
     let meshes = MeshTable::default();
     let programs = FxHashMap::default();
-    let env = Env { frame: &frame, textures: &textures, meshes: &meshes, programs: &programs, state_names: 0 };
+    let env = Env {
+        frame: &frame,
+        textures: &textures,
+        meshes: &meshes,
+        programs: &programs,
+        state_names: 0,
+    };
     let stamp = ListStamp::capture(
-        &env, &mut Interned::default(), (&record, &frame.globals), vec![], GlobalReads::All,
-    ).unwrap();
+        &env,
+        &mut Interned::default(),
+        (&record, &frame.globals),
+        vec![],
+        GlobalReads::All,
+    )
+    .unwrap();
     let mut changed = frame.clone();
     let renderer = changed.renderers.get_mut(&id).unwrap();
     renderer.revision = 2;
     renderer.mesh = MeshId(4);
-    let env = Env { frame: &changed, ..env };
-    assert_eq!(stamp.validate(&env, &mut Interned::default(), (&record, &changed.globals)), Err(StampMismatch::Draws));
+    let env = Env {
+        frame: &changed,
+        ..env
+    };
+    assert_eq!(
+        stamp.validate(&env, &mut Interned::default(), (&record, &changed.globals)),
+        Err(StampMismatch::Draws)
+    );
 }

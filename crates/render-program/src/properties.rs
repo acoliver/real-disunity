@@ -207,6 +207,9 @@ impl PropertySet {
     /// [`PropertyValue::same_bits`].
     #[cfg(feature = "unity")]
     pub(crate) fn same_bits(&self, other: &Self) -> bool {
+        if self.stamp != 0 && self.stamp == other.stamp {
+            return true;
+        }
         self.values.len() == other.values.len()
             && self
                 .values

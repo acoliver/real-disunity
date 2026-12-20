@@ -143,6 +143,7 @@ fn with_buffer(buffer: BufferHandle) -> Material {
     let mut properties = PropertyLayer::default();
     properties.buffers.insert(PROPERTIES.to_owned(), buffer);
     Material {
+        revision: 0,
         shader: Some(PROGRAM),
         keywords: Vec::new(),
         properties,
@@ -155,6 +156,7 @@ fn with_buffer(buffer: BufferHandle) -> Material {
 /// A material that names no buffer.
 pub(super) fn bare() -> Material {
     Material {
+        revision: 0,
         shader: Some(PROGRAM),
         keywords: Vec::new(),
         properties: PropertyLayer::default(),
@@ -199,6 +201,7 @@ pub(super) fn frame(
         renderers: BTreeMap::from([(
             RendererId(1),
             Renderer {
+                revision: 0,
                 mesh: QUAD,
                 materials: Arc::default(),
                 layer: 0,

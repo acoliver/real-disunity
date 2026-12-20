@@ -1,6 +1,7 @@
 //! Maps material-owned layers once per dependency revision. Draw-owned values remain per frame.
 
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use worldrunner_render_program::ids::MaterialId;
@@ -53,7 +54,7 @@ pub(super) struct Mapped {
     notes: TextureNotes,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum TextureRevision {
     Render(RenderTextureId, Option<u64>),
     Stored(u64, TextureStatus),
@@ -95,6 +96,18 @@ impl Source<'_> {
             .get(&self.material.shader)
             .copied()
             .unwrap_or_default()
+    }
+
+    fn revision(&self) -> u64 {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.material.generation.hash(&mut hasher);
+        self.material.shader.hash(&mut hasher);
+        self.shader_revision().hash(&mut hasher);
+        self.texture_revisions()
+            .collect::<Vec<_>>()
+            .hash(&mut hasher);
+        self.buffers().collect::<Vec<_>>().hash(&mut hasher);
+        hasher.finish().max(1)
     }
 
     fn texture_revisions(&self) -> impl Iterator<Item = TextureRevision> + '_ {
@@ -146,6 +159,7 @@ impl Source<'_> {
         let declared = fallback_layer(&self.material.properties, &self.info.fill, textures);
         let (fallback, below_globals) = split_below_globals(declared, host_names);
         Material {
+            revision: 0,
             shader: Some(ids::shader(self.material.shader)),
             keywords: self.material.keywords.clone(),
             properties,
@@ -167,7 +181,8 @@ impl Mapped {
 
     fn new(source: &Source<'_>, textures: &Textures<'_>, host_names: &[&str]) -> Self {
         let mut local = textures.without_notes();
-        let material = source.build(&mut local, host_names);
+        let mut material = source.build(&mut local, host_names);
+        material.revision = source.revision();
         Self {
             generation: source.material.generation,
             shader: source.material.shader,

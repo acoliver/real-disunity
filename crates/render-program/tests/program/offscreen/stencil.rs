@@ -121,6 +121,7 @@ fn frame(items: &[(Item, u32)], cameras: &[Camera], depth_bits: u8) -> Offscreen
         materials.insert(
             MaterialId(id),
             Material {
+                revision: 0,
                 shader: Some(item.shader),
                 keywords: Vec::new(),
                 properties,
@@ -135,6 +136,7 @@ fn frame(items: &[(Item, u32)], cameras: &[Camera], depth_bits: u8) -> Offscreen
         renderers.insert(
             RendererId(id),
             Renderer {
+                revision: 0,
                 mesh: QUAD,
                 materials: vec![MaterialId(id)].into(),
                 layer: *layer_index,

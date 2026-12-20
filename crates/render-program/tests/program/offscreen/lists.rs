@@ -163,6 +163,7 @@ fn a_globals_record_gives_the_draws_after_it_the_values_it_holds() {
     frame.materials.insert(
         MaterialId(3),
         worldrunner_render_program::unity::offscreen::frame::Material {
+            revision: 0,
             properties: PropertyLayer::default(),
             ..bare
         },

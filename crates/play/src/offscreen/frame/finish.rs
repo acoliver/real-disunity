@@ -80,6 +80,7 @@ impl<'a> Mapper<'a> {
             self.renderer_draw(&view.local_to_world, view.layer, view.rendering_layer_mask);
         Ok(Self::renderer_of(
             view,
+            self.mapped_revision(view),
             (mesh, materials),
             (block, slot_blocks),
             per_draw,
@@ -118,11 +119,13 @@ impl<'a> Mapper<'a> {
     /// The renderer of `view` with the mapped `mesh` and slots and the layers of its `blocks`.
     pub(super) fn renderer_of(
         view: &RendererView,
+        revision: u64,
         (mesh, materials): (MeshId, Arc<Vec<MaterialId>>),
         (block, slot_blocks): (PropertyLayer, BTreeMap<usize, PropertyLayer>),
         per_draw: PropertyLayer,
     ) -> Renderer {
         Renderer {
+            revision,
             mesh,
             materials,
             layer: view.layer,

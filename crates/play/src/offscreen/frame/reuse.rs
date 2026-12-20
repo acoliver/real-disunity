@@ -3,6 +3,7 @@
 //! texture readings are unchanged keeps its mapped layers and recomputes only its per-draw values.
 
 use std::collections::BTreeMap;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use worldrunner_render_program::ids::{MaterialId, MeshId};
@@ -39,7 +40,7 @@ pub(in crate::offscreen) struct Cached {
 /// matrix that differs only in a signed zero or a NaN payload counts as moved. `lit` is the light
 /// factor the cameras agreed on, not a stamp of the lights or cameras, so a change to either that
 /// alters the factor alters the key and one that does not leaves it.
-#[derive(PartialEq, Eq)]
+#[derive(PartialEq, Eq, Hash)]
 struct DrawInputs {
     local_to_world: [u32; 16],
     layer: u32,
@@ -113,6 +114,7 @@ impl<'a> Mapper<'a> {
         let drawn = self.drawn(view);
         let renderer = Self::renderer_of(
             view,
+            self.mapped_revision(view),
             (parts.mesh, Arc::clone(&parts.materials)),
             (parts.block.clone(), parts.slot_blocks.clone()),
             drawn.values.clone(),
@@ -142,6 +144,16 @@ impl<'a> Mapper<'a> {
             .iter()
             .position(|held| std::ptr::eq(held, view))
             .and_then(|index| self.snapshot.renderer_revisions.get(index).copied())
+    }
+
+    pub(super) fn mapped_revision(&self, view: &RendererView) -> u64 {
+        let Some(view_revision) = self.snapshot_revision_of(view) else {
+            return 0;
+        };
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        view_revision.hash(&mut hasher);
+        self.draw_inputs(view).hash(&mut hasher);
+        hasher.finish().max(1)
     }
 
     /// The renderer `known` maps, when `view` is the same renderer and the mesh, material slots
@@ -182,6 +194,7 @@ impl<'a> Mapper<'a> {
         }
         Some(Self::renderer_of(
             view,
+            self.mapped_revision(view),
             (mesh, Arc::clone(&known.parts.materials)),
             (known.parts.block.clone(), known.parts.slot_blocks.clone()),
             known.drawn.values.clone(),

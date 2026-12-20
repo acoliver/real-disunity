@@ -15,6 +15,7 @@ fn per_record_isolation_does_not_clone_the_renderer_table() {
                 (
                     RendererId(id),
                     Renderer {
+                        revision: 0,
                         mesh: MeshId(id),
                         materials: Arc::default(),
                         layer: 0,

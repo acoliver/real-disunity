@@ -103,12 +103,13 @@ fn same_globals(a: &GlobalState, b: &GlobalState) -> bool {
 
 /// Whether two materials are equal, comparing every property value by its bits.
 fn same_material(a: &Material, b: &Material) -> bool {
-    a.shader == b.shader
-        && a.keywords == b.keywords
-        && a.render_queue == b.render_queue
-        && a.properties.same_bits(&b.properties)
-        && a.fallback.same_bits(&b.fallback)
-        && a.below_globals.same_bits(&b.below_globals)
+    (a.revision != 0 && a.revision == b.revision)
+        || (a.shader == b.shader
+            && a.keywords == b.keywords
+            && a.render_queue == b.render_queue
+            && a.properties.same_bits(&b.properties)
+            && a.fallback.same_bits(&b.fallback)
+            && a.below_globals.same_bits(&b.below_globals))
 }
 
 fn same_slot_blocks(
@@ -178,26 +179,28 @@ fn same_draw(a: &ListDraw, b: &ListDraw, moves: &mut MaterialMoves) -> bool {
 /// A drawn renderer's fields.
 struct DrawnRenderer {
     id: RendererId,
+    revision: u64,
     mesh: MeshId,
     buffer: Option<BufferHandle>,
     layer: u32,
     materials: Vec<MaterialId>,
-    block: PropertyLayer,
-    slot_blocks: BTreeMap<usize, PropertyLayer>,
-    per_draw: PropertyLayer,
+    block: Option<PropertyLayer>,
+    slot_blocks: Option<BTreeMap<usize, PropertyLayer>>,
+    per_draw: Option<PropertyLayer>,
 }
 
 impl DrawnRenderer {
     fn capture(id: RendererId, renderer: &Renderer, meshes: &MeshTable) -> Self {
         Self {
             id,
+            revision: renderer.revision,
             mesh: renderer.mesh,
             buffer: mesh_buffer(meshes, renderer.mesh),
             layer: renderer.layer,
             materials: renderer.materials.to_vec(),
-            block: renderer.block.clone(),
-            slot_blocks: renderer.slot_blocks.clone(),
-            per_draw: renderer.per_draw.clone(),
+            block: Some(renderer.block.clone()),
+            slot_blocks: Some(renderer.slot_blocks.clone()),
+            per_draw: Some(renderer.per_draw.clone()),
         }
     }
 
@@ -214,9 +217,19 @@ impl DrawnRenderer {
             && self.layer == renderer.layer
             && self.materials == renderer.materials.as_slice()
             && self.buffer == mesh_buffer(meshes, renderer.mesh)
-            && changed.layer(&self.per_draw, &renderer.per_draw)
-            && changed.layer(&self.block, &renderer.block)
-            && same_slot_blocks(&self.slot_blocks, &renderer.slot_blocks, changed)
+            && (self.revision != 0 && self.revision == renderer.revision
+                || self
+                    .per_draw
+                    .as_ref()
+                    .is_some_and(|held| changed.layer(held, &renderer.per_draw))
+                    && self
+                        .block
+                        .as_ref()
+                        .is_some_and(|held| changed.layer(held, &renderer.block))
+                    && self
+                        .slot_blocks
+                        .as_ref()
+                        .is_some_and(|held| same_slot_blocks(held, &renderer.slot_blocks, changed)))
     }
 }
 

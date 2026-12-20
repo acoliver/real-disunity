@@ -272,6 +272,7 @@ impl Mapper<'_> {
         self.insert_renderer(
             renderer,
             Renderer {
+                revision: 0,
                 mesh: ids::mesh(draw.mesh),
                 materials,
                 layer: match instanced {

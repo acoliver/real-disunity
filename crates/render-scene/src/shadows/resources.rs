@@ -156,7 +156,8 @@ pub(crate) fn depth_source() -> String {
 
 pub(super) struct ShadowMap {
     pub depth: DepthMap,
-    /// Detached when replaced; recorded frames keep the census entry through completion.
+    /// Detached when replaced; recorded frames keep the depth map's census entry through
+    /// completion, in the lease's owned value.
     census_owner: Option<FrameOwner<worldrunner_render_gpu::census::CensusEntry>>,
     pub uniform: wgpu::Buffer,
     pub group: wgpu::BindGroup,
@@ -229,7 +230,7 @@ impl ShadowMap {
                 settings.depth_bytes(layers),
             )
             .map_err(|refusal| refused(&refusal))?;
-        let depth = shadow_depth_map(device, settings, layers)?;
+        let depth = shadow_depth_map(device, &reserved, settings, layers)?;
         let sampler = settings.configuration().comparison_sampler(device);
         let slots: Vec<_> = (0..3)
             .map(|_| {
@@ -260,12 +261,12 @@ impl ShadowMap {
                 (uniform, group)
             })
             .collect();
-        let census = reserved
-            .count(worldrunner_render_gpu::census::texture_bytes(
-                depth.texture(),
-            ))
-            .map_err(|refusal| refused(&refusal))?;
-        let census_owner = FrameOwner::new(census, context.submission());
+        // The map counts itself through the census now, so release what the reservation held
+        // for it instead of counting the bytes again. The lease keeps the map, and its census
+        // entry, until frames that retained it finish, as the entry did before.
+        // A clone of the map's census entry shares its one count, so frames that retained the
+        // owner keep the bytes counted after the map itself is replaced.
+        let census_owner = FrameOwner::new(depth.census_entry().clone(), context.submission());
         Ok(Self {
             depth,
             census_owner: Some(census_owner),
@@ -294,12 +295,14 @@ fn refused(refusal: &worldrunner_render_gpu::census::MemoryRefusal) -> DepthMapE
 
 fn shadow_depth_map(
     device: &wgpu::Device,
+    reserved: &worldrunner_render_gpu::census::Reservation,
     settings: DirectionalShadowSettings,
     layers: u32,
 ) -> Result<DepthMap, DepthMapError> {
     let maximum = u64::from(super::MAX_SHADOW_RESOLUTION);
-    DepthMap::new(
+    DepthMap::from_reservation(
         device,
+        reserved,
         DepthMapDescriptor {
             label: Some("directional shadow depth"),
             resolution: settings.resolution,

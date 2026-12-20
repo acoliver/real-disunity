@@ -177,7 +177,7 @@ impl GameResources {
     ) -> Result<(), GameResourceError> {
         let mut store = self.store.write();
         let declared = self.texture(&store, destination.texture)?;
-        let texture = (*declared.texture).clone();
+        let texture = declared.texture.resource();
         let label = declared.label.clone();
         let refuse = |reason: String| {
             Err(GameResourceError::Transfer {
@@ -234,7 +234,7 @@ impl GameResources {
         let (label, texture) = {
             let store = self.store.read();
             let declared = self.texture(&store, texture)?;
-            (declared.label.clone(), (*declared.texture).clone())
+            (declared.label.clone(), declared.texture.resource())
         };
         self.read_back(label, texture, level.into())
     }

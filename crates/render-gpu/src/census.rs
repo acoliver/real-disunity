@@ -116,6 +116,7 @@ impl MemoryCensus {
         CensusEntry {
             counters: Arc::clone(&self.counters),
             owners: Arc::clone(&self.owners),
+            holds: Arc::new(AtomicU64::new(1)),
             class,
             owner: owner.to_owned(),
             bytes,
@@ -364,13 +365,30 @@ impl fmt::Display for CensusSnapshot {
     }
 }
 
-/// Keeps `bytes` counted under `class` and `owner` while it lives.
+/// Keeps `bytes` counted under `class` and `owner` while it lives. Clones share one count: the
+/// bytes release when the last clone drops.
 pub struct CensusEntry {
     counters: Arc<Counters>,
     owners: Arc<std::sync::Mutex<Vec<(String, u64)>>>,
+    /// Live clones of this entry, including itself.
+    holds: Arc<AtomicU64>,
     class: ResourceClass,
     owner: String,
     bytes: u64,
+}
+
+impl Clone for CensusEntry {
+    fn clone(&self) -> Self {
+        self.holds.fetch_add(1, Ordering::AcqRel);
+        Self {
+            counters: Arc::clone(&self.counters),
+            owners: Arc::clone(&self.owners),
+            holds: Arc::clone(&self.holds),
+            class: self.class,
+            owner: self.owner.clone(),
+            bytes: self.bytes,
+        }
+    }
 }
 
 impl CensusEntry {
@@ -395,6 +413,10 @@ impl fmt::Debug for CensusEntry {
 
 impl Drop for CensusEntry {
     fn drop(&mut self) {
+        // A cloned entry is a shared handle to one count; only the last clone releases it.
+        if self.holds.fetch_sub(1, Ordering::AcqRel) != 1 {
+            return;
+        }
         self.counters[self.class.index()].fetch_sub(self.bytes, Ordering::Relaxed);
         if !self.owner.is_empty() && self.bytes != 0 {
             let mut owners = self.owners.lock().unwrap();
@@ -424,6 +446,23 @@ impl<T> Tracked<T> {
 
     pub fn entry(&self) -> &CensusEntry {
         &self.entry
+    }
+
+    /// A clone of the wrapped resource.
+    pub fn resource(&self) -> T
+    where
+        T: Clone,
+    {
+        self.resource.clone()
+    }
+}
+
+impl<T: Clone> Clone for Tracked<T> {
+    fn clone(&self) -> Self {
+        Self {
+            resource: self.resource.clone(),
+            entry: self.entry.clone(),
+        }
     }
 }
 

@@ -68,8 +68,9 @@ fn configuration_rejects_invalid_topology_bias_and_footprints() {
 fn generated_backends_agree_on_center_taps_grids_plane_correction_and_coverage() {
     let (device, queue) = device();
     for (abi, compare, layers) in super::receiver::variants() {
-        let map = DepthMap::new(&device, descriptor(layers, abi.dimension)).unwrap();
-        let output = DepthMap::new(&device, descriptor(1, ReceiverDimension::D2)).unwrap();
+        let map = DepthMap::new(&device, &census(), descriptor(layers, abi.dimension)).unwrap();
+        let output =
+            DepthMap::new(&device, &census(), descriptor(1, ReceiverDimension::D2)).unwrap();
         let config = DirectionalShadowConfig {
             receiver_compare: compare,
             ..configuration(abi.dimension, layers)
@@ -96,7 +97,7 @@ fn generated_backends_agree_on_center_taps_grids_plane_correction_and_coverage()
                 pass.draw(0..3, 0..1);
             }
             let copy = output
-                .copy_layer_to_readback(&device, &mut encoder, 0)
+                .copy_layer_to_readback(&device, &census(), &mut encoder, 0)
                 .unwrap();
             queue.submit([encoder.finish()]);
             let actual = depths(&device, &copy)[8 * 17 + 8];
@@ -199,8 +200,9 @@ fn clear_depth(encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, dep
 fn bilinear_edge_uses_only_adjacent_depth_texels_with_fractional_weights() {
     let (device, queue) = device();
     for (abi, compare, layers) in super::receiver::variants() {
-        let map = DepthMap::new(&device, descriptor(layers, abi.dimension)).unwrap();
-        let output = DepthMap::new(&device, descriptor(1, ReceiverDimension::D2)).unwrap();
+        let map = DepthMap::new(&device, &census(), descriptor(layers, abi.dimension)).unwrap();
+        let output =
+            DepthMap::new(&device, &census(), descriptor(1, ReceiverDimension::D2)).unwrap();
         let caster = triangle_pipeline(&device);
         let group = super::receiver::receiver_group(&device, &queue, &map, abi, compare);
         let (texture, call, slots) = if abi.dimension == ReceiverDimension::D2 {
@@ -235,7 +237,7 @@ fn bilinear_edge_uses_only_adjacent_depth_texels_with_fractional_weights() {
             pass.draw(0..3, 0..1);
         }
         let copy = output
-            .copy_layer_to_readback(&device, &mut encoder, 0)
+            .copy_layer_to_readback(&device, &census(), &mut encoder, 0)
             .unwrap();
         queue.submit([encoder.finish()]);
         let actual = depths(&device, &copy)[8 * 17 + 8];
@@ -248,7 +250,7 @@ fn bilinear_edge_uses_only_adjacent_depth_texels_with_fractional_weights() {
 #[test]
 fn caster_slope_bias_matches_raster_depth_derivative() {
     let (device, queue) = device();
-    let map = DepthMap::new(&device, descriptor(1, ReceiverDimension::D2)).unwrap();
+    let map = DepthMap::new(&device, &census(), descriptor(1, ReceiverDimension::D2)).unwrap();
     let mut samples = Vec::new();
     for slope in [0.0, 0.003] {
         let pipeline = sloped_caster(&device, slope);
@@ -259,7 +261,7 @@ fn caster_slope_bias_matches_raster_depth_derivative() {
             pass.draw(0..3, 0..1);
         }
         let copy = map
-            .copy_layer_to_readback(&device, &mut encoder, 0)
+            .copy_layer_to_readback(&device, &census(), &mut encoder, 0)
             .unwrap();
         queue.submit([encoder.finish()]);
         samples.push(depths(&device, &copy)[8 * 17 + 8]);

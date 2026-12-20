@@ -16,12 +16,34 @@ public partial class Animator
     public void SetQuaternion(int id, Quaternion value) => Ignored($"SetQuaternion({id})");
     public void SetLayerWeight(int layerIndex, float weight) => Ignored("SetLayerWeight");
 
-    public void Play(string stateName) => Ignored($"Play({stateName})");
-    public void Play(string stateName, int layer) => Ignored($"Play({stateName})");
-    public void Play(string stateName, int layer, float normalizedTime) => Ignored($"Play({stateName})");
-    public void Play(int stateNameHash) => Ignored($"Play({stateNameHash})");
-    public void Play(int stateNameHash, int layer) => Ignored($"Play({stateNameHash})");
-    public void Play(int stateNameHash, int layer, float normalizedTime) => Ignored($"Play({stateNameHash})");
+    public void Play(string stateName) => PlayByHash(StringToHash(stateName), 0, 0f);
+    public void Play(string stateName, int layer) => PlayByHash(StringToHash(stateName), layer, 0f);
+    public void Play(string stateName, int layer, float normalizedTime) => PlayByHash(StringToHash(stateName), layer, normalizedTime);
+    public void Play(int stateNameHash) => PlayByHash(stateNameHash, 0, 0f);
+    public void Play(int stateNameHash, int layer) => PlayByHash(stateNameHash, layer, 0f);
+    public void Play(int stateNameHash, int layer, float normalizedTime) => PlayByHash(stateNameHash, layer, normalizedTime);
+
+    private void PlayByHash(int stateHash, int layer, float normalizedTime)
+    {
+        if (layer != 0)
+        {
+            Ignored($"Play({stateHash})");
+            return;
+        }
+        if (Handle == 0 || !Disunity.Hosting.DisunityHost.IsLoaded)
+        {
+            Ignored($"Play({stateHash})");
+            return;
+        }
+        try
+        {
+            AnimatorWorld.Play(this, stateHash, normalizedTime);
+        }
+        catch (Disunity.Hosting.DisunityException)
+        {
+            if (logWarnings) Debug.LogWarning($"Animator.Play({stateHash}) was ignored: the animator's controller has no state with this hash", this);
+        }
+    }
     public void PlayInFixedTime(string stateName) => Ignored($"PlayInFixedTime({stateName})");
     public void PlayInFixedTime(string stateName, int layer) => Ignored($"PlayInFixedTime({stateName})");
     public void PlayInFixedTime(string stateName, int layer, float fixedTime) => Ignored($"PlayInFixedTime({stateName})");

@@ -51,12 +51,12 @@ pub struct Curve {
 }
 
 /// The transform channel a curve set animates: x, y, z for translation and scale, and x, y, z, w
-/// for rotation, whose sampled quaternion is normalized.
+/// for rotation, whose sampled quaternion is normalized. Missing components retain their current value.
 #[derive(Clone, Debug, PartialEq)]
 pub enum CurveTarget {
-    Translation([Curve; 3]),
-    Rotation([Curve; 4]),
-    Scale([Curve; 3]),
+    Translation([Option<Curve>; 3]),
+    Rotation([Option<Curve>; 4]),
+    Scale([Option<Curve>; 3]),
 }
 
 /// The curves of one transform channel of the object at `path` below the animator's object:
@@ -246,9 +246,11 @@ fn validate_clip(clip: &AnimationClip) -> Result<(), WorldError> {
     for curve in &clip.curves {
         match &curve.target {
             CurveTarget::Translation(curves) | CurveTarget::Scale(curves) => {
-                curves.iter().try_for_each(validate_curve)?;
+                curves.iter().flatten().try_for_each(validate_curve)?;
             }
-            CurveTarget::Rotation(curves) => curves.iter().try_for_each(validate_curve)?,
+            CurveTarget::Rotation(curves) => {
+                curves.iter().flatten().try_for_each(validate_curve)?
+            }
         }
     }
     Ok(())

@@ -16,7 +16,19 @@ public partial class Animator : Behaviour
     public Animator() { }
 
     public Avatar? avatar { get; set; }
-    public float speed { get; set; } = 1f;
+    private float _speed = 1f;
+
+    /// <summary>An attached animator's speed lives in the world; one made with <c>new</c> holds it.</summary>
+    public float speed
+    {
+        get => Handle != 0 && Disunity.Hosting.DisunityHost.IsLoaded ? AnimatorWorld.ReadSpeed(this) : _speed;
+        set
+        {
+            _speed = value;
+            if (Handle != 0 && Disunity.Hosting.DisunityHost.IsLoaded)
+                AnimatorWorld.SetSpeed(this, value);
+        }
+    }
     public AnimatorCullingMode cullingMode { get; set; }
     public AnimatorUpdateMode updateMode { get; set; }
     public bool applyRootMotion { get; set; }
@@ -84,14 +96,40 @@ public partial class Animator : Behaviour
     public Transform? GetBoneTransform(HumanBodyBones humanBoneId) => null;
     public bool IsParameterControlledByCurve(string name) => false;
     public bool IsParameterControlledByCurve(int id) => false;
-    public AnimatorStateInfo GetCurrentAnimatorStateInfo(int layerIndex) => default;
+    public AnimatorStateInfo GetCurrentAnimatorStateInfo(int layerIndex)
+    {
+        if (layerIndex != 0) return default;
+        if (Handle == 0 || !Disunity.Hosting.DisunityHost.IsLoaded) return default;
+        var state = AnimatorWorld.ReadState(this);
+        if (state.present == 0) return default;
+        return new AnimatorStateInfo(state.short_name_hash, 0, state.full_path_hash,
+            (float)state.normalized_time, state.length, state.speed, speed, 0, state.looping != 0);
+    }
     public AnimatorStateInfo GetNextAnimatorStateInfo(int layerIndex) => default;
     public AnimatorTransitionInfo GetAnimatorTransitionInfo(int layerIndex) => default;
-    public int GetCurrentAnimatorClipInfoCount(int layerIndex) => 0;
+    public int GetCurrentAnimatorClipInfoCount(int layerIndex)
+    {
+        if (layerIndex != 0) return 0;
+        if (Handle == 0 || !Disunity.Hosting.DisunityHost.IsLoaded) return 0;
+        return AnimatorWorld.ReadState(this).present != 0 && AnimatorWorld.ReadState(this).clip != 0 ? 1 : 0;
+    }
     public int GetNextAnimatorClipInfoCount(int layerIndex) => 0;
-    public AnimatorClipInfo[] GetCurrentAnimatorClipInfo(int layerIndex) => [];
+    public AnimatorClipInfo[] GetCurrentAnimatorClipInfo(int layerIndex)
+    {
+        if (layerIndex != 0) return [];
+        if (Handle == 0 || !Disunity.Hosting.DisunityHost.IsLoaded) return [];
+        var state = AnimatorWorld.ReadState(this);
+        if (state.present == 0 || state.clip == 0 || _controller is null) return [];
+        var clip = _controller.animationClips.FirstOrDefault(c => AnimatorWorld.ClipHandleOf(c) == state.clip);
+        return clip is null ? [] : [new AnimatorClipInfo(clip, 1f)];
+    }
     public AnimatorClipInfo[] GetNextAnimatorClipInfo(int layerIndex) => [];
-    public void GetCurrentAnimatorClipInfo(int layerIndex, List<AnimatorClipInfo> clips) => Empty(clips);
+    public void GetCurrentAnimatorClipInfo(int layerIndex, List<AnimatorClipInfo> clips)
+    {
+        ArgumentNullException.ThrowIfNull(clips);
+        clips.Clear();
+        clips.AddRange(GetCurrentAnimatorClipInfo(layerIndex));
+    }
     public void GetNextAnimatorClipInfo(int layerIndex, List<AnimatorClipInfo> clips) => Empty(clips);
     public T? GetBehaviour<T>() where T : StateMachineBehaviour => null;
     public T[] GetBehaviours<T>() where T : StateMachineBehaviour => [];

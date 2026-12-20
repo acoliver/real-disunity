@@ -149,7 +149,7 @@ fn target(value: DisunityTransformCurve) -> Result<CurveTarget, AbiError> {
     for &component in curves {
         parts.push((component.channel, curve(component)?));
     }
-    let fill = |wanted: &[u32]| -> Result<Vec<Curve>, AbiError> {
+    let fill = |wanted: &[u32]| -> Vec<Option<Curve>> {
         wanted
             .iter()
             .map(|&channel| {
@@ -157,19 +157,18 @@ fn target(value: DisunityTransformCurve) -> Result<CurveTarget, AbiError> {
                     .iter()
                     .find(|&&(candidate, _)| candidate == channel)
                     .map(|&(_, ref curve)| curve.clone())
-                    .ok_or_else(|| "a transform curve is missing a component channel".into())
             })
             .collect()
     };
     match value.target {
         0 => Ok(CurveTarget::Translation(
-            fill(&[0, 1, 2])?.try_into().expect("three channels"),
+            fill(&[0, 1, 2]).try_into().expect("three channels"),
         )),
         1 => Ok(CurveTarget::Rotation(
-            fill(&[0, 1, 2, 3])?.try_into().expect("four channels"),
+            fill(&[0, 1, 2, 3]).try_into().expect("four channels"),
         )),
         2 => Ok(CurveTarget::Scale(
-            fill(&[0, 1, 2])?.try_into().expect("three channels"),
+            fill(&[0, 1, 2]).try_into().expect("three channels"),
         )),
         _ => Err("a transform curve's target is not translation, rotation or scale".into()),
     }

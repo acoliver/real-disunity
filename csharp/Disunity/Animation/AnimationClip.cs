@@ -81,6 +81,8 @@ public sealed class AnimationClip : Motion
 
     internal AnimationCurve? FindCurve(string path, Type type, string property) => _curves.Find(path, type, property);
 
+    internal List<(string Path, Type Type, string Property, AnimationCurve Curve)> SnapshotCurves() => _curves.Snapshot();
+
     public void EnsureQuaternionContinuity() => _curves.EnsureQuaternionContinuity();
 
     internal static void Remember(AnimationClip clip) =>

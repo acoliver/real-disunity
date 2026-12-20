@@ -19,6 +19,20 @@ public partial class Animator
             if (ReferenceEquals(_controller, value)) return;
             _controller = value;
             ResetParameters(value?.Parameters ?? ParameterTable.Empty);
+            if (Handle != 0 && Disunity.Hosting.DisunityHost.IsLoaded)
+            {
+                try
+                {
+                    var registered = value is null ? 0UL : AnimatorWorld.RegisterController(value);
+                    AnimatorWorld.SetController(this, registered);
+                }
+                catch (Disunity.Hosting.DisunityException)
+                {
+                    // A controller the world cannot register (for example an imported
+                    // controller with no clips yet) keeps its managed state and warns.
+                    if (logWarnings) Debug.LogWarning("Animator.runtimeAnimatorController was ignored: the world could not register the controller", this);
+                }
+            }
         }
     }
 

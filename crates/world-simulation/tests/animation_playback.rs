@@ -51,23 +51,23 @@ fn line(points: &[(f32, f32)]) -> Curve {
     Curve { keys }
 }
 
-fn constant(value: f32) -> Curve {
-    line(&[(0.0, value), (1.0, value)])
+fn constant(value: f32) -> Option<Curve> {
+    Some(line(&[(0.0, value), (1.0, value)]))
 }
 
 /// The hip slides from x 0 to x 2 over the second, at height 1; the knee turns from rest to a
 /// quarter turn about z. Both rotation keys are unit quaternions.
 fn swing_clip() -> AnimationClip {
     let hip = CurveTarget::Translation([
-        line(&[(0.0, 0.0), (1.0, 2.0)]),
+        Some(line(&[(0.0, 0.0), (1.0, 2.0)])),
         constant(1.0),
         constant(0.0),
     ]);
     let knee = CurveTarget::Rotation([
         constant(0.0),
         constant(0.0),
-        line(&[(0.0, 0.0), (1.0, FRAC_1_SQRT_2)]),
-        line(&[(0.0, 1.0), (1.0, FRAC_1_SQRT_2)]),
+        Some(line(&[(0.0, 0.0), (1.0, FRAC_1_SQRT_2)])),
+        Some(line(&[(0.0, 1.0), (1.0, FRAC_1_SQRT_2)])),
     ]);
     AnimationClip {
         name: "Swing".into(),
@@ -252,6 +252,39 @@ fn the_state_clip_drives_the_bones_at_the_start_midpoint_and_loop_boundary() {
     frame(&mut world);
     assert_pose(&world, rig, 0.25);
     assert!(world.animator_diagnostics(rig.animator).unwrap().is_empty());
+}
+
+#[test]
+fn sparse_translation_channels_preserve_the_current_unanimated_axes() {
+    let mut world = world();
+    let rig = rig(&mut world);
+    let before = world.local_transform(rig.hip).unwrap().translation;
+    let mut clip = swing_clip();
+    clip.curves[0].target =
+        CurveTarget::Translation([Some(line(&[(0.0, 0.0), (1.0, 2.0)])), None, None]);
+    let clip = world.add_animation_clip(clip).unwrap();
+    let controller = world
+        .add_animator_controller(AnimatorController {
+            name: "Sparse".into(),
+            states: vec![ControllerState {
+                short_name_hash: SWING,
+                full_path_hash: SWING_PATH,
+                clip: Some(clip),
+                speed: 1.0,
+            }],
+            default_state: 0,
+        })
+        .unwrap();
+    world
+        .set_animator_controller(rig.animator, Some(controller))
+        .unwrap();
+    frame(&mut world);
+    frame(&mut world);
+    frame(&mut world);
+    let after = world.local_transform(rig.hip).unwrap().translation;
+    assert_eq!(after.x, 1.0);
+    assert_eq!(after.y, before.y);
+    assert_eq!(after.z, before.z);
 }
 
 #[test]
@@ -472,8 +505,8 @@ fn a_clip_whose_keys_are_out_of_order_or_not_finite_is_refused() {
     let mut world = world();
     let mut unordered = swing_clip();
     unordered.curves[0].target = CurveTarget::Translation([
-        line(&[(0.0, 0.0), (1.0, 2.0)]),
-        Curve {
+        Some(line(&[(0.0, 0.0), (1.0, 2.0)])),
+        Some(Curve {
             keys: vec![
                 Key {
                     time: 0.5,
@@ -494,14 +527,17 @@ fn a_clip_whose_keys_are_out_of_order_or_not_finite_is_refused() {
                     weighted_mode: WeightedMode::None,
                 },
             ],
-        },
+        }),
         constant(0.0),
     ]);
     let mut unbounded = swing_clip();
     unbounded.length = f32::INFINITY;
     let mut empty = swing_clip();
-    empty.curves[1].target =
-        CurveTarget::Scale([Curve { keys: Vec::new() }, constant(1.0), constant(1.0)]);
+    empty.curves[1].target = CurveTarget::Scale([
+        Some(Curve { keys: Vec::new() }),
+        constant(1.0),
+        constant(1.0),
+    ]);
     for clip in [unordered, unbounded, empty] {
         assert!(
             matches!(
@@ -567,7 +603,7 @@ fn weighted_key_tangents_use_the_bezier_curve_shape() {
     let mut world = world();
     let mut clip = swing_clip();
     clip.curves[0].target = CurveTarget::Translation([
-        Curve {
+        Some(Curve {
             keys: vec![
                 Key {
                     time: 0.0,
@@ -588,7 +624,7 @@ fn weighted_key_tangents_use_the_bezier_curve_shape() {
                     weighted_mode: WeightedMode::In,
                 },
             ],
-        },
+        }),
         constant(1.0),
         constant(0.0),
     ]);

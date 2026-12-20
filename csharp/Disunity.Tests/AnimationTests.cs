@@ -114,18 +114,34 @@ internal static class AnimationTests
             var root = DisunityHost.CreateGameObject();
             var child = DisunityHost.CreateGameObject();
             child.transform.SetParent(root.transform, false);
+            child.transform.localPosition = new Vector3(0f, 3f, -2f);
             child.name = "Child";
             var clip = new AnimationClip { name = "Walk", legacy = true };
             clip.SetCurve("Child", typeof(Transform), "localPosition.x", AnimationCurve.Linear(0f, 0f, 1f, 1f));
             var animator = root.AddComponent<Animator>();
             animator.runtimeAnimatorController = new TwoClips(clip, new AnimationClip { name = "Idle" });
+            Expect.Equal(1UL, AnimatorWorld.ClipHandleOf(clip), "the first registered clip handle is nonzero");
             animator.Play("Walk");
             DisunityHost.Step(0f);
-            DisunityHost.Step(0.5f);
+            DisunityHost.Step(1f / 3f);
+            DisunityHost.Step(1f / 6f);
             Expect.That(MathF.Abs(child.transform.localPosition.x - 0.5f) < 0.0001f,
                 $"script-built clip samples the child at half time: {child.transform.localPosition.x}");
+            Expect.That(MathF.Abs(child.transform.localPosition.y - 3f) < 0.0001f
+                && MathF.Abs(child.transform.localPosition.z + 2f) < 0.0001f,
+                "an x-only curve preserves unauthored position components");
             Expect.That(MathF.Abs(animator.GetCurrentAnimatorStateInfo(0).normalizedTime - 0.5f) < 0.0001f,
                 "state info reports the world's normalized playback time");
+            var clipInfo = animator.GetCurrentAnimatorClipInfo(0);
+            Expect.That(clipInfo.Length == 1 && clipInfo[0].clip == clip && animator.GetCurrentAnimatorClipInfoCount(0) == 1,
+                "the world's first clip handle round trips to its managed clip");
+            animator.enabled = false;
+            DisunityHost.Step(0.25f);
+            Expect.That(MathF.Abs(child.transform.localPosition.x - 0.5f) < 0.0001f, "pause holds the sampled position");
+            animator.enabled = true;
+            animator.speed = 2f;
+            DisunityHost.Step(0.25f);
+            Expect.That(MathF.Abs(child.transform.localPosition.x - 1f) < 0.0001f, "speed 2 doubles playback rate after resume");
         }
         finally { DisunityHost.UnloadWorld(); }
     }

@@ -253,7 +253,7 @@ fn invalid_handles_and_unknown_states_are_rejected() {
 }
 
 #[test]
-fn a_clip_with_a_missing_channel_or_bad_wrap_is_rejected() {
+fn sparse_transform_channels_register_with_nonzero_handles_and_bad_wraps_are_rejected() {
     let fixture = Fixture::new();
     let name = fixture.text(b"Broken");
     let path = fixture.text(b"Child");
@@ -271,7 +271,7 @@ fn a_clip_with_a_missing_channel_or_bad_wrap_is_rejected() {
         curves: components.as_ptr() as u64,
     };
     let mut handle = 0;
-    assert_ne!(
+    assert_eq!(
         unsafe {
             disunity_animation_clip_register(
                 fixture.world,
@@ -286,8 +286,9 @@ fn a_clip_with_a_missing_channel_or_bad_wrap_is_rejected() {
         }
         .code,
         0,
-        "a translation curve missing y and z"
+        "a translation curve can author only x"
     );
+    assert_eq!(handle, 1, "the first registered clip has a nonzero handle");
     assert_ne!(
         unsafe {
             disunity_animation_clip_register(

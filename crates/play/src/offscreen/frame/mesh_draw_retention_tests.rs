@@ -9,9 +9,11 @@ use worldrunner_render_program::unity::offscreen::frame::Record;
 use worldrunner_world_simulation::World;
 use worldrunner_world_simulation::graphics::{
     DrawBatch, GraphicsSnapshot, MaterialId as WorldMaterialId, OffscreenWork, PropertyValue,
-    RenderTextureId, ShaderProperties, TargetRef,
+    RenderTextureId, ShaderProperties, TargetRef, WorldLight,
 };
+use worldrunner_world_simulation::presentation::{LightKind, LightSettings};
 
+use super::super::ids;
 use super::super::tests::support::{available, material, render_texture, shader, snapshot, world};
 use super::{Adapted, FrameStorage, Settings, adapt_retained};
 
@@ -363,4 +365,47 @@ fn draw_inserted_before_others_shifts_ordinals_and_matches_cold() {
     let cold = adapt(&changed, &mut FrameStorage::uncached());
     assert_eq!(adapted.frame, cold.frame);
     assert_eq!(draw_lists(&adapted).len(), 3);
+}
+
+/// The revision the frame gives mesh draw `number`'s renderer.
+fn mesh_draw_revision(adapted: &Adapted, number: u64) -> u64 {
+    adapted.frame.renderers[&ids::mesh_draw_renderer(number)].revision
+}
+
+/// A mesh draw's per-draw values carry the frame's light answer, which no input of the draw
+/// itself names. When the main light appears, the draw keeps its matrix, block and list inputs,
+/// but its per-draw layer changes, so its renderer must take a new revision: the build skips
+/// comparing the per-draw values of a renderer whose revision it has seen.
+#[test]
+fn a_changed_light_answer_gives_the_mesh_draw_renderer_a_new_revision() {
+    let (unlit, _) = basic_snapshot();
+    let mut lit = unlit.clone();
+    lit.lights.make_mut().push(WorldLight {
+        settings: LightSettings {
+            kind: LightKind::Directional,
+            culling_mask: u32::MAX,
+            rendering_layer_mask: u32::MAX,
+            ..LightSettings::default()
+        },
+        world_matrix: Mat4::IDENTITY.to_cols_array(),
+    });
+    let mut storage = FrameStorage::default();
+    let before = step(&mut storage, &unlit);
+    let again = step(&mut storage, &unlit);
+    assert_eq!(
+        mesh_draw_revision(&before, 0),
+        mesh_draw_revision(&again, 0),
+        "an unchanged mesh draw keeps its revision"
+    );
+    let after = step(&mut storage, &lit);
+    let renderer = ids::mesh_draw_renderer(0);
+    assert_ne!(
+        before.frame.renderers[&renderer].per_draw, after.frame.renderers[&renderer].per_draw,
+        "the light answer reaches the per-draw values"
+    );
+    assert_ne!(
+        mesh_draw_revision(&before, 0),
+        mesh_draw_revision(&after, 0),
+        "a mesh draw whose per-draw values changed must not keep its revision"
+    );
 }

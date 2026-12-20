@@ -105,6 +105,9 @@ struct MeshDrawListInputs {
     passes: Passes,
     matrix: [u32; 16],
     block: Arc<PropertyLayer>,
+    /// The per-draw layer, which also carries the frame's light answer. The memory that makes it
+    /// keeps one `Arc` while its matrix and light answer hold, so a new `Arc` means new values.
+    per_draw: Arc<PropertyLayer>,
     batch: Option<DrawBatch>,
     instances: Instances,
     layer: u32,
@@ -130,6 +133,8 @@ impl MeshDrawListInputs {
             && Arc::ptr_eq(&self.passes, &now.passes)
             && self.matrix == now.matrix
             && (Arc::ptr_eq(&self.block, &now.block) || self.block.same_bits(&now.block))
+            && (Arc::ptr_eq(&self.per_draw, &now.per_draw)
+                || self.per_draw.same_bits(&now.per_draw))
             && self.batch == now.batch
             && self.instances == now.instances
             && self.layer == now.layer
@@ -323,6 +328,7 @@ impl Mapper<'_> {
             passes: Arc::clone(&plan.passes),
             matrix,
             block: Arc::clone(&prepared.block),
+            per_draw: Arc::clone(&prepared.per_draw),
             batch,
             instances: prepared.instances.clone(),
             layer,

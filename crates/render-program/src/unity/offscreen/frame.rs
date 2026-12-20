@@ -134,7 +134,7 @@ impl RenderTextureSpec {
 }
 
 /// A material: a shader, keywords and properties.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct Material {
     /// Nonzero content identity supplied by the host; zero compares the material by value.
     pub revision: u64,
@@ -151,9 +151,23 @@ pub struct Material {
     pub render_queue: i32,
 }
 
+impl std::fmt::Debug for Material {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Material")
+            .field("shader", &self.shader)
+            .field("keywords", &self.keywords)
+            .field("properties", &self.properties)
+            .field("fallback", &self.fallback)
+            .field("below_globals", &self.below_globals)
+            .field("render_queue", &self.render_queue)
+            .finish_non_exhaustive()
+    }
+}
+
 impl PartialEq for Material {
     fn eq(&self, other: &Self) -> bool {
-        self.shader == other.shader
+        self.revision == other.revision
+            && self.shader == other.shader
             && self.keywords == other.keywords
             && self.properties == other.properties
             && self.fallback == other.fallback
@@ -184,7 +198,8 @@ pub struct Renderer {
 
 impl PartialEq for Renderer {
     fn eq(&self, other: &Self) -> bool {
-        self.mesh == other.mesh
+        self.revision == other.revision
+            && self.mesh == other.mesh
             && self.materials == other.materials
             && self.layer == other.layer
             && self.block == other.block

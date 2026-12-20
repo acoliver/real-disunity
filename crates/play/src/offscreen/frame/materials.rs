@@ -107,6 +107,7 @@ impl Source<'_> {
             .collect::<Vec<_>>()
             .hash(&mut hasher);
         self.buffers().collect::<Vec<_>>().hash(&mut hasher);
+        self.own_queue().hash(&mut hasher);
         hasher.finish().max(1)
     }
 

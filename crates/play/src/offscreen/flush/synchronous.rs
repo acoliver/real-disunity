@@ -5,8 +5,8 @@ use std::time::Instant;
 
 use crate::offscreen::render_textures::RenderTextures;
 use worldrunner_render_program::runtime::RuntimeStats;
-use worldrunner_render_program::unity::offscreen::BuildKind;
 use worldrunner_render_program::unity::offscreen::frame::{OffscreenFrame, Record};
+use worldrunner_render_program::unity::offscreen::{BuildKind, BuildOffer};
 use worldrunner_world_simulation::graphics::{GraphicsSnapshot, OffscreenWork};
 
 use super::{
@@ -229,6 +229,7 @@ impl OffscreenHost {
         let placements = std::mem::take(&mut adapted.placements);
         let records = std::mem::take(&mut adapted.frame.records);
         let result = self.run_parts(snapshot, render_textures, adapted, &placements, &records);
+        self.state.finish_sync_frame(records.len());
         adapted.placements = placements;
         adapted.frame.records = records;
         result
@@ -365,8 +366,12 @@ impl OffscreenHost {
                 &mut self.runtime,
                 &self.arena,
                 part,
-                BuildKind::Sync,
-                record_offset,
+                BuildOffer {
+                    kind: BuildKind::Sync,
+                    record_offset,
+                    retain_selections: true,
+                    ..BuildOffer::default()
+                },
                 Some(Reclaiming {
                     adapter: &mut self.adapter,
                     settling: Settling::Wait,

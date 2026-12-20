@@ -37,6 +37,8 @@ pub struct BuildOffer<'a> {
     pub kind: BuildKind,
     /// Whole-frame index represented by the first record of this build.
     pub record_offset: usize,
+    /// Retain selections across this segment; the caller must finish the global frame afterward.
+    pub retain_selections: bool,
     /// Receives the tally of the final counted build. Refusals leave it untouched.
     pub replay: Option<&'a Cell<ReplayMetrics>>,
 }

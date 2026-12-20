@@ -15,8 +15,7 @@ use worldrunner_render_program::unity::offscreen::frame::{
     ChannelFormat, Mesh, MeshChannel, MeshIndices, OffscreenFrame, SubMesh,
 };
 use worldrunner_render_program::unity::offscreen::{
-    BuildKind, BuildMetrics, BuildOffer, OffscreenError, OffscreenOperations, OffscreenState,
-    Refusal,
+    BuildMetrics, BuildOffer, OffscreenError, OffscreenOperations, OffscreenState, Refusal,
 };
 use worldrunner_world_simulation::graphics::{
     ComputeBufferId, ShaderId as WorldShaderId, WorldShader,
@@ -515,7 +514,7 @@ pub fn build(
     arena: &ProgramArena,
     adapted: &mut Adapted,
 ) -> Result<OffscreenOperations, OffscreenError> {
-    build_for(state, runtime, arena, adapted, BuildKind::Ordinary, 0, None)
+    build_for(state, runtime, arena, adapted, BuildOffer::default(), None)
 }
 
 /// What a build may use to give storage back when the budget refuses the frame: the adapter that
@@ -531,8 +530,7 @@ pub(super) fn build_for(
     runtime: &mut ProgramRuntime,
     arena: &ProgramArena,
     adapted: &mut Adapted,
-    kind: BuildKind,
-    record_offset: usize,
+    offer: BuildOffer<'_>,
     reclaiming: Option<Reclaiming<'_>>,
 ) -> Result<OffscreenOperations, OffscreenError> {
     let _span = crate::update_timing::Profile::span("build");
@@ -543,10 +541,10 @@ pub(super) fn build_for(
     });
     let before = metrics.as_ref().map(|_| runtime.stats());
     let offer = BuildOffer {
-        kind,
-        record_offset,
         replay: metrics.as_ref().map(|metrics| &metrics.replay),
+        ..offer
     };
+    let kind = offer.kind;
     let mut built = state.build_offer(runtime, arena, &adapted.frame, offer, metrics.as_ref());
     let mut cause = None;
     if let (Err(first), Some(room)) = (&built, reclaiming)

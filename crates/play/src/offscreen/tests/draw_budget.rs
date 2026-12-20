@@ -178,3 +178,81 @@ fn sync_segments_select_fresh_for_different_global_records() {
     assert_eq!(floats(&world, first_buffer), expected());
     assert_eq!(floats(&world, second_buffer), expected());
 }
+
+#[test]
+fn unchanged_sync_segments_reuse_every_selection_after_variant_warmup() {
+    let directory = tempfile::tempdir().unwrap();
+    write_compute(directory.path(), "heights", vec![(1, copy_object())]);
+    let mut host = host(directory.path());
+    host.set_draw_budget(1);
+    let mut world = world();
+    let first = target(&mut world, HEIGHT);
+    let second = target(&mut world, HEIGHT);
+    camera_render(&mut world, first);
+    camera_render(&mut world, second);
+    let request = world
+        .request_texture_pixels(second, 0, 0, SIDE, SIDE)
+        .unwrap();
+    world
+        .record_offscreen(
+            worldrunner_world_simulation::graphics::OffscreenWork::SetGlobal(
+                worldrunner_world_simulation::graphics::PropertyValue::Float("_Tail".into(), 1.0),
+            ),
+        )
+        .unwrap();
+    let snapshot = snapshot(&mut world);
+
+    let warmed = host.flush(&snapshot, &Quad).unwrap();
+    assert!(
+        warmed.report.failures.is_empty(),
+        "{:?}",
+        warmed.report.failures
+    );
+    let before = host.test_runtime_stats();
+    let outcome = host.flush(&snapshot, &Quad).unwrap();
+    let after = host.test_runtime_stats();
+
+    assert!(
+        outcome.report.failures.is_empty(),
+        "{:?}",
+        outcome.report.failures
+    );
+    assert!(outcome.report.phases.builds > 1);
+    assert_eq!(
+        after.plans_selected - before.plans_selected,
+        0,
+        "{before:?} -> {after:?}"
+    );
+    assert!(
+        after.plans_reused - before.plans_reused >= 2,
+        "{before:?} -> {after:?}"
+    );
+    outcome.apply(&mut world).unwrap();
+    let pixels: Vec<_> = (0..SIDE * SIDE)
+        .flat_map(|index| {
+            [
+                if index % SIDE < SIDE / 2 { 0.5 } else { 0.25 },
+                0.0,
+                0.0,
+                1.0,
+            ]
+        })
+        .collect();
+    assert_eq!(world.take_texture_pixels(request), Some(pixels));
+
+    let mut shorter = super::support::world();
+    let only = target(&mut shorter, HEIGHT);
+    camera_render(&mut shorter, only);
+    let shortened = super::support::snapshot(&mut shorter);
+    let shortened_outcome = host.flush(&shortened, &Quad).unwrap();
+    assert!(shortened_outcome.report.failures.is_empty());
+
+    let before_reexpanded = host.test_runtime_stats();
+    let reexpanded = host.flush(&snapshot, &Quad).unwrap();
+    let after_reexpanded = host.test_runtime_stats();
+    assert!(reexpanded.report.failures.is_empty());
+    assert!(
+        after_reexpanded.plans_selected > before_reexpanded.plans_selected,
+        "the shortened drain must truncate selections for the later segment: {before_reexpanded:?} -> {after_reexpanded:?}"
+    );
+}

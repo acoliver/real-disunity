@@ -44,6 +44,7 @@ struct Attempt<'a> {
     mode: ListMode,
     metrics: Option<&'a BuildMetrics>,
     offer: BuildOffer<'a>,
+    finish_frame: bool,
 }
 
 impl Attempt<'_> {
@@ -52,6 +53,7 @@ impl Attempt<'_> {
             mode,
             metrics,
             offer: BuildOffer::default(),
+            finish_frame: true,
         }
     }
 }
@@ -137,10 +139,16 @@ impl OffscreenState {
             mode: ListMode::Replay,
             metrics,
             offer,
+            finish_frame: !offer.retain_selections,
         };
         let (operations, written) = self.assemble(runtime, arena, frame, None, attempt)?;
         self.textures.mark_written(written);
         Ok(operations)
+    }
+
+    /// Discards retained synchronous selections beyond the global end of a completed drain.
+    pub fn finish_sync_frame(&mut self, records: usize) {
+        self.planning.finish_frame(records);
     }
 
     /// Builds a frame and freezes the native color screen's terminal writer path before appending
@@ -364,7 +372,7 @@ impl OffscreenState {
             runtime,
             frame,
             defaults,
-            attempt.offer.record_offset,
+            (attempt.offer.record_offset, attempt.finish_frame),
             selected,
             &mut storage,
         )?;

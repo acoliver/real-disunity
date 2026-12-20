@@ -152,15 +152,12 @@ fn repeat_allocations(count: u16) -> u64 {
 
 #[test]
 fn repeated_draws_cost_no_more_than_their_records() {
-    // What a draw's record still costs (its list, its target and the report's counts). Before
-    // draws shared their layers and selectors a draw cost 19 allocations.
-    const RECORD: u64 = 8;
     repeat_allocations(64);
     let small = repeat_allocations(16);
     let large = repeat_allocations(64);
     eprintln!("mesh draw allocations: {small} at 16 draws, {large} at 64");
     assert!(
-        large <= small + RECORD * 48,
+        large <= small + 8,
         "allocations grew from {small} at 16 draws to {large} at 64"
     );
 }

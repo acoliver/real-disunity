@@ -113,6 +113,34 @@ struct MeshDrawListInputs {
     layer: u32,
 }
 
+struct MeshDrawListInputRef<'a> {
+    draw: MeshDraw,
+    tags: &'a [String],
+    passes: &'a Passes,
+    matrix: [u32; 16],
+    block: &'a Arc<PropertyLayer>,
+    per_draw: &'a Arc<PropertyLayer>,
+    batch: Option<&'a DrawBatch>,
+    instances: &'a Instances,
+    layer: u32,
+}
+
+impl MeshDrawListInputRef<'_> {
+    fn to_owned(&self, batch: Option<DrawBatch>, passes: Passes) -> MeshDrawListInputs {
+        MeshDrawListInputs {
+            draw: self.draw,
+            tags: self.tags.to_vec(),
+            passes,
+            matrix: self.matrix,
+            block: Arc::clone(self.block),
+            per_draw: Arc::clone(self.per_draw),
+            batch,
+            instances: self.instances.clone(),
+            layer: self.layer,
+        }
+    }
+}
+
 pub(super) struct RetainedMeshList {
     inputs: MeshDrawListInputs,
     pub(super) list: Arc<DrawList>,
@@ -122,7 +150,7 @@ pub(super) struct RetainedMeshList {
 impl MeshDrawListInputs {
     fn matches(
         &self,
-        now: &Self,
+        now: &MeshDrawListInputRef<'_>,
         list: &DrawList,
         target: &Attachments,
         raster: DrawRaster,
@@ -130,13 +158,12 @@ impl MeshDrawListInputs {
     ) -> bool {
         self.draw == now.draw
             && self.tags == now.tags
-            && Arc::ptr_eq(&self.passes, &now.passes)
+            && Arc::ptr_eq(&self.passes, now.passes)
             && self.matrix == now.matrix
-            && (Arc::ptr_eq(&self.block, &now.block) || self.block.same_bits(&now.block))
-            && (Arc::ptr_eq(&self.per_draw, &now.per_draw)
-                || self.per_draw.same_bits(&now.per_draw))
-            && self.batch == now.batch
-            && self.instances == now.instances
+            && (Arc::ptr_eq(&self.block, now.block) || self.block.same_bits(now.block))
+            && (Arc::ptr_eq(&self.per_draw, now.per_draw) || self.per_draw.same_bits(now.per_draw))
+            && self.batch.as_ref() == now.batch
+            && &self.instances == now.instances
             && self.layer == now.layer
             && list.target == *target
             && list.raster == raster
@@ -145,6 +172,33 @@ impl MeshDrawListInputs {
 }
 /// The indices of the passes a draw of pass index `pass` makes: that one, or each of the
 /// shader's `passes` in order for -1.
+fn mesh_draw_details<'a>(instanced: &Instanced<'a>) -> ([u32; 16], u32, Option<&'a DrawBatch>) {
+    match instanced {
+        Instanced::Count { matrix, .. } | Instanced::Indirect { matrix, .. } => {
+            (matrix.map(f32::to_bits), 0, None)
+        }
+        Instanced::Batch(batch) => ([0; 16], batch.layer, Some(batch)),
+    }
+}
+
+fn retained_mesh_draw(
+    lists: &[Option<RetainedMeshList>],
+    index: usize,
+    inputs: &MeshDrawListInputRef<'_>,
+    target: &Attachments,
+    raster: DrawRaster,
+    values: &Arc<PropertyLayer>,
+) -> Option<(Arc<DrawList>, u64)> {
+    lists
+        .get(index)
+        .and_then(Option::as_ref)
+        .filter(|held| {
+            held.inputs
+                .matches(inputs, &held.list, target, raster, values)
+        })
+        .map(|held| (Arc::clone(&held.list), held.revision))
+}
+
 fn indexed_range(pass: i32, passes: usize) -> Result<Range<usize>, Skip> {
     match usize::try_from(pass) {
         Ok(one) if one < passes => Ok(one..one + 1),
@@ -312,39 +366,27 @@ impl Mapper<'_> {
         };
         let renderer = ids::mesh_draw_renderer(number);
         self.script.mesh_draws += 1;
-        let layer = match instanced {
-            Instanced::Batch(batch) => batch.layer,
-            Instanced::Count { .. } | Instanced::Indirect { .. } => 0,
-        };
-        let (matrix, batch) = match instanced {
-            Instanced::Count { matrix, .. } | Instanced::Indirect { matrix, .. } => {
-                (matrix.map(f32::to_bits), None)
-            }
-            Instanced::Batch(batch) => ([0; 16], Some((*batch).clone())),
-        };
-        let inputs = MeshDrawListInputs {
+        let (matrix, layer, batch) = mesh_draw_details(instanced);
+        let input_ref = MeshDrawListInputRef {
             draw,
-            tags: tags.to_vec(),
-            passes: Arc::clone(&plan.passes),
+            tags,
+            passes: &plan.passes,
             matrix,
-            block: Arc::clone(&prepared.block),
-            per_draw: Arc::clone(&prepared.per_draw),
+            block: &prepared.block,
+            per_draw: &prepared.per_draw,
             batch,
-            instances: prepared.instances.clone(),
+            instances: &prepared.instances,
             layer,
         };
         let index = usize::try_from(number).unwrap_or(usize::MAX);
-        let retained = self
-            .storage
-            .mesh_draws
-            .lists
-            .get(index)
-            .and_then(Option::as_ref)
-            .filter(|held| {
-                held.inputs
-                    .matches(&inputs, &held.list, &target, raster, &values)
-            })
-            .map(|held| (Arc::clone(&held.list), held.revision));
+        let retained = retained_mesh_draw(
+            &self.storage.mesh_draws.lists,
+            index,
+            &input_ref,
+            &target,
+            raster,
+            &values,
+        );
         if let Some((list, revision)) = retained {
             self.place_mesh_draw(
                 renderer,
@@ -354,6 +396,13 @@ impl Mapper<'_> {
             );
             return Ok(vec![Record::Draws(list)]);
         }
+        let inputs = input_ref.to_owned(
+            match instanced {
+                Instanced::Batch(batch) => Some((*batch).clone()),
+                Instanced::Count { .. } | Instanced::Indirect { .. } => None,
+            },
+            Arc::clone(&plan.passes),
+        );
         let revision = self.storage.next_revision();
         self.place_mesh_draw(
             renderer,

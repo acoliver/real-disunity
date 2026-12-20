@@ -39,20 +39,22 @@ impl Mapper<'_> {
             return Ok(RecordSet::None);
         }
         let target = self.script.target.clone().ok_or(Skip::UnboundTarget)?;
-        Ok(RecordSet::One(Record::Procedural(Arc::new(ProceduralDraw {
-            raster,
-            target,
-            values,
-            per_draw: self.layerless_draw(matrix),
-            front_face: IMAGE_FRONT_FACE,
-            material: named,
-            passes: passes.map(PassSelector::Index).collect(),
-            topology: match topology {
-                DrawTopology::TriangleList => wgpu::PrimitiveTopology::TriangleList,
-                DrawTopology::LineList => wgpu::PrimitiveTopology::LineList,
+        Ok(RecordSet::One(Record::Procedural(Arc::new(
+            ProceduralDraw {
+                raster,
+                target,
+                values,
+                per_draw: self.layerless_draw(matrix),
+                front_face: IMAGE_FRONT_FACE,
+                material: named,
+                passes: passes.map(PassSelector::Index).collect(),
+                topology: match topology {
+                    DrawTopology::TriangleList => wgpu::PrimitiveTopology::TriangleList,
+                    DrawTopology::LineList => wgpu::PrimitiveTopology::LineList,
+                },
+                vertices,
+                instances,
             },
-            vertices,
-            instances,
-        }))))
+        ))))
     }
 }

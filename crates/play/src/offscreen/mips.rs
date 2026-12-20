@@ -21,14 +21,13 @@ use std::collections::BTreeSet;
 use worldrunner_render_program::ids::TextureId;
 use worldrunner_render_program::unity::offscreen::RENDER_FORMATS;
 use worldrunner_render_program::unity::offscreen::frame::{Attachments, Record, RenderDimension};
+use worldrunner_render_program::unity::offscreen::producer::ColorOutput;
 use worldrunner_world_simulation::graphics::{RenderTextureId, WorldRenderTexture};
 
-use worldrunner_render_program::unity::offscreen::producer::ColorOutput;
-
 use super::frame::{Mapper, Skip, is_scratch_render, render_dimension};
+use super::ids;
 use super::record_set::RecordSet;
 use super::records::select_authored_output;
-use super::ids;
 
 /// The name a texture the device cannot generate mips for is counted under.
 pub(super) const UNSUPPORTED: &str = "rendertexture:MipsUnsupported";
@@ -79,48 +78,58 @@ fn reads_of(record: &Record) -> Reads {
     }
 }
 
-/// The maximum number of attachments of a record, plus one for the depth.
-const MAX_WRITES: usize = 9;
-
-/// The textures whose level 0 `record` writes, in a fixed buffer: colors then depth.
-fn writes_of(record: &Record, writes: &mut [Option<TextureId>; MAX_WRITES]) -> usize {
-    writes.fill(None);
-    let mut count = 0;
-    let mut push = |texture: TextureId| {
-        if count < MAX_WRITES {
-            writes[count] = Some(texture);
-            count += 1;
-        }
-    };
+/// Whether `record` writes texture level 0 of `texture`.
+fn writes_texture(record: &Record, texture: TextureId) -> bool {
     match record {
-        Record::CameraRender { target, .. } | Record::Blit { target, .. } => push(*target),
+        Record::CameraRender { target, .. } | Record::Blit { target, .. } => *target == texture,
         Record::CopyTexture {
             target, target_mip, ..
         }
         | Record::CopyTextureRegion {
             target, target_mip, ..
-        } => {
-            if *target_mip == 0 {
-                push(*target);
-            }
-        }
-        Record::Clear { target, .. } => collect_writes(target, &mut push),
-        Record::Draws(list) => collect_writes(&list.target, &mut push),
-        Record::Procedural(draw) => collect_writes(&draw.target, &mut push),
-        Record::GenerateMips { .. } | Record::Globals(_) => {}
+        } => *target_mip == 0 && *target == texture,
+        Record::Clear { target, .. } => attachments_write(target, texture),
+        Record::Draws(list) => attachments_write(&list.target, texture),
+        Record::Procedural(draw) => attachments_write(&draw.target, texture),
+        Record::GenerateMips { .. } | Record::Globals(_) => false,
     }
-    count
 }
 
-/// Pushes the level-0 textures of `attachments`, colors then depth.
-fn collect_writes(attachments: &Attachments, push: &mut impl FnMut(TextureId)) {
+fn attachments_write(attachments: &Attachments, texture: TextureId) -> bool {
+    attachments
+        .colors
+        .iter()
+        .chain(&attachments.depth)
+        .any(|attachment| attachment.mip == 0 && attachment.texture == texture)
+}
+
+fn note_writes(record: &Record, mut note: impl FnMut(TextureId)) {
+    match record {
+        Record::CameraRender { target, .. } | Record::Blit { target, .. } => note(*target),
+        Record::CopyTexture {
+            target, target_mip, ..
+        }
+        | Record::CopyTextureRegion {
+            target, target_mip, ..
+        } if *target_mip == 0 => note(*target),
+        Record::Clear { target, .. } => note_attachments(target, &mut note),
+        Record::Draws(list) => note_attachments(&list.target, &mut note),
+        Record::Procedural(draw) => note_attachments(&draw.target, &mut note),
+        Record::CopyTexture { .. }
+        | Record::CopyTextureRegion { .. }
+        | Record::GenerateMips { .. }
+        | Record::Globals(_) => {}
+    }
+}
+
+fn note_attachments(attachments: &Attachments, note: &mut impl FnMut(TextureId)) {
     for attachment in attachments
         .colors
         .iter()
         .chain(&attachments.depth)
         .filter(|attachment| attachment.mip == 0)
     {
-        push(attachment.texture);
+        note(attachment.texture);
     }
 }
 
@@ -135,79 +144,57 @@ impl Mapper<'_> {
         }))
     }
 
-    /// Pushes `records` onto the frame, with, in front of each, the generation of the flagged
-    /// textures it must find whole, and the writes of each noted as waiting for theirs.
+    /// Pushes each owned record in order, generating due mips before later reads.
     pub(super) fn with_auto_mips(
         &mut self,
         records: RecordSet,
         selected: Option<(usize, ColorOutput)>,
         single_record: bool,
     ) {
-        if self.auto_mips.pending.is_empty() {
-            records.each(|record| self.note_writes(record));
-            self.finish_set(records, selected, single_record);
-            return;
-        }
-        let mut mapped = Vec::new();
-        records.each(|record| self.map_with_mips(record, &mut mapped));
-        // Generated mips prefix this work item. Only its last record owns the authored output.
-        self.finish_set(RecordSet::Many(mapped), selected, single_record);
-    }
-
-    /// Notes the level-0 writes of `record` as waiting for their mips.
-    fn note_writes(&mut self, record: &Record) {
-        let mut writes = [None; MAX_WRITES];
-        let count = writes_of(record, &mut writes);
-        for texture in writes[..count].iter().flatten().copied() {
-            self.note_written(texture);
+        match records {
+            RecordSet::None => {}
+            RecordSet::One(record) => self.map_owned(record, selected, single_record),
+            RecordSet::Many(records) => {
+                for record in records {
+                    self.map_owned(record, selected, single_record);
+                }
+            }
         }
     }
 
-    /// Pushes `record` onto `mapped`, with the generation due before it.
-    fn map_with_mips(&mut self, record: &Record, mapped: &mut Vec<Record>) {
-        let mut writes = [None; MAX_WRITES];
-        let count = writes_of(record, &mut writes);
-        let written: Vec<TextureId> = writes[..count].iter().flatten().copied().collect();
-        match reads_of(record) {
-            Reads::Nothing => {}
-            Reads::Only(texture) => mapped.extend(self.take_pending(|held| held == texture)),
-            Reads::Anything => mapped.extend(self.take_pending(|held| !written.contains(&held))),
-        }
-        if let Record::GenerateMips { texture } = record {
-            self.auto_mips.pending.retain(|held| *held != *texture);
-        }
-        for texture in written {
-            self.note_written(texture);
-        }
-        mapped.push(record.clone());
-    }
-
-    /// Pushes `records` onto the frame, keeping the selected draw's origin.
-    fn finish_set(
+    fn map_owned(
         &mut self,
-        records: RecordSet,
+        record: Record,
         selected: Option<(usize, ColorOutput)>,
         single_record: bool,
     ) {
+        match reads_of(&record) {
+            Reads::Nothing => {}
+            Reads::Only(texture) => {
+                let generated = self.take_pending(|held| held == texture);
+                self.add_generated(generated);
+            }
+            Reads::Anything => {
+                let generated = self.take_pending(|held| !writes_texture(&record, held));
+                self.add_generated(generated);
+            }
+        }
+        if let Record::GenerateMips { texture } = &record {
+            self.auto_mips.pending.retain(|held| held != texture);
+        }
+        note_writes(&record, |texture| self.note_written(texture));
         if let Some((ordinal, output)) = selected
             && single_record
-            && let Some((record, prefix)) = records.split_last()
         {
             self.authored_producer = Some(select_authored_output(
                 ordinal,
                 output,
-                self.frame.records.len() + prefix,
-                record,
+                self.frame.records.len(),
+                &record,
             ));
         }
-        match records {
-            RecordSet::None => {}
-            RecordSet::One(record) => {
-                self.report.built += usize::from(!is_scratch_render(&record));
-                self.frame.records.push(record);
-            }
-            RecordSet::Many(records) => self.finish_records(records),
-        }
+        self.report.built += usize::from(!is_scratch_render(&record));
+        self.frame.records.push(record);
     }
 
     /// The generation of every flagged texture a dispatch binds that is waiting for it.

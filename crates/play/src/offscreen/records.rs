@@ -13,7 +13,7 @@ use worldrunner_world_simulation::ui::presentation::CanvasCamera;
 
 use super::UiFrame;
 use super::census_text;
-use super::frame::{Mapper, Placed, ProducerSelection, Skip, is_scratch_render};
+use super::frame::{Mapper, Placed, ProducerSelection, Skip};
 use super::ids;
 use super::pixels::{self, Wanted};
 use super::record_set::RecordSet;
@@ -167,14 +167,6 @@ impl Mapper<'_> {
         }
         let single_record = records.len() == 1;
         self.with_auto_mips(records, selected, single_record);
-    }
-
-    pub(super) fn finish_records(&mut self, records: Vec<Record>) {
-        self.report.built += records
-            .iter()
-            .filter(|record| !is_scratch_render(record))
-            .count();
-        self.frame.records.extend(records);
     }
 
     /// Adds records the adapter made of its own, which no command of the world listed.

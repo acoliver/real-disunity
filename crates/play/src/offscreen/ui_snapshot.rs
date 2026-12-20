@@ -52,11 +52,7 @@ impl Mapper<'_> {
         };
         let copies = copy_subresources(source, &spec);
         self.frame.render_textures.push(spec);
-        self.with_auto_mips(
-            super::record_set::RecordSet::Many(copies),
-            None,
-            false,
-        );
+        self.with_auto_mips(super::record_set::RecordSet::Many(copies), None, false);
         Some(target)
     }
 }

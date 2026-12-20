@@ -12,7 +12,11 @@ pub(super) enum RecordSet {
 impl RecordSet {
     /// Whether the set holds no record.
     pub(super) const fn is_empty(&self) -> bool {
-        matches!(self, RecordSet::None)
+        match self {
+            RecordSet::None => true,
+            RecordSet::One(_) => false,
+            RecordSet::Many(records) => records.is_empty(),
+        }
     }
 
     /// The number of records the set holds.
@@ -21,19 +25,6 @@ impl RecordSet {
             RecordSet::None => 0,
             RecordSet::One(_) => 1,
             RecordSet::Many(records) => records.len(),
-        }
-    }
-
-    /// Visits each record in order.
-    pub(super) fn each(&self, mut visit: impl FnMut(&Record)) {
-        match self {
-            RecordSet::None => {}
-            RecordSet::One(record) => visit(record),
-            RecordSet::Many(records) => {
-                for record in records {
-                    visit(record);
-                }
-            }
         }
     }
 
@@ -49,16 +40,4 @@ impl RecordSet {
             }
         }
     }
-
-    /// The last record, and the number of records before it.
-    pub(super) fn split_last(&self) -> Option<(&Record, usize)> {
-        match self {
-            RecordSet::None => None,
-            RecordSet::One(record) => Some((record, 0)),
-            RecordSet::Many(records) => records
-                .split_last()
-                .map(|(record, prefix)| (record, prefix.len())),
-        }
-    }
-
 }

@@ -28,8 +28,8 @@ use super::defaults::{DefaultTexture, ShaderFill, StandInLook};
 use super::ids;
 use super::mips::AutoMips;
 use super::properties::Textures;
-use super::record_sets::RendererSet;
 use super::record_set::RecordSet;
+use super::record_sets::RendererSet;
 use super::residency::{FrameAssets, MeshLookup};
 use super::script::Script;
 use super::stand_ins::StandInReason;
@@ -453,11 +453,7 @@ impl<'a> Mapper<'a> {
         };
     }
 
-    pub(super) fn record(
-        &mut self,
-        index: usize,
-        work: &OffscreenWork,
-    ) -> Result<RecordSet, Skip> {
+    pub(super) fn record(&mut self, index: usize, work: &OffscreenWork) -> Result<RecordSet, Skip> {
         match work {
             OffscreenWork::Dispatch { .. } => unreachable!("dispatches are placed, not mapped"),
             OffscreenWork::CameraRender { camera, target } => {

@@ -8,7 +8,8 @@ use glam::Mat4;
 use worldrunner_render_program::unity::offscreen::frame::{ListDraw, Record};
 use worldrunner_world_simulation::World;
 use worldrunner_world_simulation::graphics::{
-    GraphicsSnapshot, OffscreenWork, ShaderProperties, TargetRef, TextureRef, WorldShader,
+    DrawBatch, GraphicsSnapshot, OffscreenWork, ShaderProperties, TargetRef, TextureRef,
+    WorldShader,
 };
 
 use super::super::frame::{Adapted, Available, FrameStorage, Settings, adapt_retained};
@@ -150,6 +151,104 @@ fn repeat_allocations(count: u16) -> u64 {
     measured.count_total
 }
 
+/// A scene of `count` identical batch draws over one compute buffer, each with the pass tags
+/// `tags` and one visible instance.
+fn batch_scene(count: u16, tags: &[&str]) -> (GraphicsSnapshot, Available, super::gpu::Rig) {
+    let mut world: World = world();
+    let shader = world
+        .create_shader(WorldShader {
+            name: "Hidden/Portrait".into(),
+            source: None,
+        })
+        .unwrap();
+    let material = world.create_material(shader).unwrap();
+    let target = render_texture(&mut world, [8, 8]);
+    world
+        .record_offscreen(OffscreenWork::SetRenderTarget {
+            color: vec![TargetRef::Render(target)],
+            depth: None,
+            mip: 0,
+            face: -1,
+            slice: -1,
+        })
+        .unwrap();
+    let buffer = world.create_compute_buffer(4, 4, 0).unwrap();
+    let mut rig = super::gpu::Rig::new();
+    let runtime_buffer = rig.runtime.create_buffer("batch", &[0; 16]).unwrap();
+    let batch = DrawBatch {
+        buffer,
+        offset: 0,
+        size: 16,
+        metadata: vec![("_Tint".into(), 0), ("_Offset".into(), 4)],
+        visible: vec![0],
+        pass_tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+        layer: 0,
+        list: 0,
+        split_visibility_mask: 1,
+        flags: 0,
+    };
+    for _ in 0..count {
+        world
+            .record_offscreen(OffscreenWork::DrawMeshBatch {
+                mesh: MESH,
+                material,
+                submesh: 0,
+                pass: -1,
+                batch: batch.clone(),
+            })
+            .unwrap();
+    }
+    let current = snapshot(&mut world);
+    let mut ready = ready(&current, &[TEXTURE]);
+    ready.buffers.insert(buffer, runtime_buffer);
+    for info in ready.shaders.values_mut() {
+        info.light_modes = if tags.is_empty() {
+            Vec::new()
+        } else {
+            vec!["ForwardBase".into()]
+        };
+        info.has_untagged = true;
+    }
+    (current, ready, rig)
+}
+
+/// The allocations of the third update of `count` unchanged batch draws with `tags`.
+fn batch_allocations(count: u16, tags: &[&str]) -> u64 {
+    let (current, ready, _rig) = batch_scene(count, tags);
+    let mut storage = FrameStorage::default();
+    for _ in 0..2 {
+        let warm = adapt_in(&current, &ready, &mut storage);
+        recycle(&mut storage, warm);
+    }
+    let fresh = adapt_in(&current, &ready, &mut FrameStorage::uncached());
+    let mut adapted = None;
+    let measured = allocation_counter::measure(|| {
+        adapted = Some(adapt_in(&current, &ready, &mut storage));
+    });
+    let adapted = adapted.unwrap();
+    assert_eq!(adapted.frame, fresh.frame);
+    let note = format!(
+        "batch draw: Hidden/Portrait [{}] properties _Tint,_Offset",
+        tags.join("+")
+    );
+    assert_eq!(adapted.report.notes.get(&note), Some(&usize::from(count)));
+    assert_eq!(adapted.report.notes, fresh.report.notes);
+    let pass_count = if tags.is_empty() { 2 } else { 1 };
+    assert_eq!(list_draws(&adapted).len(), usize::from(count) * pass_count);
+    recycle(&mut storage, adapted);
+    measured.count_total
+}
+
+fn assert_batch_growth(name: &str, tags: &[&str]) {
+    let small = batch_allocations(16, tags);
+    let large = batch_allocations(64, tags);
+    eprintln!("{name} batch allocations: {small} at 16 draws, {large} at 64");
+    assert!(
+        large <= small + 8,
+        "{name} allocations grew from {small} at 16 draws to {large} at 64"
+    );
+}
+
 #[test]
 fn repeated_draws_cost_no_more_than_their_records() {
     repeat_allocations(64);
@@ -160,6 +259,16 @@ fn repeated_draws_cost_no_more_than_their_records() {
         large <= small + 8,
         "allocations grew from {small} at 16 draws to {large} at 64"
     );
+}
+
+#[test]
+fn repeated_batch_draws_cost_no_more_than_their_records() {
+    assert_batch_growth("untagged", &[]);
+}
+
+#[test]
+fn repeated_tagged_batch_draws_cost_no_more_than_their_records() {
+    assert_batch_growth("tagged", &["ForwardBase"]);
 }
 
 #[test]

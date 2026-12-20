@@ -98,10 +98,12 @@ pub use ssr::{
     SceneSsr, SceneSsrComposition, SceneSsrGridDomain, SceneSsrHitFacing, SceneSsrLodMapping,
     SceneSsrPassBehind, SceneSsrPyramid, SceneSsrTraversal,
 };
+mod declared_vertex;
 mod error;
 mod foliage_wind;
 #[cfg(test)]
 mod foliage_wind_tests;
+pub use declared_vertex::{AttributeFormat, DeclaredAttribute, DeclaredVertexFormat};
 mod geometry;
 mod scene_geometry;
 mod transform;

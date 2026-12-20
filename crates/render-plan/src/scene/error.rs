@@ -11,6 +11,20 @@ use thiserror::Error;
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 #[non_exhaustive]
 pub enum SceneValidationError {
+    #[error("declared vertex format stride must be positive")]
+    DeclaredVertexStride,
+    #[error("declared vertex attribute {index} extends past its format stride")]
+    DeclaredAttributeOutsideStride { index: usize },
+    #[error("declared vertex format repeats shader location {location}")]
+    DuplicateDeclaredAttributeLocation { location: u32 },
+    #[error("declared vertex level {part} has {observed} bytes, not a multiple of stride {stride}")]
+    DeclaredVertexByteLength {
+        part: &'static str,
+        observed: usize,
+        stride: u32,
+    },
+    #[error("declared vertex format handle {handle} is outside 0..{limit}")]
+    DeclaredVertexFormatOutOfRange { handle: u32, limit: usize },
     #[error("object transform is non-finite or outside the supported range")]
     ObjectTransformRange,
     #[error("object transform has a singular linear basis")]

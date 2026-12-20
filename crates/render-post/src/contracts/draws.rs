@@ -50,6 +50,7 @@ impl CheckedDraw {
                 elements: vertices,
                 base_vertex: 0,
                 instances,
+                indirect: None,
             },
         )
     }
@@ -137,6 +138,7 @@ impl CheckedDraw {
     }
 
     /// Whether this checked draw has indexed elements, instances and a nonempty write mask at `slot`.
+    /// An indirect draw counts: its instance count is unknown, so it may write.
     pub fn has_indexed_color_write(&self, slot: usize) -> bool {
         self.data.geometry.index.is_some()
             && self.data.geometry.elements.start < self.data.geometry.elements.end
@@ -175,7 +177,7 @@ impl CheckedDraw {
                 || self.scissor.is_some()
                 || self.viewport.is_some(),
         };
-        facts.matches().then(|| {
+        (self.data.geometry.indirect.is_none() && facts.matches()).then(|| {
             (
                 self.data.geometry.elements.clone(),
                 self.data.geometry.instances.clone(),
@@ -250,6 +252,15 @@ impl CheckedDraw {
             ..self.clone()
         })
     }
+    /// Whether the geometry and every bound resource are still the registry's current backing.
+    pub(super) fn check_fresh(&self, registry: &ResourceRegistry) -> Result<(), ContractError> {
+        self.data.geometry.check_fresh(registry)?;
+        for binding in &self.data.bindings {
+            binding.check_fresh_views(registry)?;
+            binding.check_fresh_buffers(registry)?;
+        }
+        Ok(())
+    }
     pub(super) fn validate(
         &self,
         registry: &ResourceRegistry,
@@ -300,25 +311,78 @@ impl CheckedDraw {
         super::operations::record_draw(self, Some(pass.provenance()));
     }
 
-    pub(super) fn encode_commands(&self, pass: &mut wgpu::RenderPass<'_>) {
-        pass.set_pipeline(&self.data.pipeline);
-        if let Some(reference) = self.stencil_reference {
-            pass.set_stencil_reference(reference);
-        }
-        if let Some([x, y, width, height]) = self.viewport {
-            pass.set_viewport(x, y, width, height, 0.0, 1.0);
-        }
-        if let Some([x, y, width, height]) = self.scissor {
-            pass.set_scissor_rect(x, y, width, height);
-        }
+    /// Whether the pipeline reads or writes the stencil reference.
+    pub(super) fn needs_stencil_reference(&self) -> bool {
+        self.data
+            .depth
+            .as_ref()
+            .is_some_and(|depth| depth.stencil.is_enabled() && depth.stencil.needs_ref_value())
+    }
+
+    pub(super) fn samples(&self) -> u32 {
+        self.data.samples
+    }
+
+    /// The stencil reference, viewport and scissor this draw sets before it draws.
+    pub(super) fn pass_state(&self) -> (Option<u32>, Option<[f32; 4]>, Option<[u32; 4]>) {
+        (self.stencil_reference, self.viewport, self.scissor)
+    }
+
+    /// Whether `other` is the same packet: the same pipeline, groups and geometry, and the same
+    /// pass state.
+    pub(super) fn same_data(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.data, &other.data)
+    }
+
+    pub(super) fn same_packet(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.data, &other.data) && self.pass_state() == other.pass_state()
+    }
+
+    /// Records what `encode_commands` records except the pass state, which a bundle cannot set.
+    pub(super) fn encode_bundle<'a>(&'a self, bundle: &mut wgpu::RenderBundleEncoder<'a>) {
+        bundle.set_pipeline(&self.data.pipeline);
         for (index, binding) in self.data.bindings.iter().enumerate() {
-            pass.set_bind_group(
+            bundle.set_bind_group(
                 u32::try_from(index).expect("bounded binding count"),
                 binding.group(),
                 binding.dynamic_offsets(),
             );
         }
-        self.data.geometry.encode(pass);
+        self.data.geometry.encode_bundle(bundle);
+    }
+
+    /// Reports the draw to the test-support trace without recording it, as `encode_witnessed`
+    /// does for a draw recorded one by one.
+    #[cfg(feature = "test-support")]
+    pub(super) fn observe_witnessed(&self, pass: &mut super::raster::DrawsLivePass<'_, '_, '_>) {
+        super::operations::record_draw(self, Some(pass.reborrow().provenance()));
+    }
+
+    pub(super) fn encode_commands(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        state: &mut super::pass_state::PassState,
+    ) {
+        super::encode_stats::add(super::encode_stats::Count::DrawsRecorded, 1);
+        state.set_pipeline(pass, &self.data.pipeline);
+        if let Some(reference) = self.stencil_reference {
+            state.set_stencil_reference(pass, reference);
+        }
+        if let Some(rect) = self.viewport {
+            state.set_viewport(pass, rect);
+        }
+        if let Some(rect) = self.scissor {
+            state.set_scissor(pass, rect);
+        }
+        for (index, binding) in self.data.bindings.iter().enumerate() {
+            state.set_bind_group(
+                pass,
+                u32::try_from(index).expect("bounded binding count"),
+                binding.group(),
+                binding.dynamic_offsets(),
+            );
+        }
+        self.data.geometry.encode(pass, state);
     }
 
     #[cfg(feature = "test-support")]

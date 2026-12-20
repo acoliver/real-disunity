@@ -143,8 +143,11 @@ size returns `InvalidTextEffect`. Atlas and frame budgets retain their own named
 errors. Failed effects never downgrade to coverage. Measurement and line metrics
 exclude padding and effects.
 
-Printable ASCII, Latin-1 and LF/CR are supported. Missing glyphs and unsupported
-shaping fail explicitly. There is no font substitution, markup interpretation,
+Simple left-to-right scalars drawn one glyph each are supported: ASCII, Latin-1, Latin
+Extended, Greek, Cyrillic, general punctuation (quotes, dashes), currency, letterlike
+symbols, arrows, mathematical operators and common symbol blocks, plus LF/CR. Combining
+marks, joiners, bidirectional controls and right-to-left or complex scripts return
+`UnsupportedShaping`; a scalar the font lacks returns `MissingGlyph`. Both fail explicitly. There is no font substitution, markup interpretation,
 bidirectional text or ligature shaping. Horizontal GPOS pair advances and legacy
 kerning share the font book's line placement.
 

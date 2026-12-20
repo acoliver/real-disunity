@@ -28,14 +28,16 @@
 use std::time::Instant;
 
 use worldrunner_render_program::error::ProgramError;
+use worldrunner_render_program::offscreen::ExportWriter;
 use worldrunner_render_program::runtime::{ProgramArena, ProgramRuntime, TextureHandle};
 use worldrunner_render_program::unity::offscreen::{
-    CameraDraws, ListDraws, OffscreenError, OffscreenOperations, OffscreenState, Refusal,
+    BuildKind, CameraDraws, ListDraws, OffscreenError, OffscreenOperations, OffscreenState, Refusal,
 };
 use worldrunner_world_simulation::graphics::ComputeBufferId;
 
 use super::adapter::{
-    AdaptInputs, BuiltOperations, Gpu, OffscreenAdapter, Settling, build, build_terminal,
+    AdaptInputs, BuiltOperations, Gpu, OffscreenAdapter, Reclaiming, Settling, build_for,
+    build_terminal,
 };
 use super::assets::Assets;
 use super::compute::{ComputeAdapter, DispatchTrace, Prepared};
@@ -230,7 +232,7 @@ pub struct OffscreenHost {
     /// Whether the last `frame`'s operations draw into the screen; counted once submitted.
     frame_writes_screen: bool,
     /// The allocation last written by a submitted flush. A handle does not keep it alive.
-    screen_flushed: Option<TextureHandle>,
+    screen_flushed: Option<(TextureHandle, u64, ExportWriter)>,
     /// The most draws a build plans before the flush submits them and plans the next (see
     /// [`set_draw_budget`](Self::set_draw_budget)).
     draw_budget: usize,
@@ -250,6 +252,13 @@ impl OffscreenHost {
     #[must_use]
     pub fn storage_budget(&self) -> u64 {
         self.runtime.budget().0
+    }
+
+    /// The bytes of the shared device's budget that the viewer holds, which Play's runtime does
+    /// not hold itself and cannot give back.
+    #[must_use]
+    pub fn viewer_bytes(&self) -> u64 {
+        self.runtime.viewer_bytes()
     }
 
     /// The most bytes of GPU storage the runtime has held at once.
@@ -276,6 +285,12 @@ impl OffscreenHost {
     #[cfg(test)]
     pub(crate) fn game_buffer_uploads(&self) -> [usize; 2] {
         self.game_buffers.uploads
+    }
+
+    /// The buffers and bytes the last flush staged for readback.
+    #[cfg(test)]
+    pub(crate) fn game_buffer_readbacks(&self) -> [usize; 2] {
+        self.game_buffers.readbacks
     }
 
     /// The authority the runtime records and submits through.
@@ -432,6 +447,7 @@ impl OffscreenHost {
                     .sum::<usize>(),
             live_before,
             live_after: self.runtime.live_bytes(),
+            reclaimed: report.reclaimed,
             phases: report.phases,
             error,
         });
@@ -560,11 +576,16 @@ impl OffscreenHost {
                 &mut adapted,
                 selection,
             ),
-            FrameGoal::Ordinary(_) => build(
+            FrameGoal::Ordinary(_) => build_for(
                 &mut self.state,
                 &mut self.runtime,
                 &self.arena,
                 &mut adapted,
+                BuildKind::Ordinary,
+                Some(Reclaiming {
+                    adapter: &mut self.adapter,
+                    settling,
+                }),
             )
             .map(|operations| BuiltOperations {
                 operations,

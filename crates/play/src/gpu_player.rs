@@ -35,6 +35,7 @@ use worldrunner_render_program::runtime::ProgramRuntime;
 use worldrunner_render_program::unity::offscreen::ListDraws;
 use worldrunner_scene_viewer::GameScreen;
 
+mod budget_line;
 mod flush;
 mod frame;
 #[cfg(test)]
@@ -66,6 +67,7 @@ use crate::offscreen::SuppliedGlobal;
 use crate::offscreen::WorkTrace;
 use crate::offscreen::supplied_line;
 use crate::scene_census::SubstitutionCensus;
+use crate::vulkan_setup::VulkanSetup;
 
 /// The most dispatch traces a report keeps.
 const MAX_TRACES: usize = 32;
@@ -153,12 +155,18 @@ pub struct GpuWorkReport {
     pub peak_live_bytes: u64,
     /// The most bytes the runtime held at any moment, not only after a flush.
     pub peak_runtime_bytes: u64,
+    /// The most bytes of the shared device's budget the viewer held, and the budget the runtime
+    /// was left with when the run last looked.
+    pub peak_viewer_bytes: u64,
+    pub storage_budget: u64,
     /// What the runtime held when the budget first refused an allocation, and the frame it was
     /// in.
     pub refusal_holdings: Vec<String>,
     pub refusal_frame: u64,
     /// The uploaded textures and meshes given back to make room.
     pub reclaimed: Reclaimed,
+    /// When the budget line last printed.
+    budget_cadence: budget_line::BudgetCadence,
     /// The records of frames and flushes the GPU refused whole. Their other counts are not in the
     /// totals above, which a refused piece of work never reaches.
     pub refused_records: usize,
@@ -222,6 +230,23 @@ pub struct GpuWorkReport {
 }
 
 impl GpuWorkReport {
+    /// Notes the budget the runtime has now and the bytes of it the viewer holds.
+    pub(crate) fn note_budget(&mut self, offscreen: &OffscreenHost) {
+        self.peak_viewer_bytes = self.peak_viewer_bytes.max(offscreen.viewer_bytes());
+        self.storage_budget = offscreen.storage_budget();
+    }
+
+    /// What the viewer takes off the budget and what Play may hold of it, which is the ceiling its
+    /// allocations are refused at.
+    pub(crate) fn viewer_budget_line(&self) -> String {
+        format!(
+            "storage budget {} bytes, viewer held up to {} bytes, effective budget {} bytes",
+            self.storage_budget,
+            self.peak_viewer_bytes,
+            self.storage_budget.saturating_sub(self.peak_viewer_bytes)
+        )
+    }
+
     pub(crate) fn keep_traces(&mut self, traces: impl IntoIterator<Item = WorkTrace>) {
         for trace in traces {
             if trace.error.is_some() {
@@ -409,13 +434,8 @@ impl GpuWorkReport {
             "[gpu] most storage held after a flush {} bytes, at any moment {} bytes",
             self.peak_live_bytes, self.peak_runtime_bytes
         );
-        eprintln!(
-            "[gpu] given back to make room: {} textures, {} render textures, {} meshes, {} bytes",
-            self.reclaimed.textures,
-            self.reclaimed.targets,
-            self.reclaimed.meshes,
-            self.reclaimed.bytes
-        );
+        eprintln!("[gpu] {}", self.viewer_budget_line());
+        eprintln!("[gpu] {}", self.reclaimed.line());
         for line in &self.refusal_holdings {
             eprintln!(
                 "[gpu] held when the budget first refused, in frame {}: {line}",
@@ -533,6 +553,37 @@ pub struct PlayerGpu {
     reads: RefCell<Vec<crate::TargetRead>>,
 }
 
+fn selected_adapter_line(info: &wgpu::AdapterInfo) -> String {
+    #[derive(serde::Serialize)]
+    struct SelectedAdapter<'a> {
+        name: &'a str,
+        device_type: String,
+        backend: String,
+        pid: u32,
+        vendor: u32,
+        device: u32,
+        device_pci_bus_id: &'a str,
+        driver: &'a str,
+        driver_info: &'a str,
+    }
+
+    let selected = SelectedAdapter {
+        name: &info.name,
+        device_type: format!("{:?}", info.device_type),
+        backend: format!("{:?}", info.backend),
+        pid: std::process::id(),
+        vendor: info.vendor,
+        device: info.device,
+        device_pci_bus_id: &info.device_pci_bus_id,
+        driver: &info.driver,
+        driver_info: &info.driver_info,
+    };
+    format!(
+        "[gpu] selected_adapter={}",
+        serde_json::to_string(&selected).expect("adapter info is JSON-serializable")
+    )
+}
+
 impl PlayerGpu {
     pub(crate) fn startup_shader_times(&self) -> [std::time::Duration; 3] {
         self.offscreen.borrow().startup_shader_times()
@@ -554,24 +605,30 @@ impl PlayerGpu {
     pub fn headless(data: &Path, launch: &GpuLaunch) -> Result<Self, String> {
         let inputs = PlayerStartupInputs::capture();
         let settings = launch.settings();
-        let instance = headless_gpu_instance();
+        let setup = VulkanSetup::acquire();
+        let instance = headless_gpu_instance(&setup);
         let adapter =
             pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
                 .map_err(|error| format!("no adapter: {error}"))?;
-        Self::headless_on_adapter(&adapter, data, &inputs, settings)
+        Self::headless_on_adapter(&adapter, data, &inputs, settings, setup)
     }
 
+    /// The headless player on a device made from `adapter`. `setup` is the instance and adapter's
+    /// lock, held until the device exists and released before the host is built on it.
     fn headless_on_adapter(
         adapter: &wgpu::Adapter,
         data: &Path,
         inputs: &PlayerStartupInputs,
         settings: Settings,
+        setup: VulkanSetup,
     ) -> Result<Self, String> {
         let wanted = player_device(adapter, inputs);
-        let (device, queue, _) = pollster::block_on(request_device(adapter, &wanted.requirements))
-            .map_err(|error| format!("no device: {error}"))?;
+        let (device, queue, negotiated) =
+            pollster::block_on(request_device(adapter, &wanted.requirements))
+                .map_err(|error| format!("no device: {error}"))?;
+        drop(setup);
         let info = adapter.get_info();
-        Self::build(
+        let player = Self::build(
             device,
             SubmissionAuthority::new(queue),
             AllocationBudget(wanted.choice.bytes),
@@ -579,7 +636,19 @@ impl PlayerGpu {
             &format!("adapter {} ({:?})", info.name, info.backend),
             wanted.choice.source,
             settings,
-        )
+        )?;
+        player.set_indirect_draws(negotiated.supports_indirect_draws());
+        Ok(player)
+    }
+
+    /// Tells the runtime whether the device draws with an instance count a buffer holds. A
+    /// device the player did not make is assumed not to, and its indirect draws are counted as
+    /// left out.
+    fn set_indirect_draws(&self, supported: bool) {
+        self.offscreen
+            .borrow_mut()
+            .runtime_mut()
+            .set_indirect_draws_supported(supported);
     }
 
     /// The host on the one device `source` makes for a window: the adapter's requirements and
@@ -612,7 +681,8 @@ impl PlayerGpu {
         let wanted = player_device(adapter, inputs);
         let (device, authority) = source.device(&wanted.requirements)?;
         let info = adapter.get_info();
-        Self::build(
+        eprintln!("{}", selected_adapter_line(&info));
+        let player = Self::build(
             device,
             authority,
             AllocationBudget(wanted.choice.bytes),
@@ -623,7 +693,14 @@ impl PlayerGpu {
             ),
             wanted.choice.source,
             settings,
-        )
+        )?;
+        player.set_indirect_draws(
+            adapter
+                .get_downlevel_capabilities()
+                .flags
+                .contains(wgpu::DownlevelFlags::INDIRECT_EXECUTION),
+        );
+        Ok(player)
     }
 
     /// The host on a device and submission authority the caller already has, such as the
@@ -663,7 +740,8 @@ impl PlayerGpu {
         source: &str,
         settings: Settings,
     ) -> Result<Self, String> {
-        let runtime = ProgramRuntime::new(device.clone(), authority.clone(), budget);
+        let mut runtime = ProgramRuntime::new(device.clone(), authority.clone(), budget);
+        runtime.count_viewer();
         let limits = device.limits();
         let mut renderer = Configuration::new(
             &authority,
@@ -753,7 +831,7 @@ impl PlayerGpu {
         if self.screen_size.get() != Some([texture.width(), texture.height()]) {
             return None;
         }
-        GameScreen::new(texture, flushed)
+        let screen = GameScreen::new(texture, flushed)
             .map_err(|error| {
                 *self
                     .report
@@ -762,7 +840,11 @@ impl PlayerGpu {
                     .entry(error.to_string())
                     .or_default() += 1;
             })
-            .ok()
+            .ok()?;
+        Some(match host.screen_flush_writer() {
+            Some((serial, writer)) => screen.with_flush_writer(serial, writer),
+            None => screen,
+        })
     }
 
     /// Keep the originating device alive to map the selected screen after Play finishes.
@@ -794,6 +876,11 @@ impl PlayerGpu {
     pub(crate) fn ui_layers(&self) -> Option<wgpu::Texture> {
         let texture = self.offscreen.borrow().ui_layers_texture()?;
         (self.ui_atlas.get() == Some([texture.width(), texture.height()])).then_some(texture)
+    }
+
+    /// The features of the player's device, which the viewer shares.
+    pub(crate) fn features(&self) -> wgpu::Features {
+        self.device.features()
     }
 
     /// The largest side of a texture the player's device can make.
@@ -833,3 +920,7 @@ mod tests;
 #[cfg(test)]
 #[path = "gpu_player_tests/authored_flush.rs"]
 pub(crate) mod authored_flush_tests;
+
+#[cfg(test)]
+#[path = "gpu_player_tests/selected_adapter.rs"]
+mod selected_adapter_tests;

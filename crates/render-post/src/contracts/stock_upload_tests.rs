@@ -122,3 +122,184 @@ fn assert_operation_staging(raster: &StockRaster, expected: &[Option<wgpu::Buffe
         }
     }
 }
+
+#[test]
+fn admitted_uploads_share_access_storage_across_the_frame() {
+    let (device, _) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let mut registry = ResourceRegistry::default();
+    let dest = buffer(&device, 16, wgpu::BufferUsages::COPY_DST);
+    let key = registry
+        .import_buffer(&dest, ResourceLifetime::FrameLocal, None)
+        .unwrap();
+    let allocations = |count| {
+        let operations = (0..count)
+            .map(|i| {
+                TypedOperation::new(
+                    RasterId::new(StageId::new("constants", 0), i),
+                    TypedWork::Upload {
+                        destination: registry.buffer_view(key, 0..16, i + 1).unwrap(),
+                        bytes: vec![0; 16],
+                    },
+                )
+            })
+            .collect();
+        let packet = registry.compile_operations(&device, operations).unwrap();
+        let entries = FrameEntries::ProgramThenFeatures {
+            packet: &packet,
+            registry: &registry,
+            passes: &[],
+        };
+        let compile = || {
+            compile_entries(
+                &device,
+                Checks::Contract,
+                &entries.project(),
+                &[],
+                &[],
+                &mut registry.clone(),
+            )
+            .unwrap()
+        };
+        drop(compile());
+        allocation_counter::measure(|| drop(compile())).count_total
+    };
+    let [small, large] = [4, 128].map(allocations);
+    assert!(
+        large <= small,
+        "stock upload allocations grew from {small} to {large}"
+    );
+}
+
+#[test]
+fn admitted_copies_recheck_the_first_conflicting_prepared_write() {
+    let (device, _) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let mut registry = ResourceRegistry::default();
+    let targets = [texture(&device), texture(&device)];
+    let mut operations = Vec::new();
+    for (ordinal, target) in targets.iter().enumerate() {
+        let mut copy = retained_texture_writer(&device, &mut registry, target);
+        copy.id.occurrence = u32::try_from(ordinal).unwrap();
+        operations.push(copy);
+    }
+    let packet = registry.compile_operations(&device, operations).unwrap();
+    let entries = FrameEntries::ProgramThenFeatures {
+        packet: &packet,
+        registry: &registry,
+        passes: &[],
+    };
+    let compile = |views: &[AttachmentView]| {
+        compile_entries(
+            &device,
+            Checks::Contract,
+            &entries.project(),
+            views,
+            &[],
+            &mut registry.clone(),
+        )
+    };
+    compile(&[]).unwrap();
+    let prepared = [
+        AttachmentView::new(DESTINATION, &targets[1])
+            .unwrap()
+            .with_prepared_contents(),
+        AttachmentView::new(SOURCE, &targets[0])
+            .unwrap()
+            .with_prepared_contents(),
+    ];
+    for (index, views) in [(0, &prepared[..]), (1, &prepared[..1])] {
+        let operation = &packet.operations()[index];
+        let TypedWork::CopyTexture { destination, .. } = &operation.work else {
+            unreachable!()
+        };
+        let Err(error) = compile(views) else {
+            panic!("stale write accepted")
+        };
+        assert!(
+            matches!(&error, FrameError::ResourceContract(ContractError::Pass { pass, source })
+            if *pass == operation.id && matches!(**source, ContractError::Producer(key) if key == destination.view.allocation())),
+            "{error:?}"
+        );
+    }
+    compile(&[]).unwrap();
+}
+
+#[test]
+fn packet_without_uploads_keeps_staging_empty_and_encodes() {
+    let (device, _queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let registry = ResourceRegistry::default();
+    let compute = compute_operation(&device, 0, [1, 1, 1]);
+    let operations = (0..128)
+        .map(|index| {
+            let mut op = compute.clone();
+            op.id.occurrence = index;
+            op
+        })
+        .collect();
+    let packet = registry.compile_operations(&device, operations).unwrap();
+    for _ in 0..2 {
+        let measured = allocation_counter::measure(|| {
+            assert!(packet.upload_buffers().is_empty());
+        });
+        assert_eq!(measured.count_total, 0, "staging lookup must not allocate");
+    }
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    packet
+        .encode_checked(&registry, &mut encoder, None)
+        .unwrap();
+    encoder.finish();
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+fn sparse_staging_preserves_ordinals_and_trace_without_uploads() {
+    let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let authority = crate::test_authority(&queue);
+    let mut registry = ResourceRegistry::default();
+    let target = buffer(&device, 4, wgpu::BufferUsages::COPY_DST);
+    let key = registry
+        .import_buffer(&target, ResourceLifetime::FrameLocal, None)
+        .unwrap();
+    for has_upload in [false, true] {
+        let mut operations = vec![compute_operation(&device, 0, [1; 3])];
+        if has_upload {
+            operations.push(crate::operations_tests::upload(
+                registry.buffer_view(key, 0..4, 1).unwrap(),
+                &[1, 2, 3, 4],
+            ));
+        }
+        operations.push(compute_operation(&device, 1, [1; 3]));
+        let packet = registry.compile_operations(&device, operations).unwrap();
+        let entries = FrameEntries::ProgramThenFeatures {
+            packet: &packet,
+            registry: &registry,
+            passes: &[],
+        };
+        let raster = compile_entries(
+            &device,
+            Checks::Contract,
+            &entries.project(),
+            &[],
+            &[],
+            &mut registry.clone(),
+        )
+        .unwrap();
+        let mut encoder = authority.begin(&device).unwrap();
+        let trace = packet
+            .encode_checked_with_trace(&registry, &mut encoder, &authority, None)
+            .unwrap();
+        assert!(trace.complete);
+        assert_eq!(trace.rows.len(), packet.operations().len());
+        for (index, row) in trace.rows.iter().enumerate() {
+            assert_eq!(row.ordinal, index);
+            assert!(std::ptr::eq(
+                row.operation(&packet).unwrap(),
+                &raw const packet.operations()[index]
+            ));
+            assert_eq!(row.staging.is_some(), has_upload && index == 1);
+            assert_eq!(
+                row.staging.as_ref(),
+                raster.programs[index].upload_staging()
+            );
+        }
+    }
+}

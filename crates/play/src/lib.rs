@@ -37,6 +37,8 @@ pub mod startup;
 mod update_timing;
 #[doc(hidden)]
 pub use retained_driver::play_player_window_from;
+#[cfg(test)]
+mod player_mesh_uv_tests;
 mod player_meshes;
 mod player_textures;
 mod player_ui;
@@ -46,6 +48,7 @@ mod retained_driver;
 #[cfg(test)]
 mod retained_globals_tests;
 mod scene_census;
+mod scene_frame;
 mod scene_light;
 mod scene_tables;
 mod scene_transform;
@@ -57,6 +60,7 @@ mod textures;
 #[cfg(test)]
 mod textures_tests;
 mod unresolved;
+mod vulkan_setup;
 mod window_script;
 
 pub use driver::{Capture, play_game_window};

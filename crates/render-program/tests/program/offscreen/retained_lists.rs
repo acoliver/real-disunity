@@ -20,6 +20,12 @@ use super::super::lists::whole;
 use super::super::rig::{Rig, layer};
 use super::{OTHER, SEPARATE_MESH, noop, put_albedo, set_separate_mesh, with_state_read};
 
+#[path = "retained_shift.rs"]
+mod shift;
+
+#[path = "retained_kinds.rs"]
+mod kinds;
+
 const VIEW_TINT: [f32; 4] = [0.9, 0.8, 0.1, 1.0];
 const PLACE: [f32; 4] = [0.25, 1.0, 0.0, 0.0];
 
@@ -787,3 +793,15 @@ fn lists_replay_while_a_camera_record_beside_them_plans_its_draws_as_a_cold_buil
 
 #[path = "retained_batches.rs"]
 mod batches;
+
+#[path = "retained_incomplete.rs"]
+mod incomplete;
+
+#[path = "retained_globals.rs"]
+mod globals;
+
+#[path = "retained_publication.rs"]
+mod publication;
+
+#[path = "retained_admission.rs"]
+mod admission;

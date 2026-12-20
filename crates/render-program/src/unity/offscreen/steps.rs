@@ -3,12 +3,13 @@
 
 use std::sync::Arc;
 
-use std::collections::BTreeMap;
 use std::ops::Range;
 
+use rustc_hash::FxHashMap;
 use worldrunner_render_post::StageId;
 use worldrunner_render_post::contracts::{
-    AllocationKey, BufferUse, BufferUseKind, RasterId, RasterPass, ResourceUse, TypedOperation,
+    AllocationKey, BufferUse, BufferUseKind, BufferView, RasterId, RasterPass, ResourceUse,
+    TypedOperation,
 };
 
 use crate::ids::{MaterialId, MeshId, ShaderId, TextureId};
@@ -18,10 +19,11 @@ use crate::unity::shader::{PassSelector, ResolveError};
 
 use super::UnmatchedPasses;
 use super::blit_steps::{BlitStep, blit_step, copy_step};
+use super::build_metrics::ListPlanSpan;
 use super::camera_steps;
 use super::dots::DotsDraw;
 use super::error::{OffscreenError, Refusal};
-use super::frame::{CameraUiDraw, GlobalState, OffscreenFrame, Record};
+use super::frame::{CameraUiDraw, GlobalState, Material, OffscreenFrame, Record, Renderer};
 use super::frame_draws::{CameraDrawIndex, DrawIndex};
 use super::list_replay::{self, Replayed};
 use super::list_steps::{self, Written};
@@ -49,6 +51,8 @@ pub(super) struct CameraDraw {
     pub(super) plan: DrawIndex,
     pub(super) geometry: Arc<PlannedGeometry>,
     pub(super) instances: Range<u32>,
+    /// The draw args the instance count comes from, when a buffer holds them.
+    pub(super) indirect: Option<BufferView>,
     pub(super) signature: TargetSignature,
     pub(super) front_face: wgpu::FrontFace,
     /// The scissor and depth bias the record that made the draw set.
@@ -191,6 +195,13 @@ fn plan_one<'a>(
     globals: &mut Globals<'a>,
     steps: &mut Vec<Step>,
 ) -> Result<(), Refusal> {
+    let list_plan = match (record, svc.metrics) {
+        (Record::Draws(list), Some(metrics)) => metrics
+            .list_plan_classifier
+            .and_then(|classify| classify(list))
+            .map(|kind| ListPlanSpan::start(metrics, kind)),
+        _ => None,
+    };
     if let Some(step) = list_replay::replay(svc, frame, (index, record), *globals) {
         steps.push(step);
         return Ok(());
@@ -199,6 +210,9 @@ fn plan_one<'a>(
     svc.planning().begin_record(index, key);
     let result = plan_record(svc, frame, (index, record), globals, steps);
     svc.planning().finish_record();
+    if let Some(list_plan) = list_plan {
+        list_plan.finish_on_miss();
+    }
     result.map_err(|error| Refusal::at(index, error))
 }
 
@@ -292,21 +306,13 @@ pub(super) fn planned_draw(
     let shader = material
         .shader
         .ok_or(OffscreenError::NoShader(material_id))?;
-    let mut layers = [look.globals.layer; MAX_DRAW_LAYERS];
-    let mut layer_count = 0;
-    push_layer(&mut layers, &mut layer_count, look.own);
-    push_layer(&mut layers, &mut layer_count, Some(&renderer.per_draw));
-    push_layer(&mut layers, &mut layer_count, Some(look.values));
-    push_layer(
-        &mut layers,
-        &mut layer_count,
-        renderer.slot_blocks.get(&slot),
+    let layers = DrawLayers::new(
+        renderer,
+        material,
+        slot,
+        (look.own, look.values),
+        look.globals.layer,
     );
-    push_layer(&mut layers, &mut layer_count, Some(&renderer.block));
-    push_layer(&mut layers, &mut layer_count, Some(&material.properties));
-    push_layer(&mut layers, &mut layer_count, Some(&material.fallback));
-    push_layer(&mut layers, &mut layer_count, Some(look.globals.layer));
-    push_layer(&mut layers, &mut layer_count, Some(&material.below_globals));
     let spec = DrawSpec {
         shader,
         source: super::selection::DrawSource::Renderer(
@@ -317,7 +323,7 @@ pub(super) fn planned_draw(
         ),
         keywords: svc.keywords((material_id, material), look.globals, look.dots.is_some()),
         selector: look.selector,
-        layers: Layers::new(&layers[..layer_count]),
+        layers: layers.all(),
         global_scope: super::packed_blocks::GlobalScope {
             globals: &look.globals.layer.values,
             view: Some(&look.values.values),
@@ -344,14 +350,50 @@ pub(super) fn planned_draw(
 
 pub(super) const MAX_DRAW_LAYERS: usize = 9;
 
-fn push_layer<'a>(
-    layers: &mut [&'a PropertyLayer; MAX_DRAW_LAYERS],
-    count: &mut usize,
-    layer: Option<&'a PropertyLayer>,
-) {
-    if let Some(layer) = layer {
-        layers[*count] = layer;
-        *count += 1;
+/// The renderer draw stack, with the global layer's position explicit for read projection.
+pub(super) struct DrawLayers<'a> {
+    layers: [&'a PropertyLayer; MAX_DRAW_LAYERS],
+    globals: usize,
+}
+
+impl<'a> DrawLayers<'a> {
+    pub(super) fn new(
+        renderer: &'a Renderer,
+        material: &'a Material,
+        slot: usize,
+        (own, view): (Option<&'a PropertyLayer>, &'a PropertyLayer),
+        globals: &'a PropertyLayer,
+    ) -> Self {
+        let mut layers = [globals; MAX_DRAW_LAYERS];
+        let mut index = 0;
+        for layer in [
+            own,
+            Some(&renderer.per_draw),
+            Some(view),
+            renderer.slot_blocks.get(&slot),
+            Some(&renderer.block),
+            Some(&material.properties),
+            Some(&material.fallback),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            layers[index] = layer;
+            index += 1;
+        }
+        layers[index + 1] = &material.below_globals;
+        Self {
+            layers,
+            globals: index,
+        }
+    }
+
+    pub(super) fn all(&self) -> Layers<'_> {
+        Layers::new(&self.layers[..self.globals + 2])
+    }
+
+    pub(super) fn above_globals(&self) -> Layers<'_> {
+        Layers::new(&self.layers[..self.globals])
     }
 }
 
@@ -494,6 +536,7 @@ pub(super) fn camera_draw(
         topology: wgpu::PrimitiveTopology::TriangleList,
         plan,
         instances: geometry.draw.instances.clone(),
+        indirect: None,
         geometry,
         signature,
         front_face,
@@ -543,7 +586,7 @@ pub(super) fn push_buffer_use(uses: &mut Vec<BufferUse>, usage: BufferUse) {
 /// conflict, so the span stands for each of the reads in it.
 #[derive(Default)]
 pub(super) struct BufferReads {
-    places: BTreeMap<(AllocationKey, u32, u8), usize>,
+    places: FxHashMap<(AllocationKey, u32, u8), usize>,
     spans: Vec<(BufferUse, Range<u64>)>,
 }
 
@@ -562,16 +605,16 @@ impl BufferReads {
         }
     }
 
-    /// The merged uses, in the order their buffers were first read.
-    pub(super) fn finish(self, tracker: &Tracker) -> Result<Vec<BufferUse>, OffscreenError> {
-        self.spans
-            .into_iter()
-            .map(|(usage, span)| {
-                let view =
-                    tracker.buffer_view(usage.view.allocation(), span, usage.view.version())?;
-                Ok(BufferUse { view, ..usage })
-            })
-            .collect()
+    /// The merged uses, in the order their buffers were first read. The reads start empty again
+    /// and keep their capacity for the next pass.
+    pub(super) fn finish(&mut self, tracker: &Tracker) -> Result<Vec<BufferUse>, OffscreenError> {
+        self.places.clear();
+        let mut merged = Vec::with_capacity(self.spans.len());
+        for (usage, span) in self.spans.drain(..) {
+            let view = tracker.buffer_view(usage.view.allocation(), span, usage.view.version())?;
+            merged.push(BufferUse { view, ..usage });
+        }
+        Ok(merged)
     }
 }
 
@@ -582,5 +625,6 @@ fn kind_rank(kind: BufferUseKind) -> u8 {
         BufferUseKind::Vertex => 2,
         BufferUseKind::Index => 3,
         BufferUseKind::Copy => 4,
+        BufferUseKind::Indirect => 5,
     }
 }

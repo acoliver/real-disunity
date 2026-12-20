@@ -5,8 +5,8 @@ use crate::{
     DisunityResult, callbacks::mutate, graphics_commands::DisunityTargetRef, physics::component,
 };
 use worldrunner_world_simulation::graphics::{
-    CameraBuffers, DrawTopology, MAX_COLOR_TARGETS, MAX_CULL_PLANES, MaterialId, OffscreenWork,
-    RenderTextureId,
+    CameraBuffers, ComputeBufferId, DrawTopology, MAX_COLOR_TARGETS, MAX_CULL_PLANES, MaterialId,
+    OffscreenWork, RenderTextureId,
 };
 
 /// Records a culling of the world's renderers for `camera` under the handle `id`, which later
@@ -265,6 +265,48 @@ unsafe fn draw_mesh(
             pass,
             block: (!block.is_empty()).then(|| Box::new(block)),
             instances,
+        })?;
+        Ok(())
+    })
+}
+
+/// Records the draw of `disunity_offscreen_draw_mesh` whose instance count the compute buffer
+/// `args` holds: five 32-bit words of indexed draw args at `byte_offset`, which a kernel may have
+/// written on the GPU and the call never reads. The buffer must be live, `byte_offset` a multiple
+/// of 4 and 20 bytes from it inside the buffer.
+///
+/// # Safety
+/// `matrix` is readable for 16 floats.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn disunity_offscreen_draw_mesh_indirect(
+    world: u64,
+    mesh: u64,
+    matrix: *const f32,
+    material: u64,
+    submesh: u32,
+    pass: i32,
+    args: u64,
+    byte_offset: u64,
+) -> DisunityResult {
+    mutate(world, |s| {
+        let block = std::mem::take(&mut s.draw_block);
+        if matrix.is_null() {
+            return Err("a mesh draw needs a matrix".into());
+        }
+        let mut values = [0.0_f32; 16];
+        unsafe { std::ptr::copy_nonoverlapping(matrix, values.as_mut_ptr(), 16) };
+        if !s.meshes.contains_key(&mesh) {
+            return Err("a mesh draw names a mesh identity nothing stored".into());
+        }
+        s.native.record_offscreen(OffscreenWork::DrawMeshIndirect {
+            mesh,
+            matrix: values,
+            material: MaterialId::from_bits(material),
+            submesh,
+            pass,
+            block: (!block.is_empty()).then(|| Box::new(block)),
+            args: ComputeBufferId::from_bits(args),
+            offset: byte_offset,
         })?;
         Ok(())
     })

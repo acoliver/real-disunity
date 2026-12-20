@@ -19,6 +19,7 @@ use worldrunner_render_post::contracts::{BufferView, ResourceLifetime};
 
 use crate::layout::Slot;
 use crate::resources::BufferHandle;
+use crate::unity::dots_window::INSTANCE_DATA;
 use crate::unity::targets::BufferTarget;
 
 use super::defaults::DefaultBuffers;
@@ -42,6 +43,7 @@ pub(super) struct StorageInput {
     min_size: u64,
     name: String,
     source: StorageSource,
+    declared_bytes: Option<u64>,
     range: Option<Range<u64>>,
 }
 
@@ -157,10 +159,31 @@ pub(super) fn require_buffers(
             min_size: slot.min_size,
             name: name.to_owned(),
             source,
+            declared_bytes: dots_size(entry, slot, name),
             range: None,
         });
     }
     Ok(inputs)
+}
+
+/// The stages share a binding, but each fixed array has its own load guards.
+/// A runtime array needs the entire batch window, even alongside a fixed array.
+fn dots_size(entry: &ProgramEntry, slot: &Slot, name: &str) -> Option<u64> {
+    if name != INSTANCE_DATA {
+        return None;
+    }
+    let at = (slot.set, slot.binding);
+    let mut largest = None;
+    for stage in [&entry.variant.vertex, &entry.variant.fragment] {
+        if stage
+            .resources()
+            .iter()
+            .any(|resource| (resource.set, resource.binding) == at)
+        {
+            largest = largest.max(Some(stage.dots_window?));
+        }
+    }
+    largest
 }
 
 impl Services<'_> {
@@ -188,7 +211,12 @@ impl Services<'_> {
             .push(self.runtime.store.buffer_reservation(handle)?);
         let buffer = self.runtime.gpu_buffer(handle)?;
         let range = if let Some(window) = window {
-            self.window_of(input, window, buffer.size())?
+            // Validate the batch supplied for this draw, including on a selection cache hit.
+            let mut checked = self.window_of(input, window, buffer.size())?;
+            if let Some(bytes) = input.declared_bytes {
+                checked.end = checked.end.min(checked.start.saturating_add(bytes));
+            }
+            checked
         } else if let Some(range) = &input.range {
             range.clone()
         } else {

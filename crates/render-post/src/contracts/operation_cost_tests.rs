@@ -101,3 +101,69 @@ fn executor_cost_dynamic_layout_validation_allocates_nothing() {
         measured.bytes_total
     );
 }
+
+#[test]
+fn draw_operation_admission_allocations_stay_flat() {
+    const PER_PACKET_SLACK: u64 = 8;
+    use crate::{StageId, contracts::RasterId};
+    let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let mut rig = Rig::with_device(device, queue);
+    let vertex = rig.vertices(&quad([-1.0, 1.0]));
+    let make = |rig: &Rig, n: u32, draws: bool| -> Vec<TypedOperation> {
+        (0..n)
+            .map(|i| {
+                let mut pass = rig.pass("probe");
+                pass.id = RasterId::new(StageId::new("probe", 0), i);
+                if i > 0 {
+                    let color = pass.colors[0].as_mut().unwrap();
+                    color.view = rig
+                        .registry
+                        .view(
+                            color.view.allocation(),
+                            crate::contracts::TextureRange::single(0, 0, wgpu::TextureAspect::All),
+                            i + 1,
+                        )
+                        .unwrap();
+                    color.before = Some(i);
+                    color.load = crate::AttachmentLoad::Load;
+                }
+                let mut op = if draws {
+                    let draw = rig
+                        .draw("fs_plain", Vec::new(), geometry(vertex.clone()))
+                        .unwrap();
+                    TypedOperation::new(
+                        pass.id,
+                        TypedWork::Draws {
+                            pass,
+                            draws: vec![draw],
+                        },
+                    )
+                } else {
+                    TypedOperation::new(pass.id, TypedWork::Raster(pass))
+                };
+                if draws {
+                    op.buffers = reads(&[], &[&vertex]);
+                }
+                op
+            })
+            .collect()
+    };
+    // A packet's admission may grow its schedule-wide storage a few times, but not once per
+    // operation.
+    for draws in [false, true] {
+        let compile = |n: u32| {
+            let ops = make(&rig, n, draws);
+            allocation_counter::measure(|| {
+                drop(rig.registry.compile_operations(&rig.device, ops).unwrap());
+            })
+            .count_total
+        };
+        // Process-wide scratch settles on the first large packet.
+        compile(256);
+        let [small, large] = [4, 256].map(compile);
+        assert!(
+            large <= small + PER_PACKET_SLACK,
+            "admission allocations (draws: {draws}) grew from {small} at 4 operations to {large} at 256"
+        );
+    }
+}

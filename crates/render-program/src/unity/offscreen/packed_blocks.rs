@@ -1,19 +1,20 @@
 //! CPU-only retained uniform blocks. Placement, limits and uploads belong to the current frame.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::sync::Arc;
 
-use crate::properties::{PropertySet, PropertyValue, lookup, same_reading};
+use crate::properties::{PropertySet, same_reading};
 use crate::stats::Counters;
 use crate::unity::buffers::BufferLayout;
 use crate::unity::constants::{ConstantError, PackedConstants, pack_layout};
 
+use super::block_sources::Sources;
 use super::build_metrics::BuildMetrics;
 use super::plan::ProgramEntry;
 
 #[derive(Default)]
 pub(super) struct PackedBlocks {
-    blocks: HashMap<(u32, u32), Arc<Block>>,
+    blocks: FxHashMap<(u32, u32), Arc<Block>>,
 }
 
 /// The immutable global and view layers used by a draw in this build.
@@ -33,9 +34,9 @@ struct ScopeKey {
 /// programs declare them; addresses identify immutable inputs only within this build.
 #[derive(Default)]
 pub(super) struct GlobalBlocks {
-    layout_ids: HashMap<*const BufferLayout, usize>,
+    layout_ids: FxHashMap<*const BufferLayout, usize>,
     layouts: Vec<BufferLayout>,
-    blocks: HashMap<(ScopeKey, usize, usize), SharedReads>,
+    blocks: FxHashMap<(ScopeKey, usize, usize), SharedReads>,
 }
 
 struct SharedReads {
@@ -99,7 +100,7 @@ impl GlobalBlocks {
                 ));
             }
         };
-        if held.first.matches_values(layout, layers) {
+        if held.first.matches_values(layers) {
             draw.remember(entry, index, &held.first);
             counters.blocks_reused();
             return Ok(Some(held.first.clone()));
@@ -108,7 +109,7 @@ impl GlobalBlocks {
             let base = held
                 .base
                 .as_ref()
-                .filter(|base| base.matches_values(layout, layers));
+                .filter(|base| base.matches_values(layers));
             if let Some(base) = base {
                 draw.remember(entry, index, base);
                 counters.blocks_reused();
@@ -116,8 +117,10 @@ impl GlobalBlocks {
             return Ok(base.cloned());
         }
         let base = [scope.view.unwrap_or(scope.globals), scope.globals];
-        if !readings(layout, layers)
-            .zip(readings(layout, &base))
+        let keys = held.first.sources.keys();
+        if !keys
+            .readings(layers)
+            .zip(keys.readings(&base))
             .all(|(actual, base)| same_reading(actual, base))
         {
             return Ok(None);
@@ -132,7 +135,7 @@ pub(super) struct Block {
     entry: Arc<ProgramEntry>,
     index: usize,
     min_len: usize,
-    sources: Vec<Option<PropertyValue>>,
+    sources: Sources,
     pub(super) packed: PackedConstants,
 }
 impl PackedBlocks {
@@ -196,13 +199,11 @@ impl Block {
         self.min_len == min_len
             && ((Arc::ptr_eq(entry, &self.entry) && index == self.index)
                 || *buffer == self.entry.constants[self.index].buffer)
-            && self.matches_values(buffer, layers)
+            && self.matches_values(layers)
     }
 
-    fn matches_values(&self, buffer: &BufferLayout, layers: &[&PropertySet]) -> bool {
-        readings(buffer, layers)
-            .zip(&self.sources)
-            .all(|(current, retained)| same_reading(current, retained.as_ref()))
+    fn matches_values(&self, layers: &[&PropertySet]) -> bool {
+        self.sources.matches(layers)
     }
 
     fn pack(
@@ -224,9 +225,7 @@ impl Block {
                 .bytes_packed
                 .set(metrics.bytes_packed.get() + packed.bytes.len());
         }
-        let sources = readings(buffer, layers)
-            .map(Option::<&PropertyValue>::cloned)
-            .collect();
+        let sources = Sources::capture(buffer, layers);
         Ok(Self {
             identity: Arc::new(()),
             entry: entry.clone(),
@@ -238,21 +237,11 @@ impl Block {
     }
 }
 
-/// The first value of each member (including struct members), before the packer's numeric
-/// coercions. A shadowed value cannot affect the packed bytes or missing member report.
-fn readings<'a>(
-    buffer: &'a BufferLayout,
-    layers: &'a [&PropertySet],
-) -> impl Iterator<Item = Option<&'a PropertyValue>> {
+/// Each member's name (including struct members), or none for a member named by index.
+pub(super) fn member_names(buffer: &BufferLayout) -> impl Iterator<Item = Option<&str>> {
     buffer
         .members
         .iter()
         .chain(buffer.structs.iter().flat_map(|s| &s.members))
-        .map(|member| {
-            member
-                .name
-                .resolve(&[])
-                .ok()
-                .and_then(|name| lookup(layers, name))
-        })
+        .map(|member| member.name.resolve(&[]).ok())
 }

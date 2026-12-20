@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, sync::Arc};
 use glam::Quat;
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_plan::{SceneCamera, TextureSampler};
-use worldrunner_render_scene::device::{DeviceRequest, GpuContext};
+use worldrunner_render_scene::device::GpuContext;
 use worldrunner_render_scene::draw::SceneGpu;
 use worldrunner_render_scene::frame::FrameUniform;
 use worldrunner_render_scene::offscreen::OffscreenTarget;
@@ -251,7 +251,7 @@ fn show(context: &GpuContext, plan: &UiPresentation, binding: UiTarget) -> Vec<u
 
 #[test]
 fn raw_image_keeps_the_top_of_a_camera_texture_at_the_top() {
-    let context = pollster::block_on(GpuContext::request(&DeviceRequest::default())).unwrap();
+    let context = crate::gpu_device::test_gpu_context();
     let gpu = on_device(
         context.device().clone(),
         context.submission().clone(),

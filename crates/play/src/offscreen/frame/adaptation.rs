@@ -5,6 +5,7 @@ use worldrunner_world_simulation::graphics::{GraphicsSnapshot, OffscreenWork};
 
 use super::materials::MaterialCache;
 use super::{Adapted, Available, FrameStorage, Mapper, Settings};
+use crate::offscreen::residency::FrameAssets;
 use crate::offscreen::{UiBatch, UiFrame, render_textures::RenderTextures};
 
 /// A host snapshot and the optional UI work authored while mapping it.
@@ -84,7 +85,7 @@ pub(in crate::offscreen) fn adapt_snapshot(
 ) -> Adapted {
     adapt_retained(
         work,
-        available,
+        available.into(),
         settings,
         (probe, producer),
         &mut FrameStorage::default(),
@@ -94,7 +95,7 @@ pub(in crate::offscreen) fn adapt_snapshot(
 
 pub(in crate::offscreen) fn adapt_retained(
     work: FrameWork<'_>,
-    available: &Available,
+    assets: FrameAssets<'_>,
     settings: &Settings,
     (probe, producer): (bool, Option<ProducerSelection<'_>>),
     storage: &mut FrameStorage,
@@ -113,12 +114,12 @@ pub(in crate::offscreen) fn adapt_retained(
             .map(|request| (request, snapshot.work.len()))
     });
     if let Some(cache) = &mut materials {
-        cache.begin_frame(snapshot, &available.default_textures);
+        cache.begin_frame(snapshot, &assets.available.default_textures);
     }
     let mut mapper = Mapper::new(
         snapshot,
         render_textures,
-        available,
+        assets,
         settings,
         storage,
         materials,

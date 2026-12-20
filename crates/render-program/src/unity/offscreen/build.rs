@@ -350,12 +350,15 @@ impl OffscreenState {
         let metrics = attempt.metrics;
         let mut storage = AssemblyStorage {
             metrics,
-            tracker: Tracker::reusing_keys(lease.clone(), self.finish_cache.begin(&lease)),
+            tracker: Tracker::reusing_keys(
+                lease.clone(),
+                self.finish_cache.begin(&lease, attempt.offer.kind),
+            ),
             constants: ConstantsPlan::new(alignment, self.constants_limits(runtime)),
             missing: BTreeSet::new(),
             counts: DrawCounts::default(),
             shares: Vec::new(),
-            lists: ListBuild::new(attempt.mode, attempt.offer.replay.is_some()),
+            lists: ListBuild::for_frame(attempt.mode, attempt.offer, frame),
         };
         let records = self.plan_records(runtime, frame, defaults, selected, &mut storage)?;
         let draws = records.steps.iter().map(steps::Step::planned_draws).sum();
@@ -442,6 +445,7 @@ impl OffscreenState {
         carried: &mut Carried,
     ) -> Result<Option<Finished>, OffscreenError> {
         let metrics = storage.metrics;
+        let kind = storage.lists.kind();
         let upload_span = BuildSpan::start(metrics.map(|metrics| &metrics.upload));
         let uploads = self.upload_constants(
             runtime,
@@ -470,7 +474,7 @@ impl OffscreenState {
         if stale {
             *carried = Carried::from_counts(&storage.counts);
             self.finish_cache
-                .end(storage.tracker.registry.finish_imports());
+                .end(kind, storage.tracker.registry.finish_imports());
             return Ok(None);
         }
         let constants = constants_keys.clone();
@@ -486,7 +490,7 @@ impl OffscreenState {
         };
         let finished = finish.operations(steps, &self.frame_draws, &mut operations);
         self.finish_cache
-            .end(storage.tracker.registry.finish_imports());
+            .end(kind, storage.tracker.registry.finish_imports());
         finished?;
         Ok(Some(Finished {
             operations,

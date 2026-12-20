@@ -11,9 +11,9 @@ use worldrunner_world_simulation::graphics::{GraphicsSnapshot, OffscreenWork};
 use super::{
     AdaptInputs, Assets, BufferWrite, DispatchTrace, FlushError, FlushOutcome, FrameWork, Gpu,
     OffscreenError, OffscreenHost, OffscreenOperations, PixelAnswer, Prepared, Probe, Report,
-    Settling, Wanted, ids, parts, writes_screen,
+    Settling, Wanted, ids, parts,
 };
-use crate::offscreen::adapter::build_for;
+use crate::offscreen::adapter::{Reclaiming, build_for};
 use crate::offscreen::compute::ComputeDispatch;
 use crate::offscreen::frame::{Adapted, is_test_render};
 use crate::offscreen::pass_notes;
@@ -152,6 +152,15 @@ impl OffscreenHost {
         result
     }
 
+    fn reserve_read(&mut self, wanted: Option<Wanted>, report: &mut Report) {
+        if let Some(wanted) = wanted {
+            let region = wanted.copy_region(&self.state);
+            report
+                .reclaimed
+                .add(self.make_room_to_read(ids::render_texture(wanted.texture), region));
+        }
+    }
+
     fn run_parts(
         &mut self,
         snapshot: &GraphicsSnapshot,
@@ -177,8 +186,7 @@ impl OffscreenHost {
             from = until;
             // The first build also creates the render textures the dispatches bind.
             let skippable = index > 0 || placements.is_empty();
-            let (mut operations, kept, wrote_screen) =
-                self.build_last_part(records, last, skippable, adapted)?;
+            let (mut operations, kept) = self.build_last_part(records, last, skippable, adapted)?;
             built += kept;
             let work = placements.get(index).map(|placed| placed.work);
             let prepared = work.and_then(|work| {
@@ -189,13 +197,7 @@ impl OffscreenHost {
                 Some(Probe::plan(trace, &self.state, operations.as_mut()))
             });
             let wanted = work.and_then(|work| Wanted::of(&snapshot.work[work]));
-            if let Some(wanted) = wanted {
-                let region = wanted.copy_region(&self.state);
-                adapted
-                    .report
-                    .reclaimed
-                    .add(self.make_room_to_read(ids::render_texture(wanted.texture), region));
-            }
+            self.reserve_read(wanted, &mut adapted.report);
             let submitted = Instant::now();
             let result = self.submit(
                 operations,
@@ -204,7 +206,6 @@ impl OffscreenHost {
                 wanted,
             )?;
             adapted.report.phases.submit += submitted.elapsed();
-            self.note_screen_written(wrote_screen);
             let _span = crate::update_timing::Profile::span("read_resolve");
             result.resolve(
                 self.runtime.device(),
@@ -221,21 +222,21 @@ impl OffscreenHost {
 
     /// Builds the last part of a run, which the run's dispatch or read follows in its own
     /// submission. A part of state records alone builds nothing when `skippable`. Returns the
-    /// operations, the records kept and whether they write the screen.
+    /// operations and the number of records kept.
     fn build_last_part(
         &mut self,
         records: &[Record],
         part: Range<usize>,
         skippable: bool,
         adapted: &mut Adapted,
-    ) -> Result<(Option<OffscreenOperations>, usize, bool), FlushError> {
+    ) -> Result<(Option<OffscreenOperations>, usize), FlushError> {
         let segment = with_globals(&records[..part.start], &records[part]);
         if skippable && segment.iter().all(is_state) {
-            return Ok((None, 0, false));
+            return Ok((None, 0));
         }
-        let (operations, kept, wrote_screen) =
+        let (operations, kept) =
             self.build_segment(&mut adapted.frame, segment, &mut adapted.report)?;
-        Ok((Some(operations), kept, wrote_screen))
+        Ok((Some(operations), kept))
     }
 
     /// Builds and submits each of `parts` of `records` on its own, and returns how many of their
@@ -249,24 +250,14 @@ impl OffscreenHost {
         let mut built = 0;
         for part in parts {
             let segment = with_globals(&records[..part.start], &records[part.clone()]);
-            let (operations, kept, wrote_screen) =
+            let (operations, kept) =
                 self.build_segment(&mut adapted.frame, segment, &mut adapted.report)?;
             built += kept;
             let submitted = Instant::now();
             self.submit(Some(operations), None, None, None)?;
             adapted.report.phases.submit += submitted.elapsed();
-            self.note_screen_written(wrote_screen);
         }
         Ok(built)
-    }
-
-    /// Notes that a submitted part drew into the screen's colour.
-    fn note_screen_written(&mut self, wrote_screen: bool) {
-        // A later segment that fails does not undo what this one drew.
-        self.screen_written |= wrote_screen;
-        if wrote_screen {
-            self.note_screen_flushed();
-        }
     }
 
     fn build_segment(
@@ -274,7 +265,7 @@ impl OffscreenHost {
         frame: &mut OffscreenFrame,
         segment: Vec<Record>,
         report: &mut Report,
-    ) -> Result<(OffscreenOperations, usize, bool), FlushError> {
+    ) -> Result<(OffscreenOperations, usize), FlushError> {
         with_segment(frame, segment, |part| {
             let built = build_for(
                 &mut self.state,
@@ -282,6 +273,10 @@ impl OffscreenHost {
                 &self.arena,
                 part,
                 BuildKind::Sync,
+                Some(Reclaiming {
+                    adapter: &mut self.adapter,
+                    settling: Settling::Wait,
+                }),
             );
             // A refused segment still contributes its diagnostics.
             let kept = part
@@ -292,9 +287,8 @@ impl OffscreenHost {
                     !is_test_render(record, &part.frame.probe.test_targets) && !is_state(record)
                 })
                 .count();
-            let wrote_screen = writes_screen(&part.frame.records);
             report.absorb_failures(std::mem::take(&mut part.report));
-            Ok((built?, kept, wrote_screen))
+            Ok((built?, kept))
         })
     }
 
@@ -429,6 +423,10 @@ fn with_segment<T>(
 #[cfg(test)]
 #[path = "../tests/flush/segment_recovery.rs"]
 mod segment_recovery;
+
+#[cfg(test)]
+#[path = "../tests/flush/build_retry.rs"]
+mod build_retry;
 
 #[cfg(test)]
 mod tests {

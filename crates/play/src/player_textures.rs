@@ -1,9 +1,15 @@
 //! Brings the textures a player's managed code stored into the scene textures a frame draws with.
 #[cfg(test)]
+#[path = "player_textures_tests.rs"]
+mod tests;
+#[cfg(test)]
 #[path = "player_ui_tests.rs"]
 mod ui_tests;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use worldrunner_disunity_runtime::{DisunityHost, StoredAssetReader};
 use worldrunner_render_plan::simulation::SpriteTextures;
@@ -17,10 +23,6 @@ use crate::{
 /// Player textures take renderer identities from here up; the managed engine allocates them.
 pub const FIRST_PLAYER_TEXTURE: u64 = 1 << 40;
 
-/// The window's device is created for the scene it starts with, which has no block-compressed
-/// textures, so it cannot upload them; block formats are decoded here instead.
-const BLOCK_PATH: BlockPath = BlockPath::Rgba8;
-
 /// Which generation of each player texture the scene textures hold.
 #[derive(Debug, Default)]
 pub struct PlayerTextures {
@@ -31,9 +33,29 @@ pub struct PlayerTextures {
     offscreen_images: BTreeSet<u64>,
     /// The textures converted again since [`PlayerTextures::take_changed`] last ran.
     changed: BTreeSet<u64>,
+    /// Whether the device the textures go to samples block-compressed textures.
+    blocks: bool,
 }
 
 impl PlayerTextures {
+    /// Converts for a device with `features`: stored DXT1, DXT5 and BC4 textures stay
+    /// block-compressed when the device samples blocks and are decoded to RGBA8 otherwise.
+    #[must_use]
+    pub fn for_features(features: wgpu::Features) -> Self {
+        Self {
+            blocks: features.contains(wgpu::Features::TEXTURE_COMPRESSION_BC),
+            ..Self::default()
+        }
+    }
+
+    fn block_path(&self) -> BlockPath {
+        if self.blocks {
+            BlockPath::Dds
+        } else {
+            BlockPath::Rgba8
+        }
+    }
+
     pub(crate) fn generation(&self, identity: u64) -> u64 {
         self.generations.get(&identity).copied().unwrap_or(0)
     }
@@ -92,6 +114,22 @@ impl PlayerTextures {
         Ok(())
     }
 
+    /// Drops the converted player textures that are not in `drawn`, and forgets their
+    /// generations so a later refresh converts them again.
+    pub fn release_unless_drawn(&mut self, drawn: &BTreeSet<u64>, textures: &mut SpriteTextures) {
+        let held: Vec<u64> = textures
+            .textures
+            .keys()
+            .copied()
+            .filter(|identity| *identity >= FIRST_PLAYER_TEXTURE && !drawn.contains(identity))
+            .collect();
+        for identity in held {
+            textures.textures.remove(&identity);
+            self.generations.remove(&identity);
+            self.changed.remove(&identity);
+        }
+    }
+
     pub(crate) fn convert(
         &mut self,
         identity: u64,
@@ -100,10 +138,10 @@ impl PlayerTextures {
     ) {
         self.generations.insert(identity, stored.generation);
         self.offscreen_images.remove(&identity);
-        match player_scene_texture(stored, BLOCK_PATH) {
+        match player_scene_texture(stored, self.block_path()) {
             Ok(scene) => {
                 self.failures.remove(&identity);
-                textures.textures.insert(identity, scene);
+                textures.textures.insert(identity, Arc::new(scene));
                 self.changed.insert(identity);
             }
             Err(error) => {

@@ -391,7 +391,7 @@ impl Renderer {
             self.settle_first_drawable(host, generation, native_drawable, submitted.as_ref());
         }
         let ticket = Settlement::finish(settlement, submitted.map(|(ticket, _)| ticket))?;
-        self.game_screen.submitted();
+        self.game_screen.submitted(ticket.submitted().serial());
         retained::finish_admitted_frame(self, host, view, retained_capture, ticket, frame_output)?;
         Ok(frame_output)
     }

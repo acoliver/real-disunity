@@ -62,9 +62,14 @@ impl ResourceClass {
 
 type Counters = [AtomicU64; ResourceClass::ALL.len()];
 
-/// A shared tally of live tracked resources. Clones share one tally.
+/// A shared tally of live tracked resources. Clones share one tally and one device-local
+/// capacity.
 #[derive(Clone, Default)]
-pub struct MemoryCensus(Arc<Counters>);
+pub struct MemoryCensus {
+    counters: Arc<Counters>,
+    /// The adapter's device-local bytes, or zero while they are unknown.
+    device_local: Arc<AtomicU64>,
+}
 
 impl fmt::Debug for MemoryCensus {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -74,16 +79,64 @@ impl fmt::Debug for MemoryCensus {
     }
 }
 
+/// A request for device memory that the adapter's device-local memory cannot hold beside what
+/// the census already counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "{requested} bytes requested with {resident} bytes already resident exceed the adapter's {device_local} bytes of device-local memory"
+)]
+pub struct DeviceMemoryExceeded {
+    /// Bytes the census counted when the request was made.
+    pub resident: u64,
+    /// Bytes the request asked for.
+    pub requested: u64,
+    /// The adapter's device-local memory.
+    pub device_local: u64,
+}
+
 impl MemoryCensus {
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Records how much device-local memory the adapter has, for [`Self::admit`]. Zero means
+    /// unknown.
+    pub fn set_device_local(&self, bytes: u64) {
+        self.device_local.store(bytes, Ordering::Relaxed);
+    }
+
+    /// The adapter's device-local bytes where they are known.
+    pub fn device_local(&self) -> Option<u64> {
+        Some(self.device_local.load(Ordering::Relaxed)).filter(|&bytes| bytes > 0)
+    }
+
+    /// Checks that `requested` more bytes fit in the adapter's device-local memory beside every
+    /// byte counted now. Always admits while the adapter's memory is unknown.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeviceMemoryExceeded`] when the counted and requested bytes are more than the
+    /// adapter's device-local memory.
+    pub fn admit(&self, requested: u64) -> Result<(), DeviceMemoryExceeded> {
+        let Some(device_local) = self.device_local() else {
+            return Ok(());
+        };
+        let resident = self.snapshot().total();
+        if resident + u128::from(requested) <= u128::from(device_local) {
+            return Ok(());
+        }
+        Err(DeviceMemoryExceeded {
+            resident: u64::try_from(resident).unwrap_or(u64::MAX),
+            requested,
+            device_local,
+        })
+    }
+
     /// Counts `bytes` under `class` until the returned entry drops.
     pub fn track(&self, class: ResourceClass, bytes: u64) -> CensusEntry {
-        self.0[class.index()].fetch_add(bytes, Ordering::Relaxed);
+        self.counters[class.index()].fetch_add(bytes, Ordering::Relaxed);
         CensusEntry {
-            counters: Arc::clone(&self.0),
+            counters: Arc::clone(&self.counters),
             class,
             bytes,
         }
@@ -92,7 +145,7 @@ impl MemoryCensus {
     /// The bytes currently counted in each class.
     pub fn snapshot(&self) -> CensusSnapshot {
         CensusSnapshot(std::array::from_fn(|index| {
-            self.0[index].load(Ordering::Relaxed)
+            self.counters[index].load(Ordering::Relaxed)
         }))
     }
 
@@ -187,9 +240,9 @@ impl CensusSnapshot {
         self.0[class.index()]
     }
 
-    /// The sum over every class.
-    pub fn total(&self) -> u64 {
-        self.0.iter().sum()
+    /// The sum over every class, widened before addition so cross-class totals cannot overflow.
+    pub fn total(&self) -> u128 {
+        self.0.iter().map(|&bytes| u128::from(bytes)).sum()
     }
 
     /// Each class with its bytes, in report order.
@@ -295,6 +348,25 @@ mod tests {
     }
 
     #[test]
+    fn admission_counts_resident_bytes_against_known_device_memory_only() {
+        let census = MemoryCensus::new();
+        let _mesh = census.track(ResourceClass::Mesh, 600);
+        assert_eq!(census.admit(u64::MAX), Ok(()), "unknown memory admits all");
+        census.set_device_local(1000);
+        assert_eq!(census.device_local(), Some(1000));
+        assert_eq!(census.admit(400), Ok(()), "600 + 400 fills the memory");
+        assert_eq!(
+            census.admit(401),
+            Err(DeviceMemoryExceeded {
+                resident: 600,
+                requested: 401,
+                device_local: 1000
+            })
+        );
+        assert_eq!(census.clone().device_local(), Some(1000), "clones share it");
+    }
+
+    #[test]
     fn entries_count_until_they_drop() {
         let census = MemoryCensus::new();
         let mesh = census.track(ResourceClass::Mesh, 96);
@@ -308,6 +380,27 @@ mod tests {
         assert_eq!(census.snapshot().get(ResourceClass::Mesh), 32);
         drop(second);
         assert_eq!(census.snapshot(), CensusSnapshot::default());
+    }
+
+    #[test]
+    fn exact_u64_max_census_total_displays_without_overflow() {
+        let census = MemoryCensus::new();
+        let _texture = census.track(ResourceClass::Texture, u64::MAX);
+        assert_eq!(
+            census.snapshot().to_string(),
+            "total=18446744073709551615 texture=18446744073709551615 mesh=0 instance=0 terrain_page=0 shadow_map=0 render_target=0 uniform=0 staging=0"
+        );
+    }
+
+    #[test]
+    fn cross_class_u64_max_plus_one_total_displays_without_overflow() {
+        let census = MemoryCensus::new();
+        let _texture = census.track(ResourceClass::Texture, u64::MAX);
+        let _mesh = census.track(ResourceClass::Mesh, 1);
+        assert_eq!(
+            census.snapshot().to_string(),
+            "total=18446744073709551616 texture=18446744073709551615 mesh=1 instance=0 terrain_page=0 shadow_map=0 render_target=0 uniform=0 staging=0"
+        );
     }
 
     #[test]

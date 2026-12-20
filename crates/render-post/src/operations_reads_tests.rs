@@ -504,3 +504,28 @@ fn noop_exact_operation_ids_and_detached_reads_survive_all_analyses() {
     assert_eq!(plan.ids().collect::<Vec<_>>(), expected);
     assert_eq!(detached(), [(rig.target, 2)]);
 }
+
+#[test]
+fn noop_operation_identity_includes_stage_name_level_and_occurrence() {
+    let rig = Rig::noop();
+    for count in [4, 256] {
+        let mut operations: Vec<_> = (0..count)
+            .map(|index| {
+                let mut op = rig.copy("copy", index + 1);
+                op.id.occurrence = index;
+                op
+            })
+            .collect();
+        operations[1].id = id("other");
+        operations[2].id = id("copy");
+        operations[2].id.stage.level = 1;
+        let reads = [rig.sampled(rig.target, count)];
+        let compiled = rig.compile(&operations, &reads).unwrap();
+        assert!(compiled.ids().eq(operations.iter().map(|op| op.id)));
+
+        let repeated = operations[0].id;
+        operations.last_mut().unwrap().id = repeated;
+        assert!(matches!(rig.compile(&operations, &reads),
+            Err(ContractError::Raster(actual)) if actual == repeated));
+    }
+}

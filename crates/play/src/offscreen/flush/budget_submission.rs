@@ -1,7 +1,8 @@
 //! Hold synthetic acknowledgements so each boundary sees a different FIFO head.
 use super::OffscreenHost;
-use super::{Adapted, OffscreenError, ProgramError, Report, build};
+use super::{Adapted, OffscreenError, ProgramError, Report};
 use crate::offscreen::adapter::OffscreenAdapter;
+use crate::offscreen::adapter::build;
 use crate::offscreen::compute::{ComputeAdapter, NoKernels};
 use crate::update_timing::Profile;
 use worldrunner_render_gpu::configuration::{AllocationBudget, AllocationSet, Configuration};
@@ -187,4 +188,117 @@ fn held_and_unprofiled_ticks_cannot_supply_stale_budget_samples() {
             "prior_submission=none_pending"
         ]
     );
+}
+
+fn screen_clear(host: &mut OffscreenHost, size: [u32; 2]) -> super::OffscreenOperations {
+    use crate::offscreen::adapter::build_for;
+    use worldrunner_render_program::unity::offscreen::BuildKind;
+    use worldrunner_render_program::unity::offscreen::frame::{
+        Attachment, Attachments, Clear, Record,
+    };
+
+    host.set_screen(Some(size));
+    let id = super::ids::screen_color();
+    let mut adapted = Adapted {
+        frame: OffscreenFrame {
+            render_textures: vec![RenderTextureSpec {
+                id,
+                size,
+                dimension: RenderDimension::D2,
+                graphics_format: 4,
+                depth_bits: 24,
+                depth_stencil_format: 0,
+                mips: 1,
+                srgb: true,
+                generation: 0,
+            }],
+            records: vec![Record::Clear {
+                target: Attachments::single(
+                    Some(Attachment {
+                        texture: id,
+                        mip: 0,
+                    }),
+                    None,
+                ),
+                clear: Clear {
+                    color: Some([0.25, 0.5, 0.75, 1.0]),
+                    ..Clear::default()
+                },
+            }],
+            ..OffscreenFrame::default()
+        },
+        report: Report::default(),
+        placements: Vec::new(),
+        authored_producer: None,
+        record_ordinals: None,
+        ui_error: None,
+    };
+    build_for(
+        &mut host.state,
+        &mut host.runtime,
+        &host.arena,
+        &mut adapted,
+        BuildKind::Sync,
+        None,
+    )
+    .unwrap()
+}
+
+#[test]
+fn only_submitted_screen_clears_publish_their_authority_serial() {
+    let mut host = host();
+    let operations = screen_clear(&mut host, [8, 4]);
+    assert_eq!(host.screen_flush_writer(), None);
+    host.submit(Some(operations), None, None, None).unwrap();
+    let first = host.screen_flush_writer().expect("submitted clear");
+    assert_eq!(first.0, host.runtime.authority().submitted_serial());
+    let (texture, written) = host.screen_texture().unwrap();
+    assert!(written);
+
+    drop(screen_clear(&mut host, [8, 4]));
+    host.submit(None, None, None, None).unwrap();
+    assert_eq!(host.screen_flush_writer(), Some(first));
+
+    let operations = screen_clear(&mut host, [8, 4]);
+    host.submit(Some(operations), None, None, None).unwrap();
+    let (serial, overwrite) = host.screen_flush_writer().expect("submitted overwrite");
+    assert_eq!(serial, host.runtime.authority().submitted_serial());
+    assert!(serial > first.0);
+    assert_eq!(host.screen_texture().unwrap().0, texture);
+    assert_eq!(overwrite.allocation(), first.1.allocation());
+    assert_eq!(overwrite.operation_index(), first.1.operation_index());
+    assert_eq!(overwrite.operation(), first.1.operation());
+    assert_eq!(overwrite.version(), first.1.version());
+
+    drop(screen_clear(&mut host, [16, 8]));
+    assert_ne!(host.screen_texture().unwrap().0, texture);
+    assert_eq!(host.screen_flush_writer(), None);
+    host.set_screen(None);
+    assert!(host.screen_texture().is_none());
+    assert_eq!(host.screen_flush_writer(), None);
+}
+
+#[test]
+fn a_refused_second_segment_keeps_the_first_screen_writer() {
+    let mut host = host();
+    let first = screen_clear(&mut host, [8, 4]);
+    host.submit(Some(first), None, None, None).unwrap();
+    let published = host.screen_flush_writer().expect("submitted first segment");
+    let (texture, written) = host.screen_texture().unwrap();
+    assert!(written);
+
+    let second = screen_clear(&mut host, [8, 4]);
+    let authority = host.runtime.authority().clone();
+    let serial = authority.submitted_serial();
+    assert_eq!(published.0, serial);
+    // Exclude new recordings while the first submission may still be in flight.
+    let replacement = authority.try_replacement().unwrap();
+    assert!(matches!(
+        host.submit(Some(second), None, None, None),
+        Err(super::FlushError::Program(ProgramError::Busy))
+    ));
+    drop(replacement);
+    assert_eq!(authority.submitted_serial(), serial);
+    assert_eq!(host.screen_texture(), Some((texture, true)));
+    assert_eq!(host.screen_flush_writer(), Some(published));
 }

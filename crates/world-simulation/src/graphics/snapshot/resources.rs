@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use super::{Frame, GraphicsSnapshot, RendererView, SharedSection, rebuilt};
 use crate::World;
@@ -11,6 +12,7 @@ pub(super) fn material_names(work: &[OffscreenWork]) -> impl Iterator<Item = Mat
     work.iter().filter_map(|work| match work {
         OffscreenWork::Blit { material, .. } => *material,
         OffscreenWork::DrawMesh { material, .. }
+        | OffscreenWork::DrawMeshIndirect { material, .. }
         | OffscreenWork::DrawMeshBatch { material, .. }
         | OffscreenWork::DrawProcedural { material, .. } => Some(*material),
         _ => None,
@@ -26,7 +28,7 @@ pub(super) fn renderer_materials(views: &[RendererView]) -> impl Iterator<Item =
 #[derive(Clone, Default)]
 pub(super) struct Materials {
     pub(super) shaders: super::SharedSection<BTreeMap<ShaderId, WorldShader>>,
-    pub(super) materials: super::SharedSection<BTreeMap<MaterialId, WorldMaterial>>,
+    pub(super) materials: super::SharedSection<BTreeMap<MaterialId, Arc<WorldMaterial>>>,
 }
 
 #[cfg(any(test, all(debug_assertions, feature = "verify-graphics-snapshot")))]
@@ -55,7 +57,9 @@ pub(super) fn read_materials(
                 .entry(material.shader)
                 .or_insert_with(|| shader.clone());
         }
-        read.materials.make_mut().insert(id, material.clone());
+        read.materials
+            .make_mut()
+            .insert(id, Arc::new(material.clone()));
     }
     read
 }
@@ -73,6 +77,9 @@ impl ComputeNames {
             match record {
                 OffscreenWork::DrawMeshBatch { batch, .. } => {
                     names.buffers.insert(batch.buffer);
+                }
+                OffscreenWork::DrawMeshIndirect { args, .. } => {
+                    names.buffers.insert(*args);
                 }
                 OffscreenWork::Dispatch {
                     shader, bindings, ..
@@ -265,7 +272,7 @@ impl ResourceSections {
             .selected
             .materials
             .values()
-            .flat_map(material_buffers)
+            .flat_map(|material| material_buffers(material))
             .collect();
         self.material_key = key;
         self.shader_revision = world.graphics.shader_revision;
@@ -292,7 +299,7 @@ impl ResourceSections {
                 self.selected
                     .materials
                     .make_mut()
-                    .insert(id, material.clone());
+                    .insert(id, Arc::new(material.clone()));
             }
             if let Ok(shader) = world.shader(material.shader) {
                 self.selected
@@ -385,6 +392,9 @@ fn copy_frame_materials(
         for buffer in material_buffers(material) {
             super::copy_buffer(&mut snapshot.compute_buffers, world, buffer);
         }
-        snapshot.materials.make_mut().insert(id, material.clone());
+        snapshot
+            .materials
+            .make_mut()
+            .insert(id, Arc::new(material.clone()));
     }
 }

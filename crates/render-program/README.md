@@ -476,6 +476,9 @@ Several runtimes and other renderer crates can record into the same frame; `test
   `PendingTargetRead::begin` starts the map without waiting through render-post's `AsyncReadback`, and `MappingTargetRead::try_finish` returns the image once the host has polled the device after the GPU completed the frame, `None` before; the blocking `resolve` and the non-blocking map share the copy, the staging and the unpadding.
 - **Budget.** Buffers, textures, render targets and their depth attachments, readback staging buffers and the staging of a recorded write are preflighted with `AllocationSet::validate` and added to the bytes already live.
   Over the budget is `ProgramError::OverBudget`, and nothing is created.
+  A runtime built with `count_viewer()` (Play's) has the device's budget, shared with the viewer on the same device: admission subtracts the bytes the authority's `MemoryCensus` counts that this runtime does not hold itself (`ProgramRuntime::viewer_bytes`), so `OverBudget { budget }` reports the budget less those bytes, while `budget()` stays the configured one.
+  The runtime never records into the census itself, and a viewer that releases its census entries gives the room back to the next admission.
+  A runtime without it has an allotment of its own (render-scene's runtimes for games and scene programs): its budget bounds what it and its owners hold, whatever else the renderer counts in the census.
   Pipelines, shader modules, bind groups and the sampler are not counted, because an `AllocationSet` describes buffer, texture and readback storage only.
   `live_bytes` reports the total.
 - **Release.** `release_buffer`, `release_texture` and `release_target` fail with `ProgramError::Busy` while a frame is being recorded.
@@ -649,6 +652,9 @@ A renderer that already owns buffers, textures and samplers can have a program d
   `tests/lent/set_layout.rs` draws through a group the runtime built from imports and reads the channels back bitwise, and checks the refusals and the depth case.
 - **External holds.** `ProgramRuntime::hold_external(label, bytes)` counts the bytes of a resource its owner creates and keeps itself in `live_bytes` and against the runtime's budget until the returned `ExternalHold` drops, and refuses by name (`OverBudget`) with nothing counted when they do not fit.
   An owner calls it before it creates the resource, so one budget bounds what the owner holds and what the runtime allocates.
+  `hold_counted_external(label, bytes)` is the same hold for bytes the owner also counts in the authority's census (render-scene's `GameResources` counts every declared buffer, texture and staging ring that way): the ledger remembers that part of its holds and the census bytes admission subtracts from the budget of a `count_viewer()` runtime are the census total less it, so those bytes count once.
+  Call it before the census counts the resource, as with `hold_external`. `hold_external` bytes are not in the census and nothing of them is taken out of it.
+  `tests/program/budget.rs` tracks viewer bytes in the census and shows a runtime without `count_viewer()` ignoring them, an allocation that fits the budget alone refused at the smaller budget and admitted when the entry drops, and a counted hold subtracted once.
   The bytes count as given (render-gpu `AllocationSet::external`): the owner has checked its resource against the device, so no buffer rule applies, and a texture of three one-byte texels or one larger than `max_buffer_size` is held like any other; zero bytes are refused.
   `tests/program/budget.rs` fills the budget from outside and shows the runtime's own allocation refused, then admitted after the hold drops, and holds byte counts no buffer could have.
 - **Lent sets for vertex-only programs.** `ProgramRuntime::vertex_only_program_in(vertex, &[ExternalSet])` lends sets to a program with no fragment stage, under the rules of `graphics_program_in` (`ExternalSetConflict` for a set lent twice, `UndeclaredResource` and `Mismatch` for a resource the declaration misses).
@@ -676,6 +682,9 @@ The viewer admits them on its frame's recording and `render-scene` encodes the r
 When the original packet is consumed or discarded, its operation list releases its payload and returns empty backing storage for reuse by the producer.
 This does not change how the admitted frame retains resources through submission completion.
 Neither consumer needs the adapter feature in production.
+`AdmittedOffscreen::texture_writer` resolves the final checked writer of a texture mip and layer, including the admitted operation index.
+`export_writer` additionally requires the exact resource/texture export.
+A discarded final write has no export writer.
 `ids`, `layers` and `sampler` (mesh, texture and shader ids, property layers and sampler states) are neutral too.
 
 For a standalone target diagnostic, call `OffscreenOperations::diagnostic_external_keys` before admission to include the staging buffers that the host reads after submission.
@@ -698,10 +707,22 @@ Separately allocated lists compare the ordered draws and their property values b
 When replay is stale, only the successful retry contributes to these list counters.
 Diagnostic `check` and `check_measured` calls leave all three totals unchanged.
 
-A replay lookup uses the record index in the last build that published retained lists for this arena.
-A successful synchronous segment can replace the entries left by an ordinary frame, even when the segment keeps no lists.
-A missing entry alone does not establish that the previous build discarded a reusable list.
+When consecutive ordinary builds in an arena have the same number of draw lists, replay compares them in draw order.
+An intervening globals record can move a list without changing its inputs. The operation and draw pass both use the current record index.
+If the list counts differ or either build is synchronous, lookup uses the record index instead.
+The arena keeps one set of retained lists per build kind, so a successful synchronous segment never replaces the entries an ordinary frame left. Each kind keeps the lists of its own last successful build, even when that build kept none.
+A segment that writes a texture or replaces a buffer or shader an ordinary list reads still invalidates that list, because stamp validation is unchanged.
+A missing entry alone does not establish that the previous build discarded a reusable list. The last build of that kind can have a different kind of record at that index.
 If the slot exists, the first input mismatch ends the comparison. Only a matching stamp reaches the check that applies the retained effects.
+A list can replay its packets and skip diagnostics when some draws had no matching pass, lacked a texture input, buffer input or mesh channel, or sampled an overlapping attachment.
+The partial list compares the full globals, and replacing a shader invalidates any list that names it, including lists that only name it in skipped draws.
+A texture input that names nonresident storage still refuses the build at its record when binding reaches that input.
+
+For a complete list, the globals check covers the active pass's keyword choices, render state, bound uniform blocks (including PGlobals and derived texel sizes), sampled textures and structured buffers.
+It ignores unrelated global entries and reads shadowed by higher layers; property values compare bit for bit, including signed zeros and NaN payloads.
+A DOTS batch can produce several draws. Replay needs coverage of every item, since one batch's extra draws can hide a skipped item in the total draw count.
+Without that coverage, the full globals in force at the list's record must match exactly.
+The check follows the same ambient inputs as constant packing. For example, a draw that supplies `unity_SHAr` overrides the global value used for `unity_DOTS_SHAr`.
 
 Retained draw selection compares interned keyword sets; each material's keywords are combined with an active global keyword layer once per build.
 Each immutable property layer is prepared once per build for fixed-function state and resource bindings.
@@ -713,7 +734,8 @@ Draws with the same PGlobals layout, global layer and view can share packed cons
 Each sharer retains the packed block for the next build, and one pack supplies the shared block when its effective readings change.
 Other blocks, including object constants, reuse their retained bytes when the layout and the properties they read are unchanged.
 A build resolves the placement of each validated packed block once and shares bytes across distinct blocks only after exact comparison.
-Taking back a refused draw releases its added placements and invalidates references to those placements.
+Taking back a skipped draw releases its added placements and invalidates references to those placements.
+Replay checks the skipped draw's tentative pushes against the current prefix and constants limits before taking them back, preserving both the push and sharing counts.
 A sampled texture's generation can invalidate its read description without invalidating a write-only attachment that still has the same allocation.
 Draws can share checked geometry and sampled binding data within one build.
 The planner reads the tracker in record order, so a write between two draws can change which mip levels the later draw binds and the versions it declares.
@@ -830,6 +852,10 @@ The layers are asked in the order textures are: per-draw values, the camera's or
 A draw whose buffer no layer names is left out and counted by property in `missing_buffer_draws()` (a blit with such a material fails with `MissingBuffer`).
 A writable storage slot, a buffer shorter than the shader reads, and a stage the device binds fewer storage buffers to than the shader declares (a vertex stage with none, on some adapters) are refused by name as `UnsupportedBuffer`.
 `ListDraw::instances` is the number of instances a list item draws, as `DrawMeshInstancedIndirect` does with the instance count of its arguments; 0 draws nothing and plans nothing, and camera renders draw one.
+A DOTS batch supplies `unity_DOTSInstanceData` at its window offset, including when the player shader declares it as a uniform block.
+When the stages sharing a binding declare fixed arrays, the draw binds the largest declared span in bytes (element count times stride).
+If any stage using that binding declares a runtime-sized array, the draw binds the full batch window.
+Loads beyond a stage's own fixed array return zero even when the other stage reads farther.
 
 A `TextureInput` may carry a `SamplerState` (wrap along U, V and W, a filter mode and an anisotropy).
 `SamplerState::new(u, v, filter)` wraps W by clamping to the edge and reads without anisotropy.

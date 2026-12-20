@@ -142,8 +142,16 @@ emitting `Presented`. Desktop capture-only work leaves the displayed snapshot al
 Snapshots share meshes, textures, materials and unchanged object tables through
 `Arc`. A published object edit copies the previous table only if a displayed
 snapshot still references it. Accepting an edit keeps the existing batch-sized
-cost. There is no GPU readback, physics world or spatial acceleration structure.
-Picking uses undeformed resident LOD-zero triangles and material/LOD-slot sidedness.
+cost. There is no GPU readback or physics world. Each presented snapshot owns a
+render-plan `PickIndex` (a bounding-volume hierarchy over the placements' world
+bounds), built by the first pick against that presentation and shared with later
+presentations that change neither the scene nor any object. Repeated picks of an
+unchanged presentation reuse it, a ray that misses every placement does no
+per-placement work and never consults `include`, and a presentation nobody picks
+against builds nothing. A presentation that carries object edits discards the index
+and the next pick rebuilds it in O(objects log objects); until then the previous
+presentation keeps its own index, so the displayed frame stays pickable while a
+replacement is pending. Picking uses undeformed resident LOD-zero triangles and material/LOD-slot sidedness.
 Texture alpha, shader wind, distance-fade dithering, billboard replacement, terrain,
 water and UI are outside this geometric query. This is suitable for object selection,
 but does not reproduce every shaded pixel. The retained object API has no separate
@@ -511,7 +519,8 @@ directly, without resampling. If the maximum reduction still exceeds the budget,
 the maximum is used and the reported choice has `fits: false`.
 
 The choice includes incoming fixed-size scene textures and the device census at
-preparation time. During replacement, previous textures remain counted until their
+preparation time. Their sum uses `u128`; a total above the `u64::MAX` budget cap
+cannot fit. During replacement, previous textures remain counted until their
 resident generation retires. This is a texture sizing policy, separate from
 presentation allocation admission. Allocations created after the choice and driver
 overhead are outside its estimate. With a policy enabled, retained texture
@@ -672,7 +681,8 @@ ordinary snapshots. `presentation_budget_bytes` reports the
 effective presentation admission budget, including the admitted replacement peak.
 `resident_bytes` is the device's GPU memory census at submission, by resource class
 (textures, meshes, instances, shadow maps and the rest); classes the engine does not count
-yet read zero. `upload_staging` counts the device's reusable upload staging since startup:
+yet read zero. Individual class counts are `u64`, and `total()` sums them as `u128`.
+`upload_staging` counts the device's reusable upload staging since startup:
 chunks created and held, uploads and uploaded bytes. Steady frames reuse chunks, so
 `chunks_created` stops growing once the frames in flight have settled. Polling, capture-only work and queued
 CPU edits do not replace it. Storage is one snapshot, with no event backlog or
@@ -916,6 +926,21 @@ writer, the viewer uses the last submitted contents of that allocation. A host
 that filled the texture in an earlier submission can declare that when it calls
 `GameScreen::new`. An unwritten or withdrawn screen selects the stock scene.
 
+The host-written flag declares contents. A Play flush also supplies the checked
+writer of those contents. For a viewer frame, the viewer checks the admitted
+`GAME_SCREEN` export against the offered texture and records its writer only
+when the frame is submitted. Replacing or refusing pending work leaves the
+previously submitted writer intact.
+
+The writer records the allocation, subresource version, operation and its index
+in the admitted packet. Those values can repeat. The viewer distinguishes host
+and viewer writes and orders them by submission serial on their shared
+authority, independently of managed update numbers. Reoffering an older flush
+cannot displace a newer viewer write. A frame that only samples the screen
+keeps the last writer. Changing or withdrawing the allocation discards its
+pending and submitted writers. A serial establishes submission order only;
+GPU completion and display require separate evidence.
+
 Accumulated capture samples (supersampling, temporal samples, jitter or native
 RCAS) offer the screen and carry the queued operations like an ordinary frame.
 The first admitted warm-up or sample runs the operations once. Later samples
@@ -947,6 +972,13 @@ If preparing an update submits GPU work, the call returns pending without taking
 the operations; a later call checks compatibility before rendering.
 
 `SharedGpu` is the same instance, adapter and device without a window: `SharedGpu::headless` makes one, and `RetainedHost::windowless(driver, Some(gpu))` runs a windowless session on its device, refusing a scene feature the device lacks as a window does. `WindowlessRetained::is_closed` says when the session has ended, because the driver asked to exit or `shutdown` ran, so a loop that calls `frame` and `poll` knows when to stop.
+
+A windowless `frame()` can return `Ok(false)` while the renderer submits a
+sample for an accumulated capture. Read `submitted_recipe_sample()` after each
+successful `frame()` to get that sample's logical frame number. Ordinary frames,
+blocked requests and page warmup return `None` from the accessor. `poll()` does
+not clear it. The next `frame()` replaces it, so repeated polls do not count as
+new submissions. Use the capture outcome to identify the completed image.
 
 ## World-space procedural triangles
 

@@ -159,6 +159,7 @@ fn format_update(update: &UpdateSpans<'_>) -> (String, [Duration; PHASES.len()])
             "offscreen_build_metrics"
                 | "work_counters"
                 | "mapper_counters"
+                | "encode_counters"
                 | "prior_submission"
                 | "budget_submission"
         )
@@ -411,6 +412,43 @@ mod tests {
     }
 
     #[test]
+    fn worker_thread_spans_count_in_their_stage_total() {
+        let field = |line: &str, name: &str| {
+            line.split_whitespace()
+                .filter_map(|word| word.split_once('='))
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| value.parse::<f64>().unwrap())
+        };
+        let profile = CpuProfile::begin_updates(move |update| {
+            let (line, phases) = format_update(&update);
+            assert!(
+                field(&line, "viewer_submit").is_some_and(|seconds| seconds >= 0.004),
+                "{line}"
+            );
+            assert!(phases[3] >= Duration::from_millis(4), "{line}");
+        })
+        .unwrap();
+        CpuProfile::start_updates();
+        CpuProfile::start_update(9);
+        let spans = CpuProfile::worker();
+        let spans = std::thread::spawn(move || {
+            let recorder = spans.install().unwrap();
+            CpuProfile::frame(9);
+            {
+                let _span = CpuProfile::span("viewer_submit");
+                std::thread::sleep(Duration::from_millis(4));
+            }
+            drop(recorder);
+            spans
+        })
+        .join()
+        .unwrap();
+        CpuProfile::merge(spans.take());
+        CpuProfile::complete_update();
+        drop(profile);
+    }
+
+    #[test]
     fn update_timings_preserve_inclusive_load_burst_fields() {
         use worldrunner_scene_viewer::cpu_profile::CpuSpan;
 
@@ -462,6 +500,10 @@ mod tests {
             "descriptions_reused=6",
             "pipelines_built=7",
             "pipeline_hit=8",
+            "renderer_list_plan_ns=1234",
+            "mesh_list_plan_ns=5678",
+            "renderer_list_plan_calls=1",
+            "mesh_list_plan_calls=2",
         ];
         let (line, _) = format_update(&UpdateSpans {
             frame: 42,
@@ -479,7 +521,9 @@ mod tests {
                         "offscreen_offer_pack_constants=0.003000 offscreen_offer_upload=0.004000 ",
                         "offscreen_offer_finish=0.005000 blocks_packed=1 blocks_reused=2 ",
                         "plans_selected=3 plans_reused=4 descriptions_rebuilt=5 ",
-                        "descriptions_reused=6 pipelines_built=7 pipeline_hit=8"
+                        "descriptions_reused=6 pipelines_built=7 pipeline_hit=8 ",
+                        "renderer_list_plan_ns=1234 mesh_list_plan_ns=5678 ",
+                        "renderer_list_plan_calls=1 mesh_list_plan_calls=2 list_runs=0:3"
                     )
                     .into(),
                 ),
@@ -568,6 +612,46 @@ mod tests {
     }
 
     #[test]
+    fn update_report_keeps_repeated_mapper_details_inside_adapt() {
+        use worldrunner_scene_viewer::cpu_profile::CpuSpan;
+
+        let total = Duration::from_millis(12);
+        let adapt = Duration::from_millis(8);
+        let detail =
+            "renderer_list_ns=1200 renderer_list_calls=4 mesh_list_ns=900 mesh_list_calls=3";
+        let counters = || CpuSpan {
+            frame: 42,
+            stage: "mapper_counters",
+            duration: Duration::ZERO,
+            exclusive: Duration::ZERO,
+            detail: Some(detail.into()),
+        };
+        let (line, phases) = format_update(&UpdateSpans {
+            frame: 42,
+            elapsed: total,
+            total,
+            gap: Duration::ZERO,
+            rows: &[
+                counters(),
+                counters(),
+                CpuSpan {
+                    frame: 42,
+                    stage: "adapt",
+                    duration: adapt,
+                    exclusive: adapt,
+                    detail: None,
+                },
+            ],
+            dropped: 0,
+        });
+        assert_eq!(line.matches(detail).count(), 2, "{line}");
+        assert!(line.contains(" adapt=0.008000 "), "{line}");
+        let zero = Duration::ZERO;
+        let other = Duration::from_millis(4);
+        assert_eq!(phases, [total, zero, adapt, zero, zero, other]);
+    }
+
+    #[test]
     fn update_report_includes_mapper_counters() {
         let (line, _) = format_update(&UpdateSpans {
             frame: 42,
@@ -589,6 +673,33 @@ mod tests {
             "globals_clones=2",
             "view_layers_built=3",
         ] {
+            assert!(fields.contains(&field), "{line}");
+        }
+    }
+
+    #[test]
+    fn update_report_includes_encode_counters() {
+        let detail = concat!(
+            "operations_validated=2 operations_reused=5 draws_validated=9 draws_recorded=3 ",
+            "bundles_built=1 bundles_executed=4 passes_begun=6 draw_ops_fresh=7 ",
+            "draw_ops_unremembered=8 draw_ops_changed=1"
+        );
+        let (line, _) = format_update(&UpdateSpans {
+            frame: 42,
+            elapsed: Duration::ZERO,
+            total: Duration::ZERO,
+            gap: Duration::ZERO,
+            rows: &[worldrunner_scene_viewer::cpu_profile::CpuSpan {
+                frame: 42,
+                stage: "encode_counters",
+                duration: Duration::ZERO,
+                exclusive: Duration::ZERO,
+                detail: Some(detail.into()),
+            }],
+            dropped: 0,
+        });
+        let fields: Vec<_> = line.split_whitespace().collect();
+        for field in detail.split(' ') {
             assert!(fields.contains(&field), "{line}");
         }
     }

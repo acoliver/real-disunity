@@ -26,14 +26,13 @@ use super::assets::sampler_of_world;
 use super::defaults::ShaderFill;
 use super::ids;
 use super::render_textures::RenderTextures;
+use super::residency::TextureLookup;
 use super::stand_ins::StandInReason;
 
 /// Which textures a frame can name, and which render textures its properties did.
 pub struct Textures<'a> {
     pub(super) render: RenderTextures<'a>,
-    stored: &'a BTreeSet<u64>,
-    /// The stored textures the host could not upload, by why.
-    refused: &'a BTreeMap<u64, StandInReason>,
+    pub(super) stored: TextureLookup<'a>,
     notes: TextureNotes,
 }
 
@@ -48,19 +47,10 @@ pub(super) struct TextureNotes {
 }
 
 impl<'a> Textures<'a> {
-    /// `render` is the frame's render texture view, `stored` the identities of the textures the player
-    /// stored that the frame can read, and `refused` the stored textures the host could not
-    /// upload and why, so that a property that names one says so.
-    #[must_use]
-    pub(super) fn with_render(
-        render: RenderTextures<'a>,
-        stored: &'a BTreeSet<u64>,
-        refused: &'a BTreeMap<u64, StandInReason>,
-    ) -> Self {
+    pub(super) fn with_render(render: RenderTextures<'a>, stored: TextureLookup<'a>) -> Self {
         Self {
             render,
             stored,
-            refused,
             notes: TextureNotes::default(),
         }
     }
@@ -74,11 +64,18 @@ impl<'a> Textures<'a> {
         stored: &'a BTreeSet<u64>,
         refused: &'a BTreeMap<u64, StandInReason>,
     ) -> Self {
-        Self::with_render(RenderTextures::new(render, None), stored, refused)
+        Self::with_render(
+            RenderTextures::new(render, None),
+            TextureLookup::Supplied {
+                usable: stored,
+                refused,
+                revisions: None,
+            },
+        )
     }
 
     pub(super) fn without_notes(&self) -> Self {
-        Self::with_render(self.render, self.stored, self.refused)
+        Self::with_render(self.render, self.stored)
     }
 
     pub(super) fn into_notes(self) -> TextureNotes {
@@ -118,7 +115,7 @@ impl<'a> Textures<'a> {
             }),
             TextureRef::Asset(identity) => self
                 .stored
-                .contains(&identity)
+                .is_usable(identity)
                 .then(|| ids::stored_texture(identity))
                 .flatten()
                 .map(|id| (id, None)),
@@ -148,9 +145,8 @@ impl<'a> Textures<'a> {
             TextureRef::None => None,
             TextureRef::Unsent => Some(StandInReason::NotLoaded),
             TextureRef::Asset(identity) => Some(
-                self.refused
-                    .get(identity)
-                    .copied()
+                self.stored
+                    .refusal(*identity)
                     .unwrap_or(StandInReason::ExistsNotLoaded),
             ),
             TextureRef::Global(_) | TextureRef::Temporary(_) | TextureRef::Render(_) => {
@@ -272,6 +268,33 @@ fn stand_in(layer: &mut PropertyLayer, name: &str, texture: TextureId, reason: S
     layer
         .stand_ins
         .insert(name.to_owned(), reason.label().to_owned());
+}
+
+/// What one texture slot of a property block reads: the texture and sampler it resolves to, or
+/// why it names none. Equal readings of equal blocks make equal layers.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Reading {
+    found: Option<(TextureId, Option<SamplerState>)>,
+    missing: Option<StandInReason>,
+}
+
+/// The readings of every texture slot of `blocks`, in order. Reading on a `textures` that keeps its
+/// own notes leaves the notes of the frame alone.
+pub(super) fn readings<'p>(
+    blocks: impl Iterator<Item = &'p ShaderProperties>,
+    textures: &mut Textures<'_>,
+) -> Vec<Reading> {
+    blocks
+        .flat_map(|block| &block.textures)
+        .map(|(_, slot)| {
+            let found = textures.resolve(&slot.texture);
+            let missing = found
+                .is_none()
+                .then(|| textures.why_missing(&slot.texture))
+                .flatten();
+            Reading { found, missing }
+        })
+        .collect()
 }
 
 /// The layer of `properties`.

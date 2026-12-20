@@ -180,13 +180,14 @@ impl PreparedScene {
 
     /// Chooses one texture tier for the textures `eligible` accepts and drops that many top
     /// levels from each before upload (GitHub #376 step 3). `other_resident` is the memory
-    /// already counted outside these textures. Without a policy or a device-local size this
-    /// changes nothing and reports the authored bytes.
+    /// already counted outside these textures, represented as `u128` for cross-class totals.
+    /// Without a policy or a device-local size this changes nothing and reports the authored
+    /// bytes.
     pub fn apply_texture_tier(
         &mut self,
         policy: Option<crate::texture::TextureTierPolicy>,
         device_local: Option<u64>,
-        other_resident: u64,
+        other_resident: u128,
         eligible: impl Fn(worldrunner_render_plan::TextureHandle) -> bool,
     ) -> crate::texture::TierChoice {
         let selected: Vec<usize> = (0..self.textures.len())

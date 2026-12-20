@@ -7,7 +7,8 @@
 use glam::{Mat4, Quat, Vec3, Vec4};
 use worldrunner_render_program::unity::synthetic::SyntheticShader;
 use worldrunner_render_program::unity::synthetic::dots::{
-    HEADER, METADATA, ambient_dots_passes, dots_passes, lit_dots_passes, matrix, word,
+    HEADER, METADATA, ambient_dots_passes, dots_passes, fixed_dots_passes, lit_dots_passes, matrix,
+    word,
 };
 use worldrunner_world_simulation::ComponentDesc;
 use worldrunner_world_simulation::graphics::{ComputeBufferId, DrawBatch, RenderTextureId};
@@ -27,6 +28,11 @@ const COLUMNS: usize = 4;
 /// The shader of the file `dots`: a visible block of four entries.
 pub(super) fn passes() -> SyntheticShader {
     dots_passes(COLUMNS, false)
+}
+
+/// The shader of `dots` with a fixed instance-array declaration sized for the first matrix.
+pub(super) fn fixed_passes() -> SyntheticShader {
+    fixed_dots_passes(COLUMNS, (HEADER + 48) / 4)
 }
 
 /// The shader of the file `lit_dots`: the same block, drawing `unity_LightData.z` in red.
@@ -220,8 +226,11 @@ fn batch_draws_obey_the_camera_and_renderer_list_layer_masks() {
         );
     }
 
+    let _profile = crate::update_timing::Profile::begin().unwrap();
     let run = flush(&mut world, drawn, &stored([(MESH, whole())]));
 
+    assert_eq!(run.outcome.report.renderer_list_calls, 1);
+    assert_eq!(run.outcome.report.mesh_list_calls, 3);
     assert_eq!(
         run.columns(),
         [GREEN, element_color(0), GREEN, GREEN],
@@ -243,6 +252,82 @@ fn a_window_that_starts_inside_the_buffer_is_what_the_metadata_offsets_count_fro
         run.columns(),
         [GREEN, element_color(0), element_color(1), GREEN]
     );
+}
+
+#[test]
+fn a_runtime_array_draws_its_matrix_inside_a_short_caller_window_only() {
+    let (mut world, drawn) = scene();
+    identity_view(&mut world);
+    let material = material(&mut world);
+    let columns = [0, 1];
+    let mut data = instances(&mut world, &columns, 256);
+    data.2 = (HEADER + 48) as u64;
+    assert_eq!(data.1, 256);
+    draw_batch(&mut world, material, batch(data, vec![0, 1]));
+
+    let run = flush(&mut world, drawn, &stored([(MESH, whole())]));
+
+    assert_eq!(run.columns(), [element_color(0), GREEN, GREEN, GREEN]);
+    assert!(
+        run.outcome.report.failures.is_empty(),
+        "{:?}",
+        run.outcome.report.failures
+    );
+    assert!(run.outcome.report.missing_buffers.is_empty());
+    assert!(run.outcome.writes.is_empty());
+}
+
+#[test]
+fn a_runtime_array_draws_a_matrix_beyond_sixteen_kibibytes_when_the_batch_includes_it() {
+    const ELEMENT: usize = 342;
+
+    let (mut world, drawn) = scene();
+    identity_view(&mut world);
+    let material = material(&mut world);
+    let mut columns = vec![3; ELEMENT + 1];
+    columns[ELEMENT] = 0;
+    let data = instances(&mut world, &columns, 256);
+    const { assert!(HEADER + ELEMENT * 48 > 16 * 1024) };
+    draw_batch(
+        &mut world,
+        material,
+        batch(data, vec![u32::try_from(ELEMENT).unwrap()]),
+    );
+
+    let run = flush(&mut world, drawn, &stored([(MESH, whole())]));
+
+    assert_eq!(run.columns(), [[255, 102, 153, 255], GREEN, GREEN, GREEN]);
+    assert!(
+        run.outcome.report.failures.is_empty(),
+        "{:?}",
+        run.outcome.report.failures
+    );
+    assert!(run.outcome.report.missing_buffers.is_empty());
+    assert!(run.outcome.writes.is_empty());
+}
+
+#[test]
+fn a_fixed_array_draws_only_inside_its_declared_range_even_if_the_batch_is_longer() {
+    let (mut world, drawn) = scene();
+    identity_view(&mut world);
+    let shader = shader(&mut world, "dots_fixed");
+    let material = world.create_material(shader).unwrap();
+    let data = instances(&mut world, &[0, 1], 256);
+    assert_eq!(data.1, 256);
+    assert_eq!(data.2, (HEADER + 96) as u64);
+    assert!(HEADER + 48 < usize::try_from(data.2).unwrap());
+    draw_batch(&mut world, material, batch(data, vec![0, 1]));
+
+    let run = flush(&mut world, drawn, &stored([(MESH, whole())]));
+
+    assert_eq!(run.columns(), [element_color(0), GREEN, GREEN, GREEN]);
+    assert!(
+        run.outcome.report.failures.is_empty(),
+        "{:?}",
+        run.outcome.report.failures
+    );
+    assert!(run.outcome.report.missing_buffers.is_empty());
+    assert!(run.outcome.writes.is_empty());
 }
 
 #[test]

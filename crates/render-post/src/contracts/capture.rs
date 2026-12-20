@@ -38,11 +38,16 @@ impl ResourceRegistry {
         let mut compiled = self.compile_operations(device, prefix)?;
         let suffix = CompiledOperations {
             operations: compiled.operations.split_off(boundary),
-            labels: compiled.labels.split_off(boundary),
-            accesses: compiled.accesses.split_off(boundary),
+            labels: std::sync::OnceLock::new(),
+            accesses: std::sync::Arc::new(
+                std::sync::Arc::get_mut(&mut compiled.accesses)
+                    .expect("newly compiled capture has no program entries")
+                    .split_off(boundary),
+            ),
             reads: Vec::new(),
             device: device.clone(),
             staging: std::sync::OnceLock::new(),
+            run: std::sync::OnceLock::new(),
         };
         let writes = CaptureWrites::new(
             compiled.write_keys(),
@@ -83,7 +88,7 @@ impl CompiledOperations {
     pub(super) fn write_keys(&self) -> Vec<WriteKey> {
         self.operations
             .iter()
-            .zip(&self.accesses)
+            .zip(self.accesses.iter())
             .flat_map(|(operation, accesses)| {
                 accesses
                     .textures(operation)

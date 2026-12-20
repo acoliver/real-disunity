@@ -63,9 +63,9 @@ fn source_files(dir: &Path, files: &mut Vec<PathBuf>) -> Result<(), PlayError> {
     Ok(())
 }
 
-/// Runs `build` unless `output` holds a stamp equal to `digest` and `product` exists. The
-/// stamp is removed before building and written only after the build succeeds, so a failed or
-/// interrupted build always builds again. Returns whether it built.
+/// Reuse a matching stamp only if the product and any required bridge assets are present.
+/// Remove the stamp before building so a failed or incomplete build is retried next time.
+/// Returns whether the build ran.
 pub(crate) fn build_unless_current(
     output: &Path,
     product: &Path,
@@ -74,7 +74,8 @@ pub(crate) fn build_unless_current(
 ) -> Result<bool, PlayError> {
     let stamp = output.join(STAMP);
     let current = std::fs::read_to_string(&stamp).is_ok_and(|recorded| recorded == digest);
-    if current && product.is_file() {
+    let bridge = product.file_name() == Some(OsStr::new("Disunity.Play.dll"));
+    if current && product.is_file() && (!bridge || validate_bridge(output).is_ok()) {
         return Ok(false);
     }
     match std::fs::remove_file(&stamp) {
@@ -84,8 +85,66 @@ pub(crate) fn build_unless_current(
         _ => {}
     }
     build()?;
+    if bridge {
+        validate_bridge(output)?;
+    }
     std::fs::write(&stamp, digest).map_err(|error| PlayError::Io(stamp, error))?;
     Ok(true)
+}
+
+/// A stale manifest can omit an entire package, even when its DLL is still on disk.
+fn validate_bridge(output: &Path) -> Result<(), PlayError> {
+    let manifest = output.join("Disunity.Play.deps.json");
+    let invalid = |reason: &str| PlayError::Invalid(format!("{}: {reason}", manifest.display()));
+    let bytes = std::fs::read(&manifest).map_err(|error| PlayError::Io(manifest.clone(), error))?;
+    let deps: serde_json::Value =
+        serde_json::from_slice(&bytes).map_err(|error| invalid(&error.to_string()))?;
+    let active = deps["runtimeTarget"]["name"]
+        .as_str()
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| invalid("missing runtimeTarget.name"))?;
+    let target = deps["targets"][active]
+        .as_object()
+        .ok_or_else(|| invalid(&format!("missing runtime target {active}")))?;
+
+    // The portable bridge build flattens package paths. `runtimeTargets` also lists
+    // alternatives for other platforms, which need not be beside the bridge.
+    let assets: Vec<_> = target
+        .values()
+        .filter_map(|library| library["runtime"].as_object())
+        .flat_map(serde_json::Map::keys)
+        .filter_map(|asset| Path::new(asset).file_name())
+        .filter(|name| {
+            Path::new(name)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("dll"))
+        })
+        .collect();
+    for name in [
+        "Disunity.Play.dll",
+        "Disunity.Engine.dll",
+        "Mono.Cecil.dll",
+        "System.Configuration.ConfigurationManager.dll",
+    ] {
+        if !assets.contains(&OsStr::new(name)) {
+            return Err(invalid(&format!(
+                "target {active} has no runtime entry for {name}"
+            )));
+        }
+    }
+    for name in assets
+        .into_iter()
+        .chain([OsStr::new("Disunity.Play.runtimeconfig.json")])
+    {
+        let path = output.join(name);
+        if !path.is_file() {
+            return Err(PlayError::Invalid(format!(
+                "bridge output is missing {}",
+                path.display()
+            )));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

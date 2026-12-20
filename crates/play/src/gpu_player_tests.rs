@@ -9,6 +9,7 @@ use crate::offscreen::Settling;
 use crate::player::window_gpu;
 use crate::retained_driver::ui_tests::{booted_fixture_host, fixture_turn};
 use crate::storage_budget;
+use crate::vulkan_setup::VulkanSetup;
 use worldrunner_render_gpu::device::DeviceRequirements;
 use worldrunner_render_program::offscreen::PendingOffscreen;
 use worldrunner_render_program::unity::offscreen::ViewCounts;
@@ -404,9 +405,11 @@ fn a_screen_taken_away_after_a_flush_wrote_it_gives_the_next_frame_no_number() {
 
 #[test]
 fn a_player_on_a_callers_device_submits_through_the_callers_authority() {
+    let setup = VulkanSetup::acquire();
     let shared =
         worldrunner_render_gpu::test_support::TestGpu::shared(&DeviceRequirements::default())
             .unwrap();
+    drop(setup);
     let authority = SubmissionAuthority::new(shared.queue.clone());
     let directory = tempfile::tempdir().unwrap();
     let budget = AllocationBudget(storage_budget::DEFAULT_BYTES);
@@ -489,8 +492,14 @@ fn the_window_and_the_headless_player_ask_for_the_same_device() {
     let shared =
         PlayerGpu::shared_on_adapter(&mut viewer, &adapter, data.path(), &inputs, settings())
             .unwrap();
-    let headless =
-        PlayerGpu::headless_on_adapter(&adapter, data.path(), &inputs, settings()).unwrap();
+    let headless = PlayerGpu::headless_on_adapter(
+        &adapter,
+        data.path(),
+        &inputs,
+        settings(),
+        VulkanSetup::acquire(),
+    )
+    .unwrap();
     let (window, alone) = (shared.device.limits(), headless.device.limits());
     // The viewer asks for as many storage images in a stage as the adapter offers, up to 16, so
     // its device has at least what the player alone asks for.
@@ -779,6 +788,20 @@ fn a_flush_the_player_submitted_marks_the_offered_screen_as_written() {
         "the flush ran in a submission of the player's own, before any frame the viewer carries"
     );
 
+    let (serial, writer) = screen.flush_writer().expect("the flush wrote this screen");
+    let offered = gpu.game_screen().unwrap();
+    assert_eq!(offered.flush_writer(), Some((serial, writer)));
+
+    gpu.offscreen.borrow_mut().flush(&snapshot, &host).unwrap();
+    let repeated = gpu.game_screen().unwrap();
+    let (next, overwrite) = repeated.flush_writer().expect("second flush");
+    assert_eq!(screen.texture(), repeated.texture());
+    assert!(next > serial);
+    assert_eq!(overwrite.allocation(), writer.allocation());
+    assert_eq!(overwrite.operation_index(), writer.operation_index());
+    assert_eq!(overwrite.operation(), writer.operation());
+    assert_eq!(overwrite.version(), writer.version());
+
     gpu.set_screen(Some([16, 8]));
     let frame = gpu
         .offscreen
@@ -792,6 +815,7 @@ fn a_flush_the_player_submitted_marks_the_offered_screen_as_written() {
         (16, 8)
     );
     assert!(!resized.submitted(), "the flush wrote the old allocation");
+    assert_eq!(resized.flush_writer(), None);
 }
 
 fn reads(set: &[&str], read: &[&str]) -> Report {
@@ -830,4 +854,65 @@ fn the_unread_globals_line_names_the_first_thirty_and_counts_the_rest() {
             .line(TOP_UNREAD_GLOBALS),
         None
     );
+}
+
+#[test]
+fn the_summary_names_the_viewers_bytes_and_the_budget_play_is_left() {
+    let report = GpuWorkReport {
+        storage_budget: 5_368_709_120,
+        peak_viewer_bytes: 1_879_048_192,
+        ..GpuWorkReport::default()
+    };
+    assert_eq!(
+        report.viewer_budget_line(),
+        "storage budget 5368709120 bytes, viewer held up to 1879048192 bytes, effective budget 3489660928 bytes"
+    );
+}
+
+#[test]
+fn the_storage_line_and_each_work_line_say_what_came_back_and_what_waited() {
+    let reclaimed = Reclaimed {
+        textures: 3,
+        targets: 1,
+        meshes: 2,
+        bytes: 4096,
+        reuploaded_textures: 2,
+        reuploaded_meshes: 1,
+        reuploaded_bytes: 1024,
+        waits: 5,
+    };
+    let given = "given back to make room: 3 textures, 1 render textures, 2 meshes, 4096 bytes; \
+                 uploaded again after being given back: 2 textures, 1 meshes, 1024 bytes; \
+                 reclaims that waited for the GPU: 5";
+    assert_eq!(reclaimed.line(), given);
+
+    let work = WorkTrace {
+        kind: "flush",
+        reclaimed,
+        ..WorkTrace::default()
+    };
+    assert!(work.line(7).starts_with("flush 7: "));
+    assert!(
+        work.line(7).contains(&format!(", {given}")),
+        "{}",
+        work.line(7)
+    );
+
+    let mut report = GpuWorkReport::default();
+    report.add(
+        &Report {
+            reclaimed,
+            ..Report::default()
+        },
+        "flush",
+    );
+    report.add(
+        &Report {
+            reclaimed,
+            ..Report::default()
+        },
+        "frame",
+    );
+    assert_eq!(report.reclaimed.reuploaded_bytes, 2048);
+    assert_eq!(report.reclaimed.waits, 10);
 }

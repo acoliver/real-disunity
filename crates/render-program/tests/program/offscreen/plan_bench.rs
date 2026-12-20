@@ -603,3 +603,84 @@ fn warm_draws_reuse_sampler_resolutions_and_changing_inputs_resolve_fresh_ones()
         "the frame with restored draws must match a fresh build"
     );
 }
+
+#[test]
+fn a_new_texture_between_cached_draws_changes_only_its_own_stripe() {
+    use super::camera::render;
+    use super::rig::pixel;
+
+    let mut rig = Rig::new();
+    let mut frame = fingerprint_fixture(&mut rig, 4);
+    for (id, center) in [(1, -0.75), (2, -0.25), (3, 0.25), (4, 0.75)] {
+        let item = renderer(id, LEFT, [0.25, 1.0, center, 0.0]);
+        frame.renderers.insert(RendererId(id), item);
+        let mut stripe = material([1.0; 4], 2000);
+        stripe.properties.textures.insert(
+            "_Albedo".to_owned(),
+            TextureInput {
+                texture: TextureId(100 + id),
+                sampler: None,
+            },
+        );
+        frame.materials.insert(MaterialId(id), stripe);
+    }
+    let original = render(&mut rig, &frame);
+    let second = frame.materials.get_mut(&MaterialId(2)).unwrap();
+    second
+        .properties
+        .textures
+        .get_mut("_Albedo")
+        .unwrap()
+        .texture = TextureId(150);
+    for misses in [1, 0] {
+        let before = rig.runtime.stats();
+        let changed = render(&mut rig, &frame);
+        for y in 0..8 {
+            for x in 0..8 {
+                let old = [1, 2, 3, 4][x as usize / 2];
+                let new = [1, 50, 3, 4][x as usize / 2];
+                assert_eq!(pixel(&original, 8, (x, y)), [old, 255, 127, 255]);
+                assert_eq!(pixel(&changed, 8, (x, y)), [new, 255, 127, 255]);
+            }
+        }
+        let after = rig.runtime.stats();
+        assert_eq!(rig.finish_builds(before), (misses, misses));
+        assert_eq!(
+            after.offscreen_draw_hits - before.offscreen_draw_hits,
+            4 - misses
+        );
+        assert_eq!(
+            after.offscreen_group_hits - before.offscreen_group_hits,
+            4 - misses
+        );
+    }
+}
+
+/// A steady camera pass builds no owned pipeline shape and clones no draw geometry per draw: the
+/// counts of both stay at zero however many draws the pass holds, and a cold frame builds a shape
+/// only for the request it keys and a geometry only for each draw it prepares.
+#[test]
+fn a_steady_camera_pass_builds_no_shapes_or_geometry_clones_whatever_its_draw_count() {
+    for draws in [4_u16, 12, 40] {
+        let mut rig = Rig::new();
+        let mut frame = fingerprint_fixture(&mut rig, draws);
+        let cold = draw_plans(&mut rig, &frame, usize::from(draws));
+        assert_eq!(cold.pipeline_shapes_built.get(), 1, "cold {draws}");
+        assert_eq!(
+            cold.draw_geometry_clones.get(),
+            usize::from(draws),
+            "cold {draws}"
+        );
+        for tick in 0..3 {
+            move_view(&mut frame, tick);
+            let before = rig.runtime.stats();
+            let warm = draw_plans(&mut rig, &frame, usize::from(draws));
+            let after = rig.runtime.stats();
+            if tick > 0 {
+                assert_eq!(after.draws_prepared, before.draws_prepared, "{draws}");
+                assert_eq!(warm.pipeline_shapes_built.get(), 0, "{draws} shapes");
+                assert_eq!(warm.draw_geometry_clones.get(), 0, "{draws} clones");
+            }
+        }
+    }
+}

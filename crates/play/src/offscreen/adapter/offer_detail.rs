@@ -12,7 +12,7 @@ pub(super) fn offer_detail(
     kind: BuildKind,
 ) -> String {
     format!(
-        "offscreen_offer_targets={:.6} offscreen_offer_plan={:.6} offscreen_offer_pack_constants={:.6} offscreen_offer_upload={:.6} offscreen_offer_finish={:.6} blocks_packed={} blocks_reused={} plans_selected={} plans_reused={} lists_replayed={} lists_built={} draws_replayed={} records_planned={} records_reused={} draws_planned={} descriptions_rebuilt={} descriptions_reused={} pipelines_built={} pipeline_hit={} {}",
+        "offscreen_offer_targets={:.6} offscreen_offer_plan={:.6} offscreen_offer_pack_constants={:.6} offscreen_offer_upload={:.6} offscreen_offer_finish={:.6} blocks_packed={} blocks_reused={} plans_selected={} plans_reused={} lists_replayed={} lists_built={} draws_replayed={} records_planned={} records_reused={} draws_planned={} descriptions_rebuilt={} descriptions_reused={} pipelines_built={} pipeline_hit={} renderer_list_plan_ns={} mesh_list_plan_ns={} renderer_list_plan_calls={} mesh_list_plan_calls={} {}",
         metrics.targets.get().as_secs_f64(),
         metrics
             .plan
@@ -36,6 +36,10 @@ pub(super) fn offer_detail(
         metrics.descriptions_reused.get(),
         after.pipelines_built - before.pipelines_built,
         after.pipeline_hits - before.pipeline_hits,
+        metrics.renderer_list_plan_ns.get().as_nanos(),
+        metrics.mesh_list_plan_ns.get().as_nanos(),
+        metrics.renderer_list_plan_calls.get(),
+        metrics.mesh_list_plan_calls.get(),
         replay_fields(metrics.replay.get(), kind),
     )
 }
@@ -129,6 +133,33 @@ mod tests {
     }
 
     #[test]
+    fn list_times_stay_nested_in_the_plan_and_keep_nanosecond_precision() {
+        use std::time::Duration;
+
+        let metrics = BuildMetrics::default();
+        metrics.plan.set(Duration::from_millis(9));
+        metrics.pack_constants.set(Duration::from_millis(2));
+        metrics
+            .renderer_list_plan_ns
+            .set(Duration::from_nanos(1234));
+        metrics.mesh_list_plan_ns.set(Duration::from_nanos(5678));
+        metrics.renderer_list_plan_calls.set(3);
+        metrics.mesh_list_plan_calls.set(1);
+        let stats = RuntimeStats::default();
+        let row = offer_detail(&metrics, stats, stats, BuildKind::Sync);
+        for field in [
+            "offscreen_offer_plan=0.007000",
+            "offscreen_offer_pack_constants=0.002000",
+            "renderer_list_plan_ns=1234",
+            "mesh_list_plan_ns=5678",
+            "renderer_list_plan_calls=3",
+            "mesh_list_plan_calls=1",
+        ] {
+            assert!(row.split_whitespace().any(|word| word == field), "{row}");
+        }
+    }
+
+    #[test]
     fn the_row_reports_records_and_draws_planned_from_the_build_metrics() {
         let metrics = BuildMetrics::default();
         metrics.records_planned.set(5);
@@ -140,7 +171,15 @@ mod tests {
             RuntimeStats::default(),
             BuildKind::Ordinary,
         );
-        for field in ["records_planned=5", "records_reused=2", "draws_planned=9"] {
+        for field in [
+            "records_planned=5",
+            "records_reused=2",
+            "draws_planned=9",
+            "renderer_list_plan_ns=0",
+            "mesh_list_plan_ns=0",
+            "renderer_list_plan_calls=0",
+            "mesh_list_plan_calls=0",
+        ] {
             assert!(
                 row.split_whitespace().any(|word| word == field),
                 "missing {field}: {row}"

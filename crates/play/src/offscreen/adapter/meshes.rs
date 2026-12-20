@@ -4,8 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use worldrunner_disunity_runtime::MeshChannels;
-use worldrunner_render_program::runtime::ProgramRuntime;
-use worldrunner_render_program::unity::offscreen::{OffscreenError, OffscreenState};
+use worldrunner_render_program::unity::offscreen::OffscreenError;
 
 use super::super::assets::{Assets, MeshError, mesh_of};
 use super::super::bounds::Bounds;
@@ -15,11 +14,16 @@ use super::super::ui_mesh::{generated_channels, generated_generation};
 use super::{Gpu, OffscreenAdapter, Settling, Stored};
 use worldrunner_world_simulation::ComponentHandle;
 use worldrunner_world_simulation::graphics::{
-    GeneratedColour, GraphicsSnapshot, OffscreenWork, RendererMesh, UiGeometry,
+    GeneratedColour, GraphicsSnapshot, RendererMesh, UiGeometry,
 };
+
+#[cfg(test)]
+#[path = "mesh_residency_tests.rs"]
+mod mesh_residency_tests;
 
 pub(super) struct GeneratedIds {
     by_component: BTreeMap<ComponentHandle, u64>,
+    by_identity: BTreeMap<u64, ComponentHandle>,
     next: u64,
 }
 
@@ -27,6 +31,7 @@ impl Default for GeneratedIds {
     fn default() -> Self {
         Self {
             by_component: BTreeMap::new(),
+            by_identity: BTreeMap::new(),
             next: ids::GENERATED_MESH_START,
         }
     }
@@ -40,14 +45,16 @@ impl GeneratedIds {
             Entry::Vacant(slot) => {
                 let identity = ids::generated_mesh_id(self.next)?;
                 self.next = identity.checked_add(1)?;
+                self.by_identity.insert(identity, component);
                 Some(*slot.insert(identity))
             }
         }
     }
 
-    pub(super) fn retain_uploaded(&mut self, uploaded: &BTreeMap<u64, Stored>) {
-        self.by_component
-            .retain(|_, identity| uploaded.contains_key(identity));
+    pub(super) fn retire(&mut self, identity: u64) {
+        if let Some(component) = self.by_identity.remove(&identity) {
+            self.by_component.remove(&component);
+        }
     }
 }
 
@@ -82,10 +89,10 @@ impl OffscreenAdapter {
     pub(super) fn named_meshes<'a>(
         &mut self,
         snapshot: &'a GraphicsSnapshot,
+        draw_meshes: &[u64],
         available: &mut Available,
         notes: &mut Report,
     ) -> NamedMeshes<'a> {
-        self.generated_ids.retain_uploaded(&self.meshes);
         let mut named = NamedMeshes {
             ids: BTreeSet::new(),
             generated: BTreeMap::new(),
@@ -117,12 +124,8 @@ impl OffscreenAdapter {
                 }
             }
         }
-        for work in &snapshot.work {
-            if let OffscreenWork::DrawMesh { mesh, .. }
-            | OffscreenWork::DrawMeshBatch { mesh, .. } = work
-            {
-                named.add_asset(*mesh, notes);
-            }
+        for mesh in draw_meshes {
+            named.add_asset(*mesh, notes);
         }
         named
     }
@@ -137,7 +140,11 @@ impl OffscreenAdapter {
         settling: Settling,
     ) {
         for identity in named.ids {
-            let known = self.meshes.get(&identity).map_or(0, |held| held.generation);
+            let known = self
+                .residency
+                .meshes
+                .get(&identity)
+                .map_or(0, |held| held.stored.generation);
             let generated = named.generated.get(&identity);
             let stored = if let Some(source) = generated {
                 source.changed_mesh(known)
@@ -150,8 +157,14 @@ impl OffscreenAdapter {
             };
             let Some(stored) = stored else { continue };
             let upload = self.upload_mesh(identity, &stored, gpu, notes, settling);
-            if generated.is_some() && matches!(upload, MeshUpload::Held { .. }) {
-                notes.note_many("generated mesh uploads", 1);
+            if matches!(upload, MeshUpload::Held { .. }) {
+                if generated.is_some() {
+                    notes.note_many("generated mesh uploads", 1);
+                }
+                if let Some(bytes) = self.residency.evicted_meshes.take(identity) {
+                    notes.reclaimed.reuploaded_meshes += 1;
+                    notes.reclaimed.reuploaded_bytes += bytes;
+                }
             }
             self.note_mesh(identity, stored.generation, upload, gpu);
         }
@@ -208,27 +221,20 @@ impl OffscreenAdapter {
     /// usable: any other outcome gives back the storage of the mesh that was held and its
     /// metadata, so a replacement that failed leaves no old geometry behind.
     fn note_mesh(&mut self, identity: u64, generation: u64, upload: MeshUpload, gpu: &mut Gpu<'_>) {
-        let (usable, empty) = match upload {
-            MeshUpload::Held { bounds, sub_meshes } => {
-                match bounds {
-                    Some(bounds) => self.bounds.insert(identity, bounds),
-                    None => self.bounds.remove(&identity),
-                };
-                self.sub_meshes.insert(identity, sub_meshes);
-                (true, false)
-            }
-            MeshUpload::NothingToDraw | MeshUpload::Malformed => {
-                self.release_mesh(identity, gpu.state, gpu.runtime);
-                (false, matches!(upload, MeshUpload::NothingToDraw))
-            }
-            MeshUpload::Refused => {
-                // Without the generation, the engine gives the whole mesh again next time.
-                self.release_mesh(identity, gpu.state, gpu.runtime);
-                self.meshes.remove(&identity);
-                return;
+        let (usable, empty, bounds, sub_meshes) = match upload {
+            MeshUpload::Held { bounds, sub_meshes } => (true, false, bounds, sub_meshes),
+            MeshUpload::NothingToDraw | MeshUpload::Malformed | MeshUpload::Refused => {
+                gpu.state.release_mesh(gpu.runtime, ids::mesh(identity));
+                if matches!(upload, MeshUpload::Refused) {
+                    // Without the generation, the engine gives the whole mesh again next time.
+                    self.forget_mesh(identity);
+                    return;
+                }
+                let empty = matches!(upload, MeshUpload::NothingToDraw);
+                (false, empty, None, Vec::new())
             }
         };
-        self.meshes.insert(
+        self.residency.store_mesh(
             identity,
             Stored {
                 generation,
@@ -237,19 +243,15 @@ impl OffscreenAdapter {
                 empty,
                 last_named: self.epoch,
             },
+            bounds,
+            sub_meshes,
         );
     }
 
-    /// Gives back the storage the state holds for mesh `identity`, and the metadata kept for it.
-    fn release_mesh(
-        &mut self,
-        identity: u64,
-        state: &mut OffscreenState,
-        runtime: &mut ProgramRuntime,
-    ) {
-        state.release_mesh(runtime, ids::mesh(identity));
-        self.bounds.remove(&identity);
-        self.sub_meshes.remove(&identity);
+    /// Forgets a mesh after its GPU storage is released or its upload is refused.
+    pub(super) fn forget_mesh(&mut self, identity: u64) {
+        self.residency.forget_mesh(identity);
+        self.generated_ids.retire(identity);
     }
 }
 

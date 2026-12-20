@@ -49,17 +49,29 @@ use view_cache::ViewCache;
 /// allocation's description. An id is the name id and the number of allocations of that name before
 /// it in the frame, so a name allocated again gets another texture.
 #[derive(Default)]
+pub(super) struct TemporaryIds {
+    allocations: BTreeMap<i32, u32>,
+}
+
+impl TemporaryIds {
+    pub(super) fn allocate(&mut self, name_id: i32) -> TextureId {
+        let count = self.allocations.entry(name_id).or_default();
+        let id = ids::temporary(name_id, *count);
+        *count += 1;
+        id
+    }
+}
+
+#[derive(Default)]
 pub(super) struct Temporaries {
     live: BTreeMap<i32, TextureId>,
-    allocations: BTreeMap<i32, u32>,
+    ids: TemporaryIds,
     pub(super) described: BTreeMap<TextureId, WorldRenderTexture>,
 }
 
 impl Temporaries {
     fn allocate(&mut self, name_id: i32, desc: WorldRenderTexture) -> TextureId {
-        let count = self.allocations.entry(name_id).or_default();
-        let id = ids::temporary(name_id, *count);
-        *count += 1;
+        let id = self.ids.allocate(name_id);
         self.live.insert(name_id, id);
         self.described.insert(id, desc);
         id
@@ -77,13 +89,13 @@ impl Temporaries {
 /// The temporary render textures that `work` allocates, which the host keeps for the frame.
 #[must_use]
 pub fn temporary_ids(work: &[OffscreenWork]) -> BTreeSet<TextureId> {
-    let mut temporaries = Temporaries::default();
-    for command in work {
-        if let OffscreenWork::AllocateTemporary { name_id, desc } = command {
-            temporaries.allocate(*name_id, *desc);
-        }
-    }
-    temporaries.described.into_keys().collect()
+    let mut ids = TemporaryIds::default();
+    work.iter()
+        .filter_map(|command| match command {
+            OffscreenWork::AllocateTemporary { name_id, .. } => Some(ids.allocate(*name_id)),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The `GraphicsFormat` of the screen's colour: four 8-bit channels stored sRGB.
@@ -184,7 +196,7 @@ pub(super) struct Script {
     /// The culling mask each culling record gave, which picks the main light of its draws.
     pub(super) cull_masks: BTreeMap<u64, u32>,
     /// The renderer lists made so far.
-    pub(super) lists: BTreeMap<u64, RendererListDesc>,
+    pub(super) lists: BTreeMap<u64, Arc<RendererListDesc>>,
     /// The renderers a list asked the frame to hold, and whether it could.
     pub(super) renderers: BTreeMap<usize, Result<(), RendererSkip>>,
     /// How many mesh draws have made a renderer of their own.
@@ -239,6 +251,7 @@ pub(super) fn kind(work: &OffscreenWork) -> &'static str {
         OffscreenWork::DisableScissor => "DisableScissor",
         OffscreenWork::SetDepthBias { .. } => "SetDepthBias",
         OffscreenWork::DrawMesh { .. } => "DrawMesh",
+        OffscreenWork::DrawMeshIndirect { .. } => "DrawMeshIndirect",
         OffscreenWork::DrawMeshBatch { .. } => "DrawMeshBatch",
         OffscreenWork::DrawProcedural { .. } => "DrawProcedural",
         OffscreenWork::GenerateMips { .. } => "GenerateMips",
@@ -299,6 +312,7 @@ impl Mapper<'_> {
                 block.as_deref(),
                 *instances,
             ),
+            OffscreenWork::DrawMeshIndirect { .. } => self.draw_mesh_indirect_work(work),
             OffscreenWork::DrawMeshBatch {
                 mesh,
                 material,

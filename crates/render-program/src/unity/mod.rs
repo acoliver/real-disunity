@@ -16,6 +16,7 @@ pub mod built_in;
 pub mod compute_kernel;
 pub mod constants;
 mod declare;
+mod dots_window;
 pub mod layout;
 pub mod module;
 pub mod offscreen;

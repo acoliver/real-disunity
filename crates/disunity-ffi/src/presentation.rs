@@ -667,7 +667,8 @@ pub struct MeshObjectView {
     pub mesh: u64,
     /// Column-major matrix from the mesh's own coordinates to the frame's view basis.
     pub local_to_world: [f32; 16],
-    pub slots: Vec<MeshSlot>,
+    /// The row's own slot storage, shared with the prepared frame, so a read copies no slots.
+    pub slots: std::sync::Arc<[MeshSlot]>,
 }
 
 /// The first `count` mesh renderers of the last prepared frame, in the frame's order, copied out

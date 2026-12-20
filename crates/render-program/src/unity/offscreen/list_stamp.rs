@@ -3,11 +3,11 @@
 //!
 //! The stamp holds equal copies of the list, the globals in force, each draw's renderer and
 //! material, and the revisions of the textures and meshes they name, and the program each draw
-//! used. Nothing is a counter that something must remember to bump. The globals and the
-//! materials are shared by many lists, so each is copied once for a build and each pair of a copy
-//! and the frame's value is compared once for a build.
+//! used. The globals and materials are copied once for a build. Exact value equality is shared
+//! across lists; each list checks its own global reads when exact equality fails.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::ids::{MaterialId, MeshId, RendererId, ShaderId, TextureId};
@@ -16,6 +16,7 @@ use crate::resources::BufferHandle;
 use crate::sampler::SamplerState;
 
 use super::frame::{GlobalState, ListDraw, Material, OffscreenFrame, Record, Renderer};
+use super::list_globals::GlobalReads;
 use super::meshes::MeshTable;
 use super::plan::ProgramEntry;
 use super::selection::{RecordKey, TextureRevision};
@@ -26,7 +27,7 @@ pub(super) struct Env<'a> {
     pub(super) frame: &'a OffscreenFrame,
     pub(super) textures: &'a TextureTable,
     pub(super) meshes: &'a MeshTable,
-    pub(super) programs: &'a HashMap<(ShaderId, usize, u32), Arc<ProgramEntry>>,
+    pub(super) programs: &'a FxHashMap<(ShaderId, usize, u32), Arc<ProgramEntry>>,
     /// How many render state names the shaders read. The names only grow.
     pub(super) state_names: usize,
 }
@@ -34,9 +35,9 @@ pub(super) struct Env<'a> {
 /// The copies a build made of the frame's shared values, and what it found comparing them.
 #[derive(Default)]
 pub(super) struct Interned {
-    globals: HashMap<usize, Arc<GlobalState>>,
-    materials: HashMap<usize, Arc<Material>>,
-    verdicts: HashMap<(usize, usize), bool>,
+    globals: FxHashMap<usize, Arc<GlobalState>>,
+    materials: FxHashMap<usize, Arc<Material>>,
+    verdicts: FxHashMap<(usize, usize), bool>,
 }
 
 fn address<T>(value: &T) -> usize {
@@ -199,7 +200,7 @@ struct DrawStamp {
 }
 
 /// The material a list item draws with, as the planner picks it.
-fn material_of<'a>(
+pub(super) fn material_of<'a>(
     frame: &'a OffscreenFrame,
     renderer: &Renderer,
     item: &ListDraw,
@@ -231,6 +232,7 @@ pub(super) struct ListStamp {
     list: super::frame::DrawList,
     source: std::sync::Weak<super::frame::DrawList>,
     globals: Arc<GlobalState>,
+    global_reads: GlobalReads,
     draws: Vec<DrawStamp>,
     textures: Vec<(TextureId, TextureLook)>,
     defaults: Defaults,
@@ -246,6 +248,7 @@ impl ListStamp {
         memo: &mut Interned,
         (record, globals): (&Record, &GlobalState),
         programs: Vec<Arc<ProgramEntry>>,
+        global_reads: GlobalReads,
     ) -> Option<Self> {
         let Record::Draws(list) = record else {
             return None;
@@ -253,7 +256,7 @@ impl ListStamp {
         // Pass, instance and per-draw values are compared in same_list. The external
         // dependencies below are identical for each use of this renderer, slot and override.
         let mut draws = Vec::new();
-        let mut seen = HashSet::new();
+        let mut seen = FxHashSet::default();
         for (first_draw, item) in list.draws.iter().enumerate() {
             if list.draws.len() > 1 && !seen.insert((item.renderer, item.slot, item.material)) {
                 continue;
@@ -277,11 +280,21 @@ impl ListStamp {
             // Do not keep the adapter's recyclable draw vector alive.
             source: Arc::downgrade(list),
             globals: memo.globals(globals),
+            global_reads,
             draws,
             textures,
             defaults: defaults(env.frame, env.textures),
             state_names: env.state_names,
             programs,
+        })
+    }
+
+    /// Whether any authored draw names this shader, including draws that emitted no packet.
+    pub(super) fn names_shader(&self, shader: ShaderId) -> bool {
+        self.draws.iter().any(|draw| {
+            draw.material
+                .as_ref()
+                .is_some_and(|(_, material)| material.shader == Some(shader))
         })
     }
 
@@ -300,7 +313,9 @@ impl ListStamp {
         if !std::ptr::eq(self.source.as_ptr(), Arc::as_ptr(list)) && !self.same_list(list, memo) {
             return Err(StampMismatch::List);
         }
-        if !memo.agrees(&*self.globals, globals, same_globals) {
+        if !memo.agrees(&*self.globals, globals, same_globals)
+            && !self.global_reads.matches(&self.globals, globals)
+        {
             return Err(StampMismatch::Globals);
         }
         if self.state_names != env.state_names {
@@ -441,7 +456,7 @@ mod tests {
         }));
         let textures = TextureTable::default();
         let meshes = MeshTable::default();
-        let programs = HashMap::new();
+        let programs = FxHashMap::default();
         let env = Env {
             frame: &frame,
             textures: &textures,
@@ -454,6 +469,7 @@ mod tests {
             &mut Interned::default(),
             (&record, &frame.globals),
             vec![],
+            GlobalReads::All,
         )
         .unwrap();
         assert_eq!(stamp.draws.len(), 3);

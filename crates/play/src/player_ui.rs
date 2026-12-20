@@ -12,7 +12,7 @@ use std::{
     sync::Arc,
 };
 use worldrunner_render_plan::simulation::SpriteTextures;
-use worldrunner_render_scene::simulation::{UiOverlay, UiTarget};
+use worldrunner_render_scene::simulation::{CoverageCache, UiOverlay, UiTarget};
 use worldrunner_scene_viewer::RetainedUpdate;
 use worldrunner_world_simulation::graphics::RenderTextureId;
 use worldrunner_world_simulation::ui::{
@@ -53,6 +53,8 @@ pub(crate) struct PlayerUi {
     /// The plan the UI frame was built from, and the frame.
     prepared: Option<(UiPresentation, Screen)>,
     layers: UiLayers,
+    /// The expanded glyph atlases of the last overlay, shared with the next one while unchanged.
+    coverage: CoverageCache,
     frame: Option<UiFrame>,
     /// The render textures the last offer could not give, whose draws the next preparation leaves
     /// out at once so the frame's runs match the overlay's.
@@ -119,10 +121,13 @@ impl PlayerUi {
         {
             return Ok(None);
         }
-        let overlay = UiOverlay::from_presentation(&plan, &textures.textures, &self.layers)
-            .map_err(|error| {
-                PlayError::Invalid(format!("the player UI cannot be drawn: {error}"))
-            })?;
+        let overlay = UiOverlay::from_presentation_cached(
+            &plan,
+            &textures.textures,
+            &self.layers,
+            &mut self.coverage,
+        )
+        .map_err(|error| PlayError::Invalid(format!("the player UI cannot be drawn: {error}")))?;
         self.plan = Some(plan);
         self.generations = generations;
         self.screen = screen;

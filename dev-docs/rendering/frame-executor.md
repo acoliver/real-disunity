@@ -186,7 +186,9 @@ A `ProgramThenFeatures` plan borrows a compiled packet's original operations and
 The stock and game-screen compositors use this borrowed order when supplied with an admitted packet.
 Identity validation checks that the final generated `GameProgram` ordinal fits `u32`, then checks the feature suffix in order with a set sized to that suffix.
 `Mixed` checks every explicit entry identity in authored order.
-Packet staging follows original operation positions, which `ProgramThenFeatures` indexes directly.
+`ProgramThenFeatures` indexes upload staging and the texture and buffer accesses derived from each transfer by original packet position.
+Only packets with uploads need a staging table. Every operation keeps its original index in the native trace, including those without staging buffers.
+Stock compilation checks those accesses again in frame order. For example, a prepared write before the first program entry can make an admitted version stale.
 In a `Mixed` schedule an upload may move past another operation or a feature, so the executor finds its staging buffer by the identity of the borrowed operation.
 Validated `ProgramEntry` values are kept contiguously in authored program order; each schedule pass stores a compact index for its program entry, preserving interleaving without one allocation per program.
 The executor uses the packet's registry, trailing reads and shared upload staging, and the full schedule governs resource versioning, timing slot assignment and recording.
@@ -286,14 +288,15 @@ The fixed-tone stage uses `tone`. Typed operations use their full debug identity
 including the stage level and occurrence. `PassId` display and
 `PassId::encoder_label` select the same spelling for timing reports and encoders.
 
-Variable-length authored labels are retained when the post schedule or typed
-operation list is built. Stage render and compute descriptors borrow those labels;
-encoding performs no label-formatting heap allocation. Geometry indices use a
-bounded stack buffer. This describes the engine's label construction, not wgpu's
-backend string ownership and platform conversion. Labels are present even when
-timing is disabled. Terrain, decals and impostors share the label of the geometry
-pass in which they draw. The command encoder is shared by the frame rather than
-created separately for each pass.
+Variable-length authored stage labels are retained when the post schedule is
+built. Stage render and compute descriptors borrow those labels. Direct typed
+operation encoding initializes its full operation labels once, on first encode;
+compiled stock program entries use their geometry identity instead. Geometry
+indices use a bounded stack buffer. This describes the engine's label construction,
+not wgpu's backend string ownership and platform conversion. Labels are present
+even when timing is disabled. Terrain, decals and impostors share the label of
+the geometry pass in which they draw. The command encoder is shared by the frame
+rather than created separately for each pass.
 
 Desktop and windowless retained hosts accept `ViewerOptions::gpu_timing`. They
 request the adapter's timestamp capability before device creation and hand the

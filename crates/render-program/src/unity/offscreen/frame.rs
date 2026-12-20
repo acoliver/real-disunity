@@ -278,6 +278,18 @@ pub enum Instances {
     Count(u32),
     /// Instances whose data is in a raw buffer, drawn through the shader's DOTS instancing variant.
     Dots(DotsBatch),
+    /// The sub-mesh repeated as many times as the draw args in a buffer say. A kernel may have
+    /// written them on the GPU, so their value is never read here. The mesh must be indexed.
+    Indirect(IndirectArgs),
+}
+
+/// Where the five 32-bit words of an indexed draw's args are: index count, instance count, first
+/// index, base vertex and first instance. A draw whose first instance is not 0 draws nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IndirectArgs {
+    pub buffer: BufferHandle,
+    /// The byte offset of the first word: a multiple of 4 that leaves 20 bytes in the buffer.
+    pub offset: u64,
 }
 
 /// A batch of instances a game shader reads from a raw buffer, as the game's own code laid it out.
@@ -286,8 +298,9 @@ pub enum Instances {
 pub struct DotsBatch {
     /// The raw buffer the shader reads as `unity_DOTSInstanceData`.
     pub buffer: BufferHandle,
-    /// The bytes of `buffer` the shader reads: the metadata offsets count from the window's
-    /// start, which a device binds only at its storage offset alignment.
+    /// The available range in `buffer`. Metadata offsets count from its start, which follows
+    /// storage-buffer offset alignment. A shader with a fixed instance-data array reads only
+    /// the bytes its declaration covers, and reads beyond that array return zero.
     pub window: Range<u64>,
     /// The metadata word of each per-instance property the game set, by the property's name
     /// (`unity_ObjectToWorld`, `_Color`). The word is the value the game gave the property's

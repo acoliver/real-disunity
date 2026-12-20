@@ -43,9 +43,10 @@ Authored diagnostics follow `StageId`, independently of timestamp-query support.
 `name` at level zero, `name level N` otherwise. Schedule acceptance refreshes
 `Stage::label` from its identity, so a separate descriptive label cannot override
 the timing name. `PassId` display uses the same spelling in timing reports.
-Typed raster/compute/transfer lists cache their full operation identity, including
-level and occurrence, when compiled. Encoding borrows retained labels without
-formatting allocation; wgpu still performs its own backend label conversions.
+Typed raster/compute/transfer lists retain their full operation identities,
+including level and occurrence. Direct encoding formats those labels once, on
+first encode; stock program entries use their geometry identity instead. wgpu
+still performs its own backend label conversions.
 
 The required GPU tests exercise exact copy, HDR/MSAA resolve, nonaligned readback, optional output changes, disabled-stage preservation, history across resize/reconfiguration and typed invalid configurations. They use native PRIMARY backends by default and honor `WGPU_BACKEND`; adapter absence fails rather than skips.
 
@@ -73,7 +74,9 @@ This form and `FrameEntries::Declared` borrow the feature slice directly for val
 Only an active frame timer reserves geometry stamps, in authored order before recording starts, skipping entries already completed in the geometry prefix.
 Standalone program segments record without a stamp reservation pass.
 The full schedule governs compilation of the resource timeline and recording, including the position of each program operation.
-`ProgramThenFeatures` reuses each upload buffer at its original packet position.
+Each compiled `ProgramThenFeatures` schedule retains one shared access-table owner, and its program entries store only their packet positions.
+Upload buffers stay associated with their original packet positions; packets without uploads allocate no staging slots. When a packet includes uploads, direct and authored recording share the same buffers.
+Stock compilation checks those accesses against the frame's registry and resource versions in schedule order.
 `Mixed` can reorder operations, so it matches each upload to the operation borrowed from the original packet.
 
 Each pass is one *entry*, `PassEntry { slot, occurrence }`. `PassSlot` is the role, shown in labels as `Geometry(role)`. Timing and captures name the entry: `PassId::Geometry(entry)` is `Geometry(Opaque)` for occurrence 0, exactly as before, and `Geometry(Opaque#1)` for the next appearance. `DrawContext` carries both `slot` (the role) and `entry`, so a feature declared in two entries of one role can tell them apart. The occurrence tells repeated appearances of one role apart: `PassDeclaration::new(slot)` and `FeaturePass::new(slot)` are occurrence 0, and `PassDeclaration::nth(slot, n)` / `FeaturePass::nth(slot, n)` name a later one. A feature draws only in the entry its `FeaturePass` names. `FrameError::AttachmentContract(entry)` names the entry that broke its contract. `FrameError::DuplicatePass(entry)` refuses a list that contains an entry twice, and `FrameError::MissingPass(entry)` refuses a feature that names an entry the list does not contain. Attachment, version, discard and transparency rules are unchanged. A geometry prefix that was encoded earlier in the same frame is recorded per entry (`PrepareContext::completed_in_prefix(entry)`), and the suffix skips exactly those entries. Tests: `frame_tests` and `tests/repeated_roles.rs`.
@@ -127,6 +130,8 @@ A feature stages the work in `prepare` with `PrepareContext::record_in_compute_p
 Call `CompiledOperations::resource_intervals` with the current registry to inspect first and last uses, peak simultaneous allocation count and disjoint frame-local pairs. See [typed operations](../../dev-docs/rendering/typed-operations.md).
 
 `contracts::TypedOperation` lists work for the executor: raster passes with checked draw packets (`TypedWork::Draws`), fullscreen draws, compute, resolves and copies. `ResourceRegistry::compile_operations` takes ownership of the operation vector and checks the whole list before anything is encoded: every operation declares its texture and buffer uses, each write takes the next version of the subresource it writes, and each read names the version it reads. A read without a producer, a read of a stale version, overlapping incompatible access, a missing usage flag and a stale or leased-out allocation are `ContractError`s. `CompiledOperations::encode_checked` encodes the list in order and `PassId::Operation` names each operation in the frame's timing.
+
+`CompiledOperations::last_texture_writer` borrows the checked view of the last write to a texture, mip and layer and returns its operation index and ID. Reads leave the writer unchanged. A final discard returns `None`. A draw-free `Draws` pass that loads and stores the cell, such as a depth-only clear, also leaves the writer unchanged.
 
 Call `packet.unused_outputs(&registry, &external_keys)?` before retirement to investigate redundant work. Supply every local key visible outside the packet. See [typed operations](../../dev-docs/rendering/typed-operations.md).
 

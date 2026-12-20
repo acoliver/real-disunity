@@ -1,6 +1,6 @@
 //! Storage lent to one mapping pass and returned after the build consumes its input.
 
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::{Arc, Weak};
 
 use worldrunner_render_program::ids::{MaterialId, RendererId};
@@ -11,6 +11,7 @@ use worldrunner_render_program::unity::offscreen::frame::{
 };
 
 use super::globals::GlobalCache;
+use super::reuse::Cached;
 use super::{Available, Placed};
 
 #[derive(Default)]
@@ -19,13 +20,18 @@ pub(in crate::offscreen) struct FrameStorage {
     placements: Vec<Placed>,
     // Clear would release every B-tree node. Track writes in this pass and remove any unwritten
     // entries before handing the frame to the builder. Previous values never supply a mapping.
-    pub(super) materials_written: HashSet<MaterialId>,
-    pub(super) material_sources: HashMap<MaterialId, Weak<Material>>,
+    pub(super) materials_written: FxHashSet<MaterialId>,
+    pub(super) material_sources: FxHashMap<MaterialId, Weak<Material>>,
     pub(super) globals: GlobalCache,
     pub(super) log_counts: bool,
     cache: DrainCache,
+    /// Tests set it to map without the main-light memo.
+    #[cfg(test)]
+    pub(super) unmemoized_lights: bool,
+    // The previous update's mapping of each renderer, by snapshot index.
+    renderer_cache: Vec<Option<Cached>>,
     pub(in crate::offscreen) empty_slots: Arc<Vec<MaterialId>>,
-    pub(super) renderers_written: HashSet<RendererId>,
+    pub(super) renderers_written: FxHashSet<RendererId>,
     pub(super) slots: Vec<Vec<MaterialId>>,
     pub(in crate::offscreen) draws: Vec<Vec<ListDraw>>,
 }
@@ -65,23 +71,55 @@ impl FrameStorage {
         matches!(self.cache, DrainCache::Enabled)
     }
 
+    /// The renderers the last update mapped, one entry for each of the `count` renderers of the
+    /// snapshot. The entries are dropped when the count differs from the last update's or when
+    /// caching is off, and the cache is then empty.
+    pub(super) fn take_renderer_cache(&mut self, count: usize) -> Vec<Option<Cached>> {
+        let mut cache = std::mem::take(&mut self.renderer_cache);
+        if cache.len() != count || !self.cache_drain() {
+            cache.clear();
+        }
+        if self.cache_drain() {
+            cache.resize_with(count, || None);
+        }
+        cache
+    }
+
+    pub(super) fn keep_renderer_cache(&mut self, cache: Vec<Option<Cached>>) {
+        self.renderer_cache = cache;
+    }
+
     #[cfg(test)]
-    pub(super) fn uncached() -> Self {
+    pub(in crate::offscreen) fn uncached() -> Self {
         Self {
             cache: DrainCache::Disabled,
             ..Self::default()
         }
     }
 
+    /// Tests only: maps every draw's main light from scratch.
+    #[cfg(test)]
+    pub(in crate::offscreen) fn unmemoized_lights() -> Self {
+        Self {
+            unmemoized_lights: true,
+            ..Self::default()
+        }
+    }
+
+    /// Drops what this pass did not write. A map the pass wrote in full has nothing to drop, and
+    /// the check spares hashing every id.
     pub(super) fn discard_unwritten(&mut self, frame: &mut OffscreenFrame) {
-        self.material_sources
-            .retain(|id, _| self.materials_written.contains(id));
-        frame
-            .materials
-            .retain(|id, _| self.materials_written.contains(id));
-        frame
-            .renderers
-            .retain(|id, _| self.renderers_written.contains(id));
+        let materials = &self.materials_written;
+        if materials.len() != self.material_sources.len() {
+            self.material_sources.retain(|id, _| materials.contains(id));
+        }
+        if materials.len() != frame.materials.len() {
+            frame.materials.retain(|id, _| materials.contains(id));
+        }
+        let renderers = &self.renderers_written;
+        if renderers.len() != frame.renderers.len() {
+            frame.renderers.retain(|id, _| renderers.contains(id));
+        }
     }
 
     pub(in crate::offscreen) fn recycle(

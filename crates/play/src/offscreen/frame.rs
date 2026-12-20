@@ -29,6 +29,7 @@ use super::ids;
 use super::mips::AutoMips;
 use super::properties::Textures;
 use super::record_sets::RecordSet;
+use super::residency::{FrameAssets, MeshLookup};
 use super::script::Script;
 use super::stand_ins::StandInReason;
 use super::supplied::SuppliedGlobal;
@@ -41,8 +42,11 @@ mod drain_tests;
 mod finish;
 mod globals;
 #[cfg(test)]
+mod light_tests;
+#[cfg(test)]
 mod material_tests;
 mod materials;
+mod reuse;
 pub(super) use finish::texture_spec;
 mod skip;
 mod storage;
@@ -196,6 +200,8 @@ pub struct Available {
     /// Whether the device filters 32-bit float textures, which decides whether the mips of one
     /// can be generated.
     pub float32_filterable: bool,
+    /// Whether the device draws with an instance count a buffer holds.
+    pub indirect_draws: bool,
 }
 
 impl Available {
@@ -297,6 +303,7 @@ pub(super) fn textures_of(record: &Record) -> Vec<worldrunner_render_program::id
 pub(super) struct Mapper<'a> {
     pub(super) snapshot: &'a GraphicsSnapshot,
     pub(super) available: &'a Available,
+    pub(super) meshes: MeshLookup<'a>,
     pub(super) settings: &'a Settings,
     pub(super) textures: Textures<'a>,
     materials: Option<&'a mut MaterialCache>,
@@ -320,34 +327,47 @@ pub(super) struct Mapper<'a> {
     variants: usize,
     /// The flagged render textures written and waiting for their mips.
     pub(super) auto_mips: AutoMips,
+    /// The main-light work shared by the draws of this pass.
+    pub(super) light_memo: super::light_data::LightMemo,
+    /// The previous update's mapping of each renderer, by snapshot index, for the renderers the
+    /// lists and the cameras map. `renderers` puts it back in the storage.
+    pub(super) renderer_cache: Vec<Option<reuse::Cached>>,
 }
 
 impl<'a> Mapper<'a> {
     fn new(
         snapshot: &'a GraphicsSnapshot,
         render_textures: super::render_textures::RenderTextures<'a>,
-        available: &'a Available,
+        assets: FrameAssets<'a>,
         settings: &'a Settings,
         storage: &'a mut FrameStorage,
         materials: Option<&'a mut MaterialCache>,
     ) -> Self {
-        let mut textures = Textures::with_render(
-            render_textures,
-            &available.textures,
-            &available.refused_textures,
-        );
+        let FrameAssets {
+            available,
+            meshes,
+            textures,
+        } = assets;
+        let mut textures = Textures::with_render(render_textures, textures);
         let (mut frame, placements) = storage.begin(available);
-        let (reflection, rebuilt) =
-            storage
-                .globals
-                .resolve(snapshot, available, settings, &mut textures);
+        let (reflection, rebuilt) = storage.globals.resolve(snapshot, settings, &mut textures);
         #[cfg(not(test))]
         let _ = rebuilt;
         frame.globals = Arc::clone(storage.globals.state());
         let script = Script::new(Arc::clone(&frame.globals), settings.screen);
+        let renderer_cache = storage.take_renderer_cache(snapshot.renderers.len());
+        #[cfg(test)]
+        let light_memo = if storage.unmemoized_lights {
+            super::light_data::LightMemo::bypassed()
+        } else {
+            super::light_data::LightMemo::default()
+        };
+        #[cfg(not(test))]
+        let light_memo = super::light_data::LightMemo::default();
         Self {
             snapshot,
             available,
+            meshes,
             settings,
             materials,
             textures,
@@ -372,6 +392,8 @@ impl<'a> Mapper<'a> {
             scratch: BTreeSet::new(),
             variants: 0,
             auto_mips: AutoMips::default(),
+            light_memo,
+            renderer_cache,
         }
     }
 
@@ -518,7 +540,7 @@ impl<'a> Mapper<'a> {
                 Ok(ids::render_texture(id))
             }
             TextureRef::Asset(identity) => {
-                if !self.available.textures.contains(&identity) {
+                if !self.textures.stored.is_usable(identity) {
                     return Err(Skip::SourceUnavailable);
                 }
                 ids::stored_texture(identity).ok_or(Skip::SourceUnavailable)
@@ -554,6 +576,7 @@ impl<'a> Mapper<'a> {
             let id = CameraId(self.frame.cameras.len() as u64);
             let camera = self.camera(view, size, set.renderers);
             self.frame.cameras.insert(id, camera);
+            self.light_memo.cameras_changed();
             self.cameras.insert(key, id);
             id
         };
@@ -597,6 +620,7 @@ impl<'a> Mapper<'a> {
             .map(|scratch| {
                 let id = CameraId(self.frame.cameras.len() as u64);
                 self.frame.cameras.insert(id, camera.clone());
+                self.light_memo.cameras_changed();
                 Record::CameraRender {
                     camera: id,
                     target: scratch,

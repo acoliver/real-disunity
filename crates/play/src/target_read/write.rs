@@ -9,7 +9,7 @@ use std::path::Path;
 use worldrunner_render_program::texels::rect_rgba;
 
 use crate::PlayError;
-use crate::driver::write_rgba_png;
+use crate::driver::{write_png_bytes, write_rgba_png};
 
 /// Whether a format holds 8-bit channels, which are written as they are stored. Every other
 /// format is a float or a wider integer that is clamped to 0..1 and sRGB encoded for the file.
@@ -154,15 +154,13 @@ pub(super) fn depth_grey16(
 /// # Errors
 /// Fails when the file cannot be made or written.
 pub(super) fn write_grey16_png(path: &Path, size: [u32; 2], grey: &[u8]) -> Result<(), PlayError> {
-    let file =
-        std::fs::File::create(path).map_err(|error| PlayError::Io(path.to_owned(), error))?;
-    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), size[0], size[1]);
-    encoder.set_color(png::ColorType::Grayscale);
-    encoder.set_depth(png::BitDepth::Sixteen);
-    encoder
-        .write_header()
-        .and_then(|mut writer| writer.write_image_data(grey))
-        .map_err(|error| PlayError::Invalid(format!("{}: {error}", path.display())))
+    write_png_bytes(
+        path,
+        size,
+        png::ColorType::Grayscale,
+        png::BitDepth::Sixteen,
+        grey,
+    )
 }
 
 #[cfg(test)]

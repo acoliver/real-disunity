@@ -16,14 +16,14 @@ use worldrunner_render_program::unity::offscreen::frame::{
 };
 use worldrunner_render_program::unity::offscreen::{
     BuildKind, BuildMetrics, BuildOffer, OffscreenError, OffscreenOperations, OffscreenState,
+    Refusal,
 };
 use worldrunner_world_simulation::graphics::{
-    ComputeBufferId, OffscreenWork, PropertyValue, RendererView, ShaderId as WorldShaderId,
-    TextureRef, WorldShader,
+    ComputeBufferId, ShaderId as WorldShaderId, WorldShader,
 };
 
+use self::list_plan::classify_play_draw_list;
 use super::assets::Assets;
-use super::bounds::Bounds;
 use super::defaults::DefaultTexture;
 use super::frame::FrameStorage;
 use super::frame::{
@@ -31,20 +31,23 @@ use super::frame::{
     ShaderInfo, adapt_retained,
 };
 use super::ids;
-use super::script::temporary_ids;
+use super::residency::{FrameAssets, Residency, Stored};
 use super::shaders::{ShaderLoader, ShaderSupply, load_world_shader};
-use super::stand_ins::StandInReason;
 use super::ui_snapshot::is_snapshot_copy;
 use super::{FrameWork, UiFrame};
 use worldrunner_world_simulation::graphics::GraphicsSnapshot;
 
 mod isolation;
+mod list_plan;
 mod meshes;
 mod offer_detail;
 mod reclaim;
 #[cfg(test)]
 mod reclaim_targets_test;
+#[cfg(test)]
+mod residency_tests;
 mod terminal;
+mod texture_refs;
 mod textures;
 
 pub(super) struct Gpu<'a> {
@@ -70,15 +73,8 @@ pub struct OffscreenAdapter {
     settings: Settings,
     shaders: BTreeMap<WorldShaderId, RegisteredShader>,
     materials: MaterialCache,
-    meshes: BTreeMap<u64, Stored>,
+    residency: Residency,
     generated_ids: meshes::GeneratedIds,
-    /// The box of each uploaded mesh's vertices.
-    bounds: BTreeMap<u64, Bounds>,
-    /// The index count of each sub-mesh of each uploaded mesh, by range number.
-    sub_meshes: BTreeMap<u64, Vec<u32>>,
-    textures: BTreeMap<u64, Stored>,
-    /// The stored textures that could not be uploaded, by why.
-    refused: BTreeMap<u64, StandInReason>,
     /// The default textures that were registered.
     defaults: BTreeSet<DefaultTexture>,
     /// The default textures to register: all of them, unless a test holds some back.
@@ -95,25 +91,14 @@ pub struct OffscreenAdapter {
     /// The epoch of the last snapshot or frame that named each render texture the state may hold.
     targets: BTreeMap<TextureId, u64>,
     frame_storage: FrameStorage,
+    /// What the shared sections of the last snapshot named, while the sections stay the same.
+    texture_sections: texture_refs::SectionReferences,
 }
 
 struct RegisteredShader {
     source: WorldShader,
     info: ShaderInfo,
     revision: u64,
-}
-
-/// A stored mesh or texture the adapter has read: the generation, the generation of the sampler
-/// it was uploaded with (0 for a mesh), and whether it can be drawn.
-#[derive(Clone, Copy)]
-struct Stored {
-    generation: u64,
-    sampler_generation: u64,
-    usable: bool,
-    /// Whether it was read and has nothing to draw, which is not a failure (a mesh only).
-    empty: bool,
-    /// The epoch of the last snapshot that named it.
-    last_named: u64,
 }
 
 impl OffscreenAdapter {
@@ -132,12 +117,8 @@ impl OffscreenAdapter {
             settings,
             shaders: BTreeMap::new(),
             materials: MaterialCache::default(),
-            meshes: BTreeMap::new(),
+            residency: Residency::default(),
             generated_ids: meshes::GeneratedIds::default(),
-            bounds: BTreeMap::new(),
-            sub_meshes: BTreeMap::new(),
-            textures: BTreeMap::new(),
-            refused: BTreeMap::new(),
             defaults: BTreeSet::new(),
             wanted_defaults: DefaultTexture::ALL.into_iter().collect(),
             blit_mesh: false,
@@ -146,6 +127,7 @@ impl OffscreenAdapter {
             epoch: 0,
             collections: 0,
             targets: BTreeMap::new(),
+            texture_sections: texture_refs::SectionReferences::default(),
             frame_storage: FrameStorage::with_counts(
                 std::env::var_os("DISUNITY_OFFSCREEN_ADAPTER_COUNTS")
                     .is_some_and(|value| value == "1"),
@@ -184,7 +166,12 @@ impl OffscreenAdapter {
 
     #[cfg(test)]
     pub(super) fn mesh_metadata_counts(&self) -> (usize, usize, usize) {
-        (self.meshes.len(), self.bounds.len(), self.sub_meshes.len())
+        let meshes = self.residency.meshes.values();
+        (
+            meshes.clone().count(),
+            meshes.clone().filter(|held| held.bounds.is_some()).count(),
+            meshes.filter(|held| !held.sub_meshes.is_empty()).count(),
+        )
     }
 
     #[cfg(test)]
@@ -226,30 +213,10 @@ impl OffscreenAdapter {
     ) -> Adapted {
         let _phase = crate::update_timing::Profile::span("adapter_mapping");
         let _span = worldrunner_scene_viewer::cpu_profile::CpuProfile::span("adapt");
-        let snapshot = work.snapshot;
         self.epoch += 1;
         let mut notes = Report::default();
-        let mut available = Available::default();
-        let prior_textures = self.retain_targets(&work, gpu);
-        self.register_shaders(snapshot, gpu.state, &mut available, &mut notes);
-        let mut meshes = self.named_meshes(snapshot, &mut available, &mut notes);
-        meshes
-            .ids
-            .extend(work.ui.into_iter().flat_map(UiFrame::meshes));
-        let mut wanted = stored_textures(&work);
-        wanted.extend(
-            prior_textures
-                .into_iter()
-                .filter_map(ids::stored_texture_of),
-        );
-        // What the snapshot names is stamped before anything is uploaded, so that making room for
-        // one upload never gives back another the snapshot is about to use.
-        self.stamp(&meshes.ids, &wanted);
-        self.register_meshes(meshes, assets, gpu, &mut notes, inputs.settling);
-        self.generated_ids.retain_uploaded(&self.meshes);
-        self.register_defaults(gpu.state, gpu.runtime, &mut notes);
-        self.register_textures(&wanted, assets, gpu, &mut notes, inputs.settling);
-        self.available_assets(&mut available, &wanted);
+        let (mut available, wanted) =
+            self.register_frame_assets(&work, assets, gpu, &mut notes, inputs.settling);
         available.default_textures = self.defaults.clone();
         available.test_variants = inputs.probe && !self.variants_made;
         available.buffers.clone_from(inputs.buffers);
@@ -258,13 +225,14 @@ impl OffscreenAdapter {
             .device()
             .features()
             .contains(wgpu::Features::FLOAT32_FILTERABLE);
+        available.indirect_draws = gpu.runtime.supports_indirect_draws();
         if !self.blit_mesh {
             let blit = gpu.state.set_mesh(gpu.runtime, BLIT_MESH, &blit_mesh());
             self.blit_mesh = blit.is_ok();
         }
         let mut adapted = adapt_retained(
             work,
-            &available,
+            FrameAssets::resident(&available, &self.residency, &wanted),
             &self.settings,
             (inputs.probe, inputs.producer),
             &mut self.frame_storage,
@@ -273,10 +241,17 @@ impl OffscreenAdapter {
         self.variants_made |= !adapted.frame.probe.variants.is_empty();
         crate::update_timing::Profile::detail("mapper_counters", || {
             format!(
-                "globals_records={} globals_clones={} view_layers_built={}",
+                concat!(
+                    "globals_records={} globals_clones={} view_layers_built={} ",
+                    "renderer_list_ns={} renderer_list_calls={} mesh_list_ns={} mesh_list_calls={}"
+                ),
                 adapted.report.globals_records,
                 adapted.report.globals_clones,
                 adapted.report.view_layers_built,
+                adapted.report.renderer_list_ns,
+                adapted.report.renderer_list_calls,
+                adapted.report.mesh_list_ns,
+                adapted.report.mesh_list_calls,
             )
         });
         for spec in &adapted.frame.render_textures {
@@ -286,14 +261,61 @@ impl OffscreenAdapter {
         adapted
     }
 
+    fn register_frame_assets(
+        &mut self,
+        work: &FrameWork<'_>,
+        assets: &dyn Assets,
+        gpu: &mut Gpu<'_>,
+        notes: &mut Report,
+        settling: Settling,
+    ) -> (Available, BTreeSet<u64>) {
+        let snapshot = work.snapshot;
+        let mut available = Available::default();
+        let texture_references = reclaim::texture_references(&mut self.texture_sections, work);
+        let prior_textures = self.retain_targets(
+            work,
+            gpu,
+            texture_references.targets,
+            &texture_references.temporaries,
+        );
+        self.register_shaders(snapshot, gpu.state, &mut available, notes);
+        let mut meshes = self.named_meshes(
+            snapshot,
+            &texture_references.draw_meshes,
+            &mut available,
+            notes,
+        );
+        meshes
+            .ids
+            .extend(work.ui.into_iter().flat_map(UiFrame::meshes));
+        let mut wanted = texture_references.stored;
+        wanted.extend(
+            prior_textures
+                .into_iter()
+                .filter_map(ids::stored_texture_of),
+        );
+        // What the snapshot names is stamped before anything is uploaded, so that making room for
+        // one upload never gives back another the snapshot is about to use.
+        self.stamp(&meshes.ids, &wanted);
+        self.register_meshes(meshes, assets, gpu, notes, settling);
+        self.register_defaults(gpu.state, gpu.runtime, notes);
+        self.register_textures(&wanted, assets, gpu, notes, settling);
+        (available, wanted)
+    }
+
     pub(super) fn recycle_frame(&mut self, adapted: Adapted) -> Report {
         self.frame_storage
             .recycle(adapted.frame, adapted.placements);
         adapted.report
     }
 
-    fn retain_targets(&mut self, work: &FrameWork<'_>, gpu: &mut Gpu<'_>) -> BTreeSet<TextureId> {
-        let snapshot = work.snapshot;
+    fn retain_targets(
+        &mut self,
+        work: &FrameWork<'_>,
+        gpu: &mut Gpu<'_>,
+        named_targets: BTreeSet<TextureId>,
+        temporaries: &BTreeSet<TextureId>,
+    ) -> BTreeSet<TextureId> {
         // A render texture the script destroyed has nothing left to draw; its storage goes back
         // to the budget before this snapshot's textures are made.
         let mut live_targets: BTreeSet<_> = work
@@ -301,7 +323,6 @@ impl OffscreenAdapter {
             .ids()
             .map(ids::render_texture)
             .collect();
-        let temporaries = temporary_ids(&snapshot.work);
         live_targets.extend(temporaries.iter().copied());
         let prior_textures: BTreeSet<_> = work
             .batch
@@ -321,50 +342,15 @@ impl OffscreenAdapter {
         live_targets.extend(screen.iter().copied());
         gpu.state.retain_render_textures(gpu.runtime, &live_targets);
         self.stamp_targets(
-            reclaim::named_targets(work)
+            named_targets
                 .into_iter()
-                .chain(temporaries)
+                .chain(temporaries.iter().copied())
                 .chain(screen)
                 .chain(frozen)
                 .chain(work.ui.map(|_| ids::render_texture(super::atlas_id()))),
             &live_targets,
         );
         prior_textures
-    }
-
-    fn available_assets(&self, available: &mut Available, wanted: &BTreeSet<u64>) {
-        available.meshes = usable(&self.meshes);
-        available.bounds = self
-            .bounds
-            .iter()
-            .filter(|(identity, _)| available.meshes.contains(identity))
-            .map(|(identity, bounds)| (*identity, *bounds))
-            .collect();
-        available.sub_meshes = self
-            .sub_meshes
-            .iter()
-            .filter(|(identity, _)| available.meshes.contains(identity))
-            .map(|(identity, counts)| (*identity, counts.clone()))
-            .collect();
-        available.empty_meshes = self
-            .meshes
-            .iter()
-            .filter(|(_, held)| held.empty)
-            .map(|(identity, _)| *identity)
-            .collect();
-        available.textures = usable(&self.textures);
-        available
-            .texture_revisions
-            .extend(wanted.iter().filter_map(|id| {
-                let texture = self.textures.get(id)?;
-                Some((*id, (texture.generation, texture.sampler_generation)))
-            }));
-        available.refused_textures = self
-            .refused
-            .iter()
-            .filter(|(identity, _)| wanted.contains(identity))
-            .map(|(identity, reason)| (*identity, *reason))
-            .collect();
     }
 
     fn register_shaders(
@@ -447,67 +433,6 @@ impl OffscreenAdapter {
     }
 }
 
-fn usable(stored: &BTreeMap<u64, Stored>) -> BTreeSet<u64> {
-    stored
-        .iter()
-        .filter(|(_, held)| held.usable)
-        .map(|(identity, _)| *identity)
-        .collect()
-}
-
-/// The identities of the stored textures the snapshot's properties and records name.
-fn stored_textures(FrameWork { snapshot, ui, .. }: &FrameWork<'_>) -> BTreeSet<u64> {
-    let mut found = BTreeSet::new();
-    let mut note = |texture: &TextureRef| {
-        if let TextureRef::Asset(identity) = texture {
-            found.insert(*identity);
-        }
-    };
-    let properties = snapshot
-        .materials
-        .values()
-        .map(|material| &material.properties)
-        .chain(snapshot.renderers.iter().flat_map(RendererView::blocks))
-        .chain(snapshot.global.iter().map(|global| &global.properties));
-    for properties in properties {
-        for (_, slot) in &properties.textures {
-            note(&slot.texture);
-        }
-    }
-    // The cube the scene's reflection reads, which a draw binds as `unity_SpecCube0`.
-    if let Some(reflection) = &snapshot.environment.reflection {
-        note(reflection.source());
-    }
-    for work in snapshot
-        .work
-        .iter()
-        .chain(ui.iter().flat_map(|frame| frame.work()))
-    {
-        match work {
-            OffscreenWork::Blit { source, .. }
-            | OffscreenWork::CopyTexture { source, .. }
-            | OffscreenWork::CopyTextureRegion { source, .. } => {
-                note(source);
-            }
-            OffscreenWork::Dispatch { bindings, .. } => {
-                for (_, slot) in &bindings.properties.textures {
-                    note(&slot.texture);
-                }
-            }
-            OffscreenWork::DrawMesh {
-                block: Some(block), ..
-            } => {
-                for (_, slot) in &block.textures {
-                    note(&slot.texture);
-                }
-            }
-            OffscreenWork::SetGlobal(PropertyValue::Texture(_, slot)) => note(&slot.texture),
-            _ => {}
-        }
-    }
-    found
-}
-
 /// The mesh a blit draws: a quad over clip space as two triangles with no indices. Its texture
 /// coordinates are the image's own (row 0 at v 0), and its positions have Y negated: every compiled
 /// player stage negates its clip Y again, whether it places the quad by the identity matrices of
@@ -572,7 +497,15 @@ pub fn build(
     arena: &ProgramArena,
     adapted: &mut Adapted,
 ) -> Result<OffscreenOperations, OffscreenError> {
-    build_for(state, runtime, arena, adapted, BuildKind::Ordinary)
+    build_for(state, runtime, arena, adapted, BuildKind::Ordinary, None)
+}
+
+/// What a build may use to give storage back when the budget refuses the frame: the adapter that
+/// mapped the frame, which knows what its snapshot names, and how the GPU is got to finish with
+/// what is given back.
+pub(crate) struct Reclaiming<'a> {
+    pub(crate) adapter: &'a mut OffscreenAdapter,
+    pub(crate) settling: Settling,
 }
 
 pub(super) fn build_for(
@@ -581,39 +514,47 @@ pub(super) fn build_for(
     arena: &ProgramArena,
     adapted: &mut Adapted,
     kind: BuildKind,
+    reclaiming: Option<Reclaiming<'_>>,
 ) -> Result<OffscreenOperations, OffscreenError> {
     let _span = crate::update_timing::Profile::span("build");
     let started = Instant::now();
-    let metrics = crate::update_timing::Profile::enabled().then(BuildMetrics::default);
+    let metrics = crate::update_timing::Profile::enabled().then(|| BuildMetrics {
+        list_plan_classifier: Some(classify_play_draw_list),
+        ..Default::default()
+    });
     let before = metrics.as_ref().map(|_| runtime.stats());
     let offer = BuildOffer {
         kind,
         replay: metrics.as_ref().map(|metrics| &metrics.replay),
     };
-    let operations =
-        match state.build_offer(runtime, arena, &adapted.frame, offer, metrics.as_ref()) {
-            Ok(operations) => operations,
-            Err(first) => {
-                let copies = snapshot_copy_count(&adapted.frame);
-                let rebuilt = isolation::rebuild_without_unusable_parts(
-                    state,
-                    runtime,
-                    arena,
-                    adapted,
-                    first,
-                    offer,
-                    metrics.as_ref(),
-                );
-                adapted.report.phases.build += started.elapsed();
-                let operations = rebuilt?;
-                if snapshot_copy_count(&adapted.frame) != copies {
-                    return Err(OffscreenError::Refused(
-                        "a drained camera list's texture snapshot could not be recorded".into(),
-                    ));
-                }
-                operations
-            }
-        };
+    let mut built = state.build_offer(runtime, arena, &adapted.frame, offer, metrics.as_ref());
+    let mut cause = None;
+    if let (Err(first), Some(room)) = (&built, reclaiming)
+        && room.adapter.make_room_after(
+            state,
+            runtime,
+            &first.error,
+            room.settling,
+            &mut adapted.report.reclaimed,
+        )
+    {
+        cause = Some(first.error.to_string());
+        built = isolation::retry_build(state, runtime, arena, adapted, offer, metrics.as_ref());
+    }
+    let operations = match built {
+        Ok(operations) => operations,
+        Err(first) => {
+            let refused = Refused {
+                cause: cause.unwrap_or_else(|| first.error.to_string()),
+                first,
+                offer,
+                metrics: metrics.as_ref(),
+            };
+            let rebuilt = rebuild_keeping_snapshot_copies(state, runtime, arena, adapted, refused);
+            adapted.report.phases.build += started.elapsed();
+            rebuilt?
+        }
+    };
     let phases = &mut adapted.report.phases;
     if phases.refusals == 0 {
         phases.build += started.elapsed();
@@ -626,6 +567,44 @@ pub(super) fn build_for(
             offer_detail::append_list_runs(&mut row, &adapted.frame.records);
             row
         });
+    }
+    Ok(operations)
+}
+
+/// A build of the whole frame that the state refused, with what builds the frame again.
+struct Refused<'a> {
+    first: Refusal,
+    /// The error that refused the frame first, which `first` is when the frame was built once.
+    cause: String,
+    offer: BuildOffer<'a>,
+    metrics: Option<&'a BuildMetrics>,
+}
+
+/// Builds the frame again without the parts the state refuses. A frame that loses a texture
+/// snapshot copy is refused whole, since the camera list drained after it would draw a stale
+/// snapshot, and the refusal names the error that refused the frame at first.
+fn rebuild_keeping_snapshot_copies(
+    state: &mut OffscreenState,
+    runtime: &mut ProgramRuntime,
+    arena: &ProgramArena,
+    adapted: &mut Adapted,
+    refused: Refused<'_>,
+) -> Result<OffscreenOperations, OffscreenError> {
+    let copies = snapshot_copy_count(&adapted.frame);
+    let operations = isolation::rebuild_without_unusable_parts(
+        state,
+        runtime,
+        arena,
+        adapted,
+        refused.first,
+        refused.offer,
+        refused.metrics,
+    )?;
+    if snapshot_copy_count(&adapted.frame) != copies {
+        return Err(OffscreenError::Refused(format!(
+            "a drained camera list's texture snapshot could not be recorded after {}",
+            refused.cause
+        )));
     }
     Ok(operations)
 }

@@ -111,6 +111,7 @@ pub(super) fn fixture(device: &wgpu::Device, registry: &mut ResourceRegistry) ->
             elements: 1..4,
             base_vertex: 1,
             instances: 1..3,
+            indirect: None,
         },
         bindings,
         declarations,

@@ -1,5 +1,6 @@
+use rustc_hash::FxHashMap;
 use std::cell::Cell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::super::frame::{DrawList, DrawRaster, GlobalState, Instances, ListDraw, Renderer};
@@ -72,7 +73,8 @@ fn measure(rig: &mut Rig, frame: &OffscreenFrame, kind: BuildKind) -> ReplayMetr
 }
 
 #[test]
-fn replay_metrics_missing_slots_name_last_publisher_and_hits_are_eligible() {
+fn replay_metrics_missing_slots_name_the_kind_of_their_own_book_and_sync_does_not_displace_ordinary()
+ {
     use BuildKind::{Ordinary, Sync};
     let mut rig = Rig::new();
     let empty = frame(vec![]);
@@ -86,22 +88,25 @@ fn replay_metrics_missing_slots_name_last_publisher_and_hits_are_eligible() {
             ..Default::default()
         }
     );
+    // No sync build has published, whatever the ordinary builds kept.
     assert_eq!(
         measure(&mut rig, &two, Sync),
+        ReplayMetrics {
+            eligible: 2,
+            missing_none: 2,
+            ..Default::default()
+        }
+    );
+    // The sync publication did not replace the ordinary book of one list; only the second misses.
+    assert_eq!(
+        measure(&mut rig, &two, Ordinary),
         ReplayMetrics {
             eligible: 2,
             missing_ordinary: 1,
             ..Default::default()
         }
     );
-    assert_eq!(
-        measure(&mut rig, &two, Ordinary),
-        ReplayMetrics {
-            eligible: 2,
-            ..Default::default()
-        }
-    );
-    // An unmeasured empty retaining build still replaces the book and its publisher.
+    // An unmeasured empty retaining sync build replaces the sync book and leaves the ordinary one.
     rig.state
         .build_offer(
             &mut rig.runtime,
@@ -118,7 +123,14 @@ fn replay_metrics_missing_slots_name_last_publisher_and_hits_are_eligible() {
         measure(&mut rig, &one, Ordinary),
         ReplayMetrics {
             eligible: 1,
-            missing_sync: 1,
+            ..Default::default()
+        }
+    );
+    assert_eq!(
+        measure(&mut rig, &two, Sync),
+        ReplayMetrics {
+            eligible: 2,
+            missing_sync: 2,
             ..Default::default()
         }
     );
@@ -172,12 +184,19 @@ fn replay_metrics_diagnostics_refusals_and_disabled_builds_do_not_publish() {
             ..Default::default()
         }
     );
+    // Only a sync build published, so the ordinary book has nothing for either list.
     assert_eq!(
         measure(&mut rig, &frame(vec![list(), list()]), Ordinary),
         ReplayMetrics {
             eligible: 2,
-            missing_sync: 1,
-            effects: 1,
+            missing_none: 2,
+            ..Default::default()
+        }
+    );
+    assert_eq!(
+        measure(&mut rig, &one, Sync),
+        ReplayMetrics {
+            eligible: 1,
             ..Default::default()
         }
     );
@@ -203,7 +222,7 @@ fn replay_metrics_effects_failure_is_exclusive_after_stamp_match() {
     measure(&mut rig, &initial, BuildKind::Ordinary);
     let no_write = frame(vec![Record::Globals(Arc::default()), list()]);
     assert_eq!(
-        measure(&mut rig, &no_write, BuildKind::Sync),
+        measure(&mut rig, &no_write, BuildKind::Ordinary),
         ReplayMetrics {
             eligible: 1,
             effects: 1,
@@ -241,12 +260,111 @@ fn drawn_frame() -> OffscreenFrame {
     inputs
 }
 
+#[test]
+fn replay_metrics_moved_list_hits_until_an_empty_frame_replaces_it() {
+    use BuildKind::Ordinary;
+    let mut rig = Rig::new();
+    let mut inputs = frame(vec![list()]);
+    measure(&mut rig, &inputs, Ordinary);
+
+    inputs.records.insert(0, Record::Globals(Arc::default()));
+    let hit = ReplayMetrics {
+        eligible: 1,
+        ..Default::default()
+    };
+    assert_eq!(measure(&mut rig, &inputs, Ordinary), hit);
+    assert_eq!(measure(&mut rig, &inputs, Ordinary), hit);
+    inputs.records.remove(0);
+    assert_eq!(measure(&mut rig, &inputs, Ordinary), hit);
+
+    // Even an empty ordinary publication replaces the previous list.
+    measure(&mut rig, &frame(vec![]), Ordinary);
+    assert_eq!(
+        measure(&mut rig, &inputs, Ordinary),
+        ReplayMetrics {
+            eligible: 1,
+            missing_ordinary: 1,
+            ..Default::default()
+        }
+    );
+    assert_eq!(
+        measure(&mut rig, &inputs, Ordinary),
+        ReplayMetrics {
+            eligible: 1,
+            ..Default::default()
+        }
+    );
+}
+
+#[test]
+fn replay_metrics_skipped_draw_hits_until_global_keywords_change() {
+    use BuildKind::Ordinary;
+    let mut rig = Rig::new();
+    let mut inputs = drawn_frame();
+    measure(&mut rig, &inputs, Ordinary);
+    assert_eq!(
+        measure(&mut rig, &inputs, Ordinary),
+        ReplayMetrics {
+            eligible: 1,
+            ..Default::default()
+        }
+    );
+
+    // A draw skipped for lack of slot material leaves global read coverage uncertain.
+    inputs.globals = Arc::new(GlobalState {
+        keywords: vec!["changed".into()],
+        ..Default::default()
+    });
+    assert_eq!(
+        measure(&mut rig, &inputs, Ordinary),
+        ReplayMetrics {
+            eligible: 1,
+            stamp_globals: 1,
+            ..Default::default()
+        }
+    );
+}
+
+#[test]
+fn replay_metrics_empty_list_hits_after_preceding_global_keywords_change() {
+    use BuildKind::Ordinary;
+    let mut clipped = list();
+    let Record::Draws(empty) = &mut clipped else {
+        unreachable!()
+    };
+    Arc::make_mut(empty).raster.scissor = Some([4096.0, 0.0, 1.0, 1.0]);
+    for draws in [list(), clipped] {
+        check_empty_list(&draws, Ordinary);
+    }
+}
+
+fn check_empty_list(draws: &Record, kind: BuildKind) {
+    let mut rig = Rig::new();
+    let with_keyword = |keyword: &str| {
+        frame(vec![
+            Record::Globals(Arc::new(GlobalState {
+                keywords: vec![keyword.into()],
+                ..Default::default()
+            })),
+            draws.clone(),
+        ])
+    };
+    measure(&mut rig, &with_keyword("initial"), kind);
+    assert_eq!(
+        measure(&mut rig, &with_keyword("unrelated"), kind),
+        ReplayMetrics {
+            eligible: 1,
+            ..Default::default()
+        }
+    );
+}
+
 fn capture_stamp(rig: &Rig, inputs: &OffscreenFrame) -> ListStamp {
     let env = Env {
         frame: inputs,
         textures: &rig.state.textures,
         meshes: &rig.state.meshes,
-        programs: &HashMap::default(),
+        programs: &FxHashMap::default(),
         state_names: 0,
     };
     ListStamp::capture(
@@ -254,6 +372,7 @@ fn capture_stamp(rig: &Rig, inputs: &OffscreenFrame) -> ListStamp {
         &mut Interned::default(),
         (&inputs.records[0], &inputs.globals),
         Vec::new(),
+        super::super::list_globals::GlobalReads::All,
     )
     .unwrap()
 }
@@ -296,7 +415,7 @@ fn replay_metrics_stamp_dependencies_are_exclusive_in_original_order() {
         frame: &inputs,
         textures: &rig.state.textures,
         meshes: &rig.state.meshes,
-        programs: &HashMap::default(),
+        programs: &FxHashMap::default(),
         state_names: 0,
     };
     for (stamp, state_names, frame, record, globals, expected) in cases {
@@ -322,5 +441,45 @@ fn assert_stamp(
     assert_eq!(
         stamp.validate(env, &mut Interned::default(), inputs),
         expected
+    );
+}
+
+fn retained(rig: &Rig) -> usize {
+    rig.state.lists.retained_entries()
+}
+
+#[test]
+fn replay_metrics_alternating_kinds_keep_one_book_each_and_never_grow() {
+    use BuildKind::{Ordinary, Sync};
+    let mut rig = Rig::new();
+    let ordinary = frame(vec![
+        list(),
+        Record::Globals(Arc::default()),
+        list(),
+        list(),
+    ]);
+    let sync = frame(vec![Record::Globals(Arc::default()), list()]);
+    let records = ordinary.records.len() + sync.records.len();
+    for round in 0..10 {
+        measure(&mut rig, &ordinary, Ordinary);
+        // A sync publication does not displace the ordinary lists, so both books are full.
+        measure(&mut rig, &sync, Sync);
+        let held = retained(&rig);
+        assert!(held <= records, "round {round}: {held} entries");
+        assert_eq!(held, 3 + 1, "round {round}");
+    }
+    assert_eq!(
+        measure(&mut rig, &ordinary, Ordinary),
+        ReplayMetrics {
+            eligible: 3,
+            ..Default::default()
+        }
+    );
+    assert_eq!(
+        measure(&mut rig, &sync, Sync),
+        ReplayMetrics {
+            eligible: 1,
+            ..Default::default()
+        }
     );
 }

@@ -9,24 +9,28 @@ use std::sync::Arc;
 
 use worldrunner_render_post::AttachmentLoad;
 use worldrunner_render_post::contracts::{
-    AllocationKey, ColorAttachment, DepthAttachment, RasterId, RasterPass, TextureRange,
+    AllocationKey, BufferView, ColorAttachment, DepthAttachment, RasterId, RasterPass, TextureRange,
 };
 
-use crate::ids::{MaterialId, RendererId, TextureId};
+use crate::ids::{MaterialId, TextureId};
 use crate::packet::{MAX_COLOR_ATTACHMENTS, TargetSignature};
 
 use super::ListDraws;
 use super::depth_range;
 use super::dots;
 use super::error::OffscreenError;
-use super::frame::{Attachment, Attachments, Clear, DrawList, Instances, OffscreenFrame};
+use super::frame::{
+    Attachment, Attachments, Clear, DrawList, IndirectArgs, Instances, ListDraw, OffscreenFrame,
+};
 use super::frame_draws::{CameraDrawIndex, FrameDraws};
+use super::list_globals::GlobalReads;
 use super::plan::Services;
 use super::raster::{self, PassRaster};
 use super::steps::{
     Globals, Look, Step, planned_draw, push_use, raster_id, require_render_texture,
 };
 use super::textures::TextureTable;
+use super::vertices;
 
 /// What a pass does with its attachments before it draws: the color and the depth to clear to,
 /// or `None` to keep what they hold.
@@ -391,8 +395,8 @@ fn list_draws(
     frame: &OffscreenFrame,
     globals: Globals<'_>,
     list: &DrawList,
-    (signature, raster): (TargetSignature, PassRaster),
-    cells: &Written,
+    (signature, raster, cells): (TargetSignature, PassRaster, &Written),
+    reads: &mut GlobalReads,
 ) -> Result<Range<usize>, OffscreenError> {
     let start = svc.draws.reserve(list.draws.len());
     for item in &list.draws {
@@ -404,6 +408,7 @@ fn list_draws(
             .material
             .or_else(|| renderer.materials.get(item.slot).copied())
         else {
+            *reads = GlobalReads::All;
             continue;
         };
         let look = Look {
@@ -418,15 +423,17 @@ fn list_draws(
             dots: None,
         };
         let before = svc.draws.camera.len();
-        item_draws(
-            svc,
-            frame,
-            &look,
-            material,
-            item.renderer,
-            item.slot,
-            &item.instances,
-        )?;
+        if item_draws(svc, frame, &look, material, item)? {
+            reads.add_item(
+                svc,
+                frame,
+                item,
+                (&list.values, globals.layer),
+                &svc.draws.camera[before..],
+            );
+        } else {
+            *reads = GlobalReads::All;
+        }
         for draw in &mut svc.draws.camera[before..] {
             draw.raster = raster;
         }
@@ -434,26 +441,59 @@ fn list_draws(
     Ok(start..svc.draws.camera.len())
 }
 
-/// The draws one list item plans to: one for a count of instances, and none for a count of 0.
+/// Plans one item and reports whether it emitted draws covering all its instances.
 fn item_draws(
     svc: &mut Services<'_>,
     frame: &OffscreenFrame,
     look: &Look<'_>,
     material: MaterialId,
-    renderer: RendererId,
-    slot: usize,
-    instances: &Instances,
-) -> Result<(), OffscreenError> {
-    match instances {
-        Instances::Count(0) => Ok(()),
+    item: &ListDraw,
+) -> Result<bool, OffscreenError> {
+    let object = (material, item.renderer, item.slot);
+    match &item.instances {
+        Instances::Count(0) => Ok(false),
         Instances::Count(count) => {
-            if let Some(index) = planned_draw(svc, frame, look, (material, renderer, slot))? {
-                svc.draws.camera[index.0].instances = 0..*count;
-            }
-            Ok(())
+            let Some(index) = planned_draw(svc, frame, look, object)? else {
+                return Ok(false);
+            };
+            svc.draws.camera[index.0].instances = 0..*count;
+            Ok(true)
         }
-        Instances::Dots(batch) => dots::draws(svc, frame, look, material, renderer, slot, batch),
+        Instances::Dots(batch) => dots::draws(svc, frame, look, object, batch),
+        // The count is in the buffer, but the globals the draw reads do not depend on it.
+        Instances::Indirect(args) => {
+            if !svc.runtime.supports_indirect_draws() {
+                return Err(OffscreenError::Refused(
+                    "this device cannot draw with an instance count a buffer holds".to_owned(),
+                ));
+            }
+            let Some(index) = planned_draw(svc, frame, look, object)? else {
+                return Ok(false);
+            };
+            let view = args_view(svc, args)?;
+            let draw = &mut svc.draws.camera[index.0];
+            draw.instances = 0..1;
+            draw.indirect = Some(view);
+            Ok(true)
+        }
     }
+}
+
+/// The 20 bytes of draw args at `args`, read at the version the build's dispatches have left.
+fn args_view(svc: &mut Services<'_>, args: &IndirectArgs) -> Result<BufferView, OffscreenError> {
+    const ARGS_BYTES: u64 = 20;
+    let size = svc.runtime.gpu_buffer(args.buffer)?.size();
+    if !args.offset.is_multiple_of(4) || args.offset.saturating_add(ARGS_BYTES) > size {
+        return Err(OffscreenError::Refused(format!(
+            "draw args at byte {} of a buffer of {size} bytes need 20 bytes at a multiple of 4",
+            args.offset
+        )));
+    }
+    let key = vertices::import(svc, args.buffer)?;
+    let version = svc.tracker.buffer_version(key);
+    Ok(svc
+        .tracker
+        .buffer_view(key, args.offset..args.offset + ARGS_BYTES, version)?)
 }
 
 /// A list: the draws the items plan to, in order, into the attachments, loading what they hold. A
@@ -464,6 +504,7 @@ pub(super) fn list_step(
     index: usize,
     globals: Globals<'_>,
     list: &DrawList,
+    reads: &mut GlobalReads,
 ) -> Result<Step, OffscreenError> {
     let target = usable(svc, list.target.clone())?;
     let signature = signature(svc, &target)?;
@@ -475,9 +516,20 @@ pub(super) fn list_step(
         svc.counts.missing_channel,
         svc.counts.feedback_loop,
     );
-    let draws = match raster::resolve(&list.raster, size) {
-        Some(raster) => list_draws(svc, frame, globals, list, (signature, raster), &cells)?,
-        None => 0..0,
+    let draws = if let Some(raster) = raster::resolve(&list.raster, size) {
+        list_draws(
+            svc,
+            frame,
+            globals,
+            list,
+            (signature, raster, &cells),
+            reads,
+        )?
+    } else {
+        if !list.draws.is_empty() {
+            *reads = GlobalReads::All;
+        }
+        0..0
     };
     svc.counts.current = super::CameraCauses::default();
     if let Some(texture) = primary(&target) {

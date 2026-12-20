@@ -63,7 +63,7 @@ use super::{
 };
 use crate::{AttachmentLoad, StageId};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RasterId {
     pub stage: StageId,
     pub occurrence: u32,
@@ -89,6 +89,25 @@ pub struct DepthAttachment {
     pub load: AttachmentLoad,
     pub store: wgpu::StoreOp,
     pub read_only: bool,
+}
+
+impl DepthAttachment {
+    /// What a bundle recorded for this attachment must declare to run in its pass.
+    pub(super) fn bundle_state(&self) -> wgpu::RenderBundleDepthStencil {
+        let texture = self.view.view.texture();
+        wgpu::RenderBundleDepthStencil {
+            format: self.view.format(),
+            depth_read_only: self.read_only,
+            stencil_read_only: stencil_operations(
+                texture.format(),
+                self.view.range().aspect,
+                self.read_only,
+                self.load,
+                self.store,
+            )
+            .is_none(),
+        }
+    }
 }
 
 /// Indexed MRT attachments and a caller-authored position, independent of enum order.
@@ -158,6 +177,7 @@ impl RasterPass {
             ..Default::default()
         };
         let opened = DrawsOpenedRaster::new(self, &descriptor);
+        super::encode_stats::add(super::encode_stats::Count::PassesBegun, 1);
         let mut pass = encoder.begin_render_pass(&descriptor);
         for (index, bindings) in self.bindings.iter().enumerate() {
             pass.set_bind_group(
@@ -166,7 +186,8 @@ impl RasterPass {
                 bindings.dynamic_offsets(),
             );
         }
-        draw(&mut DrawsLivePass::new(&mut pass, &opened));
+        let mut state = super::pass_state::PassState::new();
+        draw(&mut DrawsLivePass::new(&mut pass, &opened, &mut state));
     }
 
     #[cfg(feature = "test-support")]
@@ -244,29 +265,50 @@ impl<'a> DrawsOpenedRaster<'a> {
 pub(super) struct DrawsLivePass<'draw, 'opened, 'pass> {
     pass: &'draw mut wgpu::RenderPass<'pass>,
     opened: &'opened DrawsOpenedRaster<'opened>,
+    state: &'draw mut super::pass_state::PassState,
 }
 
 impl<'draw, 'opened, 'pass> DrawsLivePass<'draw, 'opened, 'pass> {
     fn new(
         pass: &'draw mut wgpu::RenderPass<'pass>,
         opened: &'opened DrawsOpenedRaster<'opened>,
+        state: &'draw mut super::pass_state::PassState,
     ) -> Self {
-        Self { pass, opened }
+        Self {
+            pass,
+            opened,
+            state,
+        }
     }
 
     pub(super) fn reborrow(&mut self) -> DrawsLivePass<'_, '_, 'pass> {
         DrawsLivePass {
             pass: &mut *self.pass,
             opened: self.opened,
+            state: &mut *self.state,
         }
     }
 
+    /// The raw pass, for recording this state knows nothing of: it forgets what the pass holds.
     pub(super) fn pass_mut(&mut self) -> &mut wgpu::RenderPass<'pass> {
+        self.state.forget_all();
         self.pass
     }
 
     pub(super) fn encode_draw(&mut self, draw: &super::CheckedDraw) {
-        draw.encode_commands(self.pass);
+        draw.encode_commands(self.pass, self.state);
+    }
+
+    /// Sets what a bundled run changes and executes the bundle, which clears the pipeline, groups
+    /// and buffers the pass holds.
+    pub(super) fn execute_bundle(
+        &mut self,
+        changes: &super::draw_bundles::Changes,
+        bundle: &wgpu::RenderBundle,
+    ) {
+        changes.set(self.pass, self.state);
+        self.pass.execute_bundles([bundle]);
+        self.state.forget_bundled();
     }
 
     #[cfg(feature = "test-support")]
@@ -347,6 +389,7 @@ impl StockPass {
 /// Stock schedules select a geometry identity at encode time, without owned labels.
 pub(crate) struct StockRaster {
     pub(super) programs: Vec<super::operations::ProgramEntry>,
+    pub(super) program_accesses: Option<std::sync::Arc<Vec<super::operation_validation::Accesses>>>,
     pub(super) passes: Vec<StockPass>,
     /// The copy writes the frame's preparation makes before the first pass.
     pub(super) prepared: Vec<ResourceUse>,
@@ -364,7 +407,11 @@ impl StockRaster {
             if let (StockPass::Program(index), crate::AuthoredEntry::Program { operation, .. }) =
                 (pass, work)
             {
-                self.programs[*index].validate_writes(operation, encoder)?;
+                self.programs[*index].validate_writes(
+                    operation,
+                    encoder,
+                    self.program_accesses.as_deref().map(Vec::as_slice),
+                )?;
             }
         }
         Ok(())
@@ -386,6 +433,8 @@ impl StockRaster {
             context,
             encoder,
             stamp,
+            #[cfg(feature = "test-support")]
+            self.program_accesses.as_deref().map(Vec::as_slice),
             #[cfg(feature = "test-support")]
             trace,
         );

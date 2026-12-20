@@ -233,7 +233,7 @@ The world retains derived snapshot sections between takes and invalidates them f
 The camera section tracks the named cameras' settings and target buffers directly, along with pose changes on their objects and ancestors.
 Render-only camera settings refresh the snapshot without invalidating rectangle layout.
 When the captured lists stay the same, a placement change refreshes the views that depend on the changed object. For mesh and sprite lists, changes to renderer descriptions also refresh the affected entries. A material slot edit updates the set of materials the views reach.
-A changed list, missing change history, affected hierarchy change or unattributed layout change forces a rebuild. Lists containing canvas leaves keep the stricter layout and renderer checks.
+A changed list, missing change history, affected hierarchy change or unattributed layout change forces a rebuild. A canvas leaf's view reads its whole canvas, so a refresh after any change re-reads every captured canvas leaf; a leaf that gains or loses its view forces a rebuild.
 Material versions created for individual draws are copied into that take without invalidating the live material cache.
 A take still drains work, record indices and retired textures; the returned snapshot owns shared, copy-on-write sections.
 `GraphicsSnapshot::take_with_materials` also includes the materials, shaders and buffers bound by UI draws.
@@ -294,9 +294,9 @@ The returned meshes are in renderer component slot order, including when a rende
 `PresentationFrame::mesh_objects` holds an `Arc<MeshObject>` for each visible renderer.
 Frames share unchanged entries, including material slots and property blocks. Refreshing a renderer replaces its entry without changing any frame a caller still holds.
 `extract_mesh_objects` returns owned `MeshObject` values.
-The cache consumes committed presentation changes, expanding transform, hierarchy, activity and rectangle changes to descendants and refreshing skins whose root bone moved or retired.
-Changing the effective screen camera mask or the colour, main texture, or liveness of a material rebuilds the mesh list, as does a cursor older than the change history.
-Extraction during staging or while physics interpolation poses exist reads fresh entries without advancing the committed cache.
+The cache refreshes only affected owners for committed presentation changes. Transform, hierarchy, activity and rectangle changes include descendants; moving or retiring a skin root refreshes its users. Each owner is indexed by the raw material IDs in its active slots, including unresolved IDs. A material change refreshes only owners that name it, together with owners already dirtied by presentation changes.
+
+The cache rebuilds the full mesh list when the screen camera mask changes, change history is unavailable, or a refresh cannot complete. Staging and physics-interpolated extraction read fresh entries without advancing the committed cache.
 The `verify-mesh-extraction` feature compares the cached entries with a fresh traversal in debug test builds.
 
 ## Light presentation extraction

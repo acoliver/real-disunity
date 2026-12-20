@@ -1,12 +1,16 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use worldrunner_render_gpu::configuration::{AllocationBudget, AllocationSet, Configuration};
 use worldrunner_render_gpu::submission::SubmissionAuthority;
-use worldrunner_render_program::ids::TextureId;
+use worldrunner_render_program::ids::{MeshId, RendererId, TextureId};
+use worldrunner_render_program::layers::PropertyLayer;
 use worldrunner_render_program::runtime::ProgramRuntime;
 use worldrunner_render_program::unity::offscreen::frame::{
-    Attachment, Attachments, DrawList, DrawRaster, RenderDimension, RenderTextureSpec,
+    Attachment, Attachments, CameraUiDraw, DrawList, DrawRaster, Instances, ListDraw,
+    RenderDimension, RenderTextureSpec, Renderer,
 };
+use worldrunner_render_program::unity::shader::PassSelector;
 
 use super::{Adapted, OffscreenFrame, OffscreenHost, Record, Report};
 use crate::offscreen::adapter::{OffscreenAdapter, build};
@@ -83,7 +87,7 @@ fn replay_metrics_sync_recovery_and_ordinary_offers_use_the_same_row() {
     let mut adapted = adapted();
     let profile = Profile::begin().unwrap();
     let segment = adapted.frame.records.clone();
-    let (_, kept, _) = host
+    let (_, kept) = host
         .build_segment(&mut adapted.frame, segment, &mut adapted.report)
         .unwrap();
     assert_eq!(kept, 1);
@@ -117,14 +121,18 @@ fn replay_metrics_sync_recovery_and_ordinary_offers_use_the_same_row() {
             "replay_missing_none=1",
         ],
     );
+    // The segment published to its own book, so this first ordinary build has no ordinary lists
+    // to replay and both lists miss as unpublished. Before, the segment's one list replayed and
+    // only the second list was built.
     assert_fields(
         ordinary,
         &[
             "replay_sync=0",
-            "lists_built=1",
-            "lists_replayed=1",
+            "lists_built=2",
+            "lists_replayed=0",
             "replay_eligible=2",
-            "replay_missing_sync=1",
+            "replay_missing_none=2",
+            "replay_missing_sync=0",
         ],
     );
 }
@@ -179,7 +187,7 @@ fn moving_one_internal_gap_preserves_misses_but_changes_both_endpoints() {
         input.frame.records[50..628].fill(list);
         input.frame.records[omitted] = globals;
         let profile = Profile::begin().unwrap();
-        let (_, kept, _) = host
+        let (_, kept) = host
             .build_segment(&mut input.frame, sync, &mut input.report)
             .unwrap();
         assert_eq!(kept, 2);
@@ -201,8 +209,12 @@ fn moving_one_internal_gap_preserves_misses_but_changes_both_endpoints() {
                 "replay_sync=0",
                 "records_planned=890",
                 "replay_eligible=578",
-                "replay_missing_sync=577",
-                "replay_stamp_list=1",
+                // The ordinary build follows a segment, which keeps its own book. With no ordinary
+                // book yet, every list misses as unpublished instead of 577 missing from the
+                // segment and one stamp mismatch.
+                "replay_missing_none=578",
+                "replay_missing_sync=0",
+                "replay_stamp_list=0",
                 "replay_effects=0",
                 "lists_built=578",
                 "lists_replayed=0",
@@ -221,6 +233,86 @@ fn moving_one_internal_gap_preserves_misses_but_changes_both_endpoints() {
             assert_fields(row, &[&format!("list_runs={runs}")]);
         }
     }
+}
+
+#[test]
+fn a_synchronous_segment_leaves_the_ordinary_replay_unchanged() {
+    let mut rows = Vec::new();
+    for with_segment in [false, true] {
+        let mut host = host();
+        let mut input = adapted();
+        let list = input.frame.records[0].clone();
+        input.frame.records = vec![list.clone(), Record::Globals(Arc::default()), list.clone()];
+        build(&mut host.state, &mut host.runtime, &host.arena, &mut input).unwrap();
+        let profile = Profile::begin().unwrap();
+        if with_segment {
+            host.build_segment(&mut input.frame, vec![list], &mut input.report)
+                .unwrap();
+        }
+        build(&mut host.state, &mut host.runtime, &host.arena, &mut input).unwrap();
+        let mut offers = measured_offers(profile);
+        rows.push(offers.pop().unwrap());
+    }
+    let [control, after_segment] = rows.as_slice() else {
+        unreachable!()
+    };
+    let fields = [
+        "lists_replayed=2",
+        "lists_built=0",
+        "replay_eligible=2",
+        "replay_missing_sync=0",
+        "replay_missing_none=0",
+        "records_reused=2",
+        "list_runs=0:1,2:3",
+    ];
+    assert_fields(control, &fields);
+    assert_fields(after_segment, &fields);
+}
+
+#[test]
+fn ordinary_planner_distinguishes_shifted_lists_from_content_changes() {
+    let mut host = host();
+    let mut input = adapted();
+    let list = input.frame.records[0].clone();
+    input.frame.records = vec![list.clone(), list];
+    build(&mut host.state, &mut host.runtime, &host.arena, &mut input).unwrap();
+    let profile = Profile::begin().unwrap();
+    input
+        .frame
+        .records
+        .insert(0, Record::Globals(Arc::clone(&input.frame.globals)));
+    let Record::Draws(second) = &mut input.frame.records[2] else {
+        unreachable!()
+    };
+    Arc::make_mut(second).front_face = wgpu::FrontFace::Cw;
+    for _ in 0..2 {
+        build(&mut host.state, &mut host.runtime, &host.arena, &mut input).unwrap();
+    }
+    input.frame.records.remove(0);
+    build(&mut host.state, &mut host.runtime, &host.arena, &mut input).unwrap();
+    let rows = measured_offers(profile);
+    let [changed, warm, restored] = rows.as_slice() else {
+        panic!("{rows:?}")
+    };
+    assert_fields(
+        changed,
+        &[
+            "list_runs=1:3",
+            "lists_built=1",
+            "lists_replayed=1",
+            "replay_missing_ordinary=0",
+            "replay_stamp_list=1",
+            "replay_eligible=2",
+        ],
+    );
+    assert_fields(
+        warm,
+        &["list_runs=1:3", "lists_replayed=2", "lists_built=0"],
+    );
+    assert_fields(
+        restored,
+        &["list_runs=0:2", "lists_replayed=2", "lists_built=0"],
+    );
 }
 
 #[test]
@@ -265,38 +357,54 @@ fn list_runs_distinguish_one_shift_from_many_short_runs() {
         let [cold, sync, restored] = rows.as_slice() else {
             panic!("expected three offers")
         };
-        for row in [cold, restored] {
-            assert_fields(
-                row,
-                &[
-                    "replay_sync=0",
-                    "records_planned=916",
-                    &format!("list_runs={}", original.join(",")),
-                ],
-            );
-        }
+        assert_fields(
+            cold,
+            &[
+                "replay_sync=0",
+                "records_planned=916",
+                "lists_built=520",
+                "replay_missing_none=520",
+                &format!("list_runs={}", original.join(",")),
+            ],
+        );
+        // The segment keeps its own book, so with no earlier segment all 520 of its lists miss as
+        // unpublished. The old shared book compared them with the ordinary lists by record index:
+        // 109 missing, 411 stamp mismatches.
         assert_fields(
             sync,
             &[
                 "replay_sync=1",
                 "records_planned=913",
-                "replay_missing_ordinary=109",
+                "replay_eligible=520",
+                "replay_missing_none=520",
+                "replay_missing_ordinary=0",
+                "replay_stamp_list=0",
+                "lists_built=520",
+                "lists_replayed=0",
+                "draws_planned=0",
                 &format!("list_runs={}", moved.join(",")),
             ],
         );
-        assert_fields(restored, &["replay_missing_sync=109"]);
-        for row in [sync, restored] {
-            assert_fields(
-                row,
-                &[
-                    "replay_stamp_list=411",
-                    "replay_eligible=520",
-                    "replay_effects=0",
-                    "lists_replayed=0",
-                    "draws_planned=0",
-                ],
-            );
-        }
+        // The ordinary lists survive the segment: every list replays, which leaves 396 records
+        // (916 minus 520 lists) to plan. The old build replayed none and planned all 916.
+        assert_fields(
+            restored,
+            &[
+                "replay_sync=0",
+                "records_planned=396",
+                "records_reused=520",
+                "replay_eligible=520",
+                "lists_replayed=520",
+                "lists_built=0",
+                "replay_missing_none=0",
+                "replay_missing_ordinary=0",
+                "replay_missing_sync=0",
+                "replay_stamp_list=0",
+                "replay_effects=0",
+                "draws_planned=0",
+                &format!("list_runs={}", original.join(",")),
+            ],
+        );
     }
 }
 
@@ -350,7 +458,7 @@ fn recovery_counts_the_final_mixed_build_once_after_two_refusals() {
     let globals = Record::Globals(Arc::default());
     let records = vec![invalid.clone(), list.clone(), globals, invalid, list];
     let profile = Profile::begin().unwrap();
-    let (_, kept, _) = host
+    let (_, kept) = host
         .build_segment(&mut input.frame, records, &mut input.report)
         .unwrap();
     assert_eq!(kept, 2);
@@ -467,7 +575,7 @@ fn recovery_counts_only_the_rest_after_budget_and_record_refusals() {
     let invalid = input.frame.records[1].clone();
     let records = vec![list.clone(), invalid, Record::Globals(Arc::default()), list];
     let profile = Profile::begin().unwrap();
-    let (_, kept, _) = host
+    let (_, kept) = host
         .build_segment(&mut input.frame, records, &mut input.report)
         .unwrap();
     assert_eq!(kept, 2);
@@ -487,6 +595,149 @@ fn recovery_counts_only_the_rest_after_budget_and_record_refusals() {
             "records_planned=3",
             "records_reused=0",
             "draws_planned=0",
+        ],
+    );
+}
+
+fn producer_lists() -> Adapted {
+    let mut adapted = adapted();
+    let target = adapted.frame.records[0].clone();
+    let Record::Draws(template) = target else {
+        unreachable!()
+    };
+    let [first, second, mesh] = [
+        RendererId(0),
+        RendererId(1),
+        crate::offscreen::ids::mesh_draw_renderer(0),
+    ];
+    let draw_list = |renderers: &[RendererId]| {
+        let mut list = (*template).clone();
+        list.raster.viewport = Some([0.0, 0.0, 0.0, 0.0]);
+        list.draws = renderers
+            .iter()
+            .map(|renderer| ListDraw {
+                renderer: *renderer,
+                slot: 0,
+                material: None,
+                pass: PassSelector::Index(0),
+                instances: Instances::Count(1),
+                per_draw: PropertyLayer::default(),
+            })
+            .collect();
+        Record::Draws(Arc::new(list))
+    };
+    let mut records = vec![
+        draw_list(&[first]),
+        draw_list(&[second]),
+        draw_list(&[mesh]),
+        draw_list(&[]),
+        draw_list(&[first, mesh]),
+    ];
+    let Record::Draws(mut ui) = draw_list(&[first]) else {
+        unreachable!()
+    };
+    Arc::make_mut(&mut ui).camera_ui = Some(CameraUiDraw {
+        camera: (1, 1, 1),
+        canvas_layer: 0,
+        image: None,
+    });
+    records.push(Record::Draws(ui));
+    adapted.frame.records = records;
+    for id in [first, second, mesh] {
+        adapted.frame.renderers.insert(
+            id,
+            Renderer {
+                mesh: MeshId(0),
+                layer: 0,
+                materials: Arc::default(),
+                block: PropertyLayer::default(),
+                slot_blocks: BTreeMap::new(),
+                per_draw: PropertyLayer::default(),
+            },
+        );
+    }
+    adapted
+}
+
+#[test]
+fn recovery_keeps_initial_list_attempts_but_reports_the_final_work() {
+    let mut host = host();
+    let mut input = producer_lists();
+    let invalid = adapted().frame.records.remove(1);
+    // The refusal stops the initial attempt after the first renderer list. Only
+    // the successful recovery reaches the second renderer and the mesh list.
+    let records = vec![
+        input.frame.records[0].clone(),
+        invalid,
+        input.frame.records[1].clone(),
+        input.frame.records[2].clone(),
+    ];
+    let profile = Profile::begin().unwrap();
+    let (_, kept) = host
+        .build_segment(&mut input.frame, records, &mut input.report)
+        .unwrap();
+    assert_eq!(kept, 3);
+    assert_eq!(input.report.phases.refusals, 1);
+    let rows = measured_offers(profile);
+    let [row] = rows.as_slice() else {
+        panic!("expected one recovered offer: {rows:?}")
+    };
+    assert_fields(
+        row,
+        &[
+            "replay_sync=1",
+            "lists_built=3",
+            "records_planned=3",
+            "renderer_list_plan_calls=1",
+            "mesh_list_plan_calls=0",
+            "mesh_list_plan_ns=0",
+        ],
+    );
+}
+
+#[test]
+fn ordinary_build_metrics_classify_renderer_and_mesh_list_builds() {
+    let mut host = host();
+    let mut adapted = producer_lists();
+    let profile = Profile::begin().unwrap();
+
+    build(
+        &mut host.state,
+        &mut host.runtime,
+        &host.arena,
+        &mut adapted,
+    )
+    .unwrap();
+    build(
+        &mut host.state,
+        &mut host.runtime,
+        &host.arena,
+        &mut adapted,
+    )
+    .unwrap();
+
+    let rows = measured_offers(profile);
+    let [cold, replay] = rows.as_slice() else {
+        panic!("expected cold and replay offers: {rows:?}")
+    };
+    assert_fields(
+        cold,
+        &[
+            "lists_built=6",
+            "lists_replayed=0",
+            "renderer_list_plan_calls=2",
+            "mesh_list_plan_calls=1",
+        ],
+    );
+    assert_fields(
+        replay,
+        &[
+            "lists_built=0",
+            "lists_replayed=6",
+            "renderer_list_plan_ns=0",
+            "mesh_list_plan_ns=0",
+            "renderer_list_plan_calls=0",
+            "mesh_list_plan_calls=0",
         ],
     );
 }

@@ -2,7 +2,7 @@
 //! compute pass lowers into the uses it reads and the storage writes it makes, at its position.
 mod before_post;
 mod native_depth;
-use super::operations::ProgramEntry;
+use super::operations::{ProgramAccesses, ProgramEntry};
 use super::raster::{StockCompute, StockPass, StockRaster};
 use super::{
     AllocationKey, CheckedView, ColorAttachment, ContractError, DepthAttachment, RasterId,
@@ -262,6 +262,8 @@ struct Timeline<'a> {
     registry: &'a ResourceRegistry,
     textures: Versions,
     buffers: BufferVersions,
+    /// The versions have been moved past the whole packet, so its programs are not walked.
+    packet_advanced: bool,
 }
 
 impl Timeline<'_> {
@@ -269,20 +271,40 @@ impl Timeline<'_> {
         &mut self,
         device: &wgpu::Device,
         operation: &TypedOperation,
-        staged_upload: Option<&wgpu::Buffer>,
+        staging: &Staging<'_>,
+        index: usize,
     ) -> Result<ProgramEntry, FrameError> {
         if matches!(operation.work, TypedWork::Raster(_)) {
             return Err(ContractError::Pipeline.into());
         }
-        let accesses = self
-            .registry
-            .validate_operation(device, operation, &mut self.textures, &mut self.buffers)
-            .map_err(|source| pass_error(operation.id, source))?;
+        let accesses = match staging {
+            Staging::Packet { packet, .. } => {
+                // The packet was admitted by `compile_operations`; only the versions advance,
+                // as one run when the whole packet checks out and otherwise operation by
+                // operation, which reports the refusal.
+                if !self.packet_advanced {
+                    self.registry
+                        .advance_versions(
+                            operation,
+                            &packet.accesses[index],
+                            &mut self.textures,
+                            &mut self.buffers,
+                        )
+                        .map_err(|source| pass_error(operation.id, source))?;
+                }
+                ProgramAccesses::Packet(index)
+            }
+            Staging::Mixed(_) | Staging::None => ProgramAccesses::Local(
+                self.registry
+                    .validate_operation(device, operation, &mut self.textures, &mut self.buffers)
+                    .map_err(|source| pass_error(operation.id, source))?,
+            ),
+        };
         Ok(ProgramEntry::new(
             device,
             operation,
             accesses,
-            staged_upload,
+            staging.get(operation, index),
         ))
     }
 }
@@ -293,6 +315,7 @@ impl Frame<'_> {
         scene_color: ResourceRef,
         program: &ProgramEntry,
         operation: &TypedOperation,
+        rows: Option<&[super::operation_validation::Accesses]>,
     ) -> Result<(), FrameError> {
         let overlaps = |usage: TextureAccess<'_>, resource: ResourceRef, key: AllocationKey| {
             usage.view.allocation() == key
@@ -304,9 +327,9 @@ impl Frame<'_> {
         };
         let key = self.held(scene_color)?.key;
         if program
-            .texture_writes(operation)
+            .texture_writes(operation, rows)
             .any(|usage| overlaps(usage, scene_color, key))
-            && program.texture_reads(operation).any(|usage| {
+            && program.texture_reads(operation, rows).any(|usage| {
                 self.0.iter().any(|(resource, held)| {
                     resource.name == crate::REFLECTION_RADIANCE
                         && overlaps(usage, *resource, held.key)
@@ -324,8 +347,9 @@ impl Frame<'_> {
         work: (&ProgramEntry, &TypedOperation),
         views: &[AttachmentView],
         pending: &mut PlanMap<ResourceRef, Product>,
+        rows: Option<&[super::operation_validation::Accesses]>,
     ) -> Result<(), FrameError> {
-        for usage in work.0.texture_writes(work.1) {
+        for usage in work.0.texture_writes(work.1, rows) {
             for view in views
                 .iter()
                 .filter(|view| view.texture() == usage.view.view().texture())
@@ -360,17 +384,28 @@ fn pass_error(pass: RasterId, source: ContractError) -> ContractError {
 
 enum Staging<'a> {
     None,
-    Packet(&'a [Option<wgpu::Buffer>]),
+    Packet {
+        packet: &'a super::CompiledOperations,
+        slots: &'a [Option<wgpu::Buffer>],
+    },
     Mixed(PlanMap<*const TypedOperation, &'a wgpu::Buffer>),
 }
 
 impl<'a> Staging<'a> {
+    fn access_rows(&self) -> Option<&[super::operation_validation::Accesses]> {
+        match self {
+            Self::Packet { packet, .. } => Some(packet.accesses.as_slice()),
+            Self::Mixed(_) | Self::None => None,
+        }
+    }
+
     fn for_schedule(schedule: crate::FrameEntries<'a>) -> Self {
         match schedule {
             crate::FrameEntries::Declared(_) => Self::None,
-            crate::FrameEntries::ProgramThenFeatures { packet, .. } => {
-                Self::Packet(packet.upload_buffers())
-            }
+            crate::FrameEntries::ProgramThenFeatures { packet, .. } => Self::Packet {
+                packet,
+                slots: packet.upload_buffers(),
+            },
             crate::FrameEntries::Mixed { imports, .. } => Self::Mixed(
                 imports
                     .original_packet
@@ -384,7 +419,7 @@ impl<'a> Staging<'a> {
     fn get(&self, operation: &TypedOperation, packet_position: usize) -> Option<&wgpu::Buffer> {
         match self {
             Self::None => None,
-            Self::Packet(slots) => slots[packet_position].as_ref(),
+            Self::Packet { slots, .. } => slots.get(packet_position).and_then(Option::as_ref),
             Self::Mixed(operations) => operations.get(&std::ptr::from_ref(operation)).copied(),
         }
     }
@@ -410,8 +445,9 @@ impl NativeOrder {
         entry: PassEntry,
         program: &ProgramEntry,
         operation: &TypedOperation,
+        rows: Option<&[super::operation_validation::Accesses]>,
     ) -> Result<(), FrameError> {
-        for usage in program.texture_reads(operation) {
+        for usage in program.texture_reads(operation, rows) {
             self.depth.check_access(
                 preceding,
                 entry,
@@ -421,7 +457,7 @@ impl NativeOrder {
                 usage.access,
             )?;
         }
-        for usage in program.texture_writes(operation) {
+        for usage in program.texture_writes(operation, rows) {
             self.color.check(
                 preceding,
                 entry,
@@ -443,12 +479,19 @@ pub(crate) fn compile_entries(
 ) -> Result<StockRaster, FrameError> {
     let schedule = entries.schedule();
     let imports = schedule.program_imports();
+    let packet_accesses = match &schedule {
+        crate::FrameEntries::ProgramThenFeatures { packet, .. } => {
+            Some(std::sync::Arc::clone(&packet.accesses))
+        }
+        crate::FrameEntries::Declared(_) | crate::FrameEntries::Mixed { .. } => None,
+    };
     let frame = Frame::import(registry, views, imports.map(|imports| imports.registry))?;
     let staging = Staging::for_schedule(schedule);
     let mut timeline = Timeline {
         registry,
         textures: Versions::default(),
         buffers: BufferVersions::default(),
+        packet_advanced: false,
     };
     let prepared = frame.prepared_writes(&mut timeline, views)?;
     let declarations = entries.passes();
@@ -457,6 +500,14 @@ pub(crate) fn compile_entries(
     } else {
         None
     };
+    if let Staging::Packet { packet, .. } = &staging {
+        // Nothing reads the timeline between the packet's programs but the readable state a
+        // program leaves, which the last writer of each resource leaves the same at the end.
+        timeline.packet_advanced =
+            timeline
+                .registry
+                .advance_run(packet, &mut timeline.textures, &mut timeline.buffers);
+    }
     let declared = EntryFeatures::new(declarations, features);
     let total_entries = schedule.ordered().size_hint().0;
     let program_count = total_entries.saturating_sub(declarations.len());
@@ -493,19 +544,21 @@ pub(crate) fn compile_entries(
                 reads.push(sampled);
             }
             AuthoredEntry::Program { entry, operation } => {
-                let staged = staging.get(operation, programs.len());
-                let program = timeline.compile_program(device, operation, staged)?;
+                let program =
+                    timeline.compile_program(device, operation, &staging, programs.len())?;
+                let access_rows = staging.access_rows();
                 if let Some(color) = alpha_color {
-                    frame.validate_alpha_program(color, &program, operation)?;
+                    frame.validate_alpha_program(color, &program, operation, access_rows)?;
                 }
                 if let Some(order) = &order {
-                    order.validate(reads.len(), entry, &program, operation)?;
+                    order.validate(reads.len(), entry, &program, operation, access_rows)?;
                 }
                 frame.collect_program_products(
                     &mut timeline,
                     (&program, operation),
                     views,
                     &mut pending,
+                    access_rows,
                 )?;
                 let index = programs.len();
                 programs.push(program);
@@ -518,6 +571,7 @@ pub(crate) fn compile_entries(
     }
     Ok(StockRaster {
         programs,
+        program_accesses: packet_accesses,
         passes,
         prepared,
         reads,

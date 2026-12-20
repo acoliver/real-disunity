@@ -1,0 +1,281 @@
+//! Global inputs that can affect a retained list under the draw context that produced it.
+
+use std::collections::BTreeSet;
+
+use crate::layers::{Layers, PropertyLayer};
+use crate::properties::same_reading;
+use crate::unity::buffers::BufferLayout;
+
+use super::dots::{self, DotsDraw, UniformOverride};
+use super::frame::{GlobalState, Instances, ListDraw, OffscreenFrame};
+use super::list_stamp::material_of;
+use super::packed_blocks::member_names;
+use super::plan::{BindingAction, ProgramEntry, Services};
+use super::steps::{CameraDraw, DrawLayers};
+use super::texel_size;
+
+pub(super) enum GlobalReads {
+    /// Without proof for every item, one that left no row can still depend on any global.
+    All,
+    Names(ReadNames),
+}
+
+impl GlobalReads {
+    pub(super) fn capture(enabled: bool) -> Self {
+        if enabled {
+            Self::Names(ReadNames::default())
+        } else {
+            Self::All
+        }
+    }
+
+    pub(super) fn add_item(
+        &mut self,
+        svc: &Services<'_>,
+        frame: &OffscreenFrame,
+        item: &ListDraw,
+        (view, globals): (&PropertyLayer, &PropertyLayer),
+        rows: &[CameraDraw],
+    ) {
+        if let Self::Names(names) = self
+            && names
+                .add_item(svc, frame, item, (view, globals), rows)
+                .is_none()
+        {
+            *self = Self::All;
+        }
+    }
+
+    /// Called only when exact global equality failed. The verdict belongs to this list alone.
+    pub(super) fn matches(&self, held: &GlobalState, current: &GlobalState) -> bool {
+        match self {
+            Self::All => false,
+            Self::Names(names) => names.matches(held, current),
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct ReadNames {
+    keywords: BTreeSet<String>,
+    values: BTreeSet<String>,
+    textures: BTreeSet<String>,
+    texel_textures: BTreeSet<String>,
+    none_textures: BTreeSet<String>,
+    buffers: BTreeSet<String>,
+}
+
+impl ReadNames {
+    fn add_item(
+        &mut self,
+        svc: &Services<'_>,
+        frame: &OffscreenFrame,
+        item: &ListDraw,
+        (view, globals): (&PropertyLayer, &PropertyLayer),
+        rows: &[CameraDraw],
+    ) -> Option<()> {
+        let renderer = frame.renderers.get(&item.renderer)?;
+        let (_, material) = material_of(frame, renderer, item)?;
+        let layers = DrawLayers::new(
+            renderer,
+            material,
+            item.slot,
+            (Some(&item.per_draw), view),
+            globals,
+        );
+        let dots = match &item.instances {
+            Instances::Count(_) | Instances::Indirect(_) => None,
+            Instances::Dots(batch) => Some(DotsDraw { batch, from: 0 }),
+        };
+        let mut builtin = String::new();
+        let mut previous = None;
+        for row in rows {
+            let entry = &svc.draws.plan(row.plan).entry;
+            // Rows with the same program read the same names within this item. Visibility
+            // changes between its chunks, but its source is always the batch.
+            if previous == Some(entry.key) {
+                continue;
+            }
+            previous = Some(entry.key);
+            let shader = svc.shaders.get(&row.shader)?;
+            shader.visit_pass_keywords(entry.pass, |name| {
+                let supplied = (dots.is_some() && name == dots::KEYWORD)
+                    || material.keywords.iter().any(|keyword| keyword == name);
+                if !supplied {
+                    remember(&mut self.keywords, name);
+                }
+            })?;
+            shader.visit_pass_state_properties(entry.pass, |name| self.add_value(&layers, name));
+            self.add_bindings(svc, entry, &layers, dots, &mut builtin)?;
+        }
+        Some(())
+    }
+
+    fn add_bindings(
+        &mut self,
+        svc: &Services<'_>,
+        entry: &ProgramEntry,
+        layers: &DrawLayers<'_>,
+        dots: Option<DotsDraw<'_>>,
+        builtin: &mut String,
+    ) -> Option<()> {
+        let slots = entry.program.layout().slots();
+        let higher = layers.above_globals();
+        for action in &entry.binding_actions {
+            match *action {
+                BindingAction::Uniform { constant, .. } => {
+                    self.add_uniform(
+                        svc,
+                        &entry.constants[constant?].buffer,
+                        layers,
+                        dots,
+                        builtin,
+                    )?;
+                }
+                BindingAction::Texture { slot } => {
+                    let name = entry.texture_name(&slots[slot]).ok()??;
+                    if higher.texture(name).is_none() {
+                        // The global explanation can label a lower stand-in or the default.
+                        remember(&mut self.textures, name);
+                    }
+                }
+            }
+        }
+        self.add_storage(entry, higher, dots)
+    }
+
+    fn add_storage(
+        &mut self,
+        entry: &ProgramEntry,
+        higher: Layers<'_>,
+        dots: Option<DotsDraw<'_>>,
+    ) -> Option<()> {
+        for slot in entry.program.layout().slots() {
+            if matches!(
+                slot.ty,
+                wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { .. },
+                    ..
+                }
+            ) {
+                let name = entry.buffer_name(slot).ok()??;
+                if dots.is_none_or(|draw| draw.buffer(name).is_none())
+                    && higher.buffer(name).is_none()
+                {
+                    remember(&mut self.buffers, name);
+                }
+            }
+        }
+        Some(())
+    }
+
+    fn add_value(&mut self, layers: &DrawLayers<'_>, name: &str) {
+        if layers.above_globals().value(name).is_none() {
+            remember(&mut self.values, name);
+        }
+    }
+
+    fn add_uniform(
+        &mut self,
+        svc: &Services<'_>,
+        layout: &BufferLayout,
+        layers: &DrawLayers<'_>,
+        dots: Option<DotsDraw<'_>>,
+        builtin: &mut String,
+    ) -> Option<()> {
+        let overrides = dots
+            .map(|draw| draw.uniform_overrides(layout))
+            .transpose()
+            .ok()?;
+        for name in member_names(layout) {
+            let name = name?;
+            match overrides.and_then(|overrides| overrides.member(layout, name)) {
+                Some(UniformOverride::Visibility | UniformOverride::Metadata(_)) => continue,
+                Some(UniformOverride::Builtin(suffix)) => {
+                    let alias = dots::builtin_name(builtin, suffix);
+                    // The alias beats even a higher layer's direct value when supplied.
+                    self.add_value(layers, alias);
+                    if layers.all().value(alias).is_some()
+                        || self.add_implicit_texel(svc, layout, layers, alias)
+                    {
+                        continue;
+                    }
+                }
+                None => {}
+            }
+            self.add_value(layers, name);
+            self.add_implicit_texel(svc, layout, layers, name);
+        }
+        Some(())
+    }
+
+    /// Records an unshadowed implicit texel input and reports whether it supplies a value now.
+    fn add_implicit_texel(
+        &mut self,
+        svc: &Services<'_>,
+        layout: &BufferLayout,
+        layers: &DrawLayers<'_>,
+        name: &str,
+    ) -> bool {
+        let Some(texture) = texel_size::texture_name(name) else {
+            return false;
+        };
+        let all = layers.all();
+        if all.value(name).is_some()
+            || !texel_size::inputs(layout).any(|(member, _)| member == name)
+        {
+            return false;
+        }
+        self.add_texel_texture(layers, texture);
+        texel_size::source_texture(all, svc.undeclared_textures, texture)
+            .is_some_and(|id| svc.textures.get(id).is_ok())
+    }
+
+    fn add_texel_texture(&mut self, layers: &DrawLayers<'_>, name: &str) {
+        if layers.above_globals().texture(name).is_none() {
+            remember(&mut self.texel_textures, name);
+            // `none` matters only without a texture. Removing one from globals would
+            // already change the texture ID; removing one from another layer fails Draws or List.
+            if layers.all().texture(name).is_none() {
+                remember(&mut self.none_textures, name);
+            }
+        }
+    }
+
+    fn matches(&self, held: &GlobalState, current: &GlobalState) -> bool {
+        let (a, b) = (&held.values, &current.values);
+        self.keywords
+            .iter()
+            .all(|name| held.keywords.contains(name) == current.keywords.contains(name))
+            && self
+                .values
+                .iter()
+                .all(|name| same_reading(a.values.get(name), b.values.get(name)))
+            && self.textures.iter().all(|name| {
+                a.textures.get(name) == b.textures.get(name)
+                    && a.stand_ins.get(name) == b.stand_ins.get(name)
+            })
+            && self
+                .texel_textures
+                .iter()
+                .all(|name| texture_id(a, name) == texture_id(b, name))
+            && self
+                .none_textures
+                .iter()
+                .all(|name| a.none_textures.contains(name) == b.none_textures.contains(name))
+            && self
+                .buffers
+                .iter()
+                .all(|name| a.buffers.get(name) == b.buffers.get(name))
+    }
+}
+
+fn texture_id(layer: &PropertyLayer, name: &str) -> Option<crate::ids::TextureId> {
+    layer.textures.get(name).map(|input| input.texture)
+}
+
+fn remember(names: &mut BTreeSet<String>, name: &str) {
+    if !names.contains(name) {
+        names.insert(name.to_owned());
+    }
+}

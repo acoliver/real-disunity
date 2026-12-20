@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use worldrunner_render_program::error::ProgramError;
+use worldrunner_render_program::properties::PropertyValue;
 use worldrunner_render_program::unity::offscreen::OffscreenError;
 use worldrunner_render_program::unity::offscreen::frame::{
     DotsBatch, Instances, OffscreenFrame, Record,
@@ -43,6 +44,76 @@ fn check(rig: &mut Rig, frame: &OffscreenFrame, expected: (u64, u64, u64)) -> Me
         "{counts:?}"
     );
     result
+}
+
+fn set_unread_global(frame: &mut OffscreenFrame) {
+    Arc::make_mut(&mut frame.globals)
+        .values
+        .values
+        .set("_Unread", PropertyValue::Float(2.0));
+}
+
+#[test]
+fn an_unread_frame_global_keeps_complete_dots_lists_replayable() {
+    let mut rig = noop();
+    let mut frame = batches(&mut rig);
+    let cold = check(&mut rig, &frame, (2, 0, 0));
+    assert_eq!((cold.lists[0].drawn, cold.lists[1].drawn), (2, 1));
+
+    set_unread_global(&mut frame);
+    let replay = check(&mut rig, &frame, (0, 2, 3));
+    assert_eq!(replay.outcome.planned_draws, 0);
+    assert_eq!(replay.lists, cold.lists);
+
+    let mut fresh = noop();
+    let mut changed = batches(&mut fresh);
+    set_unread_global(&mut changed);
+    assert_eq!(replay.uploads, measured(&mut fresh, &changed).uploads);
+}
+
+#[test]
+fn a_dots_visibility_edit_rebuilds_its_list_with_an_unread_frame_global_change() {
+    let mut rig = noop();
+    let mut frame = batches(&mut rig);
+    let cold = check(&mut rig, &frame, (2, 0, 0));
+
+    set_unread_global(&mut frame);
+    last(&mut frame).visible.reverse();
+    let edited = check(&mut rig, &frame, (1, 1, 2));
+    assert_eq!(edited.outcome.planned_draws, 1);
+    assert_ne!(edited.uploads, cold.uploads);
+
+    let mut fresh = noop();
+    let mut changed = batches(&mut fresh);
+    set_unread_global(&mut changed);
+    last(&mut changed).visible.reverse();
+    let fresh = measured(&mut fresh, &changed);
+    assert_eq!(edited.uploads, fresh.uploads);
+    assert_eq!(edited.lists, fresh.lists);
+}
+
+#[test]
+fn a_chunked_dots_list_with_a_silent_skip_requires_equal_globals() {
+    let mut rig = noop();
+    let mut frame = batches(&mut rig);
+    let Record::Draws(list) = &mut frame.records[1] else {
+        unreachable!()
+    };
+    let draws = &mut Arc::make_mut(list).draws;
+    let mut skipped = draws[0].clone();
+    skipped.instances = Instances::Count(0);
+    draws.push(skipped);
+    assert_eq!(draws.len(), 2);
+
+    let cold = check(&mut rig, &frame, (2, 0, 0));
+    assert_eq!((cold.lists[0].drawn, cold.lists[0].left_out()), (2, 0));
+    assert_eq!(check(&mut rig, &frame, (0, 2, 3)).lists, cold.lists);
+
+    set_unread_global(&mut frame);
+    let rebuilt = check(&mut rig, &frame, (1, 1, 1));
+    assert_eq!(rebuilt.outcome.planned_draws, 2);
+    assert_eq!(rebuilt.lists, cold.lists);
+    assert_eq!(rebuilt.uploads, cold.uploads);
 }
 
 #[test]

@@ -308,6 +308,11 @@ pub(crate) struct Pipeline {
     pending_encodes: usize,
     /// Payload bytes of encode jobs handed off and not yet written.
     encode_backlog: u64,
+    /// The lowest-seq encoder error seen by a backlog wait, for
+    /// `drain_encodes` to surface: a completion consumed by the wait
+    /// never reaches the drain, so its error is recorded here with the
+    /// same lowest-seq rule the drain uses.
+    first_encode_error: Option<(usize, PlayerError)>,
     /// Decoded-byte charge of each submitted-but-unconsumed decode, by
     /// sequence. `in_flight_total` is the sum of their charged sizes;
     /// the byte budget stops a prefetch from pushing it past
@@ -628,6 +633,7 @@ impl Pipeline {
             pending: VecDeque::new(),
             pending_encodes: 0,
             encode_backlog: 0,
+            first_encode_error: None,
             in_flight: Vec::new(),
             in_flight_total: 0,
             in_flight_count: 0,
@@ -860,42 +866,76 @@ impl Pipeline {
         self.pending_encodes += 1;
     }
 
-/// Hand raw resource bytes to an encoder thread: the write is a plain
-/// file write, with no encoding step. Submission waits when the backlog
-/// of handed-off but unwritten payload bytes is over
-/// [`ENCODE_BACKLOG_BUDGET`], so the admitter does not queue a second
-/// 33.5 MiB payload behind one already waiting on an encoder.
-pub(super) fn encode_bytes(&mut self, seq: usize, path: PathBuf, bytes: Vec<u8>) {
-    if self.encode_backlog > ENCODE_BACKLOG_BUDGET {
-        self.wait_for_encode_done();
+    /// Hand raw resource bytes to an encoder thread: the write is a plain
+    /// file write, with no encoding step. Submission waits when the backlog
+    /// of handed-off but unwritten payload bytes is over
+    /// [`ENCODE_BACKLOG_BUDGET`], so the admitter does not queue a second
+    /// 33.5 MiB payload behind one already waiting on an encoder.
+    pub(super) fn encode_bytes(&mut self, seq: usize, path: PathBuf, bytes: Vec<u8>) {
+        if self.encode_backlog > ENCODE_BACKLOG_BUDGET {
+            self.wait_for_encode_done();
+        }
+        let io = self.io.clone();
+        self.note_encode(bytes.len() as u64);
+        let _ = self.encode_tx.send(EncodeMsg::Write {
+            seq,
+            path,
+            io,
+            job: EncodeJob::Bytes(bytes),
+        });
+        self.pending_encodes += 1;
     }
-    let io = self.io.clone();
-    self.note_encode(bytes.len() as u64);
-    let _ = self.encode_tx.send(EncodeMsg::Write {
-        seq,
-        path,
-        io,
-        job: EncodeJob::Bytes(bytes),
-    });
-    self.pending_encodes += 1;
-}
 
-/// Wait for one encoder's completion, releasing its payload from the
-/// backlog. Only called while the backlog is over budget, so a
-/// submission waits instead of queueing behind a full backlog.
-fn wait_for_encode_done(&mut self) {
-    if let Ok(done) = self.encode_done.recv() {
-        self.pending_encodes = self.pending_encodes.saturating_sub(1);
-        self.note_encode_done(done.bytes);
+    /// Wait until the encode backlog is under budget, receiving
+    /// completions as they arrive. A completion may free nothing (a
+    /// field-tree write reports 0 bytes), so the wait loops until the
+    /// backlog falls or no encodes remain. Every completion's error is
+    /// kept for `drain_encodes`, with the lowest seq winning. If the
+    /// encoder thread ends, the recorded error is the one
+    /// `drain_encodes` reports and the wait stops.
+    fn wait_for_encode_done(&mut self) {
+        while self.encode_backlog > ENCODE_BACKLOG_BUDGET && self.pending_encodes > 0 {
+            match self.encode_done.recv() {
+                Ok(done) => {
+                    self.pending_encodes = self.pending_encodes.saturating_sub(1);
+                    self.note_encode_done(done.bytes);
+                    self.record_encode_error(done.seq, done.result);
+                }
+                Err(_) => {
+                    self.record_encode_error(
+                        usize::MAX,
+                        Err(PlayerError::Io {
+                            path: PathBuf::new(),
+                            source: std::io::Error::other("encoder thread ended"),
+                        }),
+                    );
+                    break;
+                }
+            }
+        }
     }
-}
+
+    /// Keep an encode completion's error when its seq is lower than any
+    /// error kept so far, matching `drain_encodes`' lowest-seq rule.
+    fn record_encode_error(&mut self, seq: usize, result: Result<(), PlayerError>) {
+        if let Err(error) = result
+            && self
+                .first_encode_error
+                .as_ref()
+                .is_none_or(|(kept, _)| seq < *kept)
+        {
+            self.first_encode_error = Some((seq, error));
+        }
+    }
 
     /// Wait for every handed-off sidecar and return the error of the lowest
     /// queue position, matching the serial walk's first failure. Encoders
     /// write distinct final names, so only which error surfaces is ordered;
-    /// `sidecar::publish` leaves no partial file behind on error.
+    /// `sidecar::publish` leaves no partial file behind on error. Errors
+    /// already kept by a backlog wait compete with the drained ones by
+    /// the same lowest-seq rule.
     pub(super) fn drain_encodes(&mut self) -> Result<(), PlayerError> {
-        let mut first: Option<(usize, PlayerError)> = None;
+        let mut first = self.first_encode_error.take();
         while self.pending_encodes > 0 {
             self.pending_encodes -= 1;
             let done = self.encode_done.recv().map_err(|_| PlayerError::Io {
@@ -1131,6 +1171,7 @@ mod tests {
             pending: VecDeque::new(),
             pending_encodes: 0,
             encode_backlog: 0,
+            first_encode_error: None,
             in_flight: Vec::new(),
             in_flight_total: 0,
             in_flight_count: 0,
@@ -1188,6 +1229,7 @@ mod tests {
             pending: VecDeque::new(),
             pending_encodes: 1,
             encode_backlog: 33_554_704,
+            first_encode_error: None,
             in_flight: Vec::new(),
             in_flight_total: 0,
             in_flight_count: 0,
@@ -1246,6 +1288,7 @@ mod tests {
             pending: VecDeque::new(),
             pending_encodes: 0,
             encode_backlog: 0,
+            first_encode_error: None,
             in_flight: Vec::new(),
             in_flight_total: 0,
             in_flight_count: 0,
@@ -1326,6 +1369,220 @@ mod tests {
         assert!(
             seen.iter().all(|saw| *saw),
             "each worker saw the other running concurrently: {seen:?}"
+        );
+    }
+
+    fn io_error(marker: &str) -> PlayerError {
+        PlayerError::Io {
+            path: PathBuf::from(marker),
+            source: std::io::Error::other(marker),
+        }
+    }
+
+    fn error_path(error: &PlayerError) -> String {
+        match error {
+            PlayerError::Io { path, .. } => path.to_string_lossy().into_owned(),
+            other => panic!("expected an Io error, got {other:?}"),
+        }
+    }
+
+    fn encode_test_pipeline(
+        done_rx: mpsc::Receiver<EncodeDone>,
+        pending_encodes: usize,
+        encode_backlog: u64,
+    ) -> Pipeline {
+        Pipeline {
+            decode_tx: mpsc::sync_channel::<DecodeMsg>(16).0,
+            encode_tx: mpsc::sync_channel::<EncodeMsg>(8).0,
+            decode_rx: mpsc::channel::<Decoded>().1,
+            encode_done: done_rx,
+            workers: Vec::new(),
+            encoders: Vec::new(),
+            io: None,
+            next_submit: 0,
+            prefetched: Vec::new(),
+            pending: VecDeque::new(),
+            pending_encodes,
+            encode_backlog,
+            first_encode_error: None,
+            in_flight: Vec::new(),
+            in_flight_total: 0,
+            in_flight_count: 0,
+            transient: Vec::new(),
+            transient_total: 0,
+            stats: DecodeStats::default(),
+        }
+    }
+
+    /// An encoder error delivered while `encode_bytes` waits on the
+    /// backlog must survive into `drain_encodes`: the wait consumes the
+    /// completion, but the plan still returns that sidecar's error.
+    #[test]
+    fn encode_error_during_backlog_wait_surfaces_from_drain_encodes() {
+        let (done_tx, done_rx) = mpsc::channel::<EncodeDone>();
+        let mut pipe = encode_test_pipeline(done_rx, 1, 33_554_704);
+        let (started_tx, started_rx) = mpsc::sync_channel::<()>(1);
+        let submit = std::thread::spawn(move || {
+            let _ = started_tx.send(());
+            pipe.encode_bytes(1, PathBuf::new(), vec![7u8; 16]);
+            pipe
+        });
+        let _ = started_rx.recv().expect("submitter started");
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!submit.is_finished(), "submission must wait on the backlog");
+        let _ = done_tx.send(EncodeDone {
+            seq: 0,
+            result: Err(io_error("wait-error")),
+            bytes: 33_554_704,
+        });
+        let mut pipe = submit.join().expect("submitter join");
+        assert_eq!(pipe.pending_encodes, 1);
+        assert_eq!(pipe.encode_backlog, 16);
+        let _ = done_tx.send(EncodeDone {
+            seq: 1,
+            result: Ok(()),
+            bytes: 16,
+        });
+        drop(done_tx);
+        let error = pipe.drain_encodes().expect_err("wait error must surface");
+        assert_eq!(error_path(&error), "wait-error");
+    }
+
+    /// The wait's error is kept with the lowest-seq rule: a lower seq
+    /// seen in the wait beats a higher seq seen in the drain.
+    #[test]
+    fn drain_encodes_returns_lower_seq_error_seen_during_wait() {
+        let (done_tx, done_rx) = mpsc::channel::<EncodeDone>();
+        let mut pipe = encode_test_pipeline(done_rx, 2, 33_554_704);
+        let (started_tx, started_rx) = mpsc::sync_channel::<()>(1);
+        let submit = std::thread::spawn(move || {
+            let _ = started_tx.send(());
+            pipe.encode_bytes(9, PathBuf::new(), vec![7u8; 16]);
+            pipe
+        });
+        let _ = started_rx.recv().expect("submitter started");
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!submit.is_finished(), "submission must wait on the backlog");
+        let _ = done_tx.send(EncodeDone {
+            seq: 2,
+            result: Err(io_error("wait-seq2")),
+            bytes: 33_554_704,
+        });
+        let mut pipe = submit.join().expect("submitter join");
+        let _ = done_tx.send(EncodeDone {
+            seq: 5,
+            result: Err(io_error("drain-seq5")),
+            bytes: 0,
+        });
+        let _ = done_tx.send(EncodeDone {
+            seq: 9,
+            result: Ok(()),
+            bytes: 16,
+        });
+        drop(done_tx);
+        let error = pipe
+            .drain_encodes()
+            .expect_err("an encode error must surface");
+        assert_eq!(error_path(&error), "wait-seq2");
+    }
+
+    /// A lower seq seen in the drain beats a higher seq seen in the
+    /// wait: the wait's recorded error must not win unconditionally.
+    #[test]
+    fn drain_encodes_prefers_lower_seq_error_in_drain_over_wait_error() {
+        let (done_tx, done_rx) = mpsc::channel::<EncodeDone>();
+        let mut pipe = encode_test_pipeline(done_rx, 2, 33_554_704);
+        let (started_tx, started_rx) = mpsc::sync_channel::<()>(1);
+        let submit = std::thread::spawn(move || {
+            let _ = started_tx.send(());
+            pipe.encode_bytes(9, PathBuf::new(), vec![7u8; 16]);
+            pipe
+        });
+        let _ = started_rx.recv().expect("submitter started");
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!submit.is_finished(), "submission must wait on the backlog");
+        let _ = done_tx.send(EncodeDone {
+            seq: 5,
+            result: Err(io_error("wait-seq5")),
+            bytes: 33_554_704,
+        });
+        let mut pipe = submit.join().expect("submitter join");
+        let _ = done_tx.send(EncodeDone {
+            seq: 2,
+            result: Err(io_error("drain-seq2")),
+            bytes: 0,
+        });
+        let _ = done_tx.send(EncodeDone {
+            seq: 9,
+            result: Ok(()),
+            bytes: 16,
+        });
+        drop(done_tx);
+        let error = pipe
+            .drain_encodes()
+            .expect_err("an encode error must surface");
+        assert_eq!(error_path(&error), "drain-seq2");
+    }
+
+    /// A small completion that leaves the backlog over budget does not
+    /// release the submission: the wait loops for a second completion
+    /// that actually brings the backlog under budget.
+    #[test]
+    fn encode_bytes_waits_for_second_completion_when_backlog_stays_over_budget() {
+        let (done_tx, done_rx) = mpsc::channel::<EncodeDone>();
+        let mut pipe = encode_test_pipeline(done_rx, 2, 33_554_704);
+        let (started_tx, started_rx) = mpsc::sync_channel::<()>(1);
+        let submit = std::thread::spawn(move || {
+            let _ = started_tx.send(());
+            pipe.encode_bytes(2, PathBuf::new(), vec![7u8; 16]);
+            pipe
+        });
+        let _ = started_rx.recv().expect("submitter started");
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!submit.is_finished(), "submission must wait on the backlog");
+        let _ = done_tx.send(EncodeDone {
+            seq: 0,
+            result: Ok(()),
+            bytes: 16,
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(
+            !submit.is_finished(),
+            "a 16-byte completion leaves the backlog over budget, so the submission still waits"
+        );
+        let _ = done_tx.send(EncodeDone {
+            seq: 1,
+            result: Ok(()),
+            bytes: 33_554_688,
+        });
+        let mut pipe = submit.join().expect("submitter join");
+        assert_eq!(pipe.pending_encodes, 1);
+        assert_eq!(pipe.encode_backlog, 16);
+        let _ = done_tx.send(EncodeDone {
+            seq: 2,
+            result: Ok(()),
+            bytes: 16,
+        });
+        drop(done_tx);
+        drop(pipe);
+    }
+
+    /// When the encoder thread ends, the backlog wait stops instead of
+    /// blocking forever, and the plan reports the ended thread.
+    #[test]
+    fn encode_bytes_stops_waiting_when_encoder_thread_ends() {
+        let (done_tx, done_rx) = mpsc::channel::<EncodeDone>();
+        let mut pipe = encode_test_pipeline(done_rx, 1, 33_554_704);
+        drop(done_tx);
+        pipe.encode_bytes(1, PathBuf::new(), vec![7u8; 16]);
+        assert_eq!(pipe.pending_encodes, 2);
+        let error = pipe
+            .drain_encodes()
+            .expect_err("ended encoder must surface");
+        assert_eq!(error_path(&error), "");
+        assert!(
+            format!("{error}").contains("encoder thread ended"),
+            "got: {error}"
         );
     }
 }

@@ -496,7 +496,7 @@ impl SceneGpu {
             (material_imports, palette),
             scene,
             pipelines,
-        );
+        )?;
         let terrain = resources::upload_terrain(
             device,
             authority,
@@ -870,12 +870,12 @@ fn prepared_objects(
     (materials, palette): (Vec<crate::object::prepared::LentMaterial>, Option<Buffer>),
     scene: &worldrunner_render_plan::RenderScene,
     pipelines: &ScenePipelines,
-) -> crate::object::prepared::PreparedObjects {
+) -> Result<crate::object::prepared::PreparedObjects, DrawError> {
     let unpack =
-        crate::object::prepared::declared::DeclaredUnpack::new(device, authority.census(), scene);
+        crate::object::prepared::declared::DeclaredUnpack::new(device, authority.census(), scene)?;
     let objects =
         crate::object::prepared::PreparedObjects::new(authority.clone(), materials, palette)
             .declaring(scene.geometry().declared_formats(), unpack);
     objects.warm(pipelines.object_context());
-    objects
+    Ok(objects)
 }

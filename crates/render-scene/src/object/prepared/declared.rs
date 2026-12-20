@@ -56,7 +56,7 @@ impl DeclaredUnpack {
         device: &wgpu::Device,
         census: &worldrunner_render_gpu::census::MemoryCensus,
         scene: &worldrunner_render_plan::RenderScene,
-    ) -> Self {
+    ) -> Result<Self, worldrunner_render_gpu::census::MemoryRefusal> {
         let stride = 16_u64.next_multiple_of(u64::from(
             device.limits().min_uniform_buffer_offset_alignment,
         ));
@@ -88,18 +88,19 @@ impl DeclaredUnpack {
         }
         let buffer = census.create_buffer_init(
             device,
+            "declared level unpack",
             worldrunner_render_gpu::census::ResourceClass::Uniform,
             &wgpu::util::BufferInitDescriptor {
                 label: Some("declared level unpack"),
                 contents: &bytes,
                 usage: wgpu::BufferUsages::UNIFORM,
             },
-        );
-        Self {
+        )?;
+        Ok(Self {
             buffer,
             offsets,
             groups: parking_lot::RwLock::default(),
-        }
+        })
     }
 
     pub(crate) fn offset(&self, mesh: usize, level: usize) -> Option<u32> {
@@ -162,6 +163,9 @@ pub enum GameProgramError {
     /// Declared placement indices share instance lanes with engine foliage parameters.
     #[error("declared game material programs cannot be registered for a scene with engine foliage")]
     EngineFoliage,
+    /// The instance data does not fit the device's memory budget.
+    #[error(transparent)]
+    Memory(#[from] worldrunner_render_gpu::census::MemoryRefusal),
 }
 
 impl std::fmt::Debug for Declared {
@@ -241,13 +245,14 @@ impl PreparedObjects {
             };
             let instance_data = census.create_buffer_init(
                 device,
+                "declared instance data",
                 worldrunner_render_gpu::census::ResourceClass::Instance,
                 &wgpu::util::BufferInitDescriptor {
                     label: Some("declared instance data"),
                     contents,
                     usage: wgpu::BufferUsages::STORAGE,
                 },
-            );
+            )?;
             materials.insert(
                 id,
                 Arc::new(DeclaredMaterial {

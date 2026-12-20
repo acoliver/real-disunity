@@ -155,3 +155,38 @@ fn a_declared_placement_reads_its_own_game_record() {
     let ground_changed = capture([[0.0, 1.0, 0.0, 1.0], quad, [0.0; 4]]);
     assert_eq!(ground_changed, red, "record 0 belongs to the ground");
 }
+
+#[test]
+fn deferred_gbuffer_targets_refuse_when_the_census_has_no_room() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let mut renderer = shadowed(&context, &declared_scene(), settings()).unwrap();
+    renderer
+        .scene_mut()
+        .set_game_material_programs(&programs(0))
+        .unwrap();
+    renderer.scene_mut().set_deferred_route(Some(route()));
+    let census = context.submission().census().clone();
+    let resident_targets = census
+        .snapshot()
+        .get(worldrunner_render_gpu::census::ResourceClass::RenderTarget);
+    let held = u64::try_from(census.snapshot().total()).unwrap();
+    let viewport = view().viewport();
+    let albedo_bytes = u64::from(viewport.width) * u64::from(viewport.height) * 4;
+    census.set_capacity(held + albedo_bytes + 1);
+
+    let target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
+    let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
+    let error = render_target(&mut renderer, &mut scheduler, &context, &view(), &target)
+        .expect_err("the deferred targets exceed the remaining census capacity");
+
+    let message = error.to_string();
+    assert!(message.contains("deferred G-buffer depth"), "{message}");
+    assert_eq!(
+        census
+            .snapshot()
+            .get(worldrunner_render_gpu::census::ResourceClass::RenderTarget),
+        resident_targets,
+        "a refused route leaves no G-buffer target resident"
+    );
+}

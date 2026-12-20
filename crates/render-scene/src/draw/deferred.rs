@@ -3,7 +3,7 @@
 mod lighting;
 pub(crate) mod lighting_inputs;
 use lighting::Lighting;
-use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass, Tracked};
+use worldrunner_render_gpu::census::{MemoryCensus, MemoryRefusal, ResourceClass, Tracked};
 use worldrunner_render_post::{
     AttachmentLoad, AttachmentView, FeatureDeclaration, FeaturePass, PassDeclaration, PassSlot,
     ResourceRef,
@@ -120,10 +120,11 @@ impl Targets {
         census: &MemoryCensus,
         route: &DeferredRoute,
         size: [u32; 2],
-    ) -> Self {
-        let target = |name: &'static str, format, usage| {
+    ) -> Result<Self, MemoryRefusal> {
+        let target = |name: &'static str, format, usage| -> Result<_, MemoryRefusal> {
             let texture = census.create_texture(
                 device,
+                name,
                 ResourceClass::RenderTarget,
                 &wgpu::TextureDescriptor {
                     label: Some(name),
@@ -139,23 +140,23 @@ impl Targets {
                     usage,
                     view_formats: &[],
                 },
-            );
+            )?;
             let view = AttachmentView::new(ResourceRef::new(name), &texture)
                 .expect("a G-buffer target is an attachment");
-            (view, texture)
+            Ok((view, texture))
         };
         let sampled = wgpu::TextureUsages::RENDER_ATTACHMENT
             | wgpu::TextureUsages::TEXTURE_BINDING
             | wgpu::TextureUsages::COPY_SRC;
-        Self {
+        Ok(Self {
             size,
             colors: route
                 .targets
                 .iter()
                 .map(|&(name, format)| target(name, format, sampled))
-                .collect(),
-            depth: target("deferred G-buffer depth", DEPTH_FORMAT, sampled),
-        }
+                .collect::<Result<_, _>>()?,
+            depth: target("deferred G-buffer depth", DEPTH_FORMAT, sampled)?,
+        })
     }
 
     fn schedule(
@@ -212,16 +213,17 @@ impl Deferred {
         passes: &mut Vec<PassDeclaration>,
         views: &mut Vec<AttachmentView>,
         declaration: &mut FeatureDeclaration,
-    ) {
+    ) -> Result<(), MemoryRefusal> {
         let mut targets = self.targets.write();
         if targets.as_ref().is_none_or(|targets| targets.size != size) {
-            *targets = Some(Targets::new(device, census, &self.route, size));
+            *targets = Some(Targets::new(device, census, &self.route, size)?);
         }
         let targets = targets.as_ref().expect("targets for the planned size");
         targets.schedule(passes, views, declaration);
         if self.route.lighting.is_some() {
             Self::schedule_lighting(targets, passes, views, declaration);
         }
+        Ok(())
     }
 
     /// SSAO and SSR read the depth prefix before lighting, so deferred surfaces are not visible
@@ -327,7 +329,7 @@ impl super::SceneGpu {
         passes: &mut Vec<PassDeclaration>,
         views: &mut Vec<AttachmentView>,
         declaration: &mut FeatureDeclaration,
-    ) {
+    ) -> Result<(), MemoryRefusal> {
         if let Some(deferred) = &self.deferred {
             deferred.plan(
                 (device, &self.instances.census),
@@ -335,8 +337,9 @@ impl super::SceneGpu {
                 passes,
                 views,
                 declaration,
-            );
+            )?;
         }
+        Ok(())
     }
 
     /// Draws the game-declared meshes into the G-buffer pass, with the G-buffer context of the

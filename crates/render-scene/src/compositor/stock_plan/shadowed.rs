@@ -34,7 +34,7 @@ impl ShadowSchedule {
         gpu: &crate::draw::SceneGpu,
         device: &wgpu::Device,
         size: [u32; 2],
-    ) {
+    ) -> Result<(), worldrunner_render_post::FrameError> {
         gpu.plan_celestial(
             device,
             size,
@@ -48,7 +48,13 @@ impl ShadowSchedule {
             &mut self.passes,
             &mut self.views,
             &mut self.declaration,
-        );
+        )
+        .map_err(
+            |error| worldrunner_render_post::FrameError::FeaturePreparation {
+                feature: "deferred G-buffer",
+                reason: error.to_string(),
+            },
+        )
     }
 
     /// Adds the velocity attachment, when the receivers write one, and the screen-space passes.
@@ -168,7 +174,7 @@ impl ShadowSchedule {
         if let Some(depth_write) = blend_depth_write {
             self.declare_blends(depth_write);
         }
-        self.celestial(gpu, device, size);
+        self.celestial(gpu, device, size)?;
         Ok(())
     }
 

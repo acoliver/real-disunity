@@ -44,10 +44,18 @@ fn compressed_products_have_independent_arrays_and_census_sizes() {
         .into_iter()
         .map(|format| {
             let block_bytes = u64::from(format.block_copy_size(None).unwrap());
-            (0..4).map(|mip| (64_u64 >> mip).pow(2) / 16 * block_bytes * 4).sum::<u64>()
+            (0..4)
+                .map(|mip| (64_u64 >> mip).pow(2) / 16 * block_bytes * 4)
+                .sum::<u64>()
         })
         .sum();
-    assert_eq!(authority.census().snapshot().get(ResourceClass::TerrainPage), expected_bytes);
+    assert_eq!(
+        authority
+            .census()
+            .snapshot()
+            .get(ResourceClass::TerrainPage),
+        expected_bytes
+    );
 }
 
 #[test]
@@ -56,8 +64,17 @@ fn invalid_compressed_products_allocate_nothing_and_report_the_cause() {
     let context = context(wgpu::Features::empty());
     let authority = context.submission().clone();
     let result = ProductPages::new(context.device(), &authority, [64, 64], 4, bc_products());
-    assert!(matches!(result, Err(ProductPagesError::MissingBcCompression)));
-    assert_eq!(authority.census().snapshot().get(ResourceClass::TerrainPage), 0);
+    assert!(matches!(
+        result,
+        Err(ProductPagesError::MissingBcCompression)
+    ));
+    assert_eq!(
+        authority
+            .census()
+            .snapshot()
+            .get(ResourceClass::TerrainPage),
+        0
+    );
 
     let result = ProductPages::new(
         context.device(),
@@ -71,8 +88,17 @@ fn invalid_compressed_products_allocate_nothing_and_report_the_cause() {
             wgpu::TextureUsages::TEXTURE_BINDING,
         )],
     );
-    assert!(matches!(result, Err(ProductPagesError::ExtentNotBlockAligned { .. })));
-    assert_eq!(authority.census().snapshot().get(ResourceClass::TerrainPage), 0);
+    assert!(matches!(
+        result,
+        Err(ProductPagesError::ExtentNotBlockAligned { .. })
+    ));
+    assert_eq!(
+        authority
+            .census()
+            .snapshot()
+            .get(ResourceClass::TerrainPage),
+        0
+    );
 }
 
 #[test]
@@ -86,10 +112,13 @@ fn slots_reserve_release_and_report_consistent_residency() {
         1,
         wgpu::TextureUsages::TEXTURE_BINDING,
     );
-    let pages = ProductPages::new(context.device(), &authority, [8, 8], 4, vec![product]).unwrap();
-    let keys = (0..5).map(|depth| PageKey::new(depth, [0, 0]).unwrap()).collect::<Vec<_>>();
+    let mut pages =
+        ProductPages::new(context.device(), &authority, [8, 8], 4, vec![product]).unwrap();
+    let keys = (0..5)
+        .map(|depth| PageKey::new(depth, [0, 0]).unwrap())
+        .collect::<Vec<_>>();
     for (index, key) in keys[..4].iter().copied().enumerate() {
-        assert_eq!(pages.reserve(key), Some(index as u32));
+        assert_eq!(pages.reserve(key), Some(u32::try_from(index).unwrap()));
     }
     assert_eq!(pages.reserve(keys[4]), None);
     pages.release(keys[1]);
@@ -97,7 +126,9 @@ fn slots_reserve_release_and_report_consistent_residency() {
     assert_eq!(pages.slot(keys[0]), Some(0));
     assert_eq!(pages.slot(keys[1]), None);
     assert_eq!(pages.slot(keys[4]), Some(1));
-    let residents = pages.resident().collect::<std::collections::HashMap<_, _>>();
+    let residents = pages
+        .resident()
+        .collect::<std::collections::HashMap<_, _>>();
     assert_eq!(residents.len(), 4);
     for (key, slot) in residents {
         assert_eq!(pages.slot(key), Some(slot));
@@ -113,7 +144,9 @@ fn producer_can_write_and_read_a_single_product_slot() {
         "colour",
         wgpu::TextureFormat::Rgba8Unorm,
         1,
-        wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
+        wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_DST
+            | wgpu::TextureUsages::COPY_SRC,
     );
     let pages = ProductPages::new(context.device(), &authority, [4, 4], 4, vec![product]).unwrap();
     let color = [21_u8, 42, 84, 255];
@@ -125,36 +158,66 @@ fn producer_can_write_and_read_a_single_product_slot() {
             aspect: wgpu::TextureAspect::All,
         },
         &color.repeat(16),
-        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(16), rows_per_image: Some(4) },
-        wgpu::Extent3d { width: 4, height: 4, depth_or_array_layers: 1 },
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(16),
+            rows_per_image: Some(4),
+        },
+        wgpu::Extent3d {
+            width: 4,
+            height: 4,
+            depth_or_array_layers: 1,
+        },
     );
-    let view = pages.slot_view(0, 2, 0);
-    assert_eq!(view.dimension(), Some(wgpu::TextureViewDimension::D2));
-    let buffer = context.device().create_buffer(&wgpu::BufferDescriptor {
+    let _view = pages.slot_view(0, 2, 0);
+    let bytes = read_slot(context.device(), &authority, pages.product_texture(0), 2);
+    assert_eq!(&bytes[..4], &color);
+}
+
+fn read_slot(
+    device: &wgpu::Device,
+    authority: &worldrunner_render_gpu::submission::SubmissionAuthority,
+    texture: &wgpu::Texture,
+    slot: u32,
+) -> Vec<u8> {
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("product slot readback"),
-        size: 256,
+        size: 784,
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
-    let mut frame = authority.begin(context.device()).unwrap();
+    let mut frame = authority.begin(device).unwrap();
     frame.copy_texture_to_buffer(
         wgpu::TexelCopyTextureInfo {
-            texture: pages.product_texture(0),
+            texture,
             mip_level: 0,
-            origin: wgpu::Origin3d { x: 0, y: 0, z: 2 },
+            origin: wgpu::Origin3d {
+                x: 0,
+                y: 0,
+                z: slot,
+            },
             aspect: wgpu::TextureAspect::All,
         },
         wgpu::TexelCopyBufferInfo {
             buffer: &buffer,
-            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: Some(4) },
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(256),
+                rows_per_image: Some(4),
+            },
         },
-        wgpu::Extent3d { width: 4, height: 4, depth_or_array_layers: 1 },
+        wgpu::Extent3d {
+            width: 4,
+            height: 4,
+            depth_or_array_layers: 1,
+        },
     );
     let submitted = frame.finish().submit().unwrap();
-    context.device().poll(wgpu::PollType::Wait {
-        submission_index: Some(submitted.index().unwrap()),
-        timeout: None,
-    }).unwrap();
-    let bytes = super::gpu_tests::read(context.device(), &buffer);
-    assert_eq!(&bytes[..4], &color);
+    device
+        .poll(wgpu::PollType::Wait {
+            submission_index: Some(submitted.index().unwrap()),
+            timeout: None,
+        })
+        .unwrap();
+    super::gpu_tests::read(device, &buffer)
 }

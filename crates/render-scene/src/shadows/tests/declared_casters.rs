@@ -25,7 +25,7 @@ struct Frame { view_projection: mat4x4<f32> }
     let world = c0.xyz * position.x + c1.xyz * position.y + c2.xyz * position.z + c3.xyz;
     return frame.view_projection * vec4<f32>(world, 1.0);
 }
-@fragment fn fs_gbuffer() {}
+@fragment fn fs_gbuffer() -> @location(0) vec4<f32> { return vec4<f32>(0.25, 0.5, 0.75, 1.0); }
 @fragment fn fs_caster_masked() {}
 ";
 
@@ -69,7 +69,7 @@ fn declared_quad() -> SceneMesh {
 }
 
 /// The fixture scene with its caster quad replaced by the declared one.
-fn declared_scene() -> RenderScene {
+pub(super) fn declared_scene() -> RenderScene {
     let engine = scene(&[[0, 0, 1_000]], 600_000, None);
     let objects = vec![
         super::fixture::object([0, 0, 0], 0, 0),
@@ -87,7 +87,7 @@ fn declared_scene() -> RenderScene {
     .unwrap()
 }
 
-fn game_program(format_id: u16) -> GameMaterialProgram {
+pub(super) fn game_program(format_id: u16) -> GameMaterialProgram {
     GameMaterialProgram {
         format_id,
         source: StageSource::Wgsl(Arc::from(GAME_WGSL)),
@@ -103,7 +103,7 @@ fn game_program(format_id: u16) -> GameMaterialProgram {
     }
 }
 
-fn programs(format_id: u16) -> GameMaterialPrograms {
+pub(super) fn programs(format_id: u16) -> GameMaterialPrograms {
     let mut programs = GameMaterialPrograms::default();
     programs.register(game_program(format_id));
     programs

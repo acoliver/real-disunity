@@ -42,6 +42,13 @@ impl ShadowSchedule {
             &mut self.views,
             &mut self.declaration,
         );
+        gpu.plan_gbuffer(
+            device,
+            size,
+            &mut self.passes,
+            &mut self.views,
+            &mut self.declaration,
+        );
     }
 
     /// Adds the velocity attachment, when the receivers write one, and the screen-space passes.

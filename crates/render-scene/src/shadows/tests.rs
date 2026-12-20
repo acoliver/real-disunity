@@ -9,6 +9,7 @@ mod culling;
 mod declared_casters;
 mod declared_terrain_routes;
 mod declared_water;
+mod deferred_gbuffer;
 mod depth_reuse;
 mod draw_contract;
 mod fade;

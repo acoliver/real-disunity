@@ -1,0 +1,217 @@
+//! The engine's deferred route: a game names the targets of its G-buffer, and the engine draws
+//! the game-declared meshes into them with the game's material programs in the depth prefix.
+use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass, Tracked};
+use worldrunner_render_post::{
+    AttachmentLoad, AttachmentView, FeatureDeclaration, FeaturePass, PassDeclaration, PassSlot,
+    ResourceRef,
+};
+
+/// The depth the G-buffer pass tests and writes, its own until the lighting writes the scene's.
+const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+
+/// The G-buffer a game's deferred materials write: one frame-sized colour target per entry, at
+/// the location of its position, named for the pass declaration.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeferredRoute {
+    targets: Vec<(&'static str, wgpu::TextureFormat)>,
+}
+
+impl DeferredRoute {
+    /// A route whose G-buffer has `targets`, in location order.
+    ///
+    /// # Panics
+    /// When `targets` is empty: a G-buffer has at least one target.
+    #[must_use]
+    pub fn new(targets: Vec<(&'static str, wgpu::TextureFormat)>) -> Self {
+        assert!(!targets.is_empty(), "a G-buffer has at least one target");
+        Self { targets }
+    }
+
+    /// The formats of the targets, in location order.
+    pub(crate) fn formats(&self) -> Vec<wgpu::TextureFormat> {
+        self.targets.iter().map(|(_, format)| *format).collect()
+    }
+}
+
+/// The route and the targets made for the frame size last planned.
+#[derive(Debug)]
+pub(super) struct Deferred {
+    route: DeferredRoute,
+    targets: parking_lot::RwLock<Option<Targets>>,
+}
+
+#[derive(Debug)]
+struct Targets {
+    size: [u32; 2],
+    colors: Vec<(AttachmentView, Tracked<wgpu::Texture>)>,
+    depth: (AttachmentView, Tracked<wgpu::Texture>),
+}
+
+impl Targets {
+    fn new(
+        device: &wgpu::Device,
+        census: &MemoryCensus,
+        route: &DeferredRoute,
+        size: [u32; 2],
+    ) -> Self {
+        let target = |name: &'static str, format, usage| {
+            let texture = census.create_texture(
+                device,
+                ResourceClass::RenderTarget,
+                &wgpu::TextureDescriptor {
+                    label: Some(name),
+                    size: wgpu::Extent3d {
+                        width: size[0],
+                        height: size[1],
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage,
+                    view_formats: &[],
+                },
+            );
+            let view = AttachmentView::new(ResourceRef::new(name), &texture)
+                .expect("a G-buffer target is an attachment");
+            (view, texture)
+        };
+        let sampled = wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC;
+        Self {
+            size,
+            colors: route
+                .targets
+                .iter()
+                .map(|&(name, format)| target(name, format, sampled))
+                .collect(),
+            depth: target("deferred G-buffer depth", DEPTH_FORMAT, sampled),
+        }
+    }
+
+    fn schedule(
+        &self,
+        passes: &mut Vec<PassDeclaration>,
+        views: &mut Vec<AttachmentView>,
+        declaration: &mut FeatureDeclaration,
+    ) {
+        let color = |view: &AttachmentView| {
+            let mut attachment = crate::compositor::attachment(view.resource(), view, false);
+            attachment.load = AttachmentLoad::ClearColor(wgpu::Color::TRANSPARENT);
+            attachment
+        };
+        let mut pass = PassDeclaration::new(PassSlot::DeferredGbuffer);
+        let mut colors = self.colors.iter().map(|(view, _)| color(view));
+        pass.color = colors.next();
+        pass.additional_colors = colors.collect();
+        pass.depth = Some(crate::compositor::attachment(
+            self.depth.0.resource(),
+            &self.depth.0,
+            true,
+        ));
+        passes.push(pass);
+        views.extend(self.colors.iter().map(|(view, _)| view.clone()));
+        views.push(self.depth.0.clone());
+        let mut feature = FeaturePass::new(PassSlot::DeferredGbuffer);
+        let mut formats = self.colors.iter().map(|(view, _)| view.format());
+        feature.color_format = formats.next();
+        feature.additional_color_formats = formats.collect();
+        feature.depth_format = Some(DEPTH_FORMAT);
+        feature.samples = 1;
+        declaration.passes.push(feature);
+    }
+}
+
+impl Deferred {
+    pub(super) fn new(route: DeferredRoute) -> Self {
+        Self {
+            route,
+            targets: parking_lot::RwLock::default(),
+        }
+    }
+
+    pub(super) fn formats(&self) -> Vec<wgpu::TextureFormat> {
+        self.route.formats()
+    }
+
+    /// Adds the G-buffer pass to a frame of `size`, making its targets when the size changed.
+    pub(super) fn plan(
+        &self,
+        (device, census): (&wgpu::Device, &MemoryCensus),
+        size: [u32; 2],
+        passes: &mut Vec<PassDeclaration>,
+        views: &mut Vec<AttachmentView>,
+        declaration: &mut FeatureDeclaration,
+    ) {
+        let mut targets = self.targets.write();
+        if targets.as_ref().is_none_or(|targets| targets.size != size) {
+            *targets = Some(Targets::new(device, census, &self.route, size));
+        }
+        targets
+            .as_ref()
+            .expect("targets for the planned size")
+            .schedule(passes, views, declaration);
+    }
+
+    /// The texture of G-buffer target `index`, once a frame planned it.
+    #[cfg(test)]
+    pub(super) fn texture(&self, index: usize) -> Option<wgpu::Texture> {
+        self.targets
+            .read()
+            .as_ref()
+            .and_then(|targets| targets.colors.get(index))
+            .map(|(_, texture)| (**texture).clone())
+    }
+}
+
+impl super::SceneGpu {
+    /// Takes `route` as the scene's deferred route, or drops it: from the next frame the engine
+    /// G-buffer pass draws the game-declared meshes into its targets.
+    pub fn set_deferred_route(&mut self, route: Option<DeferredRoute>) {
+        self.deferred = route.map(Deferred::new);
+    }
+
+    /// Adds the G-buffer pass of the scene's deferred route, when it has one, to a frame of
+    /// `size`.
+    pub(crate) fn plan_gbuffer(
+        &self,
+        device: &wgpu::Device,
+        size: [u32; 2],
+        passes: &mut Vec<PassDeclaration>,
+        views: &mut Vec<AttachmentView>,
+        declaration: &mut FeatureDeclaration,
+    ) {
+        if let Some(deferred) = &self.deferred {
+            deferred.plan(
+                (device, &self.instances.census),
+                size,
+                passes,
+                views,
+                declaration,
+            );
+        }
+    }
+
+    /// Draws the game-declared meshes into the G-buffer pass, with the G-buffer context of the
+    /// camera's object pipelines.
+    pub(crate) fn draw_gbuffer(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        pipelines: &crate::renderer::ScenePipelines,
+    ) -> super::DrawnObjects {
+        let deferred = self
+            .deferred
+            .as_ref()
+            .expect("a G-buffer pass is planned only with a route");
+        let context = pipelines.object_context().gbuffer(&deferred.formats());
+        self.draw_objects_prepared(pass, &self.drawing_frame_group(), &context)
+    }
+
+    /// The texture of G-buffer target `index`, once a frame planned it.
+    #[cfg(test)]
+    pub(crate) fn gbuffer_texture(&self, index: usize) -> Option<wgpu::Texture> {
+        self.deferred.as_ref()?.texture(index)
+    }
+}

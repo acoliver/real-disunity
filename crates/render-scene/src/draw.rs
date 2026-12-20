@@ -50,6 +50,8 @@ mod compaction;
 mod contact;
 mod contours;
 pub(crate) mod decals;
+mod deferred;
+pub use deferred::DeferredRoute;
 pub(crate) mod local_light_diagnostics;
 pub(crate) mod local_lights;
 mod skin_poses;
@@ -362,6 +364,8 @@ pub struct SceneGpu {
     decals: decals::Decals,
     sky: Option<crate::sky::Sky>,
     celestial: Option<crate::sky::meshes::Meshes>,
+    /// The scene's deferred route, which plans the engine G-buffer pass.
+    deferred: Option<deferred::Deferred>,
     casters: caster_edits::CasterEdits,
     pub(crate) ssao: Option<worldrunner_render_plan::SceneSsao>,
     pub(crate) post: worldrunner_render_post::HdrPostSettings,
@@ -509,6 +513,7 @@ impl SceneGpu {
             committed_frame_group: std::sync::Arc::new(parking_lot::RwLock::new(decals.binding())),
             decals,
             celestial: celestial::upload(device, scene, pipelines, &meshes),
+            deferred: None,
             sky: crate::sky::Sky::upload(device, scene, pipelines, &views, &placeholder_view)?,
             casters: caster_edits::CasterEdits::default(),
             post: resources::post_settings(scene)?,

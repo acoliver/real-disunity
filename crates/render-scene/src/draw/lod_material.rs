@@ -102,6 +102,10 @@ pub(super) trait DrawSink {
     fn draws_declared(&self, _format: u16) -> bool {
         false
     }
+    /// Whether the sink draws levels in the engine's own formats; an engine G-buffer does not.
+    fn draws_engine(&self) -> bool {
+        true
+    }
 }
 
 /// A view's selected objects and the frame they were selected for.
@@ -182,10 +186,11 @@ impl SceneGpu {
         let lod = &self.meshes[mesh].lods[range.lod];
         // A level in a game-declared format draws only with the game's program, in the passes
         // that have one; no engine program reads its vertices.
-        if lod
-            .declared
-            .is_some_and(|format| !sink.draws_declared(format))
-        {
+        let sink_draws = match lod.declared {
+            Some(format) => sink.draws_declared(format),
+            None => sink.draws_engine(),
+        };
+        if !sink_draws {
             return;
         }
         sink.vertices(lod.vertices.buffer());

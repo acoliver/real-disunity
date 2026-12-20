@@ -115,10 +115,10 @@ impl PreparedObjects {
         Ok(())
     }
 
-    /// Whether `context` draws levels of declared format `id`: only casters do until the
-    /// deferred route draws them in the camera passes, and only with a registered program.
+    /// Whether `context` draws levels of declared format `id`: the casters and the engine
+    /// G-buffer do, with a registered program.
     pub(crate) fn draws_declared(&self, context: &Context, id: u16) -> bool {
-        context.is_caster() && self.declared.materials.contains_key(&id)
+        (context.is_caster() || context.is_gbuffer()) && self.declared.materials.contains_key(&id)
     }
 
     /// The vertex layout a draw of declared format `id` reads with.

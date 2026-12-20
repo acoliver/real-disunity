@@ -1,0 +1,104 @@
+//! The engine G-buffer pass of a deferred route draws the game-declared meshes with the game's
+//! G-buffer entry into the route's targets, and a scene without a route plans no such pass.
+use super::declared_casters::{declared_scene, programs};
+use super::fixture::{settings, view};
+use super::*;
+use crate::draw::DeferredRoute;
+
+/// The 0.25, 0.5, 0.75 albedo the test program's G-buffer entry writes, in `Rgba8Unorm`.
+const ALBEDO: [u8; 4] = [64, 128, 191, 255];
+
+fn read_rgba8(context: &GpuContext, texture: &wgpu::Texture) -> Vec<[u8; 4]> {
+    let [width, height] = [texture.width(), texture.height()];
+    let row = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+    let buffer = context.device().create_buffer(&wgpu::BufferDescriptor {
+        label: Some("G-buffer readback"),
+        size: u64::from(row * height),
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mut encoder = context.submission().begin(context.device()).unwrap();
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(row),
+                rows_per_image: Some(height),
+            },
+        },
+        texture.size(),
+    );
+    // The lane submits on its own thread; the buffer is mapped only once the copy is submitted.
+    encoder.finish().submit().unwrap().index().unwrap();
+    buffer
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, |result| result.unwrap());
+    context.submission().wait_submitted().unwrap();
+    context
+        .device()
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
+    let bytes = buffer.slice(..).get_mapped_range().unwrap();
+    (0..height)
+        .flat_map(|y| {
+            let start = (y * row) as usize;
+            bytes[start..start + (width * 4) as usize]
+                .chunks_exact(4)
+                .map(|texel| [texel[0], texel[1], texel[2], texel[3]])
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+fn route() -> DeferredRoute {
+    DeferredRoute::new(vec![("albedo", wgpu::TextureFormat::Rgba8Unorm)])
+}
+
+fn frame(renderer: &mut ShadowedScene, context: &GpuContext) {
+    let target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
+    let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
+    render_target(renderer, &mut scheduler, context, &view(), &target).unwrap();
+}
+
+#[test]
+fn declared_meshes_draw_into_the_engine_gbuffer_with_the_game_entry() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let mut renderer = shadowed(&context, &declared_scene(), settings()).unwrap();
+    let gpu = renderer.scene_mut();
+    gpu.set_game_material_programs(&programs(0)).unwrap();
+    gpu.set_deferred_route(Some(route()));
+    frame(&mut renderer, &context);
+    let albedo = renderer
+        .scene_mut()
+        .gbuffer_texture(0)
+        .expect("the route's albedo target");
+    assert_eq!(
+        [albedo.width(), albedo.height()],
+        [view().viewport().width, view().viewport().height]
+    );
+    let texels = read_rgba8(&context, &albedo);
+    let drawn = texels.iter().filter(|&&texel| texel == ALBEDO).count();
+    assert!(drawn > 16, "the declared quad covers {drawn} texels");
+    // The engine-format ground plane draws nothing into the G-buffer.
+    assert_eq!(texels[0], [0; 4]);
+    assert_eq!(
+        drawn + texels.iter().filter(|&&t| t == [0; 4]).count(),
+        texels.len()
+    );
+}
+
+#[test]
+fn a_scene_without_a_route_has_no_gbuffer() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let mut renderer = shadowed(&context, &declared_scene(), settings()).unwrap();
+    renderer
+        .scene_mut()
+        .set_game_material_programs(&programs(0))
+        .unwrap();
+    frame(&mut renderer, &context);
+    assert!(renderer.scene_mut().gbuffer_texture(0).is_none());
+}

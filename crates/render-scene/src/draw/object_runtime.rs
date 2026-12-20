@@ -524,6 +524,10 @@ impl<P: PassCommands + ?Sized> DrawSink for PreparedSink<'_, P> {
         }
     }
 
+    fn draws_engine(&self) -> bool {
+        !self.recorder.context.is_gbuffer()
+    }
+
     fn draws_declared(&self, format: u16) -> bool {
         self.recorder
             .objects

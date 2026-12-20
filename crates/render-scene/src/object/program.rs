@@ -244,6 +244,9 @@ pub(crate) enum Entry {
     /// The camera-relative celestial bodies, drawn into the sky's mesh target with the
     /// celestial entry points.
     Celestial,
+    /// The engine G-buffer of a deferred route: only game-declared levels draw, with the game
+    /// material program's vertex and G-buffer entries, into the route's targets.
+    Gbuffer,
 }
 
 /// The depth state of a directional map's casters.
@@ -283,6 +286,7 @@ struct ContextState {
     contour_layout: Option<BindGroupLayout>,
     contour: parking_lot::RwLock<Option<Context>>,
     blends: parking_lot::RwLock<BTreeMap<(SceneBlendKind, bool), Context>>,
+    gbuffers: parking_lot::RwLock<Vec<(Vec<TextureFormat>, Context)>>,
     contour_groups: parking_lot::RwLock<BTreeMap<u8, wgpu::BindGroup>>,
     vertex: parking_lot::RwLock<BTreeMap<GeometryLayout, StageProgram>>,
     programs: parking_lot::RwLock<BTreeMap<(GeometryLayout, FeatureSet), GraphicsProgram>>,
@@ -319,6 +323,7 @@ impl Context {
                 .then(|| contour::layout(&description.device)),
             contour: parking_lot::RwLock::default(),
             blends: parking_lot::RwLock::default(),
+            gbuffers: parking_lot::RwLock::default(),
             contour_groups: parking_lot::RwLock::default(),
             description,
             family: family.clone(),
@@ -346,6 +351,34 @@ impl Context {
                 Self::new(description, &self.0.family)
             })
             .clone()
+    }
+
+    /// The G-buffer context of this pass for a route whose targets have `colors`: single-sample,
+    /// with its own depth and only the frame set, so its programs bind nothing a G-buffer pass
+    /// does not hold.
+    pub(crate) fn gbuffer(&self, colors: &[TextureFormat]) -> Self {
+        if let Some((_, context)) = self.0.gbuffers.read().iter().find(|(c, _)| c == colors) {
+            return context.clone();
+        }
+        let mut description = self.0.description.clone();
+        description.entry = Entry::Gbuffer;
+        description.colors = colors.to_vec();
+        description.samples = 1;
+        description.depth = DepthMode::Independent;
+        description.previous_transforms = false;
+        description.shadow = None;
+        description.screen = None;
+        let context = Self::new(description, &self.0.family);
+        self.0
+            .gbuffers
+            .write()
+            .push((colors.to_vec(), context.clone()));
+        context
+    }
+
+    /// Whether the context draws an engine G-buffer, which only game-declared levels draw into.
+    pub(crate) fn is_gbuffer(&self) -> bool {
+        matches!(self.0.description.entry, Entry::Gbuffer)
     }
 
     #[cfg(test)]
@@ -488,7 +521,9 @@ impl Context {
             StageModule {
                 source: StageSource::Wgsl(source),
                 entry_point: match self.0.description.entry {
-                    Entry::Forward | Entry::Contour | Entry::Blend(..) => VERTEX_ENTRY,
+                    Entry::Forward | Entry::Contour | Entry::Blend(..) | Entry::Gbuffer => {
+                        VERTEX_ENTRY
+                    }
                     Entry::Caster(_) => CASTER_VERTEX,
                     Entry::Celestial => CELESTIAL_VERTEX,
                 }
@@ -552,6 +587,11 @@ impl Context {
             (Entry::Blend(..), _) if key.relief => "fs_relief_blend",
             (Entry::Blend(..), _) => "fs_blend",
             (Entry::Contour, _) => contour::entry(key),
+            (Entry::Gbuffer, _) => {
+                return Err(ProgramError::UnsupportedState {
+                    what: "an engine-format level drawn into the engine G-buffer",
+                });
+            }
         };
         let fragment = vertex
             .sibling(entry, StageKind::Fragment)?

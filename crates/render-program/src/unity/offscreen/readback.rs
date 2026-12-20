@@ -2,6 +2,7 @@
 
 use std::sync::mpsc;
 
+use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass, Tracked};
 use worldrunner_render_post::StageId;
 use worldrunner_render_post::contracts::{
     AllocationKey, RasterId, ResourceLifetime, TextureCopy, TypedOperation, TypedWork,
@@ -21,7 +22,7 @@ pub use paired_atlas::{PairedAtlas, PairedAtlasError};
 
 /// A copy of one mip and layer of a texture, in a staging buffer a submitted frame fills.
 pub struct PendingImage {
-    buffer: wgpu::Buffer,
+    buffer: Tracked<wgpu::Buffer>,
     size: [u32; 2],
     format: wgpu::TextureFormat,
     bytes_per_row: u32,
@@ -104,6 +105,7 @@ pub(super) struct ReadSource {
 /// buffer, and the handle the submitted frame fills. `id` names the operation.
 pub(super) fn readback_operation(
     device: &wgpu::Device,
+    census: &MemoryCensus,
     tracker: &mut Tracker,
     source: &ReadSource,
     id: RasterId,
@@ -121,12 +123,23 @@ pub(super) fn readback_operation(
         .block_copy_size(Some(aspect))
         .ok_or(OffscreenError::UnreadableFormat { texture, format })?;
     let bytes_per_row = (size[0] * texel).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("offscreen readback"),
-        size: u64::from(bytes_per_row) * u64::from(size[1]),
-        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
+    let buffer_size = u64::from(bytes_per_row) * u64::from(size[1]);
+    let buffer = census
+        .create_buffer(
+            device,
+            "offscreen readback",
+            ResourceClass::Staging,
+            &wgpu::BufferDescriptor {
+                label: Some("offscreen readback"),
+                size: buffer_size,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            },
+        )
+        .map_err(|refusal| ProgramError::OverBudget {
+            required: refusal.bytes,
+            budget: refusal.free,
+        })?;
     let buffer_key = tracker.import_buffer(&buffer, ResourceLifetime::FrameLocal, None)?;
     let destination = tracker.buffer_view(buffer_key, 0..buffer.size(), 1)?;
     let version = tracker.cell(key, mip, layer);
@@ -186,8 +199,13 @@ impl OffscreenOperations {
             StageId::new("offscreen readback", 0),
             u32::try_from(self.operations.len()).unwrap_or(u32::MAX),
         );
-        let (operation, pending) =
-            readback_operation(&self.device, &mut self.tracker, &source, id)?;
+        let (operation, pending) = readback_operation(
+            &self.device,
+            self.authority.census(),
+            &mut self.tracker,
+            &source,
+            id,
+        )?;
         self.operations.push(operation);
         #[cfg(feature = "test-support")]
         if let Some(roster) = &mut self.original_roster {

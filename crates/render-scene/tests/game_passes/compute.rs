@@ -10,7 +10,6 @@ use super::common::{self, unfilterable_binding};
 use super::fixture::{Rig, SIZE, quad_scene};
 use super::pyramid_model::read_mip;
 use std::sync::Arc;
-use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_post::{
     BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
     PassDeclaration, PassSlot, PlanningViews, PrepareContext, PreparedAccess, PreparedFeature,
@@ -595,10 +594,6 @@ impl GameFeatureFactory for ComputeGame {
             Extra::ArrayLevels => targets.push(array()),
         }
         targets
-    }
-
-    fn resource_budget(&self) -> AllocationBudget {
-        AllocationBudget(1 << 20)
     }
 
     fn build(&self, context: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {

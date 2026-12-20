@@ -108,19 +108,24 @@ impl Buffers {
             "view instance buffer of {capacity} bytes exceeds the device's storage binding limit"
         );
         let create = |label, size| {
-            Arc::new(census.create_buffer(
-                device,
-                ResourceClass::Instance,
-                &wgpu::BufferDescriptor {
-                    label: Some(label),
-                    size,
-                    usage: wgpu::BufferUsages::VERTEX
-                        | wgpu::BufferUsages::STORAGE
-                        | wgpu::BufferUsages::COPY_DST
-                        | wgpu::BufferUsages::COPY_SRC,
-                    mapped_at_creation: false,
-                },
-            ))
+            Arc::new(
+                census
+                    .create_buffer(
+                        device,
+                        label,
+                        ResourceClass::Instance,
+                        &wgpu::BufferDescriptor {
+                            label: Some(label),
+                            size,
+                            usage: wgpu::BufferUsages::VERTEX
+                                | wgpu::BufferUsages::STORAGE
+                                | wgpu::BufferUsages::COPY_DST
+                                | wgpu::BufferUsages::COPY_SRC,
+                            mapped_at_creation: false,
+                        },
+                    )
+                    .expect("view instance buffer fits the device memory"),
+            )
         };
         Some(Self {
             current: create("view instances", capacity),

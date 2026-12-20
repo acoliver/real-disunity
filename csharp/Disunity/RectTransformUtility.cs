@@ -79,11 +79,22 @@ public static class RectTransformUtility
     private static bool IsUsable(RectTransform? rect) =>
         rect is not null && rect.gameObject is not null && !rect.Destroyed;
 
-    private static unsafe Matrix4x4? CameraLayoutMatrix(RectTransform rect)
+    private static Matrix4x4? CameraLayoutMatrix(RectTransform rect) => rect.CameraLayoutMatrix();
+
+    internal static Matrix4x4? CameraLayoutMatrixUncached(RectTransform rect) =>
+        ToMatrix(ReadCameraMatrix(rect));
+
+    internal static unsafe DisunityMatrix ReadCameraMatrix(RectTransform rect)
     {
         DisunityMatrix matrix;
+        PresentationReadInstrumentation.Record(PresentationReadKind.CameraRectMatrix);
         DisunityHost.ThrowIfError(NativeBindings.disunity_ui_camera_rect_matrix(DisunityHost.WorldHandle,
             rect.gameObject.NativeHandle, DisunityHost.ViewportWidth, DisunityHost.ViewportHeight, &matrix));
+        return matrix;
+    }
+
+    internal static Matrix4x4? ToMatrix(DisunityMatrix matrix)
+    {
         if (matrix.m15 == 0) return null;
         return new Matrix4x4(new Vector4(matrix.m0, matrix.m1, matrix.m2, matrix.m3),
             new Vector4(matrix.m4, matrix.m5, matrix.m6, matrix.m7), new Vector4(matrix.m8, matrix.m9, matrix.m10, matrix.m11),

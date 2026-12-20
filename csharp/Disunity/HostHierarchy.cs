@@ -38,10 +38,23 @@ public static partial class DisunityHost
     private static List<GameObject> ChildrenBelow(ulong parent)
     {
         var children = new List<GameObject>();
-        if (!TrackedByHandle.TryGetValue(parent, out var owner) || owner.IsDestroyed) return children;
-        children.AddRange(UnorderedChildren(owner));
-        children.Sort((first, second) => first.SiblingKey.CompareTo(second.SiblingKey));
+        AddChildren(parent, children);
         return children;
+    }
+
+    // Sorting a span with a cached delegate allocates nothing; List.Sort with a comparer wraps it in a new delegate.
+    private static readonly Comparison<GameObject> SiblingOrder = (first, second) => first.SiblingKey.CompareTo(second.SiblingKey);
+
+    /// <summary>Appends the live children of a non-root object in sibling order without allocating, for walks that
+    /// reuse one list.</summary>
+    internal static void AddChildren(ulong parent, List<GameObject> into)
+    {
+        if (!TrackedByHandle.TryGetValue(parent, out var owner) || owner.IsDestroyed) return;
+        PresentationReadInstrumentation.Record(PresentationReadKind.ChildEnumeration);
+        var start = into.Count;
+        foreach (var handle in NativeChildren(owner))
+            if (TrackedByHandle.TryGetValue(handle, out var child) && !child.IsDestroyed) into.Add(child);
+        System.Runtime.InteropServices.CollectionsMarshal.AsSpan(into)[start..].Sort(SiblingOrder);
     }
 
     internal static IEnumerable<GameObject> UnorderedChildren(GameObject owner)

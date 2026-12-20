@@ -94,6 +94,7 @@ fn stock_water_declarations_preserve_opaque_color_and_load_it_after_snapshot() {
         velocity: None,
         ssao_requested: renderer.ssao_requested,
         ssr_requested: renderer.ssr_requested,
+        deferred: stock_plan::shape::DeferredShape::from_passes(opaque.passes),
         overlay_depth: renderer.overlay.needs_depth(),
         shadow: false,
     };

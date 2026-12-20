@@ -50,9 +50,15 @@ impl super::super::SceneGpu {
             return Ok(());
         }
         let targets = deferred.targets.read();
-        let targets = targets
-            .as_ref()
-            .expect("deferred lighting follows G-buffer planning");
+        let targets = targets.as_ref().ok_or_else(|| {
+            ProgramError::AuthoredFrame(worldrunner_render_post::FrameError::FeaturePreparation {
+                feature: "deferred lighting",
+                reason: format!(
+                    "route with targets {:?} has no G-buffer allocation for lighting",
+                    deferred.route.formats()
+                ),
+            })
+        })?;
         let mut cache = deferred.lighting.write();
         let authority = self.objects.authority();
         let key = inputs.key();

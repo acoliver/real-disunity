@@ -34,6 +34,7 @@ impl FrameRenderer {
             velocity: self.targets().velocity_texture().cloned(),
             ssao_requested: self.ssao_requested,
             ssr_requested: self.ssr_requested,
+            deferred: super::shape::DeferredShape::default(),
             overlay_depth: false,
             shadow: false,
         };

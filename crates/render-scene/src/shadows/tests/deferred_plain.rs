@@ -112,3 +112,59 @@ fn the_plain_plan_lights_the_covered_texels_and_leaves_the_rest_to_the_forward_s
         .count();
     assert_eq!(changed, 0, "uncovered texels the route changed");
 }
+
+#[test]
+fn deferred_route_added_after_a_cached_frame_plans_gbuffer_and_lighting() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let scene = declared_scene();
+    let mut renderer = shadowed(&context, &scene, settings()).unwrap();
+    renderer
+        .scene_mut()
+        .set_game_material_programs(&programs(0))
+        .unwrap();
+    let mut target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
+    let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
+
+    render_target(&mut renderer, &mut scheduler, &context, &view(), &target).unwrap();
+    let forward = target.read_rgba8(&context).unwrap();
+    renderer.scene_mut().set_deferred_route(Some(lit_route()));
+    render_target(&mut renderer, &mut scheduler, &context, &view(), &target).unwrap();
+
+    let albedo = renderer.scene_mut().gbuffer_texture(0).unwrap();
+    assert_eq!(albedo.format(), wgpu::TextureFormat::Rgba8Unorm);
+    let deferred = target.read_rgba8(&context).unwrap();
+    assert!(
+        forward.pixels != deferred.pixels,
+        "the deferred route changes covered pixels through its lighting pass"
+    );
+    assert!(scheduler.stock_plan_statistics().rebuilds >= 2);
+}
+
+#[test]
+fn changed_deferred_target_format_rebuilds_the_cached_plan() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let scene = declared_scene();
+    let mut renderer = shadowed(&context, &scene, settings()).unwrap();
+    renderer
+        .scene_mut()
+        .set_game_material_programs(&programs(0))
+        .unwrap();
+    let target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
+    let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
+
+    renderer.scene_mut().set_deferred_route(Some(route()));
+    render_target(&mut renderer, &mut scheduler, &context, &view(), &target).unwrap();
+    renderer
+        .scene_mut()
+        .set_deferred_route(Some(crate::draw::DeferredRoute::new(vec![(
+            "albedo",
+            wgpu::TextureFormat::Rgba16Float,
+        )])));
+    render_target(&mut renderer, &mut scheduler, &context, &view(), &target).unwrap();
+
+    let albedo = renderer.scene_mut().gbuffer_texture(0).unwrap();
+    assert_eq!(albedo.format(), wgpu::TextureFormat::Rgba16Float);
+    assert!(scheduler.stock_plan_statistics().rebuilds >= 2);
+}

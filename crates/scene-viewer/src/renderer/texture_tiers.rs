@@ -1,4 +1,4 @@
-use worldrunner_render_gpu::census::CensusSnapshot;
+use worldrunner_render_gpu::census::MemoryCensus;
 use worldrunner_render_scene::draw::PreparedScene;
 use worldrunner_render_scene::shadows::DirectionalShadowSettings;
 use worldrunner_render_scene::texture::{TextureTierPolicy, TierChoice};
@@ -19,31 +19,44 @@ impl TextureTiers {
         context: &super::GpuContext,
         prepared: &mut PreparedScene,
         shadows: Option<DirectionalShadowSettings>,
-        game: u64,
+        beside: u64,
     ) -> Option<TierChoice> {
         self.policy?;
         #[cfg(test)]
-        let memory = self
-            .memory_override
-            .or_else(|| context.adapter_identity().gpu_usable_memory());
-        #[cfg(not(test))]
-        let memory = context.adapter_identity().gpu_usable_memory();
-        let resident = context.submission().census().snapshot();
-        let planned = planned_bytes(prepared, &context.device().limits(), shadows, game);
-        self.prepare(prepared, memory, resident, planned)
+        if let Some(capacity) = self.memory_override {
+            context.submission().census().set_capacity(capacity);
+        }
+        let census = context.submission().census();
+        let planned = planned_bytes(prepared, &context.device().limits(), shadows, beside);
+        self.apply_to_census(prepared, census, planned)
+    }
+
+    /// Chooses the tier against `census`, counting what it holds live and reserved and the
+    /// scene's fixed textures and planned bytes as the other bytes.
+    pub(super) fn apply_to_census(
+        &self,
+        prepared: &mut PreparedScene,
+        census: &MemoryCensus,
+        planned: u64,
+    ) -> Option<TierChoice> {
+        let memory = census.capacity();
+        let held = census.capacity().map_or(0, |capacity| {
+            capacity.saturating_sub(census.free().unwrap_or(0))
+        });
+        self.prepare(prepared, memory, u128::from(held), planned)
     }
 
     fn prepare(
         &self,
         prepared: &mut PreparedScene,
         memory: Option<u64>,
-        resident: CensusSnapshot,
+        held: u128,
         planned: u64,
     ) -> Option<TierChoice> {
         let policy = self.policy?;
         let reducible = prepared.scene().resources().reducible_textures().to_vec();
         let fixed = prepared.texture_bytes_where(|handle| !reducible.contains(&handle));
-        let other = resident.total() + u128::from(fixed) + u128::from(planned);
+        let other = held + u128::from(fixed) + u128::from(planned);
         Some(
             prepared.apply_texture_tier(Some(policy), memory, other, |handle| {
                 reducible.contains(&handle)
@@ -53,13 +66,14 @@ impl TextureTiers {
 }
 
 /// Bytes the incoming scene allocates besides its textures: its meshes, environment, terrain
-/// sources and page pool, the shadow depth map, and `game`, what the game passes may hold. A
-/// scene whose allocations exceed the device limits counts as filling the device.
+/// sources and page pool, the shadow depth map, and `beside`: for a replacement, the renderer
+/// generation built while the live one still holds its storage. A scene whose allocations exceed
+/// the device limits counts as filling the device.
 fn planned_bytes(
     prepared: &PreparedScene,
     limits: &wgpu::Limits,
     shadows: Option<DirectionalShadowSettings>,
-    game: u64,
+    beside: u64,
 ) -> u64 {
     let scene = prepared
         .resident_bytes_besides_textures(limits)
@@ -67,7 +81,7 @@ fn planned_bytes(
     let depth = shadows.map_or(0, |settings| {
         settings.depth_map_bytes(prepared.scene().effects())
     });
-    scene.saturating_add(depth).saturating_add(game)
+    scene.saturating_add(depth).saturating_add(beside)
 }
 
 #[cfg(test)]

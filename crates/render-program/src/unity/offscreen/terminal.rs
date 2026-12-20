@@ -55,6 +55,7 @@ impl OffscreenOperations {
         };
         let (copy, image) = readback_operation(
             &self.device,
+            self.authority.census(),
             &mut self.tracker,
             &source,
             TERMINAL_READBACK_ID,

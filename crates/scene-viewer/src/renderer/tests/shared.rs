@@ -54,7 +54,10 @@ fn encoded_scene() -> RenderScene {
     .unwrap()
 }
 
-pub(super) fn presents_through_a_shared_device(event_loop: &EventLoop<UserEvent>, window: &Arc<Window>) {
+pub(super) fn presents_through_a_shared_device(
+    event_loop: &EventLoop<UserEvent>,
+    window: &Arc<Window>,
+) {
     let shared = shared(event_loop);
     let device = shared.context.device().clone();
     let authority = shared.context.submission().clone();

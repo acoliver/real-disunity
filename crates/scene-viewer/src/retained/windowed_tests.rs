@@ -1,6 +1,8 @@
 //! A windowed session draws on the render thread, as the windowless one does. A process makes one
 //! event loop, so this runs on the event loop the renderer tests share.
-use super::{RetainedDriver, RetainedEvent, RetainedEventHost, RetainedHost, RetainedTick, Session};
+use super::{
+    RetainedDriver, RetainedEvent, RetainedEventHost, RetainedHost, RetainedTick, Session,
+};
 use crate::RetainedInput;
 use crate::app::UserEvent;
 use std::time::Duration;
@@ -87,7 +89,15 @@ pub(crate) fn a_windowed_session_draws_and_presents_on_the_render_thread(
     )
     .unwrap();
     assert!(watch.threads.len() >= FRAMES);
-    assert!(watch.threads.iter().all(|name| name.as_deref() == Some("render")));
-    assert!(watch.recreated, "main handed the render thread a replacement surface");
+    assert!(
+        watch
+            .threads
+            .iter()
+            .all(|name| name.as_deref() == Some("render"))
+    );
+    assert!(
+        watch.recreated,
+        "main handed the render thread a replacement surface"
+    );
     assert!(watch.presented_since_recreation >= FRAMES);
 }

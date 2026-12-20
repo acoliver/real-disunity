@@ -220,6 +220,7 @@ mod shared;
 mod streaming;
 mod teardown;
 use super::*;
+use crate::app::UserEvent;
 use recovery::assert_production_recovery;
 use std::time::{Duration, Instant};
 use winit::{
@@ -229,7 +230,6 @@ use winit::{
     platform::{pump_events::EventLoopExtPumpEvents, x11::EventLoopBuilderExtX11},
     window::WindowId,
 };
-use crate::app::UserEvent;
 use worldrunner_render_gpu::surface::AcquiredFrame;
 use worldrunner_render_scene::device::{DeviceRequest, REQUIRED_FEATURES};
 

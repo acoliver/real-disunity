@@ -118,7 +118,10 @@ impl SurfaceExecution {
     }
 
     #[cfg(target_os = "android")]
-    pub(super) fn attach_surface(&mut self, surface: wgpu::Surface<'static>) -> Result<(), ViewerError> {
+    pub(super) fn attach_surface(
+        &mut self,
+        surface: wgpu::Surface<'static>,
+    ) -> Result<(), ViewerError> {
         self.presenter
             .attach_surface(surface)
             .map_err(surface_error)?;

@@ -1,4 +1,7 @@
-pub(super) fn retained_page_capture_present(event_loop: &EventLoop<UserEvent>, window: &Arc<Window>) {
+pub(super) fn retained_page_capture_present(
+    event_loop: &EventLoop<UserEvent>,
+    window: &Arc<Window>,
+) {
     let scene = crate::retained::layered_scene();
     let mut renderer = pollster::block_on(Renderer::new(
         event_loop.owned_display_handle(),
@@ -166,9 +169,7 @@ pub(super) fn retained_capture_present(event_loop: &EventLoop<UserEvent>, window
     }
     let event = collect_without_redraw(&mut session, window, &completed);
     assert_capture(event, id, viewport);
-    session
-        .with_renderer(|renderer| renderer.drain())
-        .unwrap();
+    session.with_renderer(|renderer| renderer.drain()).unwrap();
 }
 
 fn collect_without_redraw(

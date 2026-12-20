@@ -806,12 +806,11 @@ impl Session<'_> {
         let Some(remote) = host.remote.as_mut() else {
             return;
         };
-        if let Ok((frames, ((), returns))) = remote.call_with_host(
-            &mut host.render,
-            parked,
-            packet,
-            |renderer, render| renderer.settle_render_drawable_if_device_lost(render),
-        ) {
+        if let Ok((frames, ((), returns))) =
+            remote.call_with_host(&mut host.render, parked, packet, |renderer, render| {
+                renderer.settle_render_drawable_if_device_lost(render)
+            })
+        {
             host.take_all(frames);
             host.apply_returns(returns);
         }
@@ -835,7 +834,8 @@ impl Session<'_> {
         &mut self,
         work: impl FnOnce(&mut Renderer) -> T + Send + 'static,
     ) -> T {
-        self.call_renderer(work).expect("the render thread runs the call")
+        self.call_renderer(work)
+            .expect("the render thread runs the call")
     }
 
     /// Runs `work` on the render thread with its host, as a frame would: main's staged inputs go
@@ -891,8 +891,9 @@ impl Surface for Session<'_> {
         self.surface.viewport
     }
     fn resize(&mut self, size: [u32; 2]) -> Result<(), ViewerError> {
-        let view = self
-            .call_renderer(move |renderer| renderer.resize(size).map(|()| SurfaceView::of(renderer)))?;
+        let view = self.call_renderer(move |renderer| {
+            renderer.resize(size).map(|()| SurfaceView::of(renderer))
+        })?;
         self.surface = view?;
         Ok(())
     }

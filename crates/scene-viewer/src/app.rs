@@ -363,7 +363,10 @@ impl ApplicationHandler<UserEvent> for App<'_> {
         if let Some(accessibility) = self.content.accessibility() {
             accessibility.process_event(&window, &event);
         }
-        let viewport = self.content.surface().and_then(|surface| surface.viewport());
+        let viewport = self
+            .content
+            .surface()
+            .and_then(|surface| surface.viewport());
         self.content.event(&event, viewport);
         if let Some(error) = self.content.take_failure() {
             self.fail(event_loop, error);

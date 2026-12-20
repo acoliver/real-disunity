@@ -40,6 +40,7 @@ mod alpha_factor;
 mod anisotropy;
 mod append;
 mod append_skinning;
+mod cascade_cull;
 mod caster_depth_only;
 mod compaction;
 mod compaction_gather;

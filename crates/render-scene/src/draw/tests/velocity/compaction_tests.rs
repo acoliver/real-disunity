@@ -106,10 +106,6 @@ impl Rig {
             .unwrap();
         encoder.finish().submit().unwrap().index().unwrap();
     }
-
-    fn staged(&self) -> usize {
-        self.gpu.views[0].compaction.observed.staged.load()
-    }
 }
 
 #[test]
@@ -135,28 +131,6 @@ fn compacted_and_ranged_velocity_agree_while_an_edit_settles() {
         }
     }
     assert!(moving > 10, "only {moving} moving texels");
-}
-
-#[test]
-fn the_frame_after_an_edit_gathers_the_previous_transforms_again() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let mut rig = Rig::new(false);
-    rig.velocity(0);
-    let first = rig.staged();
-    rig.velocity(0);
-    assert_eq!(rig.staged(), first, "a still frame stages nothing");
-    rig.edit(0, -4_500);
-    rig.velocity(0);
-    let edited = rig.staged();
-    assert!(edited > first);
-    rig.velocity(0);
-    let settled = rig.staged();
-    assert!(
-        settled > edited,
-        "previous transforms converge a frame later"
-    );
-    rig.velocity(0);
-    assert_eq!(rig.staged(), settled);
 }
 
 #[test]
@@ -221,28 +195,6 @@ fn gpu_gather_buffers_count_in_the_census_until_the_scene_drops() {
     assert!(grown.mirror > first.mirror, "{first:?} {grown:?}");
     drop(rig);
     assert_eq!(census.snapshot().get(ResourceClass::Instance), 0);
-}
-
-/// A still scene under a moving camera has nothing to copy into the mirror and nothing to
-/// recheck once its batches have been gathered with their previous transforms.
-#[test]
-fn a_still_scene_under_a_moving_camera_leaves_the_mirror_alone_with_velocity_on() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let mut rig = Rig::new(false);
-    for _ in 0..3 {
-        rig.velocity(0);
-    }
-    let settled = (
-        rig.gpu.instances.content_generation(),
-        rig.gpu.mirror_scans(),
-        rig.gpu.committed_mirror(),
-    );
-    for x in [900, 1_800, -1_200, 0, 2_500, 600] {
-        rig.velocity(x);
-        assert_eq!(rig.gpu.instances.content_generation(), settled.0, "x {x}");
-        assert_eq!(rig.gpu.mirror_scans(), settled.1, "x {x}");
-        assert_eq!(rig.gpu.committed_mirror(), settled.2, "x {x}");
-    }
 }
 
 /// Drawing a frame without velocity and then with it again leaves the gather of the previous

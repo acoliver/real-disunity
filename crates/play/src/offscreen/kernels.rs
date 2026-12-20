@@ -10,7 +10,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use worldrunner_render_program::unity::compute_kernel::kernel_stage;
 use worldrunner_render_program::unity::module::StageProgram;
@@ -24,7 +24,7 @@ use super::shaders::data_path;
 /// Loads compute kernels from one player's data directory and keeps what it decoded.
 pub struct PlayerKernels {
     data_directory: PathBuf,
-    decoded: BTreeMap<(String, i64), Result<Rc<ComputeShader>, ComputeLoadError>>,
+    decoded: BTreeMap<(String, i64), Result<Arc<ComputeShader>, ComputeLoadError>>,
 }
 
 impl PlayerKernels {
@@ -36,7 +36,7 @@ impl PlayerKernels {
         }
     }
 
-    fn shader(&mut self, source: &ShaderSource) -> Result<Rc<ComputeShader>, ComputeLoadError> {
+    fn shader(&mut self, source: &ShaderSource) -> Result<Arc<ComputeShader>, ComputeLoadError> {
         let key = (source.file.clone(), source.path_id);
         self.decoded
             .entry(key)
@@ -45,7 +45,7 @@ impl PlayerKernels {
     }
 }
 
-fn decode(directory: &Path, source: &ShaderSource) -> Result<Rc<ComputeShader>, ComputeLoadError> {
+fn decode(directory: &Path, source: &ShaderSource) -> Result<Arc<ComputeShader>, ComputeLoadError> {
     let unreadable = |reason: String| ComputeLoadError::Unreadable(reason);
     let path = data_path(directory, &source.file).ok_or_else(|| {
         unreadable(format!(
@@ -55,7 +55,7 @@ fn decode(directory: &Path, source: &ShaderSource) -> Result<Rc<ComputeShader>, 
     })?;
     let mut open = OpenFile::open(&path).map_err(|error| unreadable(error.to_string()))?;
     open.decode::<ComputeShader>(source.path_id)
-        .map(Rc::new)
+        .map(Arc::new)
         .map_err(|error| unreadable(error.to_string()))
 }
 

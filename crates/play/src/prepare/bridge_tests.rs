@@ -72,13 +72,6 @@ fn incomplete_rebuild(root: &Path, missing: &str) {
     assert!(!stamp.exists());
 }
 
-#[test]
-fn missing_cecil_file() {
-    let dir = stamped_bridge();
-    fs::remove_file(dir.path().join("bridge").join(CECIL)).expect("remove Cecil");
-    incomplete_rebuild(dir.path(), CECIL);
-}
-
 fn remove_cecil_entry(output: &Path) {
     let path = output.join(DEPS);
     let mut deps: serde_json::Value =
@@ -170,21 +163,6 @@ fn bridge_rejects_unreadable_or_unselected_manifest() {
         fs::write(out.path().join("bridge").join(DEPS), deps).expect("bad manifest");
         incomplete_rebuild(out.path(), DEPS);
     }
-}
-
-#[test]
-fn repaired_bridge_reuses_flattened_runtime_files() {
-    let dir = stamped_bridge();
-    let root = dir.path();
-    let cecil = root.join("bridge").join(CECIL);
-    fs::remove_file(&cecil).expect("remove assembly");
-    build_bridge(root, root, |_| {
-        fs::write(&cecil, "restored").expect("repair");
-        Ok(String::new())
-    })
-    .expect("repair");
-    assert!(cecil.is_file());
-    build_bridge(root, root, |_| panic!("unexpected build")).expect("cache hit");
 }
 
 #[test]

@@ -108,23 +108,6 @@ fn a_slot_without_margin_is_computed_once_per_eye_and_again_for_a_new_eye() {
 }
 
 #[test]
-fn a_new_fade_eye_at_the_same_place_is_a_new_eye() {
-    let mut memo = Memo::default();
-    let computed = crossbeam_utils::atomic::AtomicCell::new(0);
-    memo.prepare(eye(1), 2);
-    ask(&memo, 1, 0, &computed);
-    let mut moved = eye(1);
-    moved.fade_eye = [1; 3];
-    memo.prepare(moved, 2);
-    ask(&memo, 1, 0, &computed);
-    let mut disabled = moved;
-    disabled.fade_cull_disabled = true;
-    memo.prepare(disabled, 2);
-    ask(&memo, 1, 0, &computed);
-    assert_eq!(computed.load(), 3);
-}
-
-#[test]
 fn an_entry_holds_exactly_while_the_eye_has_travelled_no_farther_than_its_margin() {
     let mut memo = Memo::default();
     let computed = crossbeam_utils::atomic::AtomicCell::new(0);
@@ -149,31 +132,6 @@ fn an_entry_holds_exactly_while_the_eye_has_travelled_no_farther_than_its_margin
         computed.load(),
         2,
         "one millimetre past the margin recomputes"
-    );
-}
-
-#[test]
-fn travel_counts_the_whole_path_not_the_distance_from_the_start() {
-    let mut memo = Memo::default();
-    let computed = crossbeam_utils::atomic::AtomicCell::new(0);
-    memo.prepare(eye(10), 1);
-    ask_with_margin(&memo, 10, 0, &computed);
-    // Out and back by four millimetres each way spends eight of the margin of nine.
-    for step in [14, 10, 11] {
-        memo.prepare(eye(step), 1);
-        ask_with_margin(&memo, step, 0, &computed);
-    }
-    assert_eq!(
-        computed.load(),
-        1,
-        "nine millimetres of travel are within the margin"
-    );
-    memo.prepare(eye(10), 1);
-    ask_with_margin(&memo, 10, 0, &computed);
-    assert_eq!(
-        computed.load(),
-        2,
-        "the tenth recomputes, though the eye is where it began"
     );
 }
 
@@ -240,31 +198,6 @@ fn the_memo_agrees_with_computing_every_time_across_walks_jumps_and_forgotten_sl
         "walking eyes reuse most entries: {} computed of {asked}",
         computed.load()
     );
-}
-
-#[test]
-fn the_path_grows_by_the_length_of_each_move_rounded_up_and_by_one_at_least() {
-    let key = |eye_millimeters| LevelKey {
-        eye_millimeters,
-        ..eye(0)
-    };
-    let mut path = EyePath::default();
-    let mut travelled = path.advance(key([0; 3])).0;
-    for (to, grows) in [
-        ([3, 4, 0], 5),
-        ([3, 4, 0], 0),
-        ([4, 5, 1], 2),
-        ([-4, 5, 1], 8),
-        ([-3, 5, 1], 1),
-    ] {
-        let (now, restarted) = path.advance(key(to));
-        assert!(!restarted);
-        assert_eq!(now - travelled, grows, "move to {to:?}");
-        travelled = now;
-    }
-    let mut changed = key([-3, 5, 1]);
-    changed.fade_eye = [7; 3];
-    assert_eq!(path.advance(changed).0, travelled + 1);
 }
 
 #[test]

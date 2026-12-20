@@ -43,7 +43,7 @@ pub fn shifted(rig: &mut Rig, sampler: Option<SamplerState>) -> OffscreenFrame {
     frame.render_textures = vec![texture(10, [4, 1])];
     frame.cameras.get_mut(&CameraId(1)).unwrap().pass = gamma();
     frame.renderers.get_mut(&RendererId(1)).unwrap().per_draw =
-        layer(&[("_Place", [1.0, 1.0, 0.0, 0.0])]);
+        std::sync::Arc::new(layer(&[("_Place", [1.0, 1.0, 0.0, 0.0])]));
     let mut albedo = source(7, [4, 1], [RED, GREEN, BLUE, WHITE].concat());
     albedo.sampler = sampler;
     rig.state.set_texture(&mut rig.runtime, &albedo).unwrap();
@@ -153,11 +153,7 @@ fn a_texture_a_higher_layer_names_replaces_the_one_below() {
             &source(8, [2, 1], [GREEN, GREEN].concat()),
         )
         .unwrap();
-    frame
-        .renderers
-        .get_mut(&RendererId(1))
-        .unwrap()
-        .block
+    std::sync::Arc::make_mut(&mut frame.renderers.get_mut(&RendererId(1)).unwrap().block)
         .textures
         .insert(
             "_Albedo".to_owned(),
@@ -308,7 +304,7 @@ fn two_sampling_records(rig: &mut Rig) -> OffscreenFrame {
         .sampler = Some(point(Wrap::Repeat));
     frame.materials.insert(MaterialId(2), repeat);
     frame.renderers.get_mut(&RendererId(2)).unwrap().per_draw =
-        layer(&[("_Place", [1.0, 1.0, 0.0, 0.0])]);
+        std::sync::Arc::new(layer(&[("_Place", [1.0, 1.0, 0.0, 0.0])]));
     frame
 }
 

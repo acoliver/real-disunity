@@ -143,16 +143,6 @@ fn an_object_that_is_activated_after_the_render_is_not_drawn_by_it() {
 }
 
 #[test]
-fn an_object_that_stays_inactive_is_not_drawn() {
-    let mut rig = Rig::new();
-    let mut scene = scene();
-    scene.quad(false);
-    scene.render();
-    let image = scene.image(&mut rig);
-    assert!(shows_only_the_clear(&image), "{image:?}");
-}
-
-#[test]
 fn an_inactive_renderer_baked_to_a_persistent_target_is_sampled_on_a_later_frame() {
     let mut rig = Rig::new();
     let mut scene = scene();

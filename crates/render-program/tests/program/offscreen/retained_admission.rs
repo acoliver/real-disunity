@@ -89,11 +89,7 @@ fn replayed_lists_beside_a_moving_renderer_hit_the_admit_memo() {
     let mut frames = Vec::new();
     for step in 0..6_u8 {
         let x = 0.25 + 0.125 * f32::from(step);
-        frame
-            .renderers
-            .get_mut(&RendererId(3))
-            .unwrap()
-            .per_draw
+        std::sync::Arc::make_mut(&mut frame.renderers.get_mut(&RendererId(3)).unwrap().per_draw)
             .values
             .set("_Place", PropertyValue::Vector([x, 1.0, 0.0, 0.0]));
         frame.records = super::records(&frame, 15.0, super::VIEW_TINT);

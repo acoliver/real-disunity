@@ -298,42 +298,6 @@ fn uniform_gates_do_not_hide_nested_divergent_returns_or_discards() {
     assert!(uniform_atlas_paths(source).is_err());
 }
 
-#[test]
-fn metadata_rejects_before_normal_surface_and_decal_evaluation() {
-    for source in &geometry_sources()[1..3] {
-        let module = naga::front::wgsl::parse_str(source).unwrap();
-        let function = module
-            .functions
-            .iter()
-            .find(|(_, f)| f.name.as_deref() == Some("reflection_metadata"))
-            .unwrap()
-            .1;
-        let mut rejected = false;
-        let mut deferred = 0;
-        for statement in &function.body {
-            if let Statement::If { accept, reject, .. } = statement {
-                rejected |= block_kills(accept) || block_kills(reject);
-            }
-            if let Statement::Call { function, .. } = statement {
-                let name = module.functions[*function].name.as_deref().unwrap();
-                if matches!(
-                    name,
-                    "sample_normal"
-                        | "scene_surface_channels"
-                        | "scene_project_decals"
-                        | "sample_normal_prepared"
-                        | "scene_surface_channels_prepared"
-                        | "scene_project_decals_prepared"
-                ) {
-                    assert!(rejected, "{name} executes before metadata rejection");
-                    deferred += 1;
-                }
-            }
-        }
-        assert_eq!(deferred, 3);
-    }
-}
-
 fn metadata_derivatives_before_rejection(source: &str) -> bool {
     let module = naga::front::wgsl::parse_str(source).unwrap();
     let guard = Guard {

@@ -72,7 +72,12 @@ fn a_refused_frame_does_not_publish_any_of_its_draw_lists() {
     frame.records = vec![second, first];
     drop(rig.build(&frame).unwrap());
     frame.records.clear();
+    // Superseded lists are freed on the retirement thread while the rig is still live.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     for (old, new) in published.into_iter().zip([next_first, next_second]) {
+        while old.upgrade().is_some() && std::time::Instant::now() < deadline {
+            std::thread::yield_now();
+        }
         assert!(old.upgrade().is_none(), "kept a superseded view");
         assert!(new.upgrade().is_some(), "lost a replacement view");
     }

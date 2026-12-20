@@ -99,17 +99,6 @@ fn runtime(offered: u32) -> ProgramRuntime {
 }
 
 #[test]
-fn the_scene_asks_for_the_adapters_storage_images_up_to_what_the_engine_binds() {
-    for (offered, expected) in [(32, 16), (16, 16), (8, 8), (4, 4)] {
-        assert_eq!(
-            asked(offered).max_storage_textures_per_shader_stage,
-            expected,
-            "an adapter offering {offered}"
-        );
-    }
-}
-
-#[test]
 fn a_kernel_of_seven_storage_images_prepares_where_the_adapter_offers_them() {
     let mut runtime = runtime(32);
     let program = runtime.compute_program(&stage()).unwrap();

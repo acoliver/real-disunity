@@ -10,7 +10,11 @@ use worldrunner_render_program::unity::offscreen::frame::{
     ListDraw, Material, OffscreenFrame, Record,
 };
 
+use worldrunner_world_simulation::graphics::GraphicsSnapshot;
+
 use super::globals::GlobalCache;
+use super::kept::Kept;
+use super::renderer_ids::RendererIds;
 use super::reuse::Cached;
 use super::{Available, Placed};
 
@@ -23,6 +27,8 @@ pub(in crate::offscreen) struct FrameStorage {
     pub(super) materials_written: FxHashSet<MaterialId>,
     pub(super) material_sources: FxHashMap<MaterialId, Weak<Material>>,
     pub(super) globals: GlobalCache,
+    /// What the slot lists of the renderer cache stay valid for.
+    pub(super) kept: Kept,
     pub(super) log_counts: bool,
     cache: DrainCache,
     /// Tests set it to map without the main-light memo.
@@ -31,9 +37,25 @@ pub(in crate::offscreen) struct FrameStorage {
     // The previous update's mapping of each renderer, by snapshot index.
     renderer_cache: Vec<Option<Cached>>,
     pub(in crate::offscreen) empty_slots: Arc<Vec<MaterialId>>,
-    pub(super) renderers_written: FxHashSet<RendererId>,
+    /// What the script mesh draws of the last update made, which the next shares.
+    pub(in crate::offscreen) mesh_draws: crate::offscreen::mesh_draw_memory::MeshDrawMemory,
+    pub(in crate::offscreen) renderers_written: FxHashSet<RendererId>,
+    pub(in crate::offscreen) renderer_ids: RendererIds,
     pub(super) slots: Vec<Vec<MaterialId>>,
     pub(in crate::offscreen) draws: Vec<Vec<ListDraw>>,
+    /// The buffer the lists collect their candidates in, empty between lists.
+    pub(in crate::offscreen) candidates: Vec<crate::offscreen::lists::Candidate>,
+    /// The layers list items carry for each answer of the main light, which every update shares.
+    pub(in crate::offscreen) item_layers: [Option<Arc<PropertyLayer>>; 3],
+}
+
+/// What taking the renderer cache did, for the report.
+pub(super) struct CacheTake {
+    /// The entries were dropped because the snapshot's renderer count changed.
+    pub(super) dropped: bool,
+    /// The entries the cache held and the renderers the snapshot has.
+    pub(super) held: usize,
+    pub(super) asked: usize,
 }
 
 #[derive(Default)]
@@ -52,7 +74,13 @@ impl FrameStorage {
         }
     }
 
-    pub(super) fn begin(&mut self, available: &Available) -> (OffscreenFrame, Vec<Placed>) {
+    pub(super) fn begin(
+        &mut self,
+        snapshot: &GraphicsSnapshot,
+        available: &Available,
+    ) -> (OffscreenFrame, Vec<Placed>) {
+        self.kept
+            .begin(&snapshot.materials, available, self.cache_drain());
         self.materials_written.clear();
         self.renderers_written.clear();
         let mut frame = self.frame.take().unwrap_or_default();
@@ -74,15 +102,23 @@ impl FrameStorage {
     /// The renderers the last update mapped, one entry for each of the `count` renderers of the
     /// snapshot. The entries are dropped when the count differs from the last update's or when
     /// caching is off, and the cache is then empty.
-    pub(super) fn take_renderer_cache(&mut self, count: usize) -> Vec<Option<Cached>> {
+    pub(super) fn take_renderer_cache(&mut self, count: usize) -> (Vec<Option<Cached>>, CacheTake) {
         let mut cache = std::mem::take(&mut self.renderer_cache);
-        if cache.len() != count || !self.cache_drain() {
+        let held = cache.len();
+        let changed = held != count;
+        if changed || !self.cache_drain() {
             cache.clear();
         }
         if self.cache_drain() {
             cache.resize_with(count, || None);
         }
-        cache
+        let taken = CacheTake {
+            // An empty cache has nothing to drop, as on the first update.
+            dropped: self.cache_drain() && changed && held > 0,
+            held,
+            asked: count,
+        };
+        (cache, taken)
     }
 
     pub(super) fn keep_renderer_cache(&mut self, cache: Vec<Option<Cached>>) {
@@ -128,6 +164,11 @@ impl FrameStorage {
         mut placements: Vec<Placed>,
     ) {
         for renderer in frame.renderers.values_mut().rev() {
+            // A mapping the renderer cache still holds stays in the frame, so that the next
+            // update that reuses it finds its entry in place.
+            if Arc::strong_count(&renderer.materials) > 1 {
+                continue;
+            }
             let slots = std::mem::replace(&mut renderer.materials, Arc::clone(&self.empty_slots));
             if let Some(mut slots) = Arc::into_inner(slots)
                 && slots.capacity() > 0

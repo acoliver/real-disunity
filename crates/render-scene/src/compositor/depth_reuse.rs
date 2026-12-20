@@ -176,6 +176,35 @@ impl FrameRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn object_effects_own_metadata_exactly_when_the_frame_draws_a_prepass() {
+        use crate::object::contexts::enumeration::{ObjectEffects, ReflectionForward};
+        let ssr = SceneSsr::default();
+        assert!(ssr.enabled, "the stock reflection settings are enabled");
+        for ssao in [false, true] {
+            for reflections in [false, true] {
+                for depth_fitting in [false, true] {
+                    let effects = ObjectEffects {
+                        taa_velocity: false,
+                        ssao,
+                        reflections: reflections.then_some(ReflectionForward {
+                            application_ao: false,
+                        }),
+                        receivers: false,
+                        depth_fitting,
+                    };
+                    let drawn = prepass_metadata(
+                        ssao.then(crate::ssr::neutral_ao),
+                        reflections.then_some(&ssr),
+                        depth_fitting,
+                    )
+                    .is_some();
+                    assert_eq!(effects.metadata(), drawn, "{effects:?}");
+                }
+            }
+        }
+    }
     #[test]
     fn combined_depth_fits_the_existing_two_float_depth_budget() {
         use worldrunner_render_gpu::configuration::AllocationSet;

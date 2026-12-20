@@ -29,7 +29,7 @@ pub(super) fn frame_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     })
 }
 
-pub(super) fn source(source: &str) -> String {
+pub(crate) fn source(source: &str) -> String {
     const NAME: &str = "local-light histogram variant";
     let source = source
         .anchored(NAME, 1,

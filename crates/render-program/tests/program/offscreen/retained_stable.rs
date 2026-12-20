@@ -21,7 +21,7 @@ fn first_list_of(frame: &OffscreenFrame, count: u16) -> Vec<Record> {
     let mut crowd = (**first).clone();
     crowd.draws = (0..count)
         .map(|at| ListDraw {
-            per_draw: layer(&[("_Place", [0.25, 1.0, f32::from(at) * 0.01, 0.0])]),
+            per_draw: layer(&[("_Place", [0.25, 1.0, f32::from(at) * 0.01, 0.0])]).into(),
             ..item(1, alpha())
         })
         .collect();

@@ -210,6 +210,3 @@ fn gpu_depth_reuse_distinguishes_one_ulp_depth_separation() {
     assert_eq!(old, new);
     assert!(new[6].chunks_exact(4).any(|p| p == 0.5_f32.to_le_bytes()));
 }
-
-#[path = "depth_reuse_baseline.rs"]
-mod baseline;

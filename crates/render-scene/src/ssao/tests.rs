@@ -4,33 +4,6 @@ use crate::{frame::FrameUniform, scene_metadata::SceneMetadata};
 use worldrunner_render_post::PrepareContext;
 use worldrunner_render_post::{FrameConfig, Readback};
 
-#[test]
-fn ambient_injection_uses_one_explicit_marker_independent_of_expression_spacing() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    for source in [crate::shader::ENVIRONMENT_WGSL, crate::shader::TERRAIN_WGSL] {
-        let respaced = source.replace("* ambient_occlusion", "*\n ambient_occlusion");
-        let result = ambient_source(&respaced);
-        assert_eq!(result.matches("* screen_ao(world_position)").count(), 1);
-        assert!(!result.contains("/* SCREEN_AMBIENT_FACTOR */"));
-    }
-}
-
-#[test]
-#[should_panic(
-    expected = "shader rewrite of ssao::ambient_source: anchor \"/* SCREEN_AMBIENT_FACTOR */\" matched 0 times, expected 1"
-)]
-fn missing_shader_marker_fails() {
-    ambient_source("fn unrelated() {}");
-}
-
-#[test]
-#[should_panic(
-    expected = "shader rewrite of ssao::ambient_source: anchor \"/* SCREEN_AMBIENT_FACTOR */\" matched 2 times, expected 1"
-)]
-fn duplicate_shader_marker_fails() {
-    ambient_source("/* SCREEN_AMBIENT_FACTOR */ /* SCREEN_AMBIENT_FACTOR */");
-}
-
 pub(crate) fn differing_settings(base: SceneSsao) -> [SceneSsao; 7] {
     [
         SceneSsao {

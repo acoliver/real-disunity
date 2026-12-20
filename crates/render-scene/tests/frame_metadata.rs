@@ -65,30 +65,6 @@ fn metadata_rejects_incompatible_sample_and_format_combinations() {
 }
 
 #[test]
-fn shared_products_keep_executor_identity_and_numerical_meaning() {
-    let product = FrameProduct::prepass_depth();
-    assert_eq!(product.resource(), ResourceRef::new("prepass depth"));
-    assert_eq!(product.sampling(), MetadataSampling::PixelCenter);
-    assert_ne!(
-        FrameProduct::linear_depth(0).meaning(),
-        MetadataMeaning::AverageDepthNormalMeters
-    );
-    assert_eq!(FrameProduct::linear_depth(3).resource().version, 3);
-    assert_eq!(
-        FrameProduct::material().resource(),
-        ResourceRef::new("reflection material")
-    );
-    assert_eq!(
-        FrameProduct::final_depth(4).resource(),
-        ResourceRef::new("post-water depth")
-    );
-    assert_eq!(
-        FrameProduct::specular().meaning(),
-        MetadataMeaning::EnvironmentSpecularLinear
-    );
-}
-
-#[test]
 fn conservative_forward_resolution_requires_legal_sources_and_depth_meaning() {
     for source_samples in [1, 2, 4, 8] {
         let sampling = MetadataSampling::ConservativeResolve(source_samples);

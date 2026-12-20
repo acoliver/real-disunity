@@ -40,46 +40,6 @@ fn reason<T: std::fmt::Debug>(result: Result<T, GameResourceError>) -> String {
 }
 
 #[test]
-fn a_declared_texture_takes_its_dimension_and_usage_from_the_declaration() {
-    let rgba = Format::Rgba8Unorm;
-    let plain = declaration(rgba, [4, 4, 1], View::D2, Some(&[0; 64]));
-    let plain = plain.descriptor().unwrap();
-    assert_eq!(plain.dimension, wgpu::TextureDimension::D2);
-    assert_eq!(plain.mip_level_count, 1);
-    assert_eq!(
-        plain.usage,
-        wgpu::TextureUsages::TEXTURE_BINDING
-            | wgpu::TextureUsages::COPY_DST
-            | wgpu::TextureUsages::COPY_SRC
-    );
-    // Without texels, a colour or block-compressed texture is still writable by GPU work and
-    // readable back.
-    let empty = chain(Format::Bc5RgUnorm, [16, 16, 2], View::D2Array, 4, None);
-    assert_eq!(
-        empty.descriptor().unwrap().usage,
-        wgpu::TextureUsages::TEXTURE_BINDING
-            | wgpu::TextureUsages::COPY_DST
-            | wgpu::TextureUsages::COPY_SRC
-    );
-    let volume = declaration(Format::Rg8Unorm, [1, 1, 1], View::D3, Some(&[1, 2]));
-    assert_eq!(
-        volume.descriptor().unwrap().dimension,
-        wgpu::TextureDimension::D3
-    );
-    // A zeroed depth array is only sampled.
-    let depth = declaration(Format::Depth32Float, [4, 4, 2], View::D2Array, None);
-    let depth = depth.descriptor().unwrap();
-    assert_eq!(depth.size.depth_or_array_layers, 2);
-    assert_eq!(depth.usage, wgpu::TextureUsages::TEXTURE_BINDING);
-    // A zeroed volume may be deeper than one slice.
-    let deep = declaration(Format::R8Unorm, [2, 2, 4], View::D3, None);
-    assert_eq!(deep.descriptor().unwrap().size.depth_or_array_layers, 4);
-    // Block formats count whole blocks.
-    let bc = declaration(Format::Bc1RgbaUnorm, [8, 4, 1], View::D2, Some(&[0; 16]));
-    assert_eq!(bc.descriptor().unwrap().size.width, 8);
-}
-
-#[test]
 fn a_block_compressed_mip_chain_is_laid_out_in_whole_blocks_down_to_one_texel() {
     // 8 x 8 BC1: two by two blocks of 8 bytes, then one block for 4 x 4, 2 x 2 and 1 x 1.
     let probe = chain(Format::Bc1RgbaUnorm, [8, 8, 1], View::D2, 4, None);

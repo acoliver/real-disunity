@@ -736,12 +736,23 @@ fn a_draw_of_no_instances_draws_nothing_and_leaves_the_draws_after_it_in_place()
     assert_eq!(report.renderer_list_calls, 0);
     assert_eq!(report.renderer_list_ns, 0);
     assert!(
-        detail.ends_with(&format!(
-            "renderer_list_ns=0 renderer_list_calls=0 mesh_list_ns={} mesh_list_calls=2",
+        detail.contains(&format!(
+            "renderer_list_ns=0 renderer_list_calls=0 mesh_list_ns={} mesh_list_calls=2 ",
             report.mesh_list_ns
         )),
         "{detail}"
     );
+    for key in [
+        "renderers_reused=0",
+        "renderers_remapped=",
+        "renderer_cache_dropped=0",
+        "renderer_cache_prev=",
+        "renderer_cache_now=",
+        "per_draw_builds=",
+        "main_light_picks=",
+    ] {
+        assert!(detail.contains(key), "{key} missing from {detail}");
+    }
     assert_eq!(run.columns(), [GREEN, GREEN, RED, RED]);
     assert!(run.outcome.report.failures.is_empty());
     assert!(run.outcome.report.skipped.is_empty());

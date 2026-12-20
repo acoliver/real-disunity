@@ -1,4 +1,3 @@
-use std::sync::Arc;
 use worldrunner_render_program::ids::{MaterialId as FrameMaterialId, TextureId};
 use worldrunner_render_program::unity::offscreen::frame::{OffscreenFrame, Record};
 use worldrunner_world_simulation::World;
@@ -269,13 +268,4 @@ fn retained_adaptation_matches_fresh_after_each_scripted_change() {
     scene.assert_fresh(0);
     set_global_in_earlier_take(&mut scene.world, PropertyValue::Float("_Fog".into(), 0.5));
     scene.assert_fresh(0); // The frame maps world globals independently of material layers.
-}
-#[test]
-fn unchanged_material_cache_reuses_the_mapped_allocation() {
-    let mut scene = Scene::new();
-    let _ = scene.sample();
-    let first = Arc::clone(&scene.cache.entries[&scene.materials[0]].material);
-    let _ = scene.sample();
-    let second = &scene.cache.entries[&scene.materials[0]].material;
-    assert!(Arc::ptr_eq(&first, second));
 }

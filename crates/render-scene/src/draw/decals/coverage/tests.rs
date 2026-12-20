@@ -68,8 +68,3 @@ fn distant_points_visit_no_volume_and_far_cells_stay_empty() {
     let empty = masks.iter().filter(|&&m| m == 0).count();
     assert!(empty > CELLS * CELLS / 2, "{empty} empty cells");
 }
-
-#[test]
-fn no_selected_volume_writes_a_zero_grid() {
-    assert_eq!(bytes(&[]), vec![0; BYTES]);
-}

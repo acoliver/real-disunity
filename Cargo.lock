@@ -4504,6 +4504,7 @@ dependencies = [
 name = "worldrunner-play"
 version = "0.1.0"
 dependencies = [
+ "allocation-counter",
  "blake3",
  "glam",
  "png",
@@ -4620,6 +4621,7 @@ dependencies = [
  "parking_lot",
  "png",
  "pollster",
+ "sha2",
  "thiserror 2.0.21",
  "wgpu",
  "worldrunner-camera",

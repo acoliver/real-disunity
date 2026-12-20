@@ -182,9 +182,9 @@ struct DrawnRenderer {
     buffer: Option<BufferHandle>,
     layer: u32,
     materials: Vec<MaterialId>,
-    block: PropertyLayer,
-    slot_blocks: BTreeMap<usize, PropertyLayer>,
-    per_draw: PropertyLayer,
+    block: Arc<PropertyLayer>,
+    slot_blocks: Arc<BTreeMap<usize, PropertyLayer>>,
+    per_draw: Arc<PropertyLayer>,
 }
 
 impl DrawnRenderer {
@@ -625,7 +625,7 @@ fn texture_ids(
         let Some(renderer) = frame.renderers.get(&item.renderer) else {
             continue;
         };
-        layers.extend([&renderer.per_draw, &renderer.block]);
+        layers.extend([&*renderer.per_draw, &*renderer.block]);
         layers.extend(renderer.slot_blocks.values());
         if let Some((_, material)) = material_of(frame, renderer, item) {
             layers.extend([

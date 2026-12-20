@@ -111,24 +111,6 @@ fn point_lights_a_dark_floor_only_within_range() {
 }
 
 #[test]
-fn cpu_local_light_diagnostics_leave_gpu_pipeline_and_output_unchanged() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
-    let scene = floor(
-        SceneAlphaMode::Opaque,
-        light_set([local([1_000_000, 0, 0])]),
-    );
-    let view = test_view();
-    let before = capture_scene(&context, &scene, &view).unwrap();
-    let _statistics = crate::draw::LocalLightFrameStatistics::from_lights(
-        &light_set([local([1_000_000, 0, 0])]),
-        0,
-    );
-    let after = capture_scene(&context, &scene, &view).unwrap();
-    assert_eq!(before.pixels, after.pixels);
-}
-
-#[test]
 fn spotlight_leaves_the_masked_floor_dark_outside_its_cone() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();

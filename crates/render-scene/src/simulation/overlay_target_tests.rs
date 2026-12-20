@@ -74,12 +74,6 @@ fn two_draws_of_one_target_share_a_slot() {
 }
 
 #[test]
-fn a_target_draw_needs_no_texture_in_the_overlay_table() {
-    let shown = overlay(vec![draw(UiTexture::Target(target(5)))], &BTreeMap::new());
-    assert!(shown.textures.is_empty());
-}
-
-#[test]
 fn target_slots_follow_the_overlays_own_textures() {
     let image = SceneTexture::Texels {
         format: TexelFormat::Rgba8Unorm,

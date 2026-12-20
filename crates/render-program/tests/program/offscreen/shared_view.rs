@@ -22,9 +22,9 @@ fn item(renderer: u64) -> ListDraw {
         renderer: RendererId(renderer),
         slot: 0,
         material: None,
-        pass: PassSelector::Index(0),
+        pass: PassSelector::Index(0).into(),
         instances: Instances::Count(1),
-        per_draw: PropertyLayer::default(),
+        per_draw: PropertyLayer::default().into(),
     }
 }
 

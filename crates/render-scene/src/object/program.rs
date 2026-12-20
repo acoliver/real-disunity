@@ -285,7 +285,7 @@ struct ContextState {
     contour_groups: parking_lot::RwLock<BTreeMap<u8, wgpu::BindGroup>>,
     vertex: parking_lot::RwLock<BTreeMap<GeometryLayout, StageProgram>>,
     programs: parking_lot::RwLock<BTreeMap<(GeometryLayout, FeatureSet), GraphicsProgram>>,
-    #[cfg(test)]
+    /// Set only by tests that compare depth-only casters with fragment casters.
     keep_fragments: std::sync::atomic::AtomicBool,
 }
 
@@ -326,7 +326,6 @@ impl Context {
             screen,
             vertex: parking_lot::RwLock::default(),
             programs: parking_lot::RwLock::default(),
-            #[cfg(test)]
             keep_fragments: std::sync::atomic::AtomicBool::new(false),
         }))
     }
@@ -358,15 +357,8 @@ impl Context {
     }
 
     /// Whether the casters of the context may draw without a fragment stage.
-    #[cfg(test)]
     pub(crate) fn casts_depth_only(&self) -> bool {
         !self.0.keep_fragments.load(Ordering::Relaxed)
-    }
-
-    /// Whether the casters of the context may draw without a fragment stage.
-    #[cfg(not(test))]
-    pub(crate) const fn casts_depth_only(&self) -> bool {
-        true
     }
 
     #[cfg(test)]

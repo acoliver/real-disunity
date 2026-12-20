@@ -262,7 +262,7 @@ impl PreparedObjects {
 
     /// The index of the caster with no fragment stage that `index` has a form as, when a draw of
     /// it can be whole, so that the pipeline is made with the others and not by the first draw.
-    fn depth_only_form(&self, context: &Context, index: usize) -> Option<usize> {
+    fn depth_only_form(context: &Context, index: usize) -> Option<usize> {
         let key = crate::pipeline::material_key(index);
         (context.is_caster()
             && context.casts_depth_only()
@@ -373,7 +373,7 @@ impl PreparedObjects {
             }
             let (index, material) = self.recorded_as(context, index, material, false);
             self.pipeline(context, index, material, geometry)?;
-            if let Some(depth_only) = self.depth_only_form(context, index) {
+            if let Some(depth_only) = Self::depth_only_form(context, index) {
                 self.pipeline(context, depth_only, material, geometry)?;
             }
         }

@@ -38,6 +38,14 @@ impl SessionDriver {
         }
     }
 
+    fn request_capture(&mut self, viewer: &mut RetainedHost) -> Result<(), PlayError> {
+        if let Some(path) = self.session.claim_capture_request() {
+            let frame = self.session.advanced().saturating_sub(1);
+            self.driver.request_session_capture(viewer, frame, path)?;
+        }
+        Ok(())
+    }
+
     fn step(&mut self, viewer: &mut RetainedHost, tick: &RetainedTick) -> Result<(), PlayError> {
         let turn = self.session.next(tick);
         let Turn::Advance { frame, .. } = turn else {
@@ -47,6 +55,7 @@ impl SessionDriver {
                 self.session
                     .handle_ui(&mut self.driver.host, &command, size)?;
             }
+            self.request_capture(viewer)?;
             return Ok(());
         };
         self.driver

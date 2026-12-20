@@ -6,6 +6,7 @@
 //! capture holds the turn. `run_until` checks its condition after each presented update and
 //! ends at its timeout with a named error. Results carry the update number and the host
 //! clock (`DisunityHost::input_time`).
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
@@ -26,6 +27,8 @@ pub(crate) struct SessionScript {
     fixed_dt: Duration,
     advanced: u64,
     pending_capture: Option<PathBuf>,
+    capture_requested: bool,
+    pending_pointer: VecDeque<PointerEvent>,
     pending_wait: Option<PendingWait>,
     pending_ui: Option<SessionCommand>,
     pending_step: bool,
@@ -52,6 +55,8 @@ impl SessionScript {
             fixed_dt,
             advanced: 0,
             pending_capture: None,
+            capture_requested: false,
+            pending_pointer: VecDeque::new(),
             pending_wait: None,
             pending_ui: None,
             pending_step: false,
@@ -104,7 +109,11 @@ impl SessionScript {
         self.pending_capture.is_some()
     }
 
-    pub(crate) fn pending_capture_path(&self) -> Option<PathBuf> {
+    pub(crate) fn claim_capture_request(&mut self) -> Option<PathBuf> {
+        if self.capture_requested {
+            return None;
+        }
+        self.capture_requested = self.pending_capture.is_some();
         self.pending_capture.clone()
     }
 
@@ -126,6 +135,16 @@ impl SessionScript {
         }
         if self.pending_wait.is_some() {
             return self.advance_wait();
+        }
+        if !self.pending_pointer.is_empty() {
+            let frame = self.advanced;
+            self.advanced += 1;
+            return Turn::Advance {
+                frame,
+                keys: Vec::new(),
+                pointer_events: Vec::new(),
+                step: self.fixed_dt,
+            };
         }
         match self.session.next_turn(false) {
             SessionTurn::Held => {
@@ -214,6 +233,9 @@ impl SessionScript {
         for command in self.session.take_due() {
             self.apply_due(host, &command)?;
         }
+        if let Some(event) = self.pending_pointer.pop_front() {
+            push_pointer(host, event)?;
+        }
         Ok(())
     }
 
@@ -244,21 +266,16 @@ impl SessionScript {
             }
             SessionCommand::Click { x, y, button } => {
                 let button = parse_button(button)?;
-                push_pointer(host, PointerEvent::Moved([*x, *y]))?;
-                push_pointer(
-                    host,
-                    PointerEvent::Button {
-                        button,
-                        pressed: true,
-                    },
-                )?;
-                push_pointer(
-                    host,
-                    PointerEvent::Button {
-                        button,
-                        pressed: false,
-                    },
-                )?;
+                self.pending_pointer
+                    .push_back(PointerEvent::Moved([*x, *y]));
+                self.pending_pointer.push_back(PointerEvent::Button {
+                    button,
+                    pressed: true,
+                });
+                self.pending_pointer.push_back(PointerEvent::Button {
+                    button,
+                    pressed: false,
+                });
             }
             SessionCommand::Capture { path } => {
                 self.pending_capture = Some(path.clone());
@@ -280,6 +297,7 @@ impl SessionScript {
     /// Records a delivered capture and replies with the frame and clock.
     pub(crate) fn capture_delivered(&mut self, host: &DisunityHost) {
         self.pending_capture = None;
+        self.capture_requested = false;
         self.reply_ok(host, None);
     }
 
@@ -345,9 +363,7 @@ impl SessionScript {
                 if let SessionCommand::ClickLabel { nth, .. } = command {
                     match label_click(&labels, label, *nth) {
                         Ok((target, events)) => {
-                            for event in events {
-                                push_pointer(host, event)?;
-                            }
+                            self.pending_pointer.extend(events);
                             self.reply_labels(host, vec![target]);
                         }
                         Err(error) => self.reply_error(error),

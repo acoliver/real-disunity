@@ -74,6 +74,15 @@ impl PlayerRetainedDriver {
         captured
     }
 
+    pub(crate) fn request_session_capture(
+        &mut self,
+        viewer: &mut RetainedHost,
+        frame: u64,
+        path: std::path::PathBuf,
+    ) -> Result<(), PlayError> {
+        self.script.request_session_capture(viewer, frame, path)
+    }
+
     /// Advances one frame for a session run: the session script has already decided the
     /// frame and delivered its input; this brings the viewer's scene to the frame and
     /// asks for its capture when the window keeps it.
@@ -108,7 +117,7 @@ impl PlayerRetainedDriver {
         };
         let (check, candidate) = shown?;
         self.accepted_base = Some(candidate);
-        if let Some(path) = session.pending_capture_path() {
+        if let Some(path) = session.claim_capture_request() {
             self.script.request_session_capture(viewer, frame, path)?;
         }
         let captured = self.capture(viewer, frame, check);

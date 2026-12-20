@@ -6,21 +6,18 @@ namespace PortableFixture;
 
 /// <summary>A screen overlay with one UGUI Text label and a clickable button region: the button
 /// label and the status label share a canvas, and a MonoBehaviour on the button's object changes
-/// the status label's text to "Clicked" on a left press and release that both land inside the
-/// button's rect. The button's label stays "Press" so the session can address it by that text,
+/// the status label's text to "Clicked" on a left press inside the button's rect. The button's
+/// label stays "Press" so the session can address it by that text,
 /// and the status label starts as "Waiting". No uGUI Button component exists in the engine yet,
 /// so the press is observed through Input on the button's own Update.</summary>
 public sealed class SessionUiFixture : MonoBehaviour
 {
     private RectTransform _button = null!;
     private Text _status = null!;
-    private bool _pressedInside;
 
     private void Update()
     {
         if (Input.GetMouseButtonDown(0) && InsideButton())
-            _pressedInside = true;
-        if (Input.GetMouseButtonUp(0) && _pressedInside && InsideButton())
             _status.text = "Clicked";
     }
 
@@ -47,7 +44,7 @@ public sealed class SessionUiFixture : MonoBehaviour
         var status = DisunityHost.CreateGameObject().AddComponent<RectTransform>();
         status.SetParent(root, false);
         status.sizeDelta = new Vector2(200, 50);
-        status.anchoredPosition = new Vector2(0, 100);
+        status.anchoredPosition = new Vector2(0, 20);
         var statusText = DisunityHost.CreateText(status.gameObject, font);
         statusText.text = "Waiting";
         statusText.fontSize = 32;

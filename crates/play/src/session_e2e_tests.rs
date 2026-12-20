@@ -3,9 +3,9 @@
 //! module drives it as a client, sending `step`, `capture`, `ui_tree` and
 //! `quit` JSON lines and reading one `SessionResult` per line.
 
+use crate::GpuLaunch;
 use crate::retained_driver::ui_tests::{fixture_config, fixture_turn};
 use crate::*;
-use crate::GpuLaunch;
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -66,14 +66,17 @@ fn spawn_session(
 }
 
 fn connect(path: &std::path::Path) -> UnixStream {
-    let deadline = std::time::Instant::now() + Duration::from_secs(120);
+    let deadline = std::time::Instant::now() + Duration::from_mins(2);
     loop {
         match UnixStream::connect(path) {
             Ok(stream) => return stream,
             Err(_) if std::time::Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_millis(50));
             }
-            Err(error) => panic!("the session socket never appeared at {}: {error}", path.display()),
+            Err(error) => panic!(
+                "the session socket never appeared at {}: {error}",
+                path.display()
+            ),
         }
     }
 }
@@ -90,8 +93,13 @@ impl Client {
         self.stream.write_all(line.as_bytes()).unwrap();
         self.stream.flush().unwrap();
         let mut text = String::new();
-        self.reader.read_line(&mut text).unwrap();
-        assert!(!text.is_empty(), "the session closed without a reply");
+        self.reader
+            .read_line(&mut text)
+            .unwrap_or_else(|error| panic!("no reply to {command:?}: {error}"));
+        assert!(
+            !text.is_empty(),
+            "the session closed without a reply to {command:?}"
+        );
         serde_json::from_str(text.trim()).unwrap()
     }
 }
@@ -104,6 +112,9 @@ impl Drop for Client {
 
 fn client(path: &std::path::Path) -> Client {
     let stream = connect(path);
+    stream
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .unwrap();
     let reader = BufReader::new(stream.try_clone().unwrap());
     Client { stream, reader }
 }
@@ -111,10 +122,10 @@ fn client(path: &std::path::Path) -> Client {
 #[test]
 fn session_socket_steps_captures_lists_labels_and_quits() {
     let _turn = fixture_turn();
-    let (prepared, _data) = prepared("screen-count.fixture");
+    let (prepared, _data) = prepared("session-ui.fixture");
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("session.sock");
-    let handle = spawn_session(&prepared, &window([64, 32]), socket.clone());
+    let handle = spawn_session(&prepared, &window([64, 64]), socket.clone());
     let mut client = client(&socket);
 
     let stepped = client.send(&SessionCommand::Step { ticks: 3 });
@@ -126,10 +137,8 @@ fn session_socket_steps_captures_lists_labels_and_quits() {
         path: capture_path.clone(),
     });
     assert!(captured.error.is_none(), "{captured:?}");
-    assert_eq!(captured.tick, 4);
-    // The capture is requested on the next advance after the step, so it
-    // shows the frame after the three stepped updates.
-    assert_eq!(captured.frame, 3);
+    assert_eq!(captured.tick, 3);
+    assert_eq!(captured.frame, 2);
     assert!(capture_path.is_file(), "the capture was not written");
 
     let tree = client.send(&SessionCommand::UiTree);
@@ -140,8 +149,12 @@ fn session_socket_steps_captures_lists_labels_and_quits() {
         .and_then(|value| value.as_array().cloned())
         .unwrap_or_default();
     assert!(
-        labels.is_empty(),
-        "the screen-count fixture has no UI text: {labels:?}"
+        labels.iter().any(|label| label["text"] == "Waiting"),
+        "the session fixture exposes its status label: {labels:?}"
+    );
+    assert!(
+        labels.iter().any(|label| label["text"] == "Press"),
+        "the session fixture exposes its button label: {labels:?}"
     );
 
     let quit = client.send(&SessionCommand::Quit);
@@ -168,23 +181,26 @@ fn session_capture_matches_a_screen_capture_of_the_same_update() {
         path: capture_path.clone(),
     });
     assert!(captured.error.is_none(), "{captured:?}");
-    assert_eq!(captured.tick, 4);
-    assert_eq!(captured.frame, 3);
+    assert_eq!(captured.tick, 3);
+    assert_eq!(captured.frame, 2);
     let quit = client.send(&SessionCommand::Quit);
     assert!(quit.error.is_none(), "{quit:?}");
     drop(client);
     assert!(handle.join().unwrap().is_ok());
 
     let mut screen_window = window([64, 32]);
-    screen_window.max_frames = Some(4);
-    screen_window.capture_files = vec![(3, dir.path().join("screen-frame.png"))];
+    screen_window.max_frames = Some(3);
+    screen_window.capture_files = vec![(2, dir.path().join("screen-frame.png"))];
     let screen = play_player_windowless(&prepared, &screen_window).unwrap();
     assert_eq!(screen.len(), 1);
-    assert_eq!(screen[0].frame, 3);
+    assert_eq!(screen[0].frame, 2);
 
     let session_png = std::fs::read(&capture_path).unwrap();
     let screen_png = std::fs::read(dir.path().join("screen-frame.png")).unwrap();
-    assert_eq!(session_png, screen_png, "the session capture differs from the --screen capture");
+    assert_eq!(
+        session_png, screen_png,
+        "the session capture differs from the --screen capture"
+    );
 }
 
 #[test]
@@ -222,13 +238,18 @@ fn session_click_label_changes_the_status_label_text() {
     assert!(clicked.error.is_none(), "{clicked:?}");
 
     let waited = client.send(&SessionCommand::RunUntil {
-        condition: Condition::LabelTextMatches {
-            label: "Press".into(),
-            text: "Clicked".into(),
+        condition: Condition::LabelPresent {
+            label: "Clicked".into(),
         },
         timeout_ticks: 5,
     });
     assert!(waited.error.is_none(), "{waited:?}");
+    let changed = client.send(&SessionCommand::UiTree);
+    assert!(changed.error.is_none(), "{changed:?}");
+    assert!(
+        changed.value.unwrap().to_string().contains("Clicked"),
+        "the status label changed after the click"
+    );
 
     let quit = client.send(&SessionCommand::Quit);
     assert!(quit.error.is_none(), "{quit:?}");

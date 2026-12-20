@@ -116,7 +116,7 @@ impl FrameRenderer {
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-    ) -> Result<Option<wgpu::Texture>, FrameError> {
+    ) -> Result<Option<worldrunner_render_gpu::census::Tracked<wgpu::Texture>>, FrameError> {
         self.contours
             .capture_source(encoder, self.frame_slot)?
             .map(|source| crate::contours::capture::encode(device, encoder, &source))

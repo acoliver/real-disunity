@@ -77,51 +77,6 @@ fn describe(pass: &PassDeclaration) -> String {
     )
 }
 
-/// One plan as a test pins it.
-pub(crate) struct Pin {
-    pub prefix: bool,
-    pub passes: &'static [&'static str],
-    pub effects: &'static [&'static str],
-}
-
-/// The plans as a pin list, for taking a new pin from a frame.
-fn source(plans: &[SubmittedPlan]) -> String {
-    use std::fmt::Write;
-    let mut text = String::from("&[\n");
-    for plan in plans {
-        let _ = write!(
-            text,
-            "    Pin {{\n        prefix: {},\n        passes: &[\n",
-            plan.prefix
-        );
-        for pass in &plan.passes {
-            let _ = writeln!(text, "            {pass:?},");
-        }
-        let _ = write!(
-            text,
-            "        ],\n        effects: &{:?},\n    }},\n",
-            plan.effects
-        );
-    }
-    text.push_str("]\n");
-    text
-}
-
-/// Asserts that the plans a frame submitted are the pinned ones, or prints the pins it submits.
-pub(crate) fn assert_pinned(name: &str, actual: &[SubmittedPlan], pinned: &[Pin]) {
-    let matches = actual.len() == pinned.len()
-        && actual.iter().zip(pinned).all(|(actual, pin)| {
-            actual.prefix == pin.prefix
-                && actual.passes == pin.passes
-                && actual.effects == pin.effects
-        });
-    assert!(
-        matches,
-        "{name}: the submitted plans differ from the pins; the frame now submits\n{}",
-        source(actual)
-    );
-}
-
 use worldrunner_render_post::{PassEntry, PassSlot};
 
 thread_local! {

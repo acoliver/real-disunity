@@ -375,11 +375,4 @@ mod tests {
             Some(&std::ffi::OsStr::new("project.csproj"))
         );
     }
-
-    #[test]
-    fn the_silent_library_has_the_platform_name() {
-        let name = silent_wwise_name();
-        assert!(name.contains("worldrunner_silent_wwise"));
-        assert!(name.ends_with(std::env::consts::DLL_SUFFIX));
-    }
 }

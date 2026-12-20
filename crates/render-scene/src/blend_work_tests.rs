@@ -7,13 +7,3 @@ thread_local! {
     pub(crate) static BLEND_VARIANT_REQUESTS: Cell<usize> = const { Cell::new(0) };
     pub(crate) static PASS_SCANS: Cell<usize> = const { Cell::new(0) };
 }
-
-pub(crate) fn take() -> [usize; 4] {
-    [
-        &DRAW_FILTERS,
-        &PAIR_FILTERS,
-        &SHADOW_READ_LISTS,
-        &PASS_SCANS,
-    ]
-    .map(|counter| counter.with(|n| n.replace(0)))
-}

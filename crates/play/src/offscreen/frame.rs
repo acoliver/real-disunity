@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use worldrunner_render_program::ids::{CameraId, MaterialId, MeshId, RendererId};
+use worldrunner_render_program::ids::{CameraId, MeshId, RendererId};
 use worldrunner_render_program::runtime::BufferHandle;
 use worldrunner_render_program::unity::offscreen::CameraProbe;
 use worldrunner_render_program::unity::offscreen::frame::{
@@ -41,13 +41,17 @@ mod drain;
 mod drain_tests;
 mod finish;
 mod globals;
+mod kept;
 #[cfg(test)]
 mod light_tests;
 #[cfg(test)]
 mod material_tests;
 mod materials;
 mod reuse;
+#[cfg(test)]
+mod slot_reuse_tests;
 pub(super) use finish::texture_spec;
+mod renderer_ids;
 mod skip;
 mod storage;
 pub(super) use storage::FrameStorage;
@@ -319,7 +323,6 @@ pub(super) struct Mapper<'a> {
     pub(super) sets: BTreeMap<u32, Arc<BTreeSet<RendererId>>>,
     drain: drain::Drain<'a>,
     pub(super) mesh_plans: super::mesh_draw::MeshPlans,
-    queued: BTreeMap<(WorldMaterialId, i32), MaterialId>,
     /// The render textures whose camera renders are examined, and those with a scratch copy.
     probed: BTreeSet<RenderTextureId>,
     scratch: BTreeSet<RenderTextureId>,
@@ -349,13 +352,14 @@ impl<'a> Mapper<'a> {
             textures,
         } = assets;
         let mut textures = Textures::with_render(render_textures, textures);
-        let (mut frame, placements) = storage.begin(available);
+        let (mut frame, placements) = storage.begin(snapshot, available);
+        storage.renderer_ids.begin(&snapshot.renderers);
         let (reflection, rebuilt) = storage.globals.resolve(snapshot, settings, &mut textures);
         #[cfg(not(test))]
         let _ = rebuilt;
         frame.globals = Arc::clone(storage.globals.state());
         let script = Script::new(Arc::clone(&frame.globals), settings.screen);
-        let renderer_cache = storage.take_renderer_cache(snapshot.renderers.len());
+        let (renderer_cache, cache_take) = storage.take_renderer_cache(snapshot.renderers.len());
         #[cfg(test)]
         let light_memo = if storage.unmemoized_lights {
             super::light_data::LightMemo::bypassed()
@@ -377,6 +381,9 @@ impl<'a> Mapper<'a> {
                 #[cfg(test)]
                 global_work: [usize::from(rebuilt), 0],
                 census: BTreeMap::from([(reflection.census().to_owned(), 1)]),
+                renderer_cache_dropped: usize::from(cache_take.dropped),
+                renderer_cache_prev: cache_take.held,
+                renderer_cache_now: cache_take.asked,
                 ..Report::default()
             },
             script,
@@ -387,7 +394,6 @@ impl<'a> Mapper<'a> {
             sets: BTreeMap::new(),
             drain: drain::Drain::default(),
             mesh_plans: super::mesh_draw::MeshPlans::default(),
-            queued: BTreeMap::new(),
             probed: BTreeSet::new(),
             scratch: BTreeSet::new(),
             variants: 0,
@@ -696,4 +702,54 @@ impl<'a> Mapper<'a> {
             Some(self.available.shaders.get(&material.shader)?.queue)
         }
     }
+}
+
+/// The frame's Debug text with each renderer id renamed to its rank by the renderer's own content.
+/// A retained adapter keeps a renderer's id while the table around it changes, so the same
+/// renderers carry other numbers, and sort in another order, than a cold adapter gives them. The
+/// renderers are listed by content, and every reference to an id in the rest of the frame is
+/// renamed the same way, so what each record draws is still compared.
+#[cfg(test)]
+pub(in crate::offscreen) fn canonical(frame: &OffscreenFrame) -> String {
+    let mut rest = frame.clone();
+    let renderers = std::mem::take(&mut rest.renderers);
+    let mut listed: Vec<(String, RendererId)> = renderers
+        .iter()
+        .map(|(id, renderer)| (format!("{renderer:?}"), *id))
+        .collect();
+    listed.sort();
+    let mut text = format!("{rest:?}");
+    for (rank, (_, id)) in listed.iter().enumerate() {
+        text = text.replace(&format!("{id:?}"), &format!("RendererId(#{rank})"));
+    }
+    let contents: Vec<&str> = listed.iter().map(|(content, _)| content.as_str()).collect();
+    format!("{}\nrenderers: {contents:?}", sorted_id_sets(&text))
+}
+
+/// `text` with every set of renamed renderer ids, which Debug prints in id order, listed by rank.
+#[cfg(test)]
+fn sorted_id_sets(text: &str) -> String {
+    const OPEN: &str = "{RendererId(#";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(OPEN) {
+        let Some(len) = rest[at..].find('}') else {
+            break;
+        };
+        out.push_str(&rest[..at]);
+        let inner = &rest[at + 1..at + len];
+        let mut ids: Vec<&str> = inner.split(", ").collect();
+        ids.sort_by_key(|id| {
+            id.trim_start_matches("RendererId(#")
+                .trim_end_matches(')')
+                .parse::<usize>()
+                .unwrap_or(usize::MAX)
+        });
+        out.push('{');
+        out.push_str(&ids.join(", "));
+        out.push('}');
+        rest = &rest[at + len + 1..];
+    }
+    out.push_str(rest);
+    out
 }

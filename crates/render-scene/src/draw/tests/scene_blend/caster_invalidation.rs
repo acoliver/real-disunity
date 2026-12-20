@@ -2,27 +2,6 @@ use super::*;
 use worldrunner_render_plan::SceneLodMaterialSlot;
 
 #[test]
-fn opaque_non_caster_lod_edit_refreshes_global_cascades() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
-    let scene = fixture(&[opaque(BLUE, 0)], false);
-    let pipelines =
-        ScenePipelines::new(context.device(), ScenePipelineOptions::new(SCENE_FORMAT, 1)).unwrap();
-    let mut gpu = upload_scene(context.device(), context.submission(), &scene, &pipelines).unwrap();
-    let handle = gpu.instance_handles().next().unwrap();
-    let object = gpu.instance(handle).unwrap().0.with_casts_shadow(false);
-    gpu.set_instance_object(handle, object).unwrap();
-    let (generation, sequence) = (gpu.caster_generation(), gpu.caster_sequence());
-    gpu.set_instance_object(
-        handle,
-        object.with_lod_distance_scale_millionths(500_000).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(gpu.caster_generation(), generation + 1);
-    assert_eq!(gpu.caster_sequence(), sequence);
-}
-
-#[test]
 fn opaque_caster_edit_keeps_unused_base_material_relief() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();

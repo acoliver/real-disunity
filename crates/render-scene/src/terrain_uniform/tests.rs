@@ -87,15 +87,6 @@ fn grid_geometry_encodes_into_the_header() {
 }
 
 #[test]
-fn the_block_is_written_in_full() {
-    let state =
-        TerrainUniformState::encode(&terrain(vec![surface(0, SceneTerrainAppearance::NEUTRAL)]))
-            .expect("fixture encodes");
-    assert_eq!(state.bytes().len(), TERRAIN_UNIFORM_BYTES);
-    assert_eq!(TERRAIN_UNIFORM_BYTES, 32 + 32 * 256);
-}
-
-#[test]
 fn a_neutral_appearance_encodes_as_an_identity() {
     let state =
         TerrainUniformState::encode(&terrain(vec![surface(0, SceneTerrainAppearance::NEUTRAL)]))

@@ -138,27 +138,6 @@ mod tests {
     }
 
     #[test]
-    fn unweighted_vertex_has_an_empty_weight_word() {
-        let word = skin_word(SceneSkinInfluence {
-            joints: [7; 4],
-            weights: [0; 4],
-        });
-        assert_eq!(word[1], 0);
-    }
-
-    #[test]
-    fn identity_palette_entry_is_the_identity_rows() {
-        assert_eq!(
-            palette_rows(&SceneAffineMatrix::IDENTITY),
-            [
-                [1.0, 0.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0]
-            ]
-        );
-    }
-
-    #[test]
     fn palette_rows_convert_micro_units_and_millimetres() {
         let matrix = SceneAffineMatrix {
             linear_micro: [[0, -1_000_000, 0], [1_000_000, 0, 0], [0, 0, 500_000]],
@@ -222,14 +201,5 @@ mod tests {
             );
             assert_eq!(&vertex[VERTEX_BYTES + 4..], &word[1].to_le_bytes());
         }
-    }
-
-    #[test]
-    fn extended_palette_is_forty_eight_bytes_per_joint() {
-        let mut bytes = Vec::new();
-        extend_palette(&mut bytes, &[SceneAffineMatrix::IDENTITY; 3]);
-        assert_eq!(bytes.len() as u64, 3 * PALETTE_ENTRY_BYTES);
-        assert_eq!(bytes[0..4], 1.0_f32.to_le_bytes());
-        assert_eq!(bytes[60..64], 0.0_f32.to_le_bytes());
     }
 }

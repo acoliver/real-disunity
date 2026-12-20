@@ -43,7 +43,9 @@ impl SessionDriver {
         let Turn::Advance { frame, .. } = turn else {
             self.session.apply_pending(&mut self.driver.host)?;
             if let Some(command) = self.session.take_pending_ui() {
-                self.session.ui_unavailable(&command);
+                let size = self.driver.window_size();
+                self.session
+                    .handle_ui(&mut self.driver.host, &command, size)?;
             }
             return Ok(());
         };
@@ -51,21 +53,37 @@ impl SessionDriver {
             .advance_session_frame(viewer, frame, &mut self.session)
     }
 
-    fn on_presented(&mut self) {
+    fn on_presented(&mut self) -> Result<(), PlayError> {
         if let Some(command) = self.session.take_pending_ui() {
-            self.session.ui_unavailable(&command);
-            return;
+            let size = self.driver.window_size();
+            self.session
+                .handle_ui(&mut self.driver.host, &command, size)?;
+            return Ok(());
         }
         let Some(wait) = self.session.pending_wait().cloned() else {
-            return;
+            return Ok(());
         };
-        let met = matches!(
-            wait.condition,
-            worldrunner_session::Condition::TickReached { tick } if self.session.advanced() >= tick
-        );
-        if met {
-            self.session.after_presented(true);
-        }
+        let labels = self
+            .driver
+            .host
+            .ui_labels(self.driver.window_size())
+            .map_err(|error| PlayError::Invalid(error.to_string()))?;
+        let met = match wait.condition {
+            worldrunner_session::Condition::TickReached { tick } => self.session.advanced() >= tick,
+            worldrunner_session::Condition::LabelPresent { label } => {
+                !super::session_script::find_labels(&labels, &label).is_empty()
+            }
+            worldrunner_session::Condition::LabelAbsent { label } => {
+                super::session_script::find_labels(&labels, &label).is_empty()
+            }
+            worldrunner_session::Condition::LabelTextMatches { label, text } => {
+                super::session_script::find_labels(&labels, &label)
+                    .iter()
+                    .any(|found| found.text.contains(&text))
+            }
+        };
+        self.session.after_presented(met);
+        Ok(())
     }
 
     fn on_capture(&mut self, outcome: &worldrunner_scene_viewer::RetainedCaptureOutcome) {
@@ -94,7 +112,7 @@ impl RetainedDriver for SessionDriver {
             event,
             RetainedEvent::Presented { .. } | RetainedEvent::RenderedOffscreen { .. }
         ) {
-            self.on_presented();
+            self.on_presented().map_err(|error| error.to_string())?;
         }
         let result = self.driver.event(viewer, event);
         if let RetainedEvent::Capture { outcome, .. } = event {

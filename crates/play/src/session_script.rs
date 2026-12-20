@@ -327,16 +327,84 @@ impl SessionScript {
         ));
     }
 
-    pub(crate) fn ui_unavailable(&self, command: &SessionCommand) {
-        let name = match command {
-            SessionCommand::UiTree => "ui_tree",
-            SessionCommand::Find { .. } => "find",
-            SessionCommand::ClickLabel { .. } => "click_label",
-            _ => return,
-        };
-        self.reply_error(format!(
-            "{name} unavailable: DisunityHost exposes rendered UI presentation only; the FFI session does not retain a UiRouter"
-        ));
+    pub(crate) fn handle_ui(
+        &mut self,
+        host: &mut DisunityHost,
+        command: &SessionCommand,
+        viewport: [u32; 2],
+    ) -> Result<(), PlayError> {
+        let labels = host.ui_labels(viewport).map_err(host_error)?;
+        match command {
+            SessionCommand::UiTree => {
+                self.reply_labels(
+                    host,
+                    labels.into_iter().filter(|label| label.visible).collect(),
+                );
+            }
+            SessionCommand::Find { label } | SessionCommand::ClickLabel { label, .. } => {
+                let matches = find_labels(&labels, label);
+                if matches.is_empty() {
+                    self.reply_error(format!("unknown label `{label}`"));
+                    return Ok(());
+                }
+                if let SessionCommand::ClickLabel { nth, .. } = command {
+                    let target = match nth {
+                        Some(index) => matches.get(*index),
+                        None => matches.first(),
+                    };
+                    let Some(target) = target else {
+                        self.reply_error(format!("unknown label `{label}`"));
+                        return Ok(());
+                    };
+                    let [x, y, width, height] = target.screen_rect;
+                    push_pointer(
+                        host,
+                        PointerEvent::Moved([
+                            f64::from(x + width / 2.),
+                            f64::from(y + height / 2.),
+                        ]),
+                    )?;
+                    push_pointer(
+                        host,
+                        PointerEvent::Button {
+                            button: PointerButton::Left,
+                            pressed: true,
+                        },
+                    )?;
+                    push_pointer(
+                        host,
+                        PointerEvent::Button {
+                            button: PointerButton::Left,
+                            pressed: false,
+                        },
+                    )?;
+                    self.reply_labels(host, vec![target.clone()]);
+                } else {
+                    self.reply_labels(host, matches);
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn reply_labels(
+        &self,
+        host: &DisunityHost,
+        labels: Vec<worldrunner_world_simulation::ui::UiLabel>,
+    ) {
+        let value = labels
+            .into_iter()
+            .map(|label| {
+                serde_json::json!({
+                    "object": format!("{:?}", label.object),
+                    "text": label.text,
+                    "screen_rect": label.screen_rect,
+                    "visible": label.visible,
+                })
+            })
+            .collect();
+        self.reply_ok(host, Some(value));
     }
 
     fn reply_clock(&self, host: &DisunityHost) {
@@ -400,6 +468,30 @@ fn push_text(host: &mut DisunityHost, text: &TextInput) -> Result<(), PlayError>
 
 fn host_error(error: HostError) -> PlayError {
     PlayError::Host(error)
+}
+
+pub(crate) fn find_labels(
+    labels: &[worldrunner_world_simulation::ui::UiLabel],
+    query: &str,
+) -> Vec<worldrunner_world_simulation::ui::UiLabel> {
+    let visible = labels
+        .iter()
+        .filter(|label| label.visible)
+        .collect::<Vec<_>>();
+    let exact = visible
+        .iter()
+        .copied()
+        .filter(|label| label.text == query)
+        .collect::<Vec<_>>();
+    let matches = if exact.is_empty() {
+        visible
+            .into_iter()
+            .filter(|label| label.text.to_lowercase().contains(&query.to_lowercase()))
+            .collect()
+    } else {
+        exact
+    };
+    matches.into_iter().cloned().collect()
 }
 
 fn parse_button(name: &str) -> Result<PointerButton, PlayError> {

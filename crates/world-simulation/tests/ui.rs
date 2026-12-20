@@ -19,10 +19,13 @@ fn ui_labels_keep_invisible_text_and_report_screen_bounds() {
     let hidden_parent = rect(&mut w, Some(root), RectTransform::default());
     w.set_active(hidden_parent, false).unwrap();
     w.add_component(
-            hidden_parent,
-            ComponentDesc::Text(TextRun { text: "Hidden".into(), ..TextRun::new(font) }),
-        )
-        .unwrap();
+        hidden_parent,
+        ComponentDesc::Text(TextRun {
+            text: "Hidden".into(),
+            ..TextRun::new(font)
+        }),
+    )
+    .unwrap();
     let transparent_object = rect(&mut w, Some(root), RectTransform::default());
     w.add_component(
         transparent_object,
@@ -33,22 +36,45 @@ fn ui_labels_keep_invisible_text_and_report_screen_bounds() {
     )
     .unwrap();
     w.add_component(
-            transparent_object,
-            ComponentDesc::Text(TextRun { text: "Transparent".into(), ..TextRun::new(font) }),
-        )
-        .unwrap();
+        transparent_object,
+        ComponentDesc::Text(TextRun {
+            text: "Transparent".into(),
+            ..TextRun::new(font)
+        }),
+    )
+    .unwrap();
     w.add_component(
-            root,
-            ComponentDesc::Text(TextRun { text: "Visible".into(), ..TextRun::new(font) }),
-        )
-        .unwrap();
+        root,
+        ComponentDesc::Text(TextRun {
+            text: "Visible".into(),
+            ..TextRun::new(font)
+        }),
+    )
+    .unwrap();
 
     let labels = w.ui_labels([640, 480]).unwrap();
     assert_eq!(labels.len(), 3);
-    assert_eq!(labels.iter().map(|label| label.text.as_str()).collect::<Vec<_>>(),
-        ["Hidden", "Transparent", "Visible"]);
-    assert!(!labels.iter().find(|label| label.text == "Hidden").unwrap().visible);
-    assert!(!labels.iter().find(|label| label.text == "Transparent").unwrap().visible);
+    assert_eq!(
+        labels
+            .iter()
+            .map(|label| label.text.as_str())
+            .collect::<Vec<_>>(),
+        ["Hidden", "Transparent", "Visible"]
+    );
+    assert!(
+        !labels
+            .iter()
+            .find(|label| label.text == "Hidden")
+            .unwrap()
+            .visible
+    );
+    assert!(
+        !labels
+            .iter()
+            .find(|label| label.text == "Transparent")
+            .unwrap()
+            .visible
+    );
     let visible = labels.iter().find(|label| label.text == "Visible").unwrap();
     assert!(visible.visible);
     assert_eq!(visible.screen_rect, [0., 0., 640., 480.]);

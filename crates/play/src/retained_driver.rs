@@ -783,6 +783,10 @@ impl PlayerRetainedDriver {
         )
     }
 
+    pub(super) fn window_size(&self) -> [u32; 2] {
+        self.size
+    }
+
     /// The screen the UI is drawn over, on the player's device.
     pub(super) fn ui_screen(&self) -> Screen {
         Screen {

@@ -135,16 +135,8 @@ fn run_until_times_out_with_a_named_error() {
 }
 
 #[test]
-fn ui_tree_error_names_the_missing_host_router() {
-    let (script, _inbox, replies) = script();
-    script.ui_unavailable(&SessionCommand::UiTree);
-    let result = replies.try_recv().unwrap();
-    assert_eq!(
-        result.error.as_deref(),
-        Some(
-            "ui_tree unavailable: DisunityHost exposes rendered UI presentation only; the FFI session does not retain a UiRouter"
-        )
-    );
+fn label_lookup_reports_no_match_for_an_unknown_name() {
+    assert!(super::find_labels(&[], "missing").is_empty());
 }
 
 #[test]

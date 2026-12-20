@@ -13,7 +13,7 @@ use worldrunner_world_simulation::{
     graphics::{MaterialId, RenderTextureId},
     presentation::extraction::SpriteQuad,
     ui::{
-        UiExtraUv, UiTexture,
+        UiExtraUv, UiLabel, UiTexture,
         presentation::{CanvasCamera, UiDraw, UiDrawKind, UiMaterial, UiPresentation},
     },
 };
@@ -36,6 +36,16 @@ type ShaderRead = unsafe extern "C" fn(
 ) -> native::DisunityResult;
 
 impl DisunityHost {
+    /// Reads labelled text bounds from the currently loaded native world.
+    pub fn ui_labels(&self, viewport: [u32; 2]) -> Result<Vec<UiLabel>, HostError> {
+        let world = self.world.ok_or(HostError::NoWorld)?;
+        worldrunner_disunity_ffi::with_native_world(world, |native_world| {
+            native_world.ui_labels(viewport)
+        })
+        .map_err(|error| HostError::Managed(error.to_string()))?
+        .map_err(|error| HostError::Managed(error.to_string()))
+    }
+
     /// Reads typed pixel-space UI from the last `export_presentation`, before its lossy live
     /// 2D conversion. Preparation and unload replace/release the snapshot with the scene frame.
     pub fn ui_presentation(&self) -> Result<UiPresentation, HostError> {

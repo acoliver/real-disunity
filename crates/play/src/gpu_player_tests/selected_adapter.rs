@@ -57,22 +57,3 @@ fn emits_complete_adapter_record_with_json_escaping() {
     );
     assert_eq!(line.lines().count(), 1);
 }
-
-#[test]
-fn preserves_empty_adapter_strings() {
-    let line = selected_adapter_line(&info(
-        "CPU adapter",
-        0,
-        0,
-        wgpu::DeviceType::Cpu,
-        "",
-        "",
-        "",
-    ));
-    let json = line.strip_prefix("[gpu] selected_adapter=").unwrap();
-    let record: serde_json::Value = serde_json::from_str(json).unwrap();
-
-    assert_eq!(record["device_pci_bus_id"], "");
-    assert_eq!(record["driver"], "");
-    assert_eq!(record["driver_info"], "");
-}

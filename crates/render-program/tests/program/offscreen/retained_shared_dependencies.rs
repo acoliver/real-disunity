@@ -45,9 +45,9 @@ fn draw(renderer: RendererId, slot: usize, albedo: TextureId, pass: PassSelector
         renderer,
         slot,
         material: None,
-        pass,
+        pass: pass.into(),
         instances: Instances::Count(1),
-        per_draw,
+        per_draw: per_draw.into(),
     }
 }
 
@@ -260,8 +260,7 @@ fn a_later_pass_texture_id_change_rebuilds_the_shared_key_list() {
         let Record::Draws(list) = &mut frame.records[1] else {
             unreachable!("the second record is the list")
         };
-        Arc::make_mut(list).draws[2]
-            .per_draw
+        Arc::make_mut(&mut Arc::make_mut(list).draws[2].per_draw)
             .textures
             .get_mut("_Albedo")
             .unwrap()

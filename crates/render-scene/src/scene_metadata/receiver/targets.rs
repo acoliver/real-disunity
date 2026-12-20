@@ -35,10 +35,19 @@ impl ReceiverPayload {
     ) -> Self {
         let output = Self::output_for(metadata);
         let sources = super::producer_sources(output, layout, bias, capture);
-        let pipelines = super::super::geometry::pipelines_from_sources(
+        let object = crate::object::contexts::ObjectContextInputs::Producer(
+            crate::object::contexts::ProducerInputs {
+                output,
+                layout,
+                bias_bits: bias.to_bits(),
+                capture,
+            },
+        );
+        let pipelines = super::super::geometry::pipelines_from_inputs(
             device,
             &metadata.uniform,
-            sources.as_sources(),
+            object,
+            &sources.terrain,
         )
         .0;
         let textures = metadata

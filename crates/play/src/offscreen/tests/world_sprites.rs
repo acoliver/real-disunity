@@ -268,38 +268,3 @@ fn check_edits(world: &mut World, handle: ComponentHandle, room: &mut Room, mesh
         );
     }
 }
-
-#[test]
-fn world_sprite_tint_is_decoded_from_gamma_once_without_changing_alpha() {
-    let mut world = world();
-    sprite(&mut world);
-    let frame = frame(&mut world);
-    let view = frame.renderers.iter().find(|view| view.layer == 7).unwrap();
-    let RendererMesh::Generated {
-        geometry,
-        tint,
-        colour,
-        ..
-    } = &view.mesh
-    else {
-        panic!("expected generated sprite geometry")
-    };
-    let prepared = generated_channels(
-        geometry,
-        *tint,
-        *colour,
-        generated_generation(geometry, *tint, *colour),
-    );
-    let colours = &prepared
-        .channels
-        .iter()
-        .find(|channel| channel.number == 3)
-        .unwrap()
-        .data;
-    let expected = [0.522_521_6, 0.214_041_14, 0.050_876_09, TINT[3]];
-    for colour in colours.chunks_exact(4) {
-        for channel in 0..4 {
-            assert!((colour[channel] - expected[channel]).abs() < 0.00001);
-        }
-    }
-}

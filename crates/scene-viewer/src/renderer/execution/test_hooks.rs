@@ -3,6 +3,11 @@
 use super::*;
 
 impl SurfaceExecution {
+    /// Whether the surface keeps a native window. The render thread must never hold one.
+    pub fn holds_window(&self) -> bool {
+        self.window.is_some()
+    }
+
     pub(in super::super) fn submit_with_completion(
         &mut self,
         ready: ReadyFrame,

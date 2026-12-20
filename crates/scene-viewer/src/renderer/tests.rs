@@ -290,6 +290,20 @@ fn present(renderer: &mut Renderer) {
 }
 
 #[test]
+fn the_surface_execution_keeps_no_window_for_the_render_thread() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let mut event_loop = EventLoop::builder()
+        .with_x11()
+        .with_any_thread(true)
+        .build()
+        .unwrap();
+    let mut harness = Harness::default();
+    event_loop.pump_app_events(Some(Duration::ZERO), &mut harness);
+    let renderer = harness.renderer.as_ref().unwrap();
+    assert!(!renderer.execution.surface().holds_window());
+}
+
+#[test]
 fn actual_resize_recovery_and_pending_submission_cleanup_preserve_presentation() {
     let mut event_loop = EventLoop::builder()
         .with_x11()

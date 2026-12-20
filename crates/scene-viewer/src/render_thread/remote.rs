@@ -8,6 +8,10 @@
 
 use super::{Queued, RenderThread};
 use crate::ViewerError;
+#[cfg(feature = "test-support")]
+use crate::entry_observation;
+#[cfg(feature = "test-support")]
+use crate::entry_observation::Observation;
 use crate::renderer::{FrameOutput, Renderer, WindowlessStart};
 use crate::retained::render_host::{RenderHost, RenderReturns, StagePacket};
 use crate::retained::session::FrameFacts;
@@ -30,6 +34,8 @@ pub(crate) struct FrameDone {
     pub(crate) drawn: Result<Option<FrameOutput>, ViewerError>,
     pub(crate) facts: FrameFacts,
     pub(crate) returns: RenderReturns,
+    #[cfg(feature = "test-support")]
+    pub(crate) observation: Option<Observation>,
 }
 
 /// A collection of finished GPU work the thread ran between frames.
@@ -37,12 +43,21 @@ pub(crate) struct Collected {
     /// Whether completion polling is still needed.
     pub(crate) pending: Result<bool, ViewerError>,
     pub(crate) returns: RenderReturns,
+    #[cfg(feature = "test-support")]
+    pub(crate) observation: Option<Observation>,
 }
 
 /// What came back from the thread, in the order it was sent.
 pub(crate) enum Finished {
     Frame(Box<FrameDone>),
     Collected(Box<Collected>),
+}
+
+#[cfg(feature = "test-support")]
+fn absorb(observation: Option<Observation>) {
+    if let Some(observation) = observation {
+        entry_observation::absorb(observation);
+    }
 }
 
 pub(crate) struct Remote {
@@ -94,29 +109,33 @@ impl Remote {
         let returning = self.lent.then(|| std::mem::replace(home, parked()));
         self.lent = false;
         let cancel = Arc::clone(&self.cancel);
+        #[cfg(feature = "test-support")]
+        let observe = entry_observation::observing();
         let job: Job = Box::new(move |state: &mut RenderState| {
-            if let Some(host) = returning {
-                state.host = Some(host);
-            }
-            let host = state
-                .host
-                .as_mut()
-                .expect("the render thread holds the host");
-            let drawn = if cancel.load(Ordering::SeqCst) {
-                drop(packet);
-                Ok(None)
+            #[cfg(feature = "test-support")]
+            let (frame, observation) = if observe {
+                let mut frame = None;
+                let observation = entry_observation::observe(|| {
+                    frame = Some(draw_frame_done(state, returning, packet, cancel, clock));
+                });
+                let frame = frame.expect("the observed frame ran");
+                (frame, Some(observation))
             } else {
-                packet.apply(host);
-                state.renderer.set_clock(clock);
-                state.renderer.render_frame(host)
+                (
+                    draw_frame_done(state, returning, packet, cancel, clock),
+                    None,
+                )
             };
-            let facts = FrameFacts::of(&mut state.renderer, &drawn);
-            let returns = host.take_returns();
-            Box::new(FrameDone {
-                drawn,
-                facts,
-                returns,
-            }) as Done
+            #[cfg(not(feature = "test-support"))]
+            let frame = draw_frame_done(state, returning, packet, cancel, clock);
+            #[cfg(feature = "test-support")]
+            let frame = FrameDone {
+                drawn: frame.drawn,
+                facts: frame.facts,
+                returns: frame.returns,
+                observation,
+            };
+            Box::new(frame) as Done
         });
         self.send(job)
     }
@@ -128,7 +147,10 @@ impl Remote {
     pub(crate) fn finished(&mut self) -> Result<Vec<Finished>, ViewerError> {
         let results = self.thread.results()?;
         self.outstanding -= results.len();
-        Ok(results.into_iter().map(finished).collect())
+        let frames = results.into_iter().map(finished).collect::<Vec<_>>();
+        #[cfg(feature = "test-support")]
+        let frames = absorb_finished(frames);
+        Ok(frames)
     }
 
     /// Whether frames or collections are on their way back.
@@ -148,20 +170,29 @@ impl Remote {
     /// Fails when the thread has panicked or ended.
     pub(crate) fn collect(&mut self, packet: StagePacket) -> Result<(), ViewerError> {
         debug_assert!(!self.lent, "collect runs with the host on the thread");
+        #[cfg(feature = "test-support")]
+        let observe = entry_observation::observing();
         self.send(Box::new(move |state: &mut RenderState| {
-            let host = state
-                .host
-                .as_mut()
-                .expect("the render thread holds the host");
-            packet.apply(host);
-            let pending = state
-                .renderer
-                .poll()
-                .and_then(|()| state.renderer.collect_render_host(host));
-            Box::new(Collected {
-                pending,
-                returns: host.take_returns(),
-            }) as Done
+            #[cfg(feature = "test-support")]
+            let (collected, observation) = if observe {
+                let mut collected = None;
+                let observation = entry_observation::observe(|| {
+                    collected = Some(collect_done(state, packet));
+                });
+                let collected = collected.expect("the observed collection ran");
+                (collected, Some(observation))
+            } else {
+                (collect_done(state, packet), None)
+            };
+            #[cfg(not(feature = "test-support"))]
+            let collected = collect_done(state, packet);
+            #[cfg(feature = "test-support")]
+            let collected = Collected {
+                pending: collected.pending,
+                returns: collected.returns,
+                observation,
+            };
+            Box::new(collected) as Done
         }))
     }
 
@@ -260,17 +291,42 @@ impl Remote {
         &mut self,
         work: impl FnOnce(&mut RenderState) -> T + Send + 'static,
     ) -> Result<(Vec<Finished>, T), ViewerError> {
+        #[cfg(feature = "test-support")]
+        let observe = entry_observation::observing();
         self.send(Box::new(move |state: &mut RenderState| {
-            Box::new(work(state)) as Done
+            #[cfg(feature = "test-support")]
+            let value = if observe {
+                let mut value = None;
+                let observation = entry_observation::observe(|| {
+                    value = Some(work(state));
+                });
+                CallValue {
+                    value: value.expect("the observed call ran"),
+                    observation: Some(observation),
+                }
+            } else {
+                CallValue {
+                    value: work(state),
+                    observation: None,
+                }
+            };
+            #[cfg(not(feature = "test-support"))]
+            let value = work(state);
+            Box::new(value) as Done
         }))?;
         self.thread.drain()?;
         let mut results = self.thread.results()?;
         self.outstanding -= results.len();
         let value = results
             .pop()
-            .and_then(|done| done.downcast::<T>().ok())
+            .and_then(|done| done.downcast::<CallValue<T>>().ok())
             .expect("the call's result comes last");
-        Ok((results.into_iter().map(finished).collect(), *value))
+        let frames = results.into_iter().map(finished).collect::<Vec<_>>();
+        #[cfg(feature = "test-support")]
+        let frames = absorb_finished(frames);
+        #[cfg(feature = "test-support")]
+        absorb(value.observation);
+        Ok((frames, value.value))
     }
 
     /// One job may run and one wait; a further one waits for room.
@@ -292,4 +348,76 @@ fn finished(done: Done) -> Finished {
                 .expect("unawaited results are frames or collections"),
         ),
     }
+}
+
+/// What one frame records on the render thread, before its returns leave with it.
+fn draw_frame_done(
+    state: &mut RenderState,
+    returning: Option<RenderHost>,
+    packet: StagePacket,
+    cancel: Arc<AtomicBool>,
+    clock: crate::RenderClock,
+) -> FrameDone {
+    if let Some(host) = returning {
+        state.host = Some(host);
+    }
+    let host = state
+        .host
+        .as_mut()
+        .expect("the render thread holds the host");
+    let drawn = if cancel.load(Ordering::SeqCst) {
+        drop(packet);
+        Ok(None)
+    } else {
+        packet.apply(host);
+        state.renderer.set_clock(clock);
+        state.renderer.render_frame(host)
+    };
+    let facts = FrameFacts::of(&mut state.renderer, &drawn);
+    let returns = host.take_returns();
+    FrameDone {
+        drawn,
+        facts,
+        returns,
+        #[cfg(feature = "test-support")]
+        observation: None,
+    }
+}
+
+/// What one collection records on the render thread.
+fn collect_done(state: &mut RenderState, packet: StagePacket) -> Collected {
+    let host = state
+        .host
+        .as_mut()
+        .expect("the render thread holds the host");
+    packet.apply(host);
+    let pending = state
+        .renderer
+        .poll()
+        .and_then(|()| state.renderer.collect_render_host(host));
+    Collected {
+        pending,
+        returns: host.take_returns(),
+        #[cfg(feature = "test-support")]
+        observation: None,
+    }
+}
+
+/// The value a `call_on_state` job hands back, with what it recorded on the render thread.
+struct CallValue<T> {
+    value: T,
+    #[cfg(feature = "test-support")]
+    observation: Option<Observation>,
+}
+
+/// Absorbs the observations of finished frames and collections in the order they were sent.
+#[cfg(feature = "test-support")]
+fn absorb_finished(mut frames: Vec<Finished>) -> Vec<Finished> {
+    for frame in &mut frames {
+        match frame {
+            Finished::Frame(frame) => absorb(std::mem::take(&mut frame.observation)),
+            Finished::Collected(collected) => absorb(std::mem::take(&mut collected.observation)),
+        }
+    }
+    frames
 }

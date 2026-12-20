@@ -479,7 +479,7 @@ fn run_stack_fixture(
         let deadline = Instant::now() + Duration::from_mins(1);
         for frame in 0..=last {
             let before = authority.submitted_serial();
-            while !run.frame().unwrap() {
+            while !run.frame_settled().unwrap() {
                 assert!(Instant::now() < deadline, "frame {frame} was not submitted");
                 std::thread::yield_now();
             }
@@ -490,7 +490,7 @@ fn run_stack_fixture(
                 "one enqueue for frame {frame}"
             );
             while !authority.settled_through(serial) {
-                run.poll().unwrap();
+                run.poll_settled().unwrap();
                 assert!(Instant::now() < deadline, "frame {frame} did not complete");
                 std::thread::yield_now();
             }
@@ -658,13 +658,13 @@ fn authored_resize_reuses_the_flushed_writer_on_the_new_screen_and_idle() {
         let deadline = Instant::now() + Duration::from_mins(1);
         for (frame, submissions) in [2, 1, 2, 1].into_iter().enumerate() {
             let before = authority.submitted_serial();
-            while !run.frame().unwrap() {
+            while !run.frame_settled().unwrap() {
                 run.poll().unwrap();
                 assert!(Instant::now() < deadline, "frame {frame} did not submit");
             }
             assert_eq!(authority.submitted_serial(), before + submissions);
             while !authority.settled_through(before + submissions) {
-                run.poll().unwrap();
+                run.poll_settled().unwrap();
                 assert!(Instant::now() < deadline, "frame {frame} did not settle");
             }
             if frame == 0 {

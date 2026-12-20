@@ -3,10 +3,12 @@
 //! while a frame is still being recorded.
 
 use super::game_screen::{scene, shared};
-use super::{Driver, host};
+use super::{Driver, capture_with, host};
 use crate::render_thread::gate::Gate;
 use crate::renderer::retained_tests::offscreen::{clearing_operations, is_cleared};
-use crate::{OffscreenOutcome, OffscreenReceipt, RetainedEvent, ViewerError};
+use crate::{
+    OffscreenOutcome, OffscreenReceipt, RetainedCaptureOutcome, RetainedEvent, ViewerError,
+};
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -191,4 +193,61 @@ fn render_thread_panic_surfaces_as_viewer_error_on_next_call() {
         other => panic!("expected a driver error, got {other:?}"),
     }
     assert!(run.is_closed());
+}
+
+#[test]
+fn frame_sent_while_observing_records_a_composed_capture_on_the_render_thread() {
+    let (gpu, _device, _authority) = shared();
+    let mut driver = Driver::default();
+    let events = driver.events.clone();
+    let mut run = host(scene()).windowless(&mut driver, Some(gpu)).unwrap();
+    let generation = run.host().accepted_generation();
+    let id = run.host_mut().request_capture(generation).unwrap();
+    let observation = crate::entry_observation::observe(|| {
+        capture_with(&mut run, &events, |run| {
+            run.frame_settled().unwrap();
+        });
+        assert!(
+            events.borrow().iter().any(|event| matches!(
+                event,
+                RetainedEvent::Capture {
+                    id: actual,
+                    outcome: RetainedCaptureOutcome::Completed { .. },
+                    ..
+                } if *actual == id
+            )),
+            "the capture completes before the observation closes"
+        );
+    });
+    assert!(
+        !observation.captures.is_empty(),
+        "the frame recorded its composed capture on the render thread"
+    );
+    run.shutdown().unwrap();
+
+    let (gpu, _device, _authority) = shared();
+    let mut driver = Driver::default();
+    let events = driver.events.clone();
+    let mut run = host(scene()).windowless(&mut driver, Some(gpu)).unwrap();
+    let generation = run.host().accepted_generation();
+    let id = run.host_mut().request_capture(generation).unwrap();
+    capture_with(&mut run, &events, |run| {
+        run.frame_settled().unwrap();
+    });
+    assert!(
+        events.borrow().iter().any(|event| matches!(
+            event,
+            RetainedEvent::Capture {
+                id: actual,
+                outcome: RetainedCaptureOutcome::Completed { .. },
+                ..
+            } if *actual == id
+        )),
+        "the unobserved capture also completes"
+    );
+    assert!(
+        !crate::entry_observation::observing(),
+        "no observation is active after the run"
+    );
+    run.shutdown().unwrap();
 }

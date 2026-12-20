@@ -334,17 +334,6 @@ impl WindowlessRetained<'_> {
         self.poll()
     }
 
-    /// Settles the frames sent so far and collects completed work until nothing is pending.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn settle_complete(&mut self) -> Result<(), ViewerError> {
-        while self.poll_settled()? {
-            if self.is_closed() {
-                break;
-            }
-        }
-        Ok(())
-    }
-
     /// Waits for the frames sent so far and finishes them on main.
     #[cfg(any(test, feature = "test-support"))]
     pub fn settle(&mut self) -> Result<(), ViewerError> {

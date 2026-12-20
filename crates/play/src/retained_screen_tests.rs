@@ -84,12 +84,16 @@ fn run_frames(
     let mut submissions = Vec::new();
     while !run.is_closed() {
         let before = authority.submitted_serial();
-        while !run.is_closed() && !run.frame().unwrap() {
+        while !run.is_closed() {
+            if run.frame().unwrap() || run.is_closed() {
+                break;
+            }
             assert!(Instant::now() < deadline, "frame admission timed out");
-            run.poll().unwrap();
+            run.poll_settled().unwrap();
             std::thread::yield_now();
         }
         if !run.is_closed() {
+            run.settle().unwrap();
             run.poll().unwrap();
         }
         submissions.push(authority.submitted_serial() - before);

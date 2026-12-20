@@ -11,7 +11,10 @@ use worldrunner_world_simulation::World;
 use worldrunner_world_simulation::graphics::{ComputeBufferId, GraphicsSnapshot};
 
 use super::super::flush::{FlushOutcome, OffscreenHost};
-use super::flush::{HEIGHT, camera_render, camera_renders, expected, floats, host, scaling};
+use super::flush::{
+    HEIGHT, camera_and_renderer, camera_render, camera_renders, expected, floats, host,
+    record_render, scaling,
+};
 use super::gpu::{Quad, SIDE, target};
 use super::kernels::{copy_object, write_compute};
 use super::support::{compute_buffer, dispatch, snapshot, world};
@@ -188,8 +191,12 @@ fn unchanged_sync_segments_reuse_every_selection_after_variant_warmup() {
     let mut world = world();
     let first = target(&mut world, HEIGHT);
     let second = target(&mut world, HEIGHT);
-    camera_render(&mut world, first);
-    camera_render(&mut world, second);
+    let first_camera = camera_and_renderer(&mut world, "camera").0;
+    record_render(&mut world, first_camera, first);
+    record_render(&mut world, first_camera, first);
+    let second_camera = camera_and_renderer(&mut world, "camera").0;
+    record_render(&mut world, second_camera, second);
+    record_render(&mut world, second_camera, second);
     let request = world
         .request_texture_pixels(second, 0, 0, SIDE, SIDE)
         .unwrap();
@@ -208,26 +215,44 @@ fn unchanged_sync_segments_reuse_every_selection_after_variant_warmup() {
         "{:?}",
         warmed.report.failures
     );
-    let before = host.test_runtime_stats();
-    let outcome = host.flush(&snapshot, &Quad).unwrap();
-    let after = host.test_runtime_stats();
+    let assert_six_draws = |outcome: &FlushOutcome| {
+        assert_eq!(
+            outcome
+                .report
+                .camera_draws
+                .iter()
+                .map(|camera| camera.drawn)
+                .sum::<usize>(),
+            6,
+            "one renderer on the first camera and two on the second, rendered twice: {:?}",
+            outcome.report.camera_draws
+        );
+        assert!(outcome.report.phases.builds > 1);
+        assert!(
+            outcome.report.failures.is_empty(),
+            "{:?}",
+            outcome.report.failures
+        );
+    };
+    let first_after_warmup = host.flush(&snapshot, &Quad).unwrap();
+    assert_six_draws(&first_after_warmup);
+    first_after_warmup.apply(&mut world).unwrap();
 
-    assert!(
-        outcome.report.failures.is_empty(),
-        "{:?}",
-        outcome.report.failures
-    );
-    assert!(outcome.report.phases.builds > 1);
+    let before_second = host.test_runtime_stats();
+    let second_after_warmup = host.flush(&snapshot, &Quad).unwrap();
+    let after_second = host.test_runtime_stats();
+    assert_six_draws(&second_after_warmup);
     assert_eq!(
-        after.plans_selected - before.plans_selected,
+        after_second.plans_reused - before_second.plans_reused,
+        6,
+        "all six draws are reused on the second unchanged flush: {before_second:?} -> {after_second:?}"
+    );
+    assert_eq!(
+        after_second.plans_selected - before_second.plans_selected,
         0,
-        "{before:?} -> {after:?}"
+        "the second unchanged flush selects no draws: {before_second:?} -> {after_second:?}"
     );
-    assert!(
-        after.plans_reused - before.plans_reused >= 2,
-        "{before:?} -> {after:?}"
-    );
-    outcome.apply(&mut world).unwrap();
+    second_after_warmup.apply(&mut world).unwrap();
     let pixels: Vec<_> = (0..SIDE * SIDE)
         .flat_map(|index| {
             [
@@ -251,8 +276,57 @@ fn unchanged_sync_segments_reuse_every_selection_after_variant_warmup() {
     let reexpanded = host.flush(&snapshot, &Quad).unwrap();
     let after_reexpanded = host.test_runtime_stats();
     assert!(reexpanded.report.failures.is_empty());
-    assert!(
-        after_reexpanded.plans_selected > before_reexpanded.plans_selected,
-        "the shortened drain must truncate selections for the later segment: {before_reexpanded:?} -> {after_reexpanded:?}"
+    assert_eq!(
+        after_reexpanded.plans_selected - before_reexpanded.plans_selected,
+        6,
+        "reexpanding after the short drain selects every draw in the two-target segments: {before_reexpanded:?} -> {after_reexpanded:?}"
     );
+    assert_eq!(
+        after_reexpanded.plans_reused - before_reexpanded.plans_reused,
+        0,
+        "the short drain's truncated tail cannot be reused: {before_reexpanded:?} -> {after_reexpanded:?}"
+    );
+}
+
+#[test]
+fn unchanged_sync_segments_reuse_selections_when_the_drain_has_no_tail() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut host = host(directory.path());
+    host.set_draw_budget(1);
+    let mut world = world();
+    let first = target(&mut world, HEIGHT);
+    let second = target(&mut world, HEIGHT);
+    let first_camera = camera_and_renderer(&mut world, "camera").0;
+    record_render(&mut world, first_camera, first);
+    let second_camera = camera_and_renderer(&mut world, "camera").0;
+    record_render(&mut world, second_camera, second);
+    let snapshot = snapshot(&mut world);
+
+    let warmed = host.flush(&snapshot, &Quad).unwrap();
+    assert!(
+        warmed.report.failures.is_empty(),
+        "{:?}",
+        warmed.report.failures
+    );
+    let before = host.test_runtime_stats();
+    let outcome = host.flush(&snapshot, &Quad).unwrap();
+    let after = host.test_runtime_stats();
+
+    assert!(
+        outcome.report.failures.is_empty(),
+        "{:?}",
+        outcome.report.failures
+    );
+    assert!(outcome.report.phases.builds > 1);
+    assert_eq!(
+        outcome
+            .report
+            .camera_draws
+            .iter()
+            .map(|camera| camera.drawn)
+            .sum::<usize>(),
+        3
+    );
+    assert_eq!(after.plans_selected - before.plans_selected, 0);
+    assert_eq!(after.plans_reused - before.plans_reused, 3);
 }

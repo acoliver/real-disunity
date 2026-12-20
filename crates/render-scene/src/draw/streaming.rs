@@ -499,6 +499,13 @@ impl SceneGpu {
                 },
             )
     }
+    /// The chunks cascade `index` casts from, or `None` when it casts the camera's.
+    #[cfg(test)]
+    pub(crate) fn shadow_caster_chunks(&self, index: usize) -> Option<Vec<TerrainChunk>> {
+        let streaming = self.terrain.as_ref()?.streaming.as_ref()?;
+        let casters = streaming.casters.read();
+        casters.drawn(index).map(<[TerrainChunk]>::to_vec)
+    }
     pub(crate) fn prepare_frame_geometry(
         &self,
         device: &wgpu::Device,

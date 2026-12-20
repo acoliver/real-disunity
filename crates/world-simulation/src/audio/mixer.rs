@@ -2,11 +2,13 @@
 mod pause_tests;
 
 use super::buses::Routing;
+use super::positional::{PositionalState, check_position};
 use super::{
     AudioCommand, AudioError, AudioReply, BusConfig, Clip, ClipHandle, DuckingRule, ExistingVoices,
-    MAX_CLIPS, MAX_DECODED_BYTES, MAX_VOICES, Owner, Pitch, PlaybackOptions, VoiceHandle,
-    small_float, validate_gain, validate_rate,
+    Listener, MAX_CLIPS, MAX_DECODED_BYTES, MAX_VOICES, Owner, Pitch, PlaybackOptions, Positional,
+    VoiceHandle, small_float, validate_gain, validate_rate,
 };
+use glam::Vec3;
 use std::{collections::VecDeque, sync::Arc};
 
 struct Voice {
@@ -18,6 +20,7 @@ struct Voice {
     bus: Option<usize>,
     pause_eligible: bool,
     suspended: bool,
+    positional: Option<PositionalState>,
 }
 
 /// Linear interpolation with a held final sample, integer rational phase and
@@ -36,6 +39,7 @@ pub struct AudioMixer {
     muted: bool,
     pause_mask: u32,
     routing: Routing,
+    listener: Option<Listener>,
 }
 impl AudioMixer {
     pub fn new(output_rate: u32) -> Result<Self, AudioError> {
@@ -52,6 +56,7 @@ impl AudioMixer {
             muted: false,
             pause_mask: 0,
             routing: Routing::default(),
+            listener: None,
         })
     }
     pub fn output_rate(&self) -> u32 {
@@ -133,8 +138,8 @@ impl AudioMixer {
             },
         )
     }
-    /// Resolves the bus, then validates gain, owner, pitch, start frame, capacity and pause
-    /// admission in that order. Refused starts allocate neither an identity nor a slot.
+    /// Resolves the bus, then validates gain, owner, pitch, start frame, listener and source
+    /// position, capacity and pause admission in that order. Refused starts allocate neither an identity nor a slot.
     pub fn play_with_options(
         &mut self,
         clip: &ClipHandle,
@@ -148,7 +153,8 @@ impl AudioMixer {
         self.admit_voice(clip, &options, bus)
     }
     /// Output frames a voice started now with these settings renders before it completes,
-    /// at the current output rate: `Clip::duration` times the rate, rounded up.
+    /// at the current output rate: `Clip::duration` times the rate, rounded up. Frames are
+    /// counted while the voice is not suspended; positional gains do not change the count.
     pub fn voice_frames(
         &self,
         clip: &ClipHandle,
@@ -169,6 +175,15 @@ impl AudioMixer {
     pub fn replace_ducking_rules(&mut self, rules: Vec<DuckingRule>) -> Result<(), AudioError> {
         self.routing.replace(rules, self.rate)
     }
+    fn positional_gains(&self, source: Option<Positional>) -> Result<Option<[f32; 2]>, AudioError> {
+        source
+            .map(|source| {
+                let listener = self.listener.ok_or(AudioError::NoListener)?;
+                listener.gains(&source)
+            })
+            .transpose()
+    }
+
     fn admit_voice(
         &mut self,
         clip: &ClipHandle,
@@ -180,6 +195,7 @@ impl AudioMixer {
             pause_eligible,
             pitch,
             start_frame,
+            positional,
             ..
         } = *options;
         validate_gain(gain)?;
@@ -187,6 +203,7 @@ impl AudioMixer {
             return Err(AudioError::UnknownClip);
         }
         let step = self.clips[clip.index].step(pitch, start_frame)?;
+        let gains = self.positional_gains(positional)?;
         if self.occupied_voices() == MAX_VOICES {
             return Err(AudioError::VoiceLimit);
         }
@@ -210,6 +227,9 @@ impl AudioMixer {
             bus,
             pause_eligible,
             suspended: false,
+            positional: positional
+                .zip(gains)
+                .map(|(source, gains)| PositionalState::new(source, gains)),
         });
         Ok(handle)
     }
@@ -264,8 +284,54 @@ impl AudioMixer {
                 self.set_mute(muted);
                 AudioReply::Applied
             }
+            AudioCommand::SetListener(listener) => {
+                self.set_listener(listener);
+                AudioReply::Applied
+            }
+            AudioCommand::SetVoicePosition { voice, position } => {
+                AudioReply::Positioned(self.set_voice_position(&voice, position)?)
+            }
         })
     }
+    /// Stores the listener and retargets every positional voice.
+    pub fn set_listener(&mut self, listener: Listener) {
+        self.listener = Some(listener);
+        for voice in &mut self.voices {
+            if let Some(state) = &mut voice.positional {
+                let gains = listener
+                    .gains(state.source())
+                    .expect("source position validated at admission");
+                state.retarget(gains);
+            }
+        }
+    }
+    pub fn listener(&self) -> Option<Listener> {
+        self.listener
+    }
+
+    pub fn set_voice_position(
+        &mut self,
+        handle: &VoiceHandle,
+        position: Vec3,
+    ) -> Result<bool, AudioError> {
+        check_position(position)?;
+        let Some(voice) = self.voices.iter_mut().find(|voice| &voice.handle == handle) else {
+            return Ok(false);
+        };
+        let Some(state) = &mut voice.positional else {
+            return Err(AudioError::NotPositional);
+        };
+        let listener = self
+            .listener
+            .expect("a positional voice was admitted with a listener");
+        state.set_position(position);
+        let gains = listener
+            .gains(state.source())
+            .expect("position checked in step 1");
+        state.retarget(gains);
+        Ok(true)
+    }
+
     pub fn take_finished(&mut self) -> Option<VoiceHandle> {
         self.finished.pop_front()
     }
@@ -307,6 +373,9 @@ impl AudioMixer {
                 continue;
             }
             *sample = voice_sample(voice, self.rate);
+            if let Some(positional) = &mut voice.positional {
+                *sample = positional.apply(*sample);
+            }
             if let Some(bus) = voice.bus {
                 self.routing.observe(bus, *sample);
             }

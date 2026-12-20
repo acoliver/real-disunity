@@ -8,8 +8,9 @@ pub use buses::{
     BusConfig, DuckingDetector, DuckingRule, EnvelopeMode, MAX_AUDIO_BUSES, MAX_BUS_NAME_BYTES,
     MAX_DUCKING_RULES, MAX_DUCKING_TIME,
 };
+use glam::Vec3;
 pub use mixer::AudioMixer;
-pub use positional::{Attenuation, Listener, MAX_POSITION, Panning, Positional};
+pub use positional::{Attenuation, Listener, MAX_POSITION, Panning, Positional, RAMP_FRAMES};
 use std::{num::NonZeroU32, sync::Arc};
 pub use wav::Clip;
 
@@ -81,6 +82,8 @@ pub struct PlaybackOptions {
     pub pitch: Pitch,
     /// First source frame to play; must lie before the clip's end.
     pub start_frame: u64,
+    /// Listener-relative gains for this voice; `None` plays it as an ordinary voice.
+    pub positional: Option<Positional>,
 }
 impl PlaybackOptions {
     /// Ordinary playback is unrouted, pause-eligible, unpitched and starts at the beginning.
@@ -91,6 +94,7 @@ impl PlaybackOptions {
             pause_eligible: true,
             pitch: Pitch::ONE,
             start_frame: 0,
+            positional: None,
         }
     }
 }
@@ -127,6 +131,11 @@ pub enum AudioCommand {
     Stop(VoiceHandle),
     MasterGain(f32),
     Mute(bool),
+    SetListener(Listener),
+    SetVoicePosition {
+        voice: VoiceHandle,
+        position: Vec3,
+    },
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AudioReply {
@@ -134,6 +143,7 @@ pub enum AudioReply {
     Stopped(bool),
     PauseMask(u32),
     Applied,
+    Positioned(bool),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -186,6 +196,10 @@ pub enum AudioError {
     InvalidAttenuation,
     #[error("audio source position must be finite and within MAX_POSITION")]
     InvalidPosition,
+    #[error("positional playback needs a listener")]
+    NoListener,
+    #[error("voice was not started as a positional voice")]
+    NotPositional,
 }
 
 fn validate_gain(gain: f32) -> Result<(), AudioError> {

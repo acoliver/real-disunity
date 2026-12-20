@@ -108,8 +108,14 @@ unit_size, max_distance, max_gain)` validates its parameters
 in that order. `Listener::gains` returns the per-channel gains for a
 `Positional` source: the same gain on both channels for `Panning::Centre`, or
 constant-power panning by the cosine to the listener's right for
-`Panning::ConstantPower`, centred within 1 cm. All of it is explicit `f32`
-arithmetic in a fixed order, so the bits are the same on every platform. For a
+`Panning::ConstantPower`, centred within 1 cm. A positional voice folds stereo to
+mono for constant-power panning; `Panning::Centre` preserves the stereo image.
+Listener and source changes ramp over `RAMP_FRAMES` (256) rendered, unsuspended
+frames. At 48 kHz that is about 5.3 ms; at 384 kHz it is about 0.67 ms. Listener
+and position changes take effect on the next frame rendered by the mixer. Through
+a device, the frame reaches the speaker after the ring backlog of up to 2,048
+frames, about 43 ms at 48 kHz. All of it is explicit `f32` arithmetic in a fixed
+order, so the bits are the same on every platform. For a
 given distance the gain matches a game's evaluation of the same expression bit
 for bit; a game that computes distance in another frame or summation order can
 differ in the last bit, and should log these functions instead.
@@ -138,9 +144,12 @@ to choose eligibility independently of any named bus. `bus` is `Option<String>` 
 name an existing bus when present. Ordinary `play` and `play_on_bus` use this
 same admission path with eligibility true. Admission resolves the bus, validates
 gain and owner, refuses a pitch whose step would be zero (`InvalidPitch`) and a
-start at or past the clip's end (`StartBeyondEnd`), checks capacity, then returns
-`AudioError::Paused` for an eligible start under a nonzero mask. Refusal allocates no identity or slot and queues
-nothing for later playback. Ineligible voices admit and advance normally,
+start at or past the clip's end (`StartBeyondEnd`), then validates listener and source
+position for positional playback, checks capacity, and returns `AudioError::Paused`
+for an eligible start under a nonzero mask. Through `AudioService`, capacity, counting
+completions the host has not yet delivered, is checked before the mixer validates
+anything, so there `VoiceLimit` precedes every other refusal. Refusal allocates no
+identity or slot and queues nothing for later playback. Ineligible voices admit and advance normally,
 subject to the same validation and capacity limits.
 
 Typed commands expose `PlayWithOptions`, `Pause`, `Resume` and `PauseMask`;

@@ -104,7 +104,7 @@ fn a_pitched_listener_pans_like_a_level_one() {
 
 #[test]
 fn attenuation_refuses_each_invalid_parameter() {
-    for gain in [-0.1, 16.5, f32::NAN] {
+    for gain in [-0.1, -0.0, 16.5, f32::NAN] {
         assert_eq!(
             Attenuation::inverse_distance(gain, 2.0, 24.0, 1.0),
             Err(AudioError::InvalidAttenuation),

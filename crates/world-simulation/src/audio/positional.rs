@@ -15,6 +15,10 @@ pub const MAX_POSITION: f32 = 16_777_216.0;
 /// Below this distance in metres a constant-power source pans to the centre.
 const CENTRE_DISTANCE: f32 = 0.01;
 
+/// Output frames over which a voice moves from its current gains to new target gains. The
+/// time this takes depends on the output rate: 5.3 ms at 48 kHz, 0.67 ms at 384 kHz.
+pub const RAMP_FRAMES: u16 = 256;
+
 /// A validated listener pose. Only the position and the derived unit right vector are kept.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Listener {
@@ -41,7 +45,7 @@ enum Model {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Panning {
     /// `[sqrt((1 - x) / 2), sqrt((1 + x) / 2)]` with `x` the cosine between the source
-    /// direction and the listener's right.
+    /// direction and the listener's right. A source within 1 cm of the listener pans to the centre.
     ConstantPower,
     /// The same gain on both channels.
     Centre,
@@ -116,9 +120,7 @@ impl Listener {
     }
 
     fn offset(&self, position: Vec3) -> Result<[f32; 3], AudioError> {
-        if !position.is_finite() || !within_bound(position) {
-            return Err(AudioError::InvalidPosition);
-        }
+        check_position(position)?;
         let [lx, ly, lz] = self.position;
         Ok([position.x - lx, position.y - ly, position.z - lz])
     }
@@ -137,7 +139,7 @@ impl Attenuation {
         max_distance: f32,
         max_gain: f32,
     ) -> Result<Self, AudioError> {
-        let gain_ok = |gain: f32| gain.is_finite() && (0.0..=16.0).contains(&gain);
+        let gain_ok = |gain: f32| gain.is_finite() && gain.is_sign_positive() && gain <= 16.0;
         let size_ok = |size: f32| size.is_finite() && size > 0.0;
         if !gain_ok(unit_gain)
             || !gain_ok(max_gain)
@@ -184,4 +186,80 @@ impl Attenuation {
 
 fn within_bound(position: Vec3) -> bool {
     position.abs().max_element() <= MAX_POSITION
+}
+
+/// Refuses (`InvalidPosition`) a nonfinite component or one beyond `MAX_POSITION`.
+pub(super) fn check_position(position: Vec3) -> Result<(), AudioError> {
+    if !position.is_finite() || !within_bound(position) {
+        return Err(AudioError::InvalidPosition);
+    }
+    Ok(())
+}
+
+/// A positional voice's source and its gain ramp. Lives inline in `Voice`, so render
+/// allocates nothing.
+pub(super) struct PositionalState {
+    source: Positional,
+    from: [f32; 2],
+    target: [f32; 2],
+    /// Frames rendered since the last retarget, `0..=RAMP_FRAMES`; `RAMP_FRAMES` means settled.
+    k: u16,
+}
+
+impl PositionalState {
+    /// Starts settled at `gains`: from = target = gains, k = `RAMP_FRAMES`.
+    pub(super) fn new(source: Positional, gains: [f32; 2]) -> Self {
+        Self {
+            source,
+            from: gains,
+            target: gains,
+            k: RAMP_FRAMES,
+        }
+    }
+
+    pub(super) fn source(&self) -> &Positional {
+        &self.source
+    }
+
+    /// Replaces the source position. The caller has validated it.
+    pub(super) fn set_position(&mut self, position: Vec3) {
+        self.source.position = position;
+    }
+
+    pub(super) fn retarget(&mut self, gains: [f32; 2]) {
+        if gains[0].to_bits() == self.target[0].to_bits()
+            && gains[1].to_bits() == self.target[1].to_bits()
+        {
+            return;
+        }
+        self.from = self.current();
+        self.target = gains;
+        self.k = 0;
+    }
+
+    pub(super) fn apply(&mut self, sample: [f32; 2]) -> [f32; 2] {
+        if self.k < RAMP_FRAMES {
+            self.k += 1;
+        }
+        let gains = self.current();
+        match self.source.panning {
+            Panning::ConstantPower => {
+                let mono = (sample[0] + sample[1]) * 0.5;
+                [mono * gains[0], mono * gains[1]]
+            }
+            Panning::Centre => [sample[0] * gains[0], sample[1] * gains[1]],
+        }
+    }
+
+    fn current(&self) -> [f32; 2] {
+        if self.k == RAMP_FRAMES {
+            return self.target;
+        }
+        let t = f32::from(self.k) / f32::from(RAMP_FRAMES);
+        std::array::from_fn(|channel| {
+            let d = self.target[channel] - self.from[channel];
+            let p = d * t;
+            self.from[channel] + p
+        })
+    }
 }

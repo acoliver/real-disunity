@@ -604,7 +604,8 @@ fn changed_revision_with_equal_values_is_exact_for_renderer_and_material() {
 
 #[test]
 fn values_changed_only_in_what_constants_read_give_repack_values_for_renderer() {
-    let (frame, record) = revision_frame(7);
+    let (mut frame, record) = revision_frame(7);
+    set_float(Arc::make_mut(&mut frame.renderers.get_mut(&RendererId(9)).unwrap().block), "_Tint", 0.25);
     let frame = leak_frame(frame);
     let env = env_leaked(frame);
     let stamp = ListStamp::capture(
@@ -655,7 +656,8 @@ fn a_mesh_change_gives_draws_for_renderer() {
 
 #[test]
 fn values_changed_only_in_what_constants_read_give_repack_values_for_material() {
-    let (frame, record) = revision_frame(7);
+    let (mut frame, record) = revision_frame(7);
+    set_float(&mut frame.materials.get_mut(&MaterialId(9)).unwrap().properties, "_Tint", 0.25);
     let frame = leak_frame(frame);
     let env = env_leaked(frame);
     let stamp = ListStamp::capture(

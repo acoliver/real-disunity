@@ -94,7 +94,11 @@ impl<P: Send + 'static, R: Send + 'static> RenderThread<P, R> {
             .spawn({
                 let closing = Arc::clone(&closing);
                 let progress = Arc::clone(&progress);
-                move || run(build, work, inbox, outbox, ready, &closing, &spans, &progress)
+                move || {
+                    run(
+                        build, work, inbox, outbox, ready, &closing, &spans, &progress,
+                    )
+                }
             })
             .map_err(|error| {
                 ViewerError::Driver(format!("render thread did not start: {error}"))
@@ -157,9 +161,9 @@ impl<P: Send + 'static, R: Send + 'static> RenderThread<P, R> {
         let progress = Arc::clone(&self.progress);
         crate::RenderDrain::new(move || {
             let (lock, changed) = &*progress;
-            let mut state = lock.lock().map_err(|_| {
-                ViewerError::Driver("render thread drain lock is poisoned".into())
-            })?;
+            let mut state = lock
+                .lock()
+                .map_err(|_| ViewerError::Driver("render thread drain lock is poisoned".into()))?;
             let wanted = state.sent;
             while state.done < wanted {
                 if state.ended {
@@ -179,7 +183,6 @@ impl<P: Send + 'static, R: Send + 'static> RenderThread<P, R> {
             state.sent += 1;
         }
     }
-
 
     /// The results of frames the thread has finished, merged spans included, in frame order.
     ///

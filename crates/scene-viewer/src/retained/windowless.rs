@@ -312,7 +312,9 @@ impl WindowlessRetained<'_> {
             drain
         });
         // The session is over: no flush may wait on a thread that has ended.
-        self.session.driver.render_thread_drain(crate::RenderDrain::none());
+        self.session
+            .driver
+            .render_thread_drain(crate::RenderDrain::none());
         result
     }
 

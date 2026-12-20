@@ -11,9 +11,11 @@ publish.workspace = true
 glam.workspace = true
 thiserror.workspace = true
 wgpu.workspace = true
+worldrunner-render-gpu = { path = "../render-gpu" }
 
 [dev-dependencies]
 pollster.workspace = true
+worldrunner-render-gpu = { path = "../render-gpu", features = ["test-support"] }
 
 [lints]
 workspace = true

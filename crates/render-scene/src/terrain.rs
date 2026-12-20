@@ -318,6 +318,8 @@ mod cost_tests;
 #[cfg(test)]
 mod family_tests;
 #[cfg(test)]
+mod page_admission_tests;
+#[cfg(test)]
 mod path_tests;
 #[cfg(test)]
 mod program_tests;

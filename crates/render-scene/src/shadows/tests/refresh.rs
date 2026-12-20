@@ -196,7 +196,12 @@ pub(super) fn depth_layers(context: &GpuContext, renderer: &ShadowedScene) -> Ve
             renderer
                 .map
                 .depth
-                .copy_layer_to_readback(context.device(), &mut encoder, layer)
+                .copy_layer_to_readback(
+                    context.device(),
+                    context.submission().census(),
+                    &mut encoder,
+                    layer,
+                )
                 .unwrap()
         })
         .collect();

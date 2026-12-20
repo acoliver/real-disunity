@@ -484,3 +484,59 @@ fn a_kept_backing_counts_once_and_a_replaced_backing_counts_beside_it_until_it_r
     config.collect();
     assert_eq!(config.resident_bytes(&limits).unwrap(), 256 + 16);
 }
+
+/// A new generation is built while the old one still holds its storage, so the device must hold
+/// both; a replacement it cannot hold is refused by name before its allocator runs.
+#[test]
+fn a_replacement_the_device_cannot_hold_is_refused_before_it_is_allocated() {
+    use crate::census::ResourceClass;
+    let (device, authority) = fresh_context();
+    let census = authority.census().clone();
+    let mut config = Configuration::new(
+        &authority,
+        1_u32,
+        bytes(16),
+        &device.limits(),
+        AllocationBudget(1 << 20),
+    )
+    .unwrap()
+    .counted(ResourceClass::RenderTarget, &device.limits());
+    census.set_capacity(16 + 32);
+    let mut allocated = false;
+    let refused = config.replace(&device.limits(), bytes(48), || {
+        allocated = true;
+        Ok::<_, ()>(2)
+    });
+    assert!(!allocated);
+    assert!(
+        matches!(&refused, Err(ConfigurationError::Memory(refusal))
+            if refusal.owner == "renderer generation" && refusal.bytes == 48 && refusal.free == 32),
+        "{refused:?}"
+    );
+    assert_eq!(*config.current(), 1);
+    config
+        .replace(&device.limits(), bytes(32), || Ok::<_, ()>(2))
+        .unwrap();
+    // The reservation is gone once the generation is counted, and the old generation, which
+    // no frame used, retired at once.
+    assert_eq!(census.snapshot().get(ResourceClass::RenderTarget), 32);
+    assert_eq!(census.free(), Some(16));
+}
+
+/// Upload staging is transient and every upload needs it, so a full card counts it without
+/// refusing it: the capacity's headroom is what it draws on.
+#[test]
+fn upload_staging_is_counted_but_never_refused() {
+    use crate::census::ResourceClass;
+    let (device, authority) = fresh_context();
+    let census = authority.census().clone();
+    census.set_capacity(1);
+    let frame = authority
+        .prepare(&device, |_, transaction| {
+            transaction.stage_upload(&device, &[7; 256]);
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+    assert!(census.snapshot().get(ResourceClass::Staging) >= 256);
+    frame.cancel();
+}

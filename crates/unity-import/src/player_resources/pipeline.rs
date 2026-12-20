@@ -55,6 +55,11 @@ const TRANSIENT_BYTE_BUDGET: u64 = 4 * 1024 * 1024;
 const DECODERS: usize = 8;
 /// Encoder threads writing sidecars off the admitter.
 const ENCODERS: usize = 4;
+/// The payload-byte budget for encode jobs handed off but not yet
+/// written. When the backlog is over it, the next `encode_bytes`
+/// submission waits for one encoder to finish before handing off, so a
+/// second large payload does not queue behind the first.
+const ENCODE_BACKLOG_BUDGET: u64 = 4 * 1024 * 1024;
 
 enum DecodeMsg {
     Work(usize, ObjectKey),
@@ -426,12 +431,30 @@ impl DecodeStats {
     }
 }
 
+/// Release a scratch buffer's surplus capacity after a decode that grew
+/// it past [`SCRATCH_KEEP_CAPACITY`]: clear the length first, then shrink
+/// to the cap, so a large source does not leave the buffer holding a
+/// 33.5 MiB free block for the rest of the run.
+fn shrink_scratch(scratch: &mut Vec<u8>) {
+    if scratch.capacity() > SCRATCH_KEEP_CAPACITY {
+        scratch.clear();
+        scratch.shrink_to(SCRATCH_KEEP_CAPACITY);
+    }
+}
+/// The capacity a worker's scratch buffer keeps after a decode. A
+/// decode that grows the buffer past this releases the surplus, so the
+/// 33.5 MiB texture array does not leave every worker holding a
+/// 33.5 MiB free block for the rest of the run. A buffer at or below
+/// this cap keeps its capacity, so ordinary decodes never reallocate.
+const SCRATCH_KEEP_CAPACITY: usize = 2 * 1024 * 1024;
+
 /// Runs one decode message and reports it. Returns `false` on Done. The
 /// worker's scratch buffer is reused across decodes on this thread: a
 /// decode reads its source object bytes into it once, and the buffer's
-/// capacity survives the decode, so a large source does not reallocate on
-/// every decode. The buffer is dropped before the result is sent, so it
-/// never travels with the result.
+/// capacity survives the decode up to [`SCRATCH_KEEP_CAPACITY`], so a
+/// large source does not reallocate on every decode. The buffer is
+/// dropped before the result is sent, so it never travels with the
+/// result.
 fn decode_one(
     files: &mut WorkerFiles,
     layouts: &ScriptLayouts,
@@ -443,6 +466,7 @@ fn decode_one(
         DecodeMsg::Work(seq, key) => {
             scratch.clear();
             let result = decode_script_asset_owned(files, &key.0, key.1, layouts, scratch);
+            shrink_scratch(scratch);
             let _ = tx.send(Decoded {
                 seq,
                 result,
@@ -454,6 +478,7 @@ fn decode_one(
         DecodeMsg::Mesh(seq, key) => {
             scratch.clear();
             let mesh = decode_mesh_owned(files, &key, scratch);
+            shrink_scratch(scratch);
             let _ = tx.send(Decoded {
                 seq,
                 result: not_script(&key),
@@ -465,6 +490,7 @@ fn decode_one(
         DecodeMsg::Texture(seq, key, class) => {
             scratch.clear();
             let texture = crate::player_textures::decode_texture_owned(files, &key, class, scratch);
+            shrink_scratch(scratch);
             let _ = tx.send(Decoded {
                 seq,
                 result: not_script(&key),
@@ -834,19 +860,35 @@ impl Pipeline {
         self.pending_encodes += 1;
     }
 
-    /// Hand raw resource bytes to an encoder thread: the write is a plain
-    /// file write, with no encoding step.
-    pub(super) fn encode_bytes(&mut self, seq: usize, path: PathBuf, bytes: Vec<u8>) {
-        let io = self.io.clone();
-        self.note_encode(bytes.len() as u64);
-        let _ = self.encode_tx.send(EncodeMsg::Write {
-            seq,
-            path,
-            io,
-            job: EncodeJob::Bytes(bytes),
-        });
-        self.pending_encodes += 1;
+/// Hand raw resource bytes to an encoder thread: the write is a plain
+/// file write, with no encoding step. Submission waits when the backlog
+/// of handed-off but unwritten payload bytes is over
+/// [`ENCODE_BACKLOG_BUDGET`], so the admitter does not queue a second
+/// 33.5 MiB payload behind one already waiting on an encoder.
+pub(super) fn encode_bytes(&mut self, seq: usize, path: PathBuf, bytes: Vec<u8>) {
+    if self.encode_backlog > ENCODE_BACKLOG_BUDGET {
+        self.wait_for_encode_done();
     }
+    let io = self.io.clone();
+    self.note_encode(bytes.len() as u64);
+    let _ = self.encode_tx.send(EncodeMsg::Write {
+        seq,
+        path,
+        io,
+        job: EncodeJob::Bytes(bytes),
+    });
+    self.pending_encodes += 1;
+}
+
+/// Wait for one encoder's completion, releasing its payload from the
+/// backlog. Only called while the backlog is over budget, so a
+/// submission waits instead of queueing behind a full backlog.
+fn wait_for_encode_done(&mut self) {
+    if let Ok(done) = self.encode_done.recv() {
+        self.pending_encodes = self.pending_encodes.saturating_sub(1);
+        self.note_encode_done(done.bytes);
+    }
+}
 
     /// Wait for every handed-off sidecar and return the error of the lowest
     /// queue position, matching the serial walk's first failure. Encoders
@@ -1103,6 +1145,85 @@ mod tests {
         assert_eq!(stats.peak_in_flight, 1);
         pipe.release_in_flight(&test_decoded(0, 0));
         assert_eq!(pipe.in_flight_count, 0);
+    }
+
+    /// A scratch buffer that grew past the keep capacity after a large
+    /// decode releases its surplus, so the worker does not keep a
+    /// 33.5 MiB free block for the rest of the run. A buffer at or
+    /// below the cap keeps its capacity.
+    #[test]
+    fn scratch_shrinks_past_the_keep_capacity() {
+        let mut scratch = vec![0u8; 33_554_704];
+        shrink_scratch(&mut scratch);
+        assert_eq!(scratch.len(), 0);
+        assert!(scratch.capacity() <= SCRATCH_KEEP_CAPACITY);
+        let mut small = vec![0u8; 1024];
+        shrink_scratch(&mut small);
+        assert_eq!(small.len(), 1024);
+        assert_eq!(small.capacity(), 1024);
+    }
+
+    /// A submission over the encode backlog budget waits for an encoder
+    /// completion before handing off: with a 33.5 MiB backlog already
+    /// counted, `encode_bytes` blocks until a done arrives, then the
+    /// backlog falls by the released amount and the new payload is
+    /// counted. Without the wait, the submission would return at once
+    /// with the backlog still at the old total.
+    #[test]
+    fn encode_bytes_waits_when_backlog_is_over_budget() {
+        // Capacities roomy enough for shutdown's Done messages (8 decode
+        // plus 4 encode), which Drop sends before joining.
+        let (encode_tx, _encode_rx) = mpsc::sync_channel::<EncodeMsg>(8);
+        let (done_tx, done_rx) = mpsc::channel::<EncodeDone>();
+        let mut pipe = Pipeline {
+            decode_tx: mpsc::sync_channel::<DecodeMsg>(16).0,
+            encode_tx,
+            decode_rx: mpsc::channel::<Decoded>().1,
+            encode_done: done_rx,
+            workers: Vec::new(),
+            encoders: Vec::new(),
+            io: None,
+            next_submit: 0,
+            prefetched: Vec::new(),
+            pending: VecDeque::new(),
+            pending_encodes: 1,
+            encode_backlog: 33_554_704,
+            in_flight: Vec::new(),
+            in_flight_total: 0,
+            in_flight_count: 0,
+            transient: Vec::new(),
+            transient_total: 0,
+            stats: DecodeStats::default(),
+        };
+        let (started_tx, started_rx) = mpsc::sync_channel::<()>(1);
+        let submit = std::thread::spawn(move || {
+            let _ = started_tx.send(());
+            pipe.encode_bytes(1, PathBuf::new(), vec![7u8; 16]);
+            pipe
+        });
+        let _ = started_rx.recv().expect("submitter started");
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(
+            !submit.is_finished(),
+            "submission must wait while the backlog is over budget"
+        );
+        let _ = done_tx.send(EncodeDone {
+            seq: 0,
+            result: Ok(()),
+            bytes: 33_554_704,
+        });
+        let mut pipe = submit.join().expect("submitter join");
+        assert_eq!(pipe.pending_encodes, 1);
+        assert_eq!(pipe.encode_backlog, 16);
+        // Release the handed-off job before dropping: Drop drains
+        // `pending_encodes` from `encode_done` and would block.
+        let _ = done_tx.send(EncodeDone {
+            seq: 1,
+            result: Ok(()),
+            bytes: 16,
+        });
+        drop(done_tx);
+        drop(pipe);
     }
 
     /// A handed-off `Bytes` job holds its payload in the encode backlog

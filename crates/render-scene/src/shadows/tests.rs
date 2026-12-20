@@ -11,6 +11,7 @@ mod declared_terrain_routes;
 mod declared_water;
 mod deferred_gbuffer;
 mod deferred_lighting;
+mod deferred_plain;
 mod depth_reuse;
 mod draw_contract;
 mod fade;

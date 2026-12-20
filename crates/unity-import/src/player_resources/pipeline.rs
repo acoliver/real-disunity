@@ -117,7 +117,7 @@ struct EncodeDone {
 
 pub(super) enum EncodeJob {
     Fields {
-        fields: worldrunner_unity_serialized::script_data::ScriptFields<String>,
+        fields: worldrunner_unity_serialized::script_data::ScriptFields<std::sync::Arc<str>>,
         resolutions: Branches,
     },
     Bytes(Vec<u8>),
@@ -165,7 +165,7 @@ impl Decoded {
 /// size; only the strings grow with the data.
 fn script_decoded_bytes(data: &OwnedScriptData) -> u64 {
     use worldrunner_unity_serialized::script_data::Value;
-    fn value_bytes(value: &Value<String>) -> u64 {
+    fn value_bytes(value: &Value<std::sync::Arc<str>>) -> u64 {
         match value {
             Value::String(text) => text.len() as u64,
             Value::Array(items) => items.iter().map(value_bytes).sum(),
@@ -1035,7 +1035,7 @@ mod tests {
                 name: String::new(),
                 enabled: true,
                 fields: vec![(
-                    "field".to_owned(),
+                    std::sync::Arc::<str>::from("field"),
                     worldrunner_unity_serialized::script_data::Value::String(
                         "x".repeat(string_len),
                     ),

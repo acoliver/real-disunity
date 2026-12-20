@@ -1,5 +1,5 @@
 //! Layout-order discovery, separate from the resource sink's key ordering.
-use std::fmt::Display;
+use std::{fmt::Display, sync::Arc};
 
 #[cfg(test)]
 use std::collections::BTreeMap;
@@ -53,7 +53,7 @@ impl Branches {
 pub(crate) struct OwnedEntry {
     pub(crate) class: String,
     pub(crate) assembly: String,
-    pub(crate) data: ScriptFields<String>,
+    pub(crate) data: ScriptFields<Arc<str>>,
 }
 
 #[cfg(test)]
@@ -94,15 +94,15 @@ fn registry_entry(entry: &BorrowedValue<&str>) -> Option<(i64, OwnedEntry)> {
 }
 
 #[cfg(test)]
-fn own_fields(fields: &ScriptFields<&str>) -> ScriptFields<String> {
+fn own_fields(fields: &ScriptFields<&str>) -> ScriptFields<Arc<str>> {
     fields
         .iter()
-        .map(|(name, value)| (name.to_string(), own_value(value)))
+        .map(|(name, value)| (Arc::<str>::from(*name), own_value(value)))
         .collect()
 }
 
 #[cfg(test)]
-fn own_value(value: &BorrowedValue<&str>) -> OwnedValue<String> {
+fn own_value(value: &BorrowedValue<&str>) -> OwnedValue<Arc<str>> {
     match value {
         BorrowedValue::Bool(flag) => OwnedValue::Bool(*flag),
         BorrowedValue::Int(n) => OwnedValue::Int(*n),
@@ -234,7 +234,7 @@ impl<'d, 'data, 'layout, F: FnMut(PPtr) -> Result<usize, String>> Discovery<'d, 
     }
 }
 
-/// Owned-name discovery, mirroring [`Discovery`] over `ScriptFields<String>`:
+/// Owned-name discovery, mirroring [`Discovery`] over `ScriptFields<Arc<str>>`:
 /// same layout-order walk, same differences, resolutions that own their
 /// registry entries so they can cross threads.
 pub(crate) struct OwnedDiscovery<'d, F> {
@@ -243,7 +243,7 @@ pub(crate) struct OwnedDiscovery<'d, F> {
     // Reference-registry entries, kept in array order. `managed` removes and
     // reinserts the one it walks so a re-entrant reference sees it as in use;
     // the scan is short because only a handful of managed values exist.
-    registry: Vec<(i64, &'d OwnedValue<String>)>,
+    registry: Vec<(i64, &'d OwnedValue<Arc<str>>)>,
     active: Vec<i64>,
 }
 
@@ -260,10 +260,10 @@ impl<'d, F: FnMut(PPtr) -> Result<usize, String>> OwnedDiscovery<'d, F> {
     pub(crate) fn fields(
         &mut self,
         place: &dyn Display,
-        fields: &'d ScriptFields<String>,
+        fields: &'d ScriptFields<Arc<str>>,
     ) -> Branches {
         if let Some((_, OwnedValue::Array(entries))) =
-            fields.iter().find(|(name, _)| name == REFERENCES)
+            fields.iter().find(|(name, _)| name.as_ref() == REFERENCES)
         {
             // One slot per id with the last entry winning, as the borrowed
             // discovery's map keeps it.
@@ -283,7 +283,7 @@ impl<'d, F: FnMut(PPtr) -> Result<usize, String>> OwnedDiscovery<'d, F> {
                 .iter()
                 .enumerate()
                 .filter_map(|(i, (name, value))| {
-                    if name == REFERENCES {
+                    if name.as_ref() == REFERENCES {
                         return None;
                     }
                     self.value(&format_args!("{place}.{name}"), value)
@@ -293,7 +293,11 @@ impl<'d, F: FnMut(PPtr) -> Result<usize, String>> OwnedDiscovery<'d, F> {
         )
     }
 
-    fn value(&mut self, place: &dyn Display, value: &'d OwnedValue<String>) -> Option<Resolution> {
+    fn value(
+        &mut self,
+        place: &dyn Display,
+        value: &'d OwnedValue<Arc<str>>,
+    ) -> Option<Resolution> {
         match value {
             OwnedValue::Struct(fields) => self.fields(place, fields).children(),
             OwnedValue::Array(items) => Branches(
@@ -340,14 +344,13 @@ impl<'d, F: FnMut(PPtr) -> Result<usize, String>> OwnedDiscovery<'d, F> {
         self.active.push(id);
         let children = match value {
             OwnedValue::Struct(parts) => {
-                let data =
-                    parts
-                        .iter()
-                        .find(|(name, _)| name == "data")
-                        .and_then(|(_, v)| match v {
-                            OwnedValue::Struct(fields) => Some(fields),
-                            _ => None,
-                        });
+                let data = parts
+                    .iter()
+                    .find(|(name, _)| name.as_ref() == "data")
+                    .and_then(|(_, v)| match v {
+                        OwnedValue::Struct(fields) => Some(fields),
+                        _ => None,
+                    });
                 match data {
                     Some(fields) => self.fields(place, fields),
                     None => Branches::default(),
@@ -361,11 +364,16 @@ impl<'d, F: FnMut(PPtr) -> Result<usize, String>> OwnedDiscovery<'d, F> {
     }
 }
 
-fn owned_registry_entry(entry: &OwnedValue<String>) -> Option<(i64, OwnedEntry)> {
+fn owned_registry_entry(entry: &OwnedValue<Arc<str>>) -> Option<(i64, OwnedEntry)> {
     let OwnedValue::Struct(parts) = entry else {
         return None;
     };
-    let get = |name: &str| parts.iter().find(|(n, _)| n == name).map(|(_, v)| v);
+    let get = |name: &str| {
+        parts
+            .iter()
+            .find(|(n, _)| n.as_ref() == name)
+            .map(|(_, v)| v)
+    };
     let (
         Some(OwnedValue::Int(id)),
         Some(OwnedValue::String(class)),

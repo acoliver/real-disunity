@@ -190,14 +190,14 @@ pub fn read_builtin(r: &mut ObjectReader<'_>, builtin: Builtin) -> Result<Value,
     read_builtin_with_names(r, builtin)
 }
 
-pub(crate) fn read_builtin_with_names<'l, Name: From<&'l str>>(
+pub(crate) fn read_builtin_with_names<'l, Name: crate::script_data::NameFrom<'l>>(
     r: &mut ObjectReader<'_>,
     builtin: Builtin,
 ) -> Result<Value<Name>, SerializedError> {
     read_native(r, builtin.layout())
 }
 
-fn read_native<'l, Name: From<&'l str>>(
+fn read_native<'l, Name: crate::script_data::NameFrom<'l>>(
     r: &mut ObjectReader<'_>,
     layout: &[Native],
 ) -> Result<Value<Name>, SerializedError> {
@@ -223,7 +223,7 @@ fn read_native<'l, Name: From<&'l str>>(
                 continue;
             }
         };
-        fields.push((Name::from(name), value));
+        fields.push((Name::static_name(name), value));
     }
     Ok(Value::Struct(fields))
 }

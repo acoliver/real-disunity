@@ -1,6 +1,6 @@
 //! Script components of a player's serialized files, decoded with script layouts.
 
-use std::{collections::BTreeMap, path::Path};
+use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 use worldrunner_unity_serialized::{
     ClassId,
@@ -87,13 +87,15 @@ pub struct ScriptData<'layout> {
     pub fields: ScriptFields<&'layout str>,
 }
 
-/// The owned form of [`ScriptData`]: field names owned, so it can cross threads.
+/// The owned form of [`ScriptData`]: field names shared, so it can cross threads.
+/// Each layout field's name is allocated once per decode and cloned by
+/// reference count into every instance of the type.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct OwnedScriptData {
     pub class: Option<ScriptClass>,
     pub name: String,
     pub enabled: bool,
-    pub fields: ScriptFields<String>,
+    pub fields: ScriptFields<Arc<str>>,
 }
 
 /// A `MonoBehaviour`'s script fields, or why they do not decode.
@@ -160,7 +162,8 @@ pub(crate) fn script_fields<'layout>(
 }
 
 /// Decodes a script asset's fields on a worker thread, owning every name so the result
-/// can be handed to the admitter. Uses the owned `read_script` rather than borrowing
+/// can be handed to the admitter. Uses the owned `read_script`, which shares one
+/// `Arc<str>` per layout field between all instances, rather than borrowing
 /// from the worker's layouts copy.
 ///
 /// # Errors

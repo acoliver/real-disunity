@@ -1,5 +1,8 @@
 //! Resource sidecar encoding. The decoded tree owns the strings and layout order.
-use std::io::{self, Write};
+use std::{
+    io::{self, Write},
+    sync::Arc,
+};
 
 #[cfg(test)]
 use std::fmt::Display;
@@ -7,15 +10,15 @@ use std::fmt::Display;
 use worldrunner_unity_serialized::script_data::Value;
 
 #[cfg(test)]
-fn own_tree(fields: &ScriptFields<&str>) -> ScriptFields<String> {
+fn own_tree(fields: &ScriptFields<&str>) -> ScriptFields<Arc<str>> {
     fields
         .iter()
-        .map(|(name, value)| (name.to_string(), own_value(value)))
+        .map(|(name, value)| (Arc::<str>::from(*name), own_value(value)))
         .collect()
 }
 
 #[cfg(test)]
-fn own_value(value: &Value<&str>) -> Value<String> {
+fn own_value(value: &Value<&str>) -> Value<Arc<str>> {
     match value {
         Value::Bool(flag) => Value::Bool(*flag),
         Value::Int(n) => Value::Int(*n),
@@ -74,7 +77,7 @@ pub(crate) fn write_fields_owned(
 /// so the tree stays alive until the bytes are written.
 pub(crate) fn encode_fields(
     out: &mut impl Write,
-    fields: &ScriptFields<String>,
+    fields: &ScriptFields<Arc<str>>,
     references: &Branches,
 ) -> io::Result<()> {
     Encoder {
@@ -93,16 +96,14 @@ struct Encoder<'w, 'f, W> {
 impl<'f, W: Write> Encoder<'_, 'f, W> {
     fn fields(
         &mut self,
-        fields: &'f ScriptFields<String>,
+        fields: &'f ScriptFields<Arc<str>>,
         references: &'f Branches,
     ) -> io::Result<()> {
         let start = self.order.len();
-        self.order.extend(
-            fields
-                .iter()
-                .enumerate()
-                .filter_map(|(i, (name, _))| (name != REFERENCES).then_some((name.as_str(), i))),
-        );
+        self.order
+            .extend(fields.iter().enumerate().filter_map(|(i, (name, _))| {
+                (name.as_ref() != REFERENCES).then_some((name.as_ref(), i))
+            }));
         self.order[start..].sort_unstable();
         self.out.write_all(b"{")?;
         let end = self.order.len();
@@ -126,7 +127,7 @@ impl<'f, W: Write> Encoder<'_, 'f, W> {
 
     fn value(
         &mut self,
-        value: &'f Value<String>,
+        value: &'f Value<Arc<str>>,
         resolved: Option<&'f Resolution>,
     ) -> io::Result<()> {
         match value {
@@ -141,7 +142,7 @@ impl<'f, W: Write> Encoder<'_, 'f, W> {
         }
     }
 
-    fn array(&mut self, items: &'f [Value<String>], references: &'f Branches) -> io::Result<()> {
+    fn array(&mut self, items: &'f [Value<Arc<str>>], references: &'f Branches) -> io::Result<()> {
         let mut refs = references.iter().peekable();
         self.out.write_all(b"[")?;
         for (i, item) in items.iter().enumerate() {

@@ -10,6 +10,7 @@ use worldrunner_render_post::{
 };
 use worldrunner_render_program::binding::ResourceLayout;
 use worldrunner_render_program::module::StageSource;
+use worldrunner_render_program::runtime::ImportTable;
 
 /// The depth the G-buffer pass tests and writes, its own until the lighting writes the scene's.
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -20,6 +21,8 @@ const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 pub struct DeferredRoute {
     targets: Vec<(&'static str, wgpu::TextureFormat)>,
     lighting: Option<LightingStage>,
+    lighting_vertex: Option<LightingStage>,
+    lighting_imports: ImportTable,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,6 +43,8 @@ impl DeferredRoute {
         Self {
             targets,
             lighting: None,
+            lighting_vertex: None,
+            lighting_imports: ImportTable::new(),
         }
     }
 
@@ -56,6 +61,35 @@ impl DeferredRoute {
             entry,
             resources,
         });
+        self
+    }
+
+    /// Replaces the engine's full-screen vertex stage of the lighting pass with the game's. The
+    /// engine still draws three vertices with no vertex buffer; the stage places the triangle
+    /// `(-1, -1)`, `(3, -1)`, `(-1, 3)` by vertex index at depth 1, and reads its resources
+    /// from set 1 like the fragment stage.
+    #[must_use]
+    pub fn with_lighting_vertex(
+        mut self,
+        source: StageSource,
+        entry: &'static str,
+        resources: ResourceLayout,
+    ) -> Self {
+        self.lighting_vertex = Some(LightingStage {
+            source,
+            entry,
+            resources,
+        });
+        self
+    }
+
+    /// Lends the lighting pass the game's own resources, imported by the semantics in
+    /// `imports` beside the engine's `deferred.*` and `scene.*` inputs, which take precedence.
+    /// The game keeps the resources alive and rewrites buffer contents each frame; a resource
+    /// whose identity changes needs the route set again.
+    #[must_use]
+    pub fn with_lighting_imports(mut self, imports: ImportTable) -> Self {
+        self.lighting_imports = imports;
         self
     }
 

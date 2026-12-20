@@ -211,17 +211,7 @@ fn prepare_program(
             authority: scene.objects.authority(),
         },
         |runtime| {
-            let vertex = StageProgram::new(
-                StageModule {
-                    source: StageSource::Wgsl(std::sync::Arc::from(FULLSCREEN_VERTEX)),
-                    entry_point: "vs".into(),
-                    kind: StageKind::Vertex,
-                },
-                StageDeclarations {
-                    resources: ResourceLayout::new(vec![]),
-                    constants: Vec::new(),
-                },
-            )?;
+            let vertex = vertex_stage(deferred.route.lighting_vertex.as_ref())?;
             let fragment = StageProgram::new(
                 StageModule {
                     source: route_stage.source.clone(),
@@ -257,13 +247,40 @@ fn prepare_program(
     )
 }
 
+/// The route's lighting vertex stage, or the engine's full-screen triangle.
+fn vertex_stage(
+    route: Option<&super::LightingStage>,
+) -> Result<StageProgram, worldrunner_render_program::module::ModuleError> {
+    let (source, entry, resources) = route.map_or_else(
+        || {
+            (
+                StageSource::Wgsl(std::sync::Arc::from(FULLSCREEN_VERTEX)),
+                "vs",
+                ResourceLayout::new(vec![]),
+            )
+        },
+        |stage| (stage.source.clone(), stage.entry, stage.resources.clone()),
+    );
+    StageProgram::new(
+        StageModule {
+            source,
+            entry_point: entry.into(),
+            kind: StageKind::Vertex,
+        },
+        StageDeclarations {
+            resources,
+            constants: Vec::new(),
+        },
+    )
+}
+
 fn import_table(
     route: &DeferredRoute,
     targets: &Targets,
     depth: &wgpu::TextureView,
     (resources, inputs): (&InputResources, &LightingInputs),
 ) -> std::sync::Arc<ImportTable> {
-    let mut table = ImportTable::new();
+    let mut table = route.lighting_imports.clone();
     for ((name, _), (view, texture)) in route.targets.iter().zip(&targets.colors) {
         table.insert(Import::texture(
             EngineSemantic::named(format!("deferred.{name}")),

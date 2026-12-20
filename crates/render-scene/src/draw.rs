@@ -193,9 +193,9 @@ pub enum DrawError {
         /// What the driver reported.
         reason: String,
     },
-    /// The upload would not fit in the adapter's device-local memory beside what is resident.
-    #[error("the scene upload does not fit the adapter: {0}")]
-    DeviceMemory(#[from] worldrunner_render_gpu::census::DeviceMemoryExceeded),
+    /// The upload would not fit the device's free memory beside what is resident.
+    #[error("the scene upload does not fit the device: {0}")]
+    Memory(#[from] worldrunner_render_gpu::census::MemoryRefusal),
     /// The scene's skin palettes need more entries than the shader indexes with 32 bits.
     #[error("skin palettes need {entries} entries, beyond the 32-bit palette index")]
     SkinPalette {

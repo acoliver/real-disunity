@@ -557,6 +557,7 @@ impl SceneGpu {
         let texture = upload_texture(device, authority, &replacement.texture.as_prepared())?;
         let texture = authority.census().track_texture(
             worldrunner_render_gpu::census::ResourceClass::Texture,
+            "scene texture",
             texture,
         );
         let fresh = texture.create_view(&TextureViewDescriptor::default());

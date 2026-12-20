@@ -216,16 +216,19 @@ impl Scratch {
             size <= limits.max_buffer_size && size <= limits.max_storage_buffer_binding_size,
             "gather run list of {size} bytes exceeds the device's storage buffer limits"
         );
-        let buffer = census.create_buffer(
-            device,
-            ResourceClass::Instance,
-            &wgpu::BufferDescriptor {
-                label: Some("gather runs"),
-                size,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            },
-        );
+        let buffer = census
+            .create_buffer(
+                device,
+                "gather runs",
+                ResourceClass::Instance,
+                &wgpu::BufferDescriptor {
+                    label: Some("gather runs"),
+                    size,
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                },
+            )
+            .expect("gather run list fits the device memory");
         let list = Buffer::clone(&buffer);
         self.runs = Some(buffer);
         list

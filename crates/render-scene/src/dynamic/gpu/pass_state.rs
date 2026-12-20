@@ -41,14 +41,25 @@ impl OverlayPassState {
         self.scissor = Some([x, y, width, height]);
     }
 
-    pub(super) fn set_pipeline(&mut self, pass: &mut RenderPass<'_>, pipeline: &RenderPipeline) {
+    /// Sets the pipeline and reports whether it changed. A pipeline switch
+    /// invalidates every cached bind group: under WebGPU a group stays bound
+    /// only while the layouts of groups 0..=i match, so the overlay's
+    /// depth-tested (group 0 = sampled depth) and ordinary (group 0 = none)
+    /// pipelines do not keep each other's groups 1 and 2.
+    pub(super) fn set_pipeline(
+        &mut self,
+        pass: &mut RenderPass<'_>,
+        pipeline: &RenderPipeline,
+    ) -> bool {
         if skip(self.pipeline.as_ref() == Some(pipeline)) {
-            return;
+            return false;
         }
         #[cfg(all(test, feature = "test-support"))]
         record_set(SetKind::Pipeline);
         pass.set_pipeline(pipeline);
+        self.bind_groups = std::array::from_fn(|_| None);
         self.pipeline = Some(pipeline.clone());
+        true
     }
 
     pub(super) fn set_bind_group(
@@ -65,6 +76,11 @@ impl OverlayPassState {
         record_set(SetKind::BindGroup(index));
         pass.set_bind_group(index, group, &[]);
         *held = Some(group.clone());
+    }
+
+    /// Whether the cache still holds a bind group for `index`.
+    pub(super) fn bind_group_held(&self, index: u32) -> Option<&BindGroup> {
+        self.bind_groups.get(index as usize)?.as_ref()
     }
 
     /// Binds the whole of `buffer` to `slot`.

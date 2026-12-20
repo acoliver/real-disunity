@@ -64,6 +64,19 @@ last source sample until the clip duration expires. This is a short-sound
 approximation without an anti-alias filter; downsampling can alias frequencies
 above the destination Nyquist frequency. The known-tone regression pins exact
 upsampled values. Clip duration is rounded up to a whole output frame.
+`tests/audio_golden.rs` pins the output bits of ordinary playback, overlap,
+clipping, suspension and ducking; any change to the mixer must keep them.
+
+### Pitch and start frame
+
+`PlaybackOptions::pitch` is a `Pitch`: a playback rate multiplier held as a
+whole number of 1/65536 steps in 1/16..=16, which `Pitch::from_ratio` rounds to
+the nearest step. A voice advances its phase by `clip_rate * steps >> 16` per
+output frame, so pitched playback keeps the integer phase and renders the same
+bits on every platform. `start_frame` starts playback at that source frame and
+must lie before the clip's end. `Pitch::ONE` at frame 0 is ordinary playback.
+`voice_frames(clip, pitch, start_frame)` returns the number of output frames
+such a voice renders before it ends, at the mixer's current output rate.
 
 Per-voice and master gains are finite in 0..=16. Voices sum in creation order;
 master gain follows the sum, then output hard-clips to [-1, 1]. Mute outputs zero
@@ -92,13 +105,14 @@ cursor without restarting. Gain, bus and mute changes never release suspension.
 An unsuspended voice still advances under master or bus mute. Stop remains
 destructive and emits no ending.
 
-`PlaybackOptions::new(gain)` is unrouted and pause-eligible. Use
-`play_with_options(clip, PlaybackOptions { gain, bus, pause_eligible })` to choose
-eligibility independently of any named bus. `bus` is `Option<String>` and must
+`PlaybackOptions::new(gain)` is unrouted, pause-eligible, unpitched and starts at
+frame 0. Use `play_with_options` with `PlaybackOptions { pause_eligible, ..PlaybackOptions::new(gain) }`
+to choose eligibility independently of any named bus. `bus` is `Option<String>` and must
 name an existing bus when present. Ordinary `play` and `play_on_bus` use this
 same admission path with eligibility true. Admission resolves the bus, validates
-gain, owner and capacity, then returns `AudioError::Paused` for an eligible
-start under a nonzero mask. Refusal allocates no identity or slot and queues
+gain and owner, refuses a pitch whose step would be zero (`InvalidPitch`) and a
+start at or past the clip's end (`StartBeyondEnd`), checks capacity, then returns
+`AudioError::Paused` for an eligible start under a nonzero mask. Refusal allocates no identity or slot and queues
 nothing for later playback. Ineligible voices admit and advance normally,
 subject to the same validation and capacity limits.
 

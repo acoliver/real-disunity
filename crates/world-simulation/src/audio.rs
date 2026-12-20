@@ -8,7 +8,7 @@ pub use buses::{
     MAX_DUCKING_RULES, MAX_DUCKING_TIME,
 };
 pub use mixer::AudioMixer;
-use std::sync::Arc;
+use std::{num::NonZeroU32, sync::Arc};
 pub use wav::Clip;
 
 pub const MAX_WAV_BYTES: usize = 8 * 1024 * 1024;
@@ -44,20 +44,51 @@ pub enum ExistingVoices {
     Suspend,
 }
 
+/// Playback rate multiplier in 1/65536 units. `ONE` plays at the clip's own rate.
+///
+/// The mixer advances a voice by `clip_rate * units >> 16` phase units per output frame,
+/// so pitched playback uses integer phase arithmetic and renders the same bits everywhere.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pitch(NonZeroU32);
+impl Pitch {
+    pub const ONE: Self = Self(NonZeroU32::new(1 << 16).expect("one is nonzero"));
+    /// Rounds `ratio * 65536` to the nearest unit, ties away from zero.
+    pub fn from_ratio(ratio: f32) -> Result<Self, AudioError> {
+        if !ratio.is_finite() || !(1.0 / 16.0..=16.0).contains(&ratio) {
+            return Err(AudioError::InvalidPitch);
+        }
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "the checked ratio gives 4096..=1048576 units"
+        )]
+        let units = (f64::from(ratio) * 65536.0).round() as u32;
+        Ok(Self(NonZeroU32::new(units).expect("at least 4096 units")))
+    }
+    pub const fn units(self) -> u32 {
+        self.0.get()
+    }
+}
+
 /// Admission and routing for one voice, independent of bus gain and clocks.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlaybackOptions {
     pub gain: f32,
     pub bus: Option<String>,
     pub pause_eligible: bool,
+    pub pitch: Pitch,
+    /// First source frame to play; must lie before the clip's end.
+    pub start_frame: u64,
 }
 impl PlaybackOptions {
-    /// Ordinary playback is unrouted and pause-eligible.
+    /// Ordinary playback is unrouted, pause-eligible, unpitched and starts at the beginning.
     pub fn new(gain: f32) -> Self {
         Self {
             gain,
             bus: None,
             pause_eligible: true,
+            pitch: Pitch::ONE,
+            start_frame: 0,
         }
     }
 }
@@ -141,6 +172,10 @@ pub enum AudioError {
     OutputBusy,
     #[error("pause-eligible playback is paused")]
     Paused,
+    #[error("pitch must be finite and in 1/16..=16 and advance the clip every output frame")]
+    InvalidPitch,
+    #[error("start frame must lie before the end of the clip")]
+    StartBeyondEnd,
 }
 
 fn validate_gain(gain: f32) -> Result<(), AudioError> {

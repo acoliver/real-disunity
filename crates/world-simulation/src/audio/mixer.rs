@@ -4,8 +4,8 @@ mod pause_tests;
 use super::buses::Routing;
 use super::{
     AudioCommand, AudioError, AudioReply, BusConfig, Clip, ClipHandle, DuckingRule, ExistingVoices,
-    MAX_CLIPS, MAX_DECODED_BYTES, MAX_VOICES, Owner, PlaybackOptions, VoiceHandle, small_float,
-    validate_gain, validate_rate,
+    MAX_CLIPS, MAX_DECODED_BYTES, MAX_VOICES, Owner, Pitch, PlaybackOptions, VoiceHandle,
+    small_float, validate_gain, validate_rate,
 };
 use std::{collections::VecDeque, sync::Arc};
 
@@ -13,6 +13,7 @@ struct Voice {
     handle: VoiceHandle,
     clip: Clip,
     position: u64,
+    step: u64,
     gain: f32,
     bus: Option<usize>,
     pause_eligible: bool,
@@ -132,18 +133,47 @@ impl AudioMixer {
             },
         )
     }
-    /// Resolves the bus, then validates gain, owner, capacity and pause admission
-    /// in that order. Refused starts allocate neither an identity nor a slot.
+    /// Resolves the bus, then validates gain, owner, pitch, start frame, capacity and pause
+    /// admission in that order. Refused starts allocate neither an identity nor a slot.
     pub fn play_with_options(
         &mut self,
         clip: &ClipHandle,
-        options: PlaybackOptions,
+        mut options: PlaybackOptions,
     ) -> Result<VoiceHandle, AudioError> {
         let bus = options
             .bus
+            .take()
             .map(|name| self.routing.index(&name))
             .transpose()?;
-        self.admit_voice(clip, options.gain, bus, options.pause_eligible)
+        self.admit_voice(clip, &options, bus)
+    }
+    /// Output frames a voice started now with these settings renders before it completes,
+    /// at the current output rate.
+    pub fn voice_frames(
+        &self,
+        clip: &ClipHandle,
+        pitch: Pitch,
+        start_frame: u64,
+    ) -> Result<u64, AudioError> {
+        if clip.owner != self.owner {
+            return Err(AudioError::UnknownClip);
+        }
+        let step = Self::voice_step(&self.clips[clip.index], pitch, start_frame)?;
+        let remaining =
+            (self.clips[clip.index].samples().len() as u64 - start_frame) * u64::from(self.rate);
+        Ok(remaining.div_ceil(step))
+    }
+    /// The phase step of a voice, refusing a pitch that would never advance the clip and a
+    /// start at or past its end.
+    fn voice_step(clip: &Clip, pitch: Pitch, start_frame: u64) -> Result<u64, AudioError> {
+        let step = (u64::from(clip.sample_rate()) * u64::from(pitch.units())) >> 16;
+        if step == 0 {
+            return Err(AudioError::InvalidPitch);
+        }
+        if start_frame >= clip.samples().len() as u64 {
+            return Err(AudioError::StartBeyondEnd);
+        }
+        Ok(step)
     }
     pub fn configure_bus(&mut self, name: &str, config: BusConfig) -> Result<(), AudioError> {
         self.routing.configure(name, config)
@@ -154,14 +184,21 @@ impl AudioMixer {
     fn admit_voice(
         &mut self,
         clip: &ClipHandle,
-        gain: f32,
+        options: &PlaybackOptions,
         bus: Option<usize>,
-        pause_eligible: bool,
     ) -> Result<VoiceHandle, AudioError> {
+        let PlaybackOptions {
+            gain,
+            pause_eligible,
+            pitch,
+            start_frame,
+            ..
+        } = *options;
         validate_gain(gain)?;
         if clip.owner != self.owner {
             return Err(AudioError::UnknownClip);
         }
+        let step = Self::voice_step(&self.clips[clip.index], pitch, start_frame)?;
         if self.occupied_voices() == MAX_VOICES {
             return Err(AudioError::VoiceLimit);
         }
@@ -179,7 +216,8 @@ impl AudioMixer {
         self.voices.push(Voice {
             handle: handle.clone(),
             clip: self.clips[clip.index].clone(),
-            position: 0,
+            position: start_frame * u64::from(self.rate),
+            step,
             gain,
             bus,
             pause_eligible,
@@ -308,6 +346,6 @@ fn voice_sample(voice: &mut Voice, rate: u32) -> [f32; 2] {
         (samples[index][channel] + (samples[next][channel] - samples[index][channel]) * fraction)
             * voice.gain
     });
-    voice.position += u64::from(voice.clip.sample_rate());
+    voice.position += voice.step;
     frame
 }

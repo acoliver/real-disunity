@@ -29,6 +29,11 @@ pub struct TierChoice {
     pub kept_bytes: u64,
     /// `false` when even the maximum exceeds the budget; the maximum is uploaded then.
     pub fits: bool,
+    /// The policy's share of device-local memory; zero without a policy or a known size.
+    pub budget_bytes: u64,
+    /// Resident and planned bytes outside the eligible textures that the choice counted,
+    /// clamped to `u64::MAX`.
+    pub other_bytes: u64,
 }
 
 impl TierChoice {
@@ -134,14 +139,17 @@ pub fn choose(
 ) -> TierChoice {
     let bytes = |levels: u8| eligible.iter().map(|t| t.tier_bytes(levels)).sum::<u64>();
     let authored_bytes = bytes(0);
-    let choice = |dropped_levels: u8, fits: bool| TierChoice {
+    let other_bytes = u64::try_from(other_resident).unwrap_or(u64::MAX);
+    let choice = |dropped_levels: u8, fits: bool, budget: u128| TierChoice {
         dropped_levels,
         authored_bytes,
         kept_bytes: bytes(dropped_levels),
         fits,
+        budget_bytes: u64::try_from(budget).unwrap_or(u64::MAX),
+        other_bytes,
     };
     let (Some(policy), Some(device_local)) = (policy, device_local) else {
-        return choice(0, true);
+        return choice(0, true, 0);
     };
     let budget = u128::from(device_local) * u128::from(policy.budget_fraction_micro) / 1_000_000;
     let budget = budget.min(u128::from(u64::MAX));
@@ -152,8 +160,8 @@ pub fn choose(
                 .is_some_and(|remaining| u128::from(bytes(levels)) <= remaining)
         })
         .map_or_else(
-            || choice(policy.max_dropped_levels, false),
-            |levels| choice(levels, true),
+            || choice(policy.max_dropped_levels, false, budget),
+            |levels| choice(levels, true, budget),
         )
 }
 

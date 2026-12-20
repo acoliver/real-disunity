@@ -192,6 +192,8 @@ impl super::FrameRenderer {
 }
 
 #[cfg(test)]
+mod budget_tests;
+#[cfg(test)]
 mod frame_start_tests;
 #[cfg(test)]
 mod inputs_tests;

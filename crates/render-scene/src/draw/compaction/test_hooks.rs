@@ -2,16 +2,7 @@
 
 use super::*;
 
-impl Compaction {
-    /// Capacity in bytes of the committed view buffer.
-    pub(crate) fn committed_capacity(&self) -> u64 {
-        self.committed
-            .read()
-            .buffers
-            .as_ref()
-            .map_or(0, |buffers| buffers.current.size())
-    }
-}
+impl Compaction {}
 
 impl CompactionBytes {
     pub fn total(self) -> u64 {

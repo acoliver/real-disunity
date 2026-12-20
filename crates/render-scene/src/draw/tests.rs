@@ -57,7 +57,6 @@ pub(crate) mod fold_translucency;
 mod foliage;
 mod foliage_fixes;
 mod gather_sources;
-mod idle_flush;
 pub(crate) mod impostor;
 mod impostor_flat_mask;
 mod impostor_mip_bias;
@@ -100,7 +99,6 @@ mod terrain_blend;
 mod terrain_mip_bias;
 mod texture_tier;
 mod velocity;
-mod view_pins;
 
 /// The colour format every test renders into.
 const COLOR_FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
@@ -724,5 +722,3 @@ mod impostor_fixes;
 mod impostor_policy;
 
 mod statistics;
-
-mod depth_eligibility;

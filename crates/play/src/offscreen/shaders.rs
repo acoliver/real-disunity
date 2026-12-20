@@ -74,7 +74,7 @@ struct Loaded {
 }
 
 /// Where the adapter gets the program of a world shader from.
-pub trait ShaderSupply {
+pub trait ShaderSupply: Send {
     /// The program of `source`.
     ///
     /// # Errors

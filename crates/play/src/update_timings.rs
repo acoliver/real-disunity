@@ -159,6 +159,7 @@ fn format_update(update: &UpdateSpans<'_>) -> (String, [Duration; PHASES.len()])
             "offscreen_build_metrics"
                 | "work_counters"
                 | "mapper_counters"
+                | "encode_counters"
                 | "prior_submission"
                 | "budget_submission"
         )
@@ -672,6 +673,61 @@ mod tests {
             "globals_clones=2",
             "view_layers_built=3",
         ] {
+            assert!(fields.contains(&field), "{line}");
+        }
+    }
+
+    #[test]
+    fn update_report_includes_renderer_cache_counters() {
+        let detail = concat!(
+            "renderers_reused=100 renderers_remapped=12 remap_view=1 remap_mesh=2 ",
+            "remap_slots=3 remap_readings=4 remap_new=2 renderer_cache_dropped=1 ",
+            "renderer_cache_prev=112 renderer_cache_now=113 per_draw_builds=5 ",
+            "main_light_picks=6 renderer_mappings=7 light_agreements=8"
+        );
+        let (line, _) = format_update(&UpdateSpans {
+            frame: 42,
+            elapsed: Duration::ZERO,
+            total: Duration::ZERO,
+            gap: Duration::ZERO,
+            rows: &[worldrunner_scene_viewer::cpu_profile::CpuSpan {
+                frame: 42,
+                stage: "mapper_counters",
+                duration: Duration::ZERO,
+                exclusive: Duration::ZERO,
+                detail: Some(detail.into()),
+            }],
+            dropped: 0,
+        });
+        let fields: Vec<_> = line.split_whitespace().collect();
+        for field in detail.split_whitespace() {
+            assert!(fields.contains(&field), "{field} missing from {line}");
+        }
+    }
+
+    #[test]
+    fn update_report_includes_encode_counters() {
+        let detail = concat!(
+            "operations_validated=2 operations_reused=5 draws_validated=9 draws_recorded=3 ",
+            "bundles_built=1 bundles_executed=4 passes_begun=6 draw_ops_fresh=7 ",
+            "draw_ops_unremembered=8 draw_ops_changed=1"
+        );
+        let (line, _) = format_update(&UpdateSpans {
+            frame: 42,
+            elapsed: Duration::ZERO,
+            total: Duration::ZERO,
+            gap: Duration::ZERO,
+            rows: &[worldrunner_scene_viewer::cpu_profile::CpuSpan {
+                frame: 42,
+                stage: "encode_counters",
+                duration: Duration::ZERO,
+                exclusive: Duration::ZERO,
+                detail: Some(detail.into()),
+            }],
+            dropped: 0,
+        });
+        let fields: Vec<_> = line.split_whitespace().collect();
+        for field in detail.split(' ') {
             assert!(fields.contains(&field), "{line}");
         }
     }

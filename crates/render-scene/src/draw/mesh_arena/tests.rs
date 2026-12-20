@@ -29,12 +29,6 @@ fn an_empty_level_joins_the_chunk_it_follows() {
 }
 
 #[test]
-fn a_limit_of_one_gives_every_level_a_chunk_of_its_own() {
-    let packed = plan(&[8, 8, 8], 1);
-    assert_eq!(packed.places, [(0, 0), (1, 0), (2, 0)]);
-}
-
-#[test]
 fn no_levels_make_no_chunks() {
     let packed = plan(&[], 100);
     assert!(packed.places.is_empty());

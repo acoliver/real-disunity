@@ -145,9 +145,9 @@ fn renderer(material: u64, layer_index: u32, place: [f32; 4]) -> Renderer {
         mesh: MeshId(1),
         materials: vec![MaterialId(material)].into(),
         layer: layer_index,
-        block: PropertyLayer::default(),
-        slot_blocks: std::collections::BTreeMap::new(),
-        per_draw: layer(&[("_Place", place)]),
+        block: std::sync::Arc::default(),
+        slot_blocks: std::sync::Arc::default(),
+        per_draw: std::sync::Arc::new(layer(&[("_Place", place)])),
     }
 }
 

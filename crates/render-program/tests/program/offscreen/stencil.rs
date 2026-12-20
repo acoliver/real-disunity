@@ -138,9 +138,9 @@ fn frame(items: &[(Item, u32)], cameras: &[Camera], depth_bits: u8) -> Offscreen
                 mesh: QUAD,
                 materials: vec![MaterialId(id)].into(),
                 layer: *layer_index,
-                block: PropertyLayer::default(),
-                slot_blocks: std::collections::BTreeMap::new(),
-                per_draw: layer(&[("_Place", [width, 1.0, centre, 0.0])]),
+                block: std::sync::Arc::default(),
+                slot_blocks: std::sync::Arc::default(),
+                per_draw: std::sync::Arc::new(layer(&[("_Place", [width, 1.0, centre, 0.0])])),
             },
         );
     }
@@ -376,9 +376,9 @@ fn material_stencil_frame(consume_mark: bool) -> OffscreenFrame {
                 renderer: RendererId(id),
                 slot: 0,
                 material: None,
-                pass: alpha(),
+                pass: alpha().into(),
                 instances: Instances::Count(1),
-                per_draw: PropertyLayer::default(),
+                per_draw: PropertyLayer::default().into(),
             }],
         })));
     }

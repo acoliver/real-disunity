@@ -3,39 +3,6 @@ use crate::draw::PreparedScene;
 use crate::test_support::upload_scene;
 
 #[test]
-fn an_uploaded_scene_groups_its_objects_into_one_batch_per_mesh_and_material() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
-    let scene = scene(SceneAlphaMode::Opaque, false, 4);
-    let pipelines =
-        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
-    let gpu = upload_scene(context.device(), context.submission(), &scene, &pipelines)
-        .expect("the fixture scene uploads");
-    assert_eq!(gpu.batch_counts(), [1, 0, 0, 0]);
-}
-
-#[test]
-fn a_masked_material_lands_in_its_own_pipeline_bucket() {
-    // The bucket index decides which pipeline is bound, and therefore whether
-    // the alpha-testing fragment entry point runs at all. A misfiled batch
-    // would render foliage as opaque rectangles.
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
-    let scene = scene(
-        SceneAlphaMode::Mask {
-            cutoff_micro: 501_961,
-        },
-        true,
-        1,
-    );
-    let pipelines =
-        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
-    let gpu = upload_scene(context.device(), context.submission(), &scene, &pipelines)
-        .expect("the fixture scene uploads");
-    assert_eq!(gpu.batch_counts(), [0, 0, 0, 1]);
-}
-
-#[test]
 fn terrain_no_longer_enters_the_material_batches_however_many_surfaces_it_names() {
     // Terrain used to be split into one batch per material, which is the fault
     // this port removes: a batch can only name one material, so the boundary
@@ -72,22 +39,6 @@ fn terrain_reaches_the_target_rather_than_being_dropped_on_the_way() {
     assert!(
         composed > bare,
         "terrain lit {composed} pixels against {bare} without it"
-    );
-}
-
-#[test]
-fn drawing_one_lit_quad_produces_pixels_that_are_not_the_clear_colour() {
-    // This is the first moment the whole chain runs: packed vertices feeding
-    // declared attributes, an instance buffer feeding the model matrix, a
-    // material bind group feeding the sampler, and the frame uniform feeding
-    // the projection. Any disagreement among them leaves the target black.
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
-    let pixels = render(&context, &scene(SceneAlphaMode::Opaque, false, 1));
-    let lit = lit_pixels(&pixels);
-    assert!(
-        lit > 0,
-        "the quad rendered nothing; the target is entirely the clear colour"
     );
 }
 

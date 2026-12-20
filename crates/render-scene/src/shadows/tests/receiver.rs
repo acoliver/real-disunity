@@ -72,68 +72,6 @@ fn gpu_receiver_gradient_matches_a_plane_despite_large_projection_translation() 
 use super::*;
 use crate::offscreen::OffscreenTarget;
 
-#[test]
-fn gpu_receiver_gradient_reports_main_deltas_on_existing_shadow_fixtures() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
-    let base = scene(&[[0, 0, 1_000]], 600_000, None);
-    let cases = [
-        ("mesh", base.clone()),
-        ("dome", receiver_scene()),
-        (
-            "terrain",
-            super::terrain::terrain_scene(&base, false, false),
-        ),
-        ("ridge", super::terrain::terrain_scene(&base, true, false)),
-    ];
-    let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
-    for (name, source) in cases {
-        for extents in [vec![4_000], vec![2_000, 4_000, 8_000]] {
-            let source = super::cascades::source_with(
-                &source,
-                SceneShadowCascades::new(extents.clone(), 100_000).unwrap(),
-            );
-            let mut renderer = shadowed(&context, &source, settings()).unwrap();
-            let current = include_str!("../../shader/shadows.wgsl");
-            let reference = super::depth_reuse::reference_receiver();
-            let mut pipelines = ScenePipelines::with_screen_space(
-                context.device(),
-                crate::renderer::SceneTarget {
-                    format: OffscreenTarget::COLOR_FORMAT,
-                    samples: 1,
-                },
-                &resources::SHADOWED_WGSL.replace(current, &reference),
-                &replace_terrain_shadow_receiver(current, &reference),
-                Some(&renderer.shadow_layout),
-                None,
-            );
-            let mut target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
-            render_target(&mut renderer, &mut scheduler, &context, &view(), &target).unwrap();
-            let actual = target.read_rgba8(&context).unwrap();
-            std::mem::swap(&mut renderer.pipelines, &mut pipelines);
-            render_target(&mut renderer, &mut scheduler, &context, &view(), &target).unwrap();
-            let main = target.read_rgba8(&context).unwrap();
-            let changed = actual
-                .pixels
-                .chunks_exact(4)
-                .zip(main.pixels.chunks_exact(4))
-                .filter(|(a, b)| a != b)
-                .count();
-            let maximum = actual
-                .pixels
-                .iter()
-                .zip(&main.pixels)
-                .map(|(a, b)| a.abs_diff(*b))
-                .max()
-                .unwrap();
-            println!(
-                "SHADOW_FIXTURE_DELTA name={name} cascades={} pixels={changed} max_channel={maximum}",
-                extents.len()
-            );
-        }
-    }
-}
-
 fn receiver_scene() -> RenderScene {
     let mut vertices = Vec::new();
     let mut indices = Vec::new();

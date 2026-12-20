@@ -58,6 +58,15 @@ pub fn queued_material(variant: u32) -> MaterialId {
     MaterialId(QUEUED_MATERIAL | u64::from(variant))
 }
 
+/// The number of a queued material made by [`queued_material`], or `None` for any other id.
+#[must_use]
+pub fn queued_variant(id: MaterialId) -> Option<u32> {
+    if id.0 & QUEUED_MATERIAL == 0 {
+        return None;
+    }
+    u32::try_from(id.0 & !QUEUED_MATERIAL).ok()
+}
+
 /// Encodes a world render texture or a private UI render texture for the frame.
 #[must_use]
 pub fn render_texture(id: RenderTextureId) -> TextureId {

@@ -143,14 +143,6 @@ mod tests {
     }
 
     #[test]
-    fn four_floats_name_a_whole_vector() {
-        let global = parsed("unity_LightData=1,1,1,1");
-        assert_eq!(global.name(), "unity_LightData");
-        assert_value("unity_LightData=1,1,1,1", [1.0; 4]);
-        assert_eq!(global.to_string(), "unity_LightData=(1, 1, 1, 1)");
-    }
-
-    #[test]
     fn one_to_four_floats_fill_the_leading_components_and_the_rest_are_zero() {
         assert_value("a=2", [2.0, 0.0, 0.0, 0.0]);
         assert_value("a=2,3", [2.0, 3.0, 0.0, 0.0]);

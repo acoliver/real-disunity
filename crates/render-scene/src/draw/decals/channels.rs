@@ -15,6 +15,12 @@ const SHAPE_LIMIT: usize = 2;
 // The layered forward pass with paired reflection receivers uses 17 sampled textures.
 // Reserve three more for the extra arrays without taking slots away from existing effects.
 const TWO_SHAPE_BUDGET: u32 = 20;
+
+/// The first declaration of `decals_shapes.wgsl`: no object context text carries it before
+/// `shader_source` composes decals.
+pub(crate) const SHAPES_MARKER: &str =
+    "@group(0) @binding(7) var scene_decal_albedo_second: texture_2d_array<f32>;";
+
 pub(crate) fn extra_bindings(limits: &wgpu::Limits) -> impl Iterator<Item = (u32, &'static str)> {
     [
         (7, "scene.decals.albedo_second"),

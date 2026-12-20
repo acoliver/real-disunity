@@ -66,7 +66,7 @@ impl From<(ExpectedPending, OriginalGuard)> for PairedArm {
 
 pub(crate) struct Session<'a> {
     pub(super) host: RetainedHost,
-    driver: &'a mut dyn RetainedDriver,
+    pub(super) driver: &'a mut dyn RetainedDriver,
     start: Instant,
     previous: Instant,
     pub(super) frame: u64,

@@ -250,6 +250,12 @@ impl Remote {
         self.finished()
     }
 
+    /// A drain that waits for every packet sent before the call, for a caller off the render
+    /// thread, such as a synchronous flush. It does not take the results main still collects.
+    pub(crate) fn drain_handle(&self) -> crate::RenderDrain {
+        self.thread.drain_handle()
+    }
+
     fn call_on_state<T: Send + 'static>(
         &mut self,
         work: impl FnOnce(&mut RenderState) -> T + Send + 'static,

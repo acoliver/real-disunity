@@ -128,6 +128,8 @@ fn initialize(
         }
     };
     session.host.initial_scene = None;
+    let drain = remote.drain_handle();
+    session.driver.render_thread_drain(drain);
     let (_, (flight, viewport)) =
         remote.call(|renderer| (renderer.flight().clone(), renderer.viewport.is_some()))?;
     session.host.remote_flight = Some(flight);
@@ -296,7 +298,7 @@ impl WindowlessRetained<'_> {
             return Ok(());
         }
         self.closed = true;
-        crate::activity::release_after(&mut self.activity, || {
+        let result = crate::activity::release_after(&mut self.activity, || {
             let shutdown = self.session.shutdown();
             // The renderer drains its GPU work here and stays until the run is dropped, as it did
             // when the run owned it; dropping the remote ends the thread.
@@ -308,12 +310,16 @@ impl WindowlessRetained<'_> {
             };
             shutdown?;
             drain
-        })
+        });
+        // The session is over: no flush may wait on a thread that has ended.
+        self.session.driver.render_thread_drain(crate::RenderDrain::none());
+        result
     }
+
     /// Like [`Self::frame`], then waits for the render thread to draw the frames sent so far and
     /// finishes them. Returns whether a frame was drawn, for tests that inspect its results.
-    #[cfg(test)]
-    pub(crate) fn frame_settled(&mut self) -> Result<bool, ViewerError> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn frame_settled(&mut self) -> Result<bool, ViewerError> {
         let before = self.session.frame;
         self.frame()?;
         self.settle()?;
@@ -321,16 +327,27 @@ impl WindowlessRetained<'_> {
     }
 
     /// Like [`Self::poll`], then waits for the collection it queued and delivers what completed.
-    #[cfg(test)]
-    pub(crate) fn poll_settled(&mut self) -> Result<bool, ViewerError> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn poll_settled(&mut self) -> Result<bool, ViewerError> {
         self.poll()?;
         self.settle()?;
         self.poll()
     }
 
+    /// Settles the frames sent so far and collects completed work until nothing is pending.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn settle_complete(&mut self) -> Result<(), ViewerError> {
+        while self.poll_settled()? {
+            if self.is_closed() {
+                break;
+            }
+        }
+        Ok(())
+    }
+
     /// Waits for the frames sent so far and finishes them on main.
-    #[cfg(test)]
-    pub(crate) fn settle(&mut self) -> Result<(), ViewerError> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn settle(&mut self) -> Result<(), ViewerError> {
         if self.closed {
             return Ok(());
         }

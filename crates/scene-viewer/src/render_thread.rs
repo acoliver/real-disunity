@@ -20,7 +20,7 @@ use crate::{
     cpu_profile::{CpuProfile, SpanBatch, WorkerSpans},
 };
 use std::sync::{
-    Arc,
+    Arc, Condvar, Mutex,
     atomic::{AtomicBool, Ordering},
     mpsc::{self, Receiver, SyncSender, TrySendError},
 };
@@ -49,11 +49,22 @@ pub(crate) enum Queued<P> {
     Full(P),
 }
 
+/// Progress of messages through the thread, shared with the drain handle.
+pub(crate) struct Progress {
+    /// Messages sent to the thread.
+    sent: u64,
+    /// Messages the thread has worked on.
+    done: u64,
+    /// Whether the thread has ended.
+    ended: bool,
+}
+
 pub(crate) struct RenderThread<P, R> {
     messages: Option<SyncSender<Message<P>>>,
     finished: Receiver<Finished<R>>,
     closing: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+    progress: Arc<(Mutex<Progress>, Condvar)>,
 }
 
 impl<P: Send + 'static, R: Send + 'static> RenderThread<P, R> {
@@ -69,12 +80,21 @@ impl<P: Send + 'static, R: Send + 'static> RenderThread<P, R> {
         let (outbox, finished) = mpsc::channel();
         let (ready, started) = mpsc::sync_channel::<Result<(), ViewerError>>(1);
         let closing = Arc::new(AtomicBool::new(false));
+        let progress = Arc::new((
+            Mutex::new(Progress {
+                sent: 0,
+                done: 0,
+                ended: false,
+            }),
+            Condvar::new(),
+        ));
         let spans = CpuProfile::worker();
         let thread = std::thread::Builder::new()
             .name("render".into())
             .spawn({
                 let closing = Arc::clone(&closing);
-                move || run(build, work, inbox, outbox, ready, &closing, &spans)
+                let progress = Arc::clone(&progress);
+                move || run(build, work, inbox, outbox, ready, &closing, &spans, &progress)
             })
             .map_err(|error| {
                 ViewerError::Driver(format!("render thread did not start: {error}"))
@@ -84,6 +104,7 @@ impl<P: Send + 'static, R: Send + 'static> RenderThread<P, R> {
             finished,
             closing,
             thread: Some(thread),
+            progress,
         };
         started
             .recv()
@@ -101,7 +122,10 @@ impl<P: Send + 'static, R: Send + 'static> RenderThread<P, R> {
             return Err(ViewerError::Driver("render thread is closed".into()));
         };
         match messages.try_send(Message::Frame(packet)) {
-            Ok(()) => Ok(Queued::Sent),
+            Ok(()) => {
+                self.bump_sent();
+                Ok(Queued::Sent)
+            }
             Err(TrySendError::Full(Message::Frame(packet))) => Ok(Queued::Full(packet)),
             Err(_) => Err(self.panic_error()),
         }
@@ -118,11 +142,44 @@ impl<P: Send + 'static, R: Send + 'static> RenderThread<P, R> {
             None => return Err(ViewerError::Driver("render thread is closed".into())),
         };
         if sent {
+            self.bump_sent();
             Ok(())
         } else {
             Err(self.panic_error())
         }
     }
+
+    /// The drain that waits for every message sent before the call, without taking results.
+    ///
+    /// # Errors
+    /// Fails when the thread has ended.
+    pub(crate) fn drain_handle(&self) -> crate::RenderDrain {
+        let progress = Arc::clone(&self.progress);
+        crate::RenderDrain::new(move || {
+            let (lock, changed) = &*progress;
+            let mut state = lock.lock().map_err(|_| {
+                ViewerError::Driver("render thread drain lock is poisoned".into())
+            })?;
+            let wanted = state.sent;
+            while state.done < wanted {
+                if state.ended {
+                    return Err(ViewerError::Driver("render thread ended".into()));
+                }
+                state = changed.wait(state).map_err(|_| {
+                    ViewerError::Driver("render thread drain lock is poisoned".into())
+                })?;
+            }
+            Ok(())
+        })
+    }
+
+    fn bump_sent(&self) {
+        let (lock, _) = &*self.progress;
+        if let Ok(mut state) = lock.lock() {
+            state.sent += 1;
+        }
+    }
+
 
     /// The results of frames the thread has finished, merged spans included, in frame order.
     ///
@@ -157,6 +214,16 @@ impl<P: Send + 'static, R: Send + 'static> RenderThread<P, R> {
         Ok(())
     }
 
+    /// Takes the thread down and reports whether it panicked, marking it ended for drainers.
+    fn finish_thread(&mut self) -> Result<(), ViewerError> {
+        let result = match self.thread.take().map(JoinHandle::join) {
+            Some(Err(_)) => Err(self.panic_error()),
+            _ => self.check(),
+        };
+        self.mark_ended();
+        result
+    }
+
     /// Drops the frames still queued, waits for the one being worked on, and joins the thread.
     ///
     /// # Errors
@@ -166,10 +233,7 @@ impl<P: Send + 'static, R: Send + 'static> RenderThread<P, R> {
         if let Some(messages) = self.messages.take() {
             let _ = messages.send(Message::Shutdown);
         }
-        match self.thread.take().map(JoinHandle::join) {
-            Some(Err(_)) => Err(self.panic_error()),
-            _ => self.check(),
-        }
+        self.finish_thread()
     }
 
     fn check(&mut self) -> Result<(), ViewerError> {
@@ -187,7 +251,17 @@ impl<P: Send + 'static, R: Send + 'static> RenderThread<P, R> {
             let _ = thread.join();
         }
         self.messages = None;
+        self.mark_ended();
         ViewerError::Driver("render thread panicked".into())
+    }
+}
+
+impl<P: Send + 'static, R: Send + 'static> RenderThread<P, R> {
+    fn mark_ended(&self) {
+        if let Ok(mut state) = self.progress.0.lock() {
+            state.ended = true;
+        }
+        self.progress.1.notify_all();
     }
 }
 
@@ -200,6 +274,24 @@ impl<P, R> Drop for RenderThread<P, R> {
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
+        if let Ok(mut state) = self.progress.0.lock() {
+            state.ended = true;
+        }
+        self.progress.1.notify_all();
+    }
+}
+
+/// Marks the thread ended when `run` returns or panics, so drain waiters do not hang.
+struct EndMark<'a> {
+    progress: &'a Arc<(Mutex<Progress>, Condvar)>,
+}
+
+impl Drop for EndMark<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut state) = self.progress.0.lock() {
+            state.ended = true;
+        }
+        self.progress.1.notify_all();
     }
 }
 
@@ -211,7 +303,9 @@ fn run<S, P, R>(
     ready: SyncSender<Result<(), ViewerError>>,
     closing: &AtomicBool,
     spans: &WorkerSpans,
+    progress: &Arc<(Mutex<Progress>, Condvar)>,
 ) {
+    let _end = EndMark { progress };
     let _recorder = spans.install();
     let mut state = match build() {
         Ok(state) => {
@@ -223,11 +317,17 @@ fn run<S, P, R>(
             return;
         }
     };
+    let mut worked = 0u64;
     while let Ok(message) = inbox.recv() {
         match message {
             Message::Frame(packet) => {
                 if closing.load(Ordering::SeqCst) {
                     // Dropping the packet settles its receipt as cancelled.
+                    worked += 1;
+                    if let Ok(mut state) = progress.0.lock() {
+                        state.done = worked;
+                    }
+                    progress.1.notify_all();
                     continue;
                 }
                 let result = work(&mut state, packet);
@@ -238,6 +338,11 @@ fn run<S, P, R>(
                 if outbox.send(finished).is_err() {
                     return;
                 }
+                worked += 1;
+                if let Ok(mut state) = progress.0.lock() {
+                    state.done = worked;
+                }
+                progress.1.notify_all();
             }
             Message::Drain(ack) => {
                 let _ = ack.send(());

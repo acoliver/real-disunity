@@ -321,6 +321,8 @@ pub struct RetainedTick {
 /// Application callbacks run on the host calling thread. No GPU calls are needed.
 pub trait RetainedDriver {
     fn update(&mut self, host: &mut RetainedHost, tick: &RetainedTick) -> Result<(), String>;
+    /// Installs the drain that waits for the render thread, when one starts. Default: none.
+    fn render_thread_drain(&mut self, _drain: crate::RenderDrain) {}
     /// Overrides the configured clock for the next frame.
     fn render_clock(&self) -> Option<crate::RenderClock> {
         None

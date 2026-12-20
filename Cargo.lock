@@ -4525,7 +4525,6 @@ dependencies = [
  "worldrunner-render-program",
  "worldrunner-render-scene",
  "worldrunner-scene-viewer",
- "worldrunner-session",
  "worldrunner-unity-import",
  "worldrunner-unity-serialized",
  "worldrunner-world-simulation",
@@ -4695,15 +4694,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "worldrunner-session"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
  "thiserror 2.0.21",
 ]
 

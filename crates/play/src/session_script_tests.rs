@@ -2,10 +2,10 @@
 //! updates, then one capture at update 3, then holds until the next command.
 
 use super::*;
+use crate::session_protocol::{Condition, SessionCommand};
 use std::sync::mpsc;
 use std::time::Duration;
 use worldrunner_scene_viewer::RetainedTick;
-use worldrunner_session::{Condition, SessionCommand};
 
 fn tick() -> RetainedTick {
     RetainedTick {

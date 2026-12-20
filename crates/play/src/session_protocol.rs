@@ -1,3 +1,6 @@
+//! The session protocol: the commands a client sends, the results it reads back, and the turn
+//! model the session script plays them through. It names no game or engine type.
+
 use std::collections::VecDeque;
 use std::path::PathBuf;
 

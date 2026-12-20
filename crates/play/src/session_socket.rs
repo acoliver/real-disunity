@@ -10,7 +10,7 @@ use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender};
 use std::thread;
 
-use worldrunner_session::{SessionCommand, SessionResult};
+use crate::session_protocol::{SessionCommand, SessionResult};
 
 pub(crate) struct SessionSocket {
     handle: thread::JoinHandle<()>,

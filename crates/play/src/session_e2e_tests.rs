@@ -5,12 +5,12 @@
 
 use crate::GpuLaunch;
 use crate::retained_driver::ui_tests::{fixture_config, fixture_turn};
+use crate::session_protocol::{Condition, SessionCommand, SessionResult};
 use crate::*;
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
-use worldrunner_session::{Condition, SessionCommand, SessionResult};
 
 fn prepared(request: &str) -> (PreparedPlayer, tempfile::TempDir) {
     let data = tempfile::tempdir().unwrap();

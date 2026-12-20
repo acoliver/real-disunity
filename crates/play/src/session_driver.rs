@@ -78,14 +78,16 @@ impl SessionDriver {
             .ui_labels(self.driver.window_size())
             .map_err(|error| PlayError::Invalid(error.to_string()))?;
         let met = match wait.condition {
-            worldrunner_session::Condition::TickReached { tick } => self.session.advanced() >= tick,
-            worldrunner_session::Condition::LabelPresent { label } => {
+            crate::session_protocol::Condition::TickReached { tick } => {
+                self.session.advanced() >= tick
+            }
+            crate::session_protocol::Condition::LabelPresent { label } => {
                 !super::session_script::find_labels(&labels, &label).is_empty()
             }
-            worldrunner_session::Condition::LabelAbsent { label } => {
+            crate::session_protocol::Condition::LabelAbsent { label } => {
                 super::session_script::find_labels(&labels, &label).is_empty()
             }
-            worldrunner_session::Condition::LabelTextMatches { label, text } => {
+            crate::session_protocol::Condition::LabelTextMatches { label, text } => {
                 super::session_script::find_labels(&labels, &label)
                     .iter()
                     .any(|found| found.text.contains(&text))

@@ -2,10 +2,10 @@
 //! one JSON line each, without the update loop reading the socket.
 
 use super::*;
+use crate::session_protocol::{SessionCommand, SessionResult};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::mpsc;
-use worldrunner_session::{SessionCommand, SessionResult};
 
 #[test]
 fn a_command_line_is_forwarded_and_the_reply_line_is_written_back() {

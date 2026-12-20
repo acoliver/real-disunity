@@ -1,5 +1,5 @@
 //! The session-driven counterpart of [`crate::window_script::WindowScript`]: turns come
-//! from a [`worldrunner_session::Session`] queue instead of a scheduled `PlayerWindow`.
+//! from a [`crate::session_protocol::Session`] queue instead of a scheduled `PlayerWindow`.
 //! `next` and `advance` mirror `WindowScript::next` and `WindowScript::advance`.
 //!
 //! A `step {ticks}` advances that many updates at the fixed step. A command waiting on a
@@ -11,11 +11,11 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
-use worldrunner_disunity_runtime::{DisunityHost, HostError};
-use worldrunner_scene_viewer::RetainedTick;
-use worldrunner_session::{
+use crate::session_protocol::{
     Condition, KeyAction, Session, SessionCommand, SessionResult, SessionTurn,
 };
+use worldrunner_disunity_runtime::{DisunityHost, HostError};
+use worldrunner_scene_viewer::RetainedTick;
 use worldrunner_world_simulation::{PointerButton, PointerEvent, TextInput};
 
 use crate::{PlayError, keys::key_code, window_script::Turn};

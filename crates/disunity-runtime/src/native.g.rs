@@ -22,6 +22,7 @@ pub struct DisunityKey {
 pub struct DisunityCurve {
     pub channel: u32,
     pub count: u32,
+    /// The address of `count` key records.
     pub keys: u64,
 }
 #[repr(C)]

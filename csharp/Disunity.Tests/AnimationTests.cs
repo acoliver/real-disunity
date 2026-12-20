@@ -11,6 +11,7 @@ internal static class AnimationTests
         AnimatorsAttachAndKeepTheirEnabledState();
         StringToHashMatchesUnity();
         AnimatorHoldsDefaultsAndIgnoresCommands();
+        ScriptBuiltClipsPlayThroughTheWorld();
         AnimatorRefusesPlayback();
         ClipHoldsSettingsAndOrderedEvents();
         LegacyClipsHoldCurves();
@@ -96,12 +97,37 @@ internal static class AnimationTests
         {
             Expect.Equal(0f, animator.GetFloat("Speed"), "GetFloat");
             animator.SetBool("Run", true);
+
             Expect.That(!animator.GetBool("Run"), "SetBool changes nothing: the parameter does not exist");
             animator.Play("Idle");
         });
         Expect.That(warnings.Count == 4 && warnings[0].StartsWith("Animator.GetFloat(Speed) was ignored"), $"commands warn: {string.Join("|", warnings)}");
         animator.logWarnings = false;
         Expect.That(Warnings(() => animator.SetTrigger("Jump")).Count == 0, "logWarnings off silences the warning");
+    }
+
+    private static void ScriptBuiltClipsPlayThroughTheWorld()
+    {
+        DisunityHost.LoadWorld();
+        try
+        {
+            var root = DisunityHost.CreateGameObject();
+            var child = DisunityHost.CreateGameObject();
+            child.transform.SetParent(root.transform, false);
+            child.name = "Child";
+            var clip = new AnimationClip { name = "Walk", legacy = true };
+            clip.SetCurve("Child", typeof(Transform), "localPosition.x", AnimationCurve.Linear(0f, 0f, 1f, 1f));
+            var animator = root.AddComponent<Animator>();
+            animator.runtimeAnimatorController = new TwoClips(clip, new AnimationClip { name = "Idle" });
+            animator.Play("Walk");
+            DisunityHost.Step(0f);
+            DisunityHost.Step(0.5f);
+            Expect.That(MathF.Abs(child.transform.localPosition.x - 0.5f) < 0.0001f,
+                $"script-built clip samples the child at half time: {child.transform.localPosition.x}");
+            Expect.That(MathF.Abs(animator.GetCurrentAnimatorStateInfo(0).normalizedTime - 0.5f) < 0.0001f,
+                "state info reports the world's normalized playback time");
+        }
+        finally { DisunityHost.UnloadWorld(); }
     }
 
     private static void AnimatorRefusesPlayback()

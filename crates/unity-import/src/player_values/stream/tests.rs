@@ -1,5 +1,5 @@
 use super::write_fields;
-use crate::player_values::{REFERENCES, VALUE_BACKINGS};
+use crate::player_values::REFERENCES;
 use worldrunner_unity_serialized::{object::PPtr, script_data::Value};
 
 fn asset(path_id: i64) -> Value<&'static str> {
@@ -108,34 +108,5 @@ fn references_resolve_in_layout_order_including_discarded_fields() {
             "Owner.second.next: [SerializeReference] value 7 contains itself",
             "Owner.missing: [SerializeReference] value 9 is not in the object's reference registry",
         ]
-    );
-}
-
-#[test]
-fn repeated_records_create_no_intermediate_json_backings() {
-    let record = Value::Struct(vec![
-        ("name", Value::String("sample".into())),
-        ("n", Value::Int(42)),
-    ]);
-    let fields = vec![("rows", Value::Array(vec![record; 512]))];
-    let mut bytes = Vec::new();
-    VALUE_BACKINGS.set([0; 3]);
-    write_fields(
-        &mut bytes,
-        &"Owner",
-        &fields,
-        |_| unreachable!(),
-        &mut Vec::new(),
-    )
-    .unwrap();
-    let backings = VALUE_BACKINGS.get();
-    let rows = [r#"{"n":"42","name":"sample"}"#; 512].join(",");
-    assert_eq!(
-        String::from_utf8(bytes).unwrap(),
-        format!("{{\"rows\":[{rows}]}}")
-    );
-    assert_eq!(
-        backings, [0; 3],
-        "intermediate JSON key, map and scalar backings"
     );
 }

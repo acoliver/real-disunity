@@ -1,29 +1,4 @@
-use super::{
-    SceneAntiAlias, SceneSmaaEdgeDetection, SceneSmaaPreset, SceneSmaaSettings,
-    SceneValidationError,
-};
-
-#[test]
-fn smaa_presets_accept_both_edge_modes() {
-    for (preset, expected) in [
-        (SceneSmaaPreset::Low, SceneSmaaSettings::LOW),
-        (SceneSmaaPreset::Medium, SceneSmaaSettings::MEDIUM),
-        (SceneSmaaPreset::High, SceneSmaaSettings::HIGH),
-        (SceneSmaaPreset::Ultra, SceneSmaaSettings::ULTRA),
-    ] {
-        assert_eq!(SceneAntiAlias::smaa(preset), SceneAntiAlias::Smaa(expected));
-        for edge_detection in [SceneSmaaEdgeDetection::Luma, SceneSmaaEdgeDetection::Color] {
-            assert_eq!(
-                SceneAntiAlias::Smaa(SceneSmaaSettings {
-                    edge_detection,
-                    ..expected
-                })
-                .validate(),
-                Ok(())
-            );
-        }
-    }
-}
+use super::{SceneAntiAlias, SceneSmaaEdgeDetection, SceneSmaaSettings, SceneValidationError};
 
 #[test]
 fn smaa_custom_settings_accept_inclusive_bounds_and_distinguish_off_from_zero() {

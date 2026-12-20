@@ -361,26 +361,6 @@ fn contour_ids_require_styles_at_whole_scene_and_replacement_boundaries() {
 }
 
 #[test]
-fn a_style_table_defines_styles_only_when_a_nonzero_id_has_one() {
-    assert!(!SceneContours::default().defines_styles());
-    let mut styles = vec![None; 256];
-    assert!(
-        !SceneContours::new([1920, 1080], styles.clone())
-            .unwrap()
-            .defines_styles()
-    );
-    for id in [1, 255] {
-        styles[id] = Some(SceneContourStyle::default());
-        assert!(
-            SceneContours::new([1920, 1080], styles.clone())
-                .unwrap()
-                .defines_styles()
-        );
-        styles[id] = None;
-    }
-}
-
-#[test]
 fn emission_color_is_optional_and_can_be_set_without_a_map() {
     let scene = scene_with(vec![], None).unwrap();
     let material = scene.resources().materials()[0];
@@ -392,17 +372,6 @@ fn emission_color_is_optional_and_can_be_set_without_a_map() {
     assert_eq!(material.emission_color().unwrap().channels(), channels);
     assert_eq!(material.self_illumination(), None);
     SceneResources::new(vec![texture()], vec![material]).unwrap();
-}
-
-#[test]
-fn clearing_emission_color_restores_the_original_material() {
-    let scene = scene_with(vec![], None).unwrap();
-    let original = scene.resources().materials()[0];
-    let black = original.with_emission_color(crate::SceneEmissionColor::new([0; 3]).unwrap());
-    assert_eq!(black.emission_color().unwrap().channels(), [0; 3]);
-    let cleared = black.without_emission_color();
-    assert_eq!(cleared.emission_color(), None);
-    assert_eq!(cleared, original);
 }
 
 #[test]

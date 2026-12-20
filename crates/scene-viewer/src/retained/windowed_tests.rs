@@ -19,11 +19,22 @@ struct Watch {
     recreated: bool,
     /// Frames presented after the replacement.
     presented_since_recreation: usize,
+    /// Whether each drain the session installed was attached to a render thread, in order.
+    drains: Vec<bool>,
+    /// The drain installed last, which a synchronous game flush would wait on.
+    drain: crate::RenderDrain,
+    /// Whether a flush-style drain from main returned while the render thread was running.
+    drained_mid_session: bool,
 }
 
 impl RetainedDriver for Watch {
     fn update(&mut self, _host: &mut RetainedHost, _tick: &RetainedTick) -> Result<(), String> {
         Ok(())
+    }
+
+    fn render_thread_drain(&mut self, drain: crate::RenderDrain) {
+        self.drains.push(drain.is_attached());
+        self.drain = drain;
     }
 
     fn event(
@@ -62,6 +73,11 @@ impl Watch {
             None => None,
         };
         self.threads.push(thread);
+        if !self.drained_mid_session {
+            // What a synchronous game flush does: wait for the frames sent so far.
+            self.drain.drain().map_err(|error| error.to_string())?;
+            self.drained_mid_session = true;
+        }
         if self.recreated {
             self.presented_since_recreation += 1;
             if self.presented_since_recreation >= FRAMES {
@@ -81,6 +97,9 @@ pub(crate) fn a_windowed_session_draws_and_presents_on_the_render_thread(
         lost: false,
         recreated: false,
         presented_since_recreation: 0,
+        drains: Vec::new(),
+        drain: crate::RenderDrain::none(),
+        drained_mid_session: false,
     };
     crate::app::pump_for_test(
         event_loop,
@@ -100,4 +119,13 @@ pub(crate) fn a_windowed_session_draws_and_presents_on_the_render_thread(
         "main handed the render thread a replacement surface"
     );
     assert!(watch.presented_since_recreation >= FRAMES);
+    assert_eq!(
+        watch.drains,
+        [true, false],
+        "the session attaches the render thread's drain at start and detaches it at the end"
+    );
+    assert!(
+        watch.drained_mid_session,
+        "a flush from main waited on the running render thread"
+    );
 }

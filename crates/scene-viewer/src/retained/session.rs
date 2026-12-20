@@ -757,6 +757,9 @@ impl Session<'_> {
         ))?;
         let instance = start.instance();
         let mut remote = Remote::spawn(move || Renderer::build_windowed(start))?;
+        // A synchronous game flush waits for the frames this thread has been sent.
+        let drain = remote.drain_handle();
+        self.driver.render_thread_drain(drain);
         let (frames, (flight, view)) =
             remote.call(|renderer| (renderer.flight().clone(), SurfaceView::of(renderer)))?;
         self.host.take_all(frames);
@@ -827,8 +830,10 @@ impl Session<'_> {
         let Some(remote) = self.host.remote.as_mut() else {
             return Ok(());
         };
-        let frames = remote.shutdown()?;
-        self.host.take_all(frames);
+        let frames = remote.shutdown();
+        // The thread has ended, even if it failed: no flush may wait on it.
+        self.driver.render_thread_drain(crate::RenderDrain::none());
+        self.host.take_all(frames?);
         Ok(())
     }
 }

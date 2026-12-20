@@ -6,16 +6,40 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case")]
 pub enum SessionCommand {
-    Step { ticks: u64 },
-    RunUntil { condition: Condition, timeout_ticks: u64 },
-    Capture { path: PathBuf },
-    Key { name: String, action: KeyAction },
-    Text { text: String },
-    Pointer { x: f32, y: f32 },
-    Click { x: f32, y: f32, button: String },
+    Step {
+        ticks: u64,
+    },
+    RunUntil {
+        condition: Condition,
+        timeout_ticks: u64,
+    },
+    Capture {
+        path: PathBuf,
+    },
+    Key {
+        name: String,
+        action: KeyAction,
+    },
+    Text {
+        text: String,
+    },
+    Pointer {
+        x: f32,
+        y: f32,
+    },
+    Click {
+        x: f32,
+        y: f32,
+        button: String,
+    },
     UiTree,
-    Find { label: String },
-    ClickLabel { label: String, nth: Option<usize> },
+    Find {
+        label: String,
+    },
+    ClickLabel {
+        label: String,
+        nth: Option<usize>,
+    },
     Clock,
     Quit,
 }
@@ -95,18 +119,8 @@ impl Session {
         while self.remaining_ticks == 0 {
             match self.commands.pop_front() {
                 Some(SessionCommand::Step { ticks }) => self.remaining_ticks = ticks,
-                Some(SessionCommand::RunUntil { .. }) => return SessionTurn::Held,
-                Some(SessionCommand::Capture { .. })
-                | Some(SessionCommand::Key { .. })
-                | Some(SessionCommand::Text { .. })
-                | Some(SessionCommand::Pointer { .. })
-                | Some(SessionCommand::Click { .. })
-                | Some(SessionCommand::UiTree)
-                | Some(SessionCommand::Find { .. })
-                | Some(SessionCommand::ClickLabel { .. })
-                | Some(SessionCommand::Clock)
-                | Some(SessionCommand::Quit) => continue,
-                None => return SessionTurn::Held,
+                Some(SessionCommand::RunUntil { .. }) | None => return SessionTurn::Held,
+                Some(_) => {}
             }
         }
         self.remaining_ticks -= 1;
@@ -144,7 +158,10 @@ mod tests {
         );
         let result = SessionResult::timeout(6, "tick_reached:10");
         assert_eq!(result.tick, 6);
-        assert_eq!(result.error.as_deref(), Some("condition timed out: tick_reached:10"));
+        assert_eq!(
+            result.error.as_deref(),
+            Some("condition timed out: tick_reached:10")
+        );
     }
 
     #[test]
@@ -155,8 +172,14 @@ mod tests {
             path: "frame.png".into(),
         });
 
-        assert_eq!(session.next_turn(false), super::SessionTurn::Advance { ticks: 1 });
+        assert_eq!(
+            session.next_turn(false),
+            super::SessionTurn::Advance { ticks: 1 }
+        );
         assert_eq!(session.next_turn(true), super::SessionTurn::Held);
-        assert_eq!(session.next_turn(false), super::SessionTurn::Advance { ticks: 1 });
+        assert_eq!(
+            session.next_turn(false),
+            super::SessionTurn::Advance { ticks: 1 }
+        );
     }
 }

@@ -296,20 +296,36 @@ pub(super) fn is_scratch_render(record: &Record) -> bool {
     matches!(record, Record::CameraRender { target, .. } if ids::is_probe_scratch(*target))
 }
 
-/// The textures a record reads or writes.
-pub(super) fn textures_of(record: &Record) -> Vec<worldrunner_render_program::ids::TextureId> {
-    match *record {
-        Record::CameraRender { target, .. } => vec![target],
+/// Visits the textures a record reads or writes, in the order named.
+pub(super) fn each_texture(
+    record: &Record,
+    mut visit: impl FnMut(worldrunner_render_program::ids::TextureId),
+) {
+    match record {
+        Record::CameraRender { target, .. } => visit(*target),
         Record::Blit { source, target, .. }
         | Record::CopyTexture { source, target, .. }
         | Record::CopyTextureRegion { source, target, .. } => {
-            vec![source, target]
+            visit(*source);
+            visit(*target);
         }
-        Record::Clear { ref target, .. } => target.textures().collect(),
-        Record::Draws(ref list) => list.target.textures().collect(),
-        Record::Procedural(ref draw) => draw.target.textures().collect(),
-        Record::GenerateMips { texture } => vec![texture],
-        Record::Globals(_) => Vec::new(),
+        Record::Clear { target, .. } => {
+            for texture in target.textures() {
+                visit(texture);
+            }
+        }
+        Record::Draws(list) => {
+            for texture in list.target.textures() {
+                visit(texture);
+            }
+        }
+        Record::Procedural(draw) => {
+            for texture in draw.target.textures() {
+                visit(texture);
+            }
+        }
+        Record::GenerateMips { texture } => visit(*texture),
+        Record::Globals(_) => {}
     }
 }
 

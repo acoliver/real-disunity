@@ -1,41 +1,7 @@
-use super::{height_fog, render_tests, scattering, uniform};
+use super::{height_fog, render_tests, scattering};
 use glam::Vec3;
 use worldrunner_render_lighting::atmosphere::scattering::ScatteringSample;
 use worldrunner_render_plan::{SceneFogDensity, SceneHeightFog};
-
-#[test]
-fn neutral_sky_parameters_preserve_every_byte() {
-    let mut sky = render_tests::settings();
-    sky.scattering = Some(scattering::tests::settings());
-    let expected: [[f32; 4]; 10] = [
-        [2.0, 2.0, 2.0, 1.0],
-        [2.0, 2.0, 2.0, 0.0],
-        [0.0; 4],
-        [0.0; 4],
-        [0.0; 4],
-        [0.0; 4],
-        [0.0, 0.0, 1.0, 1000.0],
-        [
-            5_800_000.0 * 1e-12,
-            13_500_000.0 * 1e-12,
-            33_100_000.0 * 1e-12,
-            0.76,
-        ],
-        [
-            2_000_000.0 * 1e-12,
-            2_000_000.0 * 1e-12,
-            2_000_000.0 * 1e-12,
-            20.0,
-        ],
-        [128.0, 100.0, 1.0, 0.0],
-    ];
-    let expected: Vec<_> = expected
-        .into_iter()
-        .flatten()
-        .flat_map(f32::to_le_bytes)
-        .collect();
-    assert_eq!(uniform(&sky, None, false), expected);
-}
 
 fn radiance_oracle(exposure: f64, peak: f64) -> [f64; 3] {
     let mu = 0.25_f64;

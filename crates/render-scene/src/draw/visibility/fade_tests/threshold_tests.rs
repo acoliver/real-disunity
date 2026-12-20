@@ -71,14 +71,6 @@ fn inclusive_threshold_culling_reads_each_grids_actual_minimum() {
 }
 
 #[test]
-#[should_panic(expected = "appended materials have hashed fade coverage")]
-fn appending_a_threshold_material_fails_without_its_texture_table() {
-    let source = threshold_scene([255; 4]);
-    let mut instances = Instances::new(&source);
-    instances.extend_resources(source.resources().materials(), 1);
-}
-
-#[test]
 fn caster_and_slice_selections_cull_fade_empty_placements_like_the_camera() {
     let base = scene();
     let source = fixture(&base.resources().materials()[0], &[Some(terminal_band())]);

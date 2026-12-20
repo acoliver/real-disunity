@@ -129,7 +129,8 @@ impl ResidentPages {
             &device.limits(),
             budget,
         )
-        .expect("an empty allocation set fits every budget");
+        .expect("an empty allocation set fits every budget")
+        .owned_by("terrain material pages");
         let mut cache = Self {
             configuration,
             authority: authority.clone(),

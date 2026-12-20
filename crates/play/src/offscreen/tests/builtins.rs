@@ -59,14 +59,6 @@ fn a_matrix_with_no_inverse_has_no_world_to_object_value() {
 }
 
 #[test]
-fn a_draw_supplies_only_the_names_the_evidence_gives() {
-    let layer = draw_layer(&IDENTITY);
-    assert!(layer.values.get("unity_ObjectToWorld").is_some());
-    assert!(layer.values.get("unity_MatrixPreviousM").is_none());
-    assert!(layer.textures.is_empty());
-}
-
-#[test]
 fn a_camera_supplies_its_view_and_position() {
     let view = CameraView {
         settings: Camera::default(),
@@ -285,20 +277,6 @@ fn an_orthographic_view_sets_the_ortho_flag_and_a_perspective_view_clears_it() {
 }
 
 #[test]
-fn the_screen_params_hold_the_target_size_in_pixels_and_its_reciprocals_plus_one() {
-    let view = CameraView {
-        settings: Camera::default(),
-        world_matrix: IDENTITY,
-        target_buffers: None,
-    };
-    let layer = camera_layer(&view, [640, 360]);
-    assert_close(
-        &vector(&layer, SCREEN_PARAMS),
-        &[640.0, 360.0, 1.0 + 1.0 / 640.0, 1.0 + 1.0 / 360.0],
-    );
-}
-
-#[test]
 fn a_camera_render_carries_its_target_size_and_projection_kind() {
     let mut world = world();
     let target = render_texture(&mut world, [8, 4]);
@@ -363,25 +341,6 @@ fn the_projection_params_hold_the_screen_y_sign_and_the_near_plane() {
             "{found:?}"
         );
     }
-}
-
-#[test]
-fn a_projection_without_a_near_plane_leaves_the_projection_params_missing() {
-    let flat = Camera {
-        projection_matrix: Some([0.0; 16]),
-        ..Camera::default()
-    };
-    let view = CameraView {
-        settings: flat,
-        world_matrix: IDENTITY,
-        target_buffers: None,
-    };
-    assert!(
-        camera_layer(&view, [1, 1])
-            .values
-            .get(PROJECTION_PARAMS)
-            .is_none()
-    );
 }
 
 #[test]

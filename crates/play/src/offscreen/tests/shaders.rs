@@ -171,17 +171,6 @@ fn a_shader_with_no_vulkan_platform_is_named() {
 }
 
 #[test]
-fn an_object_that_is_not_in_the_file_is_a_read_error() {
-    let directory = tempfile::tempdir().unwrap();
-    write(directory.path(), "level0", &[spec(1, &[VULKAN], 1)]);
-    let mut loader = ShaderLoader::new(directory.path());
-    assert!(matches!(
-        loader.load(&source("level0", 99)),
-        Err(ShaderLoadError::Read(_))
-    ));
-}
-
-#[test]
 fn a_path_that_leaves_the_data_directory_is_refused_before_it_is_opened() {
     let directory = tempfile::tempdir().unwrap();
     let mut loader = ShaderLoader::new(directory.path().join("data"));

@@ -802,3 +802,6 @@ mod globals;
 
 #[path = "retained_publication.rs"]
 mod publication;
+
+#[path = "retained_admission.rs"]
+mod admission;

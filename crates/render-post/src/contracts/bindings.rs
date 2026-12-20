@@ -68,6 +68,16 @@ impl CheckedBindings {
     ) -> Result<(), ContractError> {
         self.validate_uses(registry, &pass.uses)
     }
+    /// Whether every bound texture view is still the registry's current backing.
+    pub(super) fn check_fresh_views(
+        &self,
+        registry: &ResourceRegistry,
+    ) -> Result<(), ContractError> {
+        self.0
+            .entries
+            .iter()
+            .try_for_each(|entry| registry.check_view(&entry.view))
+    }
     pub(super) fn validate_uses(
         &self,
         registry: &ResourceRegistry,

@@ -195,6 +195,9 @@ pub(super) fn overlaps(a: &Range<u64>, b: &Range<u64>) -> bool {
 #[cfg(test)]
 mod version_tests;
 
+mod run;
+pub(super) use run::BufferRun;
+
 #[cfg(test)]
 thread_local! {
     static VERSION_VISITS: Cell<usize> = const { Cell::new(0) };
@@ -271,7 +274,16 @@ fn validate_range(
     usage: &BufferUse,
     initial: Option<u32>,
 ) -> Result<Range<usize>, ContractError> {
-    let range = &usage.view.range;
+    validate_span_range(spans, usage, &usage.view.range, initial)
+}
+
+/// As `validate_range`, for `range` of the usage's view: the part of it a run leaves exposed.
+fn validate_span_range(
+    spans: &[VersionSpan],
+    usage: &BufferUse,
+    range: &Range<u64>,
+    initial: Option<u32>,
+) -> Result<Range<usize>, ContractError> {
     let first = spans.partition_point(|span| {
         #[cfg(test)]
         record_version_visit();

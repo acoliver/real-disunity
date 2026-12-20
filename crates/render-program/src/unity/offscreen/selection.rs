@@ -6,7 +6,6 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use crate::ids::{CameraId, MaterialId, MeshId, RendererId, ShaderId, TextureId};
-use crate::properties::{PropertyValue, same_reading};
 use crate::resources::{BufferHandle, TextureHandle};
 use crate::unity::shader::PassSelector;
 use crate::unity::state::RenderState;
@@ -17,6 +16,7 @@ use super::list_steps::AttachmentViews;
 use super::packed_blocks::PackedBlocks;
 use super::plan::{DrawSpec, ProgramEntry, Services};
 use super::selection_inputs::InputStamp;
+use super::selection_reads::{StampedLayers, StateRead};
 use super::storage_buffers::StorageInput;
 use super::texture_binding::ChosenTexture;
 use super::textures::TextureTable;
@@ -273,7 +273,7 @@ pub(super) struct SelectionKey {
     pub(super) selector: PassSelector,
     pub(super) keywords: KeywordSetId,
     pub(super) inputs: InputStamp,
-    pub(super) state_reads: Vec<(String, Option<PropertyValue>)>,
+    pub(super) state_reads: Vec<StateRead>,
 }
 
 impl Selection {
@@ -292,15 +292,27 @@ impl Selection {
             && key.keywords == spec.keywords
             // `add_shader` removes the program entry; an old entry can never validate again.
             && svc.programs.get(&key.program).is_some_and(|entry| Arc::ptr_eq(entry, &self.entry))
-            && (key.inputs == inputs || self.reads_match(svc, spec))
+            && (key.inputs == inputs || self.reads_match(svc, spec, inputs))
     }
 
-    /// A layer generation can change without changing this program's effective reads.
-    fn reads_match(&self, svc: &Services<'_>, spec: &DrawSpec<'_>) -> bool {
-        self.key.state_reads.iter().all(|(name, value)| {
+    /// A layer generation can change without changing this program's effective reads. The state
+    /// values are looked up only in layers whose stamp changed, when the stamps were made with
+    /// every state name.
+    fn reads_match(&self, svc: &Services<'_>, spec: &DrawSpec<'_>, inputs: InputStamp) -> bool {
+        let held = &self.key.inputs;
+        let names = svc.selection_inputs.state_names().len();
+        let stamps =
+            (held.state_names() == names && inputs.state_names() == names).then(|| StampedLayers {
+                held: held.layer_ids(),
+                now: inputs.layer_ids(),
+            });
+        let layers = spec.layers.as_slice();
+        let mut lookups = 0;
+        let same = self.key.state_reads.iter().all(|read| {
             count_comparison(svc);
-            same_reading(spec.layers.value(name), value.as_ref())
-        }) && self.resources_match(svc, spec)
+            read.matches(layers, stamps, &mut lookups)
+        });
+        same && self.resources_match(svc, spec)
     }
 
     fn resources_match(&self, svc: &Services<'_>, spec: &DrawSpec<'_>) -> bool {

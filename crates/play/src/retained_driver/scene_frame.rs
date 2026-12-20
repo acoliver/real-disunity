@@ -110,11 +110,7 @@ impl PlayerRetainedDriver {
             .is_some_and(|prior| Arc::ptr_eq(&prior.objects, &candidate.objects));
         let counters = self.scene_tables(viewer, &candidate.objects, reused, &ui)?;
         self.update_ui(viewer, &mut ui)?;
-        let shown = if self.screen_offered {
-            candidate.objects.len()
-        } else {
-            self.tables.census().drawn
-        };
+        let shown = self.tables.census().drawn;
         self.lights_camera(viewer, candidate.plan().camera_state, shown)?;
         CpuProfile::detail("work_counters", || {
             let native = native

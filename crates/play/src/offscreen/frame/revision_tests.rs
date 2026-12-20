@@ -30,6 +30,21 @@ fn adapt(current: &GraphicsSnapshot, storage: &mut FrameStorage) -> Adapted {
     )
 }
 
+fn adapt_with_materials(
+    current: &GraphicsSnapshot,
+    storage: &mut FrameStorage,
+    cache: &mut super::materials::MaterialCache,
+) -> Adapted {
+    adapt_retained(
+        current.into(),
+        (&available(current, 1, &[])).into(),
+        &Settings::cameras(),
+        (false, None),
+        storage,
+        Some(cache),
+    )
+}
+
 fn block_naming(texture: RenderTextureId) -> worldrunner_world_simulation::graphics::ShaderProperties {
     let mut block = worldrunner_world_simulation::graphics::ShaderProperties::default();
     block
@@ -89,7 +104,7 @@ fn render_texture_regeneration_under_an_unchanged_view_revises_the_renderer() {
     storage.recycle(first.frame, first.placements);
 
     let mut description = *world.render_texture(sampled).unwrap();
-    description.sampler.filter = 1;
+    description.sampler.filter = 2;
     world.update_render_texture(sampled, description).unwrap();
     // A new take needs the frame's work recorded again.
     world
@@ -116,17 +131,32 @@ fn render_texture_regeneration_under_an_unchanged_view_revises_the_renderer() {
         second_snapshot.renderers[0].local_to_world,
         "the view itself did not move"
     );
+    assert_eq!(
+        second_snapshot.renderers[0].property_block, first_snapshot.renderers[0].property_block,
+        "the block content did not change"
+    );
+    assert_eq!(
+        second_snapshot.renderers[0].slot_blocks,
+        first_snapshot.renderers[0].slot_blocks
+    );
+    assert_eq!(
+        second_snapshot.renderers[0].materials,
+        first_snapshot.renderers[0].materials
+    );
+    assert_eq!(
+        second_snapshot.renderers[0].mesh, first_snapshot.renderers[0].mesh
+    );
     let second = adapt(&second_snapshot, &mut storage);
     let second_revision = second.frame.renderers[&RendererId(0)].revision;
     assert_ne!(second_revision, first_revision);
+    assert_ne!(
+        second.frame.renderers[&RendererId(0)].block, first_block,
+        "the sampler of the regenerated texture reaches the block layer"
+    );
     let cold = adapt(&second_snapshot, &mut FrameStorage::uncached());
     assert_eq!(
         second.frame.renderers[&RendererId(0)].block,
         cold.frame.renderers[&RendererId(0)].block
-    );
-    assert_ne!(
-        second.frame.renderers[&RendererId(0)].block, first_block,
-        "the sampler of the regenerated texture reaches the block layer"
     );
 }
 
@@ -139,7 +169,8 @@ fn unchanged_renderer_and_material_keep_their_revisions_across_adapts() {
     scene_with_textured_block(&mut world, mat, sampled);
     let current = snapshot(&mut world);
     let mut storage = FrameStorage::default();
-    let first = adapt(&current, &mut storage);
+    let mut cache = super::materials::MaterialCache::default();
+    let first = adapt_with_materials(&current, &mut storage, &mut cache);
     let first_renderer = first.frame.renderers[&RendererId(0)].revision;
     let first_material = first
         .frame
@@ -151,8 +182,12 @@ fn unchanged_renderer_and_material_keep_their_revisions_across_adapts() {
     assert_ne!(first_renderer, 0);
     assert_ne!(first_material, 0);
     storage.recycle(first.frame, first.placements);
-    let second = adapt(&current, &mut storage);
-    assert_eq!(second.frame.renderers[&RendererId(0)].revision, first_renderer);
+    let second = adapt_with_materials(&current, &mut storage, &mut cache);
+    assert_eq!(second.report.renderer_remaps, 0);
+    assert_eq!(second.report.material_rebuilds, 0);
+    assert_eq!(
+        second.frame.renderers[&RendererId(0)].revision, first_renderer
+    );
     assert_eq!(
         second.frame.materials.values().next().unwrap().revision,
         first_material
@@ -250,13 +285,14 @@ fn a_material_whose_texture_revision_changes_gets_a_new_revision() {
         take_snapshot(world)
     };
     let settings = Settings::default();
+    let mut storage = FrameStorage::default();
     let first_snapshot = take(&mut world);
     let first = retained(
         (&first_snapshot).into(),
         (&available(&first_snapshot, 1, &[])).into(),
         &settings,
         (false, None),
-        &mut FrameStorage::default(),
+        &mut storage,
         Some(&mut cache),
     );
     let first_revision = first
@@ -268,7 +304,7 @@ fn a_material_whose_texture_revision_changes_gets_a_new_revision() {
         .expect("one material");
     assert_ne!(first_revision, 0);
     let mut description = *world.render_texture(sampled).unwrap();
-    description.sampler.filter = 1;
+    description.sampler.filter = 2;
     world.update_render_texture(sampled, description).unwrap();
     let current = take(&mut world);
     let second = retained(
@@ -276,7 +312,7 @@ fn a_material_whose_texture_revision_changes_gets_a_new_revision() {
         (&available(&current, 1, &[])).into(),
         &settings,
         (false, None),
-        &mut FrameStorage::default(),
+        &mut storage,
         Some(&mut cache),
     );
     let second_revision = second

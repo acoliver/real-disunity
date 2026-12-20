@@ -1,7 +1,6 @@
 //! Maps material-owned layers once per dependency revision. Draw-owned values remain per frame.
 
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
-use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use worldrunner_render_program::ids::MaterialId;
@@ -54,7 +53,7 @@ pub(super) struct Mapped {
     notes: TextureNotes,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum TextureRevision {
     Render(RenderTextureId, Option<u64>),
     Stored(u64, TextureStatus),
@@ -96,19 +95,6 @@ impl Source<'_> {
             .get(&self.material.shader)
             .copied()
             .unwrap_or_default()
-    }
-
-    fn revision(&self) -> u64 {
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        self.material.generation.hash(&mut hasher);
-        self.material.shader.hash(&mut hasher);
-        self.shader_revision().hash(&mut hasher);
-        self.texture_revisions()
-            .collect::<Vec<_>>()
-            .hash(&mut hasher);
-        self.buffers().collect::<Vec<_>>().hash(&mut hasher);
-        self.own_queue().hash(&mut hasher);
-        hasher.finish().max(1)
     }
 
     fn texture_revisions(&self) -> impl Iterator<Item = TextureRevision> + '_ {
@@ -180,10 +166,15 @@ impl Mapped {
             && source.buffers().eq(self.buffers.iter().copied())
     }
 
-    fn new(source: &Source<'_>, textures: &Textures<'_>, host_names: &[&str]) -> Self {
+    fn new(
+        source: &Source<'_>,
+        textures: &Textures<'_>,
+        host_names: &[&str],
+        revision: u64,
+    ) -> Self {
         let mut local = textures.without_notes();
         let mut material = source.build(&mut local, host_names);
-        material.revision = source.revision();
+        material.revision = revision;
         Self {
             generation: source.material.generation,
             shader: source.material.shader,
@@ -309,7 +300,9 @@ impl<'a> Mapper<'a> {
             {
                 self.report.material_rebuilds += 1;
             }
-            let material = source.build(&mut self.textures, &host_filled(&self.settings.supplied));
+            let mut material =
+                source.build(&mut self.textures, &host_filled(&self.settings.supplied));
+            material.revision = self.storage.next_revision();
             return Arc::new(material);
         };
         let entry = cache.entries.entry(id);
@@ -320,11 +313,13 @@ impl<'a> Mapper<'a> {
                 {
                     self.report.material_rebuilds += 1;
                 }
+                let revision = self.storage.next_revision();
                 entry
                     .insert_entry(Mapped::new(
                         source,
                         &self.textures,
                         &host_filled(&self.settings.supplied),
+                        revision,
                     ))
                     .into_mut()
             }

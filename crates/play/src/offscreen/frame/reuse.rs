@@ -3,7 +3,6 @@
 //! texture readings are unchanged keeps its mapped layers and recomputes only its per-draw values.
 
 use std::collections::BTreeMap;
-use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use worldrunner_render_program::ids::{MaterialId, MeshId};
@@ -34,13 +33,17 @@ pub(in crate::offscreen) struct Cached {
     parts: RendererParts,
     readings: Vec<Reading>,
     drawn: Drawn,
+    /// The revision of the `Renderer` this entry last produced. Kept only when
+    /// every part and the per-draw layer are reused unchanged; a rebuild of any
+    /// of them takes the next revision from the storage.
+    produced_revision: u64,
 }
 
 /// Everything a renderer's per-draw layer is made from. The matrix is kept as bits so that a
 /// matrix that differs only in a signed zero or a NaN payload counts as moved. `lit` is the light
 /// factor the cameras agreed on, not a stamp of the lights or cameras, so a change to either that
 /// alters the factor alters the key and one that does not leaves it.
-#[derive(PartialEq, Eq, Hash)]
+#[derive(PartialEq, Eq)]
 struct DrawInputs {
     local_to_world: [u32; 16],
     layer: u32,
@@ -112,9 +115,10 @@ impl<'a> Mapper<'a> {
         let mut probe = self.textures.without_notes();
         let held = readings(view.blocks(), &mut probe);
         let drawn = self.drawn(view);
+        let revision = self.storage.next_revision();
         let renderer = Self::renderer_of(
             view,
-            self.mapped_revision(view),
+            revision,
             (parts.mesh, Arc::clone(&parts.materials)),
             (parts.block.clone(), parts.slot_blocks.clone()),
             drawn.values.clone(),
@@ -125,6 +129,7 @@ impl<'a> Mapper<'a> {
             parts,
             readings: held,
             drawn,
+            produced_revision: revision,
         });
         Ok(renderer)
     }
@@ -144,16 +149,6 @@ impl<'a> Mapper<'a> {
             .iter()
             .position(|held| std::ptr::eq(held, view))
             .and_then(|index| self.snapshot.renderer_revisions.get(index).copied())
-    }
-
-    pub(super) fn mapped_revision(&self, view: &RendererView) -> u64 {
-        let Some(view_revision) = self.snapshot_revision_of(view) else {
-            return 0;
-        };
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        view_revision.hash(&mut hasher);
-        self.draw_inputs(view).hash(&mut hasher);
-        hasher.finish().max(1)
     }
 
     /// The renderer `known` maps, when `view` is the same renderer and the mesh, material slots
@@ -184,17 +179,37 @@ impl<'a> Mapper<'a> {
         if readings(view.blocks(), &mut probe) != known.readings {
             return None;
         }
-        self.textures.apply_notes(&known.parts.notes);
+        let mut local = self.textures.without_notes();
+        let block = view
+            .property_block
+            .as_ref()
+            .map_or_else(PropertyLayer::default, |block| {
+                crate::offscreen::properties::layer(block, &mut local)
+            });
+        let slot_blocks = crate::offscreen::properties::slot_layers(
+            &view.slot_blocks,
+            known.parts.materials.len(),
+            &mut local,
+        );
+        let parts_unchanged = block == known.parts.block && slot_blocks == known.parts.slot_blocks;
+        self.textures.apply_notes(&local.into_notes());
+        if !parts_unchanged {
+            return None;
+        }
         known.view.local_to_world = view.local_to_world;
         let inputs = self.draw_inputs(view);
-        if known.drawn.inputs != inputs {
+        let revision = if known.drawn.inputs != inputs {
             #[cfg(test)]
             self.count_renderer_draw();
             known.drawn = Self::build_drawn(view, inputs);
-        }
+            self.storage.next_revision()
+        } else {
+            known.produced_revision
+        };
+        known.produced_revision = revision;
         Some(Self::renderer_of(
             view,
-            self.mapped_revision(view),
+            revision,
             (mesh, Arc::clone(&known.parts.materials)),
             (known.parts.block.clone(), known.parts.slot_blocks.clone()),
             known.drawn.values.clone(),

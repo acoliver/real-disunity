@@ -80,7 +80,7 @@ impl<'a> Mapper<'a> {
             self.renderer_draw(&view.local_to_world, view.layer, view.rendering_layer_mask);
         Ok(Self::renderer_of(
             view,
-            self.mapped_revision(view),
+            self.storage.next_revision(),
             (mesh, materials),
             (block, slot_blocks),
             per_draw,

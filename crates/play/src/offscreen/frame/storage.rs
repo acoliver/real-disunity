@@ -15,7 +15,6 @@ use super::globals::GlobalCache;
 use super::reuse::Cached;
 use super::{Available, Placed};
 
-#[derive(Default)]
 pub(in crate::offscreen) struct FrameStorage {
     frame: Option<OffscreenFrame>,
     placements: Vec<Placed>,
@@ -42,6 +41,9 @@ pub(in crate::offscreen) struct FrameStorage {
     pub(crate) retained_list_position: usize,
     /// The retained cull results of the previous pass, by cull record id.
     pub(crate) retained_culls: FxHashMap<u64, RetainedCull>,
+    /// The next revision to hand out, starting at 1. Revisions are counters, not
+    /// hashes of content: two different contents never share one.
+    pub(crate) next_revision: u64,
 }
 
 /// The inputs a retained list resolution was made from, and the list it made.
@@ -107,12 +109,44 @@ enum DrainCache {
     Disabled,
 }
 
+impl Default for FrameStorage {
+    fn default() -> Self {
+        Self {
+            frame: None,
+            placements: Vec::new(),
+            materials_written: FxHashSet::default(),
+            material_sources: FxHashMap::default(),
+            globals: GlobalCache::default(),
+            log_counts: false,
+            cache: DrainCache::default(),
+            #[cfg(test)]
+            unmemoized_lights: false,
+            renderer_cache: Vec::new(),
+            empty_slots: Arc::default(),
+            renderers_written: FxHashSet::default(),
+            slots: Vec::new(),
+            draws: Vec::new(),
+            retained_lists: Vec::new(),
+            retained_list_position: 0,
+            retained_culls: FxHashMap::default(),
+            next_revision: 1,
+        }
+    }
+}
+
 impl FrameStorage {
     pub(in crate::offscreen) fn with_counts(log_counts: bool) -> Self {
         Self {
             log_counts,
             ..Self::default()
         }
+    }
+
+    /// Hands out the next revision, unique within this storage.
+    pub(crate) fn next_revision(&mut self) -> u64 {
+        let revision = self.next_revision;
+        self.next_revision = self.next_revision.saturating_add(1).max(1);
+        revision
     }
 
     pub(crate) fn begin(&mut self, available: &Available) -> (OffscreenFrame, Vec<Placed>) {

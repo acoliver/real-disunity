@@ -96,14 +96,16 @@ fn encode_frame(context: &GpuContext, resident: &mut ShadowedScene, frame: &mut 
 }
 
 /// Frame 1 selects every view and draws every cascade: the record from engine main 320ecd493,
-/// taken before draws returned their counts, on Metal. Frame 2 repeats the selections and draws
-/// no cascade, since every map is still up to date. Frame 3 follows a moved caster and redraws
-/// only the cascades it reaches, cascades 1 to 3. Frames 2 and 3 are recorded on RADV under the
+/// taken before draws returned their counts, on Metal. Cascade counts are pre-cull submissions,
+/// so their instance totals include candidates that GPU culling later rejects. Frame 2 repeats
+/// the selections and draws no cascade, since every map is still up to date. Frame 3 follows a
+/// moved caster and redraws only the cascades it reaches, cascades 1 to 3. Frames 2 and 3 are
+/// recorded on RADV under the
 /// redraw-only-when-changed contract.
 const PINNED: [u64; 3] = [
-    17_212_720_575_414_274_461,
-    14_054_218_534_152_170_345,
-    4_856_574_461_750_525_625,
+    2_447_318_117_715_527_969,
+    4_346_457_919_558_563_093,
+    938_153_183_250_243_426,
 ];
 
 #[test]

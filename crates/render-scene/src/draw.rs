@@ -474,15 +474,8 @@ impl SceneGpu {
         let sampler = device.create_sampler(&crate::upload::material_sampler_descriptor(
             worldrunner_render_plan::TextureAnisotropy::default(),
         ));
-        let (material_uniforms, material_imports) = resources::upload_materials(
-            device,
-            scene,
-            &resources::MaterialBindings {
-                views: &views,
-                placeholder: &placeholder_view,
-                heights: &contact_heights,
-            },
-        );
+        let (material_uniforms, material_imports) =
+            upload_materials(device, scene, &views, &placeholder_view, &contact_heights);
         let arena =
             MeshArena::new(mesh_arena::MAX_CHUNK_BYTES.min(device.limits().max_buffer_size));
         let meshes = arena.upload(device, authority.census(), &prepared.meshes)?;
@@ -805,6 +798,25 @@ impl SceneGpu {
 }
 
 use resources::upload_textures;
+
+fn upload_materials(
+    device: &Device,
+    scene: &RenderScene,
+    views: &[TextureView],
+    placeholder: &TextureView,
+    heights: &Buffer,
+) -> (Vec<Buffer>, Vec<crate::object::prepared::LentMaterial>) {
+    resources::upload_materials(
+        device,
+        scene,
+        &resources::MaterialBindings {
+            views,
+            placeholder,
+            heights,
+        },
+    )
+}
+
 mod environment;
 mod prepared;
 mod resources;
@@ -846,13 +858,11 @@ fn prepared_objects(
     scene: &worldrunner_render_plan::RenderScene,
     pipelines: &ScenePipelines,
 ) -> crate::object::prepared::PreparedObjects {
-    let unpack = crate::object::prepared::declared::DeclaredUnpack::new(
-        device,
-        authority.census(),
-        scene,
-    );
-    let objects = crate::object::prepared::PreparedObjects::new(authority.clone(), materials, palette)
-        .declaring(scene.geometry().declared_formats(), unpack);
+    let unpack =
+        crate::object::prepared::declared::DeclaredUnpack::new(device, authority.census(), scene);
+    let objects =
+        crate::object::prepared::PreparedObjects::new(authority.clone(), materials, palette)
+            .declaring(scene.geometry().declared_formats(), unpack);
     objects.warm(pipelines.object_context());
     objects
 }

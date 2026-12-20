@@ -62,7 +62,7 @@ fn declared_quad(scale: f32) -> SceneMesh {
         DeclaredVertices {
             format: DeclaredFormatId::from_raw(0),
             bytes: bytes.into(),
-            unpack: (scale != 1.0).then_some([scale, scale, scale, 1.0]),
+            unpack: Some([scale, scale, scale, 1.0]),
         },
         vec![0, 1, 2, 0, 2, 3].into(),
         ([-300, -300, 0], [300, 300, 0]),
@@ -85,8 +85,8 @@ pub(super) fn declared_scene_with_scale(scale: f32) -> RenderScene {
         vec![super::fixture::quad(3_000), declared_quad(scale)],
         objects,
     )
-        .and_then(|geometry| geometry.with_declared_formats(vec![position_format()]))
-        .unwrap();
+    .and_then(|geometry| geometry.with_declared_formats(vec![position_format()]))
+    .unwrap();
     RenderScene::new(SceneParts {
         resources: engine.resources().clone(),
         geometry,

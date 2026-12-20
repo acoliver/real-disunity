@@ -56,15 +56,17 @@ impl DeclaredUnpack {
         census: &worldrunner_render_gpu::census::MemoryCensus,
         scene: &worldrunner_render_plan::RenderScene,
     ) -> Self {
-        let stride = 16_u64.next_multiple_of(u64::from(device.limits().min_uniform_buffer_offset_alignment));
+        let stride = 16_u64.next_multiple_of(u64::from(
+            device.limits().min_uniform_buffer_offset_alignment,
+        ));
         let mut offsets = Vec::new();
         let mut bytes = Vec::new();
         for mesh in scene.geometry().meshes() {
             let mut levels = Vec::new();
             for lod in mesh.lods() {
-                let unpack = lod.declared_vertices().map(|vertices| {
-                    vertices.unpack.unwrap_or([1.0; 4])
-                });
+                let unpack = lod
+                    .declared_vertices()
+                    .map(|vertices| vertices.unpack.unwrap_or([1.0; 4]));
                 levels.push(unpack.map(|value| {
                     let offset = u32::try_from(bytes.len()).expect("uniform offsets fit u32");
                     bytes.resize(bytes.len() + usize::try_from(stride).unwrap(), 0);
@@ -108,18 +110,20 @@ impl DeclaredUnpack {
         if let Some((_, group)) = self.groups.read().get(&id) {
             return group.clone();
         }
-        let group = context.device().create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("declared level unpack"),
-            layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                    buffer: &self.buffer,
-                    offset: 0,
-                    size: std::num::NonZeroU64::new(16),
-                }),
-            }],
-        });
+        let group = context
+            .device()
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("declared level unpack"),
+                layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &self.buffer,
+                        offset: 0,
+                        size: std::num::NonZeroU64::new(16),
+                    }),
+                }],
+            });
         self.groups
             .write()
             .insert(id, (context.downgrade(), group.clone()));

@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use worldrunner_render_gpu::configuration::{
     AllocationBudget, AllocationReservation, AllocationSet, ConfigurationError,
 };
+use worldrunner_render_gpu::census::{CensusEntry, MemoryCensus, ResourceClass};
 use worldrunner_render_gpu::submission::LeaseError;
 
 use crate::error::ProgramError;
@@ -65,6 +66,8 @@ struct Live {
     /// The part of `own` the shared memory census counts too.
     counted: u64,
     note: Note,
+    /// Keeps this set in the shared census until its reservation is dropped.
+    _census: Option<CensusEntry>,
 }
 
 #[derive(Default)]
@@ -107,7 +110,7 @@ impl Ledger {
         &self,
         limits: &wgpu::Limits,
         budget: AllocationBudget,
-        census: u64,
+        (memory_census, census): (&MemoryCensus, u64),
         set: &AllocationSet,
         note: Note,
     ) -> Result<Reservation, ProgramError> {
@@ -132,10 +135,26 @@ impl Ledger {
                 budget,
             }));
         }
-        let counted = if note.in_census { own } else { 0 };
+        let counted = own;
+        let census_entry = (!note.in_census && backing.is_none()).then(|| {
+            let class = if note.detail.is_empty() {
+                ResourceClass::Uniform
+            } else {
+                ResourceClass::Texture
+            };
+            memory_census.track_owned(class, &note.label, own)
+        });
         held.next += 1;
         let id = held.next;
-        held.sets.insert(id, Live { own, counted, note });
+        held.sets.insert(
+            id,
+            Live {
+                own,
+                counted,
+                note,
+                _census: census_entry,
+            },
+        );
         held.bytes = total;
         held.counted += counted;
         held.peak = held.peak.max(total);

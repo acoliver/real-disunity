@@ -272,7 +272,7 @@ impl ProgramRuntime {
         self.ledger.admit(
             &self.device.limits(),
             self.admission_budget(),
-            self.census_bytes(),
+            (self.authority.census(), self.census_bytes()),
             allocations,
             note,
         )

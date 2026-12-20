@@ -14,6 +14,7 @@ mod layout;
 mod module;
 mod offscreen;
 mod ownership;
+mod runtime_census;
 mod packet;
 mod pass;
 mod patch;

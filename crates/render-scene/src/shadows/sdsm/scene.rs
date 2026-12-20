@@ -537,6 +537,7 @@ impl SceneDepthFitting {
         let normals = FrameProduct::normals().attachment(&metadata.normals)?;
         if let Some(fitting) = &mut self.fitting {
             if fitting.rebind(
+                context.submission().census(),
                 context.device(),
                 ReductionSources {
                     depth: &depth,
@@ -549,6 +550,7 @@ impl SceneDepthFitting {
             }
         } else {
             self.fitting = Some(DepthFitting::new(
+                context.submission().census(),
                 context.device(),
                 self.settings,
                 ReductionSources {

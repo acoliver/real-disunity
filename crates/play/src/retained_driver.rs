@@ -474,6 +474,31 @@ fn finish(
 
 /// Boots the host, loads the scene and makes the viewer and the driver that plays it. `gpu`
 /// answers the scene's GPU flushes from the first one, so it is installed before the scene loads.
+/// Starts a session run's viewer, driver and shared GPU, windowless. The caller
+/// drives the windowless host until the session script quits.
+pub(crate) fn start_driver_for_session(
+    prepared: &PreparedPlayer,
+    window: &PlayerWindow,
+) -> Result<(RetainedHost, PlayerRetainedDriver, SharedGpu), PlayError> {
+    window.validate()?;
+    let mut shared = headless_shared_gpu();
+    let options = ViewerOptions {
+        render_clock: RenderClock::Fixed(Duration::ZERO),
+        ..viewer_options(window)
+    };
+    let gpu = window_gpu(
+        &prepared.data,
+        &prepared.gpu,
+        &mut SharedDevice {
+            gpu: &mut shared,
+            options: &options,
+        },
+    )?;
+    let (viewer, mut driver) = start_window(prepared, window, options, gpu)?;
+    driver.write_frames();
+    Ok((viewer, driver, shared))
+}
+
 fn start_window(
     prepared: &PreparedPlayer,
     window: &PlayerWindow,
@@ -600,8 +625,8 @@ struct ScreenOffer {
     producer: Option<capture_offer::PendingProducer>,
 }
 
-struct PlayerRetainedDriver {
-    host: DisunityHost,
+pub(crate) struct PlayerRetainedDriver {
+    pub(crate) host: DisunityHost,
     accepted_base: Option<scene_frame::SceneBase>,
     launch_start: Option<Instant>,
     viewer_started: Option<Instant>,

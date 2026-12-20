@@ -62,7 +62,9 @@ impl SessionScript {
     }
 
     /// Seeds the queue with the existing `--key`, `--click` and `--capture` flags, turned
-    /// into commands for the same queue as socket commands.
+    /// into commands for the same queue as socket commands. Keys keep their codes; the
+    /// caller maps a code back to a name before enqueueing, so the script only sees
+    /// `SessionCommand`s.
     pub(crate) fn seed_window(
         &mut self,
         keys: &[(u64, u16, bool)],
@@ -124,6 +126,7 @@ impl SessionScript {
     /// or the queue is empty, else advance one fixed step. A `run_until` wait advances one
     /// step per update until the caller completes or times out the wait.
     pub(crate) fn next(&mut self, _tick: &RetainedTick) -> Turn {
+        self.poll_inbox();
         if self.pending_capture.is_some() || self.quit {
             return Turn::Held;
         }
@@ -263,9 +266,7 @@ impl SessionScript {
                 // Handled by the driver after the advance, which owns the UI tree.
                 self.pending_ui = Some(command.clone());
             }
-            SessionCommand::Step { .. }
-            | SessionCommand::RunUntil { .. }
-            | SessionCommand::Quit => {}
+            SessionCommand::Step { .. } | SessionCommand::RunUntil { .. } | SessionCommand::Quit => {}
         }
         Ok(())
     }
@@ -410,9 +411,7 @@ fn parse_button(name: &str) -> Result<PointerButton, PlayError> {
         "left" => Ok(PointerButton::Left),
         "right" => Ok(PointerButton::Right),
         "middle" => Ok(PointerButton::Middle),
-        other => Err(PlayError::Invalid(format!(
-            "unknown pointer button `{other}`"
-        ))),
+        other => Err(PlayError::Invalid(format!("unknown pointer button `{other}`"))),
     }
 }
 

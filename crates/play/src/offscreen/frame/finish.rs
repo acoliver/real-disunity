@@ -232,6 +232,10 @@ impl<'a> Mapper<'a> {
     }
 
     pub(super) fn finish(mut self) -> Adapted {
+        self.storage
+            .mesh_draws
+            .lists
+            .truncate(usize::try_from(self.script.mesh_draws).unwrap_or(usize::MAX));
         let mut used = self.textures.used().clone();
         used.extend(
             self.frame

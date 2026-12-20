@@ -12,9 +12,7 @@ use worldrunner_world_simulation::graphics::{
     RenderTextureId, ShaderProperties, TargetRef,
 };
 
-use super::super::tests::support::{
-    available, material, render_texture, shader, snapshot, world,
-};
+use super::super::tests::support::{available, material, render_texture, shader, snapshot, world};
 use super::{Adapted, FrameStorage, Settings, adapt_retained};
 
 const MESH: u64 = 42;
@@ -42,21 +40,19 @@ fn scene_world() -> (World, RenderTextureId) {
 
 fn draw(
     world: &mut World,
-    mesh: u64,
     matrix: Mat4,
     material: WorldMaterialId,
-    submesh: u32,
-    pass: i32,
+    selection: (u32, i32),
     block: Option<ShaderProperties>,
     instances: u32,
 ) {
     world
         .record_offscreen(OffscreenWork::DrawMesh {
-            mesh,
+            mesh: MESH,
             matrix: matrix.to_cols_array(),
             material,
-            submesh,
-            pass,
+            submesh: selection.0,
+            pass: selection.1,
             block: block.map(Box::new),
             instances,
         })
@@ -67,16 +63,7 @@ fn basic_snapshot() -> (GraphicsSnapshot, WorldMaterialId) {
     let (mut world, _) = scene_world();
     let shader = shader(&mut world, "meshdraw");
     let material = material(&mut world, shader);
-    draw(
-        &mut world,
-        MESH,
-        Mat4::IDENTITY,
-        material,
-        0,
-        0,
-        None,
-        1,
-    );
+    draw(&mut world, Mat4::IDENTITY, material, (0, 0), None, 1);
     (snapshot(&mut world), material)
 }
 
@@ -94,7 +81,9 @@ fn adapt(current: &GraphicsSnapshot, storage: &mut FrameStorage) -> Adapted {
     )
 }
 
-fn draw_lists(adapted: &Adapted) -> Vec<Arc<worldrunner_render_program::unity::offscreen::frame::DrawList>> {
+fn draw_lists(
+    adapted: &Adapted,
+) -> Vec<Arc<worldrunner_render_program::unity::offscreen::frame::DrawList>> {
     adapted
         .frame
         .records
@@ -155,15 +144,45 @@ fn two_adapts_of_one_snapshot_share_mesh_draw_arc_and_report() {
 }
 
 #[test]
+fn repeated_mesh_draws_each_keep_their_list_arc() {
+    let (current, _) = with_work(|world, material| {
+        draw(world, Mat4::IDENTITY, material, (0, 0), None, 1);
+        draw(
+            world,
+            Mat4::from_translation(Vec3::X),
+            material,
+            (0, 0),
+            None,
+            1,
+        );
+    });
+    let mut storage = FrameStorage::default();
+    let first = adapt(&current, &mut storage);
+    let first_lists = draw_lists(&first);
+    storage.recycle(first.frame, first.placements);
+    let second = adapt(&current, &mut storage);
+    let second_lists = draw_lists(&second);
+    assert_eq!(first_lists.len(), second_lists.len());
+    assert!(
+        first_lists
+            .iter()
+            .zip(second_lists)
+            .all(|(a, b)| Arc::ptr_eq(a, &b))
+    );
+    storage.recycle(second.frame, second.placements);
+}
+
+#[test]
 fn moved_matrix_returns_new_list_equal_to_cold() {
     let (current, _) = basic_snapshot();
     let mut storage = FrameStorage::default();
     step(&mut storage, &current);
     let mut changed = current.clone();
-    if let Some(OffscreenWork::DrawMesh { matrix, .. }) =
-        changed.work.make_mut().iter_mut().find(|work| {
-            matches!(work, OffscreenWork::DrawMesh { .. })
-        })
+    if let Some(OffscreenWork::DrawMesh { matrix, .. }) = changed
+        .work
+        .make_mut()
+        .iter_mut()
+        .find(|work| matches!(work, OffscreenWork::DrawMesh { .. }))
     {
         *matrix = Mat4::from_translation(Vec3::X).to_cols_array();
     } else {
@@ -181,15 +200,16 @@ fn changed_block_value_returns_new_list_equal_to_cold() {
         block
             .set(PropertyValue::Float("_Amount".into(), 1.0))
             .unwrap();
-        draw(world, MESH, Mat4::IDENTITY, material, 0, 0, Some(block), 1);
+        draw(world, Mat4::IDENTITY, material, (0, 0), Some(block), 1);
     });
     let mut storage = FrameStorage::default();
     step(&mut storage, &current);
     let mut changed = current.clone();
-    if let Some(OffscreenWork::DrawMesh { block: Some(b), .. }) =
-        changed.work.make_mut().iter_mut().find(|work| {
-            matches!(work, OffscreenWork::DrawMesh { block: Some(_), .. })
-        })
+    if let Some(OffscreenWork::DrawMesh { block: Some(b), .. }) = changed
+        .work
+        .make_mut()
+        .iter_mut()
+        .find(|work| matches!(work, OffscreenWork::DrawMesh { block: Some(_), .. }))
     {
         b.set(PropertyValue::Float("_Amount".into(), 2.0)).unwrap();
     } else {
@@ -207,10 +227,11 @@ fn changed_instance_count_returns_new_list_equal_to_cold() {
     let mut storage = FrameStorage::default();
     step(&mut storage, &current);
     let mut changed = current.clone();
-    if let Some(OffscreenWork::DrawMesh { instances, .. }) =
-        changed.work.make_mut().iter_mut().find(|work| {
-            matches!(work, OffscreenWork::DrawMesh { .. })
-        })
+    if let Some(OffscreenWork::DrawMesh { instances, .. }) = changed
+        .work
+        .make_mut()
+        .iter_mut()
+        .find(|work| matches!(work, OffscreenWork::DrawMesh { .. }))
     {
         *instances = 3;
     } else {
@@ -250,10 +271,11 @@ fn changed_batch_window_returns_new_list_equal_to_cold() {
     let mut storage = FrameStorage::default();
     step(&mut storage, &current);
     let mut changed = current.clone();
-    if let Some(OffscreenWork::DrawMeshBatch { batch, .. }) =
-        changed.work.make_mut().iter_mut().find(|work| {
-            matches!(work, OffscreenWork::DrawMeshBatch { .. })
-        })
+    if let Some(OffscreenWork::DrawMeshBatch { batch, .. }) = changed
+        .work
+        .make_mut()
+        .iter_mut()
+        .find(|work| matches!(work, OffscreenWork::DrawMeshBatch { .. }))
     {
         batch.size = 128;
     } else {
@@ -287,10 +309,11 @@ fn changed_view_value_returns_new_list_equal_to_cold() {
     let mut storage = FrameStorage::default();
     step(&mut storage, &current);
     let mut changed = current.clone();
-    if let Some(OffscreenWork::SetViewProjection { view, .. }) =
-        changed.work.make_mut().iter_mut().find(|work| {
-            matches!(work, OffscreenWork::SetViewProjection { .. })
-        })
+    if let Some(OffscreenWork::SetViewProjection { view, .. }) = changed
+        .work
+        .make_mut()
+        .iter_mut()
+        .find(|work| matches!(work, OffscreenWork::SetViewProjection { .. }))
     {
         *view = Mat4::from_translation(Vec3::X).to_cols_array();
     } else {
@@ -306,14 +329,12 @@ fn draw_inserted_before_others_shifts_ordinals_and_matches_cold() {
     let (mut world, _) = scene_world();
     let shader = shader(&mut world, "meshdraw");
     let material = material(&mut world, shader);
-    draw(&mut world, MESH, Mat4::IDENTITY, material, 0, 0, None, 1);
+    draw(&mut world, Mat4::IDENTITY, material, (0, 0), None, 1);
     draw(
         &mut world,
-        MESH,
         Mat4::from_translation(Vec3::X),
         material,
-        0,
-        0,
+        (0, 0),
         None,
         1,
     );

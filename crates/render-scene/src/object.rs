@@ -7,6 +7,7 @@
 
 mod blend;
 mod casting;
+mod game_material;
 pub(crate) mod layout;
 pub(crate) mod prepared;
 pub(crate) mod program;
@@ -18,3 +19,5 @@ mod capture_tests;
 pub(crate) mod cost_tests;
 #[cfg(test)]
 mod program_tests;
+
+pub use game_material::{GameMaterialProgram, GameMaterialPrograms};

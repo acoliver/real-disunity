@@ -148,7 +148,7 @@ impl AudioMixer {
         self.admit_voice(clip, &options, bus)
     }
     /// Output frames a voice started now with these settings renders before it completes,
-    /// at the current output rate.
+    /// at the current output rate: `Clip::duration` times the rate, rounded up.
     pub fn voice_frames(
         &self,
         clip: &ClipHandle,
@@ -158,22 +158,10 @@ impl AudioMixer {
         if clip.owner != self.owner {
             return Err(AudioError::UnknownClip);
         }
-        let step = Self::voice_step(&self.clips[clip.index], pitch, start_frame)?;
+        let step = self.clips[clip.index].step(pitch, start_frame)?;
         let remaining =
             (self.clips[clip.index].samples().len() as u64 - start_frame) * u64::from(self.rate);
         Ok(remaining.div_ceil(step))
-    }
-    /// The phase step of a voice, refusing a pitch that would never advance the clip and a
-    /// start at or past its end.
-    fn voice_step(clip: &Clip, pitch: Pitch, start_frame: u64) -> Result<u64, AudioError> {
-        let step = (u64::from(clip.sample_rate()) * u64::from(pitch.units())) >> 16;
-        if step == 0 {
-            return Err(AudioError::InvalidPitch);
-        }
-        if start_frame >= clip.samples().len() as u64 {
-            return Err(AudioError::StartBeyondEnd);
-        }
-        Ok(step)
     }
     pub fn configure_bus(&mut self, name: &str, config: BusConfig) -> Result<(), AudioError> {
         self.routing.configure(name, config)
@@ -198,7 +186,7 @@ impl AudioMixer {
         if clip.owner != self.owner {
             return Err(AudioError::UnknownClip);
         }
-        let step = Self::voice_step(&self.clips[clip.index], pitch, start_frame)?;
+        let step = self.clips[clip.index].step(pitch, start_frame)?;
         if self.occupied_voices() == MAX_VOICES {
             return Err(AudioError::VoiceLimit);
         }

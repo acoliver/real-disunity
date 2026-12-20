@@ -83,6 +83,14 @@ impl TimeSpan {
         (u128::from(self.num) * u128::from(fixed.den))
             / (u128::from(self.den) * u128::from(fixed.num))
     }
+    /// Whole steps of `step` needed to cover this span, rounded up: the number of fixed
+    /// ticks a sound of this length occupies. A zero step never covers anything.
+    #[must_use]
+    pub fn ceil_steps(self, step: Self) -> u128 {
+        assert!(step.num != 0, "a zero step cannot cover a time span");
+        (u128::from(self.num) * u128::from(step.den))
+            .div_ceil(u128::from(self.den) * u128::from(step.num))
+    }
     /// Whole nanoseconds, rounded down and saturated at `u64::MAX`.
     #[must_use]
     pub fn nanos(self) -> u64 {

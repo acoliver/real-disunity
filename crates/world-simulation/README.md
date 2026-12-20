@@ -75,8 +75,13 @@ the nearest step. A voice advances its phase by `clip_rate * steps >> 16` per
 output frame, so pitched playback keeps the integer phase and renders the same
 bits on every platform. `start_frame` starts playback at that source frame and
 must lie before the clip's end. `Pitch::ONE` at frame 0 is ordinary playback.
-`voice_frames(clip, pitch, start_frame)` returns the number of output frames
-such a voice renders before it ends, at the mixer's current output rate.
+`Clip::duration(pitch, start_frame)` is the exact playing time of such a voice
+as a `TimeSpan`: a voice consumes `step` source frames per second, so it lasts
+`(len - start_frame) / step` seconds whatever the output rate. A game can
+schedule against its own fixed tick with it and needs no mixer or device:
+`TimeSpan::ceil_steps(tick)` gives the whole ticks the sound occupies.
+`voice_frames(clip, pitch, start_frame)` is that time at the mixer's current
+output rate, rounded up to whole output frames.
 
 Per-voice and master gains are finite in 0..=16. Voices sum in creation order;
 master gain follows the sum, then output hard-clips to [-1, 1]. Mute outputs zero

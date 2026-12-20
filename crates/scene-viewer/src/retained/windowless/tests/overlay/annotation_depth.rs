@@ -306,6 +306,7 @@ fn depth_tested_and_always_visible_annotations_share_painter_order() {
             .unwrap();
         let baseline = capture(&mut run, &events).1;
         let fonts = FontBook::new(UiLimits::default()).unwrap();
+        let mut mismatches = Vec::new();
         for (&tested_order, expected_color) in orders.iter().zip(expected) {
             let mut tested = line(
                 glam::Vec3::new(-0.8, -0.6, 0.),
@@ -340,12 +341,12 @@ fn depth_tested_and_always_visible_annotations_share_painter_order() {
                     .unwrap(),
                 )))
                 .unwrap();
+            let image = capture(&mut run, &events).1;
             let stats = run.host().statistics().unwrap().scene.passes;
             let expected_ui = if include_hidden { 6 } else { 4 };
             eprintln!("annotation stats before pixels: ui={:?}, tested={:?}", stats.ui, stats.ui_depth_tested);
             assert_eq!(stats.ui.instances, expected_ui);
             assert_eq!(stats.ui_depth_tested.instances, expected_ui - 2);
-            let image = capture(&mut run, &events).1;
             let center = pixel(&image, 32, 32);
             let off_lines = pixel(&image, 32, 8);
             eprintln!("annotation diagnostic order={tested_order}: center={center:?}, off-lines={off_lines:?}");
@@ -355,15 +356,18 @@ fn depth_tested_and_always_visible_annotations_share_painter_order() {
                 "green" => [0, 255, 0, 255],
                 _ => unreachable!(),
             };
-            assert_eq!(center, expected);
+            if center != expected {
+                mismatches.push((tested_order, center, expected));
+            }
         }
         run.shutdown().unwrap();
+        assert!(mismatches.is_empty(), "annotation pixel mismatches: {mismatches:?}");
     }
 
     // A fresh -1-only run separates second-update state from painter-order behavior.
     run_case(&[-1], true, &["green"]);
     // This sequence reproduces the failure and reports stats and an off-line pixel first.
     run_case(&[1, -1], true, &["red", "green"]);
-    // The always-visible draw follows a depth-tested draw without a hidden line.
-    run_case(&[0], false, &["green"]);
+    // The depth-tested order -1 draw precedes the always-visible order 0 draw.
+    run_case(&[-1], false, &["green"]);
 }

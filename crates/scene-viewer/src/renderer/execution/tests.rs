@@ -56,16 +56,21 @@ impl SurfaceOps for Surface {
     fn pending(&self) -> bool {
         self.state.action(0) != SurfaceAction::None
     }
-    fn apply(&mut self) -> Result<(), ViewerError> {
+    fn apply(&mut self) -> Result<bool, ViewerError> {
         assert_eq!(self.owner, std::thread::current().id());
-        let operation = match self.state.action(0) {
-            SurfaceAction::Recreate => "recreate",
-            SurfaceAction::Configure => "configure",
+        match self.state.action(0) {
+            // Main makes a lost surface's replacement; the test plays main with `configured`.
+            SurfaceAction::Recreate => {
+                self.operations.push(("recreate", self.state.size()));
+                Ok(false)
+            }
+            SurfaceAction::Configure => {
+                self.operations.push(("configure", self.state.size()));
+                self.state.configured();
+                Ok(true)
+            }
             other => panic!("unexpected transition {other:?}"),
-        };
-        self.operations.push((operation, self.state.size()));
-        self.state.configured();
-        Ok(())
+        }
     }
     fn acquire(&mut self, _slot: usize) -> Result<Option<Self::Frame>, ViewerError> {
         assert_eq!(self.owner, std::thread::current().id());
@@ -94,6 +99,9 @@ fn recovery_and_configuration_run_on_the_calling_event_thread_after_retirement()
     assert!(acquire_frame(&mut surface, &flight).unwrap().is_none());
     assert!(surface.operations.is_empty());
     drop(first);
+    assert!(acquire_frame(&mut surface, &flight).unwrap().is_none());
+    assert_eq!(surface.operations, [("recreate", [640, 480])]);
+    surface.state.configured();
     let ready = acquire_frame(&mut surface, &flight).unwrap().unwrap();
     assert_eq!(ready.1, [640, 480]);
     assert_eq!(surface.operations, [("recreate", [640, 480])]);
@@ -152,6 +160,9 @@ fn a_frame_is_admitted_only_when_the_surface_is_usable_and_a_slot_is_free() {
     drop(second);
     assert!(acquire_frame(&mut surface, &flight).unwrap().is_none());
     surface.state.resize([640, 480]);
+    assert!(acquire_frame(&mut surface, &flight).unwrap().is_none());
+    assert_eq!(surface.operations, [("recreate", [640, 480])]);
+    surface.state.configured();
     let ready = acquire_frame(&mut surface, &flight).unwrap().unwrap();
     assert_eq!(ready.1, [640, 480]);
     assert_eq!(surface.operations, [("recreate", [640, 480])]);
@@ -186,6 +197,9 @@ fn delayed_submission_completion_defers_lifecycle_without_waiting() {
     assert!(surface.operations.is_empty());
     ticket.wait(context.device()).unwrap();
     done.recv().unwrap();
+    assert!(acquire_frame(&mut surface, &flight).unwrap().is_none());
+    assert_eq!(surface.operations, [("recreate", [640, 480])]);
+    surface.state.configured();
     let ready = acquire_frame(&mut surface, &flight).unwrap().unwrap();
     assert_eq!(ready.1, [640, 480]);
     assert_eq!(surface.operations, [("recreate", [640, 480])]);

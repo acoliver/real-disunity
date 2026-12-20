@@ -401,10 +401,6 @@ impl Renderer {
             .applied(self.resident.scene_mut().statistics())
     }
 
-    pub fn take_surface_recreated(&mut self) -> bool {
-        self.execution.take_recreated()
-    }
-
     /// Collects finished GPU work for the retained host and applies what that did to main.
     pub fn collect_retained(
         &mut self,

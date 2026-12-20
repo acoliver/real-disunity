@@ -1,7 +1,12 @@
 use super::*;
 
-pub(super) fn assert_pending_submission_cleanup(mut renderer: Renderer) {
-    let window = Arc::downgrade(renderer.window.as_ref().unwrap());
+pub(super) fn assert_pending_submission_cleanup(mut renderer: Renderer, window: Arc<Window>) {
+    let window_weak = Arc::downgrade(&window);
+    drop(window);
+    assert!(
+        window_weak.upgrade().is_some(),
+        "the surface keeps its window while it lives"
+    );
     let admitted = renderer
         .execution
         .acquire(
@@ -51,7 +56,7 @@ pub(super) fn assert_pending_submission_cleanup(mut renderer: Renderer) {
     assert!(!ticket.is_complete());
     drop(renderer);
     assert!(
-        window.upgrade().is_none(),
+        window_weak.upgrade().is_none(),
         "surface must release its window"
     );
     assert!(

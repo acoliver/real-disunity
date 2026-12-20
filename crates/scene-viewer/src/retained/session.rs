@@ -88,6 +88,11 @@ pub(crate) struct Session<'a> {
     /// The surface as the render thread last reported it. Only calls to the thread refresh it, so
     /// a frame that finishes late cannot put back a view an earlier call replaced.
     surface: SurfaceView,
+    /// The window, kept on main: winit's window calls are valid only on the event loop, so the
+    /// render thread makes none. `None` for a windowless session and while Android has no window.
+    window: Option<Arc<Window>>,
+    /// The instance the window's surfaces are made on, including replacements for lost ones.
+    instance: Option<wgpu::Instance>,
 }
 
 /// The surface's extent and viewport, read by main without a round trip to the render thread.
@@ -156,6 +161,8 @@ impl<'a> Session<'a> {
             frames_sent: 0,
             primary_touch: None,
             surface: SurfaceView::default(),
+            window: None,
+            instance: None,
         }
     }
 
@@ -547,6 +554,7 @@ impl Session<'_> {
         ) {
             return self.redraw_remote_paired(clock);
         }
+        self.pre_present();
         let packet = self.host.stage_packet();
         let parked = self.host.parked_render();
         let host = &mut self.host;
@@ -581,6 +589,7 @@ impl Session<'_> {
             }
             _ => Paired::Refuse,
         };
+        self.pre_present();
         let packet = self.host.stage_packet();
         let parked = self.host.parked_render();
         let host = &mut self.host;
@@ -686,8 +695,9 @@ impl Session<'_> {
     }
 
     /// Main's part after the renderer drew (or did not draw) a frame: the frame's statistics and
-    /// notification, the driver's notifications and a surface recreation. It reads only what the
-    /// renderer reported, so it can run when a frame drawn on the render thread comes back.
+    /// notification, the driver's notifications and a replacement for a lost surface. It reads
+    /// only what the renderer reported, so it can run when a frame drawn on the render thread
+    /// comes back.
     fn finish_frame(
         &mut self,
         frame_drawn: Result<Option<FrameOutput>, ViewerError>,
@@ -711,8 +721,8 @@ impl Session<'_> {
             self.pending = false;
         }
         self.notifications()?;
-        if facts.surface_recreated {
-            self.input(RetainedInput::SurfaceRecreated);
+        if facts.surface_needed {
+            self.replace_lost_surface()?;
         }
         Ok(self.host.exit)
     }
@@ -741,7 +751,7 @@ impl Session<'_> {
     ) -> Result<wgpu::Instance, ViewerError> {
         let start = pollster::block_on(Renderer::windowed_start(
             display,
-            window,
+            window.clone(),
             &mut self.host,
             shared,
         ))?;
@@ -753,7 +763,38 @@ impl Session<'_> {
         self.host.remote_flight = Some(flight);
         self.surface = view;
         self.host.remote = Some(remote);
+        self.window = Some(window);
+        self.instance = Some(instance.clone());
         Ok(instance)
+    }
+
+    /// Tells the window a frame is about to present. Main makes the call, on the event loop, just
+    /// before the frame goes to the render thread.
+    fn pre_present(&self) {
+        if let Some(window) = &self.window {
+            window.pre_present_notify();
+        }
+    }
+
+    /// Hands the render thread a surface made for the window, after it reported the surface lost.
+    /// The surface is made here because a window's handle is valid only on the event loop. The
+    /// renderer takes it only if it is still waiting, and reports the replacement only then.
+    fn replace_lost_surface(&mut self) -> Result<(), ViewerError> {
+        let (Some(instance), Some(window)) = (self.instance.clone(), self.window.clone()) else {
+            return Ok(());
+        };
+        let surface = instance.create_surface(window)?;
+        let replaced = self.call_renderer(move |renderer| {
+            renderer
+                .replace_surface(surface)
+                .map(|replaced| (replaced, SurfaceView::of(renderer)))
+        })?;
+        let (replaced, view) = replaced?;
+        self.surface = view;
+        if replaced {
+            self.input(RetainedInput::SurfaceRecreated);
+        }
+        Ok(())
     }
 
     /// Settles a readback the lost device will never finish, on the render thread, before the
@@ -868,16 +909,24 @@ impl Surface for Session<'_> {
             renderer.detach_surface();
             SurfaceView::of(renderer)
         })?;
+        self.window = None;
         Ok(())
     }
     #[cfg(target_os = "android")]
     fn attach_surface(&mut self, window: Arc<Window>) -> Result<(), ViewerError> {
+        let instance = self
+            .instance
+            .clone()
+            .expect("a windowed session's instance");
+        let surface = instance.create_surface(window.clone())?;
+        let size = window.inner_size();
         let view = self.call_renderer(move |renderer| {
             renderer
-                .attach_surface(window)
+                .attach_surface(surface, [size.width, size.height])
                 .map(|()| SurfaceView::of(renderer))
         })?;
         self.surface = view?;
+        self.window = Some(window);
         Ok(())
     }
 }
@@ -887,7 +936,8 @@ pub(crate) struct FrameFacts {
     /// Set when the frame was drawn: its submitted number and statistics (frame and generation
     /// are main's to fill in).
     pub(crate) drawn: Option<DrawnFrame>,
-    pub(crate) surface_recreated: bool,
+    /// The surface was lost and waits for main to hand over a replacement.
+    pub(crate) surface_needed: bool,
 }
 
 pub(crate) struct DrawnFrame {
@@ -916,7 +966,7 @@ impl FrameFacts {
         });
         Self {
             drawn,
-            surface_recreated: renderer.take_surface_recreated(),
+            surface_needed: renderer.surface_needed(),
         }
     }
 }

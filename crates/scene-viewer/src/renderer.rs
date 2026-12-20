@@ -71,11 +71,10 @@ pub(crate) enum FrameOutput {
 }
 
 pub(super) struct Renderer {
-    // Surface is dropped before its instance/window; it also owns an Arc<Window>.
+    // The surface is dropped before the instance it was made on.
     execution: target::Execution,
     #[cfg(all(test, target_os = "linux"))]
     instance: wgpu::Instance,
-    pub window: Option<Arc<Window>>,
     context: GpuContext,
     presentation: Presentation,
     resident: Resident,
@@ -184,13 +183,14 @@ impl Renderer {
     /// Builds the windowed renderer from what the event loop resolved: the surface, the device
     /// and the startup scene and options. Nothing here needs the event-loop thread.
     pub(crate) fn build_windowed(start: WindowedStart) -> Result<Self, ViewerError> {
+        #[cfg(all(test, target_os = "linux"))]
+        let test_instance = start.instance();
         let WindowedStart {
-            instance,
             surface,
-            window,
             context,
             policy,
             resolved,
+            ..
         } = start;
         shared::validate_scene_device(&context, &resolved.scene, resolved.shadows)?;
         let errors = device_errors(context.device(), context.submission());
@@ -222,12 +222,8 @@ impl Renderer {
             &mut presentation,
             &mut streaming.tiers,
         )?;
-        #[cfg(all(test, target_os = "linux"))]
-        let test_instance = instance.clone();
         let execution = execution::SurfaceExecution::new(
             presenter,
-            instance,
-            window.clone(),
             startup.frames_in_flight,
             context.submission().clone(),
         )?;
@@ -235,7 +231,6 @@ impl Renderer {
             execution: target::Execution::Surface(Box::new(execution)),
             #[cfg(all(test, target_os = "linux"))]
             instance: test_instance,
-            window: Some(window),
             context,
             presentation,
             resident,
@@ -396,7 +391,7 @@ impl Renderer {
         {
             host.light_diagnostics.consume();
         }
-        let windowed = self.window.is_some();
+        let windowed = matches!(self.execution, target::Execution::Surface(_));
         let submit_span = crate::cpu_profile::CpuProfile::span("viewer_submit");
         let submitted = prepared.and_then(|prepared| {
             self.execution
@@ -816,14 +811,14 @@ pub(crate) mod sdsm_tests;
 pub(crate) struct WindowedStart {
     instance: wgpu::Instance,
     surface: wgpu::Surface<'static>,
-    window: Arc<Window>,
     context: GpuContext,
     policy: SurfacePolicy,
     resolved: startup::Resolved<'static>,
 }
 
 impl WindowedStart {
-    /// The instance the surface and its replacements are made on.
+    /// The instance the surface and its replacements are made on. Main keeps it: the render
+    /// thread never makes a surface.
     pub(crate) fn instance(&self) -> wgpu::Instance {
         self.instance.clone()
     }
@@ -840,11 +835,10 @@ impl WindowedStart {
         ) -> Result<startup::Resolved<'a>, ViewerError>,
     ) -> Result<Self, ViewerError> {
         let (instance, surface, context, policy, resolved) =
-            shared::surface_context(display, window.clone(), shared, resolve).await?;
+            shared::surface_context(display, window, shared, resolve).await?;
         Ok(Self {
             instance,
             surface,
-            window,
             context,
             policy,
             resolved: resolved.into_owned(),

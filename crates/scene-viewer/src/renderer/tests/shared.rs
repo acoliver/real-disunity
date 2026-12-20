@@ -70,7 +70,7 @@ pub(super) fn presents_through_a_shared_device(event_loop: &EventLoop<UserEvent>
         "the viewer draws on the shared device"
     );
     let before = authority.submitted_serial();
-    present(&mut renderer);
+    present(&mut renderer, window);
     assert!(
         authority.submitted_serial() > before,
         "the frame went through the shared submission authority"

@@ -276,8 +276,6 @@ fn celestial_entries_have_no_class() {
     let _ = EntryClass::of(&Entry::Celestial);
 }
 
-/// The digest writes these strings into its context map, and production panics with the
-/// contour one.
 #[test]
 fn refusals_display_their_exact_messages() {
     assert_eq!(

@@ -57,30 +57,6 @@ impl GpuContext {
     pub fn shared_for_test_with_features(
         required_features: wgpu::Features,
     ) -> Result<Self, DeviceError> {
-        Self::shared_for_test_with(required_features, |_| {})
-    }
-
-    /// As [`Self::shared_for_test_with_features`], with the device's sampled-texture limit set to
-    /// `textures`, which must not exceed what the scene request asks of this adapter. The stock
-    /// digest compares constructors at the limits its configuration set enumerates.
-    #[cfg(test)]
-    pub(crate) fn shared_for_test_with_sampled_textures(
-        required_features: wgpu::Features,
-        textures: u32,
-    ) -> Result<Self, DeviceError> {
-        Self::shared_for_test_with(required_features, |limits| {
-            assert!(
-                textures <= limits.max_sampled_textures_per_shader_stage,
-                "{textures} sampled textures exceed the scene request of this adapter"
-            );
-            limits.max_sampled_textures_per_shader_stage = textures;
-        })
-    }
-
-    fn shared_for_test_with(
-        required_features: wgpu::Features,
-        adjust: impl FnOnce(&mut wgpu::Limits),
-    ) -> Result<Self, DeviceError> {
         SceneTestSession::assert_active();
         let adapter = TestGpu::shared_adapter().map_err(|_| DeviceError::NoAdapter)?;
         let missing = required_features.difference(adapter.features());
@@ -90,14 +66,12 @@ impl GpuContext {
                 missing,
             });
         }
-        let mut request = requirements(
+        let gpu = TestGpu::shared(&requirements(
             &adapter.limits(),
             required_features,
             worldrunner_render_post::TimingMode::Disabled,
-        );
-        adjust(&mut request.required_limits);
-        let gpu = TestGpu::shared(&request)
-            .map_err(|error| DeviceError::DeviceRefused(error.to_string()))?;
+        ))
+        .map_err(|error| DeviceError::DeviceRefused(error.to_string()))?;
         SceneTestSession::retain(&gpu);
         Ok(Self {
             adapter: gpu.adapter,

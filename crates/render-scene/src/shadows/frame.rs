@@ -245,14 +245,24 @@ impl ShadowFrameResources<'_> {
             contour,
             map,
         } = work;
-        scheduler.publish_game_shadows(|| {
+        let lend = || {
             lent::lend(
                 map,
                 &shadow.cascades,
                 self.settings,
                 self.effects.shadows().sampling(),
             )
-        });
+        };
+        scheduler.publish_game_shadows(lend);
+        let (occlusion, environment) = scheduler.lighting_inputs();
+        // A frame whose receivers skip their shadows lights the G-buffer without them too.
+        let lighting_inputs = crate::draw::deferred::lighting_inputs::LightingInputs {
+            shadows: (self.shadows_enabled && self.gpu.has_deferred_lighting())
+                .then(lend)
+                .flatten(),
+            occlusion,
+            environment,
+        };
         let mut feature = ShadowFeature {
             publications: crate::draw::DrawPublications::default(),
             screen: scene.screen,
@@ -273,6 +283,7 @@ impl ShadowFrameResources<'_> {
             shadow_uniform: &map.uniform,
             settings: self.settings,
             sampling: self.effects.shadows().sampling(),
+            lighting_inputs,
         };
         scheduler.encode_authored_frame(
             context.device(),
@@ -373,6 +384,7 @@ struct ShadowFeature<'a> {
     shadow_uniform: &'a wgpu::Buffer,
     settings: DirectionalShadowSettings,
     sampling: worldrunner_render_plan::SceneShadowSampling,
+    lighting_inputs: crate::draw::deferred::lighting_inputs::LightingInputs,
 }
 
 const _: () = worldrunner_render_post::assert_send_sync::<ShadowFeature<'static>>();
@@ -389,6 +401,7 @@ impl worldrunner_render_post::PreparedFeature for ShadowFeature<'_> {
                     self.color_format,
                     self.depth_format,
                     self.samples,
+                    &self.lighting_inputs,
                 )
                 .map_err(
                     |error| worldrunner_render_post::FrameError::FeaturePreparation {

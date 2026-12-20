@@ -9,6 +9,7 @@ use worldrunner_render_post::{
 
 pub(crate) struct SceneFeature<'a> {
     pub(crate) publications: crate::draw::DrawPublications,
+    pub(crate) lighting_inputs: crate::draw::deferred::lighting_inputs::LightingInputs,
     pub gpu: &'a mut crate::draw::SceneGpu,
     /// Borrowed by the depth prefix, which selects nothing; owned by the stock scene, which
     /// selects its pipelines for the frame's depth mode and outlives the renderer borrow.
@@ -43,6 +44,7 @@ impl PreparedFeature for SceneFeature<'_> {
                     self.pipelines.color_format,
                     self.pipelines.depth.format(),
                     self.pipelines.samples,
+                    &self.lighting_inputs,
                 )
                 .map_err(|error| FrameError::FeaturePreparation {
                     feature: "deferred lighting",
@@ -359,6 +361,7 @@ struct SceneDraw<'a, 'b> {
     programs: Option<worldrunner_render_program::runtime::AdmittedPrograms>,
     offscreen: Option<worldrunner_render_program::offscreen::AdmittedOffscreen>,
     depth_mode: crate::renderer::depth::DepthMode,
+    lighting_inputs: crate::draw::deferred::lighting_inputs::LightingInputs,
 }
 
 fn declare_scene_passes(
@@ -446,6 +449,7 @@ fn prepare_scene_draw<'a, 'b>(
     gpu.prepare_terrain_pages(device, encoder, &frame, color.size())?;
     let screen = renderer.geometry_for_depth(depth_mode);
     prepare_scene_pipelines(gpu, &frame, pipelines, screen.as_ref())?;
+    let (occlusion, environment) = renderer.lighting_inputs();
     Ok(SceneDraw {
         gpu,
         pipelines: selected,
@@ -457,6 +461,11 @@ fn prepare_scene_draw<'a, 'b>(
         programs,
         offscreen,
         depth_mode,
+        lighting_inputs: crate::draw::deferred::lighting_inputs::LightingInputs {
+            shadows: None,
+            occlusion,
+            environment,
+        },
     })
 }
 
@@ -492,6 +501,7 @@ impl<'a> SceneDraw<'a, '_> {
     fn into_feature(self, contour: Option<crate::draw::ContourDraw>) -> SceneFeature<'a> {
         SceneFeature {
             publications: crate::draw::DrawPublications::default(),
+            lighting_inputs: self.lighting_inputs,
             screen: self.screen,
             programs: self.programs,
             contour,

@@ -1,6 +1,7 @@
 //! The engine's deferred route: a game names the targets of its G-buffer, and the engine draws
 //! the game-declared meshes into them with the game's material programs in the depth prefix.
 mod lighting;
+pub(crate) mod lighting_inputs;
 use lighting::Lighting;
 use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass, Tracked};
 use worldrunner_render_post::{

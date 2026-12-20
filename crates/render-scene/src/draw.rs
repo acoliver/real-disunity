@@ -50,7 +50,7 @@ mod compaction;
 mod contact;
 mod contours;
 pub(crate) mod decals;
-mod deferred;
+pub(crate) mod deferred;
 pub use deferred::DeferredRoute;
 pub(crate) mod local_light_diagnostics;
 pub(crate) mod local_lights;

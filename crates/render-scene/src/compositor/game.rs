@@ -157,18 +157,30 @@ pub use terrain::FrameTerrainHandle;
 pub(crate) use terrain::probe as terrain_probe;
 
 impl super::FrameRenderer {
+    /// The frame's ambient occlusion and specular environment, when the renderer has them.
+    pub(crate) fn lighting_inputs(
+        &self,
+    ) -> (
+        Option<super::FrameOcclusion>,
+        Option<super::FrameEnvironment>,
+    ) {
+        (
+            self.ssao
+                .as_ref()
+                .map(|metadata| metadata.passes.lend_occlusion()),
+            self.lend_environment(),
+        )
+    }
+
     /// Lends the frame's ambient occlusion and specular environment to the game's features,
     /// when the renderer has any. Every route calls it as it begins encoding the frame.
     pub(crate) fn publish_game_inputs(&self) {
         if self.game.features == 0 {
             return;
         }
-        self.game.occlusion.publish(
-            self.ssao
-                .as_ref()
-                .map(|metadata| metadata.passes.lend_occlusion()),
-        );
-        self.game.environment.publish(self.lend_environment());
+        let (occlusion, environment) = self.lighting_inputs();
+        self.game.occlusion.publish(occlusion);
+        self.game.environment.publish(environment);
     }
 
     /// Records the block transfers and readbacks the game's features asked of their resources

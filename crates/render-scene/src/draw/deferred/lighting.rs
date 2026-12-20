@@ -1,3 +1,4 @@
+use super::lighting_inputs::{InputKey, InputResources, LightingInputs};
 use super::{Deferred, DeferredRoute, Targets};
 use worldrunner_render_program::binding::{EngineSemantic, ResourceLayout};
 use worldrunner_render_program::error::ProgramError;
@@ -22,6 +23,8 @@ pub(super) struct Lighting {
     depth_copy_group: wgpu::BindGroup,
     prepared: PreparedPipeline,
     layout: VertexLayoutSpec,
+    inputs: InputResources,
+    key: InputKey,
 }
 
 #[derive(Clone, Copy)]
@@ -38,6 +41,7 @@ impl super::super::SceneGpu {
         color_format: wgpu::TextureFormat,
         depth_format: wgpu::TextureFormat,
         samples: u32,
+        inputs: &LightingInputs,
     ) -> Result<(), ProgramError> {
         let Some(deferred) = &self.deferred else {
             return Ok(());
@@ -50,13 +54,26 @@ impl super::super::SceneGpu {
             .as_ref()
             .expect("deferred lighting follows G-buffer planning");
         let mut cache = deferred.lighting.write();
-        if cache
-            .as_ref()
-            .is_some_and(|ready| ready.matches(targets.size, color_format, depth_format, samples))
+        let authority = self.objects.authority();
+        let key = inputs.key();
+        if let Some(ready) = cache.as_ref()
+            && ready.matches(targets.size, color_format, depth_format, samples)
+            && ready.key == key
         {
+            ready.inputs.write(authority, inputs);
             return Ok(());
         }
         let device = pipelines.object_context().device();
+        let resources = cache.take().map_or_else(
+            || InputResources::new(device, authority),
+            |stale| stale.inputs,
+        );
+        resources.write(authority, inputs);
+        let formats = PassFormats {
+            color: color_format,
+            depth: depth_format,
+            samples,
+        };
         let (depth_copy_pipeline, depth_copy_group) =
             depth_copy(device, targets, color_format, depth_format, samples);
         let (prepared, layout) = prepare_program(
@@ -64,11 +81,8 @@ impl super::super::SceneGpu {
             deferred,
             pipelines,
             targets,
-            PassFormats {
-                color: color_format,
-                depth: depth_format,
-                samples,
-            },
+            formats,
+            (&resources, inputs),
         )?;
         *cache = Some(Lighting {
             size: targets.size,
@@ -79,8 +93,20 @@ impl super::super::SceneGpu {
             depth_copy_group,
             prepared,
             layout,
+            inputs: resources,
+            key,
         });
         Ok(())
+    }
+
+    /// The matrices uniform the prepared lighting pass imports.
+    #[cfg(test)]
+    pub(crate) fn deferred_shadow_matrices(&self) -> Option<wgpu::Buffer> {
+        let deferred = self.deferred.as_ref()?;
+        let cache = deferred.lighting.read();
+        cache
+            .as_ref()
+            .map(|lighting| lighting.inputs.matrices().clone())
     }
 
     pub(crate) fn draw_deferred_lighting(&self, pass: &mut wgpu::RenderPass<'_>) {
@@ -122,12 +148,51 @@ impl Lighting {
     }
 }
 
+fn lighting_render_state(reused_prefix: bool) -> RenderState {
+    let stencil = wgpu::StencilFaceState {
+        compare: wgpu::CompareFunction::Equal,
+        fail_op: wgpu::StencilOperation::Keep,
+        depth_fail_op: wgpu::StencilOperation::Keep,
+        pass_op: wgpu::StencilOperation::Keep,
+    };
+    RenderState {
+        raster: RasterState {
+            cull: None,
+            front_face: wgpu::FrontFace::Ccw,
+            alpha_to_coverage: false,
+        },
+        depth: Some(DepthState {
+            test: if reused_prefix {
+                wgpu::CompareFunction::Always
+            } else {
+                wgpu::CompareFunction::Greater
+            },
+            write: false,
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        colors: vec![Some(ColorState {
+            blend: None,
+            write_mask: wgpu::ColorWrites::ALL,
+        })],
+        stencil: reused_prefix.then_some(ProgramStencilState {
+            ops: wgpu::StencilState {
+                front: stencil,
+                back: stencil,
+                read_mask: 2,
+                write_mask: 0,
+            },
+            reference: 2,
+        }),
+    }
+}
+
 fn prepare_program(
     scene: &super::super::SceneGpu,
     deferred: &Deferred,
     pipelines: &crate::renderer::ScenePipelines,
     targets: &Targets,
     formats: PassFormats,
+    inputs: (&InputResources, &LightingInputs),
 ) -> Result<(PreparedPipeline, VertexLayoutSpec), ProgramError> {
     let route_stage = deferred.route.lighting.as_ref().expect("lighting route");
     let PassFormats {
@@ -169,50 +234,11 @@ fn prepare_program(
                 },
             )?;
             let program = runtime.graphics_program(&vertex, &fragment)?;
-            let table = import_table(&deferred.route, targets, &depth_view);
+            let table = import_table(&deferred.route, targets, &depth_view, inputs);
             let owners: Vec<Keepalive> = vec![table.clone()];
             let set: PreparedSet = runtime.prepare_set(&program, 1, &table, owners.clone())?;
             let layout = VertexLayoutSpec::new(vec![]);
-            let reused_prefix = depth.has_stencil_aspect();
-            let render_state = RenderState {
-                raster: RasterState {
-                    cull: None,
-                    front_face: wgpu::FrontFace::Ccw,
-                    alpha_to_coverage: false,
-                },
-                depth: Some(DepthState {
-                    test: if reused_prefix {
-                        wgpu::CompareFunction::Always
-                    } else {
-                        wgpu::CompareFunction::Greater
-                    },
-                    write: false,
-                    bias: wgpu::DepthBiasState::default(),
-                }),
-                colors: vec![Some(ColorState {
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                stencil: reused_prefix.then_some(ProgramStencilState {
-                    ops: wgpu::StencilState {
-                        front: wgpu::StencilFaceState {
-                            compare: wgpu::CompareFunction::Equal,
-                            fail_op: wgpu::StencilOperation::Keep,
-                            depth_fail_op: wgpu::StencilOperation::Keep,
-                            pass_op: wgpu::StencilOperation::Keep,
-                        },
-                        back: wgpu::StencilFaceState {
-                            compare: wgpu::CompareFunction::Equal,
-                            fail_op: wgpu::StencilOperation::Keep,
-                            depth_fail_op: wgpu::StencilOperation::Keep,
-                            pass_op: wgpu::StencilOperation::Keep,
-                        },
-                        read_mask: 2,
-                        write_mask: 0,
-                    },
-                    reference: 2,
-                }),
-            };
+            let render_state = lighting_render_state(depth.has_stencil_aspect());
             let signature = TargetSignature::attachments(&[color], Some(depth), samples)?;
             let prepared = runtime.prepare_pipeline(
                 &PipelineDraw {
@@ -235,6 +261,7 @@ fn import_table(
     route: &DeferredRoute,
     targets: &Targets,
     depth: &wgpu::TextureView,
+    (resources, inputs): (&InputResources, &LightingInputs),
 ) -> std::sync::Arc<ImportTable> {
     let mut table = ImportTable::new();
     for ((name, _), (view, texture)) in route.targets.iter().zip(&targets.colors) {
@@ -249,6 +276,7 @@ fn import_table(
         (*targets.depth.1).clone(),
         depth.clone(),
     ));
+    resources.import(&mut table, inputs);
     std::sync::Arc::new(table)
 }
 

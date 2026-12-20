@@ -358,6 +358,11 @@ impl WindowlessRetained<'_> {
         self.finish(result)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn drawn_frames(&self) -> u64 {
+        self.session.frame
+    }
+
     /// Holds the render work of every frame at `gate`.
     #[cfg(test)]
     pub(crate) fn hold_render_work(&mut self, gate: crate::render_thread::gate::Gate) {

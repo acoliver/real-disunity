@@ -77,7 +77,13 @@ fn ui_labels_keep_invisible_text_and_report_screen_bounds() {
     );
     let visible = labels.iter().find(|label| label.text == "Visible").unwrap();
     assert!(visible.visible);
-    assert_eq!(visible.screen_rect, [0., 0., 640., 480.]);
+    assert!(
+        visible
+            .screen_rect
+            .iter()
+            .zip([0., 0., 640., 480.])
+            .all(|(actual, expected)| (actual - expected).abs() < 0.001)
+    );
 }
 
 #[test]

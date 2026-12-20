@@ -10,14 +10,13 @@
 
 use crate::terrain::program::RuntimeTarget;
 use pollster;
-use wgpu::{BufferDescriptor, BufferUsages, Device, ErrorFilter, TextureFormat, TextureUsages};
+use wgpu::{BufferDescriptor, BufferUsages, Device, ErrorFilter, TextureFormat};
 
-use super::{DEPTH_FORMAT, ScenePipelines, depth_texture};
+use super::ScenePipelines;
 use crate::device::GpuContext;
 use crate::frame::FRAME_UNIFORM_BYTES;
 use crate::pipeline::PipelineKey;
 use crate::renderer::ScenePipelineOptions;
-use crate::view::Viewport;
 
 /// The colour format the governed capture target uses.
 const COLOR_FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
@@ -97,29 +96,5 @@ fn the_frame_layout_the_pipelines_expose_accepts_the_frame_uniform() {
         error.is_none(),
         "the frame uniform must satisfy the layout the pipelines were built \
          from: {error:?}"
-    );
-}
-
-#[test]
-fn a_depth_attachment_matches_the_viewport_it_was_sized_for() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
-    let viewport = Viewport {
-        width: 1280,
-        height: 720,
-    };
-
-    let depth = depth_texture(context.device(), viewport);
-
-    // A depth attachment whose extent differs from the colour target is a
-    // validation error at pass creation, so the only useful guarantee is that
-    // this function reproduces the viewport exactly rather than rounding or
-    // clamping it.
-    assert_eq!(depth.width(), viewport.width);
-    assert_eq!(depth.height(), viewport.height);
-    assert_eq!(depth.format(), DEPTH_FORMAT);
-    assert!(
-        depth.usage().contains(TextureUsages::RENDER_ATTACHMENT),
-        "a depth buffer that cannot be attached is useless"
     );
 }

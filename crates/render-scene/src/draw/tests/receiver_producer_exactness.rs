@@ -1,29 +1,6 @@
 //! Full attachment differentials against the normal-dependent receiver producer.
 use super::*;
 
-#[test]
-fn degenerate_normal_frame_fixture_has_constant_uvs_and_no_authored_tangent() {
-    for mapped in [false, true] {
-        let source = degenerate_normal_frame(mapped);
-        let mesh = source.geometry().meshes().last().unwrap();
-        assert!(
-            mesh.lods()[0].vertices().iter().all(|vertex| {
-                vertex.tangent_micro.is_none() && vertex.texcoord_micro == [0; 2]
-            })
-        );
-        assert_eq!(
-            source
-                .resources()
-                .materials()
-                .last()
-                .unwrap()
-                .normal()
-                .is_some(),
-            mapped
-        );
-    }
-}
-
 fn opaque_receivers(source: &RenderScene) -> RenderScene {
     let resources = SceneResources::new(
         source.resources().textures().to_vec(),

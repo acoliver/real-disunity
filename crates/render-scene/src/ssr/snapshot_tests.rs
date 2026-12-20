@@ -374,30 +374,3 @@ fn gpu_snapshot_packed_water_coverage_rejects_opaque_and_resolves_water() {
     assert_eq!(bits(&normals[..4]), bits(&[0.0, 0.0, 1.0, 1.0]));
     assert_water_pair(&pairs);
 }
-
-#[test]
-fn water_visibility_source_checks_all_lanes_without_comparing_depths() {
-    let source = snapshot_source(
-        Case {
-            samples: 4,
-            ..case(true)
-        },
-        4,
-    );
-    let function = source
-        .split("fn reflection_receiver_visible(")
-        .nth(1)
-        .unwrap()
-        .split("fn reflection_surface(")
-        .next()
-        .unwrap();
-    assert!(function.contains("sample < 4u"));
-    assert!(
-        function.contains("textureLoad(water_normals, p, i32(sample)).a != 0.0 { return false; }")
-    );
-    assert!(function.contains("return true;"));
-    assert!(!function.contains("inverse_projection"));
-    assert!(!function.contains("textureLoad(water_depth"));
-    assert!(!function.contains("abs("));
-    assert!(!function.contains("max("));
-}

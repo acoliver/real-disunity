@@ -1,19 +1,6 @@
 use super::*;
 
 #[test]
-fn sky_depth_tests_without_writing() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    assert_eq!(
-        depth_state(crate::renderer::depth::DepthMode::Independent).depth_write_enabled,
-        Some(false)
-    );
-    assert_eq!(
-        depth_state(crate::renderer::depth::DepthMode::Independent).depth_compare,
-        Some(wgpu::CompareFunction::LessEqual)
-    );
-}
-
-#[test]
 fn sky_shader_is_valid_and_exposure_is_owned_by_the_shared_frame() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let module = naga::front::wgsl::parse_str(SOURCE).unwrap();

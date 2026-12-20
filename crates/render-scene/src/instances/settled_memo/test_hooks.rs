@@ -2,9 +2,4 @@
 
 use super::*;
 
-impl Instances {
-    /// How many flushes looped over the batches rather than skipping a scene at rest.
-    pub(crate) fn flush_loops(&self) -> usize {
-        self.settled.loops
-    }
-}
+impl Instances {}

@@ -3,7 +3,7 @@
 //!
 //! A game describes each resource as data: a buffer's role and initial bytes, a texture's
 //! format, extent, mip chain and texels, a sampler's descriptor. The renderer generation creates
-//! it, counts it in the memory census and against the factory's budget, and hands back a handle.
+//! it, admits it against the memory census and counts it there, and hands back a handle.
 //! A texture every factory of the generation may declare is made once and shared
 //! ([`GameResources::declare_shared_texture`]). The game
 //! fills buffers through [`GameResources::write`], which stages the bytes in the frame like any
@@ -87,17 +87,6 @@ pub enum GameResourceError {
     /// The declaration cannot be created as given.
     #[error("game resource {label}: {reason}")]
     Declaration { label: String, reason: String },
-    /// The declared bytes, with what the factory's runtime holds, would pass its budget.
-    #[error(
-        "game resource {label} needs {bytes} bytes; with {held} held, that passes the factory's \
-         budget of {budget}"
-    )]
-    Budget {
-        label: String,
-        bytes: u64,
-        held: u64,
-        budget: u64,
-    },
     /// The device's memory cannot hold the declaration beside everything live and reserved.
     #[error(transparent)]
     Memory(#[from] worldrunner_render_gpu::census::MemoryRefusal),
@@ -131,7 +120,7 @@ pub enum GameResourceError {
     /// An import of one level of the texture or target `label` that cannot be made.
     #[error("import of a level of {label}: {reason}")]
     Import { label: String, reason: String },
-    /// The device could not create the resource `label` the budget admitted.
+    /// The device could not create the resource `label` the census admitted.
     #[error("game resource {label}: the device could not create it: {reason}")]
     Allocation { label: String, reason: String },
 }
@@ -172,7 +161,7 @@ struct Store {
     shared: HashMap<String, u32>,
     /// Keeps the bytes of each texture in `textures` counted in this factory's runtime ledger
     /// while the store lives. A shared texture is held once by every store that declared it,
-    /// since each factory counts it against its own budget.
+    /// since each factory counts it against the device budget.
     texture_holds: Vec<ExternalHold>,
     /// Bytes of the declared buffers and textures.
     bytes: u64,
@@ -201,35 +190,40 @@ pub struct GameResources {
     id: u64,
     device: wgpu::Device,
     authority: SubmissionAuthority,
-    budget: AllocationBudget,
     store: Arc<parking_lot::RwLock<Store>>,
     shared: SharedTextures,
     runtime: Arc<parking_lot::RwLock<ProgramRuntime>>,
 }
 
 impl GameResources {
-    /// The resources of a factory with `budget`, on the renderer's device and authority, sharing
-    /// `shared` with the generation's other factories.
+    /// The resources of a factory on the renderer's device and authority, sharing `shared`
+    /// with the generation's other factories. The program runtime shares the device's budget
+    /// with the census, so every factory's runtime is admitted against what the device has
+    /// left after what the census counts.
     pub(crate) fn new(
         device: &wgpu::Device,
         authority: &SubmissionAuthority,
-        budget: AllocationBudget,
         shared: SharedTextures,
     ) -> Self {
+        let budget = AllocationBudget(authority.census().capacity().unwrap_or(u64::MAX));
+        let mut runtime = ProgramRuntime::new(device.clone(), authority.clone(), budget);
+        runtime.count_viewer();
         Self {
             generation: Arc::default(),
             id: NEXT_STORE.fetch_add(1, Ordering::Relaxed),
             device: device.clone(),
             authority: authority.clone(),
-            budget,
             store: Arc::default(),
             shared,
-            runtime: Arc::new(parking_lot::RwLock::new(ProgramRuntime::new(
-                device.clone(),
-                authority.clone(),
-                budget,
-            ))),
+            runtime: Arc::new(parking_lot::RwLock::new(runtime)),
         }
+    }
+
+    /// The submission authority the resources were made on, which owns the census they are
+    /// admitted against.
+    #[must_use]
+    pub fn authority(&self) -> &SubmissionAuthority {
+        &self.authority
     }
 
     /// The owning renderer's configuration generation, once installed. Unconfigured
@@ -244,8 +238,8 @@ impl GameResources {
             .expect("game resources installed twice");
     }
 
-    /// The program runtime the factory's passes build programs, sets and draws with, made with
-    /// the factory's budget. Do not hold it across a call that borrows it again.
+    /// The program runtime the factory's passes build programs, sets and draws with, sharing
+    /// the device's budget with the census. Do not hold it across a call that borrows it again.
     ///
     /// # Panics
     /// When it is already borrowed.
@@ -263,11 +257,11 @@ impl GameResources {
         self.store.read().bytes
     }
 
-    /// Admits `bytes` more against the budget, which the program runtime counts too: what the
-    /// declared resources hold is in its ledger, so one budget bounds both. The hold keeps the
-    /// bytes counted while the resource lives. Every caller also counts them in the census, which
-    /// the hold says, so a runtime that shares its budget with the census would take them off
-    /// it once.
+    /// Admits `bytes` more against the device budget, which the program runtime counts too:
+    /// what the declared resources hold is in its ledger, so one budget bounds both. The hold
+    /// keeps the bytes counted while the resource lives. Every caller also counts them in the
+    /// census, which the hold says, so a runtime that shares its budget with the census takes
+    /// them off it once.
     pub(super) fn admit(&self, label: &str, bytes: u64) -> Result<ExternalHold, GameResourceError> {
         self.fits(label, bytes)?;
         self.runtime
@@ -276,34 +270,20 @@ impl GameResources {
             .map_err(|error| refuse(label, &error.to_string()))
     }
 
-    /// Whether `bytes` more fit the budget with everything the runtime's ledger holds, counting
-    /// nothing: for staging the runtime admits itself when the frame records it.
+    /// Whether `bytes` more fit the device budget beside what the census counts, live and
+    /// reserved, naming the declaration in a refusal.
     fn fits(&self, label: &str, bytes: u64) -> Result<(), GameResourceError> {
-        // The device first: what the game may hold is bounded by what the card has left. The
-        // refusal names the declaration; the census counts each resource under its own class.
         self.authority
             .census()
-            .admits(ResourceClass::Uniform, label, bytes)?;
-        let held = self.runtime.read().live_bytes();
-        if held
-            .checked_add(bytes)
-            .is_none_or(|total| total > self.budget.0)
-        {
-            return Err(GameResourceError::Budget {
-                label: label.to_owned(),
-                bytes,
-                held,
-                budget: self.budget.0,
-            });
-        }
-        Ok(())
+            .admits(ResourceClass::Uniform, label, bytes)
+            .map_err(GameResourceError::from)
     }
 
     /// Creates the buffer `declaration` describes, holding its contents.
     ///
     /// # Errors
-    /// [`GameResourceError::Declaration`] for empty contents, [`GameResourceError::Budget`]
-    /// beyond the factory's budget.
+    /// [`GameResourceError::Declaration`] for empty contents, and
+    /// [`GameResourceError::Memory`] when the census cannot hold it.
     pub fn declare_buffer(
         &self,
         declaration: &GameBufferDeclaration<'_>,
@@ -361,7 +341,7 @@ impl GameResources {
     /// a depth or block-compressed 3D texture, texels for a depth format or a 3D texture deeper
     /// than one slice, texels that are not exactly the levels [`GameTextureDeclaration::levels`]
     /// lists, an extent or layer count past the device's limits, or a format the device cannot
-    /// sample; [`GameResourceError::Budget`] beyond the budget.
+    /// sample; [`GameResourceError::Memory`] when the census cannot hold it.
     pub fn declare_texture(
         &self,
         declaration: &GameTextureDeclaration<'_>,
@@ -373,7 +353,7 @@ impl GameResources {
     /// Declares a texture the generation's other factories may declare too, under the same
     /// label: the first declaration creates it, a later one, from this factory or another, gets
     /// the same texture as a handle of its own store. Every factory that declares it counts it
-    /// against its own budget, as it would hold it alone, and holds it once in its runtime's
+    /// against the device budget, as it would hold it alone, and holds it once in its runtime's
     /// ledger however often it declares it; the memory census counts it once.
     ///
     /// # Errors
@@ -424,7 +404,7 @@ impl GameResources {
         Ok(texture)
     }
 
-    /// Creates a declared texture, admitted against the budget, with the hold that keeps its
+    /// Creates a declared texture, admitted against the census, with the hold that keeps its
     /// bytes counted, but not yet held by a store.
     fn create_texture(
         &self,
@@ -472,7 +452,7 @@ impl GameResources {
         }
     }
 
-    /// Creates a sampler with `descriptor`. Samplers are not counted against the budget.
+    /// Creates a sampler with `descriptor`. Samplers are not counted against the census.
     pub fn declare_sampler(&self, descriptor: &wgpu::SamplerDescriptor<'_>) -> GameSampler {
         let mut store = self.store.write();
         store.samplers.push(self.device.create_sampler(descriptor));

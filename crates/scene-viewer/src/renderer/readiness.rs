@@ -193,8 +193,7 @@ impl Streaming {
             return Ok(());
         }
         let serial = context.submission().submitted_serial();
-        let beside = presentation.game_resource_budget();
-        if !self.advance_preparation(context, Some(resident), (presentation, beside), front)? {
+        if !self.advance_preparation(context, Some(resident), (presentation, 0), front)? {
             return Ok(());
         }
         let shadow_policy = self.shadow_policy();
@@ -280,8 +279,8 @@ impl Streaming {
         }
         Ok(super::retained::UiPublication::Applied)
     }
-    /// `beside` is what the frame allocates beside the incoming scene: the game passes' budgets
-    /// and, for a replacement, the renderer generation built alongside the live one.
+    /// `beside` is what the frame allocates beside the incoming scene: for a replacement, the
+    /// renderer generation built alongside the live one.
     fn advance_preparation(
         &mut self,
         context: &super::GpuContext,

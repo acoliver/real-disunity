@@ -265,7 +265,6 @@ fn shared_declarations_agree_on_everything_they_declare() {
 fn a_shared_block_chain_is_counted_once_by_the_census_and_by_each_declaring_factory() {
     use crate::compositor::game::resources::{GameResources, SharedTextures};
     use worldrunner_render_gpu::census::ResourceClass;
-    use worldrunner_render_gpu::configuration::AllocationBudget;
     use worldrunner_render_gpu::submission::SubmissionAuthority;
 
     let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor {
@@ -274,14 +273,7 @@ fn a_shared_block_chain_is_counted_once_by_the_census_and_by_each_declaring_fact
     });
     let authority = SubmissionAuthority::new(queue);
     let shared = SharedTextures::default();
-    let factory = |budget| {
-        GameResources::new(
-            &device,
-            &authority,
-            AllocationBudget(budget),
-            shared.clone(),
-        )
-    };
+    let factory = || GameResources::new(&device, &authority, shared.clone());
     // Two layers of 12 x 20 BC3 down to 1 x 1: 15, 6, 2, 1 and 1 blocks of 16 bytes a layer, the
     // last three levels smaller than a block.
     let probe = chain(Format::Bc3RgbaUnorm, [12, 20, 2], View::D2Array, 5, None);
@@ -295,7 +287,7 @@ fn a_shared_block_chain_is_counted_once_by_the_census_and_by_each_declaring_fact
     };
     let in_census = || authority.census().snapshot().get(ResourceClass::Texture);
     let before = in_census();
-    let (first, second, small) = (factory(1 << 20), factory(1 << 20), factory(bytes - 1));
+    let (first, second, small) = (factory(), factory(), factory());
     let handle = first.declare_shared_texture(&declared).unwrap();
     assert_eq!(
         in_census() - before,
@@ -316,9 +308,11 @@ fn a_shared_block_chain_is_counted_once_by_the_census_and_by_each_declaring_fact
         (second.bytes(), second.runtime().live_bytes()),
         (bytes, bytes)
     );
+    authority.census().set_capacity(bytes - 1);
     let refused = small.declare_shared_texture(&declared);
     assert!(
-        matches!(refused, Err(GameResourceError::Budget { bytes: asked, .. }) if asked == bytes),
+        matches!(&refused, Err(GameResourceError::Memory(refusal))
+            if refusal.owner == "grid" && refusal.bytes == bytes),
         "{refused:?}"
     );
     assert_eq!(

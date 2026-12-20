@@ -4,7 +4,6 @@
 use super::common::{self, array_binding, texture_binding};
 use super::fixture::{Rig, SIZE, quad_scene};
 use std::sync::Arc;
-use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_post::{
     BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
     PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
@@ -256,10 +255,6 @@ impl GameFeatureFactory for MipGame {
             )
             .with_usage(wgpu::TextureUsages::COPY_SRC),
         ]
-    }
-
-    fn resource_budget(&self) -> AllocationBudget {
-        AllocationBudget(1 << 16)
     }
 
     fn build(&self, context: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {

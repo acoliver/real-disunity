@@ -4,7 +4,7 @@
 //! A game that needs the texels under a cursor (a 9 x 9 window of an id image, say) declares a
 //! ring once with [`GameResources::declare_window_readback`]: the target, the largest window it
 //! will ask for and a number of slots. The staging buffers of all the slots are created and
-//! admitted against the factory's budget then, sized for the largest window, and held until the
+//! admitted against the device budget then, sized for the largest window, and held until the
 //! store drops. Each frame the game asks for one window with [`GameResources::request_window`],
 //! which claims a free slot, and takes the oldest answer with
 //! [`GameResources::take_window_read_back`], which gives the slot back. The ring extends the
@@ -441,7 +441,7 @@ impl WindowRing {
 impl GameResources {
     /// Declares a ring that reads windows of the target `declaration.target` of `targets`,
     /// creating the staging of every slot now: `slots` buffers, each sized for the largest
-    /// window with rows padded to the copy alignment, admitted against the factory's budget
+    /// window with rows padded to the copy alignment, admitted against the device budget
     /// with everything else the store holds and counted until the store drops. Nothing is
     /// admitted or created by a request after it.
     ///
@@ -449,7 +449,7 @@ impl GameResources {
     /// [`GameResourceError::Window`] for an undeclared target, one without `COPY_SRC`, a
     /// multisampled one, a format outside [`WINDOW_FORMATS`], a slot count outside one to
     /// [`MAX_WINDOW_SLOTS`], an empty largest window or one whose staging passes the device's
-    /// largest buffer, and [`GameResourceError::Budget`] when the staging does not fit.
+    /// largest buffer, and [`GameResourceError::Memory`] when the staging does not fit.
     pub fn declare_window_readback(
         &self,
         targets: &GameTargets,

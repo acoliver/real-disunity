@@ -1,11 +1,10 @@
 //! A game buffer the device cannot create is refused like any other declaration, never a panic.
 use super::{GameBufferDeclaration, GameBufferUsage, GameResourceError, GameResources};
 use crate::compositor::game::resources::SharedTextures;
-use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 
-/// Resources on a device whose buffers are at most 1 KiB, under a budget far above that, so the
-/// device refuses what the budget admits.
+/// Resources on a device whose buffers are at most 1 KiB, with no census capacity set, so the
+/// device refuses what the census admits.
 fn resources() -> GameResources {
     let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor {
         required_limits: wgpu::Limits {
@@ -17,7 +16,6 @@ fn resources() -> GameResources {
     GameResources::new(
         &device,
         &SubmissionAuthority::new(queue),
-        AllocationBudget(1 << 20),
         SharedTextures::default(),
     )
 }

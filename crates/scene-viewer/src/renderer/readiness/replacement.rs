@@ -140,16 +140,12 @@ fn stage_scene(
 
 /// What a scene replacement allocates beside its scene: the renderer generation built while the
 /// live one still holds its storage, game targets included (a new scene keeps none of the live
-/// store), and what the incoming game passes may hold. A plan past the device limits fills it.
+/// store). A plan past the device limits fills it.
 fn replacement_beside(
     settings: &worldrunner_render_scene::compositor::RendererConfiguration,
     limits: &wgpu::Limits,
 ) -> u64 {
-    settings
-        .allocations()
-        .validate(limits)
-        .unwrap_or(u64::MAX)
-        .saturating_add(settings.game_passes.resource_budget_bytes())
+    settings.allocations().validate(limits).unwrap_or(u64::MAX)
 }
 
 #[cfg(test)]

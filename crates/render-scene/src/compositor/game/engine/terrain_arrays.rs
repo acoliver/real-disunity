@@ -38,7 +38,7 @@ pub enum TerrainMaterialArrayError {
     NoTerrain,
     #[error("an array needs at least one layer")]
     NoLayers,
-    /// The array's bytes cannot be charged to the factory's resource budget.
+    /// The array's bytes cannot be charged to the factory's ledger.
     #[error(transparent)]
     Budget(#[from] GameResourceError),
     #[error("{requested} layers exceed the {limit} the device allows in one array")]
@@ -80,7 +80,7 @@ pub(super) struct MaterialArray {
 }
 
 impl MaterialArray {
-    /// Counts the array in `charge`'s ledger and budget, once for each factory.
+    /// Counts the array in `charge`'s ledger, once for each factory.
     fn charge_to(&mut self, charge: &GameResources) -> Result<(), TerrainMaterialArrayError> {
         if self.holds.iter().all(|(id, _)| *id != charge.id()) {
             let hold = charge.admit(ARRAY_LABEL, self.bytes)?;
@@ -170,8 +170,7 @@ fn resolve<'a>(
 fn unbound() -> TerrainMaterialArrayError {
     TerrainMaterialArrayError::Budget(GameResourceError::Declaration {
         label: ARRAY_LABEL.to_owned(),
-        reason: "the engine constants are not made for a factory, so no budget is charged"
-            .to_owned(),
+        reason: "the engine constants are not made for a factory, so no charge is made".to_owned(),
     })
 }
 
@@ -194,20 +193,19 @@ impl EngineConstants {
     /// counted under the texture class of the census.
     ///
     /// The array's physical bytes, every mip and whole blocks for a compressed format, are also
-    /// charged to the budget and the runtime ledger of the factory whose feature asks, which its
-    /// declared resources count against too, and are returned when the array is dropped. A
-    /// factory that asks for an array another factory made is charged for it in its own ledger,
-    /// as it is for a shared texture. The charge is made before the array is created, so a
-    /// refused request allocates nothing. Do not hold the factory's
-    /// [`GameResources::runtime`] across the call.
+    /// charged to the runtime ledger of the factory whose feature asks, which its declared
+    /// resources count against too, and are returned when the array is dropped. A factory that
+    /// asks for an array another factory made is charged for it in its own ledger, as it is for
+    /// a shared texture. The charge is made before the array is created, so a refused request
+    /// allocates nothing. Do not hold the factory's [`GameResources::runtime`] across the call.
     ///
     /// # Errors
     /// [`TerrainMaterialArrayError`]: `Input` when the frame in flight published no scene,
     /// `NoTerrain`, `NoLayers`, `TooManyLayers` beyond the device's `max_texture_array_layers`,
-    /// `Budget` when the array's bytes with what the factory's runtime holds pass its budget,
-    /// `UnknownType` and `NoChannel` for a surface type the terrain lacks or that has no layered
-    /// maps, `NotCopyable` for a texture that is not a single-layer 2D texture, and `Disagree`
-    /// when layers differ in format, extent or mip count.
+    /// `Budget` when the census cannot hold the array's bytes, `UnknownType` and `NoChannel`
+    /// for a surface type the terrain lacks or that has no layered maps, `NotCopyable` for a
+    /// texture that is not a single-layer 2D texture, and `Disagree` when layers differ in
+    /// format, extent or mip count.
     pub fn material_array(
         &self,
         context: &mut PrepareContext<'_>,

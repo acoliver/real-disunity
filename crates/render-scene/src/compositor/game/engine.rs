@@ -106,7 +106,7 @@ pub struct EngineConstants {
     state: Arc<parking_lot::RwLock<State>>,
     /// The scene the frame in flight lends, which terrain products are built from.
     scene: Lent<SceneSources>,
-    /// The factory whose runtime ledger and budget the terrain material arrays are charged to.
+    /// The factory whose runtime ledger the terrain material arrays are charged to.
     charge: Option<GameResources>,
 }
 
@@ -122,7 +122,7 @@ impl EngineConstants {
     }
 
     /// These constants as one factory's feature sees them: the same cache and scene, with the
-    /// arrays it asks for charged to `resources`, the factory's own ledger and budget.
+    /// arrays it asks for charged to `resources`, the factory's own ledger.
     pub(crate) fn charged_to(&self, resources: &GameResources) -> Self {
         Self {
             charge: Some(resources.clone()),

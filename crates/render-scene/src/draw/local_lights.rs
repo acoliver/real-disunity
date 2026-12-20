@@ -77,13 +77,21 @@ impl LocalLightFrameStatistics {
     }
 }
 
-pub(super) fn buffer(device: &wgpu::Device) -> wgpu::Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("local light records and spatial bins"),
-        size: BYTES,
-        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    })
+pub(super) fn buffer(
+    device: &wgpu::Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
+) -> Result<worldrunner_render_gpu::census::Tracked<wgpu::Buffer>, super::DrawError> {
+    Ok(census.create_buffer(
+        device,
+        "local light records and spatial bins",
+        worldrunner_render_gpu::census::ResourceClass::Uniform,
+        &wgpu::BufferDescriptor {
+            label: Some("local light records and spatial bins"),
+            size: BYTES,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        },
+    )?)
 }
 
 #[derive(Debug, Default)]

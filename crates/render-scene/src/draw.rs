@@ -422,6 +422,58 @@ fn mesh_selections(scene: &RenderScene) -> Vec<MeshSelection> {
         .collect()
 }
 
+fn upload_skin_palette(device: &Device, palette: &crate::skinning::ScenePalette) -> Option<Buffer> {
+    // Written in place when the host updates a pose.
+    (!palette.is_empty()).then(|| {
+        upload_buffer(
+            device,
+            "scene skin palette",
+            BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            palette.bytes(),
+        )
+    })
+}
+
+fn upload_scene_materials(
+    device: &Device,
+    scene: &RenderScene,
+    views: &[TextureView],
+    placeholder: &TextureView,
+    heights: &Buffer,
+) -> resources::MaterialUpload {
+    resources::upload_materials(
+        device,
+        scene,
+        &resources::MaterialBindings {
+            views,
+            placeholder,
+            heights,
+        },
+    )
+}
+
+fn scene_sampler(device: &Device) -> Sampler {
+    device.create_sampler(&crate::upload::material_sampler_descriptor(
+        worldrunner_render_plan::TextureAnisotropy::default(),
+    ))
+}
+
+fn upload_sky(
+    device: &Device,
+    authority: &SubmissionAuthority,
+    scene: &RenderScene,
+    pipelines: &ScenePipelines,
+    views: &[TextureView],
+    white: &TextureView,
+) -> Result<Option<crate::sky::Sky>, DrawError> {
+    crate::sky::Sky::upload(device, scene, pipelines, views, white, authority).map_err(|error| {
+        match error {
+            crate::sky::preparation::PreparationError::Memory(memory) => DrawError::Memory(memory),
+            error => DrawError::Atmosphere(error),
+        }
+    })
+}
+
 impl SceneGpu {
     /// Every resident scene texture by table index, as one shared snapshot that stays the same
     /// object until an append or a texture replacement changes the table.
@@ -458,30 +510,13 @@ impl SceneGpu {
         let contact_heights = contact::height_buffer(device, &prepared.contact)?;
         let (textures, views) = upload_textures(device, authority, &prepared.textures)?;
         let (placeholder, placeholder_view) = placeholder_with_view(device, authority);
-        let sampler = device.create_sampler(&crate::upload::material_sampler_descriptor(
-            worldrunner_render_plan::TextureAnisotropy::default(),
-        ));
-        let (material_uniforms, material_imports) = resources::upload_materials(
-            device,
-            scene,
-            &resources::MaterialBindings {
-                views: &views,
-                placeholder: &placeholder_view,
-                heights: &contact_heights,
-            },
-        );
+        let sampler = scene_sampler(device);
+        let (material_uniforms, material_imports) =
+            upload_scene_materials(device, scene, &views, &placeholder_view, &contact_heights);
         let arena =
             MeshArena::new(mesh_arena::MAX_CHUNK_BYTES.min(device.limits().max_buffer_size));
         let meshes = arena.upload(device, authority.census(), &prepared.meshes)?;
-        let palette = (!prepared.palette.is_empty()).then(|| {
-            upload_buffer(
-                device,
-                "scene skin palette",
-                // Written in place when the host updates a pose.
-                BufferUsages::STORAGE | BufferUsages::COPY_DST,
-                prepared.palette.bytes(),
-            )
-        });
+        let palette = upload_skin_palette(device, &prepared.palette);
         let objects = crate::object::prepared::PreparedObjects::new(
             authority.clone(),
             material_imports,
@@ -504,8 +539,15 @@ impl SceneGpu {
             decal_counts: std::sync::Arc::default(),
             committed_frame_group: std::sync::Arc::new(parking_lot::RwLock::new(decals.binding())),
             decals,
-            celestial: celestial::upload(device, scene, pipelines, &meshes),
-            sky: crate::sky::Sky::upload(device, scene, pipelines, &views, &placeholder_view)?,
+            celestial: celestial::upload(device, authority, scene, pipelines, &meshes)?,
+            sky: upload_sky(
+                device,
+                authority,
+                scene,
+                pipelines,
+                &views,
+                &placeholder_view,
+            )?,
             casters: caster_edits::CasterEdits::default(),
             post: resources::post_settings(scene)?,
             ssr: scene.effects().and_then(|effects| effects.ssr()).copied(),

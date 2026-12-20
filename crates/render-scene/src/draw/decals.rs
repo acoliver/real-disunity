@@ -38,19 +38,25 @@ pub(super) struct FrameBinding {
 
 #[derive(Debug)]
 struct Palette {
+    _empty_texture: Option<worldrunner_render_gpu::census::Tracked<wgpu::Texture>>,
     materials: Vec<u32>,
     views: Vec<wgpu::TextureView>,
     sampler: wgpu::Sampler,
 }
 
 impl Palette {
-    fn empty(device: &wgpu::Device) -> Self {
-        let view = array_view(&empty_texture(device));
-        Self {
+    fn empty(
+        device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
+    ) -> Result<Self, DrawError> {
+        let texture = tracked_empty_texture(device, census)?;
+        let view = array_view(&texture);
+        Ok(Self {
+            _empty_texture: Some(texture),
             materials: Vec::new(),
             views: vec![view; 3 + extra_bindings(&device.limits()).count()],
             sampler: decal_sampler(device),
-        }
+        })
     }
 }
 
@@ -68,10 +74,10 @@ pub(super) struct Decals {
     /// The channel arrays built for `materials`, shared by every frame slot's bind group.
     palette: parking_lot::RwLock<Arc<Palette>>,
     channels: [ChannelPlan; 3],
-    pub buffers: Vec<wgpu::Buffer>,
+    pub buffers: Vec<worldrunner_render_gpu::census::Tracked<wgpu::Buffer>>,
     /// The previous-frame block of each frame slot, bound beside the frame uniform.
-    previous: Vec<wgpu::Buffer>,
-    local_lights: Vec<wgpu::Buffer>,
+    previous: Vec<worldrunner_render_gpu::census::Tracked<wgpu::Buffer>>,
+    local_lights: Vec<worldrunner_render_gpu::census::Tracked<wgpu::Buffer>>,
     pub slot: usize,
 }
 
@@ -146,13 +152,20 @@ impl Decals {
         layout: &wgpu::BindGroupLayout,
     ) -> Result<(Self, Vec<(wgpu::Buffer, wgpu::BindGroup)>), DrawError> {
         let slots = super::resources::allocate_frame_slots(device, layout);
-        let buffers: Vec<_> = slots.iter().map(|_| empty_buffer(device)).collect();
-        let previous: Vec<_> = slots.iter().map(|_| previous_buffer(device)).collect();
-        let local_lights: Vec<_> = slots
+        let census = authority.census();
+        let buffers = slots
             .iter()
-            .map(|_| super::local_lights::buffer(device))
-            .collect();
-        let palette = Arc::new(Palette::empty(device));
+            .map(|_| empty_buffer(device, census))
+            .collect::<Result<Vec<_>, _>>()?;
+        let previous = slots
+            .iter()
+            .map(|_| previous_buffer(device, census))
+            .collect::<Result<Vec<_>, _>>()?;
+        let local_lights = slots
+            .iter()
+            .map(|_| super::local_lights::buffer(device, census))
+            .collect::<Result<Vec<_>, _>>()?;
+        let palette = Arc::new(Palette::empty(device, census)?);
         let bindings = slots
             .iter()
             .zip(buffers.iter().zip(&previous).zip(&local_lights))
@@ -275,6 +288,7 @@ impl Decals {
             let mut palette = self.palette.write();
             if palette.materials != self.materials {
                 *palette = Arc::new(Palette {
+                    _empty_texture: None,
                     materials: self.materials.clone(),
                     views: self.palette_views(),
                     sampler: decal_sampler(&self.device),
@@ -470,23 +484,63 @@ fn entry(scene: &RenderScene, id: u64, decal: SceneDecal) -> Entry {
 fn unit(value: u32) -> f32 {
     crate::view::meters_scalar(value) / 1000.0
 }
-fn empty_buffer(device: &wgpu::Device) -> wgpu::Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("decal volumes"),
-        size: BYTES as u64,
-        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    })
+fn empty_buffer(
+    device: &wgpu::Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
+) -> Result<worldrunner_render_gpu::census::Tracked<wgpu::Buffer>, DrawError> {
+    Ok(census.create_buffer(
+        device,
+        "decal volumes",
+        worldrunner_render_gpu::census::ResourceClass::Uniform,
+        &wgpu::BufferDescriptor {
+            label: Some("decal volumes"),
+            size: BYTES as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        },
+    )?)
 }
-fn previous_buffer(device: &wgpu::Device) -> wgpu::Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("previous frame"),
-        size: crate::frame::temporal::PREVIOUS_FRAME_BYTES as u64,
-        usage: wgpu::BufferUsages::UNIFORM
-            | wgpu::BufferUsages::COPY_DST
-            | wgpu::BufferUsages::COPY_SRC,
-        mapped_at_creation: false,
-    })
+fn previous_buffer(
+    device: &wgpu::Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
+) -> Result<worldrunner_render_gpu::census::Tracked<wgpu::Buffer>, DrawError> {
+    Ok(census.create_buffer(
+        device,
+        "previous frame",
+        worldrunner_render_gpu::census::ResourceClass::Uniform,
+        &wgpu::BufferDescriptor {
+            label: Some("previous frame"),
+            size: crate::frame::temporal::PREVIOUS_FRAME_BYTES as u64,
+            usage: wgpu::BufferUsages::UNIFORM
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        },
+    )?)
+}
+fn tracked_empty_texture(
+    device: &wgpu::Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
+) -> Result<worldrunner_render_gpu::census::Tracked<wgpu::Texture>, DrawError> {
+    Ok(census.create_texture(
+        device,
+        "empty decal array",
+        worldrunner_render_gpu::census::ResourceClass::Texture,
+        &wgpu::TextureDescriptor {
+            label: Some("empty decal array"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        },
+    )?)
 }
 fn empty_texture(device: &wgpu::Device) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
@@ -535,8 +589,20 @@ pub(crate) fn empty_group_with_lights(
         layout,
         FrameBuffers {
             frame,
-            decals: &empty_buffer(device),
-            previous: &previous_buffer(device),
+            decals: &device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("decal volumes"),
+                size: BYTES as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            previous: &device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("previous frame"),
+                size: crate::frame::temporal::PREVIOUS_FRAME_BYTES as u64,
+                usage: wgpu::BufferUsages::UNIFORM
+                    | wgpu::BufferUsages::COPY_DST
+                    | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            }),
             local_lights: zero_lights,
             histogram: None,
         },
@@ -547,7 +613,8 @@ fn empty_group_with(
     layout: &wgpu::BindGroupLayout,
     buffers: FrameBuffers<'_>,
 ) -> wgpu::BindGroup {
-    let palette = Palette::empty(device);
+    let palette = Palette::empty(device, &worldrunner_render_gpu::census::MemoryCensus::new())
+        .expect("test decal palette allocation");
     group_with(device, layout, buffers, &palette.views, &palette.sampler)
 }
 

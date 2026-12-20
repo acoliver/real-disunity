@@ -86,6 +86,8 @@ pub enum PreparationError {
     Source,
     #[error(transparent)]
     Transaction(#[from] worldrunner_render_gpu::submission::TransactionError),
+    #[error(transparent)]
+    Memory(#[from] worldrunner_render_gpu::census::MemoryRefusal),
     #[error("environment preparation has not submitted")]
     NotSubmitted,
 }

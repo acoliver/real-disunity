@@ -245,6 +245,9 @@ pub enum DrawError {
         "mesh {mesh} level {level} names declared vertex format {id}, which the scene does not declare"
     )]
     UnknownDeclaredFormat { mesh: usize, level: usize, id: u16 },
+    /// A game material program the scene cannot draw with.
+    #[error(transparent)]
+    GameProgram(#[from] crate::object::GameMaterialProgramError),
     /// One mesh level could not be packed into vertex bytes.
     #[error("mesh {mesh} level {level} could not be packed: {source}")]
     Geometry {
@@ -488,12 +491,7 @@ impl SceneGpu {
                 prepared.palette.bytes(),
             )
         });
-        let objects = crate::object::prepared::PreparedObjects::new(
-            authority.clone(),
-            material_imports,
-            palette,
-        );
-        objects.warm(pipelines.object_context());
+        let objects = prepared_objects(authority, (material_imports, palette), scene, pipelines);
         let terrain = resources::upload_terrain(
             device,
             authority,
@@ -562,6 +560,34 @@ impl SceneGpu {
     }
 
     /// Writes the per-frame uniform the next draw will read.
+    /// Takes `programs` as the game material programs the scene's declared-format levels draw
+    /// with, one per declared format, replacing any registered before. Shadow casters draw those
+    /// levels with them from the next frame; a format without a program draws nothing.
+    ///
+    /// # Errors
+    /// [`DrawError::GameProgram`] for a program of a format the scene does not declare, or whose
+    /// vertex locations collide with the engine instance stream; nothing changes then.
+    pub fn set_game_material_programs(
+        &mut self,
+        programs: &crate::object::GameMaterialPrograms,
+    ) -> Result<(), DrawError> {
+        self.objects.set_game_programs(programs)?;
+        self.instances
+            .set_game_displacements(programs.iter().flat_map(|(_, program)| {
+                program
+                    .materials
+                    .keys()
+                    .map(|&material| (material, program.caster_displacement))
+            }));
+        Ok(())
+    }
+
+    /// How far the vertices of `material` may move from rest, which widens its caster bounds.
+    #[cfg(test)]
+    pub(crate) fn wind_extent(&self, material: usize) -> glam::Vec3 {
+        self.instances.wind_extent(material)
+    }
+
     pub fn set_frame(&self, writer: &SubmissionAuthority, frame: FrameUniform) {
         let bytes = self.decals.prepare(&frame, &self.frame_buffer);
         self.decal_counts
@@ -799,3 +825,18 @@ mod fade;
 
 #[cfg(test)]
 mod statistics_tests;
+
+/// The objects of an uploaded scene: what each material lends, the skin palette and the vertex
+/// formats the scene declares, with the object pipelines of `pipelines` built ahead of drawing.
+fn prepared_objects(
+    authority: &worldrunner_render_gpu::submission::SubmissionAuthority,
+    (materials, palette): (Vec<crate::object::prepared::LentMaterial>, Option<Buffer>),
+    scene: &worldrunner_render_plan::RenderScene,
+    pipelines: &ScenePipelines,
+) -> crate::object::prepared::PreparedObjects {
+    let objects =
+        crate::object::prepared::PreparedObjects::new(authority.clone(), materials, palette)
+            .declaring(scene.geometry().declared_formats());
+    objects.warm(pipelines.object_context());
+    objects
+}

@@ -1,0 +1,199 @@
+//! A mesh level in a game-declared vertex format casts into the directional map with the game's
+//! material program, as the same geometry in the engine format does.
+use super::fixture::{effects, scene, settings, view};
+use super::refresh::depth_layers;
+use super::*;
+use crate::object::{GameMaterialProgram, GameMaterialPrograms};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use worldrunner_render_program::binding::ResourceLayout;
+use worldrunner_render_program::module::StageSource;
+use worldrunner_render_program::runtime::ImportTable;
+
+/// Places the declared position with the engine instance stream and projects it with the frame
+/// the caster pass lends at set 0, which holds the cascade's view-projection.
+const GAME_WGSL: &str = "
+struct Frame { view_projection: mat4x4<f32> }
+@group(0) @binding(0) var<uniform> frame: Frame;
+@vertex fn vs_game(
+    @location(0) position: vec3<f32>,
+    @location(3) c0: vec4<f32>,
+    @location(4) c1: vec4<f32>,
+    @location(5) c2: vec4<f32>,
+    @location(6) c3: vec4<f32>,
+) -> @builtin(position) vec4<f32> {
+    let world = c0.xyz * position.x + c1.xyz * position.y + c2.xyz * position.z + c3.xyz;
+    return frame.view_projection * vec4<f32>(world, 1.0);
+}
+@fragment fn fs_gbuffer() {}
+@fragment fn fs_caster_masked() {}
+";
+
+fn position_format() -> DeclaredVertexFormat {
+    DeclaredVertexFormat {
+        name: "position".into(),
+        stride: 12,
+        attributes: vec![DeclaredAttribute {
+            location: 0,
+            offset: 0,
+            format: AttributeFormat::Float32x3,
+        }],
+    }
+}
+
+/// The fixture's 0.6 m caster quad, in metres, in the 12-byte position format.
+fn declared_quad() -> SceneMesh {
+    let half = 0.3_f32;
+    let corners = [
+        [-half, -half, 0.0],
+        [half, -half, 0.0],
+        [half, half, 0.0],
+        [-half, half, 0.0],
+    ];
+    let bytes: Vec<u8> = corners
+        .iter()
+        .flatten()
+        .flat_map(|value: &f32| value.to_le_bytes())
+        .collect();
+    let lod = SceneMeshLod::declared(
+        0,
+        DeclaredVertices {
+            format: DeclaredFormatId::from_raw(0),
+            bytes: bytes.into(),
+            unpack: None,
+        },
+        vec![0, 1, 2, 0, 2, 3].into(),
+        ([-300, -300, 0], [300, 300, 0]),
+    );
+    SceneMesh::new(vec![lod]).unwrap()
+}
+
+/// The fixture scene with its caster quad replaced by the declared one.
+fn declared_scene() -> RenderScene {
+    let engine = scene(&[[0, 0, 1_000]], 600_000, None);
+    let objects = vec![
+        super::fixture::object([0, 0, 0], 0, 0),
+        super::fixture::object([0, 0, 1_000], 1, 1),
+    ];
+    let geometry = SceneGeometry::new(vec![super::fixture::quad(3_000), declared_quad()], objects)
+        .and_then(|geometry| geometry.with_declared_formats(vec![position_format()]))
+        .unwrap();
+    RenderScene::new(SceneParts {
+        resources: engine.resources().clone(),
+        geometry,
+        terrain: None,
+        effects: Some(effects(600_000)),
+    })
+    .unwrap()
+}
+
+fn game_program(format_id: u16) -> GameMaterialProgram {
+    GameMaterialProgram {
+        format_id,
+        source: StageSource::Wgsl(Arc::from(GAME_WGSL)),
+        vertex_entry: "vs_game".into(),
+        fragment_entry: "fs_gbuffer".into(),
+        masked_caster_entry: "fs_caster_masked".into(),
+        material_layout: ResourceLayout::default(),
+        materials: BTreeMap::new(),
+        instance_stride: 0,
+        instance_data: Arc::from(&[][..]),
+        caster_displacement: 0.0,
+        skinned: false,
+    }
+}
+
+fn programs(format_id: u16) -> GameMaterialPrograms {
+    let mut programs = GameMaterialPrograms::default();
+    programs.register(game_program(format_id));
+    programs
+}
+
+/// The depth layers of one shadowed frame of `source`, with `programs` registered first.
+fn cast(
+    context: &GpuContext,
+    source: &RenderScene,
+    programs: Option<GameMaterialPrograms>,
+) -> Vec<Vec<f32>> {
+    let mut renderer = shadowed(context, source, settings()).unwrap();
+    if let Some(programs) = programs {
+        renderer
+            .scene_mut()
+            .set_game_material_programs(&programs)
+            .unwrap();
+    }
+    let target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
+    let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
+    render_target(&mut renderer, &mut scheduler, context, &view(), &target).unwrap();
+    depth_layers(context, &renderer)
+}
+
+fn largest_difference(a: &[Vec<f32>], b: &[Vec<f32>]) -> f32 {
+    assert_eq!(a.len(), b.len());
+    a.iter()
+        .flatten()
+        .zip(b.iter().flatten())
+        .map(|(x, y)| (x - y).abs())
+        .fold(0.0, f32::max)
+}
+
+#[test]
+fn a_declared_caster_draws_the_depth_of_the_same_engine_geometry() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let engine = cast(&context, &scene(&[[0, 0, 1_000]], 600_000, None), None);
+    let declared = cast(&context, &declared_scene(), Some(programs(0)));
+    let unregistered = cast(&context, &declared_scene(), None);
+    assert!(
+        largest_difference(&engine, &declared) < 1e-4,
+        "declared caster depth differs by {}",
+        largest_difference(&engine, &declared)
+    );
+    // Without the game's program nothing draws the declared level, so its shadow is missing.
+    assert!(largest_difference(&engine, &unregistered) > 1e-3);
+}
+
+#[test]
+fn a_program_for_a_format_the_scene_does_not_declare_is_refused() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let mut renderer = shadowed(&context, &declared_scene(), settings()).unwrap();
+    let refused = renderer
+        .scene_mut()
+        .set_game_material_programs(&programs(7))
+        .unwrap_err();
+    assert!(refused.to_string().contains('7'), "{refused}");
+}
+
+/// A game program that displaces its casters' vertices widens the bounds the caster cull keeps
+/// them by, for the materials it draws and no other, until another registration replaces it.
+#[test]
+fn a_game_caster_displacement_widens_the_reach_of_its_materials() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let mut renderer = shadowed(&context, &declared_scene(), settings()).unwrap();
+    let before = [0, 1].map(|material| renderer.scene_mut().wind_extent(material));
+    let mut displaced = game_program(0);
+    displaced.caster_displacement = 2.0;
+    displaced.materials.insert(1, ImportTable::default());
+    let mut programs = GameMaterialPrograms::default();
+    programs.register(displaced);
+    renderer
+        .scene_mut()
+        .set_game_material_programs(&programs)
+        .unwrap();
+    assert_eq!(renderer.scene_mut().wind_extent(0), before[0]);
+    assert_eq!(
+        renderer.scene_mut().wind_extent(1),
+        before[1].max(glam::Vec3::splat(2.0))
+    );
+    renderer
+        .scene_mut()
+        .set_game_material_programs(&programs_for(0))
+        .unwrap();
+    assert_eq!(renderer.scene_mut().wind_extent(1), before[1]);
+}
+
+fn programs_for(format_id: u16) -> GameMaterialPrograms {
+    programs(format_id)
+}

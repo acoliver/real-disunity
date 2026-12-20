@@ -39,6 +39,7 @@ use worldrunner_render_program::runtime::{
 use worldrunner_render_program::state::{RasterState, RenderState};
 use worldrunner_render_program::variant::{FeatureId, FeatureSet};
 
+use super::game_material::GameMaterialProgram;
 use super::layout::GeometryLayout;
 use super::skin_source::{PALETTE_BINDING, skinned_source};
 use crate::pipeline::{MATERIAL_UNIFORM_BYTES, MaskCoverage, PipelineKey};
@@ -562,6 +563,57 @@ impl Context {
             .write()
             .insert((geometry, features), program.clone());
         Ok(program)
+    }
+
+    /// The features of the program `key` selects in this context: casters cast as their caster
+    /// key.
+    pub(crate) fn program_features(&self, key: PipelineKey) -> FeatureSet {
+        if matches!(self.0.description.entry, Entry::Caster(_)) {
+            caster_key(key).features()
+        } else {
+            key.features()
+        }
+    }
+
+    /// The program of `key` built from a game's material program, which replaces the engine
+    /// source for levels of its declared format. Casters cast with its vertex stage alone, or with
+    /// its masked caster entry when the key is masked. The caller keeps what it builds.
+    ///
+    /// # Errors
+    /// Fails when the game source does not parse, its entry points do not match the declared
+    /// resources, or the device cannot hold the layout.
+    pub(crate) fn declared_program(
+        &self,
+        runtime: &ProgramRuntime,
+        key: PipelineKey,
+        game: &GameMaterialProgram,
+    ) -> Result<GraphicsProgram, ProgramError> {
+        let caster = matches!(self.0.description.entry, Entry::Caster(_));
+        let key = if caster { caster_key(key) } else { key };
+        let declarations = || StageDeclarations {
+            resources: game.material_layout.clone(),
+            constants: Vec::new(),
+        };
+        let vertex = StageProgram::new(
+            StageModule {
+                source: game.source.clone(),
+                entry_point: game.vertex_entry.clone(),
+                kind: StageKind::Vertex,
+            },
+            declarations(),
+        )?;
+        if caster && !key.masked {
+            return runtime.vertex_only_program_in(&vertex, &self.external());
+        }
+        let entry = if caster {
+            &game.masked_caster_entry
+        } else {
+            &game.fragment_entry
+        };
+        let fragment = vertex
+            .sibling(entry, StageKind::Fragment)?
+            .with_declarations(declarations());
+        runtime.graphics_program_in(&vertex, &fragment, &self.external())
     }
 }
 

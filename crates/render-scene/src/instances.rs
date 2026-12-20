@@ -139,6 +139,9 @@ pub(crate) struct Instances {
     pub(crate) skin: skin::SkinTables,
     // Per-material tables; only `extend_resources` grows them. Cached placement bounds depend on them.
     pub wind_extents: Vec<glam::Vec3>,
+    /// How far a game material program displaces the vertices of each material it draws, which
+    /// widens the material's reach beside its wind; empty until a game registers one.
+    game_displacements: Vec<f32>,
     pub curved_wind: Vec<Option<FoliageBend>>,
     pub impostor_extents: Vec<[f32; 3]>,
     pub fades: Vec<fade::Fade>,
@@ -197,6 +200,7 @@ impl Instances {
                 .map(|material| material.translucency_micro() != 0)
                 .collect(),
             wind_extents,
+            game_displacements: Vec::new(),
             curved_wind,
             impostor_extents: scene
                 .resources()
@@ -345,6 +349,32 @@ impl Instances {
             fade::Fade::new(material, &[])
         }));
         self.mesh_count = mesh_count;
+        self.tables += 1;
+    }
+
+    /// How far the vertices of `material` may move from their rest position: its wind, or what a
+    /// game program displaces them by, whichever is wider.
+    pub(crate) fn wind_extent(&self, material: usize) -> glam::Vec3 {
+        let game = self
+            .game_displacements
+            .get(material)
+            .copied()
+            .unwrap_or(0.0);
+        self.wind_extents[material].max(glam::Vec3::splat(game))
+    }
+
+    /// Takes the displacement of each `(material, distance)` as the only game displacements,
+    /// replacing any set before, and discards the placement bounds made with the old ones.
+    pub(crate) fn set_game_displacements(
+        &mut self,
+        displacements: impl IntoIterator<Item = (usize, f32)>,
+    ) {
+        self.game_displacements = vec![0.0; self.wind_extents.len()];
+        for (material, distance) in displacements {
+            if let Some(slot) = self.game_displacements.get_mut(material) {
+                *slot = slot.max(distance);
+            }
+        }
         self.tables += 1;
     }
 

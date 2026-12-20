@@ -7,6 +7,7 @@
 
 mod blend;
 mod casting;
+mod declared_layout;
 mod game_material;
 pub(crate) mod layout;
 pub(crate) mod prepared;
@@ -21,3 +22,4 @@ pub(crate) mod cost_tests;
 mod program_tests;
 
 pub use game_material::{GameMaterialProgram, GameMaterialPrograms};
+pub use prepared::GameProgramError as GameMaterialProgramError;

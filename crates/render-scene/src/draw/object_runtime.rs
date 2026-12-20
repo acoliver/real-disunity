@@ -369,6 +369,10 @@ impl<P: PassCommands + ?Sized> Recorder<'_, P> {
     /// Records one draw: binds its pipeline and material when they changed and draws it over
     /// the buffers, which the pass sets when they differ from the ones it holds.
     fn record(&mut self, draw: Draw, vertices: &Buffer, indices: &Buffer, instances: &Instances) {
+        if let Some(format) = draw.declared {
+            self.record_declared(draw, format, vertices, indices, instances);
+            return;
+        }
         let index = draw.pipeline;
         #[cfg(test)]
         let index = index ^ self.mask;
@@ -438,6 +442,47 @@ impl<P: PassCommands + ?Sized> Recorder<'_, P> {
             .expect("a selected range fits the buffers of the objects' vertex layout");
         self.pass.named = Named::default();
     }
+
+    /// Records a draw of a level in game-declared `format` with the game's program, over the
+    /// level's vertices and the engine instance stream.
+    fn record_declared(
+        &mut self,
+        draw: Draw,
+        format: u16,
+        vertices: &Buffer,
+        indices: &Buffer,
+        instances: &Instances,
+    ) {
+        let (set_pipeline, set_material) =
+            self.state
+                .bind_declared(draw.pipeline, (draw.geometry, Some(format)), draw.material);
+        if set_pipeline || set_material {
+            let pipeline = self
+                .objects
+                .declared_pipeline(self.context, draw.pipeline, draw.material, format)
+                .expect("the game material program prepares against its declared layout");
+            pipeline.bind(&mut self.pass);
+            self.current = Some(pipeline);
+        }
+        let pipeline = self.current.as_ref().expect("a draw binds its pipeline");
+        let indices = BorrowedGeometry::Indexed {
+            buffer: indices,
+            format: super::mesh_arena::INDEX_FORMAT,
+            first: draw.indices.start,
+            count: draw.indices.end - draw.indices.start,
+            base_vertex: draw.base_vertex,
+        };
+        pipeline
+            .draw_borrowed(
+                &mut self.pass,
+                self.objects.declared_layout(format),
+                &[vertices, &instances.current],
+                indices,
+                draw.instances,
+            )
+            .expect("a selected range fits the buffers of the declared vertex layout");
+        self.pass.named = Named::default();
+    }
 }
 
 impl<P: PassCommands + ?Sized> DrawSink for PreparedSink<'_, P> {
@@ -479,12 +524,22 @@ impl<P: PassCommands + ?Sized> DrawSink for PreparedSink<'_, P> {
         }
     }
 
+    fn draws_declared(&self, format: u16) -> bool {
+        self.recorder
+            .objects
+            .draws_declared(self.recorder.context, format)
+    }
+
     fn draw(&mut self, mut draw: Draw) {
-        let recorded =
+        let (pipeline, material) =
             self.recorder
                 .objects
                 .recorded_as(self.recorder.context, draw.pipeline, draw.material);
-        (draw.pipeline, draw.material) = recorded;
+        draw.pipeline = pipeline;
+        // A declared draw binds the game's imports of the scene material it names.
+        if draw.declared.is_none() {
+            draw.material = material;
+        }
         let names = &self.scratch.names;
         let instances = names.current_instances.expect("a draw names its instances");
         let vertices = names.vertices.expect("a draw names its vertices");

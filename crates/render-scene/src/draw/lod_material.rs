@@ -29,7 +29,7 @@ use crate::upload::MATERIAL_GROUP;
 /// different pipeline for a rigid level and for a skinned one.
 #[derive(Debug, Default)]
 pub(super) struct BoundState {
-    pipeline: Option<(usize, GeometryLayout)>,
+    pipeline: Option<(usize, GeometryLayout, Option<u16>)>,
     material: Option<usize>,
 }
 
@@ -42,9 +42,21 @@ impl BoundState {
         geometry: GeometryLayout,
         material: usize,
     ) -> (bool, bool) {
-        let set_pipeline = self.pipeline != Some((pipeline, geometry));
+        self.bind_declared(pipeline, (geometry, None), material)
+    }
+
+    /// [`Self::bind`] for a draw that may read a game-declared format, whose pipeline is the
+    /// game program's and not the engine's of the same index.
+    pub(super) fn bind_declared(
+        &mut self,
+        pipeline: usize,
+        geometry: (GeometryLayout, Option<u16>),
+        material: usize,
+    ) -> (bool, bool) {
+        let bound = Some((pipeline, geometry.0, geometry.1));
+        let set_pipeline = self.pipeline != bound;
         if set_pipeline {
-            self.pipeline = Some((pipeline, geometry));
+            self.pipeline = bound;
             self.material = None;
         }
         let set_material = self.material != Some(material);
@@ -61,6 +73,9 @@ pub(super) struct Draw {
     pub material: usize,
     /// The vertex format of the level the draw reads, which selects the program and layout.
     pub geometry: GeometryLayout,
+    /// The game-declared format of the level, whose program the game supplies, or `None` for an
+    /// engine format.
+    pub declared: Option<u16>,
     /// The indices of the draw in the index buffer the walk named, which may hold other levels.
     pub indices: Range<u32>,
     /// The vertex a level's indices count from in the vertex buffer the walk named.
@@ -82,6 +97,10 @@ pub(super) trait DrawSink {
     fn draw(&mut self, draw: Draw);
     fn accepts(&self, _material: usize) -> bool {
         true
+    }
+    /// Whether the sink draws levels of game-declared format `format`, with the game's program.
+    fn draws_declared(&self, _format: u16) -> bool {
+        false
     }
 }
 
@@ -161,9 +180,12 @@ impl SceneGpu {
     ) {
         let (_, mesh, _) = range.key;
         let lod = &self.meshes[mesh].lods[range.lod];
-        // A level in a game-declared format draws only with the game's program, which the
-        // deferred route binds; no engine program reads its vertices.
-        if lod.declared.is_some() {
+        // A level in a game-declared format draws only with the game's program, in the passes
+        // that have one; no engine program reads its vertices.
+        if lod
+            .declared
+            .is_some_and(|format| !sink.draws_declared(format))
+        {
             return;
         }
         sink.vertices(lod.vertices.buffer());
@@ -213,6 +235,7 @@ impl SceneGpu {
                     ),
                     material,
                     geometry: lod.layout,
+                    declared: lod.declared,
                     indices: first + slot.indices().start..first + slot.indices().end,
                     base_vertex,
                     instances: range.slots.clone(),
@@ -224,6 +247,7 @@ impl SceneGpu {
                 pipeline,
                 material,
                 geometry: lod.layout,
+                declared: lod.declared,
                 indices: first..first + lod.index_count,
                 base_vertex,
                 instances: range.slots.clone(),

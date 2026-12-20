@@ -66,6 +66,7 @@ pub(super) fn view(
         None => Some(world.default_sprite_material()?),
     };
     Ok(RendererView {
+        component,
         local_to_world: placement.to_cols_array(),
         mesh: RendererMesh::Generated {
             component,

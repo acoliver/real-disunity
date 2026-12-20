@@ -2,10 +2,6 @@
 
 use super::*;
 
-pub(crate) fn resolve_source(levels: usize) -> String {
-    resolve_source_variant(levels, false)
-}
-
 pub(crate) fn sampled_resolve_source(levels: usize, samples: u32, water: bool) -> String {
     sampled_resolve_source_variant(levels, samples, water, false)
 }

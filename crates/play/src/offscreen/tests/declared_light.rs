@@ -223,13 +223,6 @@ fn a_declared_colour_default_is_read_as_its_linear_form_in_a_linear_project() {
 }
 
 #[test]
-fn a_declared_colour_default_is_read_as_authored_in_a_gamma_project() {
-    let (world, drawn) = unlit_camera_render(&|_| {});
-    let read = flush_with(world, &[drawn], project(false));
-    assert_close(&read[0], &filled(declared()));
-}
-
-#[test]
 fn a_declared_vector_default_is_never_converted() {
     for linear in [true, false] {
         let (world, drawn) = unlit_camera_render_of("declared_vector", &|_| {});

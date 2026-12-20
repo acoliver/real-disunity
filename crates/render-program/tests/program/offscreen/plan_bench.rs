@@ -380,6 +380,48 @@ fn shared_packed_blocks_are_hashed_and_placed_once_per_build() {
 }
 
 #[test]
+fn a_reused_packed_block_is_not_hashed_again() {
+    use worldrunner_unity_serialized::shader_parameters::VariantParameters;
+
+    let mut rig = Rig::new();
+    let mut frame = halves(&mut rig, 1 << LEFT);
+    let name = "PGlobalsReused";
+    let parameters = VariantParameters {
+        constant_buffers: vec![constant_buffer(name, 16, vec![vector_member("_Time", 0)])],
+        bindings: vec![binding(
+            name,
+            slot(0, 0, FRAGMENT),
+            ResourceKind::ConstantBuffer,
+        )],
+    };
+    let source = no_cull(shader(
+        &[],
+        &[PassSpec {
+            tags: Vec::new(),
+            variants: vec![variant(&[], SHARED_GLOBAL, "fs_main", parameters)],
+        }],
+    ));
+    rig.state.add_shader(
+        SHADER,
+        ProgramShader::new(source.shader, source.chunks).unwrap(),
+    );
+    frame.cameras.get_mut(&CAMERA).unwrap().pass = PassSelector::Index(0);
+    move_view(&mut frame, 0);
+    // The first build packs and hashes the block. Later builds of the same values reuse the
+    // packed block, whose bytes and hash are as they were.
+    for (tick, hashes) in [(0, 1), (1, 0), (2, 0)] {
+        let metrics = BuildMetrics::default();
+        let operations = rig
+            .state
+            .build_measured(&mut rig.runtime, &rig.arena, &frame, Some(&metrics))
+            .unwrap();
+        assert!(operations.planned_draws() > 0);
+        assert_eq!(metrics.constant_placements.get(), 1, "build {tick}");
+        assert_eq!(metrics.constant_hashes.get(), hashes, "build {tick}");
+    }
+}
+
+#[test]
 fn moved_view_warm_draws_emit_the_same_rgba_as_fresh_draws() {
     let mut retained = Rig::new();
     let mut frame = fixture(&mut retained);

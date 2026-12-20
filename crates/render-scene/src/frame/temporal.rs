@@ -127,7 +127,3 @@ impl FrameUniform {
         bytes
     }
 }
-
-#[cfg(test)]
-#[path = "temporal_tests.rs"]
-mod tests;

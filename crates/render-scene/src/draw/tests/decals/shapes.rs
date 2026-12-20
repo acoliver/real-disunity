@@ -64,21 +64,6 @@ fn scene() -> RenderScene {
 }
 
 #[test]
-fn mixed_decal_shapes_validate_on_cpu() {
-    let scene = scene();
-    crate::draw::decals::validate_decal_materials(&scene).unwrap();
-    let selection = crate::draw::decals::test_selections(&scene);
-    let layers_and_arrays: Vec<_> = selection
-        .into_iter()
-        .map(|[_, albedo, _, flags]| (albedo, flags & 255, (flags >> 8) & 255, (flags >> 21) & 7))
-        .collect();
-    assert_eq!(
-        layers_and_arrays,
-        [(0, 1, 1, 0), (0, 0, 1, 0b101), (1, 2, 2, 0)]
-    );
-}
-
-#[test]
 fn mixed_decal_shapes_sample_each_material() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();

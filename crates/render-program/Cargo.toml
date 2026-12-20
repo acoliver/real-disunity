@@ -29,6 +29,7 @@ rustc-hash.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+allocation-counter = "0.8.1"
 worldrunner-unity-serialized = { path = "../unity-serialized" }
 worldrunner-render-gpu = { path = "../render-gpu", features = ["test-support"] }
 # Its encode counts show which operations an admission checked in full.

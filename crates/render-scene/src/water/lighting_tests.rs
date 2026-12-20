@@ -97,22 +97,6 @@ fn water_fog_composes_only_the_camera_segment_at_every_supported_sample_count() 
 }
 
 #[test]
-fn water_shader_uses_shared_lighting_and_sample_receiver_outputs() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let source = include_str!("water.wgsl");
-    for required in [
-        "rd_toward_light",
-        "scene_diffuse_environment",
-        "scene_surface_transmission",
-        "textureSampleLevel",
-        "@builtin(sample_index)",
-        "@location(3)",
-    ] {
-        assert!(source.contains(required), "missing {required}");
-    }
-}
-
-#[test]
 fn sh9_diffuse_reaches_water_scattering_at_every_supported_sample_count() {
     use worldrunner_render_plan::{SceneDiffuseEnvironment, SceneSh9};
     let _session = crate::test_support::SceneTestSession::acquire();

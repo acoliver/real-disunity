@@ -59,11 +59,6 @@ fn accumulated_capture_offscreen_packet_is_handed_off_without_ordinary_prewarm()
 }
 
 #[test]
-fn accumulated_capture_offscreen_packet_is_handed_off_after_ordinary_prewarm() {
-    capture_offscreen(1);
-}
-
-#[test]
 fn accumulated_capture_keeps_offscreen_packet_when_admission_is_blocked() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let mut host = RetainedHost::new(

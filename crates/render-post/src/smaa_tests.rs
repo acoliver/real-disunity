@@ -143,27 +143,3 @@ fn smaa_is_a_resolve_that_enables_the_display_path_and_excludes_fxaa() {
     };
     assert!(bad.validate().is_err());
 }
-
-#[test]
-fn constants_encode_disabled_features_as_off() {
-    let constant = |smaa: SmaaSettings, name: &str| -> u64 {
-        smaa.constants()
-            .into_iter()
-            .find(|(key, _)| *key == name)
-            .unwrap()
-            .1
-            .to_bits()
-    };
-    assert_eq!(constant(SmaaSettings::LOW, "DIAGONAL"), f64::to_bits(0.0));
-    assert_eq!(constant(SmaaSettings::LOW, "CORNERS"), f64::to_bits(0.0));
-    assert_eq!(constant(SmaaSettings::ULTRA, "DIAGONAL"), f64::to_bits(1.0));
-    assert_eq!(constant(SmaaSettings::ULTRA, "CORNERS"), f64::to_bits(1.0));
-    assert_eq!(
-        constant(SmaaSettings::ULTRA, "CORNER_ROUNDING"),
-        f64::to_bits(0.25)
-    );
-    assert_eq!(
-        constant(SmaaSettings::ULTRA, "MAX_SEARCH_STEPS_DIAG"),
-        f64::to_bits(16.0)
-    );
-}

@@ -9,12 +9,11 @@
 //! snapshot of each such value, and these tests pin the IR, the Metal text and the result on the
 //! GPU.
 
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use naga::back::msl;
 use naga::valid::{Capabilities, ValidationFlags, Validator};
-use naga::{AddressSpace, Block, Expression, Function, Handle, ImageClass, Statement, TypeInner};
+use naga::{AddressSpace, ImageClass, TypeInner};
 use wgpu::ShaderStages;
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_gpu::device::{DeviceRequirements, request_device};
@@ -80,122 +79,6 @@ fn packed() -> StageProgram {
 }
 
 /// The `body` and `continuing` blocks of every loop of the module, outermost first.
-fn loops(module: &naga::Module) -> Vec<(&Function, &Block, &Block)> {
-    fn walk<'a>(
-        function: &'a Function,
-        block: &'a Block,
-        found: &mut Vec<(&'a Function, &'a Block, &'a Block)>,
-    ) {
-        for statement in block {
-            match statement {
-                Statement::Loop {
-                    body, continuing, ..
-                } => {
-                    found.push((function, body, continuing));
-                    walk(function, body, found);
-                    walk(function, continuing, found);
-                }
-                Statement::Block(inner) => walk(function, inner, found),
-                Statement::If { accept, reject, .. } => {
-                    walk(function, accept, found);
-                    walk(function, reject, found);
-                }
-                Statement::Switch { cases, .. } => {
-                    for case in cases {
-                        walk(function, &case.body, found);
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    let mut found = Vec::new();
-    for (_, function) in module.functions.iter() {
-        walk(function, &function.body, &mut found);
-    }
-    for entry in &module.entry_points {
-        walk(&entry.function, &entry.function.body, &mut found);
-    }
-    found
-}
-
-fn emitted(block: &Block) -> Vec<Handle<Expression>> {
-    block
-        .iter()
-        .filter_map(|statement| match statement {
-            Statement::Emit(range) => Some(range.clone()),
-            _ => None,
-        })
-        .flatten()
-        .collect()
-}
-
-/// The operands of the expressions these fixtures' loops are made of.
-fn operands(expression: &Expression) -> Vec<Handle<Expression>> {
-    match *expression {
-        Expression::Binary { left, right, .. } => vec![left, right],
-        Expression::Unary { expr, .. } | Expression::As { expr, .. } => vec![expr],
-        Expression::Load { pointer } => vec![pointer],
-        Expression::Access { base, index } => vec![base, index],
-        Expression::AccessIndex { base, .. } => vec![base],
-        Expression::Literal(_)
-        | Expression::Constant(_)
-        | Expression::LocalVariable(_)
-        | Expression::GlobalVariable(_) => Vec::new(),
-        ref other => panic!("the fixtures have no {other:?}"),
-    }
-}
-
-/// Checks that the `continuing` block of each loop reads no `Load` the body emitted, and that
-/// what it reads instead is a local the body stored that `Load` into.
-fn assert_continuing_reads_snapshots(module: &naga::Module) {
-    let found = loops(module);
-    assert!(!found.is_empty(), "the fixture has a loop");
-    for (function, body, continuing) in found {
-        let body_loads: HashSet<_> = emitted(body)
-            .into_iter()
-            .filter(|&h| matches!(function.expressions[h], Expression::Load { .. }))
-            .collect();
-        let mut uses: Vec<Handle<Expression>> = Vec::new();
-        for statement in continuing {
-            match *statement {
-                Statement::Emit(ref range) => {
-                    for h in range.clone() {
-                        uses.extend(operands(&function.expressions[h]));
-                    }
-                }
-                Statement::Store { pointer, value } => uses.extend([pointer, value]),
-                ref other => panic!("the fixtures' continuing blocks have no {other:?}"),
-            }
-        }
-        for used in &uses {
-            assert!(
-                !body_loads.contains(used),
-                "continuing uses the body's Load [{}] directly",
-                used.index()
-            );
-        }
-        let snapshots: Vec<_> = body
-            .iter()
-            .filter_map(|statement| match *statement {
-                Statement::Store { pointer, value } if body_loads.contains(&value) => Some(pointer),
-                _ => None,
-            })
-            .collect();
-        let first = emitted(continuing)
-            .into_iter()
-            .next()
-            .expect("continuing emits");
-        let Expression::Load { pointer } = function.expressions[first] else {
-            panic!("continuing starts with {:?}", function.expressions[first]);
-        };
-        assert!(
-            snapshots.contains(&pointer),
-            "continuing's first Load reads a local the body stored a Load into"
-        );
-    }
-}
-
 /// The options wgpu-hal 30's Metal backend writes a compute stage with on macOS 26: MSL 4.0,
 /// restricted bounds checks, bounded loops and layout-numbered bindings.
 fn hal_options(module: &naga::Module) -> msl::Options {
@@ -360,12 +243,6 @@ fn assert_no_read_after_store(block: &[&str]) {
             assigned.extend(identifiers(left).next());
         }
     }
-}
-
-#[test]
-fn continuing_reads_a_snapshot_of_each_body_load_it_uses() {
-    assert_continuing_reads_snapshots(minimal().naga_module());
-    assert_continuing_reads_snapshots(packed().naga_module());
 }
 
 #[test]

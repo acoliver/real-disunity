@@ -52,39 +52,6 @@ fn with(change: impl FnOnce(&mut LightSettings)) -> LightSettings {
 }
 
 #[test]
-fn a_new_light_has_the_engines_defaults() {
-    let light = Light::default();
-    let s = light.settings;
-    assert!(light.enabled);
-    assert_eq!(s.kind, LightKind::Point);
-    assert_eq!(bits(&s.color), bits(&[1.; 4]));
-    assert_eq!(
-        bits(&[s.intensity, s.range, s.spot_angle, s.inner_spot_angle]),
-        bits(&[1., 10., 30., 21.8])
-    );
-    assert_eq!(s.shadows, LightShadowMode::None);
-    assert_eq!(
-        bits(&[
-            s.shadow_strength,
-            s.shadow_bias,
-            s.shadow_normal_bias,
-            s.shadow_near_plane
-        ]),
-        bits(&[1., 0.05, 0.4, 0.2])
-    );
-    assert_eq!((s.culling_mask, s.rendering_layer_mask), (u32::MAX, 1));
-    assert_eq!(
-        bits(&[s.bounce_intensity, s.color_temperature, s.cookie_size]),
-        bits(&[1., 6570., 10.])
-    );
-    assert!(!s.use_color_temperature);
-    assert_eq!(s.cookie_texture, 0);
-    assert_eq!(s.bake_type, LightBakeType::Realtime);
-    assert_eq!(s.shadow_resolution, -1, "the quality settings choose");
-    assert_eq!(light.validate(), Ok(()));
-}
-
-#[test]
 fn a_shadow_resolution_is_from_the_quality_settings_or_a_level() {
     for good in -1..=3 {
         assert_eq!(

@@ -206,9 +206,13 @@ impl FrameStorage {
     }
 
     pub(super) fn keep_renderer_cache(&mut self, cache: Vec<Option<Cached>>) {
-        self.renderer_cache_ids = (0..cache.len())
-            .filter_map(|index| self.renderer_ids.get(index))
-            .collect();
+        let mut renderer_cache_ids = Vec::with_capacity(cache.len());
+        for index in 0..cache.len() {
+            if let Some(id) = self.renderer_ids.get(index) {
+                renderer_cache_ids.push(id);
+            }
+        }
+        self.renderer_cache_ids = renderer_cache_ids;
         self.renderer_cache = cache;
     }
 

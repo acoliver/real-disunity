@@ -27,11 +27,10 @@
 //! `SRPDefaultUnlit` and left out of the rest.
 
 use std::cmp::Ordering;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use glam::Vec3;
-use worldrunner_render_program::ids::RendererId;
 use worldrunner_render_program::unity::offscreen::frame::DrawList;
 use worldrunner_render_program::unity::offscreen::frame::Instances;
 use worldrunner_render_program::unity::offscreen::frame::ListDraw;
@@ -55,7 +54,8 @@ use super::frame::ShaderInfo;
 use super::frame::Skip;
 use super::light_data::MainLight;
 use super::light_data::has_layer;
-use super::light_data::item_values;
+use super::light_data::item_layer;
+use super::light_data::item_lit;
 use super::script::Culled;
 
 /// The `LightMode` value of the passes that draw a shadow caster into a shadow map. The names of
@@ -112,14 +112,13 @@ pub(super) fn list_pass_selector(tags: &[String]) -> PassSelector {
 }
 
 /// One draw a list is going to make, before it is ordered.
-struct Candidate {
+pub(in crate::offscreen) struct Candidate {
     renderer: usize,
     slot: usize,
     queue: i32,
     /// The renderer's sorting layer id and order within it.
     sorting: (i32, i32),
     distance: f32,
-    tag: String,
 }
 
 struct DrawingFilter<'a> {
@@ -127,7 +126,8 @@ struct DrawingFilter<'a> {
     rendering_layers: u32,
     queues: std::ops::RangeInclusive<i32>,
     pass_tags: &'a [String],
-    override_pass: Option<i32>,
+    /// The tag an override material's draws are counted under, built once for the list.
+    override_tag: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -151,7 +151,10 @@ impl<'a> Mapper<'a> {
         for &index in candidates {
             let index = index as usize;
             let view = &snapshot.renderers[index];
-            if !planes.is_empty() && outside_planes(planes, &self.corners_of(view)) {
+            if !planes.is_empty() && {
+                let (corners, held) = self.corners_of(view);
+                outside_planes(planes, &corners[..held])
+            } {
                 by_planes += 1;
                 culled.outside_view.push(index);
             } else {
@@ -168,37 +171,38 @@ impl<'a> Mapper<'a> {
 
     /// The corners of the box of the renderer's mesh in the world, or the point its matrix places
     /// it at.
-    fn corners_of(&self, view: &RendererView) -> Vec<Vec3> {
+    fn corners_of(&self, view: &RendererView) -> ([Vec3; 8], usize) {
         match self
             .available
             .mesh_identity(view)
             .and_then(|mesh| self.meshes.bounds(mesh))
         {
-            Some(bounds) => bounds.corners(&view.local_to_world).to_vec(),
-            None => vec![origin_of(view)],
+            Some(bounds) => (bounds.corners(&view.local_to_world), 8),
+            None => ([origin_of(view); 8], 1),
         }
     }
 
     /// Makes renderer `index` of the snapshot part of the frame when no camera did.
     pub(super) fn list_renderer(&mut self, index: usize) -> Result<(), RendererSkip> {
-        if let Some(known) = self.script.renderers.get(&index) {
-            return *known;
+        if let Some(known) = self.script.renderers.get(index).copied().flatten() {
+            return known;
         }
         let snapshot = self.snapshot;
+        if self.script.renderers.len() < snapshot.renderers.len() {
+            self.script.renderers.resize(snapshot.renderers.len(), None);
+        }
         let mut cache = std::mem::take(&mut self.renderer_cache);
-        let mapped = self.reused_renderer(cache.get_mut(index), &snapshot.renderers[index]);
+        let mapped = self.reused_renderer(
+            cache.get_mut(index),
+            self.renderer_id(index),
+            &snapshot.renderers[index],
+        );
         self.renderer_cache = cache;
-        let result = match mapped {
-            Ok(renderer) => {
-                self.insert_renderer(RendererId(index as u64), renderer);
-                Ok(())
-            }
-            Err(skip) => {
-                *self.report.renderers_skipped.entry(skip).or_default() += 1;
-                Err(skip)
-            }
-        };
-        self.script.renderers.insert(index, result);
+        if let Err(skip) = mapped {
+            *self.report.renderers_skipped.entry(skip).or_default() += 1;
+        }
+        let result = mapped;
+        self.script.renderers[index] = Some(result);
         result
     }
 
@@ -320,19 +324,19 @@ impl<'a> Mapper<'a> {
                 return Vec::new();
             }
         };
-        let selector = if replacement.is_some() {
+        let selector = Arc::new(if replacement.is_some() {
             PassSelector::Index(usize::try_from(*override_pass).unwrap_or(0))
         } else {
             list_pass_selector(pass_tags)
-        };
+        });
         let filter = DrawingFilter {
             layers: self.list_layer_mask(desc),
             rendering_layers: *rendering_layer_mask,
             queues: *queue_min..=*queue_max,
             pass_tags,
-            override_pass: replacement.map(|_| *override_pass),
+            override_tag: replacement.map(|_| format!("override pass {override_pass}")),
         };
-        let mut candidates = Vec::new();
+        let mut candidates = std::mem::take(&mut self.storage.candidates);
         for &index in culled {
             self.add_drawing_candidates(index, &filter, eye, &mut candidates);
         }
@@ -369,7 +373,7 @@ impl<'a> Mapper<'a> {
         if !self.usable_renderer(index) {
             return;
         }
-        let slots = self.frame.renderers[&RendererId(index as u64)]
+        let slots = self.frame.renderers[&self.renderer_id(index)]
             .materials
             .len();
         for (slot, material) in view.materials.iter().enumerate().take(slots) {
@@ -384,21 +388,21 @@ impl<'a> Mapper<'a> {
                 self.left_out(QUEUE_RANGE, 1);
                 continue;
             }
-            let tag = if let Some(pass) = filter.override_pass {
-                format!("override pass {pass}")
+            let tag = if let Some(tag) = &filter.override_tag {
+                tag.as_str()
             } else if let Some(tag) = info.list_tag(filter.pass_tags) {
-                tag.clone()
+                tag.as_str()
             } else {
                 self.left_out(NO_TAGGED_PASS, 1);
                 continue;
             };
+            self.drawn_with(tag);
             candidates.push(Candidate {
                 renderer: index,
                 slot,
                 queue,
                 sorting: (view.sorting_layer, view.sorting_order),
                 distance: (sort_origin(view) - eye).length_squared(),
-                tag,
             });
         }
     }
@@ -416,11 +420,8 @@ impl<'a> Mapper<'a> {
         let RendererListDesc::Shadow { planes, sphere, .. } = desc else {
             return Vec::new();
         };
-        let selector = PassSelector::Tag {
-            key: PASS_TAG.to_owned(),
-            values: vec![SHADOW_CASTER.to_owned()],
-        };
-        let mut candidates = Vec::new();
+        let selector = shadow_selector();
+        let mut candidates = std::mem::take(&mut self.storage.candidates);
         let unseen = culled.outside_view.iter().map(|&index| (index, true));
         for (index, outside_view) in culled
             .kept
@@ -450,7 +451,7 @@ impl<'a> Mapper<'a> {
     /// that draws a caster. The slots that have none are counted by the reason.
     fn caster_candidates(&mut self, index: usize, candidates: &mut Vec<Candidate>) {
         let view = &self.snapshot.renderers[index];
-        let slots = self.frame.renderers[&RendererId(index as u64)]
+        let slots = self.frame.renderers[&self.renderer_id(index)]
             .materials
             .len();
         for (slot, material) in view.materials.iter().enumerate().take(slots) {
@@ -465,13 +466,13 @@ impl<'a> Mapper<'a> {
                 self.left_out(NO_CASTER_PASS, 1);
                 continue;
             }
+            self.drawn_with(SHADOW_CASTER);
             candidates.push(Candidate {
                 renderer: index,
                 slot,
                 queue,
                 sorting: (0, 0),
                 distance: 0.0,
-                tag: SHADOW_CASTER.to_owned(),
             });
         }
     }
@@ -485,13 +486,14 @@ impl<'a> Mapper<'a> {
             self.left_out(NO_SHADOW_CAST, 1);
             return false;
         }
-        let corners = self.corners_of(view);
-        let (centre, radius) = enclosing_sphere(&corners);
+        let (corners, held) = self.corners_of(view);
+        let corners = &corners[..held];
+        let (centre, radius) = enclosing_sphere(corners);
         if planes.is_empty() && !touches_sphere(sphere, centre, radius) {
             self.left_out(OUTSIDE_SPHERE, 1);
             return false;
         }
-        if outside_planes(planes, &corners) {
+        if outside_planes(planes, corners) {
             self.left_out(OUTSIDE_PLANES, 1);
             return false;
         }
@@ -501,32 +503,34 @@ impl<'a> Mapper<'a> {
     /// The list's items for the candidates, counting each by the tag of the pass it will draw.
     fn items(
         &mut self,
-        candidates: Vec<Candidate>,
+        mut candidates: Vec<Candidate>,
         replacement: Option<worldrunner_render_program::ids::MaterialId>,
-        selector: &PassSelector,
+        selector: &Arc<PassSelector>,
         main: &MainLight,
         light_factor: ItemLightFactor,
     ) -> Vec<ListDraw> {
         if candidates.is_empty() {
+            self.storage.candidates = candidates;
             return Vec::new();
         }
         let mut draws = self.storage.draws.pop().unwrap_or_default();
-        draws.extend(candidates.into_iter().map(|candidate| {
-            self.drawn_with(&candidate.tag);
+        for candidate in candidates.drain(..) {
             let renderer = &self.snapshot.renderers[candidate.renderer];
             let rendering_mask = match light_factor {
                 ItemLightFactor::OrdinaryLayer => None,
                 ItemLightFactor::RenderingLayer => Some(renderer.rendering_layer_mask),
             };
-            ListDraw {
-                renderer: RendererId(candidate.renderer as u64),
+            let lit = item_lit(main, renderer.layer, rendering_mask);
+            draws.push(ListDraw {
+                renderer: self.renderer_id(candidate.renderer),
                 slot: candidate.slot,
                 material: replacement,
-                pass: selector.clone(),
+                pass: Arc::clone(selector),
                 instances: Instances::Count(1),
-                per_draw: item_values(main, renderer.layer, rendering_mask),
-            }
-        }));
+                per_draw: item_layer(&mut self.storage.item_layers, lit),
+            });
+        }
+        self.storage.candidates = candidates;
         draws
     }
 
@@ -553,6 +557,17 @@ impl<'a> Mapper<'a> {
             .ok()
             .map(|held| (held.queue, held.info))
     }
+}
+
+/// The selector every shadow list item names, made once.
+fn shadow_selector() -> Arc<PassSelector> {
+    static SELECTOR: OnceLock<Arc<PassSelector>> = OnceLock::new();
+    Arc::clone(SELECTOR.get_or_init(|| {
+        Arc::new(PassSelector::Tag {
+            key: PASS_TAG.to_owned(),
+            values: vec![SHADOW_CASTER.to_owned()],
+        })
+    }))
 }
 
 fn origin_of(view: &RendererView) -> Vec3 {

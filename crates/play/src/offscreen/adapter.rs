@@ -243,7 +243,11 @@ impl OffscreenAdapter {
             format!(
                 concat!(
                     "globals_records={} globals_clones={} view_layers_built={} ",
-                    "renderer_list_ns={} renderer_list_calls={} mesh_list_ns={} mesh_list_calls={}"
+                    "renderer_list_ns={} renderer_list_calls={} mesh_list_ns={} mesh_list_calls={} ",
+                    "renderers_reused={} renderers_remapped={} remap_view={} remap_mesh={} ",
+                    "remap_slots={} remap_readings={} remap_new={} renderer_cache_dropped={} ",
+                    "renderer_cache_prev={} renderer_cache_now={} per_draw_builds={} ",
+                    "main_light_picks={} renderer_mappings={} light_agreements={}"
                 ),
                 adapted.report.globals_records,
                 adapted.report.globals_clones,
@@ -252,6 +256,20 @@ impl OffscreenAdapter {
                 adapted.report.renderer_list_calls,
                 adapted.report.mesh_list_ns,
                 adapted.report.mesh_list_calls,
+                adapted.report.renderers_reused,
+                adapted.report.renderer_remaps,
+                adapted.report.remap_view,
+                adapted.report.remap_mesh,
+                adapted.report.remap_slots,
+                adapted.report.remap_readings,
+                adapted.report.remap_new,
+                adapted.report.renderer_cache_dropped,
+                adapted.report.renderer_cache_prev,
+                adapted.report.renderer_cache_now,
+                adapted.report.per_draw_builds,
+                adapted.report.main_light_picks,
+                adapted.report.renderer_mappings,
+                adapted.report.agreements,
             )
         });
         for spec in &adapted.frame.render_textures {

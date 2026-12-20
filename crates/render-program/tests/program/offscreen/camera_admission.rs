@@ -124,7 +124,7 @@ fn camera_frames_after_a_memoized_run_match_a_cold_rig_for_a_changed_list_and_a_
 
     let mut value = frame.clone();
     value.renderers.get_mut(&RendererId(1)).unwrap().per_draw =
-        layer(&[("_Place", [0.25, 1.0, -0.25, 0.0])]);
+        std::sync::Arc::new(layer(&[("_Place", [0.25, 1.0, -0.25, 0.0])]));
     let warm = image(&mut rig, &value);
     let mut cold = Rig::new();
     let cold_frame = {

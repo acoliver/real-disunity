@@ -90,7 +90,7 @@ impl<'a> Counts<'a> {
                         .material
                         .or_else(|| renderer.materials.get(draw.slot).copied())
                     {
-                        self.draw(id, Some(renderer.mesh), (&draw.pass).into());
+                        self.draw(id, Some(renderer.mesh), (&*draw.pass).into());
                     }
                 }
             }
@@ -109,9 +109,10 @@ impl Mapper<'_> {
         let mut counts = Counts {
             frame: &self.frame,
             originals: self
-                .queued
-                .iter()
-                .map(|(&(id, _), &named)| (named, ids::material(id)))
+                .storage
+                .kept
+                .originals()
+                .map(|(named, id)| (named, ids::material(id)))
                 .collect(),
             materials: FxHashSet::default(),
             meshes: FxHashSet::default(),

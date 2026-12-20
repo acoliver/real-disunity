@@ -58,7 +58,7 @@ fn a_shadow_list_draws_the_casters_inside_the_split() {
     assert_eq!(listed.len(), 1);
     assert_eq!(meshes(&adapted, listed[0]), [(0, 0)]);
     assert_eq!(
-        listed[0].draws[0].pass,
+        *listed[0].draws[0].pass,
         PassSelector::Tag {
             key: "LightMode".to_owned(),
             values: vec![CASTER.to_owned()],

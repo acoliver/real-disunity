@@ -115,7 +115,9 @@ fn place(x: f32) -> PropertyValue {
 fn a_moved_renderer_keeps_its_list_and_packs_its_constants_again() {
     repacks(|frame| {
         let moved = frame.renderers.get_mut(&RendererId(3)).unwrap();
-        moved.per_draw.values.set("_Place", place(0.5));
+        std::sync::Arc::make_mut(&mut moved.per_draw)
+            .values
+            .set("_Place", place(0.5));
     });
 }
 
@@ -130,7 +132,7 @@ fn a_changed_per_draw_value_of_a_list_item_keeps_its_list() {
                 unreachable!()
             };
             let mut edited = (**list).clone();
-            edited.draws[0].per_draw = layer(&[("_Place", [x, 1.0, 0.0, 0.0])]);
+            edited.draws[0].per_draw = layer(&[("_Place", [x, 1.0, 0.0, 0.0])]).into();
             *list = Arc::new(edited);
             frame.records = records;
         };
@@ -164,12 +166,16 @@ fn a_changed_property_block_value_keeps_its_list() {
     repacks_from(
         |frame| {
             let renderer = frame.renderers.get_mut(&RendererId(3)).unwrap();
-            renderer.per_draw = PropertyLayer::default();
-            renderer.block.values.set("_Place", place(0.125));
+            renderer.per_draw = PropertyLayer::default().into();
+            std::sync::Arc::make_mut(&mut renderer.block)
+                .values
+                .set("_Place", place(0.125));
         },
         |frame| {
             let renderer = frame.renderers.get_mut(&RendererId(3)).unwrap();
-            renderer.block.values.set("_Place", place(0.5));
+            std::sync::Arc::make_mut(&mut renderer.block)
+                .values
+                .set("_Place", place(0.5));
         },
     );
 }
@@ -178,9 +184,8 @@ fn a_changed_property_block_value_keeps_its_list() {
 fn a_changed_slot_block_value_keeps_its_list() {
     let slot_place = |frame: &mut OffscreenFrame, x: f32| {
         let renderer = frame.renderers.get_mut(&RendererId(3)).unwrap();
-        renderer.per_draw = PropertyLayer::default();
-        renderer
-            .slot_blocks
+        renderer.per_draw = PropertyLayer::default().into();
+        std::sync::Arc::make_mut(&mut renderer.slot_blocks)
             .insert(0, layer(&[("_Place", [x, 1.0, 0.0, 0.0])]));
     };
     repacks_from(
@@ -229,7 +234,9 @@ fn a_repacked_list_draws_what_a_cold_build_draws() {
     frame.records = cleared(records(&frame, 15.0, VIEW_TINT));
     image(&mut rig, &frame);
     let moved = frame.renderers.get_mut(&RendererId(3)).unwrap();
-    moved.per_draw.values.set("_Place", place(0.5));
+    std::sync::Arc::make_mut(&mut moved.per_draw)
+        .values
+        .set("_Place", place(0.5));
     let material = frame.materials.get_mut(&MaterialId(3)).unwrap();
     let tint = PropertyValue::Vector([0.25, 0.75, 0.25, 1.0]);
     material.properties.values.set("_Tint", tint);
@@ -255,13 +262,15 @@ fn a_texture_in_a_property_block_plans_the_list_afresh() {
     misses(
         |frame| {
             let renderer = frame.renderers.get_mut(&RendererId(3)).unwrap();
-            renderer.block.textures.insert(
-                "_Albedo".to_owned(),
-                worldrunner_render_program::layers::TextureInput {
-                    texture: super::super::ALBEDO,
-                    sampler: None,
-                },
-            );
+            std::sync::Arc::make_mut(&mut renderer.block)
+                .textures
+                .insert(
+                    "_Albedo".to_owned(),
+                    worldrunner_render_program::layers::TextureInput {
+                        texture: super::super::ALBEDO,
+                        sampler: None,
+                    },
+                );
         },
         |replay| replay.stamp_draws,
     );
@@ -310,7 +319,7 @@ fn a_changed_pass_plans_the_list_afresh() {
                 unreachable!()
             };
             let mut edited = (**list).clone();
-            edited.draws[0].pass = PassSelector::Index(1);
+            edited.draws[0].pass = PassSelector::Index(1).into();
             *list = Arc::new(edited);
         },
         |replay| replay.stamp_list,
@@ -324,8 +333,7 @@ fn a_value_that_chooses_render_state_plans_the_list_afresh() {
     let mut frame = lists_frame(&mut rig);
     let masked = |frame: &mut OffscreenFrame, mask: f32| {
         let renderer = frame.renderers.get_mut(&RendererId(3)).unwrap();
-        renderer
-            .block
+        std::sync::Arc::make_mut(&mut renderer.block)
             .values
             .set("_FrameColorMask", PropertyValue::Float(mask));
         frame.records = records(frame, 15.0, VIEW_TINT);
@@ -345,7 +353,9 @@ fn a_value_that_appears_plans_the_list_afresh() {
     misses(
         |frame| {
             let renderer = frame.renderers.get_mut(&RendererId(3)).unwrap();
-            renderer.block.values.set("_Tint", place(0.5));
+            std::sync::Arc::make_mut(&mut renderer.block)
+                .values
+                .set("_Tint", place(0.5));
         },
         |replay| replay.stamp_draws,
     );

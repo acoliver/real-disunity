@@ -1,7 +1,7 @@
 //! The default GPU flush: a host that has no world yet registers the callback that every world
 //! created afterwards starts with. This file holds the one test that changes the default, because
 //! the default is process-wide.
-use worldrunner_disunity_ffi::{abi::*, buffers::*, compute::*, gpu_flush::*};
+use worldrunner_disunity_ffi::{abi::*, compute::*, gpu_flush::*};
 
 static CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 

@@ -174,9 +174,10 @@ impl<'a> Mapper<'a> {
         view: &'a RendererView,
     ) -> Result<(), Remap> {
         let view_revision = self.snapshot_revision_of(view);
-        if !(known.revision.is_some() && known.revision == view_revision)
-            && !same_but_placement(&known.view, view)
-        {
+        let same_revision = known.view.component == view.component
+            && known.revision.is_some()
+            && known.revision == view_revision;
+        if !same_revision && !same_but_placement(&known.view, view) {
             return Err(Remap::View);
         }
         let mesh = self.renderer_mesh(view).ok_or(Remap::Mesh)?;
@@ -202,6 +203,7 @@ impl<'a> Mapper<'a> {
             return Err(Remap::Readings);
         }
         self.textures.apply_notes(&known.parts.notes);
+        known.view.component = view.component;
         known.view.local_to_world = view.local_to_world;
         let inputs = self.draw_inputs(view);
         let revision = if known.drawn.inputs == inputs {

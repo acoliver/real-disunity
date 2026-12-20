@@ -1,6 +1,5 @@
 //! Storage lent to one mapping pass and returned after the build consumes its input.
 
-use std::collections::BTreeMap;
 use std::sync::{Arc, Weak};
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -173,24 +172,29 @@ impl FrameStorage {
 
     /// The renderers the last update mapped, now reordered by their stable frame ids.
     pub(super) fn take_renderer_cache(&mut self, count: usize) -> (Vec<Option<Cached>>, CacheTake) {
-        let old_ids = std::mem::take(&mut self.renderer_cache_ids);
-        let old_cache = std::mem::take(&mut self.renderer_cache);
-        let held = old_cache.len();
-        let mut by_id: BTreeMap<RendererId, Option<Cached>> =
-            old_ids.into_iter().zip(old_cache).collect();
-        let mut dropped = false;
-        let mut cache = Vec::with_capacity(count);
-        for index in 0..count {
-            let entry = self
-                .renderer_ids
-                .get(index)
-                .and_then(|id| by_id.remove(&id));
-            dropped |= entry.is_none();
-            cache.push(entry.flatten());
+        let mut old_ids = std::mem::take(&mut self.renderer_cache_ids);
+        let mut cache = std::mem::take(&mut self.renderer_cache);
+        let held = cache.len();
+        let had_cache = held > 0;
+        let count_changed = held != count;
+        if count_changed {
+            old_ids.clear();
+            cache.clear();
+        } else {
+            for index in 0..count {
+                let Some(id) = self.renderer_ids.get(index) else {
+                    continue;
+                };
+                if let Some(position) = old_ids.iter().position(|held| *held == id) {
+                    cache.swap(index, position);
+                    old_ids.swap(index, position);
+                }
+            }
         }
-        dropped |= by_id.values().any(Option::is_some);
+        cache.resize_with(count, || None);
+        let dropped = count_changed || cache.iter().any(Option::is_none);
         let taken = CacheTake {
-            dropped: self.cache_drain() && dropped,
+            dropped: self.cache_drain() && had_cache && dropped,
             held,
             asked: count,
         };

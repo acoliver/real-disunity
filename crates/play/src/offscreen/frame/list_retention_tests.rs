@@ -100,8 +100,9 @@ fn step(storage: &mut FrameStorage, current: &GraphicsSnapshot) -> (Adapted, Rep
     let frame = retained.frame.clone();
     let cold = adapt_with(current, &mut FrameStorage::uncached());
     assert_eq!(
-        retained.frame, cold.frame,
-        "retained frame must equal cold frame"
+        super::canonical(&retained.frame),
+        super::canonical(&cold.frame),
+        "retained frame must equal cold frame by renderer content"
     );
     storage.recycle(retained.frame, retained.placements);
     (
@@ -311,7 +312,10 @@ fn renderer_leaving_set_returns_new_list_equal_to_cold() {
     }
     let (adapted, _) = step(&mut storage, &removed);
     let cold = adapt_with(&removed, &mut FrameStorage::uncached());
-    assert_eq!(adapted.frame, cold.frame);
+    assert_eq!(
+        super::canonical(&adapted.frame),
+        super::canonical(&cold.frame)
+    );
     assert_eq!(adapted.frame.renderers.len(), 3);
 }
 

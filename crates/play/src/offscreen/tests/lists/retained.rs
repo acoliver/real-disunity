@@ -9,6 +9,11 @@ use super::{FORWARD, draw, drawing, placed, scene, shaders, snapshot, with_modes
 
 const RENDERERS: u8 = 6;
 
+fn bump_renderer_revision(snapshot: &mut GraphicsSnapshot, index: usize) {
+    let revisions = snapshot.renderer_revisions.make_mut();
+    revisions[index] = revisions[index].saturating_add(1);
+}
+
 /// Renderers on layers 0 and 1 drawn by a forward list under a cull that keeps every layer.
 fn listed() -> GraphicsSnapshot {
     listed_of(RENDERERS)
@@ -89,6 +94,7 @@ fn a_moved_listed_renderer_is_not_mapped_from_scratch() {
     step(&mut storage, &current);
     let mut moved = current.clone();
     moved.renderers.make_mut()[3].local_to_world[13] = 5.0;
+    bump_renderer_revision(&mut moved, 3);
     let after = step(&mut storage, &moved);
     assert_eq!(after.renderer_remaps, 0);
     assert_eq!(after.per_draw_builds, 1);
@@ -101,6 +107,7 @@ fn a_listed_renderer_that_changes_is_mapped_again_alone() {
     step(&mut storage, &current);
     let mut changed = current.clone();
     changed.renderers.make_mut()[2].render_queue = Some(2100);
+    bump_renderer_revision(&mut changed, 2);
     let after = step(&mut storage, &changed);
     assert_eq!(after.renderer_remaps, 1);
 }
@@ -153,6 +160,7 @@ fn a_changed_view_is_reported_as_the_reason_for_its_remap() {
     step(&mut storage, &current);
     let mut changed = current.clone();
     changed.renderers.make_mut()[2].render_queue = Some(2100);
+    bump_renderer_revision(&mut changed, 2);
     let after = step(&mut storage, &changed);
     assert_eq!(after.remap_view, 1);
     assert_eq!(after.renderer_remaps, 1);

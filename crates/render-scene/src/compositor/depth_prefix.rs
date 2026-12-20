@@ -446,7 +446,7 @@ impl FrameRenderer {
         &mut self,
         device: &wgpu::Device,
     ) -> Result<Vec<worldrunner_render_gpu::submission::capture::WriteKey>, FrameError> {
-        self.capture_effect_keys_for_suffix(device, false)
+        self.capture_effect_keys_for_suffix(device, false, None)
     }
 
     /// The effect writes of a stock scene suffix, including the pre-alpha reflection depth
@@ -462,21 +462,36 @@ impl FrameRenderer {
         scene: &crate::draw::SceneGpu,
     ) -> Result<Vec<worldrunner_render_gpu::submission::capture::WriteKey>, FrameError> {
         self.validate_scene_mesh_alpha(scene)?;
-        self.capture_effect_keys_for_suffix(
-            device,
-            self.ssr.is_some() && scene.uses_stock_mesh_alpha(),
-        )
+        let stock_reflections = self.ssr.is_some();
+        let stock_mesh_alpha = stock_reflections && scene.uses_stock_mesh_alpha();
+        let request = crate::water::planning::stock_snapshot_request(
+            stock_reflections,
+            self.water.is_some(),
+            stock_mesh_alpha,
+        );
+        self.capture_effect_keys_for_suffix(device, stock_mesh_alpha, Some(request))
     }
 
     fn capture_effect_keys_for_suffix(
         &mut self,
         device: &wgpu::Device,
         stock_mesh_alpha: bool,
+        request: Option<crate::water::planning::SnapshotRequest>,
     ) -> Result<Vec<worldrunner_render_gpu::submission::capture::WriteKey>, FrameError> {
         if self.snapshot_readers() && self.snapshots.is_none() {
             self.snapshots = Some(std::array::from_fn(|_| {
                 crate::water::snapshots::Snapshots::new(device, self.targets().config())
             }));
+        }
+        if let Some(request) = request
+            && (request.depth || request.final_depth)
+        {
+            let config = self.targets().config();
+            request.ensure_depths(
+                &mut self.snapshots.as_mut().expect("reflection snapshot banks")[self.frame_slot],
+                device,
+                config,
+            );
         }
         if stock_mesh_alpha && self.configured_mesh_alpha.is_none() {
             let config = self.targets().config();

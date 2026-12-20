@@ -127,8 +127,8 @@ impl InstanceBatch {
         for (position, placement) in self.placements.iter().enumerate() {
             if placement.is_some() {
                 let start = position * STRIDE + 80;
-                self.bytes[start..start + 4]
-                    .copy_from_slice(&(self.object_ids[position] as u32).to_le_bytes());
+                let id = u32::try_from(self.object_ids[position]).expect("instance id fits u32");
+                self.bytes[start..start + 4].copy_from_slice(&id.to_le_bytes());
                 self.dirty.insert(position);
             }
         }

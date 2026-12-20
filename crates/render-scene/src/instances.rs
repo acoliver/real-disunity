@@ -352,9 +352,11 @@ impl Instances {
         self.tables += 1;
     }
 
-    /// How far the vertices of `material` may move from their rest position: its wind, or what a
-    /// game program displaces them by, whichever is wider.
-    pub(crate) fn set_declared_object_ids(&mut self, materials: &std::collections::BTreeSet<usize>) {
+    /// Writes placement ids into engine instance bytes used by declared programs.
+    pub(crate) fn set_declared_object_ids(
+        &mut self,
+        materials: &std::collections::BTreeSet<usize>,
+    ) {
         for ((_, material, _), batch) in &mut self.batches {
             if materials.contains(material) {
                 batch.set_declared_object_ids();

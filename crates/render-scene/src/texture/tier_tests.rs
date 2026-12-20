@@ -99,6 +99,8 @@ fn without_a_policy_or_a_device_local_size_nothing_is_dropped() {
         authored_bytes: full,
         kept_bytes: full,
         fits: true,
+        budget_bytes: 0,
+        other_bytes: 0,
     };
     for (policy, memory) in [(None, Some(1)), (Some(HALF), None), (None, None)] {
         assert_eq!(choose(policy, memory, 0, &eligible), untouched);
@@ -155,6 +157,8 @@ fn an_exact_u64_max_total_fits_at_tier_zero() {
             authored_bytes,
             kept_bytes: authored_bytes,
             fits: true,
+            budget_bytes: u64::MAX,
+            other_bytes: u64::MAX - authored_bytes,
         }
     );
     assert_eq!(choice.saved_bytes(), 0);
@@ -180,6 +184,8 @@ fn a_tier_zero_total_above_u64_max_uses_the_first_fitting_tier() {
             authored_bytes,
             kept_bytes,
             fits: true,
+            budget_bytes: u64::MAX,
+            other_bytes: u64::MAX - kept_bytes,
         }
     );
     assert_eq!(choice.saved_bytes(), authored_bytes - kept_bytes);
@@ -205,6 +211,8 @@ fn no_representable_total_fits_even_at_the_maximum_tier() {
             authored_bytes,
             kept_bytes,
             fits: false,
+            budget_bytes: u64::MAX,
+            other_bytes: u64::MAX - kept_bytes + 1,
         }
     );
     assert_eq!(choice.saved_bytes(), authored_bytes - kept_bytes);

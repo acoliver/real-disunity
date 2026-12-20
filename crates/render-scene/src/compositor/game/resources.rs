@@ -128,6 +128,9 @@ pub enum GameResourceError {
     /// An import of one level of the texture or target `label` that cannot be made.
     #[error("import of a level of {label}: {reason}")]
     Import { label: String, reason: String },
+    /// The device could not create the resource `label` the budget admitted.
+    #[error("game resource {label}: the device could not create it: {reason}")]
+    Allocation { label: String, reason: String },
 }
 
 impl From<GameResourceError> for FrameError {
@@ -310,15 +313,24 @@ impl GameResources {
         let bytes =
             (declaration.contents.len() as u64).next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT);
         let hold = self.admit(label, bytes)?;
-        let buffer = self.authority.census().create_buffer_init(
-            &self.device,
-            class,
-            &wgpu::util::BufferInitDescriptor {
-                label: Some(label),
-                contents: declaration.contents,
-                usage: usage | wgpu::BufferUsages::COPY_DST,
-            },
-        );
+        let create = || {
+            self.authority.census().create_buffer(
+                &self.device,
+                class,
+                &wgpu::BufferDescriptor {
+                    label: Some(label),
+                    size: bytes,
+                    usage: usage | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: true,
+                },
+            )
+        };
+        let buffer = filled(&self.device, create, declaration.contents).map_err(|reason| {
+            GameResourceError::Allocation {
+                label: label.to_owned(),
+                reason,
+            }
+        })?;
         let mut store = self.store.write();
         store.bytes += buffer.size();
         store.buffers.push(DeclaredBuffer {
@@ -669,12 +681,36 @@ impl GameResources {
     }
 }
 
+#[cfg(test)]
+#[path = "allocation_tests.rs"]
+mod allocation_tests;
 #[path = "resource_work.rs"]
 mod work;
 pub use work::{
     GameBlockDestination, GameLevel, GameReadback, GameWindowDeclaration, GameWindowRead,
     GameWindowReadback, GameWindowRequest, MAX_WINDOW_SLOTS, WINDOW_FORMATS, WindowReadbackError,
 };
+
+/// The buffer `create` makes, mapped, holding `contents`. A device that cannot make it, almost always for
+/// lack of memory, hands back an invalid buffer with no mapped range; the error scope and the
+/// mapping failure are the reason, so the declaration is refused instead of panicking.
+fn filled(
+    device: &wgpu::Device,
+    create: impl FnOnce() -> Tracked<wgpu::Buffer>,
+    contents: &[u8],
+) -> Result<Tracked<wgpu::Buffer>, String> {
+    let scope = worldrunner_render_gpu::configuration::AllocationScope::new(device);
+    let buffer = create();
+    let written = buffer
+        .get_mapped_range_mut(..)
+        .map(|mut view| view.slice(..contents.len()).copy_from_slice(contents))
+        .map_err(|error| error.to_string());
+    if written.is_ok() {
+        buffer.unmap();
+    }
+    scope.finish().map_err(|error| error.to_string())?;
+    written.map(|()| buffer)
+}
 
 /// The index of the entry just pushed into a list of `len`.
 fn index(len: usize) -> u32 {

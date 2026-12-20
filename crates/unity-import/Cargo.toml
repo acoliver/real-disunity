@@ -11,15 +11,6 @@ publish.workspace = true
 name = "unity-import"
 path = "src/main.rs"
 
-# The cold_resource_plan harness carries a diagnostic counting global
-# allocator, the one unsafe construct in this crate; it is built with
-# --cap-lints allow (see cp/c7-mem-build.sh) and is not part of the library.
-[[example]]
-name = "cold_resource_plan"
-path = "examples/cold_resource_plan.rs"
-test = false
-bench = false
-
 [dependencies]
 jpeg-decoder = { version = "0.3.2", default-features = false }
 naga = { version = "30.0.0", features = ["spv-in", "spv-out", "msl-out", "hlsl-out"] }

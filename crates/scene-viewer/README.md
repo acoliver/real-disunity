@@ -59,9 +59,20 @@ stop the mixer and cancel pending voices. Drivers choose what to do next.
 
 Windowless initialization always selects the null device and refuses physical
 device startup. Its status remains `Unavailable(NullDevice)` even while simulated
-voices run. `advance_time` renders and discards samples at 48 kHz, carrying
-fractional frames between calls. `frame` or `poll` delivers the resulting endings;
-wall time alone cannot complete a simulated voice.
+voices run. `advance_time` renders at 48 kHz, carrying fractional frames between
+calls. `frame` or `poll` delivers the resulting endings; wall time alone cannot
+complete a simulated voice. To retain the rendered samples, install
+`AudioCapture::Hash(HashSink::default())` or
+`AudioCapture::Buffer(BufferSink::new(48_000)?)` through
+`host_mut().audio().set_capture(...)`; `HashSink` and `BufferSink` are in
+`worldrunner_world_simulation::audio::headless`. Each advance appends the same
+128-frame blocks the null device renders. `take_capture()` returns the installed
+sink, also after shutdown; replacing a capture returns the previous one. Capture
+is available only while the service has `Unavailable(NullDevice)` status and does
+not enable physical output. A 16,666,667 ns step renders 800 frames, with one
+additional frame every 62,500 steps. For exact 1/60 s fixed-step timing, use
+`TickRenderer` with `TimeSpan::new(1, 60)`; null-device timing follows the
+`Duration` supplied to `advance_time`.
 
 A mixer worker fills a preallocated 2048-frame atomic stereo ring in 128-frame
 blocks. The cpal data callback only reads samples, converts to the output type

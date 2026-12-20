@@ -131,6 +131,7 @@ pub(crate) struct Playback {
     /// Set when the state or its time was just chosen: the next evaluation samples that time
     /// without advancing it.
     hold: bool,
+    paused: bool,
     diagnostics: Vec<AnimationDiagnostic>,
 }
 
@@ -142,6 +143,7 @@ impl Default for Playback {
             time: 0.0,
             speed: 1.0,
             hold: true,
+            paused: false,
             diagnostics: Vec::new(),
         }
     }
@@ -298,6 +300,20 @@ impl World {
             .playback
             .get(&animator)
             .map_or(1.0, |playback| playback.speed))
+    }
+
+    /// Pauses this animator without changing its speed or state time.
+    pub fn pause_animator(&mut self, animator: ComponentHandle) -> Result<(), WorldError> {
+        self.require_animator(animator)?;
+        self.animation.playback.entry(animator).or_default().paused = true;
+        Ok(())
+    }
+
+    /// Resumes this animator at its current state time.
+    pub fn resume_animator(&mut self, animator: ComponentHandle) -> Result<(), WorldError> {
+        self.require_animator(animator)?;
+        self.animation.playback.entry(animator).or_default().paused = false;
+        Ok(())
     }
 
     /// Enters the state of the animator's controller whose short name or full path hashes to

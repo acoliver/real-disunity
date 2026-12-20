@@ -49,7 +49,7 @@ impl World {
             return Ok(());
         };
         let state = self.animation.controllers[controller.0 as usize].states[playback.state];
-        let time = if playback.hold {
+        let time = if playback.hold || playback.paused {
             playback.time
         } else {
             playback.time + delta * f64::from(playback.speed) * f64::from(state.speed)

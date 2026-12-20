@@ -504,3 +504,21 @@ fn a_clip_whose_keys_are_out_of_order_or_not_finite_is_refused() {
         );
     }
 }
+
+#[test]
+fn pause_and_resume_hold_only_the_selected_animators_state_time() {
+    let Scene { mut world, rigs } = scene();
+    frame(&mut world);
+    frame(&mut world);
+    world.pause_animator(rigs[1].animator).unwrap();
+    frame(&mut world);
+    frame(&mut world);
+    assert_time(&world, &rigs[0], 0.75);
+    assert_time(&world, &rigs[1], 0.25);
+    assert_pose(&world, &rigs[1], 0.25);
+
+    world.resume_animator(rigs[1].animator).unwrap();
+    frame(&mut world);
+    assert_time(&world, &rigs[1], 0.5);
+    assert_pose(&world, &rigs[1], 0.5);
+}

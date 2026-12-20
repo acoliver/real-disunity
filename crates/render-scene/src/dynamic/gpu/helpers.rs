@@ -158,11 +158,11 @@ fn record_overlay_item(
         assert!(context.pipelines.blur.is_some(), "prepared blur capture");
     }
     let selected_pipeline = select_pipeline(draw, context.pipelines);
-    let pipeline_changed = state.set_pipeline(pass, selected_pipeline);
-    if draw.depth_test && (pipeline_changed || state.bind_group_held(0).is_none()) {
+    state.set_pipeline(pass, selected_pipeline);
+    if draw.depth_test {
         state.set_bind_group(
             pass,
-            0,
+            3,
             context
                 .pipelines
                 .depth_group

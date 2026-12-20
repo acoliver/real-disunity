@@ -384,18 +384,18 @@ pub(super) fn uniform_bytes_with_sampling(
     values.into_iter().flat_map(f32::to_le_bytes).collect()
 }
 
+type DepthFrameSlots = (
+    Vec<(wgpu::Buffer, wgpu::BindGroup)>,
+    worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
+);
+
 pub(super) fn depth_frames(
     context: &crate::device::GpuContext,
     layout: &wgpu::BindGroupLayout,
-) -> Result<
-    (Vec<(wgpu::Buffer, wgpu::BindGroup)>, worldrunner_render_gpu::census::Tracked<wgpu::Buffer>),
-    worldrunner_render_gpu::census::MemoryRefusal,
-> {
+) -> Result<DepthFrameSlots, worldrunner_render_gpu::census::MemoryRefusal> {
     use crate::frame::FRAME_UNIFORM_BYTES;
-    let zero_lights = crate::draw::local_lights::zero_buffer(
-        context.device(),
-        context.submission().census(),
-    )?;
+    let zero_lights =
+        crate::draw::local_lights::zero_buffer(context.device(), context.submission().census())?;
     let slots = (0..4)
         .map(|_| {
             let buffer = upload_buffer(

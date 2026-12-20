@@ -27,11 +27,14 @@ use super::upload_type_grid;
 use worldrunner_render_gpu::resource::upload_buffer;
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 
+type FrameSlot = (Buffer, BindGroup);
+type AllocatedFrameSlots = (Vec<FrameSlot>, Tracked<Buffer>);
+
 pub(super) fn allocate_frame_slots(
     device: &Device,
     census: &worldrunner_render_gpu::census::MemoryCensus,
     layout: &BindGroupLayout,
-) -> Result<(Vec<(Buffer, BindGroup)>, Tracked<Buffer>), worldrunner_render_gpu::census::MemoryRefusal> {
+) -> Result<AllocatedFrameSlots, worldrunner_render_gpu::census::MemoryRefusal> {
     let zero_lights = super::local_lights::zero_buffer(device, census)?;
     let slots = (0..3)
         .map(|_| {

@@ -103,6 +103,7 @@ pub(super) fn execute(
     positions: &[[f32; 2]],
 ) -> Vec<u8> {
     let device = context.device();
+
     let mut registry = ResourceRegistry::default();
     let (output, mut operations) = source
         .operations(device, context.submission(), &mut registry, positions)
@@ -137,6 +138,17 @@ pub(super) fn execute(
         .unwrap();
     read(device, &buffer)
 }
+#[test]
+fn layered_type_grid_uses_one_byte_per_sample() {
+    let (terrain, resources) = fixture(
+        TerrainSplatFilter::Bilinear,
+        TerrainColorizationChannels::Rgb,
+    );
+    let source = LayeredGpuSource::new(&terrain, &resources).unwrap();
+
+    assert_eq!(source.grid.len(), 9);
+}
+
 #[test]
 fn gpu_matches_reference_for_dither_crossover_height_and_colorization() {
     let _session = crate::test_support::SceneTestSession::acquire();

@@ -20,6 +20,8 @@ const TERRAIN_SIDE: u32 = 129;
 mod backing;
 #[path = "receiver_payload_coverage.rs"]
 mod coverage;
+#[path = "stock_digest_device.rs"]
+mod stock_digest_device;
 #[path = "receiver_gradient_control.rs"]
 mod streamed;
 

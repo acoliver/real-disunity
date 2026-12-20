@@ -12,7 +12,7 @@ use worldrunner_render_plan::{
 mod channels;
 mod coverage;
 use channels::{CHANNELS, ChannelPlan};
-pub(crate) use channels::{extra_bindings, shader_source};
+pub(crate) use channels::{SHAPES_MARKER, extra_bindings, shader_source};
 #[cfg(test)]
 pub(crate) use coverage::EVERY_VOLUME as EVERY_DECAL_VOLUME;
 

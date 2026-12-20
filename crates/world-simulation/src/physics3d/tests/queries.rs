@@ -181,3 +181,30 @@ fn replacing_a_group_drops_its_old_colliders() {
     queries.replace_group(DECK, Vec::new()).unwrap();
     assert_eq!(cast(&queries, segment([0.0; 3], [8.0, 0.0, 0.0])), None);
 }
+
+#[test]
+fn start_on_max_face_with_negative_delta_does_not_beat_earlier_containing_box() {
+    // The earlier box contains the start; the later box has the start on its max x face and
+    // the segment moves toward -x, where parry reports a time of -0.0.
+    let containing = cube("containing", [-1.0; 3], [1.0; 3]);
+    let touching = cube("touching", [-2.0, -1.0, -1.0], [0.0, 1.0, 1.0]);
+    let inward = segment([0.0; 3], [-4.0, 0.0, 0.0]);
+    assert_eq!(
+        cast(&service(vec![containing, touching.clone()]), inward),
+        Some(hit("containing", 0.0))
+    );
+    assert_eq!(
+        cast(&service(vec![touching]), inward),
+        Some(hit("touching", 0.0))
+    );
+}
+
+#[test]
+fn hit_exactly_at_segment_end_is_not_reported() {
+    let queries = service(vec![cube("beyond", [4.0, -1.0, -1.0], [5.0, 1.0, 1.0])]);
+    assert_eq!(cast(&queries, segment([0.0; 3], [4.0, 0.0, 0.0])), None);
+    assert_eq!(
+        cast(&queries, segment([0.0; 3], [4.0_f64.next_up(), 0.0, 0.0])).map(|(id, _)| id),
+        Some("beyond".to_owned())
+    );
+}

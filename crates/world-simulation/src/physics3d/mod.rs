@@ -119,9 +119,10 @@ pub struct ColliderDesc {
     pub shape: Box3,
 }
 
-/// The nearest hit of a segment. `fraction` is the hit's position along the segment, from 0
-/// at the start to 1 at the end; 0 means the start is inside or on the box. `id` borrows the
-/// service, so copy it out before mutating the service again.
+/// The nearest hit of a segment. `fraction` is the hit's position along the segment, in
+/// `[0, 1)` and never `-0.0`; 0 means the start is inside or on the box, and a box touched only
+/// at the segment's end is not hit. `id` borrows the service, so copy it out before mutating
+/// the service again.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SegmentHit<'a> {
     pub id: &'a str,

@@ -60,9 +60,13 @@ impl QueryService for RapierQueries {
             true,
             QueryFilter::default(),
             |handle, hit| {
+                // Rapier also reports a hit at exactly max_toi; the segment's end is excluded.
+                if hit.time_of_impact >= 1.0 {
+                    return true;
+                }
                 let index = usize::try_from(set.colliders[handle].user_data)
                     .expect("user_data holds the collider's index");
-                let candidate = (hit.time_of_impact, index);
+                let candidate = (canonical_zero(hit.time_of_impact), index);
                 if nearest.is_none_or(|best| precedes(candidate, best)) {
                     nearest = Some(candidate);
                 }
@@ -74,6 +78,13 @@ impl QueryService for RapierQueries {
             fraction,
         }))
     }
+}
+
+/// Parry reports -0.0 when the start lies on a box's max face and the segment moves inward
+/// on that axis. Under `total_cmp` that would sort before a +0.0 hit, so both zeros become
+/// +0.0 and ties at the start go to the earlier collider.
+fn canonical_zero(time: f64) -> f64 {
+    if time == 0.0 { 0.0 } else { time }
 }
 
 /// Orders hits by fraction, then by the collider's position in the group, so the result

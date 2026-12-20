@@ -69,8 +69,9 @@ built with only `dim3` and `f64`). `replace_group(group, colliders)` replaces a
 ids (`DuplicateId`) without changing any group. `cast_segment(group, segment)`
 returns the nearest `SegmentHit { id, fraction }` in that group, refusing a
 group never set (`UnknownGroup`); on equal fractions the collider given earlier
-wins. A start strictly inside a box hits at fraction 0. The feature's
-dependency licences are listed in `THIRD-PARTY-LICENSES.md`.
+wins. Fractions lie in `[0, 1)` and are never `-0.0`: a start inside or on a
+box hits at `+0.0`, and a box touched only at the segment's end is not hit. The
+feature's dependency licences are listed in `THIRD-PARTY-LICENSES.md`.
 
 ## Short-clip audio
 

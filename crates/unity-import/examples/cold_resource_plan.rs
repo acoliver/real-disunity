@@ -21,8 +21,7 @@
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::Cell,
-    env,
-    fs,
+    env, fs,
     path::PathBuf,
     sync::{
         OnceLock,
@@ -189,7 +188,9 @@ fn note_alloc(size: usize) {
 
 fn note_dealloc_by_role(role: usize, size: usize) {
     note_shrink(role, size as u64);
-    ALLOC_STATE.global_live.fetch_sub(size as u64, Ordering::Relaxed);
+    ALLOC_STATE
+        .global_live
+        .fetch_sub(size as u64, Ordering::Relaxed);
 }
 
 /// Account for a realloc from `old_size` to `new_size` for the block that
@@ -345,8 +346,8 @@ fn run_smoke() {
                 .name(name.to_owned())
                 .spawn(move || {
                     let mut data = Vec::with_capacity(1024);
-                    for i in 0..4096u8 {
-                        data.push(i);
+                    for i in 0..4096u32 {
+                        data.push(i as u8);
                     }
                     data.resize(64 * 1024, 7);
                     data.truncate(128);
@@ -441,9 +442,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     eprintln!(
         "[cold] allocator global peak {} bytes at {} ms from process start; live at report {} bytes",
         report.global_peak,
-        report
-            .global_peak_at
-            .map_or_else(|| "?".to_owned(), |at| format!("{:.3}", at.as_secs_f64() * 1000.0)),
+        report.global_peak_at.map_or_else(
+            || "?".to_owned(),
+            |at| format!("{:.3}", at.as_secs_f64() * 1000.0)
+        ),
         report.global_live_end
     );
     for (role, live, peak) in &report.per_role {

@@ -186,6 +186,9 @@ pub(crate) fn decode_script_asset_owned(
     let behaviour: MonoBehaviour = open
         .measure_decode(|| decode(bytes, &object, big_endian))
         .map_err(|source| open.error(source))?;
+    // The behaviour header is decoded; `bytes` is reborrowed below only
+    // for the field read, which owns its strings, so the scratch stays
+    // the single source copy for this decode.
     if behaviour.script.is_null() {
         let size = behaviour.script_data.len();
         return Ok(if size == 0 {

@@ -38,7 +38,7 @@ pub(crate) fn decode_texture_owned(
     let open = files.open_path(file)?;
     match class {
         ClassId::TEXTURE_2D => {
-            let texture: Texture2D = open.decode(*path_id)?;
+            let texture: Texture2D = open.decode_into(*path_id, scratch)?;
             let (asset, pixels) = decode_2d(open, file, *path_id, texture, scratch)?;
             Ok(DecodedTexture {
                 class,
@@ -47,7 +47,7 @@ pub(crate) fn decode_texture_owned(
             })
         }
         ClassId::TEXTURE_2D_ARRAY => {
-            let array: Texture2DArray = open.decode(*path_id)?;
+            let array: Texture2DArray = open.decode_into(*path_id, scratch)?;
             let settings = array.settings;
             let (asset, pixels) = decode_layered(
                 open,
@@ -76,7 +76,7 @@ pub(crate) fn decode_texture_owned(
             })
         }
         ClassId::CUBEMAP => {
-            let cube: Cubemap = open.decode(*path_id)?;
+            let cube: Cubemap = open.decode_into(*path_id, scratch)?;
             let (asset, pixels) = decode_2d(open, file, *path_id, cube.texture, scratch)?;
             Ok(DecodedTexture {
                 class,
@@ -85,7 +85,7 @@ pub(crate) fn decode_texture_owned(
             })
         }
         ClassId::TEXTURE_3D => {
-            let volume: Texture3D = open.decode(*path_id)?;
+            let volume: Texture3D = open.decode_into(*path_id, scratch)?;
             let settings = volume.settings;
             let (asset, pixels) = decode_layered(
                 open,

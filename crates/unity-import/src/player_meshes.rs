@@ -434,7 +434,7 @@ fn decode_mesh_from<F: MeshFile>(
 ) -> Result<Result<DecodedMesh, String>, PlayerError> {
     let (file, path_id) = key;
     let open = files.open_path(file)?;
-    let mesh: Mesh = open.decode(*path_id)?;
+    let mesh: Mesh = open.decode_into(*path_id, scratch)?;
     let object = *open.file.object(*path_id).expect("decoded objects exist");
     open.bytes_into(&object, scratch)?;
     if mesh.compression != 0 {

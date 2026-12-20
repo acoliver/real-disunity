@@ -47,8 +47,10 @@ const DECODE_BYTE_BUDGET: u64 = 4 * 1024 * 1024;
 /// past this budget waits, so several large decodes do not run at once
 /// and the allocator does not have to hold their sources and results
 /// together. This bounds the per-decode transient, which the decoded-byte
-/// budget alone cannot see.
-const TRANSIENT_BYTE_BUDGET: u64 = 16 * 1024 * 1024;
+/// budget alone cannot see. The budget is per-decode, not per-window:
+/// at 4 MiB a single 33.5 MiB texture array still runs alone (the
+/// nothing-held exception), while a second large decode waits for it.
+const TRANSIENT_BYTE_BUDGET: u64 = 4 * 1024 * 1024;
 /// Worker threads decoding ahead of the admitter.
 const DECODERS: usize = 8;
 /// Encoder threads writing sidecars off the admitter.
@@ -104,6 +106,8 @@ enum EncodeMsg {
 struct EncodeDone {
     seq: usize,
     result: Result<(), PlayerError>,
+    /// The job's payload bytes, for the encode-backlog accounting.
+    bytes: u64,
 }
 
 pub(super) enum EncodeJob {
@@ -297,6 +301,8 @@ pub(crate) struct Pipeline {
     prefetched: Vec<bool>,
     pending: VecDeque<Decoded>,
     pending_encodes: usize,
+    /// Payload bytes of encode jobs handed off and not yet written.
+    encode_backlog: u64,
     /// Decoded-byte charge of each submitted-but-unconsumed decode, by
     /// sequence. `in_flight_total` is the sum of their charged sizes;
     /// the byte budget stops a prefetch from pushing it past
@@ -435,6 +441,7 @@ fn decode_one(
 ) -> bool {
     match msg {
         DecodeMsg::Work(seq, key) => {
+            scratch.clear();
             let result = decode_script_asset_owned(files, &key.0, key.1, layouts, scratch);
             let _ = tx.send(Decoded {
                 seq,
@@ -445,6 +452,7 @@ fn decode_one(
             });
         }
         DecodeMsg::Mesh(seq, key) => {
+            scratch.clear();
             let mesh = decode_mesh_owned(files, &key, scratch);
             let _ = tx.send(Decoded {
                 seq,
@@ -455,6 +463,7 @@ fn decode_one(
             });
         }
         DecodeMsg::Texture(seq, key, class) => {
+            scratch.clear();
             let texture = crate::player_textures::decode_texture_owned(files, &key, class, scratch);
             let _ = tx.send(Decoded {
                 seq,
@@ -552,18 +561,25 @@ impl Pipeline {
                             let msg = rx.lock().expect("encode receiver").recv();
                             match msg {
                                 Ok(EncodeMsg::Write { seq, path, io, job }) => {
-                                    let result = match job {
+                                    let (result, bytes) = match job {
                                         EncodeJob::Fields {
                                             fields,
                                             resolutions,
-                                        } => sidecar::publish(&path, io.as_ref(), |out| {
-                                            stream::encode_fields(out, &fields, &resolutions)
-                                        }),
+                                        } => (
+                                            sidecar::publish(&path, io.as_ref(), |out| {
+                                                stream::encode_fields(out, &fields, &resolutions)
+                                            }),
+                                            0,
+                                        ),
                                         EncodeJob::Bytes(bytes) => {
-                                            sidecar::publish_bytes(&path, io.as_ref(), &bytes)
+                                            let len = bytes.len() as u64;
+                                            (
+                                                sidecar::publish_bytes(&path, io.as_ref(), &bytes),
+                                                len,
+                                            )
                                         }
                                     };
-                                    let _ = done.send(EncodeDone { seq, result });
+                                    let _ = done.send(EncodeDone { seq, result, bytes });
                                 }
                                 Ok(EncodeMsg::Done) | Err(_) => break,
                             }
@@ -585,6 +601,7 @@ impl Pipeline {
             prefetched: Vec::new(),
             pending: VecDeque::new(),
             pending_encodes: 0,
+            encode_backlog: 0,
             in_flight: Vec::new(),
             in_flight_total: 0,
             in_flight_count: 0,
@@ -798,6 +815,18 @@ impl Pipeline {
         self.stats.note_consumed(arrival_class(decoded), actual);
     }
 
+    /// Account for a handed-off encode job: the payload waits in the
+    /// channel and on the encoder, not on the admitter.
+    fn note_encode(&mut self, bytes: u64) {
+        self.encode_backlog = self.encode_backlog.saturating_add(bytes);
+    }
+
+    /// Account for an encoder's completion: its payload has been written
+    /// and the bytes leave the backlog.
+    fn note_encode_done(&mut self, bytes: u64) {
+        self.encode_backlog = self.encode_backlog.saturating_sub(bytes);
+    }
+
     /// Hand a finished `(tree, resolutions)` to an encoder thread.
     pub(super) fn encode(&mut self, seq: usize, path: PathBuf, job: EncodeJob) {
         let io = self.io.clone();
@@ -809,6 +838,7 @@ impl Pipeline {
     /// file write, with no encoding step.
     pub(super) fn encode_bytes(&mut self, seq: usize, path: PathBuf, bytes: Vec<u8>) {
         let io = self.io.clone();
+        self.note_encode(bytes.len() as u64);
         let _ = self.encode_tx.send(EncodeMsg::Write {
             seq,
             path,
@@ -830,6 +860,7 @@ impl Pipeline {
                 path: PathBuf::new(),
                 source: std::io::Error::other("encoder thread ended"),
             })?;
+            self.note_encode_done(done.bytes);
             if let Err(error) = done.result
                 && first.as_ref().is_none_or(|(seq, _)| done.seq < *seq)
             {
@@ -871,7 +902,9 @@ impl Drop for Pipeline {
         // sidecar never publishes after the plan has returned.
         while self.pending_encodes > 0 {
             self.pending_encodes -= 1;
-            let _ = self.encode_done.recv();
+            if let Ok(done) = self.encode_done.recv() {
+                self.note_encode_done(done.bytes);
+            }
         }
         self.shutdown();
     }
@@ -1055,6 +1088,7 @@ mod tests {
             prefetched: Vec::new(),
             pending: VecDeque::new(),
             pending_encodes: 0,
+            encode_backlog: 0,
             in_flight: Vec::new(),
             in_flight_total: 0,
             in_flight_count: 0,
@@ -1069,6 +1103,42 @@ mod tests {
         assert_eq!(stats.peak_in_flight, 1);
         pipe.release_in_flight(&test_decoded(0, 0));
         assert_eq!(pipe.in_flight_count, 0);
+    }
+
+    /// A handed-off `Bytes` job holds its payload in the encode backlog
+    /// until the encoder reports it, then the backlog returns to zero:
+    /// the admitter must not keep a consumed decode's bytes after handing
+    /// them off, and the completion must release exactly the handed-off
+    /// amount.
+    #[test]
+    fn encode_backlog_releases_on_encoder_completion() {
+        let mut pipe = Pipeline {
+            decode_tx: mpsc::sync_channel::<DecodeMsg>(1).0,
+            encode_tx: mpsc::sync_channel::<EncodeMsg>(1).0,
+            decode_rx: mpsc::channel::<Decoded>().1,
+            encode_done: mpsc::channel::<EncodeDone>().1,
+            workers: Vec::new(),
+            encoders: Vec::new(),
+            io: None,
+            next_submit: 0,
+            prefetched: Vec::new(),
+            pending: VecDeque::new(),
+            pending_encodes: 0,
+            encode_backlog: 0,
+            in_flight: Vec::new(),
+            in_flight_total: 0,
+            in_flight_count: 0,
+            transient: Vec::new(),
+            transient_total: 0,
+            stats: DecodeStats::default(),
+        };
+        pipe.note_encode(33_554_704);
+        assert_eq!(pipe.encode_backlog, 33_554_704);
+        pipe.note_encode_done(33_554_704);
+        assert_eq!(pipe.encode_backlog, 0);
+        // A completion for more than was handed off cannot underflow.
+        pipe.note_encode_done(1);
+        assert_eq!(pipe.encode_backlog, 0);
     }
 
     /// An arrived sprite keeps a non-zero charge until consumed, then

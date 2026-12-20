@@ -141,6 +141,28 @@ impl OpenFile {
         Ok(buffer)
     }
 
+    /// Decodes the object at `path_id` into `buffer`, keeping the bytes in
+    /// the caller's buffer instead of allocating a fresh `Vec` per decode.
+    /// The buffer holds the object bytes when the call returns; a caller
+    /// that reuses the buffer for the next decode frees the previous
+    /// object's bytes on the thread that read them.
+    pub(crate) fn decode_into<T: Layout>(
+        &mut self,
+        path_id: i64,
+        buffer: &mut Vec<u8>,
+    ) -> Result<T, PlayerError> {
+        let object = *self
+            .file
+            .object(path_id)
+            .ok_or_else(|| PlayerError::MissingObject {
+                path: self.path.clone(),
+                path_id,
+            })?;
+        self.bytes_into(&object, buffer)?;
+        self.measure_decode(|| decode(buffer, &object, self.file.header.big_endian))
+            .map_err(|source| self.error(source))
+    }
+
     fn read_bytes_into(
         &mut self,
         object: &ObjectInfo,

@@ -45,15 +45,23 @@ mod kept;
 #[cfg(test)]
 mod light_tests;
 #[cfg(test)]
+mod list_retention_tests;
+#[cfg(test)]
 mod material_tests;
 mod materials;
+#[cfg(test)]
+mod mesh_draw_retention_tests;
 mod reuse;
+#[cfg(test)]
+mod reuse_tests;
+#[cfg(test)]
+mod revision_tests;
 #[cfg(test)]
 mod slot_reuse_tests;
 pub(super) use finish::texture_spec;
 mod renderer_ids;
 mod skip;
-mod storage;
+pub(super) mod storage;
 pub(super) use storage::FrameStorage;
 
 pub(crate) use adaptation::FrameWork;

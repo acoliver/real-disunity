@@ -101,7 +101,7 @@ impl PlayerRetainedDriver {
         if self.screen_offered {
             // The offer only became true once the screen texture exists; the
             // stock scene this update built stays accepted but unshown.
-            return self.show_screen_frame_after_offer(viewer, candidate, ui, check);
+            return self.show_screen_frame_after_offer(viewer, frame, candidate, ui, check);
         }
         self.refresh_stock_scene(&candidate.objects)?;
         let reused = self
@@ -130,16 +130,22 @@ impl PlayerRetainedDriver {
 
     /// Shows a frame while the viewer already has the game screen: no presentation
     /// export and no mesh-object fetch; the camera comes from the screen-only
-    /// refresh, the UI from the host's own snapshot. The last accepted base is
-    /// kept so the window still follows the game. The offer is decided before
-    /// the refresh: `show_screen` runs first, and when it withdraws the full
-    /// export path runs in the same update, so the withdrawal frame draws the
-    /// real scene rather than an empty one.
+    /// refresh, the UI from the host's own snapshot. The refresh runs first
+    /// because it stores this frame's UI, lights and shadow switch: reading
+    /// the snapshot or preparing the UI before it would use the previous
+    /// update's frame, and a refusal of this frame's image would be missed.
+    /// The last accepted base is kept so the window still follows the game.
+    /// When `show_screen` withdraws, the full export path runs in the same
+    /// update, so the withdrawal frame draws the real scene rather than an
+    /// empty one.
     fn show_screen_frame(
         &mut self,
         viewer: &mut RetainedHost,
         frame: u64,
     ) -> Result<(Option<CaptureCheck>, SceneBase), PlayError> {
+        let camera = self
+            .host
+            .refresh_presentation_screen(self.size, FIRST_COVERAGE_TEXTURE)?;
         let mut ui = self.host.ui_presentation()?;
         self.player_textures
             .refresh(&self.host, graphic_textures(&ui), &mut self.sprites)?;
@@ -148,9 +154,6 @@ impl PlayerRetainedDriver {
         if !self.screen_offered {
             return self.show_full_frame(viewer, frame, check);
         }
-        let camera = self
-            .host
-            .refresh_presentation_screen(self.size, FIRST_COVERAGE_TEXTURE)?;
         let candidate = self.accepted_base.clone().unwrap_or_else(SceneBase::empty);
         self.finish_screen_frame(viewer, camera, candidate, ui, check)
     }
@@ -184,27 +187,35 @@ impl PlayerRetainedDriver {
     fn show_screen_frame_after_offer(
         &mut self,
         viewer: &mut RetainedHost,
+        frame: u64,
         candidate: SceneBase,
-        ui: UiPresentation,
+        _ui: UiPresentation,
         check: Option<CaptureCheck>,
     ) -> Result<(Option<CaptureCheck>, SceneBase), PlayError> {
         let camera = self
             .host
             .refresh_presentation_screen(self.size, FIRST_COVERAGE_TEXTURE)?;
+        // The refresh stored this frame's UI again; refuse exactly as the
+        // full path does before the candidate is accepted, so an unusable
+        // image is not published through the screen frame either.
+        let mut ui = self.host.ui_presentation()?;
+        self.player_textures
+            .refresh(&self.host, graphic_textures(&ui), &mut self.sprites)?;
+        self.prepare_ui(frame, &mut ui)?;
         self.finish_screen_frame(viewer, camera, candidate, ui, check)
     }
 
     /// The full export path for an update whose screen offer withdrew. Runs in
     /// the same update, without a second `show_screen` call: the caller already
-    /// decided the offer, and the export starts from no accepted base so the
-    /// viewer draws the scene the export finds.
+    /// decided the offer. The export runs against the prior accepted base and
+    /// only replaces it once the new candidate is accepted in `step`, so a
+    /// refused candidate keeps the old base.
     fn show_full_frame(
         &mut self,
         viewer: &mut RetainedHost,
         frame: u64,
         check: Option<CaptureCheck>,
     ) -> Result<(Option<CaptureCheck>, SceneBase), PlayError> {
-        self.accepted_base = None;
         // The caller decided the offer withdrew before exporting. Keep the
         // tables drawing even if the screen texture has been remade.
         self.screen_offered = false;

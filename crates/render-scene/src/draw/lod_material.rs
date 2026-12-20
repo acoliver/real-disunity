@@ -83,6 +83,15 @@ pub(super) trait DrawSink {
     /// The index buffer of the level the next draws read.
     fn indices(&mut self, indices: &Buffer);
     fn draw(&mut self, draw: Draw);
+    /// The argument buffer and argument records of the compacted groups that follow. A sink
+    /// that records the groups from these draws one indirect draw per record; the default
+    /// keeps the direct draws.
+    fn indirect(
+        &mut self,
+        _buffer: &Buffer,
+        _records: &[(SelectedRange, Range<u32>, super::compaction::IndirectArgs)],
+    ) {
+    }
     fn accepts(&self, _material: usize) -> bool {
         true
     }
@@ -230,7 +239,7 @@ impl SceneGpu {
                     ),
                     material,
                     geometry: lod.layout,
-                    indices: first + slot.indices().start..first + slot.indices().end,
+                    indices: slot_indices(first, slot),
                     base_vertex,
                     instances: range.slots.clone(),
                     whole: self.whole_draw(range, level, material),
@@ -250,6 +259,13 @@ impl SceneGpu {
             drawn.draw(self.resource_counters.impostors[material], instances);
         }
     }
+}
+
+pub(super) fn slot_indices(
+    first: u32,
+    slot: &worldrunner_render_plan::SceneLodMaterialSlot,
+) -> Range<u32> {
+    first + slot.indices().start..first + slot.indices().end
 }
 
 #[cfg(test)]

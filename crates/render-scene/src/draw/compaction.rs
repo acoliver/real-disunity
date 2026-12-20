@@ -54,6 +54,34 @@ use plan::Workspace;
 const STRIDE: u64 = INSTANCE_BYTES as u64;
 const SKIN_STRIDE: u64 = SKIN_INSTANCE_BYTES as u64;
 
+/// One indexed-indirect argument record: `index_count`, `instance_count`, `first_index`,
+/// `base_vertex` and `first_instance`, the five words an indirect draw reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct IndirectArgs {
+    pub index_count: u32,
+    pub instance_count: u32,
+    pub first_index: u32,
+    pub base_vertex: i32,
+    pub first_instance: u32,
+}
+
+impl IndirectArgs {
+    fn bytes(self) -> [u8; 20] {
+        let mut bytes = [0u8; 20];
+        let words = [
+            self.index_count,
+            self.instance_count,
+            self.first_index,
+            self.base_vertex.cast_unsigned(),
+            self.first_instance,
+        ];
+        for (index, word) in words.into_iter().enumerate() {
+            bytes[index * 4..index * 4 + 4].copy_from_slice(&word.to_le_bytes());
+        }
+        bytes
+    }
+}
+
 /// Everything the gathered bytes depend on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Key {
@@ -145,6 +173,15 @@ pub(super) struct Resident {
     buffers: Option<Buffers>,
     /// Ranges of the view buffer, one per (batch, LOD) in batch and LOD order.
     pub groups: Arc<[SelectedRange]>,
+    /// The indirect argument records and buffer are owned by this resident, so a cancelled
+    /// prepare cannot overwrite arguments still used by the committed resident.
+    pub indirect: Option<IndirectResident>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct IndirectResident {
+    buffer: Arc<Tracked<Buffer>>,
+    records: Arc<[(SelectedRange, std::ops::Range<u32>, IndirectArgs)]>,
 }
 
 #[derive(Debug)]
@@ -282,10 +319,13 @@ impl SceneGpu {
         } else {
             return;
         };
+        let groups: Arc<[SelectedRange]> = work.plan().groups.as_slice().into();
+        let indirect = self.stage_indirect(context, &groups);
         let resident = Resident {
             key: Some(key),
             buffers,
-            groups: work.plan().groups.as_slice().into(),
+            groups,
+            indirect,
         };
         *compaction.drawing.write() = Some(Prepared {
             owner,
@@ -297,6 +337,111 @@ impl SceneGpu {
         });
     }
 
+    /// Builds argument records and a buffer owned by the staged resident. A cancelled gather
+    /// therefore cannot overwrite records that an in-flight draw still reads.
+    fn stage_indirect(
+        &self,
+        context: &mut PrepareContext<'_>,
+        groups: &[SelectedRange],
+    ) -> Option<IndirectResident> {
+        if !self.indirect_draws.load() || groups.is_empty() {
+            return None;
+        }
+        let records: Vec<_> = groups
+            .iter()
+            .flat_map(|group| {
+                self.indirect_args(group)
+                    .into_iter()
+                    .map(|(indices, args)| (group.clone(), indices, args))
+            })
+            .collect();
+        if records.is_empty() {
+            return None;
+        }
+        let capacity = (u64::try_from(records.len()).ok()? * 20)
+            .checked_next_power_of_two()?
+            .max(20);
+        if capacity > context.device().limits().max_buffer_size {
+            return None;
+        }
+        let buffer = Arc::new(self.instances.census.create_buffer(
+            context.device(),
+            ResourceClass::Instance,
+            &wgpu::BufferDescriptor {
+                label: Some("view indirect arguments"),
+                size: capacity,
+                usage: wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            },
+        ));
+        let mut bytes = Vec::with_capacity(records.len() * 20);
+        for (_, _, args) in &records {
+            bytes.extend_from_slice(&(*args).bytes());
+        }
+        context.upload_buffer(&buffer, 0, &bytes);
+        Some(IndirectResident {
+            buffer,
+            records: Arc::from(records),
+        })
+    }
+
+    /// The indirect argument records for every direct material draw in `group`.
+    fn indirect_args(&self, group: &SelectedRange) -> Vec<(std::ops::Range<u32>, IndirectArgs)> {
+        let (_, mesh, _) = group.key;
+        let lod = &self.meshes[mesh].lods[group.lod];
+        if group.slots.is_empty() {
+            return Vec::new();
+        }
+        let mut records = Vec::new();
+        self.append_lod_args(
+            &mut records,
+            mesh,
+            group,
+            group.lod,
+            lod.vertices.base_vertex(),
+        );
+        if let Some(vertices) = &lod.transition {
+            self.append_lod_args(
+                &mut records,
+                mesh,
+                group,
+                group.lod - 1,
+                vertices.base_vertex(),
+            );
+        }
+        records
+    }
+
+    fn append_lod_args(
+        &self,
+        records: &mut Vec<(std::ops::Range<u32>, IndirectArgs)>,
+        mesh: usize,
+        group: &SelectedRange,
+        level: usize,
+        base_vertex: i32,
+    ) {
+        let lod = &self.meshes[mesh].lods[level];
+        let first = lod.indices.first();
+        let mut push = |indices: std::ops::Range<u32>| {
+            records.push((
+                indices.clone(),
+                IndirectArgs {
+                    index_count: indices.end - indices.start,
+                    instance_count: group.slots.end - group.slots.start,
+                    first_index: indices.start,
+                    base_vertex,
+                    first_instance: group.slots.start,
+                },
+            ));
+        };
+        if let Some(slots) = &self.mesh_selection[mesh].material_slots[level] {
+            for slot in slots {
+                push(super::lod_material::slot_indices(first, slot));
+            }
+        } else {
+            push(first..first + lod.index_count);
+        }
+    }
     /// Whether every batch of `keys`, which are the selected batches in key order, has a flushed
     /// buffer (and a previous buffer when `previous`, and a skinned batch a flushed skin
     /// stream). A scene whose batches are all flushed answers without asking any of them; a
@@ -408,6 +553,9 @@ impl SceneGpu {
             buffers.previous.as_deref().map(|b| &**b),
             buffers.skin.as_deref().map(|b| &**b),
         );
+        if let Some(indirect) = resident.indirect.as_ref() {
+            sink.indirect(&indirect.buffer, &indirect.records);
+        }
         for group in resident.groups.iter() {
             self.record_lod_draws::<FILTER_ALPHA>(sink, group, &mut drawn);
         }
@@ -423,3 +571,57 @@ pub(super) use test_hooks::Observed;
 pub(crate) use test_hooks::{CommittedGather, CompactionBytes};
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+impl SceneGpu {
+    /// Whether the scene draws compacted groups from indirect arguments, set by tests.
+    pub(crate) fn set_indirect_draws_for_test(&self, supported: bool) {
+        self.indirect_draws.store(supported);
+    }
+
+    /// The committed indirect argument records of `view`, paired with the group and indices.
+    pub(super) fn indirect_records_for_test(
+        &self,
+        view: usize,
+    ) -> Vec<(
+        (crate::instances::BatchKey, usize),
+        std::ops::Range<u32>,
+        IndirectArgs,
+    )> {
+        let resident = self.views[view].compaction.committed.read().clone();
+        resident
+            .indirect
+            .as_ref()
+            .map_or(&[][..], |indirect| indirect.records.as_ref())
+            .iter()
+            .map(|(group, indices, args)| ((group.key, group.lod), indices.clone(), *args))
+            .collect()
+    }
+
+    /// The `(batch, LOD)` groups of the view's last published selection, in view order.
+    pub(crate) fn published_groups_for_test(
+        &self,
+        view: usize,
+    ) -> Option<Vec<(crate::instances::BatchKey, usize)>> {
+        let selection = self.views[view].published.read();
+        let plan = Plan::new(&selection.ranges)?;
+        Some(
+            plan.groups
+                .iter()
+                .map(|group| (group.key, group.lod))
+                .collect(),
+        )
+    }
+
+    /// The instance counts of the view's last published selection groups, in view order.
+    pub(crate) fn published_group_counts_for_test(&self, view: usize) -> Option<Vec<u32>> {
+        let selection = self.views[view].published.read();
+        let plan = Plan::new(&selection.ranges)?;
+        Some(
+            plan.groups
+                .iter()
+                .map(|group| group.slots.end - group.slots.start)
+                .collect(),
+        )
+    }
+}

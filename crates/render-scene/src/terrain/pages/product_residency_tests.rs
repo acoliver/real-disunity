@@ -1,0 +1,160 @@
+use super::{product_pages::*, selection::PageKey};
+use worldrunner_render_gpu::census::ResourceClass;
+
+fn bc_products() -> Vec<PageProductDescriptor> {
+    [
+        ("normal", wgpu::TextureFormat::Bc5RgUnorm),
+        ("colour", wgpu::TextureFormat::Bc1RgbaUnormSrgb),
+        ("height", wgpu::TextureFormat::Bc4RUnorm),
+    ]
+    .into_iter()
+    .map(|(label, format)| {
+        PageProductDescriptor::new(
+            label,
+            format,
+            4,
+            wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        )
+    })
+    .collect()
+}
+
+fn context(features: wgpu::Features) -> crate::device::GpuContext {
+    crate::device::GpuContext::shared_for_test_with_features(features).unwrap()
+}
+
+#[test]
+fn compressed_products_have_independent_arrays_and_census_sizes() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context(wgpu::Features::TEXTURE_COMPRESSION_BC);
+    let authority = context.submission().clone();
+    let products = bc_products();
+    let pages = ProductPages::new(context.device(), &authority, [64, 64], 4, products).unwrap();
+    assert_eq!(pages.product_views().len(), 3);
+    let expected_formats = [
+        wgpu::TextureFormat::Bc5RgUnorm,
+        wgpu::TextureFormat::Bc1RgbaUnormSrgb,
+        wgpu::TextureFormat::Bc4RUnorm,
+    ];
+    for (descriptor, expected) in pages.product_descriptors().iter().zip(expected_formats) {
+        assert_eq!(descriptor.format(), expected);
+        assert_eq!(descriptor.mip_count(), 4);
+    }
+    let expected_bytes: u64 = expected_formats
+        .into_iter()
+        .map(|format| {
+            let block_bytes = u64::from(format.block_copy_size(None).unwrap());
+            (0..4).map(|mip| (64_u64 >> mip).pow(2) / 16 * block_bytes * 4).sum::<u64>()
+        })
+        .sum();
+    assert_eq!(authority.census().snapshot().get(ResourceClass::TerrainPage), expected_bytes);
+}
+
+#[test]
+fn invalid_compressed_products_allocate_nothing_and_report_the_cause() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context(wgpu::Features::empty());
+    let authority = context.submission().clone();
+    let result = ProductPages::new(context.device(), &authority, [64, 64], 4, bc_products());
+    assert!(matches!(result, Err(ProductPagesError::MissingBcCompression)));
+    assert_eq!(authority.census().snapshot().get(ResourceClass::TerrainPage), 0);
+
+    let result = ProductPages::new(
+        context.device(),
+        &authority,
+        [62, 64],
+        4,
+        vec![PageProductDescriptor::new(
+            "normal",
+            wgpu::TextureFormat::Bc5RgUnorm,
+            4,
+            wgpu::TextureUsages::TEXTURE_BINDING,
+        )],
+    );
+    assert!(matches!(result, Err(ProductPagesError::ExtentNotBlockAligned { .. })));
+    assert_eq!(authority.census().snapshot().get(ResourceClass::TerrainPage), 0);
+}
+
+#[test]
+fn slots_reserve_release_and_report_consistent_residency() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context(wgpu::Features::empty());
+    let authority = context.submission().clone();
+    let product = PageProductDescriptor::new(
+        "colour",
+        wgpu::TextureFormat::Rgba8Unorm,
+        1,
+        wgpu::TextureUsages::TEXTURE_BINDING,
+    );
+    let pages = ProductPages::new(context.device(), &authority, [8, 8], 4, vec![product]).unwrap();
+    let keys = (0..5).map(|depth| PageKey::new(depth, [0, 0]).unwrap()).collect::<Vec<_>>();
+    for (index, key) in keys[..4].iter().copied().enumerate() {
+        assert_eq!(pages.reserve(key), Some(index as u32));
+    }
+    assert_eq!(pages.reserve(keys[4]), None);
+    pages.release(keys[1]);
+    assert_eq!(pages.reserve(keys[4]), Some(1));
+    assert_eq!(pages.slot(keys[0]), Some(0));
+    assert_eq!(pages.slot(keys[1]), None);
+    assert_eq!(pages.slot(keys[4]), Some(1));
+    let residents = pages.resident().collect::<std::collections::HashMap<_, _>>();
+    assert_eq!(residents.len(), 4);
+    for (key, slot) in residents {
+        assert_eq!(pages.slot(key), Some(slot));
+    }
+}
+
+#[test]
+fn producer_can_write_and_read_a_single_product_slot() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context(wgpu::Features::empty());
+    let authority = context.submission().clone();
+    let product = PageProductDescriptor::new(
+        "colour",
+        wgpu::TextureFormat::Rgba8Unorm,
+        1,
+        wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
+    );
+    let pages = ProductPages::new(context.device(), &authority, [4, 4], 4, vec![product]).unwrap();
+    let color = [21_u8, 42, 84, 255];
+    authority.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: pages.product_texture(0),
+            mip_level: 0,
+            origin: wgpu::Origin3d { x: 0, y: 0, z: 2 },
+            aspect: wgpu::TextureAspect::All,
+        },
+        &color.repeat(16),
+        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(16), rows_per_image: Some(4) },
+        wgpu::Extent3d { width: 4, height: 4, depth_or_array_layers: 1 },
+    );
+    let view = pages.slot_view(0, 2, 0);
+    assert_eq!(view.dimension(), Some(wgpu::TextureViewDimension::D2));
+    let buffer = context.device().create_buffer(&wgpu::BufferDescriptor {
+        label: Some("product slot readback"),
+        size: 256,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut frame = authority.begin(context.device()).unwrap();
+    frame.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture: pages.product_texture(0),
+            mip_level: 0,
+            origin: wgpu::Origin3d { x: 0, y: 0, z: 2 },
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: Some(4) },
+        },
+        wgpu::Extent3d { width: 4, height: 4, depth_or_array_layers: 1 },
+    );
+    let submitted = frame.finish().submit().unwrap();
+    context.device().poll(wgpu::PollType::Wait {
+        submission_index: Some(submitted.index().unwrap()),
+        timeout: None,
+    }).unwrap();
+    let bytes = super::gpu_tests::read(context.device(), &buffer);
+    assert_eq!(&bytes[..4], &color);
+}

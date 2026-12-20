@@ -148,14 +148,6 @@ impl PresentationPlan {
 }
 
 impl Presentation {
-    /// What the configured game passes may hold on the device.
-    pub fn game_resource_budget(&self) -> u64 {
-        self.scheduler
-            .configuration()
-            .game_passes
-            .resource_budget_bytes()
-    }
-
     pub fn new(
         context: &worldrunner_render_scene::device::GpuContext,
         format: wgpu::TextureFormat,

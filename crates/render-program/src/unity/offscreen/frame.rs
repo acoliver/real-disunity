@@ -164,10 +164,11 @@ impl std::fmt::Debug for Material {
     }
 }
 
+/// Equal content. The revision is a cache identity a host assigns, so it is left out: a retained
+/// adapt and a cold one give the same material different revisions.
 impl PartialEq for Material {
     fn eq(&self, other: &Self) -> bool {
-        self.revision == other.revision
-            && self.shader == other.shader
+        self.shader == other.shader
             && self.keywords == other.keywords
             && self.properties == other.properties
             && self.fallback == other.fallback
@@ -178,7 +179,6 @@ impl PartialEq for Material {
 
 /// A renderer: a mesh with a material for each sub-mesh slot. A sub-mesh without a slot is not
 /// drawn.
-#[derive(Debug)]
 pub struct Renderer {
     /// Nonzero content identity supplied by the host; zero compares the renderer by value.
     pub revision: u64,
@@ -196,10 +196,23 @@ pub struct Renderer {
     pub per_draw: PropertyLayer,
 }
 
+impl std::fmt::Debug for Renderer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Renderer")
+            .field("mesh", &self.mesh)
+            .field("materials", &self.materials)
+            .field("layer", &self.layer)
+            .field("block", &self.block)
+            .field("slot_blocks", &self.slot_blocks)
+            .field("per_draw", &self.per_draw)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Equal content, leaving out the revision as [`Material`]'s equality does.
 impl PartialEq for Renderer {
     fn eq(&self, other: &Self) -> bool {
-        self.revision == other.revision
-            && self.mesh == other.mesh
+        self.mesh == other.mesh
             && self.materials == other.materials
             && self.layer == other.layer
             && self.block == other.block

@@ -6,8 +6,9 @@ namespace UnityEngine;
 /// <summary>
 /// Unity's animation component. Each Animator keeps its own parameter values, initialized from
 /// its controller's defaults. Missing or mismatched parameters are ignored with a warning when
-/// <see cref="logWarnings"/> is set. There is no playback, so layers, states and transitions are empty.
-/// An attached animator's <c>enabled</c> flag lives in the world; the rest of its state is managed.
+/// <see cref="logWarnings"/> is set.
+/// The world holds an attached animator's enabled flag, speed and current state. Script-built
+/// transform clips play on layer zero. Other layers and transitions remain unsupported.
 /// Members that would evaluate or record animation throw <see cref="NotSupportedException"/>.
 /// The <c>playableGraph</c> property is not defined, because the playable types are not.
 /// </summary>
@@ -111,7 +112,8 @@ public partial class Animator : Behaviour
     {
         if (layerIndex != 0) return 0;
         if (Handle == 0 || !Disunity.Hosting.DisunityHost.IsLoaded) return 0;
-        return AnimatorWorld.ReadState(this).present != 0 && AnimatorWorld.ReadState(this).clip != 0 ? 1 : 0;
+        var state = AnimatorWorld.ReadState(this);
+        return state.present != 0 && state.clip != 0 ? 1 : 0;
     }
     public int GetNextAnimatorClipInfoCount(int layerIndex) => 0;
     public AnimatorClipInfo[] GetCurrentAnimatorClipInfo(int layerIndex)

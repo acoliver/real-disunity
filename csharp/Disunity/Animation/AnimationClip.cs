@@ -3,9 +3,8 @@ using System.Collections.Concurrent;
 namespace UnityEngine;
 
 /// <summary>
-/// A clip made by code. The engine loads no clip assets and plays none, so a clip holds its settings,
-/// events and the curves set on it, and sampling it throws. Its length is the span of its curves' keys.
-/// Curves set by code never animate the root or drive motion, so a clip has no root or motion curves.
+/// The animator plays local transform curves set by code. The clip's length is the span
+/// of its keys. Imported clips hold only a name. Direct sampling and root motion are unsupported.
 /// </summary>
 public sealed class AnimationClip : Motion
 {

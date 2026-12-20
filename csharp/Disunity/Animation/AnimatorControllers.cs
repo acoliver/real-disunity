@@ -1,11 +1,12 @@
 namespace UnityEngine;
 
 /// <summary>An Animator's controller. Planned controllers carry clips and parameter defaults.
-/// The engine plays no animation and builds no state machines.</summary>
+/// Only script controllers currently supply states for playback.</summary>
 public class RuntimeAnimatorController : Object
 {
     public virtual AnimationClip[] animationClips => [];
     internal virtual ParameterTable Parameters => ParameterTable.Empty;
+    internal virtual bool HasPlaybackData => true;
 }
 
 /// <summary>A controller built from a player's plan, with its ordered clips and parameter definitions.</summary>
@@ -13,6 +14,7 @@ internal sealed class PlannedAnimatorController(AnimationClip[] clips, AnimatorC
 {
     public override AnimationClip[] animationClips => (AnimationClip[])clips.Clone();
     internal override ParameterTable Parameters { get; } = new(definitions);
+    internal override bool HasPlaybackData => false;
 }
 
 internal sealed class ParameterTable
@@ -128,6 +130,7 @@ public sealed class AnimatorOverrideController : RuntimeAnimatorController
     }
 
     internal override ParameterTable Parameters => runtimeAnimatorController?.Parameters ?? ParameterTable.Empty;
+    internal override bool HasPlaybackData => runtimeAnimatorController?.HasPlaybackData ?? false;
 
     private AnimationClip[] Originals() => runtimeAnimatorController?.animationClips ?? [];
     private AnimationClip? Replacement(AnimationClip original) => _overrides.GetValueOrDefault(original);

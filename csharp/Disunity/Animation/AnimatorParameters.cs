@@ -17,22 +17,23 @@ public partial class Animator
         set
         {
             if (ReferenceEquals(_controller, value)) return;
-            _controller = value;
-            ResetParameters(value?.Parameters ?? ParameterTable.Empty);
+            var parameters = value?.Parameters ?? ParameterTable.Empty;
             if (Handle != 0 && Disunity.Hosting.DisunityHost.IsLoaded)
             {
                 try
                 {
-                    var registered = value is null ? 0UL : AnimatorWorld.RegisterController(value);
+                    // Name-only plans supply parameters but cannot keep a previous clip playing.
+                    var registered = value is { HasPlaybackData: true } ? AnimatorWorld.RegisterController(value) : 0UL;
                     AnimatorWorld.SetController(this, registered);
                 }
-                catch (Disunity.Hosting.DisunityException)
+                catch (Disunity.Hosting.DisunityException error)
                 {
-                    // A controller the world cannot register (for example an imported
-                    // controller with no clips yet) keeps its managed state and warns.
-                    if (logWarnings) Debug.LogWarning("Animator.runtimeAnimatorController was ignored: the world could not register the controller", this);
+                    if (logWarnings) Debug.LogWarning($"Animator.runtimeAnimatorController was ignored: {error.Message}", this);
+                    return;
                 }
             }
+            _controller = value;
+            ResetParameters(parameters);
         }
     }
 

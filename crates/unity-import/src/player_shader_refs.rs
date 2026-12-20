@@ -23,6 +23,7 @@ use worldrunner_unity_serialized::{
 
 use crate::{
     plan::PlanAsset,
+    player_animators::{decode_animation, plan_decoded},
     player_compute::{decode_compute_shader, unplanned_reference as unplanned_compute_reference},
     player_files::PlayerFiles,
     player_materials::{
@@ -227,6 +228,9 @@ pub(crate) struct SceneSource {
     pub(crate) differences: Vec<String>,
     /// The vector properties of each shader a material of the scene names, by shader.
     colors: BTreeMap<ObjectKey, BTreeSet<String>>,
+    /// Animation assets currently being planned, in the order planning started. A reference
+    /// back to one of them is a cyclic reference, reported instead of planned again.
+    planning: Vec<ObjectKey>,
 }
 
 impl SceneSource {
@@ -238,6 +242,7 @@ impl SceneSource {
             planned: Vec::new(),
             differences: Vec::new(),
             colors: BTreeMap::new(),
+            planning: Vec::new(),
         }
     }
 
@@ -303,6 +308,45 @@ impl SceneSource {
         Ok(PlanAsset::Material { material: planned })
     }
 
+    /// The index of the animation asset `key` of `class`, planning its dependencies first so
+    /// they precede it in `assets`, or why the scene does not hold it. A reference back to an
+    /// asset already being planned is reported as a cyclic reference and binds null in the
+    /// asset that names it, so a malformed controller graph still plans.
+    fn animation_asset(
+        &mut self,
+        key: &ObjectKey,
+        class: ClassId,
+        pptr: PPtr,
+    ) -> Result<usize, String> {
+        if let Some((_, index)) = self.planned.iter().find(|(known, _)| known == key) {
+            return Ok(*index);
+        }
+        if self.planning.contains(key) {
+            return Err(format!(
+                "references {class} object {} of file {}, which is already being planned",
+                pptr.path_id, pptr.file_id
+            ));
+        }
+        self.planning.push(key.clone());
+        let result = self.plan_animation(key, class);
+        self.planning.pop();
+        result
+    }
+
+    fn plan_animation(&mut self, key: &ObjectKey, class: ClassId) -> Result<usize, String> {
+        let decoded = decode_animation(&mut self.files, key, class)
+            .map_err(|cause| format!("animation object {} did not plan: {cause}", key.1))?;
+        let mut notes = Vec::new();
+        let asset = plan_decoded(
+            key,
+            decoded,
+            &mut |owner: &Path, pptr: PPtr| self.asset(owner, pptr),
+            &mut notes,
+        );
+        self.differences.append(&mut notes);
+        Ok(self.push_asset(key.clone(), asset))
+    }
+
     /// The asset index for a reference of a material in `owner`: a texture it binds is planned
     /// with it, before the material, as a script asset's texture is; anything else is resolved as
     /// any scene reference.
@@ -342,17 +386,20 @@ impl PlanSource for SceneSource {
         if class == Some(ClassId::TEXTURE_2D) {
             return self.texture_asset(owner, pptr);
         }
-        for held_by_resources in [
-            ClassId::MESH,
-            ClassId::ANIMATOR_CONTROLLER,
-            ClassId::ANIMATOR_OVERRIDE_CONTROLLER,
-        ] {
-            if class == Some(held_by_resources) {
-                return Err(format!(
-                    "references {held_by_resources} object {} of file {}, which scene plans do not hold",
-                    pptr.path_id, pptr.file_id
-                ));
-            }
+        if let Some(animation) = class.filter(|&class| {
+            class == ClassId::ANIMATION_CLIP
+                || class == ClassId::ANIMATOR_CONTROLLER
+                || class == ClassId::ANIMATOR_OVERRIDE_CONTROLLER
+        }) {
+            return self.animation_asset(&key, animation, pptr);
+        }
+        if class == Some(ClassId::MESH) {
+            return Err(format!(
+                "references {} object {} of file {}, which scene plans do not hold",
+                ClassId::MESH,
+                pptr.path_id,
+                pptr.file_id
+            ));
         }
         let class = class
             .filter(|&class| {

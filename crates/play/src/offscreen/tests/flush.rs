@@ -21,7 +21,7 @@ use worldrunner_world_simulation::{ComponentHandle, MeshRenderer, ObjectHandle, 
 use super::super::adapter::OffscreenAdapter;
 use super::super::compute::ComputeAdapter;
 use super::super::defaults::{DefaultTexture, StandInLook};
-use super::super::flush::{FlushOutcome, OffscreenHost};
+use super::super::flush::{FlushOutcome, FrameBuild, OffscreenHost, PendingBuild};
 use super::super::frame::Settings;
 use super::super::kernels::PlayerKernels;
 use super::gpu::{
@@ -216,6 +216,22 @@ pub(super) fn expected() -> Vec<f32> {
             }
         })
         .collect()
+}
+
+fn assert_send<T: Send>() {}
+
+/// The offscreen build is to run on its own thread, so the host that owns it has to move there.
+#[test]
+fn offscreen_host_is_send() {
+    assert_send::<OffscreenHost>();
+}
+
+/// The build half of a frame is to run on its own thread, so what crosses the cut has to move
+/// there: the pending build and the finished build both have to be `Send`.
+#[test]
+fn a_pending_build_is_send() {
+    assert_send::<PendingBuild>();
+    assert_send::<FrameBuild>();
 }
 
 #[test]

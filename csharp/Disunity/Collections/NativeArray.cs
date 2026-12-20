@@ -104,11 +104,25 @@ namespace Unity.Collections
             m_AllocatorLabel = Allocator.Invalid;
         }
 
-        /// <summary>Jobs finish when they are scheduled, so the array is freed at once.</summary>
+        /// <summary>
+        /// Frees the memory once <paramref name="inputDeps"/> has finished, since jobs may still be using it, and returns the
+        /// handle of that disposal. A finished dependency frees the array at once. Otherwise this array is empty from now
+        /// on and a job frees the memory after the dependency.
+        /// </summary>
         public JobHandle Dispose(JobHandle inputDeps)
         {
-            Dispose();
-            return inputDeps;
+            if (inputDeps.IsCompleted)
+            {
+                Dispose();
+                return inputDeps;
+            }
+            if (!UnsafeUtility.IsValidAllocator(m_AllocatorLabel))
+                throw new InvalidOperationException("The NativeArray can not be Disposed because it was not allocated with a valid allocator.");
+            var (buffer, allocator) = ((IntPtr)m_Buffer, m_AllocatorLabel);
+            m_Buffer = null;
+            m_Length = 0;
+            m_AllocatorLabel = Allocator.Invalid;
+            return JobScheduler.Schedule(inputDeps, () => UnsafeUtility.Free((void*)buffer, allocator));
         }
 
         public void CopyFrom(T[] array) => Copy(array, this);

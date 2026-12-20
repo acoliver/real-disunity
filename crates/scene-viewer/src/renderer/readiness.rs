@@ -347,6 +347,9 @@ impl Streaming {
             .finish()
             .map_err(worldrunner_render_post::PostError::from);
         if let Ok(mut next) = next {
+            if let QueuedUpdate::ReplaceScene(candidate) = &front.update {
+                super::environment::register_declared(context, &mut next, &candidate.game)?;
+            }
             next.scene_mut()
                 .retain_resource_reservation(reservation.resident);
             self.preparing = Some(PreparedResident {

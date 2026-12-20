@@ -279,6 +279,11 @@ impl super::SceneGpu {
             .is_some_and(|deferred| deferred.route.lighting.is_some())
     }
 
+    /// Whether this scene has a registered deferred G-buffer route.
+    pub fn has_deferred_route(&self) -> bool {
+        self.deferred.is_some()
+    }
+
     /// Adds the G-buffer pass of the scene's deferred route, when it has one, to a frame of
     /// `size`.
     pub(crate) fn plan_gbuffer(

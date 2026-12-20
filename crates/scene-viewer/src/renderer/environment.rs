@@ -40,6 +40,23 @@ pub(super) fn bindings(
     }))
 }
 
+pub(super) fn register_declared(
+    context: &GpuContext,
+    resident: &mut Resident,
+    game: &crate::GameRendering,
+) -> Result<(), ViewerError> {
+    let Some(register) = &game.declared else {
+        return Ok(());
+    };
+    let (programs, route) = register(context).map_err(ViewerError::DeclaredRegistration)?;
+    resident
+        .scene_mut()
+        .set_game_material_programs(&programs)
+        .map_err(|error| ViewerError::DeclaredRegistration(error.to_string()))?;
+    resident.scene_mut().set_deferred_route(route);
+    Ok(())
+}
+
 pub(super) fn new_resident(
     context: &GpuContext,
     scene: &worldrunner_render_plan::RenderScene,
@@ -47,6 +64,7 @@ pub(super) fn new_resident(
     profile: crate::FrameProfile,
     presentation: &mut Presentation,
     tiers: &mut super::texture_tiers::TextureTiers,
+    game: &crate::GameRendering,
 ) -> Result<Resident, ViewerError> {
     let mut prepared = worldrunner_render_scene::draw::PreparedScene::new(scene)?;
     let chosen = tiers.apply(context, &mut prepared);
@@ -55,6 +73,7 @@ pub(super) fn new_resident(
     resident
         .scene_mut()
         .retain_resource_reservation(reservation.resident);
+    register_declared(context, &mut resident, game)?;
     install(context, &mut resident, presentation, scene.effects())?;
     drop(reservation.transient);
     tiers.chosen = chosen;

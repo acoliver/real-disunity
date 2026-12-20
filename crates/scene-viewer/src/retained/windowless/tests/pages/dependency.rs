@@ -483,6 +483,7 @@ fn game_with_replacement(
 
     crate::GameRendering {
         passes: GamePasses::new().with(Arc::new(DeferredReplace { flag })),
+        declared: None,
     }
 }
 
@@ -582,6 +583,7 @@ fn whole_scene_dependencies_use_candidate_terrain_and_pass_inventory() {
         camera: crate::tests::START_CAMERA,
         game: crate::GameRendering {
             passes: GamePasses::new().with(Arc::new(ReplacesCameraTerrain)),
+            declared: None,
         },
         settings: None,
     };

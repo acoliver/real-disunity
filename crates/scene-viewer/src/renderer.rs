@@ -200,6 +200,7 @@ impl Renderer {
             profile,
             &mut presentation,
             &mut streaming.tiers,
+            &startup.game,
         )?;
         #[cfg(all(test, target_os = "linux"))]
         let test_instance = instance.clone();

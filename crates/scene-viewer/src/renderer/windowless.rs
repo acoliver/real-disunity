@@ -94,6 +94,7 @@ impl Renderer {
             options.frame_profile,
             &mut presentation,
             &mut streaming.tiers,
+            &options.game,
         )?;
         let execution = target::Execution::offscreen(
             &context,

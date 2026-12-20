@@ -69,7 +69,9 @@ pub mod entry_observation {
     };
 }
 pub use worldrunner_render_scene::compositor::FrameProfile;
+pub use worldrunner_render_scene::draw::DeferredRoute;
 use worldrunner_render_scene::{CameraPose, shadows::DirectionalShadowSettings};
+pub use worldrunner_render_scene::{GameMaterialProgram, GameMaterialPrograms};
 
 /// Explicit caller-owned desktop presentation settings.
 #[derive(Clone, Debug)]
@@ -131,16 +133,43 @@ pub struct ViewerOptions {
 /// The viewer registers the inventoried factories on every renderer it builds, at startup and
 /// after every reconfiguration, so the game's passes take part in each frame the viewer draws and
 /// its persistent targets survive replacement. The viewer itself knows nothing of what they draw.
-#[derive(Clone, Debug, Default)]
+pub type DeclaredRegistration = std::sync::Arc<
+    dyn Fn(
+            &worldrunner_render_scene::device::GpuContext,
+        ) -> Result<
+            (
+                worldrunner_render_scene::GameMaterialPrograms,
+                Option<worldrunner_render_scene::draw::DeferredRoute>,
+            ),
+            String,
+        > + Send
+        + Sync,
+>;
+
+#[derive(Clone, Default)]
 pub struct GameRendering {
     /// The game's feature factories and the targets they declare. A factory that draws the
     /// scene's terrain surface or water itself declares it, and the stock passes then skip it.
     pub passes: worldrunner_render_scene::compositor::GamePasses,
+    /// Registers game material programs and the deferred route for each resident scene.
+    pub declared: Option<DeclaredRegistration>,
+}
+
+impl std::fmt::Debug for GameRendering {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("GameRendering")
+            .field("passes", &self.passes)
+            .field("declared", &self.declared.is_some())
+            .finish()
+    }
 }
 
 /// Startup, presentation or scene rendering failed.
 #[derive(Debug, thiserror::Error)]
 pub enum ViewerError {
+    #[error("declared game registration failed: {0}")]
+    DeclaredRegistration(String),
     #[error("initial content supplier failed: {0}")]
     InitialContent(String),
     #[error("initial scene is unavailable before selected-adapter startup")]

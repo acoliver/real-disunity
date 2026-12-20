@@ -4,6 +4,63 @@ use super::*;
 use worldrunner_render_plan::*;
 use worldrunner_render_scene::{Viewport, draw::PreparedScene};
 
+#[test]
+fn first_resident_registers_declared_programs_and_deferred_route() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let context = pollster::block_on(super::super::GpuContext::request_for_test()).unwrap();
+    let scene = source(8, false);
+    let calls = std::sync::Arc::new(AtomicUsize::new(0));
+    let registration_calls = calls.clone();
+    let game = crate::GameRendering {
+        declared: Some(std::sync::Arc::new(move |_| {
+            registration_calls.fetch_add(1, Ordering::SeqCst);
+            Ok((
+                crate::GameMaterialPrograms::default(),
+                Some(crate::DeferredRoute::new(vec![(
+                    "albedo",
+                    wgpu::TextureFormat::Rgba8Unorm,
+                )])),
+            ))
+        })),
+        ..crate::GameRendering::default()
+    };
+    let profile = crate::FrameProfile::Hdr {
+        samples: 1,
+        tone_map: crate::ToneMap::Reinhard,
+    };
+    let mut presentation = Presentation::new(
+        &context,
+        crate::presentation::COLOR,
+        [Viewport {
+            width: 8,
+            height: 8,
+        }; 2],
+        profile,
+        scene.effects(),
+        &crate::presentation::PresentationPolicy {
+            game: game.clone(),
+            receiver_gradients:
+                worldrunner_render_scene::compositor::ReceiverGradientReservation::None,
+            budget: crate::PresentationBudget(2 * 1024 * 1024).into(),
+            recipes: false,
+            capture_pool: crate::CapturePoolPolicy::default(),
+        },
+    )
+    .unwrap();
+    let mut resident = super::super::environment::new_resident(
+        &context,
+        &scene,
+        None,
+        profile,
+        &mut presentation,
+        &mut crate::renderer::texture_tiers::TextureTiers::default(),
+        &game,
+    )
+    .unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(resident.scene_mut().has_deferred_route());
+}
 fn source(side: u32, changed: bool) -> RenderScene {
     let base = super::super::retained_tests::terrain_source();
     let terrain = base.terrain().unwrap().clone().with_streaming_policy(Some(
@@ -162,6 +219,7 @@ fn setup(
         profile,
         &mut presentation,
         &mut crate::renderer::texture_tiers::TextureTiers::default(),
+        &crate::GameRendering::default(),
     )
     .unwrap();
     let mut target = worldrunner_render_scene::offscreen::OffscreenTarget::new(

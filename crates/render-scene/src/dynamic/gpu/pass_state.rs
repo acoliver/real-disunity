@@ -43,11 +43,7 @@ impl OverlayPassState {
 
     /// A pipeline switch invalidates every cached bind group. Keep the
     /// ordinary and depth-tested overlay layouts aligned for their shared groups.
-    pub(super) fn set_pipeline(
-        &mut self,
-        pass: &mut RenderPass<'_>,
-        pipeline: &RenderPipeline,
-    ) {
+    pub(super) fn set_pipeline(&mut self, pass: &mut RenderPass<'_>, pipeline: &RenderPipeline) {
         if skip(self.pipeline.as_ref() == Some(pipeline)) {
             return;
         }

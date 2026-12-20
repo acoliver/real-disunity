@@ -274,7 +274,7 @@ fn overlay_group_order(tested: bool, material: bool, extra: bool) -> Vec<Option<
 
 #[cfg(test)]
 mod tests {
-    use super::{overlay_group_order, OverlayGroup};
+    use super::{OverlayGroup, overlay_group_order};
 
     #[test]
     fn tested_and_ordinary_overlay_layouts_share_material_and_distance_indices() {

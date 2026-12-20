@@ -58,6 +58,7 @@ pub(crate) mod fold_translucency;
 mod foliage;
 mod foliage_fixes;
 mod gather_sources;
+mod gathered_bounds;
 mod idle_flush;
 pub(crate) mod impostor;
 mod impostor_flat_mask;

@@ -1,6 +1,6 @@
 //! CPU UI layout. Coordinates within a rectangle are X-right/Y-up; camera planes
 //! orient that basis into the engine world. Screen roots own their effective TRS,
-//! never rewriting the authored transform. Text supports printable ASCII, Latin-1 and LF/CR,
+//! never rewriting the authored transform. Text supports simple left-to-right scalars (see `TextRun` validation) and LF/CR,
 //! with word wrapping, structured colour spans and font kerning, without shaping or substitution.
 
 pub mod annotations;

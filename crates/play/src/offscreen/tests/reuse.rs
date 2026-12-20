@@ -10,7 +10,7 @@ use worldrunner_world_simulation::graphics::{
 use worldrunner_world_simulation::{MeshRenderer, ObjectHandle, World};
 
 use super::super::adapter::{Gpu, Settling, build};
-use super::super::frame::Adapted;
+use super::super::frame::{Adapted, canonical};
 use super::super::ids;
 use super::gpu::{MESH, Quad, Rig, SIDE, shader, target, vector};
 use super::lists_gpu::pipeline;
@@ -137,10 +137,7 @@ fn compare(rig: &mut Rig, input: &GraphicsSnapshot, drawn: RenderTextureId) -> (
     let mut found = adapt(rig, input);
     // The frame and its nested records derive Debug over all fields. This fixture uses finite
     // floats, so its full structural representation also distinguishes different float bits.
-    assert_eq!(
-        format!("{:#?}", found.frame),
-        format!("{:#?}", expected.frame)
-    );
+    assert_eq!(canonical(&found.frame), canonical(&expected.frame));
     assert_eq!(found.placements, expected.placements);
     assert_eq!(found.authored_producer, expected.authored_producer);
     assert_eq!(found.ui_error, expected.ui_error);

@@ -498,9 +498,9 @@ fn revision_frame(revision: u64) -> (OffscreenFrame, Record) {
             mesh: MeshId(3),
             materials: Arc::new(vec![MaterialId(9)]),
             layer: 1,
-            block: PropertyLayer::default(),
-            slot_blocks: BTreeMap::new(),
-            per_draw: PropertyLayer::default(),
+            block: PropertyLayer::default().into(),
+            slot_blocks: BTreeMap::new().into(),
+            per_draw: PropertyLayer::default().into(),
         },
     );
     frame.materials.insert(
@@ -520,9 +520,9 @@ fn revision_frame(revision: u64) -> (OffscreenFrame, Record) {
             renderer: RendererId(9),
             slot: 0,
             material: None,
-            pass: PassSelector::Index(0),
+            pass: PassSelector::Index(0).into(),
             instances: Instances::Count(1),
-            per_draw: PropertyLayer::default(),
+            per_draw: PropertyLayer::default().into(),
         }],
     }));
     (frame, record)
@@ -621,7 +621,7 @@ fn values_changed_only_in_what_constants_read_give_repack_values_for_renderer() 
     let mut changed = (*frame).clone();
     let renderer = changed.renderers.get_mut(&RendererId(9)).unwrap();
     renderer.revision = 8;
-    set_float(&mut renderer.block, "_Tint", 0.5);
+    set_float(Arc::make_mut(&mut renderer.block), "_Tint", 0.5);
     let env = env_leaked(leak_frame(changed));
     assert_eq!(
         stamp.validate(&env, &mut Interned::default(), (&record, &frame.globals)),
@@ -728,7 +728,7 @@ fn revision_zero_takes_the_value_path() {
     );
     let mut changed = (*frame).clone();
     set_float(
-        &mut changed.renderers.get_mut(&RendererId(9)).unwrap().block,
+        Arc::make_mut(&mut changed.renderers.get_mut(&RendererId(9)).unwrap().block),
         "_Tint",
         0.5,
     );

@@ -28,6 +28,7 @@ impl World {
         );
         self.relink_child(object, previous, parent);
         if previous != parent {
+            self.graphics.ui_parts_epoch += 1;
             self.note_managed_change(object, ReadKind::Parent);
             self.note_managed_change(object, ReadKind::Flags);
             self.note_presentation_change(HIERARCHY);
@@ -179,6 +180,7 @@ impl World {
             .expect("validated object")
             .active = active;
         if changed {
+            self.graphics.ui_parts_epoch += 1;
             self.note_managed_change(object, ReadKind::Flags);
             self.note_presentation_change(ACTIVITY);
             self.note_presentation_event(

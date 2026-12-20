@@ -25,9 +25,33 @@ public static partial class DisunityHost
     /// <summary>A number that changes whenever a <typeparamref name="TKind"/> joins or leaves the native components.</summary>
     internal static int NativeComponentVersion<TKind>() where TKind : Component => NativeComponents.VersionOfKind<TKind>();
 
-    internal static DisunityShadowSource[] ShadowSources() => NativeComponents.OfKind<Renderer>()
-        .Where(value => !value.gameObject.IsMarkedDestroyed && value.Life < ComponentLife.Hidden)
-        .Select(ShadowSource).ToArray();
+    // A turn creates and destroys many renderers, and each change rebuilds this list, so it is built with one pass and a
+    // direct MeshFilter lookup (profile 001573: about 300 of 538 shadow gather samples in RomeTurn42's END YEAR turn).
+    internal static DisunityShadowSource[] ShadowSources()
+    {
+        var renderers = NativeComponents.OfKind<Renderer>();
+        var sources = new DisunityShadowSource[renderers.Length];
+        var count = 0;
+        foreach (var renderer in renderers)
+        {
+            if (renderer.gameObject.IsMarkedDestroyed || renderer.Life >= ComponentLife.Hidden) continue;
+            sources[count++] = ShadowSource(renderer);
+        }
+        if (count < sources.Length) Array.Resize(ref sources, count);
+        return sources;
+    }
+
+    // The MeshFilter GetComponent returns: MeshFilter is a sealed native component, so it is the owner's first live
+    // native MeshFilter.
+    private static ulong MeshFilterOf(GameObject owner)
+    {
+        var native = ComponentsOf(owner);
+        for (var i = 0; i < native.Count; i++)
+        {
+            if (native[i] is MeshFilter filter && filter.Life < ComponentLife.Hidden) return filter.Handle;
+        }
+        return 0;
+    }
 
     private static DisunityShadowSource ShadowSource(Renderer renderer)
     {
@@ -35,7 +59,7 @@ public static partial class DisunityHost
         switch (renderer)
         {
             case MeshRenderer:
-                source.filter = renderer.GetComponent<MeshFilter>()?.Handle ?? 0;
+                source.filter = MeshFilterOf(renderer.gameObject);
                 break;
             case SkinnedMeshRenderer skin:
                 source.skin_mesh = skin.sharedMesh?.ShadowMeshId ?? 0;

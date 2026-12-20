@@ -1,5 +1,6 @@
 using Disunity.Hosting;
 using Disunity.Native;
+using System.Runtime.InteropServices;
 
 namespace UnityEngine.Rendering;
 
@@ -91,7 +92,7 @@ internal sealed unsafe class ShadowCasterSet
         DisunityShadowResult result;
         var output = new float[3 * MatrixFloats + ShadowSplitData.MaxCullingPlanes * 4];
         DisunityResult status;
-        fixed (DisunityShadowCaster* castersPointer = casters)
+        fixed (DisunityShadowCaster* castersPointer = &MemoryMarshal.GetReference(casters))
         fixed (float* matricesPointer = matrices, outputPointer = output)
             status = NativeBindings.disunity_shadow_query(&request, matricesPointer, casters.Length == 0 ? null : castersPointer, &result, outputPointer);
         try { DisunityHost.ThrowIfError(status); }

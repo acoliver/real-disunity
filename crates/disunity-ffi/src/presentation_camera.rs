@@ -32,6 +32,22 @@ pub unsafe extern "C" fn disunity_presentation_screen(
         let ui = extract_ui_frame_timed(&mut s.native, &s.fonts, [width, height], None)
             .map_err(crate::errors::AbiError::from)?;
         let mut plan = s.world_plan.clone().ok_or("no prepared frame to reuse")?;
+        // The stored plan was extracted at the size of its last full
+        // extraction; a resize since then leaves its camera at the old
+        // viewport while the UI above was prepared at the new one, and the
+        // compose refuses the mismatch. Retarget the stored camera to the
+        // refresh size so the compose sees one viewport.
+        if let Some(state) = plan.camera_state
+            && plan
+                .camera
+                .is_some_and(|camera| (camera.viewport().width, camera.viewport().height) != (width, height))
+        {
+            let mut state = state;
+            state.viewport = worldrunner_camera::Viewport { width, height };
+            plan.camera = Some(worldrunner_camera::resolve(&state).map_err(|error| {
+                crate::errors::AbiError::from(error.to_string())
+            })?);
+        }
         crate::presentation::compose_ui(&mut plan, &ui, glyph_floor)?;
         let lights = extract_lights(&s.native).map_err(crate::errors::AbiError::from)?;
         let render_shadows =
@@ -45,6 +61,10 @@ pub unsafe extern "C" fn disunity_presentation_screen(
         Ok(())
     })
 }
+
+#[cfg(test)]
+#[path = "presentation_camera_tests.rs"]
+mod tests;
 
 fn camera_header(
     native: &worldrunner_world_simulation::World,

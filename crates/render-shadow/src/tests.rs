@@ -305,3 +305,43 @@ fn readback_limits_do_not_prevent_texture_allocation_or_rendering() {
         })
         .unwrap();
 }
+
+#[test]
+fn a_shadow_map_counts_in_the_census_until_it_drops() {
+    let (device, _queue) = device();
+    let census = census();
+    let map = DepthMap::new(&device, &census, descriptor(1, ReceiverDimension::D2)).unwrap();
+    // Depth32Float backing is 4 bytes per texel for a 17x17 single layer.
+    assert_eq!(
+        census
+            .snapshot()
+            .get(worldrunner_render_gpu::census::ResourceClass::ShadowMap),
+        17 * 17 * 4
+    );
+    drop(map);
+    assert_eq!(census.snapshot().total(), 0);
+}
+
+#[test]
+fn a_shadow_readback_counts_in_the_census_until_it_drops() {
+    let (device, _queue) = device();
+    let census = census();
+    let map = DepthMap::new(&device, &census, descriptor(1, ReceiverDimension::D2)).unwrap();
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let copy = map
+        .copy_layer_to_readback(&device, &census, &mut encoder, 0)
+        .unwrap();
+    assert_eq!(
+        census
+            .snapshot()
+            .get(worldrunner_render_gpu::census::ResourceClass::Staging),
+        256 * 17
+    );
+    drop(copy);
+    assert_eq!(
+        census
+            .snapshot()
+            .get(worldrunner_render_gpu::census::ResourceClass::Staging),
+        0
+    );
+}

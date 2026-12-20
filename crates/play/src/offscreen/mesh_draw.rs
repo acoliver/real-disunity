@@ -353,7 +353,7 @@ impl Mapper<'_> {
         {
             return Ok(Vec::new());
         }
-        let (target, raster) = self.draw_target()?;
+        let raster = self.draw_target()?;
         let tags = match instanced {
             Instanced::Batch(batch) => batch.pass_tags.as_slice(),
             Instanced::Count { .. } | Instanced::Indirect { .. } => &[],
@@ -379,11 +379,12 @@ impl Mapper<'_> {
             layer,
         };
         let index = usize::try_from(number).unwrap_or(usize::MAX);
+        let target = self.script.target.as_ref().ok_or(Skip::UnboundTarget)?;
         let retained = retained_mesh_draw(
             &self.storage.mesh_draws.lists,
             index,
             &input_ref,
-            &target,
+            target,
             raster,
             &values,
         );
@@ -396,6 +397,7 @@ impl Mapper<'_> {
             );
             return Ok(vec![Record::Draws(list)]);
         }
+        let target = target.clone();
         let inputs = input_ref.to_owned(
             match instanced {
                 Instanced::Batch(batch) => Some((*batch).clone()),
@@ -424,7 +426,7 @@ impl Mapper<'_> {
         let list = Arc::new(DrawList {
             camera_ui: None,
             raster,
-            target,
+            target: target.clone(),
             values,
             front_face: IMAGE_FRONT_FACE,
             draws,

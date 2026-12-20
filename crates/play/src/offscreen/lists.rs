@@ -306,8 +306,9 @@ impl<'a> Mapper<'a> {
             .get(cull)
             .map(Arc::clone)
             .ok_or(Skip::UnknownList)?;
-        let (target, raster) = self.draw_target()?;
+        let raster = self.draw_target()?;
         let (values, eye) = self.current_view()?;
+        let target = self.script.target.clone().ok_or(Skip::UnboundTarget)?;
         let mask = self.script.cull_masks.get(cull).copied().unwrap_or(0);
         let main = self.light_memo.main_light(&self.snapshot.lights, mask);
         let inputs = RetainedInputs {

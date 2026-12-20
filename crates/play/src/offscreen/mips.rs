@@ -115,6 +115,14 @@ impl Mapper<'_> {
     /// `records` with, in front of each, the generation of the flagged textures it must find
     /// whole, and the writes of each noted as waiting for theirs.
     pub(super) fn with_auto_mips(&mut self, records: Vec<Record>) -> Vec<Record> {
+        if self.auto_mips.pending.is_empty() {
+            for record in &records {
+                for texture in writes_of(record) {
+                    self.note_written(texture);
+                }
+            }
+            return records;
+        }
         let mut mapped = Vec::with_capacity(records.len());
         for record in records {
             let writes = writes_of(&record);

@@ -4504,6 +4504,7 @@ dependencies = [
 name = "worldrunner-play"
 version = "0.1.0"
 dependencies = [
+ "allocation-counter",
  "blake3",
  "glam",
  "png",

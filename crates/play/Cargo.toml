@@ -35,6 +35,7 @@ worldrunner-unity-serialized = { path = "../unity-serialized" }
 worldrunner-world-simulation = { path = "../world-simulation" }
 
 [dev-dependencies]
+allocation-counter = "0.8.1"
 wgpu = { workspace = true, features = ["noop"] }
 worldrunner-disunity-ffi = { path = "../disunity-ffi" }
 worldrunner-render-gpu = { path = "../render-gpu", features = ["test-support"] }

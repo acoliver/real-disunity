@@ -232,7 +232,7 @@ fn texel_frame(rig: &mut Rig, texture: super::TextureId) -> OffscreenFrame {
         .set_texture(&mut rig.runtime, &source(LARGE_G.0, [4, 2], vec![255; 32]))
         .unwrap();
     let mut overridden = item(1, alpha());
-    overridden.per_draw = layer(&[(TEXEL_SIZE, [0.125, 0.25, 8.0, 4.0])]);
+    overridden.per_draw = Arc::new(layer(&[(TEXEL_SIZE, [0.125, 0.25, 8.0, 4.0])]));
     let view = Arc::default();
     frame.records = vec![
         list(TARGET, &view, vec![overridden]),
@@ -271,7 +271,7 @@ fn ambient_frame(rig: &mut Rig) -> OffscreenFrame {
     let data = instance_data(rig, &[0, 1, 2], 3, 0);
     let reader = dots_item(&data, vec![0, 1, 2]);
     let mut overridden = reader.clone();
-    overridden.per_draw = layer(&[(SH_AR, [0.0, 0.0, 0.0, 0.75])]);
+    overridden.per_draw = Arc::new(layer(&[(SH_AR, [0.0, 0.0, 0.0, 0.75])]));
     let synthetic = ambient_dots_passes(2);
     let program = ProgramShader::new(synthetic.shader, synthetic.chunks).unwrap();
     let mut frame = dots_frame(rig, program, 3, vec![overridden]);

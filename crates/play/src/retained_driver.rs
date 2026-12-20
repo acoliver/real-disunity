@@ -953,6 +953,7 @@ impl RetainedDriver for PlayerRetainedDriver {
             event,
             RetainedEvent::Presented { .. } | RetainedEvent::RenderedOffscreen { .. }
         ) {
+            crate::update_timing::encode_counters();
             CpuProfile::complete_update();
         }
         if let Some(message) = self.publication.observe(&mut self.lighting, event, || {

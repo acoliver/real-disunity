@@ -49,7 +49,12 @@ fn tiers() -> TextureTiers {
 #[test]
 fn new_fixed_textures_consume_the_budget_before_reducible_textures() {
     let choice = tiers()
-        .prepare(&mut prepared(&[0]), Some(30_000), CensusSnapshot::default())
+        .prepare(
+            &mut prepared(&[0]),
+            Some(30_000),
+            CensusSnapshot::default(),
+            0,
+        )
         .unwrap();
     assert_eq!(choice.dropped_levels, 1);
     assert_eq!(choice.authored_bytes, 21_844);
@@ -59,12 +64,45 @@ fn new_fixed_textures_consume_the_budget_before_reducible_textures() {
 }
 
 #[test]
+fn storage_the_scene_allocates_besides_textures_deepens_the_tier() {
+    let choice = tiers()
+        .prepare(
+            &mut prepared(&[0]),
+            Some(30_000),
+            CensusSnapshot::default(),
+            3_000,
+        )
+        .unwrap();
+    assert_eq!(choice.dropped_levels, 2);
+    assert_eq!((choice.budget_bytes, choice.other_bytes), (30_000, 24_844));
+    assert!(choice.fits);
+}
+
+#[test]
+fn game_pass_budgets_and_shadow_maps_are_planned_before_upload() {
+    let limits = wgpu::Limits::default();
+    let source = prepared(&[0]);
+    let base = planned_bytes(&source, &limits, None, 0);
+    assert_eq!(
+        planned_bytes(&source, &limits, None, 1_000_000_000),
+        base + 1_000_000_000
+    );
+    let shadows = super::super::retained_tests::shadow_settings();
+    let depth = shadows.depth_map_bytes(source.scene().effects());
+    assert!(depth >= u64::from(shadows.resolution).pow(2) * 4);
+    assert_eq!(
+        planned_bytes(&source, &limits, Some(shadows), 1_000_000_000),
+        base + 1_000_000_000 + depth
+    );
+}
+
+#[test]
 fn cross_class_resident_total_above_u64_max_cannot_fit_a_texture_tier() {
     let census = MemoryCensus::new();
     let _texture = census.track(ResourceClass::Texture, u64::MAX);
     let _mesh = census.track(ResourceClass::Mesh, 1);
     let choice = tiers()
-        .prepare(&mut prepared(&[0]), Some(u64::MAX), census.snapshot())
+        .prepare(&mut prepared(&[0]), Some(u64::MAX), census.snapshot(), 0)
         .unwrap();
 
     assert_eq!(choice.dropped_levels, 2);
@@ -78,7 +116,7 @@ fn exact_u64_max_resident_total_fits_at_the_maximum_device_budget() {
     let census = MemoryCensus::new();
     let _mesh = census.track(ResourceClass::Mesh, u64::MAX - fixed - 5_460);
     let choice = tiers()
-        .prepare(&mut source, Some(u64::MAX), census.snapshot())
+        .prepare(&mut source, Some(u64::MAX), census.snapshot(), 0)
         .unwrap();
     assert_eq!(choice.dropped_levels, 1);
     assert_eq!(choice.kept_bytes, 5_460);
@@ -92,7 +130,7 @@ fn fixed_bytes_crossing_u64_max_with_no_eligible_textures_never_fits() {
     let census = MemoryCensus::new();
     let _mesh = census.track(ResourceClass::Mesh, u64::MAX - fixed + 1);
     let choice = tiers()
-        .prepare(&mut source, Some(u64::MAX), census.snapshot())
+        .prepare(&mut source, Some(u64::MAX), census.snapshot(), 0)
         .unwrap();
     assert_eq!(choice.dropped_levels, 2);
     assert!(!choice.fits);
@@ -103,7 +141,7 @@ fn previous_textures_stay_counted_while_a_replacement_uploads() {
     let census = MemoryCensus::new();
     let _previous = census.track(ResourceClass::Texture, 30_000);
     let choice = tiers()
-        .prepare(&mut prepared(&[0, 1]), Some(60_000), census.snapshot())
+        .prepare(&mut prepared(&[0, 1]), Some(60_000), census.snapshot(), 0)
         .unwrap();
     assert_eq!(choice.dropped_levels, 1);
     assert!(choice.fits);
@@ -113,12 +151,12 @@ fn previous_textures_stay_counted_while_a_replacement_uploads() {
 fn unknown_memory_keeps_authored_levels_and_disabled_policy_has_no_choice() {
     let mut source = prepared(&[0]);
     let choice = tiers()
-        .prepare(&mut source, None, CensusSnapshot::default())
+        .prepare(&mut source, None, CensusSnapshot::default(), 0)
         .unwrap();
     assert_eq!(choice.dropped_levels, 0);
     assert_eq!(choice.saved_bytes(), 0);
     assert_eq!(
-        TextureTiers::default().prepare(&mut source, Some(1), CensusSnapshot::default()),
+        TextureTiers::default().prepare(&mut source, Some(1), CensusSnapshot::default(), 0),
         None
     );
 }
@@ -130,6 +168,7 @@ fn preparation_does_not_publish_a_pending_generations_statistics() {
         &mut prepared(&[0, 1]),
         Some(30_000),
         CensusSnapshot::default(),
+        0,
     );
     assert!(pending.is_some());
     assert_eq!(state.chosen, None);

@@ -52,6 +52,7 @@ impl OffscreenOperations {
                 bindings,
                 workgroups: request.groups,
             },
+            recording: worldrunner_render_post::contracts::DrawRecording::default(),
         });
         Ok(())
     }

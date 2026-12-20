@@ -42,7 +42,9 @@ def cli_command(log):
 
 
 REPLAY_FIELDS = ("eligible", "disabled", "missing_none", "missing_ordinary", "missing_sync",
-                 "effects", "stamp_list", "stamp_globals", "stamp_state_names",
+                 "effects", "effects_imports", "effects_tracker", "effects_constants",
+                 "stamp_list", "stamp_list_shape", "stamp_list_draws", "stamp_list_values",
+                 "stamp_globals", "stamp_state_names",
                  "stamp_record", "stamp_draws", "stamp_world")
 
 
@@ -245,6 +247,49 @@ class UpdateWindow(unittest.TestCase):
         self.assertEqual(zero["details_ms"]["mesh_list"]["sum"], 0)
         self.assertEqual(zero["counters"]["renderer_list_calls"], 0)
         self.assertEqual(zero["counters"]["mesh_list_calls"], 0)
+
+    def test_encode_counters_report_per_update_medians_and_exclude_dropped_updates(self):
+        def counters(validated, reused, recorded, built, executed, passes):
+            return (f" operations_validated={validated} operations_reused={reused}"
+                    f" draws_validated={validated * 3} draws_recorded={recorded}"
+                    f" bundles_built={built} bundles_executed={executed}"
+                    f" passes_begun={passes} draw_ops_fresh={passes - 1}"
+                    f" draw_ops_unremembered=0 draw_ops_changed={validated}")
+        lines = [row(1, 0.1) + counters(4, 0, 40, 0, 0, 5),
+                 row(2, 0.1) + counters(0, 4, 0, 2, 6, 5),
+                 row(3, 0.9, 1) + counters(99, 99, 99, 99, 99, 99),
+                 row(4, 0.1) + counters(0, 4, 0, 0, 8, 7)]
+        encode = summarize(lines, 1, 4)["encode_counters"]
+        self.assertEqual(set(encode), {
+            "operations_validated", "operations_reused", "draws_validated",
+            "draws_recorded", "bundles_built", "bundles_executed", "passes_begun",
+            "draw_ops_fresh", "draw_ops_unremembered", "draw_ops_changed"})
+        self.assertEqual(encode["operations_validated"],
+                         {"samples": 3, "sum": 4, "median": 0, "p90": 4})
+        self.assertEqual(encode["operations_reused"]["median"], 4)
+        self.assertEqual(encode["draws_validated"]["sum"], 12)
+        self.assertEqual(encode["draws_recorded"]["sum"], 40)
+        self.assertEqual(encode["bundles_built"]["median"], 0)
+        self.assertEqual(encode["bundles_executed"]["median"], 6)
+        self.assertEqual(encode["passes_begun"]["median"], 5)
+        self.assertEqual(encode["draw_ops_fresh"]["median"], 4)
+        self.assertEqual(encode["draw_ops_changed"]["sum"], 4)
+        self.assertNotIn("operations_validated", summarize(lines, 1, 4)["counters"])
+
+    def test_repeated_encode_counters_sum_within_an_update_and_absence_is_not_zero(self):
+        absent = summarize([row(1, 0.1)], 1, 1)
+        self.assertEqual(absent["encode_counters"], {})
+        twice = summarize([row(1, 0.1) + " bundles_executed=3 passes_begun=1"
+                           " bundles_executed=4 passes_begun=2",
+                           row(2, 0.1) + " bundles_executed=0"], 1, 2)["encode_counters"]
+        self.assertEqual(twice["bundles_executed"],
+                         {"samples": 2, "sum": 7, "median": 3.5, "p90": 7})
+        self.assertEqual(twice["passes_begun"]["samples"], 1)
+
+    def test_negative_or_malformed_encode_counters_fail(self):
+        for detail in ("operations_reused=-1", "draws_recorded=1.5", "bundles_built=x"):
+            with self.subTest(detail=detail), self.assertRaises(ValueError):
+                summarize([row(1, 0.1) + " " + detail], 1, 1)
 
     def test_plan_timings_and_offscreen_offer_timings_sum_and_keep_existing_fields(self):
         measured = (
@@ -528,9 +573,11 @@ class UpdateWindow(unittest.TestCase):
     def test_ordinary_and_synchronous_builds_are_counted_separately_and_reconcile(self):
         line = (plain_row(1) + offer(False, replayed=2, built=5, eligible=7, disabled=1,
                                      missing_none=1, missing_ordinary=2, effects=3,
-                                     stamp_world=4) +
+                                     stamp_list=6, stamp_list_shape=1, stamp_list_draws=2,
+                                     stamp_list_values=3, stamp_world=4) +
                 offer(True, replayed=1, built=9, eligible=10, missing_sync=6, stamp_list=2,
-                      stamp_globals=1, stamp_state_names=3, stamp_record=4, stamp_draws=5))
+                      stamp_list_shape=1, stamp_list_values=1, stamp_globals=1,
+                      stamp_state_names=3, stamp_record=4, stamp_draws=5))
         result = summarize([line], 1, 1)
         builds = result["builds"]
         self.assertEqual((builds["ordinary"]["builds"], builds["synchronous"]["builds"]), (1, 1))
@@ -544,6 +591,13 @@ class UpdateWindow(unittest.TestCase):
                       *(f"replay_{name}" for name in REPLAY_FIELDS)):
             self.assertEqual(builds["ordinary"][field] + builds["synchronous"][field],
                              builds["total"][field], field)
+        total = builds["total"]
+        self.assertEqual((total["replay_stamp_list"], total["replay_stamp_list_shape"],
+                          total["replay_stamp_list_draws"], total["replay_stamp_list_values"]),
+                         (8, 2, 2, 4))
+        self.assertEqual(total["replay_stamp_list"],
+                         total["replay_stamp_list_shape"] + total["replay_stamp_list_draws"]
+                         + total["replay_stamp_list_values"])
         self.assertEqual(builds["total"]["lists_built"], result["counters"]["lists_built"])
         self.assertEqual(builds["total"]["lists_replayed"], result["counters"]["lists_replayed"])
 

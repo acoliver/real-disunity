@@ -190,13 +190,24 @@ pub(super) fn install(
     let maps = crate::water::receivers::empty_environment(device);
     let group = group(device, screen, &maps, 1_000_000);
     let sources = velocity_sources(ForwardSources::STOCK, velocity, application_ao);
-    let pipelines = crate::renderer::ScenePipelines::with_screen_space(
+    let object = crate::object::contexts::ObjectContextInputs::Forward(
+        crate::object::contexts::ForwardInputs {
+            origin: crate::object::contexts::ForwardOrigin::Reflection {
+                velocity,
+                application_ao,
+            },
+            receiver: None,
+            gather: None,
+            diagnostics: false,
+        },
+    );
+    let pipelines = crate::renderer::ScenePipelines::from_inputs(
         device,
         crate::renderer::SceneTarget {
             format: config.format,
             samples: config.samples,
         },
-        &sources.object,
+        object,
         &sources.terrain,
         None,
         Some(&layout(device)),

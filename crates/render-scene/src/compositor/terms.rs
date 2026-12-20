@@ -206,13 +206,20 @@ pub(crate) fn pipelines_for(
         }
     });
     let stock = sources(stock, screen.is_some(), reflection);
-    ScenePipelines::with_screen_space(
+    let object =
+        crate::object::contexts::ObjectContextInputs::Term(crate::object::contexts::TermInputs {
+            term,
+            shadowed: shadow.is_some(),
+            screen,
+            gather: None,
+        });
+    ScenePipelines::from_inputs(
         device,
         crate::renderer::SceneTarget {
             format: wgpu::TextureFormat::Rgba16Float,
             samples: 1,
         },
-        &stock.object,
+        object,
         &stock.terrain,
         shadow,
         layout.as_ref(),

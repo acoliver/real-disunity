@@ -540,6 +540,7 @@ impl ConfiguredFrameRenderer {
             },
             ConfigurationError::ForeignDevice => ConfigurationError::ForeignDevice,
             ConfigurationError::Submission(error) => ConfigurationError::Submission(error),
+            ConfigurationError::Memory(refusal) => ConfigurationError::Memory(refusal),
             ConfigurationError::Allocation(never) => match never {},
         })?
         .counted(

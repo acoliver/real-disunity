@@ -1,7 +1,9 @@
 use super::output::MetadataOutput;
 use crate::renderer::ScenePipelines;
+use crate::shader::ForwardSourceSet;
+#[cfg(test)]
+use crate::shader::ForwardSources;
 use crate::shader::rewrite::ShaderRewrite;
-use crate::shader::{ForwardSourceSet, ForwardSources};
 
 fn camera_group(
     device: &wgpu::Device,
@@ -36,7 +38,36 @@ pub(crate) fn pipelines(
     uniform: &wgpu::Buffer,
     output: MetadataOutput,
 ) -> (ScenePipelines, wgpu::BindGroup) {
-    pipelines_from_sources(device, uniform, sources(output).as_sources())
+    let sources = sources(output);
+    pipelines_from_inputs(
+        device,
+        uniform,
+        crate::object::contexts::ObjectContextInputs::Prepass(output),
+        &sources.terrain,
+    )
+}
+
+pub(super) fn pipelines_from_inputs(
+    device: &wgpu::Device,
+    uniform: &wgpu::Buffer,
+    object: crate::object::contexts::ObjectContextInputs,
+    terrain: &str,
+) -> (ScenePipelines, wgpu::BindGroup) {
+    let (layout, group) = camera_group(device, uniform);
+    (
+        ScenePipelines::from_inputs(
+            device,
+            crate::renderer::SceneTarget {
+                format: wgpu::TextureFormat::Rgba16Float,
+                samples: 1,
+            },
+            object,
+            terrain,
+            None,
+            Some(&layout),
+        ),
+        group,
+    )
 }
 
 pub(crate) fn sources(output: MetadataOutput) -> ForwardSourceSet {
@@ -74,6 +105,7 @@ pub(crate) fn sources(output: MetadataOutput) -> ForwardSourceSet {
     ForwardSourceSet { object, terrain }
 }
 
+#[cfg(test)]
 pub(crate) fn pipelines_from_sources(
     device: &wgpu::Device,
     uniform: &wgpu::Buffer,

@@ -382,16 +382,22 @@ impl Mirror {
             "gather mirror of {bytes} bytes exceeds the device's storage buffer limits"
         );
         let create = |label, size| {
-            Arc::new(instances.census.create_buffer(
-                device,
-                ResourceClass::Instance,
-                &wgpu::BufferDescriptor {
-                    label: Some(label),
-                    size,
-                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                },
-            ))
+            Arc::new(
+                instances
+                    .census
+                    .create_buffer(
+                        device,
+                        label,
+                        ResourceClass::Instance,
+                        &wgpu::BufferDescriptor {
+                            label: Some(label),
+                            size,
+                            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                            mapped_at_creation: false,
+                        },
+                    )
+                    .expect("gather mirror fits the device memory"),
+            )
         };
         let kept = |half: fn(&Buffers) -> bool| state.buffers.as_ref().is_some_and(half);
         let previous = halves.previous || kept(|buffers| buffers.previous.is_some());

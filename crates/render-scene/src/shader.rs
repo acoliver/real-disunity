@@ -135,6 +135,7 @@ pub(crate) struct ForwardSourceSet {
 }
 
 impl ForwardSourceSet {
+    #[cfg(test)]
     pub(crate) fn as_sources(&self) -> ForwardSources<'_> {
         ForwardSources {
             object: &self.object,

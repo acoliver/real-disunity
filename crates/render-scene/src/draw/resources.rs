@@ -75,11 +75,11 @@ pub(super) fn upload_textures(
             uploaded = super::source_environment::filter(device, authority, &uploaded, request)?;
         }
         views.push(uploaded.create_view(&TextureViewDescriptor::default()));
-        textures.push(
-            authority
-                .census()
-                .track_texture(ResourceClass::Texture, uploaded),
-        );
+        textures.push(authority.census().track_texture(
+            ResourceClass::Texture,
+            "scene texture",
+            uploaded,
+        ));
     }
     Ok((textures, views))
 }

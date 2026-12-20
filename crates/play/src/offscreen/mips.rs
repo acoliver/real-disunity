@@ -150,20 +150,8 @@ impl Mapper<'_> {
         }
         let mut mapped = Vec::new();
         records.each(|record| self.map_with_mips(record, &mut mapped));
-        let before = self.frame.records.len();
-        self.finish_records(mapped);
-        if let Some((ordinal, output)) = selected
-            && single_record
-            && let Some((record, prefix)) = self.frame.records.split_last()
-        {
-            // Generated mips precede the selected draw; they do not inherit its origin.
-            self.authored_producer = Some(select_authored_output(
-                ordinal,
-                output,
-                before + prefix.len(),
-                record,
-            ));
-        }
+        // Generated mips prefix this work item. Only its last record owns the authored output.
+        self.finish_set(RecordSet::Many(mapped), selected, single_record);
     }
 
     /// Notes the level-0 writes of `record` as waiting for their mips.

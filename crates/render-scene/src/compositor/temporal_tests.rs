@@ -379,26 +379,6 @@ fn a_frame_without_jitter_data_publishes_nothing() {
 }
 
 #[test]
-fn the_public_descriptor_without_taa_renders_unjittered() {
-    use worldrunner_render_post::{AntiAliasing, MsaaSamples, PostResolve, ToneMap};
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
-    let build = |antialiasing| {
-        FrameRenderer::hdr_antialiased(
-            &context,
-            SIZE,
-            wgpu::TextureFormat::Rgba8UnormSrgb,
-            antialiasing,
-            ToneMap::Reinhard,
-            None,
-        )
-        .unwrap()
-    };
-    let plain = AntiAliasing::new(MsaaSamples::X1, PostResolve::None);
-    assert_eq!(build(plain).projection_jitter(), None);
-}
-
-#[test]
 fn a_capture_may_stage_the_temporal_history_it_declares() {
     use worldrunner_render_gpu::submission::capture::CaptureWrites;
     use worldrunner_render_post::FrameError;

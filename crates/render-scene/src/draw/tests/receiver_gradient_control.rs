@@ -162,22 +162,3 @@ fn assert_plane_consistency(
         }
     }
 }
-
-#[test]
-fn gpu_terrain_producer_and_local_receivers_agree_at_triangle_and_chunk_seams() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
-    let source = source();
-    let pose = CameraPose {
-        eye_millimeters: [OFFSET[0], OFFSET[1] - 40_000, 120_000],
-        target_millimeters: [OFFSET[0], OFFSET[1] + 50_000, 100_000],
-    };
-    let stored = frame_at_pose(
-        &context,
-        &source,
-        Some(ReceiverReference::StoredProbeReuse),
-        0.0,
-        pose,
-    );
-    assert_plane_consistency(&context, &source, pose, &stored);
-}

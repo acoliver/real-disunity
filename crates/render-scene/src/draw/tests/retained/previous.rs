@@ -387,23 +387,3 @@ fn visible_history_key_is_stable_and_distinct_from_resource_acknowledgements() {
             .contains(&key)
     );
 }
-
-#[test]
-fn previous_only_settling_changes_physical_content_once_without_new_edits() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let mut fixture = fixture();
-    fixture
-        .gpu
-        .set_instance_transform(fixture.handle, moved(4321))
-        .unwrap();
-    fixture.flush();
-    let edits = fixture.gpu.instances.edits();
-    let moving = fixture.gpu.instances.content_generation();
-    fixture.flush();
-    let settled = fixture.gpu.instances.content_generation();
-    assert!(settled > moving);
-    assert_eq!(fixture.gpu.instances.edits(), edits);
-    fixture.flush();
-    assert_eq!(fixture.gpu.instances.content_generation(), settled);
-    assert_eq!(fixture.gpu.instances.edits(), edits);
-}

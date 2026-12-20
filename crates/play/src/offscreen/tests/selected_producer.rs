@@ -251,7 +251,7 @@ fn adapt_selects_the_authored_indexed_draw_before_the_overwrite() {
     };
     assert_eq!(draw.slot, 0);
     assert_eq!(draw.material, Some(ids::material(fixture.material)));
-    assert_eq!(draw.pass, PassSelector::Index(1));
+    assert_eq!(*draw.pass, PassSelector::Index(1));
     assert!(matches!(&draw.instances, Instances::Count(1)));
     assert_eq!(
         adapted.frame.renderers[&draw.renderer].mesh,

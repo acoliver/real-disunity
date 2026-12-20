@@ -148,6 +148,7 @@ impl WorldGraphics {
         ];
         let geometry = Arc::clone(renderer.geometry.as_ref().expect("checked triangles"));
         Ok(Some(RendererView {
+            component: component.handle,
             local_to_world: leaf_matrix.to_cols_array(),
             mesh: RendererMesh::Generated {
                 component: component.handle,

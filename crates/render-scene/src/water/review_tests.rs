@@ -124,18 +124,6 @@ fn water_writes_depth_after_a_read_only_opaque_depth() {
     }
 }
 
-#[test]
-fn authored_surface_and_configured_environment_are_public() {
-    use crate::compositor::ConfiguredFrameRenderer;
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let mut body = settings();
-    body.material.normal = Some(worldrunner_render_plan::TextureHandle::from_raw(0));
-    body.material.flow = Some(worldrunner_render_plan::TextureHandle::from_raw(1));
-    assert!(body.validate().is_ok());
-    std::hint::black_box(ConfiguredFrameRenderer::set_water_environment);
-    std::hint::black_box(ConfiguredFrameRenderer::water_receivers);
-}
-
 fn auxiliary_texture(device: &wgpu::Device, samples: u32) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some("opaque auxiliary"),

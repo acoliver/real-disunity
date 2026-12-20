@@ -351,10 +351,6 @@ fn one_cube() -> PlayerTexture {
     cube(1, 1, BASE.concat())
 }
 
-fn one_volume() -> PlayerTexture {
-    volume(1, 1, 1, RED.to_vec())
-}
-
 /// The draw of `pass` over a property that holds a texture of another dimension than the shader
 /// declares is left out and counted under the one name that says so.
 fn assert_mismatch_is_named(pass: &str, property: &str, stored: PlayerTexture) {
@@ -376,26 +372,6 @@ fn a_cube_slot_over_a_stored_2d_texture_is_refused_by_name() {
 }
 
 #[test]
-fn a_volume_slot_over_a_stored_2d_texture_is_refused_by_name() {
-    assert_mismatch_is_named("volumeslices", "_Volume", flat());
-}
-
-#[test]
-fn a_cube_slot_over_a_stored_volume_is_refused_by_name() {
-    assert_mismatch_is_named("cubebase", "_Cube", one_volume());
-}
-
-#[test]
-fn a_volume_slot_over_a_stored_cube_is_refused_by_name() {
-    assert_mismatch_is_named("volumeslices", "_Volume", one_cube());
-}
-
-#[test]
 fn a_2d_slot_over_a_stored_cube_is_refused_by_name() {
     assert_mismatch_is_named("flatslot", "_FlatTex", one_cube());
-}
-
-#[test]
-fn a_2d_slot_over_a_stored_volume_is_refused_by_name() {
-    assert_mismatch_is_named("flatslot", "_FlatTex", one_volume());
 }

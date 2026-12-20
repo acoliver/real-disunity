@@ -17,18 +17,19 @@ pub(super) struct RecordSet {
 
 impl Mapper<'_> {
     /// The set of the camera render at `record` of the snapshot's work, when the world fixed one.
-    /// A renderer's id is its index in the snapshot's renderers, as `Mapper::renderers` names it.
+    /// A renderer's id is the one `Mapper::renderer_id` names for its index in the snapshot's renderers.
     pub(super) fn record_set(&mut self, record: usize) -> Option<RecordSet> {
         let id = *self
             .snapshot
             .record_sets
             .get(&u32::try_from(record).ok()?)?;
         let listed = self.snapshot.renderer_sets.get(usize::try_from(id).ok()?)?;
+        let ids = &self.storage.renderer_ids;
         let renderers = self.sets.entry(id).or_insert_with(|| {
             Arc::new(
                 listed
                     .iter()
-                    .map(|index| RendererId(u64::from(*index)))
+                    .filter_map(|index| ids.get(usize::try_from(*index).ok()?))
                     .collect(),
             )
         });

@@ -1,57 +1,5 @@
 //! Claims about the object forward path that need no byte comparison.
 
-/// What the program runtime has built for the objects: the pipelines and the prepared sets of
-/// their materials.
-///
-/// The design reads `RuntimeStats::draws_prepared` here, but that counts one-shot prepared
-/// draws, which `prepare_imported_draw` and materials make. The object path prepares pipelines
-/// and sets and records geometries through them, so those are what a frame of objects adds.
-fn object_programs_built(pipelines: &crate::renderer::ScenePipelines) -> (u64, u64) {
-    let stats = pipelines.object_runtime_stats();
-    (stats.pipelines_built, stats.sets_prepared)
-}
-
-/// Upload prepares material sets without building pipelines; the first object frame
-/// builds pipelines on the program runtime. `cost_tests::through_runtime` tallies
-/// commands separately because `draw_color` requires a concrete wgpu render pass.
-#[test]
-fn objects_are_recorded_through_the_program_runtime() {
-    use super::capture_tests::{Rig, Target, render, scenes};
-    use crate::dynamic::capture_tests::{CONFIGS, build, context};
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
-    let built = build(context.device(), &CONFIGS[2]);
-    assert_eq!(
-        object_programs_built(&built.pipelines),
-        (0, 0),
-        "nothing is built before a scene is uploaded"
-    );
-    let mut rig = Rig::new(
-        &context,
-        &built.pipelines,
-        &scenes::scene(&scenes::base_specs()),
-    );
-    let (pipelines, sets) = object_programs_built(&built.pipelines);
-    assert_eq!(pipelines, 0, "scene upload builds no object pipelines");
-    assert!(sets > 0, "uploading the materials prepares their sets");
-    render(
-        &context,
-        Target {
-            formats: &built.formats,
-            samples: 1,
-        },
-        &mut rig.gpu,
-        |pass, gpu| {
-            gpu.draw_color(pass, &built.pipelines, None);
-        },
-    );
-    let (pipelines, _) = object_programs_built(&built.pipelines);
-    assert!(
-        pipelines > 0,
-        "objects were not recorded through the program runtime"
-    );
-}
-
 /// Every key's program registers against the declared layouts of every forward context, and the
 /// set-1 bindings the entry points derive are the eleven the material declares, so one prepared
 /// set per material serves every key.

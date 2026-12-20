@@ -92,6 +92,28 @@ releases a slot. `stop` removes an active voice without producing an ending.
 Handles from another mixer cannot control this one. Output rate can only change
 when all voice/completion slots are empty.
 
+### Listener and positional gains
+
+`Listener::new(position, forward, up)` takes a pose in the engine scene frame
+(right-handed, Z-up, metres) and keeps the position and the unit right vector
+`forward x up`. It refuses (`InvalidListener`) non-finite components, a position
+component beyond `MAX_POSITION` (2^24 m), and forward and up that are zero or
+within about 0.06 degrees of parallel, so a pitched camera with a fixed world up
+is accepted. `Listener::distance` refuses a non-finite or out-of-bound source
+position (`InvalidPosition`). `Attenuation::inverse_distance(unit_gain,
+unit_size, max_distance, max_gain)` validates its parameters
+(`InvalidAttenuation`), and `Attenuation::FLAT` has no distance attenuation.
+`Attenuation::gain(distance)` takes a finite nonnegative distance and evaluates
+`min(unit_gain / (d / unit_size + 1e-5), max_gain) * max(1 - d / max_distance, 0)`
+in that order. `Listener::gains` returns the per-channel gains for a
+`Positional` source: the same gain on both channels for `Panning::Centre`, or
+constant-power panning by the cosine to the listener's right for
+`Panning::ConstantPower`, centred within 1 cm. All of it is explicit `f32`
+arithmetic in a fixed order, so the bits are the same on every platform. For a
+given distance the gain matches a game's evaluation of the same expression bit
+for bit; a game that computes distance in another frame or summation order can
+differ in the last bit, and should log these functions instead.
+
 ### Pause reasons and voice eligibility
 
 `pause_mask()` reads this mixer's independent `u32` reason set. New mixers start

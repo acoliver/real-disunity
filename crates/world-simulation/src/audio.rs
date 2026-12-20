@@ -2,12 +2,14 @@
 mod buses;
 mod envelope;
 mod mixer;
+mod positional;
 mod wav;
 pub use buses::{
     BusConfig, DuckingDetector, DuckingRule, EnvelopeMode, MAX_AUDIO_BUSES, MAX_BUS_NAME_BYTES,
     MAX_DUCKING_RULES, MAX_DUCKING_TIME,
 };
 pub use mixer::AudioMixer;
+pub use positional::{Attenuation, Listener, MAX_POSITION, Panning, Positional};
 use std::{num::NonZeroU32, sync::Arc};
 pub use wav::Clip;
 
@@ -176,6 +178,14 @@ pub enum AudioError {
     InvalidPitch,
     #[error("start frame must lie before the end of the clip")]
     StartBeyondEnd,
+    #[error("listener needs finite vectors within MAX_POSITION, with forward and up not parallel")]
+    InvalidListener,
+    #[error(
+        "attenuation needs finite gains in 0..=16 and finite positive unit size and max distance"
+    )]
+    InvalidAttenuation,
+    #[error("audio source position must be finite and within MAX_POSITION")]
+    InvalidPosition,
 }
 
 fn validate_gain(gain: f32) -> Result<(), AudioError> {

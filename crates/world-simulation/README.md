@@ -71,7 +71,10 @@ returns the nearest `SegmentHit { id, fraction }` in that group, refusing a
 group never set (`UnknownGroup`); on equal fractions the collider given earlier
 wins. Fractions lie in `[0, 1)` and are never `-0.0`: a start inside or on a
 box hits at `+0.0`, and a box touched only at the segment's end is not hit. The
-feature's dependency licences are listed in `THIRD-PARTY-LICENSES.md`.
+search reaches every box whose own ray test reports a hit, at any coordinate
+within the limit: each box enters the BVH widened by a fixed 2^-10 m margin,
+which covers every rounding difference between the BVH's test and the box's.
+The feature's dependency licences are listed in `THIRD-PARTY-LICENSES.md`.
 
 ## Short-clip audio
 

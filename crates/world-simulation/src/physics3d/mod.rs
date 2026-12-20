@@ -139,8 +139,9 @@ pub trait QueryService {
         colliders: Vec<ColliderDesc>,
     ) -> Result<(), Physics3dError>;
 
-    /// The nearest collider in `group` hit by `segment`. Equal fractions resolve to the
-    /// collider given earlier to `replace_group`. The only error is `UnknownGroup`.
+    /// The nearest collider in `group` hit by `segment`, considering every collider whose own
+    /// ray test reports a hit. Equal fractions resolve to the collider given earlier to
+    /// `replace_group`. The only error is `UnknownGroup`.
     fn cast_segment(
         &self,
         group: ColliderGroup,

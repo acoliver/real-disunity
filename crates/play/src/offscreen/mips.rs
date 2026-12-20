@@ -75,29 +75,48 @@ fn reads_of(record: &Record) -> Reads {
     }
 }
 
-/// The textures whose level 0 `record` writes.
-fn writes_of(record: &Record) -> Vec<TextureId> {
-    let base = |attachments: &Attachments| {
-        attachments
-            .colors
-            .iter()
-            .chain(&attachments.depth)
-            .filter(|attachment| attachment.mip == 0)
-            .map(|attachment| attachment.texture)
-            .collect()
+/// The maximum number of attachments of a record, plus one for the depth.
+const MAX_WRITES: usize = 9;
+
+/// The textures whose level 0 `record` writes, in a fixed buffer: colors then depth.
+fn writes_of(record: &Record, writes: &mut [Option<TextureId>; MAX_WRITES]) -> usize {
+    writes.fill(None);
+    let mut count = 0;
+    let mut push = |texture: TextureId| {
+        if count < MAX_WRITES {
+            writes[count] = Some(texture);
+            count += 1;
+        }
     };
     match record {
-        Record::CameraRender { target, .. } | Record::Blit { target, .. } => vec![*target],
+        Record::CameraRender { target, .. } | Record::Blit { target, .. } => push(*target),
         Record::CopyTexture {
             target, target_mip, ..
         }
         | Record::CopyTextureRegion {
             target, target_mip, ..
-        } => (*target_mip == 0).then_some(*target).into_iter().collect(),
-        Record::Clear { target, .. } => base(target),
-        Record::Draws(list) => base(&list.target),
-        Record::Procedural(draw) => base(&draw.target),
-        Record::GenerateMips { .. } | Record::Globals(_) => Vec::new(),
+        } => {
+            if *target_mip == 0 {
+                push(*target);
+            }
+        }
+        Record::Clear { target, .. } => collect_writes(target, &mut push),
+        Record::Draws(list) => collect_writes(&list.target, &mut push),
+        Record::Procedural(draw) => collect_writes(&draw.target, &mut push),
+        Record::GenerateMips { .. } | Record::Globals(_) => {}
+    }
+    count
+}
+
+/// Pushes the level-0 textures of `attachments`, colors then depth.
+fn collect_writes(attachments: &Attachments, push: &mut impl FnMut(TextureId)) {
+    for attachment in attachments
+        .colors
+        .iter()
+        .chain(&attachments.depth)
+        .filter(|attachment| attachment.mip == 0)
+    {
+        push(attachment.texture);
     }
 }
 
@@ -117,24 +136,28 @@ impl Mapper<'_> {
     pub(super) fn with_auto_mips(&mut self, records: Vec<Record>) -> Vec<Record> {
         if self.auto_mips.pending.is_empty() {
             for record in &records {
-                for texture in writes_of(record) {
+                let mut writes = [None; MAX_WRITES];
+                let count = writes_of(record, &mut writes);
+                for texture in writes[..count].iter().flatten().copied() {
                     self.note_written(texture);
                 }
             }
             return records;
         }
         let mut mapped = Vec::with_capacity(records.len());
+        let mut writes = [None; MAX_WRITES];
         for record in records {
-            let writes = writes_of(&record);
+            let count = writes_of(&record, &mut writes);
+            let written: Vec<TextureId> = writes[..count].iter().flatten().copied().collect();
             match reads_of(&record) {
                 Reads::Nothing => {}
                 Reads::Only(texture) => mapped.extend(self.take_pending(|held| held == texture)),
-                Reads::Anything => mapped.extend(self.take_pending(|held| !writes.contains(&held))),
+                Reads::Anything => mapped.extend(self.take_pending(|held| !written.contains(&held))),
             }
             if let Record::GenerateMips { texture } = record {
                 self.auto_mips.pending.retain(|held| *held != texture);
             }
-            for texture in writes {
+            for texture in written {
                 self.note_written(texture);
             }
             mapped.push(record);

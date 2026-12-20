@@ -302,6 +302,7 @@ impl Timeline<'_> {
         };
         Ok(ProgramEntry::new(
             device,
+            staging.census(),
             operation,
             accesses,
             staging.get(operation, index),
@@ -375,6 +376,11 @@ impl Frame<'_> {
     }
 }
 
+/// The census for schedules with no packet to stage against: staging built there has no
+/// authority, so it counts against a census that counts nothing, as before this sweep.
+static UNCENSORED: std::sync::LazyLock<worldrunner_render_gpu::census::MemoryCensus> =
+    std::sync::LazyLock::new(worldrunner_render_gpu::census::MemoryCensus::new);
+
 fn pass_error(pass: RasterId, source: ContractError) -> ContractError {
     ContractError::Pass {
         pass,
@@ -386,9 +392,9 @@ enum Staging<'a> {
     None,
     Packet {
         packet: &'a super::CompiledOperations,
-        slots: &'a [Option<wgpu::Buffer>],
+        slots: &'a [Option<super::operations::StagedUpload>],
     },
-    Mixed(PlanMap<*const TypedOperation, &'a wgpu::Buffer>),
+    Mixed(PlanMap<*const TypedOperation, &'a super::operations::StagedUpload>),
 }
 
 impl<'a> Staging<'a> {
@@ -416,11 +422,25 @@ impl<'a> Staging<'a> {
         }
     }
 
-    fn get(&self, operation: &TypedOperation, packet_position: usize) -> Option<&wgpu::Buffer> {
+    fn get(
+        &self,
+        operation: &TypedOperation,
+        packet_position: usize,
+    ) -> Option<&super::operations::StagedUpload> {
         match self {
             Self::None => None,
-            Self::Packet { slots, .. } => slots.get(packet_position).and_then(Option::as_ref),
+            Self::Packet { slots, .. } => slots
+                .get(packet_position)
+                .and_then(Option::as_ref),
             Self::Mixed(operations) => operations.get(&std::ptr::from_ref(operation)).copied(),
+        }
+    }
+
+    /// The census a fresh staging buffer for this schedule counts against.
+    fn census(&self) -> &worldrunner_render_gpu::census::MemoryCensus {
+        match self {
+            Self::Packet { packet, .. } => &packet.census,
+            Self::Mixed(_) | Self::None => &UNCENSORED,
         }
     }
 }

@@ -121,6 +121,7 @@ fn a_stale_version_read_in_a_packet_is_still_refused_when_the_stock_schedule_com
         accesses: std::sync::Arc::new(vec![Accesses::default()]),
         reads: Vec::new(),
         device: device.clone(),
+        census: worldrunner_render_gpu::census::MemoryCensus::new(),
         staging: std::sync::OnceLock::new(),
         run: std::sync::OnceLock::new(),
     };

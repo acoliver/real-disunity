@@ -210,7 +210,7 @@ fn authored_packet_upload_stages_once_for_both_recording_surfaces() {
     );
     assert_eq!(
         program.upload_staging().unwrap(),
-        packet.staged_uploads().next().unwrap().1,
+        &packet.staged_uploads().next().unwrap().1.buffer,
         "authored and standalone recording should share the packet upload buffer"
     );
 }

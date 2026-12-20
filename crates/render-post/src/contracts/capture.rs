@@ -46,6 +46,7 @@ impl ResourceRegistry {
             ),
             reads: Vec::new(),
             device: device.clone(),
+            census: compiled.census.clone(),
             staging: std::sync::OnceLock::new(),
             run: std::sync::OnceLock::new(),
         };

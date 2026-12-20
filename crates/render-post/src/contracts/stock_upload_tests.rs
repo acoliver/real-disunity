@@ -29,7 +29,11 @@ fn program_then_features_stages_128_uploads_by_packet_position() {
         ));
     }
     let packet = registry.compile_operations(&device, operations).unwrap();
-    let staging = packet.upload_buffers();
+    let staging: Vec<Option<wgpu::Buffer>> = packet
+        .upload_buffers()
+        .iter()
+        .map(|staged| staged.as_ref().map(|staged| staged.buffer.clone()))
+        .collect();
     assert_eq!(staging.len(), packet.operations().len());
     assert_eq!(staging.iter().flatten().count(), 128);
 
@@ -62,22 +66,11 @@ fn program_then_features_stages_128_uploads_by_packet_position() {
         &mut joined,
     )
     .unwrap();
-    assert_operation_staging(&raster, staging);
+    assert_operation_staging(&raster, &staging);
     let generated_pointer_entries =
         crate::contracts::CompiledOperations::take_staged_pointer_entries();
 
-    let count = packet.operations().len();
-    let mut explicit = Vec::with_capacity(count + 1);
-    for index in (0..count).rev() {
-        explicit.push(AuthoredEntry::Program {
-            entry: PassEntry::nth(
-                PassSlot::GameProgram,
-                u32::try_from(count - index - 1).expect("test entry count fits u32"),
-            ),
-            operation: &packet.operations()[index],
-        });
-    }
-    explicit.push(AuthoredEntry::Feature(&pass));
+    let explicit = mixed_entries(&packet, &pass);
     let mixed = FrameEntries::Mixed {
         entries: &explicit,
         imports: ProgramImports::from_packet(&registry, &packet),
@@ -121,6 +114,25 @@ fn assert_operation_staging(raster: &StockRaster, expected: &[Option<wgpu::Buffe
             _ => panic!("compiled operation staging did not match packet operation"),
         }
     }
+}
+
+fn mixed_entries<'a>(
+    packet: &'a crate::contracts::CompiledOperations,
+    pass: &'a PassDeclaration,
+) -> Vec<AuthoredEntry<'a>> {
+    let count = packet.operations().len();
+    let mut entries = Vec::with_capacity(count + 1);
+    for index in (0..count).rev() {
+        entries.push(AuthoredEntry::Program {
+            entry: PassEntry::nth(
+                PassSlot::GameProgram,
+                u32::try_from(count - index - 1).expect("test entry count fits u32"),
+            ),
+            operation: &packet.operations()[index],
+        });
+    }
+    entries.push(AuthoredEntry::Feature(pass));
+    entries
 }
 
 #[test]
@@ -302,4 +314,52 @@ fn sparse_staging_preserves_ordinals_and_trace_without_uploads() {
             );
         }
     }
+}
+
+#[test]
+fn ordered_upload_staging_counts_while_the_packet_lives() {
+    use worldrunner_render_gpu::census::ResourceClass;
+    let (device, queue) = crate::gpu_tests::gpu();
+    let authority = crate::test_authority(&queue);
+    let census = authority.census().clone();
+    assert_eq!(census.snapshot().get(ResourceClass::Staging), 0);
+    let mut registry = ResourceRegistry::default();
+    let destination = buffer(
+        &device,
+        4,
+        wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
+    );
+    let key = registry
+        .import_buffer(&destination, ResourceLifetime::FrameLocal, None)
+        .unwrap();
+    let operations = vec![crate::operations_tests::upload(
+        registry.buffer_view(key, 0..4, 1).unwrap(),
+        &[1, 2, 3, 4],
+    )];
+    let prepared = authority
+        .prepare(&device, |_, publications| {
+            let packet = registry
+                .compile_operations_with_census(&device, publications.authority().census(), operations)
+                .unwrap();
+            let staging = packet.upload_buffers();
+            assert_eq!(staging.len(), 1);
+            assert!(staging[0].is_some());
+            assert_eq!(
+                census.snapshot().get(ResourceClass::Staging),
+                4,
+                "staged upload bytes count while the packet holds them"
+            );
+            assert_eq!(
+                census.snapshot().owners(),
+                &[("ordered upload staging".to_owned(), 4)]
+            );
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+    prepared.cancel();
+    assert_eq!(
+        census.snapshot().get(ResourceClass::Staging),
+        0,
+        "dropping the packet releases the staging count"
+    );
 }

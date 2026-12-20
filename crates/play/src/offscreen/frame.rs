@@ -49,6 +49,8 @@ mod list_retention_tests;
 #[cfg(test)]
 mod material_tests;
 mod materials;
+#[cfg(test)]
+mod mesh_draw_retention_tests;
 mod reuse;
 #[cfg(test)]
 mod reuse_tests;

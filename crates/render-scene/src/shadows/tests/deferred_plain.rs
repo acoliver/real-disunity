@@ -40,7 +40,7 @@ fn lit_route() -> crate::draw::DeferredRoute {
 
 /// One plain (unshadowed) frame of the declared scene with `route`, as the offscreen capture
 /// draws it, and the G-buffer albedo when the route planned one.
-fn render_plain(
+pub(super) fn render_plain(
     context: &GpuContext,
     route: Option<crate::draw::DeferredRoute>,
 ) -> (Vec<[u8; 4]>, Option<Vec<[u8; 4]>>) {

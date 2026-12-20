@@ -221,6 +221,7 @@ fn skipped_frame(context: &GpuContext, resident: &mut ShadowedScene, frame: &mut
     let mut feature = crate::compositor::SceneFeature {
         contour: None,
         publications: crate::draw::DrawPublications::default(),
+        lighting_inputs: crate::draw::deferred::lighting_inputs::LightingInputs::default(),
         frame: FrameUniform::new(&view(), Some(&resident.effects)).unwrap(),
         gpu: &mut resident.gpu,
         pipelines: std::borrow::Cow::Borrowed(&pipelines),

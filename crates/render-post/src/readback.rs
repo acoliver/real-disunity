@@ -41,7 +41,7 @@ pub enum ReadbackError {
 /// A mutable read prevents overlapping maps. Hosts retain submission/window ownership.
 #[derive(Debug)]
 pub struct Readback {
-    buffer: wgpu::Buffer,
+    buffer: worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
     size: [u32; 2],
     format: wgpu::TextureFormat,
     pitch: u32,
@@ -84,7 +84,12 @@ impl Readback {
         let length = pitch
             .checked_mul(u64::from(config.size[1]))
             .ok_or(ReadbackError::Limit)?;
-        let buffer = staging_buffer(device, length, max_bytes)?;
+        let buffer = staging_buffer(
+            device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+            length,
+            max_bytes,
+        )?;
         Ok(Self {
             buffer,
             size: config.size,
@@ -390,13 +395,28 @@ impl Readback {
 /// Opaque byte readback for caller-authored diagnostic buffers; no inferred ABI.
 #[derive(Debug)]
 pub struct BufferReadback {
-    buffer: wgpu::Buffer,
+    buffer: worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
 }
 
 impl BufferReadback {
     pub fn new(device: &wgpu::Device, size: u64, max_bytes: u64) -> Result<Self, ReadbackError> {
+        Self::with_census(
+            device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+            size,
+            max_bytes,
+        )
+    }
+
+    /// Builds a readback whose staging counts under `census`.
+    pub fn with_census(
+        device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
+        size: u64,
+        max_bytes: u64,
+    ) -> Result<Self, ReadbackError> {
         Ok(Self {
-            buffer: staging_buffer(device, size, max_bytes)?,
+            buffer: staging_buffer(device, census, size, max_bytes)?,
         })
     }
 
@@ -426,21 +446,30 @@ impl BufferReadback {
 
 fn staging_buffer(
     device: &wgpu::Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
     size: u64,
     max_bytes: u64,
-) -> Result<wgpu::Buffer, ReadbackError> {
+) -> Result<worldrunner_render_gpu::census::Tracked<wgpu::Buffer>, ReadbackError> {
     if size == 0
         || !size.is_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT)
         || size > max_bytes.min(device.limits().max_buffer_size)
     {
         return Err(ReadbackError::Limit);
     }
-    Ok(device.create_buffer(&wgpu::BufferDescriptor {
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("post diagnostic readback"),
         size,
         usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
-    }))
+    });
+    Ok(worldrunner_render_gpu::census::Tracked::new(
+        buffer,
+        census.track_owned(
+            worldrunner_render_gpu::census::ResourceClass::Staging,
+            "post diagnostic readback",
+            size,
+        ),
+    ))
 }
 
 fn read_buffer(

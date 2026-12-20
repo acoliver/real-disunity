@@ -290,3 +290,34 @@ fn assert_padded(
         bytes
     );
 }
+
+#[test]
+fn diagnostic_readback_staging_counts_while_the_readback_lives() {
+    use worldrunner_render_gpu::census::ResourceClass;
+    let (device, queue) = crate::gpu_tests::gpu();
+    let authority = crate::test_authority(&queue);
+    let census = authority.census().clone();
+    assert_eq!(census.snapshot().get(ResourceClass::Staging), 0);
+    let mut readback = None;
+    let prepared = authority
+        .prepare(&device, |_, publications| {
+            readback = Some(BufferReadback::with_census(
+                &device,
+                publications.authority().census(),
+                4,
+                4,
+            )
+            .unwrap());
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+    let readback = readback.unwrap();
+    assert_eq!(census.snapshot().get(ResourceClass::Staging), 4);
+    assert_eq!(
+        census.snapshot().owners(),
+        &[("post diagnostic readback".to_owned(), 4)]
+    );
+    drop(readback);
+    prepared.cancel();
+    assert_eq!(census.snapshot().get(ResourceClass::Staging), 0);
+}

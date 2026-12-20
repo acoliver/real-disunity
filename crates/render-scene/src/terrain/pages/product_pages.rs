@@ -1,5 +1,5 @@
 use super::selection::PageKey;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use thiserror::Error;
 use worldrunner_render_gpu::{census::Tracked, submission::SubmissionAuthority};
 
@@ -47,6 +47,14 @@ pub enum ProductPagesError {
     TooManySlots { requested: u32, available: u32 },
     #[error("BC-compressed products require TEXTURE_COMPRESSION_BC")]
     MissingBcCompression,
+    #[error("a page-selection stage is already open")]
+    StageAlreadyOpen,
+    #[error("free product slots cannot hold the staged page selection")]
+    InsufficientSlots,
+    #[error("every newly selected page must be produced before commit")]
+    UnproducedPages,
+    #[error("the page is not part of this stage's production set")]
+    UnknownStagedPage,
 }
 
 pub struct ProductPages {
@@ -55,6 +63,29 @@ pub struct ProductPages {
     textures: Vec<Tracked<wgpu::Texture>>,
     slots: Vec<Option<PageKey>>,
     resident: HashMap<PageKey, u32>,
+    published: Vec<(PageKey, u32)>,
+    stage_open: bool,
+}
+
+pub struct Stage {
+    selection: Vec<(PageKey, u32)>,
+    production: Vec<(PageKey, u32)>,
+    allocated: Vec<PageKey>,
+    produced: HashSet<PageKey>,
+}
+
+impl Stage {
+    pub fn production(&self) -> &[(PageKey, u32)] {
+        &self.production
+    }
+
+    pub fn mark_produced(&mut self, key: PageKey) -> Result<(), ProductPagesError> {
+        if !self.production.iter().any(|(staged, _)| *staged == key) {
+            return Err(ProductPagesError::UnknownStagedPage);
+        }
+        self.produced.insert(key);
+        Ok(())
+    }
 }
 
 impl ProductPages {
@@ -95,6 +126,8 @@ impl ProductPages {
             textures,
             slots: vec![None; usize::try_from(slots).expect("u32 fits usize")],
             resident: HashMap::new(),
+            published: Vec::new(),
+            stage_open: false,
         })
     }
 
@@ -131,6 +164,95 @@ impl ProductPages {
             }
         }
         Ok(())
+    }
+
+    pub fn begin_stage(&mut self, keys: &[PageKey]) -> Result<Stage, ProductPagesError> {
+        if self.stage_open {
+            return Err(ProductPagesError::StageAlreadyOpen);
+        }
+        let mut unique = Vec::new();
+        let mut seen = HashSet::with_capacity(keys.len());
+        for &key in keys {
+            if seen.insert(key) {
+                unique.push(key);
+            }
+        }
+        let published = self.published.iter().copied().collect::<HashMap<_, _>>();
+        let missing = unique
+            .iter()
+            .filter(|key| !published.contains_key(key) && !self.resident.contains_key(key))
+            .count();
+        if missing > self.slots.iter().filter(|slot| slot.is_none()).count() {
+            return Err(ProductPagesError::InsufficientSlots);
+        }
+        let mut selection = Vec::with_capacity(unique.len());
+        let mut production = Vec::new();
+        let mut allocated = Vec::new();
+        for key in unique {
+            if let Some(&slot) = published.get(&key) {
+                selection.push((key, slot));
+            } else {
+                let existed = self.resident.contains_key(&key);
+                let slot = self
+                    .reserve(key)
+                    .expect("capacity checked before reservation");
+                if !existed {
+                    allocated.push(key);
+                }
+                selection.push((key, slot));
+                production.push((key, slot));
+            }
+        }
+        self.stage_open = true;
+        Ok(Stage {
+            selection,
+            production,
+            allocated,
+            produced: HashSet::new(),
+        })
+    }
+
+    pub fn commit_stage(&mut self, stage: Stage) -> Result<(), ProductPagesError> {
+        if stage.produced.len() != stage.production.len() {
+            self.release_allocated(&stage.allocated);
+            self.stage_open = false;
+            return Err(ProductPagesError::UnproducedPages);
+        }
+        let selected = stage
+            .selection
+            .iter()
+            .map(|(key, _)| *key)
+            .collect::<HashSet<_>>();
+        let retired = self
+            .published
+            .iter()
+            .map(|(key, _)| *key)
+            .filter(|key| !selected.contains(key))
+            .collect::<Vec<_>>();
+        for key in retired {
+            self.release(key);
+        }
+        self.published = stage.selection;
+        self.stage_open = false;
+        Ok(())
+    }
+
+    pub fn abandon_stage(&mut self, stage: Stage) -> Result<(), ProductPagesError> {
+        for key in stage.allocated {
+            self.release(key);
+        }
+        self.stage_open = false;
+        Ok(())
+    }
+
+    fn release_allocated(&mut self, allocated: &[PageKey]) {
+        for &key in allocated {
+            self.release(key);
+        }
+    }
+
+    pub fn published(&self) -> &[(PageKey, u32)] {
+        &self.published
     }
 
     pub fn product_descriptors(&self) -> &[PageProductDescriptor] {

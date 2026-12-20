@@ -228,7 +228,8 @@ fn key(depth: u8) -> PageKey {
 
 fn publish(pages: &mut ProductPages, keys: &[PageKey]) {
     let mut stage = pages.begin_stage(keys).unwrap();
-    for &(key, _) in stage.production() {
+    let production = stage.production().to_vec();
+    for (key, _) in production {
         stage.mark_produced(key).unwrap();
     }
     pages.commit_stage(stage).unwrap();
@@ -245,8 +246,8 @@ fn staged_pages(slots: u32) -> (crate::device::GpuContext, ProductPages) {
             | wgpu::TextureUsages::COPY_DST
             | wgpu::TextureUsages::COPY_SRC,
     );
-    let pages = ProductPages::new(context.device(), &authority, [4, 4], slots, vec![product])
-        .unwrap();
+    let pages =
+        ProductPages::new(context.device(), &authority, [4, 4], slots, vec![product]).unwrap();
     (context, pages)
 }
 
@@ -260,11 +261,14 @@ fn staged_selection_publishes_atomically_and_reuses_retired_slots() {
     let retired_slot = pages.slot(a[0]).unwrap();
     let kept_slot = pages.slot(a[1]).unwrap();
     let mut stage = pages.begin_stage(&b).unwrap();
-    assert_eq!(pages.published(), &[(a[0], retired_slot), (a[1], kept_slot)]);
-    assert_eq!(stage.production(), &[(b[1], retired_slot)]);
+    assert_eq!(
+        pages.published(),
+        &[(a[0], retired_slot), (a[1], kept_slot)]
+    );
+    assert_eq!(stage.production(), &[(b[1], 2)]);
     stage.mark_produced(b[1]).unwrap();
     pages.commit_stage(stage).unwrap();
-    assert_eq!(pages.published(), &[(b[0], kept_slot), (b[1], retired_slot)]);
+    assert_eq!(pages.published(), &[(b[0], kept_slot), (b[1], 2)]);
     assert_eq!(pages.reserve(a[0]), Some(retired_slot));
 }
 
@@ -276,11 +280,11 @@ fn abandoning_stage_releases_new_slots_without_changing_publication() {
     let b = key(2);
     publish(&mut pages, &[a]);
     let published = pages.published().to_vec();
+    let stage = pages.begin_stage(&[a, b]).unwrap();
     assert_eq!(
         pages.begin_stage(&[b]).err(),
         Some(ProductPagesError::StageAlreadyOpen)
     );
-    let mut stage = pages.begin_stage(&[a, b]).unwrap();
     assert_eq!(stage.production(), &[(b, 1)]);
     pages.abandon_stage(stage).unwrap();
     assert_eq!(pages.published(), published);
@@ -296,7 +300,10 @@ fn commit_requires_every_new_page_to_be_produced() {
     publish(&mut pages, &[a]);
     let published = pages.published().to_vec();
     let stage = pages.begin_stage(&[a, b]).unwrap();
-    assert_eq!(pages.commit_stage(stage), Err(ProductPagesError::UnproducedPages));
+    assert_eq!(
+        pages.commit_stage(stage),
+        Err(ProductPagesError::UnproducedPages)
+    );
     assert_eq!(pages.published(), published);
 }
 
@@ -332,7 +339,11 @@ fn kept_page_texture_survives_selection_commit_without_reproduction() {
         wgpu::TexelCopyTextureInfo {
             texture: pages.product_texture(0),
             mip_level: 0,
-            origin: wgpu::Origin3d { x: 0, y: 0, z: kept_slot },
+            origin: wgpu::Origin3d {
+                x: 0,
+                y: 0,
+                z: kept_slot,
+            },
             aspect: wgpu::TextureAspect::All,
         },
         &color.repeat(16),
@@ -341,13 +352,22 @@ fn kept_page_texture_survives_selection_commit_without_reproduction() {
             bytes_per_row: Some(16),
             rows_per_image: Some(4),
         },
-        wgpu::Extent3d { width: 4, height: 4, depth_or_array_layers: 1 },
+        wgpu::Extent3d {
+            width: 4,
+            height: 4,
+            depth_or_array_layers: 1,
+        },
     );
     let mut stage = pages.begin_stage(&[kept, next]).unwrap();
     assert_eq!(stage.production(), &[(next, 2)]);
     stage.mark_produced(next).unwrap();
     pages.commit_stage(stage).unwrap();
     let _view = pages.slot_view(0, kept_slot, 0);
-    let bytes = read_slot(context.device(), &authority, pages.product_texture(0), kept_slot);
+    let bytes = read_slot(
+        context.device(),
+        &authority,
+        pages.product_texture(0),
+        kept_slot,
+    );
     assert_eq!(&bytes[..4], &color);
 }

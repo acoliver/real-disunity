@@ -134,7 +134,10 @@ fn render_texture_regeneration_under_an_unchanged_view_revises_the_renderer() {
         "debug snapshot renderers"
     );
     assert_eq!(
-        first_snapshot.renderers[0].local_to_world, second_snapshot.renderers[0].local_to_world,
+        first_snapshot.renderers[0].local_to_world.map(f32::to_bits),
+        second_snapshot.renderers[0]
+            .local_to_world
+            .map(f32::to_bits),
         "the view itself did not move"
     );
     assert_eq!(
@@ -210,18 +213,13 @@ fn revisions_are_unique_within_a_storage() {
     let shader = shader(&mut world, "Unique");
     let first_mat = material(&mut world, shader);
     let second_mat = material(&mut world, shader);
-    for (index, mat) in [first_mat, second_mat].into_iter().enumerate() {
+    for (x, mat) in [(0.0_f32, first_mat), (1.0, second_mat)] {
         let renderer = MeshRenderer {
             material_count: 1,
             slot_materials: vec![Some(mat)],
             ..MeshRenderer::default()
         };
-        let object = object(
-            &mut world,
-            0,
-            Vec3::new(index as f32, 0.0, 0.0),
-            Quat::IDENTITY,
-        );
+        let object = object(&mut world, 0, Vec3::new(x, 0.0, 0.0), Quat::IDENTITY);
         world
             .add_component(
                 object,

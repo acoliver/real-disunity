@@ -51,20 +51,8 @@ pub(super) fn extract_world_in(
     let selected = screen.selected()?;
     let mask = selected.map_or(u32::MAX, |selected| selected.camera.culling_mask);
     result.quads = extract_sprite_quads(world, mask, &lighting)?;
-    if let Some(selected) = selected
-        && world.active_in_hierarchy(selected.component.object)?
-    {
-        let basis = view_basis();
-        let matrix = basis * world.presented_matrix(selected.component.object)?;
+    if let Some((selected, state)) = presented_camera(world, viewport)? {
         result.clear = selected.camera.clear_color()?;
-        let state = camera_state(
-            world,
-            selected.component.object,
-            *selected.camera,
-            matrix,
-            basis,
-            viewport,
-        )?;
         result.camera = Some(resolve(&state).map_err(|_| {
             WorldError::InvalidComponent(crate::ComponentError::InvalidPresentation)
         })?);
@@ -76,7 +64,7 @@ pub(super) fn extract_world_in(
     Ok(result)
 }
 /// The basis change from the native world's axes to the view's.
-pub(crate) fn view_basis() -> Mat4 {
+pub fn view_basis() -> Mat4 {
     Mat4::from_cols_array(&[
         1., 0., 0., 0., 0., 0., 1., 0., 0., -1., 0., 0., 0., 0., 0., 1.,
     ])
@@ -87,27 +75,27 @@ std::thread_local! {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct SelectedCamera<'a> {
-    pub(crate) component: &'a ComponentSnapshot,
-    pub(crate) camera: &'a Camera,
+pub struct SelectedCamera<'a> {
+    pub component: &'a ComponentSnapshot,
+    pub camera: &'a Camera,
 }
 
 /// Camera selection shared by the consumers of one immutable world extraction. Resolve at the
 /// first use so extraction still reports earlier validation errors before camera errors.
-pub(crate) struct ScreenCamera<'a> {
+pub struct ScreenCamera<'a> {
     pub(crate) world: &'a World,
     selected: OnceCell<Result<Option<SelectedCamera<'a>>, WorldError>>,
 }
 
 impl<'a> ScreenCamera<'a> {
-    pub(crate) fn new(world: &'a World) -> Self {
+    pub fn new(world: &'a World) -> Self {
         Self {
             world,
             selected: OnceCell::new(),
         }
     }
 
-    pub(crate) fn selected(&self) -> Result<Option<SelectedCamera<'a>>, WorldError> {
+    pub fn selected(&self) -> Result<Option<SelectedCamera<'a>>, WorldError> {
         self.selected
             .get_or_init(|| selected_camera(self.world))
             .as_ref()
@@ -191,6 +179,34 @@ pub(crate) fn camera_admits(
         None => Ok(true),
     }
 }
+/// The camera the presentation presents for `viewport`, with its state: the
+/// selected camera on an active object, in the view basis. One selection for
+/// the export header and for the camera-only read, so the two cannot pick
+/// different cameras. `None` when no camera draws to the screen or the
+/// selected camera is inactive.
+pub fn presented_camera(
+    world: &World,
+    viewport: [u32; 2],
+) -> Result<Option<(SelectedCamera<'_>, CameraState)>, WorldError> {
+    let Some(selected) = ScreenCamera::new(world).selected()? else {
+        return Ok(None);
+    };
+    if !world.active_in_hierarchy(selected.component.object)? {
+        return Ok(None);
+    }
+    let basis = view_basis();
+    let matrix = basis * world.presented_matrix(selected.component.object)?;
+    let state = camera_state(
+        world,
+        selected.component.object,
+        *selected.camera,
+        matrix,
+        basis,
+        viewport,
+    )?;
+    Ok(Some((selected, state)))
+}
+
 fn camera_state(
     world: &World,
     object: crate::ObjectHandle,

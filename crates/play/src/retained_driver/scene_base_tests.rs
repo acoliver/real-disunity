@@ -183,3 +183,172 @@ fn changed_rows_track_slot_edits_and_shared_rows_still_refresh_assets() {
     assert!(Arc::ptr_eq(&rows, &asset_rows));
     driver.host.unload_slice().unwrap();
 }
+
+fn screen_offer_driver() -> (super::RetainedHost, PlayerRetainedDriver) {
+    let mut host = booted_fixture_host();
+    let request = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../csharp/PortableFixture/screen-mesh.fixture");
+    host.run_slice(&request).unwrap();
+    let mut window = retained_screen_tests::window(&[]);
+    window.max_frames = Some(12);
+    let options = viewer_options(&window);
+    let (lighting, _) = SceneLighting::start(&[], options.camera).unwrap();
+    let viewer = super::RetainedHost::new(
+        crate::scene_tables::SceneTables::initial_scene(None).unwrap(),
+        options,
+    )
+    .unwrap();
+    let driver = PlayerRetainedDriver::new(
+        host,
+        &window,
+        lighting,
+        noop_player(),
+        &crate::GpuLaunch::default(),
+    )
+    .unwrap();
+    (viewer, driver)
+}
+
+fn advance(driver: &mut PlayerRetainedDriver, viewer: &mut super::RetainedHost, frame: u64) {
+    driver
+        .step(
+            viewer,
+            &worldrunner_scene_viewer::RetainedTick {
+                frame,
+                elapsed: std::time::Duration::ZERO,
+                dt: std::time::Duration::from_millis(16),
+            },
+        )
+        .unwrap();
+}
+
+fn advance_until_offered(driver: &mut PlayerRetainedDriver, viewer: &mut super::RetainedHost) {
+    let mut frame = 0;
+    while driver.gpu.game_screen().is_none() {
+        assert!(frame < 8, "the screen was never offered");
+        advance(driver, viewer, frame);
+        frame += 1;
+    }
+    advance(driver, viewer, frame);
+    assert!(driver.screen_offered, "the viewer shows the game screen");
+}
+
+fn counter_detail(rows: &[worldrunner_scene_viewer::cpu_profile::CpuSpan]) -> String {
+    rows.iter()
+        .find(|row| row.stage == "work_counters")
+        .and_then(|row| row.detail.clone())
+        .unwrap_or_default()
+}
+struct OfferCheck {
+    name: &'static str,
+    resize: [u32; 2],
+    withdrawn: bool,
+}
+
+fn check_offer(
+    case: &OfferCheck,
+    driver: &mut PlayerRetainedDriver,
+    viewer: &mut super::RetainedHost,
+    rows: &[worldrunner_scene_viewer::cpu_profile::CpuSpan],
+    view: &worldrunner_render_scene::SceneView,
+) {
+    let name = case.name;
+    let stages: Vec<_> = rows.iter().map(|row| row.stage).collect();
+    let counters = counter_detail(rows);
+    if case.withdrawn && !driver.screen_offered {
+        assert!(
+            stages.contains(&"presentation_export"),
+            "{name}: withdrawal must export: {stages:?}"
+        );
+        assert!(
+            stages.contains(&"scene_fetch"),
+            "{name}: withdrawal must fetch"
+        );
+        assert!(
+            counters.contains("presentation=full"),
+            "{name}: full export: {counters}"
+        );
+        let base = driver.accepted_base.as_ref().expect("frame accepted");
+        assert_eq!(
+            base.objects_for_test().len(),
+            1,
+            "{name}: objects on the withdrawal update"
+        );
+        assert_eq!(
+            viewer.objects().count(),
+            1,
+            "{name}: stock scene draws again"
+        );
+        return;
+    }
+    for stage in ["presentation_export", "presentation_prepare", "scene_fetch"] {
+        assert!(
+            !stages.contains(&stage),
+            "{name}: {stage} ran on a screen frame: {stages:?}"
+        );
+    }
+    assert!(
+        counters.contains("presentation=screen"),
+        "{name}: counters: {counters}"
+    );
+    assert!(
+        driver.gpu.game_screen().is_some(),
+        "{name}: screen still offered"
+    );
+    assert!(
+        driver.start.following(),
+        "{name}: window follows the game camera"
+    );
+    assert_eq!(
+        viewer.view().unwrap().unwrap().eye_millimeters(),
+        view.eye_millimeters(),
+        "{name}: published eye"
+    );
+}
+
+/// While the game screen is offered an update skips the export and fetch,
+/// withdrawing it re-exports in full on that same update, and the window
+/// keeps following the game camera.
+#[test]
+fn the_offered_screen_skips_export_until_withdrawal() {
+    for case in [
+        OfferCheck {
+            name: "offered",
+            resize: [64, 64],
+            withdrawn: false,
+        },
+        OfferCheck {
+            name: "withdrawn",
+            resize: [128, 64],
+            withdrawn: true,
+        },
+        OfferCheck {
+            name: "camera",
+            resize: [64, 64],
+            withdrawn: false,
+        },
+    ] {
+        let _turn = fixture_turn();
+        let (mut viewer, mut driver) = screen_offer_driver();
+        advance_until_offered(&mut driver, &mut viewer);
+        assert_eq!(viewer.objects().count(), 0, "stock scene released");
+        let view = viewer.view().unwrap().unwrap();
+        assert!(
+            driver.gpu.game_screen().is_some(),
+            "screen offered before the resize"
+        );
+        viewer.input(worldrunner_scene_viewer::RetainedInput::Resized(
+            case.resize,
+        ));
+        assert_eq!(viewer.size(), case.resize, "resize applies at once");
+        let profile = crate::update_timing::Profile::frame_profile(6).unwrap();
+        advance(&mut driver, &mut viewer, 6);
+        let (rows, _) = profile.finish();
+        assert_eq!(driver.size, case.resize, "the update took the resize");
+        check_offer(&case, &mut driver, &mut viewer, &rows, &view);
+        if case.withdrawn {
+            viewer.input(worldrunner_scene_viewer::RetainedInput::Resized([64, 64]));
+            advance(&mut driver, &mut viewer, 7);
+        }
+    }
+}

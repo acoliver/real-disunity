@@ -16,6 +16,7 @@ use super::census_text;
 use super::frame::{Mapper, Placed, ProducerSelection, Skip, is_scratch_render};
 use super::ids;
 use super::pixels::{self, Wanted};
+use super::record_set::RecordSet;
 use super::script::kind;
 use super::ui_authoring::{UiBatch, UiSchedule};
 use super::ui_frame::MAIN_TEXTURE;
@@ -45,7 +46,7 @@ fn pin_color(
     Ok((ordinal, output))
 }
 
-fn select_authored_output(
+pub(super) fn select_authored_output(
     work_ordinal: usize,
     output: ColorOutput,
     record_index: usize,
@@ -140,11 +141,11 @@ impl Mapper<'_> {
                 canvas_layer: owner.layer,
                 image,
             };
-            for record in &mut records {
+            records.each_mut(|record| {
                 if let Record::Draws(list) = record {
                     Arc::make_mut(list).camera_ui = Some(ui);
                 }
-            }
+            });
         }
         self.append_records(records, selected);
     }
@@ -158,30 +159,17 @@ impl Mapper<'_> {
         );
     }
 
-    fn append_records(&mut self, records: Vec<Record>, selected: Option<(usize, ColorOutput)>) {
+    fn append_records(&mut self, records: RecordSet, selected: Option<(usize, ColorOutput)>) {
         if !records.is_empty()
             && let Some(pending) = self.pending_globals()
         {
             self.frame.records.push(pending);
         }
         let single_record = records.len() == 1;
-        let records = self.with_auto_mips(records);
-        // Generated mips precede the selected draw; they do not inherit its origin.
-        if let Some((ordinal, output)) = selected
-            && single_record
-            && let Some((record, prefix)) = records.split_last()
-        {
-            self.authored_producer = Some(select_authored_output(
-                ordinal,
-                output,
-                self.frame.records.len() + prefix.len(),
-                record,
-            ));
-        }
-        self.finish_records(records);
+        self.with_auto_mips(records, selected, single_record);
     }
 
-    fn finish_records(&mut self, records: Vec<Record>) {
+    pub(super) fn finish_records(&mut self, records: Vec<Record>) {
         self.report.built += records
             .iter()
             .filter(|record| !is_scratch_render(record))

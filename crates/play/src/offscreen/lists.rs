@@ -61,6 +61,7 @@ use super::light_data::MainLight;
 use super::light_data::has_layer;
 use super::light_data::item_layer;
 use super::light_data::item_lit;
+use super::record_set::RecordSet;
 use super::script::Culled;
 
 mod retained;
@@ -282,7 +283,7 @@ impl<'a> Mapper<'a> {
     }
 
     /// Resolves list `id` at this place in the frame into a draw record.
-    pub(super) fn draw_list(&mut self, id: u64) -> Result<Vec<Record>, Skip> {
+    pub(super) fn draw_list(&mut self, id: u64) -> Result<RecordSet, Skip> {
         let started = crate::update_timing::Profile::enabled().then(Instant::now);
         let result = self.draw_list_inner(id);
         if let Some(started) = started {
@@ -292,7 +293,7 @@ impl<'a> Mapper<'a> {
         result
     }
 
-    fn draw_list_inner(&mut self, id: u64) -> Result<Vec<Record>, Skip> {
+    fn draw_list_inner(&mut self, id: u64) -> Result<RecordSet, Skip> {
         let desc = self
             .script
             .lists
@@ -344,9 +345,9 @@ impl<'a> Mapper<'a> {
         }
         let list = self.retain_list(&inputs, counts, draws);
         if list.draws.is_empty() {
-            Ok(Vec::new())
+            Ok(RecordSet::None)
         } else {
-            Ok(vec![Record::Draws(list)])
+            Ok(RecordSet::One(Record::Draws(list)))
         }
     }
 

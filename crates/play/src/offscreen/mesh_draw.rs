@@ -28,6 +28,7 @@ use super::frame::{Mapper, Skip};
 use super::ids;
 use super::lists::{IMAGE_FRONT_FACE, list_pass_selector};
 use super::mesh_draw_memory::Passes;
+use super::record_set::RecordSet;
 
 /// What a mesh draw makes instances of.
 enum Instanced<'a> {
@@ -219,7 +220,7 @@ impl Mapper<'_> {
         matrix: &[f32; 16],
         block: Option<&ShaderProperties>,
         instances: u32,
-    ) -> Result<Vec<Record>, Skip> {
+    ) -> Result<RecordSet, Skip> {
         let counted = Instanced::Count {
             matrix,
             block,
@@ -232,7 +233,7 @@ impl Mapper<'_> {
     pub(super) fn draw_mesh_indirect_work(
         &mut self,
         work: &OffscreenWork,
-    ) -> Result<Vec<Record>, Skip> {
+    ) -> Result<RecordSet, Skip> {
         let OffscreenWork::DrawMeshIndirect {
             mesh,
             matrix,
@@ -244,7 +245,7 @@ impl Mapper<'_> {
             offset,
         } = work
         else {
-            return Ok(Vec::new());
+            return Ok(RecordSet::None);
         };
         self.draw_mesh_indirect(
             MeshDraw {
@@ -270,7 +271,7 @@ impl Mapper<'_> {
         matrix: &[f32; 16],
         block: Option<&ShaderProperties>,
         args: (ComputeBufferId, u64),
-    ) -> Result<Vec<Record>, Skip> {
+    ) -> Result<RecordSet, Skip> {
         let indirect = Instanced::Indirect {
             matrix,
             block,
@@ -291,7 +292,7 @@ impl Mapper<'_> {
         material: WorldMaterialId,
         pass: i32,
         batch: &DrawBatch,
-    ) -> Result<Vec<Record>, Skip> {
+    ) -> Result<RecordSet, Skip> {
         let draw = MeshDraw {
             mesh,
             submesh,
@@ -332,7 +333,7 @@ impl Mapper<'_> {
         &mut self,
         draw: MeshDraw,
         instanced: &Instanced<'_>,
-    ) -> Result<Vec<Record>, Skip> {
+    ) -> Result<RecordSet, Skip> {
         let started = crate::update_timing::Profile::enabled().then(Instant::now);
         let result = self.mesh_draw_inner(draw, instanced);
         if let Some(started) = started {
@@ -346,12 +347,12 @@ impl Mapper<'_> {
         &mut self,
         draw: MeshDraw,
         instanced: &Instanced<'_>,
-    ) -> Result<Vec<Record>, Skip> {
+    ) -> Result<RecordSet, Skip> {
         if let Instanced::Batch(batch) = instanced
             && batch.list != 0
             && !self.batch_layer_allowed(batch.list, batch.layer)?
         {
-            return Ok(Vec::new());
+            return Ok(RecordSet::None);
         }
         let raster = self.draw_target()?;
         let tags = match instanced {
@@ -362,7 +363,7 @@ impl Mapper<'_> {
         let (values, _) = self.current_view()?;
         let number = self.script.mesh_draws;
         let Some(prepared) = self.prepare(number, instanced)? else {
-            return Ok(Vec::new());
+            return Ok(RecordSet::None);
         };
         let renderer = ids::mesh_draw_renderer(number);
         self.script.mesh_draws += 1;
@@ -395,7 +396,7 @@ impl Mapper<'_> {
                 (prepared.block, prepared.per_draw),
                 revision,
             );
-            return Ok(vec![Record::Draws(list)]);
+            return Ok(RecordSet::One(Record::Draws(list)));
         }
         let target = target.clone();
         let inputs = input_ref.to_owned(
@@ -440,7 +441,7 @@ impl Mapper<'_> {
             list: Arc::clone(&list),
             revision,
         });
-        Ok(vec![Record::Draws(list)])
+        Ok(RecordSet::One(Record::Draws(list)))
     }
 
     fn mesh_plan(&mut self, draw: MeshDraw, tags: &[String]) -> Result<MeshPlan, Skip> {

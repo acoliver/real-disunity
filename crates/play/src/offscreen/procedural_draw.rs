@@ -15,6 +15,7 @@ use worldrunner_world_simulation::graphics::{DrawTopology, MaterialId as WorldMa
 
 use super::frame::{Mapper, Skip};
 use super::lists::IMAGE_FRONT_FACE;
+use super::record_set::RecordSet;
 
 impl Mapper<'_> {
     /// The record of a procedural draw with `matrix`, `material` and `pass` (-1 for every pass in
@@ -25,7 +26,7 @@ impl Mapper<'_> {
         (material, pass): (WorldMaterialId, i32),
         topology: DrawTopology,
         (vertices, instances): (u32, u32),
-    ) -> Result<Vec<Record>, Skip> {
+    ) -> Result<RecordSet, Skip> {
         let raster = self.draw_target()?;
         let (named, passes) = self.material_and_passes(material)?;
         let passes = match usize::try_from(pass) {
@@ -35,10 +36,10 @@ impl Mapper<'_> {
         };
         let (values, _) = self.current_view()?;
         if vertices == 0 || instances == 0 {
-            return Ok(Vec::new());
+            return Ok(RecordSet::None);
         }
         let target = self.script.target.clone().ok_or(Skip::UnboundTarget)?;
-        Ok(vec![Record::Procedural(Arc::new(ProceduralDraw {
+        Ok(RecordSet::One(Record::Procedural(Arc::new(ProceduralDraw {
             raster,
             target,
             values,
@@ -52,6 +53,6 @@ impl Mapper<'_> {
             },
             vertices,
             instances,
-        }))])
+        }))))
     }
 }

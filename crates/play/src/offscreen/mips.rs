@@ -23,7 +23,11 @@ use worldrunner_render_program::unity::offscreen::RENDER_FORMATS;
 use worldrunner_render_program::unity::offscreen::frame::{Attachments, Record, RenderDimension};
 use worldrunner_world_simulation::graphics::{RenderTextureId, WorldRenderTexture};
 
-use super::frame::{Mapper, Skip, render_dimension};
+use worldrunner_render_program::unity::offscreen::producer::ColorOutput;
+
+use super::frame::{Mapper, Skip, is_scratch_render, render_dimension};
+use super::record_set::RecordSet;
+use super::records::select_authored_output;
 use super::ids;
 
 /// The name a texture the device cannot generate mips for is counted under.
@@ -122,47 +126,100 @@ fn collect_writes(attachments: &Attachments, push: &mut impl FnMut(TextureId)) {
 
 impl Mapper<'_> {
     /// The record of the script's own `GenerateMips` command.
-    pub(super) fn generate_mips(&self, texture: RenderTextureId) -> Result<Vec<Record>, Skip> {
+    pub(super) fn generate_mips(&self, texture: RenderTextureId) -> Result<RecordSet, Skip> {
         if self.textures.render.get(texture).is_none() {
             return Err(Skip::StaleTarget);
         }
-        Ok(vec![Record::GenerateMips {
+        Ok(RecordSet::One(Record::GenerateMips {
             texture: ids::render_texture(texture),
-        }])
+        }))
     }
 
-    /// `records` with, in front of each, the generation of the flagged textures it must find
-    /// whole, and the writes of each noted as waiting for theirs.
-    pub(super) fn with_auto_mips(&mut self, records: Vec<Record>) -> Vec<Record> {
+    /// Pushes `records` onto the frame, with, in front of each, the generation of the flagged
+    /// textures it must find whole, and the writes of each noted as waiting for theirs.
+    pub(super) fn with_auto_mips(
+        &mut self,
+        records: RecordSet,
+        selected: Option<(usize, ColorOutput)>,
+        single_record: bool,
+    ) {
         if self.auto_mips.pending.is_empty() {
-            for record in &records {
-                let mut writes = [None; MAX_WRITES];
-                let count = writes_of(record, &mut writes);
-                for texture in writes[..count].iter().flatten().copied() {
-                    self.note_written(texture);
-                }
-            }
-            return records;
+            records.each(|record| self.note_writes(record));
+            self.finish_set(records, selected, single_record);
+            return;
         }
-        let mut mapped = Vec::with_capacity(records.len());
+        let mut mapped = Vec::new();
+        records.each(|record| self.map_with_mips(record, &mut mapped));
+        let before = self.frame.records.len();
+        self.finish_records(mapped);
+        if let Some((ordinal, output)) = selected
+            && single_record
+            && let Some((record, prefix)) = self.frame.records.split_last()
+        {
+            // Generated mips precede the selected draw; they do not inherit its origin.
+            self.authored_producer = Some(select_authored_output(
+                ordinal,
+                output,
+                before + prefix.len(),
+                record,
+            ));
+        }
+    }
+
+    /// Notes the level-0 writes of `record` as waiting for their mips.
+    fn note_writes(&mut self, record: &Record) {
         let mut writes = [None; MAX_WRITES];
-        for record in records {
-            let count = writes_of(&record, &mut writes);
-            let written: Vec<TextureId> = writes[..count].iter().flatten().copied().collect();
-            match reads_of(&record) {
-                Reads::Nothing => {}
-                Reads::Only(texture) => mapped.extend(self.take_pending(|held| held == texture)),
-                Reads::Anything => mapped.extend(self.take_pending(|held| !written.contains(&held))),
-            }
-            if let Record::GenerateMips { texture } = record {
-                self.auto_mips.pending.retain(|held| *held != texture);
-            }
-            for texture in written {
-                self.note_written(texture);
-            }
-            mapped.push(record);
+        let count = writes_of(record, &mut writes);
+        for texture in writes[..count].iter().flatten().copied() {
+            self.note_written(texture);
         }
-        mapped
+    }
+
+    /// Pushes `record` onto `mapped`, with the generation due before it.
+    fn map_with_mips(&mut self, record: &Record, mapped: &mut Vec<Record>) {
+        let mut writes = [None; MAX_WRITES];
+        let count = writes_of(record, &mut writes);
+        let written: Vec<TextureId> = writes[..count].iter().flatten().copied().collect();
+        match reads_of(record) {
+            Reads::Nothing => {}
+            Reads::Only(texture) => mapped.extend(self.take_pending(|held| held == texture)),
+            Reads::Anything => mapped.extend(self.take_pending(|held| !written.contains(&held))),
+        }
+        if let Record::GenerateMips { texture } = record {
+            self.auto_mips.pending.retain(|held| *held != *texture);
+        }
+        for texture in written {
+            self.note_written(texture);
+        }
+        mapped.push(record.clone());
+    }
+
+    /// Pushes `records` onto the frame, keeping the selected draw's origin.
+    fn finish_set(
+        &mut self,
+        records: RecordSet,
+        selected: Option<(usize, ColorOutput)>,
+        single_record: bool,
+    ) {
+        if let Some((ordinal, output)) = selected
+            && single_record
+            && let Some((record, prefix)) = records.split_last()
+        {
+            self.authored_producer = Some(select_authored_output(
+                ordinal,
+                output,
+                self.frame.records.len() + prefix,
+                record,
+            ));
+        }
+        match records {
+            RecordSet::None => {}
+            RecordSet::One(record) => {
+                self.report.built += usize::from(!is_scratch_render(&record));
+                self.frame.records.push(record);
+            }
+            RecordSet::Many(records) => self.finish_records(records),
+        }
     }
 
     /// The generation of every flagged texture a dispatch binds that is waiting for it.

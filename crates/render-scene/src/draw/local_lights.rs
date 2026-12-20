@@ -17,13 +17,24 @@ const RECORD_BYTES: usize = 64;
 pub(crate) const BYTES: u64 =
     (HEADER_BYTES + 3 * AXIS_WORDS * 4 + MAXIMUM_LOCAL_LIGHTS * RECORD_BYTES) as u64;
 
-pub(crate) fn zero_buffer(device: &wgpu::Device) -> wgpu::Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("immutable zero local lights"),
-        size: BYTES,
-        usage: wgpu::BufferUsages::STORAGE,
-        mapped_at_creation: false,
-    })
+pub(crate) fn zero_buffer(
+    device: &wgpu::Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
+) -> Result<
+    worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
+    worldrunner_render_gpu::census::MemoryRefusal,
+> {
+    census.create_buffer(
+        device,
+        "immutable zero local lights",
+        worldrunner_render_gpu::census::ResourceClass::Uniform,
+        &wgpu::BufferDescriptor {
+            label: Some("immutable zero local lights"),
+            size: BYTES,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        },
+    )
 }
 
 /// CPU measurements for one packed local-light set.

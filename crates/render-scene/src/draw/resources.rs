@@ -29,10 +29,11 @@ use worldrunner_render_gpu::submission::SubmissionAuthority;
 
 pub(super) fn allocate_frame_slots(
     device: &Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
     layout: &BindGroupLayout,
-) -> Vec<(Buffer, BindGroup)> {
-    let zero_lights = super::local_lights::zero_buffer(device);
-    (0..3)
+) -> Result<(Vec<(Buffer, BindGroup)>, Tracked<Buffer>), worldrunner_render_gpu::census::MemoryRefusal> {
+    let zero_lights = super::local_lights::zero_buffer(device, census)?;
+    let slots = (0..3)
         .map(|_| {
             let buffer = upload_buffer(
                 device,
@@ -44,7 +45,8 @@ pub(super) fn allocate_frame_slots(
                 super::decals::empty_group_with_lights(device, layout, &buffer, &zero_lights);
             (buffer, group)
         })
-        .collect()
+        .collect();
+    Ok((slots, zero_lights))
 }
 
 /// Resolves one validated handle to its table index.

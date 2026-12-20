@@ -78,6 +78,7 @@ pub(super) struct Decals {
     /// The previous-frame block of each frame slot, bound beside the frame uniform.
     previous: Vec<worldrunner_render_gpu::census::Tracked<wgpu::Buffer>>,
     local_lights: Vec<worldrunner_render_gpu::census::Tracked<wgpu::Buffer>>,
+    _zero_lights: worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
     pub slot: usize,
 }
 
@@ -151,8 +152,8 @@ impl Decals {
         prepared: &super::PreparedScene,
         layout: &wgpu::BindGroupLayout,
     ) -> Result<(Self, Vec<(wgpu::Buffer, wgpu::BindGroup)>), DrawError> {
-        let slots = super::resources::allocate_frame_slots(device, layout);
         let census = authority.census();
+        let (slots, zero_lights) = super::resources::allocate_frame_slots(device, census, layout)?;
         let buffers = slots
             .iter()
             .map(|_| empty_buffer(device, census))
@@ -203,6 +204,7 @@ impl Decals {
             buffers,
             previous,
             local_lights,
+            _zero_lights: zero_lights,
             slot: 0,
         };
         decals.replace(
@@ -570,12 +572,13 @@ pub(crate) fn empty_group(
     layout: &wgpu::BindGroupLayout,
     frame: &wgpu::Buffer,
 ) -> wgpu::BindGroup {
-    empty_group_with_lights(
-        device,
-        layout,
-        frame,
-        &super::local_lights::zero_buffer(device),
-    )
+    let zero_lights = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("immutable zero local lights test buffer"),
+        size: super::local_lights::BYTES,
+        usage: wgpu::BufferUsages::STORAGE,
+        mapped_at_creation: false,
+    });
+    empty_group_with_lights(device, layout, frame, &zero_lights)
 }
 
 pub(crate) fn empty_group_with_lights(

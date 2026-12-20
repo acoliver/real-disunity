@@ -387,10 +387,16 @@ pub(super) fn uniform_bytes_with_sampling(
 pub(super) fn depth_frames(
     context: &crate::device::GpuContext,
     layout: &wgpu::BindGroupLayout,
-) -> Vec<(wgpu::Buffer, wgpu::BindGroup)> {
+) -> Result<
+    (Vec<(wgpu::Buffer, wgpu::BindGroup)>, worldrunner_render_gpu::census::Tracked<wgpu::Buffer>),
+    worldrunner_render_gpu::census::MemoryRefusal,
+> {
     use crate::frame::FRAME_UNIFORM_BYTES;
-    let zero_lights = crate::draw::local_lights::zero_buffer(context.device());
-    (0..4)
+    let zero_lights = crate::draw::local_lights::zero_buffer(
+        context.device(),
+        context.submission().census(),
+    )?;
+    let slots = (0..4)
         .map(|_| {
             let buffer = upload_buffer(
                 context.device(),
@@ -406,7 +412,8 @@ pub(super) fn depth_frames(
             );
             (buffer, group)
         })
-        .collect()
+        .collect::<Vec<_>>();
+    Ok((slots, zero_lights))
 }
 
 pub(super) fn receiver_pipelines(

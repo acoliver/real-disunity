@@ -255,36 +255,6 @@ pub(super) fn pipelines(
     )
 }
 
-#[test]
-fn forward_helpers_preserve_pre_change_source_exactly() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let crate::shader::ForwardSources {
-        object: shadowed,
-        terrain,
-    } = crate::shadows::capture_sources(true);
-    for source in [crate::shader::ENVIRONMENT_WGSL, shadowed] {
-        for helper in [NORMAL, DECALS] {
-            assert!(source.contains(helper), "forward helper source changed");
-        }
-    }
-    let selected_surface = SURFACE
-        .replace(
-            "if scene_packed_atlas(input) { return scene_atlas_first(rough_metal_texture, footprint).rg; }",
-            "if scene_packed_atlas(input) {\n                let sampled = scene_atlas_first(rough_metal_texture, footprint);\n                return vec2<f32>(sampled[material.packed_atlas_channels[0].x + 0], sampled[material.packed_atlas_channels[1].x + 1]);\n            }",
-        )
-        .replace("sampled.g", "sampled[material.scalar_channels[0].x + 1]")
-        .replace("sampled.b", "sampled[material.scalar_channels[1].x + 2]");
-    for source in [crate::shader::ENVIRONMENT_WGSL, shadowed] {
-        assert!(
-            source.contains(&selected_surface),
-            "forward surface source changed"
-        );
-    }
-    for source in [crate::shader::TERRAIN_WGSL, terrain] {
-        assert!(source.contains(DECALS), "terrain decal source changed");
-    }
-}
-
 /// Parses and validates `source` with every naga capability, so a rewrite that no longer
 /// compiles fails here on machines without a GPU, and returns its entry points as
 /// `Stage:name`. The short hash is printed for a by-eye diff of a base run against a

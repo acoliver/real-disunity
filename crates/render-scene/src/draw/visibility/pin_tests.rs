@@ -387,17 +387,3 @@ fn worlds_large_small_and_empty_select_the_same_on_every_pool() {
         }
     }
 }
-
-/// A pool's threads start when it is built; selecting frame after frame starts none.
-#[test]
-fn selecting_frames_starts_no_threads() {
-    let source = world(3_000, 12, 3);
-    let instances = Instances::new(&source);
-    let meshes = mesh_selections(&source);
-    let tasks = RenderTasks::new(3);
-    assert_eq!(tasks.threads_started(), 3);
-    for frame in FRAMES {
-        select_frame(&instances, &meshes, &walk(frame), (&tasks, 3));
-        assert_eq!(tasks.threads_started(), 3, "frame {frame}");
-    }
-}

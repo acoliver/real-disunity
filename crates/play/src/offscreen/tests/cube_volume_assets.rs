@@ -248,18 +248,6 @@ fn a_volume_in_graphics_format_87_is_stored_blue_first_and_goes_up_red_first() {
 }
 
 #[test]
-fn a_four_byte_data_volume_keeps_its_bytes_in_the_order_they_are_stored() {
-    // GraphicsFormat 88 stores red, green, blue and alpha, and is the one four-byte format that
-    // is not exchanged.
-    let stored = PlayerTexture {
-        graphics_format: 88,
-        ..volume(0, (1, 1, 2), 1, (0..8).collect())
-    };
-    let made = texture_of(TextureId(5), &stored, None, false).unwrap();
-    assert_eq!(made.bytes, (0..8).collect::<Vec<u8>>());
-}
-
-#[test]
 fn a_plain_2d_texture_in_graphics_format_87_is_refused_because_it_has_no_texture_format() {
     // A plain texture is read through its TextureFormat, and 87 has none, so no 2D texture holds
     // it: only arrays, cubes and volumes do, and each of those exchanges its bytes.

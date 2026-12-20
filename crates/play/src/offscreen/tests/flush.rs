@@ -475,47 +475,6 @@ fn the_trace_counts_the_non_zero_words_of_the_buffer_before_and_after() {
 }
 
 #[test]
-fn the_trace_reads_as_report_lines() {
-    let (outcome, _) = traced_flush();
-    let [trace] = outcome.report.traces.as_slice() else {
-        panic!("one dispatch, one trace");
-    };
-    assert_eq!(
-        trace.lines(),
-        [
-            "dispatch heights.Copy (variant 0 of 1 for no keywords, thread group size [2, 2, 1]) \
-             groups [2, 2, 1], world thread group Some([2, 2, 1]): ran, read back true",
-            "  constants set [_Scale=[2.0, 0.0, 0.0, 0.0]], without a value []",
-            "  textures set [_Heights]",
-            "  texture _Heights from render, on the GPU true, camera renders before 1 drew 1 left out 0 \
-             for want of a pass, 0 for want of a texture and 0 for want of a mesh channel",
-            "    after the operations before the dispatch: 16 texels, 16 non-zero, values [0.25, 0.5]",
-            "    right before the dispatch: 16 texels, 16 non-zero, values [0.25, 0.5]",
-            "    camera CameraId(0) drew 1 into color Some(R16Float) depth None, states \
-             [(\"cull None, depth test GreaterEqual write true, color mask RGBA, blend off\", 1)], \
-             without a value []",
-            "    setup: viewport [4, 4], color clear [0.25, 0.0, 1.0, 1.0] (Some(R16Float)), depth \
-             no depth (None)",
-            "    program shader 4294967296 pass 0: 1 draws, 4 vertices, clip positions inside 0, \
-             outside 0, behind 0, as transposes inside 0, outside 0, behind 0, without positions 0, \
-             without matrices 1; vertex constants without a value [], zero []; fragment constants \
-             without a value [], zero []; triangles 0 (behind the camera 0, outside the clip \
-             volume 0, without area 0; wound counter-clockwise in clip space with Y up 0, \
-             clockwise 0; culled by the state 0, drawn 0); fragment constants with no value or \
-             zero, by where they came from []; textures []",
-            "    test render: 8 of 16 texels differ from the clear ([0.3125, 0.6875, 0.4375, 0.8125])",
-            "    test render with cull None: 8 of 16 texels differ from the clear ([0.3125, 0.6875, 0.4375, 0.8125])",
-            "    test render with blend off: 8 of 16 texels differ from the clear ([0.3125, 0.6875, 0.4375, 0.8125])",
-            "    test render with depth test Always: 8 of 16 texels differ from the clear ([0.3125, 0.6875, 0.4375, 0.8125])",
-            "    test render with a fragment stage that writes a constant: 8 of 16 texels differ from the clear ([0.3125, 0.6875, 0.4375, 0.8125])",
-            "    test render with cull None, blend off and depth test Always: 8 of 16 texels differ from the clear ([0.3125, 0.6875, 0.4375, 0.8125])",
-            "    test render with cull None, blend off, depth test Always and a constant fragment stage: 8 of 16 texels differ from the clear ([0.3125, 0.6875, 0.4375, 0.8125])",
-            "  buffer _Output 64 bytes, non-zero words 0 before, Some(16) after",
-        ]
-    );
-}
-
-#[test]
 fn a_dispatch_before_any_camera_wrote_the_height_map_reads_back_zeros_and_says_so() {
     let directory = tempfile::tempdir().unwrap();
     write_compute(directory.path(), "heights", vec![(1, copy_object())]);

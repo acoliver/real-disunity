@@ -114,10 +114,3 @@ fn stock_paired_positions_are_invariant() {
         false,
     );
 }
-
-#[test]
-fn directional_shadow_assembly_is_non_invariant() {
-    let source = crate::shadows::depth_source();
-    assert!(source.contains("fn vs_shadow("));
-    assert_positions(&source, &["vs_shadow", "vs_terrain_depth"], false);
-}

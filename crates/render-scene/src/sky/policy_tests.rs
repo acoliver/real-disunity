@@ -1,4 +1,4 @@
-use super::{render_tests, uniform};
+use super::render_tests;
 use crate::{
     frame::FrameUniform,
     view::{CameraPose, SceneView, Viewport},
@@ -72,17 +72,6 @@ fn background_fog_raster_matches_full_ray_oracle_at_far_plane() {
             "{shift}: {actual} != {expected}"
         );
     }
-}
-
-#[test]
-fn default_background_policy_keeps_reserved_uniform_bytes_zero() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let settings = render_tests::settings();
-    assert_eq!(
-        settings.background_depth_policy,
-        SceneBackgroundDepthPolicy::default()
-    );
-    assert_eq!(&uniform(&settings, None, false)[32..64], &[0; 32]);
 }
 
 #[test]

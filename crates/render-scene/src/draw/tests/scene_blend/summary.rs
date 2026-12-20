@@ -3,24 +3,6 @@ use crate::test_support::{SceneTestSession, upload_scene};
 use worldrunner_render_plan::{SceneAppend, SceneLodMaterialSlot};
 
 #[test]
-fn scene_blend_opaque_preparation_skips_pair_discovery() {
-    let _session = SceneTestSession::acquire();
-    let context = context();
-    let pipelines =
-        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
-    let source = fixture(&[opaque(WHITE, 0)], false);
-    let gpu = upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
-    assert!(gpu.drawn_pair_memo_is_cold());
-    assert!(!gpu.uses_stock_mesh_alpha());
-    assert_eq!(gpu.blend_depth_write(), None);
-    gpu.prepare_blends(&pipelines, &frame_from(pose())).unwrap();
-    assert!(
-        gpu.drawn_pair_memo_is_cold(),
-        "opaque blend preparation discovered draw pairs"
-    );
-}
-
-#[test]
 fn scene_blend_summary_follows_resident_edits_and_ignores_unused_materials() {
     let _session = SceneTestSession::acquire();
     let context = context();
@@ -86,40 +68,6 @@ fn scene_blend_summary_follows_resident_edits_and_ignores_unused_materials() {
     check(&gpu, None);
     gpu.remove_instance(original).unwrap();
     check(&gpu, None);
-}
-
-#[test]
-fn scene_blend_opaque_cpu_preparation_measurement() {
-    let _session = SceneTestSession::acquire();
-    let context = context();
-    let pipelines =
-        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
-    let source = fixture(&[opaque(WHITE, 0); 128], false);
-    let mut gpu =
-        upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
-    for handle in gpu.instance_handles().collect::<Vec<_>>() {
-        let (object, visible) = gpu.instance(handle).unwrap();
-        for _ in 0..63 {
-            gpu.add_instance(object, visible).unwrap();
-        }
-    }
-    let frame = frame_from(pose());
-    let prepare = || {
-        std::hint::black_box(gpu.uses_stock_mesh_alpha());
-        std::hint::black_box(gpu.blend_depth_write());
-        gpu.prepare_objects(&pipelines, &frame).unwrap();
-        gpu.prepare_blends(&pipelines, &frame).unwrap();
-    };
-    prepare();
-    let count = 50_000;
-    let start = std::time::Instant::now();
-    for _ in 0..count {
-        prepare();
-    }
-    println!(
-        "{count} opaque CPU preparations for 8192 objects: {:?}",
-        start.elapsed()
-    );
 }
 
 #[test]

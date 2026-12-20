@@ -5,38 +5,35 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use worldrunner_render_program::ids::{MaterialId, MeshId};
+use worldrunner_render_program::ids::{MaterialId, MeshId, RendererId};
 use worldrunner_render_program::layers::PropertyLayer;
-use worldrunner_render_program::unity::offscreen::frame::Renderer;
 use worldrunner_world_simulation::graphics::RendererView;
 
 use super::drain::Slots;
 use super::{Mapper, RendererSkip};
 use crate::offscreen::light_data::lit_draw_layer;
 use crate::offscreen::properties::{Reading, TextureNotes, readings};
+use crate::offscreen::report::Report;
 
 /// What a renderer's mapping holds apart from its place in the world.
 pub(super) struct RendererParts {
     pub(super) mesh: MeshId,
     pub(super) materials: Arc<Vec<MaterialId>>,
-    pub(super) block: PropertyLayer,
-    pub(super) slot_blocks: BTreeMap<usize, PropertyLayer>,
+    pub(super) block: Arc<PropertyLayer>,
+    pub(super) slot_blocks: Arc<BTreeMap<usize, PropertyLayer>>,
     pub(super) notes: TextureNotes,
 }
 
 /// The mapping of one view and the readings it was made from.
 pub(in crate::offscreen) struct Cached {
     view: RendererView,
-    /// The snapshot revision of `view`, or `None` when the snapshot carried no
-    /// revision for this renderer (hand-built snapshots in tests).
-    revision: Option<u64>,
     parts: RendererParts,
     readings: Vec<Reading>,
     drawn: Drawn,
-    /// The revision of the `Renderer` this entry last produced. Kept only when
-    /// every part and the per-draw layer are reused unchanged; a rebuild of any
-    /// of them takes the next revision from the storage.
+    revision: Option<u64>,
     produced_revision: u64,
+    /// The epoch of the slot ids the list names were numbered in.
+    epoch: u64,
 }
 
 /// Everything a renderer's per-draw layer is made from. The matrix is kept as bits so that a
@@ -54,7 +51,30 @@ struct DrawInputs {
 /// A renderer's per-draw layer and the inputs it was built from.
 struct Drawn {
     inputs: DrawInputs,
-    values: PropertyLayer,
+    values: Arc<PropertyLayer>,
+}
+
+/// Why a renderer was mapped from scratch instead of reused.
+enum Remap {
+    /// The cache held no mapping of it.
+    New,
+    View,
+    Mesh,
+    Slots,
+    Readings,
+}
+
+impl Remap {
+    /// The report's count of this reason.
+    fn count(self, report: &mut Report) -> &mut usize {
+        match self {
+            Self::New => &mut report.remap_new,
+            Self::View => &mut report.remap_view,
+            Self::Mesh => &mut report.remap_mesh,
+            Self::Slots => &mut report.remap_slots,
+            Self::Readings => &mut report.remap_readings,
+        }
+    }
 }
 
 /// Whether `a` and `b` are the same renderer, apart from where it stands. Every field is named so
@@ -62,6 +82,9 @@ struct Drawn {
 fn same_but_placement(a: &RendererView, b: &RendererView) -> bool {
     let RendererView {
         local_to_world: _,
+        // The id a renderer is drawn under comes from its component, so a mapping is the same
+        // whichever component's view it is applied to.
+        component: _,
         mesh,
         layer,
         rendering_layer_mask,
@@ -91,25 +114,29 @@ impl<'a> Mapper<'a> {
     pub(in crate::offscreen) fn reused_renderer(
         &mut self,
         entry: Option<&mut Option<Cached>>,
+        id: RendererId,
         view: &'a RendererView,
-    ) -> Result<Renderer, RendererSkip> {
+    ) -> Result<(), RendererSkip> {
         let Some(entry) = entry else {
-            #[cfg(test)]
-            {
-                self.report.renderer_remaps += 1;
-            }
-            return self.renderer(view);
-        };
-        if let Some(known) = entry.as_mut()
-            && let Some(renderer) = self.reuse(known, view)
-        {
-            return Ok(renderer);
-        }
-        *entry = None;
-        #[cfg(test)]
-        {
             self.report.renderer_remaps += 1;
-        }
+            self.report.remap_new += 1;
+            let renderer = self.renderer(view)?;
+            self.insert_renderer(id, renderer);
+            return Ok(());
+        };
+        let reason = match entry.as_mut() {
+            Some(known) => match self.reuse(known, id, view) {
+                Ok(()) => {
+                    self.report.renderers_reused += 1;
+                    return Ok(());
+                }
+                Err(reason) => reason,
+            },
+            None => Remap::New,
+        };
+        *entry = None;
+        self.report.renderer_remaps += 1;
+        *reason.count(&mut self.report) += 1;
         let parts = self.renderer_parts(view)?;
         self.textures.apply_notes(&parts.notes);
         let mut probe = self.textures.without_notes();
@@ -120,29 +147,90 @@ impl<'a> Mapper<'a> {
             view,
             revision,
             (parts.mesh, Arc::clone(&parts.materials)),
-            (parts.block.clone(), parts.slot_blocks.clone()),
-            drawn.values.clone(),
+            (Arc::clone(&parts.block), Arc::clone(&parts.slot_blocks)),
+            Arc::clone(&drawn.values),
         );
         *entry = Some(Cached {
             view: view.clone(),
-            revision: self.snapshot_revision_of(view),
             parts,
             readings: held,
             drawn,
+            revision: self.snapshot_revision_of(view),
             produced_revision: revision,
+            epoch: self.storage.kept.epoch(),
         });
-        Ok(renderer)
+        self.insert_renderer(id, renderer);
+        Ok(())
     }
 
-    /// Whether `view` has the cached revision. Equal revisions identify equal view content;
-    /// snapshots without revisions use the full view comparison.
-    fn revision_matches(&self, known: &Cached, view: &RendererView) -> bool {
-        known
-            .revision
-            .is_some_and(|held| Some(held) == self.snapshot_revision_of(view))
+    /// Puts the renderer `known` maps into the frame as renderer `id`, when `view` is the same
+    /// renderer and the mesh, material slots and textures its blocks name resolve as they did.
+    /// The side effects of mapping it are repeated: each slot's material is bound, and its blocks
+    /// note their textures. A frame that already holds this very mapping under `id` keeps it.
+    fn reuse(
+        &mut self,
+        known: &mut Cached,
+        id: RendererId,
+        view: &'a RendererView,
+    ) -> Result<(), Remap> {
+        let view_revision = self.snapshot_revision_of(view);
+        if !(known.revision.is_some() && known.revision == view_revision)
+            && !same_but_placement(&known.view, view)
+        {
+            return Err(Remap::View);
+        }
+        let mesh = self.renderer_mesh(view).ok_or(Remap::Mesh)?;
+        if mesh != known.parts.mesh {
+            return Err(Remap::Mesh);
+        }
+        let slots = Slots {
+            mesh,
+            materials: &view.materials,
+            queue: view.render_queue,
+        };
+        if self.keep_slots(known.epoch, &known.parts.materials) {
+            self.report.slots_kept += 1;
+        } else {
+            self.report.slot_checks += 1;
+            if !self.slots_match(slots, &known.parts.materials) {
+                return Err(Remap::Slots);
+            }
+            known.epoch = self.storage.kept.epoch();
+        }
+        let mut probe = self.textures.without_notes();
+        if readings(view.blocks(), &mut probe) != known.readings {
+            return Err(Remap::Readings);
+        }
+        self.textures.apply_notes(&known.parts.notes);
+        known.view.local_to_world = view.local_to_world;
+        let inputs = self.draw_inputs(view);
+        let revision = if known.drawn.inputs == inputs {
+            known.produced_revision
+        } else {
+            self.count_renderer_draw();
+            known.drawn = Self::build_drawn(view, inputs);
+            self.storage.next_revision()
+        };
+        known.produced_revision = revision;
+        known.revision = view_revision;
+        if self.frame_holds(id, known, view.layer) {
+            self.storage.renderers_written.insert(id);
+            return Ok(());
+        }
+        let renderer = Self::renderer_of(
+            view,
+            revision,
+            (mesh, Arc::clone(&known.parts.materials)),
+            (
+                Arc::clone(&known.parts.block),
+                Arc::clone(&known.parts.slot_blocks),
+            ),
+            Arc::clone(&known.drawn.values),
+        );
+        self.insert_renderer(id, renderer);
+        Ok(())
     }
-    /// so a revision lookup needs the view's index; callers pass the
-    /// current view only when the entry was taken from that index.
+
     fn snapshot_revision_of(&self, view: &RendererView) -> Option<u64> {
         self.snapshot
             .renderers
@@ -151,69 +239,43 @@ impl<'a> Mapper<'a> {
             .and_then(|index| self.snapshot.renderer_revisions.get(index).copied())
     }
 
-    /// The renderer `known` maps, when `view` is the same renderer and the mesh, material slots
-    /// and textures its blocks name resolve as they did. The side effects of mapping it are
-    /// repeated: each slot's material is bound, and its blocks note their textures.
-    fn reuse(&mut self, known: &mut Cached, view: &'a RendererView) -> Option<Renderer> {
-        if !self.revision_matches(known, view) && !same_but_placement(&known.view, view) {
-            return None;
+    /// Whether `list`, made in `epoch`, is still the list its slots map to, which binds the
+    /// materials it names as mapping the slots would. A list the update has walked is not walked
+    /// again.
+    fn keep_slots(&mut self, epoch: u64, list: &Arc<Vec<MaterialId>>) -> bool {
+        if !self.storage.kept.lists_valid(epoch) {
+            return false;
         }
-        let mesh = self.renderer_mesh(view)?;
-        if mesh != known.parts.mesh {
-            return None;
+        if !self.storage.kept.walk(list) {
+            return true;
         }
-        let mut slots = self
-            .map_slots(Slots {
-                mesh,
-                materials: &view.materials,
-                queue: view.render_queue,
-            })
-            .ok()?;
-        let same = slots == *known.parts.materials;
-        slots.clear();
-        self.storage.slots.push(slots);
-        if !same {
-            return None;
+        for &named in list.iter() {
+            if self.storage.materials_written.contains(&named) {
+                continue;
+            }
+            let bound = self
+                .storage
+                .kept
+                .pair_of(named)
+                .and_then(|(id, queue)| self.material(id, queue).ok());
+            if bound != Some(named) {
+                self.storage.kept.unwalk(list);
+                return false;
+            }
         }
-        let mut probe = self.textures.without_notes();
-        if readings(view.blocks(), &mut probe) != known.readings {
-            return None;
-        }
-        let mut local = self.textures.without_notes();
-        let block = view
-            .property_block
-            .as_ref()
-            .map_or_else(PropertyLayer::default, |block| {
-                crate::offscreen::properties::layer(block, &mut local)
-            });
-        let slot_blocks = crate::offscreen::properties::slot_layers(
-            &view.slot_blocks,
-            known.parts.materials.len(),
-            &mut local,
-        );
-        let parts_unchanged = block == known.parts.block && slot_blocks == known.parts.slot_blocks;
-        self.textures.apply_notes(&local.into_notes());
-        if !parts_unchanged {
-            return None;
-        }
-        known.view.local_to_world = view.local_to_world;
-        let inputs = self.draw_inputs(view);
-        let revision = if known.drawn.inputs == inputs {
-            known.produced_revision
-        } else {
-            #[cfg(test)]
-            self.count_renderer_draw();
-            known.drawn = Self::build_drawn(view, inputs);
-            self.storage.next_revision()
-        };
-        known.produced_revision = revision;
-        Some(Self::renderer_of(
-            view,
-            revision,
-            (mesh, Arc::clone(&known.parts.materials)),
-            (known.parts.block.clone(), known.parts.slot_blocks.clone()),
-            known.drawn.values.clone(),
-        ))
+        true
+    }
+
+    /// Whether the frame's entry for `id` is the mapping `known` holds, sharing every layer.
+    fn frame_holds(&self, id: RendererId, known: &Cached, layer: u32) -> bool {
+        self.frame.renderers.get(&id).is_some_and(|held| {
+            held.mesh == known.parts.mesh
+                && held.layer == layer
+                && Arc::ptr_eq(&held.materials, &known.parts.materials)
+                && Arc::ptr_eq(&held.block, &known.parts.block)
+                && Arc::ptr_eq(&held.slot_blocks, &known.parts.slot_blocks)
+                && Arc::ptr_eq(&held.per_draw, &known.drawn.values)
+        })
     }
 
     /// What the per-draw layer of `view`'s renderer is made from under the frame's cameras and
@@ -228,13 +290,12 @@ impl<'a> Mapper<'a> {
     }
 
     fn drawn(&self, view: &RendererView) -> Drawn {
-        #[cfg(test)]
         self.count_renderer_draw();
         Self::build_drawn(view, self.draw_inputs(view))
     }
 
     fn build_drawn(view: &RendererView, inputs: DrawInputs) -> Drawn {
-        let values = lit_draw_layer(&view.local_to_world, inputs.lit);
+        let values = Arc::new(lit_draw_layer(&view.local_to_world, inputs.lit));
         Drawn { inputs, values }
     }
 }

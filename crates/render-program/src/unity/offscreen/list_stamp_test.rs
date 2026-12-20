@@ -13,9 +13,9 @@ fn repeated_passes_share_dependencies_but_keep_individual_draw_inputs() {
             mesh: MeshId(3),
             materials: Arc::default(),
             layer: 1,
-            block: PropertyLayer::default(),
-            slot_blocks: BTreeMap::new(),
-            per_draw: PropertyLayer::default(),
+            block: Arc::default(),
+            slot_blocks: Arc::default(),
+            per_draw: PropertyLayer::default().into(),
         },
     );
     let mut record = Record::Draws(Arc::new(DrawList {
@@ -29,9 +29,9 @@ fn repeated_passes_share_dependencies_but_keep_individual_draw_inputs() {
                 renderer: id,
                 slot: usize::from(pass == 2),
                 material: (pass == 3).then_some(MaterialId(9)),
-                pass: PassSelector::Index(pass),
+                pass: PassSelector::Index(pass).into(),
                 instances: Instances::Count(1),
-                per_draw: PropertyLayer::default(),
+                per_draw: PropertyLayer::default().into(),
             })
             .collect(),
     }));
@@ -101,9 +101,9 @@ fn a_refreshed_stamp_keeps_the_copy_of_a_material_whose_values_did_not_change() 
             mesh: MeshId(3),
             materials: Arc::new(vec![MaterialId(9)]),
             layer: 1,
-            block: PropertyLayer::default(),
-            slot_blocks: BTreeMap::new(),
-            per_draw: PropertyLayer::default(),
+            block: Arc::default(),
+            slot_blocks: Arc::default(),
+            per_draw: PropertyLayer::default().into(),
         },
     );
     frame.materials.insert(MaterialId(9), Material::default());
@@ -117,9 +117,9 @@ fn a_refreshed_stamp_keeps_the_copy_of_a_material_whose_values_did_not_change() 
             renderer: id,
             slot: 0,
             material: None,
-            pass: PassSelector::Index(0),
+            pass: PassSelector::Index(0).into(),
             instances: Instances::Count(1),
-            per_draw: PropertyLayer::default(),
+            per_draw: PropertyLayer::default().into(),
         }],
     });
     let record = Record::Draws(list.clone());
@@ -188,9 +188,9 @@ fn override_frame(eleven: Material, ids: [u64; 2]) -> (OffscreenFrame, Record) {
             mesh: MeshId(3),
             materials: Arc::new(vec![MaterialId(9)]),
             layer: 1,
-            block: PropertyLayer::default(),
-            slot_blocks: BTreeMap::new(),
-            per_draw: PropertyLayer::default(),
+            block: Arc::default(),
+            slot_blocks: Arc::default(),
+            per_draw: PropertyLayer::default().into(),
         },
     );
     let ten = Material {
@@ -204,9 +204,9 @@ fn override_frame(eleven: Material, ids: [u64; 2]) -> (OffscreenFrame, Record) {
         renderer: RendererId(7),
         slot: 0,
         material: Some(MaterialId(id)),
-        pass: PassSelector::Index(1),
+        pass: PassSelector::Index(1).into(),
         instances: Instances::Count(1),
-        per_draw: PropertyLayer::default(),
+        per_draw: PropertyLayer::default().into(),
     };
     let record = Record::Draws(Arc::new(DrawList {
         camera_ui: None,
@@ -288,9 +288,9 @@ fn same_arc_replays_via_identity_path_without_value_compare() {
             mesh: MeshId(3),
             materials: Arc::new(vec![MaterialId(9)]),
             layer: 1,
-            block: PropertyLayer::default(),
-            slot_blocks: BTreeMap::new(),
-            per_draw: PropertyLayer::default(),
+            block: PropertyLayer::default().into(),
+            slot_blocks: BTreeMap::new().into(),
+            per_draw: PropertyLayer::default().into(),
         },
     );
     frame.materials.insert(MaterialId(9), Material::default());
@@ -304,9 +304,9 @@ fn same_arc_replays_via_identity_path_without_value_compare() {
             renderer: id,
             slot: 0,
             material: None,
-            pass: PassSelector::Index(0),
+            pass: PassSelector::Index(0).into(),
             instances: Instances::Count(1),
-            per_draw: PropertyLayer::default(),
+            per_draw: PropertyLayer::default().into(),
         }],
     });
     let record = Record::Draws(list.clone());
@@ -352,9 +352,9 @@ fn nonzero_renderer_and_material_revisions_identify_unchanged_draw_inputs() {
             mesh: MeshId(3),
             materials: Arc::new(vec![MaterialId(9)]),
             layer: 1,
-            block: PropertyLayer::default(),
-            slot_blocks: BTreeMap::new(),
-            per_draw: PropertyLayer::default(),
+            block: PropertyLayer::default().into(),
+            slot_blocks: BTreeMap::new().into(),
+            per_draw: PropertyLayer::default().into(),
         },
     );
     frame.materials.insert(
@@ -374,9 +374,9 @@ fn nonzero_renderer_and_material_revisions_identify_unchanged_draw_inputs() {
             renderer: id,
             slot: 0,
             material: None,
-            pass: PassSelector::Index(0),
+            pass: PassSelector::Index(0).into(),
             instances: Instances::Count(1),
-            per_draw: PropertyLayer::default(),
+            per_draw: PropertyLayer::default().into(),
         }],
     }));
     let textures = TextureTable::default();
@@ -434,9 +434,9 @@ fn changed_nonzero_renderer_revision_still_checks_mesh_identity() {
             mesh: MeshId(3),
             materials: Arc::default(),
             layer: 1,
-            block: PropertyLayer::default(),
-            slot_blocks: BTreeMap::new(),
-            per_draw: PropertyLayer::default(),
+            block: PropertyLayer::default().into(),
+            slot_blocks: BTreeMap::new().into(),
+            per_draw: PropertyLayer::default().into(),
             revision: 1,
         },
     );
@@ -450,9 +450,9 @@ fn changed_nonzero_renderer_revision_still_checks_mesh_identity() {
             renderer: id,
             slot: 0,
             material: None,
-            pass: PassSelector::Index(0),
+            pass: PassSelector::Index(0).into(),
             instances: Instances::Count(1),
-            per_draw: PropertyLayer::default(),
+            per_draw: PropertyLayer::default().into(),
         }],
     }));
     let textures = TextureTable::default();

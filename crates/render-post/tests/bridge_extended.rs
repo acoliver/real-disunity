@@ -18,3 +18,6 @@ mod continuation;
 
 #[path = "bridge_extended/geometry_checks.rs"]
 mod geometry_checks;
+
+#[path = "bridge_extended/bundles.rs"]
+mod bundles;

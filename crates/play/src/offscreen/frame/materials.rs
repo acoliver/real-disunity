@@ -246,13 +246,7 @@ impl<'a> Mapper<'a> {
             .get(&material.shader)
             .ok_or(Skip::ShaderUnavailable)?;
         let named = match queue {
-            Some(queue) => {
-                let next = u32::try_from(self.queued.len()).unwrap_or(u32::MAX);
-                *self
-                    .queued
-                    .entry((id, queue))
-                    .or_insert_with(|| ids::queued_material(next))
-            }
+            Some(queue) => self.storage.kept.queued_id((id, queue)),
             None => ids::material(id),
         };
         let source = Source {
@@ -268,6 +262,7 @@ impl<'a> Mapper<'a> {
             queue: queue.unwrap_or_else(|| source.own_queue()),
         };
         if self.storage.materials_written.insert(named) {
+            self.storage.kept.bound(named, (id, queue));
             let mapped = self.map_material(id, &source);
             self.write_material(binding, &mapped);
         }

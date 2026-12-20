@@ -156,6 +156,16 @@ impl CheckedBindings {
     pub fn dynamic_offsets(&self) -> &[u32] {
         &self.0.offsets
     }
+    /// Whether every bound buffer is still the registry's current backing.
+    pub(super) fn check_fresh_buffers(
+        &self,
+        registry: &ResourceRegistry,
+    ) -> Result<(), ContractError> {
+        self.0
+            .buffers
+            .iter()
+            .try_for_each(|expected| registry.check_buffer(&expected.view))
+    }
     pub(super) fn validate_buffers(
         &self,
         registry: &ResourceRegistry,

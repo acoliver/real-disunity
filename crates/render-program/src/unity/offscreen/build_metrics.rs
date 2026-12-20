@@ -134,6 +134,13 @@ pub struct BuildMetrics {
     pub constant_placements: Cell<usize>,
     #[cfg(feature = "test-support")]
     pub pipeline_key_hashes: Cell<usize>,
+    /// Owned pipeline shapes built for key lookups; a request that matches a held shape in
+    /// place builds none.
+    #[cfg(feature = "test-support")]
+    pub pipeline_shapes_built: Cell<usize>,
+    /// Draw geometries cloned to look up or make a checked draw; a draw that hits builds none.
+    #[cfg(feature = "test-support")]
+    pub draw_geometry_clones: Cell<usize>,
 }
 
 impl BuildMetrics {

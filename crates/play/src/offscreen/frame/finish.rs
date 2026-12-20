@@ -44,7 +44,12 @@ impl<'a> Mapper<'a> {
             .fold(0_u32, |mask, camera| mask | camera.culling_mask);
         let mut cache = std::mem::take(&mut self.renderer_cache);
         for (index, view) in self.snapshot.renderers.iter().enumerate() {
-            if self.script.renderers.contains_key(&index) {
+            if self
+                .script
+                .renderers
+                .get(index)
+                .is_some_and(Option::is_some)
+            {
                 continue;
             }
             if mask
@@ -53,11 +58,10 @@ impl<'a> Mapper<'a> {
             {
                 continue;
             }
-            match self.reused_renderer(cache.get_mut(index), view) {
-                Ok(renderer) => {
-                    self.insert_renderer(RendererId(index as u64), renderer);
-                }
-                Err(skip) => *self.report.renderers_skipped.entry(skip).or_default() += 1,
+            if let Err(skip) =
+                self.reused_renderer(cache.get_mut(index), self.renderer_id(index), view)
+            {
+                *self.report.renderers_skipped.entry(skip).or_default() += 1;
             }
         }
         self.storage.keep_renderer_cache(cache);
@@ -76,8 +80,11 @@ impl<'a> Mapper<'a> {
             slot_blocks,
             ..
         } = parts;
-        let per_draw =
-            self.renderer_draw(&view.local_to_world, view.layer, view.rendering_layer_mask);
+        let per_draw = Arc::new(self.renderer_draw(
+            &view.local_to_world,
+            view.layer,
+            view.rendering_layer_mask,
+        ));
         Ok(Self::renderer_of(
             view,
             self.storage.next_revision(),
@@ -105,8 +112,9 @@ impl<'a> Mapper<'a> {
         let block = view
             .property_block
             .as_ref()
-            .map_or_else(PropertyLayer::default, |block| layer(block, &mut local));
-        let slot_blocks = slot_layers(&view.slot_blocks, slots.len(), &mut local);
+            .map_or_else(PropertyLayer::default, |block| layer(block, &mut local))
+            .into();
+        let slot_blocks = Arc::new(slot_layers(&view.slot_blocks, slots.len(), &mut local));
         Ok(RendererParts {
             mesh,
             materials: slots,
@@ -121,8 +129,8 @@ impl<'a> Mapper<'a> {
         view: &RendererView,
         revision: u64,
         (mesh, materials): (MeshId, Arc<Vec<MaterialId>>),
-        (block, slot_blocks): (PropertyLayer, BTreeMap<usize, PropertyLayer>),
-        per_draw: PropertyLayer,
+        (block, slot_blocks): (Arc<PropertyLayer>, Arc<BTreeMap<usize, PropertyLayer>>),
+        per_draw: Arc<PropertyLayer>,
     ) -> Renderer {
         Renderer {
             revision,
@@ -140,10 +148,7 @@ impl<'a> Mapper<'a> {
         if cache && let Some(known) = self.drain.slots.get(&key) {
             return known.clone();
         }
-        #[cfg(test)]
-        {
-            self.report.renderer_mappings += 1;
-        }
+        self.report.renderer_mappings += 1;
         let mapped = self.map_slots(key).map(Arc::new);
         if cache {
             self.drain.slots.insert(key, mapped.clone());
@@ -180,9 +185,40 @@ impl<'a> Mapper<'a> {
         Ok(slots)
     }
 
+    /// Whether the slots `key` maps are exactly `known`, with the gap and skip rules of
+    /// [`Self::map_slots`]. Each slot's material is bound as mapping them would, so the same
+    /// materials are written to the frame, but no list of the slots is built.
+    pub(super) fn slots_match(&mut self, key: Slots<'_>, known: &[MaterialId]) -> bool {
+        let mut drawn = 0;
+        let mut gap = false;
+        for slot in key.materials {
+            match slot.map(|id| self.material(id, key.queue)) {
+                Some(Ok(named)) => {
+                    if gap || known.get(drawn) != Some(&named) {
+                        return false;
+                    }
+                    drawn += 1;
+                }
+                Some(Err(_)) | None => gap = true,
+            }
+        }
+        drawn == known.len()
+    }
+
+    /// The frame id of renderer `index` of the snapshot's table.
+    pub(in crate::offscreen) fn renderer_id(&self, index: usize) -> RendererId {
+        self.storage.renderer_ids.of(index)
+    }
+
     pub(in crate::offscreen) fn insert_renderer(&mut self, id: RendererId, renderer: Renderer) {
         self.storage.renderers_written.insert(id);
-        self.frame.renderers.insert(id, renderer);
+        let replaced = self.frame.renderers.insert(id, renderer);
+        #[cfg(test)]
+        {
+            self.report.renderer_entries_replaced += usize::from(replaced.is_some());
+        }
+        #[cfg(not(test))]
+        drop(replaced);
     }
 
     /// Notes that the frame holds a render texture of `code`.
@@ -242,14 +278,12 @@ impl<'a> Mapper<'a> {
                 );
             }
         }
-        #[cfg(test)]
-        {
-            [
-                self.report.main_light_picks,
-                self.report.agreements,
-                self.report.per_draw_builds,
-            ] = self.light_memo.counts();
-        }
+        [
+            self.report.main_light_picks,
+            self.report.agreements,
+            self.report.per_draw_builds,
+        ] = self.light_memo.counts();
+        self.storage.kept.finish();
         self.storage.discard_unwritten(&mut self.frame);
         if self.storage.log_counts {
             self.log_drain_counts();

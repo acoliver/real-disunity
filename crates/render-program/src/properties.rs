@@ -178,7 +178,7 @@ impl PropertySet {
 
     /// Equal stamps mean equal values: every change gives the set a stamp no other content has,
     /// and an empty set has 0.
-    #[cfg(feature = "unity")]
+    #[cfg(any(feature = "unity", test))]
     pub(crate) fn stamp(&self) -> u64 {
         self.stamp
     }

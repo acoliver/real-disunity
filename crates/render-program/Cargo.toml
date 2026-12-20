@@ -32,6 +32,8 @@ thiserror.workspace = true
 allocation-counter = "0.8.1"
 worldrunner-unity-serialized = { path = "../unity-serialized" }
 worldrunner-render-gpu = { path = "../render-gpu", features = ["test-support"] }
+# Its encode counts show which operations an admission checked in full.
+worldrunner-render-post = { path = "../render-post", features = ["test-support"] }
 naga = { version = "30.0.0", features = ["spv-in", "spv-out", "wgsl-in", "msl-out"] }
 pollster.workspace = true
 # `noop` gives tests a device with chosen features that validates bindings without a GPU.

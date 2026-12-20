@@ -84,9 +84,9 @@ fn frame_of(rig: &mut Rig, depth_bits: u8, synthetic: SyntheticShader) -> Offscr
                 mesh: QUAD,
                 materials: vec![MaterialId(1)].into(),
                 layer: 1,
-                block: PropertyLayer::default(),
-                slot_blocks: std::collections::BTreeMap::new(),
-                per_draw,
+                block: std::sync::Arc::default(),
+                slot_blocks: std::sync::Arc::default(),
+                per_draw: std::sync::Arc::new(per_draw),
             },
         )
     };
@@ -334,7 +334,7 @@ fn a_triangle_is_outside_when_its_vertices_are_beyond_one_side_and_clockwise_one
     moved
         .values
         .set("_ObjectToWorld", PropertyValue::Matrix(matrix));
-    frame.renderers.get_mut(&RendererId(1)).unwrap().per_draw = moved;
+    frame.renderers.get_mut(&RendererId(1)).unwrap().per_draw = std::sync::Arc::new(moved);
     let counts = triangles(&mut rig, &frame);
     assert_eq!(
         (counts.total, counts.outside, counts.counter_clockwise),
@@ -349,7 +349,7 @@ fn a_triangle_is_outside_when_its_vertices_are_beyond_one_side_and_clockwise_one
     layer
         .values
         .set("_ObjectToWorld", PropertyValue::Matrix(mirrored));
-    frame.renderers.get_mut(&RendererId(2)).unwrap().per_draw = layer;
+    frame.renderers.get_mut(&RendererId(2)).unwrap().per_draw = std::sync::Arc::new(layer);
     let counts = triangles(&mut rig, &frame);
     assert_eq!(
         (counts.clockwise, counts.counter_clockwise, counts.outside),
@@ -377,7 +377,7 @@ fn a_triangle_with_a_vertex_at_or_behind_the_camera_is_behind_and_one_without_ar
     layer
         .values
         .set("_ObjectToWorld", PropertyValue::Matrix(behind));
-    frame.renderers.get_mut(&RendererId(1)).unwrap().per_draw = layer;
+    frame.renderers.get_mut(&RendererId(1)).unwrap().per_draw = std::sync::Arc::new(layer);
     // Flattened onto a line, the second renderer's triangles have no area.
     let mut flat = TRANSLATE_X;
     flat[5] = 0.0;
@@ -385,7 +385,7 @@ fn a_triangle_with_a_vertex_at_or_behind_the_camera_is_behind_and_one_without_ar
     layer
         .values
         .set("_ObjectToWorld", PropertyValue::Matrix(flat));
-    frame.renderers.get_mut(&RendererId(2)).unwrap().per_draw = layer;
+    frame.renderers.get_mut(&RendererId(2)).unwrap().per_draw = std::sync::Arc::new(layer);
     let counts = triangles(&mut rig, &frame);
     assert_eq!(
         (counts.total, counts.behind, counts.degenerate),
@@ -565,7 +565,7 @@ fn a_materials_fallback_gives_a_property_no_other_layer_sets_and_sits_below_the_
     let block = fallback_written(|frame| {
         frame.materials.get_mut(&MaterialId(1)).unwrap().fallback = gain([1.0; 4]);
         for renderer in frame.renderers.values_mut() {
-            renderer.block = gain([0.0; 4]);
+            renderer.block = std::sync::Arc::new(gain([0.0; 4]));
         }
     });
     assert_eq!(block, vec![[0, 0, 0, 0]; 16]);

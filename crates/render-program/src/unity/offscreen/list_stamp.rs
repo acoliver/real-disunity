@@ -184,9 +184,9 @@ struct DrawnRenderer {
     buffer: Option<BufferHandle>,
     layer: u32,
     materials: Vec<MaterialId>,
-    block: Option<PropertyLayer>,
-    slot_blocks: Option<BTreeMap<usize, PropertyLayer>>,
-    per_draw: Option<PropertyLayer>,
+    block: Arc<PropertyLayer>,
+    slot_blocks: Arc<BTreeMap<usize, PropertyLayer>>,
+    per_draw: Arc<PropertyLayer>,
 }
 
 impl DrawnRenderer {
@@ -198,9 +198,9 @@ impl DrawnRenderer {
             buffer: mesh_buffer(meshes, renderer.mesh),
             layer: renderer.layer,
             materials: renderer.materials.to_vec(),
-            block: Some(renderer.block.clone()),
-            slot_blocks: Some(renderer.slot_blocks.clone()),
-            per_draw: Some(renderer.per_draw.clone()),
+            block: Arc::clone(&renderer.block),
+            slot_blocks: Arc::clone(&renderer.slot_blocks),
+            per_draw: Arc::clone(&renderer.per_draw),
         }
     }
 
@@ -218,18 +218,9 @@ impl DrawnRenderer {
             && self.materials == renderer.materials.as_slice()
             && self.buffer == mesh_buffer(meshes, renderer.mesh)
             && (self.revision != 0 && self.revision == renderer.revision
-                || self
-                    .per_draw
-                    .as_ref()
-                    .is_some_and(|held| changed.layer(held, &renderer.per_draw))
-                    && self
-                        .block
-                        .as_ref()
-                        .is_some_and(|held| changed.layer(held, &renderer.block))
-                    && self
-                        .slot_blocks
-                        .as_ref()
-                        .is_some_and(|held| same_slot_blocks(held, &renderer.slot_blocks, changed)))
+                || changed.layer(&self.per_draw, &renderer.per_draw)
+                    && changed.layer(&self.block, &renderer.block)
+                    && same_slot_blocks(&self.slot_blocks, &renderer.slot_blocks, changed))
     }
 }
 
@@ -638,7 +629,7 @@ fn texture_ids(
         let Some(renderer) = frame.renderers.get(&item.renderer) else {
             continue;
         };
-        layers.extend([&renderer.per_draw, &renderer.block]);
+        layers.extend([&*renderer.per_draw, &*renderer.block]);
         layers.extend(renderer.slot_blocks.values());
         if let Some((_, material)) = material_of(frame, renderer, item) {
             layers.extend([

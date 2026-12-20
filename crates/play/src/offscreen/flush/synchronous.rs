@@ -4,6 +4,7 @@ use std::ops::Range;
 use std::time::Instant;
 
 use crate::offscreen::render_textures::RenderTextures;
+use worldrunner_render_program::runtime::RuntimeStats;
 use worldrunner_render_program::unity::offscreen::BuildKind;
 use worldrunner_render_program::unity::offscreen::frame::{OffscreenFrame, Record};
 use worldrunner_world_simulation::graphics::{GraphicsSnapshot, OffscreenWork};
@@ -13,6 +14,7 @@ use super::{
     OffscreenError, OffscreenHost, OffscreenOperations, PixelAnswer, Prepared, Probe, Report,
     Settling, Wanted, ids, parts,
 };
+use crate::offscreen::UiBatch;
 use crate::offscreen::adapter::{Reclaiming, build_for};
 use crate::offscreen::compute::ComputeDispatch;
 use crate::offscreen::frame::{Adapted, is_test_render};
@@ -40,12 +42,28 @@ fn with_globals(before: &[Record], segment: &[Record]) -> Vec<Record> {
     records
 }
 
+/// A flush adapted on the caller's thread, before its build: what the build thread needs to
+/// build, submit and read it back.
+pub(crate) struct PendingFlush {
+    snapshot: GraphicsSnapshot,
+    adapted: AdaptedFlush,
+}
+
+/// What adapting a flush leaves for its build.
+struct AdaptedFlush {
+    adapted: Adapted,
+    live_before: u64,
+    metrics: Option<RuntimeStats>,
+}
+
 impl OffscreenHost {
-    /// Runs the work of `snapshot` to completion and returns the compute buffers it changed.
+    /// Runs the work of `snapshot` to completion on this thread and returns the compute buffers it
+    /// changed. The player builds its flushes on its build thread instead.
     ///
     /// # Errors
     /// Fails when the records do not build together or the GPU refuses the work. Earlier
     /// enqueued parts still take effect; no CPU results from this flush are applied.
+    #[cfg(test)]
     pub fn flush(
         &mut self,
         snapshot: &GraphicsSnapshot,
@@ -54,11 +72,49 @@ impl OffscreenHost {
         self.flush_work(snapshot.into(), assets)
     }
 
+    /// [`Self::flush`] with UI work of its own.
+    #[cfg(test)]
     pub(crate) fn flush_work(
         &mut self,
         work: FrameWork<'_>,
         assets: &dyn Assets,
     ) -> Result<FlushOutcome, FlushError> {
+        let (snapshot, render_textures) = (work.snapshot, work.render_textures());
+        let adapted = self.adapt_flush_work(work, assets);
+        self.build_flush(snapshot, render_textures, adapted)
+    }
+
+    /// Adapts the flush of `snapshot` on this thread: uploads the materials' buffers, maps the
+    /// snapshot and makes room. The rest is [`Self::run_flush`].
+    pub(crate) fn adapt_flush(
+        &mut self,
+        snapshot: GraphicsSnapshot,
+        batch: UiBatch<'_>,
+        assets: &dyn Assets,
+    ) -> Box<PendingFlush> {
+        let work = FrameWork {
+            snapshot: &snapshot,
+            ui: None,
+            batch,
+        };
+        let adapted = self.adapt_flush_work(work, assets);
+        Box::new(PendingFlush { snapshot, adapted })
+    }
+
+    /// Builds, submits and reads back a flush [`Self::adapt_flush`] adapted.
+    ///
+    /// # Errors
+    /// As [`Self::flush`].
+    pub(crate) fn run_flush(
+        &mut self,
+        pending: Box<PendingFlush>,
+    ) -> Result<FlushOutcome, FlushError> {
+        let PendingFlush { snapshot, adapted } = *pending;
+        let render_textures = RenderTextures::new(&snapshot.render_textures, None);
+        self.build_flush(&snapshot, render_textures, adapted)
+    }
+
+    fn adapt_flush_work(&mut self, work: FrameWork<'_>, assets: &dyn Assets) -> AdaptedFlush {
         let metrics = crate::update_timing::Profile::enabled().then(|| {
             self.runtime.profile_pipeline_cache(true);
             self.runtime
@@ -66,7 +122,6 @@ impl OffscreenHost {
             self.runtime.stats()
         });
         let snapshot = work.snapshot;
-        let render_textures = work.render_textures();
         let live_before = self.runtime.live_bytes();
         let started = Instant::now();
         // The render textures a kernel writes need storage binding usage when they are made.
@@ -105,6 +160,28 @@ impl OffscreenHost {
         );
         adapted.report.reclaimed.add(reclaimed);
         adapted.report.phases.adapt = started.elapsed();
+        AdaptedFlush {
+            adapted,
+            live_before,
+            metrics,
+        }
+    }
+
+    fn build_flush(
+        &mut self,
+        snapshot: &GraphicsSnapshot,
+        render_textures: RenderTextures<'_>,
+        flush: AdaptedFlush,
+    ) -> Result<FlushOutcome, FlushError> {
+        #[cfg(test)]
+        {
+            self.built_on = Some(std::thread::current().id());
+        }
+        let AdaptedFlush {
+            mut adapted,
+            live_before,
+            metrics,
+        } = flush;
         let result = match adapted.ui_error.take() {
             Some(error) => Err(OffscreenError::Refused(error).into()),
             None => self.run(snapshot, render_textures, &mut adapted),
@@ -112,8 +189,21 @@ impl OffscreenHost {
         let error = result.as_ref().err().map(ToString::to_string);
         self.game_buffers.release_constants(&mut self.runtime);
         self.settle();
+        if let Some(prior) = metrics {
+            self.note_flush_counts(prior, &adapted);
+        }
+        self.note("flush", live_before, &adapted.report, error);
+        let report = self.adapter.recycle_frame(adapted);
+        result.map(|produced| FlushOutcome {
+            writes: produced.writes,
+            pixels: produced.pixels,
+            report,
+        })
+    }
+
+    /// Notes the pipelines and bind groups a profiled flush built, and stops profiling them.
+    fn note_flush_counts(&mut self, prior: RuntimeStats, adapted: &Adapted) {
         crate::update_timing::Profile::detail("sync_build_counts", || {
-            let prior = metrics.expect("recording active at drain start");
             let now = self.runtime.stats();
             format!(
                 "pipeline_hits={} pipelines_built={} bind_groups={} segment_builds={} renderers={} materials={}",
@@ -125,17 +215,8 @@ impl OffscreenHost {
                 adapted.frame.materials.len()
             )
         });
-        if metrics.is_some() {
-            self.runtime.profile_pipeline_cache(false);
-            self.runtime.set_phase_reporter(None);
-        }
-        self.note("flush", live_before, &adapted.report, error);
-        let report = self.adapter.recycle_frame(adapted);
-        result.map(|produced| FlushOutcome {
-            writes: produced.writes,
-            pixels: produced.pixels,
-            report,
-        })
+        self.runtime.profile_pipeline_cache(false);
+        self.runtime.set_phase_reporter(None);
     }
 
     fn run(
@@ -445,9 +526,9 @@ mod tests {
                 mesh: MeshId(2),
                 layer: 1,
                 materials: std::sync::Arc::default(),
-                block: worldrunner_render_program::layers::PropertyLayer::default(),
-                slot_blocks: std::collections::BTreeMap::new(),
-                per_draw: worldrunner_render_program::layers::PropertyLayer::default(),
+                block: std::sync::Arc::default(),
+                slot_blocks: std::sync::Arc::default(),
+                per_draw: std::sync::Arc::default(),
             },
         );
         frame.taps.push(0);

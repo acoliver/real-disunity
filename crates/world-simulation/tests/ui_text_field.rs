@@ -164,7 +164,7 @@ fn rejects_length_unsupported_and_missing_glyph_atomically_and_submits() {
     let (w, mut r, fonts, object) = fixture(2);
     for (value, reason) in [
         ("AAA", TextReject::MaxLength),
-        ("é", TextReject::Font(UiError::UnsupportedShaping('é'))),
+        ("é", TextReject::Font(UiError::MissingGlyph('é'))),
         ("Z", TextReject::Font(UiError::MissingGlyph('Z'))),
     ] {
         assert_eq!(

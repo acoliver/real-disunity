@@ -1,6 +1,5 @@
 use rustc_hash::FxHashMap;
 use std::cell::Cell;
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::super::frame::{
@@ -255,9 +254,9 @@ fn drawn_frame() -> OffscreenFrame {
             mesh: MeshId(9),
             materials: Arc::default(),
             layer: 0,
-            block: PropertyLayer::default(),
-            slot_blocks: BTreeMap::default(),
-            per_draw: PropertyLayer::default(),
+            block: Arc::default(),
+            slot_blocks: Arc::default(),
+            per_draw: Arc::default(),
         },
     );
     let Record::Draws(draws) = &mut inputs.records[0] else {
@@ -267,9 +266,9 @@ fn drawn_frame() -> OffscreenFrame {
         renderer: RENDERER,
         slot: 0,
         material: None,
-        pass: crate::unity::shader::PassSelector::Index(0),
+        pass: crate::unity::shader::PassSelector::Index(0).into(),
         instances: Instances::Count(1),
-        per_draw: PropertyLayer::default(),
+        per_draw: PropertyLayer::default().into(),
     });
     inputs
 }
@@ -513,8 +512,7 @@ fn tinted_frame(tint: f32) -> OffscreenFrame {
         unreachable!()
     };
     let list = Arc::make_mut(list);
-    list.draws[0]
-        .per_draw
+    Arc::make_mut(&mut list.draws[0].per_draw)
         .values
         .set("_Tint", PropertyValue::Float(tint));
     let mut values = PropertyLayer::default();
@@ -529,7 +527,7 @@ fn two_draws(inputs: &mut OffscreenFrame) {
     };
     let list = Arc::make_mut(list);
     let mut second = list.draws[0].clone();
-    second.pass = PassSelector::Index(1);
+    second.pass = PassSelector::Index(1).into();
     list.draws.push(second);
 }
 
@@ -602,7 +600,9 @@ fn replay_metrics_list_miss_is_draws_when_a_draw_differs_in_what_it_draws() {
         ("instances", |list| {
             list.draws[1].instances = Instances::Count(2);
         }),
-        ("pass", |list| list.draws[1].pass = PassSelector::Index(3)),
+        ("pass", |list| {
+            list.draws[1].pass = PassSelector::Index(3).into();
+        }),
         ("slot", |list| list.draws[0].slot = 1),
         ("material", |list| {
             list.draws[0].material = Some(MaterialId(4));
@@ -623,8 +623,7 @@ fn replay_metrics_list_miss_is_values_when_only_values_other_than_constants_chan
     let held = tinted_frame(0.0);
     let edits: [ListEdit; 2] = [
         ("per-draw value", |list| {
-            list.draws[0]
-                .per_draw
+            Arc::make_mut(&mut list.draws[0].per_draw)
                 .values
                 .set("_Tint", PropertyValue::Float(1.0));
         }),

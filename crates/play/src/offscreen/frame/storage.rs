@@ -1,7 +1,9 @@
 //! Storage lent to one mapping pass and returned after the build consumes its input.
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Weak};
+
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use worldrunner_render_program::ids::{MaterialId, RendererId};
 use worldrunner_render_program::layers::PropertyLayer;
@@ -9,40 +11,47 @@ use worldrunner_render_program::unity::offscreen::CameraProbe;
 use worldrunner_render_program::unity::offscreen::frame::{
     Attachments, DrawList, DrawRaster, ListDraw, Material, OffscreenFrame, Record,
 };
-use worldrunner_world_simulation::graphics::RendererListDesc;
+use worldrunner_world_simulation::graphics::{GraphicsSnapshot, RendererListDesc};
 
 use super::globals::GlobalCache;
+use super::kept::Kept;
+use super::renderer_ids::RendererIds;
 use super::reuse::Cached;
 use super::{Available, Placed};
 
+#[derive(Default)]
 pub(in crate::offscreen) struct FrameStorage {
     frame: Option<OffscreenFrame>,
     placements: Vec<Placed>,
     // Clear would release every B-tree node. Track writes in this pass and remove any unwritten
     // entries before handing the frame to the builder. Previous values never supply a mapping.
-    pub(crate) materials_written: FxHashSet<MaterialId>,
-    pub(crate) material_sources: FxHashMap<MaterialId, Weak<Material>>,
+    pub(super) materials_written: FxHashSet<MaterialId>,
+    pub(super) material_sources: FxHashMap<MaterialId, Weak<Material>>,
     pub(super) globals: GlobalCache,
-    pub(crate) log_counts: bool,
+    /// What the slot lists of the renderer cache stay valid for.
+    pub(super) kept: Kept,
+    pub(super) log_counts: bool,
     cache: DrainCache,
     /// Tests set it to map without the main-light memo.
     #[cfg(test)]
-    pub(crate) unmemoized_lights: bool,
-    // The previous update's mapping of each renderer, by snapshot index.
+    pub(super) unmemoized_lights: bool,
+    // The previous update's mapping of each renderer, with its stable frame id.
     renderer_cache: Vec<Option<Cached>>,
+    renderer_cache_ids: Vec<RendererId>,
     pub(in crate::offscreen) empty_slots: Arc<Vec<MaterialId>>,
-    pub(crate) renderers_written: FxHashSet<RendererId>,
-    pub(crate) slots: Vec<Vec<MaterialId>>,
+    /// What the script mesh draws of the last update made, which the next shares.
+    pub(in crate::offscreen) mesh_draws: crate::offscreen::mesh_draw_memory::MeshDrawMemory,
+    pub(in crate::offscreen) renderers_written: FxHashSet<RendererId>,
+    pub(in crate::offscreen) renderer_ids: RendererIds,
+    pub(super) slots: Vec<Vec<MaterialId>>,
     pub(in crate::offscreen) draws: Vec<Vec<ListDraw>>,
-    /// The retained resolutions of the previous pass, one per list position
-    /// in the order lists are resolved. A position is the nth `draw_list`
-    /// call of the pass, not the list id: ids can be created in any order.
+    /// The buffer the lists collect their candidates in, empty between lists.
+    pub(in crate::offscreen) candidates: Vec<crate::offscreen::lists::Candidate>,
+    /// The layers list items carry for each answer of the main light, which every update shares.
+    pub(in crate::offscreen) item_layers: [Option<Arc<PropertyLayer>>; 3],
     pub(crate) retained_lists: Vec<Option<RetainedList>>,
     pub(crate) retained_list_position: usize,
-    /// The retained cull results of the previous pass, by cull record id.
     pub(crate) retained_culls: FxHashMap<u64, RetainedCull>,
-    /// The next revision to hand out, starting at 1. Revisions are counters, not
-    /// hashes of content: two different contents never share one.
     pub(crate) next_revision: u64,
 }
 
@@ -101,6 +110,15 @@ pub(crate) struct RetainedCull {
     pub(crate) out_by_planes: usize,
 }
 
+/// What taking the renderer cache did, for the report.
+pub(super) struct CacheTake {
+    /// The entries were dropped because the snapshot's renderer count changed.
+    pub(super) dropped: bool,
+    /// The entries the cache held and the renderers the snapshot has.
+    pub(super) held: usize,
+    pub(super) asked: usize,
+}
+
 #[derive(Default)]
 enum DrainCache {
     #[default]
@@ -109,32 +127,13 @@ enum DrainCache {
     Disabled,
 }
 
-impl Default for FrameStorage {
-    fn default() -> Self {
-        Self {
-            frame: None,
-            placements: Vec::new(),
-            materials_written: FxHashSet::default(),
-            material_sources: FxHashMap::default(),
-            globals: GlobalCache::default(),
-            log_counts: false,
-            cache: DrainCache::default(),
-            #[cfg(test)]
-            unmemoized_lights: false,
-            renderer_cache: Vec::new(),
-            empty_slots: Arc::default(),
-            renderers_written: FxHashSet::default(),
-            slots: Vec::new(),
-            draws: Vec::new(),
-            retained_lists: Vec::new(),
-            retained_list_position: 0,
-            retained_culls: FxHashMap::default(),
-            next_revision: 1,
-        }
-    }
-}
-
 impl FrameStorage {
+    pub(crate) fn next_revision(&mut self) -> u64 {
+        let revision = self.next_revision.max(1);
+        self.next_revision = revision.saturating_add(1).max(1);
+        revision
+    }
+
     pub(in crate::offscreen) fn with_counts(log_counts: bool) -> Self {
         Self {
             log_counts,
@@ -142,14 +141,13 @@ impl FrameStorage {
         }
     }
 
-    /// Hands out the next revision, unique within this storage.
-    pub(crate) fn next_revision(&mut self) -> u64 {
-        let revision = self.next_revision;
-        self.next_revision = self.next_revision.saturating_add(1).max(1);
-        revision
-    }
-
-    pub(crate) fn begin(&mut self, available: &Available) -> (OffscreenFrame, Vec<Placed>) {
+    pub(super) fn begin(
+        &mut self,
+        snapshot: &GraphicsSnapshot,
+        available: &Available,
+    ) -> (OffscreenFrame, Vec<Placed>) {
+        self.kept
+            .begin(&snapshot.materials, available, self.cache_drain());
         self.materials_written.clear();
         self.renderers_written.clear();
         self.retained_list_position = 0;
@@ -173,21 +171,40 @@ impl FrameStorage {
         matches!(self.cache, DrainCache::Enabled)
     }
 
-    /// The renderers the last update mapped, one entry for each of the `count` renderers of the
-    /// snapshot. The entries are dropped when the count differs from the last update's or when
-    /// caching is off, and the cache is then empty.
-    pub(crate) fn take_renderer_cache(&mut self, count: usize) -> Vec<Option<Cached>> {
-        let mut cache = std::mem::take(&mut self.renderer_cache);
-        if cache.len() != count || !self.cache_drain() {
-            cache.clear();
+    /// The renderers the last update mapped, now reordered by their stable frame ids.
+    pub(super) fn take_renderer_cache(&mut self, count: usize) -> (Vec<Option<Cached>>, CacheTake) {
+        let old_ids = std::mem::take(&mut self.renderer_cache_ids);
+        let old_cache = std::mem::take(&mut self.renderer_cache);
+        let held = old_cache.len();
+        let mut by_id: BTreeMap<RendererId, Option<Cached>> =
+            old_ids.into_iter().zip(old_cache).collect();
+        let mut dropped = false;
+        let mut cache = Vec::with_capacity(count);
+        for index in 0..count {
+            let entry = self
+                .renderer_ids
+                .get(index)
+                .and_then(|id| by_id.remove(&id));
+            dropped |= entry.is_none();
+            cache.push(entry.flatten());
         }
-        if self.cache_drain() {
+        dropped |= by_id.values().any(Option::is_some);
+        let taken = CacheTake {
+            dropped: self.cache_drain() && dropped,
+            held,
+            asked: count,
+        };
+        if !self.cache_drain() {
+            cache.clear();
             cache.resize_with(count, || None);
         }
-        cache
+        (cache, taken)
     }
 
-    pub(crate) fn keep_renderer_cache(&mut self, cache: Vec<Option<Cached>>) {
+    pub(super) fn keep_renderer_cache(&mut self, cache: Vec<Option<Cached>>) {
+        self.renderer_cache_ids = (0..cache.len())
+            .filter_map(|index| self.renderer_ids.get(index))
+            .collect();
         self.renderer_cache = cache;
     }
 
@@ -210,7 +227,7 @@ impl FrameStorage {
 
     /// Drops what this pass did not write. A map the pass wrote in full has nothing to drop, and
     /// the check spares hashing every id.
-    pub(crate) fn discard_unwritten(&mut self, frame: &mut OffscreenFrame) {
+    pub(super) fn discard_unwritten(&mut self, frame: &mut OffscreenFrame) {
         let materials = &self.materials_written;
         if materials.len() != self.material_sources.len() {
             self.material_sources.retain(|id, _| materials.contains(id));
@@ -230,6 +247,11 @@ impl FrameStorage {
         mut placements: Vec<Placed>,
     ) {
         for renderer in frame.renderers.values_mut().rev() {
+            // A mapping the renderer cache still holds stays in the frame, so that the next
+            // update that reuses it finds its entry in place.
+            if Arc::strong_count(&renderer.materials) > 1 {
+                continue;
+            }
             let slots = std::mem::replace(&mut renderer.materials, Arc::clone(&self.empty_slots));
             if let Some(mut slots) = Arc::into_inner(slots)
                 && slots.capacity() > 0
@@ -247,11 +269,6 @@ impl FrameStorage {
                 self.draws.push(draws);
             }
         }
-        // Retained lists are shared with the frame's records, so
-        // `Arc::into_inner` above left them alone; they stay in
-        // `retained_lists` for the next pass. A retained list whose frame
-        // record was recycled into `draws` is still held by the retained
-        // entry, so nothing is lost either way.
         placements.clear();
         self.placements = placements;
         self.frame = Some(frame);

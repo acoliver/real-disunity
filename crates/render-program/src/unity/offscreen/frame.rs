@@ -186,14 +186,14 @@ pub struct Renderer {
     pub materials: Arc<Vec<MaterialId>>,
     pub layer: u32,
     /// The renderer's property block, which every slot's draws read.
-    pub block: PropertyLayer,
+    pub block: Arc<PropertyLayer>,
     /// The property block of single slots, by slot index. A slot's draws read its block above
     /// `block`, so it wins over `block` for a name both set. A slot without an entry reads
     /// `block` alone.
-    pub slot_blocks: BTreeMap<usize, PropertyLayer>,
+    pub slot_blocks: Arc<BTreeMap<usize, PropertyLayer>>,
     /// The values the caller supplies for this renderer's draws, such as its matrices, under
     /// the names its shaders use.
-    pub per_draw: PropertyLayer,
+    pub per_draw: Arc<PropertyLayer>,
 }
 
 impl std::fmt::Debug for Renderer {
@@ -372,13 +372,14 @@ pub struct ListDraw {
     pub slot: usize,
     /// The material that replaces the slot's own, if any.
     pub material: Option<MaterialId>,
-    /// Which pass of the material's shader draws.
-    pub pass: PassSelector,
+    /// Which pass of the material's shader draws. Items of one list share a selector.
+    pub pass: Arc<PassSelector>,
     /// The instances of the sub-mesh the draw makes.
     pub instances: Instances,
     /// The values the list gives this draw alone, such as a light factor that depends on the
     /// culling result the draw came from. They win over the renderer's own `per_draw` values.
-    pub per_draw: PropertyLayer,
+    /// Items with equal values share one layer.
+    pub per_draw: Arc<PropertyLayer>,
 }
 
 /// The raster state a script set for the draws of a record, over the state their passes resolve.

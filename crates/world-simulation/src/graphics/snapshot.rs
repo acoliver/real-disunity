@@ -92,6 +92,9 @@ pub enum RendererMesh {
 /// A renderer that a camera of the frame may draw.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RendererView {
+    /// The renderer component this view reads. It names the renderer across takes, whatever place
+    /// the view has in the table.
+    pub component: ComponentHandle,
     /// Column-major, from the mesh's own coordinates to the world.
     pub local_to_world: [f32; 16],
     pub mesh: RendererMesh,
@@ -653,7 +656,7 @@ impl RendererBuilder {
                 };
                 let layer = u32::from(world.object_layer(component.object)?);
                 Ok(Some(renderer_view(
-                    renderer,
+                    (handle, renderer),
                     placement,
                     (mesh, layer),
                     world,
@@ -687,13 +690,14 @@ impl RendererBuilder {
 
 /// What a camera needs of `renderer`, which draws `mesh` on `layer` at `placement`.
 fn renderer_view(
-    renderer: &MeshRenderer,
+    (component, renderer): (ComponentHandle, &MeshRenderer),
     placement: Mat4,
     (mesh, layer): (u64, u32),
     world: &World,
 ) -> RendererView {
     let slots = renderer.material_count as usize;
     RendererView {
+        component,
         local_to_world: placement.to_cols_array(),
         mesh: RendererMesh::Asset(mesh),
         layer,

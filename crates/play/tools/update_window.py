@@ -24,6 +24,17 @@ LIST_TIMINGS_NS = {
 COUNTERS = ("drains", "lists_replayed", "lists_built", "draws_replayed", "draws_planned",
             "renderer_list_calls", "mesh_list_calls", "renderer_list_plan_calls",
             "mesh_list_plan_calls")
+# The renderer cache counters of `mapper_counters`, summed within an update. The window reports
+# each as a sum over its updates and as the spread of the per-update values.
+RENDERER_CACHE_COUNTERS = (
+    "renderers_reused", "renderers_remapped", "remap_view", "remap_mesh", "remap_slots",
+    "remap_readings", "remap_new", "renderer_cache_dropped", "renderer_cache_prev",
+    "renderer_cache_now", "per_draw_builds", "main_light_picks", "renderer_mappings",
+    "light_agreements")
+COUNTERS += RENDERER_CACHE_COUNTERS
+ENCODE_COUNTERS = ("operations_validated", "operations_reused", "draws_validated",
+                   "draws_recorded", "bundles_built", "bundles_executed", "passes_begun",
+                   "draw_ops_fresh", "draw_ops_unremembered", "draw_ops_changed")
 BUILD_COUNTS = ("lists_replayed", "lists_built")
 REPLAY_FIELDS = tuple(f"replay_{name}" for name in (
     "eligible", "disabled", "missing_none", "missing_ordinary", "missing_sync", "effects",
@@ -80,7 +91,7 @@ def fields(line, frame=None):
     timers = prefix
     for token in line.split():
         key, _, value = token.partition("=")
-        if key in COUNTERS or key in LIST_TIMINGS_NS:
+        if key in COUNTERS or key in ENCODE_COUNTERS or key in LIST_TIMINGS_NS:
             count = int(value)
             if count < 0:
                 raise ValueError(f"negative {key}")
@@ -225,8 +236,10 @@ def summarize(lines, first, last):
         "phases_ms": group(kept.values(), PHASES),
         "details_ms": group(kept.values(), DETAILS + tuple(LIST_TIMINGS_NS.values()) +
                              ("unattributed_list_plan",)),
+        "encode_counters": group(kept.values(), ENCODE_COUNTERS),
         "host_ms": group(kept_host, HOST_FIELDS),
         "host_incomplete_frames": sorted(incomplete_host),
+        "counters_per_update": group(kept.values(), RENDERER_CACHE_COUNTERS),
         "builds": build_split(kept.values()),
         "counters": {key: sum(row.get(key, 0) for row in kept.values())
                      for key in COUNTERS if any(key in row for row in kept.values())},

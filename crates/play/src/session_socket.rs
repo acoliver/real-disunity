@@ -27,7 +27,7 @@ impl SessionSocket {
     ) -> Result<Self, std::io::Error> {
         let _ = std::fs::remove_file(path);
         let listener = UnixListener::bind(path)?;
-        let handle = thread::spawn(move || serve(listener, commands, replies));
+        let handle = thread::spawn(move || serve(&listener, &commands, &replies));
         Ok(Self {
             handle,
             path: path.to_path_buf(),
@@ -41,21 +41,20 @@ impl SessionSocket {
 }
 
 fn serve(
-    listener: UnixListener,
-    commands: Sender<SessionCommand>,
-    replies: Receiver<SessionResult>,
+    listener: &UnixListener,
+    commands: &Sender<SessionCommand>,
+    replies: &Receiver<SessionResult>,
 ) {
     let Ok((stream, _)) = listener.accept() else {
         return;
     };
     let _ = handle_client(stream, commands, replies);
-    let _ = listener;
 }
 
 fn handle_client(
     stream: UnixStream,
-    commands: Sender<SessionCommand>,
-    replies: Receiver<SessionResult>,
+    commands: &Sender<SessionCommand>,
+    replies: &Receiver<SessionResult>,
 ) -> std::io::Result<()> {
     let mut writer = stream.try_clone()?;
     let mut reader = BufReader::new(stream);

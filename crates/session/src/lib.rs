@@ -24,12 +24,12 @@ pub enum SessionCommand {
         text: String,
     },
     Pointer {
-        x: f32,
-        y: f32,
+        x: f64,
+        y: f64,
     },
     Click {
-        x: f32,
-        y: f32,
+        x: f64,
+        y: f64,
         button: String,
     },
     UiTree,
@@ -197,7 +197,10 @@ impl Session {
     }
 
     pub fn is_idle(&self) -> bool {
-        self.commands.is_empty() && self.due.is_empty() && self.remaining_ticks == 0 && self.wait.is_none()
+        self.commands.is_empty()
+            && self.due.is_empty()
+            && self.remaining_ticks == 0
+            && self.wait.is_none()
     }
 
     pub fn quit_requested(&self) -> bool {
@@ -421,7 +424,7 @@ mod tests {
     fn results_carry_frame_tick_and_clocks() {
         let result = SessionResult::ok(4, 7, 0.5, 0.5, 0.5, None);
         assert_eq!((result.frame, result.tick), (4, 7));
-        assert_eq!(result.game_time, 0.5);
+        assert_eq!(result.game_time.to_bits(), 0.5_f64.to_bits());
         assert!(result.error.is_none());
         let failed = SessionResult::error(2, 3, "no such label");
         assert_eq!(failed.error.as_deref(), Some("no such label"));

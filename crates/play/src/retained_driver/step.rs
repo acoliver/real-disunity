@@ -87,7 +87,7 @@ impl PlayerRetainedDriver {
             frame,
             keys: Vec::new(),
             pointer_events: Vec::new(),
-            step: self.session_fixed_dt(),
+            step: Self::session_fixed_dt(),
         };
         CpuProfile::start_update(frame);
         let driver = CpuProfile::span("driver_step");
@@ -116,7 +116,7 @@ impl PlayerRetainedDriver {
         captured
     }
 
-    fn session_fixed_dt(&self) -> std::time::Duration {
+    fn session_fixed_dt() -> std::time::Duration {
         std::time::Duration::from_nanos(1_000_000_000 / 60)
     }
 

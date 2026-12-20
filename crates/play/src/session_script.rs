@@ -7,8 +7,8 @@
 //! ends at its timeout with a named error. Results carry the update number and the host
 //! clock (`DisunityHost::input_time`).
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
-use std::time::{Duration, Instant};
+use std::sync::mpsc::{Receiver, Sender};
+use std::time::Duration;
 
 use worldrunner_disunity_runtime::{DisunityHost, HostError};
 use worldrunner_scene_viewer::RetainedTick;
@@ -28,8 +28,6 @@ pub(crate) struct SessionScript {
     pending_capture: Option<PathBuf>,
     pending_wait: Option<PendingWait>,
     pending_ui: Option<SessionCommand>,
-    started: Option<Instant>,
-    times: Vec<Duration>,
     pending_step: bool,
     quit: bool,
 }
@@ -56,8 +54,6 @@ impl SessionScript {
             pending_capture: None,
             pending_wait: None,
             pending_ui: None,
-            started: None,
-            times: Vec::new(),
             pending_step: false,
             quit: false,
         }
@@ -70,7 +66,7 @@ impl SessionScript {
     pub(crate) fn seed_window(
         &mut self,
         keys: &[(u64, u16, bool)],
-        clicks: &[(u64, f32, f32)],
+        clicks: &[(u64, f64, f64)],
         captures: &[(u64, PathBuf)],
     ) {
         for (_, code, pressed) in keys {
@@ -100,10 +96,6 @@ impl SessionScript {
         self.advanced
     }
 
-    pub(crate) fn times(&self) -> &[Duration] {
-        &self.times
-    }
-
     pub(crate) fn quit(&self) -> bool {
         self.quit
     }
@@ -118,10 +110,6 @@ impl SessionScript {
 
     pub(crate) fn pending_wait(&self) -> Option<&PendingWait> {
         self.pending_wait.as_ref()
-    }
-
-    pub(crate) fn pending_ui(&self) -> Option<&SessionCommand> {
-        self.pending_ui.as_ref()
     }
 
     pub(crate) fn take_pending_ui(&mut self) -> Option<SessionCommand> {
@@ -140,7 +128,13 @@ impl SessionScript {
             return self.advance_wait();
         }
         match self.session.next_turn(false) {
-            SessionTurn::Held => Turn::Held,
+            SessionTurn::Held => {
+                if self.pending_step && self.session.is_idle() {
+                    self.pending_step = false;
+                    self.reply_ok_no_host(None);
+                }
+                Turn::Held
+            }
             SessionTurn::Advance { .. } => {
                 self.mirror_wait();
                 let frame = self.advanced;
@@ -207,15 +201,19 @@ impl SessionScript {
         let Turn::Advance { step, .. } = turn else {
             return Ok(());
         };
-        self.started = Some(Instant::now());
-        for command in self.session.take_due() {
-            self.apply_due(host, &command)?;
-        }
+        self.apply_pending(host)?;
         let nanos = u64::try_from(step.as_nanos())
             .map_err(|_| PlayError::Invalid("frame delta too long".into()))?;
         host.advance_with_render_span(nanos, 1_000_000_000, || {
             worldrunner_scene_viewer::cpu_profile::CpuProfile::span("managed_render")
         })?;
+        Ok(())
+    }
+
+    pub(crate) fn apply_pending(&mut self, host: &mut DisunityHost) -> Result<(), PlayError> {
+        for command in self.session.take_due() {
+            self.apply_due(host, &command)?;
+        }
         Ok(())
     }
 
@@ -242,11 +240,11 @@ impl SessionScript {
                 push_text(host, &TextInput::Commit(text.clone()))?;
             }
             SessionCommand::Pointer { x, y } => {
-                push_pointer(host, PointerEvent::Moved([f64::from(*x), f64::from(*y)]))?;
+                push_pointer(host, PointerEvent::Moved([*x, *y]))?;
             }
             SessionCommand::Click { x, y, button } => {
                 let button = parse_button(button)?;
-                push_pointer(host, PointerEvent::Moved([f64::from(*x), f64::from(*y)]))?;
+                push_pointer(host, PointerEvent::Moved([*x, *y]))?;
                 push_pointer(
                     host,
                     PointerEvent::Button {
@@ -282,14 +280,7 @@ impl SessionScript {
     /// Records a delivered capture and replies with the frame and clock.
     pub(crate) fn capture_delivered(&mut self, host: &DisunityHost) {
         self.pending_capture = None;
-        self.close_time();
         self.reply_ok(host, None);
-    }
-
-    pub(crate) fn close_time(&mut self) {
-        if let Some(started) = self.started.take() {
-            self.times.push(started.elapsed());
-        }
     }
 
     /// Called after each presented update: completes a `run_until` wait whose condition
@@ -336,6 +327,18 @@ impl SessionScript {
         ));
     }
 
+    pub(crate) fn ui_unavailable(&self, command: &SessionCommand) {
+        let name = match command {
+            SessionCommand::UiTree => "ui_tree",
+            SessionCommand::Find { .. } => "find",
+            SessionCommand::ClickLabel { .. } => "click_label",
+            _ => return,
+        };
+        self.reply_error(format!(
+            "{name} unavailable: DisunityHost exposes rendered UI presentation only; the FFI session does not retain a UiRouter"
+        ));
+    }
+
     fn reply_clock(&self, host: &DisunityHost) {
         let clocks = clocks(host);
         let _ = self.replies.send(SessionResult::ok(
@@ -370,32 +373,10 @@ impl SessionScript {
             }
         }
     }
-
-    /// Blocks for the next command when the queue is idle, for a windowless run that
-    /// would otherwise close. Returns `false` when the sender is gone.
-    pub(crate) fn wait_for_command(&mut self, timeout: Duration) -> bool {
-        match self.inbox.recv_timeout(timeout) {
-            Ok(SessionCommand::Quit) => {
-                self.quit = true;
-                self.reply_ok_no_host(None);
-                true
-            }
-            Ok(command) => {
-                self.session.enqueue(command);
-                true
-            }
-            Err(RecvTimeoutError::Timeout) | Err(RecvTimeoutError::Disconnected) => false,
-        }
-    }
-
-    /// Whether the session still has work or a wait outstanding.
-    pub(crate) fn has_work(&self) -> bool {
-        !self.quit && (self.pending_wait.is_some() || self.pending_capture.is_some())
-    }
 }
 
 fn clocks(host: &DisunityHost) -> (f64, f64, f64) {
-    let game = host.input_time().map(|d| d.as_secs_f64()).unwrap_or(0.0);
+    let game = host.input_time().map_or(0.0, |d| d.as_secs_f64());
     (game, game, game)
 }
 

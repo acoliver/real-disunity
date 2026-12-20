@@ -25,6 +25,7 @@ mod group;
 mod interaction;
 mod layers;
 mod layout;
+mod labels;
 mod layout_groups;
 mod material;
 mod positioning;
@@ -37,6 +38,7 @@ pub use interaction::{
     UiSemanticTree, UiSemanticUpdate, UiSemanticValue, UiSemantics, UiStyle,
 };
 pub use interaction::{UiAction, UiControl, UiControlKind, UiKey, UiResponse, UiRouter, UiSlider};
+pub use labels::UiLabel;
 pub use layout_groups::{UiAlign, UiAxis, UiGridFlow, UiLayoutGroup, UiLayoutRules, UiSize};
 pub use scroll::UiScrollView;
 mod distance;

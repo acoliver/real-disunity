@@ -298,7 +298,11 @@ fn depth_tested_annotation_preserves_shadowed_capture_continuation() {
 
 #[test]
 fn depth_tested_and_always_visible_annotations_share_painter_order() {
-    fn run_case(orders: &[i32], include_hidden: bool, expected: &[&str]) {
+    fn run_case(
+        orders: &[i32],
+        include_hidden: bool,
+        expected: &[&str],
+    ) -> Vec<(i32, Vec<u8>, [u8; 4])> {
         let mut driver = Driver::default();
         let events = driver.events.clone();
         let mut run = depth_host(profiles()[2])
@@ -356,16 +360,18 @@ fn depth_tested_and_always_visible_annotations_share_painter_order() {
             }
         }
         run.shutdown().unwrap();
-        assert!(
-            mismatches.is_empty(),
-            "annotation pixel mismatches: {mismatches:?}"
-        );
+        mismatches
     }
 
+    let mut mismatches = Vec::new();
     // A fresh -1-only run separates second-update state from painter-order behavior.
-    run_case(&[-1], true, &["green"]);
+    mismatches.extend(run_case(&[-1], true, &["green"]));
     // This sequence reproduces the failure and reports stats and an off-line pixel first.
-    run_case(&[1, -1], true, &["red", "green"]);
+    mismatches.extend(run_case(&[1, -1], true, &["red", "green"]));
     // The depth-tested order -1 draw precedes the always-visible order 0 draw.
-    run_case(&[-1], false, &["green"]);
+    mismatches.extend(run_case(&[-1], false, &["green"]));
+    assert!(
+        mismatches.is_empty(),
+        "annotation pixel mismatches: {mismatches:?}"
+    );
 }

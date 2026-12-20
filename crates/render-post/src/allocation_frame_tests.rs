@@ -1,8 +1,11 @@
 //! The generation's set counts what the post stages create outside their stage-set
 //! inventories: the frame velocity attachment, the SMAA lookups and intermediates, the TAA
 //! uniform blocks and fallbacks and the timing marker, at the sizes their creation uses.
-use super::{smaa_allocations, taa_frame_allocations, target_allocations, timing_allocations};
-use crate::{FrameConfig, HdrPostSettings, PostResolve, SmaaPreset};
+use super::{
+    contour_allocations, smaa_allocations, taa_frame_allocations, target_allocations,
+    timing_allocations,
+};
+use crate::{FrameConfig, HdrPostSettings, PostResolve, SmaaPreset, TIMING_RING_SIZE};
 use worldrunner_render_gpu::configuration::AllocationSet;
 
 const SLOTS: u64 = 3;
@@ -61,7 +64,36 @@ fn taa_counts_its_uniform_blocks_and_fallbacks_beside_its_stage_sets() {
 }
 
 #[test]
-fn timing_counts_its_submission_markers() {
-    let markers = wgpu::MAP_ALIGNMENT * SLOTS;
-    assert_eq!(bytes(&timing_allocations()), 16_384 * 3 * 3 + markers);
+fn timing_counts_every_ring_slot_at_its_creation_sizes() {
+    let slots = u64::try_from(TIMING_RING_SIZE).unwrap();
+    let buffers = slots * 2 * crate::timing::BUFFER_BYTES;
+    let query_sets = slots * u64::from(crate::timing::MAX_PASSES) * 2 * 8;
+    let markers = slots * wgpu::MAP_ALIGNMENT;
+    assert_eq!(bytes(&timing_allocations()), buffers + query_sets + markers);
+}
+
+#[test]
+fn contour_display_input_uses_the_output_extent_for_a_non_temporal_upscale() {
+    let output = [64, 32];
+    let render = [32, 16];
+    let frame =
+        FrameConfig::new(output, wgpu::TextureFormat::Rgba16Float, 1).with_render_extent(render);
+    let settings = HdrPostSettings {
+        upscale: Some(worldrunner_render_plan::post::UpscaleSettings {
+            mode: worldrunner_render_plan::post::UpscaleMode::Bilinear,
+            sharpness: None,
+        }),
+        ..HdrPostSettings::default()
+    };
+    assert_eq!(settings.post_extent(frame), render);
+    assert_eq!(frame.output_extent(), output);
+    let expected = 16 * u64::from(output[0]) * u64::from(output[1]) * SLOTS;
+    let set = contour_allocations(frame);
+    let actual = bytes(&set) - (96 * 256 + 32 + 32 + 16) * SLOTS;
+    assert_eq!(actual, expected);
+    let plain = FrameConfig::new(render, wgpu::TextureFormat::Rgba16Float, 1);
+    assert_eq!(
+        bytes(&contour_allocations(plain)),
+        expected / 4 + (96 * 256 + 32 + 32 + 16) * SLOTS
+    );
 }

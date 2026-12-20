@@ -3,11 +3,12 @@
 use crate::{FrameConfig, HdrPostSettings};
 use worldrunner_render_gpu::configuration::AllocationSet;
 
-/// Worst-case reservation for three dynamically active contour slots at the post extent
-/// (`HdrPostSettings::post_extent`), where the tone pass writes the contour's display input.
-/// No resources are allocated here; inactive slots retain none of this storage.
-pub fn contour_allocations([w, h]: [u32; 2]) -> AllocationSet {
+/// Worst-case reservation for three dynamically active contour slots. The display input is
+/// created at the frame's output extent by `CopyOutput::build_contours`; the remaining buffers
+/// are per slot. No resources are allocated here; inactive slots retain none of this storage.
+pub fn contour_allocations(config: FrameConfig) -> AllocationSet {
     let mut set = AllocationSet::default();
+    let [w, h] = config.output_extent();
     set.texture(
         "contour display input",
         [w, h, 1],
@@ -18,7 +19,7 @@ pub fn contour_allocations([w, h]: [u32; 2]) -> AllocationSet {
     set.buffer("contour styles", 96 * 256, 3);
     set.buffer("contour frame", 32, 3);
     set.buffer("contour frame staging", 32, 3);
-    set.buffer("contour fixed exposure binding", 16, 3);
+    set.buffer("fixed contour output exposure binding", 16, 3);
     set
 }
 
@@ -387,10 +388,14 @@ fn gaussian_allocations(set: &mut AllocationSet, config: FrameConfig, settings: 
 }
 pub fn timing_allocations() -> AllocationSet {
     let mut set = AllocationSet::default();
-    set.shared_buffer("timestamp queries", 16_384, 3);
-    set.shared_buffer("timestamp resolve", 16_384, 3);
-    set.shared_buffer("timestamp readback", 16_384, 3);
-    set.buffer("timestamp submission marker", wgpu::MAP_ALIGNMENT, 3);
+    let slots = u32::try_from(crate::timing::TIMING_RING_SIZE).unwrap();
+    set.external(
+        "frame timestamps",
+        u64::from(crate::timing::MAX_PASSES) * 2 * 8 * u64::from(slots),
+    );
+    set.shared_buffer("timestamp resolve", crate::timing::BUFFER_BYTES, slots);
+    set.shared_buffer("timestamp readback", crate::timing::BUFFER_BYTES, slots);
+    set.buffer("timestamp submission marker", wgpu::MAP_ALIGNMENT, slots);
     set
 }
 

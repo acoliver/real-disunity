@@ -9,7 +9,6 @@ use crate::{frame::FrameUniform, renderer::ScenePipelines};
 pub(crate) use geometry::pipelines;
 #[cfg(test)]
 pub(crate) use geometry::pipelines_from_sources;
-#[cfg(test)]
 pub(crate) use geometry::sources;
 #[cfg(test)]
 pub(crate) use output::single_fragment;

@@ -120,6 +120,21 @@ given distance the gain matches a game's evaluation of the same expression bit
 for bit; a game that computes distance in another frame or summation order can
 differ in the last bit, and should log these functions instead.
 
+### Fixed-step and headless audio
+
+`audio::headless::TickRenderer` carries the fractional output frame between exact
+`TimeSpan` steps. It accepts steps from above zero through one second and renders
+in 128-frame blocks. The mixer's output rate must match the renderer. A mismatch
+returns `AudioError::RateMismatch` before the mixer, sink, or step remainder changes.
+`frames_for_next_step` reports the next block's whole-frame count.
+
+Implement `audio::headless::AudioSink` to receive each rendered block.
+`BufferSink::new(rate)` captures stereo frames and `to_wav` writes float32 stereo
+RIFF/WAVE. `HashSink` hashes each channel's IEEE bits in little-endian order with
+BLAKE3 and counts frames. Its digest matches BLAKE3 over the WAV data payload.
+These sinks provide deterministic headless output for the mixer inputs covered by
+`audio_golden.rs`; `LinearDb` routing remains outside the sample-exact promise.
+
 ### Pause reasons and voice eligibility
 
 `pause_mask()` reads this mixer's independent `u32` reason set. New mixers start

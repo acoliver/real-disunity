@@ -1,6 +1,7 @@
 //! Bounded short-clip state and deterministic device-independent stereo mixing.
 mod buses;
 mod envelope;
+pub mod headless;
 mod mixer;
 mod positional;
 mod wav;
@@ -188,6 +189,10 @@ pub enum AudioError {
     InvalidPitch,
     #[error("start frame must lie before the end of the clip")]
     StartBeyondEnd,
+    #[error("render step must be nonzero and no longer than one second")]
+    InvalidStep,
+    #[error("renderer and mixer output rates differ")]
+    RateMismatch,
     #[error("listener needs finite vectors within MAX_POSITION, with forward and up not parallel")]
     InvalidListener,
     #[error(

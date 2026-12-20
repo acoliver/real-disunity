@@ -28,6 +28,9 @@ impl TimeSpan {
         num: 333_333_333,
         den: 1_000_000_000,
     };
+    pub(crate) fn parts(self) -> (u64, u64) {
+        (self.num, self.den)
+    }
     pub fn new(num: u64, den: u64) -> Result<Self, TimeError> {
         if den == 0 || num > 9_007_199_254_740_991 || den > 1_000_000_000_000 {
             return Err(TimeError::Bounds);

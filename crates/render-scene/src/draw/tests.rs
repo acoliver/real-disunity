@@ -40,6 +40,7 @@ mod alpha_factor;
 mod anisotropy;
 mod append;
 mod append_skinning;
+mod census_streaming;
 mod census_upload;
 mod compaction;
 mod compaction_gather;

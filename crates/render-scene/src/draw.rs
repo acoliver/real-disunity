@@ -296,6 +296,9 @@ pub(crate) struct GpuLod {
     pub(crate) vertices: Buffer,
     pub(crate) indices: Buffer,
     pub(crate) index_count: u32,
+    /// The census count of a streamed level's buffers, released with its last clone; `None` for
+    /// a level counted elsewhere.
+    pub(crate) _counted: Option<worldrunner_render_gpu::census::CensusEntry>,
 }
 
 /// The terrain surface, as the one draw it has become.

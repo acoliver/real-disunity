@@ -407,6 +407,7 @@ fn terrain_lod(device: &Device, mesh: &crate::terrain::TerrainMesh) -> GpuLod {
             &mesh.indices,
         ),
         index_count: mesh.index_count,
+        _counted: None,
     }
 }
 

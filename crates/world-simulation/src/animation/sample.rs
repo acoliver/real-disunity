@@ -61,10 +61,19 @@ impl AnimationClip {
         let length = f64::from(self.length);
         if length <= 0.0 {
             0.0
-        } else if self.looping {
-            time.rem_euclid(length)
         } else {
-            time.clamp(0.0, length)
+            match self.wrap {
+                super::WrapMode::Clamp => time.clamp(0.0, length),
+                super::WrapMode::Loop => time.rem_euclid(length),
+                super::WrapMode::PingPong => {
+                    let cycle = time.rem_euclid(length * 2.0);
+                    if cycle <= length {
+                        cycle
+                    } else {
+                        length * 2.0 - cycle
+                    }
+                }
+            }
         }
     }
 }

@@ -55,13 +55,22 @@ pub struct TransformCurve {
     pub target: CurveTarget,
 }
 
+/// How a clip maps state time outside its duration to a sampled time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WrapMode {
+    Clamp,
+    Loop,
+    PingPong,
+}
+
 /// A clip of `length` seconds. `unsupported` describes each curve the clip's source holds that
 /// the world cannot play; every evaluation of the clip lists them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AnimationClip {
     pub name: String,
     pub length: f32,
-    pub looping: bool,
+    pub frame_rate: f32,
+    pub wrap: WrapMode,
     pub curves: Vec<TransformCurve>,
     pub unsupported: Vec<String>,
 }
@@ -195,8 +204,12 @@ fn validate_curve(curve: &Curve) -> Result<(), WorldError> {
 }
 
 fn validate_clip(clip: &AnimationClip) -> Result<(), WorldError> {
-    if !clip.length.is_finite() || clip.length < 0.0 {
-        return Err(invalid("a clip's length is negative or not finite"));
+    if !clip.length.is_finite()
+        || clip.length < 0.0
+        || !clip.frame_rate.is_finite()
+        || clip.frame_rate <= 0.0
+    {
+        return Err(invalid("a clip's duration or frame rate is invalid"));
     }
     for curve in &clip.curves {
         match &curve.target {
@@ -375,7 +388,7 @@ impl World {
             time: playback.time,
             normalized_time,
             length,
-            looping: clip.is_some_and(|clip| clip.looping),
+            looping: clip.is_some_and(|clip| clip.wrap != WrapMode::Clamp),
             speed: state.speed,
         }))
     }

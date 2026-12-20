@@ -9,7 +9,7 @@ use std::f32::consts::FRAC_1_SQRT_2;
 use glam::{Mat4, Quat, Vec3};
 use worldrunner_world_simulation::animation::{
     AnimationClip, AnimationDiagnostic, AnimatorController, ControllerState, Curve, CurveTarget,
-    Key, TransformCurve,
+    Key, TransformCurve, WrapMode,
 };
 use worldrunner_world_simulation::graphics::{GraphicsSnapshot, OffscreenWork, RendererMesh};
 use worldrunner_world_simulation::presentation::Camera;
@@ -69,7 +69,8 @@ fn swing_clip() -> AnimationClip {
     AnimationClip {
         name: "Swing".into(),
         length: 1.0,
-        looping: true,
+        frame_rate: 60.0,
+        wrap: WrapMode::Loop,
         curves: vec![
             TransformCurve {
                 path: "Hip".into(),
@@ -521,4 +522,33 @@ fn pause_and_resume_hold_only_the_selected_animators_state_time() {
     frame(&mut world);
     assert_time(&world, &rigs[1], 0.5);
     assert_pose(&world, &rigs[1], 0.5);
+}
+
+#[test]
+fn ping_pong_wrap_reverses_the_pose_without_reversing_state_time() {
+    let mut world = world();
+    let mut clip = swing_clip();
+    clip.wrap = WrapMode::PingPong;
+    let clip = world.add_animation_clip(clip).unwrap();
+    let controller = world
+        .add_animator_controller(AnimatorController {
+            name: "Ping Pong".into(),
+            states: vec![ControllerState {
+                short_name_hash: SWING,
+                full_path_hash: SWING_PATH,
+                clip: Some(clip),
+                speed: 1.0,
+            }],
+            default_state: 0,
+        })
+        .unwrap();
+    let rig = rig(&mut world);
+    world
+        .set_animator_controller(rig.animator, Some(controller))
+        .unwrap();
+    for _ in 0..7 {
+        frame(&mut world);
+    }
+    assert_time(&world, &rig, 1.5);
+    assert_pose(&world, &rig, 0.5);
 }

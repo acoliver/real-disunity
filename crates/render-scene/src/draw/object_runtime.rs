@@ -468,7 +468,7 @@ impl<P: PassCommands + ?Sized> Recorder<'_, P> {
             self.current = Some(pipeline);
         }
         let pipeline = self.current.as_ref().expect("a draw binds its pipeline");
-        let group = self.objects.declared_unpack_group(self.context);
+        let group = self.objects.declared_unpack_group(self.context, format);
         self.pass.set_bind_group(3, &group, &[offset]);
         let indices = BorrowedGeometry::Indexed {
             buffer: indices,

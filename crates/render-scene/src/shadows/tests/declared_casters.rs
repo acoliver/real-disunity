@@ -16,18 +16,28 @@ const GAME_WGSL: &str = "
 struct Frame { view_projection: mat4x4<f32> }
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(3) @binding(0) var<uniform> declared_unpack: vec4<f32>;
+struct Record { colour: vec4<f32> }
+@group(3) @binding(1) var<storage, read> instance_data: array<Record>;
 @vertex fn vs_game(
     @location(0) position: vec3<f32>,
+    @location(9) object: vec4<u32>,
     @location(3) c0: vec4<f32>,
     @location(4) c1: vec4<f32>,
     @location(5) c2: vec4<f32>,
     @location(6) c3: vec4<f32>,
-) -> @builtin(position) vec4<f32> {
+) -> VertexOutput {
     let unpacked = position * declared_unpack.xyz;
     let world = c0.xyz * unpacked.x + c1.xyz * unpacked.y + c2.xyz * unpacked.z + c3.xyz;
-    return frame.view_projection * vec4<f32>(world, 1.0);
+    var output: VertexOutput;
+    output.position = frame.view_projection * vec4<f32>(world, 1.0);
+    output.colour = instance_data[object.x].colour;
+    return output;
 }
-@fragment fn fs_gbuffer() -> @location(0) vec4<f32> { return vec4<f32>(0.25, 0.5, 0.75, 1.0); }
+struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) colour: vec4<f32>,
+}
+@fragment fn fs_gbuffer(input: VertexOutput) -> @location(0) vec4<f32> { return input.colour; }
 @fragment fn fs_caster_masked() {}
 ";
 
@@ -104,9 +114,15 @@ pub(super) fn game_program(format_id: u16) -> GameMaterialProgram {
         fragment_entry: "fs_gbuffer".into(),
         masked_caster_entry: "fs_caster_masked".into(),
         material_layout: ResourceLayout::default(),
-        materials: BTreeMap::new(),
-        instance_stride: 0,
-        instance_data: Arc::from(&[][..]),
+        materials: BTreeMap::from([(1, ImportTable::default())]),
+        instance_stride: 48,
+        instance_data: Arc::from(
+            [[0.0_f32; 4], [0.25, 0.5, 0.75, 1.0], [0.25, 0.5, 0.75, 1.0]]
+                .into_iter()
+                .flatten()
+                .flat_map(f32::to_le_bytes)
+                .collect::<Vec<_>>(),
+        ),
         caster_displacement: 0.0,
         skinned: false,
     }

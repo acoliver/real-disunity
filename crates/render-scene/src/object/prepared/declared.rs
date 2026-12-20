@@ -21,6 +21,7 @@ use crate::terrain::program::RuntimeTarget;
 /// the set-1 imports of each scene material it draws.
 pub(crate) struct DeclaredMaterial {
     program: GameMaterialProgram,
+    instance_data: worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
     layout: VertexLayoutSpec,
     tables: BTreeMap<usize, Arc<ImportTable>>,
 }
@@ -47,7 +48,7 @@ pub(crate) struct Declared {
 pub(crate) struct DeclaredUnpack {
     buffer: worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
     offsets: Vec<Vec<Option<u32>>>,
-    groups: parking_lot::RwLock<BTreeMap<u64, (WeakContext, wgpu::BindGroup)>>,
+    groups: parking_lot::RwLock<BTreeMap<(u64, u16), (WeakContext, wgpu::BindGroup)>>,
 }
 
 impl DeclaredUnpack {
@@ -105,9 +106,15 @@ impl DeclaredUnpack {
         self.offsets.get(mesh)?.get(level).copied().flatten()
     }
 
-    fn group(&self, context: &Context, layout: &wgpu::BindGroupLayout) -> wgpu::BindGroup {
-        let id = context.id();
-        if let Some((_, group)) = self.groups.read().get(&id) {
+    fn group(
+        &self,
+        context: &Context,
+        format: u16,
+        instance_data: &wgpu::Buffer,
+        layout: &wgpu::BindGroupLayout,
+    ) -> wgpu::BindGroup {
+        let key = (context.id(), format);
+        if let Some((_, group)) = self.groups.read().get(&key) {
             return group.clone();
         }
         let group = context
@@ -115,18 +122,24 @@ impl DeclaredUnpack {
             .create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("declared level unpack"),
                 layout,
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                        buffer: &self.buffer,
-                        offset: 0,
-                        size: std::num::NonZeroU64::new(16),
-                    }),
-                }],
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer: &self.buffer,
+                            offset: 0,
+                            size: std::num::NonZeroU64::new(16),
+                        }),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: instance_data.as_entire_binding(),
+                    },
+                ],
             });
         self.groups
             .write()
-            .insert(id, (context.downgrade(), group.clone()));
+            .insert(key, (context.downgrade(), group.clone()));
         group
     }
 }
@@ -146,6 +159,9 @@ pub enum GameProgramError {
         #[source]
         source: ProgramError,
     },
+    /// Declared placement indices share instance lanes with engine foliage parameters.
+    #[error("declared game material programs cannot be registered for a scene with engine foliage")]
+    EngineFoliage,
 }
 
 impl std::fmt::Debug for Declared {
@@ -174,13 +190,13 @@ impl PreparedObjects {
         self.declared.unpack.as_ref()?.offset(mesh, level)
     }
 
-    pub(crate) fn declared_unpack_group(&self, context: &Context) -> wgpu::BindGroup {
+    pub(crate) fn declared_unpack_group(&self, context: &Context, format: u16) -> wgpu::BindGroup {
         self.declared
             .unpack
             .as_ref()
             .expect("declared unpack resident")
             .groups
-            .read()[&context.id()]
+            .read()[&(context.id(), format)]
             .1
             .clone()
     }
@@ -194,6 +210,8 @@ impl PreparedObjects {
     pub(crate) fn set_game_programs(
         &mut self,
         programs: &GameMaterialPrograms,
+        device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
     ) -> Result<(), GameProgramError> {
         let mut materials = BTreeMap::new();
         for (&id, program) in programs.iter() {
@@ -210,10 +228,25 @@ impl PreparedObjects {
                 .iter()
                 .map(|(&material, table)| (material, Arc::new(table.clone())))
                 .collect();
+            let contents = if program.instance_data.is_empty() {
+                &[0_u8; 16][..]
+            } else {
+                &program.instance_data
+            };
+            let instance_data = census.create_buffer_init(
+                device,
+                worldrunner_render_gpu::census::ResourceClass::Instance,
+                &wgpu::util::BufferInitDescriptor {
+                    label: Some("declared instance data"),
+                    contents,
+                    usage: wgpu::BufferUsages::STORAGE,
+                },
+            );
             materials.insert(
                 id,
                 Arc::new(DeclaredMaterial {
                     program: program.clone(),
+                    instance_data,
                     layout,
                     tables,
                 }),
@@ -267,7 +300,7 @@ impl PreparedObjects {
                     .unpack
                     .as_ref()
                     .expect("declared unpack resident")
-                    .group(context, layout);
+                    .group(context, id, &game.instance_data, layout);
                 prepare(runtime, context, (index, material), (&program, &game))
             },
         )?;

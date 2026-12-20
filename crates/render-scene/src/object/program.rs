@@ -65,6 +65,7 @@ pub(crate) mod semantic {
     /// The scene palette, bound in the programs of skinned geometry only.
     pub(crate) const SKIN_PALETTE: &str = "object.skin_palette";
     pub(crate) const DECLARED_UNPACK: &str = "scene.declared_unpack";
+    pub(crate) const INSTANCE_DATA: &str = "scene.instance_data";
     /// Declared by the frame set in the contexts that write the object-motion residual.
     pub(crate) const PREVIOUS_FRAME: &str = "scene.previous_frame";
 }
@@ -515,12 +516,20 @@ impl Context {
         sets.push(ExternalSet {
             set,
             layout,
-            bindings: ResourceLayout::new(vec![declare(
-                BindingAddress { set, binding: 0 },
-                semantic::DECLARED_UNPACK,
-                ShaderStages::VERTEX,
-                ResourceKind::Uniform { min_size: 16 },
-            )]),
+            bindings: ResourceLayout::new(vec![
+                declare(
+                    BindingAddress { set, binding: 0 },
+                    semantic::DECLARED_UNPACK,
+                    ShaderStages::VERTEX,
+                    ResourceKind::Uniform { min_size: 16 },
+                ),
+                declare(
+                    BindingAddress { set, binding: 1 },
+                    semantic::INSTANCE_DATA,
+                    ShaderStages::VERTEX_FRAGMENT,
+                    read_only(16),
+                ),
+            ]),
         });
         sets
     }
@@ -682,16 +691,28 @@ impl Context {
 fn declared_unpack_layout(device: &Device) -> BindGroupLayout {
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("declared level unpack"),
-        entries: &[wgpu::BindGroupLayoutEntry {
-            binding: 0,
-            visibility: ShaderStages::VERTEX,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: true,
-                min_binding_size: std::num::NonZeroU64::new(16),
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: true,
+                    min_binding_size: std::num::NonZeroU64::new(16),
+                },
+                count: None,
             },
-            count: None,
-        }],
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: std::num::NonZeroU64::new(16),
+                },
+                count: None,
+            },
+        ],
     })
 }
 

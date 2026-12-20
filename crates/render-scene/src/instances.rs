@@ -354,6 +354,18 @@ impl Instances {
 
     /// How far the vertices of `material` may move from their rest position: its wind, or what a
     /// game program displaces them by, whichever is wider.
+    pub(crate) fn set_declared_object_ids(&mut self, materials: &std::collections::BTreeSet<usize>) {
+        for ((_, material, _), batch) in &mut self.batches {
+            if materials.contains(material) {
+                batch.set_declared_object_ids();
+            }
+        }
+    }
+
+    pub(crate) fn has_foliage(&self) -> bool {
+        self.batches.values().any(InstanceBatch::has_foliage)
+    }
+
     pub(crate) fn wind_extent(&self, material: usize) -> glam::Vec3 {
         let game = self
             .game_displacements

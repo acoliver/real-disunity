@@ -123,12 +123,30 @@ impl InstanceBatch {
         self.object_ids[position] = id;
     }
 
+    pub(super) fn set_declared_object_ids(&mut self) {
+        for (position, placement) in self.placements.iter().enumerate() {
+            if placement.is_some() {
+                let start = position * STRIDE + 80;
+                self.bytes[start..start + 4]
+                    .copy_from_slice(&(self.object_ids[position] as u32).to_le_bytes());
+                self.dirty.insert(position);
+            }
+        }
+    }
+
     pub(crate) fn object_id(&self, position: usize) -> u64 {
         self.object_ids[position] as u64
     }
 
     pub fn get(&self, position: usize) -> (SceneObject, bool) {
         self.placements[position].expect("live instance")
+    }
+
+    pub fn has_foliage(&self) -> bool {
+        self.placements
+            .iter()
+            .flatten()
+            .any(|(object, _)| object.foliage_wind_shape().is_some())
     }
 
     pub fn remove(&mut self, position: usize) {

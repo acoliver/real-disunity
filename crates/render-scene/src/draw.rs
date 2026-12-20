@@ -357,6 +357,8 @@ struct Retained {
 /// thread that records the pass.
 #[derive(Debug)]
 pub struct SceneGpu {
+    device: Device,
+    census: worldrunner_render_gpu::census::MemoryCensus,
     pub(crate) pass_counters: pass_statistics::PassCounters,
     effect_statistics: std::sync::Arc<crossbeam_utils::atomic::AtomicCell<EffectStatistics>>,
     resource_counters: statistics::ResourceCounters,
@@ -505,6 +507,8 @@ impl SceneGpu {
         let (decals, frame_slots) =
             decals::Decals::allocate(device, authority, &prepared, pipelines.frame_layout())?;
         let gpu = Self {
+            device: device.clone(),
+            census: authority.census().clone(),
             pass_counters: pass_statistics::PassCounters::default(),
             effect_statistics: std::sync::Arc::default(),
             resource_counters: statistics::ResourceCounters::new(&prepared),
@@ -575,7 +579,16 @@ impl SceneGpu {
         &mut self,
         programs: &crate::object::GameMaterialPrograms,
     ) -> Result<(), DrawError> {
-        self.objects.set_game_programs(programs)?;
+        if programs.iter().next().is_some() && self.instances.has_foliage() {
+            return Err(crate::object::prepared::GameProgramError::EngineFoliage.into());
+        }
+        self.objects
+            .set_game_programs(programs, &self.device, &self.census)?;
+        let materials = programs
+            .iter()
+            .flat_map(|(_, program)| program.materials.keys().copied())
+            .collect();
+        self.instances.set_declared_object_ids(&materials);
         self.instances
             .set_game_displacements(programs.iter().flat_map(|(_, program)| {
                 program

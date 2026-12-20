@@ -14,7 +14,9 @@ use worldrunner_render_program::runtime::ImportTable;
 /// `vec4<f32>` uniform there and multiplies its position by `.xyz`.
 ///
 /// `instance_data` stores one fixed-size record for each scene placement, in scene object order.
-/// The renderer uploads it once with the scene and reads it as an instance vertex buffer.
+/// The vertex stage reads `@location(9) object: vec4<u32>`, indexes with `object.x`, and reads
+/// `instance_data[object.x]` from `@group(3) @binding(1) var<storage, read> instance_data: array<Record>`.
+/// The renderer uploads the records once with the scene.
 #[derive(Clone, Debug)]
 pub struct GameMaterialProgram {
     /// The format id declared by the scene's `SceneGeometry`.

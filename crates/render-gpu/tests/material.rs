@@ -96,6 +96,7 @@ fn prepare_material(
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor::default());
     PreparedMaterial::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         MaterialDescriptor {
             label: "explicit material",
             layout,

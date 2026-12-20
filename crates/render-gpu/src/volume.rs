@@ -142,7 +142,24 @@ impl<'a> VolumeUpload<'a> {
         authority: &crate::submission::SubmissionAuthority,
         label: &str,
         extra_usage: wgpu::TextureUsages,
-    ) -> Result<wgpu::Texture, UploadError> {
+    ) -> Result<crate::census::Tracked<wgpu::Texture>, UploadError> {
+        self.upload_counted(device, authority, authority.census(), label, extra_usage)
+    }
+
+    /// Creates the volume through `census`, counting its backing bytes under `label`, then
+    /// writes every level. See [`TextureUpload::upload_counted`](crate::texture::TextureUpload::upload_counted).
+    ///
+    /// # Errors
+    /// [`UploadError::Memory`] when the census refuses the volume, and the validation errors
+    /// of [`upload`](Self::upload).
+    pub fn upload_counted(
+        &self,
+        device: &wgpu::Device,
+        authority: &crate::submission::SubmissionAuthority,
+        census: &crate::census::MemoryCensus,
+        label: &str,
+        extra_usage: wgpu::TextureUsages,
+    ) -> Result<crate::census::Tracked<wgpu::Texture>, UploadError> {
         let base = self.levels[0];
         if base.width.max(base.height).max(base.depth) > device.limits().max_texture_dimension_3d {
             return Err(UploadError::DeviceLimit);
@@ -154,7 +171,7 @@ impl<'a> VolumeUpload<'a> {
         if !missing.is_empty() {
             return Err(UploadError::MissingFeatures(missing));
         }
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
+        let descriptor = wgpu::TextureDescriptor {
             label: Some(label),
             size: Extent3d {
                 width: base.width,
@@ -169,7 +186,13 @@ impl<'a> VolumeUpload<'a> {
                 | wgpu::TextureUsages::COPY_DST
                 | extra_usage,
             view_formats: &[],
-        });
+        };
+        let texture = census.create_texture(
+            device,
+            label,
+            crate::census::ResourceClass::Texture,
+            &descriptor,
+        )?;
         for (level, image) in self.levels.iter().enumerate() {
             authority.write_texture(
                 wgpu::TexelCopyTextureInfo {
@@ -192,5 +215,63 @@ impl<'a> VolumeUpload<'a> {
             );
         }
         Ok(texture)
+    }
+}
+
+#[cfg(test)]
+mod census_tests {
+    use super::*;
+
+    #[test]
+    fn volume_upload_counts_in_the_census_until_it_drops() {
+        let gpu =
+            crate::test_support::TestGpu::shared(&crate::device::DeviceRequirements::default())
+                .unwrap();
+        let authority = crate::submission::SubmissionAuthority::new(gpu.queue.clone());
+        let census = crate::census::MemoryCensus::new();
+        let bytes = [17u8; 16];
+        let levels = packed_volume_levels(wgpu::TextureFormat::Rgba8Unorm, [2, 2, 1], 1, &bytes)
+            .unwrap();
+        let upload = VolumeUpload::new(wgpu::TextureFormat::Rgba8Unorm, &levels).unwrap();
+        let texture = upload
+            .upload_counted(
+                &gpu.device,
+                &authority,
+                &census,
+                "census volume",
+                wgpu::TextureUsages::empty(),
+            )
+            .unwrap();
+        assert_eq!(
+            census
+                .snapshot()
+                .get(crate::census::ResourceClass::Texture),
+            16
+        );
+        drop(texture);
+        assert_eq!(census.snapshot().total(), 0);
+    }
+
+    #[test]
+    fn volume_upload_refuses_when_the_census_has_no_room() {
+        let gpu =
+            crate::test_support::TestGpu::shared(&crate::device::DeviceRequirements::default())
+                .unwrap();
+        let authority = crate::submission::SubmissionAuthority::new(gpu.queue.clone());
+        let census = crate::census::MemoryCensus::new();
+        census.set_device_local(crate::census::HEADROOM_BYTES + 4);
+        let bytes = [17u8; 16];
+        let levels = packed_volume_levels(wgpu::TextureFormat::Rgba8Unorm, [2, 2, 1], 1, &bytes)
+            .unwrap();
+        let upload = VolumeUpload::new(wgpu::TextureFormat::Rgba8Unorm, &levels).unwrap();
+        let refused = upload.upload_counted(
+            &gpu.device,
+            &authority,
+            &census,
+            "census volume",
+            wgpu::TextureUsages::empty(),
+        );
+        assert!(matches!(refused, Err(UploadError::Memory(_))));
+        assert_eq!(census.snapshot().total(), 0);
     }
 }

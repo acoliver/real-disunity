@@ -201,6 +201,32 @@ impl MemoryCensus {
         Ok(Tracked::new(buffer, entry))
     }
 
+    /// Creates an initialised buffer for `owner` without admission, for storage a counted
+    /// configuration's `AllocationSet` already admitted, and counts it under `class`.
+    ///
+    /// # Errors
+    /// [`MemoryRefusal`](crate::census::MemoryRefusal) when the device reports a failed
+    /// allocation inside the scope.
+    pub fn create_buffer_init_reserved(
+        &self,
+        device: &wgpu::Device,
+        owner: &str,
+        class: ResourceClass,
+        descriptor: &wgpu::util::BufferInitDescriptor<'_>,
+    ) -> Result<Tracked<wgpu::Buffer>, crate::census::MemoryRefusal> {
+        use wgpu::util::DeviceExt;
+        let scope = crate::configuration::AllocationScope::new(device);
+        let buffer = device.create_buffer_init(descriptor);
+        let entry = self.count_named(class, owner, buffer.size());
+        scope.finish().map_err(|_| crate::census::MemoryRefusal {
+            owner: owner.to_owned(),
+            class,
+            bytes: descriptor.contents.len() as u64,
+            free: self.free().unwrap_or(0),
+        })?;
+        Ok(Tracked::new(buffer, entry))
+    }
+
     /// Creates a buffer for `owner` without admission, for storage a counted configuration's
     /// `AllocationSet` already admitted, and counts it under `class`.
     ///

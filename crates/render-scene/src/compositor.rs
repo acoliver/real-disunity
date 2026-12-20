@@ -828,6 +828,9 @@ mod repeated_opaque_tests;
 #[path = "compositor_stock_water_color_declarations_tests.rs"]
 mod stock_water_color_declarations_tests;
 #[cfg(test)]
+#[path = "compositor_stock_release_tests.rs"]
+mod stock_release_tests;
+#[cfg(test)]
 mod test_hooks;
 
 #[cfg(test)]

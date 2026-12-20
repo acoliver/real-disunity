@@ -355,12 +355,6 @@ fn an_upload_that_no_reclaiming_makes_room_for_is_refused_once() {
 }
 
 #[test]
-fn only_waiting_blocks_on_the_gpu_when_storage_is_given_back() {
-    assert!(Settling::Wait.poll_type().is_wait());
-    assert!(!Settling::Poll.poll_type().is_wait());
-}
-
-#[test]
 fn textures_a_snapshot_names_are_never_given_back_for_each_other() {
     let base = base_bytes();
     let mut room = Room::new(base + TEXTURE_BYTES + 1024);

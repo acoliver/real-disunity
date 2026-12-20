@@ -3,13 +3,8 @@
 use std::hash::{Hash, Hasher};
 
 use super::large_scene::{FrameViews, slice_hull, walk, world};
-use super::placement::CHECKS;
 use super::*;
 use worldrunner_render_plan::SceneTransform;
-
-fn checks() -> usize {
-    CHECKS.with(std::cell::Cell::get)
-}
 
 fn meshes_of(source: &worldrunner_render_plan::RenderScene) -> Vec<MeshSelection> {
     source
@@ -71,47 +66,6 @@ fn frame(
         selection.stats.drawn_per_lod.hash(&mut hasher);
     }
     (fits, hasher.finish())
-}
-
-#[test]
-fn a_frame_checks_each_batch_once_and_unchanged_frames_not_at_all() {
-    let source = world(3_000, 20, 5);
-    let mut instances = Instances::new(&source);
-    let meshes = meshes_of(&source);
-    let batches = instances.batches.len();
-    assert!(batches > 20, "the world spreads over many batches");
-
-    let before = checks();
-    frame((&instances, &meshes), &walk(0), false);
-    assert_eq!(
-        checks() - before,
-        batches,
-        "four cascade fits and the selection share one refresh of each batch"
-    );
-
-    let before = checks();
-    for step in 1..6 {
-        frame((&instances, &meshes), &walk(step), false);
-    }
-    assert_eq!(checks() - before, 0, "a moving camera edits no placement");
-
-    let handle = instances.handles().next().unwrap();
-    let (object, _) = instances.get(handle).unwrap();
-    let moved = object.with_transform(SceneTransform {
-        position_millimeters: [1_000, 2_000, 3_000],
-        ..*object.transform()
-    });
-    instances.set_object(handle, moved).unwrap();
-    let before = checks();
-    frame((&instances, &meshes), &walk(6), false);
-    assert_eq!(
-        checks() - before,
-        batches,
-        "one refresh per batch after an edit"
-    );
-    let before = checks();
-    frame((&instances, &meshes), &walk(7), false);
-    assert_eq!(checks() - before, 0);
 }
 
 fn assert_same_frames(

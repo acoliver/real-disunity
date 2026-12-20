@@ -96,8 +96,17 @@ impl<P: Send + 'static, R: Send + 'static> RenderThread<P, R> {
                 let progress = Arc::clone(&progress);
                 move || {
                     run(
-                        build, work, inbox, outbox, ready, &closing, &spans, &progress,
-                    )
+                        build,
+                        work,
+                        Channels {
+                            inbox,
+                            outbox,
+                            ready,
+                        },
+                        &closing,
+                        &spans,
+                        &progress,
+                    );
                 }
             })
             .map_err(|error| {
@@ -298,18 +307,29 @@ impl Drop for EndMark<'_> {
     }
 }
 
-fn run<S, P, R>(
-    build: impl FnOnce() -> Result<S, ViewerError>,
-    work: impl Fn(&mut S, P) -> R,
+/// The channel ends the render thread owns: its message inbox, its finished
+/// results outbox, and the startup handshake.
+struct Channels<P, R> {
     inbox: Receiver<Message<P>>,
     outbox: mpsc::Sender<Finished<R>>,
     ready: SyncSender<Result<(), ViewerError>>,
+}
+
+fn run<S, P, R>(
+    build: impl FnOnce() -> Result<S, ViewerError>,
+    work: impl Fn(&mut S, P) -> R,
+    channels: Channels<P, R>,
     closing: &AtomicBool,
     spans: &WorkerSpans,
     progress: &Arc<(Mutex<Progress>, Condvar)>,
 ) {
     let _end = EndMark { progress };
     let _recorder = spans.install();
+    let Channels {
+        inbox,
+        outbox,
+        ready,
+    } = channels;
     let mut state = match build() {
         Ok(state) => {
             let _ = ready.send(Ok(()));

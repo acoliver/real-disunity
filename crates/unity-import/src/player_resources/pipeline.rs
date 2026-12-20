@@ -895,22 +895,19 @@ impl Pipeline {
     /// `drain_encodes` reports and the wait stops.
     fn wait_for_encode_done(&mut self) {
         while self.encode_backlog > ENCODE_BACKLOG_BUDGET && self.pending_encodes > 0 {
-            match self.encode_done.recv() {
-                Ok(done) => {
-                    self.pending_encodes = self.pending_encodes.saturating_sub(1);
-                    self.note_encode_done(done.bytes);
-                    self.record_encode_error(done.seq, done.result);
-                }
-                Err(_) => {
-                    self.record_encode_error(
-                        usize::MAX,
-                        Err(PlayerError::Io {
-                            path: PathBuf::new(),
-                            source: std::io::Error::other("encoder thread ended"),
-                        }),
-                    );
-                    break;
-                }
+            if let Ok(done) = self.encode_done.recv() {
+                self.pending_encodes = self.pending_encodes.saturating_sub(1);
+                self.note_encode_done(done.bytes);
+                self.record_encode_error(done.seq, done.result);
+            } else {
+                self.record_encode_error(
+                    usize::MAX,
+                    Err(PlayerError::Io {
+                        path: PathBuf::new(),
+                        source: std::io::Error::other("encoder thread ended"),
+                    }),
+                );
+                break;
             }
         }
     }
@@ -1243,7 +1240,7 @@ mod tests {
             pipe.encode_bytes(1, PathBuf::new(), vec![7u8; 16]);
             pipe
         });
-        let _ = started_rx.recv().expect("submitter started");
+        started_rx.recv().expect("submitter started");
         std::thread::sleep(Duration::from_millis(200));
         assert!(
             !submit.is_finished(),
@@ -1254,7 +1251,7 @@ mod tests {
             result: Ok(()),
             bytes: 33_554_704,
         });
-        let mut pipe = submit.join().expect("submitter join");
+        let pipe = submit.join().expect("submitter join");
         assert_eq!(pipe.pending_encodes, 1);
         assert_eq!(pipe.encode_backlog, 16);
         // Release the handed-off job before dropping: Drop drains
@@ -1427,7 +1424,7 @@ mod tests {
             pipe.encode_bytes(1, PathBuf::new(), vec![7u8; 16]);
             pipe
         });
-        let _ = started_rx.recv().expect("submitter started");
+        started_rx.recv().expect("submitter started");
         std::thread::sleep(Duration::from_millis(200));
         assert!(!submit.is_finished(), "submission must wait on the backlog");
         let _ = done_tx.send(EncodeDone {
@@ -1460,7 +1457,7 @@ mod tests {
             pipe.encode_bytes(9, PathBuf::new(), vec![7u8; 16]);
             pipe
         });
-        let _ = started_rx.recv().expect("submitter started");
+        started_rx.recv().expect("submitter started");
         std::thread::sleep(Duration::from_millis(200));
         assert!(!submit.is_finished(), "submission must wait on the backlog");
         let _ = done_tx.send(EncodeDone {
@@ -1498,7 +1495,7 @@ mod tests {
             pipe.encode_bytes(9, PathBuf::new(), vec![7u8; 16]);
             pipe
         });
-        let _ = started_rx.recv().expect("submitter started");
+        started_rx.recv().expect("submitter started");
         std::thread::sleep(Duration::from_millis(200));
         assert!(!submit.is_finished(), "submission must wait on the backlog");
         let _ = done_tx.send(EncodeDone {
@@ -1537,7 +1534,7 @@ mod tests {
             pipe.encode_bytes(2, PathBuf::new(), vec![7u8; 16]);
             pipe
         });
-        let _ = started_rx.recv().expect("submitter started");
+        started_rx.recv().expect("submitter started");
         std::thread::sleep(Duration::from_millis(200));
         assert!(!submit.is_finished(), "submission must wait on the backlog");
         let _ = done_tx.send(EncodeDone {
@@ -1555,7 +1552,7 @@ mod tests {
             result: Ok(()),
             bytes: 33_554_688,
         });
-        let mut pipe = submit.join().expect("submitter join");
+        let pipe = submit.join().expect("submitter join");
         assert_eq!(pipe.pending_encodes, 1);
         assert_eq!(pipe.encode_backlog, 16);
         let _ = done_tx.send(EncodeDone {

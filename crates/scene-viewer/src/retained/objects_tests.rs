@@ -130,7 +130,7 @@ fn a_rebuild_after_object_edits_prepares_the_edited_objects() {
         meshes: host.scene().geometry().meshes().to_vec(),
     })
     .unwrap();
-    let preparation = host.readiness.queue.back().unwrap();
+    let preparation = host.preparations_for_test().into_iter().last().unwrap();
     let ids: Vec<_> = host.objects().map(|(id, _)| id).collect();
     assert_eq!(preparation.ids, ids);
     let prepared = preparation

@@ -71,7 +71,7 @@ public sealed partial class Camera
 
     public Matrix4x4 projectionMatrix
     {
-        get => ReadMatrix(ProjectionKind) ?? DerivedProjection();
+        get => Projection().Matrix;
         set => WriteMatrix(ProjectionKind, value);
     }
 
@@ -86,16 +86,50 @@ public sealed partial class Camera
 
     public Matrix4x4 worldToCameraMatrix
     {
-        get => ReadMatrix(WorldToCameraKind) ?? DerivedView();
+        get => View().Matrix;
         set => WriteMatrix(WorldToCameraKind, value);
     }
 
     public void ResetWorldToCameraMatrix() => WriteMatrix(WorldToCameraKind, null);
 
-    public Matrix4x4 cameraToWorldMatrix => worldToCameraMatrix.inverse;
+    public Matrix4x4 cameraToWorldMatrix => View().Inverse;
+
+    /// <summary>How many times a camera worked out a view or projection matrix; tests use it to see repeated
+    /// conversions reuse them.</summary>
+    internal static long MatrixDerivations;
+
+    /// <summary>Drops reused matrices so the next conversion works them out again (a test oracle).</summary>
+    internal void ForgetDerivedMatrices() => (_view, _projection) = (default, default);
+
+    // A matrix, its inverse and what they were worked out from. Raycasters convert a point per graphic each frame,
+    // so a camera keeps both until its settings, its pose or the size it draws to change.
+    private readonly record struct ViewKey(PresentationStamp Camera, Transform Pose, ulong PoseVersion);
+    private readonly record struct ProjectionKey(PresentationStamp Camera, float Aspect);
+    private readonly record struct Derived<TKey>(bool Filled, TKey Key, Matrix4x4 Matrix, Matrix4x4 Inverse);
+
+    private Derived<ViewKey> _view;
+    private Derived<ProjectionKey> _projection;
+
+    private Derived<ViewKey> View()
+    {
+        var pose = transform;
+        var key = new ViewKey(PresentationReadCache.Current(gameObject, PresentationReadRevision.Camera), pose, pose.WorldPoseVersion);
+        if (_view.Filled && _view.Key == key) return _view;
+        var matrix = ReadMatrix(WorldToCameraKind) ?? DerivedView();
+        return _view = new(true, key, matrix, matrix.inverse);
+    }
+
+    private Derived<ProjectionKey> Projection()
+    {
+        var key = new ProjectionKey(PresentationReadCache.Current(gameObject, PresentationReadRevision.Camera), aspect);
+        if (_projection.Filled && _projection.Key.Equals(key)) return _projection;
+        var matrix = ReadMatrix(ProjectionKind) ?? DerivedProjection();
+        return _projection = new(true, key, matrix, matrix.inverse);
+    }
 
     private Matrix4x4 DerivedProjection()
     {
+        MatrixDerivations++;
         var c = Read();
         var ratio = aspect;
         if (c.orthographic != 1) return Matrix4x4.Perspective(c.field_of_view, ratio, c.near, c.far);
@@ -105,6 +139,7 @@ public sealed partial class Camera
 
     private Matrix4x4 DerivedView()
     {
+        MatrixDerivations++;
         var pose = Matrix4x4.TRS(transform.position, transform.rotation, Vector3.one);
         return Matrix4x4.Scale(new Vector3(1f, 1f, -1f)) * pose.inverse;
     }
@@ -152,8 +187,8 @@ public sealed partial class Camera
     /// <summary>The world point at viewport (x, y) and z units in front of the camera; z of 0 is the camera's own plane.</summary>
     public Vector3 ViewportToWorldPoint(Vector3 position)
     {
-        var projection = projectionMatrix;
-        var onNear = projection.inverse * new Vector4(position.x * 2f - 1f, position.y * 2f - 1f, -1f, 1f);
+        var (_, _, projection, inverse) = Projection();
+        var onNear = inverse * new Vector4(position.x * 2f - 1f, position.y * 2f - 1f, -1f, 1f);
         var near = new Vector3(onNear.x, onNear.y, onNear.z) / onNear.w;
         var inView = IsOrthographicProjection(projection)
             ? new Vector3(near.x, near.y, -position.z)

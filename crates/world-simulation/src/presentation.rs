@@ -157,6 +157,9 @@ mod camera_cache_tests;
 pub mod extraction;
 #[cfg(feature = "ui")]
 pub mod frame;
+#[cfg(test)]
+#[path = "presentation/presented_camera_tests.rs"]
+mod presented_camera_tests;
 /// Owned linear texels: single-channel coverage/distance bytes or prepared RGBA coverage.
 /// Detached UI draws carry the interpretation of their single-channel texture.
 #[derive(Clone, Debug, PartialEq)]

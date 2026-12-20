@@ -3,7 +3,7 @@ use std::sync::atomic::AtomicU64;
 use crate::lifetime::{OBJECT_STRIPES, object_stripe_index};
 use crate::{ComponentDesc, ObjectHandle, World};
 
-pub(crate) const READ_KINDS: usize = 10;
+pub(crate) const READ_KINDS: usize = 11;
 
 #[derive(Clone, Copy)]
 pub(crate) enum ReadKind {
@@ -17,6 +17,9 @@ pub(crate) enum ReadKind {
     Canvas,
     CanvasRenderer,
     Extent,
+    // A rectangle's resolved size inputs: bumped with Extent except for changes that cannot alter
+    // any size, such as moves, so cached sizes survive them.
+    Size,
     // A shared counter, outside the per-object row.
     CameraLayout,
     // These publish the usual striped revisions as well as exact size invalidations.
@@ -102,6 +105,17 @@ impl ManagedRevisions {
     }
 }
 
+/// What a subtree publication does about rectangle sizes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SizeChange {
+    /// No size can have changed.
+    None,
+    /// Resolved extents can have changed, but no dimensions message is due.
+    Revision,
+    /// Sizes can have changed: bump the size revision and queue dimensions messages.
+    Dirty,
+}
+
 impl World {
     pub(crate) fn note_managed_change(&mut self, object: ObjectHandle, kind: ReadKind) {
         let observed = self.presentation_revisions.is_some();
@@ -134,7 +148,7 @@ impl World {
             return;
         }
         if matches!(kind, ReadKind::Flags | ReadKind::Extent) {
-            self.publish_subtree_change(object, kind, managed, true);
+            self.publish_subtree_change(object, kind, managed, SizeChange::Dirty);
             return;
         }
         let (stripe, size_dirty) = match kind {
@@ -149,7 +163,14 @@ impl World {
             stripe,
             ReadKind::Rect | ReadKind::Transform | ReadKind::Canvas
         ) {
-            self.publish_subtree_change(object, ReadKind::Extent, managed, size_dirty);
+            // A canvas change that keeps every size can still change whether a rectangle is laid
+            // out on a camera plane, which a resolved extent reports.
+            let size = match (size_dirty, stripe) {
+                (true, _) => SizeChange::Dirty,
+                (false, ReadKind::Canvas) => SizeChange::Revision,
+                _ => SizeChange::None,
+            };
+            self.publish_subtree_change(object, ReadKind::Extent, managed, size);
         }
         #[cfg(feature = "ui")]
         if matches!(stripe, ReadKind::Enabled) {
@@ -162,23 +183,24 @@ impl World {
         root: ObjectHandle,
         kind: ReadKind,
         managed: Option<&ManagedRevisions>,
-        size_dirty: bool,
+        size: SizeChange,
     ) {
         let mut pending = Vec::new();
         let mut node = root;
         let mut affects_camera = false;
         loop {
             #[cfg(feature = "ui")]
-            if size_dirty {
+            if size == SizeChange::Dirty {
                 self.rect_size_changes
                     .mark(node, matches!(kind, ReadKind::Flags));
             }
-            #[cfg(not(feature = "ui"))]
-            let _ = size_dirty;
             if let Some(managed) = managed {
                 managed.bump(node, kind);
                 if matches!(kind, ReadKind::Flags) {
                     managed.bump(node, ReadKind::Extent);
+                }
+                if size != SizeChange::None {
+                    managed.bump(node, ReadKind::Size);
                 }
             }
             if let Some(stored) = self.objects.get(node.0) {

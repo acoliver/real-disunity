@@ -190,6 +190,12 @@ impl PreparedObjects {
         self.declared.unpack.as_ref()?.offset(mesh, level)
     }
 
+    pub(crate) fn clear_declared_groups(&self) {
+        if let Some(unpack) = &self.declared.unpack {
+            unpack.groups.write().clear();
+        }
+    }
+
     pub(crate) fn declared_unpack_group(&self, context: &Context, format: u16) -> wgpu::BindGroup {
         self.declared
             .unpack
@@ -253,6 +259,7 @@ impl PreparedObjects {
             );
         }
         self.declared.materials = materials;
+        self.clear_declared_groups();
         self.declared.pipelines.get_mut().clear();
         self.declared.programs.get_mut().clear();
         Ok(())

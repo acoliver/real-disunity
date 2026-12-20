@@ -358,14 +358,17 @@ impl Instances {
         materials: &std::collections::BTreeSet<usize>,
     ) {
         for ((_, material, _), batch) in &mut self.batches {
-            if materials.contains(material) {
-                batch.set_declared_object_ids();
-            }
+            batch.set_declared_object_ids(materials.contains(material));
         }
     }
 
-    pub(crate) fn has_foliage(&self) -> bool {
-        self.batches.values().any(InstanceBatch::has_foliage)
+    pub(crate) fn declared_materials_have_foliage(
+        &self,
+        materials: &std::collections::BTreeSet<usize>,
+    ) -> bool {
+        self.batches
+            .iter()
+            .any(|((_, material, _), batch)| materials.contains(material) && batch.has_foliage())
     }
 
     pub(crate) fn wind_extent(&self, material: usize) -> glam::Vec3 {

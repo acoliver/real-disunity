@@ -579,15 +579,15 @@ impl SceneGpu {
         &mut self,
         programs: &crate::object::GameMaterialPrograms,
     ) -> Result<(), DrawError> {
-        if programs.iter().next().is_some() && self.instances.has_foliage() {
-            return Err(crate::object::prepared::GameProgramError::EngineFoliage.into());
-        }
-        self.objects
-            .set_game_programs(programs, &self.device, &self.census)?;
         let materials = programs
             .iter()
             .flat_map(|(_, program)| program.materials.keys().copied())
             .collect();
+        if self.instances.declared_materials_have_foliage(&materials) {
+            return Err(crate::object::prepared::GameProgramError::EngineFoliage.into());
+        }
+        self.objects
+            .set_game_programs(programs, &self.device, &self.census)?;
         self.instances.set_declared_object_ids(&materials);
         self.instances
             .set_game_displacements(programs.iter().flat_map(|(_, program)| {

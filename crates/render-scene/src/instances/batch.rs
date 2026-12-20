@@ -123,11 +123,16 @@ impl InstanceBatch {
         self.object_ids[position] = id;
     }
 
-    pub(super) fn set_declared_object_ids(&mut self) {
+    pub(super) fn set_declared_object_ids(&mut self, declared: bool) {
         for (position, placement) in self.placements.iter().enumerate() {
             if placement.is_some() {
                 let start = position * STRIDE + 80;
-                let id = u32::try_from(self.object_ids[position]).expect("instance id fits u32");
+                let id = if declared {
+                    self.object_ids[position]
+                } else {
+                    0
+                };
+                let id = u32::try_from(id).expect("instance id fits u32");
                 self.bytes[start..start + 4].copy_from_slice(&id.to_le_bytes());
                 self.dirty.insert(position);
             }

@@ -325,12 +325,9 @@ fn depth_tested_and_always_visible_annotations_share_painter_order() {
                 annotations.push(hidden);
             }
             annotations.extend([screen_line(), tested]);
-            let plan = extract_annotations(
-                &annotations,
-                &fonts,
-                run.host().presented_view().unwrap(),
-            )
-            .unwrap();
+            let plan =
+                extract_annotations(&annotations, &fonts, run.host().presented_view().unwrap())
+                    .unwrap();
             run.host_mut()
                 .apply(RetainedUpdate::Ui(std::sync::Arc::new(
                     UiOverlay::from_presentation(
@@ -344,13 +341,11 @@ fn depth_tested_and_always_visible_annotations_share_painter_order() {
             let image = capture(&mut run, &events).1;
             let stats = run.host().statistics().unwrap().scene.passes;
             let expected_ui = if include_hidden { 6 } else { 4 };
-            eprintln!("annotation stats before pixels: ui={:?}, tested={:?}", stats.ui, stats.ui_depth_tested);
             assert_eq!(stats.ui.instances, expected_ui);
             assert_eq!(stats.ui_depth_tested.instances, expected_ui - 2);
-            let center = pixel(&image, 32, 32);
-            let off_lines = pixel(&image, 32, 8);
-            eprintln!("annotation diagnostic order={tested_order}: center={center:?}, off-lines={off_lines:?}");
-            assert_eq!(off_lines, pixel(&baseline, 32, 8));
+            let center = pixel(&image, 32, 32).to_vec();
+            let off_lines = pixel(&image, 32, 8).to_vec();
+            assert_eq!(off_lines.as_slice(), pixel(&baseline, 32, 8));
             let expected = match *expected_color {
                 "red" => [255, 0, 0, 255],
                 "green" => [0, 255, 0, 255],
@@ -361,7 +356,10 @@ fn depth_tested_and_always_visible_annotations_share_painter_order() {
             }
         }
         run.shutdown().unwrap();
-        assert!(mismatches.is_empty(), "annotation pixel mismatches: {mismatches:?}");
+        assert!(
+            mismatches.is_empty(),
+            "annotation pixel mismatches: {mismatches:?}"
+        );
     }
 
     // A fresh -1-only run separates second-update state from painter-order behavior.

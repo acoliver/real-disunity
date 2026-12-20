@@ -23,7 +23,7 @@ pub(in crate::offscreen) struct FrameStorage {
     // entries before handing the frame to the builder. Previous values never supply a mapping.
     pub(crate) materials_written: FxHashSet<MaterialId>,
     pub(crate) material_sources: FxHashMap<MaterialId, Weak<Material>>,
-    pub(crate) globals: GlobalCache,
+    pub(super) globals: GlobalCache,
     pub(crate) log_counts: bool,
     cache: DrainCache,
     /// Tests set it to map without the main-light memo.
@@ -58,6 +58,8 @@ pub(crate) struct RetainedList {
     pub(crate) values_bits: Vec<u8>,
     pub(crate) eye_bits: [u32; 3],
     pub(crate) main: (bool, u32, u32),
+    pub(crate) override_material:
+        Option<(worldrunner_world_simulation::graphics::MaterialId, u64, u64)>,
     pub(crate) culled: Arc<super::super::script::Culled>,
     pub(crate) cull_mask: u32,
     pub(crate) candidates: Vec<RetainedCandidate>,
@@ -91,6 +93,7 @@ pub(crate) struct RetainedCounts {
 #[derive(Clone)]
 pub(crate) struct RetainedCull {
     pub(crate) record: usize,
+    pub(crate) mask: u32,
     pub(crate) planes: Vec<[f32; 4]>,
     pub(crate) candidates: Vec<(usize, Option<u64>)>,
     pub(crate) culled: Arc<super::super::script::Culled>,

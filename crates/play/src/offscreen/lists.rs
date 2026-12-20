@@ -169,6 +169,19 @@ struct DrawingFilter<'a> {
 }
 
 #[derive(Clone, Copy)]
+struct RetainedInputs<'a> {
+    position: usize,
+    desc: &'a RendererListDesc,
+    culled: &'a Arc<Culled>,
+    mask: u32,
+    target: &'a Attachments,
+    raster: &'a DrawRaster,
+    values: &'a Arc<PropertyLayer>,
+    eye: Vec3,
+    main: &'a MainLight,
+}
+
+#[derive(Clone, Copy)]
 enum ItemLightFactor {
     OrdinaryLayer,
     RenderingLayer,
@@ -188,14 +201,12 @@ impl<'a> Mapper<'a> {
             .iter()
             .map(|&index| {
                 let index = index as usize;
-                (
-                    index,
-                    snapshot.renderer_revisions.get(index).copied(),
-                )
+                (index, snapshot.renderer_revisions.get(index).copied())
             })
             .collect();
         if let Some(held) = self.storage.retained_culls.get(&id)
             && held.record == record
+            && held.mask == mask
             && held.planes.as_slice() == planes
             && held.candidates == candidate_inputs
         {
@@ -228,6 +239,7 @@ impl<'a> Mapper<'a> {
             id,
             super::frame::storage::RetainedCull {
                 record,
+                mask,
                 planes: planes.to_vec(),
                 candidates: candidate_inputs,
                 culled: Arc::new(culled),
@@ -311,19 +323,19 @@ impl<'a> Mapper<'a> {
         let (values, eye) = self.current_view()?;
         let mask = self.script.cull_masks.get(cull).copied().unwrap_or(0);
         let main = self.light_memo.main_light(&self.snapshot.lights, mask);
-        let position = self.storage.retained_list_position;
-        self.storage.retained_list_position += 1;
-        if let Some(hit) = self.retained_hit(
-            position,
-            &desc,
-            &culled,
+        let inputs = RetainedInputs {
+            position: self.storage.retained_list_position,
+            desc: &desc,
+            culled: &culled,
             mask,
-            &target,
-            &raster,
-            &values,
+            target: &target,
+            raster: &raster,
+            values: &values,
             eye,
-            &main,
-        ) {
+            main: &main,
+        };
+        self.storage.retained_list_position += 1;
+        if let Some(hit) = self.retained_hit(&inputs) {
             return Ok(hit);
         }
         let counts_before = self.list_counts_snapshot();
@@ -342,9 +354,7 @@ impl<'a> Mapper<'a> {
             self.report.lists.drawn += 1;
             counts.drawn = true;
         }
-        let list = self.retain_list(
-            position, &desc, &culled, mask, &target, &raster, &values, eye, &main, counts, draws,
-        );
+        let list = self.retain_list(&inputs, counts, draws);
         if list.draws.is_empty() {
             Ok(Vec::new())
         } else {
@@ -352,18 +362,45 @@ impl<'a> Mapper<'a> {
         }
     }
 
+    fn override_material_key(
+        &self,
+        desc: &RendererListDesc,
+    ) -> Option<(worldrunner_world_simulation::graphics::MaterialId, u64, u64)> {
+        let RendererListDesc::Draw {
+            override_material: Some(id),
+            ..
+        } = desc
+        else {
+            return None;
+        };
+        let material = self.snapshot.materials.get(id)?;
+        Some((
+            *id,
+            material.generation,
+            self.available
+                .shader_revisions
+                .get(&material.shader)
+                .copied()
+                .unwrap_or(0),
+        ))
+    }
+
     /// A snapshot of the list-report counters, taken before a resolution.
-    fn list_counts_snapshot(&self) -> (BTreeMap<String, usize>, BTreeMap<String, usize>) {
+    fn list_counts_snapshot(&self) -> (BTreeMap<String, usize>, BTreeMap<String, usize>, usize) {
         (
             self.report.lists.left_out.clone(),
             self.report.lists.draws_by_tag.clone(),
+            self.report.lists.shadow_outside_view,
         )
     }
 
-    /// The counts a resolution produced, as the delta from `before`.
     fn list_counts_delta(
         &self,
-        (left_before, tag_before): (BTreeMap<String, usize>, BTreeMap<String, usize>),
+        (left_before, tag_before, shadow_before): (
+            BTreeMap<String, usize>,
+            BTreeMap<String, usize>,
+            usize,
+        ),
     ) -> super::frame::storage::RetainedCounts {
         let delta = |before: &BTreeMap<String, usize>,
                      now: &BTreeMap<String, usize>|
@@ -381,27 +418,38 @@ impl<'a> Mapper<'a> {
             drawn: false,
             shadow_drawn: false,
             empty: false,
-            shadow_outside_view: 0,
+            shadow_outside_view: self.report.lists.shadow_outside_view - shadow_before,
         }
     }
 
-    /// The retained list at `position` when every input it was resolved
-    /// from is unchanged. On a hit the stored counts are re-added and the
-    /// held `Arc<DrawList>` is returned unchanged.
-    #[allow(clippy::too_many_arguments)]
-    fn retained_hit(
-        &mut self,
-        position: usize,
-        desc: &RendererListDesc,
-        culled: &Arc<Culled>,
-        mask: u32,
-        target: &Attachments,
-        raster: &DrawRaster,
-        values: &Arc<PropertyLayer>,
-        eye: Vec3,
-        main: &MainLight,
-    ) -> Option<Vec<Record>> {
-        let (held_desc, held_target, held_raster, held_cull_mask, held_culled, held_eye, held_main, held_values_ptr, held_values_bits, held_counts, held_list, held_culled_arc, held_candidates) = {
+    fn retained_hit(&mut self, inputs: &RetainedInputs<'_>) -> Option<Vec<Record>> {
+        let RetainedInputs {
+            position,
+            desc,
+            culled,
+            mask,
+            target,
+            raster,
+            values,
+            eye,
+            main,
+        } = *inputs;
+        let (
+            held_desc,
+            held_target,
+            held_raster,
+            held_cull_mask,
+            held_culled,
+            held_eye,
+            held_main,
+            held_override,
+            held_values_ptr,
+            held_values_bits,
+            held_counts,
+            held_list,
+            held_culled_arc,
+            held_candidates,
+        ) = {
             let held = self.storage.retained_lists.get(position)?.as_ref()?;
             (
                 held.desc.clone(),
@@ -411,6 +459,7 @@ impl<'a> Mapper<'a> {
                 (*held.culled).clone(),
                 held.eye_bits,
                 held.main,
+                held.override_material,
                 held.values_ptr,
                 held.values_bits.clone(),
                 held.counts.clone(),
@@ -426,12 +475,21 @@ impl<'a> Mapper<'a> {
             || !Arc::ptr_eq(&held_culled_arc, culled)
             || held_eye != eye.to_array().map(f32::to_bits)
             || held_main != main_key(main)
+            || held_override != self.override_material_key(desc)
             || (held_values_ptr != Arc::as_ptr(values).addr()
                 && held_values_bits != property_layer_bits(values))
         {
             return None;
         }
         if !self.candidates_match(&held_culled, &held_candidates, desc) {
+            return None;
+        }
+        if let RendererListDesc::Draw {
+            override_material: Some(id),
+            ..
+        } = desc
+            && self.material(*id, None).is_err()
+        {
             return None;
         }
         for (key, count) in &held_counts.left_out {
@@ -454,10 +512,6 @@ impl<'a> Mapper<'a> {
         Some(vec![Record::Draws(held_list)])
     }
 
-    /// Whether every candidate renderer's inputs still match the held ones:
-    /// revision, frame membership and material generations and shader
-    /// revisions. `held_culled` is the retained culling result, whose
-    /// indices name the candidate set; `desc` is the current list desc.
     fn candidates_match(
         &mut self,
         held_culled: &Culled,
@@ -482,11 +536,14 @@ impl<'a> Mapper<'a> {
             if self.snapshot.renderer_revisions.get(*index).copied() != candidate.revision {
                 return false;
             }
-            if self.script.renderers.contains_key(index) {
-                if self.script.renderers[index].is_ok() != candidate.usable {
-                    return false;
-                }
-            } else if self.usable_renderer(*index) != candidate.usable {
+            let usable = if candidate.usable {
+                self.list_renderer(*index).is_ok()
+            } else {
+                self.frame
+                    .renderers
+                    .contains_key(&RendererId(*index as u64))
+            };
+            if usable != candidate.usable {
                 return false;
             }
             let view = &self.snapshot.renderers[*index];
@@ -499,17 +556,13 @@ impl<'a> Mapper<'a> {
                             .snapshot
                             .materials
                             .get(&id)
-                            .map(|held| held.generation)
-                            .unwrap_or(0);
+                            .map_or(0, |held| held.generation);
                         let shader_revision = self
                             .snapshot
                             .materials
                             .get(&id)
                             .and_then(|held| {
-                                self.available
-                                    .shader_revisions
-                                    .get(&held.shader)
-                                    .copied()
+                                self.available.shader_revisions.get(&held.shader).copied()
                             })
                             .unwrap_or(0);
                         (id, generation, shader_revision)
@@ -523,28 +576,23 @@ impl<'a> Mapper<'a> {
         true
     }
 
-    /// Stores the resolution at `position`, so a later pass can return it.
     fn retain_list(
         &mut self,
-        position: usize,
-        desc: &RendererListDesc,
-        culled: &Arc<Culled>,
-        mask: u32,
-        target: &Attachments,
-        raster: &DrawRaster,
-        values: &Arc<PropertyLayer>,
-        eye: Vec3,
-        main: &MainLight,
-        mut counts: super::frame::storage::RetainedCounts,
+        inputs: &RetainedInputs<'_>,
+        counts: super::frame::storage::RetainedCounts,
         draws: Vec<ListDraw>,
     ) -> Arc<DrawList> {
-        if draws.is_empty() {
-            counts.empty = true;
-        } else if matches!(desc, RendererListDesc::Shadow { .. }) {
-            counts.shadow_drawn = true;
-        } else {
-            counts.drawn = true;
-        }
+        let RetainedInputs {
+            position,
+            desc,
+            culled,
+            mask,
+            target,
+            raster,
+            values,
+            eye,
+            main,
+        } = *inputs;
         let candidates = self.retained_candidates(desc, culled);
         let list = Arc::new(DrawList {
             camera_ui: None,
@@ -556,7 +604,9 @@ impl<'a> Mapper<'a> {
         });
         if self.storage.cache_drain() {
             if self.storage.retained_lists.len() <= position {
-                self.storage.retained_lists.resize_with(position + 1, || None);
+                self.storage
+                    .retained_lists
+                    .resize_with(position + 1, || None);
             }
             self.storage.retained_lists[position] = Some(super::frame::storage::RetainedList {
                 desc: desc.clone(),
@@ -566,6 +616,7 @@ impl<'a> Mapper<'a> {
                 values_bits: property_layer_bits(values),
                 eye_bits: eye.to_array().map(f32::to_bits),
                 main: main_key(main),
+                override_material: self.override_material_key(desc),
                 culled: Arc::clone(culled),
                 cull_mask: mask,
                 candidates,
@@ -576,7 +627,6 @@ impl<'a> Mapper<'a> {
         list
     }
 
-    /// The candidate inputs of the resolution, in culling order.
     fn retained_candidates(
         &mut self,
         desc: &RendererListDesc,
@@ -603,17 +653,13 @@ impl<'a> Mapper<'a> {
                                 .snapshot
                                 .materials
                                 .get(&id)
-                                .map(|held| held.generation)
-                                .unwrap_or(0);
+                                .map_or(0, |held| held.generation);
                             let shader_revision = self
                                 .snapshot
                                 .materials
                                 .get(&id)
                                 .and_then(|held| {
-                                    self.available
-                                        .shader_revisions
-                                        .get(&held.shader)
-                                        .copied()
+                                    self.available.shader_revisions.get(&held.shader).copied()
                                 })
                                 .unwrap_or(0);
                             (id, generation, shader_revision)
@@ -623,7 +669,7 @@ impl<'a> Mapper<'a> {
                 super::frame::storage::RetainedCandidate {
                     index,
                     revision: self.snapshot.renderer_revisions.get(index).copied(),
-                    usable: self.usable_renderer(index),
+                    usable: self.frame.renderers.contains_key(&RendererId(index as u64)),
                     materials,
                 }
             })

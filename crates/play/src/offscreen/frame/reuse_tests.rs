@@ -3,11 +3,11 @@
 
 use glam::{Quat, Vec3};
 use worldrunner_world_simulation::graphics::GraphicsSnapshot;
-use worldrunner_world_simulation::{
-    ComponentDesc, MeshFilter, MeshRenderer, presentation::Camera,
-};
+use worldrunner_world_simulation::{ComponentDesc, MeshFilter, MeshRenderer, presentation::Camera};
 
-use super::super::tests::support::{available, camera, material, object, render_texture, shader, snapshot, world};
+use super::super::tests::support::{
+    available, camera, material, object, render_texture, shader, snapshot, world,
+};
 use super::{Adapted, FrameStorage, Settings, adapt_retained};
 
 fn adapt(current: &GraphicsSnapshot, storage: &mut FrameStorage) -> Adapted {
@@ -46,10 +46,9 @@ fn scene_with_renderer() -> GraphicsSnapshot {
     let camera = camera(&mut world, Camera::default(), Vec3::ZERO, Quat::IDENTITY);
     let target = render_texture(&mut world, [8, 8]);
     world
-        .record_offscreen(worldrunner_world_simulation::graphics::OffscreenWork::CameraRender {
-            camera,
-            target,
-        })
+        .record_offscreen(
+            worldrunner_world_simulation::graphics::OffscreenWork::CameraRender { camera, target },
+        )
         .unwrap();
     snapshot(&mut world)
 }

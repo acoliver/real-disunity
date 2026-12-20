@@ -228,15 +228,12 @@ impl RetainedRenderers {
         changes: &[PresentationChange],
     ) -> Result<Self, WorldError> {
         let stale = self.merge_stale(world, changes);
+        let next_revision = self.views.next_revision;
         let held = HeldViews {
             indices: &self.indices,
             views: self.views.views.into_iter().map(Some).collect(),
-            revisions: self
-                .views
-                .revisions
-                .into_iter()
-                .map(Some)
-                .collect(),
+            revisions: self.views.revisions.into_iter().map(Some).collect(),
+            next_revision,
             stale: &stale,
         };
         let builder = RendererBuilder::merge(world, handles, Some(held))?;
@@ -361,20 +358,13 @@ impl RetainedRenderers {
                     .graphics
                     .count_renderer_cow_bytes(u64::try_from(bytes).unwrap_or(u64::MAX));
             }
-            let held = &mut self.views.views.make_mut()[index as usize];
-            materials_changed |= held.materials != view.materials;
-            if *held != view {
-                let next = self
-                    .views
-                    .revisions
-                    .iter()
-                    .copied()
-                    .max()
-                    .unwrap_or(0)
-                    .saturating_add(1);
+            let view_changed = self.views.views[index as usize] != view;
+            materials_changed |= self.views.views[index as usize].materials != view.materials;
+            if view_changed {
+                let next = self.views.next_revision();
                 self.views.revisions.make_mut()[index as usize] = next;
             }
-            *held = view;
+            self.views.views.make_mut()[index as usize] = view;
         }
         if materials_changed {
             self.materials = renderer_materials(&self.views.views).collect();

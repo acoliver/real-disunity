@@ -123,7 +123,7 @@ impl RendererView {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct GraphicsSnapshot {
     pub shaders: SharedSection<BTreeMap<ShaderId, WorldShader>>,
     /// Each material the frame draws with. A material is shared with earlier takes until it
@@ -171,6 +171,27 @@ pub struct GraphicsSnapshot {
     /// The live compute buffers that the frame's dispatches and the materials it draws with bind,
     /// each once, with the contents they hold when the snapshot is taken.
     pub compute_buffers: SharedSection<BTreeMap<ComputeBufferId, WorldComputeBuffer>>,
+}
+
+/// Content equality deliberately excludes renderer revisions, which identify cached views.
+impl PartialEq for GraphicsSnapshot {
+    fn eq(&self, other: &Self) -> bool {
+        self.shaders == other.shaders
+            && self.materials == other.materials
+            && self.render_textures == other.render_textures
+            && self.global == other.global
+            && self.environment == other.environment
+            && self.work == other.work
+            && self.cameras == other.cameras
+            && self.lights == other.lights
+            && self.renderers == other.renderers
+            && self.renderer_sets == other.renderer_sets
+            && self.record_sets == other.record_sets
+            && self.skinned_not_drawn == other.skinned_not_drawn
+            && self.canvas_unsupported_clips == other.canvas_unsupported_clips
+            && self.compute_shaders == other.compute_shaders
+            && self.compute_buffers == other.compute_buffers
+    }
 }
 
 /// An invalid renderer-set reference in a graphics snapshot.
@@ -261,15 +282,8 @@ impl GraphicsSnapshot {
         world.graphics.phase_end(TakePhase::Attach, attach);
         #[cfg(any(test, all(debug_assertions, feature = "verify-graphics-snapshot")))]
         {
-            // Revisions are identity, not content: the retained path preserves
-            // them across takes, the fresh path numbers them from scratch, so
-            // they differ whenever a view changed. Compare content only.
-            let mut retained = snapshot.clone();
-            let mut fresh = fresh.clone();
-            retained.renderer_revisions = SharedSection::default();
-            fresh.renderer_revisions = SharedSection::default();
             assert_eq!(
-                retained, fresh,
+                snapshot, fresh,
                 "retained graphics snapshot differs from fresh"
             );
             check_renderer_sets(&snapshot)
@@ -492,6 +506,7 @@ struct RendererViews {
     /// One revision per view in `views`, in the same order. Revisions are identity, not
     /// content, so content equality of snapshots ignores them.
     revisions: SharedSection<Vec<u64>>,
+    next_revision: u64,
     skinned_not_drawn: u32,
     unsupported_clips: u32,
 }
@@ -505,15 +520,10 @@ impl RendererViews {
         snapshot.canvas_unsupported_clips = self.unsupported_clips;
     }
 
-    /// The revision a new view takes: one past the highest revision the listing holds.
-    /// The caller appends the returned value, so the counter advances only with a view.
+    /// The revision a new view takes, unique within this retained renderer table.
     fn next_revision(&mut self) -> u64 {
-        self.revisions
-            .iter()
-            .copied()
-            .max()
-            .unwrap_or(0)
-            .saturating_add(1)
+        self.next_revision = self.next_revision.saturating_add(1);
+        self.next_revision
     }
 }
 
@@ -523,6 +533,7 @@ struct HeldViews<'a> {
     indices: &'a FxHashMap<ComponentHandle, Option<u32>>,
     views: Vec<Option<RendererView>>,
     revisions: Vec<Option<u64>>,
+    next_revision: u64,
     stale: &'a FxHashSet<ComponentHandle>,
 }
 
@@ -579,6 +590,9 @@ impl RendererBuilder {
         mut held: Option<HeldViews<'_>>,
     ) -> Result<Self, WorldError> {
         let mut builder = Self::new(captured.len());
+        if let Some(held) = &held {
+            builder.listing.next_revision = held.next_revision;
+        }
         for set in captured {
             let indices = builder.set_indices(world, set, held.as_mut())?;
             builder.listing.sets.make_mut().push(indices);

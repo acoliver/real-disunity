@@ -127,13 +127,8 @@ impl<'a> Mapper<'a> {
         Ok(renderer)
     }
 
-    /// The revision of `view` in the snapshot, when the snapshot lists one
-    /// at the view's position. The cache is indexed by snapshot position,
-
-    /// Whether the cached mapping was made from the same revision as `view`.
-    /// An equal revision means the view's content is unchanged, so the
-    /// whole-view compare is skipped. Without a revision the caller falls
-    /// back to `same_but_placement`.
+    /// Whether `view` has the cached revision. Equal revisions identify equal view content;
+    /// snapshots without revisions use the full view comparison.
     fn revision_matches(&self, known: &Cached, view: &RendererView) -> bool {
         known
             .revision

@@ -39,12 +39,12 @@ mod counts;
 mod drain;
 #[cfg(test)]
 mod drain_tests;
-#[cfg(test)]
-mod list_retention_tests;
 mod finish;
 mod globals;
 #[cfg(test)]
 mod light_tests;
+#[cfg(test)]
+mod list_retention_tests;
 #[cfg(test)]
 mod material_tests;
 mod materials;

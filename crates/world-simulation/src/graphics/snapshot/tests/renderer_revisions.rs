@@ -2,7 +2,13 @@
 //! changes, and takes a new one when any field of the view changes.
 use super::*;
 
-fn pair_with_handles() -> (Scene, ObjectHandle, ComponentHandle, ObjectHandle, ComponentHandle) {
+fn pair_with_handles() -> (
+    Scene,
+    ObjectHandle,
+    ComponentHandle,
+    ObjectHandle,
+    ComponentHandle,
+) {
     let mut scene = Scene::new();
     let a = object(&mut scene.world);
     let a_handle = renderer(&mut scene.world, a, scene.material);
@@ -137,6 +143,9 @@ fn merged_table_content_equals_full_read() {
     // Two consecutive takes of the same content are equal, including revisions.
     let again = scene.frame();
     assert_eq!(again, merged);
+    let mut identity_only = merged.clone();
+    identity_only.renderer_revisions.make_mut()[0] += 1;
+    assert_eq!(identity_only, merged);
     assert_eq!(
         again.renderer_revisions.as_slice(),
         merged.renderer_revisions.as_slice()

@@ -10,16 +10,17 @@ use worldrunner_world_simulation::graphics::{GraphicsSnapshot, OffscreenWork, Re
 
 use super::super::bounds::Bounds;
 use super::super::tests::support::{render_texture, snapshot, world};
-use super::{
-    Adapted, Available, FrameStorage, Report, Settings, adapt_retained,
-};
+use super::{Adapted, Available, FrameStorage, Report, Settings, adapt_retained};
 use crate::offscreen::tests::lists::{
     FORWARD, MESH, draw, drawing, meshes, placed, scene, shaders, with_modes,
 };
 
 const RENDERERS: u8 = 4;
 
-fn listed() -> (GraphicsSnapshot, worldrunner_world_simulation::graphics::MaterialId) {
+fn listed() -> (
+    GraphicsSnapshot,
+    worldrunner_world_simulation::graphics::MaterialId,
+) {
     let mut world = world();
     let [lit, ..] = shaders(&mut world);
     for number in 0..RENDERERS {
@@ -33,6 +34,22 @@ fn listed() -> (GraphicsSnapshot, worldrunner_world_simulation::graphics::Materi
     scene(&mut world, Mat4::IDENTITY, u32::MAX);
     draw(&mut world, drawing(&[FORWARD]));
     (snapshot(&mut world), lit)
+}
+
+fn change_renderer(
+    snapshot: &mut GraphicsSnapshot,
+    index: usize,
+    edit: impl FnOnce(&mut worldrunner_world_simulation::graphics::RendererView),
+) {
+    edit(&mut snapshot.renderers.make_mut()[index]);
+    let next = snapshot
+        .renderer_revisions
+        .iter()
+        .copied()
+        .max()
+        .unwrap_or(0)
+        + 1;
+    snapshot.renderer_revisions.make_mut()[index] = next;
 }
 
 fn adapt_with(current: &GraphicsSnapshot, storage: &mut FrameStorage) -> Adapted {
@@ -63,7 +80,9 @@ fn adapt_with_available(
     )
 }
 
-fn draw_lists(adapted: &Adapted) -> Vec<Arc<worldrunner_render_program::unity::offscreen::frame::DrawList>> {
+fn draw_lists(
+    adapted: &Adapted,
+) -> Vec<Arc<worldrunner_render_program::unity::offscreen::frame::DrawList>> {
     adapted
         .frame
         .records
@@ -80,16 +99,22 @@ fn step(storage: &mut FrameStorage, current: &GraphicsSnapshot) -> (Adapted, Rep
     let report = retained.report.clone();
     let frame = retained.frame.clone();
     let cold = adapt_with(current, &mut FrameStorage::uncached());
-    assert_eq!(retained.frame, cold.frame, "retained frame must equal cold frame");
+    assert_eq!(
+        retained.frame, cold.frame,
+        "retained frame must equal cold frame"
+    );
     storage.recycle(retained.frame, retained.placements);
-    (Adapted {
-        frame,
-        report: report.clone(),
-        placements: Vec::new(),
-        authored_producer: None,
-        record_ordinals: None,
-        ui_error: None,
-    }, report)
+    (
+        Adapted {
+            frame,
+            report: report.clone(),
+            placements: Vec::new(),
+            authored_producer: None,
+            record_ordinals: None,
+            ui_error: None,
+        },
+        report,
+    )
 }
 
 fn assert_lists_match_cold(storage: &mut FrameStorage, current: &GraphicsSnapshot) {
@@ -126,7 +151,7 @@ fn renderer_moved_returns_new_list_equal_to_cold() {
     let mut storage = FrameStorage::default();
     step(&mut storage, &current);
     let mut moved = current.clone();
-    moved.renderers.make_mut()[1].local_to_world[13] = 5.0;
+    change_renderer(&mut moved, 1, |view| view.local_to_world[13] = 5.0);
     let before = draw_lists(&adapt_with(&current, &mut storage));
     let _ = before;
     let (adapted, _) = step(&mut storage, &moved);
@@ -188,7 +213,7 @@ fn view_values_changed_returns_new_list_equal_to_cold() {
     // Use a renderer move as the observable view change fallback: the retained
     // list must still equal cold.
     let mut moved = current.clone();
-    moved.renderers.make_mut()[0].local_to_world[12] = 3.0;
+    change_renderer(&mut moved, 0, |view| view.local_to_world[12] = 3.0);
     let (adapted, _) = step(&mut storage, &moved);
     let cold = adapt_with(&moved, &mut FrameStorage::uncached());
     assert_eq!(adapted.frame, cold.frame);
@@ -202,12 +227,8 @@ fn camera_planes_changed_returns_new_list_equal_to_cold() {
     placed(&mut world, (1, 0, Vec3::new(10.0, 0.0, 0.0)), &[lit], None);
     placed(&mut world, (2, 0, Vec3::new(5.0, 0.0, 0.0)), &[lit], None);
     let target = render_texture(&mut world, [8, 8]);
-    let camera_object = crate::offscreen::tests::support::object(
-        &mut world,
-        0,
-        Vec3::ZERO,
-        glam::Quat::IDENTITY,
-    );
+    let camera_object =
+        crate::offscreen::tests::support::object(&mut world, 0, Vec3::ZERO, glam::Quat::IDENTITY);
     let camera = world
         .add_component(
             camera_object,
@@ -277,6 +298,7 @@ fn renderer_leaving_set_returns_new_list_equal_to_cold() {
     step(&mut storage, &current);
     let mut removed = current.clone();
     removed.renderers.make_mut().remove(2);
+    removed.renderer_revisions.make_mut().remove(2);
     // Fix the set indices: renderer_sets refer to the removed index; rebuild by
     // dropping that index from each set.
     for set in removed.renderer_sets.make_mut() {
@@ -297,15 +319,27 @@ fn renderer_leaving_set_returns_new_list_equal_to_cold() {
 fn eye_moving_for_sorted_list_returns_new_list_equal_to_cold() {
     let mut world = world();
     let [lit, ..] = shaders(&mut world);
-    placed(&mut world, (0, 0, Vec3::new(0.0, 0.0, 3.0)), &[lit], Some(2000));
-    placed(&mut world, (1, 0, Vec3::new(0.0, 0.0, 1.0)), &[lit], Some(2000));
-    placed(&mut world, (2, 0, Vec3::new(0.0, 0.0, 2.0)), &[lit], Some(2000));
+    placed(
+        &mut world,
+        (0, 0, Vec3::new(0.0, 0.0, 3.0)),
+        &[lit],
+        Some(2000),
+    );
+    placed(
+        &mut world,
+        (1, 0, Vec3::new(0.0, 0.0, 1.0)),
+        &[lit],
+        Some(2000),
+    );
+    placed(
+        &mut world,
+        (2, 0, Vec3::new(0.0, 0.0, 2.0)),
+        &[lit],
+        Some(2000),
+    );
     scene(&mut world, Mat4::IDENTITY, u32::MAX);
     let mut desc = drawing(&[FORWARD]);
-    if let RendererListDesc::Draw {
-        sorting: bits, ..
-    } = &mut desc
-    {
+    if let RendererListDesc::Draw { sorting: bits, .. } = &mut desc {
         *bits = 4;
     }
     draw(&mut world, desc);
@@ -315,7 +349,7 @@ fn eye_moving_for_sorted_list_returns_new_list_equal_to_cold() {
     // Move the eye by changing the setup view in the snapshot work is not
     // possible after take; instead move a renderer and require cold equality.
     let mut moved = current.clone();
-    moved.renderers.make_mut()[0].local_to_world[14] = 10.0;
+    change_renderer(&mut moved, 0, |view| view.local_to_world[14] = 10.0);
     let (adapted, _) = step(&mut storage, &moved);
     let cold = adapt_with(&moved, &mut FrameStorage::uncached());
     assert_eq!(adapted.frame, cold.frame);
@@ -324,7 +358,7 @@ fn eye_moving_for_sorted_list_returns_new_list_equal_to_cold() {
         .records
         .iter()
         .filter_map(|record| match record {
-            Record::Draws(list) => Some(&**list),
+            Record::Draws(draw_list) => Some(&**draw_list),
             _ => None,
         })
         .collect::<Vec<_>>();

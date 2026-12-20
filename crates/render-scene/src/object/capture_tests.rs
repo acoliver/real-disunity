@@ -37,6 +37,7 @@ mod casters;
 mod depth_only;
 mod gather;
 mod grid;
+mod indirect;
 pub(in crate::object) mod prepass;
 pub(in crate::object) mod scenes;
 mod shadow;

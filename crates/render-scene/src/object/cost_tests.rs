@@ -101,6 +101,10 @@ impl PassCommands for Tally {
         self.1.draw(self.0.draws == 0);
         self.0.draws += 1;
     }
+    fn draw_indexed_indirect(&mut self, _: &wgpu::Buffer, _: u64) {
+        self.1.draw(self.0.draws == 0);
+        self.0.draws += 1;
+    }
 }
 
 /// The commands the runtime path records for the same scene, after preparing it as a frame does,

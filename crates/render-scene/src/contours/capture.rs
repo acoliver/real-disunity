@@ -31,7 +31,7 @@ pub(crate) fn encode(
     let publication = worldrunner_render_gpu::submission::Publications::for_encoder(encoder)
         .map_err(|error| FrameError::FeaturePreparation {
             feature: "contour capture",
-            reason: error.to_string().into(),
+            reason: error.to_string(),
         })?;
     let target = publication
         .authority()
@@ -57,7 +57,7 @@ pub(crate) fn encode(
         )
         .map_err(|error| FrameError::FeaturePreparation {
             feature: "contour capture",
-            reason: error.to_string().into(),
+            reason: error.to_string(),
         })?;
     let (pipeline, group) = pipeline(device, source);
     fullscreen_pass(

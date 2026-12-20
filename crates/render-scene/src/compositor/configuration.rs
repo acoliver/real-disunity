@@ -95,7 +95,10 @@ impl RendererConfiguration {
     }
     /// The inventory of one generation when it replaces the one whose game targets are `previous`.
     fn allocations_after(&self, previous: Option<&super::game::TargetStore>) -> AllocationSet {
-        let mut set = worldrunner_render_post::allocation::target_allocations(self.frame);
+        let mut set = worldrunner_render_post::allocation::target_allocations(
+            self.frame,
+            self.post.resolve.active_taa().is_some(),
+        );
         set.extend(worldrunner_render_post::allocation::post_allocations(
             self.frame, self.post,
         ));

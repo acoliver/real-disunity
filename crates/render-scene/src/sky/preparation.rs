@@ -294,11 +294,14 @@ impl<'a> Integration<'a> {
         output: &wgpu::Texture,
         settings: EnvironmentPreparation,
         mip: u32,
-    ) -> Result<(
-        wgpu::BindGroup,
-        [u32; 3],
-        worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
-    ), PreparationError> {
+    ) -> Result<
+        (
+            wgpu::BindGroup,
+            [u32; 3],
+            worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
+        ),
+        PreparationError,
+    > {
         let is_lut = mip == settings.mip_count;
         let size = if is_lut {
             settings.lut_size
@@ -327,7 +330,11 @@ impl<'a> Integration<'a> {
         .flat_map(u32::to_le_bytes)
         .collect::<Vec<_>>();
         let (group, parameters) = self.bind(census, &view, &bytes)?;
-        Ok((group, [size.div_ceil(8), size.div_ceil(8), layers], parameters))
+        Ok((
+            group,
+            [size.div_ceil(8), size.div_ceil(8), layers],
+            parameters,
+        ))
     }
     fn bind(
         &self,
@@ -335,7 +342,10 @@ impl<'a> Integration<'a> {
         view: &wgpu::TextureView,
         bytes: &[u8],
     ) -> Result<
-        (wgpu::BindGroup, worldrunner_render_gpu::census::Tracked<wgpu::Buffer>),
+        (
+            wgpu::BindGroup,
+            worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
+        ),
         PreparationError,
     > {
         let uniform = census.create_buffer_init(
@@ -410,8 +420,9 @@ pub(crate) fn stage_table(
         source_lod_tail: 1,
     };
     let job = Integration::new(&device, &source, settings.specular_intensity_micro);
-    let (group, workgroups, parameters) =
-        job.job(census, table, settings, settings.mip_count).expect("BRDF table allocation");
+    let (group, workgroups, parameters) = job
+        .job(census, table, settings, settings.mip_count)
+        .expect("BRDF table allocation");
     context.dispatch("environment integration", &job.pipeline, &group, workgroups);
     parameters
 }

@@ -90,8 +90,13 @@ pub fn encode(
         ..Default::default()
     });
     let lut = super::texture(device, settings.lut_size, 1, 1);
-    let parameters = Integration::new(device, &view, settings.specular_intensity_micro)
-        .dispatch(census, encoder, &lut, settings, settings.mip_count)?;
+    let parameters = Integration::new(device, &view, settings.specular_intensity_micro).dispatch(
+        census,
+        encoder,
+        &lut,
+        settings,
+        settings.mip_count,
+    )?;
     Ok(PreparedEnvironmentMaps {
         cube: texture,
         lut,

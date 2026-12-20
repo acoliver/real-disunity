@@ -423,7 +423,7 @@ fn encode_rejects_an_under_budget_environment_job() {
         .submission()
         .prepare(device, |encoder, _| {
             assert!(matches!(
-encode(
+                encode(
                     device,
                     context.submission().census(),
                     encoder,

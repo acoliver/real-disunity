@@ -40,6 +40,22 @@ Small box and radius queries visit only intersecting grid cells and collect matc
 A query also checks objects waiting for placement, so moves and removals are reflected before `refresh_spatial_index`.
 When the query bounds span more cells than the grid contains, it scans the occupied cells instead.
 
+## 3D segment queries (`physics3d` feature)
+
+`physics3d` is an opt-in module of segment queries against axis-aligned boxes
+for 3D games. It works in metres and has no up axis, gravity or normals, so
+callers may use any Cartesian frame consistently for boxes and segments; the
+module introduces no frame conversion. `Box3::try_from_min_max(min, max)` takes
+f64 corners, refuses non-finite corners (`NonFiniteBox`), `min > max` on any
+axis (`InvertedBox`) and corners beyond `±COORDINATE_LIMIT` (2^40 m,
+`OutOfRange`), and stores the centre and half extents. A zero-size box is
+valid. Callers with f32 data widen it with `as_dvec3`, which is exact. The box
+queried is `[c - h, c + h]` from the stored centre and half extents. Where
+`min + max` or `max - min` rounds in f64, each end can move by about one ulp of
+the larger corner magnitude on that axis, past its corner or short of it. It
+equals `[min, max]` when the sums are exact, as for widened ship-scale f32
+corners.
+
 ## Short-clip audio
 
 The caller-owned `audio::AudioMixer` holds typed clip and voice identities,

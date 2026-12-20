@@ -13,6 +13,8 @@ default = []
 verify-mesh-extraction = []
 verify-graphics-snapshot = []
 ui = ["dep:ab_glyph", "dep:ttf-parser", "glam/u32"]
+# Segment queries against axis-aligned boxes for 3D games.
+physics3d = []
 
 [dependencies]
 worldrunner-camera = { path = "../camera" }

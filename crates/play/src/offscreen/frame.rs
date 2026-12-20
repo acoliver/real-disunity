@@ -39,6 +39,8 @@ mod counts;
 mod drain;
 #[cfg(test)]
 mod drain_tests;
+#[cfg(test)]
+mod list_retention_tests;
 mod finish;
 mod globals;
 #[cfg(test)]
@@ -47,6 +49,8 @@ mod light_tests;
 mod material_tests;
 mod materials;
 mod reuse;
+#[cfg(test)]
+mod reuse_tests;
 pub(super) use finish::texture_spec;
 mod skip;
 mod storage;

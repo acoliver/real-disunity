@@ -273,3 +273,66 @@ fn draws_that_shared_a_material_must_move_to_the_same_new_one() {
     // longer share a material and the held draw inputs no longer describe them.
     assert!(verdict_after_override(copy_of_ten(), [10, 11]).is_err());
 }
+
+#[test]
+fn same_arc_replays_via_identity_path_without_value_compare() {
+    let mut frame = OffscreenFrame::default();
+    let id = RendererId(7);
+    frame.renderers.insert(
+        id,
+        Renderer {
+            mesh: MeshId(3),
+            materials: Arc::new(vec![MaterialId(9)]),
+            layer: 1,
+            block: PropertyLayer::default(),
+            slot_blocks: BTreeMap::new(),
+            per_draw: PropertyLayer::default(),
+        },
+    );
+    frame.materials.insert(MaterialId(9), Material::default());
+    let list = Arc::new(DrawList {
+        camera_ui: None,
+        target: Attachments::default(),
+        raster: DrawRaster::default(),
+        values: Arc::default(),
+        front_face: wgpu::FrontFace::Ccw,
+        draws: vec![ListDraw {
+            renderer: id,
+            slot: 0,
+            material: None,
+            pass: PassSelector::Index(0),
+            instances: Instances::Count(1),
+            per_draw: PropertyLayer::default(),
+        }],
+    });
+    let record = Record::Draws(list.clone());
+    let textures = TextureTable::default();
+    let meshes = MeshTable::default();
+    let programs = FxHashMap::default();
+    let env = Env {
+        frame: &frame,
+        textures: &textures,
+        meshes: &meshes,
+        programs: &programs,
+        state_names: 0,
+    };
+    let stamp = ListStamp::capture(
+        &env,
+        &mut Interned::default(),
+        (&record, &frame.globals),
+        vec![],
+        GlobalReads::All,
+    )
+    .unwrap();
+    assert_eq!(
+        stamp.validate(&env, &mut Interned::default(), (&record, &frame.globals)),
+        Ok(Verdict::Exact)
+    );
+    let mut changed_list = (*list).clone();
+    changed_list.draws[0].instances = Instances::Count(2);
+    let changed = Record::Draws(Arc::new(changed_list));
+    assert_eq!(
+        stamp.validate(&env, &mut Interned::default(), (&changed, &frame.globals)),
+        Err(StampMismatch::List(ListMismatch::Draws))
+    );
+}

@@ -38,7 +38,7 @@ pub(crate) mod kernels;
 mod light_data;
 mod light_data_gpu;
 mod lights_gpu;
-mod lists;
+pub(crate) mod lists;
 mod lists_gpu;
 mod lists_tags;
 mod mesh_cache;

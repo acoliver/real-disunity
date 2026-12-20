@@ -48,11 +48,11 @@ mod list_retention_tests;
 #[cfg(test)]
 mod material_tests;
 mod materials;
-#[cfg(test)]
-mod revision_tests;
 mod reuse;
 #[cfg(test)]
 mod reuse_tests;
+#[cfg(test)]
+mod revision_tests;
 pub(super) use finish::texture_spec;
 mod skip;
 pub(super) mod storage;

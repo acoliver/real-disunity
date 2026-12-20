@@ -45,7 +45,9 @@ fn adapt_with_materials(
     )
 }
 
-fn block_naming(texture: RenderTextureId) -> worldrunner_world_simulation::graphics::ShaderProperties {
+fn block_naming(
+    texture: RenderTextureId,
+) -> worldrunner_world_simulation::graphics::ShaderProperties {
     let mut block = worldrunner_world_simulation::graphics::ShaderProperties::default();
     block
         .set(PropertyValue::Texture(
@@ -116,7 +118,8 @@ fn render_texture_regeneration_under_an_unchanged_view_revises_the_renderer() {
                     .iter()
                     .find_map(|work| match work {
                         worldrunner_world_simulation::graphics::OffscreenWork::CameraRender {
-                            target, ..
+                            target,
+                            ..
                         } => Some(*target),
                         _ => None,
                     })
@@ -125,10 +128,13 @@ fn render_texture_regeneration_under_an_unchanged_view_revises_the_renderer() {
         )
         .unwrap();
     let second_snapshot = snapshot(&mut world);
-    assert_eq!(second_snapshot.renderers.len(), 1, "debug snapshot renderers");
     assert_eq!(
-        first_snapshot.renderers[0].local_to_world,
-        second_snapshot.renderers[0].local_to_world,
+        second_snapshot.renderers.len(),
+        1,
+        "debug snapshot renderers"
+    );
+    assert_eq!(
+        first_snapshot.renderers[0].local_to_world, second_snapshot.renderers[0].local_to_world,
         "the view itself did not move"
     );
     assert_eq!(
@@ -144,13 +150,15 @@ fn render_texture_regeneration_under_an_unchanged_view_revises_the_renderer() {
         first_snapshot.renderers[0].materials
     );
     assert_eq!(
-        second_snapshot.renderers[0].mesh, first_snapshot.renderers[0].mesh
+        second_snapshot.renderers[0].mesh,
+        first_snapshot.renderers[0].mesh
     );
     let second = adapt(&second_snapshot, &mut storage);
     let second_revision = second.frame.renderers[&RendererId(0)].revision;
     assert_ne!(second_revision, first_revision);
     assert_ne!(
-        second.frame.renderers[&RendererId(0)].block, first_block,
+        second.frame.renderers[&RendererId(0)].block,
+        first_block,
         "the sampler of the regenerated texture reaches the block layer"
     );
     let cold = adapt(&second_snapshot, &mut FrameStorage::uncached());
@@ -186,7 +194,8 @@ fn unchanged_renderer_and_material_keep_their_revisions_across_adapts() {
     assert_eq!(second.report.renderer_remaps, 0);
     assert_eq!(second.report.material_rebuilds, 0);
     assert_eq!(
-        second.frame.renderers[&RendererId(0)].revision, first_renderer
+        second.frame.renderers[&RendererId(0)].revision,
+        first_renderer
     );
     assert_eq!(
         second.frame.materials.values().next().unwrap().revision,
@@ -257,9 +266,9 @@ fn revisions_are_unique_within_a_storage() {
 
 #[test]
 fn a_material_whose_texture_revision_changes_gets_a_new_revision() {
-    use super::super::tests::support::{set, snapshot as take_snapshot, world as new_world};
-    use super::super::frame::materials::MaterialCache;
     use super::super::frame::adaptation::adapt_retained as retained;
+    use super::super::frame::materials::MaterialCache;
+    use super::super::tests::support::{set, snapshot as take_snapshot, world as new_world};
 
     let mut world = new_world();
     let shader = shader(&mut world, "Material");
@@ -275,12 +284,14 @@ fn a_material_whose_texture_revision_changes_gets_a_new_revision() {
     let mut cache = MaterialCache::default();
     let take = |world: &mut World| {
         world
-            .record_offscreen(worldrunner_world_simulation::graphics::OffscreenWork::Blit {
-                source: TextureRef::Render(source),
-                target: worldrunner_world_simulation::graphics::TargetRef::Render(target),
-                material: Some(mat),
-                pass: 0,
-            })
+            .record_offscreen(
+                worldrunner_world_simulation::graphics::OffscreenWork::Blit {
+                    source: TextureRef::Render(source),
+                    target: worldrunner_world_simulation::graphics::TargetRef::Render(target),
+                    material: Some(mat),
+                    pass: 0,
+                },
+            )
             .unwrap();
         take_snapshot(world)
     };
@@ -339,11 +350,24 @@ fn a_new_storage_starts_revisions_from_one() {
         .renderers
         .values()
         .map(|renderer| renderer.revision)
-        .chain(adapted.frame.materials.values().map(|material| material.revision))
+        .chain(
+            adapted
+                .frame
+                .materials
+                .values()
+                .map(|material| material.revision),
+        )
         .collect();
     assert!(
         revisions.contains(&1),
         "a fresh storage hands out revision 1 first: {revisions:?}"
     );
-    assert_eq!(revisions.iter().copied().filter(|revision| *revision == 1).count(), 1);
+    assert_eq!(
+        revisions
+            .iter()
+            .copied()
+            .filter(|revision| *revision == 1)
+            .count(),
+        1
+    );
 }

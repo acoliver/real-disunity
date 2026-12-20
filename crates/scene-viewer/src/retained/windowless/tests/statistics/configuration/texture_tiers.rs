@@ -90,11 +90,14 @@ fn install_reducible_texture(host: &mut RetainedHost) {
         .unwrap();
     host.scene = Some(scene.clone());
     host.initial_scene = Some(scene);
+    // A device with room for the scene, whose texture share (one millionth of 1 GiB, about
+    // 1 KiB) holds not even the deepest tier: the tier drops all it may and still does not fit,
+    // while the census admits everything the scene creates.
     host.options.texture_tiers = Some(TextureTierPolicy {
-        budget_fraction_micro: 1_000_000,
+        budget_fraction_micro: 1,
         max_dropped_levels: 2,
     });
-    host.texture_tier_memory_override = Some(1);
+    host.texture_tier_memory_override = Some(1 << 30);
 }
 
 fn seven_level_texture() -> SceneTexture {

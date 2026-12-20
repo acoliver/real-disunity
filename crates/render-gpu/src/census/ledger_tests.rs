@@ -143,3 +143,16 @@ fn a_buffer_is_admitted_before_it_is_created() {
     assert_eq!(census.free(), Some(0));
     drop(made);
 }
+
+/// One owner may hold more than u64 bytes across classes; its report saturates and nothing
+/// panics, also when the entries drop (gate d0f17204039c aborted in a destructor here).
+#[test]
+fn an_owner_total_past_u64_saturates_and_releases() {
+    let census = MemoryCensus::new();
+    let texture = census.track_owned(ResourceClass::Texture, "held", u64::MAX);
+    let mesh = census.track_owned(ResourceClass::Mesh, "held", 1);
+    assert_eq!(census.snapshot().total(), u128::from(u64::MAX) + 1);
+    drop(mesh);
+    drop(texture);
+    assert_eq!(census.snapshot().total(), 0);
+}

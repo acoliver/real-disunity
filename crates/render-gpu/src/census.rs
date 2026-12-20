@@ -127,9 +127,13 @@ impl MemoryCensus {
         if owner.is_empty() || bytes == 0 {
             return;
         }
-        let mut owners = self.owners.lock().unwrap();
+        let mut owners = self
+            .owners
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Owner totals report who holds what; a total past u64 saturates.
         if let Some(entry) = owners.iter_mut().find(|(name, _)| name == owner) {
-            entry.1 += bytes;
+            entry.1 = entry.1.saturating_add(bytes);
         } else {
             owners.push((owner.to_owned(), bytes));
         }
@@ -138,7 +142,11 @@ impl MemoryCensus {
     /// The bytes currently counted in each class, with the top owners.
     pub fn snapshot(&self) -> CensusSnapshot {
         let classes = std::array::from_fn(|index| self.counters[index].load(Ordering::Relaxed));
-        let mut owners = self.owners.lock().unwrap().clone();
+        let mut owners = self
+            .owners
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
         owners.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         CensusSnapshot { classes, owners }
     }
@@ -419,7 +427,10 @@ impl Drop for CensusEntry {
         }
         self.counters[self.class.index()].fetch_sub(self.bytes, Ordering::Relaxed);
         if !self.owner.is_empty() && self.bytes != 0 {
-            let mut owners = self.owners.lock().unwrap();
+            let mut owners = self
+                .owners
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(at) = owners.iter().position(|(name, _)| *name == self.owner) {
                 let held = owners[at].1.saturating_sub(self.bytes);
                 if held == 0 {

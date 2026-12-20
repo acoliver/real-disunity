@@ -4,10 +4,11 @@
 //! Every scenario uses only IEEE addition, multiplication and division, so its bits are the
 //! same on every platform. The linear-db envelope calls `powf`, whose last bit differs between
 //! platform maths libraries, so it stays covered by the tolerance tests in `audio_buses.rs`.
+use glam::Vec3;
 use std::time::Duration;
 use worldrunner_world_simulation::audio::{
-    AudioMixer, BusConfig, ClipHandle, DuckingDetector, DuckingRule, EnvelopeMode, ExistingVoices,
-    PlaybackOptions,
+    Attenuation, AudioMixer, BusConfig, ClipHandle, DuckingDetector, DuckingRule, EnvelopeMode,
+    ExistingVoices, Listener, Panning, PlaybackOptions, Positional,
 };
 
 /// A 32-bit float WAV of `frames` stereo frames from a fixed integer sequence, so every
@@ -60,6 +61,77 @@ fn assert_golden(name: &str, frames: &[[f32; 2]], expected: u64) {
         actual, expected,
         "{name}: digest {actual:#018x}, expected {expected:#018x}"
     );
+}
+
+fn mono_clip(mixer: &mut AudioMixer, rate: u32, frames: u32, seed: u32) -> ClipHandle {
+    let mut data = Vec::new();
+    for i in 0..frames {
+        let step = (i.wrapping_mul(7919).wrapping_add(seed)) % 1001;
+        let value = (f64::from(step) - 500.0) / 2048.0;
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "multiples of 1/2048 below 1 are exact in f32"
+        )]
+        let sample = value as f32;
+        data.extend(sample.to_le_bytes());
+    }
+    let size = u32::try_from(data.len()).unwrap();
+    let mut wav = b"RIFF".to_vec();
+    wav.extend((36 + size).to_le_bytes());
+    wav.extend(b"WAVEfmt \x10\0\0\0\x03\0\x01\0");
+    wav.extend(rate.to_le_bytes());
+    wav.extend((rate * 4).to_le_bytes());
+    wav.extend([4, 0, 32, 0]);
+    wav.extend(b"data");
+    wav.extend(size.to_le_bytes());
+    wav.extend(data);
+    mixer.load_wav(&wav).unwrap()
+}
+
+#[test]
+fn positional_ramp() {
+    let mut mixer = AudioMixer::new(48_000).unwrap();
+    let mono = mono_clip(&mut mixer, 48_000, 3_000, 41);
+    let stereo = clip(&mut mixer, 48_000, 3_000, 43);
+    let listener = Listener::new(Vec3::ZERO, Vec3::Y, Vec3::Z).unwrap();
+    mixer.set_listener(listener);
+    let attenuation = Attenuation::inverse_distance(0.8, 1.0, 20.0, 1.0).unwrap();
+    let mono_voice = mixer
+        .play_with_options(
+            &mono,
+            PlaybackOptions {
+                gain: 0.7,
+                positional: Some(Positional {
+                    position: Vec3::new(2.0, 3.0, 0.0),
+                    attenuation,
+                    panning: Panning::ConstantPower,
+                }),
+                ..PlaybackOptions::new(1.0)
+            },
+        )
+        .unwrap();
+    mixer
+        .play_with_options(
+            &stereo,
+            PlaybackOptions {
+                gain: 0.6,
+                positional: Some(Positional {
+                    position: Vec3::new(-3.0, 4.0, 1.0),
+                    attenuation,
+                    panning: Panning::Centre,
+                }),
+                ..PlaybackOptions::new(1.0)
+            },
+        )
+        .unwrap();
+    let mut out = render(&mut mixer, 300);
+    mixer.set_listener(Listener::new(Vec3::new(0.5, 0.0, 0.0), Vec3::Y, Vec3::Z).unwrap());
+    out.extend(render(&mut mixer, 400));
+    mixer
+        .set_voice_position(&mono_voice, Vec3::new(-4.0, 2.0, 0.0))
+        .unwrap();
+    out.extend(render(&mut mixer, 1_348));
+    assert_golden("positional_ramp", &out, 0x8258_294d_d0df_6b5b);
 }
 
 #[test]

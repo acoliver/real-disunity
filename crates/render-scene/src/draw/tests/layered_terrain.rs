@@ -180,11 +180,13 @@ fn draw_pixels(
     let color = color_target(device);
     let depth = depth_texture(
         device,
+        context.submission().census(),
         Viewport {
             width: TARGET,
             height: TARGET,
         },
-    );
+    )
+    .unwrap();
     let readback = device.create_buffer(&BufferDescriptor {
         label: Some("layered terrain pixels"),
         size: u64::from(TARGET * TARGET * 4),

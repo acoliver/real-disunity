@@ -157,7 +157,12 @@ fn required_gpu_odd_width_custom_pass_and_repeated_readback() {
         Err(OffscreenError::EmptyViewport(_))
     ));
     assert!(matches!(
-        OffscreenTarget::with_max_readback_bytes(context.device(), viewport(65, 3), 1),
+        OffscreenTarget::with_max_readback_bytes(
+            context.device(),
+            context.submission().census(),
+            viewport(65, 3),
+            1,
+        ),
         Err(OffscreenError::ReadbackLimit { .. })
     ));
 }

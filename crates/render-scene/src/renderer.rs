@@ -485,23 +485,37 @@ pub(crate) fn vertex_buffers<'a>(
 ///
 /// The depth buffer is not reused across viewport sizes: it must match the
 /// colour target exactly, and a stale one is a validation error rather than a
-/// subtle artefact, so it is cheaper to recreate than to track.
+/// subtle artefact, so it is cheaper to recreate than to track. The census
+/// counts it as a render target while the returned texture lives.
+///
+/// # Errors
+/// [`worldrunner_render_gpu::census::MemoryRefusal`] when the depth texture does not fit.
 #[must_use]
-pub fn depth_texture(device: &Device, viewport: Viewport) -> Texture {
-    device.create_texture(&TextureDescriptor {
-        label: Some("scene-depth"),
-        size: Extent3d {
-            width: viewport.width,
-            height: viewport.height,
-            depth_or_array_layers: 1,
+pub fn depth_texture(
+    device: &Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
+    viewport: Viewport,
+) -> Result<worldrunner_render_gpu::census::Tracked<Texture>, worldrunner_render_gpu::census::MemoryRefusal>
+{
+    census.create_texture(
+        device,
+        "scene-depth",
+        worldrunner_render_gpu::census::ResourceClass::RenderTarget,
+        &TextureDescriptor {
+            label: Some("scene-depth"),
+            size: Extent3d {
+                width: viewport.width,
+                height: viewport.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: DEPTH_FORMAT,
+            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
         },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: TextureDimension::D2,
-        format: DEPTH_FORMAT,
-        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
-        view_formats: &[],
-    })
+    )
 }
 
 #[cfg(test)]

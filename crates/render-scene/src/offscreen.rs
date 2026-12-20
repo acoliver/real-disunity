@@ -177,6 +177,7 @@ impl ReadbackLayout {
 pub struct OffscreenTarget {
     color: wgpu::Texture,
     color_view: wgpu::TextureView,
+    _depth: worldrunner_render_gpu::census::Tracked<wgpu::Texture>,
     depth_view: wgpu::TextureView,
     readback: [Readback; 3],
     layout: ReadbackLayout,
@@ -194,7 +195,12 @@ impl OffscreenTarget {
 
     /// Creates a target after checking dimensions, device limits and the default byte cap.
     pub fn new(device: &wgpu::Device, viewport: Viewport) -> Result<Self, OffscreenError> {
-        Self::with_max_readback_bytes(device, viewport, DEFAULT_MAX_READBACK_BYTES)
+        Self::with_max_readback_bytes(
+            device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+            viewport,
+            DEFAULT_MAX_READBACK_BYTES,
+        )
     }
 
     /// Creates a target with an explicit per-slot padded staging byte cap, still device-bounded.
@@ -204,6 +210,7 @@ impl OffscreenTarget {
     /// abandoning it does not cancel the unread capture.
     pub fn with_max_readback_bytes(
         device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
         viewport: Viewport,
         max_bytes: u64,
     ) -> Result<Self, OffscreenError> {
@@ -211,8 +218,10 @@ impl OffscreenTarget {
         let config = FrameConfig::new([viewport.width, viewport.height], Self::COLOR_FORMAT, 1);
         let color = color_texture(device, "offscreen RGBA target", config.size, config.format);
         let color_view = color.create_view(&wgpu::TextureViewDescriptor::default());
-        let depth_view =
-            depth_texture(device, viewport).create_view(&wgpu::TextureViewDescriptor::default());
+        let depth = depth_texture(device, census, viewport).map_err(|refusal| {
+            OffscreenError::Draw(DrawError::Memory(refusal))
+        })?;
+        let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
         debug_assert_eq!(
             u64::from(layout.bytes_per_row) * u64::from(viewport.height),
             layout.padded_bytes as u64
@@ -225,6 +234,7 @@ impl OffscreenTarget {
         Ok(Self {
             color,
             color_view,
+            _depth: depth,
             depth_view,
             readback,
             layout,

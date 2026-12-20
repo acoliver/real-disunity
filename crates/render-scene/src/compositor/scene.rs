@@ -35,6 +35,7 @@ impl PreparedFeature for SceneFeature<'_> {
         &mut self,
         _context: &mut worldrunner_render_post::PrepareContext<'_>,
     ) -> Result<(), FrameError> {
+        self.gpu.refuse_multisampled_route(self.pipelines.samples)?;
         if self.gpu.has_deferred_lighting() {
             self.gpu
                 .prepare_deferred_lighting(

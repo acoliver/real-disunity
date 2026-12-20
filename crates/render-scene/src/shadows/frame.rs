@@ -381,6 +381,7 @@ impl worldrunner_render_post::PreparedFeature for ShadowFeature<'_> {
         &mut self,
         _context: &mut worldrunner_render_post::PrepareContext<'_>,
     ) -> Result<(), worldrunner_render_post::FrameError> {
+        self.gpu.refuse_multisampled_route(self.samples)?;
         if self.gpu.has_deferred_lighting() {
             self.gpu
                 .prepare_deferred_lighting(

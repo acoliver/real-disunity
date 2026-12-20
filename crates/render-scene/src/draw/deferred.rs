@@ -257,6 +257,21 @@ impl super::SceneGpu {
         self.deferred = route.map(Deferred::new);
     }
 
+    /// Refuses a multisampled scene that has a deferred route: the G-buffer targets are
+    /// single-sample, so the route cannot match the scene's samples.
+    pub(crate) fn refuse_multisampled_route(
+        &self,
+        samples: u32,
+    ) -> Result<(), worldrunner_render_post::FrameError> {
+        if self.deferred.is_some() && samples > 1 {
+            return Err(worldrunner_render_post::FrameError::FeaturePreparation {
+                feature: "deferred G-buffer",
+                reason: "multisampled scenes are not supported by the deferred route".to_owned(),
+            });
+        }
+        Ok(())
+    }
+
     pub(crate) fn has_deferred_lighting(&self) -> bool {
         self.deferred
             .as_ref()

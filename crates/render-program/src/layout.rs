@@ -278,7 +278,6 @@ fn stage_slot(
             declared: found.visibility,
             needed: stage.visibility(),
         });
-
     }
     Ok(Slot {
         set: at.set,

@@ -250,22 +250,24 @@ impl GameFeatureFactory for ZeroUniformGame {
         )?;
         let resources = build.resources.clone();
         let spec = GamePassSpec::new(GamePlace::BeforePost, 0).writing([ColorOutput::Frame]);
-        Ok(build.draw_feature(vec![spec], move |context: &mut PrepareContext<'_>| {
-            let import = resources
-                .import_buffer(EngineSemantic::named("frame color"), buffer)
-                .map_err(|error| FrameError::FeaturePreparation {
-                    feature: "zero uniform",
-                    reason: error.to_string(),
-                })?;
-            let entry = PassEntry::new(PassSlot::Game(GamePlace::BeforePost));
-            let state = PassTarget::of(context, entry)?.render_state(RasterState {
-                cull: None,
-                front_face: wgpu::FrontFace::Ccw,
-                alpha_to_coverage: false,
-            });
-            draw.prepare(context, entry, &state, &[import])
-            .map(|prepared| vec![prepared])
-        }))
+        Ok(
+            build.draw_feature(vec![spec], move |context: &mut PrepareContext<'_>| {
+                let import = resources
+                    .import_buffer(EngineSemantic::named("frame color"), buffer)
+                    .map_err(|error| FrameError::FeaturePreparation {
+                        feature: "zero uniform",
+                        reason: error.to_string(),
+                    })?;
+                let entry = PassEntry::new(PassSlot::Game(GamePlace::BeforePost));
+                let state = PassTarget::of(context, entry)?.render_state(RasterState {
+                    cull: None,
+                    front_face: wgpu::FrontFace::Ccw,
+                    alpha_to_coverage: false,
+                });
+                draw.prepare(context, entry, &state, &[import])
+                    .map(|prepared| vec![prepared])
+            }),
+        )
     }
 }
 

@@ -6,6 +6,30 @@ use crate::session_protocol::{SessionCommand, SessionResult};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::mpsc;
+use std::time::Duration;
+
+/// Joins `socket` on a helper thread and reports whether it finished in time.
+/// A live socket must never make the caller wait indefinitely.
+fn join_within(socket: SessionSocket, timeout: Duration) -> bool {
+    let (done_tx, done_rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        socket.join();
+        let _ = done_tx.send(());
+    });
+    done_rx.recv_timeout(timeout).is_ok()
+}
+
+fn write_line(client: &mut UnixStream, line: &[u8]) {
+    client.write_all(line).unwrap();
+    client.flush().unwrap();
+}
+
+fn read_result(client: &UnixStream) -> SessionResult {
+    let mut reader = BufReader::new(client.try_clone().unwrap());
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    serde_json::from_str(line.trim()).unwrap()
+}
 
 #[test]
 fn a_command_line_is_forwarded_and_the_reply_line_is_written_back() {
@@ -37,4 +61,230 @@ fn a_command_line_is_forwarded_and_the_reply_line_is_written_back() {
     drop(reader);
     drop(client);
     socket.join();
+}
+
+#[test]
+fn quit_reply_flushes_and_join_completes_without_client_close() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("session.sock");
+    let (commands_tx, commands_rx) = mpsc::channel();
+    let (replies_tx, replies_rx) = mpsc::channel();
+    let socket = SessionSocket::listen(&path, commands_tx, replies_rx).unwrap();
+
+    let mut client = UnixStream::connect(&path).unwrap();
+    write_line(&mut client, b"{\"command\":\"quit\"}\n");
+    assert_eq!(commands_rx.recv().unwrap(), SessionCommand::Quit);
+    replies_tx
+        .send(SessionResult::ok(7, 7, 0.1, 0.1, 0.1, None))
+        .unwrap();
+
+    let result = read_result(&client);
+    assert_eq!((result.frame, result.tick), (7, 7));
+
+    // Client stays open: join must complete after the flushed reply.
+    assert!(
+        join_within(socket, Duration::from_secs(2)),
+        "join hung after Quit reply"
+    );
+    assert!(!path.exists(), "socket path should be removed");
+    drop(client);
+}
+
+#[test]
+fn driver_error_stops_socket_without_client_close_or_outstanding_reply() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("session.sock");
+    let (commands_tx, commands_rx) = mpsc::channel();
+    let (replies_tx, replies_rx) = mpsc::channel();
+    let socket = SessionSocket::listen(&path, commands_tx, replies_rx).unwrap();
+
+    let mut client = UnixStream::connect(&path).unwrap();
+    write_line(&mut client, b"{\"command\":\"step\",\"ticks\":1}\n");
+    assert_eq!(
+        commands_rx.recv().unwrap(),
+        SessionCommand::Step { ticks: 1 }
+    );
+    drop(commands_rx);
+    // No reply is sent: driver error ends the session. Join must not await
+    // the outstanding reply or a client close.
+    assert!(
+        join_within(socket, Duration::from_secs(2)),
+        "join hung on outstanding reply after driver error"
+    );
+    assert!(!path.exists(), "socket path should be removed");
+    drop(client);
+    drop(replies_tx);
+}
+
+#[test]
+fn watchdog_drop_stops_socket_before_any_client_connects() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("session.sock");
+    let (commands_tx, _commands_rx) = mpsc::channel();
+    let (replies_tx, replies_rx) = mpsc::channel();
+    let socket = SessionSocket::listen(&path, commands_tx, replies_rx).unwrap();
+    drop(replies_tx);
+    // Watchdog drops its reply sender before any client connects. Join must
+    // not wait in accept, and must not race a drop while accepting.
+    assert!(
+        join_within(socket, Duration::from_secs(2)),
+        "join hung waiting for a client after watchdog drop"
+    );
+    assert!(!path.exists(), "socket path should be removed");
+}
+
+#[test]
+fn watchdog_drop_stops_blocked_line_read_without_client_close() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("session.sock");
+    let (commands_tx, _commands_rx) = mpsc::channel();
+    let (replies_tx, replies_rx) = mpsc::channel();
+    let socket = SessionSocket::listen(&path, commands_tx, replies_rx).unwrap();
+
+    let client = UnixStream::connect(&path).unwrap();
+    // Client connects and sends nothing; the socket thread is in a blocking
+    // read. Dropping the watchdog reply sender must stop it.
+    drop(replies_tx);
+    assert!(
+        join_within(socket, Duration::from_secs(2)),
+        "join hung on a blocked line read after watchdog drop"
+    );
+    assert!(!path.exists(), "socket path should be removed");
+    drop(client);
+}
+
+#[test]
+fn ordinary_operation_keeps_partial_input_for_the_next_line() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("session.sock");
+    let (commands_tx, commands_rx) = mpsc::channel();
+    let (replies_tx, replies_rx) = mpsc::channel();
+    let socket = SessionSocket::listen(&path, commands_tx, replies_rx).unwrap();
+
+    let mut client = UnixStream::connect(&path).unwrap();
+    // Split one command across two writes: the partial bytes must be kept.
+    write_line(&mut client, b"{\"command\":\"step\",\"ticks\":");
+    write_line(&mut client, b"2}\n");
+    assert_eq!(
+        commands_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+        SessionCommand::Step { ticks: 2 }
+    );
+    replies_tx
+        .send(SessionResult::ok(2, 2, 0.05, 0.05, 0.05, None))
+        .unwrap();
+    assert_eq!(read_result(&client).tick, 2);
+
+    drop(client);
+    socket.join();
+    assert!(!path.exists());
+}
+
+#[test]
+fn dropping_the_session_cancels_an_outstanding_reply_and_unlinks_the_path() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("session.sock");
+    let (commands, inbox) = mpsc::channel();
+    let (_replies, results) = mpsc::channel();
+    let socket = SessionSocket::listen(&path, commands, results).unwrap();
+    let mut client = UnixStream::connect(&path).unwrap();
+    let limit = Duration::from_secs(2);
+    client.set_read_timeout(Some(limit)).unwrap();
+    write_line(&mut client, b"{\"command\":\"step\",\"ticks\":1}\n");
+    assert_eq!(
+        inbox.recv_timeout(limit).unwrap(),
+        SessionCommand::Step { ticks: 1 }
+    );
+    drop(socket);
+    assert!(!path.exists(), "drop must unlink the socket");
+    assert_eq!(
+        inbox.recv_timeout(limit),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    );
+    assert_eq!(
+        BufReader::new(client)
+            .read_line(&mut String::new())
+            .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn a_client_that_stops_reading_a_reply_cannot_hold_the_session_open() {
+    use std::io::Read;
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("session.sock");
+    let (commands, inbox) = mpsc::channel();
+    let (replies, results) = mpsc::channel();
+    let socket = SessionSocket::listen(&path, commands, results).unwrap();
+    let mut client = UnixStream::connect(&path).unwrap();
+    let limit = Duration::from_secs(3);
+    client.set_read_timeout(Some(limit)).unwrap();
+    write_line(&mut client, b"{\"command\":\"ui_tree\"}\n");
+    assert_eq!(inbox.recv_timeout(limit).unwrap(), SessionCommand::UiTree);
+    replies
+        .send(SessionResult::error(0, 0, "x".repeat(4 * 1024 * 1024)))
+        .unwrap();
+    // Observe the start of a response larger than the socket buffer, then stop reading.
+    let mut first = [0];
+    client.read_exact(&mut first).unwrap();
+    assert_eq!(first, *b"{");
+    assert!(join_within(socket, limit), "join hung during a write");
+    assert!(!path.exists());
+}
+
+#[test]
+fn joining_immediately_after_sending_the_quit_result_preserves_the_reply() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("session.sock");
+    let (commands, inbox) = mpsc::channel();
+    let (replies, results) = mpsc::channel();
+    let socket = SessionSocket::listen(&path, commands, results).unwrap();
+    let mut client = UnixStream::connect(&path).unwrap();
+    let limit = Duration::from_secs(2);
+    client.set_read_timeout(Some(limit)).unwrap();
+    write_line(&mut client, b"{\"command\":\"quit\"}\n");
+    assert_eq!(inbox.recv_timeout(limit).unwrap(), SessionCommand::Quit);
+    replies
+        .send(SessionResult::ok(8, 9, 0.1, 0.1, 0.1, None))
+        .unwrap();
+    socket.join();
+    let mut line = String::new();
+    let mut reader = BufReader::new(client);
+    assert!(
+        reader.read_line(&mut line).unwrap() > 0,
+        "lost the Quit reply during join"
+    );
+    let reply: SessionResult = serde_json::from_str(&line).unwrap();
+    assert_eq!((reply.frame, reply.tick), (8, 9));
+    assert_eq!(reader.read_line(&mut line).unwrap(), 0);
+    assert!(!path.exists());
+}
+
+#[test]
+fn a_timeout_in_the_middle_of_a_unicode_command_keeps_the_complete_line() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("session.sock");
+    let (commands, inbox) = mpsc::channel();
+    let (replies, results) = mpsc::channel();
+    let socket = SessionSocket::listen(&path, commands, results).unwrap();
+    let mut client = UnixStream::connect(&path).unwrap();
+    let limit = Duration::from_secs(2);
+    client.set_read_timeout(Some(limit)).unwrap();
+    write_line(&mut client, b"{\"command\":\"text\",\"text\":\"\xc3");
+    assert_eq!(
+        inbox.recv_timeout(Duration::from_millis(250)),
+        Err(mpsc::RecvTimeoutError::Timeout)
+    );
+    write_line(&mut client, b"\xa9\"}\n");
+    assert_eq!(
+        inbox.recv_timeout(limit).unwrap(),
+        SessionCommand::Text { text: "é".into() }
+    );
+    replies
+        .send(SessionResult::ok(1, 1, 0.1, 0.1, 0.1, None))
+        .unwrap();
+    assert_eq!(read_result(&client).tick, 1);
+    drop(socket);
+    assert!(!path.exists());
 }

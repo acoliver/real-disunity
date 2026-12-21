@@ -4,17 +4,26 @@
 //!
 //! The socket thread reads one JSON `SessionCommand` per line, forwards it to the
 //! update thread, and writes one JSON `SessionResult` per line from the reply channel.
+//! Join follows a queued Quit reply. Every blocking operation checks for shutdown
+//! between chunks or has a deadline, so even a stalled client cannot hold the driver.
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use crate::session_protocol::{SessionCommand, SessionResult};
 
+const POLL: Duration = Duration::from_millis(50);
+const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
+
 pub(crate) struct SessionSocket {
-    handle: thread::JoinHandle<()>,
+    handle: Option<thread::JoinHandle<()>>,
     path: std::path::PathBuf,
+    stop: Arc<AtomicBool>,
 }
 
 impl SessionSocket {
@@ -27,15 +36,30 @@ impl SessionSocket {
     ) -> Result<Self, std::io::Error> {
         let _ = std::fs::remove_file(path);
         let listener = UnixListener::bind(path)?;
-        let handle = thread::spawn(move || serve(&listener, &commands, &replies));
+        listener.set_nonblocking(true)?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopping = Arc::clone(&stop);
+        let handle = thread::spawn(move || serve(&listener, &commands, &replies, &stopping));
         Ok(Self {
-            handle,
+            handle: Some(handle),
             path: path.to_path_buf(),
+            stop,
         })
     }
 
+    /// The caller has queued the Quit result before joining.
     pub(crate) fn join(self) {
-        let _ = self.handle.join();
+        drop(self);
+    }
+}
+
+impl Drop for SessionSocket {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(handle) = self.handle.take() {
+            handle.thread().unpark();
+            let _ = handle.join();
+        }
         let _ = std::fs::remove_file(&self.path);
     }
 }
@@ -44,54 +68,145 @@ fn serve(
     listener: &UnixListener,
     commands: &Sender<SessionCommand>,
     replies: &Receiver<SessionResult>,
+    stop: &AtomicBool,
 ) {
-    let Ok((stream, _)) = listener.accept() else {
-        return;
+    let stream = loop {
+        match listener.accept() {
+            Ok((stream, _)) => break stream,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                if stop.load(Ordering::Acquire) {
+                    return;
+                }
+                thread::park_timeout(POLL);
+            }
+            Err(_) => return,
+        }
     };
-    let _ = handle_client(stream, commands, replies);
+    if stop.load(Ordering::Acquire) {
+        return;
+    }
+    let _ = handle_client(stream, commands, replies, stop);
 }
 
 fn handle_client(
     stream: UnixStream,
     commands: &Sender<SessionCommand>,
     replies: &Receiver<SessionResult>,
+    stop: &AtomicBool,
 ) -> std::io::Result<()> {
+    stream.set_nonblocking(false)?;
+    stream.set_read_timeout(Some(POLL))?;
     let mut writer = stream.try_clone()?;
     let mut reader = BufReader::new(stream);
-    let mut line = String::new();
-    loop {
-        line.clear();
-        if reader.read_line(&mut line)? == 0 {
-            return Ok(());
-        }
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let command: SessionCommand = match serde_json::from_str(trimmed) {
-            Ok(command) => command,
-            Err(error) => {
-                write_result(
-                    &mut writer,
-                    &SessionResult::error(0, 0, format!("invalid command: {error}")),
-                )?;
+    let mut line = Vec::new();
+    while !stop.load(Ordering::Acquire) {
+        // A timeout can fall inside a UTF-8 codepoint. Decode only complete lines.
+        // Check stop between buffers even if a client never sends a newline.
+        let bytes = match reader.fill_buf() {
+            Ok(bytes) => bytes,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::TimedOut
+                        | std::io::ErrorKind::WouldBlock
+                        | std::io::ErrorKind::Interrupted
+                ) =>
+            {
                 continue;
             }
+            Err(error) => return Err(error),
         };
-        if commands.send(command).is_err() {
-            return Ok(());
-        }
-        match replies.recv() {
-            Ok(result) => write_result(&mut writer, &result)?,
-            Err(_) => return Ok(()),
+        let eof = bytes.is_empty();
+        let len = bytes
+            .iter()
+            .position(|&b| b == b'\n')
+            .map_or(bytes.len(), |i| i + 1);
+        line.extend_from_slice(&bytes[..len]);
+        reader.consume(len);
+        if eof || line.ends_with(b"\n") {
+            let command = std::str::from_utf8(&line).map_err(std::io::Error::other)?;
+            if process_line(command, &mut writer, commands, replies, stop)? == LineOutcome::Done
+                || eof
+            {
+                break;
+            }
+            line.clear();
         }
     }
+    Ok(())
+}
+
+#[derive(PartialEq)]
+enum LineOutcome {
+    Continue,
+    Done,
+}
+
+fn process_line(
+    line: &str,
+    writer: &mut UnixStream,
+    commands: &Sender<SessionCommand>,
+    replies: &Receiver<SessionResult>,
+    stop: &AtomicBool,
+) -> std::io::Result<LineOutcome> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return Ok(LineOutcome::Continue);
+    }
+    let command: SessionCommand = match serde_json::from_str(trimmed) {
+        Ok(command) => command,
+        Err(error) => {
+            write_result(
+                writer,
+                &SessionResult::error(0, 0, format!("invalid command: {error}")),
+            )?;
+            return Ok(LineOutcome::Continue);
+        }
+    };
+    let is_quit = matches!(command, SessionCommand::Quit);
+    if commands.send(command).is_err() {
+        return Ok(LineOutcome::Done);
+    }
+    let Some(result) = wait_reply(replies, stop) else {
+        return Ok(LineOutcome::Done);
+    };
+    write_result(writer, &result)?;
+    if is_quit {
+        // The reply is flushed; do not wait for the client to close.
+        return Ok(LineOutcome::Done);
+    }
+    Ok(LineOutcome::Continue)
+}
+
+fn wait_reply(replies: &Receiver<SessionResult>, stop: &AtomicBool) -> Option<SessionResult> {
+    while !stop.load(Ordering::Acquire) {
+        match replies.recv_timeout(POLL) {
+            Ok(result) => return Some(result),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return None,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+        }
+    }
+    // A timeout may race the final send. Check the queue after observing stop.
+    replies.try_recv().ok()
 }
 
 fn write_result(writer: &mut UnixStream, result: &SessionResult) -> std::io::Result<()> {
     let mut line = serde_json::to_string(result).unwrap_or_else(|_| "{}".into());
     line.push('\n');
-    writer.write_all(line.as_bytes())?;
+    let deadline = Instant::now() + WRITE_TIMEOUT;
+    let mut bytes = line.as_bytes();
+    while !bytes.is_empty() {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        writer.set_write_timeout(Some(remaining))?;
+        let written = writer.write(bytes)?;
+        if written == 0 {
+            return Err(std::io::ErrorKind::WriteZero.into());
+        }
+        bytes = &bytes[written..];
+    }
     writer.flush()
 }
 

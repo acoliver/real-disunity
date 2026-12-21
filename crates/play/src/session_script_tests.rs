@@ -186,3 +186,58 @@ fn click_label_unknown_name_returns_an_error_without_input_events() {
 
     assert_eq!(result.unwrap_err(), "unknown label `missing`");
 }
+
+#[test]
+fn dropped_command_sender_requests_exit_without_advancing_or_replying() {
+    let (mut script, inbox, replies) = script();
+    drop(inbox);
+
+    assert_eq!(script.next(&tick()), Turn::Held);
+    assert!(script.quit());
+    assert_eq!(script.advanced(), 0);
+    assert!(
+        replies.try_recv().is_err(),
+        "disconnect must not manufacture a reply"
+    );
+
+    assert_eq!(script.next(&tick()), Turn::Held);
+    assert_eq!(script.advanced(), 0);
+    assert!(replies.try_recv().is_err());
+}
+
+#[test]
+fn dropped_command_sender_does_not_advance_a_queued_step() {
+    let (mut script, inbox, replies) = script();
+    inbox.send(SessionCommand::Step { ticks: 1 }).unwrap();
+    drop(inbox);
+
+    assert_eq!(script.next(&tick()), Turn::Held);
+    assert!(script.quit());
+    assert_eq!(script.advanced(), 0);
+    assert!(replies.try_recv().is_err());
+}
+
+#[test]
+fn connected_empty_inbox_holds_without_quitting() {
+    let (mut script, _inbox, replies) = script();
+
+    assert_eq!(script.next(&tick()), Turn::Held);
+    assert!(!script.quit());
+    assert_eq!(script.advanced(), 0);
+    assert!(replies.try_recv().is_err());
+}
+
+#[test]
+fn quit_replies_exactly_once_across_repeated_turns() {
+    let (mut script, inbox, replies) = script();
+    inbox.send(SessionCommand::Quit).unwrap();
+
+    assert_eq!(script.next(&tick()), Turn::Held);
+    assert!(script.quit());
+    assert_eq!(script.advanced(), 0);
+    let result = replies.try_recv().unwrap();
+    assert!(result.error.is_none());
+
+    assert_eq!(script.next(&tick()), Turn::Held);
+    assert!(replies.try_recv().is_err(), "Quit must reply exactly once");
+}

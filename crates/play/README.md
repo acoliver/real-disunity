@@ -57,6 +57,12 @@ cargo run -p worldrunner-play -- --player /path/to/Game_Data --scene level0 --fr
 It writes the script layouts of the player's game assemblies with `csharp/Disunity.Layouts`, plans the scene file with `unity-import`'s `plan_player_scene`, and boots the same `Disunity.Play` bridge.
 The bridge resolves the player's assemblies in its load context, runs the player's startup hooks in Unity's phase order around the scene, loads the scene's plan and the host advances `--frames` frames (one by default) of `--fixed-dt` milliseconds (1/60 s by default).
 `--scene` names the scene file, `level0` by default.
+
+With `--session SOCKET`, the windowless player accepts one client on a Unix socket. Choose an unused path in a private directory.
+Send one UTF-8 JSON command per line and read each reply before sending the next command.
+To finish, send `{"command":"quit"}` and read the final reply. Play closes the connection after that reply, so the client can read to EOF without closing its end first.
+Disconnecting between commands also ends the session. Play removes the socket path on shutdown. If writing a reply takes more than one second, Play closes the connection.
+
 `--player-font NAME=FILE` supplies bytes for a built player's font with the exact plan name when that font has a zero-length embedded range, for example `--player-font LegacyRuntime=/path/to/font.ttf`. Repeat it for additional names; duplicate or empty names and missing file paths are rejected. Embedded font bytes remain authoritative. A zero-length font uses its exact-name override when supplied, otherwise the bridge's bundled Liberation Sans Regular 2.1.5 face. The font is embedded in `Disunity.Play.dll`, so built players do not depend on host font installation or font discovery. The supplied file path is read by the managed player loader. This option applies only to `--player`; project `--font FILE` behavior is unchanged.
 
 The bundled face is unmodified Liberation Sans Regular from Ubuntu `fonts-liberation` 1:2.1.5-3build1. Its copyright, reserved font names and complete SIL Open Font License 1.1 are embedded beside it in `Disunity.Play.dll` and are available as `Disunity.Play.Assets.LiberationSans-OFL-1.1.txt`; the asset provenance is in `Disunity.Play.Assets.LiberationSans-provenance.txt`.

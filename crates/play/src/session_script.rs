@@ -8,7 +8,7 @@
 //! clock (`DisunityHost::input_time`).
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::time::Duration;
 
 use crate::session_protocol::{
@@ -423,15 +423,25 @@ impl SessionScript {
         loop {
             match self.inbox.try_recv() {
                 Ok(SessionCommand::Quit) => {
-                    self.quit = true;
-                    self.reply_ok_no_host(None);
+                    if !self.quit {
+                        self.quit = true;
+                        self.reply_ok_no_host(None);
+                    }
                 }
                 Ok(command @ SessionCommand::Step { .. }) => {
                     self.pending_step = true;
                     self.session.enqueue(command);
                 }
                 Ok(command) => self.session.enqueue(command),
-                Err(_) => break,
+                Err(TryRecvError::Disconnected) => {
+                    // Sole-client disconnect: no sender remains, so no further
+                    // command can arrive. Request exit at this turn without
+                    // advancing or manufacturing a reply. Already-queued
+                    // commands are abandoned with the disconnect.
+                    self.quit = true;
+                    return;
+                }
+                Err(TryRecvError::Empty) => break,
             }
         }
     }

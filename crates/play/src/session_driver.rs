@@ -134,10 +134,9 @@ impl RetainedDriver for SessionDriver {
     }
 }
 
-/// Runs a prepared player windowless under a session socket at `path` until the
-/// client quits. The socket thread reads JSON lines on its own thread and hands
-/// commands to the update thread through a channel; the update loop never blocks
-/// on the socket.
+/// Runs a prepared player windowless until its single client quits or disconnects.
+/// The socket thread forwards commands through a channel so updates never wait
+/// for input. It writes the Quit reply before closing the connection.
 pub fn play_player_windowless_session(
     prepared: &PreparedPlayer,
     window: &PlayerWindow,
@@ -177,7 +176,6 @@ pub fn play_player_windowless_session(
         if run.frame().map_err(failed)? {
             progress = std::time::Instant::now();
         } else if progress.elapsed() > Duration::from_mins(5) {
-            socket.join();
             return Err(PlayError::Invalid(
                 "the session run submitted no frame in 300 s".into(),
             ));

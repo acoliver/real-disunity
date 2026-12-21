@@ -165,6 +165,50 @@ fn session_socket_steps_captures_lists_labels_and_quits() {
 }
 
 #[test]
+fn quit_writes_the_last_result_then_closes_without_waiting_for_client_eof() {
+    let _turn = fixture_turn();
+    let (prepared, _data) = prepared("session-ui.fixture");
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("session.sock");
+    let handle = spawn_session(&prepared, &window([64, 64]), socket.clone());
+    let mut client = client(&socket);
+    let stepped = client.send(&SessionCommand::Step { ticks: 1 });
+    let quit = client.send(&SessionCommand::Quit);
+    let mut trailing = String::new();
+    let eof = client.reader.read_line(&mut trailing);
+    drop(client);
+    handle.join().unwrap().unwrap();
+
+    assert!(stepped.error.is_none(), "{stepped:?}");
+    assert!(quit.error.is_none(), "{quit:?}");
+    assert_eq!((quit.frame, quit.tick), (0, 1));
+    assert_eq!(eof.expect("server must close after the quit reply"), 0);
+    assert!(!socket.exists());
+}
+
+#[test]
+fn disconnecting_the_only_client_ends_the_session_without_quit() {
+    let _turn = fixture_turn();
+    let (prepared, _data) = prepared("session-ui.fixture");
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("session.sock");
+    let handle = spawn_session(&prepared, &window([64, 64]), socket.clone());
+    let mut client = client(&socket);
+    let stepped = client.send(&SessionCommand::Step { ticks: 1 });
+    assert!(stepped.error.is_none(), "{stepped:?}");
+    drop(client);
+
+    let (finished, result) = std::sync::mpsc::channel();
+    std::thread::spawn(move || finished.send(handle.join()).unwrap());
+    result
+        .recv_timeout(Duration::from_secs(30))
+        .expect("Play kept running after its only client disconnected")
+        .unwrap()
+        .unwrap();
+    assert!(!socket.exists());
+}
+
+#[test]
 fn session_capture_matches_a_screen_capture_of_the_same_update() {
     let _turn = fixture_turn();
     let (prepared, _data) = prepared("screen-count.fixture");

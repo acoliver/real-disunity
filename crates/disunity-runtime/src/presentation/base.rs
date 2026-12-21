@@ -25,10 +25,43 @@ pub struct PresentationBase {
     mesh_token: u64,
 }
 
+impl Clone for PresentationBase {
+    fn clone(&self) -> Self {
+        Self {
+            stamp: self.stamp,
+            plan: Arc::clone(&self.plan),
+            mesh_token: self.mesh_token,
+        }
+    }
+}
+
 impl PresentationBase {
     /// The authoritative plan of this observation.
     pub fn plan(&self) -> &Arc<WorldRenderPlan> {
         &self.plan
+    }
+
+    /// A base with no plan, used only to name a candidate that carries no
+    /// rows. It has no token, so nothing may export against it.
+    pub fn empty() -> Self {
+        Self {
+            stamp: ExportStamp {
+                scope: ExportScope {
+                    world: 0,
+                    viewport: [0, 0],
+                    glyph_floor: 0,
+                },
+                token: 0,
+            },
+            plan: Arc::new(WorldRenderPlan {
+                camera: None,
+                camera_state: None,
+                clear: [0., 0., 0., 1.],
+                quads: Vec::new(),
+                textures: Default::default(),
+            }),
+            mesh_token: 0,
+        }
     }
 
     /// Whether the caller can reuse the mesh views it accepted with `accepted`.

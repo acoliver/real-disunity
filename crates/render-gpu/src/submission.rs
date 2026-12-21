@@ -633,6 +633,15 @@ impl PreparedFrame {
     }
 
     pub fn cancel(self) {}
+
+    /// Records `commands` after everything the frame already recorded, into the same unfinished
+    /// encoder, so they reach the queue in the frame's own submission. A presenting frame copies
+    /// its output into the drawable this way once the drawable is acquired at submit.
+    pub fn record_after(&mut self, commands: impl FnOnce(&mut wgpu::CommandEncoder)) {
+        if let Some(encoder) = self.commands.as_mut() {
+            commands(encoder);
+        }
+    }
     /// Pushes the frame to the lane and returns at once: its publications are committed and the
     /// next frame may begin while the lane finishes and submits this one. Callers that need the
     /// GPU to have the work wait on [`Submitted::index`].

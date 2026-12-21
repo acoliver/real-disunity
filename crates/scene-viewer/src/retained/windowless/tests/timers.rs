@@ -25,7 +25,7 @@ fn timers_advance_deterministically_before_frames_and_during_zero_size_polls() {
     events.borrow_mut().clear();
     run.advance_time(Duration::from_millis(10)).unwrap();
     assert!(events.borrow().is_empty());
-    assert!(run.frame().unwrap());
+    assert!(run.frame_settled().unwrap());
     assert_eq!(
         events.borrow()[0],
         RetainedEvent::Timer {

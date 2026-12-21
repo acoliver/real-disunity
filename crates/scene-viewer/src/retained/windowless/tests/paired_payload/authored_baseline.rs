@@ -60,13 +60,18 @@ fn authored_stock_baseline_uses_the_original_guarded_first_redraw_and_refuses_su
     assert_eq!(cohort.expected_generation, 2);
     assert!(
         run.host()
+            .render
             .captures
             .paired_plain_waiting(cohort.capture_id, cohort.expected_generation,)
     );
-    let accumulated = run.host().captures.has_waiting_accumulated_recipe();
+    let accumulated = run
+        .host_mut()
+        .lent()
+        .captures
+        .has_waiting_accumulated_recipe();
     assert!(!accumulated);
     assert!(!paired_recipe_waiting(false, accumulated));
-    assert!(run.host().game_screen.is_none());
+    assert!(run.host_mut().lent().game_screen.is_none());
 
     let frame = run.paired_next_frame().unwrap();
     let expected = ExpectedPending {
@@ -94,7 +99,7 @@ fn authored_stock_baseline_uses_the_original_guarded_first_redraw_and_refuses_su
         .paired_delivery_arm((expected, original))
         .expect("the first guarded redraw should arm once");
 
-    let refused = run.frame();
+    let refused = run.frame_settled();
     assert!(
         matches!(
             &refused,
@@ -106,7 +111,10 @@ fn authored_stock_baseline_uses_the_original_guarded_first_redraw_and_refuses_su
     assert!(run.is_closed());
     assert_eq!(run.session.frame, 0);
     // No frame was submitted: the next frame ID is still the first one.
-    assert_eq!(run.renderer.paired_next_frame(), 0);
+    assert_eq!(
+        run.with_renderer(|renderer| renderer.paired_next_frame()),
+        0
+    );
     drop(run);
     assert!(
         !driver

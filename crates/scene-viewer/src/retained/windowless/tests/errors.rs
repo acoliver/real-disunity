@@ -87,7 +87,7 @@ fn resize_and_update_errors_survive_failing_cleanup() {
         let result = if matches!(failure, Failure::Resize) {
             run.resize([0, 0])
         } else {
-            run.frame().map(|_| ())
+            run.frame_settled().map(|_| ())
         };
         assert!(matches!(result, Err(ViewerError::Driver(e)) if e == message));
         assert!(run.closed);
@@ -103,7 +103,7 @@ fn completion_error_survives_failing_cleanup() {
         .windowless(&mut driver, None)
         .unwrap();
     let completed = run.host_mut().request_capture(0).unwrap();
-    assert!(run.frame().unwrap());
+    assert!(run.frame_settled().unwrap());
     let cancelled = run.host_mut().request_capture(0).unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     let error = loop {
@@ -167,7 +167,7 @@ fn drop_reports_cleanup_failure_without_panicking() {
         .windowless(&mut driver, None)
         .unwrap();
     let id = run.host_mut().request_capture(0).unwrap();
-    assert!(run.frame().unwrap());
+    assert!(run.frame_settled().unwrap());
     drop(run);
     assert_cancelled_then_shutdown(&events.borrow(), &[id]);
 }
@@ -199,7 +199,7 @@ fn unwind_child(scenario: &str) -> ! {
             .windowless(&mut driver, None)
             .unwrap();
         run.host_mut().request_capture(0).unwrap();
-        assert!(run.frame().unwrap());
+        assert!(run.frame_settled().unwrap());
         run.host_mut().request_capture(0).unwrap();
         panic!("original application panic");
     }));

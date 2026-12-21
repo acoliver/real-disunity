@@ -32,11 +32,12 @@ fn pixel(host: &RetainedHost, x_millimeters: i16) -> [f64; 2] {
 
 fn present(host: &mut RetainedHost) {
     let view = *host.view().unwrap().unwrap().resolved_view();
-    host.present_pick(&view);
+    host.render.present_pick(&view);
+    host.apply_render_effects();
 }
 
 fn publish_all(host: &mut RetainedHost) {
-    while !host.readiness.queue.is_empty() {
+    while host.progress().queued != 0 {
         host.publish_front();
     }
 }

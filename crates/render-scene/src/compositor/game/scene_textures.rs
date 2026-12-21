@@ -285,7 +285,7 @@ impl crate::compositor::FrameRenderer {
 
 #[cfg(test)]
 mod tests {
-    use super::{FrameSceneTextureError, FrameSceneTextures};
+    use super::{FrameSceneTextureError, FrameSceneTextures, SceneViewCache};
     use crate::device::GpuContext;
     use crate::test_support::SceneTestSession;
     use worldrunner_render_plan::TextureHandle;
@@ -341,6 +341,29 @@ mod tests {
                 handle: 2,
                 resident: 2
             })
+        );
+    }
+
+    #[test]
+    fn view_cache_does_not_retain_a_retired_scene_table() {
+        let _session = SceneTestSession::acquire();
+        let context =
+            GpuContext::shared_for_test_with_features(wgpu::Features::empty()).expect("a test GPU");
+        let mut cache = SceneViewCache::default();
+        let table = std::sync::Arc::new([texture(&context, wgpu::TextureDimension::D2)]);
+        let weak = std::sync::Arc::downgrade(&table);
+        let textures = FrameSceneTextures::new(
+            table.clone(),
+            std::sync::Arc::from([Some(TextureHandle::from_raw(0))]),
+        );
+        cache
+            .water_normal(&textures, 0, EngineSemantic::named("normal"))
+            .unwrap();
+        drop(textures);
+        drop(table);
+        assert!(
+            weak.upgrade().is_none(),
+            "the cache must not pin retired textures"
         );
     }
 }

@@ -91,10 +91,7 @@ impl GameExternalSet {
 
 /// The ordered effective imports: base entries, with current imports replacing any base entry
 /// of the same semantic and appending any new semantic in order.
-fn effective_imports(
-    base: &[Import],
-    current: &[Import],
-) -> Result<Vec<Import>, ProgramError> {
+fn effective_imports(base: &[Import], current: &[Import]) -> Result<Vec<Import>, ProgramError> {
     let mut effective = Vec::with_capacity(base.len() + current.len());
     for import in base {
         if effective

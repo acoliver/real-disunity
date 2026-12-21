@@ -1,7 +1,7 @@
 //! The resident scene textures a game's passes sample: the textures the stock renderer uploaded
 //! for the scene the frame draws, lent by scene texture handle so a game never uploads a copy.
 use super::lent::{FrameInputError, Lent};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use worldrunner_render_plan::TextureHandle;
 use worldrunner_render_program::binding::EngineSemantic;
 use worldrunner_render_program::runtime::Import;
@@ -194,7 +194,7 @@ pub struct SceneViewCache {
 }
 
 struct CachedNormal {
-    table: Arc<[wgpu::Texture]>,
+    table: Weak<[wgpu::Texture]>,
     handle: TextureHandle,
     body: usize,
     view: wgpu::TextureView,
@@ -216,7 +216,10 @@ impl SceneViewCache {
     ) -> Result<Import, FrameWaterNormalError> {
         let handle = textures.water_normal_handle(body)?;
         if let Some(cached) = &self.entry
-            && Arc::ptr_eq(&cached.table, &textures.textures)
+            && cached
+                .table
+                .upgrade()
+                .is_some_and(|table| Arc::ptr_eq(&table, &textures.textures))
             && cached.handle == handle
             && cached.body == body
         {
@@ -229,7 +232,7 @@ impl SceneViewCache {
         let texture = textures.texture(handle)?;
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         self.entry = Some(CachedNormal {
-            table: textures.textures.clone(),
+            table: Arc::downgrade(&textures.textures),
             handle,
             body,
             view: view.clone(),

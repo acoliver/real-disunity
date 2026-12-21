@@ -56,12 +56,26 @@ impl GameExternalSet {
             self.store = store;
             self.generation = generation;
         }
-        let effective = effective_imports(&self.base, current);
-        if let Some((_, group)) = self.groups.iter().find(|(cached, _)| *cached == effective) {
+        let effective = effective_imports(&self.base, current)?;
+        let ordered = self
+            .layout
+            .bindings
+            .bindings
+            .iter()
+            .filter_map(|binding| match &binding.source {
+                worldrunner_render_program::binding::BindingSource::Engine(semantic) => {
+                    effective.iter().find(|import| import.semantic == *semantic)
+                }
+                worldrunner_render_program::binding::BindingSource::Property(_) => None,
+                _ => None,
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        if let Some((_, group)) = self.groups.iter().find(|(cached, _)| *cached == ordered) {
             return Ok(group.clone());
         }
         let mut table = ImportTable::new();
-        for import in &effective {
+        for import in &ordered {
             table.insert(import.clone());
         }
         let group = resources
@@ -77,8 +91,22 @@ impl GameExternalSet {
 
 /// The ordered effective imports: base entries, with current imports replacing any base entry
 /// of the same semantic and appending any new semantic in order.
-fn effective_imports(base: &[Import], current: &[Import]) -> Vec<Import> {
-    let mut effective = base.to_vec();
+fn effective_imports(
+    base: &[Import],
+    current: &[Import],
+) -> Result<Vec<Import>, ProgramError> {
+    let mut effective = Vec::with_capacity(base.len() + current.len());
+    for import in base {
+        if effective
+            .iter()
+            .any(|entry: &Import| entry.semantic == import.semantic)
+        {
+            return Err(ProgramError::DuplicateImport {
+                semantic: import.semantic.to_string(),
+            });
+        }
+        effective.push(import.clone());
+    }
     for import in current {
         if let Some(existing) = effective
             .iter_mut()
@@ -89,7 +117,7 @@ fn effective_imports(base: &[Import], current: &[Import]) -> Vec<Import> {
             effective.push(import.clone());
         }
     }
-    effective
+    Ok(effective)
 }
 
 #[cfg(test)]

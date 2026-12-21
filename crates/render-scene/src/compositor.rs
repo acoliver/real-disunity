@@ -112,7 +112,6 @@ pub use game::GameBufferDeclaration;
 pub use game::GameBufferUsage;
 pub use game::GameBuild;
 pub use game::GameComputeSpec;
-pub use game::GameExternalSet;
 pub use game::GameFeatureFactory;
 pub use game::GameLevel;
 pub use game::GamePassSpec;

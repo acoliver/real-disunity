@@ -99,7 +99,6 @@ pub use engine::TerrainMaterialChannel;
 pub use environment::EnvironmentConsumer;
 pub use environment::FrameEnvironment;
 pub use environment::FrameEnvironmentHandle;
-pub use external::GameExternalSet;
 pub use lent::FrameInputError;
 pub use level_import::LevelAccess;
 pub use occlusion::FrameOcclusion;

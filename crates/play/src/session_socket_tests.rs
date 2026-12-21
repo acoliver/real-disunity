@@ -8,15 +8,17 @@ use std::os::unix::net::UnixStream;
 use std::sync::mpsc;
 use std::time::Duration;
 
-/// Joins `socket` on a helper thread and reports whether it finished in time.
-/// A live socket must never make the caller wait indefinitely.
-fn join_within(socket: SessionSocket, timeout: Duration) -> bool {
+fn finishes_within(timeout: Duration, operation: impl FnOnce() + Send + 'static) -> bool {
     let (done_tx, done_rx) = mpsc::channel();
     std::thread::spawn(move || {
-        socket.join();
+        operation();
         let _ = done_tx.send(());
     });
     done_rx.recv_timeout(timeout).is_ok()
+}
+
+fn join_within(socket: SessionSocket, timeout: Duration) -> bool {
+    finishes_within(timeout, move || socket.join())
 }
 
 fn write_line(client: &mut UnixStream, line: &[u8]) {
@@ -25,10 +27,47 @@ fn write_line(client: &mut UnixStream, line: &[u8]) {
 }
 
 fn read_result(client: &UnixStream) -> SessionResult {
+    client
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
     let mut reader = BufReader::new(client.try_clone().unwrap());
     let mut line = String::new();
     reader.read_line(&mut line).unwrap();
     serde_json::from_str(line.trim()).unwrap()
+}
+
+#[test]
+fn write_loop_retries_interrupted_and_writes_short_counts() {
+    let payload = b"hello";
+    let mut written = Vec::new();
+    let mut attempts = 0usize;
+    write_all_with_deadline(
+        payload,
+        Instant::now() + Duration::from_secs(2),
+        |rest, _remaining| {
+            attempts += 1;
+            if matches!(attempts, 1 | 3) {
+                return Err(std::io::ErrorKind::Interrupted.into());
+            }
+            let count = rest.len().min(2);
+            written.extend_from_slice(&rest[..count]);
+            Ok(count)
+        },
+    )
+    .unwrap();
+    assert_eq!(written, payload);
+    assert_eq!(attempts, 5);
+}
+
+#[test]
+fn write_loop_reports_zero_and_permanent_errors() {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let zero = write_all_with_deadline(b"x", deadline, |_, _| Ok(0));
+    assert_eq!(zero.unwrap_err().kind(), std::io::ErrorKind::WriteZero);
+    let broken = write_all_with_deadline(b"x", deadline, |_, _| {
+        Err(std::io::ErrorKind::BrokenPipe.into())
+    });
+    assert_eq!(broken.unwrap_err().kind(), std::io::ErrorKind::BrokenPipe);
 }
 
 #[test]
@@ -45,22 +84,18 @@ fn a_command_line_is_forwarded_and_the_reply_line_is_written_back() {
         .unwrap();
     client.flush().unwrap();
 
-    let command = commands_rx.recv().unwrap();
+    let command = commands_rx.recv_timeout(Duration::from_secs(2)).unwrap();
     assert_eq!(command, SessionCommand::Step { ticks: 3 });
     replies_tx
         .send(SessionResult::ok(3, 3, 0.05, 0.05, 0.05, None))
         .unwrap();
 
-    let mut reader = BufReader::new(client.try_clone().unwrap());
-    let mut line = String::new();
-    reader.read_line(&mut line).unwrap();
-    let result: SessionResult = serde_json::from_str(line.trim()).unwrap();
+    let result = read_result(&client);
     assert_eq!((result.frame, result.tick), (3, 3));
     assert!(result.error.is_none());
 
-    drop(reader);
     drop(client);
-    socket.join();
+    assert!(join_within(socket, Duration::from_secs(2)));
 }
 
 #[test]
@@ -137,13 +172,24 @@ fn watchdog_drop_stops_socket_before_any_client_connects() {
 fn watchdog_drop_stops_blocked_line_read_without_client_close() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("session.sock");
-    let (commands_tx, _commands_rx) = mpsc::channel();
+    let (commands_tx, commands_rx) = mpsc::channel();
     let (replies_tx, replies_rx) = mpsc::channel();
     let socket = SessionSocket::listen(&path, commands_tx, replies_rx).unwrap();
 
-    let client = UnixStream::connect(&path).unwrap();
-    // Client connects and sends nothing; the socket thread is in a blocking
-    // read. Dropping the watchdog reply sender must stop it.
+    let mut client = UnixStream::connect(&path).unwrap();
+    // Complete one real exchange first so the socket thread is in the
+    // connected reader, not still in accept.
+    write_line(&mut client, b"{\"command\":\"step\",\"ticks\":1}\n");
+    assert_eq!(
+        commands_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+        SessionCommand::Step { ticks: 1 }
+    );
+    replies_tx
+        .send(SessionResult::ok(1, 1, 0.05, 0.05, 0.05, None))
+        .unwrap();
+    assert_eq!(read_result(&client).tick, 1);
+    // The reader is now blocked on the next line. Dropping the watchdog
+    // reply sender must stop it without a client close.
     drop(replies_tx);
     assert!(
         join_within(socket, Duration::from_secs(2)),
@@ -175,7 +221,7 @@ fn ordinary_operation_keeps_partial_input_for_the_next_line() {
     assert_eq!(read_result(&client).tick, 2);
 
     drop(client);
-    socket.join();
+    assert!(join_within(socket, Duration::from_secs(2)));
     assert!(!path.exists());
 }
 
@@ -194,7 +240,10 @@ fn dropping_the_session_cancels_an_outstanding_reply_and_unlinks_the_path() {
         inbox.recv_timeout(limit).unwrap(),
         SessionCommand::Step { ticks: 1 }
     );
-    drop(socket);
+    assert!(
+        finishes_within(limit, move || drop(socket)),
+        "drop hung with an outstanding reply"
+    );
     assert!(!path.exists(), "drop must unlink the socket");
     assert_eq!(
         inbox.recv_timeout(limit),
@@ -245,10 +294,16 @@ fn joining_immediately_after_sending_the_quit_result_preserves_the_reply() {
     client.set_read_timeout(Some(limit)).unwrap();
     write_line(&mut client, b"{\"command\":\"quit\"}\n");
     assert_eq!(inbox.recv_timeout(limit).unwrap(), SessionCommand::Quit);
-    replies
-        .send(SessionResult::ok(8, 9, 0.1, 0.1, 0.1, None))
-        .unwrap();
-    socket.join();
+    // Keep send and join adjacent: starting a new thread between them can mask the race.
+    assert!(
+        finishes_within(limit, move || {
+            replies
+                .send(SessionResult::ok(8, 9, 0.1, 0.1, 0.1, None))
+                .unwrap();
+            socket.join();
+        }),
+        "join hung immediately after sending the Quit result"
+    );
     let mut line = String::new();
     let mut reader = BufReader::new(client);
     assert!(

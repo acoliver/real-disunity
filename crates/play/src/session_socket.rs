@@ -194,20 +194,36 @@ fn write_result(writer: &mut UnixStream, result: &SessionResult) -> std::io::Res
     let mut line = serde_json::to_string(result).unwrap_or_else(|_| "{}".into());
     line.push('\n');
     let deadline = Instant::now() + WRITE_TIMEOUT;
-    let mut bytes = line.as_bytes();
-    while !bytes.is_empty() {
+    write_all_with_deadline(line.as_bytes(), deadline, |bytes, remaining| {
+        writer.set_write_timeout(Some(remaining))?;
+        writer.write(bytes)
+    })?;
+    writer.flush()
+}
+
+/// Writes all of `bytes` through `write`, which may write partially, return
+/// zero, or fail. An `Interrupted` error retries against the same absolute
+/// deadline. Returns the error from the first permanent failure, or
+/// `WriteZero` if a write reports zero progress. `write` receives the
+/// remaining bytes and the time left before the deadline.
+fn write_all_with_deadline<F>(bytes: &[u8], deadline: Instant, mut write: F) -> std::io::Result<()>
+where
+    F: FnMut(&[u8], Duration) -> std::io::Result<usize>,
+{
+    let mut rest = bytes;
+    while !rest.is_empty() {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             return Err(std::io::ErrorKind::TimedOut.into());
         }
-        writer.set_write_timeout(Some(remaining))?;
-        let written = writer.write(bytes)?;
-        if written == 0 {
-            return Err(std::io::ErrorKind::WriteZero.into());
+        match write(rest, remaining) {
+            Ok(0) => return Err(std::io::ErrorKind::WriteZero.into()),
+            Ok(written) => rest = &rest[written..],
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
         }
-        bytes = &bytes[written..];
     }
-    writer.flush()
+    Ok(())
 }
 
 #[cfg(test)]

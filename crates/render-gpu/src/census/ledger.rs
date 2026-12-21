@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub const HEADROOM_BYTES: u64 = 512 * 1024 * 1024;
 
 /// An allocation the device cannot hold beside what is live and reserved.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 #[error(
     "{owner} needs {bytes} bytes of {class:?}, but only {free} bytes of device memory are free"
 )]
@@ -19,6 +19,37 @@ pub struct MemoryRefusal {
     pub bytes: u64,
     /// Bytes free when it asked.
     pub free: u64,
+    /// The device rejection that caused it, when the census created the resource and the
+    /// device refused it. A capacity refusal has no cause.
+    #[source]
+    pub cause: Option<std::io::Error>,
+}
+
+impl PartialEq for MemoryRefusal {
+    fn eq(&self, other: &Self) -> bool {
+        self.owner == other.owner
+            && self.class == other.class
+            && self.bytes == other.bytes
+            && self.free == other.free
+            && self.cause.is_some() == other.cause.is_some()
+    }
+}
+
+impl Eq for MemoryRefusal {}
+
+impl Clone for MemoryRefusal {
+    fn clone(&self) -> Self {
+        Self {
+            owner: self.owner.clone(),
+            class: self.class,
+            bytes: self.bytes,
+            free: self.free,
+            cause: self
+                .cause
+                .as_ref()
+                .map(|cause| std::io::Error::other(cause.to_string())),
+        }
+    }
 }
 
 impl MemoryCensus {
@@ -74,6 +105,7 @@ impl MemoryCensus {
                 class,
                 bytes,
                 free,
+                cause: None,
             }),
             _ => Ok(()),
         }

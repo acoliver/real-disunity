@@ -102,8 +102,14 @@ impl PreparedMaterial {
                 "one binding number per texture is required"
             );
         }
-        let uniform = upload_buffer(device, census, label, wgpu::BufferUsages::UNIFORM, uniform_bytes)
-            .expect("material uniform fits the census");
+        let uniform = upload_buffer(
+            device,
+            census,
+            label,
+            wgpu::BufferUsages::UNIFORM,
+            uniform_bytes,
+        )
+        .expect("material uniform fits the census");
         let mut entries = Vec::with_capacity(textures.len() + 2);
         entries.push(wgpu::BindGroupEntry {
             binding: bindings.map_or(0, |bindings| bindings.uniform),
@@ -157,10 +163,7 @@ mod census_tests {
         )
         .unwrap();
         assert_eq!(buffer.size(), 32);
-        assert_eq!(
-            census.snapshot().get(ResourceClass::Uniform),
-            32
-        );
+        assert_eq!(census.snapshot().get(ResourceClass::Uniform), 32);
         drop(buffer);
         assert_eq!(census.snapshot().total(), 0);
     }

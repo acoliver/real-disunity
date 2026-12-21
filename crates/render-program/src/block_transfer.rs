@@ -12,6 +12,7 @@ mod tests;
 
 use std::sync::{Arc, PoisonError};
 
+use worldrunner_render_gpu::census::{ResourceClass, Tracked};
 use worldrunner_render_gpu::configuration::AllocationSet;
 use worldrunner_render_post::PreparedWrite;
 
@@ -74,7 +75,7 @@ pub struct BlockImageTransfer {
 
 /// The runtime's one staging buffer for transfers, and the reservation that counts it.
 pub(crate) struct Staging {
-    buffer: wgpu::Buffer,
+    buffer: Tracked<wgpu::Buffer>,
     size: u64,
     reservation: Arc<Reservation>,
 }
@@ -102,7 +103,7 @@ pub struct PreparedBlockTransfer {
     pins: Pins,
     source: (wgpu::Texture, Region),
     destination: (wgpu::Texture, Region),
-    staging: wgpu::Buffer,
+    staging: Tracked<wgpu::Buffer>,
     plan: Plan,
 }
 
@@ -185,12 +186,16 @@ impl ProgramRuntime {
         request: &BlockImageTransfer,
     ) -> Result<PreparedBlockTransfer, ProgramError> {
         self.authority.check_device()?;
-        let source = self.store.texture(request.source.texture)?.texture.clone();
+        let source = self
+            .store
+            .texture(request.source.texture)?
+            .texture
+            .resource();
         let destination = self
             .store
             .texture(request.destination.texture)?
             .texture
-            .clone();
+            .resource();
         let shares = vec![
             self.store.texture_reservation(request.source.texture)?,
             self.store
@@ -216,7 +221,7 @@ impl ProgramRuntime {
         owners: &[Keepalive],
     ) -> Result<PreparedBlockTransfer, ProgramError> {
         self.authority.check_device()?;
-        let texture = self.store.texture(source.texture)?.texture.clone();
+        let texture = self.store.texture(source.texture)?.texture.resource();
         let shares = vec![self.store.texture_reservation(source.texture)?];
         let region = Region {
             mip: destination.mip,
@@ -262,7 +267,7 @@ impl ProgramRuntime {
     fn transfer_staging(
         &self,
         size: u64,
-    ) -> Result<(wgpu::Buffer, Arc<Reservation>), ProgramError> {
+    ) -> Result<(Tracked<wgpu::Buffer>, Arc<Reservation>), ProgramError> {
         let mut held = self
             .block_staging
             .lock()
@@ -280,16 +285,23 @@ impl ProgramRuntime {
         }
         let mut allocations = AllocationSet::default();
         allocations.buffer("render-program block transfer", size, 1);
-        let reservation =
-            Arc::new(self.admit(&allocations, Note::new("block transfer staging", ""))?);
+        let reservation = Arc::new(self.admit(
+            &allocations,
+            Note::new("block transfer staging", "").also_in_census(),
+        )?);
         let buffer = self.guarded_allocation(&reservation, || {
-            self.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("render-program block transfer"),
-                size,
-                usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })
-        })?;
+            self.authority.census().create_buffer_reserved(
+                &self.device,
+                "render-program block transfer",
+                ResourceClass::Staging,
+                &wgpu::BufferDescriptor {
+                    label: Some("render-program block transfer"),
+                    size,
+                    usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                },
+            )
+        })??;
         self.counters.transfer_buffer_built();
         *held = Some(Staging {
             buffer: buffer.clone(),

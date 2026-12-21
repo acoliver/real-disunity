@@ -71,6 +71,7 @@ fn a_reservation_holds_planned_bytes_and_a_refusal_names_its_owner() {
             class: ResourceClass::TerrainPage,
             bytes: 2 * GIB,
             free: GIB,
+            cause: None,
         }
     );
     assert!(refused.to_string().contains("stranded original terrain"));

@@ -356,6 +356,21 @@ pub enum UnsupportedTarget {
     NotDepth { format: wgpu::TextureFormat },
 }
 
+/// A census refusal becomes the runtime's budget refusal when the census refused the bytes
+/// on capacity, and a device error when the device ran out of memory for the resource it
+/// created. A validation rejection keeps the device's own error.
+impl From<worldrunner_render_gpu::census::MemoryRefusal> for ProgramError {
+    fn from(refusal: worldrunner_render_gpu::census::MemoryRefusal) -> Self {
+        match refusal.cause {
+            Some(cause) => Self::OutOfDeviceMemory(cause.to_string()),
+            None => Self::Gpu(format!(
+                "the device refused {} bytes for {}",
+                refusal.bytes, refusal.owner
+            )),
+        }
+    }
+}
+
 /// The authority's refusals keep their names here, so a caller sees device loss and a busy
 /// queue the same way whether it came from beginning a frame or from using the runtime.
 impl From<SubmitError> for ProgramError {

@@ -3,8 +3,9 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
+use worldrunner_render_gpu::census::Tracked;
 use worldrunner_render_gpu::configuration::AllocationSet;
-use worldrunner_render_gpu::resource::upload_buffer;
+use worldrunner_render_gpu::resource::upload_buffer_reserved;
 use worldrunner_render_gpu::texture::{TextureKind, TextureLayer, TextureUpload, packed_mips};
 use worldrunner_render_gpu::volume::{VolumeUpload, packed_volume_levels};
 
@@ -58,14 +59,14 @@ impl ProgramRuntime {
         &self,
         label: &str,
         bytes: &[u8],
-    ) -> Result<(wgpu::Buffer, Reservation), ProgramError> {
+    ) -> Result<(Tracked<wgpu::Buffer>, Reservation), ProgramError> {
         self.authority.check_device()?;
         let contents = padded(bytes);
         let mut allocations = AllocationSet::default();
         if !contents.is_empty() {
             allocations.buffer("render-program buffer", contents.len() as u64, 1);
         }
-        let reservation = self.admit(&allocations, Note::new(label, ""))?;
+        let reservation = self.admit(&allocations, Note::new(label, "").also_in_census())?;
         let usage = wgpu::BufferUsages::UNIFORM
             | wgpu::BufferUsages::STORAGE
             | wgpu::BufferUsages::VERTEX
@@ -74,8 +75,14 @@ impl ProgramRuntime {
             | wgpu::BufferUsages::COPY_SRC
             | wgpu::BufferUsages::COPY_DST;
         let buffer = self.guarded_allocation(&reservation, || {
-            upload_buffer(&self.device, label, usage, &contents)
-        })?;
+            upload_buffer_reserved(
+                &self.device,
+                self.authority.census(),
+                label,
+                usage,
+                &contents,
+            )
+        })??;
         Ok((buffer, reservation))
     }
 
@@ -116,15 +123,19 @@ impl ProgramRuntime {
         // admitted now and held by the frame.
         let mut allocations = AllocationSet::default();
         allocations.buffer("render-program write", len, 1);
-        let staged = Arc::new(self.admit(&allocations, Note::new("write staging", ""))?);
+        let staged = Arc::new(self.admit(
+            &allocations,
+            Note::new("write staging", "").also_in_census(),
+        )?);
         let staging = self.guarded_allocation(&staged, || {
-            upload_buffer(
+            upload_buffer_reserved(
                 &self.device,
+                self.authority.census(),
                 "render-program write",
                 wgpu::BufferUsages::COPY_SRC,
                 bytes,
             )
-        })?;
+        })??;
         self.hold_for_frame(
             encoder,
             vec![self.store.buffer_reservation(handle)?, staged],
@@ -293,7 +304,8 @@ impl ProgramRuntime {
         let note = Note::new(
             label,
             format!("{}x{}x{} {format:?}", size[0], size[1], size[2]),
-        );
+        )
+        .also_in_census();
         let reservation = self.admit(&allocations, note)?;
         let texture = self.guarded_allocation(&reservation, || {
             upload.upload(
@@ -365,7 +377,7 @@ impl ProgramRuntime {
             [levels, 1],
             1,
         );
-        let note = Note::new(label, format!("{}x{} {format:?}", size[0], size[1]));
+        let note = Note::new(label, format!("{}x{} {format:?}", size[0], size[1])).also_in_census();
         let reservation = self.admit(&allocations, note)?;
         let texture = self.guarded_allocation(&reservation, || {
             upload.upload(
@@ -421,7 +433,8 @@ impl ProgramRuntime {
         let note = Note::new(
             label,
             format!("{}x{} {color:?} with depth {depth:?}", size[0], size[1]),
-        );
+        )
+        .also_in_census();
         let reservation = self.admit(&allocations, note)?;
         let attachment = wgpu::TextureUsages::RENDER_ATTACHMENT;
         let (color, depth) = self.guarded_allocation(&reservation, || {
@@ -430,10 +443,12 @@ impl ProgramRuntime {
                 size,
                 color,
                 attachment | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::TEXTURE_BINDING,
-            );
-            let depth = depth.map(|format| self.new_texture(label, size, format, attachment));
-            (color, depth)
-        })?;
+            )?;
+            let depth = depth
+                .map(|format| self.new_texture(label, size, format, attachment))
+                .transpose()?;
+            Ok::<_, ProgramError>((color, depth))
+        })??;
         let depth = depth.map(entry);
         let target = TargetEntry {
             color: entry(color),
@@ -468,28 +483,34 @@ impl ProgramRuntime {
                 "{}x{}x{} {:?} {} mips",
                 shape.size[0], shape.size[1], shape.layers, shape.format, shape.mips
             ),
-        );
+        )
+        .also_in_census();
         let reservation = self.admit(&allocations, note)?;
         let texture = self.guarded_allocation(&reservation, || {
-            self.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d {
-                    width: shape.size[0],
-                    height: shape.size[1],
-                    depth_or_array_layers: shape.layers,
+            self.authority.census().create_texture_reserved(
+                &self.device,
+                label,
+                worldrunner_render_gpu::census::ResourceClass::Texture,
+                &wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d {
+                        width: shape.size[0],
+                        height: shape.size[1],
+                        depth_or_array_layers: shape.layers,
+                    },
+                    mip_level_count: shape.mips,
+                    sample_count: 1,
+                    dimension: if shape.volume() {
+                        wgpu::TextureDimension::D3
+                    } else {
+                        wgpu::TextureDimension::D2
+                    },
+                    format: shape.format,
+                    usage: shape.usage(),
+                    view_formats: &[],
                 },
-                mip_level_count: shape.mips,
-                sample_count: 1,
-                dimension: if shape.volume() {
-                    wgpu::TextureDimension::D3
-                } else {
-                    wgpu::TextureDimension::D2
-                },
-                format: shape.format,
-                usage: shape.usage(),
-                view_formats: &[],
-            })
-        })?;
+            )
+        })??;
         Ok(self
             .store
             .add_texture(entry_viewed(texture, shape.view), reservation))
@@ -530,27 +551,33 @@ impl ProgramRuntime {
                 "{}x{}x{} {dimension:?} {format:?} storage",
                 size[0], size[1], size[2]
             ),
-        );
+        )
+        .also_in_census();
         let reservation = self.admit(&allocations, note)?;
         let texture = self.guarded_allocation(&reservation, || {
-            self.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d {
-                    width: size[0],
-                    height: size[1],
-                    depth_or_array_layers: size[2],
+            self.authority.census().create_texture_reserved(
+                &self.device,
+                label,
+                worldrunner_render_gpu::census::ResourceClass::Texture,
+                &wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d {
+                        width: size[0],
+                        height: size[1],
+                        depth_or_array_layers: size[2],
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension,
+                    format,
+                    usage: wgpu::TextureUsages::STORAGE_BINDING
+                        | wgpu::TextureUsages::TEXTURE_BINDING
+                        | wgpu::TextureUsages::COPY_SRC
+                        | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
                 },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension,
-                format,
-                usage: wgpu::TextureUsages::STORAGE_BINDING
-                    | wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::COPY_SRC
-                    | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            })
-        })?;
+            )
+        })??;
         Ok(self.store.add_texture(entry(texture), reservation))
     }
 
@@ -563,13 +590,13 @@ impl ProgramRuntime {
     /// # Errors
     /// Returns an error for an unknown handle.
     pub fn gpu_texture(&self, handle: TextureHandle) -> Result<wgpu::Texture, ProgramError> {
-        Ok(self.store.texture(handle)?.texture.clone())
+        Ok(self.store.texture(handle)?.texture.resource())
     }
 
     /// The wgpu buffer behind a handle.
     #[cfg(feature = "unity")]
     pub(crate) fn gpu_buffer(&self, handle: BufferHandle) -> Result<wgpu::Buffer, ProgramError> {
-        Ok(self.store.buffer(handle)?.buffer.clone())
+        Ok(self.store.buffer(handle)?.buffer.resource())
     }
 
     /// Releases a buffer for new work. Its bytes stay in the budget until the work already
@@ -610,21 +637,26 @@ impl ProgramRuntime {
         size: [u32; 2],
         format: wgpu::TextureFormat,
         usage: wgpu::TextureUsages,
-    ) -> wgpu::Texture {
-        self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some(label),
-            size: wgpu::Extent3d {
-                width: size[0],
-                height: size[1],
-                depth_or_array_layers: 1,
+    ) -> Result<Tracked<wgpu::Texture>, ProgramError> {
+        Ok(self.authority.census().create_texture_reserved(
+            &self.device,
+            label,
+            worldrunner_render_gpu::census::ResourceClass::RenderTarget,
+            &wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width: size[0],
+                    height: size[1],
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage,
+                view_formats: &[],
             },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage,
-            view_formats: &[],
-        })
+        )?)
     }
 }
 
@@ -666,14 +698,17 @@ impl TextureShape {
     }
 }
 
-fn entry(texture: wgpu::Texture) -> TextureEntry {
+fn entry(texture: Tracked<wgpu::Texture>) -> TextureEntry {
     let dimension = default_dimension(&texture);
     entry_viewed(texture, dimension)
 }
 
 /// A texture with the default view made in `dimension`, which a one-layer array or a cube needs
 /// said, since the default for a texture is a plain 2D view or an array view by its layers.
-fn entry_viewed(texture: wgpu::Texture, dimension: wgpu::TextureViewDimension) -> TextureEntry {
+fn entry_viewed(
+    texture: Tracked<wgpu::Texture>,
+    dimension: wgpu::TextureViewDimension,
+) -> TextureEntry {
     let view = texture.create_view(&wgpu::TextureViewDescriptor {
         dimension: Some(dimension),
         ..wgpu::TextureViewDescriptor::default()

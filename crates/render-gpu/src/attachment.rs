@@ -120,8 +120,7 @@ mod tests {
         }
         let format = wgpu::TextureFormat::Rgba8Uint;
         assert_eq!(
-            MsaaAttachment::new(&device, &census, "invalid format", [1, 1], format, 4)
-                .unwrap_err(),
+            MsaaAttachment::new(&device, &census, "invalid format", [1, 1], format, 4).unwrap_err(),
             AttachmentError::Format { format, samples: 4 }
         );
         let target = MsaaAttachment::new(

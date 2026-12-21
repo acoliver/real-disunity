@@ -348,7 +348,9 @@ mod census_tests {
                 .unwrap();
         let authority = crate::submission::SubmissionAuthority::new(gpu.queue.clone());
         let census = crate::census::MemoryCensus::new();
-        let bytes = [17u8, 83, 201, 255, 17, 83, 201, 255, 17, 83, 201, 255, 17, 83, 201, 255];
+        let bytes = [
+            17u8, 83, 201, 255, 17, 83, 201, 255, 17, 83, 201, 255, 17, 83, 201, 255,
+        ];
         let mips = packed_mips(wgpu::TextureFormat::Rgba8Unorm, 2, 2, 1, &bytes).unwrap();
         let upload = TextureUpload::new(
             &[TextureLayer {
@@ -371,9 +373,7 @@ mod census_tests {
             )
             .unwrap();
         assert_eq!(
-            census
-                .snapshot()
-                .get(crate::census::ResourceClass::Texture),
+            census.snapshot().get(crate::census::ResourceClass::Texture),
             16
         );
         drop(texture);
@@ -388,7 +388,9 @@ mod census_tests {
         let authority = crate::submission::SubmissionAuthority::new(gpu.queue.clone());
         let census = crate::census::MemoryCensus::new();
         census.set_device_local(crate::census::HEADROOM_BYTES + 4);
-        let bytes = [17u8, 83, 201, 255, 17, 83, 201, 255, 17, 83, 201, 255, 17, 83, 201, 255];
+        let bytes = [
+            17u8, 83, 201, 255, 17, 83, 201, 255, 17, 83, 201, 255, 17, 83, 201, 255,
+        ];
         let mips = packed_mips(wgpu::TextureFormat::Rgba8Unorm, 2, 2, 1, &bytes).unwrap();
         let upload = TextureUpload::new(
             &[TextureLayer {

@@ -166,12 +166,17 @@ impl MemoryCensus {
         let scope = crate::configuration::AllocationScope::new(device);
         let buffer = device.create_buffer(descriptor);
         let entry = self.count_named(class, owner, buffer.size());
-        scope.finish().map_err(|_| crate::census::MemoryRefusal {
-            owner: owner.to_owned(),
-            class,
-            bytes: descriptor.size,
-            free: self.free().unwrap_or(0),
-        })?;
+        scope
+            .finish()
+            .map_err(|error| crate::census::MemoryRefusal {
+                owner: owner.to_owned(),
+                class,
+                bytes: descriptor.size,
+                free: self.free().unwrap_or(0),
+                cause: error
+                    .is_out_of_memory()
+                    .then(|| std::io::Error::other(error.to_string())),
+            })?;
         Ok(Tracked::new(buffer, entry))
     }
 
@@ -192,12 +197,17 @@ impl MemoryCensus {
         let scope = crate::configuration::AllocationScope::new(device);
         let buffer = device.create_buffer_init(descriptor);
         let entry = self.count_named(class, owner, buffer.size());
-        scope.finish().map_err(|_| crate::census::MemoryRefusal {
-            owner: owner.to_owned(),
-            class,
-            bytes: descriptor.contents.len() as u64,
-            free: self.free().unwrap_or(0),
-        })?;
+        scope
+            .finish()
+            .map_err(|error| crate::census::MemoryRefusal {
+                owner: owner.to_owned(),
+                class,
+                bytes: descriptor.contents.len() as u64,
+                free: self.free().unwrap_or(0),
+                cause: error
+                    .is_out_of_memory()
+                    .then(|| std::io::Error::other(error.to_string())),
+            })?;
         Ok(Tracked::new(buffer, entry))
     }
 
@@ -218,12 +228,17 @@ impl MemoryCensus {
         let scope = crate::configuration::AllocationScope::new(device);
         let buffer = device.create_buffer_init(descriptor);
         let entry = self.count_named(class, owner, buffer.size());
-        scope.finish().map_err(|_| crate::census::MemoryRefusal {
-            owner: owner.to_owned(),
-            class,
-            bytes: descriptor.contents.len() as u64,
-            free: self.free().unwrap_or(0),
-        })?;
+        scope
+            .finish()
+            .map_err(|error| crate::census::MemoryRefusal {
+                owner: owner.to_owned(),
+                class,
+                bytes: descriptor.contents.len() as u64,
+                free: self.free().unwrap_or(0),
+                cause: error
+                    .is_out_of_memory()
+                    .then(|| std::io::Error::other(error.to_string())),
+            })?;
         Ok(Tracked::new(buffer, entry))
     }
 
@@ -243,12 +258,17 @@ impl MemoryCensus {
         let scope = crate::configuration::AllocationScope::new(device);
         let buffer = device.create_buffer(descriptor);
         let entry = self.count_named(class, owner, buffer.size());
-        scope.finish().map_err(|_| crate::census::MemoryRefusal {
-            owner: owner.to_owned(),
-            class,
-            bytes: descriptor.size,
-            free: self.free().unwrap_or(0),
-        })?;
+        scope
+            .finish()
+            .map_err(|error| crate::census::MemoryRefusal {
+                owner: owner.to_owned(),
+                class,
+                bytes: descriptor.size,
+                free: self.free().unwrap_or(0),
+                cause: error
+                    .is_out_of_memory()
+                    .then(|| std::io::Error::other(error.to_string())),
+            })?;
         Ok(Tracked::new(buffer, entry))
     }
 
@@ -280,12 +300,17 @@ impl MemoryCensus {
         let scope = crate::configuration::AllocationScope::new(device);
         let texture = device.create_texture(descriptor);
         let entry = self.count_named(class, owner, texture_backing_bytes(descriptor));
-        scope.finish().map_err(|_| crate::census::MemoryRefusal {
-            owner: owner.to_owned(),
-            class,
-            bytes: texture_backing_bytes(descriptor),
-            free: self.free().unwrap_or(0),
-        })?;
+        scope
+            .finish()
+            .map_err(|error| crate::census::MemoryRefusal {
+                owner: owner.to_owned(),
+                class,
+                bytes: texture_backing_bytes(descriptor),
+                free: self.free().unwrap_or(0),
+                cause: error
+                    .is_out_of_memory()
+                    .then(|| std::io::Error::other(error.to_string())),
+            })?;
         Ok(Tracked::new(texture, entry))
     }
 
@@ -305,12 +330,17 @@ impl MemoryCensus {
         let scope = crate::configuration::AllocationScope::new(device);
         let texture = device.create_texture(descriptor);
         let entry = self.count_named(class, owner, texture_backing_bytes(descriptor));
-        scope.finish().map_err(|_| crate::census::MemoryRefusal {
-            owner: owner.to_owned(),
-            class,
-            bytes: texture_backing_bytes(descriptor),
-            free: self.free().unwrap_or(0),
-        })?;
+        scope
+            .finish()
+            .map_err(|error| crate::census::MemoryRefusal {
+                owner: owner.to_owned(),
+                class,
+                bytes: texture_backing_bytes(descriptor),
+                free: self.free().unwrap_or(0),
+                cause: error
+                    .is_out_of_memory()
+                    .then(|| std::io::Error::other(error.to_string())),
+            })?;
         Ok(Tracked::new(texture, entry))
     }
 }

@@ -100,7 +100,7 @@ fn decoded_stream_capture_survives_queued_frame_resize_and_clear() {
         .unwrap();
     let mut watchdog = CaptureWatchdog::new(&run, "queued stream frame capture A".into());
     let image_a = loop {
-        run.frame().unwrap();
+        run.frame_settled().unwrap();
         run.poll().unwrap();
         let image = events.borrow().iter().find_map(|event| match event {
             RetainedEvent::Capture {

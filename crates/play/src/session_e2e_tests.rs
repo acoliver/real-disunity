@@ -12,7 +12,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
-fn prepared(request: &str) -> (PreparedPlayer, tempfile::TempDir) {
+pub(crate) fn prepared(request: &str) -> (PreparedPlayer, tempfile::TempDir) {
     let data = tempfile::tempdir().unwrap();
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let prepared = PreparedPlayer {
@@ -25,7 +25,7 @@ fn prepared(request: &str) -> (PreparedPlayer, tempfile::TempDir) {
     (prepared, data)
 }
 
-fn window(size: [u32; 2]) -> PlayerWindow {
+pub(crate) fn window(size: [u32; 2]) -> PlayerWindow {
     PlayerWindow {
         title: "windowless session".into(),
         size,

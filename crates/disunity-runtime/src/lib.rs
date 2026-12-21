@@ -429,6 +429,7 @@ mod main_program;
 mod mesh_channels;
 mod meshes;
 mod presentation;
+mod presentation_camera;
 mod presentation_lights;
 mod presentation_ui;
 mod textures;

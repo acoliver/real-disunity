@@ -17,7 +17,7 @@ fn a_windowless_session_on_a_shared_device_runs_the_callers_offscreen_work_in_it
     let mut run = host.windowless(&mut driver, Some(gpu)).unwrap();
 
     let before = authority.submitted_serial();
-    assert!(run.frame().unwrap());
+    assert!(run.frame_settled().unwrap());
     assert_eq!(
         authority.submitted_serial(),
         before + 1,

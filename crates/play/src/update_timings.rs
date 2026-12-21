@@ -10,7 +10,7 @@ const ORIGINAL_STAGE_COUNT: usize = 12;
 /// `lights_camera`) count toward the scene phase beside what `play_scene` itself still does.
 /// `presentation_prepare` and `presentation_read` are the two halves of `presentation_export`.
 /// The new render sub-spans stay at the end so the original twelve phase fields keep their place.
-const STAGES: [(&str, usize); 42] = [
+const STAGES: [(&str, usize); 43] = [
     ("adapt", 2),
     ("game_loop", 1),
     ("managed_render", 3),
@@ -53,6 +53,7 @@ const STAGES: [(&str, usize); 42] = [
     ("viewer_scene_encode", 3),
     ("viewer_submit", 3),
     ("viewer_finish", 3),
+    ("sync_render_drain", 3),
 ];
 
 pub(super) fn begin() -> CpuProfile {
@@ -484,6 +485,29 @@ mod tests {
         assert_eq!(phases[3], Duration::from_millis(13));
         assert_eq!(phases[5], Duration::ZERO);
     }
+    #[test]
+    fn the_update_line_shows_the_time_a_flush_waits_for_the_render_thread() {
+        use worldrunner_scene_viewer::cpu_profile::CpuSpan;
+
+        let total = Duration::from_millis(20);
+        let (line, phases) = format_update(&UpdateSpans {
+            frame: 7,
+            total,
+            elapsed: total,
+            gap: Duration::ZERO,
+            rows: &[CpuSpan {
+                stage: "sync_render_drain",
+                frame: 7,
+                duration: Duration::from_millis(4),
+                exclusive: Duration::from_millis(4),
+                detail: None,
+            }],
+            dropped: 0,
+        });
+        assert!(line.contains(" sync_render_drain=0.004000"), "{line}");
+        assert_eq!(phases[3], Duration::from_millis(4), "counts toward render");
+    }
+
     #[test]
     fn steady_update_report_includes_build_spans_and_cache_counts() {
         let fields = [

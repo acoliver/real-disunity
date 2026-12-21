@@ -85,7 +85,7 @@ fn products(
     let mut watchdog =
         CaptureWatchdog::new(run, format!("camera capture {id} generation {generation}"));
     loop {
-        run.frame().unwrap();
+        run.frame_settled().unwrap();
         run.poll().unwrap();
         let products = events.borrow().iter().find_map(|event| match event {
             RetainedEvent::Capture {

@@ -43,6 +43,8 @@ mod managed_revisions;
 mod mesh_instance;
 mod mesh_renderer;
 pub mod physics2d;
+#[cfg(feature = "physics3d")]
+pub mod physics3d;
 #[cfg(test)]
 mod presentation_feed_tests;
 mod presentation_revisions;

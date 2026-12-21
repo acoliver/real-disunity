@@ -259,11 +259,6 @@ impl PreparedObjects {
         )
     }
 
-    #[cfg(test)]
-    pub(crate) fn authority(&self) -> &SubmissionAuthority {
-        &self.authority
-    }
-
     /// The index of the caster with no fragment stage that `index` has a form as, when a draw of
     /// it can be whole, so that the pipeline is made with the others and not by the first draw.
     fn depth_only_form(context: &Context, index: usize) -> Option<usize> {

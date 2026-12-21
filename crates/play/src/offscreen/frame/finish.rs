@@ -87,6 +87,7 @@ impl<'a> Mapper<'a> {
         ));
         Ok(Self::renderer_of(
             view,
+            self.storage.next_revision(),
             (mesh, materials),
             (block, slot_blocks),
             per_draw,
@@ -126,11 +127,13 @@ impl<'a> Mapper<'a> {
     /// The renderer of `view` with the mapped `mesh` and slots and the layers of its `blocks`.
     pub(super) fn renderer_of(
         view: &RendererView,
+        revision: u64,
         (mesh, materials): (MeshId, Arc<Vec<MaterialId>>),
         (block, slot_blocks): (Arc<PropertyLayer>, Arc<BTreeMap<usize, PropertyLayer>>),
         per_draw: Arc<PropertyLayer>,
     ) -> Renderer {
         Renderer {
+            revision,
             mesh,
             materials,
             layer: view.layer,
@@ -229,6 +232,10 @@ impl<'a> Mapper<'a> {
     }
 
     pub(super) fn finish(mut self) -> Adapted {
+        self.storage
+            .mesh_draws
+            .lists
+            .truncate(usize::try_from(self.script.mesh_draws).unwrap_or(usize::MAX));
         let mut used = self.textures.used().clone();
         used.extend(
             self.frame

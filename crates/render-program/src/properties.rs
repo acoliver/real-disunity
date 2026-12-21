@@ -178,7 +178,7 @@ impl PropertySet {
 
     /// Equal stamps mean equal values: every change gives the set a stamp no other content has,
     /// and an empty set has 0.
-    #[cfg(feature = "unity")]
+    #[cfg(any(feature = "unity", test))]
     pub(crate) fn stamp(&self) -> u64 {
         self.stamp
     }
@@ -202,6 +202,9 @@ impl PropertySet {
     /// [`PropertyValue::same_bits`].
     #[cfg(feature = "unity")]
     pub(crate) fn same_bits(&self, other: &Self) -> bool {
+        if self.stamp != 0 && self.stamp == other.stamp {
+            return true;
+        }
         self.values.len() == other.values.len()
             && self
                 .values

@@ -64,6 +64,7 @@ fn frame(pass: usize, grey: Option<TextureId>) -> OffscreenFrame {
         materials: BTreeMap::from([(
             MaterialId(1),
             Material {
+                revision: 0,
                 shader: Some(SHADER),
                 keywords: Vec::new(),
                 properties: layer(&[("_Tint", [1.0; 4])]),

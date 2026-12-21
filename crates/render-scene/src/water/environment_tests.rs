@@ -123,6 +123,7 @@ pub(crate) fn prepare_environment(
     let mut encoder = context.submission().begin(context.device()).unwrap();
     let maps = crate::sky::preparation::encode(
         context.device(),
+        context.submission().census(),
         &mut encoder,
         &view,
         crate::sky::preparation::EnvironmentPreparation {

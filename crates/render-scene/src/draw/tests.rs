@@ -42,6 +42,8 @@ mod append;
 mod append_skinning;
 mod cascade_cull;
 mod caster_depth_only;
+mod census_streaming;
+mod census_upload;
 mod compaction;
 mod compaction_gather;
 mod compaction_mirror;

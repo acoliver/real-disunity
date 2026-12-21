@@ -325,6 +325,7 @@ impl ChunkGeometry {
             vertices,
             indices,
             index_count,
+            ..
         } = lod;
         let mut chunks = self.chunks.write();
         if chunks

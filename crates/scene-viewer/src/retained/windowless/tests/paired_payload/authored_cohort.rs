@@ -125,10 +125,10 @@ pub(super) fn admit_authored_cohort(
 }
 
 fn admission_state(host: &RetainedHost) -> AdmissionState {
-    let readiness = &host.readiness;
-    let queue = readiness
-        .queue
-        .iter()
+    let readiness = &host.render.readiness;
+    let queue = host
+        .preparations_for_test()
+        .into_iter()
         .map(|item| QueuedUpdate {
             generation: item.generation,
             kind: match &item.update {
@@ -139,6 +139,7 @@ fn admission_state(host: &RetainedHost) -> AdmissionState {
         })
         .collect();
     let captures_waiting = host
+        .render
         .captures
         .waiting
         .iter()
@@ -149,12 +150,13 @@ fn admission_state(host: &RetainedHost) -> AdmissionState {
         })
         .collect();
     AdmissionState {
-        accepted: readiness.accepted,
+        // Main owns the accepted generation; the renderer's copy is refreshed when a frame is staged.
+        accepted: host.progress().accepted,
         ready: readiness.ready,
         published: readiness.published,
         queue,
         captures_waiting,
-        capture_events: host.captures.events.len(),
+        capture_events: host.render.captures.events.len(),
     }
 }
 
@@ -163,10 +165,11 @@ fn queue_has_exact_authored_updates(
     expected_world: &Arc<WorldSceneContribution>,
     expected_ui: &Arc<UiOverlay>,
 ) -> bool {
-    if host.readiness.queue.len() != 2 {
+    let preparations = host.preparations_for_test();
+    if preparations.len() != 2 {
         return false;
     }
-    let mut queued = host.readiness.queue.iter();
+    let mut queued = preparations.into_iter();
     let (Some(world), Some(ui)) = (queued.next(), queued.next()) else {
         return false;
     };

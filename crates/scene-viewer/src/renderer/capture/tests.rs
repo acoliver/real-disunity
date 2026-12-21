@@ -14,14 +14,16 @@ fn capture_readback_uses_submission_statistics_after_later_frames() {
     let later = h.frame();
     assert_ne!(h.resident.scene_mut().statistics(), source);
     later.wait(h.context.device()).unwrap();
-    h.streaming.captures.collect(&mut h.host).unwrap();
+    h.host.stage_render();
+    h.streaming.captures.collect(&mut h.host.render).unwrap();
+    h.host.apply_render_effects();
     let Some(RetainedEvent::Capture {
         id: actual,
         outcome: RetainedCaptureOutcome::Completed {
             frame, observation, ..
         },
         ..
-    }) = h.host.captures.take_event()
+    }) = h.host.take_capture_event()
     else {
         panic!("completed capture");
     };
@@ -102,7 +104,7 @@ fn recipe_result(h: &mut Harness, request: u64) -> crate::RetainedCaptureProduct
                 RetainedCaptureOutcome::RecipeCompleted {
                     frame, products, ..
                 },
-        }) = h.host.captures.take_event()
+        }) = h.host.take_capture_event()
         {
             assert_eq!((id, generation, frame), (request, 1, 0));
             return *products;
@@ -163,7 +165,7 @@ fn continuous_ready_requests_cannot_starve_a_successor_capture() {
             id,
             generation,
             outcome,
-        }) = h.host.captures.take_event()
+        }) = h.host.take_capture_event()
         {
             let RetainedCaptureOutcome::Completed { image, .. } = outcome else {
                 panic!("accepted capture was cancelled");
@@ -282,15 +284,17 @@ impl Harness {
         }
     }
     fn publish(&mut self) {
+        self.host.stage_render();
         self.streaming
             .publish(
                 &self.context,
                 &mut self.resident,
                 &mut self.presentation,
-                &mut self.host,
+                &mut self.host.render,
                 None,
             )
             .unwrap();
+        self.host.apply_render_effects();
     }
     fn frame(&mut self) -> CompletionTicket {
         self.publish();
@@ -346,10 +350,12 @@ impl Harness {
             scene: self.resident.scene_mut().statistics(),
             temporal_history_reset: crate::TemporalHistoryReset::None,
         };
+        self.host.stage_render();
         self.streaming
             .captures
-            .submitted(&mut self.host, capture, ticket.clone(), &completion)
+            .submitted(&mut self.host.render, capture, ticket.clone(), &completion)
             .unwrap();
+        self.host.apply_render_effects();
         ticket
     }
     fn prepare_capture(&mut self) -> Option<(u64, super::Products)> {
@@ -357,7 +363,7 @@ impl Harness {
             .captures
             .prepare(
                 self.context.device(),
-                &mut self.host,
+                &mut self.host.render,
                 crate::renderer::execution::OutputShape::of(&self.output),
                 &self.presentation.scheduler,
                 false,
@@ -366,7 +372,12 @@ impl Harness {
     }
     fn poll(&mut self) {
         self.context.device().poll(wgpu::PollType::Poll).unwrap();
-        self.streaming.captures.collect(&mut self.host).unwrap();
+        self.host.stage_render();
+        self.streaming
+            .captures
+            .collect(&mut self.host.render)
+            .unwrap();
+        self.host.apply_render_effects();
     }
     fn result(&mut self) -> (u64, u64, u64, RgbaImage) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -376,7 +387,7 @@ impl Harness {
                 id,
                 generation,
                 outcome: RetainedCaptureOutcome::Completed { frame, image, .. },
-            }) = self.host.captures.take_event()
+            }) = self.host.take_capture_event()
             {
                 return (id, generation, frame, image);
             }
@@ -432,14 +443,14 @@ fn requested_generation_waits_for_publication_and_returns_its_completed_pixels()
     assert_eq!((id, generation, frame), (initial, 0, 0));
     assert_eq!(center(&image), [255, 255, 255, 255]);
     let (release, gate) = std::sync::mpsc::sync_channel(1);
-    h.host.readiness.preparation_hook = Some(Box::new(move || gate.recv().unwrap()));
+    h.host.preparation_hook = Some(Box::new(move || gate.recv().unwrap()));
     h.replacement([255, 0, 0, 255]);
     let red = h.host.request_capture(1).unwrap();
     for _ in 0..3 {
         h.frame().wait(h.context.device()).unwrap();
         h.poll();
         assert_eq!(h.host.ready_generation(), 0);
-        assert!(h.host.captures.take_event().is_none());
+        assert!(h.host.take_capture_event().is_none());
     }
     release.send(()).unwrap();
     h.wait_prepared();
@@ -464,8 +475,10 @@ fn production_collection_retains_replaced_resident_and_submitted_capture() {
     h.host.request_capture(0).unwrap();
     h.replacement([255, 0, 0, 255]);
     // Finish CPU preparation without publishing or polling GPU completion.
+    h.host.stage_render();
     let receive = h
         .host
+        .render
         .readiness
         .queue
         .front()
@@ -479,12 +492,15 @@ fn production_collection_retains_replaced_resident_and_submitted_capture() {
         .unwrap();
     let (send, receive) = std::sync::mpsc::sync_channel(1);
     send.send(Ok(prepared)).unwrap();
-    h.host.readiness.queue.front_mut().unwrap().scene = Some(receive);
+    h.host.stage_render();
+    h.host.render.readiness.queue.front_mut().unwrap().scene = Some(receive);
     let ticket = h.frame();
     let serial = h.context.submission().submitted_serial();
     assert!(!ticket.is_complete());
     assert!(h.context.submission().completed_serial() < serial);
-    h.streaming.captures.collect(&mut h.host).unwrap();
+    h.host.stage_render();
+    h.streaming.captures.collect(&mut h.host.render).unwrap();
+    h.host.apply_render_effects();
     assert_eq!(h.streaming.captures.pending.len(), 1);
     h.publish();
     assert_eq!(h.host.ready_generation(), 1);
@@ -549,12 +565,12 @@ fn three_gpu_slots_are_reused_without_skipping_waiting_generation() {
     assert_eq!(h.streaming.captures.pending.len(), 3);
     h.frame().wait(h.context.device()).unwrap();
     assert_eq!(h.host.ready_generation(), 0);
-    assert_eq!(h.host.captures.waiting.len(), 1);
+    assert_eq!(h.host.render.captures.waiting.len(), 1);
     h.poll();
     assert_eq!(h.streaming.captures.spare.len(), 3);
     h.frame().wait(h.context.device()).unwrap();
     h.poll();
-    assert!(h.host.captures.waiting.is_empty());
+    assert!(h.host.render.captures.waiting.is_empty());
     assert_eq!(h.streaming.captures.spare.len(), 3);
     h.wait_prepared();
     assert_eq!(h.host.ready_generation(), 1);

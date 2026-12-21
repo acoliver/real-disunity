@@ -293,6 +293,9 @@ pub(crate) fn noop_player() -> PlayerGpu {
             PairShader,
             Settings::cameras(),
         ));
+    // A screen is wanted from the start, as a window asks it; the retained
+    // driver re-asks at each resize but never brings a taken-away screen back.
+    player.set_screen(Some([64, 64]));
     player
 }
 

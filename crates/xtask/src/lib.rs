@@ -9,6 +9,7 @@ mod layers;
 mod metadata;
 mod policy;
 mod preflight;
+mod quality_rules;
 mod scratch;
 mod shards;
 mod source_size;
@@ -126,7 +127,6 @@ fn dispatch_single(root: &Path, command: &str) -> Result<(), String> {
     }
 }
 
-#[must_use]
 pub fn run(args: &[String]) -> ExitCode {
     match root().and_then(|root| dispatch(&root, args)) {
         Ok(()) => ExitCode::SUCCESS,

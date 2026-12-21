@@ -170,6 +170,25 @@ pub(super) fn route() -> DeferredRoute {
     DeferredRoute::new(vec![("albedo", wgpu::TextureFormat::Rgba8Unorm)])
 }
 
+#[test]
+fn shadowed_route_game_target_uses_one_texture() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let mut renderer = shadowed(&context, &declared_scene(), settings()).unwrap();
+    renderer.scene_mut().set_deferred_route(Some(route()));
+    let mut scheduler = lit_scheduler(&context);
+    crate::compositor::GamePasses::new()
+        .with(super::sdsm::route_writer())
+        .install(&mut scheduler, &context, None)
+        .unwrap();
+    let target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
+    render_target(&mut renderer, &mut scheduler, &context, &view(), &target).unwrap();
+    let game = scheduler.game_targets().texture("albedo").unwrap();
+    let route = renderer.scene_mut().route_texture("albedo").unwrap();
+    assert!(scheduler.game_targets().is_route_target("albedo"));
+    assert_eq!(game, route);
+}
+
 fn frame(renderer: &mut ShadowedScene, context: &GpuContext) {
     let target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
     let mut scheduler = crate::compositor::FrameRenderer::new(context.device());

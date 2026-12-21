@@ -348,10 +348,7 @@ impl GameTargets {
                     format: view.format(),
                     size: view.size(),
                     samples: 1,
-                    // A route target is cleared once, by the route's G-buffer pass, before
-                    // any game writer: a game pass writing it loads. The route pass is the
-                    // first writer of the frame, so clearing here would erase it.
-                    load: if view.retained() || self.is_route_target(resource.name) {
+                    load: if view.retained() {
                         AttachmentLoad::Load
                     } else {
                         AttachmentLoad::ClearColor(wgpu::Color::TRANSPARENT)
@@ -605,7 +602,10 @@ pub(crate) fn reconcile_loads(passes: &mut [PassDeclaration]) {
     let mut written_by_game = BTreeSet::new();
     for pass in passes {
         let game = is_game(pass);
-        let opaque = pass.slot == PassSlot::Opaque;
+        let stock_after_game = matches!(
+            pass.slot,
+            PassSlot::Opaque | PassSlot::DeferredGbuffer | PassSlot::DeferredLighting
+        );
         let attachments = pass
             .color
             .iter_mut()
@@ -617,7 +617,7 @@ pub(crate) fn reconcile_loads(passes: &mut [PassDeclaration]) {
                 AttachmentLoad::ClearColor(_) | AttachmentLoad::ClearDepth(_)
             );
             let kept = (game && written.contains(&attachment.resource))
-                || (opaque && written_by_game.contains(&attachment.resource));
+                || (stock_after_game && written_by_game.contains(&attachment.resource));
             if clears && kept {
                 attachment.load = AttachmentLoad::Load;
             }

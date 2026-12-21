@@ -249,7 +249,7 @@ fn check_live(
             target.extent()
         )));
     }
-    if target.color_formats() != &[wgpu::TextureFormat::Rgba16Float] || target.samples() != 1 {
+    if target.color_formats() != [wgpu::TextureFormat::Rgba16Float] || target.samples() != 1 {
         return Err(refuse(
             "the live destination is not a single-sample Rgba16Float colour".to_owned(),
         ));

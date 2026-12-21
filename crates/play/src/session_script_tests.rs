@@ -241,3 +241,42 @@ fn quit_replies_exactly_once_across_repeated_turns() {
     assert_eq!(script.next(&tick()), Turn::Held);
     assert!(replies.try_recv().is_err(), "Quit must reply exactly once");
 }
+
+#[test]
+fn a_timed_out_wait_replies_once_and_holds_until_the_next_command() {
+    for limit in [0, 1, 2] {
+        let (mut script, inbox, replies) = script();
+        inbox
+            .send(SessionCommand::RunUntil {
+                condition: Condition::LabelPresent {
+                    label: "missing".into(),
+                },
+                timeout_ticks: limit,
+            })
+            .unwrap();
+        for frame in 0..limit {
+            assert_eq!(frame_of(&script.next(&tick())), Some(frame));
+            script.after_presented(false);
+            assert!(replies.try_recv().is_err());
+        }
+        assert_eq!(script.next(&tick()), Turn::Held);
+        let timeout = replies.try_recv().unwrap();
+        assert_eq!(timeout.tick, limit);
+        assert_eq!(
+            timeout.error.as_deref(),
+            Some("condition timed out: label_present:missing")
+        );
+        assert_eq!(script.next(&tick()), Turn::Held);
+        assert!(
+            replies.try_recv().is_err(),
+            "a second timeout would consume the next command's reply"
+        );
+        inbox.send(SessionCommand::Step { ticks: 1 }).unwrap();
+        assert_eq!(frame_of(&script.next(&tick())), Some(limit));
+        script.after_presented(false);
+        let result = replies.try_recv().unwrap();
+        assert_eq!(result.tick, limit + 1);
+        assert!(result.error.is_none(), "{result:?}");
+        assert!(replies.try_recv().is_err());
+    }
+}

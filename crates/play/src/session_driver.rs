@@ -69,7 +69,7 @@ impl SessionDriver {
                 .handle_ui(&mut self.driver.host, &command, size)?;
             return Ok(());
         }
-        let Some(wait) = self.session.pending_wait().cloned() else {
+        let Some(condition) = self.session.pending_wait() else {
             return Ok(());
         };
         let labels = self
@@ -77,20 +77,20 @@ impl SessionDriver {
             .host
             .ui_labels(self.driver.window_size())
             .map_err(|error| PlayError::Invalid(error.to_string()))?;
-        let met = match wait.condition {
+        let met = match condition {
             crate::session_protocol::Condition::TickReached { tick } => {
-                self.session.advanced() >= tick
+                self.session.advanced() >= *tick
             }
             crate::session_protocol::Condition::LabelPresent { label } => {
-                !super::session_script::find_labels(&labels, &label).is_empty()
+                !super::session_script::find_labels(&labels, label).is_empty()
             }
             crate::session_protocol::Condition::LabelAbsent { label } => {
-                super::session_script::find_labels(&labels, &label).is_empty()
+                super::session_script::find_labels(&labels, label).is_empty()
             }
             crate::session_protocol::Condition::LabelTextMatches { label, text } => {
-                super::session_script::find_labels(&labels, &label)
+                super::session_script::find_labels(&labels, label)
                     .iter()
-                    .any(|found| found.text.contains(&text))
+                    .any(|found| found.text.contains(text))
             }
         };
         self.session.after_presented(met);

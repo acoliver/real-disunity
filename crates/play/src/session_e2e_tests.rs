@@ -300,3 +300,84 @@ fn session_click_label_changes_the_status_label_text() {
     drop(client);
     assert!(handle.join().unwrap().is_ok());
 }
+
+#[test]
+fn a_timed_out_label_wait_keeps_the_tree_and_capture_at_the_last_tick() {
+    let _turn = fixture_turn();
+    let (prepared, _data) = prepared("session-ui.fixture");
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("session.sock");
+    let handle = spawn_session(&prepared, &window([64, 64]), socket.clone());
+    let mut client = client(&socket);
+    let timeout = client.send(&SessionCommand::RunUntil {
+        condition: Condition::LabelPresent {
+            label: "missing".into(),
+        },
+        timeout_ticks: 2,
+    });
+    let tree = client.send(&SessionCommand::UiTree);
+    let path = dir.path().join("after-timeout.png");
+    let capture = client.send(&SessionCommand::Capture { path: path.clone() });
+    let step = client.send(&SessionCommand::Step { ticks: 1 });
+    let quit = client.send(&SessionCommand::Quit);
+    drop(client);
+    handle.join().unwrap().unwrap();
+
+    assert_eq!(timeout.tick, 2);
+    assert_eq!(
+        timeout.error.as_deref(),
+        Some("condition timed out: label_present:missing")
+    );
+    for reply in [&tree, &capture, &step, &quit] {
+        assert!(reply.error.is_none(), "{reply:?}");
+    }
+    assert_eq!((tree.frame, tree.tick), (1, 2));
+    assert!(
+        tree.value
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|label| label["text"] == "Waiting")
+    );
+    assert_eq!((capture.frame, capture.tick), (1, 2));
+    assert!(path.is_file());
+    assert_eq!((step.frame, step.tick), (2, 3));
+}
+
+#[test]
+fn a_wait_can_succeed_on_its_only_tick_and_resume_after_a_miss() {
+    let _turn = fixture_turn();
+    let (prepared, _data) = prepared("session-ui.fixture");
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("session.sock");
+    let handle = spawn_session(&prepared, &window([64, 64]), socket.clone());
+    let mut client = client(&socket);
+    let one_tick = |tick| SessionCommand::RunUntil {
+        condition: Condition::TickReached { tick },
+        timeout_ticks: 1,
+    };
+
+    let first = client.send(&one_tick(1));
+    let held = client.send(&SessionCommand::UiTree);
+    let missed = client.send(&one_tick(3));
+    let resumed = client.send(&SessionCommand::Step { ticks: 1 });
+    let last = client.send(&one_tick(4));
+    let quit = client.send(&SessionCommand::Quit);
+    drop(client);
+    handle.join().unwrap().unwrap();
+
+    for result in [&first, &held, &resumed, &last, &quit] {
+        assert!(result.error.is_none(), "{result:?}");
+    }
+    assert_eq!((first.frame, first.tick), (0, 1));
+    assert_eq!((held.frame, held.tick), (0, 1));
+    assert_eq!((missed.frame, missed.tick), (1, 2));
+    assert_eq!(
+        missed.error.as_deref(),
+        Some("condition timed out: tick_reached:3")
+    );
+    assert_eq!((resumed.frame, resumed.tick), (2, 3));
+    assert_eq!((last.frame, last.tick), (3, 4));
+    assert_eq!((quit.frame, quit.tick), (3, 4));
+}

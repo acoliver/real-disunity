@@ -12,7 +12,7 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::time::Duration;
 
 use crate::session_protocol::{
-    Condition, KeyAction, Session, SessionCommand, SessionResult, SessionTurn,
+    Condition, KeyAction, Session, SessionCommand, SessionResult, SessionTurn, SessionWait,
 };
 use worldrunner_disunity_runtime::{DisunityHost, HostError};
 use worldrunner_scene_viewer::RetainedTick;
@@ -29,17 +29,9 @@ pub(crate) struct SessionScript {
     pending_capture: Option<PathBuf>,
     capture_requested: bool,
     pending_pointer: VecDeque<PointerEvent>,
-    pending_wait: Option<PendingWait>,
     pending_ui: Option<SessionCommand>,
     pending_step: bool,
     quit: bool,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct PendingWait {
-    pub(crate) condition: Condition,
-    pub(crate) timeout_ticks: u64,
-    pub(crate) elapsed: u64,
 }
 
 impl SessionScript {
@@ -57,7 +49,6 @@ impl SessionScript {
             pending_capture: None,
             capture_requested: false,
             pending_pointer: VecDeque::new(),
-            pending_wait: None,
             pending_ui: None,
             pending_step: false,
             quit: false,
@@ -117,8 +108,8 @@ impl SessionScript {
         self.pending_capture.clone()
     }
 
-    pub(crate) fn pending_wait(&self) -> Option<&PendingWait> {
-        self.pending_wait.as_ref()
+    pub(crate) fn pending_wait(&self) -> Option<&Condition> {
+        self.session.active_wait().map(SessionWait::condition)
     }
 
     pub(crate) fn take_pending_ui(&mut self) -> Option<SessionCommand> {
@@ -133,10 +124,7 @@ impl SessionScript {
         if self.pending_capture.is_some() || self.quit {
             return Turn::Held;
         }
-        if self.pending_wait.is_some() {
-            return self.advance_wait();
-        }
-        if !self.pending_pointer.is_empty() {
+        if self.session.active_wait().is_none() && !self.pending_pointer.is_empty() {
             let frame = self.advanced;
             self.advanced += 1;
             return Turn::Advance {
@@ -155,7 +143,6 @@ impl SessionScript {
                 Turn::Held
             }
             SessionTurn::Advance { .. } => {
-                self.mirror_wait();
                 let frame = self.advanced;
                 self.advanced += 1;
                 Turn::Advance {
@@ -166,47 +153,9 @@ impl SessionScript {
                 }
             }
             SessionTurn::TimedOut { condition } => {
-                self.pending_wait = None;
                 self.reply_error(format!("condition timed out: {condition}"));
                 Turn::Held
             }
-        }
-    }
-
-    fn advance_wait(&mut self) -> Turn {
-        let Some(wait) = &self.pending_wait else {
-            return Turn::Held;
-        };
-        if wait.elapsed >= wait.timeout_ticks {
-            let name = wait.condition.name();
-            self.pending_wait = None;
-            self.reply_error(format!("condition timed out: {name}"));
-            return Turn::Held;
-        }
-        let frame = self.advanced;
-        self.advanced += 1;
-        if let Some(wait) = &mut self.pending_wait {
-            wait.elapsed += 1;
-        }
-        Turn::Advance {
-            frame,
-            keys: Vec::new(),
-            pointer_events: Vec::new(),
-            step: self.fixed_dt,
-        }
-    }
-
-    /// Mirrors the session's own `run_until` wait into `pending_wait`, so `next` advances
-    /// one step per update and the caller can check the condition after each presentation.
-    fn mirror_wait(&mut self) {
-        if self.pending_wait.is_none()
-            && let Some(wait) = self.session.active_wait().cloned()
-        {
-            self.pending_wait = Some(PendingWait {
-                condition: wait.condition().clone(),
-                timeout_ticks: wait.timeout_ticks(),
-                elapsed: wait.elapsed(),
-            });
         }
     }
 
@@ -304,8 +253,7 @@ impl SessionScript {
     /// Called after each presented update: completes a `run_until` wait whose condition
     /// the caller checked against the live UI tree, and reports the result.
     pub(crate) fn after_presented(&mut self, condition_met: bool) {
-        if condition_met {
-            self.pending_wait = None;
+        if condition_met && self.session.active_wait().is_some() {
             self.session.complete_wait();
             self.reply_ok_no_host(None);
         } else if self.pending_step && self.session.is_idle() {

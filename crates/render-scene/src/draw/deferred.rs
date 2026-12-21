@@ -109,10 +109,7 @@ impl DeferredRoute {
     /// this slot, so the handle sees the targets a frame plans.
     pub fn shared_slot(&self) -> (DeferredSlot, crate::compositor::RouteHandle) {
         let slot = DeferredSlot::default();
-        let handle = crate::compositor::RouteHandle::from_route(
-            self.declarations(),
-            slot.shared(),
-        );
+        let handle = crate::compositor::RouteHandle::from_route(self.declarations(), slot.shared());
         (slot, handle)
     }
 }

@@ -218,10 +218,18 @@ fn retain_declared_route_from_keeps_texture_identity() {
     previous.set_deferred_route(Some(route()));
     let mut passes = Vec::new();
     let mut views = Vec::new();
-    let mut declaration =
-        worldrunner_render_post::FeatureDeclaration { passes: Vec::new(), effects: Vec::new() };
+    let mut declaration = worldrunner_render_post::FeatureDeclaration {
+        passes: Vec::new(),
+        effects: Vec::new(),
+    };
     previous
-        .plan_gbuffer(context.device(), [8, 8], &mut passes, &mut views, &mut declaration)
+        .plan_gbuffer(
+            context.device(),
+            [8, 8],
+            &mut passes,
+            &mut views,
+            &mut declaration,
+        )
         .unwrap();
     let before = previous.route_texture("albedo").unwrap();
     let mut next = crate::draw::SceneGpu::upload(
@@ -235,14 +243,26 @@ fn retain_declared_route_from_keeps_texture_identity() {
     next.retain_declared_route_from(&previous).unwrap();
     let mut passes = Vec::new();
     let mut views = Vec::new();
-    let mut declaration =
-        worldrunner_render_post::FeatureDeclaration { passes: Vec::new(), effects: Vec::new() };
-    next.plan_gbuffer(context.device(), [8, 8], &mut passes, &mut views, &mut declaration)
-        .unwrap();
+    let mut declaration = worldrunner_render_post::FeatureDeclaration {
+        passes: Vec::new(),
+        effects: Vec::new(),
+    };
+    next.plan_gbuffer(
+        context.device(),
+        [8, 8],
+        &mut passes,
+        &mut views,
+        &mut declaration,
+    )
+    .unwrap();
     let after = next.route_texture("albedo").unwrap();
     assert_eq!(before, after, "a retained route keeps its planned texture");
     assert_eq!(
-        next.route_handle().unwrap().view("albedo").unwrap().texture(),
+        next.route_handle()
+            .unwrap()
+            .view("albedo")
+            .unwrap()
+            .texture(),
         &before,
         "a handle over the retained slot sees the same texture"
     );

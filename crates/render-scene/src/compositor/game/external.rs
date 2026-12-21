@@ -34,10 +34,6 @@ impl GameExternalSet {
         }
     }
 
-    pub fn layout(&self) -> &ExternalSet {
-        &self.layout
-    }
-
     /// The group for `current` overlaid on the base, built against `resources`' runtime when
     /// the effective imports miss every retained group of this generation.
     ///

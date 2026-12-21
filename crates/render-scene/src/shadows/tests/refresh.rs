@@ -5,6 +5,10 @@ use crate::compositor::StockReplacement;
 use crate::draw::PreparedScene;
 use crate::offscreen::OffscreenTarget;
 use crate::shadows::ShadowedTarget;
+use worldrunner_render_plan::{
+    SceneAmbientOcclusion, SceneDirection, SceneMaterial, SceneMaterialFeatures, SceneTint,
+    SceneWind,
+};
 
 fn policy() -> worldrunner_render_shadow::CascadeRefreshPolicy {
     worldrunner_render_shadow::CascadeRefreshPolicy {
@@ -328,7 +332,7 @@ fn gpu_refresh_invalidation_capture_and_abandonment() {
 }
 
 #[test]
-fn gpu_camera_motion_waits_for_the_far_slot_and_uploads_map_consistent_matrices() {
+fn gpu_camera_motion_inside_far_slack_keeps_the_map_through_its_slot() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let source = cascades::source_with(
@@ -355,13 +359,12 @@ fn gpu_camera_motion_waits_for_the_far_slot_and_uploads_map_consistent_matrices(
         let moved = translated_view(shift, view().viewport());
         render_target(&mut renderer, &mut scheduler, &context, &moved, &target).unwrap();
         let states = renderer.cascade_refresh_states();
-        if frame < slot {
-            assert_eq!(states[3].last_frame(), Some(0));
-            assert_eq!(states[3].matrix(), initial[3].matrix());
-        } else {
-            assert_eq!(states[3].last_frame(), Some(frame));
-            assert_ne!(states[3].matrix(), initial[3].matrix());
-        }
+        assert_eq!(
+            states[3].last_frame(),
+            Some(0),
+            "the far map stays inside its slack at frame {frame}"
+        );
+        assert_eq!(states[3].matrix(), initial[3].matrix());
         let uniforms = super::scheduler::uniforms(&context, &renderer);
         let values: Vec<_> = uniforms[1]
             .as_chunks::<4>()
@@ -491,4 +494,303 @@ fn translated_view(shift: i64, viewport: crate::Viewport) -> SceneView {
         viewport,
     )
     .unwrap()
+}
+
+fn cascade_passes() -> usize {
+    crate::scene_metadata::EXECUTED_PASSES
+        .with_borrow_mut(std::mem::take)
+        .iter()
+        .filter(|slot| matches!(slot, PassSlot::ShadowCasters(_)))
+        .count()
+}
+
+fn default_cascades() -> SceneShadowCascades {
+    SceneShadowCascades::new(vec![1_000, 2_000, 3_000, 4_000], 0).unwrap()
+}
+
+#[test]
+fn default_policy_keeps_every_cascade_map_while_camera_and_casters_are_still() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let source = cascades::source_with(&scene(&[[0, 0, 1_000]], 600_000, None), default_cascades());
+    let mut renderer = shadowed(&context, &source, settings()).unwrap();
+    let mut target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
+    let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
+    render_target(&mut renderer, &mut scheduler, &context, &view(), &target).unwrap();
+    let fresh = target.read_rgba8(&context).unwrap();
+    let maps = depth_layers(&context, &renderer);
+    cascade_passes();
+    for frame in 1..=3 {
+        render_target(&mut renderer, &mut scheduler, &context, &view(), &target).unwrap();
+        assert_eq!(cascade_passes(), 0, "frame {frame} redraws no cascade");
+    }
+    let reused = target.read_rgba8(&context).unwrap();
+    assert_eq!(fresh, reused);
+    assert_eq!(maps, depth_layers(&context, &renderer));
+    assert_eq!(
+        reused,
+        capture_scene_shadowed(&context, &source, &view(), settings()).unwrap()
+    );
+}
+
+#[test]
+fn default_policy_moved_caster_refreshes_only_the_cascades_it_reaches() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let source = cascades::source_with(
+        &scene(&[[0, 0, 1_000], [3_400, 0, 1_000]], 600_000, None),
+        default_cascades(),
+    );
+    let mut renderer = shadowed(&context, &source, settings()).unwrap();
+    let mut target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
+    let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
+    render_target(&mut renderer, &mut scheduler, &context, &view(), &target).unwrap();
+    let frames =
+        |renderer: &ShadowedScene| renderer.cascade_refresh_states().map(|s| s.last_frame());
+    assert_eq!(frames(&renderer), [Some(0); 4]);
+    let far = renderer.scene_mut().instance_handles().nth(2).unwrap();
+    let (object, _) = renderer.scene_mut().instance(far).unwrap();
+    let mut moves = Vec::new();
+    for (step, east) in [3_500, 3_600, 3_700].into_iter().enumerate() {
+        renderer
+            .scene_mut()
+            .set_instance_transform(
+                far,
+                SceneTransform {
+                    position_millimeters: [east, 0, 1_000],
+                    ..*object.transform()
+                },
+            )
+            .unwrap();
+        render_target(&mut renderer, &mut scheduler, &context, &view(), &target).unwrap();
+        let frame = Some(step as u64 + 1);
+        moves.push(frames(&renderer).map(|last| last == frame));
+    }
+    // The far caster sits outside the two inner cascades' caster volumes.
+    assert_eq!(moves, vec![[false, false, true, true]; 3]);
+    let retained = target.read_rgba8(&context).unwrap();
+    renderer.invalidate_shadows();
+    render_target(&mut renderer, &mut scheduler, &context, &view(), &target).unwrap();
+    assert_eq!(frames(&renderer), [Some(4); 4]);
+    assert_eq!(target.read_rgba8(&context).unwrap(), retained);
+}
+
+#[test]
+fn default_policy_keeps_far_camera_split_maps_inside_their_slack() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let source = cascades::source_with(
+        &scene(&[[0, 0, 1_000]], 600_000, None),
+        SceneShadowCascades::camera_splits(vec![2_000, 5_000, 10_000, 20_000], 0).unwrap(),
+    );
+    let mut renderer = shadowed(&context, &source, settings()).unwrap();
+    let target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
+    let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
+    render_target(&mut renderer, &mut scheduler, &context, &view(), &target).unwrap();
+    let frames =
+        |renderer: &ShadowedScene| renderer.cascade_refresh_states().map(|s| s.last_frame());
+    for (frame, shift) in [(1, 100), (2, 150), (3, 200)] {
+        let moved = translated_view(shift, view().viewport());
+        render_target(&mut renderer, &mut scheduler, &context, &moved, &target).unwrap();
+        assert_eq!(
+            frames(&renderer)[3],
+            Some(0),
+            "the far map keeps its slack at frame {frame}"
+        );
+    }
+    let moved = translated_view(8_000, view().viewport());
+    render_target(&mut renderer, &mut scheduler, &context, &moved, &target).unwrap();
+    assert_eq!(
+        frames(&renderer)[0],
+        Some(4),
+        "the near split leaves its slice"
+    );
+    assert_eq!(
+        frames(&renderer)[3],
+        Some(4),
+        "the far split leaves its slack"
+    );
+}
+
+fn wind_scene(amplitude_millimeters: u32) -> RenderScene {
+    let source = scene(&[[0, 0, 1_000]], 600_000, None);
+    let materials: Vec<SceneMaterial> = source
+        .resources()
+        .materials()
+        .iter()
+        .enumerate()
+        .map(|(index, material)| {
+            if index != 1 {
+                return *material;
+            }
+            let wind = SceneWind::new(
+                SceneDirection::new([1_000_000, 0, 0]).unwrap(),
+                amplitude_millimeters,
+                1_000,
+                0,
+            )
+            .unwrap();
+            material
+                .with_features(SceneMaterialFeatures {
+                    tint: SceneTint::WHITE,
+                    ambient_occlusion: SceneAmbientOcclusion::UNOCCLUDED,
+                    wind: Some(wind),
+                    layer: None,
+                    translucency: None,
+                })
+                .unwrap()
+        })
+        .collect();
+    RenderScene::new(SceneParts {
+        resources: SceneResources::new(source.resources().textures().to_vec(), materials).unwrap(),
+        geometry: source.geometry().clone(),
+        terrain: source.terrain().cloned(),
+        effects: source.effects().cloned(),
+    })
+    .unwrap()
+}
+
+#[test]
+fn default_policy_redraws_a_wind_caster_only_when_its_motion_reaches_a_texel() {
+    use worldrunner_render_shadow::RefreshReason;
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
+    // A 0.5 m sway spans dozens of 1.6 cm texels; a 1 mm sway spans a fraction of one.
+    for (amplitude, reached) in [(500, true), (1, false)] {
+        let mut renderer = shadowed(&context, &wind_scene(amplitude), settings()).unwrap();
+        let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
+        render_target(&mut renderer, &mut scheduler, &context, &view(), &target).unwrap();
+        cascade_passes();
+        for frame in 1..=3 {
+            render_target(&mut renderer, &mut scheduler, &context, &view(), &target).unwrap();
+            assert_eq!(
+                cascade_passes() > 0,
+                reached,
+                "{amplitude} mm of wind at frame {frame}"
+            );
+        }
+        if reached {
+            assert_eq!(
+                renderer.cascade_refresh_states()[0].last_reason(),
+                Some(RefreshReason::Interval)
+            );
+        }
+    }
+}
+
+fn chunks(
+    renderer: &mut ShadowedScene,
+) -> Vec<Option<Vec<crate::terrain::streaming::TerrainChunk>>> {
+    (0..4)
+        .map(|index| renderer.scene_mut().shadow_caster_chunks(index))
+        .collect()
+}
+
+/// How far the streamed tests move the camera along y. Four metres changes every cascade's
+/// chunk list on the multilevel terrain; two metres changes none.
+const STREAMED_SHIFT: i64 = 4_000;
+
+/// A streamed scene whose cascades have stopped refreshing under a still camera.
+fn settled_streamed_scene(
+    context: &GpuContext,
+) -> (
+    ShadowedScene,
+    crate::compositor::FrameRenderer,
+    OffscreenTarget,
+) {
+    let source = cascades::source_with(&super::streaming::multilevel_source(), default_cascades());
+    let configured = DirectionalShadowSettings {
+        refresh_policy: worldrunner_render_shadow::CascadeRefreshPolicy {
+            intervals: [64; 4],
+            ..Default::default()
+        },
+        ..settings()
+    };
+    let mut renderer = shadowed(context, &source, configured).unwrap();
+    let target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
+    let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
+    for frame in 0..12 {
+        render_target(&mut renderer, &mut scheduler, context, &view(), &target).unwrap();
+        if cascade_passes() == 0 && frame > 0 {
+            return (renderer, scheduler, target);
+        }
+    }
+    panic!("the streamed cascades do not settle under a still camera");
+}
+
+#[test]
+fn streamed_chunks_that_churn_and_return_to_the_rendered_list_keep_the_map() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let (mut renderer, mut scheduler, target) = settled_streamed_scene(&context);
+    let camera = view();
+    let rendered_chunks = chunks(&mut renderer);
+    let before = renderer.cascade_refresh_states();
+    // An abandoned frame changes the resident chunks without rendering them.
+    let mut abandoned = context.submission().begin(context.device()).unwrap();
+    renderer
+        .encode_with(
+            &context,
+            &translated_view(STREAMED_SHIFT, camera.viewport()),
+            ColorDepth {
+                color: &target.color_attachment(),
+                depth: &target.depth_attachment(),
+            },
+            &mut abandoned,
+            &mut scheduler,
+        )
+        .unwrap();
+    drop(abandoned);
+    assert_ne!(
+        chunks(&mut renderer),
+        rendered_chunks,
+        "the abandoned frame changes some cascade's chunks"
+    );
+    render_target(&mut renderer, &mut scheduler, &context, &camera, &target).unwrap();
+    let returned = chunks(&mut renderer);
+    let after = renderer.cascade_refresh_states();
+    let mut restored = 0;
+    for index in 0..4 {
+        if returned[index].is_some() && returned[index] == rendered_chunks[index] {
+            restored += 1;
+            assert_eq!(
+                after[index].last_frame(),
+                before[index].last_frame(),
+                "cascade {index} keeps the map rendered from its chunks"
+            );
+        }
+    }
+    assert!(
+        restored > 0,
+        "the return frame restores a rendered chunk list"
+    );
+}
+
+#[test]
+fn streamed_chunk_change_refreshes_each_cascade_whose_chunks_changed() {
+    use worldrunner_render_shadow::RefreshReason;
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let (mut renderer, mut scheduler, target) = settled_streamed_scene(&context);
+    let rendered_chunks = chunks(&mut renderer);
+    let moved = translated_view(STREAMED_SHIFT, view().viewport());
+    render_target(&mut renderer, &mut scheduler, &context, &moved, &target).unwrap();
+    let changed = chunks(&mut renderer);
+    let states = renderer.cascade_refresh_states();
+    let mut moved_cascades = 0;
+    for index in 0..4 {
+        if changed[index] != rendered_chunks[index] {
+            moved_cascades += 1;
+            assert_eq!(
+                states[index].last_reason(),
+                Some(RefreshReason::Generation),
+                "cascade {index} renders its new chunks"
+            );
+        }
+    }
+    assert!(
+        moved_cascades > 0,
+        "the shifted camera changes some cascade's chunks"
+    );
 }

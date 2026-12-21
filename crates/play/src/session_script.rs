@@ -1,6 +1,5 @@
-//! The session-driven counterpart of [`crate::window_script::WindowScript`]: turns come
-//! from a [`crate::session_protocol::Session`] queue instead of a scheduled `PlayerWindow`.
-//! `next` and `advance` mirror `WindowScript::next` and `WindowScript::advance`.
+//! Socket commands decide when to advance. The window script supplies scheduled inputs and
+//! advances the host. Only socket commands own replies.
 //!
 //! A `step {ticks}` advances that many updates at the fixed step. A command waiting on a
 //! capture holds the turn. `run_until` checks its condition after each presented update and
@@ -52,39 +51,6 @@ impl SessionScript {
             pending_ui: None,
             pending_step: false,
             quit: false,
-        }
-    }
-
-    /// Seeds the queue with the existing `--key`, `--click` and `--capture` flags, turned
-    /// into commands for the same queue as socket commands. Keys keep their codes; the
-    /// caller maps a code back to a name before enqueueing, so the script only sees
-    /// `SessionCommand`s.
-    pub(crate) fn seed_window(
-        &mut self,
-        keys: &[(u64, u16, bool)],
-        clicks: &[(u64, f64, f64)],
-        captures: &[(u64, PathBuf)],
-    ) {
-        for (_, code, pressed) in keys {
-            self.session.enqueue(SessionCommand::Key {
-                name: format!("key{code}"),
-                action: if *pressed {
-                    KeyAction::Down
-                } else {
-                    KeyAction::Up
-                },
-            });
-        }
-        for (_, x, y) in clicks {
-            self.session.enqueue(SessionCommand::Click {
-                x: *x,
-                y: *y,
-                button: "left".into(),
-            });
-        }
-        for (_, path) in captures {
-            self.session
-                .enqueue(SessionCommand::Capture { path: path.clone() });
         }
     }
 
@@ -159,31 +125,14 @@ impl SessionScript {
         }
     }
 
-    /// Delivers a turn to the host, mirroring `WindowScript::advance`: due commands that
-    /// carry input are pushed before the step, then the host advances by the turn's step.
-    pub(crate) fn advance(
-        &mut self,
-        host: &mut DisunityHost,
-        turn: &Turn,
-    ) -> Result<(), PlayError> {
-        let Turn::Advance { step, .. } = turn else {
-            return Ok(());
-        };
-        self.apply_pending(host)?;
-        let nanos = u64::try_from(step.as_nanos())
-            .map_err(|_| PlayError::Invalid("frame delta too long".into()))?;
-        host.advance_with_render_span(nanos, 1_000_000_000, || {
-            worldrunner_scene_viewer::cpu_profile::CpuProfile::span("managed_render")
-        })?;
-        Ok(())
-    }
-
     pub(crate) fn apply_pending(&mut self, host: &mut DisunityHost) -> Result<(), PlayError> {
-        for command in self.session.take_due() {
-            self.apply_due(host, &command)?;
-        }
+        // A newly accepted click starts on its next advancing turn. Popping its press
+        // on the held command turn would give both edges the same host timestamp.
         if let Some(event) = self.pending_pointer.pop_front() {
             push_pointer(host, event)?;
+        }
+        for command in self.session.take_due() {
+            self.apply_due(host, &command)?;
         }
         Ok(())
     }
@@ -196,7 +145,8 @@ impl SessionScript {
         match command {
             SessionCommand::Key { name, action } => {
                 let Some(code) = key_code(name) else {
-                    return Err(PlayError::Invalid(format!("unknown key `{name}`")));
+                    self.reply_error(format!("unknown key `{name}`"));
+                    return Ok(());
                 };
                 match action {
                     KeyAction::Down => push_key(host, code, true)?,
@@ -206,25 +156,24 @@ impl SessionScript {
                         push_key(host, code, false)?;
                     }
                 }
+                self.reply_ok(host, None);
             }
             SessionCommand::Text { text } => {
                 push_text(host, &TextInput::Commit(text.clone()))?;
+                self.reply_ok(host, None);
             }
             SessionCommand::Pointer { x, y } => {
                 push_pointer(host, PointerEvent::Moved([*x, *y]))?;
+                self.reply_ok(host, None);
             }
             SessionCommand::Click { x, y, button } => {
-                let button = parse_button(button)?;
-                self.pending_pointer
-                    .push_back(PointerEvent::Moved([*x, *y]));
-                self.pending_pointer.push_back(PointerEvent::Button {
-                    button,
-                    pressed: true,
-                });
-                self.pending_pointer.push_back(PointerEvent::Button {
-                    button,
-                    pressed: false,
-                });
+                let Some(parsed) = parse_button(button) else {
+                    self.reply_error(format!("unknown pointer button `{button}`"));
+                    return Ok(());
+                };
+                push_pointer(host, PointerEvent::Moved([*x, *y]))?;
+                self.pending_pointer.extend(button_edges(parsed));
+                self.reply_ok(host, None);
             }
             SessionCommand::Capture { path } => {
                 self.pending_capture = Some(path.clone());
@@ -461,28 +410,22 @@ pub(crate) fn label_click(
     let centre = [f64::from(x + width / 2.0), f64::from(y + height / 2.0)];
     Ok((
         target.clone(),
-        vec![
-            PointerEvent::Moved(centre),
-            PointerEvent::Button {
-                button: PointerButton::Left,
-                pressed: true,
-            },
-            PointerEvent::Button {
-                button: PointerButton::Left,
-                pressed: false,
-            },
-        ],
+        std::iter::once(PointerEvent::Moved(centre))
+            .chain(button_edges(PointerButton::Left))
+            .collect(),
     ))
 }
 
-fn parse_button(name: &str) -> Result<PointerButton, PlayError> {
+fn button_edges(button: PointerButton) -> [PointerEvent; 2] {
+    [true, false].map(|pressed| PointerEvent::Button { button, pressed })
+}
+
+fn parse_button(name: &str) -> Option<PointerButton> {
     match name {
-        "left" => Ok(PointerButton::Left),
-        "right" => Ok(PointerButton::Right),
-        "middle" => Ok(PointerButton::Middle),
-        other => Err(PlayError::Invalid(format!(
-            "unknown pointer button `{other}`"
-        ))),
+        "left" => Some(PointerButton::Left),
+        "right" => Some(PointerButton::Right),
+        "middle" => Some(PointerButton::Middle),
+        _ => None,
     }
 }
 

@@ -381,3 +381,222 @@ fn a_wait_can_succeed_on_its_only_tick_and_resume_after_a_miss() {
     assert_eq!((last.frame, last.tick), (3, 4));
     assert_eq!((quit.frame, quit.tick), (3, 4));
 }
+
+#[test]
+fn a_window_capture_cannot_answer_the_clients_step_or_clock() {
+    let _turn = fixture_turn();
+    let (prepared, _data) = prepared("session-ui.fixture");
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("session.sock");
+    let local = dir.path().join("local.png");
+    let mut scheduled = window([64, 64]);
+    scheduled.capture_files.push((0, local.clone()));
+    let handle = spawn_session(&prepared, &scheduled, socket.clone());
+    let mut client = client(&socket);
+
+    let stepped = client.send(&SessionCommand::Step { ticks: 2 });
+    let clock = client.send(&SessionCommand::Clock);
+    let quit = client.send(&SessionCommand::Quit);
+    drop(client);
+    handle.join().unwrap().unwrap();
+
+    assert!(
+        local.is_file(),
+        "the scheduled capture must still be written"
+    );
+    for reply in [&stepped, &clock, &quit] {
+        assert!(reply.error.is_none(), "{reply:?}");
+        assert_eq!((reply.frame, reply.tick), (1, 2), "{reply:?}");
+    }
+    assert!(clock.value.unwrap()["game_time"].is_number());
+    assert!(quit.value.is_none());
+}
+
+#[test]
+fn scheduled_keys_leave_socket_commands_in_order() {
+    let mut scheduled = window([64, 64]);
+    scheduled.keys.push(ScheduledKey {
+        frame: 1,
+        code: 97,
+        pressed: true,
+    });
+    check_scheduled_input(&scheduled);
+}
+
+#[test]
+fn a_scheduled_move_neither_clicks_nor_advances_the_session() {
+    let mut scheduled = window([64, 64]);
+    scheduled.pointer_events.push(ScheduledPointer {
+        frame: 1,
+        event: worldrunner_world_simulation::PointerEvent::Moved([32., 32.]),
+    });
+    check_scheduled_input(&scheduled);
+}
+
+fn check_scheduled_input(scheduled: &PlayerWindow) {
+    let _turn = fixture_turn();
+    let (prepared, _data) = prepared("session-ui.fixture");
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("session.sock");
+    let handle = spawn_session(&prepared, scheduled, socket.clone());
+    let mut client = client(&socket);
+    let first = client.send(&SessionCommand::Clock);
+    let stepped = client.send(&SessionCommand::Step { ticks: 2 });
+    let tree = client.send(&SessionCommand::UiTree);
+    let clock = client.send(&SessionCommand::Clock);
+    let quit = client.send(&SessionCommand::Quit);
+    drop(client);
+    handle.join().unwrap().unwrap();
+
+    assert_eq!((first.frame, first.tick), (0, 0));
+    assert!(first.value.unwrap()["game_time"].is_number());
+    for reply in [&stepped, &tree, &clock, &quit] {
+        assert!(reply.error.is_none(), "{reply:?}");
+        assert_eq!((reply.frame, reply.tick), (1, 2));
+    }
+    let labels = tree.value.unwrap();
+    assert!(
+        labels
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|label| label["text"] == "Waiting")
+    );
+    assert!(clock.value.unwrap()["game_time"].is_number());
+}
+
+fn direct_input_session(check: impl FnOnce(&mut Client)) {
+    let _turn = fixture_turn();
+    let (prepared, _data) = prepared("session-ui.fixture");
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("session.sock");
+    let handle = spawn_session(&prepared, &window([64, 64]), socket.clone());
+    let mut client = client(&socket);
+    let stepped = client.send(&SessionCommand::Step { ticks: 1 });
+    assert!(stepped.error.is_none(), "{stepped:?}");
+    assert_eq!((stepped.frame, stepped.tick), (0, 1));
+    client
+        .stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    check(&mut client);
+    let quit = client.send(&SessionCommand::Quit);
+    assert!(quit.error.is_none(), "{quit:?}");
+    drop(client);
+    handle.join().unwrap().unwrap();
+    assert!(!socket.exists());
+}
+
+fn assert_unshifted_read_replies(client: &mut Client) {
+    let clock = client.send(&SessionCommand::Clock);
+    assert!(clock.error.is_none(), "{clock:?}");
+    assert_eq!((clock.frame, clock.tick), (0, 1));
+    assert!(
+        clock
+            .value
+            .as_ref()
+            .is_some_and(|value| value["game_time"].is_number())
+    );
+
+    let tree = client.send(&SessionCommand::UiTree);
+    assert!(tree.error.is_none(), "{tree:?}");
+    assert_eq!((tree.frame, tree.tick), (0, 1));
+    assert!(tree.value.as_ref().is_some_and(|value| value.is_array()));
+
+    let next = client.send(&SessionCommand::Step { ticks: 1 });
+    assert!(next.error.is_none(), "{next:?}");
+    assert_eq!((next.frame, next.tick), (1, 2));
+}
+
+#[test]
+fn direct_key_replies_before_clock_ui_and_step_results() {
+    direct_input_session(|client| {
+        let reply = client.send(&SessionCommand::Key {
+            name: "w".into(),
+            action: crate::session_protocol::KeyAction::Tap,
+        });
+        assert!(reply.error.is_none(), "{reply:?}");
+        assert_eq!((reply.frame, reply.tick), (0, 1));
+        assert_unshifted_read_replies(client);
+    });
+}
+
+#[test]
+fn direct_utf8_text_replies_before_clock_ui_and_step_results() {
+    direct_input_session(|client| {
+        let reply = client.send(&SessionCommand::Text {
+            text: "café 🦀".into(),
+        });
+        assert!(reply.error.is_none(), "{reply:?}");
+        assert_eq!((reply.frame, reply.tick), (0, 1));
+        assert_unshifted_read_replies(client);
+    });
+}
+
+#[test]
+fn direct_pointer_replies_before_clock_ui_and_step_results() {
+    direct_input_session(|client| {
+        let reply = client.send(&SessionCommand::Pointer { x: 12.5, y: 8.25 });
+        assert!(reply.error.is_none(), "{reply:?}");
+        assert_eq!((reply.frame, reply.tick), (0, 1));
+        assert_unshifted_read_replies(client);
+    });
+}
+
+#[test]
+fn direct_coordinate_click_changes_the_visible_status_label() {
+    direct_input_session(|client| {
+        let reply = client.send(&SessionCommand::Click {
+            x: 32.0,
+            y: 32.0,
+            button: "left".into(),
+        });
+        assert!(reply.error.is_none(), "{reply:?}");
+        assert_eq!((reply.frame, reply.tick), (0, 1));
+        // Press and release each need their own update after the acknowledgement.
+        let clock = client.send(&SessionCommand::Clock);
+        assert!(clock.error.is_none(), "{clock:?}");
+        assert_eq!((clock.frame, clock.tick), (2, 3));
+        assert!(clock.value.unwrap()["game_time"].is_number());
+        let waited = client.send(&SessionCommand::RunUntil {
+            condition: Condition::LabelPresent {
+                label: "Clicked".into(),
+            },
+            timeout_ticks: 5,
+        });
+        assert!(waited.error.is_none(), "{waited:?}");
+        let tree = client.send(&SessionCommand::UiTree);
+        assert!(tree.error.is_none(), "{tree:?}");
+        assert!(tree.value.unwrap().to_string().contains("Clicked"));
+    });
+}
+
+#[test]
+fn unknown_direct_key_replies_with_error_and_keeps_session_usable() {
+    direct_input_session(|client| {
+        let reply = client.send(&SessionCommand::Key {
+            name: "not-a-key".into(),
+            action: crate::session_protocol::KeyAction::Down,
+        });
+        assert_eq!(reply.error.as_deref(), Some("unknown key `not-a-key`"));
+        assert_eq!((reply.frame, reply.tick), (0, 1));
+        assert_unshifted_read_replies(client);
+    });
+}
+
+#[test]
+fn unknown_direct_button_replies_with_error_and_keeps_session_usable() {
+    direct_input_session(|client| {
+        let reply = client.send(&SessionCommand::Click {
+            x: 6.0,
+            y: 9.0,
+            button: "sideways".into(),
+        });
+        assert_eq!(
+            reply.error.as_deref(),
+            Some("unknown pointer button `sideways`")
+        );
+        assert_eq!((reply.frame, reply.tick), (0, 1));
+        assert_unshifted_read_replies(client);
+    });
+}

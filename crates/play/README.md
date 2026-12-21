@@ -83,6 +83,20 @@ Use `run_until` to check the result after presentation. Its conditions are `labe
 A failed wait returns an error such as `condition timed out: label_present:Clicked`. Read `ui_tree` and request a `capture` to inspect that tick before stepping again.
 Capture paths are relative to the player process unless absolute.
 
+Direct input commands acknowledge the input when Play accepts it. Use `step` or `run_until` to observe its effect.
+
+```jsonl
+{"command":"key","name":"space","action":"tap"}
+{"command":"text","text":"café"}
+{"command":"pointer","x":24,"y":16}
+{"command":"click","x":24,"y":16,"button":"left"}
+```
+
+Key actions are `down`, `up` and `tap`. Buttons are `left`, `middle` and `right`. An unknown key or button returns one error and leaves the connection open.
+
+`--key`, `--move`, `--click`, `--wheel` and `--capture` run at their scheduled game frames and produce no socket replies.
+For example, with `--capture 0:first.png`, sending `{"command":"step","ticks":2}` writes `first.png` at frame 0 and returns one reply at frame 1, tick 2.
+
 To finish, send `{"command":"quit"}` and read the final reply. Play closes the connection after that reply, so the client can read to EOF without closing its end first.
 Disconnecting between commands also ends the session. Play removes the socket path on shutdown. If writing a reply takes more than one second, Play closes the connection.
 

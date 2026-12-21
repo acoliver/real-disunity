@@ -1,14 +1,5 @@
-//! The retained driver behind `play --session`. It plays a prepared player through the
-//! same `PlayerRetainedDriver` machinery as the scheduled path, but decides each turn
-//! from a [`crate::session_script::SessionScript`] instead of a scheduled
-//! [`crate::window_script::WindowScript`].
-//!
-//! `next` asks the session script; `advance` delivers due input through the session
-//! script; captures are requested from the window script exactly as in the scheduled
-//! path, and a delivered capture completes the session script's pending capture.
-//! `run_until` conditions are checked after each presented update. Tick conditions use
-//! the session's own counter; label conditions are checked against the host's UI tree,
-//! which part 3 wires up. Until then, a label wait runs to its timeout.
+//! Socket commands control when the retained driver advances. Window inputs and captures
+//! stay on their game frames, including across held turns. Only the socket script replies.
 use std::time::Duration;
 
 use crate::retained_driver::PlayerRetainedDriver;
@@ -47,19 +38,20 @@ impl SessionDriver {
     }
 
     fn step(&mut self, viewer: &mut RetainedHost, tick: &RetainedTick) -> Result<(), PlayError> {
-        let turn = self.session.next(tick);
-        let Turn::Advance { frame, .. } = turn else {
-            self.session.apply_pending(&mut self.driver.host)?;
-            if let Some(command) = self.session.take_pending_ui() {
-                let size = self.driver.window_size();
-                self.session
-                    .handle_ui(&mut self.driver.host, &command, size)?;
-            }
-            self.request_capture(viewer)?;
+        // Do not consume a tick or a command while the window still needs its frame.
+        if self.driver.holding_for_capture()? {
             return Ok(());
-        };
-        self.driver
-            .advance_session_frame(viewer, frame, &mut self.session)
+        }
+        let turn = self.session.next(tick);
+        self.session.apply_pending(&mut self.driver.host)?;
+        if let Turn::Advance { step, .. } = turn {
+            self.driver.step_session(viewer, step)?;
+        } else if let Some(command) = self.session.take_pending_ui() {
+            let size = self.driver.window_size();
+            self.session
+                .handle_ui(&mut self.driver.host, &command, size)?;
+        }
+        self.request_capture(viewer)
     }
 
     fn on_presented(&mut self) -> Result<(), PlayError> {
@@ -147,22 +139,7 @@ pub fn play_player_windowless_session(
     let (replies, results) = std::sync::mpsc::channel();
     let socket = SessionSocket::listen(path, commands, results)
         .map_err(|error| PlayError::Invalid(format!("session socket: {error}")))?;
-    let mut session = SessionScript::new(inbox, replies, fixed_dt);
-    let keys: Vec<(u64, u16, bool)> = window
-        .keys
-        .iter()
-        .map(|key| (key.frame, key.code, key.pressed))
-        .collect();
-    let clicks: Vec<(u64, f64, f64)> = window
-        .pointer_events
-        .iter()
-        .filter_map(|event| match event.event {
-            worldrunner_world_simulation::PointerEvent::Moved([x, y]) => Some((event.frame, x, y)),
-            _ => None,
-        })
-        .collect();
-    let captures: Vec<(u64, std::path::PathBuf)> = window.capture_files.clone();
-    session.seed_window(&keys, &clicks, &captures);
+    let session = SessionScript::new(inbox, replies, fixed_dt);
     let (viewer, driver, shared) =
         crate::retained_driver::start_driver_for_session(prepared, window)?;
     let mut session_driver = SessionDriver::new(driver, session);

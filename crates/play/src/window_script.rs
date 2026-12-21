@@ -199,10 +199,22 @@ impl WindowScript {
     /// and the frame's step: the fixed one when the window has it, else the time the viewer took
     /// (none for the first frame).
     pub(crate) fn next(&mut self, tick: &RetainedTick) -> Turn {
-        let done = self.max_frames.is_some_and(|max| self.advanced >= max);
-        if done || !self.pending.is_empty() {
+        if self.holding() {
             return Turn::Held;
         }
+        let step = self.fixed_dt.unwrap_or(if self.advanced == 0 {
+            Duration::ZERO
+        } else {
+            tick.dt
+        });
+        self.scheduled_turn(step)
+    }
+
+    pub(crate) fn holding(&self) -> bool {
+        !self.pending.is_empty() || self.finished()
+    }
+
+    pub(crate) fn scheduled_turn(&mut self, step: Duration) -> Turn {
         let frame = self.advanced;
         self.advanced += 1;
         Turn::Advance {
@@ -219,9 +231,7 @@ impl WindowScript {
                 .filter(|event| event.frame == frame)
                 .map(|event| event.event)
                 .collect(),
-            step: self
-                .fixed_dt
-                .unwrap_or(if frame == 0 { Duration::ZERO } else { tick.dt }),
+            step,
         }
     }
 

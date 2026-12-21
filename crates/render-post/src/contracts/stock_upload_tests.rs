@@ -339,7 +339,11 @@ fn ordered_upload_staging_counts_while_the_packet_lives() {
     let prepared = authority
         .prepare(&device, |_, publications| {
             let packet = registry
-                .compile_operations_with_census(&device, publications.authority().census(), operations)
+                .compile_operations_with_census(
+                    &device,
+                    publications.authority().census(),
+                    operations,
+                )
                 .unwrap();
             let staging = packet.upload_buffers();
             assert_eq!(staging.len(), 1);

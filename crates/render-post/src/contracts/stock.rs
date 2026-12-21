@@ -429,9 +429,7 @@ impl<'a> Staging<'a> {
     ) -> Option<&super::operations::StagedUpload> {
         match self {
             Self::None => None,
-            Self::Packet { slots, .. } => slots
-                .get(packet_position)
-                .and_then(Option::as_ref),
+            Self::Packet { slots, .. } => slots.get(packet_position).and_then(Option::as_ref),
             Self::Mixed(operations) => operations.get(&std::ptr::from_ref(operation)).copied(),
         }
     }

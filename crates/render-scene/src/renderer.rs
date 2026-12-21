@@ -490,13 +490,14 @@ pub(crate) fn vertex_buffers<'a>(
 ///
 /// # Errors
 /// [`worldrunner_render_gpu::census::MemoryRefusal`] when the depth texture does not fit.
-#[must_use]
 pub fn depth_texture(
     device: &Device,
     census: &worldrunner_render_gpu::census::MemoryCensus,
     viewport: Viewport,
-) -> Result<worldrunner_render_gpu::census::Tracked<Texture>, worldrunner_render_gpu::census::MemoryRefusal>
-{
+) -> Result<
+    worldrunner_render_gpu::census::Tracked<Texture>,
+    worldrunner_render_gpu::census::MemoryRefusal,
+> {
     census.create_texture(
         device,
         "scene-depth",

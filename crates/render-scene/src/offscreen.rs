@@ -218,9 +218,8 @@ impl OffscreenTarget {
         let config = FrameConfig::new([viewport.width, viewport.height], Self::COLOR_FORMAT, 1);
         let color = color_texture(device, "offscreen RGBA target", config.size, config.format);
         let color_view = color.create_view(&wgpu::TextureViewDescriptor::default());
-        let depth = depth_texture(device, census, viewport).map_err(|refusal| {
-            OffscreenError::Draw(DrawError::Memory(refusal))
-        })?;
+        let depth = depth_texture(device, census, viewport)
+            .map_err(|refusal| OffscreenError::Draw(DrawError::Memory(refusal)))?;
         let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
         debug_assert_eq!(
             u64::from(layout.bytes_per_row) * u64::from(viewport.height),

@@ -1,8 +1,8 @@
 #[cfg(feature = "test-support")]
 use super::native_trace;
 use super::{Accesses, ContractError, OperationEncoding, TypedOperation};
-use worldrunner_render_gpu::census::MemoryCensus;
 use crate::contracts::{AccessMode, capture, validation::TextureAccess};
+use worldrunner_render_gpu::census::MemoryCensus;
 
 pub(in crate::contracts) enum ProgramAccesses {
     Packet(usize),
@@ -38,7 +38,7 @@ impl ProgramEntry {
         staged: Option<&super::StagedUpload>,
     ) -> Self {
         let staging = staged
-            .map(|staged| staged.clone())
+            .cloned()
             .or_else(|| super::stage_upload(device, census, operation));
         Self {
             device: device.clone(),

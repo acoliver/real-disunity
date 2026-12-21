@@ -563,8 +563,8 @@ pub(crate) fn empty_group(
     frame: &wgpu::Buffer,
 ) -> wgpu::BindGroup {
     let census = worldrunner_render_gpu::census::MemoryCensus::new();
-    let zero_lights = super::local_lights::zero_buffer(device, &census)
-        .expect("immutable zero local lights");
+    let zero_lights =
+        super::local_lights::zero_buffer(device, &census).expect("immutable zero local lights");
     empty_group_with_lights(device, &census, layout, frame, &zero_lights)
         .expect("empty decal group")
 }

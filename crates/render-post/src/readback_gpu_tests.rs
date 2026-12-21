@@ -301,13 +301,10 @@ fn diagnostic_readback_staging_counts_while_the_readback_lives() {
     let mut readback = None;
     let prepared = authority
         .prepare(&device, |_, publications| {
-            readback = Some(BufferReadback::with_census(
-                &device,
-                publications.authority().census(),
-                4,
-                4,
-            )
-            .unwrap());
+            readback = Some(
+                BufferReadback::with_census(&device, publications.authority().census(), 4, 4)
+                    .unwrap(),
+            );
             Ok::<_, ()>(())
         })
         .unwrap();

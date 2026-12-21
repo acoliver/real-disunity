@@ -127,7 +127,10 @@ impl BackBuffer {
         for key in needed {
             self.reduced.entry(key).or_insert_with(|| {
                 let size = self.size.map(|d| d.div_ceil(key));
-                let created: [(worldrunner_render_gpu::census::Tracked<gpu::Texture>, gpu::TextureView); 2] = std::array::from_fn(|_| {
+                let created: [(
+                    worldrunner_render_gpu::census::Tracked<gpu::Texture>,
+                    gpu::TextureView,
+                ); 2] = std::array::from_fn(|_| {
                     target(
                         &self.device,
                         &self.census,
@@ -139,17 +142,16 @@ impl BackBuffer {
                 });
                 let mut created = created.into_iter();
                 let (first_texture, first_view) = created.next().expect("two reduced textures");
-                let (second_texture, second_view) =
-                    created.next().expect("two reduced textures");
+                let (second_texture, second_view) = created.next().expect("two reduced textures");
                 let views = [first_view, second_view];
-                let _textures = [first_texture, second_texture];
+                let textures = [first_texture, second_texture];
                 let sources = views.each_ref().map(|view| {
                     image_group(&self.device, &self.linear_layout, view, Some(&self.sampler))
                 });
                 Reduced {
                     views,
                     sources,
-                    _textures,
+                    _textures: textures,
                 }
             });
         }
@@ -290,7 +292,10 @@ fn target(
     [width, height]: [u32; 2],
     format: gpu::TextureFormat,
     extra: gpu::TextureUsages,
-) -> (worldrunner_render_gpu::census::Tracked<gpu::Texture>, gpu::TextureView) {
+) -> (
+    worldrunner_render_gpu::census::Tracked<gpu::Texture>,
+    gpu::TextureView,
+) {
     let texture = census
         .create_texture(
             device,

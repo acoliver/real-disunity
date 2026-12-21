@@ -61,6 +61,8 @@ mod prefix_loads;
 mod prefix_state;
 #[path = "game_passes/prepared.rs"]
 mod prepared;
+#[path = "game_passes/prepared_draw.rs"]
+mod prepared_draw;
 #[path = "game_passes/pyramid_model.rs"]
 mod pyramid_model;
 #[path = "game_passes/refusals.rs"]

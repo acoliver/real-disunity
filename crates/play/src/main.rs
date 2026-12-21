@@ -62,6 +62,7 @@ struct Arguments {
     player_fonts: Vec<(String, PathBuf)>,
     seed: Option<i32>,
     player: Option<PathBuf>,
+    session_socket: Option<PathBuf>,
     scene: Option<String>,
     /// The globals `--global` supplies for the run, in the order given.
     globals: Vec<SuppliedGlobal>,
@@ -213,6 +214,7 @@ fn option(arguments: &mut Arguments, name: &str, value: &str) -> Result<(), Stri
         "--plugins" => arguments.plugins.push(value.into()),
         "--seed" => arguments.seed = Some(number(value, "--seed")?),
         "--player" => arguments.player = Some(value.into()),
+        "--session" => arguments.session_socket = Some(value.into()),
         "--scene" => arguments.scene = Some(value.to_owned()),
         "--stand-ins" => {
             arguments.stand_ins = StandInLook::from_name(value)
@@ -368,6 +370,20 @@ fn player(
         keys: arguments.keys.clone(),
         pointer_events: arguments.pointer_events.clone(),
     };
+    if let Some(path) = &arguments.session_socket {
+        if !arguments.screens.is_empty() || !arguments.reads.is_empty() {
+            return Err("--session cannot be combined with --screen or --read-target".into());
+        }
+        let session_window = window(None, &arguments.captures, arguments.fixed_dt);
+        return worldrunner_play::play_player_windowless_session(
+            &prepared,
+            &session_window,
+            path,
+            dt,
+        )
+        .map(drop)
+        .map_err(|error| error.to_string());
+    }
     if screens {
         let window = window(
             Some(arguments.frames.unwrap_or(1)),

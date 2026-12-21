@@ -101,3 +101,6 @@ mod terrain_lender;
 mod transfer_readback;
 #[path = "game_passes/window_readback.rs"]
 mod window_readback;
+
+#[path = "game_passes/box_copy_depth.rs"]
+mod box_copy_depth;

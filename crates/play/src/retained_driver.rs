@@ -366,20 +366,7 @@ fn play_player_windowless_inner(
             "terminal frame {frame} is not among the window's captured frames"
         )));
     }
-    let mut shared = headless_shared_gpu();
-    let options = ViewerOptions {
-        render_clock: RenderClock::Fixed(Duration::ZERO),
-        ..viewer_options(window)
-    };
-    let gpu = window_gpu(
-        &prepared.data,
-        &prepared.gpu,
-        &mut SharedDevice {
-            gpu: &mut shared,
-            options: &options,
-        },
-    )?;
-    let (viewer, mut driver) = start_window(prepared, window, options, gpu)?;
+    let (viewer, mut driver, shared) = start_windowless(prepared, window)?;
     driver.terminal_frame = terminal_frame;
     #[cfg(feature = "test-support")]
     match diagnostic {
@@ -472,8 +459,6 @@ fn finish(
     driver.script.finish()
 }
 
-/// Boots the host, loads the scene and makes the viewer and the driver that plays it. `gpu`
-/// answers the scene's GPU flushes from the first one, so it is installed before the scene loads.
 /// Starts a session run's viewer, driver and shared GPU, windowless. The caller
 /// drives the windowless host until the session script quits.
 pub(crate) fn start_driver_for_session(
@@ -481,6 +466,15 @@ pub(crate) fn start_driver_for_session(
     window: &PlayerWindow,
 ) -> Result<(RetainedHost, PlayerRetainedDriver, SharedGpu), PlayError> {
     window.validate()?;
+    let (viewer, mut driver, shared) = start_windowless(prepared, window)?;
+    driver.write_frames();
+    Ok((viewer, driver, shared))
+}
+
+fn start_windowless(
+    prepared: &PreparedPlayer,
+    window: &PlayerWindow,
+) -> Result<(RetainedHost, PlayerRetainedDriver, SharedGpu), PlayError> {
     let mut shared = headless_shared_gpu();
     let options = ViewerOptions {
         render_clock: RenderClock::Fixed(Duration::ZERO),
@@ -494,11 +488,12 @@ pub(crate) fn start_driver_for_session(
             options: &options,
         },
     )?;
-    let (viewer, mut driver) = start_window(prepared, window, options, gpu)?;
-    driver.write_frames();
+    let (viewer, driver) = start_window(prepared, window, options, gpu)?;
     Ok((viewer, driver, shared))
 }
 
+/// Boots the host, loads the scene and makes the viewer and the driver that plays it. `gpu`
+/// answers the scene's GPU flushes from the first one, so it is installed before the scene loads.
 fn start_window(
     prepared: &PreparedPlayer,
     window: &PlayerWindow,

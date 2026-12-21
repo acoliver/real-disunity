@@ -134,6 +134,7 @@ pub use game::MAX_WINDOW_SLOTS;
 pub use game::OcclusionDepth;
 pub use game::PassTarget;
 pub use game::PostWaterDepth;
+pub(crate) use game::RouteHandle;
 pub use game::SampledMatch;
 pub use game::SceneMeshSlot;
 pub use game::ShadowCascade;
@@ -224,7 +225,7 @@ pub struct FrameRenderer {
     /// The stock plans of this renderer and the ones it replaces on reconfiguration.
     plan_cache: parking_lot::RwLock<stock_plan::PlanCache>,
     /// What the game inventory installed on this generation.
-    game: game::Installed,
+    pub(crate) game: game::Installed,
     /// The camera of the frame being encoded, which the game's features read.
     game_camera: FrameCameraHandle,
     /// The streamed terrain of the frame being encoded, which the game's features read.

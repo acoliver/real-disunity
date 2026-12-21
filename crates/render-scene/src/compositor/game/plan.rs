@@ -348,7 +348,10 @@ impl GameTargets {
                     format: view.format(),
                     size: view.size(),
                     samples: 1,
-                    load: if view.retained() {
+                    // A route target is cleared once, by the route's G-buffer pass, before
+                    // any game writer: a game pass writing it loads. The route pass is the
+                    // first writer of the frame, so clearing here would erase it.
+                    load: if view.retained() || self.is_route_target(resource.name) {
                         AttachmentLoad::Load
                     } else {
                         AttachmentLoad::ClearColor(wgpu::Color::TRANSPARENT)

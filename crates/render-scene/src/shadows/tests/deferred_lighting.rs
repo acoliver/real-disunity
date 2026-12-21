@@ -141,9 +141,9 @@ fn deferred_lighting_inputs_refuse_when_the_census_has_no_room() {
     let viewport = view().viewport();
     let target_bytes = u64::from(viewport.width) * u64::from(viewport.height) * 4 * 2;
     let mut fresh = lit_renderer(&context);
+    let target = OffscreenTarget::new(context.device(), viewport).unwrap();
     let held = u64::try_from(census.snapshot().total()).unwrap();
     census.set_capacity(held + target_bytes + 1);
-    let target = OffscreenTarget::new(context.device(), viewport).unwrap();
     let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
     let error = render_target(&mut fresh, &mut scheduler, &context, &view(), &target)
         .expect_err("the lighting inputs exceed the remaining census capacity");

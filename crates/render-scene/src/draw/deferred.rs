@@ -97,21 +97,36 @@ impl DeferredRoute {
     pub(crate) fn formats(&self) -> Vec<wgpu::TextureFormat> {
         self.targets.iter().map(|(_, format)| *format).collect()
     }
+
+    /// The declared G-buffer targets, in location order, for a game inventory that borrows
+    /// them: the names and formats only, without the textures a frame plans.
+    pub(crate) fn declarations(&self) -> Vec<(&'static str, wgpu::TextureFormat)> {
+        self.targets.clone()
+    }
 }
 
 /// The route and the targets made for the frame size last planned.
 #[derive(Debug)]
-pub(super) struct Deferred {
+pub(crate) struct Deferred {
     route: DeferredRoute,
-    targets: parking_lot::RwLock<Option<Targets>>,
+    /// The targets made for the frame size last planned, shared with any handle a game
+    /// inventory borrows from, so a resize replaces what every borrow sees.
+    targets: std::sync::Arc<parking_lot::RwLock<Option<Targets>>>,
     lighting: parking_lot::RwLock<Option<Lighting>>,
 }
 
 #[derive(Debug)]
-struct Targets {
+pub(crate) struct Targets {
     size: [u32; 2],
     colors: Vec<(AttachmentView, Tracked<wgpu::Texture>)>,
     depth: (AttachmentView, Tracked<wgpu::Texture>),
+}
+
+impl Targets {
+    /// The attachment views of the route's colour targets, in location order.
+    pub(crate) fn colors(&self) -> Vec<AttachmentView> {
+        self.colors.iter().map(|(view, _)| view.clone()).collect()
+    }
 }
 
 impl Targets {
@@ -196,7 +211,7 @@ impl Deferred {
     pub(super) fn new(route: DeferredRoute) -> Self {
         Self {
             route,
-            targets: parking_lot::RwLock::default(),
+            targets: std::sync::Arc::default(),
             lighting: parking_lot::RwLock::default(),
         }
     }
@@ -300,6 +315,31 @@ impl Deferred {
                     .collect()
             })
     }
+
+    /// The attachment view of the route target `name`, made for the frame size last planned.
+    /// The view is generation-bound: a resize replaces the targets, and this returns the new
+    /// one. `None` when the route does not declare `name` or no frame planned it yet.
+    pub(crate) fn route_view(&self, name: &str) -> Option<AttachmentView> {
+        self.targets.read().as_ref().and_then(|targets| {
+            targets
+                .colors
+                .iter()
+                .find(|(view, _)| view.resource().name == name)
+                .map(|(view, _)| view.clone())
+        })
+    }
+
+    /// The texture of the route target `name`, made for the frame size last planned.
+    /// `None` when the route does not declare `name` or no frame planned it yet.
+    pub(crate) fn route_texture(&self, name: &str) -> Option<wgpu::Texture> {
+        self.targets.read().as_ref().and_then(|targets| {
+            targets
+                .colors
+                .iter()
+                .find(|(view, _)| view.resource().name == name)
+                .map(|(_, texture)| (**texture).clone())
+        })
+    }
 }
 
 impl super::SceneGpu {
@@ -383,5 +423,44 @@ impl super::SceneGpu {
         self.deferred
             .as_ref()
             .map_or_else(Vec::new, Deferred::gbuffer_textures)
+    }
+
+    /// Registers the route on a renderer generation, so a game inventory installed on it
+    /// borrows the route's targets instead of allocating its own. Call this before the
+    /// inventory installs; the borrows read the route's current views through the handle,
+    /// so a resize that replaces the route's targets is seen by the next lookup.
+    pub fn register_deferred_route(&self, renderer: &mut crate::compositor::FrameRenderer) {
+        if let Some(deferred) = &self.deferred {
+            renderer.game.route = Some(crate::compositor::RouteHandle::from_route(
+                deferred.route.declarations(),
+                deferred.targets.clone(),
+            ));
+        }
+    }
+
+    /// The current attachment view of the route target `name`, for a game inventory that
+    /// borrows it. `None` when no frame planned the route yet or the route does not
+    /// declare `name`.
+    pub fn route_view(&self, name: &str) -> Option<AttachmentView> {
+        self.deferred
+            .as_ref()
+            .and_then(|deferred| deferred.route_view(name))
+    }
+
+    /// The route target names the scene's deferred route declares, in location order, for a
+    /// game inventory that borrows them. Empty without a route.
+    pub fn deferred_route_targets(&self) -> Vec<(&'static str, wgpu::TextureFormat)> {
+        self.deferred
+            .as_ref()
+            .map_or_else(Vec::new, |deferred| deferred.route.declarations())
+    }
+
+    /// The texture of the route target `name`, made for the frame size last planned.
+    /// `None` when the scene has no route, the route does not declare `name`, or no frame
+    /// planned it yet.
+    pub fn route_texture(&self, name: &str) -> Option<wgpu::Texture> {
+        self.deferred
+            .as_ref()
+            .and_then(|deferred| deferred.route_texture(name))
     }
 }

@@ -108,6 +108,7 @@ pub use registry::GameBuild;
 pub use registry::GameFeatureFactory;
 pub use registry::GamePasses;
 pub(crate) use registry::Installed;
+pub(crate) use registry::RouteHandle;
 pub use replacement::StockReplacement;
 pub use resources::GameBlockDestination;
 pub use resources::GameBuffer;
@@ -211,5 +212,7 @@ mod inputs_tests;
 mod plan_memo_frame_tests;
 #[cfg(test)]
 mod plan_memo_tests;
+#[cfg(test)]
+mod route_targets_tests;
 #[cfg(test)]
 mod tests;

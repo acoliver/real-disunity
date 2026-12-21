@@ -3,6 +3,8 @@
 use super::frame_start;
 use super::plan_memo::PlanMemo;
 use super::snapshots::SnapshotReads;
+mod route_target;
+pub(crate) use route_target::{RouteTarget, RouteViewFn};
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
@@ -432,9 +434,13 @@ enum Source {
 /// only once the whole generation is built, so a replacement that fails leaves the live
 /// renderer's store untouched. A backing whose declaration is unchanged is shared with the
 /// previous generation, together with what a submitted frame wrote to it.
+
 #[derive(Default)]
 pub(crate) struct TargetStore {
     backings: Vec<Arc<Backing>>,
+    /// Route targets this store borrows instead of allocating: one entry per declaration
+    /// naming a route target, in declaration order.
+    route_targets: Vec<RouteTarget>,
     /// Textures created so far in the lineage this store continues.
     created: u64,
     /// Native views made so far for the textures of the lineage this store continues.
@@ -477,15 +483,20 @@ impl TargetStore {
 
     /// Adds the storage the declarations need to `set`: each kept backing as the one it
     /// already is, so it counts once across generations, and each new texture as storage of its
-    /// own, which counts beside the old one until that retires.
+    /// own, which counts beside the old one until that retires. A declaration naming a route
+    /// target adds nothing: the route allocates that texture, counted under the route's owner.
     pub(crate) fn allocate(
         set: &mut AllocationSet,
         previous: Option<&Self>,
         declarations: &[TargetDeclaration],
         frame: [u32; 2],
+        borrowed: &[&'static str],
     ) {
         let placed = Self::place(previous, declarations, frame);
         for (declaration, (source, extent)) in declarations.iter().zip(placed) {
+            if borrowed.contains(&declaration.name) {
+                continue;
+            }
             let serial = match source {
                 Source::Kept(backing) => backing.serial,
                 Source::Fresh(serial) => serial,
@@ -500,36 +511,64 @@ impl TargetStore {
         }
     }
 
+    /// Whether `declaration` names a route target, so the store borrows it instead of
+    /// allocating a backing.
+    fn borrows(declaration: &TargetDeclaration, borrowed: &[&'static str]) -> bool {
+        borrowed.contains(&declaration.name)
+    }
+
     /// Makes the store of a generation of `frame` texels from `previous`, creating the textures
-    /// no previous backing serves. Nothing about `previous` changes.
+    /// no previous backing serves. Nothing about `previous` changes. A declaration naming a
+    /// route target gets a [`RouteTarget`] borrow, not a backing, so the game store never
+    /// allocates a second texture under the route's name.
+    #[cfg(test)]
     pub(crate) fn build(
         device: &wgpu::Device,
         previous: Option<&Self>,
         declarations: &[TargetDeclaration],
         frame: [u32; 2],
     ) -> Self {
+        Self::build_with_route(device, previous, declarations, frame, &[], None)
+    }
+
+    /// Makes a store that borrows the route targets named in `borrowed`, resolving each
+    /// borrow through `route`, a generation-bound lookup of the route's current views.
+    pub(crate) fn build_with_route(
+        device: &wgpu::Device,
+        previous: Option<&Self>,
+        declarations: &[TargetDeclaration],
+        frame: [u32; 2],
+        borrowed: &[&'static str],
+        route: Option<&RouteViewFn>,
+    ) -> Self {
         let placed = Self::place(previous, declarations, frame);
         let mut created = previous.map_or(0, |store| store.created);
         let views = previous.map_or_else(Arc::default, |store| store.views.clone());
-        let backings = declarations
-            .iter()
-            .zip(placed)
-            .map(|(declaration, (source, extent))| match source {
-                Source::Kept(backing) => backing,
+        let mut backings = Vec::new();
+        let mut route_targets = Vec::new();
+        for (declaration, (source, extent)) in declarations.iter().zip(placed) {
+            if Self::borrows(declaration, borrowed) {
+                let source = route.cloned().unwrap_or_else(|| Arc::new(|_| None));
+                route_targets.push(RouteTarget::new(declaration.clone(), source));
+                continue;
+            }
+            match source {
+                Source::Kept(backing) => backings.push(backing),
                 Source::Fresh(serial) => {
                     created += 1;
-                    Arc::new(Backing::create(
+                    backings.push(Arc::new(Backing::create(
                         device,
                         declaration,
                         extent,
                         serial,
                         views.clone(),
-                    ))
+                    )));
                 }
-            })
-            .collect();
+            }
+        }
         Self {
             backings,
+            route_targets,
             created,
             views,
             plan_memo: Arc::default(),
@@ -567,10 +606,27 @@ impl TargetStore {
     }
 
     fn texture(&self, name: &str) -> Option<wgpu::Texture> {
-        self.backing(name).map(|backing| backing.texture.clone())
+        self.backing(name)
+            .map(|backing| backing.texture.clone())
+            .or_else(|| self.route_target(name).and_then(RouteTarget::texture))
+    }
+
+    /// The route target this store borrows under `name`, when the declaration named one.
+    fn route_target(&self, name: &str) -> Option<&RouteTarget> {
+        self.route_targets
+            .iter()
+            .find(|target| target.name() == name)
+    }
+
+    /// Whether `name` is a route target this store borrows.
+    pub(crate) fn is_route_target(&self, name: &str) -> bool {
+        self.route_target(name).is_some()
     }
 
     fn view(&self, resource: ResourceRef) -> Result<AttachmentView, FrameError> {
+        if let Some(target) = self.route_target(resource.name) {
+            return target.current().ok_or(FrameError::AttachmentView(resource));
+        }
         let backing = self
             .backing(resource.name)
             .ok_or(FrameError::AttachmentView(resource))?;
@@ -596,14 +652,25 @@ impl TargetStore {
 
     /// The number of mips of the target `name`, or `None` for a name no declaration made.
     fn mips(&self, name: &str) -> Option<u32> {
-        self.backing(name).map(|backing| backing.declaration.mips)
+        self.backing(name)
+            .map(|backing| backing.declaration.mips)
+            .or_else(|| self.route_target(name).map(RouteTarget::mips))
     }
 
-    /// The declared targets of the store, in order, as the plan memo keys on them.
+    /// The declared targets of the store, in order, as the plan memo keys on them. A route
+    /// target contributes its name, format and current extent, so a resize that replaces the
+    /// route's textures changes the key and replans the passes that borrow them.
     pub(super) fn backing_shapes(&self) -> Vec<super::plan_memo::TargetShape> {
         self.backings
             .iter()
             .map(|backing| super::plan_memo::TargetShape::of(backing))
+            .chain(self.route_targets.iter().map(|target| {
+                super::plan_memo::TargetShape::route(
+                    target.name(),
+                    target.format(),
+                    target.extent(),
+                )
+            }))
             .collect()
     }
 
@@ -762,13 +829,48 @@ impl GameTargets {
     /// The texture of a declared target, for a sampled view or a copy. The texture is the same
     /// object in every frame of a generation, and in later generations of the same renderer
     /// while the declaration is unchanged. Its default view covers every layer and every mip.
+    /// A target naming a route attachment resolves to the route's texture, which changes with
+    /// the frame size the route last planned.
     ///
     /// # Errors
-    /// [`FrameError::AttachmentView`] for a name no declaration made.
+    /// [`FrameError::AttachmentView`] for a name no declaration made, and for a route target
+    /// no frame has planned yet.
     pub fn texture(&self, name: &'static str) -> Result<wgpu::Texture, FrameError> {
         self.store
             .texture(name)
             .ok_or(FrameError::AttachmentView(ResourceRef::new(name)))
+    }
+
+    /// The attachment view of a route target `name`, borrowed from the deferred route's
+    /// current targets. The view is generation-bound: a resize replaces the route's targets,
+    /// and the next call returns the new one.
+    ///
+    /// # Errors
+    /// [`FrameError::AttachmentView`] when the route does not declare `name`, or no frame has
+    /// planned the route yet.
+    pub fn route_view(&self, name: &'static str) -> Result<AttachmentView, FrameError> {
+        self.store
+            .route_target(name)
+            .and_then(RouteTarget::current)
+            .ok_or(FrameError::AttachmentView(ResourceRef::new(name)))
+    }
+
+    /// The texture of a route target `name`, borrowed from the deferred route's current
+    /// targets.
+    ///
+    /// # Errors
+    /// [`FrameError::AttachmentView`] when the route does not declare `name`, or no frame has
+    /// planned the route yet.
+    pub fn route_texture(&self, name: &'static str) -> Result<wgpu::Texture, FrameError> {
+        self.store
+            .route_target(name)
+            .and_then(RouteTarget::texture)
+            .ok_or(FrameError::AttachmentView(ResourceRef::new(name)))
+    }
+
+    /// Whether `name` is a route target this store borrows.
+    pub fn is_route_target(&self, name: &str) -> bool {
+        self.store.is_route_target(name)
     }
 
     /// The texture of a declared target through [`Self::sampled_view`], for the binding sourced
@@ -791,11 +893,19 @@ impl GameTargets {
     /// The view a pass that reads the target binds: every layer and every mip, which is what a
     /// pass's read of a layer declares it samples. It is a 2D view of a one-layer target and a
     /// 2D array of several, as wgpu's default view is and as a program binding of the texture
-    /// is checked.
+    /// is checked. A route target binds the route's current view, which is a single mip and
+    /// layer of a one-layer, one-mip target.
     ///
     /// # Errors
-    /// [`FrameError::AttachmentView`] for a name no declaration made.
+    /// [`FrameError::AttachmentView`] for a name no declaration made, and for a route target
+    /// no frame has planned yet.
     pub fn sampled_view(&self, name: &'static str) -> Result<wgpu::TextureView, FrameError> {
+        if let Some(target) = self.store.route_target(name) {
+            return Ok(target
+                .current()
+                .ok_or(FrameError::AttachmentView(ResourceRef::new(name)))?
+                .sampled_view());
+        }
         let backing = self.backing(name)?;
         Ok(backing.sampled(0..backing.declaration.mips))
     }

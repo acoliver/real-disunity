@@ -261,6 +261,20 @@ impl TargetShape {
             usage: declaration.usage.bits(),
         }
     }
+
+    /// A route target the store borrows: one layer and one mip, no lifetime or usage of its
+    /// own, at the extent the route last planned. A resize changes the extent and replans.
+    pub(super) fn route(name: &'static str, format: wgpu::TextureFormat, extent: [u32; 2]) -> Self {
+        Self {
+            name,
+            format,
+            extent,
+            layers: 1,
+            mips: 1,
+            lifetime: TargetLifetime::PerFrame,
+            usage: 0,
+        }
+    }
 }
 
 /// Plans one pass through the memo: the memoized plan when the key matches, and the planning

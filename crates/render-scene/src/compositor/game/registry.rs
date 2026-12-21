@@ -15,7 +15,7 @@ use super::snapshots::FrameSnapshotHandle;
 use super::snapshots::SnapshotReads;
 use super::targets::GameTargets;
 use super::targets::TargetDeclaration;
-use super::targets::TargetStore;
+use super::targets::{RouteViewFn, TargetStore};
 use super::terrain::FrameTerrainHandle;
 use crate::compositor::FrameRenderer;
 use crate::device::GpuContext;
@@ -223,15 +223,34 @@ impl GamePasses {
 
     /// The storage the declared targets add to a renderer's allocation inventory, given the
     /// store of the generation the renderer replaces, if any: a backing that generation keeps is
-    /// not new storage.
+    /// not new storage. A declaration naming a route target adds nothing: the route allocates
+    /// that texture under its own owner, and the game store borrows it.
     pub(crate) fn allocations(
         &self,
         frame: [u32; 2],
         previous: Option<&TargetStore>,
     ) -> AllocationSet {
         let mut set = AllocationSet::default();
-        TargetStore::allocate(&mut set, previous, &self.declarations(), frame);
+        TargetStore::allocate(&mut set, previous, &self.declarations(), frame, &[]);
         set
+    }
+
+    /// The route targets the inventory borrows: a declaration whose name and format match a
+    /// route target of `route`, in declaration order. Declarations with no matching route
+    /// target allocate as usual.
+    pub(crate) fn route_targets(
+        &self,
+        route: &[(&'static str, wgpu::TextureFormat)],
+    ) -> Vec<&'static str> {
+        self.declarations()
+            .into_iter()
+            .filter(|declaration| {
+                route.iter().any(|(name, format)| {
+                    *name == declaration.name && *format == declaration.format
+                })
+            })
+            .map(|declaration| declaration.name)
+            .collect()
     }
 
     /// Refuses a declaration the device cannot allocate and a name declared twice.
@@ -273,11 +292,26 @@ impl GamePasses {
         }
         renderer.game.replaces = self.stock_replacement();
         let frame = renderer.targets().config();
-        let store = Arc::new(TargetStore::build(
+        let declarations = self.declarations();
+        // A declaration naming a route target borrows the route's texture instead of
+        // allocating a second one. The route lives on the scene, which the renderer does
+        // not own, so the inventory borrows from the route the caller registered on the
+        // scene before installing; without one, every declaration allocates as before.
+        let route = renderer.game.route.clone();
+        let borrowed: Vec<&'static str> = if let Some(route) = &route {
+            self.route_targets(route.targets())
+        } else {
+            Vec::new()
+        };
+        let source: Option<RouteViewFn> =
+            route.map(|route| Arc::new(move |name: &str| route.view(name)) as RouteViewFn);
+        let store = Arc::new(TargetStore::build_with_route(
             context.device(),
             previous,
-            &self.declarations(),
+            &declarations,
             frame.size,
+            &borrowed,
+            source.as_ref(),
         ));
         let engine = EngineConstants::new(context.device(), context.submission());
         renderer.game.engine = Some(engine.clone());
@@ -323,6 +357,45 @@ impl GamePasses {
     }
 }
 
+/// The deferred route a game inventory borrows its G-buffer targets from. The route is
+/// registered on the renderer before the inventory installs, and the store's borrows read
+/// the route's current views through it, so a resize that replaces the route's targets is
+/// seen by the next lookup.
+#[derive(Clone)]
+pub(crate) struct RouteHandle {
+    targets: Vec<(&'static str, wgpu::TextureFormat)>,
+    view: RouteViewFn,
+}
+
+impl RouteHandle {
+    /// A handle over the route's shared targets, whose current views it reads through.
+    /// The targets are the same `Arc` the route plans into, so a resize replaces what
+    /// every borrow of this handle sees.
+    pub(crate) fn from_route(
+        targets: Vec<(&'static str, wgpu::TextureFormat)>,
+        shared: Arc<parking_lot::RwLock<Option<crate::draw::deferred::Targets>>>,
+    ) -> Self {
+        let view: RouteViewFn = Arc::new(move |name: &str| {
+            shared.read().as_ref().and_then(|targets| {
+                targets
+                    .colors()
+                    .iter()
+                    .find(|view| view.resource().name == name)
+                    .cloned()
+            })
+        });
+        Self { targets, view }
+    }
+
+    pub(crate) fn targets(&self) -> &[(&'static str, wgpu::TextureFormat)] {
+        &self.targets
+    }
+
+    pub(crate) fn view(&self, name: &str) -> Option<worldrunner_render_post::AttachmentView> {
+        (self.view)(name)
+    }
+}
+
 /// What the game inventory installed on one renderer generation.
 #[derive(Default)]
 pub(crate) struct Installed {
@@ -353,6 +426,9 @@ pub(crate) struct Installed {
     /// The snapshots the inventory's factories declared they read, which this generation
     /// allocates and a capture admits whether or not a frame reads them.
     pub(crate) snapshot_reads: SnapshotReads,
+    /// The deferred route the inventory borrows G-buffer targets from, when one is
+    /// registered on the renderer before the inventory installs.
+    pub(crate) route: Option<RouteHandle>,
 }
 
 /// A factory's feature as the chain holds it: the feature itself, plus the one thing the

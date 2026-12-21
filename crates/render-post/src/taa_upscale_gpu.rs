@@ -11,9 +11,10 @@
 //! [`crate::TemporalBlock`], the camera block, read by the reconstruction, a
 //! [`crate::TemporalCamera`].
 use crate::{
-    Stage, StageId, StageSet, StageTarget, chain::Variant, history_parity::HistoryParity,
-    taa_mask_gpu, taa_reconstruct_gpu, taa_thin_gpu,
+    PostError, Stage, StageId, StageSet, StageTarget, chain::Variant,
+    history_parity::HistoryParity, taa_mask_gpu, taa_reconstruct_gpu, taa_thin_gpu,
 };
+use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass, Tracked};
 
 /// Stage names, in execution order. Identities are stable for timing. With locks on, the candidate
 /// pass, [`crate::taa_thin_gpu::STAGE`], runs before the first of them and "temporal lock history"
@@ -26,9 +27,14 @@ pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 /// A colour history texture "temporal upscale history" at the output extent. A bank holds two,
 /// shared by every frame slot like the native history.
-pub fn history(device: &wgpu::Device, size: [u32; 2]) -> wgpu::Texture {
+pub fn history(
+    device: &wgpu::Device,
+    census: &MemoryCensus,
+    size: [u32; 2],
+) -> Result<Tracked<wgpu::Texture>, PostError> {
     texture(
         device,
+        census,
         "temporal upscale history",
         size,
         wgpu::TextureUsages::COPY_DST,
@@ -38,9 +44,14 @@ pub fn history(device: &wgpu::Device, size: [u32; 2]) -> wgpu::Texture {
 /// The lock bank "temporal lock bank" at `O`, written next to the history. Frame slots each own one.
 /// Per texel: frames left, reference luminance, contrast, unused. Four 16 bit lanes, 8 bytes per
 /// texel, because two 16 bit float channels are not a core storage format.
-pub fn lock_bank(device: &wgpu::Device, size: [u32; 2]) -> wgpu::Texture {
+pub fn lock_bank(
+    device: &wgpu::Device,
+    census: &MemoryCensus,
+    size: [u32; 2],
+) -> Result<Tracked<wgpu::Texture>, PostError> {
     texture(
         device,
+        census,
         "temporal lock bank",
         size,
         wgpu::TextureUsages::empty(),
@@ -49,9 +60,14 @@ pub fn lock_bank(device: &wgpu::Device, size: [u32; 2]) -> wgpu::Texture {
 
 /// The lock history "temporal lock history" at `O`, shared by every frame slot like the colour
 /// history.
-pub fn lock_history(device: &wgpu::Device, size: [u32; 2]) -> wgpu::Texture {
+pub fn lock_history(
+    device: &wgpu::Device,
+    census: &MemoryCensus,
+    size: [u32; 2],
+) -> Result<Tracked<wgpu::Texture>, PostError> {
     texture(
         device,
+        census,
         "temporal lock history",
         size,
         wgpu::TextureUsages::COPY_DST,
@@ -60,23 +76,31 @@ pub fn lock_history(device: &wgpu::Device, size: [u32; 2]) -> wgpu::Texture {
 
 fn texture(
     device: &wgpu::Device,
+    census: &MemoryCensus,
     label: &str,
     size: [u32; 2],
     extra: wgpu::TextureUsages,
-) -> wgpu::Texture {
-    device.create_texture(&wgpu::TextureDescriptor {
-        label: Some(label),
-        size: crate::targets::extent(size),
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-            | wgpu::TextureUsages::TEXTURE_BINDING
-            | wgpu::TextureUsages::COPY_SRC
-            | extra,
-        view_formats: &[],
-    })
+) -> Result<Tracked<wgpu::Texture>, PostError> {
+    census
+        .create_texture(
+            device,
+            label,
+            ResourceClass::RenderTarget,
+            &wgpu::TextureDescriptor {
+                label: Some(label),
+                size: crate::targets::extent(size),
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::COPY_SRC
+                    | extra,
+                view_formats: &[],
+            },
+        )
+        .map_err(PostError::from)
 }
 
 /// Views and buffers one reconstruction reads and writes.
@@ -115,9 +139,9 @@ pub struct LockInputs<'a> {
 pub struct Outputs {
     pub reconstructed: taa_reconstruct_gpu::Outputs,
     /// The thin-feature candidate field at `R`, present with locks.
-    pub candidates: Option<wgpu::Texture>,
+    pub candidates: Option<Tracked<wgpu::Texture>>,
     /// The prepared (dilated) mask at `R`, present with a producer mask.
-    pub prepared_mask: Option<wgpu::Texture>,
+    pub prepared_mask: Option<Tracked<wgpu::Texture>>,
 }
 
 /// Appends the stages of [`taa_reconstruct_gpu`], "temporal upscale", which writes the history of
@@ -126,9 +150,15 @@ pub struct Outputs {
 /// the lock history. With `inputs.mask`, "temporal mask dilate" prepares the mask after the
 /// reconstruction. Returns the resources of the stages before the reconstruction, which the
 /// caller keeps alive with the set.
-pub fn append(device: &wgpu::Device, set: &mut StageSet, inputs: &Inputs<'_>) -> Outputs {
+pub fn append(
+    device: &wgpu::Device,
+    census: &MemoryCensus,
+    set: &mut StageSet,
+    inputs: &Inputs<'_>,
+) -> Result<Outputs, PostError> {
     let reconstructed = taa_reconstruct_gpu::append(
         device,
+        census,
         set,
         &taa_reconstruct_gpu::Inputs {
             depth: inputs.depth,
@@ -136,26 +166,34 @@ pub fn append(device: &wgpu::Device, set: &mut StageSet, inputs: &Inputs<'_>) ->
             camera: inputs.camera,
             size: inputs.render,
         },
-    );
-    let prepared_mask = inputs.mask.map(|mask| {
-        let (dilate, prepared) = taa_mask_gpu::stage(device, mask, inputs.render);
-        set.stages.push(dilate);
-        prepared
-    });
-    let candidates = inputs.locks.as_ref().map(|_| {
-        let (create_locks, candidates) = taa_thin_gpu::stage(device, inputs.color, inputs.render);
-        set.stages.push(create_locks);
-        candidates
-    });
-    let candidate_view = candidates.as_ref().map(view);
-    let prepared_view = prepared_mask.as_ref().map(view);
+    )?;
+    let prepared_mask = match inputs.mask {
+        Some(mask) => {
+            let (dilate, prepared) = taa_mask_gpu::stage(device, census, mask, inputs.render)?;
+            set.stages.push(dilate);
+            Some(prepared)
+        }
+        None => None,
+    };
+    let candidates = match &inputs.locks {
+        Some(_) => {
+            let (create_locks, candidates) =
+                taa_thin_gpu::stage(device, census, inputs.color, inputs.render)?;
+            set.stages.push(create_locks);
+            Some(candidates)
+        }
+        None => None,
+    };
+    let candidate_view = candidates.as_ref().map(|c| view(c));
+    let prepared_view = prepared_mask.as_ref().map(|m| view(m));
     set.stages.push(resolve_stage(
         device,
+        census,
         inputs,
         &reconstructed,
         candidate_view.as_ref(),
         prepared_view.as_ref(),
-    ));
+    )?);
     if let Some(locks) = &inputs.locks {
         set.stages.push(Stage::copy_texture(
             StageId::new(STAGES[1], 0),
@@ -163,11 +201,11 @@ pub fn append(device: &wgpu::Device, set: &mut StageSet, inputs: &Inputs<'_>) ->
             locks.history,
         ));
     }
-    Outputs {
+    Ok(Outputs {
         reconstructed,
         candidates,
         prepared_mask,
-    }
+    })
 }
 
 fn view(texture: &wgpu::Texture) -> wgpu::TextureView {
@@ -180,11 +218,12 @@ fn view(texture: &wgpu::Texture) -> wgpu::TextureView {
 /// groups and targets, one pipeline: the history read and the history written swap with the parity.
 fn resolve_stage(
     device: &wgpu::Device,
+    census: &MemoryCensus,
     inputs: &Inputs<'_>,
     reconstructed: &taa_reconstruct_gpu::Outputs,
     candidates: Option<&wgpu::TextureView>,
     prepared: Option<&wgpu::TextureView>,
-) -> Stage {
+) -> Result<Stage, PostError> {
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("temporal upscale"),
         source: wgpu::ShaderSource::Wgsl(
@@ -204,7 +243,8 @@ fn resolve_stage(
         prepared.is_some(),
     );
     let (motion, confidence) = (view(&reconstructed.motion), view(&reconstructed.confidence));
-    let zero_mask = view(&zero_mask_texture(device));
+    let zero_mask_tracked = zero_mask_texture(device, census)?;
+    let zero_mask = view(&zero_mask_tracked);
     let lock_history = inputs.locks.as_ref().map(|l| view(l.history));
     let mut fixed = vec![
         (0, inputs.color),
@@ -230,7 +270,7 @@ fn resolve_stage(
     };
     let (even_group, even_target) = variant(0);
     let (odd_group, odd_target) = variant(1);
-    Stage::fullscreen_alternating(
+    Ok(Stage::fullscreen_alternating(
         StageId::new(STAGES[0], 0),
         &pipeline,
         inputs.parity,
@@ -244,7 +284,7 @@ fn resolve_stage(
                 target: odd_target,
             },
         ],
-    )
+    ))
 }
 
 /// The bind group of the upscale: the views that do not change with the parity, the history read
@@ -274,17 +314,27 @@ fn bind_group(
 }
 
 /// The 1x1 mask a stage without a producer mask binds: zero everywhere, so no texel is reactive.
-fn zero_mask_texture(device: &wgpu::Device) -> wgpu::Texture {
-    device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("temporal zero mask"),
-        size: crate::targets::extent([1, 1]),
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: crate::TEMPORAL_MASK_FORMAT,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING,
-        view_formats: &[],
-    })
+fn zero_mask_texture(
+    device: &wgpu::Device,
+    census: &MemoryCensus,
+) -> Result<Tracked<wgpu::Texture>, PostError> {
+    census
+        .create_texture(
+            device,
+            "temporal zero mask",
+            ResourceClass::RenderTarget,
+            &wgpu::TextureDescriptor {
+                label: Some("temporal zero mask"),
+                size: crate::targets::extent([1, 1]),
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: crate::TEMPORAL_MASK_FORMAT,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+        )
+        .map_err(PostError::from)
 }
 
 /// Whether the thin-feature locks run by default. They are off: the lock rules of the

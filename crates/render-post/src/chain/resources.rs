@@ -1,8 +1,7 @@
 //! The buffers and textures a post chain owns for its stages: fixed history and configuration
 //! buffers made once, and the sized allocations of each build.
-use wgpu::util::DeviceExt;
-
 use crate::PostError;
+use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass, Tracked};
 
 /// Opaque caller-authored ABI. The chain allocates these once; resize never resets history.
 #[derive(Clone, Debug)]
@@ -16,25 +15,32 @@ pub struct BufferSpec<'a> {
 /// Explicit owner for fixed history/config buffers and stage-local sized allocations.
 #[derive(Default, Debug)]
 pub struct Resources {
-    pub buffers: Vec<wgpu::Buffer>,
-    pub textures: Vec<wgpu::Texture>,
+    pub buffers: Vec<Tracked<wgpu::Buffer>>,
+    pub textures: Vec<Tracked<wgpu::Texture>>,
 }
 
 impl Resources {
     pub(crate) fn texture_view(
         &mut self,
         device: &wgpu::Device,
+        census: &MemoryCensus,
         label: &str,
         size: [u32; 2],
         format: wgpu::TextureFormat,
     ) -> wgpu::TextureView {
-        let texture = crate::color_texture(device, label, size, format);
+        let texture =
+            crate::targets::color_texture_with_census(device, census, label, size, format)
+                .expect("texture_view allocation");
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         self.textures.push(texture);
         view
     }
 
-    pub fn new(device: &wgpu::Device, specs: &[BufferSpec<'_>]) -> Result<Self, PostError> {
+    pub fn new(
+        device: &wgpu::Device,
+        census: &MemoryCensus,
+        specs: &[BufferSpec<'_>],
+    ) -> Result<Self, PostError> {
         let mut resources = Self::default();
         for spec in specs {
             if spec.size == 0
@@ -45,12 +51,19 @@ impl Resources {
                 return Err(PostError::BufferSize(spec.size));
             }
             let buffer = if spec.initial.is_empty() {
-                device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some(spec.label),
-                    size: spec.size,
-                    usage: spec.usage,
-                    mapped_at_creation: false,
-                })
+                census
+                    .create_buffer(
+                        device,
+                        spec.label,
+                        ResourceClass::Uniform,
+                        &wgpu::BufferDescriptor {
+                            label: Some(spec.label),
+                            size: spec.size,
+                            usage: spec.usage,
+                            mapped_at_creation: false,
+                        },
+                    )
+                    .map_err(PostError::from)?
             } else {
                 let mut bytes = vec![
                     0;
@@ -58,11 +71,18 @@ impl Resources {
                         .map_err(|_| PostError::BufferSize(spec.size))?
                 ];
                 bytes[..spec.initial.len()].copy_from_slice(spec.initial);
-                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some(spec.label),
-                    contents: &bytes,
-                    usage: spec.usage,
-                })
+                census
+                    .create_buffer_init(
+                        device,
+                        spec.label,
+                        ResourceClass::Uniform,
+                        &wgpu::util::BufferInitDescriptor {
+                            label: Some(spec.label),
+                            contents: &bytes,
+                            usage: spec.usage,
+                        },
+                    )
+                    .map_err(PostError::from)?
             };
             resources.buffers.push(buffer);
         }

@@ -48,6 +48,7 @@ fn gpu_graded_aces_preserves_previous_positive_input() {
     .unwrap()
     .with_effects(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         HdrPostSettings {
             grading,
             ..HdrPostSettings::default()

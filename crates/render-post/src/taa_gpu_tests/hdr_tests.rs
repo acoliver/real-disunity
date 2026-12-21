@@ -99,8 +99,35 @@ fn probe_red(case: &Case, pixel: usize) -> f32 {
     let size = case.size();
     let format = wgpu::TextureFormat::Rgba32Float;
     let targets = taa_gpu::Targets {
-        output: color_texture(&device, "native TAA store probe", size, format),
-        ..taa_gpu::allocate(&device, size)
+        output: worldrunner_render_gpu::census::MemoryCensus::new()
+            .create_texture(
+                &device,
+                "native TAA store probe",
+                worldrunner_render_gpu::census::ResourceClass::RenderTarget,
+                &wgpu::TextureDescriptor {
+                    label: Some("native TAA store probe"),
+                    size: wgpu::Extent3d {
+                        width: size[0],
+                        height: size[1],
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING
+                        | wgpu::TextureUsages::COPY_SRC
+                        | wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    view_formats: &[],
+                },
+            )
+            .unwrap(),
+        ..taa_gpu::allocate(
+            &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+            size,
+        )
+        .unwrap()
     };
     encode_case(case, (&device, &queue), &targets);
     let bytes = Readback::new(&device, FrameConfig::new(size, format, 1), 1024)

@@ -19,7 +19,11 @@ fn gpu_output_scale_precedes_bloom_addition() {
         Resources::default(),
         ToneMapOutput::new(wgpu::TextureFormat::Rgba8UnormSrgb, 1.0, ToneMap::Reinhard)
             .unwrap()
-            .with_effects(&device, settings)
+            .with_effects(
+                &device,
+                &worldrunner_render_gpu::census::MemoryCensus::new(),
+                settings,
+            )
             .unwrap(),
         crate::SceneDepth::Independent,
     )

@@ -26,7 +26,11 @@ fn gpu_native_rcas_follows_resolve_and_cas() {
             Resources::default(),
             ToneMapOutput::new(wgpu::TextureFormat::Rgba8UnormSrgb, 1.0, ToneMap::Reinhard)
                 .unwrap()
-                .with_effects(&device, settings)
+                .with_effects(
+                    &device,
+                    &worldrunner_render_gpu::census::MemoryCensus::new(),
+                    settings,
+                )
                 .unwrap(),
             crate::SceneDepth::Independent,
         )
@@ -37,7 +41,12 @@ fn gpu_native_rcas_follows_resolve_and_cas() {
         assert!(image.chunks_exact(4).all(|pixel| pixel[3] == 191));
         let schedule = chain
             .factory()
-            .build(&device, chain.targets(), &Resources::default())
+            .build(
+                &device,
+                &worldrunner_render_gpu::census::MemoryCensus::new(),
+                chain.targets(),
+                &Resources::default(),
+            )
             .unwrap();
         let names: Vec<_> = schedule.stages.iter().map(|s| s.id.name).collect();
         assert_eq!(&names[names.len() - 2..], ["cas", "rcas"]);
@@ -72,7 +81,11 @@ fn gpu_native_rcas_setting_does_not_change_upscaled_bytes() {
             Resources::default(),
             ToneMapOutput::new(wgpu::TextureFormat::Rgba8UnormSrgb, 1.0, ToneMap::Reinhard)
                 .unwrap()
-                .with_effects(&device, settings)
+                .with_effects(
+                    &device,
+                    &worldrunner_render_gpu::census::MemoryCensus::new(),
+                    settings,
+                )
                 .unwrap(),
             crate::SceneDepth::Independent,
         )
@@ -81,7 +94,12 @@ fn gpu_native_rcas_setting_does_not_change_upscaled_bytes() {
         results.push(capture(&device, &queue, &chain));
         let schedule = chain
             .factory()
-            .build(&device, chain.targets(), &Resources::default())
+            .build(
+                &device,
+                &worldrunner_render_gpu::census::MemoryCensus::new(),
+                chain.targets(),
+                &Resources::default(),
+            )
             .unwrap();
         assert_eq!(
             schedule
@@ -124,6 +142,7 @@ impl StageFactory for NativeOnly {
     fn build(
         &self,
         device: &wgpu::Device,
+        _census: &worldrunner_render_gpu::census::MemoryCensus,
         targets: &FrameTargets,
         _: &Resources,
     ) -> Result<StageSet, PostError> {
@@ -229,6 +248,7 @@ fn chain(
             .unwrap()
             .with_effects(
                 device,
+                &worldrunner_render_gpu::census::MemoryCensus::new(),
                 HdrPostSettings {
                     native_rcas,
                     ..HdrPostSettings::default()
@@ -313,7 +333,12 @@ fn gpu_native_rcas_domains_match_independent_reference() {
         }
         let schedule = chain
             .factory()
-            .build(&device, chain.targets(), &Resources::default())
+            .build(
+                &device,
+                &worldrunner_render_gpu::census::MemoryCensus::new(),
+                chain.targets(),
+                &Resources::default(),
+            )
             .unwrap();
         assert_eq!(
             schedule

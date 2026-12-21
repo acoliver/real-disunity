@@ -438,11 +438,12 @@ impl StageFactory for Factory {
     fn build(
         &self,
         device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
         targets: &FrameTargets,
         resources: &Resources,
     ) -> Result<StageSet, PostError> {
-        let mut set =
-            CopyOutput::new(device, targets.config().format).build(device, targets, resources)?;
+        let mut set = CopyOutput::new(device, targets.config().format)
+            .build(device, census, targets, resources)?;
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: None,
             source: wgpu::ShaderSource::Wgsl("@compute @workgroup_size(1) fn main() {}".into()),

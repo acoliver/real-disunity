@@ -28,7 +28,11 @@ pub(super) fn chain(
         Resources::default(),
         ToneMapOutput::new(wgpu::TextureFormat::Rgba8UnormSrgb, 1.0, ToneMap::Reinhard)
             .unwrap()
-            .with_effects(device, *settings)
+            .with_effects(
+                device,
+                &worldrunner_render_gpu::census::MemoryCensus::new(),
+                *settings,
+            )
             .unwrap(),
         crate::SceneDepth::Independent,
     )
@@ -447,16 +451,21 @@ impl StageFactory for OverflowReadback {
     fn build(
         &self,
         device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
         targets: &FrameTargets,
         _: &Resources,
     ) -> Result<StageSet, PostError> {
         self.0.build(
             device,
+            census,
             targets,
             0,
-            wgpu::TextureFormat::Rgba8UnormSrgb,
-            (self.1, self.2),
-            None,
+            crate::hdr_post::PostDisplay {
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                exposure: self.1,
+                tone_map: self.2,
+                contour: None,
+            },
         )
     }
 }
@@ -492,7 +501,12 @@ impl OverflowReadback {
             FrameConfig::new(size, wgpu::TextureFormat::Rgba32Float, 1),
             Resources::default(),
             Self(
-                crate::hdr_post::HdrPost::new(device, settings).unwrap(),
+                crate::hdr_post::HdrPost::new(
+                    device,
+                    &worldrunner_render_gpu::census::MemoryCensus::new(),
+                    settings,
+                )
+                .unwrap(),
                 exposure,
                 curve,
             ),

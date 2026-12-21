@@ -56,11 +56,22 @@ impl<F: StageFactory> PostChain<F> {
         contour: Option<&ContourComposite>,
     ) -> Result<StageSet, PostError> {
         let mut set = if let Some(contour) = contour {
-            self.factory
-                .build_contours(device, &self.targets, &self.persistent, slot, contour)?
+            self.factory.build_contours(
+                device,
+                &self.census,
+                &self.targets,
+                &self.persistent,
+                slot,
+                contour,
+            )?
         } else {
-            self.factory
-                .build_for_slot(device, &self.targets, &self.persistent, slot)?
+            self.factory.build_for_slot(
+                device,
+                &self.census,
+                &self.targets,
+                &self.persistent,
+                slot,
+            )?
         };
         set.validate(device)?;
         for stage in &mut set.stages {
@@ -123,7 +134,13 @@ mod tests {
                 .resources
                 .textures
                 .iter()
-                .filter(|texture| chain.configured[1].resources.textures.contains(texture))
+                .filter(|texture| {
+                    chain.configured[1]
+                        .resources
+                        .textures
+                        .iter()
+                        .any(|t| t.resource() == texture.resource())
+                })
                 .cloned()
                 .collect();
             if resolve.active_taa().is_some() {
@@ -136,11 +153,13 @@ mod tests {
                     &worldrunner_render_plan::SceneContours::default(),
                 )
                 .unwrap();
-            assert!(
-                history
+            assert!(history.iter().all(|texture| {
+                chain.configured[0]
+                    .resources
+                    .textures
                     .iter()
-                    .all(|texture| chain.configured[0].resources.textures.contains(texture))
-            );
+                    .any(|t| t.resource() == texture.resource())
+            }));
             let names: Vec<_> = chain.configured[0]
                 .stages
                 .iter()
@@ -162,11 +181,13 @@ mod tests {
                     &worldrunner_render_plan::SceneContours::default(),
                 )
                 .unwrap();
-            assert!(
-                history
+            assert!(history.iter().all(|texture| {
+                chain.configured[0]
+                    .resources
+                    .textures
                     .iter()
-                    .all(|texture| chain.configured[0].resources.textures.contains(texture))
-            );
+                    .any(|t| t.resource() == texture.resource())
+            }));
             let restored: Vec<_> = chain.configured[0]
                 .stages
                 .iter()

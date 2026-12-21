@@ -63,11 +63,15 @@ pub(crate) fn slots(
         .map(|slot| {
             post.build(
                 device,
+                &worldrunner_render_gpu::census::MemoryCensus::new(),
                 targets,
                 slot,
-                wgpu::TextureFormat::Rgba8UnormSrgb,
-                (1.0, ToneMap::Reinhard),
-                None,
+                crate::hdr_post::PostDisplay {
+                    format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                    exposure: 1.0,
+                    tone_map: ToneMap::Reinhard,
+                    contour: None,
+                },
             )
             .unwrap()
         })
@@ -81,8 +85,15 @@ fn shared(sets: &[StageSet]) -> Vec<wgpu::Texture> {
         .resources
         .textures
         .iter()
-        .filter(|t| sets[1..].iter().all(|s| s.resources.textures.contains(t)))
-        .cloned()
+        .filter(|t| {
+            sets[1..].iter().all(|s| {
+                s.resources
+                    .textures
+                    .iter()
+                    .any(|u| u.resource() == t.resource())
+            })
+        })
+        .map(worldrunner_render_gpu::census::Tracked::resource)
         .collect()
 }
 
@@ -90,7 +101,12 @@ fn shared(sets: &[StageSet]) -> Vec<wgpu::Texture> {
 /// candidates, the lock bank per slot and the shared lock history.
 fn assert_bank(locks: bool) {
     let (device, _) = crate::gpu_tests::gpu();
-    let post = HdrPost::new(&device, &settings()).unwrap();
+    let post = HdrPost::new(
+        &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        &settings(),
+    )
+    .unwrap();
     let sets = slots(&post, &device, &targets(&device, [10, 10], [16, 16]));
     let history = shared(&sets);
     assert_eq!(
@@ -117,7 +133,7 @@ fn assert_bank(locks: bool) {
             .textures
             .iter()
             .filter(|t| (t.width(), t.height()) == (10, 10))
-            .map(wgpu::Texture::format)
+            .map(|t| t.format())
             .collect();
         let candidates = at_render
             .iter()
@@ -151,7 +167,12 @@ fn the_temporal_bank_is_one_shared_history_pair_and_no_output_texture_per_slot_w
 /// The colour targets of the "temporal upscale" stage in each parity variant of slot 0.
 fn upscale_targets() -> Vec<[usize; 2]> {
     let (device, _) = crate::gpu_tests::gpu();
-    let post = HdrPost::new(&device, &settings()).unwrap();
+    let post = HdrPost::new(
+        &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        &settings(),
+    )
+    .unwrap();
     let sets = slots(&post, &device, &targets(&device, [10, 10], [16, 16]));
     let count = |target: &crate::StageTarget| match target {
         crate::StageTarget::Output => 0,
@@ -191,7 +212,12 @@ fn the_temporal_bank_adds_the_lock_resources_when_locks_are_on() {
 #[test]
 fn the_temporal_bank_follows_either_extent_and_survives_an_identical_rebuild() {
     let (device, _) = crate::gpu_tests::gpu();
-    let post = HdrPost::new(&device, &settings()).unwrap();
+    let post = HdrPost::new(
+        &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        &settings(),
+    )
+    .unwrap();
     let first = shared(&slots(
         &post,
         &device,
@@ -264,7 +290,11 @@ fn a_temporal_block_reaches_the_slot_uniform_buffer() {
 pub(crate) fn public_factory(device: &wgpu::Device, settings: &HdrPostSettings) -> ToneMapOutput {
     ToneMapOutput::new(wgpu::TextureFormat::Rgba8UnormSrgb, 1.0, ToneMap::Reinhard)
         .unwrap()
-        .with_effects(device, *settings)
+        .with_effects(
+            device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+            *settings,
+        )
         .unwrap()
 }
 
@@ -375,7 +405,12 @@ fn a_temporal_chain_dispatches_every_stage_at_the_output_extent_and_writes_every
 #[test]
 fn every_stage_of_a_temporal_chain_is_sized_by_the_output_extent() {
     let (device, _) = crate::gpu_tests::gpu();
-    let post = HdrPost::new(&device, &full_chain_settings()).unwrap();
+    let post = HdrPost::new(
+        &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        &full_chain_settings(),
+    )
+    .unwrap();
     let sets = slots(&post, &device, &targets(&device, [28, 28], [48, 48]));
     for set in &sets {
         let histogram = set

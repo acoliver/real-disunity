@@ -96,7 +96,11 @@ fn cas_runs_before_the_upscale_stage() {
         Resources::default(),
         ToneMapOutput::new(wgpu::TextureFormat::Rgba8UnormSrgb, 1.0, ToneMap::Reinhard)
             .unwrap()
-            .with_effects(&rig.device, settings)
+            .with_effects(
+                &rig.device,
+                &worldrunner_render_gpu::census::MemoryCensus::new(),
+                settings,
+            )
             .unwrap(),
         crate::SceneDepth::Independent,
     )
@@ -297,7 +301,11 @@ fn fxaa_scratch_survives_slot_changes_and_resize() {
         Resources::default(),
         ToneMapOutput::new(wgpu::TextureFormat::Rgba8UnormSrgb, 1.0, ToneMap::Reinhard)
             .unwrap()
-            .with_effects(&rig.device, settings)
+            .with_effects(
+                &rig.device,
+                &worldrunner_render_gpu::census::MemoryCensus::new(),
+                settings,
+            )
             .unwrap(),
         crate::SceneDepth::Independent,
     )
@@ -318,7 +326,7 @@ fn fxaa_scratch_survives_slot_changes_and_resize() {
             .filter(|t| t.width() == 24 && t.height() == 12)
             .collect();
         assert_eq!(textures.len(), 2);
-        assert_ne!(textures[0], textures[1]);
+        assert_ne!(textures[0].resource(), textures[1].resource());
     }
 }
 

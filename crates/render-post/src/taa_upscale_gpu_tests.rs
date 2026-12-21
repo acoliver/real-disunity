@@ -147,12 +147,14 @@ impl StageFactory for Stage1 {
     fn build(
         &self,
         device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
         _: &FrameTargets,
         _: &Resources,
     ) -> Result<StageSet, PostError> {
         let mut set = StageSet::default();
         taa_upscale_gpu::append(
             device,
+            census,
             &mut set,
             &Inputs {
                 color: &self.color,
@@ -166,7 +168,8 @@ impl StageFactory for Stage1 {
                 locks: None,
                 mask: None,
             },
-        );
+        )
+        .expect("temporal upscale stages build");
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("temporal upscale test passes"),
             source: wgpu::ShaderSource::Wgsl(SHADER.into()),
@@ -227,12 +230,44 @@ impl Rig {
             .collect();
         write_texture(&queue, &motion, &field, 4);
         let history = if history_format == taa_upscale_gpu::FORMAT {
-            let history = [0, 1].map(|_| taa_upscale_gpu::history(&device, output));
-            write_texture(&queue, &history[1], &bytes16(&case.history.pixels), 8);
+            let census = worldrunner_render_gpu::census::MemoryCensus::new();
+            let history =
+                [0, 1].map(|_| taa_upscale_gpu::history(&device, &census, output).unwrap());
+            write_texture(
+                &queue,
+                &history[1].resource(),
+                &bytes16(&case.history.pixels),
+                8,
+            );
             history
         } else {
             // The full-float probe starts with zero history.
-            [0, 1].map(|_| color_texture(&device, "history probe", output, history_format))
+            [0, 1].map(|_| {
+                worldrunner_render_gpu::census::MemoryCensus::new()
+                    .create_texture(
+                        &device,
+                        "history probe",
+                        worldrunner_render_gpu::census::ResourceClass::RenderTarget,
+                        &wgpu::TextureDescriptor {
+                            label: Some("history probe"),
+                            size: wgpu::Extent3d {
+                                width: output[0],
+                                height: output[1],
+                                depth_or_array_layers: 1,
+                            },
+                            mip_level_count: 1,
+                            sample_count: 1,
+                            dimension: wgpu::TextureDimension::D2,
+                            format: history_format,
+                            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                                | wgpu::TextureUsages::TEXTURE_BINDING
+                                | wgpu::TextureUsages::COPY_SRC
+                                | wgpu::TextureUsages::COPY_DST,
+                            view_formats: &[],
+                        },
+                    )
+                    .unwrap()
+            })
         };
         let parity = HistoryParity::default();
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -258,7 +293,7 @@ impl Rig {
                 render,
                 uniform: uniform.clone(),
                 camera,
-                history: history.clone(),
+                history: history.clone().map(|texture| texture.resource()),
                 parity: parity.clone(),
             },
             crate::SceneDepth::Independent,
@@ -275,7 +310,7 @@ impl Rig {
             queue,
             color,
             uniform,
-            history,
+            history: history.map(|texture| texture.resource()),
             parity,
             chain,
             sink,

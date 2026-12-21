@@ -1,9 +1,8 @@
 //! Schedules the three SMAA 1x passes. The shader is `smaa.wgsl`.
-use wgpu::util::DeviceExt;
-
 use crate::{
-    SmaaSettings, Stage, StageId, StageOutput, StageSet, StageTarget, color_texture, smaa_lut,
+    PostError, SmaaSettings, Stage, StageId, StageOutput, StageSet, StageTarget, smaa_lut,
 };
+use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass, Tracked};
 
 /// Stage names, in execution order. Identities are stable for timing.
 pub(crate) const STAGES: [&str; 3] = ["smaa_edges", "smaa_weights", "smaa_blend"];
@@ -45,22 +44,36 @@ impl Builder<'_> {
     }
 }
 
-fn lookup_buffer(device: &wgpu::Device, label: &str, contents: &[u8]) -> wgpu::Buffer {
-    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some(label),
-        contents,
-        usage: wgpu::BufferUsages::STORAGE,
-    })
+fn lookup_buffer(
+    device: &wgpu::Device,
+    census: &MemoryCensus,
+    label: &str,
+    contents: &[u8],
+) -> Result<Tracked<wgpu::Buffer>, PostError> {
+    census
+        .create_buffer_init(
+            device,
+            label,
+            ResourceClass::Uniform,
+            &wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents,
+                usage: wgpu::BufferUsages::STORAGE,
+            },
+        )
+        .map_err(PostError::from)
 }
 
 fn texture_view(
     device: &wgpu::Device,
+    census: &MemoryCensus,
     set: &mut StageSet,
     label: &str,
     size: [u32; 2],
     format: wgpu::TextureFormat,
 ) -> wgpu::TextureView {
-    let texture = color_texture(device, label, size, format);
+    let texture = crate::targets::color_texture_with_census(device, census, label, size, format)
+        .expect("SMAA target allocation");
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
     set.resources.textures.push(texture);
     view
@@ -70,21 +83,23 @@ fn texture_view(
 struct Inputs {
     edges: wgpu::TextureView,
     weights: wgpu::TextureView,
-    area: wgpu::Buffer,
-    search: wgpu::Buffer,
+    area: Tracked<wgpu::Buffer>,
+    search: Tracked<wgpu::Buffer>,
     /// Linear, clamped: edge lookups in the weight pass and color fetches in the blend pass.
     sampler: wgpu::Sampler,
 }
 
 fn allocate(
     device: &wgpu::Device,
+    census: &MemoryCensus,
     set: &mut StageSet,
     size: [u32; 2],
     smaa: SmaaSettings,
-) -> Inputs {
-    Inputs {
+) -> Result<Inputs, PostError> {
+    Ok(Inputs {
         edges: texture_view(
             device,
+            census,
             set,
             "SMAA edges",
             size,
@@ -92,6 +107,7 @@ fn allocate(
         ),
         weights: texture_view(
             device,
+            census,
             set,
             "SMAA blending weights",
             size,
@@ -99,17 +115,23 @@ fn allocate(
         ),
         area: lookup_buffer(
             device,
+            census,
             "SMAA area lookup",
             &smaa_lut::area_texture(smaa.max_search_steps_diag.is_some()),
-        ),
-        search: lookup_buffer(device, "SMAA search lookup", &smaa_lut::search_texture()),
+        )?,
+        search: lookup_buffer(
+            device,
+            census,
+            "SMAA search lookup",
+            &smaa_lut::search_texture(),
+        )?,
         sampler: device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("SMAA linear sampler"),
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         }),
-    }
+    })
 }
 
 fn view_entry(binding: u32, view: &wgpu::TextureView) -> wgpu::BindGroupEntry<'_> {
@@ -126,12 +148,13 @@ fn view_entry(binding: u32, view: &wgpu::TextureView) -> wgpu::BindGroupEntry<'_
 /// reconfiguration rebuilds them with the rest of the schedule.
 pub(crate) fn append(
     device: &wgpu::Device,
+    census: &MemoryCensus,
     set: &mut StageSet,
     source: &wgpu::TextureView,
     size: [u32; 2],
     smaa: SmaaSettings,
     output: StageOutput,
-) {
+) -> Result<(), PostError> {
     let builder = Builder {
         device,
         module: device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -140,7 +163,7 @@ pub(crate) fn append(
         }),
         constants: smaa.constants(),
     };
-    let inputs = allocate(device, set, size, smaa);
+    let inputs = allocate(device, census, set, size, smaa)?;
     let [edge_stage, weight_stage, blend_stage] = STAGES;
     set.stages.push(builder.stage(&Pass {
         entry: edge_stage,
@@ -182,4 +205,5 @@ pub(crate) fn append(
         target: output.target,
     }));
     set.resources.buffers.extend([inputs.area, inputs.search]);
+    Ok(())
 }

@@ -242,6 +242,7 @@ impl StageFactory for Resolve {
     fn build(
         &self,
         device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
         _: &FrameTargets,
         _: &Resources,
     ) -> Result<StageSet, PostError> {
@@ -260,9 +261,11 @@ impl StageFactory for Resolve {
         };
         let format = self.output.format();
         if format == wgpu::TextureFormat::Rgba32Float {
-            taa_gpu::append_resolve(device, &mut set, &inputs, self.settings, format);
+            taa_gpu::append_resolve(device, census, &mut set, &inputs, self.settings, format)
+                .expect("TAA resolve stages build");
         } else {
-            taa_gpu::append(device, &mut set, &inputs, self.settings);
+            taa_gpu::append(device, census, &mut set, &inputs, self.settings)
+                .expect("TAA stages build");
         }
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("TAA test passes"),
@@ -358,7 +361,12 @@ fn write_inputs(
 /// as `case.depth_history`, or zeros.
 fn run_with_depth(case: &Case) -> (Vec<[f64; 4]>, Vec<[f32; 4]>, Vec<f32>) {
     let (device, queue) = crate::gpu_tests::gpu();
-    let targets = taa_gpu::allocate(&device, case.size());
+    let targets = taa_gpu::allocate(
+        &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        case.size(),
+    )
+    .unwrap();
     let gpu = (&device, &queue);
     encode_case(case, gpu, &targets);
     (
@@ -391,9 +399,10 @@ fn encode_case(
         .velocity
         .as_ref()
         .map(|v| velocity_tests::upload((device, queue), v));
+    let census = worldrunner_render_gpu::census::MemoryCensus::new();
     let chain = PostChain::new(
         device,
-        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        &census,
         FrameConfig::new(size, taa_gpu::FORMAT, 1),
         Resources::default(),
         Resolve {
@@ -402,10 +411,10 @@ fn encode_case(
             color: view(&color),
             depth,
             uniform,
-            history: targets.history.clone(),
-            output: targets.output.clone(),
-            depth_history: targets.depth_history.clone(),
-            depth_output: targets.depth_output.clone(),
+            history: targets.history.resource(),
+            output: targets.output.resource(),
+            depth_history: targets.depth_history.resource(),
+            depth_output: targets.depth_output.resource(),
             velocity,
         },
         crate::SceneDepth::Independent,

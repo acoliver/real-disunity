@@ -7,6 +7,7 @@ fn factory(device: &wgpu::Device, sharpness: Option<f32>) -> ToneMapOutput {
         .unwrap()
         .with_effects(
             device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             HdrPostSettings {
                 upscale: Some(UpscaleSettings {
                     mode: UpscaleMode::Easu,
@@ -121,7 +122,12 @@ fn gpu_native_extent_omits_reconstruction_and_sharpening() {
     // The public schedule contract must preserve native pass count.
     let schedule = candidate
         .factory()
-        .build(&device, candidate.targets(), &Resources::default())
+        .build(
+            &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+            candidate.targets(),
+            &Resources::default(),
+        )
         .unwrap();
     assert_eq!(schedule.stages.iter().filter(|s| s.enabled).count(), 1);
 }

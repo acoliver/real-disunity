@@ -29,7 +29,11 @@ fn settings(taa: bool, bloom: bool) -> HdrPostSettings {
 fn factory(device: &wgpu::Device, settings: &HdrPostSettings) -> ToneMapOutput {
     ToneMapOutput::new(wgpu::TextureFormat::Rgba8UnormSrgb, 1.0, ToneMap::Reinhard)
         .unwrap()
-        .with_effects(device, *settings)
+        .with_effects(
+            device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+            *settings,
+        )
         .unwrap()
 }
 
@@ -44,11 +48,16 @@ fn targets(device: &wgpu::Device, size: [u32; 2], samples: u32) -> FrameTargets 
     .unwrap()
 }
 
-fn slots(factory: &ToneMapOutput, device: &wgpu::Device, targets: &FrameTargets) -> Vec<StageSet> {
+fn slots(
+    factory: &ToneMapOutput,
+    device: &wgpu::Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
+    targets: &FrameTargets,
+) -> Vec<StageSet> {
     let sets = (0..factory.frame_slots())
         .map(|slot| {
             factory
-                .build_for_slot(device, targets, &Resources::default(), slot)
+                .build_for_slot(device, census, targets, &Resources::default(), slot)
                 .unwrap()
         })
         .collect();
@@ -64,7 +73,12 @@ fn names(set: &StageSet) -> Vec<&'static str> {
 fn a_non_taa_stage_list_is_unchanged_and_allocates_no_history() {
     let (device, _) = crate::gpu_tests::gpu();
     let factory = factory(&device, &settings(false, true));
-    let sets = slots(&factory, &device, &targets(&device, [8, 8], 1));
+    let sets = slots(
+        &factory,
+        &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        &targets(&device, [8, 8], 1),
+    );
     for set in &sets {
         assert_eq!(
             names(set),
@@ -89,7 +103,12 @@ fn a_non_taa_stage_list_is_unchanged_and_allocates_no_history() {
 fn taa_stages_run_first_in_every_slot_before_metering() {
     let (device, _) = crate::gpu_tests::gpu();
     let factory = factory(&device, &settings(true, true));
-    let sets = slots(&factory, &device, &targets(&device, [8, 8], 1));
+    let sets = slots(
+        &factory,
+        &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        &targets(&device, [8, 8], 1),
+    );
     assert_eq!(sets.len(), 3);
     for set in &sets {
         assert_eq!(
@@ -109,7 +128,12 @@ fn taa_with_bloom_and_adaptive_exposure_builds_at_one_and_four_samples() {
     let (device, _) = crate::gpu_tests::gpu();
     for (samples, bloom) in [(1, true), (4, true), (1, false), (4, false)] {
         let factory = factory(&device, &settings(true, bloom));
-        let sets = slots(&factory, &device, &targets(&device, [9, 7], samples));
+        let sets = slots(
+            &factory,
+            &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+            &targets(&device, [9, 7], samples),
+        );
         assert_eq!(sets.len(), 3, "{samples}x bloom {bloom}");
         assert_eq!(factory.taa_history_size(), Some([9, 7]));
     }
@@ -121,11 +145,14 @@ fn shared_textures(sets: &[StageSet]) -> Vec<wgpu::Texture> {
         .textures
         .iter()
         .filter(|texture| {
-            sets[1..]
-                .iter()
-                .all(|s| s.resources.textures.contains(texture))
+            sets[1..].iter().all(|s| {
+                s.resources
+                    .textures
+                    .iter()
+                    .any(|t| t.resource() == texture.resource())
+            })
         })
-        .cloned()
+        .map(worldrunner_render_gpu::census::Tracked::resource)
         .collect()
 }
 
@@ -133,19 +160,34 @@ fn shared_textures(sets: &[StageSet]) -> Vec<wgpu::Texture> {
 fn one_history_is_shared_by_all_slots_and_replaced_on_resize() {
     let (device, _) = crate::gpu_tests::gpu();
     let factory = factory(&device, &settings(true, false));
-    let first = slots(&factory, &device, &targets(&device, [8, 8], 1));
+    let first = slots(
+        &factory,
+        &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        &targets(&device, [8, 8], 1),
+    );
     let shared = shared_textures(&first);
     assert_eq!(shared.len(), 2, "colour and depth history");
     assert_eq!(shared[0].format(), crate::taa_gpu::FORMAT);
     assert_eq!(shared[1].format(), crate::taa_gpu::DEPTH_FORMAT);
     assert!(shared.iter().all(|t| (t.width(), t.height()) == (8, 8)));
-    let rebuilt = slots(&factory, &device, &targets(&device, [8, 8], 1));
+    let rebuilt = slots(
+        &factory,
+        &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        &targets(&device, [8, 8], 1),
+    );
     assert_eq!(
         shared_textures(&rebuilt),
         shared,
         "same size reuses history"
     );
-    let resized = slots(&factory, &device, &targets(&device, [16, 4], 1));
+    let resized = slots(
+        &factory,
+        &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        &targets(&device, [16, 4], 1),
+    );
     let replaced = shared_textures(&resized);
     assert_eq!(replaced.len(), 2);
     assert!(replaced.iter().all(|t| (t.width(), t.height()) == (16, 4)));
@@ -220,13 +262,28 @@ fn tone_mapping_reads_the_taa_output_not_the_raw_scene_color() {
 fn rebinding_settings_without_taa_releases_both_histories() {
     let (device, _) = crate::gpu_tests::gpu();
     let with_taa = factory(&device, &settings(true, false));
-    let _sets = slots(&with_taa, &device, &targets(&device, [8, 8], 1));
+    let _sets = slots(
+        &with_taa,
+        &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        &targets(&device, [8, 8], 1),
+    );
     assert_eq!(with_taa.taa_history_size(), Some([8, 8]));
     let without = ToneMapOutput::new(wgpu::TextureFormat::Rgba8UnormSrgb, 1.0, ToneMap::Reinhard)
         .unwrap()
-        .with_retained_effects(&device, settings(false, true), Some(&with_taa))
+        .with_retained_effects(
+            &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+            settings(false, true),
+            Some(&with_taa),
+        )
         .unwrap();
-    let _built = slots(&without, &device, &targets(&device, [8, 8], 1));
+    let _built = slots(
+        &without,
+        &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        &targets(&device, [8, 8], 1),
+    );
     assert_eq!(without.taa_history_size(), None);
     assert_eq!(
         with_taa.taa_history_size(),
@@ -263,6 +320,7 @@ impl StageFactory for FailsLast {
     fn build_for_slot(
         &self,
         device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
         targets: &FrameTargets,
         persistent: &Resources,
         slot: usize,
@@ -270,15 +328,17 @@ impl StageFactory for FailsLast {
         if self.fail.get() && slot == 2 {
             return Err(crate::PostError::UnsupportedProfile("slot rejected"));
         }
-        self.inner.build_for_slot(device, targets, persistent, slot)
+        self.inner
+            .build_for_slot(device, census, targets, persistent, slot)
     }
     fn build(
         &self,
         device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
         targets: &FrameTargets,
         persistent: &Resources,
     ) -> Result<StageSet, crate::PostError> {
-        self.inner.build(device, targets, persistent)
+        self.inner.build(device, census, targets, persistent)
     }
 }
 
@@ -333,7 +393,12 @@ fn a_rejected_settings_change_that_turns_taa_off_keeps_the_committed_bank() {
     .unwrap();
     let off = ToneMapOutput::new(wgpu::TextureFormat::Rgba8UnormSrgb, 1.0, ToneMap::Reinhard)
         .unwrap()
-        .with_retained_effects(&device, settings(false, true), Some(&chain.factory().inner))
+        .with_retained_effects(
+            &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+            settings(false, true),
+            Some(&chain.factory().inner),
+        )
         .unwrap();
     let rejected = FailsLast {
         inner: off,

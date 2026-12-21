@@ -6,10 +6,11 @@
 use std::{cell::RefCell, rc::Rc};
 
 use crate::{
-    StageSet, TAA_UNIFORM_BYTES, TEMPORAL_CAMERA_BYTES, TaaSettings, TemporalBlock, TemporalCamera,
-    history_key::HistoryKey, history_parity::HistoryParity, scene_color::SceneColor, taa_gpu,
-    taa_upscale_gpu,
+    PostError, StageSet, TAA_UNIFORM_BYTES, TEMPORAL_CAMERA_BYTES, TaaSettings, TemporalBlock,
+    TemporalCamera, history_key::HistoryKey, history_parity::HistoryParity,
+    scene_color::SceneColor, taa_gpu, taa_upscale_gpu,
 };
+use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass, Tracked};
 
 /// The history textures of one bank: colour and linear depth on the render grid for native TAA,
 /// colour alone on the output grid for temporal reconstruction. They are created, replaced and
@@ -17,34 +18,43 @@ use crate::{
 #[derive(Clone, Debug)]
 struct TaaHistory {
     key: HistoryKey,
-    texture: wgpu::Texture,
+    texture: Tracked<wgpu::Texture>,
     /// The second colour history of temporal reconstruction: the upscale pass reads one and writes
     /// the other. Native TAA has none.
-    alternate: Option<wgpu::Texture>,
-    depth: Option<wgpu::Texture>,
+    alternate: Option<Tracked<wgpu::Texture>>,
+    depth: Option<Tracked<wgpu::Texture>>,
     /// The lock history at the output grid, for temporal reconstruction with locks on only.
-    locks: Option<wgpu::Texture>,
+    locks: Option<Tracked<wgpu::Texture>>,
 }
 impl TaaHistory {
-    fn new(device: &wgpu::Device, key: HistoryKey) -> Self {
+    fn new(
+        device: &wgpu::Device,
+        census: &MemoryCensus,
+        key: HistoryKey,
+    ) -> Result<Self, PostError> {
         if key.temporal() {
-            Self {
+            Ok(Self {
                 key,
-                texture: taa_upscale_gpu::history(device, key.history_extent()),
-                alternate: Some(taa_upscale_gpu::history(device, key.history_extent())),
+                texture: taa_upscale_gpu::history(device, census, key.history_extent())?,
+                alternate: Some(taa_upscale_gpu::history(
+                    device,
+                    census,
+                    key.history_extent(),
+                )?),
                 depth: None,
                 locks: taa_upscale_gpu::locks_enabled()
-                    .then(|| taa_upscale_gpu::lock_history(device, key.history_extent())),
-            }
+                    .then(|| taa_upscale_gpu::lock_history(device, census, key.history_extent()))
+                    .transpose()?,
+            })
         } else {
             let size = key.render();
-            Self {
+            Ok(Self {
                 key,
-                texture: taa_gpu::history(device, size),
+                texture: taa_gpu::history(device, census, size)?,
                 alternate: None,
-                depth: Some(taa_gpu::depth_history(device, size)),
+                depth: Some(taa_gpu::depth_history(device, census, size)?),
                 locks: None,
-            }
+            })
         }
     }
 }
@@ -68,7 +78,12 @@ pub(crate) struct SharedHistory(Rc<RefCell<Banks>>);
 impl SharedHistory {
     /// The bank for `key`: the committed one when it matches, otherwise a candidate shared by
     /// every slot of the same build. The committed bank is not touched.
-    fn acquire(&self, device: &wgpu::Device, key: HistoryKey) -> TaaHistory {
+    fn acquire(
+        &self,
+        device: &wgpu::Device,
+        census: &MemoryCensus,
+        key: HistoryKey,
+    ) -> Result<TaaHistory, PostError> {
         let mut banks = self.0.borrow_mut();
         let Banks {
             committed,
@@ -77,12 +92,14 @@ impl SharedHistory {
         } = &mut *banks;
         let bank = match committed {
             Some(history) if history.key == key => history,
-            _ => candidate.get_or_insert_with(|| TaaHistory::new(device, key)),
+            _ => candidate.get_or_insert_with(|| {
+                TaaHistory::new(device, census, key).expect("history bank allocation")
+            }),
         };
         if bank.key != key {
-            *bank = TaaHistory::new(device, key);
+            *bank = TaaHistory::new(device, census, key)?;
         }
-        bank.clone()
+        Ok(bank.clone())
     }
 
     /// Ends a build: an accepted build promotes its candidate (or drops the committed bank when
@@ -115,7 +132,13 @@ impl SharedHistory {
 
     #[cfg(feature = "test-support")]
     pub fn depth_texture(&self) -> Option<wgpu::Texture> {
-        self.0.borrow().committed.as_ref()?.depth.clone()
+        self.0
+            .borrow()
+            .committed
+            .as_ref()?
+            .depth
+            .as_ref()
+            .map(worldrunner_render_gpu::census::Tracked::resource)
     }
 
     #[cfg(test)]
@@ -134,23 +157,43 @@ pub(crate) struct Scene<'a> {
 }
 
 /// A slot's uniform buffer, zeroed: no history until the first upload.
-pub(crate) fn uniform_buffer(device: &wgpu::Device) -> wgpu::Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("slot TAA block"),
-        size: block_size(),
-        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    })
+pub(crate) fn uniform_buffer(
+    device: &wgpu::Device,
+    census: &MemoryCensus,
+) -> Result<Tracked<wgpu::Buffer>, PostError> {
+    census
+        .create_buffer(
+            device,
+            "slot TAA block",
+            ResourceClass::Uniform,
+            &wgpu::BufferDescriptor {
+                label: Some("slot TAA block"),
+                size: block_size(),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            },
+        )
+        .map_err(PostError::from)
 }
 
 /// A slot's camera buffer of the temporal stage, zeroed: no camera term until the first upload.
-pub(crate) fn camera_buffer(device: &wgpu::Device) -> wgpu::Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("slot temporal camera"),
-        size: camera_size(),
-        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    })
+pub(crate) fn camera_buffer(
+    device: &wgpu::Device,
+    census: &MemoryCensus,
+) -> Result<Tracked<wgpu::Buffer>, PostError> {
+    census
+        .create_buffer(
+            device,
+            "slot temporal camera",
+            ResourceClass::Uniform,
+            &wgpu::BufferDescriptor {
+                label: Some("slot temporal camera"),
+                size: camera_size(),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            },
+        )
+        .map_err(PostError::from)
 }
 
 pub(crate) fn block_size() -> wgpu::BufferAddress {
@@ -181,45 +224,92 @@ pub(crate) fn upload_camera(
 /// "taa history" and "taa depth history" on the render grid, or, for `temporal`, "temporal
 /// upscale" on the output grid, which writes the history of the frame's parity and nothing else:
 /// the stages after it read that history. `set` keeps the shared history alive.
+#[derive(Clone, Copy)]
+pub(crate) struct TaaAppend<'a> {
+    pub settings: TaaSettings,
+    pub history: &'a SharedHistory,
+    pub uniform: &'a wgpu::Buffer,
+    pub temporal: Option<&'a wgpu::Buffer>,
+}
+
+#[derive(Clone, Copy)]
+struct TemporalAppend<'a> {
+    bank: &'a TaaHistory,
+    parity: &'a HistoryParity,
+    uniform: &'a wgpu::Buffer,
+    camera: &'a wgpu::Buffer,
+}
+
 pub(crate) fn append(
     device: &wgpu::Device,
+    census: &MemoryCensus,
     set: &mut StageSet,
     targets: &crate::FrameTargets,
-    settings: TaaSettings,
-    history: &SharedHistory,
-    uniform: &wgpu::Buffer,
-    temporal: Option<&wgpu::Buffer>,
-) -> SceneColor {
+    append: TaaAppend<'_>,
+) -> Result<SceneColor, PostError> {
     let config = targets.config();
-    let output = temporal.map(|_| config.output_extent());
-    let bank = history.acquire(device, HistoryKey::new(config.size, output, config.samples));
-    if let (Some(_), Some(camera)) = (output, temporal) {
-        let parity = history.parity();
-        append_temporal(device, set, targets, &bank, &parity, uniform, camera)
+    let output = append.temporal.map(|_| config.output_extent());
+    let bank = append.history.acquire(
+        device,
+        census,
+        HistoryKey::new(config.size, output, config.samples),
+    )?;
+    if let (Some(_), Some(camera)) = (output, append.temporal) {
+        let parity = append.history.parity();
+        append_temporal(
+            device,
+            census,
+            set,
+            targets,
+            TemporalAppend {
+                bank: &bank,
+                parity: &parity,
+                uniform: append.uniform,
+                camera,
+            },
+        )
     } else {
-        append_native(device, set, targets, settings, &bank, uniform)
+        append_native(
+            device,
+            census,
+            set,
+            targets,
+            append.settings,
+            &bank,
+            append.uniform,
+        )
     }
 }
 
 fn append_temporal(
     device: &wgpu::Device,
+    census: &MemoryCensus,
     set: &mut StageSet,
     targets: &crate::FrameTargets,
-    bank: &TaaHistory,
-    parity: &HistoryParity,
-    uniform: &wgpu::Buffer,
-    camera: &wgpu::Buffer,
-) -> SceneColor {
+    append: TemporalAppend<'_>,
+) -> Result<SceneColor, PostError> {
+    let bank = append.bank;
+    let parity = append.parity;
+    let uniform = append.uniform;
+    let camera = append.camera;
     let alternate = bank
         .alternate
         .as_ref()
         .expect("a temporal bank has two colour histories");
-    let history = [&bank.texture, alternate];
+    let history_tracked = [bank.texture.clone(), alternate.clone()];
+    let history = [&*bank.texture, &**alternate];
     let lock_history = bank.locks.as_ref();
-    let lock_bank =
-        lock_history.map(|_| taa_upscale_gpu::lock_bank(device, bank.key.history_extent()));
+    let lock_bank = match lock_history {
+        Some(_) => Some(taa_upscale_gpu::lock_bank(
+            device,
+            census,
+            bank.key.history_extent(),
+        )?),
+        None => None,
+    };
     let reconstructed = taa_upscale_gpu::append(
         device,
+        census,
         set,
         &taa_upscale_gpu::Inputs {
             color: targets.resolved(),
@@ -237,10 +327,8 @@ fn append_temporal(
                 .map(|(history, bank)| taa_upscale_gpu::LockInputs { history, bank }),
             mask: targets.temporal_mask(),
         },
-    );
-    set.resources
-        .textures
-        .extend(history.map(wgpu::Texture::clone));
+    )?;
+    set.resources.textures.extend(history_tracked);
     set.resources.textures.extend(lock_bank);
     set.resources.textures.extend(lock_history.cloned());
     set.resources.textures.extend(reconstructed.candidates);
@@ -257,30 +345,32 @@ fn append_temporal(
     set.resources
         .buffers
         .push(reconstructed.reconstructed.scatter);
-    SceneColor::alternating(
+    Ok(SceneColor::alternating(
         history.map(|texture| texture.create_view(&wgpu::TextureViewDescriptor::default())),
         parity.clone(),
-    )
+    ))
 }
 
 fn append_native(
     device: &wgpu::Device,
+    census: &MemoryCensus,
     set: &mut StageSet,
     targets: &crate::FrameTargets,
     settings: TaaSettings,
     bank: &TaaHistory,
     uniform: &wgpu::Buffer,
-) -> SceneColor {
+) -> Result<SceneColor, PostError> {
     let config = targets.config();
     let depth_history = bank
         .depth
         .as_ref()
         .expect("a native bank has a depth history");
-    let output = taa_gpu::output(device, config.size);
-    let depth_output = taa_gpu::depth_output(device, config.size);
+    let output = taa_gpu::output(device, census, config.size)?;
+    let depth_output = taa_gpu::depth_output(device, census, config.size)?;
     let output_view = output.create_view(&wgpu::TextureViewDescriptor::default());
     taa_gpu::append(
         device,
+        census,
         set,
         &taa_gpu::Inputs {
             color: targets.resolved(),
@@ -295,12 +385,12 @@ fn append_native(
             depth_output: &depth_output,
         },
         settings,
-    );
+    )?;
     set.resources.textures.push(output);
     set.resources.textures.push(bank.texture.clone());
     set.resources.textures.push(depth_output);
     set.resources.textures.push(depth_history.clone());
-    SceneColor::single(output_view)
+    Ok(SceneColor::single(output_view))
 }
 
 /// Copies `block` (zeros for `None`) into `destination` through the recording frame's upload

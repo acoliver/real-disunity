@@ -191,18 +191,19 @@ impl StageFactory for AuthoredEffect {
     fn build(
         &self,
         device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
         targets: &FrameTargets,
         persistent: &Resources,
     ) -> Result<StageSet, PostError> {
         if !self.enabled {
-            let mut copy = self.copy.build(device, targets, persistent)?;
+            let mut copy = self.copy.build(device, census, targets, persistent)?;
             copy.stages.insert(
                 0,
                 Stage {
                     id: crate::StageId::new("disabled history reset", 0),
                     label: "disabled history reset".into(),
                     enabled: false,
-                    operation: Operation::Clear(persistent.buffers[0].clone()),
+                    operation: Operation::Clear(persistent.buffers[0].resource()),
                 },
             );
             return Ok(copy);
@@ -259,6 +260,7 @@ fn configured_optional_effect_changes_pixels_and_resize_preserves_fixed_history(
     let (device, queue) = gpu();
     let resources = Resources::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         &[BufferSpec {
             label: "authored history",
             size: 16,
@@ -304,6 +306,7 @@ impl StageFactory for InvalidStages {
     fn build(
         &self,
         _: &wgpu::Device,
+        _: &worldrunner_render_gpu::census::MemoryCensus,
         _: &FrameTargets,
         _: &Resources,
     ) -> Result<StageSet, PostError> {
@@ -329,6 +332,7 @@ fn invalid_resources_and_missing_output_fail_before_encoding() {
     assert!(matches!(
         Resources::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             &[BufferSpec {
                 label: "bad",
                 size: 3,

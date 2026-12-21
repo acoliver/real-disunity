@@ -162,6 +162,7 @@ fn copy_rejects_integer_sources_without_gpu_validation_errors() {
         assert!(targets.resolve().is_none());
         let result = CopyOutput::new(&device, wgpu::TextureFormat::Rgba8Unorm).build(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             &targets,
             &Resources::default(),
         );

@@ -43,7 +43,13 @@ fn real_bloom_levels_match_the_reported_names() {
             weight: 1.0,
         }; 8],
     }
-    .append(&device, &mut set, targets.resolved(), None)
+    .append(
+        &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        &mut set,
+        targets.resolved(),
+        None,
+    )
     .unwrap();
     let stages: Vec<_> = set
         .stages
@@ -68,7 +74,12 @@ fn fixed_tone_stage_matches_the_reported_name() {
     let targets = targets(&device);
     let set = ToneMapOutput::new(wgpu::TextureFormat::Rgba8UnormSrgb, 1.0, ToneMap::Reinhard)
         .unwrap()
-        .build(&device, &targets, &Resources::default())
+        .build(
+            &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+            &targets,
+            &Resources::default(),
+        )
         .unwrap();
     assert_eq!(set.stages.len(), 1);
     let stage = &set.stages[0];

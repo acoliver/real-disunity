@@ -26,6 +26,7 @@ impl StageFactory for SpatialUpscale {
     fn build(
         &self,
         device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
         targets: &FrameTargets,
         _: &Resources,
     ) -> Result<StageSet, PostError> {
@@ -33,6 +34,7 @@ impl StageFactory for SpatialUpscale {
         let mut set = StageSet::default();
         append(
             device,
+            census,
             &mut set,
             targets.resolved(),
             targets.config().output_extent(),
@@ -44,6 +46,7 @@ impl StageFactory for SpatialUpscale {
 
 pub(crate) fn append(
     device: &wgpu::Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
     set: &mut StageSet,
     source: &wgpu::TextureView,
     output: [u32; 2],
@@ -53,12 +56,14 @@ pub(crate) fn append(
     let module = module(device, "FSR 1 spatial reconstruction");
     // Half precision between display-referred passes halves their memory traffic.
     let intermediate = sharpness.map(|_| {
-        let texture = crate::color_texture(
+        let texture = crate::targets::color_texture_with_census(
             device,
+            census,
             "RCAS input",
             output,
             wgpu::TextureFormat::Rgba16Float,
-        );
+        )
+        .expect("RCAS input allocation");
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         set.resources.textures.push(texture);
         view

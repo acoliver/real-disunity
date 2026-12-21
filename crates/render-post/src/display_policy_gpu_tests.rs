@@ -20,7 +20,11 @@ fn render(
     let (device, queue) = gpu;
     let factory = ToneMapOutput::new(wgpu::TextureFormat::Rgba8UnormSrgb, display.1, display.0)
         .unwrap()
-        .with_effects(device, *settings)
+        .with_effects(
+            device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+            *settings,
+        )
         .unwrap();
     let chain = PostChain::new(
         device,

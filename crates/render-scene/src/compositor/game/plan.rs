@@ -236,18 +236,22 @@ impl GameTargets {
             colors.push(self.color_attachment(spec, *output, source, &mut added)?);
         }
         // A pass whose colour outputs have different sizes or sample counts cannot open:
-        // wgpu draws every colour attachment in one pass at one viewport. A mixed-size MRT
+        // wgpu draws every colour attachment of one pass at one viewport. A mixed-size MRT
         // (e.g. a HalfFrame target beside a Frame target) is refused here, before any draw.
-        // The frame's prepass products are exempt: they carry the prepass's own extents, and
-        // the prepass itself opens with them (see `prefix_tests`).
-        if colors.len() > 1
-            && colors
-                .iter()
-                .any(|color| color.size != colors[0].size || color.samples != colors[0].samples)
-            && !spec
-                .colors
-                .iter()
-                .any(|output| matches!(output, ColorOutput::Prepass(_)))
+        // The frame's prepass products are exempt only for the outputs that are prepass
+        // products themselves: they carry the prepass's own extents, and the prepass itself
+        // opens with them (see `prefix_tests`). A non-prepass output of a different size
+        // beside them is still refused.
+        let mut non_prepass: Vec<&AttachmentDeclaration> = Vec::new();
+        for (output, color) in spec.colors.iter().zip(colors.iter()) {
+            if !matches!(output, ColorOutput::Prepass(_)) {
+                non_prepass.push(color);
+            }
+        }
+        if non_prepass.len() > 1
+            && non_prepass.iter().any(|color| {
+                color.size != non_prepass[0].size || color.samples != non_prepass[0].samples
+            })
         {
             return Err(FrameError::AttachmentContract(spec.entry()));
         }

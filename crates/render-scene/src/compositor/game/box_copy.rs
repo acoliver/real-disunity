@@ -7,15 +7,15 @@
 //! pixel of a 2x2 block gets that mean, so odd edges repeat the last row or column. The CPU
 //! rule in [`box_mean`] is the reference the shader implements; the GPU integration test
 //! compares the two channel by channel.
+use super::engine::{EngineConstants, FULLSCREEN_TRIANGLE_WGSL};
 use super::pass_target::PassTarget;
 use super::plan::{ColorOutput, GamePassSpec};
 use super::registry::GameBuild;
 use super::resources::GameResources;
-use super::snapshots::{FrameSnapshotHandle, SnapshotReads};
+use super::snapshots::{FrameSnapshotHandle, SnapshotImage, SnapshotReads};
 use super::targets::{TargetDeclaration, TargetExtent};
 use crate::shader::rewrite::ShaderRewrite;
 use std::sync::Arc;
-use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_post::{FrameError, GamePlace, PassEntry, PrepareContext};
 use worldrunner_render_program::binding::{
     BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind, ResourceLayout,
@@ -24,7 +24,7 @@ use worldrunner_render_program::module::{
     StageDeclarations, StageKind, StageModule, StageProgram, StageSource,
 };
 use worldrunner_render_program::runtime::{
-    GraphicsProgram, Import, ImportedDraw, ImportedGeometry, PreparedProgramDraw, ProgramRuntime,
+    GraphicsProgram, Import, ImportedDraw, PreparedProgramDraw, ProgramRuntime,
 };
 use worldrunner_render_program::state::RasterState;
 
@@ -33,6 +33,7 @@ use worldrunner_render_program::state::RasterState;
 pub struct BoxCopyDestination {
     pub declaration: TargetDeclaration,
     pub extent: [u32; 2],
+    source_extent: [u32; 2],
 }
 
 impl BoxCopyDestination {
@@ -122,7 +123,7 @@ pub struct OpaqueBoxCopy {
     source_origin: u32,
     resources: GameResources,
     snapshots: FrameSnapshotHandle,
-    draws: std::sync::Arc<std::sync::Mutex<Vec<PassEntry>>>,
+    entry: PassEntry,
 }
 
 impl OpaqueBoxCopy {
@@ -132,67 +133,16 @@ impl OpaqueBoxCopy {
         declaration: &TargetDeclaration,
     ) -> Result<Self, FrameError> {
         validate(build, spec, declaration)?;
-        let runtime = ProgramRuntime::new(
-            build.context.device().clone(),
-            build.context.submission().clone(),
-            AllocationBudget(1 << 24),
-        );
-        // The vertex shader writes pixel centres, so floor(position.xy) names the destination
-        // texel exactly. The HalfFrame copy starts at twice the destination texel; the Frame
-        // copy replicates each block mean over its 2x2 destination block.
-        let pixel_coordinate = if matches!(declaration.extent, TargetExtent::HalfFrame) {
-            "2 * vec2<i32>(floor(position.xy))"
-        } else {
-            "2 * (vec2<i32>(floor(position.xy)) / 2)"
-        };
-        let source = include_str!("box_copy.wgsl").anchored(
-            "compositor::game::box_copy",
-            1,
-            "PIXEL_COORDINATE",
-            pixel_coordinate,
-        );
-        let stage = |entry: &str, kind, declarations| {
-            StageProgram::new(
-                StageModule {
-                    source: StageSource::Wgsl(Arc::from(source.as_str())),
-                    entry_point: entry.to_owned(),
-                    kind,
-                },
-                declarations,
-            )
-            .map_err(|error| FrameError::FeaturePreparation {
-                feature: "opaque box copy",
-                reason: error.to_string(),
-            })
-        };
-        let fragment = StageDeclarations {
-            resources: ResourceLayout::new(vec![ResourceBinding {
-                at: BindingAddress { set: 0, binding: 0 },
-                source: BindingSource::Engine(EngineSemantic::named("opaque box copy source")),
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                kind: ResourceKind::Texture {
-                    dimension: wgpu::TextureViewDimension::D2,
-                    sample: wgpu::TextureSampleType::Float { filterable: false },
-                    multisampled: false,
-                },
-            }]),
-            constants: Vec::new(),
-        };
-        let program = runtime
-            .graphics_program(
-                &stage("vs", StageKind::Vertex, StageDeclarations::default())?,
-                &stage("fs", StageKind::Fragment, fragment)?,
-            )
-            .map_err(|error| FrameError::FeaturePreparation {
-                feature: "opaque box copy",
-                reason: error.to_string(),
-            })?;
+        let mut runtime = build.resources.runtime();
+        let program = build_program(&mut runtime, declaration)?;
+        drop(runtime);
         Ok(Self {
             program,
             destination: BoxCopyDestination {
                 declaration: declaration.clone(),
                 extent: output_extent(declaration.extent, build.frame.size)
                     .expect("validated extent"),
+                source_extent: build.frame.size,
             },
             source_origin: if matches!(declaration.extent, TargetExtent::HalfFrame) {
                 2
@@ -201,7 +151,7 @@ impl OpaqueBoxCopy {
             },
             resources: build.resources.clone(),
             snapshots: build.snapshots.clone(),
-            draws: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            entry: spec.entry(),
         })
     }
 
@@ -217,9 +167,9 @@ impl OpaqueBoxCopy {
         &self.program
     }
 
-    /// Prepares the box copy into `entry`, reading the colour snapshot of the frame being
-    /// prepared. The caller admits the returned draw and records it with
-    /// `DrawOffsets::NONE`.
+    /// Prepares the box copy into the entry `new` validated, reading the colour
+    /// snapshot of the frame being prepared. The caller admits the returned draw
+    /// and records it with `DrawOffsets::NONE`.
     pub fn prepare(
         &self,
         context: &PrepareContext<'_>,
@@ -231,6 +181,7 @@ impl OpaqueBoxCopy {
             reason: "the frame lent no colour snapshot".to_owned(),
         })?;
         let target = PassTarget::of(context, entry)?;
+        check_live(context, &target, &self.destination, source, self.entry)?;
         let raster = RasterState {
             cull: None,
             front_face: wgpu::FrontFace::Ccw,
@@ -253,7 +204,7 @@ impl OpaqueBoxCopy {
                     imports: std::slice::from_ref(&import),
                     sets: &[],
                     topology: wgpu::PrimitiveTopology::TriangleList,
-                    geometry: &ImportedGeometry::Vertices { first: 0, count: 3 },
+                    geometry: &EngineConstants::fullscreen_triangle(),
                     instances: 0..1,
                     owners: &[],
                 },
@@ -270,9 +221,125 @@ impl OpaqueBoxCopy {
             })?;
         drop(runtime);
         target.admit("opaque box copy", &draw)?;
-        self.draws.lock().unwrap().push(entry);
         Ok(draw)
     }
+}
+
+fn check_live(
+    context: &PrepareContext<'_>,
+    target: &PassTarget,
+    destination: &BoxCopyDestination,
+    source: &SnapshotImage,
+    validated_entry: PassEntry,
+) -> Result<(), FrameError> {
+    let refuse = |reason: String| FrameError::FeaturePreparation {
+        feature: "opaque box copy",
+        reason,
+    };
+    if target.entry() != validated_entry {
+        return Err(refuse(format!(
+            "the live entry {} is not the validated entry {validated_entry}",
+            target.entry()
+        )));
+    }
+    let expected = destination.extent;
+    if target.extent() != Some(expected) {
+        return Err(refuse(format!(
+            "the live destination is {:?}, not the validated {expected:?}",
+            target.extent()
+        )));
+    }
+    if target.color_formats() != &[wgpu::TextureFormat::Rgba16Float] || target.samples() != 1 {
+        return Err(refuse(
+            "the live destination is not a single-sample Rgba16Float colour".to_owned(),
+        ));
+    }
+    if target.depth_format().is_some() {
+        return Err(refuse("the live destination attaches a depth".to_owned()));
+    }
+    let view = context
+        .resource(destination.declaration.layer(0))
+        .map_err(|_| refuse("the frame lends no view of the validated destination".to_owned()))?;
+    if view.format() != wgpu::TextureFormat::Rgba16Float || view.size() != expected {
+        return Err(refuse(
+            "the live destination view does not match the validated declaration".to_owned(),
+        ));
+    }
+    let expected_source = destination.source_extent;
+    if source.texture.width() != expected_source[0] || source.texture.height() != expected_source[1]
+    {
+        return Err(refuse(format!(
+            "the live source is {}x{}, not the validated {expected_source:?}",
+            source.texture.width(),
+            source.texture.height()
+        )));
+    }
+    if source.texture.sample_count() != 1 {
+        return Err(refuse("the live source is multisampled".to_owned()));
+    }
+    Ok(())
+}
+
+fn build_program(
+    runtime: &mut ProgramRuntime,
+    declaration: &TargetDeclaration,
+) -> Result<GraphicsProgram, FrameError> {
+    // The vertex shader writes pixel centres, so floor(position.xy) names the
+    // destination texel exactly. The HalfFrame copy starts at twice the
+    // destination texel; the Frame copy replicates each block mean over its
+    // 2x2 destination block.
+    let pixel_coordinate = if matches!(declaration.extent, TargetExtent::HalfFrame) {
+        "2 * vec2<i32>(floor(position.xy))"
+    } else {
+        "2 * (vec2<i32>(floor(position.xy)) / 2)"
+    };
+    let source = format!(
+        "{FULLSCREEN_TRIANGLE_WGSL}
+{}",
+        include_str!("box_copy.wgsl")
+    )
+    .anchored(
+        "compositor::game::box_copy",
+        1,
+        "PIXEL_COORDINATE",
+        pixel_coordinate,
+    );
+    let stage = |entry: &str, kind, declarations| {
+        StageProgram::new(
+            StageModule {
+                source: StageSource::Wgsl(Arc::from(source.as_str())),
+                entry_point: entry.to_owned(),
+                kind,
+            },
+            declarations,
+        )
+        .map_err(|error| FrameError::FeaturePreparation {
+            feature: "opaque box copy",
+            reason: error.to_string(),
+        })
+    };
+    let fragment = StageDeclarations {
+        resources: ResourceLayout::new(vec![ResourceBinding {
+            at: BindingAddress { set: 0, binding: 0 },
+            source: BindingSource::Engine(EngineSemantic::named("opaque box copy source")),
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            kind: ResourceKind::Texture {
+                dimension: wgpu::TextureViewDimension::D2,
+                sample: wgpu::TextureSampleType::Float { filterable: false },
+                multisampled: false,
+            },
+        }]),
+        constants: Vec::new(),
+    };
+    runtime
+        .graphics_program(
+            &stage("vs", StageKind::Vertex, StageDeclarations::default())?,
+            &stage("fs", StageKind::Fragment, fragment)?,
+        )
+        .map_err(|error| FrameError::FeaturePreparation {
+            feature: "opaque box copy",
+            reason: error.to_string(),
+        })
 }
 
 fn validate(
@@ -296,6 +363,15 @@ fn validate(
         })
     {
         return Err(refuse("the pass must read exactly the colour snapshot"));
+    }
+    if !spec.reads.is_empty() {
+        return Err(refuse("the pass must read no declared targets"));
+    }
+    if !spec.mip_reads.is_empty() {
+        return Err(refuse("the pass must read no declared target mips"));
+    }
+    if !spec.frame_reads.is_empty() {
+        return Err(refuse("the pass must read no stock frame products"));
     }
     if spec.colors.len() != 1 || spec.depth.is_some() {
         return Err(refuse("the pass writes one colour attachment and no depth"));

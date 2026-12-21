@@ -32,6 +32,24 @@ const PATTERN: &str = "
     return vec4<f32>(x * 2.0 + 0.25, y * 1.5 + 0.5, (x + y) * 0.75, 0.25 + 0.5 * fract(x * 3.0));
 }";
 
+/// One non-affine HDR texel per pattern pixel: `i` is the pixel index in
+/// top-to-bottom, left-to-right order, `w` and `h` the frame extent. The values are
+/// chosen so no diagonal-only averaging and no affine fit reproduces them.
+pub fn pattern_texel(i: u32, w: u32, h: u32) -> [f32; 4] {
+    let x = (i % w) as f32;
+    let y = (i / w) as f32;
+    let wf = w as f32;
+    let hf = h as f32;
+    let xf = x / wf;
+    let yf = y / hf;
+    let z = (xf * 2.0 + 0.25).fract();
+    let r = 0.1 + 2.3 * z * z + 0.7 * yf;
+    let g = 0.2 + 1.9 * xf * xf * yf + 0.5 * xf;
+    let b = 0.05 + 3.1 * (xf * yf).fract() + 0.2 * yf;
+    let a = 0.3 + 0.4 * ((x + 2.0 * y) % 3.0) / 2.0;
+    [r, g, b, a]
+}
+
 const COPY_COLOR: &str = "
 @group(0) @binding(0) var snapshot: texture_2d<f32>;
 @fragment fn fs(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
@@ -52,6 +70,17 @@ pub enum CopyKind {
     NoColourRead,
     EarlyReader,
     WrongFormat,
+    ExtraSnapshotRead,
+    ExtraTargetRead,
+    ExtraMipRead,
+    ExtraFrameRead,
+    ExtraOutput,
+    ExtraDepth,
+    AbsentSource,
+    Patterned4x4,
+    Patterned5x3,
+    Patterned1x5,
+    Patterned1x1,
 }
 
 pub struct CopyGame {
@@ -69,14 +98,53 @@ impl CopyGame {
 
     fn extent(&self) -> TargetExtent {
         match self.kind {
-            CopyKind::Half => TargetExtent::HalfFrame,
+            CopyKind::Half | CopyKind::MixedMrt => TargetExtent::HalfFrame,
             _ => TargetExtent::Frame,
         }
+    }
+
+    pub fn patterned_size(&self) -> Option<[u32; 2]> {
+        match self.kind {
+            CopyKind::Patterned4x4 => Some([4, 4]),
+            CopyKind::Patterned5x3 => Some([5, 3]),
+            CopyKind::Patterned1x5 => Some([1, 5]),
+            CopyKind::Patterned1x1 => Some([1, 1]),
+            _ => None,
+        }
+    }
+
+    pub fn pattern_body(&self, size: [u32; 2]) -> String {
+        format!(
+            "
+@fragment fn fs(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {{
+    let i = u32(p.y) * {w}u + u32(p.x);
+    let x = f32(i % {w}u);
+    let y = f32(i / {w}u);
+    let xf = x / {w}.0;
+    let yf = y / {h}.0;
+    let z = fract(xf * 2.0 + 0.25);
+    return vec4<f32>(
+        0.1 + 2.3 * z * z + 0.7 * yf,
+        0.2 + 1.9 * xf * xf * yf + 0.5 * xf,
+        0.05 + 3.1 * fract(xf * yf) + 0.2 * yf,
+        0.3 + 0.4 * f32((u32(x) + 2u * u32(y)) % 3u) / 2.0);
+}}",
+            w = size[0],
+            h = size[1]
+        )
     }
 
     fn copy_declaration(&self) -> TargetDeclaration {
         TargetDeclaration::new(COPY, wgpu::TextureFormat::Rgba16Float, self.extent())
             .with_usage(wgpu::TextureUsages::COPY_SRC)
+    }
+
+    fn copy_layer(&self) -> worldrunner_render_post::ResourceRef {
+        self.copy_declaration().layer(0)
+    }
+
+    fn source_layer() -> worldrunner_render_post::ResourceRef {
+        Self::source_declaration().layer(0)
     }
 
     fn source_declaration() -> TargetDeclaration {
@@ -86,6 +154,58 @@ impl CopyGame {
             TargetExtent::Frame,
         )
         .with_usage(wgpu::TextureUsages::COPY_SRC)
+    }
+
+    fn program_with(
+        context: &GameBuild<'_>,
+        body: &str,
+        bindings: Vec<worldrunner_render_program::binding::ResourceBinding>,
+    ) -> GraphicsProgram {
+        let runtime = context.resources.runtime();
+        let program = common::graphics(
+            &runtime,
+            &format!("{VERTEX}{body}"),
+            "vs",
+            "fs",
+            StageDeclarations::default(),
+            StageDeclarations {
+                resources: ResourceLayout::new(bindings),
+                constants: Vec::new(),
+            },
+        );
+        drop(runtime);
+        program
+    }
+
+    fn standard_programs(&self, context: &GameBuild<'_>) -> Programs {
+        Programs {
+            pattern: Self::program_with(context, PATTERN, Vec::new()),
+            copy_color: Self::program_with(
+                context,
+                COPY_COLOR,
+                vec![common::texture_binding(
+                    0,
+                    "snapshot.color",
+                    wgpu::TextureSampleType::Float { filterable: false },
+                )],
+            ),
+        }
+    }
+
+    fn patterned_programs(&self, context: &GameBuild<'_>, size: [u32; 2]) -> Programs {
+        let body = self.pattern_body(size);
+        Programs {
+            pattern: Self::program_with(context, &body, Vec::new()),
+            copy_color: Self::program_with(
+                context,
+                COPY_COLOR,
+                vec![common::texture_binding(
+                    0,
+                    "snapshot.color",
+                    wgpu::TextureSampleType::Float { filterable: false },
+                )],
+            ),
+        }
     }
 }
 
@@ -106,27 +226,10 @@ impl GameFeatureFactory for CopyGame {
     }
 
     fn build(&self, context: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {
-        let runtime = context.resources.runtime();
-        let unfiltered = wgpu::TextureSampleType::Float { filterable: false };
-        let program = |body: &str, bindings: Vec<_>| {
-            common::graphics(
-                &runtime,
-                &format!("{VERTEX}{body}"),
-                "vs",
-                "fs",
-                StageDeclarations::default(),
-                StageDeclarations {
-                    resources: ResourceLayout::new(bindings),
-                    constants: Vec::new(),
-                },
-            )
-        };
-        let programs = Programs {
-            pattern: program(PATTERN, Vec::new()),
-            copy_color: program(
-                COPY_COLOR,
-                vec![common::texture_binding(0, "snapshot.color", unfiltered)],
-            ),
+        let programs = if let Some(size) = self.patterned_size() {
+            self.patterned_programs(context, size)
+        } else {
+            self.standard_programs(context)
         };
         let place = if self.kind == CopyKind::EarlyReader {
             GamePlace::AfterOpaque
@@ -138,19 +241,34 @@ impl GameFeatureFactory for CopyGame {
         } else {
             self.copy_declaration()
         };
-        let snapshots = if self.kind == CopyKind::NoColourRead {
-            SnapshotReads::NONE
-        } else {
-            SnapshotReads {
+        let snapshots = match self.kind {
+            CopyKind::NoColourRead => SnapshotReads::NONE,
+            CopyKind::ExtraSnapshotRead => SnapshotReads {
+                color: true,
+                linear_depth: true,
+                ..SnapshotReads::NONE
+            },
+            _ => SnapshotReads {
                 color: true,
                 ..SnapshotReads::NONE
-            }
+            },
         };
-        let spec = GamePassSpec::new(place, 0)
+        let mut spec = GamePassSpec::new(place, 0)
             .writing([ColorOutput::Target(output.layer(0))])
             .reading_snapshots(snapshots);
+        match self.kind {
+            CopyKind::ExtraTargetRead => spec = spec.reading([self.copy_layer()]),
+            CopyKind::ExtraMipRead => spec = spec.reading_mips([self.copy_layer()]),
+            CopyKind::ExtraFrameRead => spec = spec.sampling_frame([Self::source_layer()]),
+            CopyKind::ExtraOutput => {
+                spec = spec.writing([ColorOutput::Target(Self::source_layer())])
+            }
+            CopyKind::ExtraDepth => {
+                spec = spec.with_depth(worldrunner_render_scene::compositor::DepthAccess::ReadWrite)
+            }
+            _ => {}
+        }
         let copy = OpaqueBoxCopy::new(context, &spec, &output)?;
-        drop(runtime);
         Ok(Box::new(Game {
             kind: self.kind,
             targets: context.targets.clone(),
@@ -186,7 +304,7 @@ const SOURCE_ENTRY: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::AfterOp
 impl Game {
     fn extent(&self) -> TargetExtent {
         match self.kind {
-            CopyKind::Half => TargetExtent::HalfFrame,
+            CopyKind::Half | CopyKind::MixedMrt => TargetExtent::HalfFrame,
             _ => TargetExtent::Frame,
         }
     }
@@ -210,6 +328,52 @@ impl Game {
             ..SnapshotReads::NONE
         };
         match self.kind {
+            CopyKind::AbsentSource => vec![
+                GamePassSpec::new(GamePlace::AfterOpaqueSnapshots, 0)
+                    .writing([ColorOutput::Target(self.copy_layer())])
+                    .reading_snapshots(color_read),
+            ],
+            CopyKind::ExtraSnapshotRead => vec![
+                GamePassSpec::new(GamePlace::AfterOpaqueSnapshots, 0)
+                    .writing([ColorOutput::Target(self.copy_layer())])
+                    .reading_snapshots(SnapshotReads {
+                        color: true,
+                        linear_depth: true,
+                        ..SnapshotReads::NONE
+                    }),
+            ],
+            CopyKind::ExtraTargetRead => vec![
+                GamePassSpec::new(GamePlace::AfterOpaqueSnapshots, 0)
+                    .writing([ColorOutput::Target(self.copy_layer())])
+                    .reading([self.copy_layer()])
+                    .reading_snapshots(color_read),
+            ],
+            CopyKind::ExtraMipRead => vec![
+                GamePassSpec::new(GamePlace::AfterOpaqueSnapshots, 0)
+                    .writing([ColorOutput::Target(self.copy_layer())])
+                    .reading_mips([self.copy_layer()])
+                    .reading_snapshots(color_read),
+            ],
+            CopyKind::ExtraFrameRead => vec![
+                GamePassSpec::new(GamePlace::AfterOpaqueSnapshots, 0)
+                    .writing([ColorOutput::Target(self.copy_layer())])
+                    .sampling_frame([Self::source_layer()])
+                    .reading_snapshots(color_read),
+            ],
+            CopyKind::ExtraOutput => vec![
+                GamePassSpec::new(GamePlace::AfterOpaqueSnapshots, 0)
+                    .writing([
+                        ColorOutput::Target(self.copy_layer()),
+                        ColorOutput::Target(Self::source_layer()),
+                    ])
+                    .reading_snapshots(color_read),
+            ],
+            CopyKind::ExtraDepth => vec![
+                GamePassSpec::new(GamePlace::AfterOpaqueSnapshots, 0)
+                    .writing([ColorOutput::Target(self.copy_layer())])
+                    .with_depth(worldrunner_render_scene::compositor::DepthAccess::ReadWrite)
+                    .reading_snapshots(color_read),
+            ],
             CopyKind::NoColourRead => vec![
                 GamePassSpec::new(GamePlace::AfterOpaqueSnapshots, 0)
                     .writing([ColorOutput::Target(self.copy_layer())]),
@@ -232,6 +396,7 @@ impl Game {
                     .reading_snapshots(color_read),
             ],
             CopyKind::MixedMrt => vec![
+                GamePassSpec::new(GamePlace::AfterOpaque, 0).writing([ColorOutput::Frame]),
                 GamePassSpec::new(GamePlace::AfterOpaqueSnapshots, 0)
                     .writing([
                         ColorOutput::Target(
@@ -246,7 +411,12 @@ impl Game {
                     ])
                     .reading_snapshots(color_read),
             ],
-            CopyKind::Half | CopyKind::Frame => vec![
+            CopyKind::Half
+            | CopyKind::Frame
+            | CopyKind::Patterned4x4
+            | CopyKind::Patterned5x3
+            | CopyKind::Patterned1x5
+            | CopyKind::Patterned1x1 => vec![
                 GamePassSpec::new(GamePlace::AfterOpaque, 0).writing([ColorOutput::Frame]),
                 GamePassSpec::new(GamePlace::AfterOpaqueSnapshots, 0)
                     .writing([ColorOutput::Target(self.copy_layer())])
@@ -399,6 +569,39 @@ impl PreparedFeature for Frame {
 
 pub fn read_half_grid(rig: &Rig, texture: &wgpu::Texture) -> Vec<[f32; 4]> {
     rig.read_half(texture)
+}
+
+/// The exact half-float bits of `value`, so a comparison against a known input can be exact.
+pub fn f32_to_half(value: f32) -> u16 {
+    let bits = value.to_bits();
+    let sign = ((bits >> 16) & 0x8000) as u16;
+    let exponent = ((bits >> 23) & 0xff) as i32;
+    let mantissa = bits & 0x007f_ffff;
+    if exponent == 0xff {
+        return sign | 0x7c00 | if mantissa != 0 { 0x200 } else { 0 };
+    }
+    if exponent == 0 {
+        // Subnormal f32 values are far below the half range used by these tests.
+        return sign;
+    }
+    let half_exp = exponent - 112;
+    if half_exp >= 31 {
+        return sign | 0x7c00;
+    }
+    if half_exp <= 0 {
+        if half_exp < -10 {
+            return sign;
+        }
+        let shifted = (mantissa | 0x0080_0000) >> (14 - half_exp);
+        return sign | (shifted as u16);
+    }
+    let rounded =
+        if mantissa & 0x1fff > 0x1000 || (mantissa & 0x1fff == 0x1000 && mantissa & 0x2000 != 0) {
+            (mantissa >> 13) + 1
+        } else {
+            mantissa >> 13
+        };
+    sign | ((half_exp as u16) << 10) | (rounded as u16 & 0x3ff)
 }
 
 pub fn read_target(rig: &Rig) -> Result<Vec<[f32; 4]>, FrameError> {

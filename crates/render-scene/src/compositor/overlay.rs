@@ -309,14 +309,12 @@ impl OverlayStage {
         #[cfg(test)]
         pass_counts::overlay();
         let mut pass = encoder.begin_render_pass(&descriptor);
-        if let Some(depth) = sampled_depth {
-            pass.set_bind_group(0, depth, &[]);
-        }
         let counts = geometry.geometry.draw_overlay(
             &mut pass,
             OverlayPipelines {
                 ordinary: &pipelines.always,
                 depth: pipelines.tested.as_ref(),
+                depth_group: sampled_depth,
                 stream: pipelines.stream.as_ref().map(|(_, pipeline)| pipeline),
                 blur: blurred,
             },

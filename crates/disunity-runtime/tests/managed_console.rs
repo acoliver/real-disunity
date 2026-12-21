@@ -46,11 +46,25 @@ fn managed_console_entry() {
         let case = case
             .into_string()
             .expect("managed console case must be UTF-8");
-        let target = std::env::var_os("CARGO_TARGET_DIR")
-            .map_or_else(|| root.join("target"), |dir| root.join(dir));
+        // The fixture child target: managed.rs builds the silent Wwise library
+        // there, so the artifact directory must name the same child. The
+        // parent target may hold a stale or missing substitute, and a nested
+        // build in the parent target would rewrite the outer run's FFI
+        // artifacts.
+        let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(
+            || root.join("target"),
+            |dir| {
+                let dir = PathBuf::from(dir);
+                if dir.is_absolute() {
+                    dir
+                } else {
+                    root.join(dir)
+                }
+            },
+        );
         graphics::run(
             &tests,
-            &target.join("debug"),
+            &target.join("fixture").join("debug"),
             (!case.is_empty()).then_some(case.as_str()),
         );
         println!("PASS: Rust typed managed console entry completed");

@@ -349,6 +349,22 @@ fn session_pointer_scripts_ignore_window_frame_limits_but_check_coordinates() {
 }
 
 #[test]
+fn session_pointer_scripts_allow_a_click_release_beyond_the_window_limit() {
+    let click = ["--frames", "1", "--click", "0", "32", "32"];
+    let player = ["--player", "Game_Data"];
+    let socket = ["--session", "run.sock"];
+    let session = parsed(&[&player[..], &socket, &click].concat()).unwrap();
+    super::check_pointer_scripts(&session).unwrap();
+    for mode in [player, socket] {
+        let ordinary = parsed(&[&mode[..], &click].concat()).unwrap();
+        assert_eq!(
+            super::check_pointer_scripts(&ordinary).unwrap_err(),
+            "pointer event at frame 1 is outside --frames 1"
+        );
+    }
+}
+
+#[test]
 fn pointer_scripts_reject_bad_coordinates_frames_and_headless_modes() {
     for args in [
         &["--move", "0", "-1", "2"][..],

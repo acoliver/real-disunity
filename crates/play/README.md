@@ -24,13 +24,13 @@ cargo run -p worldrunner-play -- breakout --frames 300 --fixed-dt 20 --key 30:a:
   Play writes each file when the capture arrives and prints `frame N captured to FILE` only after it finishes the PNG and flushes the output buffer.
   If a write or flush fails, the run stops with an error naming the frame and file. The failed file may be incomplete. Earlier successful files are kept.
   The run also fails if a requested frame never arrives.
-  A FRAME that is not among the `--frames` run is refused before the game starts.
+  For a windowed run, Play rejects captures outside `--frames` before the game starts.
 - `--seed N`: Seed the game's `Random` before the scene loads, so runs with `--fixed-dt` and the same keys repeat exactly.
   Without it, as in Unity, each run differs.
 - `--font FILE`: The TrueType file to use for Unity's built-in Arial.
 - `--move FRAME X Y`: move to top-left client physical pixels `(X,Y)` before game update FRAME, without pressing a button.
-- `--click FRAME X Y`: move to top-left client physical pixels `(X,Y)`, press left before game update FRAME, then release before FRAME+1. Coordinates use the client area in physical pixels, with no DPI division. FRAME+1 must be within `--frames` when specified.
-- `--wheel FRAME DX DY`: deliver a signed line-unit wheel delta before game update FRAME. Pointer scripts require a windowed run; they are rejected with `--screen` and `--read-target`.
+- `--click FRAME X Y`: move to top-left client physical pixels `(X,Y)`, press left before game update FRAME, then release before FRAME+1. Coordinates use the client area in physical pixels, with no DPI division. For a windowed run with `--frames`, the release must fall within the run.
+- `--wheel FRAME DX DY`: deliver a signed line-unit wheel delta before game update FRAME. Pointer scripts work in a window or a `--player` session. Play rejects them with `--screen` and `--read-target`.
   On Linux the default is the font `fc-match Arial` selects, usually Liberation Sans, whose metrics match Arial.
 
 With `--key`, `--move`, `--click` or `--wheel`, the script supplies all game input. Desktop
@@ -98,7 +98,9 @@ Key actions are `down`, `up` and `tap`. Buttons are `left`, `middle` and `right`
 `--key`, `--move`, `--click`, `--wheel` and `--capture` run at their scheduled game frames and produce no socket replies.
 For example, with `--capture 0:first.png`, sending `{"command":"step","ticks":2}` writes `first.png` at frame 0 and returns one reply at frame 1, tick 2.
 
-In a session, `--frames` limits neither scheduled input nor captures. The client controls how far Play advances. Quit or disconnect ends the session. Play reports any unwritten scheduled files after closing the socket.
+In a session, `--frames` limits neither scheduled input nor captures. The client controls how far Play advances.
+For example, with `--frames 1 --click 1 32 32`, step three ticks to process the press at frame 1 and the release at frame 2.
+Quit or disconnect ends the session. Play reports any unwritten scheduled files after closing the socket.
 To finish, send `{"command":"quit"}` and read the final reply. Play closes the connection after that reply, so the client can read to EOF without closing its end first.
 Disconnecting between commands also ends the session. Play removes the socket path on shutdown. If writing a reply takes more than one second, Play closes the connection.
 
@@ -238,7 +240,7 @@ A frame or flush the GPU refuses whole, or whose work goes without an allocation
 The report still prints, and `refused whole` and `failures` keep counting what was refused.
 The UI is the screen-space overlay the world holds at FRAME, laid out for the screen's size (see "Windowless runs" below); a world with no overlay canvas gives the screen as it is.
 The player reads the same size as its `Screen`.
-A run without `--screen`, `--size`, `--capture`, `--key` or `--read-target` has no viewer and no screen: it advances the game and does its offscreen work on the player's own device.
+A plain `--player` run without `--session`, `--screen`, `--size`, `--capture`, `--read-target` or scripted input has no viewer and no screen. It advances the game and does its offscreen work on the player's own device.
 
 ### Reading a record's target
 
@@ -726,7 +728,8 @@ The window's own textures (sprites, UI graphics and mesh slots, `PlayerTextures`
 Each startup snapshots host `MemAvailable` once, so repeated device requests in that startup use identical inputs while retaining the adaptive budget policy.
 The original games' driver (`play_game_window`) draws 2D worlds through `RetainedUpdate::World`, has no player GPU and runs no offscreen work.
 Both drivers share the window script (`window_script.rs`): scheduled keys and the step of each game frame, requested captures with the hold that keeps a capture to its frame, and the frame after which the window closes.
-A run with no viewer (no `--size`, `--capture`, `--key` or `--screen`, or one that only reads targets) keeps the player's own device and its submit-and-wait path (`gpu_player/frame.rs`) to measure the game and its GPU work; every run that shows a frame goes through the retained host (see "Windowless runs").
+A run with no viewer, including one that only reads targets, keeps the player's own device and its submit-and-wait path (`gpu_player/frame.rs`) to measure the game and its GPU work.
+Every run that shows a frame, including a `--session` run, goes through the retained host (see "Windowless runs").
 
 `play_player_window` draws built-player mesh objects and screen-space overlay UI
 through the retained scene renderer.

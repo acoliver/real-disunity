@@ -170,6 +170,40 @@ fn groups_track_exact_imports() {
 }
 
 #[test]
+fn replacement_texture_is_a_distinct_import() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let (context, resources) = resources();
+    let device = context.device();
+    let mut external = GameExternalSet::new(
+        external_set(&resources),
+        base_imports(device, uniform_buffer(device, 0)),
+    );
+    let params = uniform_buffer(device, 0);
+    let sampled = sampler(device, true);
+    let imports = |texture: &wgpu::Texture| {
+        vec![
+            Import::buffer(EngineSemantic::named("params"), params.clone()),
+            Import::texture(
+                EngineSemantic::named("sample"),
+                texture.clone(),
+                texture.create_view(&wgpu::TextureViewDescriptor::default()),
+            ),
+            Import::sampler(EngineSemantic::named("sampled"), sampled.clone()),
+        ]
+    };
+    let first_texture = texture(device);
+    let second_texture = texture(device);
+    let before = resources.runtime().stats().bind_groups_built;
+    external
+        .resolve(&resources, &imports(&first_texture))
+        .unwrap();
+    external
+        .resolve(&resources, &imports(&second_texture))
+        .unwrap();
+    assert_eq!(resources.runtime().stats().bind_groups_built, before + 2);
+}
+
+#[test]
 fn buffer_slices_and_texture_ranges_are_distinct_imports() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let (context, resources) = resources();
@@ -283,12 +317,13 @@ fn shadow_drop_restores_neutral_base() {
     let built = |resources: &GameResources| resources.runtime().stats().bind_groups_built;
     let before = built(&resources);
     let params = uniform_buffer(device, 0);
+    let sample = texture(device);
     let current = vec![
         Import::buffer(EngineSemantic::named("params"), params.clone()),
         Import::texture(
             EngineSemantic::named("sample"),
-            texture(device),
-            texture(device).create_view(&wgpu::TextureViewDescriptor::default()),
+            sample.clone(),
+            sample.create_view(&wgpu::TextureViewDescriptor::default()),
         ),
         Import::sampler(EngineSemantic::named("sampled"), sampler(device, true)),
     ];
@@ -341,6 +376,11 @@ fn three_recent_import_sets_reuse_and_uniform_writes_hit() {
     external
         .resolve(&resources, &imports(&sample, &view_a))
         .unwrap();
+    context.submission().write_buffer(&params, 0, &[7; 16]);
+    external
+        .resolve(&resources, &imports(&sample, &view_a))
+        .unwrap();
+    assert_eq!(resources.runtime().stats().bind_groups_built, before + 1);
     external
         .resolve(&resources, &imports(&sample, &view_b))
         .unwrap();

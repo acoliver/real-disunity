@@ -177,6 +177,7 @@ fn shadowed_route_game_target_uses_one_texture() {
     let mut renderer = shadowed(&context, &declared_scene(), settings()).unwrap();
     renderer.scene_mut().set_deferred_route(Some(route()));
     let mut scheduler = lit_scheduler(&context);
+    renderer.scene_mut().register_deferred_route(&mut scheduler);
     crate::compositor::GamePasses::new()
         .with(super::sdsm::route_writer())
         .install(&mut scheduler, &context, None)
@@ -193,6 +194,58 @@ fn frame(renderer: &mut ShadowedScene, context: &GpuContext) {
     let target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
     let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
     render_target(renderer, &mut scheduler, context, &view(), &target).unwrap();
+}
+
+#[test]
+fn retain_declared_route_from_keeps_texture_identity() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let scene = declared_scene();
+    let pipelines = crate::renderer::ScenePipelines::new(
+        context.device(),
+        crate::renderer::ScenePipelineOptions::new(OffscreenTarget::SCENE_FORMAT, 1),
+    )
+    .unwrap();
+    let mut previous = crate::draw::SceneGpu::upload(
+        context.device(),
+        context.submission(),
+        crate::draw::PreparedScene::new(&scene).unwrap(),
+        &pipelines,
+        None,
+    )
+    .unwrap();
+    previous.set_game_material_programs(&programs(0)).unwrap();
+    previous.set_deferred_route(Some(route()));
+    let mut passes = Vec::new();
+    let mut views = Vec::new();
+    let mut declaration =
+        worldrunner_render_post::FeatureDeclaration { passes: Vec::new(), effects: Vec::new() };
+    previous
+        .plan_gbuffer(context.device(), [8, 8], &mut passes, &mut views, &mut declaration)
+        .unwrap();
+    let before = previous.route_texture("albedo").unwrap();
+    let mut next = crate::draw::SceneGpu::upload(
+        context.device(),
+        context.submission(),
+        crate::draw::PreparedScene::new(&scene).unwrap(),
+        &pipelines,
+        None,
+    )
+    .unwrap();
+    next.retain_declared_route_from(&previous).unwrap();
+    let mut passes = Vec::new();
+    let mut views = Vec::new();
+    let mut declaration =
+        worldrunner_render_post::FeatureDeclaration { passes: Vec::new(), effects: Vec::new() };
+    next.plan_gbuffer(context.device(), [8, 8], &mut passes, &mut views, &mut declaration)
+        .unwrap();
+    let after = next.route_texture("albedo").unwrap();
+    assert_eq!(before, after, "a retained route keeps its planned texture");
+    assert_eq!(
+        next.route_handle().unwrap().view("albedo").unwrap().texture(),
+        &before,
+        "a handle over the retained slot sees the same texture"
+    );
 }
 
 #[test]

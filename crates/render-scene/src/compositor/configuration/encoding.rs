@@ -128,6 +128,12 @@ impl ConfiguredFrameRenderer {
     pub fn game_targets(&self) -> crate::compositor::GameTargets {
         self.state.current().game_targets()
     }
+
+    /// The deferred route handle of the live generation, when one is registered.
+    pub fn route_handle(&self) -> Option<crate::compositor::RouteHandle> {
+        self.state.current().game.route.clone()
+    }
+
     /// The projection jitter the configuration selected, `None` when the scene passes render
     /// unjittered. Derived from the settings on construction and on every reconfiguration.
     pub fn projection_jitter(&self) -> Option<worldrunner_render_post::ProjectionJitter> {

@@ -51,7 +51,7 @@ mod contact;
 mod contours;
 pub(crate) mod decals;
 pub(crate) mod deferred;
-pub use deferred::DeferredRoute;
+pub use deferred::{DeferredRoute, DeferredSlot};
 pub(crate) mod local_light_diagnostics;
 pub(crate) mod local_lights;
 mod skin_poses;
@@ -599,7 +599,8 @@ impl SceneGpu {
         if let Some(programs) = &previous.declared_programs {
             self.set_game_material_programs(programs)?;
         }
-        self.set_deferred_route(previous.declared_route.clone());
+        let slot = previous.deferred_slot();
+        self.set_deferred_route_with_slot(previous.declared_route.clone(), slot);
         Ok(())
     }
 

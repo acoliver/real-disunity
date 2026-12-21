@@ -134,7 +134,7 @@ pub use game::MAX_WINDOW_SLOTS;
 pub use game::OcclusionDepth;
 pub use game::PassTarget;
 pub use game::PostWaterDepth;
-pub(crate) use game::RouteHandle;
+pub use game::RouteHandle;
 pub use game::SampledMatch;
 pub use game::SceneMeshSlot;
 pub use game::ShadowCascade;

@@ -103,6 +103,29 @@ impl DeferredRoute {
     pub(crate) fn declarations(&self) -> Vec<(&'static str, wgpu::TextureFormat)> {
         self.targets.clone()
     }
+
+    /// A fresh shared slot for this route and the handle a renderer generation borrows
+    /// through it. A resident `Deferred` built with `set_deferred_route_with_slot` shares
+    /// this slot, so the handle sees the targets a frame plans.
+    pub fn shared_slot(&self) -> (DeferredSlot, crate::compositor::RouteHandle) {
+        let slot = DeferredSlot::default();
+        let handle = crate::compositor::RouteHandle::from_route(
+            self.declarations(),
+            slot.shared(),
+        );
+        (slot, handle)
+    }
+}
+
+/// The shared target slot of one deferred route, held by the resident `Deferred` and by
+/// every handle a renderer generation borrows through it.
+#[derive(Clone, Debug, Default)]
+pub struct DeferredSlot(std::sync::Arc<parking_lot::RwLock<Option<Targets>>>);
+
+impl DeferredSlot {
+    pub(crate) fn shared(&self) -> std::sync::Arc<parking_lot::RwLock<Option<Targets>>> {
+        self.0.clone()
+    }
 }
 
 /// The route and the targets made for the frame size last planned.
@@ -209,9 +232,13 @@ impl Targets {
 
 impl Deferred {
     pub(super) fn new(route: DeferredRoute) -> Self {
+        Self::with_slot(route, DeferredSlot::default())
+    }
+
+    pub(super) fn with_slot(route: DeferredRoute, slot: DeferredSlot) -> Self {
         Self {
             route,
-            targets: std::sync::Arc::default(),
+            targets: slot.shared(),
             lighting: parking_lot::RwLock::default(),
         }
     }
@@ -346,8 +373,51 @@ impl super::SceneGpu {
     /// Takes `route` as the scene's deferred route, or drops it: from the next frame the engine
     /// G-buffer pass draws the game-declared meshes into its targets.
     pub fn set_deferred_route(&mut self, route: Option<DeferredRoute>) {
+        self.set_deferred_route_with_slot(route, None);
+    }
+
+    /// Takes `route` as the scene's deferred route, or drops it, reusing `slot` for the
+    /// targets when given. A slot prepared before the renderer generation builds keeps the
+    /// textures a game inventory borrows for that generation.
+    pub fn set_deferred_route_with_slot(
+        &mut self,
+        route: Option<DeferredRoute>,
+        slot: Option<DeferredSlot>,
+    ) {
         self.declared_route.clone_from(&route);
-        self.deferred = route.map(Deferred::new);
+        self.deferred = route.map(|route| Deferred::with_slot(route, slot.unwrap_or_default()));
+    }
+
+    /// The deferred route's shared target slot, for a renderer generation that borrows the
+    /// route's targets. `None` when the scene has no route.
+    pub fn deferred_slot(&self) -> Option<DeferredSlot> {
+        self.deferred
+            .as_ref()
+            .map(|deferred| DeferredSlot(deferred.targets.clone()))
+    }
+
+    /// Registers the route on a renderer generation, so a game inventory installed on it
+    /// borrows the route's targets instead of allocating its own. Call this before the
+    /// inventory installs; the borrows read the route's current views through the handle,
+    /// so a resize that replaces the route's targets is seen by the next lookup.
+    pub fn register_deferred_route(&self, renderer: &mut crate::compositor::FrameRenderer) {
+        if let Some(deferred) = &self.deferred {
+            renderer.game.route = Some(crate::compositor::RouteHandle::from_route(
+                deferred.route.declarations(),
+                deferred.targets.clone(),
+            ));
+        }
+    }
+
+    /// A handle over this scene's route slot, for a renderer generation built before the
+    /// resident scene registers its route. `None` when the scene has no route.
+    pub fn route_handle(&self) -> Option<crate::compositor::RouteHandle> {
+        self.deferred.as_ref().map(|deferred| {
+            crate::compositor::RouteHandle::from_route(
+                deferred.route.declarations(),
+                deferred.targets.clone(),
+            )
+        })
     }
 
     /// Refuses a multisampled scene that has a deferred route: the G-buffer targets are
@@ -424,19 +494,6 @@ impl super::SceneGpu {
         self.deferred
             .as_ref()
             .map_or_else(Vec::new, Deferred::gbuffer_textures)
-    }
-
-    /// Registers the route on a renderer generation, so a game inventory installed on it
-    /// borrows the route's targets instead of allocating its own. Call this before the
-    /// inventory installs; the borrows read the route's current views through the handle,
-    /// so a resize that replaces the route's targets is seen by the next lookup.
-    pub fn register_deferred_route(&self, renderer: &mut crate::compositor::FrameRenderer) {
-        if let Some(deferred) = &self.deferred {
-            renderer.game.route = Some(crate::compositor::RouteHandle::from_route(
-                deferred.route.declarations(),
-                deferred.targets.clone(),
-            ));
-        }
     }
 
     /// The current attachment view of the route target `name`, for a game inventory that

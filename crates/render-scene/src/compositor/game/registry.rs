@@ -362,7 +362,7 @@ impl GamePasses {
 /// the route's current views through it, so a resize that replaces the route's targets is
 /// seen by the next lookup.
 #[derive(Clone)]
-pub(crate) struct RouteHandle {
+pub struct RouteHandle {
     targets: Vec<(&'static str, wgpu::TextureFormat)>,
     view: RouteViewFn,
 }

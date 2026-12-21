@@ -108,7 +108,7 @@ pub use registry::GameBuild;
 pub use registry::GameFeatureFactory;
 pub use registry::GamePasses;
 pub(crate) use registry::Installed;
-pub(crate) use registry::RouteHandle;
+pub use registry::RouteHandle;
 pub use replacement::StockReplacement;
 pub use resources::GameBlockDestination;
 pub use resources::GameBuffer;

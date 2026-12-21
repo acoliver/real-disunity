@@ -346,6 +346,7 @@ impl super::SceneGpu {
     /// Takes `route` as the scene's deferred route, or drops it: from the next frame the engine
     /// G-buffer pass draws the game-declared meshes into its targets.
     pub fn set_deferred_route(&mut self, route: Option<DeferredRoute>) {
+        self.declared_route = route.clone();
         self.deferred = route.map(Deferred::new);
     }
 

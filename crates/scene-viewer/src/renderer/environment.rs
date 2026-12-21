@@ -48,11 +48,14 @@ pub(super) fn register_declared(
     let Some(register) = &game.declared else {
         return Ok(());
     };
-    let (programs, route) = register(context).map_err(ViewerError::DeclaredRegistration)?;
+    let resources = worldrunner_render_scene::compositor::GameResources::for_context(context);
+    let (programs, route) =
+        register(context, &resources).map_err(ViewerError::DeclaredRegistration)?;
     resident
         .scene_mut()
         .set_game_material_programs(&programs)
         .map_err(|error| ViewerError::DeclaredRegistration(error.to_string()))?;
+    resident.scene_mut().set_declared_resources(resources);
     resident.scene_mut().set_deferred_route(route);
     Ok(())
 }

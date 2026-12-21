@@ -1,9 +1,9 @@
 //! What a block transfer or a readback asked of game resources refuses before anything is
 //! recorded, on a device that records nothing.
 use super::{GameBlockDestination, GameLevel, GameResourceError, GameResources, GameTexture};
-use crate::compositor::GameTextureDeclaration;
 use crate::compositor::game::resources::SharedTextures;
 use crate::compositor::game::{GameTargets, TargetDeclaration, TargetExtent, TargetStore};
+use crate::compositor::{GameBufferDeclaration, GameBufferUsage, GameTextureDeclaration};
 use std::sync::Arc;
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_gpu::submission::SubmissionAuthority;
@@ -276,4 +276,41 @@ fn game_resources_keep_their_configuration_generation_across_replacement() {
         .unwrap()
         .index()
         .unwrap();
+}
+
+#[test]
+fn game_resources_can_be_created_from_a_gpu_context() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = crate::device::GpuContext::shared_for_test().unwrap();
+    let resources = GameResources::for_context(&context);
+    let handle = resources
+        .declare_buffer(&GameBufferDeclaration {
+            label: "declared context buffer",
+            usage: GameBufferUsage::Uniform,
+            contents: &[1, 2, 3, 4],
+        })
+        .unwrap();
+    assert!(
+        resources
+            .import_buffer(
+                worldrunner_render_program::binding::EngineSemantic::named("context buffer"),
+                handle,
+            )
+            .is_ok()
+    );
+}
+
+#[test]
+fn declared_buffer_readback_returns_its_initial_contents() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = crate::device::GpuContext::shared_for_test().unwrap();
+    let resources = GameResources::for_context(&context);
+    let buffer = resources
+        .declare_buffer(&GameBufferDeclaration {
+            label: "readback test buffer",
+            usage: GameBufferUsage::Uniform,
+            contents: &[4, 3, 2, 1],
+        })
+        .unwrap();
+    assert_eq!(&resources.read_buffer(buffer).unwrap()[..4], &[4, 3, 2, 1]);
 }

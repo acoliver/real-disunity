@@ -368,6 +368,9 @@ pub struct SceneGpu {
     celestial: Option<crate::sky::meshes::Meshes>,
     /// The scene's deferred route, which plans the engine G-buffer pass.
     deferred: Option<deferred::Deferred>,
+    declared_resources: Option<crate::compositor::GameResources>,
+    declared_programs: Option<crate::object::GameMaterialPrograms>,
+    declared_route: Option<deferred::DeferredRoute>,
     casters: caster_edits::CasterEdits,
     pub(crate) ssao: Option<worldrunner_render_plan::SceneSsao>,
     pub(crate) post: worldrunner_render_post::HdrPostSettings,
@@ -517,6 +520,9 @@ impl SceneGpu {
             decals,
             celestial: celestial::upload(device, scene, pipelines, &meshes),
             deferred: None,
+            declared_resources: None,
+            declared_programs: None,
+            declared_route: None,
             sky: crate::sky::Sky::upload(device, scene, pipelines, &views, &placeholder_view)?,
             casters: caster_edits::CasterEdits::default(),
             post: resources::post_settings(scene)?,
@@ -575,6 +581,27 @@ impl SceneGpu {
     /// # Errors
     /// [`DrawError::GameProgram`] for a program of a format the scene does not declare, or whose
     /// vertex locations collide with the engine instance stream; nothing changes then.
+    /// Replaces the route's resident resource store, independent of renderer-generation stores.
+    pub fn set_declared_resources(&mut self, resources: crate::compositor::GameResources) {
+        self.declared_resources = Some(resources);
+    }
+
+    /// Returns the route's resident resource store, if one has been registered.
+    pub fn declared_resources(&self) -> Option<&crate::compositor::GameResources> {
+        self.declared_resources.as_ref()
+    }
+
+    /// Carries declared route state across a retained resource edit without re-registering a
+    /// second store for the same resident route.
+    pub fn retain_declared_route_from(&mut self, previous: &Self) -> Result<(), DrawError> {
+        self.declared_resources = previous.declared_resources.clone();
+        if let Some(programs) = &previous.declared_programs {
+            self.set_game_material_programs(programs)?;
+        }
+        self.set_deferred_route(previous.declared_route.clone());
+        Ok(())
+    }
+
     pub fn set_game_material_programs(
         &mut self,
         programs: &crate::object::GameMaterialPrograms,
@@ -596,6 +623,7 @@ impl SceneGpu {
                     .keys()
                     .map(|&material| (material, program.caster_displacement))
             }));
+        self.declared_programs = Some(programs.clone());
         Ok(())
     }
 

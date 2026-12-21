@@ -196,6 +196,16 @@ pub struct GameResources {
 }
 
 impl GameResources {
+    /// Creates an independent game resource store on the device and submission authority of
+    /// `context`. Use this for resources whose lifetime belongs to a resident scene.
+    pub fn for_context(context: &crate::device::GpuContext) -> Self {
+        Self::new(
+            context.device(),
+            context.submission(),
+            SharedTextures::default(),
+        )
+    }
+
     /// The resources of a factory on the renderer's device and authority, sharing `shared`
     /// with the generation's other factories. The program runtime shares the device's budget
     /// with the census, so every factory's runtime is admitted against what the device has
@@ -312,7 +322,7 @@ impl GameResources {
                     &wgpu::BufferDescriptor {
                         label: Some(label),
                         size: bytes,
-                        usage: usage | wgpu::BufferUsages::COPY_DST,
+                        usage: usage | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
                         mapped_at_creation: true,
                     },
                 )
@@ -336,6 +346,77 @@ impl GameResources {
             store: self.id,
             index: index(store.buffers.len()),
         })
+    }
+
+    /// Reads a declared buffer after submitting a staging copy. Intended for engine tests.
+    #[cfg(feature = "test-support")]
+    pub fn read_buffer(&self, handle: GameBuffer) -> Result<Vec<u8>, GameResourceError> {
+        let (label, source, size) = {
+            let store = self.store.read();
+            let declared = self.buffer(&store, handle)?;
+            (
+                declared.label.clone(),
+                declared.buffer.clone(),
+                declared.buffer.size(),
+            )
+        };
+        let staging = self
+            .authority
+            .census()
+            .create_buffer(
+                &self.device,
+                &format!("{label} readback"),
+                ResourceClass::Staging,
+                &wgpu::BufferDescriptor {
+                    label: Some(&format!("{label} readback")),
+                    size,
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                    mapped_at_creation: false,
+                },
+            )
+            .map_err(GameResourceError::from)?;
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        encoder.copy_buffer_to_buffer(&source, 0, &staging, 0, size);
+        self.authority
+            .submit_commands([encoder.finish()])
+            .map_err(|error| GameResourceError::Readback {
+                label: label.clone(),
+                reason: error.to_string(),
+            })?;
+        let (send, receive) = std::sync::mpsc::channel();
+        staging
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                let _ = send.send(result);
+            });
+        self.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| GameResourceError::Readback {
+                label: label.clone(),
+                reason: error.to_string(),
+            })?;
+        receive
+            .recv()
+            .map_err(|error| GameResourceError::Readback {
+                label: label.clone(),
+                reason: error.to_string(),
+            })?
+            .map_err(|error| GameResourceError::Readback {
+                label: label.clone(),
+                reason: error.to_string(),
+            })?;
+        let bytes = staging
+            .slice(..)
+            .get_mapped_range()
+            .map_err(|error| GameResourceError::Readback {
+                label: label.clone(),
+                reason: error.to_string(),
+            })?
+            .to_vec();
+        staging.unmap();
+        Ok(bytes)
     }
 
     /// Creates the texture `declaration` describes, holding its texels or zeros.
@@ -716,4 +797,13 @@ fn filled(
 /// The index of the entry just pushed into a list of `len`.
 fn index(len: usize) -> u32 {
     u32::try_from(len - 1).expect("fewer than 2^32 declared resources")
+}
+
+impl std::fmt::Debug for GameResources {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("GameResources")
+            .field("id", &self.id)
+            .finish()
+    }
 }

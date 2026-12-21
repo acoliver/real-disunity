@@ -136,6 +136,7 @@ pub struct ViewerOptions {
 pub type DeclaredRegistration = std::sync::Arc<
     dyn Fn(
             &worldrunner_render_scene::device::GpuContext,
+            &worldrunner_render_scene::compositor::GameResources,
         ) -> Result<
             (
                 worldrunner_render_scene::GameMaterialPrograms,

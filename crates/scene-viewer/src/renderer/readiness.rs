@@ -317,7 +317,7 @@ impl Streaming {
     fn stage_resident(
         &mut self,
         context: &super::GpuContext,
-        previous: Option<&mut Resident>,
+        mut previous: Option<&mut Resident>,
         (presentation, beside): (&mut Presentation, u64),
         front: &Preparation,
         mut prepared: worldrunner_render_scene::draw::PreparedScene,
@@ -343,7 +343,7 @@ impl Streaming {
             prepared,
             shadows,
             profile,
-            previous.map(Resident::scene_mut).as_deref(),
+            previous.as_deref_mut().map(Resident::scene_mut).as_deref(),
         );
         let validation = scope
             .finish()
@@ -351,6 +351,10 @@ impl Streaming {
         if let Ok(mut next) = next {
             if let QueuedUpdate::ReplaceScene(candidate) = &front.update {
                 super::environment::register_declared(context, &mut next, &candidate.game)?;
+            } else if let Some(previous) = previous.as_deref_mut() {
+                next.scene_mut()
+                    .retain_declared_route_from(previous.scene_mut())
+                    .map_err(|error| ViewerError::DeclaredRegistration(error.to_string()))?;
             }
             next.scene_mut()
                 .retain_resource_reservation(reservation.resident);

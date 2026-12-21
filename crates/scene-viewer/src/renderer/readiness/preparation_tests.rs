@@ -13,7 +13,16 @@ fn first_resident_registers_declared_programs_and_deferred_route() {
     let calls = std::sync::Arc::new(AtomicUsize::new(0));
     let registration_calls = calls.clone();
     let game = crate::GameRendering {
-        declared: Some(std::sync::Arc::new(move |_| {
+        declared: Some(std::sync::Arc::new(move |_, resources| {
+            resources
+                .declare_buffer(
+                    &worldrunner_render_scene::compositor::GameBufferDeclaration {
+                        label: "route registration uniform",
+                        usage: worldrunner_render_scene::compositor::GameBufferUsage::Uniform,
+                        contents: &[0; 16],
+                    },
+                )
+                .map_err(|error| error.to_string())?;
             registration_calls.fetch_add(1, Ordering::SeqCst);
             Ok((
                 crate::GameMaterialPrograms::default(),
@@ -60,6 +69,11 @@ fn first_resident_registers_declared_programs_and_deferred_route() {
     .unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert!(resident.scene_mut().has_deferred_route());
+    assert!(resident.scene_mut().declared_resources().is_some());
+    assert_eq!(
+        resident.scene_mut().declared_resources().unwrap().bytes(),
+        16
+    );
 }
 fn source(side: u32, changed: bool) -> RenderScene {
     let base = super::super::retained_tests::terrain_source();

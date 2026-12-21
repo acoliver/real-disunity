@@ -39,6 +39,7 @@ use super::frame::Skip;
 use super::ids;
 use super::mesh_draw::MeshDraw;
 use super::raster::RasterScript;
+use super::record_set::RecordSet;
 
 mod globals;
 use globals::Globals;
@@ -260,7 +261,7 @@ pub(super) fn kind(work: &OffscreenWork) -> &'static str {
 
 impl Mapper<'_> {
     /// Runs a command that sets the running state or makes a record from it.
-    pub(super) fn command(&mut self, work: &OffscreenWork) -> Result<Vec<Record>, Skip> {
+    pub(super) fn command(&mut self, work: &OffscreenWork) -> Result<RecordSet, Skip> {
         match work {
             OffscreenWork::SetRenderTarget { .. }
             | OffscreenWork::SetGlobal(_)
@@ -275,7 +276,7 @@ impl Mapper<'_> {
             | OffscreenWork::DisableScissor
             | OffscreenWork::SetDepthBias { .. } => {
                 self.set_state(work)?;
-                Ok(Vec::new())
+                Ok(RecordSet::None)
             }
             OffscreenWork::ClearRenderTarget {
                 color,
@@ -615,19 +616,19 @@ impl Mapper<'_> {
         value: [f32; 4],
         depth_value: f32,
         stencil_value: u32,
-    ) -> Result<Vec<Record>, Skip> {
+    ) -> Result<RecordSet, Skip> {
         let target = self.bound_target()?;
         if !(color || depth || stencil) {
-            return Ok(Vec::new());
+            return Ok(RecordSet::None);
         }
-        Ok(vec![Record::Clear {
+        Ok(RecordSet::One(Record::Clear {
             target,
             clear: Clear {
                 color: color.then(|| value.map(f64::from)),
                 depth: depth.then_some(depth_value),
                 stencil: stencil.then_some(stencil_value),
             },
-        }])
+        }))
     }
 
     /// Both setup calls supply the camera destination. Only the context setup replaces the

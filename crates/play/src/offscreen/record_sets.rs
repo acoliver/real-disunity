@@ -10,7 +10,7 @@ use super::frame::{Mapper, RendererSkip};
 /// A set of renderers, with the index the snapshot lists it under so that records which share a
 /// set share a camera of the frame.
 #[derive(Clone)]
-pub(super) struct RecordSet {
+pub(super) struct RendererSet {
     pub(super) id: u32,
     pub(super) renderers: Arc<BTreeSet<RendererId>>,
 }
@@ -18,7 +18,7 @@ pub(super) struct RecordSet {
 impl Mapper<'_> {
     /// The set of the camera render at `record` of the snapshot's work, when the world fixed one.
     /// A renderer's id is the one `Mapper::renderer_id` names for its index in the snapshot's renderers.
-    pub(super) fn record_set(&mut self, record: usize) -> Option<RecordSet> {
+    pub(super) fn record_set(&mut self, record: usize) -> Option<RendererSet> {
         let id = *self
             .snapshot
             .record_sets
@@ -33,7 +33,7 @@ impl Mapper<'_> {
                     .collect(),
             )
         });
-        Some(RecordSet {
+        Some(RendererSet {
             id,
             renderers: Arc::clone(renderers),
         })

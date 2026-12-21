@@ -291,31 +291,107 @@ impl GameResources {
         if initial.is_some_and(|values| values.len() != sizes.len()) {
             return Err(refuse(label, "uniform initial values must match the sizes"));
         }
-        sizes
-            .iter()
-            .enumerate()
-            .map(|(index, &size)| {
-                let size = usize::try_from(size)
-                    .map_err(|_| refuse(label, "uniform size does not fit this platform"))?;
-                if size == 0 {
-                    return Err(refuse(label, "a uniform buffer needs at least one byte"));
-                }
-                let contents = initial
-                    .and_then(|values| values.get(index).copied())
-                    .map_or_else(|| vec![0; size], <[u8]>::to_vec);
-                if contents.len() != size {
-                    return Err(refuse(
-                        label,
-                        "uniform initial bytes must match the declared size",
-                    ));
-                }
-                self.declare_buffer(&GameBufferDeclaration {
+        let checked = sizes.iter().enumerate().map(|(index, &size)| {
+            let size = usize::try_from(size)
+                .map_err(|_| refuse(label, "uniform size does not fit this platform"))?;
+            if size == 0 {
+                return Err(refuse(label, "a uniform buffer needs at least one byte"));
+            }
+            let provided = initial.and_then(|values| values.get(index).copied());
+            if provided.is_some_and(|bytes| bytes.len() != size) {
+                return Err(refuse(
                     label,
-                    usage: GameBufferUsage::Uniform,
-                    contents: &contents,
-                })
+                    "uniform initial bytes must match the declared size",
+                ));
+            }
+            let bytes = u64::try_from(size).expect("size checked above");
+            let padded = bytes
+                .checked_next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT)
+                .ok_or_else(|| refuse(label, "uniform size does not fit this platform"))?;
+            Ok((provided, padded))
+        });
+        let mut planned = Vec::with_capacity(sizes.len());
+        for plan in checked {
+            planned.push(plan?);
+        }
+        let total = planned
+            .iter()
+            .try_fold(0_u64, |sum, (_, bytes)| sum.checked_add(*bytes))
+            .ok_or_else(|| refuse(label, "uniform sizes overflow the census budget"))?;
+        self.fits(label, total)?;
+        let mut created = Vec::with_capacity(planned.len());
+        for (provided, bytes) in &planned {
+            created.push(self.make_uniform(label, *bytes, *provided)?);
+        }
+        let mut store = self.store.write();
+        store.bytes += total;
+        let handles = created
+            .into_iter()
+            .map(|declared| {
+                store.buffers.push(declared);
+                GameBuffer {
+                    store: self.id,
+                    index: index(store.buffers.len()),
+                }
             })
-            .collect()
+            .collect();
+        Ok(handles)
+    }
+
+    /// Creates one unpublished uniform buffer of `bytes` padded size holding `provided`
+    /// bytes, zero-filled past them. The caller admits the whole batch before creating any
+    /// buffer, so a refused batch creates nothing.
+    fn make_uniform(
+        &self,
+        label: &str,
+        bytes: u64,
+        provided: Option<&[u8]>,
+    ) -> Result<DeclaredBuffer, GameResourceError> {
+        let hold = self.admit(label, bytes)?;
+        let census = self.authority.census().clone();
+        let device = self.device.clone();
+        let create = || {
+            census
+                .create_buffer(
+                    &device,
+                    label,
+                    ResourceClass::Uniform,
+                    &wgpu::BufferDescriptor {
+                        label: Some(label),
+                        size: bytes,
+                        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                        mapped_at_creation: true,
+                    },
+                )
+                .map_err(|refusal| refusal.to_string())
+        };
+        let buffer: Result<Tracked<wgpu::Buffer>, String> = match provided {
+            Some(bytes) => filled(&self.device, create, bytes),
+            None => {
+                let scope =
+                    worldrunner_render_gpu::configuration::AllocationScope::new(&self.device);
+                let created = create();
+                if created.is_ok() {
+                    match scope.finish() {
+                        Ok(()) => created,
+                        Err(error) => Err(error.to_string()),
+                    }
+                } else {
+                    scope.finish().ok();
+                    created
+                }
+            }
+        };
+        let buffer = buffer.map_err(|reason| GameResourceError::Allocation {
+            label: label.to_owned(),
+            reason,
+        })?;
+        Ok(DeclaredBuffer {
+            label: label.to_owned(),
+            usage: GameBufferUsage::Uniform,
+            buffer,
+            _hold: hold,
+        })
     }
 
     /// Creates the buffer `declaration` describes, holding its contents.

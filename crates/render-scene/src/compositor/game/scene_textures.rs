@@ -391,7 +391,11 @@ mod tests {
         cache
             .water_normal(&valid, 0, EngineSemantic::named("normal"))
             .unwrap();
-        assert!(cache.water_normal(&missing, 0, EngineSemantic::named("normal")).is_err());
+        assert!(
+            cache
+                .water_normal(&missing, 0, EngineSemantic::named("normal"))
+                .is_err()
+        );
         assert!(cache.entry.is_none());
     }
 }

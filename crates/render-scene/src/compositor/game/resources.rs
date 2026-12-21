@@ -368,8 +368,7 @@ impl GameResources {
         let buffer: Result<Tracked<wgpu::Buffer>, String> = if let Some(bytes) = provided {
             filled(&self.device, create, bytes)
         } else {
-            let scope =
-                worldrunner_render_gpu::configuration::AllocationScope::new(&self.device);
+            let scope = worldrunner_render_gpu::configuration::AllocationScope::new(&self.device);
             let created = create();
             if created.is_ok() {
                 scope

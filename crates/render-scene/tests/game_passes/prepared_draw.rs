@@ -13,8 +13,7 @@ use worldrunner_render_program::module::{
 use worldrunner_render_program::runtime::Import;
 use worldrunner_render_program::state::RasterState;
 use worldrunner_render_scene::compositor::{
-    ColorOutput, GameBuild, GameDraw, GameFeatureFactory, GamePassSpec,
-    GamePasses, PassTarget,
+    ColorOutput, GameBuild, GameDraw, GameFeatureFactory, GamePassSpec, GamePasses, PassTarget,
 };
 use worldrunner_render_scene::wgpu;
 

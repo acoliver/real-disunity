@@ -40,6 +40,8 @@ impl<T> Configuration<T> {
         )
         .map_err(ConfigurationError::Invalid)?;
         let budget = pending_policy.unwrap_or(self.policy).resolve(required)?;
+        self.reserve_generation(&allocations, limits)
+            .map_err(ConfigurationError::Memory)?;
         if pending_policy.is_none() {
             self.budget = budget;
         }

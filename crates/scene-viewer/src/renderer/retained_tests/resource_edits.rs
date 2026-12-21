@@ -233,9 +233,7 @@ pub(super) fn large_texture() -> worldrunner_render_plan::SceneTexture {
     }
 }
 
-fn presentation(
-    context: &GpuContext,
-) -> crate::presentation::Presentation {
+fn presentation(context: &GpuContext) -> crate::presentation::Presentation {
     let size = Viewport {
         width: 64,
         height: 64,
@@ -263,11 +261,7 @@ fn an_append_over_the_census_capacity_fails_and_changes_nothing() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let mut fixture = Fixture::new(None);
     let mut presentation = presentation(&fixture.context);
-    fixture
-        .context
-        .submission()
-        .census()
-        .set_capacity(256 * 1024 * 1024);
+    fixture.context.submission().census().set_capacity(1);
     let before = fixture.frame();
     let base = fixture.resident.scene_mut().resource_base();
     fixture
@@ -293,9 +287,9 @@ fn an_append_over_the_census_capacity_fails_and_changes_nothing() {
     assert!(
         matches!(
             error,
-            crate::ViewerError::Configuration(
-                worldrunner_render_gpu::configuration::ConfigurationError::Memory(ref refusal)
-            ) if refusal.class == worldrunner_render_gpu::census::ResourceClass::RenderTarget
+            crate::ViewerError::Draw(worldrunner_render_scene::draw::DrawError::Memory(
+                ref refusal
+            )) if refusal.class == worldrunner_render_gpu::census::ResourceClass::Mesh
                 && refusal.bytes > refusal.free
         ),
         "{error}"

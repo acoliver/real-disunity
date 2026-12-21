@@ -2,7 +2,7 @@
 fn source_preparation_cancellation_releases_only_pending_storage() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let context = worldrunner_render_scene::device::GpuContext::shared_for_test().unwrap();
-    let mut presentation = fixed(&context, &source(128));
+    let mut presentation = fixed(&context);
     let limits = context.device().limits();
     let baseline = presentation.scheduler.resident_bytes(&limits).unwrap();
     let reservation = presentation
@@ -81,30 +81,12 @@ fn source_preparation_admission_preserves_presentation() {
     assert_eq!(presentation.targets.color.texture(), &color);
 }
 
-pub(crate) fn fixed(
-    context: &worldrunner_render_scene::device::GpuContext,
-    scene: &RenderScene,
-) -> Presentation {
+pub(crate) fn fixed(context: &worldrunner_render_scene::device::GpuContext) -> Presentation {
     let size = Viewport {
         width: 8,
         height: 8,
     };
-    let settings =
-        RendererConfiguration::new([8, 8], COLOR, worldrunner_render_post::ToneMap::Clamp);
-    let mut peak = settings.allocations();
-    peak.extend(settings.allocations());
-    peak.extend(planning::additional(size, None));
-    peak.extend(planning::additional(size, None));
-    peak.extend(worldrunner_render_scene::draw::source_environment::allocations(scene).unwrap());
-    let limits = context.device().limits();
-    let cubes = worldrunner_render_scene::draw::source_environment::resident_allocations(scene);
-    let stored = prepared(scene)
-        .resident_allocations()
-        .validate(&limits)
-        .unwrap()
-        - cubes.validate(&limits).unwrap();
-    peak.buffer("scene textures and meshes", stored, 1);
-    let bytes = peak.validate(&context.device().limits()).unwrap();
+    context.submission().census().set_capacity(u64::MAX);
     Presentation::new(
         context,
         COLOR,
@@ -127,7 +109,7 @@ fn source_resident_resize_counts_cube_once() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let context = worldrunner_render_scene::device::GpuContext::shared_for_test().unwrap();
     let scene = source(128);
-    let mut presentation = fixed(&context, &scene);
+    let mut presentation = fixed(&context);
     let _resident = resident(&context, &scene, &mut presentation);
     presentation
         .resize(
@@ -150,7 +132,7 @@ fn source_resident_settings_replacement_counts_cube_once() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let context = worldrunner_render_scene::device::GpuContext::shared_for_test().unwrap();
     let scene = source(128);
-    let mut presentation = fixed(&context, &scene);
+    let mut presentation = fixed(&context);
     let _resident = resident(&context, &scene, &mut presentation);
     let mut settings = presentation.scheduler.configuration().clone();
     settings.clear_color = wgpu::Color::WHITE;

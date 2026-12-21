@@ -133,10 +133,14 @@ fn native_only_resize_refreshes_inventory_without_reallocating_render_targets() 
             .unwrap()
     );
     let too_large = Extents::new([8192, 8192], 8192).unwrap().unwrap();
+    context.submission().census().set_capacity(50_000);
+    let result = presentation.resize(&context, too_large.render, too_large.surface);
     assert!(
-        presentation
-            .resize(&context, too_large.render, too_large.surface)
-            .is_err()
+        matches!(&result,
+            Err(crate::ViewerError::Configuration(
+                worldrunner_render_gpu::configuration::ConfigurationError::Memory(refusal)
+            )) if refusal.bytes > 50_000 && refusal.free <= 50_000),
+        "resize was not a census refusal"
     );
     assert_eq!(presentation.capture_size, next.surface);
     assert_eq!(

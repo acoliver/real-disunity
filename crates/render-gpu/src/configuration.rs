@@ -627,7 +627,9 @@ impl<T> Configuration<T> {
         let policy = policy.unwrap_or(self.policy);
         let budget = policy.resolve(required)?;
         // Built while the live generation still holds its storage, so the device must hold both.
-        let _reserved = self.reserve_generation(&allocations, limits)?;
+        let _reserved = self
+            .reserve_generation(&allocations, limits)
+            .map_err(ConfigurationError::Memory)?;
         let replacement = allocate();
         self.authority.check_device()?;
         let replacement = replacement.map_err(ConfigurationError::Allocation)?;

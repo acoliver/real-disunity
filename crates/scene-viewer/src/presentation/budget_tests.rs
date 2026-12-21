@@ -72,10 +72,12 @@ fn inventory_validates_descriptor_bytes_without_a_byte_admission() {
     settings
         .additional
         .extend(recipe_allocations(256 * 1024 * 1024));
-    assert!(settings
-        .allocations()
-        .validate(&wgpu::Limits::default())
-        .is_ok());
+    assert!(
+        settings
+            .allocations()
+            .validate(&wgpu::Limits::default())
+            .is_ok()
+    );
 }
 
 #[test]
@@ -84,8 +86,7 @@ fn retained_recipe_reservation_fits_issue_sized_water_msaa_inventory() {
         width: 1360,
         height: 768,
     };
-    let options = crate::tests::options();
-    let reserved = synthetic_inventory(size, &options).unwrap();
+    let reserved = synthetic_inventory(size).unwrap();
     assert_eq!(reserved, expected_water_inventory(size));
     // Texture, capture, snapshot and recipe storage, plus layout-dependent water frames.
     assert_eq!(reserved, 707_708_496 + water_frame_storage());
@@ -94,7 +95,7 @@ fn retained_recipe_reservation_fits_issue_sized_water_msaa_inventory() {
     assert!(reserved < 1024 * 1024 * 1024);
 }
 
-fn synthetic_inventory(size: Viewport, options: &crate::ViewerOptions) -> Result<u64, ViewerError> {
+fn synthetic_inventory(size: Viewport) -> Result<u64, ViewerError> {
     let scene = crate::tests::scene(true);
     let (settings, _) = setup::configuration(
         wgpu::Features::empty(),
@@ -195,10 +196,20 @@ fn presentation_creation_and_resize_refuse_above_census_capacity() {
         capture_pool: crate::CapturePoolPolicy::default(),
         recipes: false,
     };
-    assert!(matches!(Presentation::new(&context, COLOR, [size, size],
-        crate::tests::CLAMP, None, &policy),
-        Err(ViewerError::Configuration(ConfigurationError::Memory(refusal)))
-            if refusal.bytes > 1 && refusal.free <= 1));
+    let result = Presentation::new(
+        &context,
+        COLOR,
+        [size, size],
+        crate::tests::CLAMP,
+        None,
+        &policy,
+    );
+    assert!(
+        matches!(&result,
+            Err(ViewerError::Configuration(ConfigurationError::Memory(refusal)))
+                if refusal.bytes > 1 && refusal.free <= 1),
+        "creation was not a census refusal"
+    );
     census.set_capacity(50_000);
     let mut presentation = Presentation::new(
         &context,
@@ -213,9 +224,13 @@ fn presentation_creation_and_resize_refuse_above_census_capacity() {
         width: 128,
         height: 128,
     };
-    assert!(matches!(presentation.resize(&context, large, large),
-        Err(ViewerError::Configuration(ConfigurationError::Memory(refusal)))
-            if refusal.bytes > 50_000 && refusal.free <= 50_000));
+    let result = presentation.resize(&context, large, large);
+    assert!(
+        matches!(&result,
+            Err(ViewerError::Configuration(ConfigurationError::Memory(refusal)))
+                if refusal.bytes > 50_000 && refusal.free <= 50_000),
+        "resize was not a census refusal"
+    );
     assert_eq!(presentation.capture_size, size);
 }
 

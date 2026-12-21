@@ -160,10 +160,11 @@ impl Presentation {
             false,
         )?;
         let native_rcas = plan.settings.post.native_rcas;
-        let budget = worldrunner_render_gpu::configuration::AllocationBudget(
-            context.submission().census().capacity().unwrap_or(u64::MAX),
-        );
-        let scheduler = ConfiguredFrameRenderer::new(context, plan.settings, budget)?;
+        let scheduler = ConfiguredFrameRenderer::new(
+            context,
+            plan.settings,
+            worldrunner_render_gpu::configuration::AllocationBudget(u64::MAX),
+        )?;
         let targets = Targets::new(context.device(), &scheduler, size);
         Ok(Self {
             scheduler,

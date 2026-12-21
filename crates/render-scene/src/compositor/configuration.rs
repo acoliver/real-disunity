@@ -515,6 +515,15 @@ impl ConfiguredFrameRenderer {
             .map_err(ConfigurationError::Invalid)?;
         budget.resolve::<PostError>(required)?;
         let _guard = context.submission().try_replacement()?;
+        context
+            .submission()
+            .census()
+            .admits(
+                worldrunner_render_gpu::census::ResourceClass::RenderTarget,
+                "renderer generation",
+                required,
+            )
+            .map_err(ConfigurationError::Memory)?;
         let renderer = allocate(&settings);
         context.submission().check_device()?;
         let renderer = renderer.map_err(ConfigurationError::Allocation)?;

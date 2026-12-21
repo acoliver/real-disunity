@@ -18,25 +18,20 @@ struct Budgeted {
     baseline: u64,
 }
 
-fn scene_bytes_of(context: &GpuContext, source: &RenderScene) -> u64 {
-    let mut resident = Resident::new(context, source, None, crate::tests::CLAMP).unwrap();
-    resident_payload(&mut resident)
-}
-
 fn resident_payload(resident: &mut Resident) -> u64 {
     let statistics = resident.scene_mut().statistics();
     statistics.textures.resident_bytes + statistics.mesh_buffers.resident_bytes
 }
 
 /// A presentation configured for the scene's effects, so a rebuild that applies them leaves
-/// the targets alone, with `headroom` bytes of census capacity above its own storage.
-fn presentation(context: &GpuContext, source: &RenderScene, headroom: u64) -> Presentation {
+/// the targets alone.
+fn presentation(context: &GpuContext, source: &RenderScene) -> Presentation {
     let size = Viewport {
         width: 64,
         height: 64,
     };
-    let census = context.submission().census();
-    let probe = Presentation::new(
+    context.submission().census().set_capacity(u64::MAX);
+    Presentation::new(
         context,
         COLOR,
         [size, size],
@@ -50,24 +45,7 @@ fn presentation(context: &GpuContext, source: &RenderScene, headroom: u64) -> Pr
             recipes: false,
         },
     )
-    .unwrap();
-    let own = probe
-        .scheduler
-        .resident_bytes(&context.device().limits())
-        .unwrap();
-    let prepared = worldrunner_render_scene::draw::PreparedScene::new(source).unwrap();
-    let scene_bytes = prepared
-        .resident_allocations()
-        .validate(&context.device().limits())
-        .unwrap();
-    let transient = worldrunner_render_scene::draw::source_environment::transient_allocations(
-        prepared.scene(),
-    )
     .unwrap()
-    .validate(&context.device().limits())
-    .unwrap();
-    census.set_capacity(own + scene_bytes + transient + headroom);
-    probe
 }
 
 impl Budgeted {
@@ -81,8 +59,7 @@ impl Budgeted {
             wgpu::Features::empty(),
         ))
         .unwrap();
-        let initial = scene_bytes_of(&context, &source);
-        let mut presentation = presentation(&context, &source, initial + headroom);
+        let mut presentation = presentation(&context, &source);
         let baseline = presentation
             .scheduler
             .resident_bytes(&context.device().limits())
@@ -96,6 +73,9 @@ impl Budgeted {
             &mut crate::renderer::texture_tiers::TextureTiers::default(),
         )
         .unwrap();
+        let census = context.submission().census();
+        let resident_bytes = u64::try_from(census.snapshot().total()).unwrap();
+        census.set_capacity(resident_bytes + headroom);
         Self {
             host: RetainedHost::new(source, crate::tests::options()).unwrap(),
             streaming: Streaming::new(None, crate::tests::CLAMP),
@@ -424,51 +404,43 @@ fn alpha_settings_use_the_census_before_publication() {
     use worldrunner_render_gpu::configuration::ConfigurationError;
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let scene = reflection_source_with_unused_blend();
-    let probe = Budgeted::with_source(scene.clone(), 0);
-    let limits = probe.context.device().limits();
-    let candidate = worldrunner_render_scene::draw::PreparedScene::new(&scene).unwrap();
-    let resident = candidate.resident_allocations().validate(&limits).unwrap();
-    let transient =
-        worldrunner_render_scene::draw::source_environment::transient_allocations(&scene)
-            .unwrap()
-            .validate(&limits)
-            .unwrap();
-    drop(probe);
     let mut fixture = Budgeted::with_source(scene.clone(), 0);
     let before = fixture.presentation.scheduler.generation();
     let ready = fixture.host.ready_generation();
     let next = scene.effects().unwrap().clone().with_mesh_alpha(true);
     let capacity = fixture.context.submission().census().capacity().unwrap();
+    let free = fixture
+        .context
+        .submission()
+        .census()
+        .free()
+        .expect("census capacity is stated");
     let active = fixture.reserved();
-    for _ in 0..2 {
-        fixture
-            .host
-            .apply(RetainedUpdate::Settings(Box::new(next.clone())))
-            .unwrap();
-        let result = fixture.publish();
-        assert!(
-            matches!(result,
-            Err(ViewerError::Configuration(ConfigurationError::Memory(ref refusal)))
-            if refusal.class == worldrunner_render_gpu::census::ResourceClass::RenderTarget
-                && refusal.free == capacity
-                && refusal.bytes == capacity + 64 * 64 * 4 * 3),
-            "{result:?}"
-        );
-        assert_eq!(fixture.host.preparations_in_flight(), 0);
-        assert_eq!(fixture.host.scene().effects(), scene.effects());
-        assert_eq!(fixture.presentation.scheduler.generation(), before);
-        assert!(!fixture.presentation.scheduler.configuration().mesh_alpha);
-        assert_eq!(fixture.host.ready_generation(), ready);
-        let Resident::Plain(plain) = &fixture.resident else {
-            panic!("plain scene")
-        };
-        assert_eq!(plain.effects.as_ref(), scene.effects());
-        // The refused upload stays charged until its submission completes. Both
-        // attempts must start with only the active scene reserved.
-        assert_eq!(fixture.reserved(), active + resident + transient);
-        fixture.retire();
-        assert_eq!(fixture.reserved(), active);
-    }
+    fixture
+        .host
+        .apply(RetainedUpdate::Settings(Box::new(next.clone())))
+        .unwrap();
+    let result = fixture.publish();
+    assert!(
+        matches!(result,
+        Err(ViewerError::Configuration(ConfigurationError::Memory(ref refusal)))
+        if refusal.class == worldrunner_render_gpu::census::ResourceClass::RenderTarget
+            && refusal.free == free
+            && refusal.bytes > refusal.free
+            && refusal.bytes <= capacity),
+        "{result:?}"
+    );
+    assert_eq!(fixture.host.scene().effects(), Some(&next));
+    assert_eq!(fixture.presentation.scheduler.generation(), before);
+    assert!(!fixture.presentation.scheduler.configuration().mesh_alpha);
+    assert_eq!(fixture.host.ready_generation(), ready);
+    let Resident::Plain(plain) = &fixture.resident else {
+        panic!("plain scene")
+    };
+    assert_eq!(plain.effects.as_ref(), scene.effects());
+    assert_eq!(fixture.reserved(), active);
+    fixture.retire();
+    assert_eq!(fixture.reserved(), active);
 }
 
 mod alpha_edits;

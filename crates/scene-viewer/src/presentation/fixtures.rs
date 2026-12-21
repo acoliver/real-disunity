@@ -1,5 +1,5 @@
-//! Presentations for tests that do not exercise the policy: default budget, capture pool and
-//! game rendering, with receiver gradients reserved for opposing normal bias.
+//! Presentations for tests that do not exercise capture-pool or game-rendering policy, with
+//! receiver gradients reserved for opposing normal bias.
 
 use super::{Presentation, PresentationPolicy};
 use crate::{FrameProfile, ViewerError};
@@ -30,6 +30,7 @@ pub(crate) fn presentation_with_profile(
     profile: FrameProfile,
     effects: Option<&worldrunner_render_plan::SceneEffects>,
 ) -> Result<Presentation, ViewerError> {
+    context.submission().census().set_capacity(u64::MAX);
     Presentation::new(
         context,
         format,

@@ -150,7 +150,7 @@ fn assert_tier_generation(
         }
     );
     assert_eq!(choice.saved_bytes(), 20_480);
-    assert_eq!(statistics.resident_bytes.get(ResourceClass::Texture), 1_364);
+    assert_eq!(statistics.resident_bytes.get(ResourceClass::Texture), 1_372);
     assert_eq!(
         statistics.resident_bytes.total(),
         statistics

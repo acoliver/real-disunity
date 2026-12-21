@@ -118,7 +118,7 @@ impl MemoryCensus {
             owners: Arc::clone(&self.owners),
             holds: Arc::new(AtomicU64::new(1)),
             class,
-            owner: owner.to_owned(),
+            owner: Arc::from(owner),
             bytes,
         }
     }
@@ -482,7 +482,7 @@ pub struct CensusEntry {
     /// Live clones of this entry, including itself.
     holds: Arc<AtomicU64>,
     class: ResourceClass,
-    owner: String,
+    owner: Arc<str>,
     bytes: u64,
 }
 
@@ -494,7 +494,7 @@ impl Clone for CensusEntry {
             owners: Arc::clone(&self.owners),
             holds: Arc::clone(&self.holds),
             class: self.class,
-            owner: self.owner.clone(),
+            owner: Arc::clone(&self.owner),
             bytes: self.bytes,
         }
     }
@@ -532,7 +532,10 @@ impl Drop for CensusEntry {
                 .owners
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(at) = owners.iter().position(|(name, _)| *name == self.owner) {
+            if let Some(at) = owners
+                .iter()
+                .position(|(name, _)| name.as_str() == self.owner.as_ref())
+            {
                 let held = owners[at].1.saturating_sub(self.bytes);
                 if held == 0 {
                     owners.remove(at);

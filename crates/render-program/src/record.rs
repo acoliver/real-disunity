@@ -173,6 +173,9 @@ mod tests {
         fn draw_indexed(&mut self, _: Range<u32>, _: i32, _: Range<u32>) {
             self.snapshot();
         }
+        fn draw_indexed_indirect(&mut self, _: &wgpu::Buffer, _: u64) {
+            self.snapshot();
+        }
     }
 
     impl Log {

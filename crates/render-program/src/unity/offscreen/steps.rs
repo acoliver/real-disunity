@@ -228,35 +228,45 @@ fn plan_one<'a>(
         return Ok(());
     }
     let (record_offset, record_slots, original_len) = position;
-    let split_prefix = frame.records.get(1..).is_some_and(|remaining| {
-        frame.is_split_prefix(
-            index,
-            record_offset,
-            record,
-            remaining,
-            original_len,
-            record_slots,
-        )
-    });
-    if split_prefix {
+    let slot = record_slots.map_or(index, |slots| slots[index]);
+    let split_original_len = original_len.unwrap_or(frame.records.len());
+    if frame.is_split_prefix(
+        index,
+        record_offset,
+        record,
+        split_original_len,
+        record_slots,
+    ) {
         plan_record(svc, frame, (index, record), globals, steps)
             .map_err(|error| Refusal::at(index, error))?;
-        if let Some(list_plan) = list_plan {
-            list_plan.finish_on_miss();
-        }
         return Ok(());
     }
-    if !retains_record_state(record) {
+    if frame.has_mismatched_split_prefix_len(
+        index,
+        record_offset,
+        record,
+        split_original_len,
+        record_slots,
+    ) && frame.records.len() > 1
+    {
+        let first_draw_slot = record_slots.map_or(1, |slots| slots[1]);
+        let key = super::selection::RecordKey::read(svc.textures, frame, record);
+        svc.planning()
+            .begin_record(record_offset + first_draw_slot, key);
+        svc.planning().finish_record();
+    }
+    if matches!(
+        record,
+        Record::CopyTexture { .. } | Record::CopyTextureRegion { .. } | Record::GenerateMips { .. }
+    ) {
         plan_record(svc, frame, (index, record), globals, steps)
             .map_err(|error| Refusal::at(index, error))?;
-        if let Some(list_plan) = list_plan {
-            list_plan.finish_on_miss();
-        }
+        let key = super::selection::RecordKey::read(svc.textures, frame, record);
+        svc.planning().begin_record(record_offset + slot, key);
+        svc.planning().finish_record();
         return Ok(());
     }
     let key = super::selection::RecordKey::read(svc.textures, frame, record);
-    let (record_offset, record_slots, _) = position;
-    let slot = record_slots.map_or(index, |slots| slots[index]);
     svc.planning().begin_record(record_offset + slot, key);
     let result = plan_record(svc, frame, (index, record), globals, steps);
     svc.planning().finish_record();
@@ -264,17 +274,6 @@ fn plan_one<'a>(
         list_plan.finish_on_miss();
     }
     result.map_err(|error| Refusal::at(index, error))
-}
-fn retains_record_state(record: &Record) -> bool {
-    matches!(
-        record,
-        Record::Globals(_)
-            | Record::CameraRender { .. }
-            | Record::Blit { .. }
-            | Record::Clear { .. }
-            | Record::Draws(_)
-            | Record::Procedural(_)
-    )
 }
 
 /// Plans one record into the steps it adds to `steps`: none for a record of globals or one that

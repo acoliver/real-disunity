@@ -74,15 +74,59 @@ fn copy_mismatch(frame: &mut OffscreenFrame, source: TextureId, target: TextureI
     }
 }
 
+fn matching_copy(frame: &mut OffscreenFrame, source: TextureId, target: TextureId) -> Record {
+    let mut spec = frame
+        .render_textures
+        .iter()
+        .find(|spec| spec.id == source)
+        .unwrap()
+        .clone();
+    spec.id = target;
+    frame.render_textures.push(spec);
+    Record::CopyTexture {
+        source,
+        source_element: 0,
+        source_mip: 0,
+        target,
+        target_element: 0,
+        target_mip: 0,
+    }
+}
+
+fn copy_region(source: TextureId, target: TextureId, extent: [u32; 2]) -> Record {
+    Record::CopyTextureRegion {
+        source,
+        source_element: 0,
+        source_mip: 0,
+        source_origin: [0, 0],
+        target,
+        target_element: 0,
+        target_mip: 0,
+        target_origin: [0, 0],
+        extent,
+    }
+}
+
 /// Builds and observes the emitted camera draws before the operations are dropped.
 fn offer(
     host: &mut OffscreenHost,
     frame: &mut OffscreenFrame,
     records: Vec<Record>,
 ) -> Observation {
+    offer_at(host, frame, records, 1)
+}
+
+fn offer_at(
+    host: &mut OffscreenHost,
+    frame: &mut OffscreenFrame,
+    records: Vec<Record>,
+    offset: usize,
+) -> Observation {
     let before = host.test_runtime_stats();
     let mut report = Report::default();
-    let (operations, kept) = host.build_segment(frame, records, 1, &mut report).unwrap();
+    let (operations, kept) = host
+        .build_segment(frame, records, offset, &mut report)
+        .unwrap();
     let camera_draws = operations.camera_draws();
     let emitted = camera_draws
         .iter()
@@ -253,5 +297,109 @@ fn refusing_every_record_builds_an_empty_segment() {
     assert_eq!(
         (refusal.report.phases.refusals, refusal.report.phases.probes),
         (1, 2)
+    );
+}
+
+#[test]
+fn successful_copy_replacing_a_warm_draw_invalidates_its_slot() {
+    let (_directory, mut host, mut frame, draws) = fixture();
+    let a = draws.records[0].clone();
+    let warm = offer_at(&mut host, &mut frame, vec![a.clone()], 1);
+    assert_eq!(warm.counts, (1, 0));
+    let again = offer_at(&mut host, &mut frame, vec![a.clone()], 1);
+    assert_eq!(again.counts, (0, 1));
+    let other = matching_copy(&mut frame, draws.targets[1], TextureId(91));
+    let replaced = offer_at(&mut host, &mut frame, vec![other], 1);
+    assert_eq!(replaced.kept, 1);
+    assert!(replaced.report.failures.is_empty());
+    assert_eq!(replaced.report.phases.refusals, 0);
+    let restored = offer_at(&mut host, &mut frame, vec![a], 1);
+    assert_eq!(
+        restored.counts,
+        (1, 0),
+        "a successful copy must invalidate the slot it replaced"
+    );
+}
+
+#[test]
+fn refused_copy_replacing_a_warm_draw_preserves_its_reuse() {
+    let (_directory, mut host, mut frame, draws) = fixture();
+    let a = draws.records[0].clone();
+    let warm = offer_at(&mut host, &mut frame, vec![a.clone()], 1);
+    assert_eq!(warm.counts, (1, 0));
+    let bad = copy_mismatch(&mut frame, draws.targets[0], TextureId(91));
+    let refusal = offer_at(&mut host, &mut frame, vec![bad], 1);
+    assert_eq!(refusal.kept, 0);
+    let restored = offer_at(&mut host, &mut frame, vec![a], 1);
+    assert_eq!(
+        restored.counts,
+        (0, 1),
+        "a refused copy must leave the warm slot untouched"
+    );
+}
+
+#[test]
+fn successful_copy_region_replacing_a_warm_draw_invalidates_its_slot() {
+    let (_directory, mut host, mut frame, draws) = fixture();
+    let a = draws.records[0].clone();
+    let warm = offer_at(&mut host, &mut frame, vec![a.clone()], 1);
+    assert_eq!(warm.counts, (1, 0));
+    let region = copy_region(draws.targets[1], draws.targets[0], [4, 4]);
+    let replaced = offer_at(&mut host, &mut frame, vec![region], 1);
+    assert_eq!(replaced.kept, 1);
+    assert!(replaced.report.failures.is_empty());
+    assert_eq!(replaced.report.phases.refusals, 0);
+    let restored = offer_at(&mut host, &mut frame, vec![a], 1);
+    assert_eq!(
+        restored.counts,
+        (1, 0),
+        "a successful region copy must invalidate the slot it replaced"
+    );
+}
+
+#[test]
+fn refused_copy_region_replacing_a_warm_draw_preserves_its_reuse() {
+    let (_directory, mut host, mut frame, draws) = fixture();
+    let a = draws.records[0].clone();
+    let warm = offer_at(&mut host, &mut frame, vec![a.clone()], 1);
+    assert_eq!(warm.counts, (1, 0));
+    let bad = copy_region(draws.targets[1], draws.targets[0], [u32::MAX, 4]);
+    let refusal = offer_at(&mut host, &mut frame, vec![bad], 1);
+    assert_eq!(refusal.kept, 0);
+    assert_eq!(refusal.report.failures.len(), 1);
+    assert_eq!(
+        refusal
+            .report
+            .failures
+            .get("record:CopyTextureRegion:CopyMismatch"),
+        Some(&1)
+    );
+    assert_eq!(refusal.report.phases.refusals, 1);
+    let restored = offer_at(&mut host, &mut frame, vec![a], 1);
+    assert_eq!(restored.counts, (0, 1));
+}
+
+#[test]
+fn successful_mips_replacing_a_warm_draw_invalidates_its_slot() {
+    let (_directory, mut host, mut frame, draws) = fixture();
+    let a = draws.records[0].clone();
+    let warm = offer_at(&mut host, &mut frame, vec![a.clone()], 1);
+    assert_eq!(warm.counts, (1, 0));
+    let replaced = offer_at(
+        &mut host,
+        &mut frame,
+        vec![Record::GenerateMips {
+            texture: draws.targets[1],
+        }],
+        1,
+    );
+    assert_eq!(replaced.kept, 1);
+    assert!(replaced.report.failures.is_empty());
+    assert_eq!(replaced.report.phases.refusals, 0);
+    let restored = offer_at(&mut host, &mut frame, vec![a], 1);
+    assert_eq!(
+        restored.counts,
+        (1, 0),
+        "a successful mips generation must invalidate the slot it replaced"
     );
 }

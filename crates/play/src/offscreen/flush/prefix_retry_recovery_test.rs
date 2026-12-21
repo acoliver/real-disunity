@@ -228,3 +228,132 @@ fn authored_globals_at_nonzero_slot_invalidate_the_replaced_draw() {
     assert_eq!(retained.delta, (0, 1), "slot 3 remains warm");
     host.settle();
 }
+
+#[test]
+fn authored_globals_with_a_different_length_invalidate_the_split_prefix_slot() {
+    let (_directory, mut host, mut adapted) = fixture();
+    let records = adapted.frame.records.clone();
+    let Record::Globals(prefix) = &records[0] else {
+        unreachable!()
+    };
+    let draw = records[1].clone();
+    adapted
+        .frame
+        .register_split_prefixes(vec![(1..3, std::sync::Arc::clone(prefix))]);
+
+    let split = build_part(
+        &mut host,
+        &mut adapted.frame,
+        vec![records[0].clone(), draw.clone(), draw.clone()],
+        0,
+    );
+    assert_eq!(split.delta, (2, 0), "synthetic split part seeds two slots");
+    let warm = build_part(
+        &mut host,
+        &mut adapted.frame,
+        vec![records[0].clone(), draw.clone(), draw.clone()],
+        0,
+    );
+    assert_eq!(warm.delta, (0, 2), "the synthetic part is recognized");
+
+    let authored = build_part(
+        &mut host,
+        &mut adapted.frame,
+        vec![records[0].clone(), draw.clone()],
+        0,
+    );
+    assert_eq!(
+        authored.delta,
+        (1, 0),
+        "the shorter authored segment must not inherit the split prefix's slot identity"
+    );
+    host.settle();
+}
+
+#[test]
+fn compacted_second_part_retry_leaves_first_part_draw_retained() {
+    let (_directory, mut host, mut adapted) = fixture();
+    let records = adapted.frame.records.clone();
+    let globals = records[0].clone();
+    let a = records[1].clone();
+    let b = records[2].clone();
+    let (_, source) = segment_recovery::camera_record(&adapted.frame);
+    let bad = mismatched_copy(&mut adapted.frame, source, TextureId(91));
+    let run = vec![globals.clone(), a.clone(), b.clone(), bad];
+    let ranges = parts::split(&adapted.frame, &run, 0..run.len(), 1);
+    assert_eq!(ranges, vec![0..2, 2..4]);
+    let (second, second_offset) = with_globals(&run[..2], &run[2..4], 2);
+    assert_eq!(second_offset, 1);
+    assert_eq!(second.len(), 3);
+
+    let seed = build_part(
+        &mut host,
+        &mut adapted.frame,
+        vec![globals.clone(), a.clone()],
+        0,
+    );
+    assert_eq!(seed.delta, (1, 0), "seed");
+    let refusal = build_part(&mut host, &mut adapted.frame, second, second_offset);
+    assert_eq!(refusal.kept, 1, "the surviving draw is kept");
+    assert_eq!(refusal.draws, [(source, 1)]);
+    assert_eq!(
+        refusal
+            .report
+            .failures
+            .get("record:CopyTexture:CopyMismatch"),
+        Some(&1)
+    );
+    let followup = build_part(&mut host, &mut adapted.frame, vec![globals, a], 0);
+    assert_eq!(
+        followup.delta,
+        (0, 1),
+        "compacted retry must not clobber the first part draw"
+    );
+    assert_eq!(followup.kept, 1);
+    host.settle();
+}
+
+#[test]
+fn compacted_retry_with_noncontiguous_ordinals_leaves_first_part_draw_retained() {
+    let (_directory, mut host, mut adapted) = fixture();
+    let records = adapted.frame.records.clone();
+    let globals = records[0].clone();
+    let a = records[1].clone();
+    let b = records[2].clone();
+    let (_, source) = segment_recovery::camera_record(&adapted.frame);
+    let bad = mismatched_copy(&mut adapted.frame, source, TextureId(91));
+    // The second part is [bad, B]: dropping `bad` leaves ordinals [0, 2] over the prefixed
+    // segment [G, bad, B], so the surviving draw maps through a noncontiguous ordinal.
+    let run = vec![globals.clone(), a.clone(), bad, b.clone()];
+    let ranges = parts::split(&adapted.frame, &run, 0..run.len(), 0);
+    assert_eq!(ranges, vec![0..2, 2..4]);
+    let (second, second_offset) = with_globals(&run[..2], &run[2..4], 2);
+    assert_eq!(second_offset, 1);
+    assert_eq!(second.len(), 3);
+
+    let seed = build_part(
+        &mut host,
+        &mut adapted.frame,
+        vec![globals.clone(), a.clone()],
+        0,
+    );
+    assert_eq!(seed.delta, (1, 0), "seed");
+    let refusal = build_part(&mut host, &mut adapted.frame, second, second_offset);
+    assert_eq!(refusal.kept, 1, "the surviving draw is kept");
+    assert_eq!(refusal.draws, [(source, 1)]);
+    assert_eq!(
+        refusal
+            .report
+            .failures
+            .get("record:CopyTexture:CopyMismatch"),
+        Some(&1)
+    );
+    let followup = build_part(&mut host, &mut adapted.frame, vec![globals, a], 0);
+    assert_eq!(
+        followup.delta,
+        (0, 1),
+        "noncontiguous compacted retry must not clobber the first part draw"
+    );
+    assert_eq!(followup.kept, 1);
+    host.settle();
+}

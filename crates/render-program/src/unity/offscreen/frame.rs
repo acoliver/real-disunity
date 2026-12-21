@@ -3,10 +3,9 @@
 //! These are this crate's own types. A host adapter maps the world's export onto them; nothing
 //! here depends on the world.
 
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use crate::ids::{CameraId, MaterialId, MeshId, RendererId, ShaderId, TextureId};
 use crate::layers::PropertyLayer;
@@ -595,9 +594,48 @@ pub struct ReadRange {
 #[doc(hidden)]
 #[derive(Clone, Debug, PartialEq)]
 pub struct SplitPrefixOrigin {
-    range: Range<usize>,
-    prefix: Record,
-    records: Vec<Record>,
+    prefix: Arc<GlobalState>,
+    original_len: usize,
+}
+
+#[doc(hidden)]
+#[derive(Default)]
+pub struct SplitPrefixOrigins(Mutex<BTreeMap<usize, SplitPrefixOrigin>>);
+
+impl Clone for SplitPrefixOrigins {
+    fn clone(&self) -> Self {
+        Self(Mutex::new(
+            self.0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone(),
+        ))
+    }
+}
+
+impl std::fmt::Debug for SplitPrefixOrigins {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .fmt(f)
+    }
+}
+
+impl PartialEq for SplitPrefixOrigins {
+    fn eq(&self, other: &Self) -> bool {
+        let ours = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let theirs = other
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        ours == theirs
+    }
 }
 
 /// One frame of offscreen work.
@@ -636,7 +674,7 @@ pub struct OffscreenFrame {
     pub taps: Vec<usize>,
     /// Per-frame proof of globals prefixes inserted by the synchronous splitter.
     #[doc(hidden)]
-    pub split_prefix_origins: RefCell<Vec<SplitPrefixOrigin>>,
+    pub split_prefix_origins: SplitPrefixOrigins,
 }
 
 /// The texture an unset, undeclared slot reads, by the view dimension of the slot.
@@ -680,20 +718,28 @@ impl Default for OffscreenFrame {
             probe: CameraProbe::default(),
             undeclared_textures: UndeclaredTextures::default(),
             taps: Vec::new(),
-            split_prefix_origins: RefCell::new(Vec::new()),
+            split_prefix_origins: SplitPrefixOrigins::default(),
         }
     }
 }
 
 impl OffscreenFrame {
-    /// Replaces the origin proofs for the parts emitted by one synchronous split.
-    pub fn register_split_prefixes(&self, prefixes: Vec<(Range<usize>, Record, Vec<Record>)>) {
-        *self.split_prefix_origins.borrow_mut() = prefixes
+    /// Replaces the compact origin proofs for parts emitted by one synchronous split.
+    pub fn register_split_prefixes(&self, prefixes: Vec<(Range<usize>, Arc<GlobalState>)>) {
+        *self
+            .split_prefix_origins
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = prefixes
             .into_iter()
-            .map(|(range, prefix, records)| SplitPrefixOrigin {
-                range,
-                prefix,
-                records,
+            .filter_map(|(range, prefix)| {
+                Some((
+                    range.start.checked_sub(1)?,
+                    SplitPrefixOrigin {
+                        original_len: range.len().saturating_add(1),
+                        prefix,
+                    },
+                ))
             })
             .collect();
     }
@@ -704,33 +750,58 @@ impl OffscreenFrame {
         index: usize,
         record_offset: usize,
         record: &Record,
-        remaining: &[Record],
-        original_len: Option<usize>,
+        original_len: usize,
         ordinals: Option<&[usize]>,
     ) -> bool {
-        if index != 0 || !matches!(record, Record::Globals(_)) {
+        let Record::Globals(actual) = record else {
+            return false;
+        };
+        if index != 0 || ordinals.is_some_and(|slots| slots.first() != Some(&0)) {
             return false;
         }
-        self.split_prefix_origins.borrow().iter().any(|origin| {
-            let matches_records = match ordinals {
-                Some(slots) => {
-                    original_len == Some(origin.range.len())
-                        && slots.len() == remaining.len()
-                        && slots
-                            .iter()
-                            .zip(remaining)
-                            .all(|(&ordinal, record)| origin.records.get(ordinal) == Some(record))
-                }
-                None => origin.records == remaining,
-            };
-            matches!(
-                (record, &origin.prefix),
-                (Record::Globals(actual), Record::Globals(expected)) if Arc::ptr_eq(actual, expected)
-            ) && origin.range.start.checked_sub(1) == Some(record_offset)
-                && original_len.is_none_or(|len| len == origin.range.len())
-                && matches_records
-                && !matches!(origin.records.first(), Some(Record::Globals(_)))
-        })
+        self.split_prefix_origins
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&record_offset)
+            .is_some_and(|origin| {
+                original_len == origin.original_len && Arc::ptr_eq(actual, &origin.prefix)
+            })
+    }
+
+    /// Whether this globals record belongs to a registered part at this offset but has a
+    /// different original record count, so its first draw cannot inherit the part's slot.
+    pub fn has_mismatched_split_prefix_len(
+        &self,
+        index: usize,
+        record_offset: usize,
+        record: &Record,
+        original_len: usize,
+        ordinals: Option<&[usize]>,
+    ) -> bool {
+        let Record::Globals(actual) = record else {
+            return false;
+        };
+        if index != 0 || ordinals.is_some_and(|slots| slots.first() != Some(&0)) {
+            return false;
+        }
+        self.split_prefix_origins
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&record_offset)
+            .is_some_and(|origin| {
+                original_len != origin.original_len && Arc::ptr_eq(actual, &origin.prefix)
+            })
+    }
+
+    /// Drops split proofs before recycling any records they might have described.
+    pub fn clear_split_prefixes(&self) {
+        self.split_prefix_origins
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
     }
 
     /// The most draws building `record`, which a host that builds a frame in parts uses to

@@ -31,6 +31,8 @@ pub(super) struct PreparedLod {
     pub indices: Vec<u8>,
     pub transition: Option<Vec<u8>>,
     pub index_count: u32,
+    /// Whether the level's card, if it has one, keeps every fragment of the level.
+    pub card_whole: bool,
 }
 #[derive(Debug)]
 pub(super) struct PreparedTerrain {
@@ -311,6 +313,9 @@ fn prepare_lod(
         indices: pack_indices(lod),
         transition,
         index_count: u32::try_from(lod.indices().len()).expect("validated index count"),
+        card_whole: lod
+            .card()
+            .is_none_or(|card| card.coverage_micro() == crate::geometry::FULL_COVERAGE_MICRO),
     })
 }
 

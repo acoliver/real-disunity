@@ -14,7 +14,8 @@ mod paired_frame;
 /// and `poll` to deliver CPU work and capture completions without advancing time.
 pub struct WindowlessRetained<'a> {
     session: Session<'a>,
-    renderer: Renderer,
+    /// Whether the renderer has a viewport to draw into.
+    viewport: bool,
     closed: bool,
     activity: Option<crate::activity::ActivityGuard>,
 }
@@ -37,7 +38,7 @@ impl RetainedHost {
             }
             None => None,
         };
-        let ((session, renderer), activity) = self.start_windowless_with_activity(
+        let ((session, viewport), activity) = self.start_windowless_with_activity(
             driver,
             crate::activity::ActivityGuard::begin,
             |host, driver| {
@@ -52,7 +53,7 @@ impl RetainedHost {
         )?;
         Ok(WindowlessRetained {
             session,
-            renderer,
+            viewport,
             closed: false,
             activity: Some(activity),
         })
@@ -71,14 +72,14 @@ impl RetainedHost {
     ) -> Result<WindowlessRetained<'_>, ViewerError> {
         let shared = gpu.into_shared_for_windowless_startup(&expectation)?;
         let expectation = expectation.expect_initial_scene_upload()?;
-        let ((session, renderer), activity) = self.start_windowless_with_activity(
+        let ((session, viewport), activity) = self.start_windowless_with_activity(
             driver,
             crate::activity::ActivityGuard::begin,
             |host, driver| initialize(host, driver, Some(shared), Some(expectation)),
         )?;
         Ok(WindowlessRetained {
             session,
-            renderer,
+            viewport,
             closed: false,
             activity: Some(activity),
         })
@@ -108,49 +109,73 @@ fn initialize(
     #[cfg(all(test, feature = "test-support", target_os = "linux"))] startup_proof: Option<
         crate::start::WindowlessStartupExpectation,
     >,
-) -> Result<(Session<'_>, Renderer), ViewerError> {
+) -> Result<(Session<'_>, bool), ViewerError> {
     host.picking.windowless = true;
     host.timers.freeze();
     host.audio.null_device();
-    let renderer = pollster::block_on(Renderer::windowless(&mut host, shared));
+    let start = pollster::block_on(crate::renderer::WindowlessStart::of(
+        &mut host,
+        shared,
+        crate::presentation::COLOR,
+    ));
+    let remote = start.and_then(|start| {
+        crate::render_thread::remote::Remote::spawn(move || Renderer::build_windowless(start))
+    });
     let mut session = Session::new(host, driver);
-    match renderer {
-        Ok(mut renderer) => {
-            #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-            if let Some(proof) = startup_proof.as_ref()
-                && (renderer.drain().is_err()
-                    || !renderer.windowless_startup_untouched(proof)
-                    || !renderer.windowless_startup_capacity_untouched(
-                        session.host.options.frames_in_flight,
-                    )
-                    || !renderer.windowless_startup_untouched(proof)
-                    || !session.windowless_startup_untouched())
-            {
+    let mut remote = match remote {
+        Ok(remote) => remote,
+        Err(error) => {
+            let _ = session.shutdown();
+            return Err(error);
+        }
+    };
+    session.host.initial_scene = None;
+    let drain = remote.drain_handle();
+    session.driver.render_thread_drain(drain);
+    let (_, (flight, viewport)) =
+        remote.call(|renderer| (renderer.flight().clone(), renderer.viewport.is_some()))?;
+    session.host.remote_flight = Some(flight);
+    session.host.remote = Some(remote);
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+    let startup_proof = match startup_proof {
+        Some(proof) => {
+            let frames_in_flight = session.host.options.frames_in_flight;
+            let remote = session.host.remote.as_mut().expect("remote");
+            let (_, (untouched, proof)) = remote.call(move |renderer| {
+                let untouched = renderer.drain().is_ok()
+                    && renderer.windowless_startup_untouched(&proof)
+                    && renderer.windowless_startup_capacity_untouched(frames_in_flight)
+                    && renderer.windowless_startup_untouched(&proof);
+                (untouched, proof)
+            })?;
+            if !untouched || !session.windowless_startup_untouched() {
                 let _ = session.shutdown();
                 return Err(ViewerError::Driver(
                     "pre-collect startup owner proof refused".into(),
                 ));
             }
-            let pending = renderer.collect_retained(&mut session.host)?;
-            #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-            if startup_proof.is_some_and(|proof| {
-                pending
-                    || !renderer.windowless_startup_untouched(&proof)
-                    || !session.windowless_startup_untouched()
-            }) {
-                let _ = session.shutdown();
-                return Err(ViewerError::Driver(
-                    "post-collect startup owner proof refused".into(),
-                ));
-            }
-            let _ = pending;
-            Ok((session, renderer))
+            Some(proof)
         }
-        Err(error) => {
+        None => None,
+    };
+    let pending = session.collect_remote()?;
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+    if let Some(proof) = startup_proof {
+        let (_, untouched) = session
+            .host
+            .remote
+            .as_mut()
+            .expect("remote")
+            .call(move |renderer| renderer.windowless_startup_untouched(&proof))?;
+        if pending || !untouched || !session.windowless_startup_untouched() {
             let _ = session.shutdown();
-            Err(error)
+            return Err(ViewerError::Driver(
+                "post-collect startup owner proof refused".into(),
+            ));
         }
     }
+    let _ = pending;
+    Ok((session, viewport))
 }
 impl WindowlessRetained<'_> {
     pub fn host(&self) -> &RetainedHost {
@@ -185,36 +210,33 @@ impl WindowlessRetained<'_> {
     /// yield `None`. Polling for readback does not change the submission.
     #[must_use]
     pub fn submitted_recipe_sample(&self) -> Option<u64> {
-        self.session.host.captures.submitted_sample
+        self.session.host.submitted_sample
     }
 
     /// Requests one update/submission through the same session as desktop mode.
     /// Returns false if no ordinary frame is submitted, including capture-only subframes.
     pub fn frame(&mut self) -> Result<bool, ViewerError> {
-        self.session.host.captures.submitted_sample = None;
+        self.session.host.submitted_sample = None;
         if !self.begin()? {
             return Ok(false);
         }
-        if self.renderer.viewport.is_none() {
+        if !self.viewport {
             self.poll()?;
             return Ok(false);
         }
-        let before = self.session.frame;
-        let result = self.session.redraw(&mut self.renderer);
+        let (before, sent) = (self.session.frame, self.session.frames_sent);
+        let result = self.session.redraw_remote();
         if self.finish(result)? {
             self.shutdown()?;
         }
-        Ok(self.session.frame != before)
+        Ok(self.session.frame != before || self.session.frames_sent != sent)
     }
     /// Completes existing work and delivers notifications, without requesting a frame.
     pub fn poll(&mut self) -> Result<bool, ViewerError> {
         if !self.begin()? {
             return Ok(false);
         }
-        let result = self
-            .renderer
-            .poll()
-            .and_then(|()| self.session.poll(&mut self.renderer));
+        let result = self.session.poll_remote();
         let pending = self.finish(result)?;
         if self.session.host.exit {
             self.shutdown()?;
@@ -265,8 +287,11 @@ impl WindowlessRetained<'_> {
         if self.session.host.exit {
             return self.shutdown();
         }
-        let result = self.renderer.resize(size);
-        self.finish(result)
+        let result =
+            self.call(move |renderer| renderer.resize(size).map(|()| renderer.viewport.is_some()));
+        let viewport = self.finish(result.and_then(|resized| resized))?;
+        self.viewport = viewport;
+        Ok(())
     }
     /// Cancels captures, notifies the driver once, and drains submitted work.
     /// Call explicitly to receive errors; drop reports unreturnable errors to stderr.
@@ -275,13 +300,126 @@ impl WindowlessRetained<'_> {
             return Ok(());
         }
         self.closed = true;
-        crate::activity::release_after(&mut self.activity, || {
+        let result = crate::activity::release_after(&mut self.activity, || {
             let shutdown = self.session.shutdown();
-            let drain = self.renderer.drain();
+            // The renderer drains its GPU work here and stays until the run is dropped, as it did
+            // when the run owned it; dropping the remote ends the thread.
+            let drain = match self.session.host.remote.as_mut() {
+                Some(remote) => remote
+                    .call(|renderer| renderer.drain())
+                    .and_then(|(_, drained)| drained),
+                None => Ok(()),
+            };
             shutdown?;
             drain
-        })
+        });
+        // The session is over: no flush may wait on a thread that has ended.
+        self.session
+            .driver
+            .render_thread_drain(crate::RenderDrain::none());
+        result
     }
+
+    /// Like [`Self::frame`], then waits for the render thread to draw the frames sent so far and
+    /// finishes them. Returns whether a frame was drawn, for tests that inspect its results.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn frame_settled(&mut self) -> Result<bool, ViewerError> {
+        let before = self.session.frame;
+        self.frame()?;
+        self.settle()?;
+        Ok(self.session.frame != before)
+    }
+
+    /// Like [`Self::poll`], then waits for the collection it queued and delivers what completed.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn poll_settled(&mut self) -> Result<bool, ViewerError> {
+        self.poll()?;
+        self.settle()?;
+        self.poll()
+    }
+
+    /// Waits for the frames sent so far and finishes them on main.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn settle(&mut self) -> Result<(), ViewerError> {
+        if self.closed {
+            return Ok(());
+        }
+        let remote = self
+            .session
+            .host
+            .remote
+            .as_mut()
+            .expect("a remote renderer");
+        let result = remote
+            .settle()
+            .map(|finished| self.session.host.take_all(finished))
+            .and_then(|()| self.session.finish_remote())
+            .and_then(|_| self.session.notifications());
+        self.finish(result)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn drawn_frames(&self) -> u64 {
+        self.session.frame
+    }
+
+    /// Holds the render work of every frame at `gate`.
+    #[cfg(test)]
+    pub(crate) fn hold_render_work(&mut self, gate: crate::render_thread::gate::Gate) {
+        let _ = self.call(move |renderer| renderer.test_hooks.gate = Some(gate));
+    }
+
+    /// Makes the render work of the next frame panic.
+    #[cfg(test)]
+    pub(crate) fn panic_in_render_work(&mut self) {
+        let _ = self.call(|renderer| renderer.test_hooks.panic_once = true);
+    }
+
+    /// Runs `work` against the renderer. This is the one way tests reach it; once the renderer
+    /// lives on its own thread the closure runs there, after a drain.
+    #[cfg(test)]
+    pub(crate) fn with_renderer<T: Send + 'static>(
+        &mut self,
+        work: impl FnOnce(&mut Renderer) -> T + Send + 'static,
+    ) -> T {
+        self.call(work).expect("the render thread runs the call")
+    }
+
+    /// Runs `work` on the render thread after the frames sent so far, and finishes those frames.
+    fn call<T: Send + 'static>(
+        &mut self,
+        work: impl FnOnce(&mut Renderer) -> T + Send + 'static,
+    ) -> Result<T, ViewerError> {
+        let remote = self
+            .session
+            .host
+            .remote
+            .as_mut()
+            .expect("a remote renderer");
+        let (frames, value) = remote.call(work)?;
+        self.session.host.take_all(frames);
+        Ok(value)
+    }
+
+    /// Like [`Self::with_renderer`], with the render side of the host the renderer draws against.
+    #[cfg(test)]
+    pub(crate) fn with_renderer_and_host<T: Send + 'static>(
+        &mut self,
+        work: impl FnOnce(&mut Renderer, &mut crate::RenderHost) -> T + Send + 'static,
+    ) -> T {
+        // As a frame would: main's staged inputs go in first and the renderer's effects come back.
+        let host = &mut self.session.host;
+        let packet = host.stage_packet();
+        let parked = host.parked_render();
+        let remote = host.remote.as_mut().expect("a remote renderer");
+        let (frames, (value, returns)) = remote
+            .call_with_host(&mut host.render, parked, packet, work)
+            .expect("the render thread runs the call");
+        host.take_all(frames);
+        host.apply_returns(returns);
+        value
+    }
+
     fn ensure_open(&self) -> Result<(), ViewerError> {
         if self.closed {
             return Err(ViewerError::Driver("windowless host is closed".into()));

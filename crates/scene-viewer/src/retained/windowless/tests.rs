@@ -14,6 +14,7 @@ mod ordinary_capture;
 mod overlay;
 pub(crate) mod pages;
 mod paired_payload;
+mod render_thread;
 pub(crate) use paired_payload::opaque_overlay;
 mod picking;
 mod shadow_policy;
@@ -50,7 +51,7 @@ fn typed_hdr_recipe_completes_without_more_frames_and_shutdown_cancels_it() {
         .host_mut()
         .request_capture_recipe(0, recipe.clone())
         .unwrap();
-    assert!(run.frame().unwrap());
+    assert!(run.frame_settled().unwrap());
     let mut watchdog = CaptureWatchdog::new(&run, format!("HDR recipe capture {id}"));
     loop {
         run.poll().unwrap();
@@ -64,7 +65,7 @@ fn typed_hdr_recipe_completes_without_more_frames_and_shutdown_cancels_it() {
         std::thread::yield_now();
     }
     let id = run.host_mut().request_capture_recipe(0, recipe).unwrap();
-    assert!(run.frame().unwrap());
+    assert!(run.frame_settled().unwrap());
     run.shutdown().unwrap();
     assert!(
         events
@@ -111,10 +112,12 @@ fn driver_failure_cancels_captures_and_closes_windowless_execution() {
         .windowless(&mut driver, None)
         .unwrap();
     let request = run.host_mut().request_capture(0).unwrap();
-    assert!(matches!(run.frame(), Err(ViewerError::Driver(message)) if message == "update failed"));
+    assert!(
+        matches!(run.frame_settled(), Err(ViewerError::Driver(message)) if message == "update failed")
+    );
     assert!(events.borrow().iter().any(|event| matches!(event,
         RetainedEvent::Capture { id, outcome: RetainedCaptureOutcome::Cancelled, .. } if *id == request)));
-    assert!(run.frame().is_err());
+    assert!(run.frame_settled().is_err());
     assert_eq!(events.borrow().last(), Some(&RetainedEvent::Shutdown));
 }
 
@@ -182,7 +185,7 @@ fn dropping_windowless_cancels_submitted_and_waiting_captures() {
         .windowless(&mut driver, None)
         .unwrap();
     let submitted = run.host_mut().request_capture(0).unwrap();
-    assert!(run.frame().unwrap());
+    assert!(run.frame_settled().unwrap());
     let waiting = run.host_mut().request_capture(0).unwrap();
     drop(run);
     for expected in [submitted, waiting] {
@@ -237,7 +240,7 @@ fn capture(
     events: &RefCell<Vec<RetainedEvent>>,
 ) -> (Duration, RgbaImage) {
     capture_with(run, events, |run| {
-        run.frame().unwrap();
+        run.frame_settled().unwrap();
     })
 }
 
@@ -348,7 +351,7 @@ fn lifecycle_resize_readiness_pressure_and_shutdown_use_the_retained_session() {
     run.resize([48, 32]).unwrap();
     assert_eq!(capture(&mut run, &events).1.viewport.width, 48);
     run.resize([0, 0]).unwrap();
-    assert!(!run.frame().unwrap());
+    assert!(!run.frame_settled().unwrap());
     let id = run.host_mut().request_capture(1).unwrap();
     assert!(matches!(
         run.host_mut().request_capture(1),
@@ -360,7 +363,7 @@ fn lifecycle_resize_readiness_pressure_and_shutdown_use_the_retained_session() {
         event,
         RetainedEvent::Input(crate::RetainedInput::Resized([0, 0]))
     )));
-    assert!(run.frame().is_err());
+    assert!(run.frame_settled().is_err());
 }
 #[test]
 fn wall_clock_is_the_default_and_driver_can_override_it() {
@@ -376,8 +379,11 @@ fn wall_clock_is_the_default_and_driver_can_override_it() {
     assert_eq!(RenderClock::default(), RenderClock::Wall);
     let mut driver = Fixed;
     let mut run = host(windy()).windowless(&mut driver, None).unwrap();
-    assert!(run.frame().unwrap());
-    assert_eq!(run.renderer.frame_time, Duration::from_secs(7));
+    assert!(run.frame_settled().unwrap());
+    assert_eq!(
+        run.with_renderer(|renderer| renderer.frame_time),
+        Duration::from_secs(7)
+    );
     run.shutdown().unwrap();
 }
 
@@ -391,10 +397,10 @@ fn native_recipe_reports_only_the_sample_that_supplied_the_image() {
         tone_map: crate::ToneMap::Reinhard,
     };
     let mut run = host.windowless(&mut driver, None).unwrap();
-    assert!(run.frame().unwrap());
+    assert!(run.frame_settled().unwrap());
     assert_eq!(run.submitted_recipe_sample(), None);
-    run.renderer.drain().unwrap();
-    run.poll().unwrap();
+    run.with_renderer(|renderer| renderer.drain()).unwrap();
+    run.poll_settled().unwrap();
     let recipe = crate::RetainedCaptureRecipe::new(
         1,
         1,
@@ -410,7 +416,7 @@ fn native_recipe_reports_only_the_sample_that_supplied_the_image() {
     })
     .unwrap();
     let id = run.host_mut().request_capture_recipe(0, recipe).unwrap();
-    assert!(!run.frame().unwrap());
+    assert!(!run.frame_settled().unwrap());
     let submitted = run.submitted_recipe_sample().unwrap();
     assert_eq!(submitted, 1);
     let mut watchdog = CaptureWatchdog::new(&run, format!("native recipe {id}"));
@@ -440,7 +446,7 @@ fn native_recipe_reports_only_the_sample_that_supplied_the_image() {
         }
         std::thread::yield_now();
     }
-    assert!(run.frame().unwrap());
+    assert!(run.frame_settled().unwrap());
     assert_eq!(run.submitted_recipe_sample(), None);
     run.shutdown().unwrap();
 }
@@ -463,11 +469,11 @@ fn temporal_subframes_never_emit_presented_and_shutdown_cancels_accumulation() {
     .unwrap();
     let id = run.host_mut().request_capture_recipe(0, recipe).unwrap();
     assert_eq!(run.submitted_recipe_sample(), None);
-    assert!(!run.frame().unwrap());
+    assert!(!run.frame_settled().unwrap());
     assert_eq!(run.submitted_recipe_sample(), Some(0));
-    run.renderer.drain().unwrap();
-    run.poll().unwrap();
-    assert!(!run.frame().unwrap());
+    run.with_renderer(|renderer| renderer.drain()).unwrap();
+    run.poll_settled().unwrap();
+    assert!(!run.frame_settled().unwrap());
     assert_eq!(run.submitted_recipe_sample(), Some(1));
     assert!(
         !events

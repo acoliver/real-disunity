@@ -1068,8 +1068,13 @@ The scene-viewer camera shadow policy drives it; `play` sets that policy from th
 presented camera's `renderShadows` (see `crates/play/README.md`).
 
 `DirectionalShadowSettings::refresh_policy` defaults to
-`CascadeRefreshPolicy::default()`: every cascade renders every submitted frame.
-An opt-in policy declares four frame intervals and periodic phases, a maximum
+`CascadeRefreshPolicy::default()`: every cascade is eligible every submitted
+frame. An eligible cascade redraws only when its map is out of date: a coverage
+cascade's fitted projection changed, a camera split's receivers left the
+rendered slice plus 32 texels of slack, its own terrain chunks differ from the
+chunks it was rendered with, or a wind-bent or skinned caster inside its light
+volume moves by at least one of its texels. Otherwise the retained map and its
+matrix are sampled again. A policy declares four frame intervals and periodic phases, a maximum
 number of ordinary non-near refreshes and a light-angle threshold in radians.
 For example, intervals `[1, 2, 4, 4]`, phases `[0, 0, 1, 3]` and
 `max_non_near: 1` refresh the near layer each frame and stagger the three farther

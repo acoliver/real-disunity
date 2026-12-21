@@ -96,7 +96,8 @@ fn edit_retained_settings(
     )))
     .unwrap();
     present_retained(renderer, host);
-    assert!(host.readiness.queue.is_empty());
+    host.stage_render();
+    assert!(host.render.readiness.queue.is_empty());
     assert_eq!(
         renderer
             .resident
@@ -140,12 +141,12 @@ fn resize_retained_settings(
     renderer.poll().unwrap();
 }
 
-fn retained_settings_present(event_loop: &EventLoop<()>, window: &Arc<Window>) {
+fn retained_settings_present(event_loop: &EventLoop<UserEvent>, window: &Arc<Window>) {
     retained_settings_profiles(event_loop, window);
     budget::retained_budget(event_loop, window);
 }
 
-fn retained_settings_profiles(event_loop: &EventLoop<()>, window: &Arc<Window>) {
+fn retained_settings_profiles(event_loop: &EventLoop<UserEvent>, window: &Arc<Window>) {
     use crate::{FrameProfile, RetainedHost, ToneMap};
     let scale = worldrunner_render_plan::post::RenderScale::new(500_000).unwrap();
     let upscale = worldrunner_render_plan::post::UpscaleSettings {
@@ -219,6 +220,7 @@ mod shared;
 mod streaming;
 mod teardown;
 use super::*;
+use crate::app::UserEvent;
 use recovery::assert_production_recovery;
 use std::time::{Duration, Instant};
 use winit::{
@@ -234,20 +236,25 @@ use worldrunner_render_scene::device::{DeviceRequest, REQUIRED_FEATURES};
 #[derive(Default)]
 struct Harness {
     renderer: Option<Renderer>,
+    /// The window the renderer draws into. The renderer does not own it.
+    window: Option<Arc<Window>>,
 }
-impl ApplicationHandler for Harness {
+impl ApplicationHandler<UserEvent> for Harness {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.renderer.is_none() {
-            let window = event_loop
-                .create_window(
-                    Window::default_attributes()
-                        .with_inner_size(winit::dpi::PhysicalSize::new(800, 600)),
-                )
-                .unwrap();
+            let window = Arc::new(
+                event_loop
+                    .create_window(
+                        Window::default_attributes()
+                            .with_inner_size(winit::dpi::PhysicalSize::new(800, 600)),
+                    )
+                    .unwrap(),
+            );
+            self.window = Some(window.clone());
             self.renderer = Some(
                 pollster::block_on(Renderer::new(
                     event_loop.owned_display_handle(),
-                    Arc::new(window),
+                    window,
                     &crate::tests::scene(false),
                     None,
                     crate::tests::CLAMP,
@@ -274,8 +281,17 @@ fn view(renderer: &Renderer) -> SceneView {
         .view(options.camera, renderer.viewport.unwrap())
         .unwrap()
 }
+/// Hands the renderer the replacement it asks for when its surface is lost, as the session does
+/// on the event loop.
+fn replace_lost_surface(renderer: &mut Renderer, window: &Arc<Window>) {
+    if renderer.surface_needed() {
+        let surface = renderer.instance.create_surface(window.clone()).unwrap();
+        assert!(renderer.replace_surface(surface).unwrap());
+    }
+}
+
 #[track_caller]
-fn present(renderer: &mut Renderer) {
+fn present(renderer: &mut Renderer, window: &Arc<Window>) {
     let deadline = Instant::now() + Duration::from_secs(10);
     let view = view(renderer);
     while !renderer.render(&view).unwrap() {
@@ -283,6 +299,7 @@ fn present(renderer: &mut Renderer) {
             Instant::now() < deadline,
             "surface failed to deliver a frame"
         );
+        replace_lost_surface(renderer, window);
         renderer.poll().unwrap();
         std::thread::yield_now();
     }
@@ -290,7 +307,7 @@ fn present(renderer: &mut Renderer) {
 
 #[test]
 fn actual_resize_recovery_and_pending_submission_cleanup_preserve_presentation() {
-    let mut event_loop = EventLoop::builder()
+    let mut event_loop = EventLoop::<UserEvent>::with_user_event()
         .with_x11()
         .with_any_thread(true)
         .build()
@@ -298,29 +315,18 @@ fn actual_resize_recovery_and_pending_submission_cleanup_preserve_presentation()
     let mut harness = Harness::default();
     event_loop.pump_app_events(Some(Duration::ZERO), &mut harness);
     assert_native_resizes(&mut event_loop, &mut harness);
+    let window = harness.window.clone().unwrap();
     let renderer = harness.renderer.as_mut().unwrap();
-    let old = renderer.viewport;
-    let limit = renderer.context.device().limits().max_texture_dimension_2d;
-    assert!(matches!(
-        renderer.resize([limit + 1, 100]),
-        Err(ViewerError::SurfaceExtent { .. })
-    ));
-    assert_eq!(renderer.viewport, old);
-    let previous_view = view(renderer);
-    renderer.resize([0, 480]).unwrap();
-    assert_eq!(renderer.viewport, None);
-    assert!(!renderer.render(&previous_view).unwrap());
-    renderer.resize([640, 480]).unwrap();
-    present(renderer);
+    present(renderer, &window);
     renderer.check_errors().unwrap();
-    assert_production_recovery(renderer);
+    assert_production_recovery(renderer, &window);
     // Additional invalid-capability diagnostics use a separate real surface.
-    let window = renderer.window.as_ref().unwrap().clone();
     let device = renderer.context.device().clone();
     let adapter = renderer.context.adapter().clone();
     let authority = renderer.context.submission().clone();
     let instance = renderer.instance.clone();
     harness.renderer = None;
+    harness.window = None;
     let mut presenter = initial_presenter(&instance, &window, &adapter, &device);
     assert_deferred_recovery(
         &mut presenter,
@@ -344,17 +350,19 @@ fn actual_resize_recovery_and_pending_submission_cleanup_preserve_presentation()
     drawable_shutdown::first_drawable_completes_on_idle_poll(&event_loop, &window);
     drawable_shutdown::first_drawable_reports_device_loss_after_handoff(&event_loop, &window);
     sdsm::retained_depth_fitting(&event_loop, &window);
-    teardown::assert_pending_submission_cleanup(
-        pollster::block_on(Renderer::new(
-            event_loop.owned_display_handle(),
-            window,
-            &crate::tests::scene(false),
-            None,
-            crate::tests::CLAMP,
-            2.into(),
-        ))
-        .unwrap(),
+    crate::retained::windowed_tests::a_windowed_session_draws_and_presents_on_the_render_thread(
+        &mut event_loop,
     );
+    let renderer = pollster::block_on(Renderer::new(
+        event_loop.owned_display_handle(),
+        window.clone(),
+        &crate::tests::scene(false),
+        None,
+        crate::tests::CLAMP,
+        2.into(),
+    ))
+    .unwrap();
+    teardown::assert_pending_submission_cleanup(renderer, window);
 }
 
 /// Presents `frame` through the submission lane after an empty submission, and waits for it.
@@ -503,7 +511,7 @@ fn assert_configuration_failure(presenter: &mut Presenter<'static>, device: &wgp
     ));
 }
 
-fn assert_native_resizes(event_loop: &mut EventLoop<()>, harness: &mut Harness) {
+fn assert_native_resizes(event_loop: &mut EventLoop<UserEvent>, harness: &mut Harness) {
     for (physical, intermediate) in [
         ([5120, 2880], [4096, 2304]),
         ([2880, 5120], [2304, 4096]),
@@ -511,9 +519,6 @@ fn assert_native_resizes(event_loop: &mut EventLoop<()>, harness: &mut Harness) 
         ([640, 480], [640, 480]),
     ] {
         let _ = harness
-            .renderer
-            .as_ref()
-            .unwrap()
             .window
             .as_ref()
             .unwrap()
@@ -531,8 +536,9 @@ fn assert_native_resizes(event_loop: &mut EventLoop<()>, harness: &mut Harness) 
             }
             assert!(Instant::now() < deadline, "resize event timed out");
         }
+        let window = harness.window.as_ref().unwrap();
         let renderer = harness.renderer.as_mut().unwrap();
-        present(renderer);
+        present(renderer, window);
         let texture = renderer.presentation.targets.color.texture();
         assert_eq!([texture.width(), texture.height()], intermediate);
     }

@@ -226,12 +226,16 @@ impl PreparedObjects {
     /// The pipeline index and material that a draw of `pipeline` and `material` records with in
     /// the passes of `context`. A forward pass records every draw as it is. A caster records the
     /// pipeline of the key it casts as, and an unmasked draw the material it reads as, so that
-    /// materials the caster reads alike share one group and sort into one run.
+    /// materials the caster reads alike share one group and sort into one run. A `whole` draw of
+    /// an opaque key, which no coverage or fade test drops a fragment of, records as the caster
+    /// with no fragment stage, so that its cascade can test and write depth before any fragment
+    /// runs. A cutout and an impostor keep the fragment stage they need.
     pub(crate) fn recorded_as(
         &self,
         context: &Context,
         pipeline: usize,
         material: usize,
+        whole: bool,
     ) -> (usize, usize) {
         if !context.is_caster() {
             return (pipeline, material);
@@ -242,10 +246,33 @@ impl PreparedObjects {
         } else {
             self.caster_classes[material]
         };
+        let index = crate::pipeline::with_winding(key.index(), crate::pipeline::mirrored(pipeline));
+        let depth_only =
+            whole && !key.masked && !key.sampling.is_impostor() && context.casts_depth_only();
         (
-            crate::pipeline::with_winding(key.index(), crate::pipeline::mirrored(pipeline)),
+            if depth_only {
+                crate::pipeline::with_depth_only(index)
+            } else {
+                index
+            },
             material,
         )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn authority(&self) -> &SubmissionAuthority {
+        &self.authority
+    }
+
+    /// The index of the caster with no fragment stage that `index` has a form as, when a draw of
+    /// it can be whole, so that the pipeline is made with the others and not by the first draw.
+    fn depth_only_form(context: &Context, index: usize) -> Option<usize> {
+        let key = crate::pipeline::material_key(index);
+        (context.is_caster()
+            && context.casts_depth_only()
+            && !key.masked
+            && !key.sampling.is_impostor())
+        .then(|| crate::pipeline::with_depth_only(index))
     }
 
     pub(crate) fn blend(&self, material: usize) -> Option<SceneBlend> {
@@ -348,8 +375,11 @@ impl PreparedObjects {
             if FILTER_ALPHA && !self.accepts(context, material) {
                 continue;
             }
-            let (index, material) = self.recorded_as(context, index, material);
+            let (index, material) = self.recorded_as(context, index, material, false);
             self.pipeline(context, index, material, geometry)?;
+            if let Some(depth_only) = Self::depth_only_form(context, index) {
+                self.pipeline(context, depth_only, material, geometry)?;
+            }
         }
         Ok(())
     }
@@ -389,7 +419,7 @@ impl PreparedObjects {
         geometry: GeometryLayout,
     ) -> Result<PreparedPipeline, ProgramError> {
         let key = crate::pipeline::material_key(index);
-        let program = context.program(runtime, key, geometry)?;
+        let program = context.program_at(runtime, index, geometry)?;
         let set_key = self.set(runtime, context, &program, material)?;
         let sets = self.sets.read();
         let layout = vertex_layout(context.previous_transforms(), geometry);

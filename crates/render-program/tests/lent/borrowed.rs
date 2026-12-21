@@ -113,6 +113,10 @@ impl PassCommands for Log {
             "draw indexed {indices:?} {base_vertex} {instances:?}"
         ));
     }
+    fn draw_indexed_indirect(&mut self, buffer: &wgpu::Buffer, offset: u64) {
+        self.0
+            .push(format!("draw indexed indirect {buffer:?} {offset}"));
+    }
 }
 
 /// Asserts that the borrowed path answers a draw as the kept path does, and returns the answer.

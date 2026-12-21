@@ -35,11 +35,10 @@ impl ShadowFeature<'_> {
         for (index, &matrix) in self.cascades.matrices.iter().enumerate() {
             if self.refresh[index] {
                 let index = u32::try_from(index).expect("four cascades");
-                self.gpu.prepare_view_compaction(
-                    context,
-                    Some(ShadowCascade { index, matrix }),
-                    &self.frame,
-                );
+                let cascade = ShadowCascade { index, matrix };
+                self.gpu
+                    .prepare_view_compaction(context, Some(cascade), &self.frame);
+                self.gpu.dispatch_view_cull(context, cascade);
             }
         }
     }

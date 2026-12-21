@@ -13,7 +13,7 @@ use worldrunner_render_plan::{SceneTexture, TextureSampler};
 #[derive(Clone, Debug, Default)]
 pub(super) struct OverlayTextureCache {
     samplers: HashMap<TextureSampler, Sampler>,
-    transparent: Option<Texture>,
+    transparent: Option<worldrunner_render_gpu::census::Tracked<Texture>>,
 }
 
 #[derive(Clone, Copy)]
@@ -25,7 +25,7 @@ pub(crate) struct OverlayImages<'a> {
 }
 
 enum StillImage<'a> {
-    Resident(Texture),
+    Resident(worldrunner_render_gpu::census::Tracked<Texture>),
     Upload(crate::texture::PreparedTexture<'a>),
 }
 
@@ -180,7 +180,16 @@ impl OverlayTextureCache {
                 let offered = targets
                     .iter()
                     .find(|target| target.id() == *id)
-                    .and_then(|target| Some((target.texture()?.clone(), target.sampler())));
+                    .and_then(|target| {
+                        Some((
+                            authority.census().track_texture(
+                                worldrunner_render_gpu::census::ResourceClass::Texture,
+                                "overlay target",
+                                target.texture()?.clone(),
+                            ),
+                            target.sampler(),
+                        ))
+                    });
                 let (texture, sampler) = offered.unwrap_or_else(|| {
                     let transparent = self
                         .transparent
@@ -196,7 +205,10 @@ impl OverlayTextureCache {
     }
 }
 
-fn transparent_texel(device: &Device, authority: &SubmissionAuthority) -> Texture {
+fn transparent_texel(
+    device: &Device,
+    authority: &SubmissionAuthority,
+) -> worldrunner_render_gpu::census::Tracked<Texture> {
     use worldrunner_render_plan::{TexelFormat, TextureColorSpace};
     let texel = SceneTexture::Texels {
         format: TexelFormat::Rgba8Unorm,

@@ -17,7 +17,7 @@ impl Streaming {
             .unwrap()
             .residents
             .iter()
-            .map(|(_, lod)| lod.vertices.clone())
+            .map(|(_, lod)| lod.vertices.resource())
             .collect()
     }
 
@@ -29,7 +29,7 @@ impl Streaming {
             .read()
             .iter()
             .chain(drawn)
-            .map(|(_, lod)| lod.vertices.clone())
+            .map(|(_, lod)| lod.vertices.resource())
             .collect()
     }
 
@@ -72,7 +72,7 @@ pub(crate) fn record_preparation(prepared: &Prepared, uploads: usize) {
                 buffers: prepared
                     .residents
                     .iter()
-                    .map(|(_, lod)| (lod.vertices.clone(), lod.indices.clone()))
+                    .map(|(_, lod)| (lod.vertices.resource(), lod.indices.resource()))
                     .collect(),
                 uploads,
             });

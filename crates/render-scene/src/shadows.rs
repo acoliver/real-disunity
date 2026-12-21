@@ -206,8 +206,16 @@ pub struct ShadowedScene {
     object_caster: crate::object::program::Context,
     terrain_caster: terrain_caster::TerrainCaster,
     caster_slope_bits: u32,
-    depth_frames: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
-    depth_slots: Vec<Vec<(wgpu::Buffer, wgpu::BindGroup)>>,
+    depth_frames: Vec<(
+        worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
+        wgpu::BindGroup,
+    )>,
+    depth_slots: Vec<
+        Vec<(
+            worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
+            wgpu::BindGroup,
+        )>,
+    >,
     _depth_zero_lights: Vec<worldrunner_render_gpu::census::Tracked<wgpu::Buffer>>,
     frame_slot: usize,
     shadow_layout: wgpu::BindGroupLayout,

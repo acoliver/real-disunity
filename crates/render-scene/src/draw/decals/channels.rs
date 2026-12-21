@@ -113,7 +113,11 @@ impl ChannelPlan {
             )
             .expect("validated bounded decal array")
         } else {
-            empty_texture(&decals.device)
+            decals.authority.census().track_texture(
+                worldrunner_render_gpu::census::ResourceClass::Texture,
+                "empty decal array",
+                empty_texture(&decals.device),
+            )
         };
         super::array_view(&texture)
     }

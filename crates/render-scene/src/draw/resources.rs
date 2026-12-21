@@ -1,4 +1,3 @@
-use worldrunner_render_gpu::census::ResourceClass;
 use worldrunner_render_gpu::census::Tracked;
 use worldrunner_render_gpu::configuration::AllocationScope;
 use worldrunner_render_program::runtime::ImportTable;
@@ -27,7 +26,7 @@ use super::upload_type_grid;
 use worldrunner_render_gpu::resource::upload_buffer;
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 
-type FrameSlot = (Buffer, BindGroup);
+pub(crate) type FrameSlot = (Tracked<Buffer>, BindGroup);
 type AllocatedFrameSlots = (Vec<FrameSlot>, Tracked<Buffer>);
 
 pub(super) fn allocate_frame_slots(
@@ -40,15 +39,16 @@ pub(super) fn allocate_frame_slots(
         .map(|_| {
             let buffer = upload_buffer(
                 device,
+                census,
                 "frame slot uniform",
                 BufferUsages::UNIFORM | BufferUsages::COPY_SRC,
                 &[0u8; FRAME_UNIFORM_BYTES],
-            );
+            )?;
             let group =
                 super::decals::empty_group_with_lights(device, layout, &buffer, &zero_lights);
-            (buffer, group)
+            Ok((buffer, group))
         })
-        .collect();
+        .collect::<Result<Vec<_>, worldrunner_render_gpu::census::MemoryRefusal>>()?;
     Ok((slots, zero_lights))
 }
 
@@ -80,11 +80,7 @@ pub(super) fn upload_textures(
             uploaded = super::source_environment::filter(device, authority, &uploaded, request)?;
         }
         views.push(uploaded.create_view(&TextureViewDescriptor::default()));
-        textures.push(authority.census().track_texture(
-            ResourceClass::Texture,
-            "scene texture",
-            uploaded,
-        ));
+        textures.push(uploaded);
     }
     Ok((textures, views))
 }
@@ -96,7 +92,7 @@ fn upload_scene_texture(
     device: &Device,
     authority: &worldrunner_render_gpu::submission::SubmissionAuthority,
     prepared: &crate::texture::PreparedTexture<'_>,
-) -> Result<Texture, DrawError> {
+) -> Result<Tracked<Texture>, DrawError> {
     let scope = AllocationScope::new(device);
     let created = upload_texture(device, authority, prepared);
     scope
@@ -114,13 +110,13 @@ fn upload_scene_texture(
 pub(super) struct MaterialBindings<'a> {
     pub(super) views: &'a [TextureView],
     pub(super) placeholder: &'a TextureView,
-    pub(super) heights: &'a Buffer,
+    pub(super) heights: &'a Tracked<Buffer>,
 }
 
 /// What one material's imports read besides the material and its own uniform.
 pub(super) struct GroupInputs<'a> {
     pub(super) placeholder: &'a TextureView,
-    pub(super) heights: &'a Buffer,
+    pub(super) heights: &'a Tracked<Buffer>,
     /// The view of one scene texture. Views are reference counted, so a lookup is cheap.
     pub(super) view: &'a dyn Fn(TextureHandle) -> TextureView,
 }
@@ -130,7 +126,7 @@ pub(super) struct GroupInputs<'a> {
 pub(super) fn material_imports(
     inputs: &GroupInputs<'_>,
     material: &worldrunner_render_plan::SceneMaterial,
-    uniform: &Buffer,
+    uniform: &Tracked<Buffer>,
     sampler: &Sampler,
 ) -> ImportTable {
     let optional = |handle: Option<TextureHandle>| {
@@ -172,9 +168,10 @@ pub(super) fn material_imports(
 /// filling absent maps with the placeholder.
 pub(super) fn upload_materials(
     device: &Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
     scene: &RenderScene,
     bindings: &MaterialBindings<'_>,
-) -> MaterialUpload {
+) -> Result<MaterialUpload, DrawError> {
     let views = bindings.views;
     let lookup = |handle: TextureHandle| views[table_index(handle)].clone();
     let inputs = GroupInputs {
@@ -190,7 +187,7 @@ pub(super) fn upload_materials(
             super::fade::uniform(scene, material)
                 .try_into()
                 .expect("one material uniform");
-        let uniform = upload_buffer(device, "material", BufferUsages::UNIFORM, &bytes);
+        let uniform = upload_buffer(device, census, "material", BufferUsages::UNIFORM, &bytes)?;
         let sampler = samplers.get(device, material);
         tables.push(LentMaterial {
             table: material_imports(&inputs, material, &uniform, sampler),
@@ -199,11 +196,11 @@ pub(super) fn upload_materials(
         });
         uniforms.push(uniform);
     }
-    (uniforms, tables)
+    Ok((uniforms, tables))
 }
 
 /// Each material's uniform buffer and program imports.
-pub(super) type MaterialUpload = (Vec<Buffer>, Vec<LentMaterial>);
+pub(super) type MaterialUpload = (Vec<Tracked<Buffer>>, Vec<LentMaterial>);
 
 /// Builds the single terrain draw: its mesh, its uniform and its bind group.
 ///
@@ -250,10 +247,10 @@ pub(super) fn upload_terrain(
     // The uniform buffer is built here rather than inside the bind group so
     // that helper takes only the resources it wires together, and so the
     // buffer's lifetime is visibly the caller's.
-    let uniform_buffer = terrain_uniform_buffer(device, uniform);
+    let uniform_buffer = terrain_uniform_buffer(device, authority.census(), uniform)?;
     let source_planes = crate::terrain::planes::HeightfieldPlanes::new(terrain);
-    let instances = terrain_instances(device, &source_planes.chunks)?;
-    let planes = crate::terrain::planes::upload(device, &source_planes.bytes)?;
+    let instances = terrain_instances(device, authority.census(), &source_planes.chunks)?;
+    let planes = crate::terrain::planes::upload(device, authority.census(), &source_planes.bytes)?;
     let layered = prepared
         .layered
         .as_ref()
@@ -280,7 +277,7 @@ pub(super) fn upload_terrain(
         layered: layered.clone(),
         scene: shared.clone(),
     });
-    let (lod, streaming) = terrain_geometry(device, authority, scene, mesh, previous);
+    let (lod, streaming) = terrain_geometry(device, authority, scene, mesh, previous)?;
     Ok(Some(GpuTerrain {
         resources,
         prepared: crate::terrain::prepared::PreparedTerrain::default(),
@@ -301,20 +298,20 @@ fn terrain_geometry(
     scene: &RenderScene,
     mesh: &crate::terrain::TerrainMesh,
     previous: Option<&super::SceneGpu>,
-) -> (Option<GpuLod>, Option<super::streaming::Streaming>) {
+) -> Result<(Option<GpuLod>, Option<super::streaming::Streaming>), DrawError> {
     let terrain = scene.terrain().expect("terrain");
     let reused = previous
         .and_then(|gpu| gpu.terrain.as_ref())
         .and_then(|gpu| gpu.streaming.as_ref())
         .and_then(|old| super::streaming::Streaming::replacement(scene.clone(), old));
     if let Some(streaming) = reused {
-        (None, Some(streaming))
+        Ok((None, Some(streaming)))
     } else {
-        let lod = terrain_lod(device, mesh);
+        let lod = terrain_lod(device, authority.census(), mesh)?;
         let streaming = terrain
             .streaming_policy()
             .map(|_| super::streaming::Streaming::new(scene.clone(), lod.clone(), authority));
-        (streaming.is_none().then_some(lod), streaming)
+        Ok((streaming.is_none().then_some(lod), streaming))
     }
 }
 
@@ -333,7 +330,7 @@ pub(super) fn upload_palettes(
     device: &Device,
     writer: &SubmissionAuthority,
     prepared: &[Vec<crate::texture::OwnedPreparedTexture>; 3],
-) -> Result<Vec<Texture>, DrawError> {
+) -> Result<Vec<Tracked<Texture>>, DrawError> {
     let labels = [
         "terrain-palette-albedo",
         "terrain-palette-normal",
@@ -368,13 +365,18 @@ fn page_bounds(terrain: &worldrunner_render_plan::SceneTerrain) -> [f32; 4] {
     ]
 }
 
-fn terrain_uniform_buffer(device: &Device, uniform: &TerrainUniformState) -> Buffer {
-    upload_buffer(
+fn terrain_uniform_buffer(
+    device: &Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
+    uniform: &TerrainUniformState,
+) -> Result<Tracked<Buffer>, DrawError> {
+    Ok(upload_buffer(
         device,
+        census,
         "terrain uniform",
         BufferUsages::UNIFORM,
         uniform.bytes(),
-    )
+    )?)
 }
 
 pub(super) fn page_elevation(terrain: &worldrunner_render_plan::SceneTerrain) -> [f32; 2] {
@@ -397,29 +399,36 @@ pub(super) fn post_settings(
         .map(Option::unwrap_or_default)
 }
 
-fn terrain_lod(device: &Device, mesh: &crate::terrain::TerrainMesh) -> GpuLod {
-    GpuLod {
+fn terrain_lod(
+    device: &Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
+    mesh: &crate::terrain::TerrainMesh,
+) -> Result<GpuLod, DrawError> {
+    Ok(GpuLod {
         vertices: upload_buffer(
             device,
+            census,
             "terrain vertices",
             BufferUsages::VERTEX,
             &mesh.vertices,
-        ),
+        )?,
         indices: upload_buffer(
             device,
+            census,
             "terrain indices",
             BufferUsages::INDEX,
             &mesh.indices,
-        ),
+        )?,
         index_count: mesh.index_count,
         _counted: None,
-    }
+    })
 }
 
 fn terrain_instances(
     device: &Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
     chunks: &std::collections::BTreeMap<crate::terrain::streaming::TerrainChunk, u32>,
-) -> Result<Buffer, DrawError> {
+) -> Result<Tracked<Buffer>, DrawError> {
     let size = crate::terrain::planes::instance_size(chunks.len(), &device.limits())?;
     let mut bytes = vec![0; size];
     for index in chunks.values() {
@@ -430,10 +439,11 @@ fn terrain_instances(
     }
     Ok(upload_buffer(
         device,
+        census,
         "terrain instance",
         BufferUsages::VERTEX,
         &bytes,
-    ))
+    )?)
 }
 
 impl super::SceneGpu {

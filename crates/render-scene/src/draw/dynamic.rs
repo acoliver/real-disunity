@@ -7,10 +7,13 @@ mod tests;
 use super::{Device, DrawError, PreparedScene, RenderScene, SceneGpu, ScenePipelines};
 
 fn scene_dynamic_bindings<'a>(
-    placeholder: &'a wgpu::Texture,
+    placeholder: &'a worldrunner_render_gpu::census::Tracked<wgpu::Texture>,
     sampler: &'a wgpu::Sampler,
     pipelines: &'a ScenePipelines,
-    frame_slots: &[(wgpu::Buffer, wgpu::BindGroup)],
+    frame_slots: &[(
+        worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
+        wgpu::BindGroup,
+    )],
     runtime: &'a mut crate::dynamic::UnlitRuntime,
     authority: &'a worldrunner_render_gpu::submission::SubmissionAuthority,
 ) -> crate::dynamic::DynamicBindings<'a> {

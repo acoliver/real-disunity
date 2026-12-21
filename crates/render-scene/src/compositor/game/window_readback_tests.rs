@@ -173,12 +173,24 @@ fn a_ring_declares_every_staging_once_against_the_census() {
         .census()
         .set_capacity(3 * 512 * 1024 + 3 * 256 * 9 - 1);
     let targets = targets(&device);
-    let before = resources.runtime().live_bytes();
+    let before = resources
+        .authority
+        .census()
+        .snapshot()
+        .get(worldrunner_render_gpu::census::ResourceClass::Staging);
     resources
         .declare_window_readback(&targets, &declaration("probe.ids", [9, 9], 3))
         .unwrap();
     let staging = 3 * 256 * 9;
-    assert_eq!(resources.runtime().live_bytes() - before, staging);
+    assert_eq!(
+        resources
+            .authority
+            .census()
+            .snapshot()
+            .get(worldrunner_render_gpu::census::ResourceClass::Staging)
+            - before,
+        staging
+    );
     let too_many = declaration("probe.depth", [128, 1024], 3);
     let refused = resources
         .declare_window_readback(&targets, &too_many)
@@ -189,7 +201,12 @@ fn a_ring_declares_every_staging_once_against_the_census() {
         "{refused}"
     );
     assert_eq!(
-        resources.runtime().live_bytes() - before,
+        resources
+            .authority
+            .census()
+            .snapshot()
+            .get(worldrunner_render_gpu::census::ResourceClass::Staging)
+            - before,
         staging,
         "a refused ring holds nothing"
     );

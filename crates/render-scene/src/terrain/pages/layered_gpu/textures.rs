@@ -12,8 +12,8 @@ pub(crate) const ARRAY_LIMIT: u32 = 7;
 
 #[derive(Debug)]
 pub(crate) struct ResidentSource {
-    pub buffers: Vec<wgpu::Buffer>,
-    pub textures: Vec<wgpu::Texture>,
+    pub buffers: Vec<worldrunner_render_gpu::census::Tracked<wgpu::Buffer>>,
+    pub textures: Vec<worldrunner_render_gpu::census::Tracked<wgpu::Texture>>,
     pub views: Vec<wgpu::TextureView>,
     pub samplers: [wgpu::Sampler; 2],
     checked_samplers: [CheckedSampler; 2],
@@ -199,12 +199,14 @@ impl LayeredGpuSource {
             .map(|bytes| {
                 worldrunner_render_gpu::resource::upload_buffer(
                     device,
+                    authority.census(),
                     "resident layered metadata",
                     wgpu::BufferUsages::STORAGE,
                     bytes,
                 )
+                .map_err(LayeredGpuError::Memory)
             })
-            .collect();
+            .collect::<Result<Vec<_>, _>>()?;
         let mut textures = Vec::new();
         for images in &self.arrays {
             let prepared: Vec<_> = images

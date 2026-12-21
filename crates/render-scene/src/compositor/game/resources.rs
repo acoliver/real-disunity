@@ -24,7 +24,7 @@ use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_post::{FrameError, PrepareContext};
 use worldrunner_render_program::binding::EngineSemantic;
 use worldrunner_render_program::runtime::{
-    ExternalHold, Import, ImportedIndices, ImportedVertexInput, ProgramRuntime,
+    Import, ImportedIndices, ImportedVertexInput, ProgramRuntime,
 };
 
 /// What a declared buffer is bound as. Every declared buffer can also be written.
@@ -241,22 +241,9 @@ impl GameResources {
         self.runtime.write()
     }
 
-    /// Names this factory's store in the engine's records of who holds a shared resource.
-    pub(super) fn id(&self) -> u64 {
-        self.id
-    }
-
     /// Bytes of the declared buffers and textures.
     pub fn bytes(&self) -> u64 {
         self.store.read().bytes
-    }
-
-    /// Counts external factory-owned bytes in the program runtime's shared device budget.
-    pub(super) fn admit(&self, label: &str, bytes: u64) -> Result<ExternalHold, GameResourceError> {
-        self.runtime
-            .read()
-            .hold_counted_external(label, bytes)
-            .map_err(|error| refuse(label, &error.to_string()))
     }
 
     /// Creates the buffer `declaration` describes, holding its contents.
@@ -403,11 +390,7 @@ impl GameResources {
         let bytes = worldrunner_render_gpu::census::texture_backing_bytes(&descriptor);
         let census = self.authority.census();
         let texture = match declaration.texels {
-            Some(texels) => census.track_texture(
-                ResourceClass::Texture,
-                declaration.label,
-                upload(&self.device, &self.authority, declaration, texels)?,
-            ),
+            Some(texels) => upload(&self.device, &self.authority, declaration, texels)?,
             None => census
                 .create_texture(
                     &self.device,
@@ -679,7 +662,18 @@ fn filled(
     contents: &[u8],
 ) -> Result<Tracked<wgpu::Buffer>, GameResourceError> {
     let scope = worldrunner_render_gpu::configuration::AllocationScope::new(device);
-    let buffer = create()?;
+    let buffer = match create() {
+        Ok(buffer) => buffer,
+        Err(error) => {
+            scope
+                .finish()
+                .map_err(|scope_error| GameResourceError::Allocation {
+                    label: label.to_owned(),
+                    reason: scope_error.to_string(),
+                })?;
+            return Err(error);
+        }
+    };
     let written = buffer
         .get_mapped_range_mut(..)
         .map(|mut view| view.slice(..contents.len()).copy_from_slice(contents))

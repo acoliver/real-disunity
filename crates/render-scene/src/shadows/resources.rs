@@ -172,9 +172,12 @@ pub(super) struct ShadowMap {
     /// Detached when replaced; recorded frames keep the depth map's census entry through
     /// completion, in the lease's owned value.
     census_owner: Option<FrameOwner<worldrunner_render_gpu::census::CensusEntry>>,
-    pub uniform: wgpu::Buffer,
+    pub uniform: worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
     pub group: wgpu::BindGroup,
-    slots: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
+    slots: Vec<(
+        worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
+        wgpu::BindGroup,
+    )>,
     pub(super) sampler: wgpu::Sampler,
 }
 
@@ -242,34 +245,37 @@ impl ShadowMap {
         let depth = shadow_depth_map(device, &reserved, settings, layers)?;
         let sampler = settings.configuration().comparison_sampler(device);
         let slots: Vec<_> = (0..3)
-            .map(|_| {
-                let uniform = upload_buffer(
-                    device,
-                    "shadow uniform",
-                    wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_SRC,
-                    &[0; SHADOW_UNIFORM_BYTES],
-                );
-                let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("directional shadow"),
-                    layout,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: uniform.as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: wgpu::BindingResource::TextureView(depth.receiver_view()),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 2,
-                            resource: wgpu::BindingResource::Sampler(&sampler),
-                        },
-                    ],
-                });
-                (uniform, group)
-            })
-            .collect();
+            .map(
+                |_| -> Result<_, worldrunner_render_gpu::census::MemoryRefusal> {
+                    let uniform = upload_buffer(
+                        device,
+                        context.submission().census(),
+                        "shadow uniform",
+                        wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_SRC,
+                        &[0; SHADOW_UNIFORM_BYTES],
+                    )?;
+                    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("directional shadow"),
+                        layout,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: uniform.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::TextureView(depth.receiver_view()),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 2,
+                                resource: wgpu::BindingResource::Sampler(&sampler),
+                            },
+                        ],
+                    });
+                    Ok((uniform, group))
+                },
+            )
+            .collect::<Result<Vec<_>, _>>()?;
         // The map counts itself through the census now, so release what the reservation held
         // for it instead of counting the bytes again. The lease keeps the map, and its census
         // entry, until frames that retained it finish, as the entry did before.
@@ -366,7 +372,10 @@ pub(super) fn uniform_bytes_with_sampling(
 }
 
 type DepthFrameSlots = (
-    Vec<(wgpu::Buffer, wgpu::BindGroup)>,
+    Vec<(
+        worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
+        wgpu::BindGroup,
+    )>,
     worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
 );
 
@@ -378,22 +387,25 @@ pub(super) fn depth_frames(
     let zero_lights =
         crate::draw::local_lights::zero_buffer(context.device(), context.submission().census())?;
     let slots = (0..4)
-        .map(|_| {
-            let buffer = upload_buffer(
-                context.device(),
-                "shadow frame",
-                wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_SRC,
-                &[0; FRAME_UNIFORM_BYTES],
-            );
-            let group = crate::draw::decals::empty_group_with_lights(
-                context.device(),
-                layout,
-                &buffer,
-                &zero_lights,
-            );
-            (buffer, group)
-        })
-        .collect::<Vec<_>>();
+        .map(
+            |_| -> Result<_, worldrunner_render_gpu::census::MemoryRefusal> {
+                let buffer = upload_buffer(
+                    context.device(),
+                    context.submission().census(),
+                    "shadow frame",
+                    wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_SRC,
+                    &[0; FRAME_UNIFORM_BYTES],
+                )?;
+                let group = crate::draw::decals::empty_group_with_lights(
+                    context.device(),
+                    layout,
+                    &buffer,
+                    &zero_lights,
+                );
+                Ok((buffer, group))
+            },
+        )
+        .collect::<Result<Vec<_>, _>>()?;
     Ok((slots, zero_lights))
 }
 

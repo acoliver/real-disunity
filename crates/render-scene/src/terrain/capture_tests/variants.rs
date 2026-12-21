@@ -36,10 +36,12 @@ fn gather_ssao(context: &GpuContext) -> BindGroup {
         .collect();
     let uniform = worldrunner_render_gpu::resource::upload_buffer(
         device,
+        context.submission().census(),
         "capture gather view",
         wgpu::BufferUsages::UNIFORM,
         &view,
-    );
+    )
+    .unwrap();
     crate::ssao::receiver::group(
         device,
         &filtered,

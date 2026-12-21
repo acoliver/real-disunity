@@ -143,14 +143,7 @@ impl EngineConstants {
     pub fn placeholder(&self, semantic: EngineSemantic, which: EnginePlaceholder) -> Import {
         let mut state = self.state.write();
         let slot = &mut state.placeholders[which.slot()];
-        let texture = slot.get_or_insert_with(|| {
-            let texture = which.create(&self.device, &self.authority);
-            self.authority.census().track_texture(
-                ResourceClass::Texture,
-                "engine placeholder",
-                texture,
-            )
-        });
+        let texture = slot.get_or_insert_with(|| which.create(&self.device, &self.authority));
         Import::texture(
             semantic,
             (**texture).clone(),

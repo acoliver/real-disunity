@@ -123,8 +123,8 @@ impl Streaming {
                 chunk: *chunk,
                 neighbors: std::array::from_fn(|i| topology.edge(*chunk, i / 2, i % 2)),
                 buffers: TerrainChunkBuffers {
-                    vertices: lod.vertices.clone(),
-                    indices: lod.indices.clone(),
+                    vertices: (*lod.vertices).clone(),
+                    indices: (*lod.indices).clone(),
                     index_count: lod.index_count,
                 },
             })

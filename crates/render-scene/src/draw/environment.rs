@@ -12,6 +12,7 @@ impl SceneGpu {
             self.retained
                 .textures
                 .get(handle.raw() as usize)
+                .map(|texture| &**texture)
                 .ok_or(PreparationError::Source)
         };
         PreparedEnvironmentMaps::from_uploaded(

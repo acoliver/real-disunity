@@ -265,7 +265,7 @@ pub(super) fn upload(
     authority: &SubmissionAuthority,
     declaration: &GameTextureDeclaration<'_>,
     texels: &[u8],
-) -> Result<wgpu::Texture, GameResourceError> {
+) -> Result<worldrunner_render_gpu::census::Tracked<wgpu::Texture>, GameResourceError> {
     let label = declaration.label;
     let upload_error = |error: UploadError| refuse(label, &error.to_string());
     let [width, height, depth] = declaration.size;

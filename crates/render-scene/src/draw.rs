@@ -293,8 +293,8 @@ pub enum DrawError {
 /// One terrain level held as the buffer pair a draw needs.
 #[derive(Clone, Debug)]
 pub(crate) struct GpuLod {
-    pub(crate) vertices: Buffer,
-    pub(crate) indices: Buffer,
+    pub(crate) vertices: worldrunner_render_gpu::census::Tracked<Buffer>,
+    pub(crate) indices: worldrunner_render_gpu::census::Tracked<Buffer>,
     pub(crate) index_count: u32,
     /// The census count of a streamed level's buffers, released with its last clone; `None` for
     /// a level counted elsewhere.
@@ -311,7 +311,7 @@ pub(crate) struct GpuLod {
 struct GpuTerrain {
     lod: Option<GpuLod>,
     streaming: Option<streaming::Streaming>,
-    instances: Buffer,
+    instances: worldrunner_render_gpu::census::Tracked<Buffer>,
     bounds: visibility::Bounds,
     page_bounds: [f32; 4],
     page_elevation: [f32; 2],
@@ -332,7 +332,7 @@ struct GpuTerrain {
 /// implied by another crate's internals.
 #[derive(Debug)]
 struct Retained {
-    contact_heights: Buffer,
+    contact_heights: worldrunner_render_gpu::census::Tracked<Buffer>,
     /// Scene textures, counted under `ResourceClass::Texture` while resident.
     textures: Vec<worldrunner_render_gpu::census::Tracked<Texture>>,
     /// The table as the game's passes are lent it, made on first use and dropped whenever
@@ -340,9 +340,9 @@ struct Retained {
     lent_textures: parking_lot::RwLock<Option<std::sync::Arc<[Texture]>>>,
     /// The mesh table as the game's passes are lent it, kept the same way.
     lent_meshes: parking_lot::RwLock<Option<std::sync::Arc<[lent_meshes::LentMesh]>>>,
-    placeholder: Texture,
+    placeholder: worldrunner_render_gpu::census::Tracked<Texture>,
     sampler: Sampler,
-    material_uniforms: Vec<Buffer>,
+    material_uniforms: Vec<worldrunner_render_gpu::census::Tracked<Buffer>>,
 }
 
 /// One scene resident on the GPU, ready to draw. Every pass of a frame may read it from the
@@ -362,11 +362,11 @@ pub struct SceneGpu {
     pub(crate) ssr: Option<worldrunner_render_plan::SceneSsr>,
     pub(crate) water: Vec<worldrunner_render_plan::SceneWaterBody>,
     pub(crate) water_inputs: Vec<[Option<TextureView>; 3]>,
-    frame_buffer: Buffer,
+    frame_buffer: worldrunner_render_gpu::census::Tracked<Buffer>,
     frame_group: BindGroup,
     local_lights: local_lights::PackedLights,
     light_capture: std::sync::Weak<local_light_diagnostics::Capture>,
-    frame_slots: Vec<(Buffer, BindGroup)>,
+    frame_slots: Vec<(worldrunner_render_gpu::census::Tracked<Buffer>, BindGroup)>,
     /// The committed frame group and the frame slot whose uniform it binds.
     committed_frame_group: std::sync::Arc<parking_lot::RwLock<decals::FrameBinding>>,
     /// What the program runtime draws objects with: the resources each material lends, and the
@@ -425,27 +425,37 @@ fn mesh_selections(scene: &RenderScene) -> Vec<MeshSelection> {
         .collect()
 }
 
-fn upload_skin_palette(device: &Device, palette: &crate::skinning::ScenePalette) -> Option<Buffer> {
+fn upload_skin_palette(
+    device: &Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
+    palette: &crate::skinning::ScenePalette,
+) -> Result<Option<worldrunner_render_gpu::census::Tracked<Buffer>>, DrawError> {
     // Written in place when the host updates a pose.
-    (!palette.is_empty()).then(|| {
-        upload_buffer(
-            device,
-            "scene skin palette",
-            BufferUsages::STORAGE | BufferUsages::COPY_DST,
-            palette.bytes(),
-        )
-    })
+    (!palette.is_empty())
+        .then(|| {
+            upload_buffer(
+                device,
+                census,
+                "scene skin palette",
+                BufferUsages::STORAGE | BufferUsages::COPY_DST,
+                palette.bytes(),
+            )
+        })
+        .transpose()
+        .map_err(DrawError::from)
 }
 
 fn upload_scene_materials(
     device: &Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
     scene: &RenderScene,
     views: &[TextureView],
     placeholder: &TextureView,
-    heights: &Buffer,
-) -> resources::MaterialUpload {
+    heights: &worldrunner_render_gpu::census::Tracked<Buffer>,
+) -> Result<resources::MaterialUpload, DrawError> {
     resources::upload_materials(
         device,
+        census,
         scene,
         &resources::MaterialBindings {
             views,
@@ -510,20 +520,27 @@ impl SceneGpu {
         let scene = &prepared.scene;
         prepared.validate_device(device, pipelines)?;
         admission::admit(device, authority.census(), &prepared.resident_allocations())?;
-        let contact_heights = contact::height_buffer(device, &prepared.contact)?;
+        let contact_heights =
+            contact::height_buffer(device, authority.census(), &prepared.contact)?;
         let (textures, views) = upload_textures(device, authority, &prepared.textures)?;
-        let (placeholder, placeholder_view) = placeholder_with_view(device, authority);
+        let (placeholder, placeholder_view) = placeholder_with_view(device, authority)?;
         let sampler = scene_sampler(device);
-        let (material_uniforms, material_imports) =
-            upload_scene_materials(device, scene, &views, &placeholder_view, &contact_heights);
+        let (material_uniforms, material_imports) = upload_scene_materials(
+            device,
+            authority.census(),
+            scene,
+            &views,
+            &placeholder_view,
+            &contact_heights,
+        )?;
         let arena =
             MeshArena::new(mesh_arena::MAX_CHUNK_BYTES.min(device.limits().max_buffer_size));
         let meshes = arena.upload(device, authority.census(), &prepared.meshes)?;
-        let palette = upload_skin_palette(device, &prepared.palette);
+        let palette = upload_skin_palette(device, authority.census(), &prepared.palette)?;
         let objects = crate::object::prepared::PreparedObjects::new(
             authority.clone(),
             material_imports,
-            palette,
+            palette.map(|buffer| (*buffer).clone()),
         );
         objects.warm(pipelines.object_context());
         let terrain = resources::upload_terrain(

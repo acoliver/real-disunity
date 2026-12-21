@@ -65,16 +65,19 @@ const MAP_SEMANTICS: [&str; 8] = [
 /// contact heights.
 pub(crate) fn imports(
     views: &MaterialViews<'_>,
-    uniform: &Buffer,
+    uniform: &worldrunner_render_gpu::census::Tracked<Buffer>,
     sampler: &Sampler,
-    heights: &Buffer,
+    heights: &worldrunner_render_gpu::census::Tracked<Buffer>,
 ) -> ImportTable {
     let mut table = ImportTable::new()
-        .with(Import::buffer(named(semantic::MATERIAL), uniform.clone()))
+        .with(Import::buffer(
+            named(semantic::MATERIAL),
+            uniform.resource(),
+        ))
         .with(Import::sampler(named(semantic::SAMPLER), sampler.clone()))
         .with(Import::buffer(
             named(semantic::CONTACT_HEIGHTS),
-            heights.clone(),
+            heights.resource(),
         ));
     for (name, view) in MAP_SEMANTICS
         .into_iter()
@@ -169,8 +172,8 @@ impl PreparedObjects {
         objects
     }
 
-    pub(crate) fn skin_palette(&self) -> Option<&Buffer> {
-        self.palette.as_ref()
+    pub(crate) fn skin_palette(&self) -> Option<Buffer> {
+        self.palette.as_ref().map(|buffer| (*buffer).clone())
     }
 
     /// Writes `bytes` at `offset` of the scene palette, ahead of the next submitted frame.

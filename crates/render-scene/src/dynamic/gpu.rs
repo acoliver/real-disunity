@@ -41,6 +41,7 @@ use wgpu::{
     BindGroup, BindGroupLayout, Buffer, BufferUsages, Device, RenderPass, Sampler, Texture,
     TextureView,
 };
+use worldrunner_render_gpu::census::Tracked;
 use worldrunner_render_plan::SceneTexture;
 #[cfg(all(feature = "test-support", target_os = "linux"))]
 use worldrunner_render_plan::{TextureFilter, TextureSampler, TextureWrap};
@@ -59,7 +60,7 @@ use crate::texture::prepare_texture;
 /// What staging quads needs besides the quads: the scene's placeholder texture and sampler, and
 /// where the quads are drawn.
 pub(crate) struct DynamicBindings<'a> {
-    pub placeholder: &'a Texture,
+    pub placeholder: &'a Tracked<Texture>,
     pub sampler: &'a Sampler,
     pub target: QuadTarget<'a>,
 }
@@ -78,7 +79,7 @@ pub(crate) enum QuadTarget<'a> {
 /// draws.
 pub(crate) struct SceneStaging<'a> {
     pub pipelines: &'a ScenePipelines,
-    pub frames: Vec<Buffer>,
+    pub frames: Vec<Tracked<Buffer>>,
     pub runtime: &'a mut UnlitRuntime,
     pub authority: &'a worldrunner_render_gpu::submission::SubmissionAuthority,
 }
@@ -90,9 +91,9 @@ pub(crate) struct OverlayStaging<'a> {
 }
 
 struct QuadBindings<'a> {
-    placeholder: &'a Texture,
+    placeholder: &'a Tracked<Texture>,
     sampler: &'a Sampler,
-    indices: &'a Buffer,
+    indices: &'a Tracked<Buffer>,
     geometry: &'a DynamicGpu,
     views: Vec<std::sync::OnceLock<TextureView>>,
     fallback_view: std::sync::OnceLock<TextureView>,
@@ -141,21 +142,21 @@ struct Prepared {
 /// A texture the quads sample that the caller owns, as the host's render texture a UI draw reads.
 #[derive(Clone, Debug)]
 pub(crate) struct ExternalTexture {
-    pub texture: Texture,
+    pub texture: Tracked<Texture>,
     pub sampler: Sampler,
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct DynamicGpu {
-    textures: Vec<Texture>,
+    textures: Vec<Tracked<Texture>>,
     samplers: Vec<Sampler>,
     #[cfg(all(feature = "test-support", target_os = "linux"))]
     sampler_creations: Vec<Option<crate::compositor::overlay_trace::SamplerCreation>>,
     /// Sampled after `textures`: a quad's texture index counts past the owned ones.
     external: Vec<ExternalTexture>,
     draws: Vec<QuadDraw>,
-    indices: Option<Buffer>,
-    frames: Vec<Buffer>,
+    indices: Option<Tracked<Buffer>>,
+    frames: Vec<Tracked<Buffer>>,
     #[cfg(all(feature = "test-support", target_os = "linux"))]
     stand_in: Option<StandInProvenance>,
     prepared: Vec<Prepared>,
@@ -181,7 +182,7 @@ pub(crate) struct StagedOverlayRoles {
     ),
     pub(crate) material_group: BindGroup,
     pub(crate) distance_group: BindGroup,
-    pub(crate) index_buffer: Buffer,
+    pub(crate) index_buffer: Tracked<Buffer>,
 }
 #[cfg(all(feature = "test-support", target_os = "linux"))]
 #[derive(Clone, Debug)]
@@ -200,11 +201,10 @@ impl DynamicGpu {
         self.stand_in = overlay.layer_stand_in_source().and_then(|(slot, source)| {
             self.textures
                 .get(slot)
-                .cloned()
                 .map(|uploaded_backing| StandInProvenance {
                     slot,
                     source: source.clone(),
-                    uploaded_backing,
+                    uploaded_backing: (**uploaded_backing).clone(),
                 })
         });
     }
@@ -275,9 +275,13 @@ impl DynamicGpu {
             self.overlay_uniforms.clone_from(&previous.overlay_uniforms);
         }
         if overlay.is_some() && self.overlay_uniforms.is_none() {
-            self.overlay_uniforms = Some(OverlayUniforms::new(device, bindings.placeholder));
+            self.overlay_uniforms = Some(OverlayUniforms::new(
+                device,
+                writer.census(),
+                bindings.placeholder,
+            )?);
         }
-        let indices = self.quad_indices(device);
+        let indices = self.quad_indices(device, writer)?;
         let bindings = QuadBindings {
             placeholder: bindings.placeholder,
             sampler: bindings.sampler,
@@ -295,7 +299,7 @@ impl DynamicGpu {
                 let old = previous.and_then(|gpu| gpu.draws.get(index));
                 QuadDraw::stage(device, writer, &bindings, group, old)
             })
-            .collect();
+            .collect::<Result<Vec<_>, _>>()?;
         let (frames, prepared) = prepare_stage(device, stage, &draws)?;
         self.draws = draws;
         self.frames = frames;
@@ -384,21 +388,27 @@ impl DynamicGpu {
     }
 
     /// The index buffer of two triangles over a quad's four corners, made once and shared.
-    fn quad_indices(&mut self, device: &Device) -> Buffer {
-        self.indices
-            .get_or_insert_with(|| {
-                let indices: Vec<_> = [0u32, 1, 2, 0, 2, 3]
-                    .into_iter()
-                    .flat_map(u32::to_le_bytes)
-                    .collect();
-                upload_buffer(
-                    device,
-                    "dynamic quad indices",
-                    BufferUsages::INDEX,
-                    &indices,
-                )
-            })
-            .clone()
+    fn quad_indices(
+        &mut self,
+        device: &Device,
+        authority: &SubmissionAuthority,
+    ) -> Result<Tracked<Buffer>, DynamicError> {
+        if let Some(indices) = &self.indices {
+            return Ok(indices.clone());
+        }
+        let indices: Vec<_> = [0u32, 1, 2, 0, 2, 3]
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .collect();
+        let indices = upload_buffer(
+            device,
+            authority.census(),
+            "dynamic quad indices",
+            BufferUsages::INDEX,
+            &indices,
+        )?;
+        self.indices = Some(indices.clone());
+        Ok(indices)
     }
 
     /// Prepares the quads for the pass `pipelines` describe, if they are not yet, so the frame
@@ -526,7 +536,7 @@ fn prepare_stage(
     device: &Device,
     stage: Option<SceneStaging<'_>>,
     draws: &[QuadDraw],
-) -> Result<(Vec<Buffer>, Vec<Prepared>), DynamicError> {
+) -> Result<(Vec<Tracked<Buffer>>, Vec<Prepared>), DynamicError> {
     let Some(stage) = stage else {
         return Ok((Vec::new(), Vec::new()));
     };
@@ -554,7 +564,7 @@ fn prepare_signature(
     runtime: &mut UnlitRuntime,
     pipelines: &ScenePipelines,
     signature: TargetSignature,
-    frames: &[Buffer],
+    frames: &[Tracked<Buffer>],
     draws: &[QuadDraw],
 ) -> Result<Prepared, DynamicError> {
     let (runtime, program) = runtime.program(context, pipelines.unlit_source())?;

@@ -169,7 +169,7 @@ impl super::FrameRenderer {
             material_group: roles.material_group,
             distance_group: roles.distance_group,
             pipeline,
-            index_buffer: roles.index_buffer,
+            index_buffer: (*roles.index_buffer).clone(),
             output: output.clone(),
             output_backing: output.texture().clone(),
         })

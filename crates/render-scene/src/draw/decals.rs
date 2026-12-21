@@ -151,7 +151,7 @@ impl Decals {
         authority: &SubmissionAuthority,
         prepared: &super::PreparedScene,
         layout: &wgpu::BindGroupLayout,
-    ) -> Result<(Self, Vec<(wgpu::Buffer, wgpu::BindGroup)>), DrawError> {
+    ) -> Result<(Self, Vec<super::resources::FrameSlot>), DrawError> {
         let census = authority.census();
         let (slots, zero_lights) = super::resources::allocate_frame_slots(device, census, layout)?;
         let buffers = slots

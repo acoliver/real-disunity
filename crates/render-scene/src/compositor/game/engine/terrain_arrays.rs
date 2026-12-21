@@ -2,13 +2,13 @@
 //! one 2D array per channel for a game's pass to index by layer.
 use super::{EngineConstants, SceneSources, fill::Fill};
 use crate::compositor::game::lent::FrameInputError;
-use crate::compositor::game::resources::{GameResourceError, GameResources};
+use crate::compositor::game::resources::GameResourceError;
 use crate::compositor::game::scene_textures::FrameSceneTextureError;
-use worldrunner_render_gpu::census::{ResourceClass, Tracked, texture_backing_bytes};
+use worldrunner_render_gpu::census::{ResourceClass, Tracked};
 use worldrunner_render_plan::{SceneTerrain, TerrainLayer, TextureHandle};
 use worldrunner_render_post::PrepareContext;
 use worldrunner_render_program::binding::EngineSemantic;
-use worldrunner_render_program::runtime::{ExternalHold, Import};
+use worldrunner_render_program::runtime::Import;
 
 /// Which of a terrain surface's three layer maps an array gathers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,7 +38,7 @@ pub enum TerrainMaterialArrayError {
     NoTerrain,
     #[error("an array needs at least one layer")]
     NoLayers,
-    /// The array's bytes cannot be charged to the factory's ledger.
+    /// The memory census cannot admit the array's physical bytes.
     #[error(transparent)]
     Budget(#[from] GameResourceError),
     #[error("{requested} layers exceed the {limit} the device allows in one array")]
@@ -70,24 +70,8 @@ pub(super) struct MaterialArray {
     pub(super) layers: Vec<u8>,
     pub(super) texture: Tracked<wgpu::Texture>,
     pub(super) view: wgpu::TextureView,
-    /// The bytes each factory that asked for the array is charged.
-    bytes: u64,
-    /// One hold for each factory (by `GameResources::id`) that asked for the array, in its
-    /// runtime ledger. The array's bytes are counted there until the array is dropped.
-    holds: Vec<(u64, ExternalHold)>,
     /// The frame that stages the copy of every layer.
     copies: Fill,
-}
-
-impl MaterialArray {
-    /// Counts the array in `charge`'s ledger, once for each factory.
-    fn charge_to(&mut self, charge: &GameResources) -> Result<(), TerrainMaterialArrayError> {
-        if self.holds.iter().all(|(id, _)| *id != charge.id()) {
-            let hold = charge.admit(ARRAY_LABEL, self.bytes)?;
-            self.holds.push((charge.id(), hold));
-        }
-        Ok(())
-    }
 }
 
 impl LayerShape {
@@ -213,7 +197,7 @@ impl EngineConstants {
         channel: TerrainMaterialChannel,
         layers: &[u8],
     ) -> Result<Import, TerrainMaterialArrayError> {
-        let charge = self.charge.as_ref().ok_or_else(unbound)?;
+        let _charge = self.charge.as_ref().ok_or_else(unbound)?;
         let sources = self.scene.current()?;
         let terrain = sources
             .terrain
@@ -227,12 +211,11 @@ impl EngineConstants {
         {
             at
         } else {
-            let array = self.build_array(&sources, terrain, channel, layers, charge)?;
+            let array = self.build_array(&sources, terrain, channel, layers)?;
             arrays.push(array);
             arrays.len() - 1
         };
         let array = &mut arrays[at];
-        array.charge_to(charge)?;
         let frame = context.publications();
         if array.copies.is_needed_in(&frame) {
             let (textures, _) = resolve(&sources, terrain, channel, layers)?;
@@ -253,7 +236,6 @@ impl EngineConstants {
         terrain: &SceneTerrain,
         channel: TerrainMaterialChannel,
         layers: &[u8],
-        charge: &GameResources,
     ) -> Result<MaterialArray, TerrainMaterialArrayError> {
         let limit = self.device.limits().max_texture_array_layers;
         if layers.is_empty() {
@@ -282,8 +264,6 @@ impl EngineConstants {
             view_formats: &[],
         };
         // Counted before the texture exists, so a refused array allocates nothing.
-        let bytes = texture_backing_bytes(&descriptor);
-        let hold = charge.admit(ARRAY_LABEL, bytes)?;
         let texture = self
             .authority
             .census()
@@ -305,8 +285,6 @@ impl EngineConstants {
             layers: layers.to_vec(),
             texture,
             view,
-            bytes,
-            holds: vec![(charge.id(), hold)],
             copies: Fill::default(),
         })
     }

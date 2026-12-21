@@ -153,7 +153,7 @@ fn a_material_bind_group_with_every_texture_present_satisfies_its_layout() {
         upload_texture(device, authority, &data).unwrap(),
         upload_texture(device, authority, &data).unwrap(),
     ];
-    let views: Vec<TextureView> = textures.iter().map(view).collect();
+    let views: Vec<TextureView> = textures.iter().map(|texture| view(texture)).collect();
     let error = validation_error(device, || {
         let mut entries = vec![BindGroupEntry {
             binding: 0,
@@ -169,12 +169,12 @@ fn a_material_bind_group_with_every_texture_present_satisfies_its_layout() {
             binding: 6,
             resource: BindingResource::Sampler(&sampler),
         });
-        let heights = contact_buffer(device);
+        let heights = contact_buffer(&context);
         entries.push(BindGroupEntry {
             binding: 7,
             resource: heights.as_entire_binding(),
         });
-        let extra = view(&placeholder_texture(device, authority));
+        let extra = view(&placeholder_texture(device, authority).unwrap());
         for binding in [8, 9, 10] {
             entries.push(BindGroupEntry {
                 binding,
@@ -204,7 +204,7 @@ fn the_placeholder_stands_in_for_all_four_optional_textures_at_once() {
     let albedo_source = encoded(72, 8, 16, 16, 5);
     let albedo = prepare_texture(&albedo_source).expect("albedo parses");
     let albedo_texture = upload_texture(device, authority, &albedo).unwrap();
-    let placeholder = placeholder_texture(device, authority);
+    let placeholder = placeholder_texture(device, authority).unwrap();
     let albedo_view = view(&albedo_texture);
     let placeholder_view = view(&placeholder);
     let error = validation_error(device, || {
@@ -228,12 +228,12 @@ fn the_placeholder_stands_in_for_all_four_optional_textures_at_once() {
             binding: 6,
             resource: BindingResource::Sampler(&sampler),
         });
-        let heights = contact_buffer(device);
+        let heights = contact_buffer(&context);
         entries.push(BindGroupEntry {
             binding: 7,
             resource: heights.as_entire_binding(),
         });
-        let extra = view(&placeholder_texture(device, authority));
+        let extra = view(&placeholder_texture(device, authority).unwrap());
         for binding in [8, 9, 10] {
             entries.push(BindGroupEntry {
                 binding,
@@ -260,10 +260,12 @@ fn the_frame_layout_accepts_a_block_of_the_size_the_shader_declares() {
     let layout = frame_bind_group_layout(device);
     let buffer = upload_buffer(
         device,
+        context.submission().census(),
         "frame",
         BufferUsages::UNIFORM,
         &[0u8; FRAME_UNIFORM_BYTES],
-    );
+    )
+    .unwrap();
     let error = validation_error(device, || {
         crate::draw::decals::empty_group(device, &layout, &buffer)
     });
@@ -284,10 +286,12 @@ fn encoded_bytes_reach_the_gpu_unchanged() {
     let source: Vec<u8> = (0..64u32).map(|value| (value * 3 % 251) as u8).collect();
     let buffer = upload_buffer(
         device,
+        context.submission().census(),
         "vertices",
         BufferUsages::VERTEX | BufferUsages::COPY_SRC,
         &source,
-    );
+    )
+    .unwrap();
     let staging = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("readback"),
         size: source.len() as u64,
@@ -352,15 +356,24 @@ fn raw_npot_mip_chain_uploads_on_a_real_adapter() {
     assert_eq!(error, None, "the GPU rejected the raw NPOT mip chain");
 }
 
-fn material_uniform(context: &GpuContext) -> wgpu::Buffer {
+fn material_uniform(context: &GpuContext) -> worldrunner_render_gpu::census::Tracked<wgpu::Buffer> {
     upload_buffer(
         context.device(),
+        context.submission().census(),
         "material",
         BufferUsages::UNIFORM,
         &[0u8; MATERIAL_UNIFORM_BYTES],
     )
+    .unwrap()
 }
 
-fn contact_buffer(device: &wgpu::Device) -> wgpu::Buffer {
-    upload_buffer(device, "contact heights", BufferUsages::STORAGE, &[0u8; 48])
+fn contact_buffer(context: &GpuContext) -> worldrunner_render_gpu::census::Tracked<wgpu::Buffer> {
+    upload_buffer(
+        context.device(),
+        context.submission().census(),
+        "contact heights",
+        BufferUsages::STORAGE,
+        &[0u8; 48],
+    )
+    .unwrap()
 }

@@ -152,6 +152,22 @@ impl Reservation {
         self.held.load(Ordering::Relaxed)
     }
 
+    /// Creates a buffer from the reserved bytes, counting it once under the reservation's
+    /// owner. The census does not admit again: the reservation already did.
+    ///
+    /// # Errors
+    /// [`MemoryRefusal`] when the buffer needs more than is left of the reservation and the
+    /// rest does not fit, or when the device rejects the allocation.
+    pub fn create_buffer(
+        &self,
+        device: &wgpu::Device,
+        descriptor: &wgpu::BufferDescriptor<'_>,
+    ) -> Result<Tracked<wgpu::Buffer>, MemoryRefusal> {
+        self.release_for(descriptor.size)?;
+        self.census
+            .create_buffer_reserved(device, &self.owner, self.class, descriptor)
+    }
+
     /// Creates a texture from the reserved bytes, counting it once under the reservation's
     /// owner. The census does not admit again: the reservation already did.
     ///

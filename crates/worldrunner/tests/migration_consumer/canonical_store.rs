@@ -27,6 +27,7 @@ pub fn upload(
             || TextureUpload::new(&layers, 0, TextureKind::D2),
         )
         .unwrap()
+        .resource()
 }
 
 pub fn read(context: &GpuContext, texture: &wgpu::Texture) -> [u8; 4] {

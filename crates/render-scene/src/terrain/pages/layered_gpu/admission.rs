@@ -14,6 +14,8 @@ pub enum LayeredGpuError {
     #[error(transparent)]
     Upload(#[from] worldrunner_render_gpu::texture::UploadError),
     #[error(transparent)]
+    Memory(#[from] worldrunner_render_gpu::census::MemoryRefusal),
+    #[error(transparent)]
     Contract(#[from] ContractError),
 }
 

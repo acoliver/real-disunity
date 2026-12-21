@@ -434,7 +434,7 @@ fn release(geometry: &ChunkGeometry, committed: &Residents) {
     geometry.retain(|chunk, vertices| {
         committed
             .iter()
-            .any(|(key, lod)| key == chunk && lod.vertices == *vertices)
+            .any(|(key, lod)| key == chunk && *lod.vertices == **vertices)
     });
 }
 
@@ -476,17 +476,23 @@ fn try_upload_built(
         return Ok(None);
     }
     Ok(Some(GpuLod {
-        vertices: buffer(
-            context,
-            "terrain chunk vertices",
-            wgpu::BufferUsages::VERTEX,
-            &mesh.vertices,
+        vertices: worldrunner_render_gpu::census::Tracked::new(
+            buffer(
+                context,
+                "terrain chunk vertices",
+                wgpu::BufferUsages::VERTEX,
+                &mesh.vertices,
+            ),
+            census.track_owned(ResourceClass::Mesh, CHUNK_OWNER, mesh.vertices.len() as u64),
         ),
-        indices: buffer(
-            context,
-            "terrain chunk indices",
-            wgpu::BufferUsages::INDEX,
-            &mesh.indices,
+        indices: worldrunner_render_gpu::census::Tracked::new(
+            buffer(
+                context,
+                "terrain chunk indices",
+                wgpu::BufferUsages::INDEX,
+                &mesh.indices,
+            ),
+            census.track_owned(ResourceClass::Mesh, CHUNK_OWNER, mesh.indices.len() as u64),
         ),
         index_count: mesh.index_count,
         _counted: Some(census.track_owned(ResourceClass::Mesh, CHUNK_OWNER, bytes)),

@@ -106,10 +106,12 @@ fn zero_alpha_blend_casts_the_same_shadow_depth_as_opaque_only_when_opted_in() {
         gpu.prepare_object_context(&caster).unwrap();
         let buffer = worldrunner_render_gpu::resource::upload_buffer(
             device,
+            context.submission().census(),
             "blend cascade frame",
             wgpu::BufferUsages::UNIFORM,
             &light_frame(&uniform, matrix).to_bytes(),
-        );
+        )
+        .unwrap();
         let group = crate::draw::decals::empty_group(device, pipelines.frame_layout(), &buffer);
         crate::draw::tests::curved_wind::read_depth_by(&context, (None, None), |pass| {
             drop(gpu.draw_casters_prepared(

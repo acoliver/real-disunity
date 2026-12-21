@@ -509,7 +509,7 @@ impl SceneGpu {
                 heights: &self.retained.contact_heights,
                 view: &lookup,
             };
-            new_material_uploads(device, &inputs, &prepared.materials)
+            new_material_uploads(device, authority.census(), &inputs, &prepared.materials)?
         };
         let meshes = self
             .arena
@@ -555,11 +555,6 @@ impl SceneGpu {
         }
         let bytes = replacement.texture.as_prepared().payload_bytes();
         let texture = upload_texture(device, authority, &replacement.texture.as_prepared())?;
-        let texture = authority.census().track_texture(
-            worldrunner_render_gpu::census::ResourceClass::Texture,
-            "scene texture",
-            texture,
-        );
         let fresh = texture.create_view(&TextureViewDescriptor::default());
         let tables = {
             let resident = &self.retained.textures;
@@ -607,15 +602,22 @@ impl SceneGpu {
 /// One uniform buffer and one table of imports for each new material.
 fn new_material_uploads(
     device: &Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
     inputs: &GroupInputs<'_>,
     materials: &[worldrunner_render_plan::SceneMaterial],
-) -> (Vec<wgpu::Buffer>, Vec<LentMaterial>) {
+) -> Result<
+    (
+        Vec<worldrunner_render_gpu::census::Tracked<wgpu::Buffer>>,
+        Vec<LentMaterial>,
+    ),
+    DrawError,
+> {
     let mut samplers = crate::sampling::MaterialSamplers::default();
     let mut uniforms = Vec::with_capacity(materials.len());
     let mut tables = Vec::with_capacity(materials.len());
     for material in materials {
         let bytes = crate::pipeline::MaterialUniform::from_material(material).to_bytes();
-        let uniform = upload_buffer(device, "material", BufferUsages::UNIFORM, &bytes);
+        let uniform = upload_buffer(device, census, "material", BufferUsages::UNIFORM, &bytes)?;
         let sampler = samplers.get(device, material);
         tables.push(LentMaterial {
             table: material_imports(inputs, material, &uniform, sampler),
@@ -624,5 +626,5 @@ fn new_material_uploads(
         });
         uniforms.push(uniform);
     }
-    (uniforms, tables)
+    Ok((uniforms, tables))
 }

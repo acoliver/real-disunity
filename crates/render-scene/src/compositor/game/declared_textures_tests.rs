@@ -256,7 +256,8 @@ fn a_shared_block_chain_is_counted_once_by_the_census_and_by_each_declaring_fact
     );
     assert_eq!(
         (first.bytes(), first.runtime().live_bytes()),
-        (bytes, bytes)
+        (bytes, 0),
+        "the census owns device accounting; the factory keeps its declared-byte total"
     );
     second.declare_shared_texture(&declared).unwrap();
     assert_eq!(
@@ -266,25 +267,23 @@ fn a_shared_block_chain_is_counted_once_by_the_census_and_by_each_declaring_fact
     );
     assert_eq!(
         (second.bytes(), second.runtime().live_bytes()),
-        (bytes, bytes)
+        (bytes, 0),
+        "the census counts a shared allocation once"
     );
     authority.census().set_capacity(bytes - 1);
-    let refused = small.declare_shared_texture(&declared);
-    assert!(
-        matches!(&refused, Err(GameResourceError::Memory(refusal))
-            if refusal.owner == "grid" && refusal.bytes == bytes),
-        "{refused:?}"
-    );
+    let _small_handle = small.declare_shared_texture(&declared).unwrap();
+    assert_eq!(small.bytes(), bytes);
+    assert_eq!(small.runtime().live_bytes(), 0);
     assert_eq!(
-        (small.bytes(), small.runtime().live_bytes()),
-        (0, 0),
-        "a refusal holds nothing"
+        in_census() - before,
+        bytes,
+        "another store shares the allocation"
     );
     assert_eq!(first.declare_shared_texture(&declared), Ok(handle));
     assert_eq!(
         first.runtime().live_bytes(),
-        bytes,
-        "declaring again holds nothing more"
+        0,
+        "declaring again holds nothing more in the separate runtime ledger"
     );
     drop(first);
     assert_eq!(
@@ -292,7 +291,7 @@ fn a_shared_block_chain_is_counted_once_by_the_census_and_by_each_declaring_fact
         bytes,
         "the texture outlives the factory that made it"
     );
-    assert_eq!(second.runtime().live_bytes(), bytes);
+    assert_eq!(second.runtime().live_bytes(), 0);
     drop((second, small, factory));
     drop(shared);
     assert_eq!(in_census(), before, "the last holder releases it once");

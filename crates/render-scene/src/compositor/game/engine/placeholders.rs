@@ -9,11 +9,12 @@ impl EnginePlaceholder {
         self,
         device: &wgpu::Device,
         authority: &SubmissionAuthority,
-    ) -> wgpu::Texture {
+    ) -> worldrunner_render_gpu::census::Tracked<wgpu::Texture> {
         use wgpu::TextureDimension::{D2, D3};
         use wgpu::TextureFormat::{R8Unorm, R16Float, Rg8Unorm};
         match self {
-            Self::White => crate::upload::placeholder_texture(device, authority),
+            Self::White => crate::upload::placeholder_texture(device, authority)
+                .expect("constant placeholder fits any device"),
             Self::Black => texel(device, authority, [0, 0, 0, 255]),
             Self::FlatNormal => texel(device, authority, [128, 128, 255, 255]),
             Self::ZeroR16Float => zero(device, authority, R16Float, D2),
@@ -24,8 +25,13 @@ impl EnginePlaceholder {
     }
 }
 
-fn texel(device: &wgpu::Device, authority: &SubmissionAuthority, texel: [u8; 4]) -> wgpu::Texture {
+fn texel(
+    device: &wgpu::Device,
+    authority: &SubmissionAuthority,
+    texel: [u8; 4],
+) -> worldrunner_render_gpu::census::Tracked<wgpu::Texture> {
     crate::upload::texel_texture(device, authority, "engine placeholder", texel)
+        .expect("constant placeholder fits any device")
 }
 
 /// A 1x1x1 texture of `format` whose one texel is all zero bits, which is 0 in every channel
@@ -35,7 +41,7 @@ fn zero(
     authority: &SubmissionAuthority,
     format: wgpu::TextureFormat,
     dimension: wgpu::TextureDimension,
-) -> wgpu::Texture {
+) -> worldrunner_render_gpu::census::Tracked<wgpu::Texture> {
     let size = wgpu::Extent3d {
         width: 1,
         height: 1,
@@ -64,5 +70,9 @@ fn zero(
         },
         size,
     );
-    texture
+    authority.census().track_texture(
+        worldrunner_render_gpu::census::ResourceClass::Texture,
+        "engine placeholder",
+        texture,
+    )
 }

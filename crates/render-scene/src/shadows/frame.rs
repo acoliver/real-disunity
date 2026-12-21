@@ -16,7 +16,10 @@ struct ShadowFrameResources<'a> {
     pipelines: &'a ScenePipelines,
     object_caster: &'a crate::object::program::Context,
     terrain_caster: &'a terrain_caster::TerrainCaster,
-    depth_frames: &'a [(wgpu::Buffer, wgpu::BindGroup)],
+    depth_frames: &'a [(
+        worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
+        wgpu::BindGroup,
+    )],
     effects: &'a SceneEffects,
     settings: DirectionalShadowSettings,
     shadows_enabled: bool,
@@ -352,7 +355,10 @@ struct ShadowFeature<'a> {
     pipelines: &'a ScenePipelines,
     object_caster: &'a crate::object::program::Context,
     terrain_caster: &'a terrain_caster::TerrainCaster,
-    depth_frames: &'a [(wgpu::Buffer, wgpu::BindGroup)],
+    depth_frames: &'a [(
+        worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
+        wgpu::BindGroup,
+    )],
     shadow_groups: &'a crate::scene_metadata::receiver::SetTwo,
     alpha_shadow: &'a wgpu::BindGroup,
     cascades: cascades::CascadeViews,

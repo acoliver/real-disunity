@@ -85,7 +85,10 @@ fn environment_source_scene_matches_direct_preparation_for_float_and_bc6h() {
         }
     }
 }
-fn direct(context: &crate::device::GpuContext, source: &wgpu::Texture) -> wgpu::Texture {
+fn direct(
+    context: &crate::device::GpuContext,
+    source: &worldrunner_render_gpu::census::Tracked<wgpu::Texture>,
+) -> wgpu::Texture {
     let view = source.create_view(&wgpu::TextureViewDescriptor {
         dimension: Some(wgpu::TextureViewDimension::Cube),
         ..Default::default()

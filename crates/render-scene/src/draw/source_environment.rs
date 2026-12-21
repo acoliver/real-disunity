@@ -95,9 +95,9 @@ fn cube_allocation(set: &mut AllocationSet, cube: &worldrunner_render_plan::Scen
 pub(super) fn filter(
     device: &wgpu::Device,
     authority: &SubmissionAuthority,
-    source: &wgpu::Texture,
+    source: &worldrunner_render_gpu::census::Tracked<wgpu::Texture>,
     request: worldrunner_render_plan::SceneSpecularPreparation,
-) -> Result<wgpu::Texture, DrawError> {
+) -> Result<worldrunner_render_gpu::census::Tracked<wgpu::Texture>, DrawError> {
     let settings = EnvironmentPreparation::from(request);
     let required = settings
         .allocations()?
@@ -123,10 +123,10 @@ pub(super) fn filter(
         .map_err(worldrunner_render_gpu::submission::PrepareError::into_error)?;
     frame.submit()?;
     // Submission order makes the result usable without a CPU wait or readback.
-    Ok(maps
-        .expect("recorded preparation")
-        .views()?
-        .0
-        .texture()
-        .clone())
+    let maps = maps.expect("recorded preparation");
+    Ok(authority.census().track_texture(
+        worldrunner_render_gpu::census::ResourceClass::Texture,
+        "scene specular cube",
+        maps.views()?.0.texture().clone(),
+    ))
 }

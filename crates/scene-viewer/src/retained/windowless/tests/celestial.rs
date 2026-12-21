@@ -195,7 +195,7 @@ fn observations_count_only_encoded_water_sky_and_shadow_passes() {
     host.scene = Some(source);
     let mut driver = Driver::default();
     let mut run = host.windowless(&mut driver, None).unwrap();
-    run.frame().unwrap();
+    run.frame_settled().unwrap();
     let passes = run.host().statistics().unwrap().scene.passes;
     assert_eq!(passes.terrain.calls, 0);
     assert!(passes.water.calls > 0);

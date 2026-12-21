@@ -1,7 +1,7 @@
 use super::*;
 use crate::{RetainedHost, RetainedUpdate};
 
-pub(super) fn streaming_present(event_loop: &EventLoop<()>, window: &Arc<Window>) {
+pub(super) fn streaming_present(event_loop: &EventLoop<UserEvent>, window: &Arc<Window>) {
     let scene = super::super::retained_tests::source();
     let mut renderer = pollster::block_on(Renderer::new(
         event_loop.owned_display_handle(),
@@ -29,7 +29,8 @@ pub(super) fn streaming_present(event_loop: &EventLoop<()>, window: &Arc<Window>
     })
     .unwrap();
     let (send, receive) = std::sync::mpsc::sync_channel(1);
-    host.readiness.queue.front_mut().unwrap().scene = Some(receive);
+    host.stage_render();
+    host.render.readiness.queue.front_mut().unwrap().scene = Some(receive);
     let before_view = host.view().unwrap().unwrap().view_matrix();
     let mut options = crate::tests::options();
     options.pose.eye_millimeters[0] += 10_000;

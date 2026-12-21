@@ -602,6 +602,8 @@ struct ScreenOffer {
 
 struct PlayerRetainedDriver {
     host: DisunityHost,
+    #[cfg(test)]
+    drain_seen: std::sync::Arc<std::sync::Mutex<Option<bool>>>,
     accepted_base: Option<scene_frame::SceneBase>,
     launch_start: Option<Instant>,
     viewer_started: Option<Instant>,
@@ -658,6 +660,8 @@ impl PlayerRetainedDriver {
         let player_textures = PlayerTextures::for_features(gpu.features());
         Ok(Self {
             host,
+            #[cfg(test)]
+            drain_seen: std::sync::Arc::new(std::sync::Mutex::new(None)),
             accepted_base: None,
             launch_start: None,
             viewer_started: None,
@@ -772,7 +776,12 @@ impl PlayerRetainedDriver {
             self.lighting.allocation_changed();
         }
         self.size = size;
-        self.gpu.set_screen(Some(self.size));
+        // Re-ask only while a screen is still wanted: a screen taken away
+        // with `set_screen(None)` stays away until it is offered again, so
+        // an update whose resize changed nothing does not bring it back.
+        if self.gpu.has_screen() {
+            self.gpu.set_screen(Some(self.size));
+        }
     }
 
     /// Hands the frame's offscreen work to the viewer, which runs it in its next frame, and
@@ -925,6 +934,14 @@ impl Drop for PlayerRetainedDriver {
 impl RetainedDriver for PlayerRetainedDriver {
     fn update(&mut self, viewer: &mut RetainedHost, tick: &RetainedTick) -> Result<(), String> {
         self.step(viewer, tick).map_err(|error| error.to_string())
+    }
+
+    fn render_thread_drain(&mut self, drain: worldrunner_scene_viewer::RenderDrain) {
+        #[cfg(test)]
+        {
+            *self.drain_seen.lock().unwrap() = Some(drain.is_attached());
+        }
+        self.gpu.set_render_drain(drain);
     }
 
     fn event(

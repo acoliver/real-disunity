@@ -121,9 +121,7 @@ impl Renderer {
                 #[cfg(not(all(test, feature = "test-support", target_os = "linux")))]
                 render(encoder)?;
             }
-            let mut drawable = None;
-            let (output, native_drawable) =
-                target.view(&mut self.execution, &self.context, &mut drawable)?;
+            let (output, native_drawable) = (target.view, target.presents);
             let recording = OutputRecording {
                 device,
                 resident: &self.resident,

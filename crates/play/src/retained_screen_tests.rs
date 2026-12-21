@@ -83,16 +83,25 @@ fn run_frames(
     let deadline = Instant::now() + Duration::from_mins(1);
     let mut submissions = Vec::new();
     while !run.is_closed() {
+        let drawn_before = run.drawn_frames();
         let before = authority.submitted_serial();
-        while !run.is_closed() && !run.frame().unwrap() {
+        // An update window ends only once its frame has been drawn, as on main:
+        // `frame()` also reports a frame merely sent to the render thread, so
+        // `frame_settled()` is what keeps a not-yet-drawn frame in this window.
+        while !run.is_closed() {
+            if run.frame_settled().unwrap() || run.is_closed() {
+                break;
+            }
             assert!(Instant::now() < deadline, "frame admission timed out");
-            run.poll().unwrap();
+            run.poll_settled().unwrap();
             std::thread::yield_now();
         }
         if !run.is_closed() {
             run.poll().unwrap();
         }
-        submissions.push(authority.submitted_serial() - before);
+        if run.drawn_frames() > drawn_before {
+            submissions.push(authority.submitted_serial() - before);
+        }
         assert!(Instant::now() < deadline, "the run timed out");
     }
     run.shutdown().unwrap();
@@ -161,6 +170,18 @@ fn play_fixture(request: &str) -> (PlayerRetainedDriver, Vec<u64>) {
     let (viewer, mut driver, gpu) = start_fixture(request, &window(&[0, 3]));
     let submissions = run_frames(viewer, &mut driver, gpu);
     (driver, submissions)
+}
+
+#[test]
+fn max_frames_one_records_only_the_window_that_draws_its_frame() {
+    let _turn = fixture_turn();
+    let mut settings = window(&[]);
+    settings.max_frames = Some(1);
+    let (viewer, mut driver, gpu) = start_fixture("screen.fixture", &settings);
+
+    let submissions = run_frames(viewer, &mut driver, gpu);
+
+    assert_eq!(submissions, [1]);
 }
 
 #[test]

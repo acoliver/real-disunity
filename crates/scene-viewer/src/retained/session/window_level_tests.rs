@@ -8,8 +8,8 @@ impl RetainedDriver for Driver {
     }
 }
 
-fn hosts() -> [RetainedHost; 2] {
-    [
+fn hosts() -> Vec<RetainedHost> {
+    vec![
         RetainedHost::new(crate::tests::scene(false), crate::tests::options()).unwrap(),
         RetainedHost::with_initial_content(crate::tests::options(), |_| {
             Ok(crate::SceneContent {

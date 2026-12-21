@@ -32,7 +32,8 @@ fn supplier_ssr_parameters_publish_without_rebuilding_after_startup() {
         .unwrap();
     host.apply(crate::RetainedUpdate::Settings(Box::new(next.clone())))
         .unwrap();
-    assert!(host.readiness.queue.back().unwrap().scene.is_none());
+    host.stage_render();
+    assert!(host.render.readiness.queue.back().unwrap().scene.is_none());
     assert!(renderer.render_retained(&mut host).unwrap().is_some());
     assert_eq!(host.ready_generation(), host.accepted_generation());
     assert!(renderer.streaming.retired.is_empty());

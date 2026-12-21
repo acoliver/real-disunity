@@ -61,6 +61,15 @@ impl Fade {
         }
     }
 
+    /// Whether the material drops fragments of a placement at full opacity, which is the only
+    /// opacity a placement without a band has. Hashed coverage keeps every fragment there for
+    /// each direction. A threshold grid can hold a texel at one, and a fade that keeps
+    /// fragments strictly above their threshold drops those.
+    pub fn drops_at_full_opacity(self) -> bool {
+        self.direction == SceneFadeDirection::Keep
+            && matches!(self.coverage, SceneFadeCoverage::Threshold { .. })
+    }
+
     /// Whether the material has a fade band of its own, which a placement's band replaces.
     pub fn has_band(self) -> bool {
         self.band.is_some()

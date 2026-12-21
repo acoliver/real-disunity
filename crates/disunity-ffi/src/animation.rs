@@ -131,45 +131,42 @@ fn path(value: u64) -> Result<String, AbiError> {
     String::from_utf8(bytes).map_err(|_| AbiError::from("a curve's path is not UTF-8"))
 }
 
+fn channels<const N: usize>(curves: &[DisunityCurve]) -> Result<[Option<Curve>; N], AbiError> {
+    // Check the complete channel layout before following any of the key pointers.
+    let mut seen = [false; N];
+    for component in curves {
+        let Some(slot) = seen.get_mut(component.channel as usize) else {
+            return Err("a transform curve names a channel outside its target".into());
+        };
+        if *slot {
+            return Err("a transform curve names a channel twice".into());
+        }
+        *slot = true;
+    }
+    let mut slots = [const { None }; N];
+    for &component in curves {
+        slots[component.channel as usize] = Some(curve(component)?);
+    }
+    Ok(slots)
+}
+
 fn target(value: DisunityTransformCurve) -> Result<CurveTarget, AbiError> {
-    if value.curve_count > 0 && value.curves == 0 {
+    if value.curve_count == 0 {
+        return Err("a transform curve has no channels".into());
+    }
+    if value.curves == 0 {
         return Err("a transform curve with curves has no curve pointer".into());
     }
-    let curves = if value.curve_count == 0 {
-        &[]
-    } else {
-        unsafe {
-            std::slice::from_raw_parts(
-                value.curves as *const DisunityCurve,
-                value.curve_count as usize,
-            )
-        }
-    };
-    let mut parts: Vec<(u32, Curve)> = Vec::with_capacity(curves.len());
-    for &component in curves {
-        parts.push((component.channel, curve(component)?));
-    }
-    let fill = |wanted: &[u32]| -> Vec<Option<Curve>> {
-        wanted
-            .iter()
-            .map(|&channel| {
-                parts
-                    .iter()
-                    .find(|&&(candidate, _)| candidate == channel)
-                    .map(|&(_, ref curve)| curve.clone())
-            })
-            .collect()
+    let curves = unsafe {
+        std::slice::from_raw_parts(
+            value.curves as *const DisunityCurve,
+            value.curve_count as usize,
+        )
     };
     match value.target {
-        0 => Ok(CurveTarget::Translation(
-            fill(&[0, 1, 2]).try_into().expect("three channels"),
-        )),
-        1 => Ok(CurveTarget::Rotation(
-            fill(&[0, 1, 2, 3]).try_into().expect("four channels"),
-        )),
-        2 => Ok(CurveTarget::Scale(
-            fill(&[0, 1, 2]).try_into().expect("three channels"),
-        )),
+        0 => Ok(CurveTarget::Translation(channels(curves)?)),
+        1 => Ok(CurveTarget::Rotation(channels(curves)?)),
+        2 => Ok(CurveTarget::Scale(channels(curves)?)),
         _ => Err("a transform curve's target is not translation, rotation or scale".into()),
     }
 }
@@ -216,7 +213,9 @@ fn handle_of(id: u32) -> u64 {
 /// transform curves.
 ///
 /// # Safety
-/// `name` and every pointer inside `curves` are readable as the lengths state.
+/// `name` and each path are readable through a terminating zero. The transform, component
+/// and key arrays must be readable for their stated lengths until the call returns.
+/// A non-null `output` must be writable for one `u64`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn disunity_animation_clip_register(
     world: u64,
@@ -269,7 +268,8 @@ pub unsafe extern "C" fn disunity_animation_clip_register(
 /// `states` reads `state_count` states, and `default_state` is one of their indices.
 ///
 /// # Safety
-/// `name` and `states` are readable as the lengths state.
+/// `name` is readable through a terminating zero. `states` is readable for `state_count`
+/// records until the call returns. A non-null `output` must be writable for one `u64`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn disunity_animation_controller_register(
     world: u64,
@@ -388,6 +388,9 @@ pub extern "C" fn disunity_animator_speed_write(
 }
 
 /// Reads an animator's speed.
+///
+/// # Safety
+/// A non-null `output` must be writable for one `f32`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn disunity_animator_speed_read(
     world: u64,

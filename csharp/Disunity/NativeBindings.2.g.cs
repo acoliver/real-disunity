@@ -11,6 +11,13 @@ namespace Disunity.Native
     internal static unsafe partial class NativeBindings
     {
         /// <summary>
+        ///  Allocates the complete native subtree without invoking scripts.
+        ///  # Safety
+        ///  All output pointers are writable for one value.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_clone_create", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_clone_create(ulong world, ulong template, ulong parent, ulong* root, uint* count);
+        /// <summary>
         ///  Copies all clone bindings, with no partial writes.
         ///  # Safety
         ///  Rows are writable for capacity entries, written for one value.
@@ -736,14 +743,5 @@ namespace Disunity.Native
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_compute_buffer_write", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_compute_buffer_write(ulong world, ulong buffer, ulong byte_offset, byte* data, uint length);
-        /// <summary>
-        ///  Reads `length` bytes of a compute buffer from `byte_offset`. The range must lie inside the
-        ///  buffer.
-        ///
-        ///  # Safety
-        ///  `output` is writable for `length` bytes, or null when `length` is zero.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_compute_buffer_read", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_compute_buffer_read(ulong world, ulong buffer, ulong byte_offset, byte* output, uint length);
     }
 }

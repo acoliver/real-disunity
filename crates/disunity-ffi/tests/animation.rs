@@ -308,6 +308,127 @@ fn sparse_transform_channels_register_with_nonzero_handles_and_bad_wraps_are_rej
     );
 }
 
+fn register_clip(
+    fixture: &Fixture,
+    name: &[u8],
+    path: &[u8],
+    target: u32,
+    channels: &[u32],
+    handle: &mut u64,
+) -> DisunityResult {
+    let name = fixture.text(name);
+    let path = fixture.text(path);
+    let keys = [Fixture::key(0.0, 0.0), Fixture::key(1.0, 1.0)];
+    let components: Vec<DisunityCurve> = channels
+        .iter()
+        .map(|&channel| DisunityCurve {
+            channel,
+            count: 2,
+            keys: keys.as_ptr() as u64,
+        })
+        .collect();
+    let curve = DisunityTransformCurve {
+        path: path.as_ptr() as u64,
+        target,
+        curve_count: components.len() as u32,
+        curves: components.as_ptr() as u64,
+    };
+    unsafe {
+        disunity_animation_clip_register(
+            fixture.world,
+            name.as_ptr() as u64,
+            1.0,
+            60.0,
+            0,
+            &curve,
+            1,
+            handle,
+        )
+    }
+}
+
+#[test]
+fn sparse_nonempty_unique_channels_within_target_width_register() {
+    let fixture = Fixture::new();
+    let mut handle = 0;
+    assert_eq!(
+        register_clip(
+            &fixture,
+            b"RotationSparse",
+            b"Child",
+            1,
+            &[3, 1],
+            &mut handle
+        )
+        .code,
+        0,
+        "a rotation curve can author only w and y, in any order"
+    );
+    assert_eq!(handle, 1);
+    assert_eq!(
+        register_clip(&fixture, b"ScaleSparse", b"Child", 2, &[2], &mut handle).code,
+        0,
+        "a scale curve can author only z"
+    );
+    assert_eq!(handle, 2);
+    assert_eq!(
+        unsafe {
+            disunity_animation_clip_register(
+                fixture.world,
+                fixture.text(b"Empty").as_ptr() as u64,
+                1.0,
+                60.0,
+                0,
+                std::ptr::null(),
+                0,
+                &mut handle,
+            )
+        }
+        .code,
+        0,
+        "a clip with no transform curves is still valid"
+    );
+    assert_eq!(handle, 3);
+}
+
+#[test]
+fn invalid_transform_channels_fail_without_consuming_a_handle() {
+    let fixture = Fixture::new();
+    let mut handle = 4242;
+    let cases = [
+        (0u32, vec![], "a transform curve with no channels"),
+        (
+            0,
+            vec![0, 0],
+            "a translation curve with a duplicate channel",
+        ),
+        (0, vec![3], "a translation curve with channel 3"),
+        (1, vec![4], "a rotation curve with channel 4"),
+        (2, vec![1, 1, 2], "a scale curve with a duplicate channel"),
+    ];
+    for (target, channels, label) in cases {
+        let result = register_clip(
+            &fixture,
+            b"Invalid",
+            b"Child",
+            target,
+            &channels,
+            &mut handle,
+        );
+        assert_ne!(result.code, 0, "{label} is rejected");
+        assert_eq!(handle, 4242, "{label} leaves the output handle untouched");
+    }
+    assert_eq!(
+        register_clip(&fixture, b"Valid", b"Child", 0, &[0], &mut handle).code,
+        0,
+        "a valid clip registers after the failures"
+    );
+    assert_eq!(
+        handle, 1,
+        "no failed registration consumed the first handle"
+    );
+}
+
 #[test]
 fn a_controller_naming_an_unregistered_clip_is_rejected() {
     let fixture = Fixture::new();

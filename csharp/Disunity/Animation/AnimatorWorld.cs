@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text;
 using Disunity.Hosting;
 using Disunity.Native;
@@ -15,14 +16,12 @@ internal static class AnimatorWorld
 {
     private static readonly Dictionary<AnimationClip, ulong> ClipHandles = new(ReferenceEqualityComparer.Instance);
     private static readonly Dictionary<RuntimeAnimatorController, ulong> ControllerHandles = new(ReferenceEqualityComparer.Instance);
-    private static ulong _world;
 
     /// <summary>Registers a script-built clip, or returns the handle it already has. Only
     /// Transform curves on the local position, rotation and scale properties register; every
     /// other curve is listed as unsupported and skipped.</summary>
     internal static ulong RegisterClip(AnimationClip clip)
     {
-        EnsureFreshWorld();
         if (ClipHandles.TryGetValue(clip, out var handle)) return handle;
         handle = RegisterClipFresh(clip);
         ClipHandles[clip] = handle;
@@ -37,7 +36,6 @@ internal static class AnimatorWorld
     /// clip's name and playing it at speed 1, with the first clip as the default state.</summary>
     internal static ulong RegisterController(RuntimeAnimatorController controller)
     {
-        EnsureFreshWorld();
         if (ControllerHandles.TryGetValue(controller, out var handle)) return handle;
         var clips = controller.animationClips;
         if (clips.Length == 0) return 0;
@@ -99,15 +97,13 @@ internal static class AnimatorWorld
         return state;
     }
 
-    private static void EnsureFreshWorld()
+    internal static void ClearRegistrations()
     {
-        if (_world == DisunityHost.WorldHandle) return;
-        _world = DisunityHost.WorldHandle;
         ClipHandles.Clear();
         ControllerHandles.Clear();
     }
 
-    private static ulong RegisterClipFresh(AnimationClip clip)
+    private static unsafe ulong RegisterClipFresh(AnimationClip clip)
     {
         var grouped = GroupTransformCurves(clip);
         var name = NativeText.Of(clip.name);
@@ -125,34 +121,44 @@ internal static class AnimatorWorld
             target = (uint)g.Target,
             curve_count = (uint)componentArrays[i].Length,
         }).ToArray();
-        ulong handle;
-        unsafe
+        // Paths, channels and keys remain pinned until native registration has copied the entire graph.
+        using var pins = new PinScope();
+        var nameBytes = pins.Pin(name);
+        var curveBytes = pins.Pin(curves);
+        for (var i = 0; i < grouped.Count; i++)
         {
-            fixed (byte* nameBytes = name)
-            fixed (DisunityTransformCurve* curveBytes = curves)
-            {
-                for (var i = 0; i < grouped.Count; i++)
-                {
-                    fixed (byte* pathBytes = paths[i])
-                    {
-                        curveBytes[i].path = (ulong)pathBytes;
-                        fixed (DisunityCurve* componentBytes = componentArrays[i])
-                        {
-                            curveBytes[i].curves = (ulong)componentBytes;
-                            for (var c = 0; c < componentArrays[i].Length; c++)
-                            {
-                                fixed (DisunityKey* keyBytes = keyArrays[i][c])
-                                    componentBytes[c].keys = (ulong)keyBytes;
-                            }
-                        }
-                    }
-                }
-                DisunityHost.ThrowIfError(NativeBindings.disunity_animation_clip_register(
-                    DisunityHost.WorldHandle, (ulong)nameBytes, clip.length, clip.frameRate,
-                    WrapOf(clip.wrapMode), curveBytes, (uint)curves.Length, &handle));
-            }
+            curveBytes[i].path = (ulong)pins.Pin(paths[i]);
+            var componentBytes = pins.Pin(componentArrays[i]);
+            curveBytes[i].curves = (ulong)componentBytes;
+            for (var c = 0; c < componentArrays[i].Length; c++)
+                componentBytes[c].keys = (ulong)pins.Pin(keyArrays[i][c]);
         }
+        ulong handle;
+        DisunityHost.ThrowIfError(NativeBindings.disunity_animation_clip_register(
+            DisunityHost.WorldHandle, (ulong)nameBytes, clip.length, clip.frameRate,
+            WrapOf(clip.wrapMode), curveBytes, (uint)curves.Length, &handle));
         return handle;
+    }
+
+    private sealed class PinScope : IDisposable
+    {
+        private readonly List<GCHandle> _handles = [];
+
+        public unsafe T* Pin<T>(T[] array) where T : unmanaged
+        {
+            if (array.Length == 0) return null;
+            // Reserve the slot first so allocation failure cannot strand an untracked pin.
+            _handles.EnsureCapacity(_handles.Count + 1);
+            var handle = GCHandle.Alloc(array, GCHandleType.Pinned);
+            _handles.Add(handle);
+            return (T*)handle.AddrOfPinnedObject();
+        }
+
+        public void Dispose()
+        {
+            foreach (var handle in _handles) handle.Free();
+            _handles.Clear();
+        }
     }
 
     private static List<(string Path, int Target, AnimationCurve?[] Channels)> GroupTransformCurves(AnimationClip clip)

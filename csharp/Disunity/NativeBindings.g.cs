@@ -125,7 +125,9 @@ namespace Disunity.Native
         ///  transform curves.
         ///
         ///  # Safety
-        ///  `name` and every pointer inside `curves` are readable as the lengths state.
+        ///  `name` and each path are readable through a terminating zero. The transform, component
+        ///  and key arrays must be readable for their stated lengths until the call returns.
+        ///  A non-null `output` must be writable for one `u64`.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_animation_clip_register", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_animation_clip_register(ulong world, ulong name, float length, float frame_rate, uint wrap, DisunityTransformCurve* curves, uint curve_count, ulong* output);
@@ -134,7 +136,8 @@ namespace Disunity.Native
         ///  `states` reads `state_count` states, and `default_state` is one of their indices.
         ///
         ///  # Safety
-        ///  `name` and `states` are readable as the lengths state.
+        ///  `name` is readable through a terminating zero. `states` is readable for `state_count`
+        ///  records until the call returns. A non-null `output` must be writable for one `u64`.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_animation_controller_register", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_animation_controller_register(ulong world, ulong name, DisunityControllerState* states, uint state_count, uint default_state, ulong* output);
@@ -157,6 +160,9 @@ namespace Disunity.Native
         internal static extern DisunityResult disunity_animator_speed_write(ulong world, ulong handle, float speed);
         /// <summary>
         ///  Reads an animator's speed.
+        ///
+        ///  # Safety
+        ///  A non-null `output` must be writable for one `f32`.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_animator_speed_read", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_animator_speed_read(ulong world, ulong handle, float* output);
@@ -735,12 +741,5 @@ namespace Disunity.Native
         internal static extern DisunityResult disunity_buffer_copy(ulong handle, byte* output, uint capacity, uint* written);
         [DllImport(__DllName, EntryPoint = "disunity_buffer_free", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_buffer_free(ulong handle);
-        /// <summary>
-        ///  Allocates the complete native subtree without invoking scripts.
-        ///  # Safety
-        ///  All output pointers are writable for one value.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_clone_create", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_clone_create(ulong world, ulong template, ulong parent, ulong* root, uint* count);
     }
 }

@@ -11,6 +11,15 @@ namespace Disunity.Native
     internal static unsafe partial class NativeBindings
     {
         /// <summary>
+        ///  Reads `length` bytes of a compute buffer from `byte_offset`. The range must lie inside the
+        ///  buffer.
+        ///
+        ///  # Safety
+        ///  `output` is writable for `length` bytes, or null when `length` is zero.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_compute_buffer_read", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_compute_buffer_read(ulong world, ulong buffer, ulong byte_offset, byte* output, uint length);
+        /// <summary>
         ///  Sets a float on one kernel, or on the whole shader when `kernel` is -1.
         ///
         ///  # Safety

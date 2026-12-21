@@ -12,6 +12,8 @@ internal static class AnimationTests
         StringToHashMatchesUnity();
         AnimatorHoldsDefaultsAndIgnoresCommands();
         ScriptBuiltClipsPlayThroughTheWorld();
+        MultiPathClipSurvivesRegistrationAndCollection();
+        ClipHandlesAreReissuedOnAFreshWorld();
         AnimatorRefusesPlayback();
         ClipHoldsSettingsAndOrderedEvents();
         LegacyClipsHoldCurves();
@@ -144,6 +146,93 @@ internal static class AnimationTests
             Expect.That(MathF.Abs(child.transform.localPosition.x - 1f) < 0.0001f, "speed 2 doubles playback rate after resume");
         }
         finally { DisunityHost.UnloadWorld(); }
+    }
+
+    private static void MultiPathClipSurvivesRegistrationAndCollection()
+    {
+        DisunityHost.LoadWorld();
+        try
+        {
+            var root = DisunityHost.CreateGameObject();
+            var arm = DisunityHost.CreateGameObject();
+            arm.transform.SetParent(root.transform, false);
+            arm.name = "Arm";
+            arm.transform.localPosition = new Vector3(0f, 10f, -5f);
+            arm.transform.localScale = new Vector3(2f, 3f, 4f);
+            var hand = DisunityHost.CreateGameObject();
+            hand.transform.SetParent(arm.transform, false);
+            hand.name = "Hand";
+            hand.transform.localPosition = new Vector3(0f, 0f, 0f);
+
+            var clip = new AnimationClip { name = "MultiAxis", legacy = true };
+            clip.SetCurve("Arm", typeof(Transform), "localPosition.x", AnimationCurve.Linear(0f, 0f, 1f, 2f));
+            clip.SetCurve("Arm", typeof(Transform), "localPosition.z", AnimationCurve.Linear(0f, -5f, 1f, 7f));
+            clip.SetCurve("Arm", typeof(Transform), "localScale.y", AnimationCurve.Linear(0f, 3f, 1f, 9f));
+            clip.SetCurve("Arm", typeof(Transform), "localRotation.x", AnimationCurve.Linear(0f, 0f, 1f, 0.6f));
+            clip.SetCurve("Arm", typeof(Transform), "localRotation.w", AnimationCurve.Linear(0f, 1f, 1f, 0.8f));
+            clip.SetCurve("Arm/Hand", typeof(Transform), "localPosition.y", AnimationCurve.Linear(0f, 0f, 1f, 4f));
+
+            // Exercise cleanup after the native call rejects a populated clip, then retry it.
+            clip.frameRate = 0f;
+            Expect.Catch<DisunityException>(() => AnimatorWorld.RegisterClip(clip), "invalid frame rate");
+            Expect.Equal(0UL, AnimatorWorld.ClipHandleOf(clip), "a rejected clip has no cached handle");
+            clip.frameRate = 60f;
+            var animator = root.AddComponent<Animator>();
+            animator.runtimeAnimatorController = new TwoClips(clip, new AnimationClip { name = "Idle" });
+            // Playback must use owned copies after registration releases its temporary arrays.
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+
+            Expect.That(AnimatorWorld.ClipHandleOf(clip) != 0, "the multi-path clip registers");
+            animator.Play("MultiAxis");
+            DisunityHost.Step(0f);
+            DisunityHost.Step(0.25f);
+            DisunityHost.Step(0.25f);
+            Expect.Near(1f, arm.transform.localPosition.x, "sparse translation x samples");
+            Expect.Near(1f, arm.transform.localPosition.z, "sparse translation z samples");
+            Expect.Near(10f, arm.transform.localPosition.y, "unauthored translation y holds");
+            Expect.Near(6f, arm.transform.localScale.y, "sparse scale y samples");
+            Expect.Near(2f, arm.transform.localScale.x, "unauthored scale x holds");
+            Expect.Near(4f, arm.transform.localScale.z, "unauthored scale z holds");
+            var rotation = arm.transform.localRotation;
+            Expect.Near(1f / MathF.Sqrt(10f), rotation.x, "sparse rotation x samples");
+            Expect.Near(0f, rotation.y, "unauthored rotation y holds");
+            Expect.Near(0f, rotation.z, "unauthored rotation z holds");
+            Expect.Near(3f / MathF.Sqrt(10f), rotation.w, "sparse rotation w samples (normalized)");
+            Expect.Near(2f, hand.transform.localPosition.y, "nested path position samples");
+            Expect.Near(0f, hand.transform.localPosition.x, "nested path unauthored axis holds");
+            Expect.Near(0.5f, animator.GetCurrentAnimatorStateInfo(0).normalizedTime, "state time advances over the whole clip");
+        }
+        finally { DisunityHost.UnloadWorld(); }
+    }
+
+    private static void ClipHandlesAreReissuedOnAFreshWorld()
+    {
+        var clip = new AnimationClip { name = "Walk", legacy = true };
+        clip.SetCurve("Child", typeof(Transform), "localPosition.x", AnimationCurve.Linear(0f, 0f, 1f, 1f));
+        var controller = new TwoClips(clip, new AnimationClip { name = "Idle" });
+        for (var round = 0; round < 2; round++)
+        {
+            DisunityHost.LoadWorld();
+            try
+            {
+                // Occupy the first id in the second world so a stale handle would name a different clip.
+                if (round == 1) Expect.Equal(1UL, AnimatorWorld.RegisterClip(new AnimationClip()), "ids restart at one");
+                var root = DisunityHost.CreateGameObject();
+                var child = DisunityHost.CreateGameObject();
+                child.transform.SetParent(root.transform, false);
+                child.name = "Child";
+                var animator = root.AddComponent<Animator>();
+                animator.runtimeAnimatorController = controller;
+                Expect.Equal((ulong)round + 1, AnimatorWorld.ClipHandleOf(clip), "clip registered in this world");
+                animator.Play("Walk");
+                DisunityHost.Step(0f);
+                DisunityHost.Step(0.25f);
+                DisunityHost.Step(0.25f);
+                Expect.Near(0.5f, child.transform.localPosition.x, "the same controller plays in both worlds");
+            }
+            finally { DisunityHost.UnloadWorld(); }
+            Expect.Equal(0UL, AnimatorWorld.ClipHandleOf(clip), "unload retires clip handles immediately");
+        }
     }
 
     private static void AnimatorRefusesPlayback()

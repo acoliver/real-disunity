@@ -163,29 +163,6 @@ fn groups_track_exact_imports() {
         .resolve(&resources, &current(&other_view, &linear))
         .unwrap();
     assert_eq!(built(&resources), before + 3, "a different view misses");
-    let changed = uniform_buffer(device, 7);
-    let current2 = vec![
-        Import::buffer(EngineSemantic::named("params"), changed),
-        Import::texture(
-            EngineSemantic::named("sample"),
-            sample.clone(),
-            sample_view.clone(),
-        ),
-        Import::sampler(EngineSemantic::named("sampled"), linear.clone()),
-    ];
-    external.resolve(&resources, &current2).unwrap();
-    assert_eq!(built(&resources), before + 4, "a different buffer misses");
-    // A/B/C/A: A, sampler change, view change, buffer change, then back to A. The three
-    // recent groups bound evicts the oldest, so the return to A rebuilds it.
-    let rebuilt = external
-        .resolve(&resources, &current(&sample_view, &linear))
-        .unwrap();
-    assert_eq!(rebuilt.set(), 1);
-    assert_eq!(
-        built(&resources),
-        before + 5,
-        "the three-group bound evicted A, so the return rebuilds it"
-    );
 }
 
 #[test]

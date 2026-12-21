@@ -17,14 +17,32 @@ use worldrunner_render_program::runtime::{
 };
 use worldrunner_render_program::state::RenderState;
 
-/// A prepared frame's draw and its own selected group.
+/// A prepared frame's draw and its own selected group. A draw that binds no
+/// external group carries no group and records plain.
 pub struct ReadyDraw {
     entry: PassEntry,
     /// The transaction the draw was prepared for, so a result prepared for one
     /// frame refuses on another.
     frame: u64,
     draw: Arc<PreparedProgramDraw>,
-    group: ExternalGroup,
+    group: Option<ExternalGroup>,
+}
+
+impl ReadyDraw {
+    /// A draw with no external group, for a producer that imports its own inputs.
+    pub(crate) fn ungrouped(entry: PassEntry, frame: u64, draw: PreparedProgramDraw) -> Self {
+        Self {
+            entry,
+            frame,
+            draw: Arc::new(draw),
+            group: None,
+        }
+    }
+
+    /// The draw itself, for a caller that records it through its own pass.
+    pub fn draw(&self) -> Arc<PreparedProgramDraw> {
+        self.draw.clone()
+    }
 }
 
 impl ReadyDraw {
@@ -35,7 +53,9 @@ impl ReadyDraw {
 
     fn record(&self, pass: &mut wgpu::RenderPass<'_>) {
         let mut recorder = ProgramPass::new(pass);
-        recorder.bind_external(&self.group);
+        if let Some(group) = &self.group {
+            recorder.bind_external(group);
+        }
         recorder.record(&self.draw, &DrawOffsets::NONE);
     }
 }
@@ -209,7 +229,7 @@ impl GameDraw {
             entry,
             frame: context.frame_id(),
             draw,
-            group,
+            group: Some(group),
         })
     }
 

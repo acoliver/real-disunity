@@ -298,7 +298,7 @@ struct Game {
     snapshots: FrameSnapshotHandle,
     programs: Programs,
     copy: OpaqueBoxCopy,
-    draws: Arc<Mutex<Vec<(PassEntry, PreparedProgramDraw)>>>,
+    draws: Arc<Mutex<Vec<(PassEntry, Arc<PreparedProgramDraw>)>>>,
 }
 
 const PATTERN_ENTRY: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::AfterOpaque), 0);
@@ -486,7 +486,7 @@ struct GameShared {
     snapshots: FrameSnapshotHandle,
     programs: Programs,
     copy: OpaqueBoxCopy,
-    draws: Arc<Mutex<Vec<(PassEntry, PreparedProgramDraw)>>>,
+    draws: Arc<Mutex<Vec<(PassEntry, Arc<PreparedProgramDraw>)>>>,
 }
 
 struct Frame {
@@ -536,7 +536,11 @@ impl Frame {
                 reason: error.to_string(),
             })?;
         target.admit("box copy game", &draw)?;
-        self.game.draws.lock().unwrap().push((entry, draw));
+        self.game
+            .draws
+            .lock()
+            .unwrap()
+            .push((entry, std::sync::Arc::new(draw)));
         Ok(())
     }
 }
@@ -555,7 +559,8 @@ impl PreparedFeature for Frame {
         } else {
             BOX_ENTRY
         };
-        let draw = self.game.copy.prepare(context, entry)?;
+        let ready = self.game.copy.prepare(context, entry)?;
+        let draw = ready.draw();
         self.game.draws.lock().unwrap().push((entry, draw));
         let imports = [Import::texture(
             EngineSemantic::named("snapshot.color"),

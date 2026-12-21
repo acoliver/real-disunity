@@ -23,9 +23,7 @@ use worldrunner_render_program::binding::{
 use worldrunner_render_program::module::{
     StageDeclarations, StageKind, StageModule, StageProgram, StageSource,
 };
-use worldrunner_render_program::runtime::{
-    GraphicsProgram, Import, ImportedDraw, PreparedProgramDraw, ProgramRuntime,
-};
+use worldrunner_render_program::runtime::{GraphicsProgram, Import, ImportedDraw, ProgramRuntime};
 use worldrunner_render_program::state::RasterState;
 
 /// The destination of the box copy: a single-layer, single-mip target.
@@ -168,13 +166,12 @@ impl OpaqueBoxCopy {
     }
 
     /// Prepares the box copy into the entry `new` validated, reading the colour
-    /// snapshot of the frame being prepared. The caller admits the returned draw
-    /// and records it with `DrawOffsets::NONE`.
+    /// snapshot of the frame being prepared, as a ready draw for a draw feature.
     pub fn prepare(
         &self,
         context: &PrepareContext<'_>,
         entry: PassEntry,
-    ) -> Result<PreparedProgramDraw, FrameError> {
+    ) -> Result<super::prepared_draw::ReadyDraw, FrameError> {
         let lent = self.snapshots.current()?;
         let source = lent.color.as_ref().ok_or(FrameError::FeaturePreparation {
             feature: "opaque box copy",
@@ -221,7 +218,11 @@ impl OpaqueBoxCopy {
             })?;
         drop(runtime);
         target.admit("opaque box copy", &draw)?;
-        Ok(draw)
+        Ok(super::prepared_draw::ReadyDraw::ungrouped(
+            entry,
+            context.frame_id(),
+            draw,
+        ))
     }
 }
 
@@ -265,7 +266,36 @@ fn check_live(
             "the live destination view does not match the validated declaration".to_owned(),
         ));
     }
+    let pass = context.pass(validated_entry)?;
+    let attached = pass
+        .color
+        .iter()
+        .chain(&pass.additional_colors)
+        .find(|color| color.resource == destination.declaration.layer(0));
+    if attached.is_none_or(|color| {
+        color.format != wgpu::TextureFormat::Rgba16Float
+            || color.size != expected
+            || color.samples != 1
+    }) {
+        return Err(refuse(
+            "the live pass attaches a different backing than the validated destination".to_owned(),
+        ));
+    }
+    let reads = context.sampled_reads(validated_entry)?;
+    if reads.len() != 1 || reads[0].range().mips != (0..1) || reads[0].range().layers != (0..1) {
+        return Err(refuse(
+            "the live entry does not sample exactly the opaque colour at mip and layer 0"
+                .to_owned(),
+        ));
+    }
     let expected_source = destination.source_extent;
+    if reads[0].texture().width() != expected_source[0]
+        || reads[0].texture().height() != expected_source[1]
+    {
+        return Err(refuse(
+            "the live sampled read is not the frame colour snapshot".to_owned(),
+        ));
+    }
     if source.texture.width() != expected_source[0] || source.texture.height() != expected_source[1]
     {
         return Err(refuse(format!(

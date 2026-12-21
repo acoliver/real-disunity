@@ -1,10 +1,12 @@
+use std::sync::Arc;
+
 use worldrunner_unity_serialized::{
     SerializedError,
     object::PPtr,
     script_builtin::Builtin,
     script_data::{
         FieldType, MAX_CLASS_DEPTH, MAX_NESTING, Primitive, REFERENCES, ScriptField, ScriptLayouts,
-        ScriptType, Value, read_script,
+        ScriptType, Value, read_script, read_script_borrowed,
     },
 };
 
@@ -66,14 +68,14 @@ const PRIM: fn(Primitive) -> FieldType = FieldType::Primitive;
 /// Eight bytes of header stand in for the `MonoBehaviour` fields before the script's.
 const HEADER: usize = 8;
 
-fn read(bytes: Bytes, layouts: &ScriptLayouts) -> Result<Vec<(String, Value)>, SerializedError> {
+fn read(bytes: Bytes, layouts: &ScriptLayouts) -> Result<Vec<(Arc<str>, Value)>, SerializedError> {
     let mut object = vec![0xEE; HEADER];
     object.extend(bytes.0);
     read_script(&object, HEADER, false, layouts, 0)
 }
 
-fn names(fields: &[(String, Value)]) -> Vec<&str> {
-    fields.iter().map(|(name, _)| name.as_str()).collect()
+fn names(fields: &[(Arc<str>, Value)]) -> Vec<&str> {
+    fields.iter().map(|(name, _)| name.as_ref()).collect()
 }
 
 #[test]
@@ -111,16 +113,16 @@ fn aligns_after_narrow_fields_strings_and_arrays_but_not_array_elements() {
     assert_eq!(
         fields,
         [
-            ("flag".to_owned(), Value::Bool(true)),
-            ("count".to_owned(), Value::Int(-5)),
+            (Arc::<str>::from("flag"), Value::Bool(true)),
+            (Arc::<str>::from("count"), Value::Int(-5)),
             (
-                "bytes".to_owned(),
+                Arc::<str>::from("bytes"),
                 Value::Array(vec![Value::UInt(7), Value::UInt(8), Value::UInt(9)])
             ),
-            ("name".to_owned(), Value::String("ab".to_owned())),
-            ("small".to_owned(), Value::Int(-2)),
+            (Arc::<str>::from("name"), Value::String("ab".to_owned())),
+            (Arc::<str>::from("small"), Value::Int(-2)),
             (
-                "target".to_owned(),
+                Arc::<str>::from("target"),
                 Value::Object(PPtr {
                     file_id: 2,
                     path_id: 42
@@ -210,7 +212,8 @@ fn stops_nested_classes_at_unitys_depth_limit() {
     bytes = bytes.string("last");
     let mut fields = read(bytes, &tree()).unwrap();
     let mut levels = 1;
-    while let Some((_, Value::Array(children))) = fields.iter().find(|(name, _)| name == "children")
+    while let Some((_, Value::Array(children))) =
+        fields.iter().find(|(name, _)| name.as_ref() == "children")
     {
         let Value::Struct(child) = &children[0] else {
             panic!("a child is a struct")
@@ -221,7 +224,7 @@ fn stops_nested_classes_at_unitys_depth_limit() {
     assert_eq!(levels, MAX_CLASS_DEPTH + 2);
     assert_eq!(
         fields,
-        [("name".to_owned(), Value::String("last".to_owned()))]
+        [(Arc::<str>::from("name"), Value::String("last".to_owned()))]
     );
 }
 
@@ -284,7 +287,7 @@ fn reads_the_reference_registry_after_the_fields() {
     };
     assert_eq!(
         circle.last().unwrap().1,
-        Value::Struct(vec![("radius".to_owned(), Value::Float(1.5))])
+        Value::Struct(vec![(Arc::<str>::from("radius"), Value::Float(1.5))])
     );
 }
 
@@ -358,4 +361,150 @@ fn rejects_registries_it_cannot_read() {
         read(unknown, &layouts),
         Err(SerializedError::UnsupportedScriptField { field_type }) if field_type.contains("Game:Square")
     ));
+}
+
+fn text_fields(fields: &[(Arc<str>, Value)]) -> Vec<(String, Value<String>)> {
+    fields
+        .iter()
+        .map(|(name, value)| (name.to_string(), text_value(value)))
+        .collect()
+}
+
+fn text_value(value: &Value<Arc<str>>) -> Value<String> {
+    match value {
+        Value::Bool(flag) => Value::Bool(*flag),
+        Value::Int(n) => Value::Int(*n),
+        Value::UInt(n) => Value::UInt(*n),
+        Value::Float(n) => Value::Float(*n),
+        Value::String(text) => Value::String(text.clone()),
+        Value::Object(pptr) => Value::Object(*pptr),
+        Value::Array(items) => Value::Array(items.iter().map(text_value).collect()),
+        Value::Struct(fields) => Value::Struct(text_fields(fields)),
+        Value::Reference(id) => Value::Reference(*id),
+    }
+}
+
+fn borrowed_text(fields: &[(&str, Value<&str>)]) -> Vec<(String, Value<String>)> {
+    fields
+        .iter()
+        .map(|(name, value)| ((*name).to_string(), borrowed_text_value(value)))
+        .collect()
+}
+
+fn borrowed_text_value(value: &Value<&str>) -> Value<String> {
+    match value {
+        Value::Bool(flag) => Value::Bool(*flag),
+        Value::Int(n) => Value::Int(*n),
+        Value::UInt(n) => Value::UInt(*n),
+        Value::Float(n) => Value::Float(*n),
+        Value::String(text) => Value::String(text.clone()),
+        Value::Object(pptr) => Value::Object(*pptr),
+        Value::Array(items) => Value::Array(items.iter().map(borrowed_text_value).collect()),
+        Value::Struct(fields) => Value::Struct(borrowed_text(fields)),
+        Value::Reference(id) => Value::Reference(*id),
+    }
+}
+
+/// A struct array decoded with `read_script` shares one owned name per layout
+/// field between all its elements, in the same order and with the same values
+/// as the borrowed decode.
+#[test]
+fn owned_struct_array_shares_one_name_per_layout_field() {
+    let layouts = ScriptLayouts::new(vec![
+        class(
+            "Game:Script",
+            vec![field(
+                "samples",
+                FieldType::Array(Box::new(FieldType::Composite(1))),
+            )],
+        ),
+        ScriptType {
+            key: "Game:Sample".to_owned(),
+            value_type: true,
+            fields: vec![
+                field("reading", PRIM(Primitive::U32)),
+                field("label", PRIM(Primitive::String)),
+            ],
+        },
+    ]);
+    let mut bytes = Bytes::default().i32(3);
+    for (value, text) in [(25_u32, "a"), (26, "bb"), (27, "ccc")] {
+        bytes = bytes.u32(value).string(text);
+    }
+    let mut object = vec![0xEE; HEADER];
+    object.extend(bytes.0);
+    let owned = read_script(&object, HEADER, false, &layouts, 0).unwrap();
+    let borrowed = read_script_borrowed(&object, HEADER, false, &layouts, 0).unwrap();
+    assert_eq!(text_fields(&owned), borrowed_text(&borrowed));
+    let Value::Array(samples) = &owned[0].1 else {
+        panic!("expected a list of samples")
+    };
+    assert_eq!(samples.len(), 3);
+    for sample in samples {
+        let Value::Struct(fields) = sample else {
+            panic!("expected a composite sample")
+        };
+        assert_eq!(fields[0].0.as_ref(), "reading");
+        assert_eq!(fields[1].0.as_ref(), "label");
+    }
+    // Every element shares the same two allocations: pointer identity, not
+    // just equal text.
+    let first: &Vec<(Arc<str>, Value)> = match &samples[0] {
+        Value::Struct(fields) => fields,
+        _ => panic!("expected a composite sample"),
+    };
+    for sample in &samples[1..] {
+        let Value::Struct(fields) = sample else {
+            panic!("expected a composite sample")
+        };
+        assert!(Arc::ptr_eq(&first[0].0, &fields[0].0));
+        assert!(Arc::ptr_eq(&first[1].0, &fields[1].0));
+    }
+    // The name is the layout's text, not the String a per-instance decode made.
+    assert_eq!(first[0].0.as_ref(), "reading");
+}
+
+#[test]
+fn registry_entries_keep_five_names_in_order() {
+    let layouts = ScriptLayouts::new(vec![
+        class(
+            "Game:Script",
+            vec![field(
+                "shapes",
+                FieldType::Array(Box::new(FieldType::Reference("IShape".to_owned()))),
+            )],
+        ),
+        class(
+            "Game:Shapes.Circle",
+            vec![field("radius", PRIM(Primitive::F32))],
+        ),
+    ]);
+    let bytes = Bytes::default()
+        .i32(1)
+        .i64(7)
+        .i32(2)
+        .i32(1)
+        .i64(7)
+        .string("Circle")
+        .string("Shapes")
+        .string("Game")
+        .f32(1.5);
+    let fields = read(bytes, &layouts).unwrap();
+    let Value::Array(entries) = &fields[1].1 else {
+        panic!("the registry is an array")
+    };
+    let Value::Struct(entry) = &entries[0] else {
+        panic!("an entry is a struct")
+    };
+    assert_eq!(
+        entry
+            .iter()
+            .map(|(name, _)| name.as_ref())
+            .collect::<Vec<_>>(),
+        ["rid", "class", "namespace", "assembly", "data"]
+    );
+    assert_eq!(entry[0].1, Value::Int(7));
+    assert_eq!(entry[1].1, Value::String("Circle".to_owned()));
+    assert_eq!(entry[2].1, Value::String("Shapes".to_owned()));
+    assert_eq!(entry[3].1, Value::String("Game".to_owned()));
 }

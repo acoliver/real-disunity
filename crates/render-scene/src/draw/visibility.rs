@@ -9,7 +9,7 @@ use crate::geometry::{millimeters_to_meters, model_matrix};
 use crate::instances::{BatchKey, Instances};
 #[cfg(test)]
 pub(super) use casters::caster_matrix;
-pub(super) use casters::{CasterScan, FitScratch, caster_placement};
+pub(super) use casters::{CasterScan, FitScratch, animated_reach, caster_placement};
 pub(super) use frustum::{Frustum, Region};
 pub(super) use placement::placement;
 pub(super) use select::{PlacementRows, with_placements};
@@ -299,6 +299,7 @@ pub(super) struct SelectedRange {
 #[derive(Clone, Debug, Default)]
 pub(super) struct Selection {
     pub casters_only: bool,
+    pub gpu_cull_candidates: bool,
     /// Light-space slice a cascade's receivers sample; casters missing it are culled.
     pub slice: Option<super::slice_hull::SliceHull>,
     pub ranges: Vec<SelectedRange>,

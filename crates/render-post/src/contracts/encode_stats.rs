@@ -139,7 +139,7 @@ pub(super) fn full_state() -> bool {
 }
 
 #[cfg(not(any(test, feature = "test-support")))]
-#[inline(always)]
+#[inline]
 pub(super) fn full_state() -> bool {
     false
 }

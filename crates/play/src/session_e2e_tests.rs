@@ -600,3 +600,106 @@ fn unknown_direct_button_replies_with_error_and_keeps_session_usable() {
         assert_unshifted_read_replies(client);
     });
 }
+
+#[test]
+fn a_window_frame_limit_does_not_close_the_session_before_its_reply() {
+    let mut scheduled = window([64, 64]);
+    scheduled.max_frames = Some(1);
+    check_scheduled_input(&scheduled);
+}
+
+#[test]
+fn an_initial_capture_cannot_consume_the_scheduled_first_frame() {
+    let _turn = fixture_turn();
+    let (prepared, _data) = prepared("screen-count.fixture");
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("session.sock");
+    let initial = dir.path().join("initial.png");
+    let first = dir.path().join("first.png");
+    let mut scheduled = window([64, 32]);
+    scheduled.capture_files.push((0, first.clone()));
+    let handle = spawn_session(&prepared, &scheduled, socket.clone());
+    let mut client = client(&socket);
+    let early = client.send(&SessionCommand::Capture {
+        path: initial.clone(),
+    });
+    assert!(!first.exists(), "no game update has run yet");
+    assert!(!initial.exists());
+    assert_eq!(
+        early.error.as_deref(),
+        Some("capture requires a completed update")
+    );
+    let step = client.send(&SessionCommand::Step { ticks: 1 });
+    let capture = client.send(&SessionCommand::Capture {
+        path: initial.clone(),
+    });
+    let quit = client.send(&SessionCommand::Quit);
+    drop(client);
+    handle.join().unwrap().unwrap();
+    for reply in [&step, &capture, &quit] {
+        assert!(reply.error.is_none(), "{reply:?}");
+        assert_eq!((reply.frame, reply.tick), (0, 1));
+    }
+    assert_eq!(
+        std::fs::read(first).unwrap(),
+        std::fs::read(initial).unwrap()
+    );
+}
+
+#[test]
+fn a_session_returns_the_scheduled_capture_after_the_window_limit() {
+    let _turn = fixture_turn();
+    let (prepared, _data) = prepared("screen-count.fixture");
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("session.sock");
+    let mut scheduled = window([64, 32]);
+    scheduled.max_frames = Some(1);
+    scheduled.capture_frames.insert(0);
+    let handle = spawn_session(&prepared, &scheduled, socket.clone());
+    let mut client = client(&socket);
+    let step = client.send(&SessionCommand::Step { ticks: 1 });
+    let clock = client.send(&SessionCommand::Clock);
+    let quit = client.send(&SessionCommand::Quit);
+    drop(client);
+    let captures = handle.join().unwrap().unwrap();
+    assert_eq!(captures.len(), 1);
+    assert_eq!(captures[0].frame, 0);
+    for reply in [&step, &clock, &quit] {
+        assert!(reply.error.is_none(), "{reply:?}");
+        assert_eq!((reply.frame, reply.tick), (0, 1));
+    }
+}
+
+#[test]
+fn quitting_reports_a_missing_scheduled_file_after_the_quit_reply() {
+    let _turn = fixture_turn();
+    let (prepared, _data) = prepared("session-ui.fixture");
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("session.sock");
+    let mut scheduled = window([64, 64]);
+    scheduled
+        .capture_files
+        .push((3, dir.path().join("late.png")));
+    let handle = spawn_session(&prepared, &scheduled, socket.clone());
+    let mut client = client(&socket);
+    let quit = client.send(&SessionCommand::Quit);
+    drop(client);
+    assert!(quit.error.is_none());
+    let Err(error) = handle.join().unwrap() else {
+        panic!("missing scheduled file");
+    };
+    assert!(error.to_string().contains("frame 3 to"), "{error}");
+    assert!(error.to_string().contains("late.png"));
+    assert!(!socket.exists());
+}
+
+#[test]
+fn rejected_text_does_not_close_the_session() {
+    direct_input_session(|client| {
+        let reply = client.send(&SessionCommand::Text {
+            text: "é".repeat(32769),
+        });
+        assert!(reply.error.is_some());
+        assert_unshifted_read_replies(client);
+    });
+}

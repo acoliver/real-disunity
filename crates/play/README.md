@@ -60,7 +60,7 @@ The bridge resolves the player's assemblies in its load context, runs the player
 
 With `--session SOCKET`, the windowless player accepts one client on a Unix socket. Choose an unused path in a private directory.
 Send one UTF-8 JSON command per line and read each reply before sending the next command.
-Session updates use a fixed 1/60-second step. `--screen` and `--read-target` cannot be combined with `--session`.
+Session updates use a fixed 1/60-second step by default. `--fixed-dt` sets a positive step in milliseconds. `--screen` and `--read-target` cannot be combined with `--session`.
 
 The portable `session-ui.fixture` tests use the labels `Press` and `Clicked`. This example steps once to show the controls, clicks the button, and captures the result:
 
@@ -81,6 +81,7 @@ Check `error` on every reply. On success it is `null`. `tick` counts completed u
 Use `run_until` to check the result after presentation. Its conditions are `label_present`, `label_absent`, `label_text_matches` and `tick_reached`.
 
 A failed wait returns an error such as `condition timed out: label_present:Clicked`. Read `ui_tree` and request a `capture` to inspect that tick before stepping again.
+Step at least once before sending `capture`. An earlier request returns an error and leaves scheduled files untouched.
 Capture paths are relative to the player process unless absolute.
 
 Direct input commands acknowledge the input when Play accepts it. Use `step` or `run_until` to observe its effect.
@@ -97,6 +98,7 @@ Key actions are `down`, `up` and `tap`. Buttons are `left`, `middle` and `right`
 `--key`, `--move`, `--click`, `--wheel` and `--capture` run at their scheduled game frames and produce no socket replies.
 For example, with `--capture 0:first.png`, sending `{"command":"step","ticks":2}` writes `first.png` at frame 0 and returns one reply at frame 1, tick 2.
 
+A session ends on Quit or disconnect, regardless of `--frames`. Play reports any unwritten scheduled files after closing the socket.
 To finish, send `{"command":"quit"}` and read the final reply. Play closes the connection after that reply, so the client can read to EOF without closing its end first.
 Disconnecting between commands also ends the session. Play removes the socket path on shutdown. If writing a reply takes more than one second, Play closes the connection.
 

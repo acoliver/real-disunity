@@ -129,12 +129,17 @@ impl RetainedDriver for SessionDriver {
 /// Runs a prepared player windowless until its single client quits or disconnects.
 /// The socket thread forwards commands through a channel so updates never wait
 /// for input. It writes the Quit reply before closing the connection.
+/// The client controls the session lifetime, regardless of `window.max_frames`.
+/// Returns the captures and reports unwritten scheduled files after shutdown.
 pub fn play_player_windowless_session(
     prepared: &PreparedPlayer,
     window: &PlayerWindow,
     path: &std::path::Path,
     fixed_dt: Duration,
 ) -> Result<Vec<crate::driver::Capture>, PlayError> {
+    if fixed_dt.is_zero() {
+        return Err(PlayError::Invalid("session step must be positive".into()));
+    }
     let (commands, inbox) = std::sync::mpsc::channel();
     let (replies, results) = std::sync::mpsc::channel();
     let socket = SessionSocket::listen(path, commands, results)
@@ -163,6 +168,7 @@ pub fn play_player_windowless_session(
             run.poll().map_err(failed)?;
         }
     }
+    drop(run);
     socket.join();
-    Ok(Vec::new())
+    crate::retained_driver::finish(session_driver.driver, Ok(()))
 }

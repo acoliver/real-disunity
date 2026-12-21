@@ -159,8 +159,13 @@ impl SessionScript {
                 self.reply_ok(host, None);
             }
             SessionCommand::Text { text } => {
-                push_text(host, &TextInput::Commit(text.clone()))?;
-                self.reply_ok(host, None);
+                match push_text(host, &TextInput::Commit(text.clone())) {
+                    Ok(()) => self.reply_ok(host, None),
+                    Err(PlayError::Host(HostError::Native { message, .. })) => {
+                        self.reply_error(message)
+                    }
+                    Err(error) => return Err(error),
+                }
             }
             SessionCommand::Pointer { x, y } => {
                 push_pointer(host, PointerEvent::Moved([*x, *y]))?;
@@ -174,6 +179,9 @@ impl SessionScript {
                 push_pointer(host, PointerEvent::Moved([*x, *y]))?;
                 self.pending_pointer.extend(button_edges(parsed));
                 self.reply_ok(host, None);
+            }
+            SessionCommand::Capture { .. } if self.advanced == 0 => {
+                self.reply_error("capture requires a completed update".into());
             }
             SessionCommand::Capture { path } => {
                 self.pending_capture = Some(path.clone());

@@ -594,7 +594,8 @@ impl SceneGpu {
     /// Carries declared route state across a retained resource edit without re-registering a
     /// second store for the same resident route.
     pub fn retain_declared_route_from(&mut self, previous: &Self) -> Result<(), DrawError> {
-        self.declared_resources = previous.declared_resources.clone();
+        self.declared_resources
+            .clone_from(&previous.declared_resources);
         if let Some(programs) = &previous.declared_programs {
             self.set_game_material_programs(programs)?;
         }
@@ -623,7 +624,9 @@ impl SceneGpu {
                     .keys()
                     .map(|&material| (material, program.caster_displacement))
             }));
-        self.declared_programs = Some(programs.clone());
+        self.declared_programs
+            .get_or_insert_with(|| programs.clone())
+            .clone_from(programs);
         Ok(())
     }
 

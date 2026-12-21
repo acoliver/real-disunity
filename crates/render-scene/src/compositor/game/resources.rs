@@ -27,6 +27,9 @@ use worldrunner_render_program::runtime::{
     ExternalHold, Import, ImportedIndices, ImportedVertexInput, ProgramRuntime,
 };
 
+#[cfg(feature = "test-support")]
+#[path = "resources_readback.rs"]
+mod readback;
 /// What a declared buffer is bound as. Every declared buffer can also be written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GameBufferUsage {
@@ -346,77 +349,6 @@ impl GameResources {
             store: self.id,
             index: index(store.buffers.len()),
         })
-    }
-
-    /// Reads a declared buffer after submitting a staging copy. Intended for engine tests.
-    #[cfg(feature = "test-support")]
-    pub fn read_buffer(&self, handle: GameBuffer) -> Result<Vec<u8>, GameResourceError> {
-        let (label, source, size) = {
-            let store = self.store.read();
-            let declared = self.buffer(&store, handle)?;
-            (
-                declared.label.clone(),
-                declared.buffer.clone(),
-                declared.buffer.size(),
-            )
-        };
-        let staging = self
-            .authority
-            .census()
-            .create_buffer(
-                &self.device,
-                &format!("{label} readback"),
-                ResourceClass::Staging,
-                &wgpu::BufferDescriptor {
-                    label: Some(&format!("{label} readback")),
-                    size,
-                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-                    mapped_at_creation: false,
-                },
-            )
-            .map_err(GameResourceError::from)?;
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        encoder.copy_buffer_to_buffer(&source, 0, &staging, 0, size);
-        self.authority
-            .submit_commands([encoder.finish()])
-            .map_err(|error| GameResourceError::Readback {
-                label: label.clone(),
-                reason: error.to_string(),
-            })?;
-        let (send, receive) = std::sync::mpsc::channel();
-        staging
-            .slice(..)
-            .map_async(wgpu::MapMode::Read, move |result| {
-                let _ = send.send(result);
-            });
-        self.device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .map_err(|error| GameResourceError::Readback {
-                label: label.clone(),
-                reason: error.to_string(),
-            })?;
-        receive
-            .recv()
-            .map_err(|error| GameResourceError::Readback {
-                label: label.clone(),
-                reason: error.to_string(),
-            })?
-            .map_err(|error| GameResourceError::Readback {
-                label: label.clone(),
-                reason: error.to_string(),
-            })?;
-        let bytes = staging
-            .slice(..)
-            .get_mapped_range()
-            .map_err(|error| GameResourceError::Readback {
-                label: label.clone(),
-                reason: error.to_string(),
-            })?
-            .to_vec();
-        staging.unmap();
-        Ok(bytes)
     }
 
     /// Creates the texture `declaration` describes, holding its texels or zeros.
@@ -804,6 +736,6 @@ impl std::fmt::Debug for GameResources {
         formatter
             .debug_struct("GameResources")
             .field("id", &self.id)
-            .finish()
+            .finish_non_exhaustive()
     }
 }

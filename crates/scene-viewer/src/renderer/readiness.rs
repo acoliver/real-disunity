@@ -351,7 +351,7 @@ impl Streaming {
         if let Ok(mut next) = next {
             if let QueuedUpdate::ReplaceScene(candidate) = &front.update {
                 super::environment::register_declared(context, &mut next, &candidate.game)?;
-            } else if let Some(previous) = previous.as_deref_mut() {
+            } else if let Some(previous) = previous {
                 next.scene_mut()
                     .retain_declared_route_from(previous.scene_mut())
                     .map_err(|error| ViewerError::DeclaredRegistration(error.to_string()))?;

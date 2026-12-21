@@ -121,6 +121,8 @@ fn check_deferred(check_presentation: bool) {
     let old = source(128, false);
     let next = source(4, true);
     let (mut resident, mut presentation, mut host, profile) = setup(&context, &old, &next);
+    let (game, registrations) = declared_game();
+    super::super::environment::register_declared(&context, &mut resident, &game).unwrap();
     assert!(presentation.scheduler.has_temporal_history());
     let generation = presentation.scheduler.generation();
     let color = presentation.targets.color.texture().clone();
@@ -150,9 +152,20 @@ fn check_deferred(check_presentation: bool) {
         .publish(&context, &mut resident, &mut presentation, &mut host, None)
         .unwrap();
     assert_eq!(host.ready_generation(), 1);
+    assert!(resident.scene_mut().has_deferred_route());
+    assert_eq!(registrations.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(
+        resident.scene_mut().declared_resources().unwrap().bytes(),
+        16
+    );
     assert_eq!(streaming.retired.len(), 1);
     let before = presentation.scheduler.resident_bytes(&limits).unwrap();
     streaming.collect(u64::MAX);
+    assert!(resident.scene_mut().has_deferred_route());
+    assert_eq!(
+        resident.scene_mut().declared_resources().unwrap().bytes(),
+        16
+    );
     let after = presentation.scheduler.resident_bytes(&limits).unwrap();
     let old_bytes = PreparedScene::new(&old)
         .unwrap()
@@ -160,6 +173,37 @@ fn check_deferred(check_presentation: bool) {
         .validate(&limits)
         .unwrap();
     assert_eq!(before - after, old_bytes);
+}
+
+fn declared_game() -> (
+    crate::GameRendering,
+    std::sync::Arc<std::sync::atomic::AtomicUsize>,
+) {
+    let registrations = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let calls = registrations.clone();
+    let game = crate::GameRendering {
+        declared: Some(std::sync::Arc::new(move |_, resources| {
+            resources
+                .declare_buffer(
+                    &worldrunner_render_scene::compositor::GameBufferDeclaration {
+                        label: "retained route uniform",
+                        usage: worldrunner_render_scene::compositor::GameBufferUsage::Uniform,
+                        contents: &[0; 16],
+                    },
+                )
+                .map_err(|error| error.to_string())?;
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok((
+                crate::GameMaterialPrograms::default(),
+                Some(crate::DeferredRoute::new(vec![(
+                    "albedo",
+                    wgpu::TextureFormat::Rgba8Unorm,
+                )])),
+            ))
+        })),
+        ..crate::GameRendering::default()
+    };
+    (game, registrations)
 }
 
 fn assert_pending_bytes(

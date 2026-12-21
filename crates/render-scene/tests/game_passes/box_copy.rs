@@ -452,4 +452,10 @@ fn copy_requires_declared_colour_and_a_matching_destination() {
     let mut rig = Rig::new(&quad_scene(), SIZE, |_| {});
     rig.render().unwrap();
     assert!(rig.renderer.game_targets().texture(COPY).is_err());
+    let no_copy = charged(&context, &settings(SIZE, GamePasses::new()));
+    assert_eq!(
+        charged(&context, rig.renderer.configuration()),
+        no_copy,
+        "a frame without a copy request adds no allocation bytes"
+    );
 }

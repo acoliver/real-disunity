@@ -127,11 +127,60 @@ fn run_until_times_out_with_a_named_error() {
     assert_eq!(frame_of(&script.next(&tick())), Some(0));
     assert_eq!(frame_of(&script.next(&tick())), Some(1));
     assert_eq!(script.next(&tick()), Turn::Held);
+    assert!(replies.try_recv().is_err(), "timeout before presentation");
+    script.after_presented(false);
     let result = replies.try_recv().unwrap();
     assert_eq!(
         result.error.as_deref(),
         Some("condition timed out: tick_reached:100")
     );
+}
+
+#[test]
+fn one_tick_wait_checks_its_final_condition_after_the_advance() {
+    let (mut script, inbox, replies) = script();
+    inbox
+        .send(SessionCommand::RunUntil {
+            condition: Condition::TickReached { tick: 1 },
+            timeout_ticks: 1,
+        })
+        .unwrap();
+
+    assert_eq!(frame_of(&script.next(&tick())), Some(0));
+    assert_eq!(script.next(&tick()), Turn::Held);
+    assert!(replies.try_recv().is_err(), "presentation owns the result");
+
+    script.after_presented(true);
+    let result = replies.try_recv().unwrap();
+    assert_eq!((result.frame, result.tick), (0, 1));
+    assert!(result.error.is_none(), "{result:?}");
+    assert_eq!(script.advanced(), 1, "checking the wait adds no turn");
+}
+
+#[test]
+fn one_tick_wait_miss_times_out_after_presentation_and_resumes_commands() {
+    let (mut script, inbox, replies) = script();
+    inbox
+        .send(SessionCommand::RunUntil {
+            condition: Condition::TickReached { tick: 2 },
+            timeout_ticks: 1,
+        })
+        .unwrap();
+    inbox.send(SessionCommand::Step { ticks: 1 }).unwrap();
+
+    assert_eq!(frame_of(&script.next(&tick())), Some(0));
+    assert_eq!(script.next(&tick()), Turn::Held);
+    assert!(replies.try_recv().is_err(), "presentation owns the timeout");
+
+    script.after_presented(false);
+    let timed_out = replies.try_recv().unwrap();
+    assert_eq!((timed_out.frame, timed_out.tick), (0, 1));
+    assert_eq!(
+        timed_out.error.as_deref(),
+        Some("condition timed out: tick_reached:2")
+    );
+    assert_eq!(frame_of(&script.next(&tick())), Some(1));
+    assert_eq!(script.advanced(), 2, "the resumed step advances once");
 }
 
 #[test]
@@ -256,8 +305,11 @@ fn a_timed_out_wait_replies_once_and_holds_until_the_next_command() {
             .unwrap();
         for frame in 0..limit {
             assert_eq!(frame_of(&script.next(&tick())), Some(frame));
+            assert!(replies.try_recv().is_err(), "timeout before presentation");
             script.after_presented(false);
-            assert!(replies.try_recv().is_err());
+            if frame + 1 < limit {
+                assert!(replies.try_recv().is_err(), "timeout before the last tick");
+            }
         }
         assert_eq!(script.next(&tick()), Turn::Held);
         let timeout = replies.try_recv().unwrap();

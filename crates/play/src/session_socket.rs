@@ -167,7 +167,7 @@ fn process_line(
     if commands.send(command).is_err() {
         return Ok(LineOutcome::Done);
     }
-    let Some(result) = wait_reply(replies, stop) else {
+    let Some(result) = wait_reply(writer, replies, stop) else {
         return Ok(LineOutcome::Done);
     };
     write_result(writer, &result)?;
@@ -178,16 +178,33 @@ fn process_line(
     Ok(LineOutcome::Continue)
 }
 
-fn wait_reply(replies: &Receiver<SessionResult>, stop: &AtomicBool) -> Option<SessionResult> {
+fn wait_reply(
+    client: &UnixStream,
+    replies: &Receiver<SessionResult>,
+    stop: &AtomicBool,
+) -> Option<SessionResult> {
     while !stop.load(Ordering::Acquire) {
         match replies.recv_timeout(POLL) {
             Ok(result) => return Some(result),
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return None,
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if client_disconnected(client) {
+                    return None;
+                }
+            }
         }
     }
     // A timeout may race the final send. Check the queue after observing stop.
     replies.try_recv().ok()
+}
+
+// Read EOF can mean the client is still waiting for its reply. Check for a full
+// hangup without consuming any bytes of the next command.
+fn client_disconnected(client: &UnixStream) -> bool {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+
+    let mut fds = [PollFd::new(client, PollFlags::empty())];
+    poll(&mut fds, Some(&Timespec::default())).is_ok() && fds[0].revents().contains(PollFlags::HUP)
 }
 
 fn write_result(writer: &mut UnixStream, result: &SessionResult) -> std::io::Result<()> {

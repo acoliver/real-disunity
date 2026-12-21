@@ -78,6 +78,15 @@ impl SessionScript {
         self.session.active_wait().map(SessionWait::condition)
     }
 
+    // The viewer can ask for another update before presenting the final allowed tick.
+    // A zero-tick wait expires in next_turn without an update to present.
+    fn final_wait(&self) -> Option<&Condition> {
+        self.session
+            .active_wait()
+            .filter(|wait| wait.elapsed() > 0 && wait.elapsed() >= wait.timeout_ticks())
+            .map(SessionWait::condition)
+    }
+
     pub(crate) fn take_pending_ui(&mut self) -> Option<SessionCommand> {
         self.pending_ui.take()
     }
@@ -87,7 +96,7 @@ impl SessionScript {
     /// step per update until the caller completes or times out the wait.
     pub(crate) fn next(&mut self, _tick: &RetainedTick) -> Turn {
         self.poll_inbox();
-        if self.pending_capture() || self.quit {
+        if self.pending_capture() || self.quit || self.final_wait().is_some() {
             return Turn::Held;
         }
         if self.session.active_wait().is_none() && !self.pending_pointer.is_empty() {
@@ -219,6 +228,9 @@ impl SessionScript {
         if condition_met && self.session.active_wait().is_some() {
             self.session.complete_wait();
             self.reply_ok_no_host(None);
+        } else if let Some(condition) = self.final_wait().map(Condition::name) {
+            self.session.complete_wait();
+            self.reply_error(format!("condition timed out: {condition}"));
         } else if self.pending_step && self.session.is_idle() {
             self.pending_step = false;
             self.reply_ok_no_host(None);

@@ -498,8 +498,8 @@ impl WindowScript {
         }
     }
 
-    /// Keeps the capture a request got and writes it to every file asked for its frame now, so a
-    /// run that stops later has the frames it reached.
+    /// Write only the files owned by this request. A direct capture can share a frame
+    /// number with a cancelled scheduled capture of a different scene.
     fn delivered(
         &mut self,
         id: u64,
@@ -569,9 +569,10 @@ impl WindowScript {
                 pixels: image.pixels.clone(),
             };
             if let Some(file) = frame.session_file {
-                self.unwritten.push((frame.frame, file));
+                Self::write_file(&capture, &file)?;
+            } else {
+                self.write_scheduled_files(&capture)?;
             }
-            self.write_files(&capture)?;
             if let Some(terminal_capture) = terminal_capture {
                 self.terminal_captures.push(terminal_capture);
             }
@@ -584,17 +585,23 @@ impl WindowScript {
         Ok(())
     }
 
-    fn write_files(&mut self, capture: &Capture) -> Result<(), PlayError> {
+    fn write_scheduled_files(&mut self, capture: &Capture) -> Result<(), PlayError> {
         let (due, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.unwritten)
             .into_iter()
             .partition(|(frame, _)| *frame == capture.frame);
         self.unwritten = later;
-        for (frame, file) in due {
-            capture
-                .write_png(&file)
-                .map_err(|error| PlayError::Invalid(format!("writing frame {frame}: {error}")))?;
-            println!("frame {frame} captured to {}", file.display());
+        for (_, file) in due {
+            Self::write_file(capture, &file)?;
         }
+        Ok(())
+    }
+
+    fn write_file(capture: &Capture, file: &std::path::Path) -> Result<(), PlayError> {
+        let frame = capture.frame;
+        capture
+            .write_png(file)
+            .map_err(|error| PlayError::Invalid(format!("writing frame {frame}: {error}")))?;
+        println!("frame {frame} captured to {}", file.display());
         Ok(())
     }
 

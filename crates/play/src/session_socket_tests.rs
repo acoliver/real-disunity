@@ -343,3 +343,73 @@ fn a_timeout_in_the_middle_of_a_unicode_command_keeps_the_complete_line() {
     drop(socket);
     assert!(!path.exists());
 }
+
+#[test]
+fn disconnect_during_a_long_step_releases_the_inbox_without_a_reply() {
+    for completed in [0, 2] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("session.sock");
+        let (commands, inbox) = mpsc::channel();
+        let (replies, results) = mpsc::channel();
+        let socket = SessionSocket::listen(&path, commands, results).unwrap();
+        let mut client = UnixStream::connect(&path).unwrap();
+        let limit = Duration::from_secs(2);
+        for tick in 1..=completed {
+            write_line(&mut client, b"{\"command\":\"step\",\"ticks\":1}\n");
+            assert_eq!(
+                inbox.recv_timeout(limit).unwrap(),
+                SessionCommand::Step { ticks: 1 }
+            );
+            replies
+                .send(SessionResult::ok(tick - 1, tick, 0., 0., 0., None))
+                .unwrap();
+            assert_eq!(read_result(&client).tick, tick);
+        }
+        write_line(
+            &mut client,
+            b"{\"command\":\"step\",\"ticks\":1000000000}\n",
+        );
+        assert_eq!(
+            inbox.recv_timeout(limit).unwrap(),
+            SessionCommand::Step {
+                ticks: 1_000_000_000
+            }
+        );
+        drop(client);
+        // The driver still owns the reply channel and has not finished the step.
+        assert_eq!(
+            inbox.recv_timeout(limit),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        );
+        assert!(join_within(socket, limit));
+        assert!(!path.exists());
+        drop(replies);
+    }
+}
+
+#[test]
+fn closing_only_the_write_end_preserves_the_pending_reply() {
+    for command in [SessionCommand::Step { ticks: 2 }, SessionCommand::Quit] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("session.sock");
+        let (commands, inbox) = mpsc::channel();
+        let (replies, results) = mpsc::channel();
+        let socket = SessionSocket::listen(&path, commands, results).unwrap();
+        let mut client = UnixStream::connect(&path).unwrap();
+        writeln!(client, "{}", serde_json::to_string(&command).unwrap()).unwrap();
+        client.shutdown(std::net::Shutdown::Write).unwrap();
+        let limit = Duration::from_secs(2);
+        assert_eq!(inbox.recv_timeout(limit).unwrap(), command);
+        assert_eq!(
+            inbox.recv_timeout(POLL * 3),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        );
+        replies
+            .send(SessionResult::ok(1, 2, 0., 0., 0., None))
+            .unwrap();
+        let result = read_result(&client);
+        assert_eq!((result.frame, result.tick), (1, 2));
+        assert!(join_within(socket, limit));
+        assert!(!path.exists());
+    }
+}

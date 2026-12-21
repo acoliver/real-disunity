@@ -198,6 +198,56 @@ fn a_cancelled_capture_releases_the_hold_without_keeping_a_frame() {
 }
 
 #[test]
+fn a_direct_capture_cannot_write_a_cancelled_scheduled_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let scheduled = directory.path().join("refused.png");
+    let direct = directory.path().join("direct.png");
+    let mut open = window(3, &[0], &[]);
+    open.capture_files = files(&[(0, &scheduled)]);
+    let mut script = WindowScript::new(&open);
+    let mut viewer = RetainedHost::new(
+        crate::scene_tables::SceneTables::initial_scene(None).unwrap(),
+        crate::retained_driver::viewer_options(&open),
+    )
+    .unwrap();
+    assert_eq!(frame_of(&script.next(&tick(0, 10))), Some(0));
+    script.request_capture(&mut viewer).unwrap();
+    let scheduled_id = *script.pending.keys().next().unwrap();
+    script.settings_refused(1);
+    script
+        .delivered(scheduled_id, &RetainedCaptureOutcome::Cancelled, 1)
+        .unwrap();
+    assert!(
+        !scheduled.exists(),
+        "a cancelled scheduled capture writes nothing"
+    );
+    assert!(script.cancelled.contains(&0));
+
+    script
+        .request_session_capture(&mut viewer, 0, direct.clone())
+        .unwrap();
+    let direct_id = *script.pending.keys().next().unwrap();
+    assert_ne!(direct_id, scheduled_id);
+    script.delivered(direct_id, &completed(), 0).unwrap();
+
+    assert!(
+        direct.exists(),
+        "the direct capture from the restored frame is written"
+    );
+    assert!(
+        !scheduled.exists(),
+        "the cancelled scheduled capture must not be written by a later direct capture"
+    );
+    assert_eq!(script.captures.len(), 1);
+    assert_eq!(script.captures[0].frame, 0);
+    let error = script.finish().unwrap_err().to_string();
+    assert!(
+        error.contains("frame 0") && error.contains("refused.png"),
+        "{error}"
+    );
+}
+
+#[test]
 fn a_frame_is_asked_for_once_however_often_it_is_asked_about() {
     let mut script = WindowScript::new(&window(3, &[0], &[]));
     script.next(&tick(0, 10));

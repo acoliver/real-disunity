@@ -80,6 +80,7 @@ Check `error` on every reply. On success it is `null`. `tick` counts completed u
 `nth` selects a match counting from zero and defaults to the first. A successful `click_label` reply identifies the target and queues a move, press and release at its centre.
 Use `run_until` to check the result after presentation. Its conditions are `label_present`, `label_absent`, `label_text_matches` and `tick_reached`.
 
+`timeout_ticks` includes the final update. If the condition holds when Play presents that update, the wait succeeds. A limit of zero times out immediately without advancing.
 A failed wait returns an error such as `condition timed out: label_present:Clicked`. Read `ui_tree` and request a `capture` to inspect that tick before stepping again.
 Step at least once before sending `capture`. An earlier request returns an error and leaves scheduled files untouched.
 Capture paths are relative to the player process unless absolute.
@@ -98,13 +99,14 @@ Direct input commands acknowledge the input when Play accepts it. Use `step` or 
 Key actions are `down`, `up` and `tap`. Buttons are `left`, `middle` and `right`. An unknown key or button returns one error and leaves the connection open.
 
 `--key`, `--move`, `--click`, `--wheel` and `--capture` run at their scheduled game frames and produce no socket replies.
+A failed scheduled write stops Play and closes the socket without replying to the unfinished command. Play reports the frame and path.
 For example, with `--capture 0:first.png`, sending `{"command":"step","ticks":2}` writes `first.png` at frame 0 and returns one reply at frame 1, tick 2.
 
 In a session, `--frames` limits neither scheduled input nor captures. The client controls how far Play advances.
 For example, with `--frames 1 --click 1 32 32`, step three ticks to process the press at frame 1 and the release at frame 2.
 Quit or disconnect ends the session. Play reports any unwritten scheduled files after closing the socket.
 To finish, send `{"command":"quit"}` and read the final reply. Play closes the connection after that reply, so the client can read to EOF without closing its end first.
-Disconnecting between commands also ends the session. Play removes the socket path on shutdown. If writing a reply takes more than one second, Play closes the connection.
+Closing the connection during a long step ends the session without waiting for the remaining ticks. Closing only the client’s write end still lets it read the pending reply. Play removes the socket path on shutdown. If writing a reply takes more than one second, Play closes the connection.
 
 `--player-font NAME=FILE` supplies bytes for a built player's font with the exact plan name when that font has a zero-length embedded range, for example `--player-font LegacyRuntime=/path/to/font.ttf`. Repeat it for additional names; duplicate or empty names and missing file paths are rejected. Embedded font bytes remain authoritative. A zero-length font uses its exact-name override when supplied, otherwise the bridge's bundled Liberation Sans Regular 2.1.5 face. The font is embedded in `Disunity.Play.dll`, so built players do not depend on host font installation or font discovery. The supplied file path is read by the managed player loader. This option applies only to `--player`; project `--font FILE` behavior is unchanged.
 

@@ -245,7 +245,7 @@ pub(super) enum TextureLookup<'a> {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct TextureStatus {
     pub(super) revisions: Option<(u64, u64)>,
     pub(super) usable: bool,

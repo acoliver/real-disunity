@@ -50,6 +50,7 @@ fn shadow_frame(rig: &mut Rig, mask: u32, source: TextureId) -> OffscreenFrame {
     frame.materials.insert(
         MaterialId(3),
         Material {
+            revision: 0,
             shader: Some(SHADOW_SHADER),
             keywords: Vec::new(),
             properties: PropertyLayer::default(),

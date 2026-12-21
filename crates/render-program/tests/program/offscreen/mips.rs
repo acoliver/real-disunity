@@ -41,6 +41,7 @@ pub fn camera_then_blit(rig: &mut Rig, mips: u32) -> OffscreenFrame {
     frame.materials.insert(
         MaterialId(3),
         Material {
+            revision: 0,
             shader: Some(BLIT),
             keywords: Vec::new(),
             properties: layer(&[("_Tint", [1.0; 4])]),

@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::counts_line::{names_line, top_counts_line};
 
 /// Why a draw reads a stand-in for a texture property.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum StandInReason {
     /// The material lists no slot for a property its shader declares a default for, or the
     /// property block or globals do not either: nothing names a texture.

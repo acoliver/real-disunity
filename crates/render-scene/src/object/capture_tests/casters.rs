@@ -24,7 +24,7 @@ fn map(centre: (f32, f32), half: f32) -> Mat4 {
 }
 
 /// Every card, the left column, the upper right card, and a square to the side of all of them.
-fn cascades() -> [(Mat4, &'static str, bool); 4] {
+pub(super) fn cascades() -> [(Mat4, &'static str, bool); 4] {
     [
         (map((0.0, 1.75), 2.8), "all", true),
         (map((-1.4, 1.75), 1.2), "left", true),
@@ -33,7 +33,7 @@ fn cascades() -> [(Mat4, &'static str, bool); 4] {
     ]
 }
 
-fn settings() -> DirectionalShadowSettings {
+pub(super) fn settings() -> DirectionalShadowSettings {
     DirectionalShadowSettings {
         focus_meters: Vec3::ZERO,
         half_extent_meters: 4.0,
@@ -46,12 +46,12 @@ fn settings() -> DirectionalShadowSettings {
 }
 
 /// The depth of one cascade's map drawn two ways: by the scene's casters and by nothing.
-struct Maps {
-    drawn: Vec<Vec<u8>>,
-    untouched: Vec<Vec<u8>>,
+pub(super) struct Maps {
+    pub(super) drawn: Vec<Vec<u8>>,
+    pub(super) untouched: Vec<Vec<u8>>,
 }
 
-fn capture(
+pub(super) fn capture(
     rig: &mut Rig<'_>,
     live: &crate::object::program::Context,
     cascade: crate::draw::ShadowCascade,

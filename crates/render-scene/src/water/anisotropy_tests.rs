@@ -120,7 +120,7 @@ fn render(context: &GpuContext, level: u16, grazing: bool, legacy: bool) -> Vec<
     .unwrap()
     .index()
     .unwrap();
-    read(context, &renderer.water.as_ref().unwrap().receivers[0][0])
+    read(context, &renderer.water.as_ref().unwrap().receivers()[0][0])
 }
 
 fn energy(bytes: &[u8]) -> f64 {

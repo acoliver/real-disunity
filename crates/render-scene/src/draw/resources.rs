@@ -217,19 +217,19 @@ pub(super) type MaterialUpload = (Vec<Buffer>, Vec<LentMaterial>);
 pub(super) fn upload_terrain(
     device: &Device,
     authority: &worldrunner_render_gpu::submission::SubmissionAuthority,
-    scene: &RenderScene,
+    upload: &super::PreparedScene,
     sampler: &Sampler,
-    sources: (
-        Option<&super::prepared::PreparedTerrain>,
-        Option<&super::SceneGpu>,
-    ),
+    previous: Option<&super::SceneGpu>,
 ) -> Result<Option<GpuTerrain>, DrawError> {
-    let (prepared, previous) = sources;
+    let scene = &upload.scene;
     let Some(shared) = scene.shared_terrain() else {
         return Ok(None);
     };
     let terrain = shared.as_ref();
-    let prepared = prepared.expect("prepared terrain matches scene");
+    let prepared = upload
+        .terrain
+        .as_ref()
+        .expect("prepared terrain matches scene");
     let mesh = &prepared.mesh;
     let uniform = &prepared.uniform;
 
@@ -254,11 +254,9 @@ pub(super) fn upload_terrain(
     let source_planes = crate::terrain::planes::HeightfieldPlanes::new(terrain);
     let instances = terrain_instances(device, &source_planes.chunks)?;
     let planes = crate::terrain::planes::upload(device, &source_planes.bytes)?;
-    let layered = prepared
-        .layered
-        .as_ref()
-        .map(|source| source.resident(device, authority))
-        .transpose()?;
+    // The compositor declares the game's surface after upload. Keep the source on the CPU until
+    // that declaration decides whether a camera pass reads its GPU copies.
+    let layered = None;
     let resources = std::sync::Arc::new(crate::terrain::prepared::Resources {
         uniform: uniform_buffer.clone(),
         planes: planes.clone(),
@@ -277,7 +275,7 @@ pub(super) fn upload_terrain(
                 (texture.clone(), view)
             })
             .collect(),
-        layered: layered.clone(),
+        layered: parking_lot::RwLock::new(layered),
         scene: shared.clone(),
     });
     let (lod, streaming) = terrain_geometry(device, authority, scene, mesh, previous);
@@ -287,7 +285,10 @@ pub(super) fn upload_terrain(
         authority: authority.clone(),
         page_bounds: page_bounds(terrain),
         page_elevation: prepared.elevation,
-        pages: None,
+        pages: parking_lot::RwLock::default(),
+        page_setup: terrain
+            .page_policy()
+            .map(crate::terrain::pages::scene::PageSetup::from_policy),
         bounds: prepared.bounds,
         lod,
         streaming,
@@ -445,7 +446,9 @@ impl super::SceneGpu {
     ) -> Result<Self, super::DrawError> {
         self.blend_summary.extend(scene.resources().materials());
         self.refresh_blend_summary();
-        self.install_terrain_page_policy(device, authority, scene)?;
+        if let Some(terrain) = &self.terrain {
+            terrain.sync_surface(device, self.terrain_surface_replaced.load())?;
+        }
         self.flush_instances(device, authority)?;
         Ok(self)
     }

@@ -41,7 +41,9 @@ fn assert_switch(pass: &str, [stock, declared]: [Outcome; 2], untouched: &[Vec<u
 
 fn both(rig: &Rig<'_>, mut pass: impl FnMut() -> Outcome) -> [Outcome; 2] {
     [false, true].map(|replaced| {
-        rig.gpu.set_terrain_surface_replaced(replaced);
+        rig.gpu
+            .set_terrain_surface_replaced(rig.context.device(), replaced)
+            .unwrap();
         pass()
     })
 }
@@ -107,7 +109,9 @@ fn assert_camera_passes_skip() {
 /// What the terrain caster leaves in each of the four cascades, and how many calls it records
 /// over them, with the terrain surface declared by a game or not.
 fn cascades_with(rig: &Rig<'_>, casting: &Casting, replaced: bool) -> Outcome {
-    rig.gpu.set_terrain_surface_replaced(replaced);
+    rig.gpu
+        .set_terrain_surface_replaced(rig.context.device(), replaced)
+        .unwrap();
     let pipeline = casting.caster.pipeline().expect("the caster prepares");
     let mut calls = 0;
     let maps = (0..4_u32)

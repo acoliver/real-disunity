@@ -65,10 +65,8 @@ fn grid(
     result: &mut LayeredGpuSource,
     source: &worldrunner_render_plan::TerrainLayeredSource,
 ) -> Result<(), LayeredError> {
-    let grid_offset = u32::try_from(result.grid.len() / 4).map_err(|_| LayeredError::Texture)?;
-    for index in source.type_grid.indices() {
-        result.grid.extend(u32::from(*index).to_le_bytes());
-    }
+    let grid_offset = u32::try_from(result.grid.len()).map_err(|_| LayeredError::Texture)?;
+    result.grid.extend_from_slice(source.type_grid.indices());
     words(
         &mut result.parameters,
         [

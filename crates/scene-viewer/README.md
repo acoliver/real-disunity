@@ -407,7 +407,7 @@ opens a decorated window at `size`. `WindowMode::Maximized` maximizes it, and
 `WindowMode::BorderlessFullscreen` covers the monitor the window opens on at
 desktop resolution. `size` remains the restore size in every mode. The platform
 reports the resulting surface through ordinary resize events, so reconfiguration
-and the presentation budget follow the actual physical size. Retained drivers
+and the presentation follows the actual physical size. Retained drivers
 change the mode at run time with `set_window_mode` on `RetainedHost` or
 `RetainedEventHost`, for example from an Alt+Enter binding, and read the current
 monitor's physical size and scale with `display`. The same `DisplayInfo` reaches
@@ -417,30 +417,9 @@ so an application can choose its render scale from output pixels. Both return
 mode other than `Windowed` at startup and return `WindowControlError::Unsupported`
 from both calls.
 
-## Presentation allocation budget
+## Memory admission
 
-Set `presentation_budget: PresentationBudgetPolicy::default()` for a fixed 1 GiB
-limit, or `PresentationBudget(bytes).into()` for an explicit fixed byte limit.
-`PresentationBudgetPolicy::Derived { headroom_bytes, granularity_bytes, cap_bytes }`
-computes the complete live descriptor inventory at startup and every replacement,
-adds headroom and rounds up to the positive byte granularity. `cap_bytes: Some(n)`
-clamps that result to `n`; an inventory above the cap retains typed budget rejection.
-The peak includes the current and all unretired generations, counting shared
-storage once. Overflow returns a typed configuration error. Zero fixed limits,
-zero granularity and zero caps return
-`ViewerError::InvalidOptions` before window or GPU startup. This limit covers the
-presentation allocation inventory, including CPU capture storage, rather than
-all scene resources or total process memory.
-
-Creation, resize, capture recipes and retained settings changes use the selected
-policy. Rejections remain typed as `ViewerError::Configuration(ConfigurationError::Budget {
-required, budget })`. The required bytes include renderer generations that
-coexist during replacement. No rendering quality is reduced to fit the budget.
-A retained settings edit that enables pre-alpha reflection depth uses the same budget.
-`RetainedHost::apply` may refuse an invalid edit immediately, before changing CPU state or queuing GPU work.
-If a queued settings edit exceeds the presentation budget, the driver receives `RetainedEvent::SettingsRefused` with the generation, required bytes and budget.
-The published scene stays drawable. The viewer discards that edit and later queued work, cancels captures waiting on those generations and lets the next update submit new edits.
-The refused attempt submits no frame. A windowless session returns `Ok(false)` and stays open.
+The device memory census admits presentation storage. It counts live and reserved resources by class and owner against the device capacity, and refusals surface as `ViewerError::Configuration(ConfigurationError::Memory(MemoryRefusal))` with the owner, class, bytes and free capacity. The census replaces any per-host byte limit: a host states no budget, and the census alone decides whether a frame, a replacement, a capture recipe or a resource edit fits beside what is live. No rendering quality is reduced to fit the census.
 
 Desktop and windowless retained hosts reserve the configured capture-recipe pool in
 the initial inventory, reducing the headroom available to renderer targets even
@@ -459,7 +438,7 @@ Choose a positive fixed capacity or `CapturePoolPolicy::Derived { recipes,
 max_extent, headroom_bytes, granularity_bytes, cap_bytes }`. Supply a nonempty
 recipe set and a nonzero maximum physical surface extent. At host creation, the
 largest declared recipe's storage requirement at `max_extent` gets the same
-checked headroom, rounding and optional cap as the presentation budget. Recipe
+checked headroom, rounding and optional cap. Recipe
 storage includes staging, decoded products and accumulation storage. The initial
 frame samples and AO format determine the derived capacity.
 
@@ -556,9 +535,9 @@ resolution, after desktop surface compatibility and backend census checks. The
 callback runs on the calling thread. Resolution precedes GPU scene preparation.
 The viewer creates a device afterward on owned paths and uses an existing device
 on shared paths. It does not select a second adapter.
-Return `Ok(Some(FrameSettings { frame_profile, presentation_budget, shadows }))`
-to choose the initial frame profile (including samples and render scale),
-presentation sizing policy and directional shadow settings. These fields have
+Return `Ok(Some(FrameSettings { frame_profile, shadows }))`
+to choose the initial frame profile (including samples and render scale)
+and directional shadow settings. These fields have
 the same types as in `ViewerOptions`. `Ok(None)` or no callback preserves the
 supplied options. A callback error aborts startup as `ViewerError::Driver`.
 
@@ -571,8 +550,7 @@ windowless startup and when the platform cannot identify the monitor.
 
 `game` supplies the complete `GameRendering` pass inventory, which can be empty.
 `camera` supplies the pose, lens and view convention as a `SceneStartCamera`.
-`settings: None` keeps the frame profile, shadows and presentation budget in
-`ViewerOptions`. The scene's camera and pass inventory come from the supplier.
+`settings: None` keeps the frame profile and shadows in `ViewerOptions`. The scene's camera and pass inventory come from the supplier.
 `RetainedHost::new` derives them from `ViewerOptions` and uses the same CPU validation.
 
 Desktop startup supplies `Some` for `presentable_backends` even without monitor
@@ -639,7 +617,7 @@ not signal GPU completion. `Rejected { reason }` leaves the previous scene activ
 The renderer validates the candidate on the running device and plans it for the latest
 admitted physical extent. It waits while the surface is suspended or the old generation
 has unfinished capture samples. Readbacks already submitted can complete after publication.
-The presentation budget covers the overlapping live, staged and retiring allocations.
+The census covers the overlapping live, staged and retiring allocations.
 A replacement starts with fresh game targets and render history, preserves the published
 UI overlay, and withdraws the offered `GameScreen`. The replacement camera starts with a cut.
 
@@ -681,9 +659,7 @@ latest `RetainedFrameStatistics`. It is absent before the first ordinary
 submission and replaced before each `Presented` or `RenderedOffscreen` callback. A snapshot identifies
 its renderer submission frame and published accepted scene generation. Frame IDs
 share the capture/timing sequence; capture-only subframes can leave gaps between
-ordinary snapshots. `presentation_budget_bytes` reports the
-effective presentation admission budget, including the admitted replacement peak.
-`resident_bytes` is the device's GPU memory census at submission, by resource class
+ordinary snapshots. `resident_bytes` is the device's GPU memory census at submission, by resource class
 (textures, meshes, instances, shadow maps and the rest); classes the engine does not count
 yet read zero. Individual class counts are `u64`, and `total()` sums them as `u128`.
 `upload_staging` counts the device's reusable upload staging since startup:

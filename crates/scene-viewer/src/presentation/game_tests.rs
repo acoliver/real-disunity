@@ -79,7 +79,6 @@ fn policy(game: crate::GameRendering) -> PresentationPolicy {
     PresentationPolicy {
         receiver_gradients:
             worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
-        budget: crate::PresentationBudget::default().into(),
         capture_pool: crate::CapturePoolPolicy::default(),
         recipes: false,
         game,

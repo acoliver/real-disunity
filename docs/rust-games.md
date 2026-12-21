@@ -125,7 +125,7 @@ use worldrunner::scene::{
     },
     viewer::{
         ActivityReason, CapturePoolPolicy, FrameProfile, GameRendering, OrbitLimits, PresentMode,
-        PresentationBudget, RenderClock, RetainedDriver, RetainedHost, RetainedTick,
+        RenderClock, RetainedDriver, RetainedHost, RetainedTick,
         RetainedUpdate, ToneMap, ViewerOptions, ViewerStart, WindowMode, WindowSizeUnit,
     },
 };
@@ -198,7 +198,6 @@ impl RetainedDriver for Game {
 fn options() -> ViewerOptions {
     ViewerOptions {
         activity_reason: ActivityReason::default(),
-        presentation_budget: PresentationBudget::default().into(),
         capture_pool: CapturePoolPolicy::default(),
         camera_convention: ViewConvention::RIGHT_HANDED,
         ssr: None,
@@ -268,12 +267,12 @@ for the existing retained compositor.
 
 The viewer example in `crates/worldrunner/examples/scene-viewer.rs` builds a scene with meshes, terrain, water and shadows from code, and orbits it with `OrbitNavigation`. It is the best reference for the scene API. [Rendering features](rendering.md) lists what a scene can turn on.
 
-### Change effects within the presentation budget
+### Change effects within the census
 
 `viewer.apply(RetainedUpdate::Settings(...))` queues a settings change.
 The viewer checks the memory needed to keep the current scene while preparing its replacement.
-If that peak exceeds `ViewerOptions::presentation_budget`, the last published scene stays available.
-Your driver receives `RetainedEvent::SettingsRefused` with the refused generation, required bytes and budget in bytes.
+If that peak exceeds the device memory census, the last published scene stays available.
+Your driver receives `RetainedEvent::SettingsRefused` with the refused generation and the memory refusal.
 The viewer skips that submission. `WindowlessRetained::frame` returns `Ok(false)` and the next frame can run another update.
 Base your next edit on that scene and resubmit any changes that depended on the refused settings.
 

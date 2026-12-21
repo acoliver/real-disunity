@@ -233,46 +233,41 @@ pub(super) fn large_texture() -> worldrunner_render_plan::SceneTexture {
     }
 }
 
-pub(super) fn budgeted_presentation(
+fn presentation(
     context: &GpuContext,
-    headroom: u64,
 ) -> crate::presentation::Presentation {
     let size = Viewport {
         width: 64,
         height: 64,
     };
-    let policy = |budget: crate::PresentationBudget| crate::presentation::PresentationPolicy {
+    let policy = crate::presentation::PresentationPolicy {
         game: crate::GameRendering::default(),
         receiver_gradients:
             worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
-        budget: budget.into(),
         capture_pool: crate::CapturePoolPolicy::default(),
         recipes: false,
     };
-    let make = |budget| {
-        crate::presentation::Presentation::new(
-            context,
-            COLOR,
-            [size, size],
-            crate::tests::CLAMP,
-            None,
-            &policy(budget),
-        )
-        .unwrap()
-    };
-    let probe = make(crate::PresentationBudget(u64::MAX / 2));
-    let resident = probe
-        .scheduler
-        .resident_bytes(&context.device().limits())
-        .unwrap();
-    make(crate::PresentationBudget(resident + headroom))
+    crate::presentation::Presentation::new(
+        context,
+        COLOR,
+        [size, size],
+        crate::tests::CLAMP,
+        None,
+        &policy,
+    )
+    .unwrap()
 }
 
 #[test]
-fn an_append_over_the_budget_fails_and_changes_nothing() {
+fn an_append_over_the_census_capacity_fails_and_changes_nothing() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let mut fixture = Fixture::new(None);
-    let mut presentation = budgeted_presentation(&fixture.context, 1024 * 1024);
+    let mut presentation = presentation(&fixture.context);
+    fixture
+        .context
+        .submission()
+        .census()
+        .set_capacity(256 * 1024 * 1024);
     let before = fixture.frame();
     let base = fixture.resident.scene_mut().resource_base();
     fixture
@@ -299,8 +294,9 @@ fn an_append_over_the_budget_fails_and_changes_nothing() {
         matches!(
             error,
             crate::ViewerError::Configuration(
-                worldrunner_render_gpu::configuration::ConfigurationError::Budget { .. }
-            )
+                worldrunner_render_gpu::configuration::ConfigurationError::Memory(ref refusal)
+            ) if refusal.class == worldrunner_render_gpu::census::ResourceClass::RenderTarget
+                && refusal.bytes > refusal.free
         ),
         "{error}"
     );
@@ -309,10 +305,10 @@ fn an_append_over_the_budget_fails_and_changes_nothing() {
 }
 
 #[test]
-fn an_append_inside_the_budget_is_admitted() {
+fn an_append_inside_the_census_capacity_is_admitted() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let mut fixture = Fixture::new(None);
-    let mut presentation = budgeted_presentation(&fixture.context, 64 * 1024 * 1024);
+    let mut presentation = presentation(&fixture.context);
     fixture
         .host
         .apply(RetainedUpdate::AppendResources(

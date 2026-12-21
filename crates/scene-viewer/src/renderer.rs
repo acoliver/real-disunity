@@ -785,7 +785,6 @@ pub(crate) mod sdsm_tests;
 
 #[derive(Clone, Debug)]
 pub(crate) struct Startup {
-    pub(crate) presentation_budget: crate::PresentationBudgetPolicy,
     pub(crate) capture_pool: u64,
     pub(crate) recipes: bool,
     pub(crate) texture_tiers: Option<worldrunner_render_scene::texture::TextureTierPolicy>,
@@ -798,7 +797,6 @@ pub(crate) struct Startup {
 impl From<&crate::ViewerOptions> for Startup {
     fn from(options: &crate::ViewerOptions) -> Self {
         Self {
-            presentation_budget: options.presentation_budget,
             capture_pool: 256 * 1024 * 1024,
             recipes: false,
             texture_tiers: options.texture_tiers,
@@ -813,7 +811,6 @@ impl From<&crate::ViewerOptions> for Startup {
 impl From<usize> for Startup {
     fn from(frames_in_flight: usize) -> Self {
         Self {
-            presentation_budget: crate::PresentationBudget::default().into(),
             capture_pool: 256 * 1024 * 1024,
             recipes: false,
             texture_tiers: None,

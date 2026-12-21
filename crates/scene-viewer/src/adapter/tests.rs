@@ -1,5 +1,5 @@
 use super::*;
-use crate::{FrameProfile, PresentationBudget, ToneMap, ViewerError};
+use crate::{FrameProfile, ToneMap, ViewerError};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -21,7 +21,6 @@ pub(super) fn settings() -> FrameSettings {
             samples: 4,
             tone_map: ToneMap::Reinhard,
         },
-        presentation_budget: PresentationBudget(512 * 1024 * 1024).into(),
     }
 }
 
@@ -37,7 +36,6 @@ fn adapter_frame_resolution_applies_settings_once() {
     }));
     let options = resolve_options(options).unwrap();
     assert_eq!(options.frame_profile, settings().frame_profile);
-    assert_eq!(options.presentation_budget, settings().presentation_budget);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
 
@@ -52,22 +50,6 @@ fn adapter_frame_none_and_absent_callback_preserve_options() {
     }
 }
 
-#[test]
-fn adapter_frame_resolution_reuses_option_validation() {
-    let mut options = crate::tests::options();
-    options.adapter_callback = Some(AdapterCallback::new(|_| {
-        Ok(Some(FrameSettings {
-            presentation_budget: PresentationBudget(0).into(),
-            ..settings()
-        }))
-    }));
-    assert!(matches!(
-        resolve_options(options),
-        Err(ViewerError::InvalidOptions(
-            "presentation allocation budget must be positive"
-        ))
-    ));
-}
 
 #[test]
 fn adapter_frame_callback_error_is_typed() {
@@ -124,39 +106,6 @@ fn adapter_frame_none_preserves_existing_pool() {
     let before = host.capture_pool_bytes();
     resolve_host(&mut host).unwrap();
     assert_eq!(host.capture_pool_bytes(), before);
-}
-
-#[test]
-fn adapter_frame_selected_budget_rejects_descriptor_plan_without_gpu() {
-    let mut options = crate::tests::options();
-    options.adapter_callback = Some(AdapterCallback::new(|_| {
-        Ok(Some(FrameSettings {
-            presentation_budget: PresentationBudget(1).into(),
-            ..settings()
-        }))
-    }));
-    let options = resolve_options(options).unwrap();
-    let limits = wgpu::Limits::default();
-    let plan = crate::plan_presentation(
-        options.size,
-        &options,
-        None,
-        &limits,
-        wgpu::Features::empty(),
-        crate::PresentationPlanning {
-            capture: crate::PresentationCapture::Retained,
-            retained_effect_history: false,
-        },
-    )
-    .unwrap();
-    let required = plan.validate(&limits).unwrap();
-    assert!(matches!(
-        options
-            .presentation_budget
-            .allocation_policy()
-            .resolve::<()>(required),
-        Err(worldrunner_render_gpu::configuration::ConfigurationError::Budget { budget: 1, .. })
-    ));
 }
 
 fn retained_host(profile: FrameProfile) -> crate::RetainedHost {

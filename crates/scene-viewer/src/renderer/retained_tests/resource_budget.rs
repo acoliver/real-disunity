@@ -1,4 +1,4 @@
-//! The presentation budget counts the textures and meshes of a resident scene the same way
+//! The census counts the textures and meshes of a resident scene the same way
 //! whether they were uploaded with the scene or appended to it, and a full rebuild reserves the
 //! rebuilt resource set as a whole.
 use super::resource_edits::large_texture;
@@ -29,39 +29,49 @@ fn resident_payload(resident: &mut Resident) -> u64 {
 }
 
 /// A presentation configured for the scene's effects, so a rebuild that applies them leaves
-/// the targets alone, with `headroom` bytes of budget above its own storage.
+/// the targets alone, with `headroom` bytes of census capacity above its own storage.
 fn presentation(context: &GpuContext, source: &RenderScene, headroom: u64) -> Presentation {
     let size = Viewport {
         width: 64,
         height: 64,
     };
-    let make = |budget: u64| {
-        Presentation::new(
-            context,
-            COLOR,
-            [size, size],
-            crate::tests::CLAMP,
-            source.effects(),
-            &crate::presentation::PresentationPolicy {
-                game: crate::GameRendering::default(),
-                receiver_gradients:
-                    worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
-                budget: crate::PresentationBudget(budget).into(),
-                capture_pool: crate::CapturePoolPolicy::default(),
-                recipes: false,
-            },
-        )
-        .unwrap()
-    };
-    let own = make(u64::MAX / 2)
+    let census = context.submission().census();
+    let probe = Presentation::new(
+        context,
+        COLOR,
+        [size, size],
+        crate::tests::CLAMP,
+        source.effects(),
+        &crate::presentation::PresentationPolicy {
+            game: crate::GameRendering::default(),
+            receiver_gradients:
+                worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
+            capture_pool: crate::CapturePoolPolicy::default(),
+            recipes: false,
+        },
+    )
+    .unwrap();
+    let own = probe
         .scheduler
         .resident_bytes(&context.device().limits())
         .unwrap();
-    make(own + headroom)
+    let prepared = worldrunner_render_scene::draw::PreparedScene::new(source).unwrap();
+    let scene_bytes = prepared
+        .resident_allocations()
+        .validate(&context.device().limits())
+        .unwrap();
+    let transient = worldrunner_render_scene::draw::source_environment::transient_allocations(
+        prepared.scene(),
+    )
+    .unwrap()
+    .validate(&context.device().limits())
+    .unwrap();
+    census.set_capacity(own + scene_bytes + transient + headroom);
+    probe
 }
 
 impl Budgeted {
-    /// `headroom` is the budget left above the presentation's own storage and the initial scene.
+    /// `headroom` is the census capacity left above the presentation's own storage and the initial scene.
     fn new(headroom: u64) -> Self {
         Self::with_source(source(), headroom)
     }
@@ -127,7 +137,7 @@ impl Budgeted {
         self.apply(update).unwrap();
     }
 
-    /// Storage the presentation budget holds for scenes, beyond its own targets.
+    /// Storage the census holds for scenes, beyond its own targets.
     fn reserved(&self) -> u64 {
         self.presentation
             .scheduler
@@ -214,8 +224,9 @@ fn appends_after_a_rebuild_are_admitted_against_the_whole_rebuilt_set() {
         matches!(
             error,
             crate::ViewerError::Configuration(
-                worldrunner_render_gpu::configuration::ConfigurationError::Budget { .. }
-            )
+                worldrunner_render_gpu::configuration::ConfigurationError::Memory(ref refusal)
+            ) if refusal.class == worldrunner_render_gpu::census::ResourceClass::RenderTarget
+                && refusal.bytes > refusal.free
         ),
         "{error}"
     );
@@ -409,7 +420,7 @@ fn unconfigured_blend_is_a_typed_load_error() {
 }
 
 #[test]
-fn alpha_settings_use_the_configuration_budget_before_publication() {
+fn alpha_settings_use_the_census_before_publication() {
     use worldrunner_render_gpu::configuration::ConfigurationError;
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let scene = reflection_source_with_unused_blend();
@@ -422,13 +433,12 @@ fn alpha_settings_use_the_configuration_budget_before_publication() {
             .unwrap()
             .validate(&limits)
             .unwrap();
-    let headroom = probe.baseline + resident + transient;
     drop(probe);
-    let mut fixture = Budgeted::with_source(scene.clone(), headroom);
+    let mut fixture = Budgeted::with_source(scene.clone(), 0);
     let before = fixture.presentation.scheduler.generation();
     let ready = fixture.host.ready_generation();
     let next = scene.effects().unwrap().clone().with_mesh_alpha(true);
-    let budget = fixture.presentation.scheduler.budget().0;
+    let capacity = fixture.context.submission().census().capacity().unwrap();
     let active = fixture.reserved();
     for _ in 0..2 {
         fixture
@@ -438,8 +448,10 @@ fn alpha_settings_use_the_configuration_budget_before_publication() {
         let result = fixture.publish();
         assert!(
             matches!(result,
-            Err(ViewerError::Configuration(ConfigurationError::Budget { required: r, budget: b }))
-            if (r, b) == (budget + 64 * 64 * 4 * 3, budget)),
+            Err(ViewerError::Configuration(ConfigurationError::Memory(ref refusal)))
+            if refusal.class == worldrunner_render_gpu::census::ResourceClass::RenderTarget
+                && refusal.free == capacity
+                && refusal.bytes == capacity + 64 * 64 * 4 * 3),
             "{result:?}"
         );
         assert_eq!(fixture.host.preparations_in_flight(), 0);

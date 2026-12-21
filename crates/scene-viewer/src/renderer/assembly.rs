@@ -76,7 +76,6 @@ pub(super) fn surface_presentation(
         resolved.scene.effects(),
         &crate::presentation::PresentationPolicy {
             receiver_gradients: crate::presentation::receiver_reservation(resolved.shadows),
-            budget: resolved.startup.presentation_budget,
             capture_pool: crate::CapturePoolPolicy::Fixed(resolved.startup.capture_pool),
             recipes: resolved.startup.recipes,
             game: resolved.startup.game.clone(),

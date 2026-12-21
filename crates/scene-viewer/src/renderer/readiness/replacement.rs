@@ -46,7 +46,6 @@ impl Streaming {
         let overlay = host.readiness.overlay.as_ref();
         let policy = PresentationPolicy {
             receiver_gradients: receiver_reservation(candidate.frame.shadows),
-            budget: candidate.frame.presentation_budget,
             capture_pool: CapturePoolPolicy::Fixed(candidate.capture_pool),
             recipes: true,
             game: candidate.game.clone(),
@@ -82,7 +81,11 @@ impl Streaming {
             context,
             plan,
             SceneFrameConfiguration {
-                budget: policy.budget.allocation_policy(),
+                budget: worldrunner_render_gpu::configuration::AllocationBudgetPolicy::Fixed(
+                    worldrunner_render_gpu::configuration::AllocationBudget(
+                        context.submission().census().capacity().unwrap_or(u64::MAX),
+                    ),
+                ),
                 environment: bindings,
             },
         )?;

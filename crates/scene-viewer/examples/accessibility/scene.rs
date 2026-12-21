@@ -16,7 +16,6 @@ pub fn scene() -> Result<RenderScene, SceneValidationError> {
 pub fn options() -> ViewerOptions {
     ViewerOptions {
         activity_reason: worldrunner_scene_viewer::ActivityReason::default(),
-        presentation_budget: worldrunner_scene_viewer::PresentationBudget::default().into(),
         capture_pool: worldrunner_scene_viewer::CapturePoolPolicy::default(),
         window_size_unit: worldrunner_scene_viewer::WindowSizeUnit::default(),
         window_mode: worldrunner_scene_viewer::WindowMode::default(),

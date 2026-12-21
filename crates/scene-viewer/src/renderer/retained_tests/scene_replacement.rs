@@ -119,7 +119,6 @@ fn replace(host: &mut RetainedHost, factory: &Arc<Factory>) -> u64 {
         settings: Some(crate::FrameSettings {
             frame_profile: crate::tests::CLAMP,
             shadows: None,
-            presentation_budget: crate::PresentationBudget(512 * 1024 * 1024).into(),
         }),
     })))
     .unwrap();

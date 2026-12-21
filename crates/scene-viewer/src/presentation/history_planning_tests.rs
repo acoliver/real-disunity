@@ -1,5 +1,5 @@
 use super::*;
-use crate::{FrameProfile, PresentationBudgetPolicy, PresentationCapture, PresentationPlanning};
+use crate::{FrameProfile, PresentationCapture, PresentationPlanning};
 use worldrunner_render_gpu::configuration::{AllocationSet, ConfigurationError};
 use worldrunner_render_scene::device::GpuContext;
 
@@ -17,11 +17,6 @@ fn options() -> crate::ViewerOptions {
         frame_profile: FrameProfile::Hdr {
             samples: 1,
             tone_map: crate::ToneMap::Reinhard,
-        },
-        presentation_budget: PresentationBudgetPolicy::Derived {
-            headroom_bytes: 0,
-            granularity_bytes: 1,
-            cap_bytes: None,
         },
         ..crate::tests::options()
     }
@@ -45,7 +40,6 @@ fn presentation(context: &GpuContext, options: &crate::ViewerOptions) -> Present
             game: crate::GameRendering::default(),
             receiver_gradients:
                 worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
-            budget: options.presentation_budget,
             capture_pool: crate::CapturePoolPolicy::default(),
             recipes: true,
         },
@@ -130,13 +124,16 @@ fn replace_profile(
         .unwrap();
     assert_eq!(
         peak(context, current, &next),
-        presentation.scheduler.budget().0
+        presentation
+            .scheduler
+            .resident_bytes(&context.device().limits())
+            .unwrap()
     );
     next
 }
 
 #[test]
-fn post_enable_disable_and_collected_replacement_match_live_budget() {
+fn post_enable_disable_and_collected_replacement_match_live_residency() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let context = pollster::block_on(GpuContext::request_for_test()).unwrap();
     let mut options = options();
@@ -150,7 +147,10 @@ fn post_enable_disable_and_collected_replacement_match_live_budget() {
     );
     assert_eq!(
         initial.validate(&context.device().limits()).unwrap(),
-        presentation.scheduler.budget().0
+        presentation
+            .scheduler
+            .resident_bytes(&context.device().limits())
+            .unwrap()
     );
     context
         .submission()
@@ -191,7 +191,13 @@ fn assert_later_replacement(
     let required = peak(context, current, &next);
     assert_eq!(required, peak(context, &fresh_current, &fresh_next) + 208);
     presentation.resize(context, NEXT, NEXT).unwrap();
-    assert_eq!(required, presentation.scheduler.budget().0);
+    assert_eq!(
+        required,
+        presentation
+            .scheduler
+            .resident_bytes(&context.device().limits())
+            .unwrap()
+    );
 }
 
 fn recipe() -> crate::RetainedCaptureRecipe {
@@ -227,7 +233,10 @@ fn restore_recipe(
         .unwrap();
     assert_eq!(
         peak(context, &initial, &recipe_plan),
-        presentation.scheduler.budget().0
+        presentation
+            .scheduler
+            .resident_bytes(&context.device().limits())
+            .unwrap()
     );
     assert!(presentation.scheduler.has_effect_history());
     collect(context, presentation);
@@ -235,7 +244,10 @@ fn restore_recipe(
     presentation.resize(context, SIZE, SIZE).unwrap();
     assert_eq!(
         peak(context, &recipe_plan, &restored),
-        presentation.scheduler.budget().0
+        presentation
+            .scheduler
+            .resident_bytes(&context.device().limits())
+            .unwrap()
     );
     assert!(!presentation.scheduler.configuration().post.enabled());
     collect(context, presentation);
@@ -253,20 +265,15 @@ fn restored_recipe_history_matches_planned_replacement_peak() {
 }
 
 #[test]
-fn retained_history_cap_rejection_matches_planned_union_without_publication() {
+fn retained_history_replacement_above_census_capacity_refuses_without_publication() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let context = GpuContext::shared_for_test().unwrap();
-    let mut options = options();
+    let options = options();
     let large = Viewport {
         width: 32,
         height: 8,
     };
     let cap = fresh_peak(&context, &options, large);
-    options.presentation_budget = PresentationBudgetPolicy::Derived {
-        headroom_bytes: 0,
-        granularity_bytes: 1,
-        cap_bytes: Some(cap),
-    };
     let mut presentation = presentation(&context, &options);
     let restored = restore_recipe(&context, &mut presentation, &options);
     let next = planned(
@@ -278,21 +285,14 @@ fn retained_history_cap_rejection_matches_planned_union_without_publication() {
     );
     let required = peak(&context, &restored, &next);
     assert_eq!(required, cap + 208);
-    let before = (
-        presentation.scheduler.generation(),
-        presentation.scheduler.budget(),
-    );
+    let census = context.submission().census().clone();
+    census.set_capacity(cap);
+    let before = presentation.scheduler.generation();
     let texture = presentation.scheduler.targets().texture().clone();
     assert!(matches!(presentation.resize(&context, large, large),
-        Err(ViewerError::Configuration(ConfigurationError::Budget { required: actual, budget }))
-        if actual == required && budget == cap));
-    assert_eq!(
-        (
-            presentation.scheduler.generation(),
-            presentation.scheduler.budget()
-        ),
-        before
-    );
+        Err(ViewerError::Configuration(ConfigurationError::Memory(refusal)))
+        if refusal.bytes > 0 && refusal.free <= cap));
+    assert_eq!(presentation.scheduler.generation(), before);
     assert_eq!(presentation.scheduler.targets().texture(), &texture);
     assert!(presentation.scheduler.has_effect_history());
 }

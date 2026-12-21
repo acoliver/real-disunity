@@ -149,7 +149,6 @@ fn setup(
             game: crate::GameRendering::default(),
             receiver_gradients:
                 worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
-            budget: crate::PresentationBudget(2 * 1024 * 1024).into(),
             recipes: false,
             capture_pool: crate::CapturePoolPolicy::default(),
         },

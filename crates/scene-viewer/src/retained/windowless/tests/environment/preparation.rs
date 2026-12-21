@@ -43,14 +43,17 @@ fn host(scene: RenderScene) -> RetainedHost {
     .unwrap()
 }
 #[test]
-fn environment_source_preparation_rejects_budget_before_upload() {
+fn environment_source_preparation_rejects_a_tiny_census_before_upload() {
     let mut host = host(prepared_scene(1024));
-    host.options.presentation_budget = crate::PresentationBudget(300 * 1024 * 1024).into();
+    host.census_capacity_override = Some(256 * 1024 * 1024);
     let result = pollster::block_on(crate::renderer::Renderer::windowless(&mut host, None));
-    assert!(matches!(result,
+    assert!(matches!(
+        result,
         Err(crate::ViewerError::Configuration(
-            worldrunner_render_gpu::configuration::ConfigurationError::Budget { required, budget }
-        )) if required > budget && budget == 300 * 1024 * 1024));
+            worldrunner_render_gpu::configuration::ConfigurationError::Memory(refusal)
+        )) if refusal.class == worldrunner_render_gpu::census::ResourceClass::RenderTarget
+            && refusal.bytes > refusal.free
+    ));
 }
 
 #[test]

@@ -149,7 +149,10 @@ fn deferred_capture_admission_preserves_generation_and_capacity_checks() {
 fn selected_invalid_options_and_page_dependencies_fail_startup() {
     let mut host = RetainedHost::with_initial_content(crate::tests::options(), |_| {
         let settings = FrameSettings {
-            presentation_budget: crate::PresentationBudget(0).into(),
+            frame_profile: crate::FrameProfile::Hdr {
+                samples: 16,
+                tone_map: crate::ToneMap::Reinhard,
+            },
             ..super::tests::settings()
         };
         Ok(SceneContent {

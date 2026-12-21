@@ -275,10 +275,6 @@ impl Renderer {
         self.presentation.capture_pool_bytes()
     }
 
-    pub(crate) fn presentation_budget_bytes(&self) -> u64 {
-        self.presentation.scheduler.budget().0
-    }
-
     /// The texture tier chosen for the resident scene, when the host set a policy.
     pub(crate) fn texture_tier(&self) -> Option<worldrunner_render_scene::texture::TierChoice> {
         self.streaming.tiers.chosen

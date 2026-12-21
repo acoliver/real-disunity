@@ -28,9 +28,7 @@ mod camera;
 mod capture_pool;
 mod navigation;
 mod presentation;
-mod presentation_budget;
 pub use capture_pool::CapturePoolPolicy;
-pub use presentation_budget::{PresentationBudget, PresentationBudgetPolicy};
 mod window_size;
 pub use presentation::planning::{PresentationCapture, PresentationPlanning, plan_presentation};
 pub use window_size::{DisplayInfo, WindowMode, WindowSizeUnit};
@@ -76,8 +74,6 @@ use worldrunner_render_scene::{CameraPose, shadows::DirectionalShadowSettings};
 pub struct ViewerOptions {
     /// Platform activity reason for retained runs; defaults to "Retained scene execution".
     pub activity_reason: ActivityReason,
-    /// Presentation descriptor-byte limit, including replacement overlap. Default: 1 GiB.
-    pub presentation_budget: PresentationBudgetPolicy,
     /// Retained recipe storage policy, shared by desktop and windowless hosts.
     pub capture_pool: CapturePoolPolicy,
     /// Raster camera convention; use the shared right-handed default unless selected explicitly.

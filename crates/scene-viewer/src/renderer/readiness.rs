@@ -322,20 +322,18 @@ impl Streaming {
         front: &Preparation,
         mut prepared: worldrunner_render_scene::draw::PreparedScene,
     ) -> Result<(), ViewerError> {
-        let (shadows, profile, budget) = match &front.update {
-            QueuedUpdate::ReplaceScene(candidate) => (
-                candidate.frame.shadows,
-                candidate.frame.frame_profile,
-                Some(candidate.frame.presentation_budget.allocation_policy()),
-            ),
+        let (shadows, profile) = match &front.update {
+            QueuedUpdate::ReplaceScene(candidate) => {
+                (candidate.frame.shadows, candidate.frame.frame_profile)
+            }
             QueuedUpdate::Edit(_) => {
                 super::shared::validate_scene_device(context, prepared.scene(), self.shadows)?;
-                (self.shadows, self.profile, None)
+                (self.shadows, self.profile)
             }
         };
         let chosen = self.tiers.apply(context, &mut prepared, shadows, beside);
         let scene = prepared.scene().clone();
-        let reservation = presentation.prepare_scene(context, &prepared, budget)?;
+        let reservation = presentation.prepare_scene(context, &prepared)?;
         let before = context.submission().submitted_serial();
         let scope = AllocationScope::new(context.device());
         let next = Resident::from_prepared(

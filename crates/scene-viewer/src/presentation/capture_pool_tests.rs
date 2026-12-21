@@ -335,11 +335,6 @@ fn recipe_raster_override_preserves_declared_surface_pool() {
             game: crate::GameRendering::default(),
             receiver_gradients:
                 worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
-            budget: crate::PresentationBudgetPolicy::Derived {
-                headroom_bytes: 0,
-                granularity_bytes: 1,
-                cap_bytes: None,
-            },
             recipes: true,
             capture_pool: derived(None),
         },
@@ -399,11 +394,6 @@ fn derived_capture_pool_keeps_initial_effect_format_on_configuration() {
             game: crate::GameRendering::default(),
             receiver_gradients:
                 worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
-            budget: crate::PresentationBudgetPolicy::Derived {
-                headroom_bytes: 0,
-                granularity_bytes: 1,
-                cap_bytes: None,
-            },
             recipes: true,
             capture_pool: pool,
         },

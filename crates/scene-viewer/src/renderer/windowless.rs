@@ -71,7 +71,6 @@ impl Renderer {
             scene.effects(),
             &crate::presentation::PresentationPolicy {
                 receiver_gradients: crate::presentation::receiver_reservation(options.shadows),
-                budget: options.presentation_budget,
                 capture_pool: crate::CapturePoolPolicy::Fixed(host.capture_pool_bytes()),
                 recipes: true,
                 game: options.game.clone(),
@@ -86,6 +85,9 @@ impl Renderer {
         #[cfg(test)]
         {
             streaming.tiers.memory_override = host.texture_tier_memory_override;
+            if let Some(capacity) = host.census_capacity_override {
+                context.submission().census().set_capacity(capacity);
+            }
         }
         let resident = super::environment::new_resident(
             &context,

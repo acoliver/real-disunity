@@ -1,12 +1,10 @@
 use super::*;
-use worldrunner_render_gpu::configuration::ConfigurationError;
 
-fn host(budget: u64) -> crate::RetainedHost {
+fn host() -> crate::RetainedHost {
     crate::RetainedHost::new(
         crate::tests::scene(false),
         crate::ViewerOptions {
             size: [8, 8],
-            presentation_budget: crate::PresentationBudget(budget).into(),
             capture_pool: crate::CapturePoolPolicy::default(),
             ..crate::tests::options()
         },
@@ -15,18 +13,8 @@ fn host(budget: u64) -> crate::RetainedHost {
 }
 
 #[test]
-fn windowless_startup_uses_custom_budget_and_preserves_typed_rejection() {
-    let mut host = host(256 * 1024 * 1024);
-    assert!(
-        matches!(pollster::block_on(Renderer::windowless(&mut host, None)),
-        Err(ViewerError::Configuration(ConfigurationError::Budget { required, budget }))
-        if required > budget && budget == 256 * 1024 * 1024)
-    );
-}
-
-#[test]
-fn windowless_custom_budget_survives_resize_settings_and_single_sample_recipe() {
-    let mut host = host(300 * 1024 * 1024);
+fn windowless_startup_survives_resize_settings_and_single_sample_recipe() {
+    let mut host = host();
     let mut renderer = pollster::block_on(Renderer::windowless(&mut host, None)).unwrap();
     renderer.resize([16, 8]).unwrap();
     host.input(crate::RetainedInput::Resized([16, 8]));
@@ -49,9 +37,7 @@ fn windowless_custom_budget_survives_resize_settings_and_single_sample_recipe() 
     assert!(renderer.presentation.scheduler.generation() > generation);
     assert_eq!(host.ready_generation(), host.accepted_generation());
     assert_single_sample_generation(&mut renderer, &mut host);
-    assert!(matches!(renderer.resize([2048, 2048]),
-        Err(ViewerError::Configuration(ConfigurationError::Budget { required, budget }))
-        if required > budget && budget == 300 * 1024 * 1024));
+    renderer.resize([2048, 2048]).unwrap();
 }
 
 fn assert_single_sample_generation(renderer: &mut Renderer, host: &mut crate::RetainedHost) {
@@ -79,7 +65,7 @@ fn assert_single_sample_generation(renderer: &mut Renderer, host: &mut crate::Re
 
 #[test]
 fn native_rcas_settings_publish_once_with_an_earlier_frame_in_flight() {
-    let mut host = host(300 * 1024 * 1024);
+    let mut host = host();
     let rcas = crate::NativeRcasSettings {
         stops: 0.75,
         domain: crate::RcasDomain::EncodedOutput,

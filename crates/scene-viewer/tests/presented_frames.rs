@@ -12,7 +12,7 @@ use worldrunner_render_plan::{
 };
 use worldrunner_render_scene::CameraPose;
 use worldrunner_scene_viewer::{
-    FrameProfile, OrbitLimits, PresentationBudget, RetainedDriver, RetainedEvent,
+    FrameProfile, OrbitLimits, RetainedDriver, RetainedEvent,
     RetainedEventHost, RetainedHost, RetainedTick, ViewerOptions, ViewerStart,
 };
 
@@ -151,7 +151,6 @@ fn scene() -> RenderScene {
 fn options(frames_in_flight: usize) -> ViewerOptions {
     ViewerOptions {
         activity_reason: worldrunner_scene_viewer::ActivityReason::default(),
-        presentation_budget: PresentationBudget::default().into(),
         capture_pool: worldrunner_scene_viewer::CapturePoolPolicy::default(),
         window_size_unit: worldrunner_scene_viewer::WindowSizeUnit::Physical,
         window_mode: worldrunner_scene_viewer::WindowMode::default(),

@@ -34,15 +34,12 @@ use crate::ViewerError;
 pub(crate) mod planning;
 mod setup;
 
-#[cfg(test)]
-use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_post::{AttachmentView, FrameConfig, ResourceRef};
 use worldrunner_render_scene::Viewport;
 use worldrunner_render_scene::compositor::{ConfiguredFrameRenderer, RendererConfiguration};
 
 #[derive(Clone)]
 pub(crate) struct PresentationPolicy {
-    pub budget: crate::PresentationBudgetPolicy,
     pub recipes: bool,
     pub capture_pool: crate::CapturePoolPolicy,
     pub receiver_gradients: worldrunner_render_scene::compositor::ReceiverGradientReservation,
@@ -81,13 +78,10 @@ impl PresentationPolicy {
         settings.game_passes = self.game.passes.clone();
         let pool = self.pool_bytes(&settings)?;
         settings.additional = planning::additional(capture_size, pool);
-        let required = settings
+        settings
             .allocations()
             .validate(limits)
             .map_err(worldrunner_render_gpu::configuration::ConfigurationError::Invalid)?;
-        self.budget
-            .allocation_policy()
-            .resolve::<worldrunner_render_post::PostError>(required)?;
         Ok((settings, pool))
     }
 }
@@ -166,11 +160,10 @@ impl Presentation {
             false,
         )?;
         let native_rcas = plan.settings.post.native_rcas;
-        let scheduler = ConfiguredFrameRenderer::new(
-            context,
-            plan.settings,
-            policy.budget.allocation_policy(),
-        )?;
+        let budget = worldrunner_render_gpu::configuration::AllocationBudget(
+            context.submission().census().capacity().unwrap_or(u64::MAX),
+        );
+        let scheduler = ConfiguredFrameRenderer::new(context, plan.settings, budget)?;
         let targets = Targets::new(context.device(), &scheduler, size);
         Ok(Self {
             scheduler,
@@ -205,17 +198,16 @@ impl Presentation {
         &mut self,
         context: &worldrunner_render_scene::device::GpuContext,
         prepared: &worldrunner_render_scene::draw::PreparedScene,
-        budget: Option<worldrunner_render_gpu::configuration::AllocationBudgetPolicy>,
     ) -> Result<SceneReservations, ViewerError> {
         use worldrunner_render_scene::draw::source_environment;
         let transient = self.scheduler.reserve(
             context,
             source_environment::transient_allocations(prepared.scene())?,
-            budget,
+            None,
         )?;
         let resident = self
             .scheduler
-            .reserve(context, prepared.resident_allocations(), budget)?;
+            .reserve(context, prepared.resident_allocations(), None)?;
         Ok(SceneReservations {
             transient,
             resident,

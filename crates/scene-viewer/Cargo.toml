@@ -47,10 +47,6 @@ worldrunner-render-scene = { path = "../render-scene", features = ["test-support
 worldrunner-render-gpu = { path = "../render-gpu", features = ["test-support"] }
 
 [[test]]
-name = "presentation_budget"
-harness = false
-
-[[test]]
 name = "adapter_frame"
 harness = false
 

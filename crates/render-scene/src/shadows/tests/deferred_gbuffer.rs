@@ -1,10 +1,124 @@
 //! The engine G-buffer pass of a deferred route draws the game-declared meshes with the game's
 //! G-buffer entry into the route's targets, and a scene without a route plans no such pass.
 use super::declared_casters::{declared_scene, declared_scene_with_scale, programs};
+use super::deferred_lighting::lit_route;
 use super::fixture::{settings, view};
 use super::*;
 use crate::draw::DeferredRoute;
+use crate::shadows::sdsm::{AdoptionPolicy, HostFrame, SdsmSettings};
 
+/// A deferred-route scene in the offscreen colour format, as the depth-fitted
+/// history tests draw it: the fitted host installs its own depth prefix.
+fn lit_scene(context: &GpuContext) -> ShadowedScene {
+    let mut renderer = shadowed(context, &declared_scene(), settings()).unwrap();
+    renderer
+        .scene_mut()
+        .set_game_material_programs(&programs(0))
+        .unwrap();
+    renderer.scene_mut().set_deferred_route(Some(lit_route()));
+    renderer
+}
+
+fn lit_scheduler(context: &GpuContext) -> crate::compositor::FrameRenderer {
+    crate::compositor::FrameRenderer::new(context.device())
+}
+
+struct LitAttachments {
+    color: worldrunner_render_post::AttachmentView,
+    depth: worldrunner_render_post::AttachmentView,
+}
+
+fn lit_attachments(target: &OffscreenTarget) -> LitAttachments {
+    LitAttachments {
+        color: target.color_attachment(),
+        depth: target.depth_attachment(),
+    }
+}
+
+fn lit_depth_fitted(
+    context: &GpuContext,
+    scene_view: &SceneView,
+    attachments: &LitAttachments,
+    capture: bool,
+) -> crate::shadows::sdsm::FittedFrame {
+    let mut renderer = lit_scene(context);
+    renderer
+        .set_depth_fitting(
+            context,
+            Some(SdsmSettings {
+                policy: AdoptionPolicy::Interactive {
+                    latency_frames: 1,
+                    contraction_frames: 0,
+                },
+                range: super::sdsm::policy(),
+            }),
+        )
+        .unwrap();
+    let mut scheduler = lit_scheduler(context);
+    scheduler
+        .encoding()
+        .render_depth_fitted(
+            context,
+            scene_view,
+            crate::compositor::ColorDepth {
+                color: &attachments.color,
+                depth: &attachments.depth,
+            },
+            HostFrame {
+                source_frame: Some(0),
+                same_frame_capture: capture,
+                terms: &[],
+            },
+            &mut renderer,
+        )
+        .unwrap()
+}
+
+#[test]
+fn deferred_route_lights_the_first_depth_fitted_frame() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let scene_view = view();
+    let mut target = OffscreenTarget::new(context.device(), scene_view.viewport()).unwrap();
+    let attachments = lit_attachments(&target);
+    let mut scheduler = lit_scheduler(&context);
+    let mut baseline_scene = lit_scene(&context);
+    let prepared = context
+        .submission()
+        .prepare(context.device(), |encoder, _| {
+            scheduler.encoding().encode_shadowed(
+                &context,
+                &scene_view,
+                crate::compositor::ColorDepth {
+                    color: &attachments.color,
+                    depth: &attachments.depth,
+                },
+                encoder,
+                &mut baseline_scene,
+            )
+        })
+        .unwrap();
+    prepared.submit().unwrap().index().unwrap();
+    let baseline = target.read_rgba8(&context).unwrap();
+    for capture in [false, true] {
+        lit_depth_fitted(&context, &scene_view, &attachments, capture);
+        let image = target.read_rgba8(&context).unwrap();
+        let lit = image
+            .pixels
+            .chunks_exact(4)
+            .filter(|texel| texel != &[0, 0, 0, 0])
+            .count();
+        assert!(
+            lit > 16,
+            "depth-fitted first frame draws {lit} non-black texels (capture: {capture})"
+        );
+        if !capture {
+            // The interactive first frame has no adopted fit, so it draws the
+            // declared cascades exactly like the unfitted frame.
+            assert_eq!(image.pixels, baseline.pixels);
+        }
+    }
+}
 /// The 0.25, 0.5, 0.75 albedo the test program's G-buffer entry writes, in `Rgba8Unorm`.
 pub(super) const ALBEDO: [u8; 4] = [64, 128, 191, 255];
 

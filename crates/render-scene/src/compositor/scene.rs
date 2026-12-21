@@ -9,7 +9,7 @@ use worldrunner_render_post::{
 
 pub(crate) struct SceneFeature<'a> {
     pub(crate) publications: crate::draw::DrawPublications,
-    pub(crate) lighting_inputs: crate::draw::deferred::lighting_inputs::LightingInputs,
+    pub(crate) lighting_inputs: Option<crate::draw::deferred::lighting_inputs::LightingInputs>,
     pub gpu: &'a mut crate::draw::SceneGpu,
     /// Borrowed by the depth prefix, which selects nothing; owned by the stock scene, which
     /// selects its pipelines for the frame's depth mode and outlives the renderer borrow.
@@ -37,14 +37,16 @@ impl PreparedFeature for SceneFeature<'_> {
         _context: &mut worldrunner_render_post::PrepareContext<'_>,
     ) -> Result<(), FrameError> {
         self.gpu.refuse_multisampled_route(self.pipelines.samples)?;
-        if self.gpu.has_deferred_lighting() {
+        if let Some(lighting_inputs) = &self.lighting_inputs
+            && self.gpu.has_deferred_lighting()
+        {
             self.gpu
                 .prepare_deferred_lighting(
                     &self.pipelines,
                     self.pipelines.color_format,
                     self.pipelines.depth.format(),
                     self.pipelines.samples,
-                    &self.lighting_inputs,
+                    lighting_inputs,
                 )
                 .map_err(|error| FrameError::FeaturePreparation {
                     feature: "deferred lighting",
@@ -501,7 +503,7 @@ impl<'a> SceneDraw<'a, '_> {
     fn into_feature(self, contour: Option<crate::draw::ContourDraw>) -> SceneFeature<'a> {
         SceneFeature {
             publications: crate::draw::DrawPublications::default(),
-            lighting_inputs: self.lighting_inputs,
+            lighting_inputs: Some(self.lighting_inputs),
             screen: self.screen,
             programs: self.programs,
             contour,

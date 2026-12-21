@@ -19,7 +19,7 @@ const LIGHTING_WGSL: &str = "
 }
 ";
 
-fn lit_route() -> crate::draw::DeferredRoute {
+pub(super) fn lit_route() -> crate::draw::DeferredRoute {
     route().with_lighting(
         StageSource::Wgsl(Arc::from(LIGHTING_WGSL)),
         "fs_light",

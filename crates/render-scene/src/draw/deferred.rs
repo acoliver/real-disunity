@@ -285,6 +285,21 @@ impl Deferred {
             .and_then(|targets| targets.colors.get(index))
             .map(|(_, texture)| (**texture).clone())
     }
+
+    /// The G-buffer targets a frame planned, for a capture write contract.
+    pub(crate) fn gbuffer_textures(&self) -> Vec<wgpu::Texture> {
+        self.targets
+            .read()
+            .as_ref()
+            .map_or_else(Vec::new, |targets| {
+                targets
+                    .colors
+                    .iter()
+                    .map(|(_, texture)| (**texture).clone())
+                    .chain(std::iter::once((*targets.depth.1).clone()))
+                    .collect()
+            })
+    }
 }
 
 impl super::SceneGpu {
@@ -361,5 +376,12 @@ impl super::SceneGpu {
     #[cfg(test)]
     pub(crate) fn gbuffer_texture(&self, index: usize) -> Option<wgpu::Texture> {
         self.deferred.as_ref()?.texture(index)
+    }
+
+    /// The G-buffer targets a frame planned, for a capture write contract.
+    pub(crate) fn gbuffer_textures(&self) -> Vec<wgpu::Texture> {
+        self.deferred
+            .as_ref()
+            .map_or_else(Vec::new, Deferred::gbuffer_textures)
     }
 }

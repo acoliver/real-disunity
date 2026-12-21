@@ -423,7 +423,7 @@ impl FrameRenderer {
         super::scene::prepare_metadata(gpu, frame, &screen)?;
         Ok(super::SceneFeature {
             publications: crate::draw::DrawPublications::default(),
-            lighting_inputs: crate::draw::deferred::lighting_inputs::LightingInputs::default(),
+            lighting_inputs: None,
             gpu,
             pipelines: Cow::Borrowed(pipelines),
             frame: *frame,

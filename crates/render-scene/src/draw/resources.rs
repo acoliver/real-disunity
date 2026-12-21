@@ -27,12 +27,16 @@ use super::upload_type_grid;
 use worldrunner_render_gpu::resource::upload_buffer;
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 
+type FrameSlot = (Buffer, BindGroup);
+type AllocatedFrameSlots = (Vec<FrameSlot>, Tracked<Buffer>);
+
 pub(super) fn allocate_frame_slots(
     device: &Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
     layout: &BindGroupLayout,
-) -> Vec<(Buffer, BindGroup)> {
-    let zero_lights = super::local_lights::zero_buffer(device);
-    (0..3)
+) -> Result<AllocatedFrameSlots, worldrunner_render_gpu::census::MemoryRefusal> {
+    let zero_lights = super::local_lights::zero_buffer(device, census)?;
+    let slots = (0..3)
         .map(|_| {
             let buffer = upload_buffer(
                 device,
@@ -44,7 +48,8 @@ pub(super) fn allocate_frame_slots(
                 super::decals::empty_group_with_lights(device, layout, &buffer, &zero_lights);
             (buffer, group)
         })
-        .collect()
+        .collect();
+    Ok((slots, zero_lights))
 }
 
 /// Resolves one validated handle to its table index.
@@ -407,6 +412,7 @@ fn terrain_lod(device: &Device, mesh: &crate::terrain::TerrainMesh) -> GpuLod {
             &mesh.indices,
         ),
         index_count: mesh.index_count,
+        _counted: None,
     }
 }
 

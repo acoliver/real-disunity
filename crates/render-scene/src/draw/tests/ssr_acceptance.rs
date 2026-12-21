@@ -334,6 +334,7 @@ fn prepare_test_environment(
     let mut encoder = context.submission().begin(context.device()).unwrap();
     let maps = crate::sky::preparation::encode(
         context.device(),
+        context.submission().census(),
         &mut encoder,
         &view,
         selected_environment_settings(convention),

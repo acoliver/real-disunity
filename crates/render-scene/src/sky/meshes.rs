@@ -90,7 +90,7 @@ pub(crate) struct MeshDraw {
     pub count: u32,
     /// The scene material the body draws with, whose prepared set the program path binds.
     pub material_index: usize,
-    pub instance: wgpu::Buffer,
+    pub instance: worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
     pub key: crate::pipeline::PipelineKey,
 }
 /// The celestial programs of each selection: specular options, winding, body lighting and
@@ -344,7 +344,7 @@ impl Meshes {
             pass.set_bind_group(0, frame, &[]);
             let geometry = GeometryDraw::new(
                 layout,
-                &[draw.vertices.clone(), draw.instance.clone()],
+                &[draw.vertices.clone(), (*draw.instance).clone()],
                 &ImportedGeometry::Indexed(ImportedIndices {
                     buffer: draw.indices.clone(),
                     format: wgpu::IndexFormat::Uint32,

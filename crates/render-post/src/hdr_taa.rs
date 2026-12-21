@@ -153,11 +153,11 @@ pub(crate) fn camera_buffer(device: &wgpu::Device) -> wgpu::Buffer {
     })
 }
 
-fn block_size() -> wgpu::BufferAddress {
+pub(crate) fn block_size() -> wgpu::BufferAddress {
     wgpu::BufferAddress::try_from(TAA_UNIFORM_BYTES).expect("the block size fits a buffer address")
 }
 
-fn camera_size() -> wgpu::BufferAddress {
+pub(crate) fn camera_size() -> wgpu::BufferAddress {
     wgpu::BufferAddress::try_from(TEMPORAL_CAMERA_BYTES)
         .expect("the block size fits a buffer address")
 }

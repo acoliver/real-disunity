@@ -4,6 +4,7 @@ use crate::{
     frame::FrameUniform,
     view::{CameraPose, SceneView, Viewport},
 };
+use wgpu::util::DeviceExt;
 use worldrunner_render_plan::SceneCamera;
 
 pub(crate) fn settings() -> SceneAtmosphere {
@@ -206,8 +207,10 @@ pub(super) fn render_frame(
         DomeTextures {
             views: &[],
             white: &white.create_view(&wgpu::TextureViewDescriptor::default()),
+            census: context.submission().census(),
         },
-    );
+    )
+    .unwrap();
     let targets = Targets::new(device);
     let prepared = context
         .submission()

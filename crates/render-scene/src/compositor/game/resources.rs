@@ -360,7 +360,7 @@ impl GameResources {
                         label: Some(label),
                         size: bytes,
                         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                        mapped_at_creation: true,
+                        mapped_at_creation: provided.is_some(),
                     },
                 )
                 .map_err(|refusal| refusal.to_string())

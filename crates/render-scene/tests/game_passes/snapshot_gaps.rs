@@ -1,9 +1,10 @@
 //! The opaque snapshots across frame slots, frames that stop reading them, a reader of only the
 //! linear depth and a reconfiguration to another extent. The frames
 //! are real: a configured renderer over the synthetic quad scene on lavapipe.
+use super::box_copy_game::read_half_grid;
 use super::fixture::{Rig, SIZE, quad_scene};
 use super::snapshot_game::{
-    DEPTH_PROBE, LINEAR_PASS, Plan, SnapGame, built_handle, read_texels, texel,
+    COLOR_COPY, DEPTH_PROBE, Fill, LINEAR_PASS, Plan, SnapGame, built_handle, read_texels, texel,
 };
 use super::snapshots::{COVERED, DEPTHS, UNCOVERED};
 use worldrunner_render_post::FrameConfig;
@@ -179,10 +180,21 @@ fn views_follow_slot_and_publication() {
         settings.game_passes = inventory;
     });
     let heights = [3000, 5000, 8000, 2000];
+    let mut colors = Vec::new();
     for (frame, height) in heights.into_iter().enumerate() {
+        seen.lock().unwrap().replan = Some(Plan {
+            copy_color: true,
+            probe_depth: true,
+            fill: if frame % 2 == 0 {
+                Fill::AfterOpaque
+            } else {
+                Fill::Nowhere
+            },
+            ..Plan::default()
+        });
         rig.render_in_slot(frame % 3, height).unwrap();
-        // The colour copy of the frame in slot `frame % 3` shows that frame's opaque colour
-        // through the views the slot lent; the next frame in the same slot overwrites it.
+        let color = rig.renderer.game_targets().texture(COLOR_COPY).unwrap();
+        colors.push(read_half_grid(&rig, &color));
         let probe = rig.renderer.game_targets().texture(DEPTH_PROBE).unwrap();
         let probed = read_texels(&rig, &probe, 16);
         let [device, linear, ..] = texel(&probed, 4, COVERED.0, COVERED.1);
@@ -197,16 +209,20 @@ fn views_follow_slot_and_publication() {
             device_depth_at(metres)
         );
     }
+    assert_ne!(
+        colors[0], colors[1],
+        "the second publication has fresh colour"
+    );
+    assert_ne!(
+        colors[1], colors[2],
+        "the third publication has fresh colour"
+    );
+    assert_ne!(colors[2], colors[3], "the reused slot has fresh colour");
     let handle = built_handle();
     assert_eq!(
         handle.current().unwrap_err(),
         FrameSnapshotError::OutsideFrame,
         "a gap lends nothing between frames"
-    );
-    assert_eq!(
-        handle.current().unwrap_err(),
-        FrameSnapshotError::OutsideFrame,
-        "outside-frame access still fails"
     );
     let seen = seen.lock().unwrap();
     assert_eq!(seen.lent, [Ok(()); 4]);
@@ -218,11 +234,18 @@ fn views_follow_slot_and_publication() {
             "frame {frame} lent colour, linear and device depth"
         );
     }
-    assert_eq!(
-        views[0], views[3],
-        "the fourth frame, back in the first slot, reuses its views"
-    );
-    assert_ne!(views[0], views[1], "a second slot keeps its own views");
-    assert_ne!(views[0], views[2], "a third slot keeps its own views");
-    assert_ne!(views[1], views[2], "slots two and three differ");
+    for product in 0..3 {
+        assert_eq!(
+            views[0][product], views[3][product],
+            "the fourth publication reuses slot zero's product {product} view"
+        );
+        assert_ne!(
+            views[0][product], views[1][product],
+            "slot one has its own product {product} view"
+        );
+        assert_ne!(
+            views[0][product], views[2][product],
+            "slot two has its own product {product} view"
+        );
+    }
 }

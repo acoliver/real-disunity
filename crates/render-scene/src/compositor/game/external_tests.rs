@@ -68,14 +68,18 @@ fn uniform_buffer(device: &wgpu::Device, fill: u8) -> wgpu::Buffer {
 }
 
 fn texture(device: &wgpu::Device) -> wgpu::Texture {
+    texture_with_mips(device, 1)
+}
+
+fn texture_with_mips(device: &wgpu::Device, mip_level_count: u32) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some("external sample"),
         size: wgpu::Extent3d {
-            width: 2,
-            height: 2,
+            width: 4,
+            height: 4,
             depth_or_array_layers: 1,
         },
-        mip_level_count: 1,
+        mip_level_count,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8Unorm,
@@ -163,6 +167,51 @@ fn groups_track_exact_imports() {
         .resolve(&resources, &current(&other_view, &linear))
         .unwrap();
     assert_eq!(built(&resources), before + 3, "a different view misses");
+}
+
+#[test]
+fn buffer_slices_and_texture_ranges_are_distinct_imports() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let (context, resources) = resources();
+    let device = context.device();
+    let mut external = GameExternalSet::new(
+        external_set(&resources),
+        base_imports(device, uniform_buffer(device, 0)),
+    );
+    let params = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("external parameter records"),
+        size: 512,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let sample = texture_with_mips(device, 2);
+    let sampler = sampler(device, true);
+    let before = resources.runtime().stats().bind_groups_built;
+    let imports = |offset, base_mip| {
+        vec![
+            Import::buffer_range(EngineSemantic::named("params"), params.clone(), offset, 16),
+            Import::texture_range(
+                EngineSemantic::named("sample"),
+                sample.clone(),
+                sample.create_view(&wgpu::TextureViewDescriptor {
+                    base_mip_level: base_mip,
+                    mip_level_count: Some(1),
+                    ..Default::default()
+                }),
+                wgpu::TextureViewDimension::D2,
+                worldrunner_render_post::contracts::TextureRange::single(
+                    base_mip,
+                    0,
+                    wgpu::TextureAspect::All,
+                ),
+            ),
+            Import::sampler(EngineSemantic::named("sampled"), sampler.clone()),
+        ]
+    };
+    external.resolve(&resources, &imports(0, 0)).unwrap();
+    external.resolve(&resources, &imports(256, 0)).unwrap();
+    external.resolve(&resources, &imports(256, 1)).unwrap();
+    assert_eq!(resources.runtime().stats().bind_groups_built, before + 3);
 }
 
 #[test]

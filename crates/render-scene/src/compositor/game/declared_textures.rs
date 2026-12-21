@@ -352,7 +352,8 @@ impl UploadPlan<'_> {
                         authority.write_texture(
                             wgpu::TexelCopyTextureInfo {
                                 texture,
-                                mip_level: u32::try_from(level).map_err(|_| UploadError::Overflow)?,
+                                mip_level: u32::try_from(level)
+                                    .map_err(|_| UploadError::Overflow)?,
                                 origin: wgpu::Origin3d {
                                     x: 0,
                                     y: 0,

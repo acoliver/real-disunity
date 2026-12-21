@@ -335,7 +335,10 @@ fn populated_texture_is_charged_once_under_its_owner_and_refused_without_allocat
     assert_eq!(owner_total("populated census probe"), 4);
     assert_eq!(store.bytes(), 4);
     let texture = match store
-        .import_texture(worldrunner_render_program::binding::EngineSemantic::named("probe"), handle)
+        .import_texture(
+            worldrunner_render_program::binding::EngineSemantic::named("probe"),
+            handle,
+        )
         .unwrap()
         .resource
     {

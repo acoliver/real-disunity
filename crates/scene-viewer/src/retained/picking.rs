@@ -21,6 +21,7 @@ pub struct RetainedPickHit {
 struct Snapshot {
     scene: Arc<RenderScene>,
     objects: BTreeMap<ObjectId, SceneObject>,
+    visible: BTreeMap<ObjectId, bool>,
     /// Shared with the next presentation when it changes neither scene nor objects.
     index: Arc<LazyIndex>,
     view: ResolvedView,
@@ -57,6 +58,8 @@ impl LazyIndex {
 pub(super) struct Picking {
     scene: Option<Arc<RenderScene>>,
     objects: BTreeMap<ObjectId, SceneObject>,
+    visible: BTreeMap<ObjectId, bool>,
+    since_presented_visible: BTreeMap<ObjectId, bool>,
     /// Final state of every object edited since the presented snapshot was last brought up to
     /// date; `None` means removed. Coalescing bounds it by the object count.
     since_presented: BTreeMap<ObjectId, Option<SceneObject>>,
@@ -79,7 +82,9 @@ impl Picking {
     ) {
         self.scene = Some(scene);
         self.objects = objects.clone();
+        self.visible.clear();
         self.since_presented.clear();
+        self.since_presented_visible.clear();
         self.presented = None;
     }
 
@@ -106,16 +111,26 @@ impl Picking {
     }
 
     fn apply_edit(&mut self, edit: SceneObjectEdit) {
+        if let SceneObjectEdit::SetVisible { id, visible } = edit {
+            self.visible.insert(id, visible);
+            if self.presented.is_some() {
+                self.since_presented_visible.insert(id, visible);
+            }
+            return;
+        }
         let (id, object) = match edit {
             SceneObjectEdit::Add { id, object } | SceneObjectEdit::Replace { id, object } => {
                 (id, Some(object))
             }
             SceneObjectEdit::Remove(id) => (id, None),
+            SceneObjectEdit::SetVisible { .. } => unreachable!(),
         };
-        match object {
-            Some(object) => self.objects.insert(id, object),
-            None => self.objects.remove(&id),
-        };
+        if let Some(object) = object {
+            self.objects.insert(id, object);
+        } else {
+            self.visible.remove(&id);
+            self.objects.remove(&id);
+        }
         if self.presented.is_some() {
             self.since_presented.insert(id, object);
         }
@@ -123,26 +138,34 @@ impl Picking {
 
     pub(super) fn present(&mut self, view: &ResolvedView, generation: u64) {
         let scene = self.scene.clone().expect("resolved initial scene");
-        let edited = !self.since_presented.is_empty();
-        let (mut objects, reusable) = match self.presented.take() {
+        let edited = !self.since_presented.is_empty() || !self.since_presented_visible.is_empty();
+        let (mut objects, mut visible, reusable) = match self.presented.take() {
             Some(previous) => {
                 let same_scene = Arc::ptr_eq(&previous.scene, &scene);
-                (previous.objects, same_scene.then_some(previous.index))
+                (
+                    previous.objects,
+                    previous.visible,
+                    same_scene.then_some(previous.index),
+                )
             }
-            None => (self.objects.clone(), None),
+            None => (self.objects.clone(), self.visible.clone(), None),
         };
         for (id, object) in std::mem::take(&mut self.since_presented) {
-            match object {
-                Some(object) => objects.insert(id, object),
-                None => objects.remove(&id),
-            };
+            if let Some(object) = object {
+                objects.insert(id, object);
+            } else {
+                visible.remove(&id);
+                objects.remove(&id);
+            }
         }
+        visible.extend(std::mem::take(&mut self.since_presented_visible));
         let index = reusable
             .filter(|_| !edited)
             .unwrap_or_else(|| self.new_index());
         self.presented = Some(Snapshot {
             scene,
             objects,
+            visible,
             index,
             view: *view,
             generation,
@@ -173,7 +196,7 @@ impl RetainedHost {
     pub fn pick(
         &self,
         point: [f64; 2],
-        include: impl FnMut(ObjectId) -> bool,
+        mut include: impl FnMut(ObjectId) -> bool,
     ) -> Option<RetainedPickHit> {
         let snapshot = self.picking.presented.as_ref()?;
         let viewport = snapshot.view.viewport();
@@ -190,7 +213,11 @@ impl RetainedHost {
             .screen_ray(glam::DVec2::from_array(point).as_vec2())
             .ok()?;
         let index = snapshot.index.get(&snapshot.scene, &snapshot.objects);
-        let hit = snapshot.scene.pick_indexed(ray, index, include)?;
+        let mut visible_include =
+            |id| snapshot.visible.get(&id).copied().unwrap_or(true) && include(id);
+        let hit = snapshot
+            .scene
+            .pick_indexed(ray, index, &mut visible_include)?;
         snapshot
             .view
             .contains_point(hit.point_meters)

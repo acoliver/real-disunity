@@ -214,6 +214,7 @@ pub enum SceneObjectEdit {
     Add { id: ObjectId, object: SceneObject },
     Replace { id: ObjectId, object: SceneObject },
     Remove(ObjectId),
+    SetVisible { id: ObjectId, visible: bool },
 }
 
 /// Native retained directional-shadow reception for the existing resident scene.

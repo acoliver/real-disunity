@@ -26,9 +26,12 @@ impl RetainedHost {
                 SceneObjectEdit::Remove(id) => {
                     self.objects.remove(&id);
                 }
+                SceneObjectEdit::SetVisible { .. } => {}
             }
         }
-        self.objects_stale |= !edits.is_empty();
+        self.objects_stale |= edits
+            .iter()
+            .any(|edit| !matches!(edit, SceneObjectEdit::SetVisible { .. }));
         Ok(())
     }
 
@@ -46,7 +49,7 @@ impl RetainedHost {
                 self.validate_object(object)?;
                 (id, false)
             }
-            SceneObjectEdit::Remove(id) => (id, false),
+            SceneObjectEdit::Remove(id) | SceneObjectEdit::SetVisible { id, .. } => (id, false),
         };
         let exists = present
             .get(&id)

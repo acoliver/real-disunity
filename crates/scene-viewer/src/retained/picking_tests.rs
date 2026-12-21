@@ -210,3 +210,27 @@ fn an_edit_is_indexed_only_for_the_presentation_that_carries_it() {
     assert_eq!(hit(&host, 0), None);
     assert_eq!(host.picking.index_builds(), 2);
 }
+
+#[test]
+fn visibility_edits_replay_into_presented_picking_snapshots() {
+    let mut host = host();
+    present(&mut host);
+    assert_eq!(hit(&host, 0), Some((ObjectId(0), 0)));
+    host.apply(RetainedUpdate::Objects(vec![SceneObjectEdit::SetVisible {
+        id: ObjectId(0),
+        visible: false,
+    }]))
+    .unwrap();
+    host.materialize_objects().unwrap();
+    publish_all(&mut host);
+    present(&mut host);
+    assert_eq!(hit(&host, 0), None);
+    host.apply(RetainedUpdate::Objects(vec![SceneObjectEdit::SetVisible {
+        id: ObjectId(0),
+        visible: true,
+    }]))
+    .unwrap();
+    publish_all(&mut host);
+    present(&mut host);
+    assert_eq!(hit(&host, 0), Some((ObjectId(0), 2)));
+}

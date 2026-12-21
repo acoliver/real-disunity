@@ -16,7 +16,27 @@ public partial class Animator
         get => _controller;
         set
         {
-            if (ReferenceEquals(_controller, value)) return;
+            if (ReferenceEquals(_controller, value))
+            {
+                // The same controller reference may have changed data since it last
+                // registered, so re-register it when its revision moved. Parameter
+                // values stay as they are.
+                if (value is { HasPlaybackData: true } && Handle != 0 && Disunity.Hosting.DisunityHost.IsLoaded)
+                {
+                    try
+                    {
+                        var stale = !AnimatorWorld.ControllerIsCurrent(value);
+                        var registered = AnimatorWorld.RegisterController(value);
+                        if (stale)
+                            AnimatorWorld.SetController(this, registered);
+                    }
+                    catch (Disunity.Hosting.DisunityException error)
+                    {
+                        if (logWarnings) Debug.LogWarning($"Animator.runtimeAnimatorController was ignored: {error.Message}", this);
+                    }
+                }
+                return;
+            }
             var parameters = value?.Parameters ?? ParameterTable.Empty;
             if (Handle != 0 && Disunity.Hosting.DisunityHost.IsLoaded)
             {

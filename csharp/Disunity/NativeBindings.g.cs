@@ -122,15 +122,17 @@ namespace Disunity.Native
         /// <summary>
         ///  Registers a clip, writing its handle. `name` is a null-terminated byte string, `wrap`
         ///  is 0 for clamp, 1 for loop or 2 for ping-pong, and `curves` reads `curve_count`
-        ///  transform curves.
+        ///  transform curves. `unsupported` reads `unsupported_count` descriptions of curves the
+        ///  clip holds that the world cannot play; each description is a null-terminated UTF-8
+        ///  string naming its path, component type and property.
         ///
         ///  # Safety
-        ///  `name` and each path are readable through a terminating zero. The transform, component
-        ///  and key arrays must be readable for their stated lengths until the call returns.
-        ///  A non-null `output` must be writable for one `u64`.
+        ///  `name`, each path and each unsupported description are readable through a terminating
+        ///  zero. The transform, component, key and unsupported arrays must be readable for their
+        ///  stated lengths until the call returns. A non-null `output` must be writable for one `u64`.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_animation_clip_register", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_animation_clip_register(ulong world, ulong name, float length, float frame_rate, uint wrap, DisunityTransformCurve* curves, uint curve_count, ulong* output);
+        internal static extern DisunityResult disunity_animation_clip_register(ulong world, ulong name, float length, float frame_rate, uint wrap, DisunityTransformCurve* curves, uint curve_count, DisunityUnsupportedCurve* unsupported, uint unsupported_count, ulong* output);
         /// <summary>
         ///  Registers a controller, writing its handle. `name` is a null-terminated byte string,
         ///  `states` reads `state_count` states, and `default_state` is one of their indices.

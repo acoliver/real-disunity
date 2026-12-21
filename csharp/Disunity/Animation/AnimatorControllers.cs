@@ -7,6 +7,22 @@ public class RuntimeAnimatorController : Object
     public virtual AnimationClip[] animationClips => [];
     internal virtual ParameterTable Parameters => ParameterTable.Empty;
     internal virtual bool HasPlaybackData => true;
+
+    /// <summary>What a world registration reads from this controller, used to tell whether the
+    /// cached handle still matches the current data. Plain controllers fold in each clip's
+    /// revision, so editing a clip re-registers its controller.</summary>
+    internal virtual long RegistrationRevision =>
+        animationClips.Aggregate(0L, (total, clip) => total * 31 + clip.Revision);
+
+    internal virtual bool RegistrationChanged(long stored) => RegistrationRevision != stored;
+
+    /// <summary>The state names and clips a registration stores, paired by base clip name:
+    /// plain controllers name states after their clips, overrides keep the base names.</summary>
+    internal virtual (string Name, AnimationClip Clip)[] StateClips()
+    {
+        var clips = animationClips;
+        return clips.Select(clip => (clip.name, clip)).ToArray();
+    }
 }
 
 /// <summary>A controller built from a player's plan, with its ordered clips and parameter definitions.</summary>
@@ -80,19 +96,36 @@ public sealed class AnimatorOverrideController : RuntimeAnimatorController
     public AnimatorOverrideController() { }
     public AnimatorOverrideController(RuntimeAnimatorController controller) => runtimeAnimatorController = controller;
 
-    public RuntimeAnimatorController? runtimeAnimatorController { get; set; }
+    public RuntimeAnimatorController? runtimeAnimatorController
+    {
+        get => _baseController;
+        set
+        {
+            _baseController = value;
+            _revision++;
+        }
+    }
+    private RuntimeAnimatorController? _baseController;
+    private long _revision;
     public int overridesCount => Originals().Length;
     public override AnimationClip[] animationClips => Originals().Select(Effective).ToArray()!;
 
     public AnimationClip? this[string name]
     {
-        get => Originals().FirstOrDefault(c => c.name == name) is { } original ? Effective(original) : null;
+        // The name matches the base controller's state names, which for a nested
+        // base are the ultimate originals' names. The listed clip for that state
+        // may be the base controller's own override; resolve it through this
+        // controller's overrides keyed on the listed clip.
+        get => StateClipByName(name) is { } listed ? EffectiveListed(listed) : null;
         set
         {
-            if (Originals().FirstOrDefault(c => c.name == name) is { } original) Override(original, value);
+            if (StateClipByName(name) is { } listed) Override(listed, value);
             else Debug.LogWarning($"AnimatorOverrideController has no clip named {name} to override.", this);
         }
     }
+
+    private AnimationClip? StateClipByName(string name) =>
+        runtimeAnimatorController?.StateClips().FirstOrDefault(state => state.Name == name).Clip;
 
     public AnimationClip? this[AnimationClip clip]
     {
@@ -132,6 +165,38 @@ public sealed class AnimatorOverrideController : RuntimeAnimatorController
     internal override ParameterTable Parameters => runtimeAnimatorController?.Parameters ?? ParameterTable.Empty;
     internal override bool HasPlaybackData => runtimeAnimatorController?.HasPlaybackData ?? false;
 
+    /// <summary>Own changes plus the base controller's identity and its effective clips, so a
+    /// change to either side re-registers this controller. The base revision is folded in
+    /// before the own counter, so changing the base and then overriding back still differs.</summary>
+    internal override long RegistrationRevision
+    {
+        get
+        {
+            var total = runtimeAnimatorController is { } baseController ? baseController.RegistrationRevision : 0L;
+            foreach (var clip in animationClips) total = total * 31 + clip.Revision;
+            return total * 31 + _revision;
+        }
+    }
+
+    /// <summary>State names come from the base controller's original clips, while the clip
+    /// played is the effective one, through nested overrides as well.</summary>
+    internal override (string Name, AnimationClip Clip)[] StateClips()
+    {
+        if (runtimeAnimatorController is AnimatorOverrideController nested)
+        {
+            // Originals() lists the same states in the same order, with the
+            // nested controller's effective clips. Key each override on the
+            // listed clip so the outermost override wins.
+            var originals = Originals();
+            var baseStates = nested.StateClips();
+            return baseStates.Select((state, i) => (state.Name, i < originals.Length ? Effective(originals[i]) : state.Clip)).ToArray();
+        }
+        return Originals().Select(original => (original.name, Effective(original))).ToArray();
+    }
+
+    private AnimationClip EffectiveListed(AnimationClip listed) =>
+        _overrides.GetValueOrDefault(listed) ?? listed;
+
     private AnimationClip[] Originals() => runtimeAnimatorController?.animationClips ?? [];
     private AnimationClip? Replacement(AnimationClip original) => _overrides.GetValueOrDefault(original);
     private AnimationClip Effective(AnimationClip original) => Replacement(original) ?? original;
@@ -140,6 +205,7 @@ public sealed class AnimatorOverrideController : RuntimeAnimatorController
     {
         if (replacement is null) _overrides.Remove(original);
         else _overrides[original] = replacement;
+        _revision++;
     }
 }
 

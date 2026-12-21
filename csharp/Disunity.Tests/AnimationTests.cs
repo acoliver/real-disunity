@@ -14,6 +14,13 @@ internal static class AnimationTests
         ScriptBuiltClipsPlayThroughTheWorld();
         MultiPathClipSurvivesRegistrationAndCollection();
         ClipHandlesAreReissuedOnAFreshWorld();
+        ChangedClipsReregisterAndOldSnapshotsStillReport();
+        SameControllerAssignmentReregistersWithoutResettingParameters();
+        OverrideControllersReregisterOnChanges();
+        OverrideStatesKeepBaseNames();
+        NestedOverrideStatesKeepBaseNames();
+        UnsupportedCurvesAreReportedAsDiagnostics();
+        PlayLogsTheWorldsError();
         AnimatorRefusesPlayback();
         ClipHoldsSettingsAndOrderedEvents();
         LegacyClipsHoldCurves();
@@ -235,6 +242,233 @@ internal static class AnimationTests
         }
     }
 
+    private static void ChangedClipsReregisterAndOldSnapshotsStillReport()
+    {
+        DisunityHost.LoadWorld();
+        try
+        {
+            var root = DisunityHost.CreateGameObject();
+            var child = DisunityHost.CreateGameObject();
+            child.transform.SetParent(root.transform, false);
+            child.name = "Child";
+            var clip = new AnimationClip { name = "Walk", legacy = true };
+            clip.SetCurve("Child", typeof(Transform), "localPosition.x", AnimationCurve.Linear(0f, 0f, 1f, 1f));
+            var animator = root.AddComponent<Animator>();
+            var controller = new TwoClips(clip, new AnimationClip { name = "Idle" });
+            animator.runtimeAnimatorController = controller;
+            var first = AnimatorWorld.ClipHandleOf(clip);
+            Expect.That(first != 0, "the clip registered once");
+            animator.Play("Walk");
+            DisunityHost.Step(0f);
+            DisunityHost.Step(1f / 3f);
+            DisunityHost.Step(1f / 6f);
+            Expect.Near(0.5f, child.transform.localPosition.x, "the first snapshot plays");
+
+            // A second registration of an unchanged clip reuses the handle.
+            Expect.Equal(first, AnimatorWorld.RegisterClip(clip), "an unchanged clip keeps its handle");
+
+            // Editing the curve and re-registering gives the world the new values.
+            clip.SetCurve("Child", typeof(Transform), "localPosition.x", AnimationCurve.Linear(0f, 0f, 1f, 2f));
+            var second = AnimatorWorld.RegisterClip(clip);
+            Expect.That(second != first, "an edited clip gets a new handle");
+            animator.runtimeAnimatorController = controller;
+            animator.Play("Walk");
+            DisunityHost.Step(0f);
+            DisunityHost.Step(1f / 3f);
+            DisunityHost.Step(1f / 6f);
+            Expect.Near(1f, child.transform.localPosition.x, "the edited curve reaches the world");
+
+            // The clip reports through the current registration while playing.
+            var info = animator.GetCurrentAnimatorClipInfo(0);
+            Expect.That(info.Length == 1 && info[0].clip == clip, "clip info finds the playing clip after re-registration");
+
+            // ClearCurves and a rename each take a new handle on the next registration.
+            clip.ClearCurves();
+            var cleared = AnimatorWorld.RegisterClip(clip);
+            Expect.That(cleared != second, "ClearCurves takes a new handle");
+            clip.SetCurve("Child", typeof(Transform), "localPosition.x", AnimationCurve.Linear(0f, 0f, 1f, 1f));
+            clip.name = "WalkTwo";
+            var renamed = AnimatorWorld.RegisterClip(clip);
+            Expect.That(renamed != cleared, "a rename takes a new handle");
+            Expect.That(renamed != 0, "the renamed clip registers");
+        }
+        finally { DisunityHost.UnloadWorld(); }
+    }
+
+    private static void SameControllerAssignmentReregistersWithoutResettingParameters()
+    {
+        DisunityHost.LoadWorld();
+        try
+        {
+            var root = DisunityHost.CreateGameObject();
+            var child = DisunityHost.CreateGameObject();
+            child.transform.SetParent(root.transform, false);
+            child.name = "Child";
+            var clip = new AnimationClip { name = "Walk", legacy = true };
+            clip.SetCurve("Child", typeof(Transform), "localPosition.x", AnimationCurve.Linear(0f, 0f, 1f, 1f));
+            var definitions = new AnimatorControllerParameter[]
+            {
+                new("Speed", Animator.StringToHash("Speed"), AnimatorControllerParameterType.Float) { defaultFloat = 0.25f },
+            };
+            var animator = root.AddComponent<Animator>();
+            var controller = new ParameteredController([clip], definitions);
+            animator.runtimeAnimatorController = controller;
+            animator.SetFloat("Speed", 3f);
+            Expect.Near(3f, animator.GetFloat("Speed"), "the parameter takes its live value");
+
+            // Assigning the same reference again must keep the live parameter values.
+            animator.runtimeAnimatorController = controller;
+            Expect.Near(3f, animator.GetFloat("Speed"), "reassigning the same controller keeps parameter values");
+            Expect.That(AnimatorWorld.ClipHandleOf(clip) != 0, "the controller still registers its clip");
+        }
+        finally { DisunityHost.UnloadWorld(); }
+    }
+
+    private static void OverrideControllersReregisterOnChanges()
+    {
+        DisunityHost.LoadWorld();
+        try
+        {
+            var root = DisunityHost.CreateGameObject();
+            var child = DisunityHost.CreateGameObject();
+            child.transform.SetParent(root.transform, false);
+            child.name = "Child";
+            var original = new AnimationClip { name = "Walk", legacy = true };
+            original.SetCurve("Child", typeof(Transform), "localPosition.x", AnimationCurve.Linear(0f, 0f, 1f, 1f));
+            var replacement = new AnimationClip { name = "FastWalk", legacy = true };
+            replacement.SetCurve("Child", typeof(Transform), "localPosition.x", AnimationCurve.Linear(0f, 0f, 1f, 4f));
+            var other = new AnimationClip { name = "Idle" };
+            var animator = root.AddComponent<Animator>();
+            var overrides = new AnimatorOverrideController(new TwoClips(original, other));
+            animator.runtimeAnimatorController = overrides;
+            animator.Play("Walk");
+            DisunityHost.Step(0f);
+            DisunityHost.Step(1f / 3f);
+            DisunityHost.Step(1f / 6f);
+            Expect.Near(0.5f, child.transform.localPosition.x, "the original plays before any override");
+
+            overrides["Walk"] = replacement;
+            animator.runtimeAnimatorController = overrides;
+            animator.Play("Walk");
+            DisunityHost.Step(0f);
+            DisunityHost.Step(1f / 3f);
+            DisunityHost.Step(1f / 6f);
+            Expect.Near(2f, child.transform.localPosition.x, "an override change reaches the world on reassignment");
+
+            // Changing the base controller also re-registers.
+            var fast = new AnimationClip { name = "Fast", legacy = true };
+            fast.SetCurve("Child", typeof(Transform), "localPosition.x", AnimationCurve.Linear(0f, 0f, 1f, 8f));
+            overrides.runtimeAnimatorController = new TwoClips(fast, other);
+            animator.runtimeAnimatorController = overrides;
+            animator.Play("Fast");
+            DisunityHost.Step(0f);
+            DisunityHost.Step(1f / 6f);
+            DisunityHost.Step(1f / 12f);
+            Expect.Near(2f, child.transform.localPosition.x, "a base change reaches the world on reassignment");
+        }
+        finally { DisunityHost.UnloadWorld(); }
+    }
+
+    private static void OverrideStatesKeepBaseNames()
+    {
+        DisunityHost.LoadWorld();
+        try
+        {
+            var root = DisunityHost.CreateGameObject();
+            var child = DisunityHost.CreateGameObject();
+            child.transform.SetParent(root.transform, false);
+            child.name = "Child";
+            var original = new AnimationClip { name = "Walk", legacy = true };
+            original.SetCurve("Child", typeof(Transform), "localPosition.x", AnimationCurve.Linear(0f, 0f, 1f, 1f));
+            var replacement = new AnimationClip { name = "Replacement", legacy = true };
+            replacement.SetCurve("Child", typeof(Transform), "localPosition.x", AnimationCurve.Linear(0f, 0f, 1f, 2f));
+            var idle = new AnimationClip { name = "Idle" };
+            var overrides = new AnimatorOverrideController(new TwoClips(original, idle));
+            overrides["Walk"] = replacement;
+            var animator = root.AddComponent<Animator>();
+            animator.runtimeAnimatorController = overrides;
+            var warnings = Warnings(() => animator.Play("Walk"));
+            Expect.That(warnings.Count == 0, $"Play by the base name should not warn: {string.Join("|", warnings)}");
+            DisunityHost.Step(0f);
+            DisunityHost.Step(1f / 3f);
+            DisunityHost.Step(1f / 6f);
+            Expect.Near(1f, child.transform.localPosition.x, "the override clip plays under the base name");
+            var state = animator.GetCurrentAnimatorStateInfo(0);
+            Expect.That(state.IsName("Walk"), "state info reports the base name");
+        }
+        finally { DisunityHost.UnloadWorld(); }
+    }
+
+    private static void NestedOverrideStatesKeepBaseNames()
+    {
+        DisunityHost.LoadWorld();
+        try
+        {
+            var root = DisunityHost.CreateGameObject();
+            var child = DisunityHost.CreateGameObject();
+            child.transform.SetParent(root.transform, false);
+            child.name = "Child";
+            var original = new AnimationClip { name = "Walk", legacy = true };
+            original.SetCurve("Child", typeof(Transform), "localPosition.x", AnimationCurve.Linear(0f, 0f, 1f, 1f));
+            var middle = new AnimationClip { name = "Middle", legacy = true };
+            middle.SetCurve("Child", typeof(Transform), "localPosition.x", AnimationCurve.Linear(0f, 0f, 1f, 3f));
+            var final = new AnimationClip { name = "Final", legacy = true };
+            final.SetCurve("Child", typeof(Transform), "localPosition.x", AnimationCurve.Linear(0f, 0f, 1f, 4f));
+            var idle = new AnimationClip { name = "Idle" };
+            var inner = new AnimatorOverrideController(new TwoClips(original, idle));
+            inner["Walk"] = middle;
+            var outer = new AnimatorOverrideController(inner);
+            outer["Walk"] = final;
+            Expect.That(outer["Walk"] == final && outer.animationClips[0] == final, "the outer override resolves through the inner override");
+            var animator = root.AddComponent<Animator>();
+            animator.runtimeAnimatorController = outer;
+            var warnings = Warnings(() => animator.Play("Walk"));
+            Expect.That(warnings.Count == 0, $"Play by the base name should not warn: {string.Join("|", warnings)}");
+            DisunityHost.Step(0f);
+            DisunityHost.Step(1f / 3f);
+            DisunityHost.Step(1f / 6f);
+            Expect.Near(2f, child.transform.localPosition.x, "the outer override plays under the base name");
+            Expect.That(animator.GetCurrentAnimatorStateInfo(0).IsName("Walk"), "state info reports the base name");
+        }
+        finally { DisunityHost.UnloadWorld(); }
+    }
+
+    private static void UnsupportedCurvesAreReportedAsDiagnostics()
+    {
+        DisunityHost.LoadWorld();
+        try
+        {
+            var root = DisunityHost.CreateGameObject();
+            var clip = new AnimationClip { name = "Mixed", legacy = true };
+            clip.SetCurve("", typeof(Transform), "localPosition.x", AnimationCurve.Linear(0f, 0f, 1f, 1f));
+            clip.SetCurve("", typeof(Renderer), "m_Materials", AnimationCurve.Linear(0f, 0f, 1f, 1f));
+            var animator = root.AddComponent<Animator>();
+            animator.runtimeAnimatorController = new TwoClips(clip, new AnimationClip { name = "Idle" });
+            animator.Play("Mixed");
+            DisunityHost.Step(0f);
+            var count = AnimatorWorld.DiagnosticCount(animator);
+            Expect.That(count >= 1, $"unsupported curves are counted in diagnostics: {count}");
+        }
+        finally { DisunityHost.UnloadWorld(); }
+    }
+
+    private static void PlayLogsTheWorldsError()
+    {
+        DisunityHost.LoadWorld();
+        try
+        {
+            var root = DisunityHost.CreateGameObject();
+            var animator = root.AddComponent<Animator>();
+            var clip = new AnimationClip { name = "Walk", legacy = true };
+            animator.runtimeAnimatorController = new TwoClips(clip, new AnimationClip { name = "Idle" });
+            animator.runtimeAnimatorController = null;
+            var warnings = Warnings(() => animator.Play("Walk"));
+            Expect.That(warnings.Count == 1 && warnings[0].Contains("no controller"),
+                $"Play without a controller logs the world's error: {string.Join("|", warnings)}");
+        }
+        finally { DisunityHost.UnloadWorld(); }
+    }
+
     private static void AnimatorRefusesPlayback()
     {
         var animator = new Animator();
@@ -384,6 +618,12 @@ internal static class AnimationTests
     private sealed class TwoClips(AnimationClip a, AnimationClip b) : RuntimeAnimatorController
     {
         public override AnimationClip[] animationClips => [a, b];
+    }
+
+    private sealed class ParameteredController(AnimationClip[] clips, AnimatorControllerParameter[] definitions) : RuntimeAnimatorController
+    {
+        public override AnimationClip[] animationClips => (AnimationClip[])clips.Clone();
+        internal override ParameterTable Parameters { get; } = new(definitions);
     }
 
     private static void OverrideControllerHoldsData()

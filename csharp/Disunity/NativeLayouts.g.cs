@@ -278,6 +278,8 @@ internal static class NativeLayouts
         if (Marshal.OffsetOf<DisunityTransformCurve>("curve_count").ToInt32() != 12) throw new InvalidOperationException("DisunityTransformCurve.curve_count offset");
         if (Marshal.OffsetOf<DisunityTransformCurve>("curves").ToInt32() != 16) throw new InvalidOperationException("DisunityTransformCurve.curves offset");
         if (Marshal.SizeOf<DisunityTransformCurve>() != 24 || typeof(DisunityTransformCurve).GetFields().Length != 4) throw new InvalidOperationException("DisunityTransformCurve layout");
+        if (Marshal.OffsetOf<DisunityUnsupportedCurve>("text").ToInt32() != 0) throw new InvalidOperationException("DisunityUnsupportedCurve.text offset");
+        if (Marshal.SizeOf<DisunityUnsupportedCurve>() != 8 || typeof(DisunityUnsupportedCurve).GetFields().Length != 1) throw new InvalidOperationException("DisunityUnsupportedCurve layout");
         if (Marshal.OffsetOf<DisunityControllerState>("short_name_hash").ToInt32() != 0) throw new InvalidOperationException("DisunityControllerState.short_name_hash offset");
         if (Marshal.OffsetOf<DisunityControllerState>("full_path_hash").ToInt32() != 4) throw new InvalidOperationException("DisunityControllerState.full_path_hash offset");
         if (Marshal.OffsetOf<DisunityControllerState>("clip").ToInt32() != 8) throw new InvalidOperationException("DisunityControllerState.clip offset");

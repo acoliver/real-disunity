@@ -35,6 +35,11 @@ pub struct DisunityTransformCurve {
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
+pub struct DisunityUnsupportedCurve {
+    pub text: u64,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct DisunityControllerState {
     pub short_name_hash: i32,
     pub full_path_hash: i32,
@@ -630,20 +635,6 @@ pub struct DisunityTextureInfo {
     pub graphics_format: u32,
     pub dimension: u32,
     pub reserved: u32,
-}
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct DisunitySampler {
-    /// Starts at 1 when the texture is first stored and rises each time a write changes a value.
-    pub generation: u64,
-    pub wrap_u: u32,
-    pub wrap_v: u32,
-    pub wrap_w: u32,
-    pub filter: u32,
-    pub aniso_level: u32,
-    pub present: u32,
-    pub changed: u32,
-    pub mip_bias: f32,
 }
 /// The revision of an ABI surface: the 32-bit FNV-1a hash of its text. Native and managed
 /// consumers hash the same `abi/surface.g.txt`, so none of them stores the number.

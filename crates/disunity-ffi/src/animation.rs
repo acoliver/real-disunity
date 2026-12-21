@@ -6,7 +6,12 @@
 //! animator; a clip or controller handle is the u64 of its id. The functions here only move
 //! data; every validation lives in `world_simulation`'s `animation` module.
 
-use crate::{DisunityResult, callbacks::mutate, errors::AbiError, physics::component};
+use crate::{
+    DisunityResult,
+    callbacks::{mutate, read},
+    errors::AbiError,
+    physics::component,
+};
 use worldrunner_world_simulation::{
     ComponentHandle,
     animation::{
@@ -50,6 +55,14 @@ pub struct DisunityTransformCurve {
     pub target: u32,
     pub curve_count: u32,
     pub curves: u64,
+}
+
+/// One curve a clip holds that the world cannot play, described by a null-terminated
+/// UTF-8 string naming its path, component type and property.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DisunityUnsupportedCurve {
+    pub text: u64,
 }
 
 /// One state of a controller: its short and full-path name hashes, the registered clip it
@@ -210,12 +223,14 @@ fn handle_of(id: u32) -> u64 {
 
 /// Registers a clip, writing its handle. `name` is a null-terminated byte string, `wrap`
 /// is 0 for clamp, 1 for loop or 2 for ping-pong, and `curves` reads `curve_count`
-/// transform curves.
+/// transform curves. `unsupported` reads `unsupported_count` descriptions of curves the
+/// clip holds that the world cannot play; each description is a null-terminated UTF-8
+/// string naming its path, component type and property.
 ///
 /// # Safety
-/// `name` and each path are readable through a terminating zero. The transform, component
-/// and key arrays must be readable for their stated lengths until the call returns.
-/// A non-null `output` must be writable for one `u64`.
+/// `name`, each path and each unsupported description are readable through a terminating
+/// zero. The transform, component, key and unsupported arrays must be readable for their
+/// stated lengths until the call returns. A non-null `output` must be writable for one `u64`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn disunity_animation_clip_register(
     world: u64,
@@ -225,9 +240,14 @@ pub unsafe extern "C" fn disunity_animation_clip_register(
     wrap: u32,
     curves: *const DisunityTransformCurve,
     curve_count: u32,
+    unsupported: *const DisunityUnsupportedCurve,
+    unsupported_count: u32,
     output: *mut u64,
 ) -> DisunityResult {
-    if output.is_null() || (curve_count > 0 && curves.is_null()) {
+    if output.is_null()
+        || (curve_count > 0 && curves.is_null())
+        || (unsupported_count > 0 && unsupported.is_null())
+    {
         return DisunityResult::invalid_argument();
     }
     let wrap = match wrap {
@@ -250,6 +270,18 @@ pub unsafe extern "C" fn disunity_animation_clip_register(
     let Ok(parsed) = parsed else {
         return crate::abi::translate_error(Some(world), &parsed.unwrap_err());
     };
+    let raw_unsupported = if unsupported_count == 0 {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(unsupported, unsupported_count as usize) }
+    };
+    let parsed_unsupported: Result<Vec<String>, AbiError> = raw_unsupported
+        .iter()
+        .map(|&value| path(value.text))
+        .collect();
+    let Ok(parsed_unsupported) = parsed_unsupported else {
+        return crate::abi::translate_error(Some(world), &parsed_unsupported.unwrap_err());
+    };
     mutate(world, |session| {
         let id = session.native.add_animation_clip(AnimationClip {
             name,
@@ -257,7 +289,7 @@ pub unsafe extern "C" fn disunity_animation_clip_register(
             frame_rate,
             wrap,
             curves: parsed,
-            unsupported: Vec::new(),
+            unsupported: parsed_unsupported,
         })?;
         unsafe { *output = handle_of(id.to_u32()) };
         Ok(())
@@ -325,13 +357,6 @@ fn animator(session: &crate::store::Session, handle: u64) -> Result<ComponentHan
     component(session, handle)
 }
 
-fn animator_mut(
-    session: &mut crate::store::Session,
-    handle: u64,
-) -> Result<ComponentHandle, AbiError> {
-    animator(session, handle)
-}
-
 /// Sets the controller an animator plays; `controller` is a registered controller
 /// handle or 0 for none.
 #[unsafe(no_mangle)]
@@ -349,7 +374,7 @@ pub extern "C" fn disunity_animator_controller_write(
         return DisunityResult::invalid_argument();
     };
     mutate(world, |session| {
-        let id = animator_mut(session, handle)?;
+        let id = animator(session, handle)?;
         session.native.set_animator_controller(id, controller)?;
         Ok(())
     })
@@ -365,7 +390,7 @@ pub extern "C" fn disunity_animator_play(
     normalized_time: f32,
 ) -> DisunityResult {
     mutate(world, |session| {
-        let id = animator_mut(session, handle)?;
+        let id = animator(session, handle)?;
         session
             .native
             .play_animator_state(id, state_hash, normalized_time)?;
@@ -381,7 +406,7 @@ pub extern "C" fn disunity_animator_speed_write(
     speed: f32,
 ) -> DisunityResult {
     mutate(world, |session| {
-        let id = animator_mut(session, handle)?;
+        let id = animator(session, handle)?;
         session.native.set_animator_speed(id, speed)?;
         Ok(())
     })
@@ -400,7 +425,7 @@ pub unsafe extern "C" fn disunity_animator_speed_read(
     if output.is_null() {
         return DisunityResult::invalid_argument();
     }
-    mutate(world, |session| {
+    read(world, |session| {
         let id = animator(session, handle)?;
         unsafe { *output = session.native.animator_speed(id)? };
         Ok(())
@@ -411,7 +436,7 @@ pub unsafe extern "C" fn disunity_animator_speed_read(
 #[unsafe(no_mangle)]
 pub extern "C" fn disunity_animator_pause(world: u64, handle: u64) -> DisunityResult {
     mutate(world, |session| {
-        let id = animator_mut(session, handle)?;
+        let id = animator(session, handle)?;
         session.native.pause_animator(id)?;
         Ok(())
     })
@@ -421,7 +446,7 @@ pub extern "C" fn disunity_animator_pause(world: u64, handle: u64) -> DisunityRe
 #[unsafe(no_mangle)]
 pub extern "C" fn disunity_animator_resume(world: u64, handle: u64) -> DisunityResult {
     mutate(world, |session| {
-        let id = animator_mut(session, handle)?;
+        let id = animator(session, handle)?;
         session.native.resume_animator(id)?;
         Ok(())
     })
@@ -440,7 +465,7 @@ pub unsafe extern "C" fn disunity_animator_state_read(
     if output.is_null() {
         return DisunityResult::invalid_argument();
     }
-    mutate(world, |session| {
+    read(world, |session| {
         let id = animator(session, handle)?;
         let value = match session.native.animator_state(id)? {
             None => DisunityAnimatorState::default(),
@@ -474,7 +499,7 @@ pub unsafe extern "C" fn disunity_animator_diagnostics_count(
     if output.is_null() {
         return DisunityResult::invalid_argument();
     }
-    mutate(world, |session| {
+    read(world, |session| {
         let id = animator(session, handle)?;
         let count = u32::try_from(session.native.animator_diagnostics(id)?.len())
             .map_err(|_| AbiError::from("the diagnostic count does not fit a u32"))?;

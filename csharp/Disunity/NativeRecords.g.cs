@@ -68,6 +68,16 @@ namespace Disunity.Native
     }
 
     /// <summary>
+    ///  One curve a clip holds that the world cannot play, described by a null-terminated
+    ///  UTF-8 string naming its path, component type and property.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct DisunityUnsupportedCurve
+    {
+        public ulong text;
+    }
+
+    /// <summary>
     ///  One state of a controller: its short and full-path name hashes, the registered clip it
     ///  plays (0 for none) and its own speed.
     /// </summary>

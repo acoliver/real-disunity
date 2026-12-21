@@ -39,9 +39,9 @@ public partial class Animator
         {
             AnimatorWorld.Play(this, stateHash, normalizedTime);
         }
-        catch (Disunity.Hosting.DisunityException)
+        catch (Disunity.Hosting.DisunityException error)
         {
-            if (logWarnings) Debug.LogWarning($"Animator.Play({stateHash}) was ignored: the animator's controller has no state with this hash", this);
+            if (logWarnings) Debug.LogWarning($"Animator.Play({stateHash}) was ignored: {error.Message}", this);
         }
     }
     public void PlayInFixedTime(string stateName) => Ignored($"PlayInFixedTime({stateName})");

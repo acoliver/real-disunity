@@ -1,7 +1,12 @@
 //! The animation ABI: clips and controllers register, an animator's controller,
 //! state, speed and pause reach the world, and invalid handles and curves are rejected.
 
-use worldrunner_disunity_ffi::{abi::*, animation::*, camera_layers::disunity_camera_layer_create};
+use worldrunner_disunity_ffi::{
+    abi::*,
+    animation::*,
+    camera_layers::disunity_camera_layer_create,
+    scheduling::{DisunityAdvance, disunity_world_advance},
+};
 
 const ANIMATOR: u32 = 95;
 
@@ -78,6 +83,8 @@ impl Fixture {
                 0,
                 &curve,
                 1,
+                std::ptr::null(),
+                0,
                 &mut handle,
             )
         };
@@ -281,6 +288,8 @@ fn sparse_transform_channels_register_with_nonzero_handles_and_bad_wraps_are_rej
                 0,
                 &curve,
                 1,
+                std::ptr::null(),
+                0,
                 &mut handle,
             )
         }
@@ -299,6 +308,8 @@ fn sparse_transform_channels_register_with_nonzero_handles_and_bad_wraps_are_rej
                 9,
                 &curve,
                 1,
+                std::ptr::null(),
+                0,
                 &mut handle,
             )
         }
@@ -342,6 +353,8 @@ fn register_clip(
             0,
             &curve,
             1,
+            std::ptr::null(),
+            0,
             handle,
         )
     }
@@ -378,6 +391,8 @@ fn sparse_nonempty_unique_channels_within_target_width_register() {
                 fixture.text(b"Empty").as_ptr() as u64,
                 1.0,
                 60.0,
+                0,
+                std::ptr::null(),
                 0,
                 std::ptr::null(),
                 0,
@@ -453,6 +468,109 @@ fn a_controller_naming_an_unregistered_clip_is_rejected() {
         }
         .code,
         0
+    );
+}
+
+fn advance(world: u64) {
+    let mut work = DisunityAdvance::default();
+    assert_eq!(
+        unsafe { disunity_world_advance(world, 0, 1, &mut work) }.code,
+        0
+    );
+}
+
+fn register_unsupported(
+    fixture: &Fixture,
+    name: &[u8],
+    records: *const DisunityUnsupportedCurve,
+    count: u32,
+) -> DisunityResult {
+    let name = fixture.text(name);
+    let mut handle = 0;
+    unsafe {
+        disunity_animation_clip_register(
+            fixture.world,
+            name.as_ptr() as u64,
+            1.0,
+            60.0,
+            0,
+            std::ptr::null(),
+            0,
+            records,
+            count,
+            &mut handle,
+        )
+    }
+}
+
+#[test]
+fn unsupported_curves_register_and_report_as_diagnostics_after_advance() {
+    let fixture = Fixture::new();
+    let unsupported = fixture.text(b"a float curve of m_Materials on Body");
+    assert_eq!(
+        register_unsupported(&fixture, b"Unsupported", std::ptr::null(), 0).code,
+        0,
+        "a clip with unsupported curves registers"
+    );
+    assert_ne!(
+        register_unsupported(&fixture, b"Unsupported", std::ptr::null(), 1).code,
+        0,
+        "a null unsupported pointer for a nonzero count is rejected"
+    );
+    let bad = [255u8, 0];
+    let bad_record = DisunityUnsupportedCurve {
+        text: bad.as_ptr() as u64,
+    };
+    assert_ne!(
+        register_unsupported(&fixture, b"Unsupported", &bad_record, 1).code,
+        0,
+        "an unsupported description that is not UTF-8 is rejected"
+    );
+    let record = DisunityUnsupportedCurve {
+        text: unsupported.as_ptr() as u64,
+    };
+    let mut handle = 0;
+    let name = fixture.text(b"Unsupported");
+    assert_eq!(
+        unsafe {
+            disunity_animation_clip_register(
+                fixture.world,
+                name.as_ptr() as u64,
+                1.0,
+                60.0,
+                0,
+                std::ptr::null(),
+                0,
+                &record,
+                1,
+                &mut handle,
+            )
+        }
+        .code,
+        0
+    );
+    let clip = handle;
+    let controller = fixture.controller(clip);
+    assert_eq!(
+        disunity_animator_controller_write(fixture.world, fixture.animator, controller).code,
+        0
+    );
+    let mut count = 99;
+    assert_eq!(
+        unsafe { disunity_animator_diagnostics_count(fixture.world, fixture.animator, &mut count) }
+            .code,
+        0
+    );
+    assert_eq!(count, 0, "no evaluation yet");
+    advance(fixture.world);
+    assert_eq!(
+        unsafe { disunity_animator_diagnostics_count(fixture.world, fixture.animator, &mut count) }
+            .code,
+        0
+    );
+    assert_eq!(
+        count, 1,
+        "the unsupported curve is reported after evaluation"
     );
 }
 

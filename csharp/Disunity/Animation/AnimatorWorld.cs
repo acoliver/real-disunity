@@ -9,44 +9,59 @@ namespace UnityEngine;
 /// The world's animation store behind the managed Animator. A clip built by code registers
 /// its transform curves when a controller plays it, a controller registers its states, and
 /// Play, speed and pause write through to the world. Handles are the world's dense ids plus
-/// one, so 0 means none; they are cached per clip and controller so one registration is
-/// reused, and a fresh world starts empty again.
+/// one, so 0 means none; they are cached per clip and controller beside the revision the
+/// registration read, so unchanged objects reuse the handle and changed ones register again.
+/// A fresh world starts empty again.
 /// </summary>
 internal static class AnimatorWorld
 {
-    private static readonly Dictionary<AnimationClip, ulong> ClipHandles = new(ReferenceEqualityComparer.Instance);
-    private static readonly Dictionary<RuntimeAnimatorController, ulong> ControllerHandles = new(ReferenceEqualityComparer.Instance);
+    private static readonly Dictionary<AnimationClip, (ulong Handle, long Revision)> ClipHandles = new(ReferenceEqualityComparer.Instance);
+    private static readonly Dictionary<AnimationClip, HashSet<ulong>> ClipHandleHistory = new(ReferenceEqualityComparer.Instance);
+    private static readonly Dictionary<RuntimeAnimatorController, (ulong Handle, long Revision)> ControllerHandles = new(ReferenceEqualityComparer.Instance);
 
-    /// <summary>Registers a script-built clip, or returns the handle it already has. Only
-    /// Transform curves on the local position, rotation and scale properties register; every
-    /// other curve is listed as unsupported and skipped.</summary>
+    /// <summary>Registers a script-built clip, or returns the handle it already has when its
+    /// revision is unchanged. Only Transform curves on the local position, rotation and
+    /// scale properties register; every other curve is listed as unsupported and skipped.</summary>
     internal static ulong RegisterClip(AnimationClip clip)
     {
-        if (ClipHandles.TryGetValue(clip, out var handle)) return handle;
-        handle = RegisterClipFresh(clip);
-        ClipHandles[clip] = handle;
+        if (ClipHandles.TryGetValue(clip, out var cached) && cached.Revision == clip.Revision) return cached.Handle;
+        var handle = RegisterClipFresh(clip);
+        ClipHandles[clip] = (handle, clip.Revision);
+        (ClipHandleHistory.TryGetValue(clip, out var history) ? history : ClipHandleHistory[clip] = []).Add(handle);
         return handle;
     }
 
-    /// <summary>The handle a clip registered with, or 0 when it has not registered.</summary>
+    /// <summary>True when the controller's cached handle was registered at its current revision.
+    /// A controller that never registered in this world reports false, so a same-reference
+    /// assignment registers it.</summary>
+    internal static bool ControllerIsCurrent(RuntimeAnimatorController controller) =>
+        ControllerHandles.TryGetValue(controller, out var cached) && !controller.RegistrationChanged(cached.Revision);
+
+    /// <summary>The handle a clip most recently registered with, or 0 when it has not registered.</summary>
     internal static ulong ClipHandleOf(AnimationClip clip) =>
-        ClipHandles.TryGetValue(clip, out var handle) ? handle : 0;
+        ClipHandles.TryGetValue(clip, out var cached) ? cached.Handle : 0;
+
+    /// <summary>True when the clip registered with the handle at some point in this world, so
+    /// an animator playing an older snapshot still resolves its clip.</summary>
+    internal static bool ClipEverHadHandle(AnimationClip clip, ulong handle) =>
+        ClipHandleHistory.TryGetValue(clip, out var history) && history.Contains(handle);
 
     /// <summary>Registers a controller built from clips: one state per clip, named by the
-    /// clip's name and playing it at speed 1, with the first clip as the default state.</summary>
+    /// state name the controller reports and playing its clip at speed 1, with the first state
+    /// as the default. Unchanged controllers keep their handle.</summary>
     internal static ulong RegisterController(RuntimeAnimatorController controller)
     {
-        if (ControllerHandles.TryGetValue(controller, out var handle)) return handle;
-        var clips = controller.animationClips;
-        if (clips.Length == 0) return 0;
-        var states = new DisunityControllerState[clips.Length];
-        for (var i = 0; i < clips.Length; i++)
+        if (ControllerIsCurrent(controller)) return ControllerHandles[controller].Handle;
+        var states = controller.StateClips();
+        if (states.Length == 0) return 0;
+        var stateRecords = new DisunityControllerState[states.Length];
+        for (var i = 0; i < states.Length; i++)
         {
-            states[i] = new DisunityControllerState
+            stateRecords[i] = new DisunityControllerState
             {
-                short_name_hash = Animator.StringToHash(clips[i].name),
-                full_path_hash = Animator.StringToHash("Base Layer." + clips[i].name),
-                clip = RegisterClip(clips[i]),
+                short_name_hash = Animator.StringToHash(states[i].Name),
+                full_path_hash = Animator.StringToHash("Base Layer." + states[i].Name),
+                clip = RegisterClip(states[i].Clip),
                 speed = 1f,
             };
         }
@@ -55,13 +70,13 @@ internal static class AnimatorWorld
         unsafe
         {
             fixed (byte* nameBytes = name)
-            fixed (DisunityControllerState* stateBytes = states)
+            fixed (DisunityControllerState* stateBytes = stateRecords)
             {
                 DisunityHost.ThrowIfError(NativeBindings.disunity_animation_controller_register(
-                    DisunityHost.WorldHandle, (ulong)nameBytes, stateBytes, (uint)states.Length, 0, &registered));
+                    DisunityHost.WorldHandle, (ulong)nameBytes, stateBytes, (uint)stateRecords.Length, 0, &registered));
             }
         }
-        ControllerHandles[controller] = registered;
+        ControllerHandles[controller] = (registered, controller.RegistrationRevision);
         return registered;
     }
 
@@ -97,17 +112,28 @@ internal static class AnimatorWorld
         return state;
     }
 
+    internal static uint DiagnosticCount(Animator animator)
+    {
+        uint count;
+        unsafe { DisunityHost.ThrowIfError(NativeBindings.disunity_animator_diagnostics_count(DisunityHost.WorldHandle, animator.Handle, &count)); }
+        return count;
+    }
+
     internal static void ClearRegistrations()
     {
         ClipHandles.Clear();
+        ClipHandleHistory.Clear();
         ControllerHandles.Clear();
     }
 
     private static unsafe ulong RegisterClipFresh(AnimationClip clip)
     {
-        var grouped = GroupTransformCurves(clip);
+        var snapshot = clip.SnapshotCurves();
+        var grouped = GroupTransformCurves(snapshot);
+        var unsupported = UnsupportedCurves(snapshot);
         var name = NativeText.Of(clip.name);
         var paths = grouped.Select(g => NativeText.Of(g.Path)).ToArray();
+        var unsupportedBytes = unsupported.Select(NativeText.Of).ToArray();
         var authored = grouped.Select(g => g.Channels.Select((curve, channel) => (curve, channel))
             .Where(part => part.curve is not null).Select(part => (Curve: part.curve!, part.channel)).ToArray()).ToArray();
         var keyArrays = authored.Select(parts => parts.Select(part => part.Curve.keys.Select(ToKey).ToArray()).ToArray()).ToArray();
@@ -121,10 +147,15 @@ internal static class AnimatorWorld
             target = (uint)g.Target,
             curve_count = (uint)componentArrays[i].Length,
         }).ToArray();
-        // Paths, channels and keys remain pinned until native registration has copied the entire graph.
+        // Paths, channels, keys and unsupported descriptions remain pinned until native
+        // registration has copied the entire graph.
         using var pins = new PinScope();
         var nameBytes = pins.Pin(name);
         var curveBytes = pins.Pin(curves);
+        var unsupportedRecords = new DisunityUnsupportedCurve[unsupportedBytes.Length];
+        var unsupportedPinned = pins.Pin(unsupportedRecords);
+        for (var i = 0; i < unsupportedBytes.Length; i++)
+            unsupportedPinned[i].text = (ulong)pins.Pin(unsupportedBytes[i]);
         for (var i = 0; i < grouped.Count; i++)
         {
             curveBytes[i].path = (ulong)pins.Pin(paths[i]);
@@ -136,8 +167,22 @@ internal static class AnimatorWorld
         ulong handle;
         DisunityHost.ThrowIfError(NativeBindings.disunity_animation_clip_register(
             DisunityHost.WorldHandle, (ulong)nameBytes, clip.length, clip.frameRate,
-            WrapOf(clip.wrapMode), curveBytes, (uint)curves.Length, &handle));
+            WrapOf(clip.wrapMode), curveBytes, (uint)curves.Length, unsupportedPinned, (uint)unsupportedBytes.Length, &handle));
         return handle;
+    }
+
+    /// <summary>One description per curve the world cannot play: a curve on any component
+    /// other than Transform, or on a Transform property outside the local position, rotation
+    /// and scale channels. The path, type name and property name identify the curve.</summary>
+    private static List<string> UnsupportedCurves(List<(string Path, Type Type, string Property, AnimationCurve Curve)> snapshot)
+    {
+        var descriptions = new List<string>();
+        foreach (var (path, type, property, _) in snapshot)
+        {
+            if (type != typeof(Transform) || TransformTarget(property) < 0)
+                descriptions.Add($"{path} {type.Name} {property}");
+        }
+        return descriptions;
     }
 
     private sealed class PinScope : IDisposable
@@ -161,19 +206,13 @@ internal static class AnimatorWorld
         }
     }
 
-    private static List<(string Path, int Target, AnimationCurve?[] Channels)> GroupTransformCurves(AnimationClip clip)
+    private static List<(string Path, int Target, AnimationCurve?[] Channels)> GroupTransformCurves(List<(string Path, Type Type, string Property, AnimationCurve Curve)> snapshot)
     {
         var grouped = new List<(string Path, int Target, AnimationCurve?[] Channels)>();
-        foreach (var (path, type, property, curve) in clip.SnapshotCurves())
+        foreach (var (path, type, property, curve) in snapshot)
         {
             if (type != typeof(Transform)) continue;
-            var target = property switch
-            {
-                "localPosition.x" or "localPosition.y" or "localPosition.z" => 0,
-                "localRotation.x" or "localRotation.y" or "localRotation.z" or "localRotation.w" => 1,
-                "localScale.x" or "localScale.y" or "localScale.z" => 2,
-                _ => -1,
-            };
+            var target = TransformTarget(property);
             if (target < 0) continue;
             var channel = "xyzw".IndexOf(property[^1]);
             var slot = grouped.FindIndex(g => g.Path == path && g.Target == target);
@@ -186,6 +225,14 @@ internal static class AnimatorWorld
         }
         return grouped.Where(g => g.Channels.Any(c => c is not null)).ToList();
     }
+
+    private static int TransformTarget(string property) => property switch
+    {
+        "localPosition.x" or "localPosition.y" or "localPosition.z" => 0,
+        "localRotation.x" or "localRotation.y" or "localRotation.z" or "localRotation.w" => 1,
+        "localScale.x" or "localScale.y" or "localScale.z" => 2,
+        _ => -1,
+    };
 
     private static DisunityKey ToKey(Keyframe key) => new()
     {

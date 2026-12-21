@@ -276,7 +276,7 @@ CheckImport("disunity_face_glyph_index", u64, u64, u32, u32.MakePointerType());
 CheckImport("disunity_face_glyph_metrics", u64, u64, u32, AbiType("DisunityGlyphMetrics").MakePointerType());
 CheckImport("disunity_face_glyph_render", u64, u64, AbiType("DisunityGlyphRender").MakePointerType(), bytes, u32);
 CheckImport("disunity_face_pairs", u64, u64, u32.MakePointerType(), u32, AbiType("DisunityGlyphPair").MakePointerType(), u32.MakePointerType());
-CheckImport("disunity_animation_clip_register", u64, u64, f32, f32, typeof(uint), AbiType("DisunityTransformCurve").MakePointerType(), typeof(uint), u64.MakePointerType());
+CheckImport("disunity_animation_clip_register", u64, u64, f32, f32, typeof(uint), AbiType("DisunityTransformCurve").MakePointerType(), typeof(uint), AbiType("DisunityUnsupportedCurve").MakePointerType(), typeof(uint), u64.MakePointerType());
 CheckImport("disunity_animation_controller_register", u64, u64, AbiType("DisunityControllerState").MakePointerType(), typeof(uint), typeof(uint), u64.MakePointerType());
 CheckImport("disunity_animator_controller_write", u64, u64, u64);
 CheckImport("disunity_animator_play", u64, u64, typeof(int), f32);

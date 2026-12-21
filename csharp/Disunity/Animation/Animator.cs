@@ -122,7 +122,12 @@ public partial class Animator : Behaviour
         if (Handle == 0 || !Disunity.Hosting.DisunityHost.IsLoaded) return [];
         var state = AnimatorWorld.ReadState(this);
         if (state.present == 0 || state.clip == 0 || _controller is null) return [];
-        var clip = _controller.animationClips.FirstOrDefault(c => AnimatorWorld.ClipHandleOf(c) == state.clip);
+        // The animator may still play a controller snapshot registered before a clip
+        // re-registered, so the state clip's handle may name an older registration.
+        // Match the clip by its current registration or by any handle it ever registered
+        // in this world; the controller's effective clips include overrides.
+        var clip = _controller.animationClips.FirstOrDefault(c => AnimatorWorld.ClipHandleOf(c) == state.clip)
+            ?? _controller.animationClips.FirstOrDefault(c => AnimatorWorld.ClipEverHadHandle(c, state.clip));
         return clip is null ? [] : [new AnimatorClipInfo(clip, 1f)];
     }
     public AnimatorClipInfo[] GetNextAnimatorClipInfo(int layerIndex) => [];

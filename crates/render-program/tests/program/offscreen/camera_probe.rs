@@ -80,6 +80,7 @@ fn frame_of(rig: &mut Rig, depth_bits: u8, synthetic: SyntheticShader) -> Offscr
         (
             RendererId(draw),
             Renderer {
+                revision: 0,
                 mesh: QUAD,
                 materials: vec![MaterialId(1)].into(),
                 layer: 1,
@@ -100,6 +101,7 @@ fn frame_of(rig: &mut Rig, depth_bits: u8, synthetic: SyntheticShader) -> Offscr
         materials: BTreeMap::from([(
             MaterialId(1),
             Material {
+                revision: 0,
                 shader: Some(SHADER),
                 keywords: Vec::new(),
                 properties,

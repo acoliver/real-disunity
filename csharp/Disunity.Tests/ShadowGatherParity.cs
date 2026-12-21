@@ -35,9 +35,11 @@ internal static class ShadowGatherParity
             var cube = Cube();
             cube.transform.SetParent(i < 4 ? animated.transform : stationary.transform, false);
         }
-        var first = ShadowCasterCache.Get();
+        var first = ShadowCasterCache.Get().ToArray();
+        var writes = ShadowCasterCache.Writes;
         DisunityHost.Step(0);
-        var steady = ShadowCasterCache.Get();
+        var steady = ShadowCasterCache.Get().ToArray();
+        var unchanged = ShadowCasterCache.Writes == writes;
         animated.transform.localPosition = Vector3.right;
         DisunityHost.Step(0);
         ExpectParity(128);
@@ -48,7 +50,7 @@ internal static class ShadowGatherParity
         cubeRenderer.enabled = true;
         cubeRenderer.GetComponent<MeshFilter>()!.sharedMesh = MeshWithBounds();
         ExpectParity(128);
-        Expect.That(ReferenceEquals(first, steady), "an unchanged update retains the caster array");
+        Expect.That(unchanged && first.SequenceEqual(steady), "an unchanged update retains the gathered casters");
     }
 
     private static void Fixtures()

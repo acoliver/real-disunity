@@ -13,6 +13,11 @@ use super::{FORWARD, MESH, draw, drawing, placed, scene, shaders, snapshot, with
 /// Renderers of the given specs, drawn by a forward list under a cull that keeps every layer. A
 /// spec is one renderer: its slots as indexes of the scene's shaders (`None` for an empty slot) and
 /// its render queue.
+fn bump_renderer_revision(snapshot: &mut GraphicsSnapshot, index: usize) {
+    let revisions = snapshot.renderer_revisions.make_mut();
+    revisions[index] = revisions[index].saturating_add(1);
+}
+
 fn scene_of(specs: &[(Vec<Option<usize>>, Option<i32>)]) -> GraphicsSnapshot {
     let mut world = world();
     let materials = shaders(&mut world);
@@ -231,10 +236,12 @@ fn a_gap_that_opens_in_a_view_maps_again() {
     }
     let mut edited = current.clone();
     edited.renderers.make_mut()[1].materials[0] = None;
+    bump_renderer_revision(&mut edited, 1);
     let report = step(&mut storage, &edited, |_| {});
     assert_eq!(report.renderer_remaps, 1);
     let mut replaced = current;
     replaced.renderers.make_mut()[1].materials[1] = replaced.renderers[0].materials[0];
+    bump_renderer_revision(&mut replaced, 1);
     let report = step(&mut storage, &replaced, |_| {});
     assert!(report.renderer_remaps >= 1);
 }
@@ -255,6 +262,7 @@ fn queued_material_ids_renumbered_between_updates_map_as_an_uncached_adapt_does(
     // numbered one later, though their own views are unchanged.
     let mut edited = current.clone();
     edited.renderers.make_mut()[0].render_queue = Some(2200);
+    bump_renderer_revision(&mut edited, 0);
     let report = step(&mut storage, &edited, |_| {});
     assert_eq!(report.renderer_remaps, 3);
     // And back again.

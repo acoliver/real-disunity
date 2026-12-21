@@ -20,7 +20,6 @@ use super::terrain::FrameTerrainHandle;
 use crate::compositor::FrameRenderer;
 use crate::device::GpuContext;
 use std::sync::Arc;
-use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_gpu::configuration::AllocationSet;
 use worldrunner_render_post::BuildContext;
 use worldrunner_render_post::DrawContext;
@@ -86,14 +85,6 @@ pub trait GameFeatureFactory: Send + Sync {
     /// The targets this contribution owns, for the allocation budget and the store.
     fn targets(&self) -> Vec<TargetDeclaration> {
         Vec::new()
-    }
-
-    /// The bytes [`GameBuild::resources`] may hold: its declared buffers and textures with what
-    /// its program runtime allocates and the terrain material arrays
-    /// [`EngineConstants::material_array`] lends its features. None by default, so a factory
-    /// whose features ask for arrays states a budget that covers them.
-    fn resource_budget(&self) -> AllocationBudget {
-        AllocationBudget(0)
     }
 
     /// The frame's opaque snapshots that this contribution's passes may read. The default reads
@@ -200,14 +191,6 @@ impl GamePasses {
         self.factories.len()
     }
 
-    /// The device memory the inventory's factories may hold: every factory's resource budget,
-    /// the ceiling each runtime is held to. A renderer counts it before it uploads a scene.
-    pub fn resource_budget_bytes(&self) -> u64 {
-        self.factories.iter().fold(0, |bytes: u64, factory| {
-            bytes.saturating_add(factory.resource_budget().0)
-        })
-    }
-
     /// The opaque snapshots any factory of the inventory declared it reads.
     pub(crate) fn snapshot_reads(&self) -> SnapshotReads {
         self.factories
@@ -300,12 +283,8 @@ impl GamePasses {
         renderer.game.engine = Some(engine.clone());
         let shared = SharedTextures::default();
         for factory in &self.factories {
-            let resources = GameResources::new(
-                context.device(),
-                context.submission(),
-                factory.resource_budget(),
-                shared.clone(),
-            );
+            let resources =
+                GameResources::new(context.device(), context.submission(), shared.clone());
             renderer.game.resources.push(resources.clone());
             let build = |targets: GameTargets| GameBuild {
                 context,

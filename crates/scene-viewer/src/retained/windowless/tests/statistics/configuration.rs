@@ -15,13 +15,13 @@ fn retained_configuration_replacement_preserves_captured_generations() {
     let mut captures = Vec::new();
     let mut previous_frame = None;
     for (generation, reach, exposure, center) in GENERATIONS {
-        let prior = run.host().statistics().copied();
+        let prior = run.host().statistics().cloned();
         if generation != 0 {
             let effects = prepass_effects(run.host().scene().effects().unwrap(), reach, exposure);
             run.host_mut()
                 .apply(RetainedUpdate::Settings(Box::new(effects)))
                 .unwrap();
-            assert_eq!(run.host().statistics().copied(), prior);
+            assert_eq!(run.host().statistics().cloned(), prior);
         }
         assert_eq!(run.host().accepted_generation(), generation);
         let capture = submit_capture(&mut run, center);
@@ -44,7 +44,7 @@ fn retained_configuration_replacement_preserves_captured_generations() {
     }
     run.renderer.drain().unwrap();
     assert!(run.frame().unwrap());
-    let steady = *run.host().statistics().unwrap();
+    let steady = run.host().statistics().unwrap().clone();
     assert!(steady.frame > previous_frame.unwrap());
     assert_generation(&steady, 2);
     assert_eq!(steady.scene.textures.resident_bytes, 4);
@@ -149,7 +149,7 @@ fn submit_capture(run: &mut WindowlessRetained<'_>, center: u8) -> QueuedCapture
         let statistics = run
             .host()
             .statistics()
-            .copied()
+            .cloned()
             .filter(|statistics| submitted && statistics.generation == generation);
         watchdog.check(run, statistics.is_some());
         if let Some(statistics) = statistics {

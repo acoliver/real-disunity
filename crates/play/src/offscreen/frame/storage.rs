@@ -1,16 +1,16 @@
 //! Storage lent to one mapping pass and returned after the build consumes its input.
 
-use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::{Arc, Weak};
+
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use worldrunner_render_program::ids::{MaterialId, RendererId};
 use worldrunner_render_program::layers::PropertyLayer;
 use worldrunner_render_program::unity::offscreen::CameraProbe;
 use worldrunner_render_program::unity::offscreen::frame::{
-    ListDraw, Material, OffscreenFrame, Record,
+    Attachments, DrawList, DrawRaster, ListDraw, Material, OffscreenFrame, Record,
 };
-
-use worldrunner_world_simulation::graphics::GraphicsSnapshot;
+use worldrunner_world_simulation::graphics::{GraphicsSnapshot, RendererListDesc};
 
 use super::globals::GlobalCache;
 use super::kept::Kept;
@@ -34,8 +34,9 @@ pub(in crate::offscreen) struct FrameStorage {
     /// Tests set it to map without the main-light memo.
     #[cfg(test)]
     pub(super) unmemoized_lights: bool,
-    // The previous update's mapping of each renderer, by snapshot index.
+    // The previous update's mapping of each renderer, with its stable frame id.
     renderer_cache: Vec<Option<Cached>>,
+    renderer_cache_ids: Vec<RendererId>,
     pub(in crate::offscreen) empty_slots: Arc<Vec<MaterialId>>,
     /// What the script mesh draws of the last update made, which the next shares.
     pub(in crate::offscreen) mesh_draws: crate::offscreen::mesh_draw_memory::MeshDrawMemory,
@@ -47,6 +48,65 @@ pub(in crate::offscreen) struct FrameStorage {
     pub(in crate::offscreen) candidates: Vec<crate::offscreen::lists::Candidate>,
     /// The layers list items carry for each answer of the main light, which every update shares.
     pub(in crate::offscreen) item_layers: [Option<Arc<PropertyLayer>>; 3],
+    pub(crate) retained_lists: Vec<Option<RetainedList>>,
+    pub(crate) retained_list_position: usize,
+    pub(crate) retained_culls: FxHashMap<u64, RetainedCull>,
+    pub(crate) next_revision: u64,
+}
+
+/// The inputs a retained list resolution was made from, and the list it made.
+/// The report counts a resolution produced are stored alongside so a hit
+/// re-adds them exactly.
+#[derive(Clone)]
+pub(crate) struct RetainedList {
+    pub(crate) desc: RendererListDesc,
+    pub(crate) target: Attachments,
+    pub(crate) raster: DrawRaster,
+    /// The view layer the resolution drew with.
+    pub(crate) values: Arc<PropertyLayer>,
+    pub(crate) eye_bits: [u32; 3],
+    pub(crate) main: (bool, u32, u32),
+    pub(crate) override_material:
+        Option<(worldrunner_world_simulation::graphics::MaterialId, u64, u64)>,
+    pub(crate) culled: Arc<super::super::script::Culled>,
+    pub(crate) cull_mask: u32,
+    pub(crate) candidates: Vec<RetainedCandidate>,
+    pub(crate) list: Arc<DrawList>,
+    pub(crate) counts: RetainedCounts,
+}
+
+/// One candidate renderer's inputs as the resolution read them.
+#[derive(Clone)]
+pub(crate) struct RetainedCandidate {
+    pub(crate) index: usize,
+    pub(crate) revision: Option<u64>,
+    pub(crate) usable: bool,
+    /// `(material id, generation, shader revision)` for each slot material
+    /// the candidate reads, in slot order.
+    pub(crate) materials: Vec<(worldrunner_world_simulation::graphics::MaterialId, u64, u64)>,
+}
+
+/// The report counts one resolution produced.
+#[derive(Default, Clone)]
+pub(crate) struct RetainedCounts {
+    pub(crate) left_out: Vec<(String, usize)>,
+    pub(crate) draws_by_tag: Vec<(String, usize)>,
+    pub(crate) drawn: bool,
+    pub(crate) shadow_drawn: bool,
+    pub(crate) empty: bool,
+    pub(crate) shadow_outside_view: usize,
+}
+
+/// A retained cull result and the inputs it was computed from.
+#[derive(Clone)]
+pub(crate) struct RetainedCull {
+    pub(crate) record: usize,
+    pub(crate) mask: u32,
+    pub(crate) planes: Vec<[f32; 4]>,
+    pub(crate) candidates: Vec<(usize, Option<u64>)>,
+    pub(crate) culled: Arc<super::super::script::Culled>,
+    pub(crate) kept: usize,
+    pub(crate) out_by_planes: usize,
 }
 
 /// What taking the renderer cache did, for the report.
@@ -67,6 +127,12 @@ enum DrainCache {
 }
 
 impl FrameStorage {
+    pub(crate) fn next_revision(&mut self) -> u64 {
+        let revision = self.next_revision.max(1);
+        self.next_revision = revision.saturating_add(1).max(1);
+        revision
+    }
+
     pub(in crate::offscreen) fn with_counts(log_counts: bool) -> Self {
         Self {
             log_counts,
@@ -83,6 +149,11 @@ impl FrameStorage {
             .begin(&snapshot.materials, available, self.cache_drain());
         self.materials_written.clear();
         self.renderers_written.clear();
+        self.retained_list_position = 0;
+        if !self.cache_drain() {
+            self.retained_lists.clear();
+            self.retained_culls.clear();
+        }
         let mut frame = self.frame.take().unwrap_or_default();
         frame.blit_mesh = None;
         frame.blit_values = PropertyLayer::default();
@@ -99,29 +170,49 @@ impl FrameStorage {
         matches!(self.cache, DrainCache::Enabled)
     }
 
-    /// The renderers the last update mapped, one entry for each of the `count` renderers of the
-    /// snapshot. The entries are dropped when the count differs from the last update's or when
-    /// caching is off, and the cache is then empty.
+    /// The renderers the last update mapped, now reordered by their stable frame ids.
     pub(super) fn take_renderer_cache(&mut self, count: usize) -> (Vec<Option<Cached>>, CacheTake) {
+        let mut old_ids = std::mem::take(&mut self.renderer_cache_ids);
         let mut cache = std::mem::take(&mut self.renderer_cache);
         let held = cache.len();
-        let changed = held != count;
-        if changed || !self.cache_drain() {
+        let had_cache = held > 0;
+        let count_changed = held != count;
+        if count_changed {
+            old_ids.clear();
             cache.clear();
+        } else {
+            for index in 0..count {
+                let Some(id) = self.renderer_ids.get(index) else {
+                    continue;
+                };
+                if let Some(position) = old_ids.iter().position(|held| *held == id) {
+                    cache.swap(index, position);
+                    old_ids.swap(index, position);
+                }
+            }
         }
-        if self.cache_drain() {
-            cache.resize_with(count, || None);
-        }
+        cache.resize_with(count, || None);
+        let dropped = count_changed || cache.iter().any(Option::is_none);
         let taken = CacheTake {
-            // An empty cache has nothing to drop, as on the first update.
-            dropped: self.cache_drain() && changed && held > 0,
+            dropped: self.cache_drain() && had_cache && dropped,
             held,
             asked: count,
         };
+        if !self.cache_drain() {
+            cache.clear();
+            cache.resize_with(count, || None);
+        }
         (cache, taken)
     }
 
     pub(super) fn keep_renderer_cache(&mut self, cache: Vec<Option<Cached>>) {
+        let mut renderer_cache_ids = Vec::with_capacity(cache.len());
+        for index in 0..cache.len() {
+            if let Some(id) = self.renderer_ids.get(index) {
+                renderer_cache_ids.push(id);
+            }
+        }
+        self.renderer_cache_ids = renderer_cache_ids;
         self.renderer_cache = cache;
     }
 

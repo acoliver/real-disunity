@@ -19,12 +19,7 @@ fn device() -> (wgpu::Device, SubmissionAuthority) {
 }
 
 fn store(device: &wgpu::Device, authority: &SubmissionAuthority) -> GameResources {
-    GameResources::new(
-        device,
-        authority,
-        AllocationBudget(1 << 20),
-        SharedTextures::default(),
-    )
+    GameResources::new(device, authority, SharedTextures::default())
 }
 
 /// A zeroed 16 x 16 texture of `format`, two layers of four mips.

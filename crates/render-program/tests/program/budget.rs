@@ -61,7 +61,10 @@ fn bytes_the_shared_census_counts_for_the_viewer_shrink_what_the_runtime_admits(
     let gpu = Gpu::new();
     let mut runtime = gpu.runtime_with(AllocationBudget(64));
     runtime.count_viewer();
-    let viewer = gpu.authority.census().track(ResourceClass::Texture, 48);
+    let viewer = gpu
+        .authority
+        .census()
+        .track_owned(ResourceClass::Texture, "viewer", 48);
     assert_eq!(runtime.viewer_bytes(), 48);
     // Twenty bytes fit the budget alone and not the 16 the viewer leaves.
     assert_eq!(
@@ -86,7 +89,10 @@ fn a_viewer_larger_than_the_budget_leaves_no_room_and_the_runtime_recovers_when_
     let gpu = Gpu::new();
     let mut runtime = gpu.runtime_with(AllocationBudget(32));
     runtime.count_viewer();
-    let viewer = gpu.authority.census().track(ResourceClass::Mesh, 100);
+    let viewer = gpu
+        .authority
+        .census()
+        .track_owned(ResourceClass::Mesh, "viewer", 100);
     assert_eq!(runtime.hold_external("any", 4).unwrap_err(), over(4, 0));
     drop(viewer);
     runtime.hold_external("any", 4).unwrap();
@@ -98,10 +104,10 @@ fn bytes_counted_in_the_census_and_in_the_ledger_are_subtracted_once() {
     let mut runtime = gpu.runtime_with(AllocationBudget(64));
     runtime.count_viewer();
     let census = gpu.authority.census();
-    let viewer = census.track(ResourceClass::Texture, 32);
+    let viewer = census.track_owned(ResourceClass::Texture, "viewer", 32);
     // An owner holds its bytes before it creates the resource the census counts.
     let hold = runtime.hold_counted_external("declared", 24).unwrap();
-    let declared = census.track(ResourceClass::Texture, 24);
+    let declared = census.track_owned(ResourceClass::Texture, "declared", 24);
     assert_eq!(
         runtime.viewer_bytes(),
         32,
@@ -129,7 +135,10 @@ fn an_external_hold_the_census_does_not_count_leaves_the_viewer_bytes_alone() {
     let gpu = Gpu::new();
     let mut runtime = gpu.runtime_with(AllocationBudget(64));
     runtime.count_viewer();
-    let _viewer = gpu.authority.census().track(ResourceClass::Mesh, 16);
+    let _viewer = gpu
+        .authority
+        .census()
+        .track_owned(ResourceClass::Mesh, "viewer", 16);
     let _hold = runtime.hold_external("owner", 24).unwrap();
     assert_eq!(runtime.viewer_bytes(), 16);
     assert_eq!(runtime.hold_external("more", 28).unwrap_err(), over(52, 48));
@@ -142,7 +151,7 @@ fn a_runtime_with_a_budget_of_its_own_ignores_what_the_census_counts() {
     let _viewer = gpu
         .authority
         .census()
-        .track(ResourceClass::Texture, 1 << 20);
+        .track_owned(ResourceClass::Texture, "viewer", 1 << 20);
     assert_eq!(runtime.viewer_bytes(), 0);
     runtime.create_buffer("fits", &[0; 64]).unwrap();
     assert_eq!(

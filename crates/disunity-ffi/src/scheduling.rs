@@ -61,6 +61,11 @@ pub(crate) struct Dispatch {
     pub next_routine: u64,
     pub cancelled: std::collections::VecDeque<u64>,
     pub components: crate::bindings::ComponentBindings,
+    /// The world's component removal count when the bindings were last checked.
+    pub checked_removals: u64,
+    /// How many times a completed dispatch checked every binding for a destroyed component.
+    #[cfg(test)]
+    pub binding_scans: u32,
 }
 
 fn encode(
@@ -195,7 +200,13 @@ fn finish_dispatch(
         session.dispatch.waits.remove(&id);
     }
     let advance = result?;
-    if matches!(advance, Advance::Complete(_)) {
+    let removals = session.native.component_removals();
+    if matches!(advance, Advance::Complete(_)) && removals != session.dispatch.checked_removals {
+        session.dispatch.checked_removals = removals;
+        #[cfg(test)]
+        {
+            session.dispatch.binding_scans += 1;
+        }
         session
             .dispatch
             .scripts

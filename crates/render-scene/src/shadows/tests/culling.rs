@@ -192,6 +192,105 @@ fn gpu_cascade_culling_preserves_frame_and_skips_retained_dispatches() {
     assert_eq!(retained, first, "retained cascades issue no cull dispatch");
 }
 
+/// A caster mesh whose far level has two material slots and an LOD transition, so one
+/// (batch, LOD) group emits three indirect records over the same instance range.
+fn two_submesh_caster() -> RenderScene {
+    let quad = fixture::quad(300);
+    let level = &quad.lods()[0];
+    let slot = |material: u32, indices: std::ops::Range<u32>| {
+        SceneLodMaterialSlot::new(MaterialHandle::from_raw(material), indices).unwrap()
+    };
+    let near =
+        SceneMeshLod::new(0, level.vertices().to_vec(), level.indices().to_vec(), None).unwrap();
+    // A card needs a vertical span, so the far level's quad tilts up at its far edge.
+    let mut far_vertices = level.vertices().to_vec();
+    for vertex in &mut far_vertices[2..] {
+        vertex.position_millimeters[2] = 2_000;
+    }
+    let far = SceneMeshLod::new(
+        1,
+        far_vertices,
+        level.indices().to_vec(),
+        Some(BillboardPolicy::YawLocked),
+    )
+    .unwrap()
+    .with_material_slots(vec![slot(1, 0..3), slot(0, 3..6)])
+    .unwrap()
+    .with_card(SceneCard::new(BillboardPolicy::YawLocked, [2000, 2000], 500_000).unwrap())
+    .unwrap();
+    let mesh = SceneMesh::with_distances(vec![near, far], vec![100, 20_000]).unwrap();
+    fixture::caster_scene(vec![fixture::object([0, 0, 1_000], 1, 1)], mesh, None, true)
+}
+
+#[test]
+fn gpu_cascade_cull_counts_every_record_of_a_multi_submesh_group() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let source = two_submesh_caster();
+    let mut culled = shadowed(&context, &source, settings()).unwrap();
+    culled.scene_mut().set_indirect_draws_for_test(true);
+    crate::draw::SceneGpu::set_cascade_culling_for_test(true);
+    let target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
+    let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
+    render_target(&mut culled, &mut scheduler, &context, &view(), &target).unwrap();
+    let dispatches: Vec<_> = (1..=4)
+        .map(|index| culled.scene_mut().cascade_cull_dispatches_for_test(index))
+        .collect();
+    assert!(
+        dispatches.iter().sum::<usize>() > 0,
+        "refreshed cascades cull"
+    );
+    let mut checked = 0;
+    for view in 1..=4 {
+        if dispatches[view - 1] == 0 {
+            continue;
+        }
+        let ranges = culled.gpu.indirect_cull_ranges_for_test(view);
+        let actual = indirect_counts(&context, &culled, view);
+        let expected = expected_counts(&culled, view);
+        assert_eq!(
+            actual, expected,
+            "cascade {view} counts match the clip oracle"
+        );
+        // The caster's group holds one record per submesh plus the transition level, all over
+        // the same slot range, and the cull must count survivors into every one of them.
+        let mut seen: Vec<(u32, u32)> = Vec::new();
+        for (index, range) in ranges.iter().enumerate() {
+            if seen.contains(range) {
+                continue;
+            }
+            seen.push(*range);
+            let peers: Vec<_> = ranges
+                .iter()
+                .enumerate()
+                .filter(|(_, other)| *other == range)
+                .map(|(peer, _)| peer)
+                .collect();
+            if peers.len() < 3 {
+                continue;
+            }
+            checked += 1;
+            let survivors = expected[index];
+            assert!(survivors > 0, "cascade {view} keeps the caster");
+            for peer in peers {
+                assert_eq!(
+                    actual[peer], survivors,
+                    "cascade {view} record {peer} shares the group's survivor count"
+                );
+            }
+        }
+    }
+    assert!(
+        checked > 0,
+        "a refreshed cascade culls a multi-record group"
+    );
+    assert_eq!(
+        refresh::depth_layers(&context, &culled),
+        cascade_depth(&context, &source, false),
+        "every submesh and the transition level write cascade depth",
+    );
+}
+
 #[test]
 fn gpu_masked_casters_keep_identical_cascade_depth_texels() {
     let _session = crate::test_support::SceneTestSession::acquire();

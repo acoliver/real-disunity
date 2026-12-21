@@ -6,7 +6,7 @@ impl Compaction {}
 
 impl CompactionBytes {
     pub fn total(self) -> u64 {
-        self.mirror + self.views + self.runs + self.skin
+        self.mirror + self.views + self.runs + self.skin + self.indirect
     }
 }
 
@@ -64,11 +64,16 @@ impl SceneGpu {
             .as_ref()
             .map_or(0, |buffers| size(&buffers.skin));
         let mut views = 0;
+        let mut indirect = 0;
         for view in &self.views {
             let resident = view.compaction.committed.read();
             if let Some(buffers) = resident.buffers.as_ref() {
                 views += pair(&buffers.current, buffers.previous.as_deref().map(|b| &**b));
                 skin += size(&buffers.skin);
+            }
+            if let Some(indirect_resident) = resident.indirect.as_ref() {
+                indirect += indirect_resident.buffer.size() + indirect_resident.bounds.size();
+                indirect += size(&indirect_resident.cull_groups) + size(&indirect_resident.culled);
             }
         }
         let runs = self
@@ -81,6 +86,7 @@ impl SceneGpu {
             views,
             runs,
             skin,
+            indirect,
         }
     }
 
@@ -201,6 +207,8 @@ pub(crate) struct CompactionBytes {
     pub runs: u64,
     /// The skin halves of the mirror and of every view's buffers.
     pub skin: u64,
+    /// Every view's indirect argument, gathered bounds and cascade culling buffers.
+    pub indirect: u64,
 }
 
 /// What a test needs to rebuild a view's gather with plain buffer copies.

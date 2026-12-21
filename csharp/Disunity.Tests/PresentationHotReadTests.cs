@@ -8,7 +8,7 @@ internal static partial class PresentationReadCacheTests
     private static void NextTier(List<string> failures)
     {
         foreach (var test in new Action<List<string>>[] { Children, CameraValues, CameraMatrices, CanvasValues,
-            RendererValues, RotationValues, Cancellation, LocalizedReads, LocalizedLayout })
+            RendererValues, RotationValues, Cancellation, LocalizedReads, LocalizedLayout, SizeOnlyLayout })
             Capture(failures, () => test(failures));
     }
 
@@ -195,5 +195,27 @@ internal static partial class PresentationReadCacheTests
         var camera = DisunityHost.CreateGameObject().AddComponent<Camera>();
         Check(failures, PresentationReadKind.UiRect, () => _ = child.rect,
             () => { NativeMove(other); NativeMove(camera.transform); }, () => NativeResize(parent));
+    }
+
+    // A rectangle's size and pivot do not depend on where it or its ancestors sit, so their moves keep it cached.
+    // Its own pivot, which no size input counts, and its canvas mode still refresh it.
+    private static void SizeOnlyLayout(List<string> failures)
+    {
+        var parent = DisunityHost.CreateGameObject().AddComponent<RectTransform>();
+        var child = DisunityHost.CreateGameObject().AddComponent<RectTransform>();
+        SetNativeParent(child, parent);
+        Check(failures, PresentationReadKind.UiRect, () => _ = child.rect,
+            () => { NativeMove(parent); parent.anchoredPosition = new Vector2(5, 7); },
+            () => child.pivot = new Vector2(0.25f, 0.75f));
+        Capture(failures, () => Expect.Near(-0.25f * child.rect.width, child.rect.x, "the refreshed rectangle uses the new pivot"));
+        var canvas = parent.gameObject.AddComponent<Canvas>();
+        var camera = DisunityHost.CreateGameObject().AddComponent<Camera>();
+        _ = child.rect;
+        var reads = Get(PresentationReadKind.UiRect);
+        canvas.renderMode = RenderMode.ScreenSpaceCamera;
+        canvas.worldCamera = camera;
+        _ = child.rect;
+        _ = child.rect;
+        Capture(failures, () => Expect.Equal(reads + 1, Get(PresentationReadKind.UiRect), "a canvas mode change refreshes a rectangle once"));
     }
 }

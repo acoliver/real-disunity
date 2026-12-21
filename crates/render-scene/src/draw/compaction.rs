@@ -152,19 +152,24 @@ impl Buffers {
             "view instance buffer of {capacity} bytes exceeds the device's storage binding limit"
         );
         let create = |label, size| {
-            Arc::new(census.create_buffer(
-                device,
-                ResourceClass::Instance,
-                &wgpu::BufferDescriptor {
-                    label: Some(label),
-                    size,
-                    usage: wgpu::BufferUsages::VERTEX
-                        | wgpu::BufferUsages::STORAGE
-                        | wgpu::BufferUsages::COPY_DST
-                        | wgpu::BufferUsages::COPY_SRC,
-                    mapped_at_creation: false,
-                },
-            ))
+            Arc::new(
+                census
+                    .create_buffer(
+                        device,
+                        label,
+                        ResourceClass::Instance,
+                        &wgpu::BufferDescriptor {
+                            label: Some(label),
+                            size,
+                            usage: wgpu::BufferUsages::VERTEX
+                                | wgpu::BufferUsages::STORAGE
+                                | wgpu::BufferUsages::COPY_DST
+                                | wgpu::BufferUsages::COPY_SRC,
+                            mapped_at_creation: false,
+                        },
+                    )
+                    .expect("view instance buffer fits the device memory"),
+            )
         };
         Some(Self {
             current: create("view instances", capacity),
@@ -464,19 +469,25 @@ impl SceneGpu {
         if capacity > context.device().limits().max_buffer_size {
             return None;
         }
-        let buffer = Arc::new(self.instances.census.create_buffer(
-            context.device(),
-            ResourceClass::Instance,
-            &wgpu::BufferDescriptor {
-                label: Some("view indirect arguments"),
-                size: capacity,
-                usage: wgpu::BufferUsages::INDIRECT
-                    | wgpu::BufferUsages::STORAGE
-                    | wgpu::BufferUsages::COPY_DST
-                    | wgpu::BufferUsages::COPY_SRC,
-                mapped_at_creation: false,
-            },
-        ));
+        let buffer = Arc::new(
+            self.instances
+                .census
+                .create_buffer(
+                    context.device(),
+                    "view indirect arguments",
+                    ResourceClass::Instance,
+                    &wgpu::BufferDescriptor {
+                        label: Some("view indirect arguments"),
+                        size: capacity,
+                        usage: wgpu::BufferUsages::INDIRECT
+                            | wgpu::BufferUsages::STORAGE
+                            | wgpu::BufferUsages::COPY_DST
+                            | wgpu::BufferUsages::COPY_SRC,
+                        mapped_at_creation: false,
+                    },
+                )
+                .ok()?,
+        );
         let mut bytes = Vec::with_capacity(records.len() * 20);
         for (_, _, args) in &records {
             bytes.extend_from_slice(&(*args).bytes());
@@ -512,29 +523,39 @@ impl SceneGpu {
         {
             return None;
         }
-        let table = self.instances.census.create_buffer(
-            context.device(),
-            ResourceClass::Instance,
-            &wgpu::BufferDescriptor {
-                label: Some("cascade culling group table"),
-                size: table_size,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            },
-        );
+        let table = self
+            .instances
+            .census
+            .create_buffer(
+                context.device(),
+                "cascade culling group table",
+                ResourceClass::Instance,
+                &wgpu::BufferDescriptor {
+                    label: Some("cascade culling group table"),
+                    size: table_size,
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                },
+            )
+            .ok()?;
         Self::upload_cull_groups(context, &table, records);
-        let output = self.instances.census.create_buffer(
-            context.device(),
-            ResourceClass::Instance,
-            &wgpu::BufferDescriptor {
-                label: Some("cascade culled instances"),
-                size: source.size(),
-                usage: wgpu::BufferUsages::STORAGE
-                    | wgpu::BufferUsages::VERTEX
-                    | wgpu::BufferUsages::COPY_SRC,
-                mapped_at_creation: false,
-            },
-        );
+        let output = self
+            .instances
+            .census
+            .create_buffer(
+                context.device(),
+                "cascade culled instances",
+                ResourceClass::Instance,
+                &wgpu::BufferDescriptor {
+                    label: Some("cascade culled instances"),
+                    size: source.size(),
+                    usage: wgpu::BufferUsages::STORAGE
+                        | wgpu::BufferUsages::VERTEX
+                        | wgpu::BufferUsages::COPY_SRC,
+                    mapped_at_creation: false,
+                },
+            )
+            .ok()?;
         Some((Arc::new(table), Arc::new(output)))
     }
 
@@ -586,18 +607,24 @@ impl SceneGpu {
             capacity <= limits.max_storage_buffer_binding_size,
             "gathered bounds buffer of {capacity} bytes exceeds the storage binding limit"
         );
-        let buffer = Arc::new(self.instances.census.create_buffer(
-            context.device(),
-            ResourceClass::Instance,
-            &wgpu::BufferDescriptor {
-                label: Some("view gathered instance bounds"),
-                size: capacity,
-                usage: wgpu::BufferUsages::STORAGE
-                    | wgpu::BufferUsages::COPY_DST
-                    | wgpu::BufferUsages::COPY_SRC,
-                mapped_at_creation: false,
-            },
-        ));
+        let buffer = Arc::new(
+            self.instances
+                .census
+                .create_buffer(
+                    context.device(),
+                    "view gathered instance bounds",
+                    ResourceClass::Instance,
+                    &wgpu::BufferDescriptor {
+                        label: Some("view gathered instance bounds"),
+                        size: capacity,
+                        usage: wgpu::BufferUsages::STORAGE
+                            | wgpu::BufferUsages::COPY_DST
+                            | wgpu::BufferUsages::COPY_SRC,
+                        mapped_at_creation: false,
+                    },
+                )
+                .ok()?,
+        );
         let mut bytes = Vec::with_capacity(bytes_len);
         for copy in copies {
             let batch = &self.instances.batches[&copy.key];

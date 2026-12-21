@@ -62,11 +62,19 @@ fn cull_cascade(@builtin(global_invocation_id) invocation: vec3<u32>) {
     for (var plane = 0u; plane < 5u; plane += 1u) {
         if (outside_plane(box, plane)) { return; }
     }
-    let slot = atomicAdd(&arguments[record * 5u + 1u], 1u);
-    if (record == groups[record].owner) {
-        let destination = groups[record].first_instance + slot;
-        for (var word = 0u; word < 24u; word += 1u) {
-            culled[destination * 24u + word] = instances[index * 24u + word];
-        }
+    // Every record of the group draws the same culled range, so a survivor increments
+    // the count of each record the group owns, not only of the first one. The records
+    // of one group are contiguous and share the group's owner; the instance is copied
+    // once, at the owner's slot.
+    let owner = groups[record].owner;
+    let slot = atomicAdd(&arguments[owner * 5u + 1u], 1u);
+    var following = owner + 1u;
+    while (following < parameters.counts.y && groups[following].owner == owner) {
+        atomicAdd(&arguments[following * 5u + 1u], 1u);
+        following += 1u;
+    }
+    let destination = groups[owner].first_instance + slot;
+    for (var word = 0u; word < 24u; word += 1u) {
+        culled[destination * 24u + word] = instances[index * 24u + word];
     }
 }

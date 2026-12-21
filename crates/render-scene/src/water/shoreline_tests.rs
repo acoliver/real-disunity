@@ -54,7 +54,7 @@ fn oblique_candidate_ray_classifies_both_depth_orderings() {
                 .collect();
             upload_snapshot(&context, &snapshot.color, &colors, 8);
             let depths = shoreline_depths(&frame, foreground, center);
-            upload_snapshot(&context, &snapshot.depth, &depths, 4);
+            upload_snapshot(&context, snapshot.depth(), &depths, 4);
             draw_water_slot(&context, &renderer, 0);
             let bytes = read(&context, renderer.targets().texture());
             let red = numerical::positive_half(&bytes[center * 8..center * 8 + 2]);

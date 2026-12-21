@@ -42,7 +42,8 @@ pub(crate) struct Resources {
     pub grid_view: TextureView,
     /// Albedo, normal and roughness-metallic arrays with their array views.
     pub palettes: Vec<(Texture, TextureView)>,
-    pub layered: Option<Arc<ResidentSource>>,
+    /// The layered source's GPU copies, present while the camera passes draw the terrain.
+    pub layered: parking_lot::RwLock<Option<Arc<ResidentSource>>>,
     /// The scene's own shared terrain, whose surface table names the textures that the engine
     /// copies into a game's material arrays.
     pub scene: Arc<worldrunner_render_plan::SceneTerrain>,
@@ -79,6 +80,15 @@ pub(crate) struct PreparedTerrain {
     /// replay makes for one frame do not accumulate in the terrain of a long-lived scene.
     pipelines: parking_lot::RwLock<BTreeMap<SetKey, (WeakContext, Arc<PreparedPipeline>)>>,
     mesh: parking_lot::RwLock<Option<GeometryDraw>>,
+}
+
+impl PreparedTerrain {
+    /// Drops every pipeline and material set made against the layered source's copies, so that
+    /// the copies can leave the census when they are released.
+    pub(crate) fn clear(&self) {
+        self.sets.write().clear();
+        self.pipelines.write().clear();
+    }
 }
 
 /// The geometry of the chunks of a streamed terrain, which holds their vertex and index buffers.
@@ -139,7 +149,8 @@ fn imports(surface: Surface, resources: &Resources, pages: Option<&Pages>) -> Im
         resources.grid.clone(),
         resources.grid_view.clone(),
     ));
-    match resources.layered.as_ref().filter(|_| surface.layered()) {
+    let layered = resources.layered.read().clone();
+    match layered.as_ref().filter(|_| surface.layered()) {
         Some(source) => layered_imports(&mut table, source),
         None => palette_imports(&mut table, resources),
     }
@@ -156,7 +167,7 @@ fn layered_imports(table: &mut ImportTable, source: &ResidentSource) {
     .into_iter()
     .zip(&source.buffers)
     {
-        table.insert(Import::buffer(named(name), buffer.clone()));
+        table.insert(Import::buffer(named(name), wgpu::Buffer::clone(buffer)));
     }
     // The source fills every array slot of the layout, repeating its last array's texture.
     for (index, view) in (0_u32..).zip(&source.views) {
@@ -165,7 +176,7 @@ fn layered_imports(table: &mut ImportTable, source: &ResidentSource) {
             .min(source.textures.len() - 1)];
         table.insert(Import::texture_array(
             named(&semantic::layered_array(index)),
-            texture.clone(),
+            wgpu::Texture::clone(texture),
             view.clone(),
         ));
     }

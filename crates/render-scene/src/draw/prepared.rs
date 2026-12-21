@@ -17,6 +17,20 @@ pub struct PreparedScene {
     pub(super) contact: Vec<u8>,
     /// Every pose's palettes, laid out for the one scene palette buffer.
     pub(super) palette: crate::skinning::ScenePalette,
+    /// Whether a game replaces the stock terrain surface when this scene is uploaded.
+    pub(super) terrain_surface_replaced: bool,
+}
+
+impl PreparedScene {
+    /// Declares whether a game replaces the stock terrain surface when the scene is uploaded, so
+    /// that the upload allocates no stock page pool for it. The renderer's declaration, applied
+    /// to every frame, decides the surface from then on, so a different value here costs memory
+    /// or a later allocation, never a missing terrain.
+    #[must_use]
+    pub fn with_terrain_surface_replaced(mut self, replaced: bool) -> Self {
+        self.terrain_surface_replaced = replaced;
+        self
+    }
 }
 
 #[derive(Debug)]
@@ -113,6 +127,7 @@ impl PreparedScene {
             selection: mesh_selections(scene),
             contact: contact::prepare(scene)?,
             palette,
+            terrain_surface_replaced: false,
         })
     }
 

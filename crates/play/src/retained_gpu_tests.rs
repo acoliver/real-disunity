@@ -110,6 +110,47 @@ fn capture_of(played: &Played, frame: u64) -> &Capture {
 }
 
 #[test]
+fn windowless_run_leaves_the_player_with_an_attached_render_drain() {
+    let _turn = fixture_turn();
+    let data = tempfile::tempdir().unwrap();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let prepared = PreparedPlayer {
+        config: fixture_config(),
+        request: root.join("csharp/PortableFixture/readback.fixture"),
+        data: data.path().to_owned(),
+        screen: None,
+        gpu: GpuLaunch::default(),
+    };
+    let window = readback_window();
+    let (mut shared, options) = headless::shared([SIZE, SIZE]);
+    let gpu = window_gpu(
+        &prepared.data,
+        &prepared.gpu,
+        &mut SharedDevice {
+            gpu: &mut shared,
+            options: &options,
+        },
+    )
+    .expect("the test needs a GPU adapter");
+    let (viewer, mut driver) = start_window(&prepared, &window, options, gpu).unwrap();
+    let seen = std::sync::Arc::clone(&driver.drain_seen);
+    assert_eq!(*seen.lock().unwrap(), None, "no render thread yet");
+    let mut run = viewer.windowless(&mut driver, Some(shared)).unwrap();
+    assert_eq!(
+        *seen.lock().unwrap(),
+        Some(true),
+        "the session installs a drain so a flush waits for the render thread"
+    );
+    run.shutdown().unwrap();
+    drop(run);
+    assert_eq!(
+        *seen.lock().unwrap(),
+        Some(false),
+        "the drain is detached when the session ends"
+    );
+}
+
+#[test]
 fn a_blit_read_back_into_a_texture_shows_in_the_window_and_a_later_readback_replaces_it() {
     let played = play();
     assert_eq!(played.captures.len(), 2);

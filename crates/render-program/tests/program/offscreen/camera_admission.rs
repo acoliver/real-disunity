@@ -39,6 +39,7 @@ fn run_kind(rig: &mut Rig, frame: &OffscreenFrame, kind: BuildKind) -> EncodeSta
             BuildOffer {
                 kind,
                 record_offset: 0,
+                record_slots: None,
                 retain_selections: false,
                 replay: None,
             },

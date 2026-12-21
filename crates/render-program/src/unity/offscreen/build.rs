@@ -25,6 +25,41 @@ struct PlannedAssembly<'a> {
     draws: usize,
 }
 
+pub(super) fn validate_record_slots(
+    records: usize,
+    record_offset: usize,
+    kind: super::BuildKind,
+    retain_selections: bool,
+    record_slots: Option<super::RecordSlots<'_>>,
+) -> Result<(), OffscreenError> {
+    let Some(mapping) = record_slots else {
+        record_offset
+            .checked_add(records)
+            .ok_or(OffscreenError::RecordSlotOverflow)?;
+        return Ok(());
+    };
+    if kind != super::BuildKind::Sync || !retain_selections {
+        return Err(OffscreenError::RecordSlotsWrongKind);
+    }
+    if mapping.ordinals.len() != records {
+        return Err(OffscreenError::RecordSlotsLength {
+            records,
+            slots: mapping.ordinals.len(),
+        });
+    }
+    record_offset
+        .checked_add(mapping.original_len)
+        .ok_or(OffscreenError::RecordSlotOverflow)?;
+    let mut previous = None;
+    for &ordinal in mapping.ordinals {
+        if ordinal >= mapping.original_len || previous.is_some_and(|last| ordinal <= last) {
+            return Err(OffscreenError::RecordSlotsInvalid);
+        }
+        previous = Some(ordinal);
+    }
+    Ok(())
+}
+
 /// A frame's operations and the render textures they write.
 struct Assembled {
     operations: OffscreenOperations,
@@ -135,6 +170,13 @@ impl OffscreenState {
         offer: BuildOffer<'_>,
         metrics: Option<&BuildMetrics>,
     ) -> Result<OffscreenOperations, Refusal> {
+        validate_record_slots(
+            frame.records.len(),
+            offer.record_offset,
+            offer.kind,
+            offer.retain_selections,
+            offer.record_slots,
+        )?;
         let attempt = Attempt {
             mode: ListMode::Replay,
             metrics,
@@ -250,15 +292,18 @@ impl OffscreenState {
         frame: &OffscreenFrame,
         metrics: Option<&BuildMetrics>,
     ) -> Result<(), OffscreenError> {
-        self.assemble(
+        let retained = std::mem::take(&mut self.planning);
+        let result = self.assemble(
             runtime,
             arena,
             frame,
             None,
             Attempt::unretained(ListMode::Check, metrics),
-        )
-        .map(|_operations| ())
-        .map_err(|refusal| refusal.error)
+        );
+        self.planning = retained;
+        result
+            .map(|_operations| ())
+            .map_err(|refusal| refusal.error)
     }
 
     /// Plans one frame into its operations and the render textures they write, and keeps nothing of
@@ -372,7 +417,11 @@ impl OffscreenState {
             runtime,
             frame,
             defaults,
-            (attempt.offer.record_offset, attempt.finish_frame),
+            (
+                attempt.offer.record_offset,
+                attempt.finish_frame,
+                attempt.offer.record_slots.map(|mapping| mapping.ordinals),
+            ),
             selected,
             &mut storage,
         )?;

@@ -35,6 +35,7 @@ fn offered(rig: &mut Rig, frame: &OffscreenFrame, kind: BuildKind) -> Option<Off
             BuildOffer {
                 kind,
                 record_offset: 0,
+                record_slots: None,
                 retain_selections: false,
                 replay: Some(&replay),
             },

@@ -11,10 +11,17 @@ use worldrunner_render_program::unity::offscreen::frame::{
 };
 use worldrunner_render_program::unity::shader::PassSelector;
 
+#[cfg(test)]
+#[path = "../tests/flush/slot_identity_test.rs"]
+mod slot_identity_test;
+
 use super::{Adapted, OffscreenFrame, OffscreenHost, Record, Report};
 use crate::offscreen::adapter::{OffscreenAdapter, build};
 use crate::offscreen::compute::{ComputeAdapter, NoKernels};
 use crate::update_timing::Profile;
+
+#[path = "gap_control.rs"]
+mod gap_control;
 
 fn host() -> OffscreenHost {
     let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());

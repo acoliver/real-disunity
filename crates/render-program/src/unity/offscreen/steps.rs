@@ -128,7 +128,7 @@ pub(super) fn plan_steps(
     svc: &mut Services<'_>,
     frame: &OffscreenFrame,
     selected_record: Option<usize>,
-    record_offset: usize,
+    position: (usize, Option<&[usize]>),
 ) -> Result<PlannedSteps, Refusal> {
     let mut steps = Vec::with_capacity(frame.records.len());
     let mut taps = Vec::new();
@@ -143,7 +143,7 @@ pub(super) fn plan_steps(
             svc,
             frame,
             0..index,
-            record_offset,
+            position,
             &mut globals,
             &mut steps,
             &mut taps,
@@ -153,7 +153,7 @@ pub(super) fn plan_steps(
             svc,
             frame,
             index,
-            record_offset,
+            position,
             record,
             &mut globals,
             &mut steps,
@@ -164,7 +164,7 @@ pub(super) fn plan_steps(
             svc,
             frame,
             index + 1..frame.records.len(),
-            record_offset,
+            position,
             &mut globals,
             &mut steps,
             &mut taps,
@@ -175,7 +175,7 @@ pub(super) fn plan_steps(
             svc,
             frame,
             0..frame.records.len(),
-            record_offset,
+            position,
             &mut globals,
             &mut steps,
             &mut taps,
@@ -194,14 +194,14 @@ fn plan_range<'a>(
     svc: &mut Services<'_>,
     frame: &'a OffscreenFrame,
     range: Range<usize>,
-    record_offset: usize,
+    position: (usize, Option<&[usize]>),
     globals: &mut Globals<'a>,
     steps: &mut Vec<Step>,
     taps: &mut Vec<TapRead>,
 ) -> Result<(), Refusal> {
     for index in range {
         let record = &frame.records[index];
-        plan_one(svc, frame, index, record_offset, record, globals, steps)?;
+        plan_one(svc, frame, index, position, record, globals, steps)?;
         taps.extend(tap::plan_taps(svc, frame, index, steps));
     }
     Ok(())
@@ -211,7 +211,7 @@ fn plan_one<'a>(
     svc: &mut Services<'_>,
     frame: &'a OffscreenFrame,
     index: usize,
-    record_offset: usize,
+    position: (usize, Option<&[usize]>),
     record: &'a Record,
     globals: &mut Globals<'a>,
     steps: &mut Vec<Step>,
@@ -228,7 +228,9 @@ fn plan_one<'a>(
         return Ok(());
     }
     let key = super::selection::RecordKey::read(svc.textures, frame, record);
-    svc.planning().begin_record(record_offset + index, key);
+    let (record_offset, record_slots) = position;
+    let slot = record_slots.map_or(index, |slots| slots[index]);
+    svc.planning().begin_record(record_offset + slot, key);
     let result = plan_record(svc, frame, (index, record), globals, steps);
     svc.planning().finish_record();
     if let Some(list_plan) = list_plan {

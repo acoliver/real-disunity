@@ -107,7 +107,9 @@ struct PlannedRecords {
     selected_range: Option<std::ops::Range<usize>>,
 }
 
-pub use build_metrics::{BuildKind, BuildMetrics, BuildOffer, ListPlanKind, ReplayMetrics};
+pub use build_metrics::{
+    BuildKind, BuildMetrics, BuildOffer, ListPlanKind, RecordSlots, ReplayMetrics,
+};
 pub use error::{OffscreenError, Refusal};
 pub use format::RENDER_FORMATS;
 pub use operations::{
@@ -405,11 +407,11 @@ impl OffscreenState {
         runtime: &mut ProgramRuntime,
         frame: &OffscreenFrame,
         defaults: DefaultBuffers,
-        record: (usize, bool),
+        position: (usize, bool, Option<&[usize]>),
         selected: Option<&(AuthoredProducer, producer::ProducerObservation)>,
         storage: &mut AssemblyStorage<'_>,
     ) -> Result<PlannedRecords, Refusal> {
-        let (record_offset, finish_frame) = record;
+        let (record_offset, finish_frame, record_slots) = position;
         self.selection_inputs
             .begin(&self.textures, frame.undeclared_textures);
         self.prepared_keywords.begin_build();
@@ -452,12 +454,13 @@ impl OffscreenState {
             &mut services,
             frame,
             selected.map(|(producer, _)| producer.record_index),
-            record_offset,
+            (record_offset, record_slots),
         );
         if finish_frame {
-            services
-                .planning()
-                .finish_frame(record_offset + frame.records.len());
+            let extent = record_slots.map_or(frame.records.len(), |slots| {
+                slots.last().map_or(0, |last| last + 1)
+            });
+            services.planning().finish_frame(record_offset + extent);
         }
         let planned = planned?;
         Ok(PlannedRecords {
@@ -712,3 +715,148 @@ mod fullscreen_tests;
 
 #[cfg(test)]
 mod block_sources_tests;
+
+#[cfg(test)]
+mod record_slot_validation_tests {
+    use super::build::validate_record_slots;
+    use super::{BuildKind, OffscreenError, RecordSlots};
+
+    fn validate(
+        records: usize,
+        offset: usize,
+        slots: Option<RecordSlots<'_>>,
+    ) -> Result<(), OffscreenError> {
+        validate_record_slots(records, offset, BuildKind::Sync, true, slots)
+    }
+
+    #[test]
+    fn malformed_slot_lengths_are_rejected() {
+        for ordinals in [&[][..], &[0][..], &[0, 1, 2][..]] {
+            let error = validate(
+                2,
+                7,
+                Some(RecordSlots {
+                    original_len: 3,
+                    ordinals,
+                }),
+            )
+            .unwrap_err();
+            assert!(
+                matches!(error, OffscreenError::RecordSlotsLength { records: 2, slots: found } if found == ordinals.len())
+            );
+            assert!(error.is_frame_wide());
+        }
+    }
+
+    #[test]
+    fn invalid_extent_and_final_index_overflow_are_rejected() {
+        let error = validate(
+            1,
+            usize::MAX,
+            Some(RecordSlots {
+                original_len: 1,
+                ordinals: &[0],
+            }),
+        )
+        .unwrap_err();
+        assert!(matches!(error, OffscreenError::RecordSlotOverflow));
+        let error = validate(
+            1,
+            usize::MAX - 1,
+            Some(RecordSlots {
+                original_len: 2,
+                ordinals: &[0],
+            }),
+        )
+        .unwrap_err();
+        assert!(matches!(error, OffscreenError::RecordSlotOverflow));
+        let error = validate(
+            1,
+            0,
+            Some(RecordSlots {
+                original_len: usize::MAX,
+                ordinals: &[usize::MAX],
+            }),
+        )
+        .unwrap_err();
+        assert!(matches!(error, OffscreenError::RecordSlotsInvalid));
+    }
+
+    #[test]
+    fn wrong_kind_empty_and_valid_gapped_maps_are_checked() {
+        let wrong_kind = validate_record_slots(
+            1,
+            0,
+            BuildKind::Ordinary,
+            true,
+            Some(RecordSlots {
+                original_len: 2,
+                ordinals: &[1],
+            }),
+        )
+        .unwrap_err();
+        assert!(matches!(wrong_kind, OffscreenError::RecordSlotsWrongKind));
+        assert!(wrong_kind.is_frame_wide());
+        assert!(
+            validate(
+                0,
+                12,
+                Some(RecordSlots {
+                    original_len: 4,
+                    ordinals: &[]
+                })
+            )
+            .is_ok()
+        );
+        assert!(
+            validate(
+                2,
+                12,
+                Some(RecordSlots {
+                    original_len: 5,
+                    ordinals: &[1, 4]
+                })
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn duplicate_reversed_and_out_of_range_maps_are_rejected() {
+        for ordinals in [&[1, 1][..], &[2, 1][..], &[0, 3][..]] {
+            let error = validate(
+                2,
+                0,
+                Some(RecordSlots {
+                    original_len: 3,
+                    ordinals,
+                }),
+            )
+            .unwrap_err();
+            assert!(matches!(error, OffscreenError::RecordSlotsInvalid));
+            assert!(error.is_frame_wide());
+        }
+    }
+
+    #[test]
+    fn sparse_maximum_ordinal_is_valid_without_dense_extent_allocation() {
+        assert!(
+            validate(
+                1,
+                0,
+                Some(RecordSlots {
+                    original_len: usize::MAX,
+                    ordinals: &[usize::MAX - 1]
+                })
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn ordinary_unmapped_offset_overflow_is_rejected() {
+        let error =
+            validate_record_slots(1, usize::MAX, BuildKind::Ordinary, false, None).unwrap_err();
+        assert!(matches!(error, OffscreenError::RecordSlotOverflow));
+    }
+}

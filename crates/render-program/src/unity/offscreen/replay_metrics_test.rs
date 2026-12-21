@@ -49,6 +49,7 @@ fn measure(rig: &mut Rig, frame: &OffscreenFrame, kind: BuildKind) -> ReplayMetr
             BuildOffer {
                 kind,
                 record_offset: 0,
+                record_slots: None,
                 retain_selections: false,
                 replay: Some(&replay),
             },
@@ -128,6 +129,7 @@ fn replay_metrics_missing_slots_name_the_kind_of_their_own_book_and_sync_does_no
             BuildOffer {
                 kind: Sync,
                 record_offset: 0,
+                record_slots: None,
                 retain_selections: false,
                 replay: None,
             },
@@ -179,6 +181,7 @@ fn replay_metrics_diagnostics_refusals_and_disabled_builds_do_not_publish() {
                 BuildOffer {
                     kind: Ordinary,
                     record_offset: 0,
+                    record_slots: None,
                     retain_selections: false,
                     replay: Some(&replay)
                 },

@@ -544,21 +544,11 @@ fn tracked_empty_texture(
         },
     )?)
 }
-fn empty_texture(device: &wgpu::Device) -> wgpu::Texture {
-    device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("empty decal array"),
-        size: wgpu::Extent3d {
-            width: 1,
-            height: 1,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING,
-        view_formats: &[],
-    })
+fn empty_texture(
+    device: &wgpu::Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
+) -> Result<worldrunner_render_gpu::census::Tracked<wgpu::Texture>, DrawError> {
+    tracked_empty_texture(device, census)
 }
 fn array_view(texture: &wgpu::Texture) -> wgpu::TextureView {
     texture.create_view(&wgpu::TextureViewDescriptor {
@@ -572,52 +562,42 @@ pub(crate) fn empty_group(
     layout: &wgpu::BindGroupLayout,
     frame: &wgpu::Buffer,
 ) -> wgpu::BindGroup {
-    let zero_lights = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("immutable zero local lights test buffer"),
-        size: super::local_lights::BYTES,
-        usage: wgpu::BufferUsages::STORAGE,
-        mapped_at_creation: false,
-    });
-    empty_group_with_lights(device, layout, frame, &zero_lights)
+    let census = worldrunner_render_gpu::census::MemoryCensus::new();
+    let zero_lights = super::local_lights::zero_buffer(device, &census)
+        .expect("immutable zero local lights");
+    empty_group_with_lights(device, &census, layout, frame, &zero_lights)
+        .expect("empty decal group")
 }
 
 pub(crate) fn empty_group_with_lights(
     device: &wgpu::Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
     layout: &wgpu::BindGroupLayout,
     frame: &wgpu::Buffer,
     zero_lights: &wgpu::Buffer,
-) -> wgpu::BindGroup {
-    empty_group_with(
+) -> Result<wgpu::BindGroup, DrawError> {
+    let decals = empty_buffer(device, census)?;
+    let previous = previous_buffer(device, census)?;
+    Ok(empty_group_with(
         device,
+        census,
         layout,
         FrameBuffers {
             frame,
-            decals: &device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("decal volumes"),
-                size: BYTES as u64,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }),
-            previous: &device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("previous frame"),
-                size: crate::frame::temporal::PREVIOUS_FRAME_BYTES as u64,
-                usage: wgpu::BufferUsages::UNIFORM
-                    | wgpu::BufferUsages::COPY_DST
-                    | wgpu::BufferUsages::COPY_SRC,
-                mapped_at_creation: false,
-            }),
+            decals: &decals,
+            previous: &previous,
             local_lights: zero_lights,
             histogram: None,
         },
-    )
+    ))
 }
 fn empty_group_with(
     device: &wgpu::Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
     layout: &wgpu::BindGroupLayout,
     buffers: FrameBuffers<'_>,
 ) -> wgpu::BindGroup {
-    let palette = Palette::empty(device, &worldrunner_render_gpu::census::MemoryCensus::new())
-        .expect("test decal palette allocation");
+    let palette = Palette::empty(device, census).expect("test decal palette allocation");
     group_with(device, layout, buffers, &palette.views, &palette.sampler)
 }
 

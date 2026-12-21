@@ -44,11 +44,20 @@ pub(super) fn allocate_frame_slots(
                 BufferUsages::UNIFORM | BufferUsages::COPY_SRC,
                 &[0u8; FRAME_UNIFORM_BYTES],
             )?;
-            let group =
-                super::decals::empty_group_with_lights(device, layout, &buffer, &zero_lights);
-            Ok((buffer, group))
+            let group = super::decals::empty_group_with_lights(
+                device,
+                census,
+                layout,
+                &buffer,
+                &zero_lights,
+            )
+            .map_err(|error| match error {
+                super::DrawError::Memory(refusal) => refusal,
+                other => panic!("empty decal group: {other:?}"),
+            })?;
+            Ok::<_, worldrunner_render_gpu::census::MemoryRefusal>((buffer, group))
         })
-        .collect::<Result<Vec<_>, worldrunner_render_gpu::census::MemoryRefusal>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     Ok((slots, zero_lights))
 }
 

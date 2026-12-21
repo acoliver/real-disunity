@@ -398,10 +398,15 @@ pub(super) fn depth_frames(
                 )?;
                 let group = crate::draw::decals::empty_group_with_lights(
                     context.device(),
+                    context.submission().census(),
                     layout,
                     &buffer,
                     &zero_lights,
-                );
+                )
+                .map_err(|error| match error {
+                    crate::draw::DrawError::Memory(refusal) => refusal,
+                    other => panic!("empty decal group: {other:?}"),
+                })?;
                 Ok((buffer, group))
             },
         )

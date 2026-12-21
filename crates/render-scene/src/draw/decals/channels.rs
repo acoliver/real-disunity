@@ -95,7 +95,7 @@ impl ChannelPlan {
     }
 
     pub fn view(&self, decals: &super::Decals, array: usize) -> wgpu::TextureView {
-        let texture = if let Some(handles) = self.layers.get(array) {
+        if let Some(handles) = self.layers.get(array) {
             let layers: Vec<_> = handles
                 .iter()
                 .map(|handle| {
@@ -105,21 +105,19 @@ impl ChannelPlan {
                     .expect("validated decal channel")
                 })
                 .collect();
-            crate::upload::upload_palette_array(
+            let texture = crate::upload::upload_palette_array(
                 &decals.device,
                 &decals.authority,
                 "decal shape array",
                 &layers,
             )
-            .expect("validated bounded decal array")
+            .expect("validated bounded decal array");
+            super::array_view(&texture)
         } else {
-            decals.authority.census().track_texture(
-                worldrunner_render_gpu::census::ResourceClass::Texture,
-                "empty decal array",
-                empty_texture(&decals.device),
-            )
-        };
-        super::array_view(&texture)
+            let texture = empty_texture(&decals.device, decals.authority.census())
+                .expect("empty decal channel texture fits");
+            super::array_view(&texture)
+        }
     }
 }
 

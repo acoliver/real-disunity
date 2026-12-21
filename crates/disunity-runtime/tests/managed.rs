@@ -86,6 +86,8 @@ fn build_fixture(root: &Path) -> ManagedHostConfig {
         .args(["build", "--warnaserror"])
         .arg(root.join("csharp/Disunity.Tests/Disunity.Tests.csproj")));
     run(Command::new(&dotnet)
+        // GraphicsTestHost launches Cargo for managed_console; it must inherit the same target.
+        .env("CARGO_TARGET_DIR", &target)
         .arg(root.join("csharp/Disunity.Tests/bin/Debug/net8.0/Disunity.Tests.dll"))
         .arg(target.join("debug").join(library)));
     let managed = root.join("csharp/PortableFixture/bin/Debug/net8.0");

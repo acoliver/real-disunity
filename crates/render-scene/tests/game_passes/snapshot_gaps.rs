@@ -4,9 +4,11 @@
 use super::box_copy_game::read_half_grid;
 use super::fixture::{Rig, SIZE, quad_scene};
 use super::snapshot_game::{
-    COLOR_COPY, DEPTH_PROBE, Fill, LINEAR_PASS, Plan, SnapGame, built_handle, read_texels, texel,
+    COLOR_COPY, DEPTH_PROBE, Fill, LINEAR_PASS, Plan, Seen, SnapGame, built_handle, read_texels,
+    texel,
 };
 use super::snapshots::{COVERED, DEPTHS, UNCOVERED};
+use std::sync::{Arc, Mutex};
 use worldrunner_render_post::FrameConfig;
 use worldrunner_render_scene::compositor::{FrameSnapshotError, SnapshotReads, SnapshotStatistics};
 
@@ -159,6 +161,50 @@ fn reconfiguring_to_another_extent_owns_the_device_depth_before_the_next_frame_p
     assert_eq!(rig.renderer.snapshot_statistics(), owned);
     assert_eq!(seen.lock().unwrap().lent, [Ok(()), Ok(())]);
 }
+fn render_publication(
+    rig: &mut Rig,
+    seen: &Arc<Mutex<Seen>>,
+    frame: usize,
+    height: i64,
+) -> Vec<[f32; 4]> {
+    seen.lock().unwrap().replan = Some(Plan {
+        copy_color: true,
+        probe_depth: true,
+        fill: if frame % 2 == 0 {
+            Fill::AfterOpaque
+        } else {
+            Fill::Nowhere
+        },
+        ..Plan::default()
+    });
+    rig.render_in_slot(frame % 3, height).unwrap();
+    let color = rig.renderer.game_targets().texture(COLOR_COPY).unwrap();
+    let probe = rig.renderer.game_targets().texture(DEPTH_PROBE).unwrap();
+    let probed = read_texels(rig, &probe, 16);
+    let [device, linear, ..] = texel(&probed, 4, COVERED.0, COVERED.1);
+    let metres = height as f32 / 1000.0;
+    assert!(
+        (linear - metres).abs() < 1e-3,
+        "frame {frame}: {linear} m, expected {metres} m"
+    );
+    assert!(
+        (device - device_depth_at(metres)).abs() < 1e-5,
+        "frame {frame}: device depth {device}, expected {}",
+        device_depth_at(metres)
+    );
+    read_half_grid(rig, &color)
+}
+fn assert_fresh_publications(colors: &[Vec<[f32; 4]>]) {
+    assert_ne!(
+        colors[0], colors[1],
+        "the second publication has fresh colour"
+    );
+    assert_ne!(
+        colors[1], colors[2],
+        "the third publication has fresh colour"
+    );
+    assert_ne!(colors[2], colors[3], "the reused slot has fresh colour");
+}
 
 #[test]
 fn views_follow_slot_and_publication() {
@@ -180,44 +226,12 @@ fn views_follow_slot_and_publication() {
         settings.game_passes = inventory;
     });
     let heights = [3000, 5000, 8000, 2000];
-    let mut colors = Vec::new();
-    for (frame, height) in heights.into_iter().enumerate() {
-        seen.lock().unwrap().replan = Some(Plan {
-            copy_color: true,
-            probe_depth: true,
-            fill: if frame % 2 == 0 {
-                Fill::AfterOpaque
-            } else {
-                Fill::Nowhere
-            },
-            ..Plan::default()
-        });
-        rig.render_in_slot(frame % 3, height).unwrap();
-        let color = rig.renderer.game_targets().texture(COLOR_COPY).unwrap();
-        colors.push(read_half_grid(&rig, &color));
-        let probe = rig.renderer.game_targets().texture(DEPTH_PROBE).unwrap();
-        let probed = read_texels(&rig, &probe, 16);
-        let [device, linear, ..] = texel(&probed, 4, COVERED.0, COVERED.1);
-        let metres = f32::from(u16::try_from(height).unwrap()) / 1000.0;
-        assert!(
-            (linear - metres).abs() < 1e-3,
-            "frame {frame}: linear depth {linear} m, expected {metres} m"
-        );
-        assert!(
-            (device - device_depth_at(metres)).abs() < 1e-5,
-            "frame {frame}: device depth {device}, expected {}",
-            device_depth_at(metres)
-        );
-    }
-    assert_ne!(
-        colors[0], colors[1],
-        "the second publication has fresh colour"
-    );
-    assert_ne!(
-        colors[1], colors[2],
-        "the third publication has fresh colour"
-    );
-    assert_ne!(colors[2], colors[3], "the reused slot has fresh colour");
+    let colors = heights
+        .into_iter()
+        .enumerate()
+        .map(|(frame, height)| render_publication(&mut rig, &seen, frame, height))
+        .collect::<Vec<_>>();
+    assert_fresh_publications(&colors);
     let handle = built_handle();
     assert_eq!(
         handle.current().unwrap_err(),

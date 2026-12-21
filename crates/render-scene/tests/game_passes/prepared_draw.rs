@@ -224,3 +224,60 @@ fn separately_prepared_frames_keep_their_external_groups() {
         after_group_change.bind_groups_built
     );
 }
+
+struct ZeroUniformGame;
+
+impl GameFeatureFactory for ZeroUniformGame {
+    fn name(&self) -> &'static str {
+        "zero uniform"
+    }
+
+    fn build(&self, build: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {
+        let (program, external) = color_program(&build.resources)?;
+        let buffer = build
+            .resources
+            .declare_uniforms("zero uniform", &[16], None)
+            .map_err(|error| FrameError::FeaturePreparation {
+                feature: self.name(),
+                reason: error.to_string(),
+            })?[0];
+        let mut draw = GameDraw::fullscreen(
+            self.name(),
+            build.resources.clone(),
+            program,
+            external,
+            Vec::new(),
+        )?;
+        let resources = build.resources.clone();
+        let spec = GamePassSpec::new(GamePlace::BeforePost, 0).writing([ColorOutput::Frame]);
+        Ok(build.draw_feature(vec![spec], move |context: &mut PrepareContext<'_>| {
+            let import = resources
+                .import_buffer(EngineSemantic::named("frame color"), buffer)
+                .map_err(|error| FrameError::FeaturePreparation {
+                    feature: "zero uniform",
+                    reason: error.to_string(),
+                })?;
+            let entry = PassEntry::new(PassSlot::Game(GamePlace::BeforePost));
+            let state = PassTarget::of(context, entry)?.render_state(RasterState {
+                cull: None,
+                front_face: wgpu::FrontFace::Ccw,
+                alpha_to_coverage: false,
+            });
+            draw.prepare(context, entry, &state, &[import])
+            .map(|prepared| vec![prepared])
+        }))
+    }
+}
+
+#[test]
+fn submitted_draw_reads_zero_initialized_uniform_without_mapping_error() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let scene = super::fixture::quad_scene();
+    let mut rig = super::fixture::Rig::new(&scene, super::fixture::SIZE, |settings| {
+        settings.game_passes = GamePasses::new().with(Arc::new(ZeroUniformGame));
+    });
+    let pixels = rig.render().unwrap();
+    let center = pixels[(super::fixture::SIZE[1] / 2 * super::fixture::SIZE[0]
+        + super::fixture::SIZE[0] / 2) as usize];
+    assert_eq!(center, [0, 0, 0, 0]);
+}

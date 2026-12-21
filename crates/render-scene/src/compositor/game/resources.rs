@@ -365,21 +365,20 @@ impl GameResources {
                 )
                 .map_err(|refusal| refusal.to_string())
         };
-        let buffer: Result<Tracked<wgpu::Buffer>, String> = match provided {
-            Some(bytes) => filled(&self.device, create, bytes),
-            None => {
-                let scope =
-                    worldrunner_render_gpu::configuration::AllocationScope::new(&self.device);
-                let created = create();
-                if created.is_ok() {
-                    match scope.finish() {
-                        Ok(()) => created,
-                        Err(error) => Err(error.to_string()),
-                    }
-                } else {
-                    scope.finish().ok();
-                    created
-                }
+        let buffer: Result<Tracked<wgpu::Buffer>, String> = if let Some(bytes) = provided {
+            filled(&self.device, create, bytes)
+        } else {
+            let scope =
+                worldrunner_render_gpu::configuration::AllocationScope::new(&self.device);
+            let created = create();
+            if created.is_ok() {
+                scope
+                    .finish()
+                    .map_err(|error| error.to_string())
+                    .and(created)
+            } else {
+                scope.finish().ok();
+                created
             }
         };
         let buffer = buffer.map_err(|reason| GameResourceError::Allocation {

@@ -298,8 +298,11 @@ struct Game {
     snapshots: FrameSnapshotHandle,
     programs: Programs,
     copy: OpaqueBoxCopy,
-    draws: Arc<Mutex<Vec<(PassEntry, Arc<PreparedProgramDraw>)>>>,
+    draws: Draws,
 }
+
+/// A prepared draw and the entry it was prepared for.
+type Draws = Arc<Mutex<Vec<(PassEntry, Arc<PreparedProgramDraw>)>>>;
 
 const PATTERN_ENTRY: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::AfterOpaque), 0);
 pub const BOX_ENTRY: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::AfterOpaqueSnapshots), 0);
@@ -486,7 +489,7 @@ struct GameShared {
     snapshots: FrameSnapshotHandle,
     programs: Programs,
     copy: OpaqueBoxCopy,
-    draws: Arc<Mutex<Vec<(PassEntry, Arc<PreparedProgramDraw>)>>>,
+    draws: Draws,
 }
 
 struct Frame {

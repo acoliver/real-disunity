@@ -182,3 +182,27 @@ fn a_blit_read_back_into_a_texture_shows_in_the_window_and_a_later_readback_repl
         "the window runs the GPU frame path once per update"
     );
 }
+
+#[test]
+fn session_windowless_run_attaches_and_detaches_the_render_drain() {
+    use crate::session_driver::SessionDriver;
+    use crate::session_e2e_tests::{prepared, window};
+    use crate::session_script::SessionScript;
+    use std::sync::mpsc;
+
+    let _turn = fixture_turn();
+    let (prepared, _data) = prepared("readback.fixture");
+    let window = window([SIZE, SIZE]);
+    let (viewer, driver, shared) = start_driver_for_session(&prepared, &window).unwrap();
+    let seen = std::sync::Arc::clone(&driver.drain_seen);
+    let (_commands, inbox) = mpsc::channel();
+    let (replies, _results) = mpsc::channel();
+    let script = SessionScript::new(inbox, replies, window.fixed_dt.unwrap());
+    let mut session = SessionDriver::new(driver, script);
+
+    assert_eq!(*seen.lock().unwrap(), None);
+    let mut run = viewer.windowless(&mut session, Some(shared)).unwrap();
+    assert_eq!(*seen.lock().unwrap(), Some(true), "attach at startup");
+    run.shutdown().unwrap();
+    assert_eq!(*seen.lock().unwrap(), Some(false), "detach at shutdown");
+}

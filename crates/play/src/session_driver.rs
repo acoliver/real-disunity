@@ -15,11 +15,16 @@ use worldrunner_scene_viewer::{
 pub(crate) struct SessionDriver {
     driver: PlayerRetainedDriver,
     session: SessionScript,
+    awaiting_submission: bool,
 }
 
 impl SessionDriver {
     pub(crate) fn new(driver: PlayerRetainedDriver, session: SessionScript) -> Self {
-        Self { driver, session }
+        Self {
+            driver,
+            session,
+            awaiting_submission: false,
+        }
     }
 
     /// Requests exit from the viewer once the client quits, so the windowless
@@ -31,6 +36,10 @@ impl SessionDriver {
     }
 
     fn request_capture(&mut self, viewer: &mut RetainedHost) -> Result<(), PlayError> {
+        // After a refusal the last frame statistics can still describe an older scene.
+        if self.awaiting_submission {
+            return Ok(());
+        }
         if let Some(path) = self.session.claim_capture_request() {
             let frame = self.session.advanced().saturating_sub(1);
             if let Err(error) = self.driver.request_session_capture(viewer, frame, path) {
@@ -115,11 +124,13 @@ impl RetainedDriver for SessionDriver {
         viewer: &mut RetainedEventHost<'_>,
         event: &RetainedEvent,
     ) -> Result<(), String> {
-        if matches!(
-            event,
-            RetainedEvent::Presented { .. } | RetainedEvent::RenderedOffscreen { .. }
-        ) {
-            self.on_presented().map_err(|error| error.to_string())?;
+        match event {
+            RetainedEvent::SettingsRefused { .. } => self.awaiting_submission = true,
+            RetainedEvent::Presented { .. } | RetainedEvent::RenderedOffscreen { .. } => {
+                self.awaiting_submission = false;
+                self.on_presented().map_err(|error| error.to_string())?;
+            }
+            _ => {}
         }
         let result = self.driver.event(viewer, event);
         if let RetainedEvent::Capture { outcome, .. } = event {
@@ -241,5 +252,58 @@ mod tests {
         assert!(clock.error.is_none());
         assert!(clock.value.unwrap()["game_time"].is_number());
         assert!(results.try_recv().is_err());
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn pending_capture_stays_unclaimed_until_a_submission_after_refusal() {
+        use worldrunner_render_plan::{SceneDirection, SceneSun};
+        use worldrunner_scene_viewer::RetainedUpdate;
+
+        let _turn = fixture_turn();
+        let (prepared, _data) = prepared("session-ui.fixture");
+        let (mut viewer, inner, _gpu) =
+            crate::retained_driver::start_driver_for_session(&prepared, &window([64, 64])).unwrap();
+        let (commands, inbox) = mpsc::channel();
+        let (replies, results) = mpsc::channel();
+        let dt = Duration::from_millis(16);
+        let tick = RetainedTick {
+            frame: 0,
+            elapsed: Duration::ZERO,
+            dt,
+        };
+        let mut driver = SessionDriver::new(inner, SessionScript::new(inbox, replies, dt));
+        commands.send(SessionCommand::Step { ticks: 1 }).unwrap();
+        assert!(matches!(driver.session.next(&tick), Turn::Advance { .. }));
+        driver.session.after_presented(false);
+        assert!(results.try_recv().unwrap().error.is_none());
+        let before = viewer.accepted_generation();
+        let sun = SceneSun {
+            direction: SceneDirection::new([0, 0, 1_000_000]).unwrap(),
+            irradiance_micro: 1_000_000,
+        };
+        let effects = crate::scene_light::lit_effects(sun, viewer.options().camera).unwrap();
+        viewer
+            .apply(RetainedUpdate::Settings(Box::new(effects)))
+            .unwrap();
+        assert!(viewer.accepted_generation() > before);
+        viewer.refuse_settings_for_test(&mut driver);
+        assert!(viewer.statistics().is_none());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("held.png");
+        commands
+            .send(SessionCommand::Capture { path: path.clone() })
+            .unwrap();
+        for _ in 0..2 {
+            driver
+                .update(&mut viewer, &tick)
+                .expect("capture must wait for a new submission");
+            assert_eq!(driver.session.advanced(), 1);
+            assert!(driver.session.pending_capture());
+            assert!(!driver.driver.holding_for_capture().unwrap());
+            assert!(results.try_recv().is_err());
+            assert!(!path.exists());
+        }
+        assert_eq!(driver.session.claim_capture_request(), Some(path));
     }
 }

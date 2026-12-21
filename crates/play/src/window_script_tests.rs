@@ -266,6 +266,27 @@ fn a_capture_that_has_not_arrived_in_the_limit_names_its_frame() {
     assert_eq!(script.overdue(Duration::from_millis(1)), None, "it arrived");
 }
 
+#[test]
+fn direct_captures_reuse_the_last_submitted_generation_after_refusal() {
+    let mut script = WindowScript::new(&window(1, &[], &[]));
+    assert_eq!(script.direct_capture_generation(3, Some(1), 0), 3);
+    script.settings_refused(2);
+    assert_eq!(script.direct_capture_generation(3, Some(1), 0), 1);
+    script.requested(7, 0);
+    script.delivered(7, &completed(), 1).unwrap();
+    assert_eq!(script.direct_capture_generation(3, Some(1), 0), 1);
+}
+
+#[test]
+fn direct_captures_prefer_accepted_generations_when_work_is_queued_or_submitted() {
+    let mut script = WindowScript::new(&window(1, &[], &[]));
+    script.settings_refused(2);
+    assert_eq!(script.direct_capture_generation(3, Some(1), 1), 3);
+    assert_eq!(script.direct_capture_generation(4, Some(3), 0), 4);
+    script.settings_refused(5);
+    assert_eq!(script.direct_capture_generation(5, Some(4), 0), 4);
+}
+
 /// A delivered 2 by 1 capture: a red pixel and a blue one.
 fn completed() -> RetainedCaptureOutcome {
     RetainedCaptureOutcome::Completed {

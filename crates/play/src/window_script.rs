@@ -136,6 +136,8 @@ pub(crate) struct WindowScript {
     /// Game frames lost to refused settings, reported when the run finishes.
     cancelled: BTreeSet<u64>,
     terminal_captures: Vec<CheckedCapture>,
+    /// First generation discarded by the latest settings refusal, retained across retries.
+    refused_generation: Option<u64>,
     #[cfg(feature = "test-support")]
     display_evidence: Option<crate::DisplayCaptureEvidence>,
     /// When the oldest outstanding capture was asked for.
@@ -162,6 +164,7 @@ impl WindowScript {
             captures: Vec::new(),
             cancelled: BTreeSet::new(),
             terminal_captures: Vec::new(),
+            refused_generation: None,
             #[cfg(feature = "test-support")]
             display_evidence: None,
             asked: None,
@@ -351,7 +354,11 @@ impl WindowScript {
         frame: u64,
         file: PathBuf,
     ) -> Result<(), PlayError> {
-        let generation = viewer.accepted_generation();
+        let generation = self.direct_capture_generation(
+            viewer.accepted_generation(),
+            viewer.statistics().map(|stats| stats.generation),
+            viewer.preparations_in_flight(),
+        );
         let id = viewer
             .request_capture(generation)
             .map_err(|error| PlayError::Invalid(format!("capture {frame}: {error}")))?;
@@ -406,6 +413,21 @@ impl WindowScript {
     fn settings_refused(&mut self, first: u64) {
         for request in self.pending.values_mut() {
             request.refused_from.get_or_insert(first);
+        }
+        self.refused_generation = Some(first);
+    }
+
+    /// A refusal discards queued generations without rolling back the accepted counter.
+    /// Use the restored frame until the viewer accepts new work.
+    fn direct_capture_generation(
+        &self,
+        accepted: u64,
+        submitted: Option<u64>,
+        pending: usize,
+    ) -> u64 {
+        match (self.refused_generation, submitted, pending) {
+            (Some(first), Some(frame), 0) if frame < first && first <= accepted => frame,
+            _ => accepted,
         }
     }
 

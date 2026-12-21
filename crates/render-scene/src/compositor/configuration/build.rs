@@ -156,6 +156,12 @@ fn ensure_snapshots(
             crate::water::snapshots::Snapshots::new(device, settings.frame)
         }));
     }
+    // Water banks hold only the stock passes' depths. The overlay and the game read others,
+    // which are allocated here so that no frame allocates one inside a capture.
+    let depths = super::snapshots::depth_snapshots(settings);
+    for bank in renderer.snapshots.iter_mut().flatten() {
+        bank.ensure_depths(device, settings.frame, depths.linear, depths.post_water);
+    }
 }
 
 fn restore_timing(

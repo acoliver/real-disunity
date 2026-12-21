@@ -198,3 +198,47 @@ fn a_replaced_reflection_counts_no_stock_reflection_bytes() {
     );
     assert_eq!(replaced, plain);
 }
+
+/// Which depth snapshots every frame slot of a configured renderer holds once it is built:
+/// `[linear, post-water]`.
+fn configured_depths(context: &GpuContext, configuration: RendererConfiguration) -> [bool; 2] {
+    let mut renderer =
+        ConfiguredFrameRenderer::new(context, configuration, AllocationBudget(u64::MAX)).unwrap();
+    let banks = renderer
+        .renderer_mut()
+        .snapshots
+        .as_ref()
+        .expect("snapshot banks");
+    let all = |held: fn(&crate::water::snapshots::Snapshots) -> bool| banks.iter().all(held);
+    [
+        all(|bank| bank.linear_depth.is_some()),
+        all(|bank| bank.post_water_depth.is_some()),
+    ]
+}
+
+/// A configured renderer allocates every depth snapshot its frames write when it is built. A
+/// frame that allocated one itself would write a resource that a capture begun before it does
+/// not own.
+#[test]
+fn a_replaced_water_allocates_the_depths_its_frames_write_when_configured() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = pollster::block_on(GpuContext::request_for_test()).unwrap();
+    let mut ui_depth = configuration(StockReplacement::WATER, NO_READS, true, false);
+    ui_depth.ui_depth = true;
+    assert!(
+        configured_depths(&context, ui_depth)[1],
+        "the overlay's post-water depth"
+    );
+    let linear = SnapshotReads {
+        linear_depth: true,
+        ..SnapshotReads::NONE
+    };
+    assert_eq!(
+        configured_depths(
+            &context,
+            configuration(StockReplacement::WATER, linear, true, false)
+        ),
+        [true, false],
+        "the linear depth a game reads, and no post-water depth nobody reads"
+    );
+}

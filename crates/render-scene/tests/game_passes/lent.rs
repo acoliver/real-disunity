@@ -4,7 +4,6 @@
 use super::common::{self, texture_binding};
 use super::fixture::{Rig, SIZE, quad_scene};
 use std::sync::{Arc, Mutex};
-use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_plan::{
     MeshHandle, RenderScene, SceneAppend, SceneSpecularConvention, TextureHandle,
 };
@@ -243,10 +242,6 @@ impl GameFeatureFactory for LentGame {
             TargetDeclaration::new(OUT, wgpu::TextureFormat::Rgba8Unorm, TargetExtent::Frame)
                 .with_usage(wgpu::TextureUsages::COPY_SRC),
         ]
-    }
-
-    fn resource_budget(&self) -> AllocationBudget {
-        AllocationBudget(1 << 20)
     }
 
     fn build(&self, context: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {

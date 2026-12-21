@@ -1,8 +1,12 @@
+use super::ObjectSources;
 use super::ScenePipelines;
+use crate::object::contexts::{
+    ForwardInputs, ForwardOrigin, ObjectContextInputs, ReceiverSibling, StoredText, TermInputs,
+    TextOrigin, step,
+};
 #[cfg(test)]
 use crate::renderer::ScenePipelineOptions;
 use crate::scene_metadata::receiver::ReceiverLayout;
-use crate::shader::ForwardSources;
 use std::{collections::BTreeMap, sync::Arc};
 #[cfg(test)]
 mod test_hooks;
@@ -78,6 +82,7 @@ pub(super) struct Options {
 #[derive(Clone, Debug)]
 pub(super) struct Specialization {
     device: wgpu::Device,
+    origin: TextOrigin,
     source: Arc<str>,
     unlit: Arc<str>,
     terrain: Arc<str>,
@@ -94,19 +99,24 @@ pub(super) struct Specialization {
     receivers: Arc<parking_lot::RwLock<BTreeMap<(ReceiverLayout, bool), ScenePipelines>>>,
 }
 impl Specialization {
+    #[expect(clippy::too_many_arguments)]
     pub fn new(
         device: &wgpu::Device,
-        sources: ForwardSources<'_>,
+        origin: TextOrigin,
+        source: Arc<str>,
+        terrain: &str,
         shadow: &ShadowLayouts,
         screen: Option<&wgpu::BindGroupLayout>,
         options: Options,
         family: &crate::terrain::program::Family,
     ) -> Self {
+        let unlit: Arc<str> = super::unlit_source(&source).as_ref().into();
         Self {
             device: device.clone(),
-            source: sources.object.into(),
-            unlit: super::unlit_source(sources.object).as_ref().into(),
-            terrain: sources.terrain.into(),
+            origin,
+            source,
+            unlit,
+            terrain: terrain.into(),
             shadow: shadow.clone(),
             screen: screen.cloned(),
             options,
@@ -130,14 +140,25 @@ impl ScenePipelines {
         spec.cache
             .diagnostics
             .get_or_init(|| {
+                let object = match &spec.origin {
+                    TextOrigin::Inputs(inputs) => {
+                        let parent = inputs.forward("diagnostics variant");
+                        TextOrigin::Inputs(ObjectContextInputs::Forward(ForwardInputs {
+                            diagnostics: true,
+                            ..parent
+                        }))
+                    }
+                    #[cfg(test)]
+                    TextOrigin::Verbatim(_) => spec.origin.clone(),
+                };
                 let mut selected = Self::with_constants(
                     &spec.device,
                     super::SceneTarget {
                         format: self.color_format,
                         samples: self.samples,
                     },
-                    ForwardSources {
-                        object: &spec.source,
+                    ObjectSources {
+                        object,
                         terrain: &spec.terrain,
                     },
                     &spec.shadow,
@@ -156,33 +177,40 @@ impl ScenePipelines {
     }
 
     pub(crate) fn alpha_context(&self) -> crate::object::program::Context {
-        use crate::object::program::{Context, Description, Entry};
+        use crate::object::program::{Context, Description, DescriptionText, Entry};
         let spec = &self.specialization;
         spec.alpha
             .write()
             .get_or_insert_with(|| {
                 let shadowed = spec.shadow.object.is_some();
-                let stock = if shadowed {
-                    crate::shadows::SHADOWED_WGSL
-                } else {
-                    crate::shader::ENVIRONMENT_WGSL
-                };
-                let diagnostic = spec
-                    .options
-                    .local_light_diagnostics
-                    .then(|| super::local_light_diagnostics::source(stock));
-                let stock = diagnostic.as_deref().unwrap_or(stock);
                 let reflection = self.alpha_uses_environment();
+                let stored = match &spec.origin {
+                    TextOrigin::Inputs(inputs) => {
+                        let forward = inputs.forward("alpha");
+                        assert_eq!(
+                            shadowed,
+                            matches!(forward.origin, ForwardOrigin::Shadowed { .. }),
+                            "alpha shadow layout must match the recorded forward origin"
+                        );
+                        assert_eq!(
+                            spec.options.local_light_diagnostics, forward.diagnostics,
+                            "alpha diagnostics option must match the recorded forward inputs"
+                        );
+                        StoredText::built(ObjectContextInputs::Alpha(forward))
+                    }
+                    #[cfg(test)]
+                    TextOrigin::Verbatim(text) => {
+                        let source =
+                            step::alpha(text, shadowed, spec.options.local_light_diagnostics);
+                        StoredText::verbatim(&source, false)
+                    }
+                };
                 let mut constants = constants(spec.options.specular).to_vec();
                 raster_constants(&mut constants, spec.options.front_face);
                 Context::new(
                     Description {
                         device: spec.device.clone(),
-                        source: if reflection {
-                            crate::ssr::forward::replay_source(stock, false).into()
-                        } else {
-                            stock.into()
-                        },
+                        text: DescriptionText::Object(stored),
                         colors: vec![self.color_format],
                         samples: self.samples,
                         front_face: spec.options.front_face,
@@ -191,7 +219,6 @@ impl ScenePipelines {
                         } else {
                             super::DepthMode::Shared
                         },
-                        previous_transforms: false,
                         constants,
                         frame: self.frame_layout().clone(),
                         shadow: shadowed
@@ -218,24 +245,48 @@ impl ScenePipelines {
         receiver: ReceiverLayout,
         card_reject: bool,
     ) -> Self {
-        use crate::scene_metadata::receiver as metadata;
         let spec = &self.specialization;
         spec.receivers
             .write()
             .entry((receiver, card_reject))
             .or_insert_with(|| {
-                let source = if card_reject {
-                    metadata::card_reject_source(&spec.source, receiver)
-                } else {
-                    metadata::consumer_source(&spec.source, receiver, false)
+                let sibling = ReceiverSibling {
+                    layout: receiver,
+                    card_reject,
                 };
-                self.receiver_sibling(receiver, &source, card_reject)
+                let object = match &spec.origin {
+                    TextOrigin::Inputs(inputs) => {
+                        let forward = inputs.forward("receiver sibling");
+                        assert!(
+                            forward.gather.is_none(),
+                            "receiver sibling of a gathered forward: {forward:?}"
+                        );
+                        assert!(
+                            matches!(forward.origin, ForwardOrigin::Shadowed { .. }),
+                            "only shadowed forwards build receiver siblings: {forward:?}"
+                        );
+                        TextOrigin::Inputs(ObjectContextInputs::Forward(ForwardInputs {
+                            receiver: Some(sibling),
+                            ..forward
+                        }))
+                    }
+                    #[cfg(test)]
+                    TextOrigin::Verbatim(text) => {
+                        TextOrigin::Verbatim(step::receiver(text, sibling).into())
+                    }
+                };
+                self.receiver_sibling(receiver, object, card_reject)
             })
             .clone()
     }
 
-    /// Pipelines drawing objects with `source`. Terrain draws the plain consumer.
-    fn receiver_sibling(&self, receiver: ReceiverLayout, source: &str, card_reject: bool) -> Self {
+    /// Pipelines drawing objects with `object`. Terrain draws the plain consumer.
+    fn receiver_sibling(
+        &self,
+        receiver: ReceiverLayout,
+        object: TextOrigin,
+        card_reject: bool,
+    ) -> Self {
         use crate::scene_metadata::receiver as metadata;
         let spec = &self.specialization;
         let terrain = metadata::consumer_source(&spec.terrain, receiver, true);
@@ -254,8 +305,8 @@ impl ScenePipelines {
                 format: self.color_format,
                 samples: self.samples,
             },
-            ForwardSources {
-                object: source,
+            ObjectSources {
+                object,
                 terrain: &terrain,
             },
             &layouts,
@@ -292,8 +343,8 @@ impl ScenePipelines {
                         format: self.color_format,
                         samples: self.samples,
                     },
-                    ForwardSources {
-                        object: &spec.source,
+                    ObjectSources {
+                        object: spec.origin.clone(),
                         terrain: &spec.terrain,
                     },
                     &spec.shadow,
@@ -316,16 +367,33 @@ impl ScenePipelines {
         receiver: worldrunner_render_plan::SceneSsaoReceiver,
     ) -> Self {
         let spec = &self.specialization;
-        if !crate::ssao::receiver::gathers(receiver)
-            || !spec.source.contains("fn screen_ao(")
-            || spec.source.contains("fn receiver_gather(")
-        {
+        let Some(source) = step::gather(&spec.source, receiver) else {
             return self.clone();
-        }
+        };
         spec.gather
             .write()
             .get_or_insert_with(|| {
-                let source = crate::ssao::receiver::source(&spec.source, receiver);
+                let object = match &spec.origin {
+                    TextOrigin::Inputs(ObjectContextInputs::Forward(forward)) => {
+                        TextOrigin::Inputs(ObjectContextInputs::Forward(ForwardInputs {
+                            gather: Some(receiver),
+                            ..*forward
+                        }))
+                    }
+                    TextOrigin::Inputs(ObjectContextInputs::Term(term)) => {
+                        TextOrigin::Inputs(ObjectContextInputs::Term(TermInputs {
+                            gather: Some(receiver),
+                            ..*term
+                        }))
+                    }
+                    TextOrigin::Inputs(other) => {
+                        panic!("gather sibling of a {other:?} context")
+                    }
+                    #[cfg(test)]
+                    TextOrigin::Verbatim(_) => TextOrigin::Verbatim(source.into()),
+                };
+                #[cfg(not(test))]
+                let _ = source;
                 let terrain = crate::ssao::receiver::source(&spec.terrain, receiver);
                 let layout = if spec.source.contains("fn forward_reflection") {
                     crate::ssr::forward::receiver_layout(&spec.device, receiver)
@@ -338,8 +406,8 @@ impl ScenePipelines {
                         format: self.color_format,
                         samples: self.samples,
                     },
-                    ForwardSources {
-                        object: &source,
+                    ObjectSources {
+                        object,
                         terrain: &terrain,
                     },
                     &spec.shadow,
@@ -398,8 +466,8 @@ impl ScenePipelines {
                         format: self.color_format,
                         samples: self.samples,
                     },
-                    ForwardSources {
-                        object: &spec.source,
+                    ObjectSources {
+                        object: spec.origin.clone(),
                         terrain: &spec.terrain,
                     },
                     &spec.shadow,

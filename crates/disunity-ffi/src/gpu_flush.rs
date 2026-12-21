@@ -68,7 +68,8 @@ pub unsafe extern "C" fn disunity_gpu_flush_register_default(
 
 /// Runs the registered callback, if any, so that all pending offscreen work has executed when
 /// this returns. Without a callback nothing happens and the compute buffers keep the contents
-/// the CPU wrote.
+/// the CPU wrote. With no pending offscreen work there is nothing to execute, so the callback is
+/// not called: what a graphics take would clear stays for the frame's own take.
 #[unsafe(no_mangle)]
 pub extern "C" fn disunity_gpu_flush(world: u64) -> DisunityResult {
     let hook = {
@@ -79,6 +80,7 @@ pub extern "C" fn disunity_gpu_flush(world: u64) -> DisunityResult {
         match session.gpu_flush {
             None => return DisunityResult::ok(),
             Some(_) if session.flushing => None,
+            Some(_) if session.native.offscreen_work().is_empty() => return DisunityResult::ok(),
             Some(hook) => {
                 session.flushing = true;
                 Some(hook)

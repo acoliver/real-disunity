@@ -106,7 +106,7 @@ pub struct EngineConstants {
     state: Arc<parking_lot::RwLock<State>>,
     /// The scene the frame in flight lends, which terrain products are built from.
     scene: Lent<SceneSources>,
-    /// The factory whose runtime ledger and budget the terrain material arrays are charged to.
+    /// The factory whose runtime ledger the terrain material arrays are charged to.
     charge: Option<GameResources>,
 }
 
@@ -122,7 +122,7 @@ impl EngineConstants {
     }
 
     /// These constants as one factory's feature sees them: the same cache and scene, with the
-    /// arrays it asks for charged to `resources`, the factory's own ledger and budget.
+    /// arrays it asks for charged to `resources`, the factory's own ledger.
     pub(crate) fn charged_to(&self, resources: &GameResources) -> Self {
         Self {
             charge: Some(resources.clone()),
@@ -144,9 +144,11 @@ impl EngineConstants {
         let slot = &mut state.placeholders[which.slot()];
         let texture = slot.get_or_insert_with(|| {
             let texture = which.create(&self.device, &self.authority);
-            self.authority
-                .census()
-                .track_texture(ResourceClass::Texture, texture)
+            self.authority.census().track_texture(
+                ResourceClass::Texture,
+                "engine placeholder",
+                texture,
+            )
         });
         Import::texture(
             semantic,
@@ -181,6 +183,7 @@ impl EngineConstants {
                     convention,
                     texture: self.authority.census().track_texture(
                         ResourceClass::Texture,
+                        "brdf table",
                         crate::sky::preparation::table_texture(&self.device, BRDF_TABLE_SIZE),
                     ),
                     integration: Fill::default(),

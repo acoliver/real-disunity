@@ -15,6 +15,10 @@ use worldrunner_render_program::unity::shader::PassSelector;
 #[path = "../tests/flush/slot_identity_test.rs"]
 mod slot_identity_test;
 
+#[cfg(test)]
+#[path = "prefix_retry_test.rs"]
+mod prefix_retry;
+
 use super::{Adapted, OffscreenFrame, OffscreenHost, Record, Report};
 use crate::offscreen::adapter::{OffscreenAdapter, build};
 use crate::offscreen::compute::{ComputeAdapter, NoKernels};

@@ -227,6 +227,14 @@ fn plan_one<'a>(
         steps.push(step);
         return Ok(());
     }
+    if !retains_record_state(record) {
+        plan_record(svc, frame, (index, record), globals, steps)
+            .map_err(|error| Refusal::at(index, error))?;
+        if let Some(list_plan) = list_plan {
+            list_plan.finish_on_miss();
+        }
+        return Ok(());
+    }
     let key = super::selection::RecordKey::read(svc.textures, frame, record);
     let (record_offset, record_slots) = position;
     let slot = record_slots.map_or(index, |slots| slots[index]);
@@ -238,6 +246,17 @@ fn plan_one<'a>(
     }
     result.map_err(|error| Refusal::at(index, error))
 }
+fn retains_record_state(record: &Record) -> bool {
+    matches!(
+        record,
+        Record::CameraRender { .. }
+            | Record::Blit { .. }
+            | Record::Clear { .. }
+            | Record::Draws(_)
+            | Record::Procedural(_)
+    )
+}
+
 
 /// Plans one record into the steps it adds to `steps`: none for a record of globals or one that
 /// does nothing, which replaces `globals` for the records after it.

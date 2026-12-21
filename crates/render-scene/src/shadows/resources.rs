@@ -16,7 +16,7 @@ use worldrunner_render_gpu::submission::{FrameOwner, Publications};
 #[cfg(test)]
 use worldrunner_render_shadow::{DepthFragmentState, DepthPipelineDescriptor};
 use worldrunner_render_shadow::{
-    DepthMap, DepthMapBudget, DepthMapDescriptor, DepthMapError, ReceiverDescriptor,
+    DepthMap, DepthMapDescriptor, DepthMapError, ReceiverDescriptor,
     ReceiverDimension,
 };
 
@@ -242,8 +242,7 @@ impl ShadowMap {
                 worldrunner_render_gpu::census::ResourceClass::ShadowMap,
                 "directional shadow depth",
                 settings.depth_bytes(layers),
-            )
-            .map_err(|refusal| refused(&refusal))?;
+            )?;
         let depth = shadow_depth_map(device, &reserved, settings, layers)?;
         let sampler = settings.configuration().comparison_sampler(device);
         let slots: Vec<_> = (0..3)
@@ -300,20 +299,12 @@ impl Drop for ShadowMap {
     }
 }
 
-fn refused(refusal: &worldrunner_render_gpu::census::MemoryRefusal) -> DepthMapError {
-    DepthMapError::TextureBudget {
-        required: refusal.bytes,
-        budget: refusal.free,
-    }
-}
-
 fn shadow_depth_map(
     device: &wgpu::Device,
     reserved: &worldrunner_render_gpu::census::Reservation,
     settings: DirectionalShadowSettings,
     layers: u32,
 ) -> Result<DepthMap, DepthMapError> {
-    let maximum = u64::from(super::MAX_SHADOW_RESOLUTION);
     DepthMap::from_reservation(
         device,
         reserved,
@@ -323,12 +314,6 @@ fn shadow_depth_map(
             layers,
             receiver_dimension: ReceiverDimension::D2Array,
             readback: cfg!(test),
-            budget: DepthMapBudget {
-                max_resolution: super::MAX_SHADOW_RESOLUTION,
-                max_layers: 4,
-                max_texture_bytes: maximum * maximum * 4 * 4,
-                max_readback_bytes: if cfg!(test) { maximum * maximum * 4 } else { 0 },
-            },
         },
     )
 }

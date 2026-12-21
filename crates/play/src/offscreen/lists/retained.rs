@@ -1,0 +1,255 @@
+//! Lists kept across updates: a renderer list whose inputs are unchanged returns the records
+//! it made last time instead of being culled, sorted and built again.
+
+use super::{
+    Arc, Attachments, Culled, DrawList, DrawRaster, IMAGE_FRONT_FACE, ListDraw, MainLight, Mapper,
+    PropertyLayer, Record, RendererId, RendererListDesc, Vec3, candidate_indices, census_text,
+    main_key,
+};
+
+#[derive(Clone, Copy)]
+pub(super) struct RetainedInputs<'a> {
+    pub(super) position: usize,
+    pub(super) desc: &'a RendererListDesc,
+    pub(super) culled: &'a Arc<Culled>,
+    pub(super) mask: u32,
+    pub(super) target: &'a Attachments,
+    pub(super) raster: &'a DrawRaster,
+    pub(super) values: &'a Arc<PropertyLayer>,
+    pub(super) eye: Vec3,
+    pub(super) main: &'a MainLight,
+}
+
+impl Mapper<'_> {
+    pub(super) fn retained_hit(&mut self, inputs: &RetainedInputs<'_>) -> Option<Vec<Record>> {
+        let held = self
+            .storage
+            .retained_lists
+            .get_mut(inputs.position)?
+            .take()?;
+        let result = self.retained_hit_held(&held, inputs);
+        self.storage.retained_lists[inputs.position] = Some(held);
+        result
+    }
+
+    pub(super) fn retained_hit_held(
+        &mut self,
+        held: &super::super::frame::storage::RetainedList,
+        inputs: &RetainedInputs<'_>,
+    ) -> Option<Vec<Record>> {
+        let RetainedInputs {
+            desc,
+            culled,
+            mask,
+            target,
+            raster,
+            values,
+            eye,
+            main,
+            ..
+        } = *inputs;
+        if held.desc != *desc
+            || held.target != *target
+            || held.raster != *raster
+            || held.cull_mask != mask
+            || !Arc::ptr_eq(&held.culled, culled)
+            || held.eye_bits != eye.to_array().map(f32::to_bits)
+            || held.main != main_key(main)
+            || held.override_material != self.override_material_key(desc)
+            || !(Arc::ptr_eq(&held.values, values) || held.values.same_bits(values))
+        {
+            return None;
+        }
+        if !self.candidates_match(&held.culled, &held.candidates, desc) {
+            return None;
+        }
+        if let RendererListDesc::Draw {
+            override_material: Some(id),
+            ..
+        } = desc
+            && self.material(*id, None).is_err()
+        {
+            return None;
+        }
+        for (key, count) in &held.counts.left_out {
+            census_text::count(&mut self.report.lists.left_out, key, *count);
+        }
+        for (key, count) in &held.counts.draws_by_tag {
+            census_text::count(&mut self.report.lists.draws_by_tag, key, *count);
+        }
+        if held.counts.empty {
+            self.report.lists.empty += 1;
+            return Some(Vec::new());
+        }
+        if held.counts.shadow_drawn {
+            self.report.lists.shadow_drawn += 1;
+        } else if held.counts.drawn {
+            self.report.lists.drawn += 1;
+        }
+        self.report.lists.shadow_outside_view += held.counts.shadow_outside_view;
+        Some(vec![Record::Draws(Arc::clone(&held.list))])
+    }
+
+    pub(super) fn candidates_match(
+        &mut self,
+        held_culled: &Culled,
+        held_candidates: &[super::super::frame::storage::RetainedCandidate],
+        desc: &RendererListDesc,
+    ) -> bool {
+        let expected_len = match desc {
+            RendererListDesc::Draw { .. } => held_culled.kept.len(),
+            RendererListDesc::Shadow { .. } => {
+                held_culled.kept.len() + held_culled.outside_view.len()
+            }
+        };
+        if expected_len != held_candidates.len() {
+            return false;
+        }
+        let mut expected = candidate_indices(held_culled, desc);
+        for candidate in held_candidates {
+            let Some(index) = expected.next() else {
+                return false;
+            };
+            if index != candidate.index {
+                return false;
+            }
+            if self.snapshot.renderer_revisions.get(index).copied() != candidate.revision {
+                return false;
+            }
+            let usable = if candidate.usable {
+                self.list_renderer(index).is_ok()
+            } else {
+                self.frame.renderers.contains_key(&RendererId(index as u64))
+            };
+            if usable != candidate.usable {
+                return false;
+            }
+            if !self.materials_match(index, &candidate.materials) {
+                return false;
+            }
+        }
+        expected.next().is_none()
+    }
+
+    pub(super) fn materials_match(
+        &self,
+        index: usize,
+        held_materials: &[(worldrunner_world_simulation::graphics::MaterialId, u64, u64)],
+    ) -> bool {
+        let view = &self.snapshot.renderers[index];
+        let mut held = held_materials.iter();
+        for material in view.materials.iter().flatten() {
+            let Some((id, generation, shader_revision)) = held.next() else {
+                return false;
+            };
+            let current_generation = self
+                .snapshot
+                .materials
+                .get(material)
+                .map_or(0, |held| held.generation);
+            let current_shader_revision = self
+                .snapshot
+                .materials
+                .get(material)
+                .and_then(|held| self.available.shader_revisions.get(&held.shader).copied())
+                .unwrap_or(0);
+            if (*id, *generation, *shader_revision)
+                != (*material, current_generation, current_shader_revision)
+            {
+                return false;
+            }
+        }
+        held.next().is_none()
+    }
+
+    pub(super) fn retain_list(
+        &mut self,
+        inputs: &RetainedInputs<'_>,
+        counts: super::super::frame::storage::RetainedCounts,
+        draws: Vec<ListDraw>,
+    ) -> Arc<DrawList> {
+        let RetainedInputs {
+            position,
+            desc,
+            culled,
+            mask,
+            target,
+            raster,
+            values,
+            eye,
+            main,
+        } = *inputs;
+        let candidates = self.retained_candidates(desc, culled);
+        let list = Arc::new(DrawList {
+            camera_ui: None,
+            raster: *raster,
+            target: target.clone(),
+            values: Arc::clone(values),
+            front_face: IMAGE_FRONT_FACE,
+            draws,
+        });
+        if self.storage.cache_drain() {
+            if self.storage.retained_lists.len() <= position {
+                self.storage
+                    .retained_lists
+                    .resize_with(position + 1, || None);
+            }
+            self.storage.retained_lists[position] =
+                Some(super::super::frame::storage::RetainedList {
+                    desc: desc.clone(),
+                    target: target.clone(),
+                    raster: *raster,
+                    values: Arc::clone(values),
+                    eye_bits: eye.to_array().map(f32::to_bits),
+                    main: main_key(main),
+                    override_material: self.override_material_key(desc),
+                    culled: Arc::clone(culled),
+                    cull_mask: mask,
+                    candidates,
+                    list: Arc::clone(&list),
+                    counts,
+                });
+        }
+        list
+    }
+
+    pub(super) fn retained_candidates(
+        &self,
+        desc: &RendererListDesc,
+        culled: &Culled,
+    ) -> Vec<super::super::frame::storage::RetainedCandidate> {
+        candidate_indices(culled, desc)
+            .map(|index| {
+                let view = &self.snapshot.renderers[index];
+                let materials = view
+                    .materials
+                    .iter()
+                    .filter_map(|material| {
+                        material.map(|id| {
+                            let generation = self
+                                .snapshot
+                                .materials
+                                .get(&id)
+                                .map_or(0, |held| held.generation);
+                            let shader_revision = self
+                                .snapshot
+                                .materials
+                                .get(&id)
+                                .and_then(|held| {
+                                    self.available.shader_revisions.get(&held.shader).copied()
+                                })
+                                .unwrap_or(0);
+                            (id, generation, shader_revision)
+                        })
+                    })
+                    .collect();
+                super::super::frame::storage::RetainedCandidate {
+                    index,
+                    revision: self.snapshot.renderer_revisions.get(index).copied(),
+                    usable: self.frame.renderers.contains_key(&RendererId(index as u64)),
+                    materials,
+                }
+            })
+            .collect()
+    }
+}

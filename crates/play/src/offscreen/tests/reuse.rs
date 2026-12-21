@@ -74,10 +74,14 @@ fn reserve(frame: &mut OffscreenFrame) {
     }
     for record in &mut frame.records {
         if let Record::Draws(list) = record {
-            // ListStamp holds a weak ref, so Arc::get_mut fails here; the fixture
-            // is the sole strong owner, making make_mut a clone-free reservation.
-            assert_eq!(Arc::strong_count(list), 1);
-            Arc::make_mut(list).draws.reserve(512);
+            // A retained list is shared with FrameStorage::retained_lists by
+            // design, so reserve only when the frame is the sole owner; a
+            // shared list's draws Vec is kept across updates and needs no
+            // room here. ListStamp holds a weak ref, so Arc::get_mut is the
+            // same sole-owner check the renderer slots above use.
+            if let Some(list) = Arc::get_mut(list) {
+                list.draws.reserve(512);
+            }
         }
     }
 }

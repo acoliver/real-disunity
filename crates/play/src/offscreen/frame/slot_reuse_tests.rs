@@ -204,14 +204,16 @@ fn render_queue_changes_give_the_queued_ids_a_fresh_adapt_gives() {
     // A pair that is new in the middle of the encounter order.
     let mut moved = scene.take();
     moved.renderers.make_mut()[3].render_queue = Some(2600);
+    moved.renderer_revisions.make_mut()[3] += 1;
     scene.step(&moved, None);
     let next = scene.take();
     scene.step(&next, None);
     // Every pair of queue 2500 goes away, then returns.
     let mut dropped = scene.take();
-    for view in dropped.renderers.make_mut() {
+    for (index, view) in dropped.renderers.make_mut().iter_mut().enumerate() {
         if view.render_queue == Some(2500) {
             view.render_queue = Some(2000);
+            dropped.renderer_revisions.make_mut()[index] += 1;
         }
     }
     scene.step(&dropped, None);
@@ -219,6 +221,7 @@ fn render_queue_changes_give_the_queued_ids_a_fresh_adapt_gives() {
     scene.step(&again, None);
     let mut returned = scene.take();
     returned.renderers.make_mut()[5].render_queue = Some(2500);
+    returned.renderer_revisions.make_mut()[5] += 1;
     scene.step(&returned, None);
     let settled = scene.take();
     scene.step(&settled, None);
@@ -248,10 +251,10 @@ fn material_no_visible_renderer_uses_is_discarded_and_returns_with_its_renderers
 /// The allocations of the third update of `count` unchanged renderers.
 fn steady_allocations(count: u8) -> u64 {
     let mut scene = Scene::new(count);
-    for _ in 0..2 {
-        let warm = scene.take();
-        scene.step(&warm, None);
-    }
+    let first = scene.take();
+    scene.step(&first, None);
+    let warm = scene.take();
+    scene.step(&warm, None);
     let current = scene.take();
     let mut adapted = None;
     let measured = allocation_counter::measure(|| {

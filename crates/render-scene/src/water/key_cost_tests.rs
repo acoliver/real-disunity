@@ -20,7 +20,7 @@ fn later_frames_compute_no_pipeline_key() {
         })
         .collect();
     let config = FrameConfig::new([32, 32], wgpu::TextureFormat::Rgba16Float, 1);
-    let water = Water::new(&device, &authority, config, bodies).unwrap();
+    let water = Water::new(&device, &authority, config, bodies, true).unwrap();
     let frame = FrameUniform::new(&fixture_view(), None).unwrap();
     let stats = || water.programs.read().runtime().stats();
     let prepare = |slot| {

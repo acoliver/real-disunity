@@ -136,7 +136,7 @@ fn capture(host: &mut RetainedHost, renderer: &mut Renderer, generation: u64) ->
             id: actual,
             generation: observed,
             outcome: RetainedCaptureOutcome::Completed { image, .. },
-        }) = host.captures.take_event()
+        }) = host.take_capture_event()
         {
             assert_eq!((actual, observed), (id, generation));
             return image;
@@ -148,7 +148,7 @@ fn capture(host: &mut RetainedHost, renderer: &mut Renderer, generation: u64) ->
 fn outcome(host: &mut RetainedHost, renderer: &mut Renderer) -> RetainedEvent {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        renderer.publish_retained(host).unwrap();
+        host.publish_with(renderer).unwrap();
         if let Some(event) = host.take_replacement_event() {
             return event;
         }
@@ -189,7 +189,7 @@ fn capture_holds_scene_and_passes_until_its_last_sample() {
         assert_drawable_waits_for_capture(&host, old, generation);
         host.input(RetainedInput::Resized(size));
         renderer.resize(size).unwrap();
-        renderer.publish_retained(&mut host).unwrap();
+        host.publish_with(&mut renderer).unwrap();
         assert_eq!(host.ready_generation(), old);
         assert!(b.targets.lock().unwrap().is_empty());
         assert!(a.targets.lock().unwrap().iter().all(|t| *t == old_target));
@@ -200,17 +200,17 @@ fn capture_holds_scene_and_passes_until_its_last_sample() {
             id: actual,
             generation: captured,
             outcome: RetainedCaptureOutcome::RecipeCompleted { products, .. },
-        }) = host.captures.take_event()
+        }) = host.take_capture_event()
         else {
             panic!("old capture must complete on the held generation");
         };
         assert_eq!((actual, captured), (id, old));
-        assert!(host.first_drawable_events.is_empty());
+        assert!(host.drawable_events.is_empty());
         let old_sample = products.srgb8.unwrap();
         assert_eq!(old_sample.viewport, before.viewport);
         assert_eq!(pixel(&old_sample, [18, 18]), pixel(&before, [18, 18]));
         renderer.resize([0, 0]).unwrap();
-        renderer.publish_retained(&mut host).unwrap();
+        host.publish_with(&mut renderer).unwrap();
         assert!(host.take_replacement_event().is_none());
         renderer.resize(size).unwrap();
         assert_eq!(
@@ -247,14 +247,14 @@ fn capture_holds_scene_and_passes_until_its_last_sample() {
 }
 
 fn assert_drawable_waits_for_capture(host: &RetainedHost, old: u64, generation: u64) {
-    assert!(host.captures.holds_generation(old));
-    assert_eq!(host.first_drawable_generation, Some(generation));
-    assert!(host.first_drawable_events.is_empty());
+    assert!(host.render.captures.holds_generation(old));
+    assert_eq!(host.render.first_drawable_generation, Some(generation));
+    assert!(host.drawable_events.is_empty());
 }
 
 fn assert_drawable_failed_offscreen(host: &mut RetainedHost, generation: u64) {
     assert_eq!(
-        host.first_drawable_events.pop_front(),
+        host.drawable_events.pop_front(),
         Some(RetainedEvent::FirstPresentedDrawable {
             generation,
             outcome: crate::FirstPresentedDrawableOutcome::Failed(
@@ -262,7 +262,7 @@ fn assert_drawable_failed_offscreen(host: &mut RetainedHost, generation: u64) {
             ),
         })
     );
-    assert!(host.first_drawable_events.is_empty());
+    assert!(host.drawable_events.is_empty());
 }
 
 fn pixel(image: &RgbaImage, [x, y]: [usize; 2]) -> [u8; 4] {
@@ -295,8 +295,8 @@ fn factory_refusal_keeps_old_frame() {
         "{event:?}"
     );
     assert_eq!(
-        host.first_drawable_events.front(),
-        Some(&RetainedEvent::FirstPresentedDrawable {
+        host.drawable_events.pop_front(),
+        Some(RetainedEvent::FirstPresentedDrawable {
             generation: rejected,
             outcome: crate::FirstPresentedDrawableOutcome::Failed(
                 crate::FirstPresentedDrawableFailure::Superseded,
@@ -306,7 +306,10 @@ fn factory_refusal_keeps_old_frame() {
     assert_eq!(host.ready_generation(), 0);
     assert_eq!(renderer.presentation.scheduler.budget(), budget);
     assert_eq!(capture(&mut host, &mut renderer, 0), before);
-    assert_eq!(host.first_drawable_events.len(), 1);
+    assert!(
+        host.drawable_events.is_empty(),
+        "exactly one event was queued"
+    );
     let accepted = replace(&mut host, &a);
     assert!(accepted > rejected);
     assert_eq!(

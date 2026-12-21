@@ -84,18 +84,14 @@ fn residency_is_atomic_per_device_and_owned_by_the_source() {
         .resident(second.device(), second.submission())
         .unwrap();
     assert!(!std::sync::Arc::ptr_eq(&residents[0], &other));
-    assert_ne!(
-        residents[0]
+    let copies = |resident: &ResidentSource| {
+        resident
             .buffers
             .iter()
-            .map(worldrunner_render_gpu::census::Tracked::resource)
-            .collect::<Vec<_>>(),
-        other
-            .buffers
-            .iter()
-            .map(worldrunner_render_gpu::census::Tracked::resource)
+            .map(|buffer| wgpu::Buffer::clone(buffer))
             .collect::<Vec<_>>()
-    );
+    };
+    assert_ne!(copies(&residents[0]), copies(&other));
     assert_eq!(source.resident.lock().unwrap().len(), 2);
     for context in [&first, &second] {
         let mut registry = ResourceRegistry::default();

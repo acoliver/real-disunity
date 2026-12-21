@@ -100,7 +100,7 @@ fn feature_readbacks_equal_existing_targets_at_native_extents() {
             id: actual,
             outcome: RetainedCaptureOutcome::RecipeCompleted { products, .. },
             ..
-        }) = host.captures.take_event()
+        }) = host.take_capture_event()
         else {
             panic!("recipe result");
         };
@@ -136,13 +136,13 @@ fn submitted_feature_cancellation_delivers_once_and_releases_maps() {
     let (mut host, mut renderer) = setup(1, false);
     let id = host.request_capture_recipe(0, recipe()).unwrap();
     let _ = renderer.render_retained(&mut host).unwrap();
-    host.captures.cancel();
+    host.render.captures.cancel();
     assert!(
-        matches!(host.captures.take_event(), Some(RetainedEvent::Capture { id: actual, outcome: RetainedCaptureOutcome::Cancelled, .. }) if actual == id)
+        matches!(host.take_capture_event(), Some(RetainedEvent::Capture { id: actual, outcome: RetainedCaptureOutcome::Cancelled, .. }) if actual == id)
     );
     renderer.drain().unwrap();
     renderer.collect_retained(&mut host).unwrap();
-    assert!(host.captures.take_event().is_none());
+    assert!(host.take_capture_event().is_none());
     assert!(!renderer.streaming.captures.is_pending());
 }
 

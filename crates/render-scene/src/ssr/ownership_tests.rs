@@ -61,11 +61,11 @@ fn gpu_forward_ownership_rejects_inside_interval_foreground_and_partial_water_in
         4,
         false,
     );
-    draw(&context, &water.receivers[0][0], &mask, &[]);
+    draw(&context, &water.receivers()[0][0], &mask, &[]);
     let actual_depth =
         crate::ssao::passes::texture(context.device(), [3, 1], wgpu::TextureFormat::R32Float);
     upload(&context, &actual_depth, &[4.5; 3]);
-    let views = [&actual_depth, &water.receivers[0][0]]
+    let views = [&actual_depth, &water.receivers()[0][0]]
         .map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()));
     let pipeline = gpu::pipeline(context.device(), &ownership_source(), 1, false);
     let group = gpu::group(context.device(), &pipeline, Some(&ssr.uniform), &views);

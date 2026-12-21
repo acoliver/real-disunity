@@ -1,4 +1,5 @@
 //! Retained scene uploads, pipeline-compatible batches, and draw submission.
+use crossbeam_utils::atomic::AtomicCell;
 use std::array;
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 
@@ -47,6 +48,8 @@ mod blend_summary;
 mod caster_edits;
 mod celestial;
 mod compaction;
+#[cfg(test)]
+pub(crate) use compaction::cull::outside_clip;
 mod contact;
 mod contours;
 pub(crate) mod decals;
@@ -315,7 +318,13 @@ struct GpuTerrain {
     bounds: visibility::Bounds,
     page_bounds: [f32; 4],
     page_elevation: [f32; 2],
-    pages: Option<parking_lot::RwLock<crate::terrain::pages::scene::ScenePages>>,
+    /// The stock page pool, present while the camera passes draw the terrain.
+    pages: parking_lot::RwLock<
+        Option<std::sync::Arc<parking_lot::RwLock<crate::terrain::pages::scene::ScenePages>>>,
+    >,
+    /// What the stock page pool is made from, kept so that it is made again when the terrain
+    /// stops being replaced.
+    page_setup: Option<crate::terrain::pages::scene::PageSetup>,
     layered: Option<std::sync::Arc<crate::terrain::pages::layered_gpu::LayeredGpuSource>>,
     /// What the program runtime draws are lent, held by every draw made from it.
     resources: std::sync::Arc<crate::terrain::prepared::Resources>,
@@ -405,6 +414,9 @@ pub struct SceneGpu {
     terrain: Option<GpuTerrain>,
     /// Whether a game feature draws the terrain surface; set by the renderer each frame.
     terrain_surface_replaced: crossbeam_utils::atomic::AtomicCell<bool>,
+    /// Whether the device runs indirect draws, from the negotiated device at upload; a test
+    /// override replaces it so the direct path can be exercised on a capable device.
+    pub(crate) indirect_draws: crossbeam_utils::atomic::AtomicCell<bool>,
     pub(crate) overlay: Option<std::sync::Arc<overlay::OverlayGpu>>,
     // Scene replacements can share buffers until one of the two scenes is dropped.
     overlay_lineage: std::sync::Arc<parking_lot::RwLock<crate::dynamic::StreamResidency>>,
@@ -465,7 +477,7 @@ fn upload_scene_materials(
     )
 }
 
-fn scene_sampler(device: &Device) -> Sampler {
+fn material_sampler(device: &Device) -> Sampler {
     device.create_sampler(&crate::upload::material_sampler_descriptor(
         worldrunner_render_plan::TextureAnisotropy::default(),
     ))
@@ -488,6 +500,17 @@ fn upload_sky(
 }
 
 impl SceneGpu {
+    /// The full-resolution terrain type grid for game programs, when terrain is resident.
+    pub fn terrain_type_grid(&self) -> Option<(&wgpu::TextureView, [u32; 2])> {
+        self.terrain.as_ref().map(|terrain| {
+            let scene = terrain.resources.scene.as_ref();
+            (
+                &terrain.resources.grid_view,
+                [scene.columns(), scene.rows()],
+            )
+        })
+    }
+
     /// Every resident scene texture by table index, as one shared snapshot that stays the same
     /// object until an append or a texture replacement changes the table.
     pub(crate) fn lent_textures(&self) -> std::sync::Arc<[Texture]> {
@@ -524,7 +547,7 @@ impl SceneGpu {
             contact::height_buffer(device, authority.census(), &prepared.contact)?;
         let (textures, views) = upload_textures(device, authority, &prepared.textures)?;
         let (placeholder, placeholder_view) = placeholder_with_view(device, authority)?;
-        let sampler = scene_sampler(device);
+        let sampler = material_sampler(device);
         let (material_uniforms, material_imports) = upload_scene_materials(
             device,
             authority.census(),
@@ -543,13 +566,7 @@ impl SceneGpu {
             palette.map(|buffer| (*buffer).clone()),
         );
         objects.warm(pipelines.object_context());
-        let terrain = resources::upload_terrain(
-            device,
-            authority,
-            &prepared.scene,
-            &sampler,
-            (prepared.terrain.as_ref(), previous),
-        )?;
+        let terrain = resources::upload_terrain(device, authority, &prepared, &sampler, previous)?;
         let (decals, frame_slots) =
             decals::Decals::allocate(device, authority, &prepared, pipelines.frame_layout())?;
         let gpu = Self {
@@ -598,7 +615,8 @@ impl SceneGpu {
             tasks: std::sync::Arc::clone(authority.tasks()),
             gather: compaction::Shared::default(),
             terrain,
-            terrain_surface_replaced: crossbeam_utils::atomic::AtomicCell::new(false),
+            terrain_surface_replaced: AtomicCell::new(prepared.terrain_surface_replaced),
+            indirect_draws: AtomicCell::new(authority.supports_indirect_draws()),
             overlay: previous.and_then(|gpu| gpu.overlay.clone()),
             overlay_lineage: overlay::lineage(device, authority, previous),
             dynamic: crate::dynamic::DynamicGpu::default(),

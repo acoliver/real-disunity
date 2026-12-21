@@ -17,16 +17,21 @@ impl DriverAllocationError {
 }
 
 pub struct AllocationScope {
-    oom: wgpu::ErrorScopeGuard,
-    validation: wgpu::ErrorScopeGuard,
+    // Fields drop in declaration order, and wgpu pops error scopes last-pushed first, so a
+    // scope dropped without `finish` (an early `?`) must list them in reverse push order.
     internal: wgpu::ErrorScopeGuard,
+    validation: wgpu::ErrorScopeGuard,
+    oom: wgpu::ErrorScopeGuard,
 }
 impl AllocationScope {
     pub fn new(device: &wgpu::Device) -> Self {
+        let oom = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
         Self {
-            oom: device.push_error_scope(wgpu::ErrorFilter::OutOfMemory),
-            validation: device.push_error_scope(wgpu::ErrorFilter::Validation),
-            internal: device.push_error_scope(wgpu::ErrorFilter::Internal),
+            internal,
+            validation,
+            oom,
         }
     }
     pub fn finish(self) -> Result<(), DriverAllocationError> {
@@ -164,6 +169,16 @@ mod tests {
         ));
         assert_eq!((*config.current(), config.generation()), (7, 0));
         assert!(authority.is_idle());
+        assert!(AllocationScope::new(&device).finish().is_ok());
+    }
+
+    #[test]
+    fn a_scope_dropped_without_finish_pops_its_scopes_in_reverse_push_order() {
+        let gpu =
+            crate::test_support::TestGpu::shared(&crate::device::DeviceRequirements::default())
+                .unwrap();
+        let device = gpu.device;
+        drop(AllocationScope::new(&device));
         assert!(AllocationScope::new(&device).finish().is_ok());
     }
 }

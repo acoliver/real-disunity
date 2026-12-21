@@ -131,6 +131,7 @@ fn layer(values: &[(&str, [f32; 4])]) -> PropertyLayer {
 
 fn material(shader: ShaderId, tint: [f32; 4]) -> Material {
     Material {
+        revision: 0,
         shader: Some(shader),
         keywords: Vec::new(),
         properties: layer(&[("_Tint", tint)]),
@@ -142,6 +143,7 @@ fn material(shader: ShaderId, tint: [f32; 4]) -> Material {
 
 fn renderer(material: u64, layer_index: u32, place: [f32; 4]) -> Renderer {
     Renderer {
+        revision: 0,
         mesh: MeshId(1),
         materials: vec![MaterialId(material)].into(),
         layer: layer_index,

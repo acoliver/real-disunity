@@ -116,14 +116,14 @@ fn mixed_capture(context: &GpuContext, policy: SceneSsr) -> MixedCapture {
         }
     }
     let mut water = water_tests::water_fixture(context, config);
-    for texture in &mut water.receivers[0][..2] {
+    for texture in &mut water.receivers.as_mut().expect("stock receivers")[0][..2] {
         *texture =
             crate::ssao::passes::texture(context.device(), size, wgpu::TextureFormat::Rgba16Float);
     }
-    upload(context, &water.receivers[0][0], &water_normals);
+    upload(context, &water.receivers()[0][0], &water_normals);
     upload(
         context,
-        &water.receivers[0][1],
+        &water.receivers()[0][1],
         &[0.5, 0.5, 0.0, 0.0].repeat(65 * 65),
     );
     let depth = mirror_water_depth(context, config, &normals);
@@ -494,8 +494,8 @@ fn mixed_views(
         [
             &ssr.source_depth,
             &ssr.source_depth,
-            &water.receivers[0][0],
-            &water.receivers[0][1],
+            &water.receivers()[0][0],
+            &water.receivers()[0][1],
             depth,
         ]
         .map(|t| t.create_view(&wgpu::TextureViewDescriptor::default())),

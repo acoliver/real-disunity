@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn retained_budget(event_loop: &EventLoop<()>, window: &Arc<Window>) {
+pub(super) fn retained_budget(event_loop: &EventLoop<UserEvent>, window: &Arc<Window>) {
     let scene = crate::tests::scene(false);
     let viewport = window.inner_size();
     let options = crate::ViewerOptions {

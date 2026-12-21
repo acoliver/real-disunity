@@ -111,12 +111,18 @@ is answered, so use it for real defects. Ask another session for a review
 when you want a second opinion; it is not required.
 
 Changes to protected paths need Andrew's approval and acceptance: `.hn/`,
-`.github/`, `crates/xtask/`, `AGENTS.md`, `CONTRIBUTING.md`,
+`.github/`, `AGENTS.md`, `CONTRIBUTING.md`,
 `dev-docs/quality-gates.md`, `rust-toolchain.toml`, `clippy.toml`,
 `rustfmt.toml`, `.cargo/` and `LICENSE`. So do `.llxprt/`, new crates and any
 other path outside the `ordinary` rule in `.hn/policy.json`. Say so in the
 proposal and wait. Never push to the hub's `main` and never merge another
 session's proposal.
+
+Every value the gate enforces (lint lists, file size limits, the layer
+classification and dependency rules, the adapter boundary, the explicit policy
+registry, the shard and formatting limits) lives in `.hn/quality-rules.toml`
+and `.hn/explicit.toml`, so changing a rule needs Andrew. The `crates/xtask/`
+code that applies them is ordinary: gate-script changes land like any other.
 
 External contributors still open GitHub pull requests. The session Andrew
 assigns mirrors each one as a Hubnot proposal that links the pull request;

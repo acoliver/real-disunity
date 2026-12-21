@@ -14,6 +14,7 @@ use worldrunner_world_simulation::ui::presentation::{UiBlur, UiDrawKind};
 pub(crate) struct OverlayPipelines<'a> {
     pub ordinary: &'a wgpu::RenderPipeline,
     pub depth: Option<&'a wgpu::RenderPipeline>,
+    pub depth_group: Option<&'a wgpu::BindGroup>,
     pub stream: Option<&'a wgpu::RenderPipeline>,
     pub blur: Option<(&'a wgpu::RenderPipeline, &'a wgpu::BindGroup)>,
 }
@@ -158,6 +159,16 @@ fn record_overlay_item(
     }
     let selected_pipeline = select_pipeline(draw, context.pipelines);
     state.set_pipeline(pass, selected_pipeline);
+    if draw.depth_test {
+        state.set_bind_group(
+            pass,
+            3,
+            context
+                .pipelines
+                .depth_group
+                .expect("depth-tested overlay bind group"),
+        );
+    }
     bind_groups(pass, state, draw, context);
     let resources = &draw.resources;
     let corners = resources

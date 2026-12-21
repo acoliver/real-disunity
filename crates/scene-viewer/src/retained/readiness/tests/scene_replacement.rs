@@ -1,4 +1,5 @@
 use super::*;
+use crate::RetainedEvent;
 use crate::{
     CaptureJitter, CaptureOutput, CaptureRequestError, FrameSettings, RetainedCaptureRecipe,
     SceneContent,
@@ -96,10 +97,11 @@ fn seeded_host() -> (RetainedHost, Arc<UiOverlay>) {
         .unwrap();
     host.publish_front();
     let view = host.view().unwrap().unwrap();
-    host.readiness.world_view = Some(view);
-    host.readiness.shadow_policy = Some(crate::CameraShadowPolicy::Disabled);
+    host.render.readiness.world_view = Some(view);
+    host.render.readiness.shadow_policy = Some(crate::CameraShadowPolicy::Disabled);
     host.picking.windowless = true;
-    host.present_captured_pick(view.resolved_view());
+    host.render.present_captured_pick(view.resolved_view());
+    host.apply_render_effects();
     assert_eq!(
         host.pick([400.0, 300.0], |_| true).unwrap().hit.object,
         ObjectId(0)
@@ -120,14 +122,14 @@ fn assert_committed(host: &mut RetainedHost, content: &SceneContent, overlay: &A
     assert!(host.picking.windowless);
     assert!(host.presented_view().is_none());
     assert!(host.pick([400.0, 300.0], |_| true).is_none());
-    assert!(host.readiness.world_view.is_none());
-    assert!(host.readiness.shadow_policy.is_none());
+    assert!(host.render.readiness.world_view.is_none());
+    assert!(host.render.readiness.shadow_policy.is_none());
     assert_eq!(
-        host.readiness.camera_history.reset_reason(),
+        host.render.readiness.camera_history.reset_reason(),
         crate::TemporalHistoryReset::CameraCut
     );
     assert!(Arc::ptr_eq(
-        host.readiness.overlay.as_ref().unwrap(),
+        host.render.readiness.overlay.as_ref().unwrap(),
         overlay
     ));
     assert_eq!(host.options.pose, content.camera.pose);
@@ -141,11 +143,12 @@ fn assert_committed(host: &mut RetainedHost, content: &SceneContent, overlay: &A
         crate::RenderClock::Fixed(Duration::from_secs(3))
     );
     assert_eq!(
-        host.readiness.metadata.capture_ao_format,
+        host.render.readiness.metadata.capture_ao_format,
         wgpu::TextureFormat::Rg32Float
     );
     let view = host.view().unwrap().unwrap();
-    host.present_captured_pick(view.resolved_view());
+    host.render.present_captured_pick(view.resolved_view());
+    host.apply_render_effects();
     let hit = host.pick([400.0, 300.0], |_| true).unwrap();
     assert_eq!((hit.hit.object, hit.generation), (ObjectId(0), 4));
 }
@@ -157,7 +160,7 @@ fn replace_scene_uses_one_slot_and_commits_all_fields_together() {
     let old = host.scene().clone();
     let old_pool = host.capture_pool_bytes();
     let (resume, blocked) = mpsc::channel();
-    host.readiness.preparation_hook = Some(Box::new(move || {
+    host.preparation_hook = Some(Box::new(move || {
         let _ = blocked.recv();
     }));
     let object = host.object(ObjectId(0)).unwrap();
@@ -186,9 +189,9 @@ fn replace_scene_uses_one_slot_and_commits_all_fields_together() {
         Err(ViewerError::PendingScene { generation: 4 })
     ));
     host.publish_front();
-    assert_eq!(host.readiness.published, 3);
+    assert_eq!(host.render.readiness.published, 3);
     assert!(host.publication_blocked());
-    let front = host.readiness.queue.front_mut().unwrap();
+    let front = host.render.readiness.queue.front_mut().unwrap();
     assert!(front.poll_scene().is_pending());
     resume.send(()).unwrap();
     let prepared = front
@@ -200,29 +203,32 @@ fn replace_scene_uses_one_slot_and_commits_all_fields_together() {
         .unwrap();
     assert_eq!(prepared.scene(), &content.scene);
     assert!(host.publication_blocked());
-    assert_eq!(host.captures.waiting.pop_front().unwrap().0, capture);
+    assert_eq!(host.render.captures.waiting.pop_front().unwrap().0, capture);
     assert!(!host.publication_blocked());
     host.set_render_clock(crate::RenderClock::Fixed(Duration::from_secs(3)));
     host.publish_front();
-    assert_eq!((host.readiness.published, host.ready_generation()), (4, 4));
+    assert_eq!(
+        (host.render.readiness.published, host.ready_generation()),
+        (4, 4)
+    );
     assert!(host.capture_pool_bytes() > old_pool);
     assert_committed(&mut host, &content, &prior_ui);
     let recipe_id = host.request_capture_recipe(5, recipe()).unwrap();
-    assert_eq!(host.captures.recipes[&recipe_id].frame_samples, 4);
+    assert_eq!(host.render.captures.recipes[&recipe_id].frame_samples, 4);
     host.publish_front();
     assert_eq!(host.ready_generation(), 5);
     assert!(Arc::ptr_eq(
-        host.readiness.overlay.as_ref().unwrap(),
+        host.render.readiness.overlay.as_ref().unwrap(),
         &next_ui
     ));
     assert_eq!(
-        host.readiness.replacement_events.pop_front(),
+        host.take_replacement_event(),
         Some(RetainedEvent::SceneReplacement {
             generation: 4,
             outcome: crate::SceneReplacementOutcome::Published,
         })
     );
-    assert!(host.readiness.replacement_events.is_empty());
+    assert!(host.render.readiness.replacement_events.is_empty());
 }
 
 #[test]
@@ -251,11 +257,19 @@ fn rejected_replacement_keeps_published_scene_and_unblocks_ui() {
     ));
     host.apply(RetainedUpdate::Ui(Arc::clone(&ui))).unwrap();
     assert_pending_captures(&mut host);
+    // The renderer refuses the replacement through main; the queued UI stays in flight.
     host.reject_replacement("test admission refusal".into());
     assert_eq!(host.scene(), &old);
     assert_eq!(host.options.frame_profile, crate::tests::CLAMP);
-    assert_eq!((host.readiness.published, host.ready_generation()), (0, 0));
-    assert_eq!(host.preparations_in_flight(), 1);
+    assert_eq!(
+        (host.render.readiness.published, host.ready_generation()),
+        (0, 0)
+    );
+    assert_eq!(
+        host.preparations_in_flight(),
+        1,
+        "the refused replacement leaves the queued UI"
+    );
     assert_eq!(
         host.request_capture_recipe(1, recipe()),
         Err(CaptureRequestError::UnknownGeneration { generation: 1 })
@@ -274,11 +288,14 @@ fn rejected_replacement_keeps_published_scene_and_unblocks_ui() {
     assert_eq!(host.accepted_generation(), 3);
     host.publish_front();
     assert_eq!(host.ready_generation(), 2);
-    assert!(Arc::ptr_eq(host.readiness.overlay.as_ref().unwrap(), &ui));
+    assert!(Arc::ptr_eq(
+        host.render.readiness.overlay.as_ref().unwrap(),
+        &ui
+    ));
     host.publish_front();
     assert_eq!(host.ready_generation(), 3);
     assert_eq!(
-        host.readiness.replacement_events.pop_front(),
+        host.take_replacement_event(),
         Some(RetainedEvent::SceneReplacement {
             generation: 1,
             outcome: crate::SceneReplacementOutcome::Rejected {
@@ -286,7 +303,7 @@ fn rejected_replacement_keeps_published_scene_and_unblocks_ui() {
             },
         })
     );
-    assert!(host.readiness.replacement_events.is_empty());
+    assert!(host.render.readiness.replacement_events.is_empty());
 }
 
 fn assert_pending_captures(host: &mut RetainedHost) {

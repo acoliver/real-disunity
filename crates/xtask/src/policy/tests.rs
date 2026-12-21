@@ -20,6 +20,11 @@ fn fixture(source: &str) -> Directory {
     dir.write(FILE, source).unwrap();
     dir.write("crates/model/tests/consumer.rs", CONSUMER)
         .unwrap();
+    dir.write(
+        ".hn/quality-rules.toml",
+        "[complexity]\nallow = []\ndeny = [\"clippy::all\"]\n[source_size]\nwarn = 1\nhard = 2\n[shards]\nmax_count = 256\n[formatting]\ncommand_line_budget = 30000\n[layers]\ncpu = [\"foundation\", \"world\"]\npackages = { \"worldrunner-world-model\" = \"world\" }\nallowed = { foundation = [\"foundation\"], world = [\"foundation\", \"world\"] }\nforbidden_prefixes = [\"wgpu\"]\nforbidden_names = [\"x\"]\n[[boundaries]]\npackage = \"worldrunner-render-program\"\nadapter = \"unity\"\nfeature = \"unity\"\nforeign_package = \"worldrunner-unity-serialized\"\nforeign_crate = \"worldrunner_unity_serialized\"\nfeature_users = [\"worldrunner-play\"]\n[explicit]\nfile = \".hn/explicit.toml\"\n",
+    )
+    .unwrap();
     dir.write(config::FILE, &config_text("dto", true)).unwrap();
     dir
 }
@@ -247,6 +252,11 @@ fn incomplete_or_malformed_scans_fail_closed() {
     .unwrap();
     assert!(check_fixture(&dir).unwrap_err().contains("unknown field"));
     dir.write(FILE, "pub struct Unregistered;").unwrap();
+    dir.write(
+        ".hn/quality-rules.toml",
+        "[complexity]\nallow = []\ndeny = [\"clippy::all\"]\n[source_size]\nwarn = 1\nhard = 2\n[shards]\nmax_count = 256\n[formatting]\ncommand_line_budget = 30000\n[layers]\ncpu = [\"foundation\", \"world\"]\npackages = { \"worldrunner-world-model\" = \"world\" }\nallowed = { foundation = [\"foundation\"], world = [\"foundation\", \"world\"] }\nforbidden_prefixes = [\"wgpu\"]\nforbidden_names = [\"x\"]\n[[boundaries]]\npackage = \"worldrunner-render-program\"\nadapter = \"unity\"\nfeature = \"unity\"\nforeign_package = \"worldrunner-unity-serialized\"\nforeign_crate = \"worldrunner_unity_serialized\"\nfeature_users = [\"worldrunner-play\"]\n[explicit]\nfile = \".hn/explicit.toml\"\n",
+    )
+    .unwrap();
     dir.write(config::FILE, &config_text("dto", true)).unwrap();
     assert!(
         check_fixture(&dir)
@@ -277,5 +287,27 @@ fn conditional_strictness_does_not_guarantee_a_strict_dto() {
         check_fixture(&dir)
             .unwrap_err()
             .contains("requires serde deny_unknown_fields")
+    );
+}
+
+#[test]
+fn rules_file_names_the_explicit_registry_file() {
+    let dir = fixture(VALID);
+    // Point the rules file at a different registry file and rewrite it there:
+    // config::read must follow the rules file, not a hard-coded path.
+    let text = std::fs::read_to_string(dir.path().join(".hn/quality-rules.toml")).unwrap();
+    let renamed = text.replace("file = \".hn/explicit.toml\"", "file = \".hn/other.toml\"");
+    assert_ne!(renamed, text);
+    dir.write(".hn/quality-rules.toml", &renamed).unwrap();
+    let registry = std::fs::read_to_string(dir.path().join(".hn/explicit.toml")).unwrap();
+    dir.write(".hn/other.toml", &registry).unwrap();
+    let config = config::read(dir.path()).unwrap();
+    assert_eq!(config.types[0].name, "Settings");
+    // Without the file the rules file names, read fails loudly.
+    std::fs::remove_file(dir.path().join(".hn/other.toml")).unwrap();
+    assert!(
+        config::read(dir.path())
+            .unwrap_err()
+            .contains(".hn/other.toml")
     );
 }

@@ -19,6 +19,7 @@ worldrunner = { git = "https://github.com/acoliver/real-disunity", rev = "<commi
 | --- | --- |
 | `simulation` | `worldrunner::simulation`: the native world, physics and input. CPU only. |
 | `ui` | Canvas, RectTransform and text layout in `worldrunner::ui`. CPU only. |
+| `physics3d` | `worldrunner::physics3d`: nearest-hit segment queries over axis-aligned boxes, backed by Rapier (f64). CPU only. See the [world-simulation README](../crates/world-simulation/README.md) and its [dependency licences](../crates/world-simulation/THIRD-PARTY-LICENSES.md). |
 | `gltf` | `worldrunner::gltf`: CPU-only loading of self-contained glTF assets. |
 | `scene` | `worldrunner::scene`: render planning, the GPU renderer, post-processing and headless capture. |
 | `scene-viewer` | `worldrunner::scene::viewer`: a desktop window that presents a scene. Implies `scene`. |

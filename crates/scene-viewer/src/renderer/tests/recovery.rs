@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn assert_production_recovery(renderer: &mut Renderer) {
+pub(super) fn assert_production_recovery(renderer: &mut Renderer, window: &Arc<Window>) {
     let device = renderer.context.device().clone();
     renderer.context.submission().wait_submitted().unwrap();
     device
@@ -14,7 +14,7 @@ pub(super) fn assert_production_recovery(renderer: &mut Renderer) {
         .surface()
         .presenter
         .configuration_generation();
-    assert_lost_and_outdated_recovery(renderer, &device);
+    assert_lost_and_outdated_recovery(renderer, &device, window);
     assert_eq!(
         renderer
             .execution
@@ -23,7 +23,7 @@ pub(super) fn assert_production_recovery(renderer: &mut Renderer) {
             .configuration_generation(),
         generation + 2
     );
-    assert_suboptimal_presentation(renderer, &device);
+    assert_suboptimal_presentation(renderer, &device, window);
     assert_eq!(
         renderer
             .execution
@@ -34,7 +34,11 @@ pub(super) fn assert_production_recovery(renderer: &mut Renderer) {
     );
 }
 
-fn assert_lost_and_outdated_recovery(renderer: &mut Renderer, device: &wgpu::Device) {
+fn assert_lost_and_outdated_recovery(
+    renderer: &mut Renderer,
+    device: &wgpu::Device,
+    window: &Arc<Window>,
+) {
     for outcome in [
         wgpu::CurrentSurfaceTexture::Outdated,
         wgpu::CurrentSurfaceTexture::Lost,
@@ -66,7 +70,7 @@ fn assert_lost_and_outdated_recovery(renderer: &mut Renderer, device: &wgpu::Dev
             before_suspend
         );
         renderer.resize([640, 480]).unwrap();
-        present(renderer);
+        present(renderer, window);
         device
             .poll(wgpu::PollType::Wait {
                 submission_index: None,
@@ -76,7 +80,11 @@ fn assert_lost_and_outdated_recovery(renderer: &mut Renderer, device: &wgpu::Dev
     }
 }
 
-fn assert_suboptimal_presentation(renderer: &mut Renderer, device: &wgpu::Device) {
+fn assert_suboptimal_presentation(
+    renderer: &mut Renderer,
+    device: &wgpu::Device,
+    window: &Arc<Window>,
+) {
     for _ in 0..8 {
         // The renderer's last frame holds its drawable until the lane presents it, and a surface
         // has one acquired drawable at a time; this acquire bypasses the renderer, so it waits
@@ -103,8 +111,8 @@ fn assert_suboptimal_presentation(renderer: &mut Renderer, device: &wgpu::Device
             other => panic!("{other:?}"),
         };
         // Discarding usable images can exhaust the Vulkan swapchain instead of releasing them.
-        renderer.window.as_ref().unwrap().pre_present_notify();
+        window.pre_present_notify();
         super::present_empty(renderer.context.submission(), device, frame);
-        present(renderer);
+        present(renderer, window);
     }
 }

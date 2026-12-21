@@ -176,6 +176,9 @@ impl CanvasOrders {
         if self.dimensions == viewport && self.font_book == fonts.identity() && self.mask == mask {
             return;
         }
+        // The snapshot's layout carries the old viewport and limits even when no partition is
+        // dirtied (no canvas, or none using the mask), so it cannot be reused.
+        self.snapshot = None;
         for (&root, partition) in &self.partitions {
             let flags = if self.dimensions != viewport {
                 LAYOUT

@@ -92,6 +92,16 @@ impl SnapshotRequest {
             || self.device.opaque
             || self.device.post_water
     }
+
+    pub(crate) fn ensure_depths(
+        self,
+        snapshot: &mut Snapshots,
+        device: &wgpu::Device,
+        config: FrameConfig,
+    ) {
+        *snapshot = snapshot.with_device_depths(device, self.device.opaque, self.device.post_water);
+        snapshot.ensure_depths(device, config, self.depth, self.final_depth);
+    }
 }
 
 /// The snapshots the declared reads ask for. Water the stock passes draw always asks for the
@@ -113,6 +123,23 @@ pub(crate) fn snapshot_request(
         before_alpha,
         device,
     }
+}
+
+/// The depth snapshots requested by configured stock reflection and water passes.
+pub(crate) fn stock_snapshot_request(
+    ssr: bool,
+    water: bool,
+    before_alpha: bool,
+) -> SnapshotRequest {
+    let reads = if ssr {
+        vec![
+            ResourceRef::new(LINEAR_DEPTH),
+            ResourceRef::new(DEVICE_DEPTH),
+        ]
+    } else {
+        Vec::new()
+    };
+    snapshot_request(&reads, water, before_alpha)
 }
 
 /// The colour and depth views requested by the snapshot plan.
@@ -151,14 +178,8 @@ fn executor(
     } = input;
     let snapshots =
         slots.get_or_insert_with(|| std::array::from_fn(|_| Snapshots::new(device, config)));
-    if request.device.opaque || request.device.post_water {
-        snapshots[slot] = snapshots[slot].with_device_depths(
-            device,
-            request.device.opaque,
-            request.device.post_water,
-        );
-    }
     let snapshot = &mut snapshots[slot];
+    request.ensure_depths(snapshot, device, config);
     if request.before_alpha && raw {
         snapshot.ensure_before_alpha_depth(device, config);
     }

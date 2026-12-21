@@ -99,13 +99,21 @@ pub(super) struct OverlayStage {
     back_buffer: Option<BackBuffer>,
 }
 impl super::FrameRenderer {
+    /// Takes the frame's scene inputs: the stock surfaces the game replaces, the water, the
+    /// overlay and the metadata depth. The replaced terrain's GPU resources follow the game's
+    /// declaration here, so a frame that draws without the stock terrain allocates none of them.
     pub(crate) fn prepare_scene_inputs(
         &mut self,
         device: &wgpu::Device,
         scene: &SceneGpu,
-    ) -> Result<(), worldrunner_render_gpu::census::MemoryRefusal> {
+    ) -> Result<(), worldrunner_render_post::FrameError> {
+        scene
+            .set_terrain_surface_replaced(device, self.game.replaces.terrain_surface)
+            .map_err(|error| worldrunner_render_post::FrameError::FeaturePreparation {
+                feature: "terrain pages",
+                reason: error.to_string(),
+            })?;
         self.prepare_metadata_depth(device, scene);
-        scene.set_terrain_surface_replaced(self.game.replaces.terrain_surface);
         self.bind_water_inputs(&scene.water_inputs, scene.pass_counters.water.clone());
         self.overlay.geometry.clone_from(&scene.overlay);
         self.overlay.counter = Some(scene.pass_counters.ui.clone());
@@ -145,7 +153,13 @@ impl super::FrameRenderer {
             pipelines.stream = Some((layout.clone(), stream));
         }
         self.overlay
-            .prepare_back_buffer(device, &scene.instances.census)?;
+            .prepare_back_buffer(device, &scene.instances.census)
+            .map_err(|refusal| {
+                worldrunner_render_post::FrameError::FeaturePreparation {
+                    feature: "UI back buffer",
+                    reason: refusal.to_string(),
+                }
+            })?;
         Ok(())
     }
 
@@ -194,7 +208,7 @@ impl OverlayStage {
         self.depth = self.needs_depth().then(|| {
             super::overlay_depth::group(
                 device,
-                &snapshot.expect("scheduled annotation depth").final_depth,
+                snapshot.expect("scheduled annotation depth").final_depth(),
                 frame,
                 self.pipeline.as_ref().expect("prepared overlay").size,
             )
@@ -321,14 +335,12 @@ impl OverlayStage {
         #[cfg(test)]
         pass_counts::overlay();
         let mut pass = encoder.begin_render_pass(&descriptor);
-        if let Some(depth) = sampled_depth {
-            pass.set_bind_group(0, depth, &[]);
-        }
         let counts = geometry.geometry.draw_overlay(
             &mut pass,
             OverlayPipelines {
                 ordinary: &pipelines.always,
                 depth: pipelines.tested.as_ref(),
+                depth_group: sampled_depth,
                 stream: pipelines.stream.as_ref().map(|(_, pipeline)| pipeline),
                 blur: blurred,
             },

@@ -401,7 +401,7 @@ impl Renderer {
         &self,
         frame: &'a OutputFrame,
         output: &'a wgpu::TextureView,
-        host: Option<&crate::RetainedHost>,
+        host: Option<&crate::RenderHost>,
         selected: Option<&(u64, Products)>,
         guarded: &'a dyn GuardedCapture,
     ) -> Result<PreTake<'a>, ViewerError> {
@@ -468,7 +468,7 @@ impl Renderer {
                     format: crate::presentation::COLOR,
                 },
                 self.execution.owns_offscreen_texture(backing),
-                frame.surface.is_some(),
+                frame.presents,
             )
             .map_err(|reason| {
                 ViewerError::Driver(format!("paired ordinary display: {reason:?}"))

@@ -92,11 +92,11 @@ fn assert_snapshot_sampling(snapshots: &Snapshots, samples: u32) {
     for (product, texture) in [
         (
             FrameProduct::opaque_depth(snapshots.samples),
-            &snapshots.depth,
+            snapshots.depth(),
         ),
         (
             FrameProduct::final_depth(snapshots.samples),
-            &snapshots.final_depth,
+            snapshots.final_depth(),
         ),
     ] {
         assert_eq!(
@@ -141,7 +141,7 @@ fn gpu_sloped_receivers_keep_reflections_at_every_supported_sample_count_and_wat
             draw_depth(&mut encoder, &depth, &slope, true);
             snapshot(
                 &mut encoder,
-                &snapshots.depth,
+                snapshots.depth(),
                 &snapshots.depth_pipeline,
                 &group,
             );
@@ -150,7 +150,7 @@ fn gpu_sloped_receivers_keep_reflections_at_every_supported_sample_count_and_wat
             }
             snapshot(
                 &mut encoder,
-                &snapshots.final_depth,
+                snapshots.final_depth(),
                 &snapshots.depth_pipeline,
                 &group,
             );
@@ -158,8 +158,8 @@ fn gpu_sloped_receivers_keep_reflections_at_every_supported_sample_count_and_wat
             let result = super::regressions::resolve(
                 &context,
                 &ssr,
-                &snapshots.depth,
-                &snapshots.final_depth,
+                snapshots.depth(),
+                snapshots.final_depth(),
                 false,
                 samples,
             );
@@ -278,8 +278,8 @@ fn assert_reflection(
             "no-water sloped receivers must retain the specular contribution"
         );
         assert_eq!(
-            read(context, &snapshots.depth),
-            read(context, &snapshots.final_depth)
+            read(context, snapshots.depth()),
+            read(context, snapshots.final_depth())
         );
     }
 }

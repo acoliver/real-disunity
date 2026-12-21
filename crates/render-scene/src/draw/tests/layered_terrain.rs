@@ -4,6 +4,7 @@ mod array_layers;
 mod capture;
 mod mip_bias;
 mod normal_basis;
+mod replacement;
 mod shared_source_arrays;
 use super::*;
 use crate::draw::PreparedScene;
@@ -26,7 +27,7 @@ fn texels(size: [u32; 2], bytes: &[u8]) -> SceneTexture {
     }
 }
 
-pub(super) fn layered_scene(filter: TerrainSplatFilter) -> RenderScene {
+pub(crate) fn layered_scene(filter: TerrainSplatFilter) -> RenderScene {
     let resources = SceneResources::new(
         vec![
             texels([2, 1], &[60, 110, 160, 70, 150, 80, 100, 110]),
@@ -102,6 +103,27 @@ fn matching_frame() -> FrameUniform {
     frame.ambient_sky = glam::Vec3::ONE;
     frame.ambient_ground = glam::Vec3::ONE;
     frame
+}
+
+/// [`layered_scene`] with the stock page pool policy that makes upload create the pool.
+pub(crate) fn paged(filter: TerrainSplatFilter) -> RenderScene {
+    let source = layered_scene(filter);
+    let config = page_source();
+    let policy = worldrunner_render_plan::TerrainPagePolicy::new(
+        config.settings,
+        config.slots,
+        config.budget.0,
+    )
+    .unwrap();
+    let terrain = source
+        .terrain()
+        .unwrap()
+        .clone()
+        .with_page_policy(Some(policy))
+        .unwrap();
+    source
+        .with_terrain(Some(std::sync::Arc::new(terrain)))
+        .unwrap()
 }
 
 pub(super) fn page_source() -> TerrainPageSource {

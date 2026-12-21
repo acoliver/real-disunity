@@ -58,7 +58,7 @@ fn assert_single_sample_generation(renderer: &mut Renderer, host: &mut crate::Re
     assert_eq!(renderer.presentation.scheduler.generation(), generation);
     renderer.drain().unwrap();
     renderer.collect_retained(host).unwrap();
-    assert!(matches!(host.captures.take_event(),
+    assert!(matches!(host.take_capture_event(),
         Some(crate::RetainedEvent::Capture { id: actual,
             outcome: crate::RetainedCaptureOutcome::RecipeCompleted { .. }, .. }) if actual == id));
 }
@@ -95,7 +95,7 @@ fn native_rcas_settings_publish_once_with_an_earlier_frame_in_flight() {
     let effects = host.scene().effects().unwrap().clone();
     host.apply(crate::RetainedUpdate::Settings(Box::new(effects)))
         .unwrap();
-    renderer.publish_retained(&mut host).unwrap();
+    host.publish_with(&mut renderer).unwrap();
     assert_eq!(host.ready_generation(), host.accepted_generation());
     assert_eq!(
         renderer

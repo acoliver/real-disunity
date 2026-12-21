@@ -143,7 +143,7 @@ fn overlay_back_buffer_refusal_names_its_owner_and_releases_partial_counts() {
     census.set_capacity(u64::try_from(before.total()).unwrap() + 1);
     let mut renderer = FrameRenderer::new(device);
     let refusal = renderer.prepare_scene_inputs(device, &scene).unwrap_err();
-    assert_eq!(refusal.owner, "UI back buffer");
+    assert!(refusal.to_string().contains("UI back buffer"));
     assert_eq!(census.snapshot(), before);
 }
 

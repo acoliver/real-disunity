@@ -125,7 +125,7 @@ fn gpu_the_device_depth_snapshot_keeps_the_nearest_sample_of_each_pixel() {
             .expect("allocated on request");
         {
             let linear = snapshots
-                .depth
+                .depth()
                 .create_view(&wgpu::TextureViewDescriptor::default());
             let device_view = written
                 .texture

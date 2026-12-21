@@ -64,16 +64,26 @@ impl FrameSceneTextures {
         semantic: EngineSemantic,
         body: usize,
     ) -> Result<Import, FrameWaterNormalError> {
+        let handle = self.water_normal_handle(body)?;
+        Ok(self.import(semantic, handle)?)
+    }
+
+    /// The resident handle of installed water body `body`'s normal map.
+    ///
+    /// # Errors
+    /// As [`Self::water_normal_map`].
+    pub fn water_normal_handle(&self, body: usize) -> Result<TextureHandle, FrameWaterNormalError> {
         let bodies = self.water_normals.len();
         if bodies == 0 {
             return Err(FrameWaterNormalError::NoWater);
         }
-        let handle = self
-            .water_normals
-            .get(body)
-            .ok_or(FrameWaterNormalError::UnknownBody { body, bodies })?
-            .ok_or(FrameWaterNormalError::NoNormalMap { body })?;
-        Ok(self.import(semantic, handle)?)
+        let Some(handle) = self.water_normals.get(body) else {
+            return Err(FrameWaterNormalError::UnknownBody { body, bodies });
+        };
+        handle
+            .as_ref()
+            .copied()
+            .ok_or(FrameWaterNormalError::NoNormalMap { body })
     }
 
     /// Textures in the resident table.
@@ -171,6 +181,60 @@ impl FrameSceneTexturesHandle {
 
     pub(crate) fn publish(&self, textures: impl FnOnce() -> FrameSceneTextures) {
         self.0.publish_with(textures);
+    }
+}
+
+/// A cache of the default views of installed water bodies' normal maps, keyed by the
+/// texture table, the resolved handle and the body. The view is reused while the table,
+/// handle and body stay the same, and invalidated on any change, so a replacement at the
+/// same handle or a remapped body rebinds on the next frame.
+#[derive(Default)]
+pub struct SceneViewCache {
+    entry: Option<CachedNormal>,
+}
+
+struct CachedNormal {
+    table: Arc<[wgpu::Texture]>,
+    handle: TextureHandle,
+    body: usize,
+    view: wgpu::TextureView,
+}
+
+impl SceneViewCache {
+    /// The normal map of installed water body `body`, for the binding sourced from
+    /// `semantic`, through a default view the cache reuses while the texture table, the
+    /// resolved handle and the body stay the same. The semantic is reapplied on every
+    /// call, so a cached view still binds the current frame's binding.
+    ///
+    /// # Errors
+    /// As [`FrameSceneTextures::water_normal_map`].
+    pub fn water_normal(
+        &mut self,
+        textures: &FrameSceneTextures,
+        body: usize,
+        semantic: EngineSemantic,
+    ) -> Result<Import, FrameWaterNormalError> {
+        let handle = textures.water_normal_handle(body)?;
+        if let Some(cached) = &self.entry
+            && Arc::ptr_eq(&cached.table, &textures.textures)
+            && cached.handle == handle
+            && cached.body == body
+        {
+            return Ok(Import::texture(
+                semantic,
+                textures.texture(handle)?.clone(),
+                cached.view.clone(),
+            ));
+        }
+        let texture = textures.texture(handle)?;
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        self.entry = Some(CachedNormal {
+            table: textures.textures.clone(),
+            handle,
+            body,
+            view: view.clone(),
+        });
+        Ok(Import::texture(semantic, texture.clone(), view))
     }
 }
 

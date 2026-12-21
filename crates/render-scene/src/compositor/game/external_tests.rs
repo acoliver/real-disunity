@@ -1,0 +1,282 @@
+//! Generation-local external groups: cache hits and misses on exact imports, store and
+//! generation isolation, and failure isolation.
+use super::{GameExternalSet, GameResources};
+use crate::device::GpuContext;
+use worldrunner_render_program::binding::ResourceKind::Uniform;
+use worldrunner_render_program::binding::{
+    BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind, ResourceLayout,
+};
+use worldrunner_render_program::error::ProgramError;
+use worldrunner_render_program::runtime::{ExternalSet, Import};
+
+fn resources() -> (GpuContext, GameResources) {
+    let context = GpuContext::shared_for_test_with_features(wgpu::Features::empty()).unwrap();
+    let resources = GameResources::new(
+        context.device(),
+        context.submission(),
+        super::super::resources::SharedTextures::default(),
+    );
+    (context, resources)
+}
+
+fn layout() -> ResourceLayout {
+    ResourceLayout::new(vec![
+        ResourceBinding {
+            at: BindingAddress { set: 1, binding: 0 },
+            source: BindingSource::Engine(EngineSemantic::named("params")),
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            kind: Uniform { min_size: 16 },
+        },
+        ResourceBinding {
+            at: BindingAddress { set: 1, binding: 1 },
+            source: BindingSource::Engine(EngineSemantic::named("sample")),
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            kind: ResourceKind::Texture {
+                dimension: wgpu::TextureViewDimension::D2,
+                sample: wgpu::TextureSampleType::Float { filterable: true },
+                multisampled: false,
+            },
+        },
+        ResourceBinding {
+            at: BindingAddress { set: 1, binding: 2 },
+            source: BindingSource::Engine(EngineSemantic::named("sampled")),
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            kind: ResourceKind::Sampler(wgpu::SamplerBindingType::Filtering),
+        },
+    ])
+}
+
+fn external_set(resources: &GameResources) -> ExternalSet {
+    let runtime = resources.runtime();
+    runtime
+        .external_set(layout())
+        .expect("a set layout for the synthetic external set")
+}
+
+fn uniform_buffer(device: &wgpu::Device, fill: u8) -> wgpu::Buffer {
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("external params"),
+        size: 16,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: true,
+    });
+    if let Ok(mut range) = buffer.get_mapped_range_mut(..) {
+        range.slice(..).copy_from_slice(&[fill; 16]);
+    }
+    buffer.unmap();
+    buffer
+}
+
+fn texture(device: &wgpu::Device) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("external sample"),
+        size: wgpu::Extent3d {
+            width: 2,
+            height: 2,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    })
+}
+
+fn sampler(device: &wgpu::Device, filtering: bool) -> wgpu::Sampler {
+    device.create_sampler(&wgpu::SamplerDescriptor {
+        mag_filter: if filtering {
+            wgpu::FilterMode::Linear
+        } else {
+            wgpu::FilterMode::Nearest
+        },
+        min_filter: if filtering {
+            wgpu::FilterMode::Linear
+        } else {
+            wgpu::FilterMode::Nearest
+        },
+        ..Default::default()
+    })
+}
+
+fn base_imports(device: &wgpu::Device, params: wgpu::Buffer) -> Vec<Import> {
+    let sample = texture(device);
+    vec![
+        Import::buffer(EngineSemantic::named("params"), params),
+        Import::texture(
+            EngineSemantic::named("sample"),
+            sample.clone(),
+            sample.create_view(&wgpu::TextureViewDescriptor::default()),
+        ),
+        Import::sampler(EngineSemantic::named("sampled"), sampler(device, true)),
+    ]
+}
+
+#[test]
+fn groups_track_exact_imports() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let (context, resources) = resources();
+    let device = context.device();
+    let set = external_set(&resources);
+    let base = base_imports(device, uniform_buffer(device, 0));
+    let mut external = GameExternalSet::new(set, base.clone());
+    let built = |resources: &GameResources| resources.runtime().stats().bind_groups_built;
+    let before = built(&resources);
+    let params = uniform_buffer(device, 0);
+    let sample = texture(device);
+    let sample_view = sample.create_view(&wgpu::TextureViewDescriptor::default());
+    let current = |sample_view: &wgpu::TextureView, sampler: &wgpu::Sampler| -> Vec<Import> {
+        vec![
+            Import::buffer(EngineSemantic::named("params"), params.clone()),
+            Import::texture(
+                EngineSemantic::named("sample"),
+                sample.clone(),
+                sample_view.clone(),
+            ),
+            Import::sampler(EngineSemantic::named("sampled"), sampler.clone()),
+        ]
+    };
+    let linear = sampler(device, true);
+    let first = external
+        .resolve(&resources, &current(&sample_view, &linear))
+        .unwrap();
+    let second = external
+        .resolve(&resources, &current(&sample_view, &linear))
+        .unwrap();
+    assert_eq!(
+        first.set(),
+        second.set(),
+        "an exact repeat returns the same set"
+    );
+    assert_eq!(built(&resources), before + 1, "an exact repeat hits");
+    let nearest = sampler(device, false);
+    external
+        .resolve(&resources, &current(&sample_view, &nearest))
+        .unwrap();
+    assert_eq!(built(&resources), before + 2, "a sampler change misses");
+    let other_view = sample.create_view(&wgpu::TextureViewDescriptor {
+        base_mip_level: 0,
+        ..Default::default()
+    });
+    external
+        .resolve(&resources, &current(&other_view, &linear))
+        .unwrap();
+    assert_eq!(built(&resources), before + 3, "a different view misses");
+    let changed = uniform_buffer(device, 7);
+    let current2 = vec![
+        Import::buffer(EngineSemantic::named("params"), changed),
+        Import::texture(
+            EngineSemantic::named("sample"),
+            sample.clone(),
+            sample_view.clone(),
+        ),
+        Import::sampler(EngineSemantic::named("sampled"), linear.clone()),
+    ];
+    external.resolve(&resources, &current2).unwrap();
+    assert_eq!(built(&resources), before + 4, "a different buffer misses");
+    // A/B/C/A: A, sampler change, view change, buffer change, then back to A. The three
+    // recent groups bound evicts the oldest, so the return to A rebuilds it.
+    let rebuilt = external
+        .resolve(&resources, &current(&sample_view, &linear))
+        .unwrap();
+    assert_eq!(rebuilt.set(), 1);
+    assert_eq!(
+        built(&resources),
+        before + 5,
+        "the three-group bound evicted A, so the return rebuilds it"
+    );
+}
+
+#[test]
+fn replacement_and_failure_isolate_groups() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let (context, resources) = resources();
+    let device = context.device();
+    let set = external_set(&resources);
+    let params = uniform_buffer(device, 0);
+    let sample = texture(device);
+    let view = sample.create_view(&wgpu::TextureViewDescriptor::default());
+    let current = vec![
+        Import::buffer(EngineSemantic::named("params"), params.clone()),
+        Import::texture(
+            EngineSemantic::named("sample"),
+            sample.clone(),
+            view.clone(),
+        ),
+        Import::sampler(EngineSemantic::named("sampled"), sampler(device, true)),
+    ];
+    let base = base_imports(device, uniform_buffer(device, 0));
+    let mut external = GameExternalSet::new(set, base);
+    external.resolve(&resources, &current).unwrap();
+    let second = GameResources::new(
+        device,
+        context.submission(),
+        super::super::resources::SharedTextures::default(),
+    );
+    external.resolve(&second, &current).unwrap();
+    let built = second.runtime().stats().bind_groups_built;
+    assert_eq!(built, 1, "a second store builds its own group");
+    let short = uniform_buffer(device, 0);
+    let short_range = Import::buffer_range(EngineSemantic::named("params"), short, 0, 8);
+    let wrong = vec![
+        short_range,
+        Import::texture(
+            EngineSemantic::named("sample"),
+            sample.clone(),
+            view.clone(),
+        ),
+        Import::sampler(EngineSemantic::named("sampled"), sampler(device, true)),
+    ];
+    let error = external.resolve(&second, &wrong).unwrap_err();
+    assert!(
+        matches!(error, ProgramError::BufferTooSmall { .. }),
+        "{error:?}"
+    );
+    let group = external.resolve(&second, &current).unwrap();
+    assert_eq!(group.set(), 1, "a corrected retry publishes again");
+    // A set whose base holds no sampler: a frame that omits it has no import for the
+    // binding, so preparation refuses with MissingImport.
+    let partial_base = base_imports(device, uniform_buffer(device, 0))[..2].to_vec();
+    let mut partial = GameExternalSet::new(external_set(&second), partial_base);
+    let missing = current[..2].to_vec();
+    assert!(matches!(
+        partial.resolve(&second, &missing),
+        Err(ProgramError::MissingImport { .. })
+    ));
+}
+
+#[test]
+fn shadow_drop_restores_neutral_base() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let (context, resources) = resources();
+    let device = context.device();
+    let set = external_set(&resources);
+    let base = base_imports(device, uniform_buffer(device, 0));
+    let mut external = GameExternalSet::new(set, base);
+    let built = |resources: &GameResources| resources.runtime().stats().bind_groups_built;
+    let before = built(&resources);
+    let params = uniform_buffer(device, 0);
+    let current = vec![
+        Import::buffer(EngineSemantic::named("params"), params.clone()),
+        Import::texture(
+            EngineSemantic::named("sample"),
+            texture(device),
+            texture(device).create_view(&wgpu::TextureViewDescriptor::default()),
+        ),
+        Import::sampler(EngineSemantic::named("sampled"), sampler(device, true)),
+    ];
+    external.resolve(&resources, &current).unwrap();
+    external.resolve(&resources, &[]).unwrap();
+    assert_eq!(
+        built(&resources),
+        before + 2,
+        "dropping the overlay rebuilds from the base"
+    );
+    external.resolve(&resources, &current).unwrap();
+    assert_eq!(
+        built(&resources),
+        before + 2,
+        "returning to the current set hits"
+    );
+}

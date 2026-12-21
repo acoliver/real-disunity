@@ -88,8 +88,11 @@ impl SnapshotFeature {
 #[derive(Clone, Debug)]
 pub(crate) struct Snapshots {
     pub color: wgpu::Texture,
+    pub color_view: wgpu::TextureView,
     pub depth: wgpu::Texture,
+    pub depth_view: wgpu::TextureView,
     pub final_depth: wgpu::Texture,
+    pub final_depth_view: wgpu::TextureView,
     pub before_alpha: Option<wgpu::Texture>,
     /// The depth buffer's own values, `R32Float`. Present only when a game reads them, so a frame
     /// without such a game allocates none.
@@ -115,6 +118,7 @@ struct DeviceDepthCopy<'a> {
 #[derive(Clone, Debug)]
 pub(crate) struct DeviceDepth {
     pub texture: wgpu::Texture,
+    pub view: wgpu::TextureView,
     pub pipeline: wgpu::RenderPipeline,
 }
 
@@ -159,12 +163,12 @@ impl Snapshots {
             );
         let copy = |asked: bool, held: &Option<DeviceDepth>| {
             if missing(asked, held) {
+                let texture =
+                    crate::ssao::passes::texture(device, self.size, wgpu::TextureFormat::R32Float);
+                let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
                 Some(DeviceDepth {
-                    texture: crate::ssao::passes::texture(
-                        device,
-                        self.size,
-                        wgpu::TextureFormat::R32Float,
-                    ),
+                    texture,
+                    view,
                     pipeline: pipeline.clone(),
                 })
             } else {
@@ -185,18 +189,21 @@ impl Snapshots {
             source: wgpu::ShaderSource::Wgsl(source.into()),
         });
         let (color_pipeline, depth_pipeline) = pipelines(device, &module, config.samples);
+        let view =
+            |texture: &wgpu::Texture| texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let color =
+            crate::ssao::passes::texture(device, config.size, wgpu::TextureFormat::Rgba16Float);
+        let depth =
+            crate::ssao::passes::texture(device, config.size, wgpu::TextureFormat::R32Float);
+        let final_depth =
+            crate::ssao::passes::texture(device, config.size, wgpu::TextureFormat::R32Float);
         Self {
-            color: crate::ssao::passes::texture(
-                device,
-                config.size,
-                wgpu::TextureFormat::Rgba16Float,
-            ),
-            depth: crate::ssao::passes::texture(device, config.size, wgpu::TextureFormat::R32Float),
-            final_depth: crate::ssao::passes::texture(
-                device,
-                config.size,
-                wgpu::TextureFormat::R32Float,
-            ),
+            color_view: view(&color),
+            depth_view: view(&depth),
+            final_depth_view: view(&final_depth),
+            color,
+            depth,
+            final_depth,
             before_alpha: None,
             device_depth: None,
             final_device_depth: None,

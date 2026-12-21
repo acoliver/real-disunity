@@ -150,11 +150,10 @@ pub struct SnapshotImage {
 }
 
 impl SnapshotImage {
-    pub(crate) fn of(texture: &wgpu::Texture) -> Self {
-        Self {
-            view: texture.create_view(&wgpu::TextureViewDescriptor::default()),
-            texture: texture.clone(),
-        }
+    /// The image of `texture` through the view it was created with, so a slot's view stays
+    /// identical across frames.
+    pub(crate) fn from_view(texture: wgpu::Texture, view: wgpu::TextureView) -> Self {
+        Self { texture, view }
     }
 }
 
@@ -311,21 +310,25 @@ impl FrameRenderer {
         };
         let bank = &slots[self.frame_slot];
         let lent = FrameSnapshots {
-            color: request.color.then(|| SnapshotImage::of(&bank.color)),
-            linear_depth: request.depth.then(|| SnapshotImage::of(&bank.depth)),
+            color: request
+                .color
+                .then(|| SnapshotImage::from_view(bank.color.clone(), bank.color_view.clone())),
+            linear_depth: request
+                .depth
+                .then(|| SnapshotImage::from_view(bank.depth.clone(), bank.depth_view.clone())),
             device_depth: bank
                 .device_depth
                 .as_ref()
                 .filter(|_| request.device.opaque)
-                .map(|depth| SnapshotImage::of(&depth.texture)),
-            post_water_depth: request
-                .final_depth
-                .then(|| SnapshotImage::of(&bank.final_depth)),
+                .map(|depth| SnapshotImage::from_view(depth.texture.clone(), depth.view.clone())),
+            post_water_depth: request.final_depth.then(|| {
+                SnapshotImage::from_view(bank.final_depth.clone(), bank.final_depth_view.clone())
+            }),
             post_water_device_depth: bank
                 .final_device_depth
                 .as_ref()
                 .filter(|_| request.device.post_water)
-                .map(|depth| SnapshotImage::of(&depth.texture)),
+                .map(|depth| SnapshotImage::from_view(depth.texture.clone(), depth.view.clone())),
         };
         if lent.any() {
             self.game.snapshots.publish(lent);

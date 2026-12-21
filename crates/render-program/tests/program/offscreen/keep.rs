@@ -55,6 +55,7 @@ fn sampling(render_textures: Vec<RenderTextureSpec>) -> OffscreenFrame {
         materials: BTreeMap::from([(
             MaterialId(7),
             Material {
+                revision: 0,
                 shader: Some(BLIT_SHADER),
                 keywords: Vec::new(),
                 properties: layer(&[("_Tint", [1.0; 4])]),

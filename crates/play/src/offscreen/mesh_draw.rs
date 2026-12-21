@@ -18,7 +18,7 @@ use std::time::Instant;
 use worldrunner_render_program::ids::MaterialId;
 use worldrunner_render_program::layers::PropertyLayer;
 use worldrunner_render_program::unity::offscreen::frame::{
-    DotsBatch, DrawList, IndirectArgs, Instances, ListDraw, Record,
+    Attachments, DotsBatch, DrawList, DrawRaster, IndirectArgs, Instances, ListDraw, Record,
 };
 use worldrunner_world_simulation::graphics::{
     ComputeBufferId, DrawBatch, MaterialId as WorldMaterialId, OffscreenWork, ShaderProperties,
@@ -99,6 +99,50 @@ struct Prepared {
     instances: Instances,
 }
 
+struct MeshDrawListInputs {
+    draw: MeshDraw,
+    tags: Vec<String>,
+    passes: Passes,
+    matrix: [u32; 16],
+    block: Arc<PropertyLayer>,
+    /// The per-draw layer, which also carries the frame's light answer. The memory that makes it
+    /// keeps one `Arc` while its matrix and light answer hold, so a new `Arc` means new values.
+    per_draw: Arc<PropertyLayer>,
+    batch: Option<DrawBatch>,
+    instances: Instances,
+    layer: u32,
+}
+
+pub(super) struct RetainedMeshList {
+    inputs: MeshDrawListInputs,
+    pub(super) list: Arc<DrawList>,
+    pub(super) revision: u64,
+}
+
+impl MeshDrawListInputs {
+    fn matches(
+        &self,
+        now: &Self,
+        list: &DrawList,
+        target: &Attachments,
+        raster: DrawRaster,
+        values: &Arc<PropertyLayer>,
+    ) -> bool {
+        self.draw == now.draw
+            && self.tags == now.tags
+            && Arc::ptr_eq(&self.passes, &now.passes)
+            && self.matrix == now.matrix
+            && (Arc::ptr_eq(&self.block, &now.block) || self.block.same_bits(&now.block))
+            && (Arc::ptr_eq(&self.per_draw, &now.per_draw)
+                || self.per_draw.same_bits(&now.per_draw))
+            && self.batch == now.batch
+            && self.instances == now.instances
+            && self.layer == now.layer
+            && list.target == *target
+            && list.raster == raster
+            && (Arc::ptr_eq(&list.values, values) || list.values.same_bits(values))
+    }
+}
 /// The indices of the passes a draw of pass index `pass` makes: that one, or each of the
 /// shader's `passes` in order for -1.
 fn indexed_range(pass: i32, passes: usize) -> Result<Range<usize>, Skip> {
@@ -272,10 +316,50 @@ impl Mapper<'_> {
             Instanced::Batch(batch) => batch.layer,
             Instanced::Count { .. } | Instanced::Indirect { .. } => 0,
         };
+        let (matrix, batch) = match instanced {
+            Instanced::Count { matrix, .. } | Instanced::Indirect { matrix, .. } => {
+                (matrix.map(f32::to_bits), None)
+            }
+            Instanced::Batch(batch) => ([0; 16], Some((*batch).clone())),
+        };
+        let inputs = MeshDrawListInputs {
+            draw,
+            tags: tags.to_vec(),
+            passes: Arc::clone(&plan.passes),
+            matrix,
+            block: Arc::clone(&prepared.block),
+            per_draw: Arc::clone(&prepared.per_draw),
+            batch,
+            instances: prepared.instances.clone(),
+            layer,
+        };
+        let index = usize::try_from(number).unwrap_or(usize::MAX);
+        let retained = self
+            .storage
+            .mesh_draws
+            .lists
+            .get(index)
+            .and_then(Option::as_ref)
+            .filter(|held| {
+                held.inputs
+                    .matches(&inputs, &held.list, &target, raster, &values)
+            })
+            .map(|held| (Arc::clone(&held.list), held.revision));
+        if let Some((list, revision)) = retained {
+            self.place_mesh_draw(
+                renderer,
+                (ids::mesh(draw.mesh), layer),
+                (prepared.block, prepared.per_draw),
+                revision,
+            );
+            return Ok(vec![Record::Draws(list)]);
+        }
+        let revision = self.storage.next_revision();
         self.place_mesh_draw(
             renderer,
             (ids::mesh(draw.mesh), layer),
             (prepared.block, prepared.per_draw),
+            revision,
         );
         let no_values = self.storage.mesh_draws.empty_draw();
         let slot = usize::try_from(draw.submesh).unwrap_or(usize::MAX);
@@ -288,14 +372,24 @@ impl Mapper<'_> {
             instances: prepared.instances.clone(),
             per_draw: Arc::clone(&no_values),
         }));
-        Ok(vec![Record::Draws(Arc::new(DrawList {
+        let list = Arc::new(DrawList {
             camera_ui: None,
             raster,
             target,
             values,
             front_face: IMAGE_FRONT_FACE,
             draws,
-        }))])
+        });
+        let cache = &mut self.storage.mesh_draws.lists;
+        if cache.len() <= index {
+            cache.resize_with(index + 1, || None);
+        }
+        cache[index] = Some(RetainedMeshList {
+            inputs,
+            list: Arc::clone(&list),
+            revision,
+        });
+        Ok(vec![Record::Draws(list)])
     }
 
     fn mesh_plan(&mut self, draw: MeshDraw, tags: &[String]) -> Result<MeshPlan, Skip> {

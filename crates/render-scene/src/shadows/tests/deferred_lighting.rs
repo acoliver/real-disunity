@@ -122,7 +122,12 @@ fn deferred_lighting_inputs_are_counted_by_the_census() {
 #[test]
 fn deferred_lighting_inputs_refuse_when_the_census_has_no_room() {
     let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
+    // A device of its own, so the capacity below never touches the shared census other
+    // parallel tests lower at the same time.
+    let context = pollster::block_on(GpuContext::request_with_features_for_test(
+        wgpu::Features::empty(),
+    ))
+    .expect("shadow GPU acceptance requires a real adapter/device; never skip");
     let census = context.submission().census().clone();
     let mut renderer = lit_renderer(&context);
     render_lit_frame(&context, &mut renderer);

@@ -30,6 +30,8 @@ pub(in crate::offscreen) struct Cached {
     parts: RendererParts,
     readings: Vec<Reading>,
     drawn: Drawn,
+    revision: Option<u64>,
+    produced_revision: u64,
     /// The epoch of the slot ids the list names were numbered in.
     epoch: u64,
 }
@@ -140,8 +142,10 @@ impl<'a> Mapper<'a> {
         let mut probe = self.textures.without_notes();
         let held = readings(view.blocks(), &mut probe);
         let drawn = self.drawn(view);
+        let revision = self.storage.next_revision();
         let renderer = Self::renderer_of(
             view,
+            revision,
             (parts.mesh, Arc::clone(&parts.materials)),
             (Arc::clone(&parts.block), Arc::clone(&parts.slot_blocks)),
             Arc::clone(&drawn.values),
@@ -151,6 +155,8 @@ impl<'a> Mapper<'a> {
             parts,
             readings: held,
             drawn,
+            revision: self.snapshot_revision_of(view),
+            produced_revision: revision,
             epoch: self.storage.kept.epoch(),
         });
         self.insert_renderer(id, renderer);
@@ -167,7 +173,11 @@ impl<'a> Mapper<'a> {
         id: RendererId,
         view: &'a RendererView,
     ) -> Result<(), Remap> {
-        if !same_but_placement(&known.view, view) {
+        let view_revision = self.snapshot_revision_of(view);
+        let same_revision = known.view.component == view.component
+            && known.revision.is_some()
+            && known.revision == view_revision;
+        if !same_revision && !same_but_placement(&known.view, view) {
             return Err(Remap::View);
         }
         let mesh = self.renderer_mesh(view).ok_or(Remap::Mesh)?;
@@ -193,18 +203,25 @@ impl<'a> Mapper<'a> {
             return Err(Remap::Readings);
         }
         self.textures.apply_notes(&known.parts.notes);
+        known.view.component = view.component;
         known.view.local_to_world = view.local_to_world;
         let inputs = self.draw_inputs(view);
-        if known.drawn.inputs != inputs {
+        let revision = if known.drawn.inputs == inputs {
+            known.produced_revision
+        } else {
             self.count_renderer_draw();
             known.drawn = Self::build_drawn(view, inputs);
-        }
+            self.storage.next_revision()
+        };
+        known.produced_revision = revision;
+        known.revision = view_revision;
         if self.frame_holds(id, known, view.layer) {
             self.storage.renderers_written.insert(id);
             return Ok(());
         }
         let renderer = Self::renderer_of(
             view,
+            revision,
             (mesh, Arc::clone(&known.parts.materials)),
             (
                 Arc::clone(&known.parts.block),
@@ -214,6 +231,14 @@ impl<'a> Mapper<'a> {
         );
         self.insert_renderer(id, renderer);
         Ok(())
+    }
+
+    fn snapshot_revision_of(&self, view: &RendererView) -> Option<u64> {
+        self.snapshot
+            .renderers
+            .iter()
+            .position(|held| std::ptr::eq(held, view))
+            .and_then(|index| self.snapshot.renderer_revisions.get(index).copied())
     }
 
     /// Whether `list`, made in `epoch`, is still the list its slots map to, which binds the

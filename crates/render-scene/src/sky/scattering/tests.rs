@@ -341,7 +341,7 @@ fn read_lookup(lookup: &Lookup) -> Vec<u8> {
 fn gpu_unchanged_inputs_reuse_the_submitted_columns_and_cancelled_uploads_are_redone() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = crate::device::GpuContext::shared_for_test().unwrap();
-    let lookup = Lookup::new(context.device(), settings());
+    let lookup = Lookup::new(context.device(), context.submission().census(), settings()).unwrap();
     let zeros = vec![0; lookup.settings.lookup_rows as usize * 256 * 3];
     let low = Observer {
         sun_direction: Vec3::new(0.0, 0.966, 0.259),

@@ -31,6 +31,11 @@ pub(super) fn textures(device: &wgpu::Device, config: FrameConfig) -> [wgpu::Tex
     })
 }
 
+/// The receivers of every frame slot.
+pub(super) fn slots(device: &wgpu::Device, config: FrameConfig) -> [[wgpu::Texture; 3]; 3] {
+    std::array::from_fn(|_| textures(device, config))
+}
+
 pub(super) fn views(textures: &[wgpu::Texture; 3]) -> Result<Vec<AttachmentView>, FrameError> {
     NAMES
         .into_iter()

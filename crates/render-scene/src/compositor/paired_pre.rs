@@ -1,3 +1,4 @@
+use worldrunner_render_gpu::census::{CensusEntry, ResourceClass};
 use worldrunner_render_gpu::submission::{
     Publications, TransactionStatus,
     chronology::{EmissionToken, EventTag, begin_active_emission},
@@ -25,6 +26,7 @@ pub struct RecordedPre {
     pub payload_end: u64,
     pub map_len: u64,
     pub emission: Option<EmissionToken>,
+    _counted: CensusEntry,
 }
 
 #[derive(Clone)]
@@ -166,6 +168,11 @@ impl Claim {
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
+        let counted = self.root.authority().census().track_owned(
+            ResourceClass::Staging,
+            "paired pre-overlay display readback",
+            staging.size(),
+        );
         let guard = match begin_active_emission(&self.root, encoder, EventTag::PreCopy) {
             None => None,
             Some(Ok(guard)) => Some(guard),
@@ -206,6 +213,7 @@ impl Claim {
             payload_end: layout.payload_end,
             map_len: layout.map_len,
             emission,
+            _counted: counted,
         })
     }
 }

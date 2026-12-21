@@ -455,6 +455,7 @@ fn reflection_maps(
     let mut encoder = context.submission().begin(context.device()).unwrap();
     let maps = encode(
         context.device(),
+        context.submission().census(),
         &mut encoder,
         &source[0],
         preparation,

@@ -41,6 +41,7 @@ fn gpu_reducer_rejects_external_unsampleable_and_multisampled_attachments() {
                 (&invalid, &valid.1)
             };
             let result = DepthReducer::new(
+                context.submission().census(),
                 context.device(),
                 crate::shadows::sdsm::ProductSource {
                     product: FrameProduct::linear_depth(0),

@@ -89,6 +89,7 @@ fn writes() -> CaptureWrites {
 }
 fn reducer(context: &GpuContext, source: &(AttachmentView, AttachmentView)) -> DepthReducer {
     DepthReducer::new(
+        context.submission().census(),
         context.device(),
         ProductSource {
             product: FrameProduct::linear_depth(0),
@@ -310,6 +311,7 @@ fn gpu_interactive_readback_preserves_delayed_source_and_rebind_invalidates_it()
     let context = context();
     let first = source(&context, [2.7, 19.3, 4.0, 7.0], true);
     let mut fitting = DepthFitting::new(
+        context.submission().census(),
         context.device(),
         SdsmSettings {
             policy: AdoptionPolicy::Interactive {
@@ -357,6 +359,7 @@ fn gpu_interactive_readback_preserves_delayed_source_and_rebind_invalidates_it()
     assert!(
         fitting
             .rebind(
+                context.submission().census(),
                 context.device(),
                 ReductionSources {
                     depth: &replacement.0,
@@ -377,6 +380,7 @@ fn failed_readback_invalidates_queued_ranges_but_empty_depth_is_successful() {
     let context = context();
     let source = source(&context, [3.0; 4], true);
     let mut fitting = DepthFitting::new(
+        context.submission().census(),
         context.device(),
         SdsmSettings {
             policy: AdoptionPolicy::Interactive {

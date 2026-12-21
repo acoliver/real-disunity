@@ -62,7 +62,7 @@ impl FrameRenderer {
         self.stock_water()
             .filter(|_| self.snapshot_ready.read()[self.frame_slot].final_depth)
             .map(|water| {
-                let [normal, material, specular] = &water.receivers[self.frame_slot];
+                let [normal, material, specular] = &water.receivers()[self.frame_slot];
                 (
                     normal.create_view(&wgpu::TextureViewDescriptor::default()),
                     material.create_view(&wgpu::TextureViewDescriptor::default()),

@@ -125,7 +125,13 @@ fn gpu_declared_water_lists_the_snapshot_banks_once_a_caller_feature_has_read_th
     encoder.finish().submit().unwrap().index().unwrap();
 
     let (after, _) = keys(&context, &mut renderer);
-    assert_eq!(after.len(), before.len() + 3, "the banks the frame wrote");
+    // The caller reads only the colour snapshot, so the frame allocates and writes that bank and
+    // none of the depth copies nothing reads.
+    assert_eq!(
+        after.len(),
+        before.len() + 1,
+        "the one bank the caller read"
+    );
 }
 
 /// The scene colour and depth of the renderer as one geometry-only opaque pass that clears the

@@ -19,23 +19,35 @@ pub struct StockReplacement {
     /// receivers, and the screen-space reflections get no water inputs. The water bodies and the
     /// water environment stay resident and are lent to the game as without the declaration.
     pub water: bool,
+    /// The feature draws the scene's reflections. The frame plans no stock screen-space
+    /// reflection pass and creates none of its resources.
+    pub reflections: bool,
 }
 
 impl StockReplacement {
-    /// Nothing: the stock passes draw the terrain and the water.
+    /// Nothing: the stock passes draw the terrain, the water and the reflections.
     pub const NONE: Self = Self {
         terrain_surface: false,
         water: false,
+        reflections: false,
     };
     /// The feature draws the scene's terrain surface.
     pub const TERRAIN_SURFACE: Self = Self {
         terrain_surface: true,
         water: false,
+        reflections: false,
     };
     /// The feature draws the scene's water.
     pub const WATER: Self = Self {
         terrain_surface: false,
         water: true,
+        reflections: false,
+    };
+    /// The feature draws the scene's reflections.
+    pub const REFLECTIONS: Self = Self {
+        terrain_surface: false,
+        water: false,
+        reflections: true,
     };
 
     /// Everything either declares.
@@ -44,6 +56,7 @@ impl StockReplacement {
         Self {
             terrain_surface: self.terrain_surface || other.terrain_surface,
             water: self.water || other.water,
+            reflections: self.reflections || other.reflections,
         }
     }
 

@@ -22,6 +22,10 @@ mod mip_gpu_tests;
 pub(crate) mod mips;
 #[cfg(test)]
 mod normal_tie_tests;
+pub mod product_pages;
+pub use product_pages::{PageProductDescriptor, ProductPages, ProductPagesError, Stage};
+#[cfg(test)]
+mod product_residency_tests;
 #[cfg(test)]
 mod readback_tests;
 pub mod residency;

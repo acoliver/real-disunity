@@ -150,7 +150,7 @@ impl ShadowFrameResources<'_> {
             self.gpu,
             self.settings.normal_bias_meters,
         )?;
-        scheduler.prepare_scene_inputs(context.device(), self.gpu);
+        scheduler.prepare_scene_inputs(context.device(), self.gpu)?;
         let depth_mode = scheduler.forward_depth(self.gpu, depth);
         let selected = scheduler
             .receiver_pipelines(self.pipelines, depth_mode)

@@ -3,6 +3,9 @@
 //! module drives it as a client, sending `step`, `capture`, `ui_tree` and
 //! `quit` JSON lines and reading one `SessionResult` per line.
 
+#[path = "session_e2e_tests/late_scheduled_click.rs"]
+mod late_scheduled_click;
+
 use crate::GpuLaunch;
 use crate::retained_driver::ui_tests::{fixture_config, fixture_turn};
 use crate::session_protocol::{Condition, SessionCommand, SessionResult};
@@ -143,11 +146,7 @@ fn session_socket_steps_captures_lists_labels_and_quits() {
 
     let tree = client.send(&SessionCommand::UiTree);
     assert!(tree.error.is_none(), "{tree:?}");
-    let labels: Vec<serde_json::Value> = tree
-        .value
-        .clone()
-        .and_then(|value| value.as_array().cloned())
-        .unwrap_or_default();
+    let labels = tree.value.as_ref().unwrap().as_array().unwrap();
     assert!(
         labels.iter().any(|label| label["text"] == "Waiting"),
         "the session fixture exposes its status label: {labels:?}"
@@ -261,11 +260,7 @@ fn session_click_label_changes_the_status_label_text() {
 
     let tree = client.send(&SessionCommand::UiTree);
     assert!(tree.error.is_none(), "{tree:?}");
-    let labels: Vec<serde_json::Value> = tree
-        .value
-        .clone()
-        .and_then(|value| value.as_array().cloned())
-        .unwrap_or_default();
+    let labels = tree.value.as_ref().unwrap().as_array().unwrap();
     assert!(
         labels.iter().any(|label| label["text"] == "Waiting"),
         "the status label is in the tree: {labels:?}"

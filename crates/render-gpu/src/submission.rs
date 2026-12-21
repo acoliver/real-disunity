@@ -92,6 +92,13 @@ impl std::fmt::Debug for Publications {
             .finish_non_exhaustive()
     }
 }
+impl Publications {
+    /// The nonzero serial of the transaction this publication set stages for.
+    pub fn transaction_id(&self) -> u64 {
+        self.transaction
+    }
+}
+
 impl<E> PrepareError<E> {
     pub fn into_error(self) -> E
     where

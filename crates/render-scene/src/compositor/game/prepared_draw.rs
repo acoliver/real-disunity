@@ -20,6 +20,9 @@ use worldrunner_render_program::state::RenderState;
 /// A prepared frame's draw and its own selected group.
 pub struct ReadyDraw {
     entry: PassEntry,
+    /// The transaction the draw was prepared for, so a result prepared for one
+    /// frame refuses on another.
+    frame: u64,
     draw: Arc<PreparedProgramDraw>,
     group: ExternalGroup,
 }
@@ -35,6 +38,29 @@ impl ReadyDraw {
         recorder.bind_external(&self.group);
         recorder.record(&self.draw, &DrawOffsets::NONE);
     }
+}
+
+/// The geometry [`GameDraw::indexed`] declares through `GameResources`: vertex
+/// buffers, an index buffer and the instance range.
+pub struct IndexedGeometry {
+    pub vertices: Vec<VertexInputDeclaration>,
+    pub indices: IndexDeclaration,
+    pub instances: Range<u32>,
+}
+
+/// One vertex buffer of an indexed draw: its handle, stride, step and attributes.
+pub struct VertexInputDeclaration {
+    pub buffer: super::resources::GameBuffer,
+    pub stride: u64,
+    pub step: wgpu::VertexStepMode,
+    pub attributes: Vec<wgpu::VertexAttribute>,
+}
+
+/// The index buffer of an indexed draw: its handle, format and range.
+pub struct IndexDeclaration {
+    pub buffer: super::resources::GameBuffer,
+    pub format: wgpu::IndexFormat,
+    pub range: Range<u32>,
 }
 
 /// Geometry and instance range held by a generation-owned draw.
@@ -81,6 +107,89 @@ impl GameDraw {
         }
     }
 
+    /// A draw of the fullscreen triangle `EngineConstants::fullscreen_triangle` draws,
+    /// binding `layout` as the external set with `base` imports, for a program that
+    /// declares exactly that one external set.
+    ///
+    /// # Errors
+    /// [`FrameError::FeaturePreparation`] when the program declares external sets
+    /// other than the one `layout` names, or a different layout at that set.
+    pub fn fullscreen(
+        name: &'static str,
+        resources: GameResources,
+        program: GraphicsProgram,
+        layout: worldrunner_render_program::runtime::ExternalSet,
+        base: Vec<Import>,
+    ) -> Result<Self, FrameError> {
+        check_external_layout(name, &program, &layout)?;
+        Ok(Self::new(
+            name,
+            resources,
+            program,
+            GameDrawGeometry {
+                vertices: Vec::new(),
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                geometry: worldrunner_render_program::runtime::ImportedGeometry::Vertices {
+                    first: 0,
+                    count: 3,
+                },
+                instances: 0..1,
+            },
+            layout,
+            base,
+        ))
+    }
+
+    /// An indexed draw of `geometry`, declaring `vertices` and `indices` through
+    /// `resources` and binding `layout` as the external set with `base` imports, for
+    /// a program that declares exactly that one external set.
+    ///
+    /// # Errors
+    /// [`GameResourceError`](super::resources::GameResourceError) for a foreign handle
+    /// or a wrong buffer role, and [`FrameError::FeaturePreparation`] when the
+    /// program declares external sets other than the one `layout` names, or a
+    /// different layout at that set.
+    pub fn indexed(
+        name: &'static str,
+        resources: GameResources,
+        program: GraphicsProgram,
+        geometry: IndexedGeometry,
+        layout: worldrunner_render_program::runtime::ExternalSet,
+        base: Vec<Import>,
+    ) -> Result<Self, super::resources::GameResourceError> {
+        check_external_layout(name, &program, &layout).map_err(|error| {
+            super::resources::GameResourceError::Declaration {
+                label: name.to_owned(),
+                reason: error.to_string(),
+            }
+        })?;
+        let vertices = geometry
+            .vertices
+            .into_iter()
+            .map(|input| {
+                resources.vertex_input(input.buffer, input.stride, input.step, input.attributes)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let indices = resources.indices(
+            geometry.indices.buffer,
+            geometry.indices.format,
+            geometry.indices.range,
+        )?;
+        Ok(Self::new(
+            name,
+            resources,
+            program,
+            GameDrawGeometry {
+                vertices,
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                geometry: worldrunner_render_program::runtime::ImportedGeometry::Indexed(indices),
+                instances: geometry.instances,
+            },
+            layout,
+            base,
+        ))
+    }
+
     /// Prepares this draw for the exact target and state of `entry`.
     pub fn prepare(
         &mut self,
@@ -90,12 +199,18 @@ impl GameDraw {
         imports: &[Import],
     ) -> Result<ReadyDraw, FrameError> {
         let target = PassTarget::of(context, entry)?;
+        check_depth_write(self.name, &target, state)?;
         let group = self
             .external
             .resolve(&self.resources, imports)
             .map_err(|error| refusal(self.name, entry, &error.to_string()))?;
         let draw = self.prepare_draw(&target, state)?;
-        Ok(ReadyDraw { entry, draw, group })
+        Ok(ReadyDraw {
+            entry,
+            frame: context.frame_id(),
+            draw,
+            group,
+        })
     }
 
     fn prepare_draw(
@@ -217,14 +332,30 @@ where
 {
     fn prepare(&mut self, context: &mut PrepareContext<'_>) -> Result<(), FrameError> {
         self.ready.clear();
+        if self.entries.is_empty() {
+            return Err(FrameError::FeaturePreparation {
+                feature: "game draw feature",
+                reason: "a draw feature declared no passes".to_owned(),
+            });
+        }
         let mut callback = self
             .prepare_frame
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let ready = callback(context)?;
         drop(callback);
+        let frame = context.frame_id();
+        for draw in &ready {
+            if draw.frame != frame {
+                return Err(refusal(
+                    "game draw feature",
+                    draw.entry,
+                    "the draw was prepared for a different frame",
+                ));
+            }
+        }
         let actual: Vec<_> = ready.iter().map(ReadyDraw::entry).collect();
-        if !entries_match(&self.entries, &actual) {
+        if self.entries != actual {
             return Err(refusal(
                 "game draw feature",
                 self.entries.first().copied().unwrap_or_else(|| {
@@ -258,8 +389,71 @@ fn refusal(name: &'static str, entry: PassEntry, reason: &str) -> FrameError {
     }
 }
 
-fn entries_match(expected: &[PassEntry], actual: &[PassEntry]) -> bool {
-    expected == actual
+/// Refuses a state that writes depth or stencil the live pass attaches read-only, or
+/// that writes depth the pass attaches no depth for.
+fn check_depth_write(
+    name: &'static str,
+    target: &PassTarget,
+    state: &RenderState,
+) -> Result<(), FrameError> {
+    let Some(depth) = &state.depth else {
+        return Ok(());
+    };
+    if depth.write && !target.writes_depth() {
+        return Err(refusal(
+            name,
+            target.entry(),
+            "the draw writes depth the pass attaches read-only or not at all",
+        ));
+    }
+    if let Some(stencil) = &state.stencil
+        && stencil.ops.write_mask != 0
+        && target
+            .depth_format()
+            .is_none_or(|format| !format.has_stencil_aspect())
+    {
+        return Err(refusal(
+            name,
+            target.entry(),
+            "the draw writes stencil the pass attaches no stencil for",
+        ));
+    }
+    Ok(())
+}
+
+/// The program must declare exactly the one external set `layout` names, with the
+/// layout the draw lends. A program that declares no set, a different set, or two
+/// sets cannot take the group this draw binds.
+fn check_external_layout(
+    name: &'static str,
+    program: &GraphicsProgram,
+    layout: &worldrunner_render_program::runtime::ExternalSet,
+) -> Result<(), FrameError> {
+    let refuse = |reason: String| FrameError::FeaturePreparation {
+        feature: name,
+        reason,
+    };
+    if program.external_sets() != [layout.set] {
+        return Err(refuse(format!(
+            "the program declares external sets {:?}, not only set {}",
+            program.external_sets(),
+            layout.set
+        )));
+    }
+    if program
+        .set_layout(layout.set)
+        .is_none_or(|own| !same_layout(own, &layout.layout))
+    {
+        return Err(refuse(format!(
+            "the program's layout for set {} differs from the lent layout",
+            layout.set
+        )));
+    }
+    Ok(())
+}
+
+fn same_layout(a: &wgpu::BindGroupLayout, b: &wgpu::BindGroupLayout) -> bool {
+    std::ptr::eq(a, b) || format!("{a:?}") == format!("{b:?}")
 }
 
 #[cfg(test)]

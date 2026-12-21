@@ -1,7 +1,8 @@
 //! The box copy through a game pass: the GPU reduction against the CPU rule, the replicated
 //! frame grid, its refusals and the filtered device depth.
 use super::box_copy_game::{
-    COPY, CopyGame, CopyKind, SOURCE, f32_to_half, pattern_texel, read_half_grid, read_target,
+    BOX_ENTRY, COPY, CopyGame, CopyKind, SOURCE, SOURCE_ENTRY, f32_to_half, pattern_texel,
+    read_half_grid, read_target,
 };
 use super::fixture::{Rig, SIZE, quad_scene};
 use std::sync::Arc;
@@ -63,6 +64,27 @@ fn linear_at(row: &[[f32; 4]], width: u32, _u: f32) -> f32 {
         _ => panic!("the discriminator uses width 2 or 4"),
     };
     row[index][0] * (1.0 - fraction) + row[index + 1][0] * fraction
+}
+
+#[test]
+fn half_frame_copy_refuses_a_live_full_frame_entry() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let mut rig = Rig::new(&quad_scene(), [4, 4], |settings| {
+        settings.game_passes = CopyGame::inventory(CopyKind::WrongLiveExtent);
+    });
+    let error = rig.render().unwrap_err();
+    assert!(
+        matches!(
+            error,
+            worldrunner_render_post::FrameError::FeaturePreparation {
+                feature: "opaque box copy",
+                ref reason,
+            } if reason == &format!(
+                "the live entry {SOURCE_ENTRY} is not the validated entry {BOX_ENTRY}"
+            )
+        ),
+        "the HalfFrame producer refuses a live Frame entry exactly: {error:?}"
+    );
 }
 
 #[test]

@@ -81,6 +81,7 @@ pub enum CopyKind {
     Patterned5x3,
     Patterned1x5,
     Patterned1x1,
+    WrongLiveExtent,
 }
 
 pub struct CopyGame {
@@ -98,7 +99,9 @@ impl CopyGame {
 
     fn extent(&self) -> TargetExtent {
         match self.kind {
-            CopyKind::Half | CopyKind::MixedMrt => TargetExtent::HalfFrame,
+            CopyKind::Half | CopyKind::MixedMrt | CopyKind::WrongLiveExtent => {
+                TargetExtent::HalfFrame
+            }
             _ => TargetExtent::Frame,
         }
     }
@@ -299,13 +302,16 @@ struct Game {
 }
 
 const PATTERN_ENTRY: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::AfterOpaque), 0);
-const BOX_ENTRY: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::AfterOpaqueSnapshots), 0);
-const SOURCE_ENTRY: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::AfterOpaqueSnapshots), 1);
+pub const BOX_ENTRY: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::AfterOpaqueSnapshots), 0);
+pub const SOURCE_ENTRY: PassEntry =
+    PassEntry::nth(PassSlot::Game(GamePlace::AfterOpaqueSnapshots), 1);
 
 impl Game {
     fn extent(&self) -> TargetExtent {
         match self.kind {
-            CopyKind::Half | CopyKind::MixedMrt => TargetExtent::HalfFrame,
+            CopyKind::Half | CopyKind::MixedMrt | CopyKind::WrongLiveExtent => {
+                TargetExtent::HalfFrame
+            }
             _ => TargetExtent::Frame,
         }
     }
@@ -403,7 +409,8 @@ impl Game {
             | CopyKind::Patterned4x4
             | CopyKind::Patterned5x3
             | CopyKind::Patterned1x5
-            | CopyKind::Patterned1x1 => vec![
+            | CopyKind::Patterned1x1
+            | CopyKind::WrongLiveExtent => vec![
                 GamePassSpec::new(GamePlace::AfterOpaque, 0).writing([ColorOutput::Frame]),
                 GamePassSpec::new(GamePlace::AfterOpaqueSnapshots, 0)
                     .writing([ColorOutput::Target(self.copy_layer())])
@@ -461,6 +468,7 @@ impl FrameFeature for Game {
     fn build(&self, _context: &BuildContext<'_>) -> Result<Box<dyn PreparedFeature>, FrameError> {
         Ok(Box::new(Frame {
             game: Arc::new(GameShared {
+                kind: self.kind,
                 resources: self.resources.clone(),
                 snapshots: self.snapshots.clone(),
                 programs: self.programs.clone(),
@@ -473,6 +481,7 @@ impl FrameFeature for Game {
 
 #[derive(Clone)]
 struct GameShared {
+    kind: CopyKind,
     resources: GameResources,
     snapshots: FrameSnapshotHandle,
     programs: Programs,
@@ -541,8 +550,13 @@ impl PreparedFeature for Frame {
             reason: "no colour snapshot".to_owned(),
         })?;
         self.prepare_simple(context, PATTERN_ENTRY, &self.game.programs.pattern, &[])?;
-        let draw = self.game.copy.prepare(context, BOX_ENTRY)?;
-        self.game.draws.lock().unwrap().push((BOX_ENTRY, draw));
+        let entry = if self.game.kind == CopyKind::WrongLiveExtent {
+            SOURCE_ENTRY
+        } else {
+            BOX_ENTRY
+        };
+        let draw = self.game.copy.prepare(context, entry)?;
+        self.game.draws.lock().unwrap().push((entry, draw));
         let imports = [Import::texture(
             EngineSemantic::named("snapshot.color"),
             source.texture.clone(),

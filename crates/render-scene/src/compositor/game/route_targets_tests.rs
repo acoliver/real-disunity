@@ -179,6 +179,59 @@ fn game_pass_writing_a_route_target_renders_and_lights_its_value() {
 }
 
 #[test]
+fn borrowed_route_view_tracks_the_scheduled_game_resource_version() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = GpuContext::shared_for_test().unwrap();
+    let texture = route_texture(&context, SIZE);
+    let route_view = AttachmentView::new(ResourceRef::new(NAME), &texture).unwrap();
+    let source: RouteViewFn = Arc::new(move |_| Some(route_view.clone()));
+    let store = TargetStore::build_with_route(
+        context.device(),
+        None,
+        &[TargetDeclaration::new(
+            NAME,
+            FORMAT,
+            TargetExtent::Fixed(SIZE),
+        )],
+        SIZE,
+        &[NAME],
+        Some(&source),
+    );
+    let targets = GameTargets::new(Arc::new(store));
+    let scheduled = ResourceRef {
+        version: 4,
+        ..ResourceRef::new(NAME)
+    };
+    let view = targets.view(scheduled).unwrap();
+    assert_eq!(view.resource(), scheduled);
+}
+
+#[test]
+fn route_target_with_extra_mips_is_rejected_before_schedule_use() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = GpuContext::shared_for_test().unwrap();
+    let texture = route_texture(&context, SIZE);
+    let route_view = AttachmentView::new(ResourceRef::new(NAME), &texture).unwrap();
+    let source: RouteViewFn = Arc::new(move |_| Some(route_view.clone()));
+    let store = TargetStore::build_with_route(
+        context.device(),
+        None,
+        &[TargetDeclaration::new(NAME, FORMAT, TargetExtent::Fixed(SIZE)).mips(2)],
+        SIZE,
+        &[NAME],
+        Some(&source),
+    );
+    let targets = GameTargets::new(Arc::new(store));
+    assert!(matches!(
+        targets.view(ResourceRef {
+            mip: 1,
+            ..ResourceRef::new(NAME)
+        }),
+        Err(worldrunner_render_post::FrameError::AttachmentView(_))
+    ));
+}
+
+#[test]
 fn route_view_rejects_a_name_the_route_does_not_declare() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = GpuContext::shared_for_test().unwrap();

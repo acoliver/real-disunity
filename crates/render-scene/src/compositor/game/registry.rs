@@ -14,8 +14,8 @@ use super::shadows::FrameShadows;
 use super::snapshots::FrameSnapshotHandle;
 use super::snapshots::SnapshotReads;
 use super::targets::GameTargets;
-use super::targets::TargetDeclaration;
 use super::targets::{RouteViewFn, TargetStore};
+use super::targets::{TargetDeclaration, TargetLifetime};
 use super::terrain::FrameTerrainHandle;
 use crate::compositor::FrameRenderer;
 use crate::device::GpuContext;
@@ -235,22 +235,31 @@ impl GamePasses {
         set
     }
 
-    /// The route targets the inventory borrows: a declaration whose name and format match a
-    /// route target of `route`, in declaration order. Declarations with no matching route
-    /// target allocate as usual.
+    /// The route targets the inventory borrows. A matching name is one resource, so its game
+    /// declaration must describe the route's single-mip, single-layer per-frame target.
     pub(crate) fn route_targets(
         &self,
         route: &[(&'static str, wgpu::TextureFormat)],
-    ) -> Vec<&'static str> {
-        self.declarations()
-            .into_iter()
-            .filter(|declaration| {
-                route.iter().any(|(name, format)| {
-                    *name == declaration.name && *format == declaration.format
-                })
-            })
-            .map(|declaration| declaration.name)
-            .collect()
+    ) -> Result<Vec<&'static str>, PostError> {
+        let mut borrowed = Vec::new();
+        for declaration in self.declarations() {
+            let Some((_, format)) = route.iter().find(|(name, _)| *name == declaration.name) else {
+                continue;
+            };
+            if *format != declaration.format
+                || declaration.layers != 1
+                || declaration.mips != 1
+                || declaration.lifetime != TargetLifetime::PerFrame
+                || !declaration.usage.is_empty()
+            {
+                return Err(PostError::Allocation(format!(
+                    "game target {} is incompatible with its deferred route target",
+                    declaration.name
+                )));
+            }
+            borrowed.push(declaration.name);
+        }
+        Ok(borrowed)
     }
 
     /// Refuses a declaration the device cannot allocate and a name declared twice.
@@ -299,7 +308,7 @@ impl GamePasses {
         // scene before installing; without one, every declaration allocates as before.
         let route = renderer.game.route.clone();
         let borrowed: Vec<&'static str> = if let Some(route) = &route {
-            self.route_targets(route.targets())
+            self.route_targets(route.targets())?
         } else {
             Vec::new()
         };

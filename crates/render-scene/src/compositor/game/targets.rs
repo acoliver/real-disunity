@@ -625,7 +625,10 @@ impl TargetStore {
 
     fn view(&self, resource: ResourceRef) -> Result<AttachmentView, FrameError> {
         if let Some(target) = self.route_target(resource.name) {
-            return target.current().ok_or(FrameError::AttachmentView(resource));
+            return target
+                .current()
+                .ok_or(FrameError::AttachmentView(resource))?
+                .with_resource(resource);
         }
         let backing = self
             .backing(resource.name)

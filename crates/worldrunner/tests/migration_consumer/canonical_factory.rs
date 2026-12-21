@@ -20,6 +20,7 @@ impl post::StageFactory for Factory {
     fn build(
         &self,
         device: &wgpu::Device,
+        _census: &worldrunner_render_gpu::census::MemoryCensus,
         targets: &post::FrameTargets,
         _persistent: &post::Resources,
     ) -> Result<post::StageSet, post::PostError> {
@@ -96,6 +97,7 @@ impl Fixture {
     pub fn with_marker(context: &GpuContext, marker_green: f64) -> Self {
         let chain = post::PostChain::new(
             context.device(),
+            context.submission().census(),
             post::FrameConfig::new([65, 47], FORMAT, 1),
             post::Resources::default(),
             Factory {

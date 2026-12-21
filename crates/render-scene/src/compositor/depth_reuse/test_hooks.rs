@@ -7,6 +7,7 @@ impl FrameRenderer {
         let config = self.targets().config();
         self.chain = worldrunner_render_post::PostChain::new(
             device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             config,
             worldrunner_render_post::Resources::default(),
             self.chain.factory().clone(),

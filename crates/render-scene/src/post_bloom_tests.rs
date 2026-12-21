@@ -251,10 +251,11 @@ fn direct_pixels(context: &GpuContext, settings: &p::HdrPostSettings) -> Vec<u8>
         p::ToneMap::Reinhard,
     )
     .unwrap()
-    .with_effects(context.device(), *settings)
+    .with_effects(context.device(), context.submission().census(), *settings)
     .unwrap();
     let chain = p::PostChain::new(
         context.device(),
+        context.submission().census(),
         p::FrameConfig::new([2, 2], wgpu::TextureFormat::Rgba16Float, 1),
         p::Resources::default(),
         factory,

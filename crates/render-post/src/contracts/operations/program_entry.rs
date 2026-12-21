@@ -37,9 +37,16 @@ impl ProgramEntry {
         accesses: ProgramAccesses,
         staged: Option<&super::StagedUpload>,
     ) -> Self {
-        let staging = staged
-            .cloned()
-            .or_else(|| super::stage_upload(device, census, operation));
+        let staging = staged.cloned().or_else(|| {
+            super::stage_upload(device, operation).map(|buffer| {
+                let counted = std::sync::Arc::new(census.track_owned(
+                    worldrunner_render_gpu::census::ResourceClass::Staging,
+                    "ordered upload staging",
+                    buffer.size(),
+                ));
+                super::counted_upload(buffer, counted)
+            })
+        });
         Self {
             device: device.clone(),
             staging,

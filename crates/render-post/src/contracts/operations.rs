@@ -731,28 +731,43 @@ fn stage_uploads(
     else {
         return Vec::new();
     };
-    let mut staging = Vec::with_capacity(operations.len());
-    staging.resize_with(first_upload, || None);
-    staging.extend(
+    let mut buffers = Vec::with_capacity(operations.len());
+    buffers.resize_with(first_upload, || None);
+    buffers.extend(
         operations[first_upload..]
             .iter()
-            .map(|op| stage_upload(device, census, op)),
+            .map(|op| stage_upload(device, op)),
     );
-    staging
+    let bytes = buffers.iter().flatten().map(wgpu::Buffer::size).sum();
+    let counted = std::sync::Arc::new(census.track_owned(
+        worldrunner_render_gpu::census::ResourceClass::Staging,
+        "ordered upload staging",
+        bytes,
+    ));
+    buffers
+        .into_iter()
+        .map(|buffer| buffer.map(|buffer| counted_upload(buffer, std::sync::Arc::clone(&counted))))
+        .collect()
 }
 
 /// One staged upload buffer and the census count that releases when it drops.
 #[derive(Clone)]
 pub(super) struct StagedUpload {
     pub(super) buffer: wgpu::Buffer,
-    pub(super) _counted: worldrunner_render_gpu::census::CensusEntry,
+    pub(super) _counted: std::sync::Arc<worldrunner_render_gpu::census::CensusEntry>,
 }
 
-fn stage_upload(
-    device: &wgpu::Device,
-    census: &worldrunner_render_gpu::census::MemoryCensus,
-    operation: &TypedOperation,
-) -> Option<StagedUpload> {
+pub(super) fn counted_upload(
+    buffer: wgpu::Buffer,
+    counted: std::sync::Arc<worldrunner_render_gpu::census::CensusEntry>,
+) -> StagedUpload {
+    StagedUpload {
+        buffer,
+        _counted: counted,
+    }
+}
+
+fn stage_upload(device: &wgpu::Device, operation: &TypedOperation) -> Option<wgpu::Buffer> {
     let TypedWork::Upload { bytes, .. } = &operation.work else {
         return None;
     };
@@ -761,15 +776,7 @@ fn stage_upload(
         contents: bytes,
         usage: wgpu::BufferUsages::COPY_SRC,
     });
-    let counted = census.track_owned(
-        worldrunner_render_gpu::census::ResourceClass::Staging,
-        "ordered upload staging",
-        buffer.size(),
-    );
-    Some(StagedUpload {
-        buffer,
-        _counted: counted,
-    })
+    Some(buffer)
 }
 
 /// Records one compute dispatch under `label`, binding each checked group in order.

@@ -156,6 +156,7 @@ fn admitted_uploads_share_access_storage_across_the_frame() {
             })
             .collect();
         let packet = registry.compile_operations(&device, operations).unwrap();
+        let _staging = packet.upload_buffers();
         let entries = FrameEntries::ProgramThenFeatures {
             packet: &packet,
             registry: &registry,

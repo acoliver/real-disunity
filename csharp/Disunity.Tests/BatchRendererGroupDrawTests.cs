@@ -131,6 +131,8 @@ internal static unsafe class BatchRendererGroupDrawTests
             Console.WriteLine("PASS: a callback that removes the empty batch ID and then emits draw commands has its draws recorded");
             AThrowingCallbackLeavesOutOnlyThatCull();
             Console.WriteLine("PASS: a callback that throws gives no draws for that cull and is asked again at the next one");
+            ARepeatBatchDrawAllocatesNothingForItsNames();
+            Console.WriteLine("PASS: recording a batch draw again reuses its metadata names and pass tags");
         }
         finally
         {
@@ -175,6 +177,26 @@ internal static unsafe class BatchRendererGroupDrawTests
     {
         var parameters = new RendererListParams(culling, Drawing(tags), filtering);
         return context.CreateRendererList(ref parameters);
+    }
+
+    // Old World records hundreds of batch draws per update. Each one rebuilt the metadata name list, joined it and the pass
+    // tags into strings and encoded both (about 60 samples of the game phase in RomeTurn42, gpujob 001548). A batch's metadata
+    // and a list's tags do not change, so a repeat draw sends the bytes it sent before.
+    private static void ARepeatBatchDrawAllocatesNothingForItsNames()
+    {
+        using var group = new Group(2000);
+        var batch = group.Brg.GetBatch(group.Emitter.Batch)!;
+        var draw = new BatchDraw(group.Mesh, group.Materials[0], 0, batch, [0, 1], new BatchFilterSettings { layer = 0 }, 1, 0);
+        string[] tags = ["UniversalForward", "SRPDefaultUnlit"];
+        GraphicsProbe.Take();
+        WorldGraphics.RecordDrawBatch(draw, tags, 0);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        WorldGraphics.RecordDrawBatch(draw, tags, 0);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        var drawn = GraphicsProbe.TakeOrdered().Where(line => line.StartsWith("DrawMeshBatch", StringComparison.Ordinal)).ToArray();
+        Expect.Equal(2, drawn.Length, "both draws were recorded");
+        Expect.Equal(drawn[0], drawn[1], "the repeat draw records the same names, words and tags");
+        Expect.That(allocated == 0, $"a repeat batch draw allocated {allocated} bytes");
     }
 
     private static void TwoCommandsGiveTwoBatchDrawsWithTheirVisibleIndexesAndTags()

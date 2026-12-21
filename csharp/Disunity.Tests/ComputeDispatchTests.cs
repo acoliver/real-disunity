@@ -126,7 +126,7 @@ internal static class ComputeDispatchTests
         Expect.Equal(0, Flushes, "a planned size does not ask the host");
         var missing = Expect.Catch<NotSupportedException>(() => shader.GetKernelThreadGroupSizes(1, out _, out _, out _), "an unknown size nobody states");
         Expect.That(missing.Message.Contains("ComputeShader.GetKernelThreadGroupSizes"), "the message names the member: " + missing.Message);
-        Expect.Equal(1, Flushes, "the engine asked the host once");
+        Expect.Equal(0, Flushes, "with nothing pending the engine does not call the host");
         Reset(Behavior.StateKernelSizes);
         shader.Dispatch(1, 1, 1, 1);
         shader.GetKernelThreadGroupSizes(1, out x, out y, out z);

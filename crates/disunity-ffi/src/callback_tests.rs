@@ -1,4 +1,6 @@
-use crate::{abi::*, callbacks::*, scheduling::*, store::lock_store};
+use crate::{
+    abi::*, callbacks::*, object_api::disunity_script_destroy, scheduling::*, store::lock_store,
+};
 
 fn world() -> u64 {
     unsafe {
@@ -177,4 +179,58 @@ fn foreign_input_and_payload_validation_do_not_mutate_the_world() {
         assert_eq!((keys, axis), (99, 99.0));
         assert_eq!(disunity_world_destroy(world).code, 0);
     }
+}
+
+// Old World completes hundreds of dispatches per update. Each completion checked every script and
+// component binding against the world (World::component for each), about 2.8% of the main thread in
+// RomeTurn42 (gpujob 001548). Only a destroyed component can invalidate a binding.
+#[test]
+fn completions_check_bindings_only_after_a_component_is_destroyed() {
+    let world = world();
+    let (mut object, mut script) = (0, 0u64);
+    unsafe {
+        assert_eq!(disunity_gameobject_create(world, &mut object).code, 0);
+        assert_eq!(
+            disunity_script_register(world, object, 43, &mut script).code,
+            0
+        );
+    }
+    let scans = || {
+        lock_store()
+            .session_mut(world)
+            .unwrap()
+            .dispatch
+            .binding_scans
+    };
+    let advance = || {
+        let mut work = DisunityAdvance::default();
+        assert_eq!(
+            unsafe { disunity_world_advance(world, 1, 60, &mut work) }.code,
+            0
+        );
+        drain(world, work);
+    };
+    advance();
+    let settled = scans();
+    for _ in 0..3 {
+        advance();
+    }
+    assert_eq!(
+        scans(),
+        settled,
+        "completions with no destruction rescanned the bindings"
+    );
+    assert_eq!(disunity_script_destroy(world, 43).code, 0);
+    advance();
+    advance();
+    let session = || {
+        lock_store()
+            .session_mut(world)
+            .unwrap()
+            .dispatch
+            .scripts
+            .contains_identity(43)
+    };
+    assert!(!session(), "a destroyed script keeps its binding");
+    assert_eq!(scans(), settled + 1, "one check follows the destruction");
 }

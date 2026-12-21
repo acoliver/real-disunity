@@ -7,6 +7,8 @@ mod errors;
 mod game_screen;
 mod lifecycle;
 mod local_lights;
+// Uses the display diagnostic, which exists only with test-support; the gate
+// builds this crate's tests on their own, without that feature.
 #[cfg(feature = "test-support")]
 mod ordinary_capture;
 mod overlay;

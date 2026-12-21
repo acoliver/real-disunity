@@ -72,6 +72,7 @@ fn frame_of(properties: PropertyLayer, records: Vec<Record>) -> OffscreenFrame {
         materials: BTreeMap::from([(
             MaterialId(1),
             Material {
+                revision: 0,
                 shader: Some(SHADER),
                 keywords: Vec::new(),
                 properties,

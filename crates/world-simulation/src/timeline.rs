@@ -383,27 +383,20 @@ impl World {
     pub(crate) fn phase_tasks(&mut self, message: ScriptMessage) -> Vec<Task> {
         let scripts = self.lifecycle.phase_candidates(message);
         let mut tasks = Vec::new();
-        for script in scripts {
+        for &script in scripts.iter() {
             let state = &self.lifecycle.scripts[&script];
             let starting = state.start == crate::lifecycle::StartState::Pending;
-            if !starting && (message == ScriptMessage::Start || !state.messages.wants(message)) {
+            let wanted = message != ScriptMessage::Start && state.messages.wants(message);
+            if !(starting || wanted) || !self.state_ready(script, state).unwrap_or(false) {
                 continue;
             }
-            if !self.eligible(script) {
-                continue;
-            }
-            let state = self
-                .lifecycle
-                .scripts
-                .get_mut(&script)
-                .expect("registered script");
-            if state.start == crate::lifecycle::StartState::Pending {
+            if starting {
                 tasks.push(Task::Work(LifecycleWork {
                     script,
                     message: ScriptMessage::Start,
                 }));
             }
-            if message != ScriptMessage::Start && state.messages.wants(message) {
+            if wanted {
                 tasks.push(Task::Work(LifecycleWork { script, message }));
             }
         }

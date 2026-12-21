@@ -273,6 +273,8 @@ mod gpu_tests;
 mod readback;
 mod shader;
 mod targets;
+#[cfg(test)]
+mod targets_census_tests;
 pub(crate) use chain::StageOutput;
 pub use chain::{
     BufferSpec, Operation, PostChain, Resources, Stage, StageFactory, StageSet, StageTarget,
@@ -332,6 +334,9 @@ pub enum PostError {
     },
     #[error("post readback source does not match its target contract")]
     ReadbackSource,
+    /// The device's free memory cannot hold a post allocation.
+    #[error(transparent)]
+    Memory(#[from] worldrunner_render_gpu::census::MemoryRefusal),
 }
 impl From<worldrunner_render_plan::post::PostContractError> for PostError {
     fn from(error: worldrunner_render_plan::post::PostContractError) -> Self {

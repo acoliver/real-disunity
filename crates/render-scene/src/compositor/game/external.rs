@@ -76,7 +76,7 @@ impl GameExternalSet {
         let group = resources
             .runtime()
             .prepare_external_set(&self.layout, &table)?;
-        self.groups.push((effective, group.clone()));
+        self.groups.push((ordered, group.clone()));
         if self.groups.len() > RECENT_GROUPS {
             self.groups.remove(0);
         }

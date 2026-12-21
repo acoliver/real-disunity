@@ -280,3 +280,49 @@ fn shadow_drop_restores_neutral_base() {
         "returning to the current set hits"
     );
 }
+
+#[test]
+fn three_recent_import_sets_reuse_and_uniform_writes_hit() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let (context, resources) = resources();
+    let device = context.device();
+    let mut external = GameExternalSet::new(
+        external_set(&resources),
+        base_imports(device, uniform_buffer(device, 0)),
+    );
+    let params = uniform_buffer(device, 0);
+    let sample = texture(device);
+    let view_a = sample.create_view(&wgpu::TextureViewDescriptor::default());
+    let view_b = sample.create_view(&wgpu::TextureViewDescriptor {
+        base_mip_level: 0,
+        ..Default::default()
+    });
+    let sample_c = texture(device);
+    let view_c = sample_c.create_view(&wgpu::TextureViewDescriptor::default());
+    let linear = sampler(device, true);
+    let imports = |texture: &wgpu::Texture, view: &wgpu::TextureView| {
+        vec![
+            Import::buffer(EngineSemantic::named("params"), params.clone()),
+            Import::texture(
+                EngineSemantic::named("sample"),
+                texture.clone(),
+                view.clone(),
+            ),
+            Import::sampler(EngineSemantic::named("sampled"), linear.clone()),
+        ]
+    };
+    let before = resources.runtime().stats().bind_groups_built;
+    external
+        .resolve(&resources, &imports(&sample, &view_a))
+        .unwrap();
+    external
+        .resolve(&resources, &imports(&sample, &view_b))
+        .unwrap();
+    external
+        .resolve(&resources, &imports(&sample_c, &view_c))
+        .unwrap();
+    external
+        .resolve(&resources, &imports(&sample, &view_a))
+        .unwrap();
+    assert_eq!(resources.runtime().stats().bind_groups_built, before + 3);
+}

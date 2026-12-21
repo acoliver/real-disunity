@@ -479,13 +479,18 @@ fn camera_views(
     views
 }
 
-/// The enabled lights on active objects, in component order, with their poses in the world.
+/// The enabled lights on active objects, in component order, with their poses in the world. The
+/// store's light index lists the few lights, so the snapshot does not walk every component.
 fn light_views(
     world: &World,
     mut depends_on: impl FnMut(&World, ObjectHandle),
 ) -> Result<Vec<WorldLight>, WorldError> {
     let mut lights = Vec::new();
-    for component in world.published_components() {
+    let store = world.component_store();
+    for component in store.light_ids().filter_map(|id| store.get(id)) {
+        if world.is_unpublished(component.object) {
+            continue;
+        }
         let ComponentDesc::Light(light) = &component.desc else {
             continue;
         };

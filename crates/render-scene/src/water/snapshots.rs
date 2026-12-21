@@ -268,11 +268,8 @@ impl Snapshots {
         let (color_pipeline, depth_pipeline) = pipelines(device, &module, config.samples);
         let view =
             |texture: &wgpu::Texture| texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let color = crate::ssao::passes::texture(
-            device,
-            config.size,
-            wgpu::TextureFormat::Rgba16Float,
-        );
+        let color =
+            crate::ssao::passes::texture(device, config.size, wgpu::TextureFormat::Rgba16Float);
         Self {
             color_view: view(&color),
             color,
@@ -354,7 +351,11 @@ impl Snapshots {
             ),
             (
                 (PassSlot::AfterOpaqueDepth, request.depth),
-                (self.linear_depth.as_ref().map(|target| &target.texture), LINEAR_DEPTH, depth),
+                (
+                    self.linear_depth.as_ref().map(|target| &target.texture),
+                    LINEAR_DEPTH,
+                    depth,
+                ),
                 request.device.opaque.then_some(DeviceDepthCopy {
                     name: DEVICE_DEPTH,
                     held: &self.device_depth,
@@ -362,7 +363,11 @@ impl Snapshots {
             ),
             (
                 (PassSlot::AfterWaterDepth, request.final_depth),
-                (self.post_water_depth.as_ref().map(|target| &target.texture), POST_WATER_DEPTH, depth),
+                (
+                    self.post_water_depth.as_ref().map(|target| &target.texture),
+                    POST_WATER_DEPTH,
+                    depth,
+                ),
                 request.device.post_water.then_some(DeviceDepthCopy {
                     name: POST_WATER_DEVICE_DEPTH,
                     held: &self.final_device_depth,

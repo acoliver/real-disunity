@@ -519,7 +519,12 @@ impl FrameRenderer {
             let snapshot = &snapshots[self.frame_slot];
             textures.push(&snapshot.color);
             textures.extend(snapshot.linear_depth.iter().map(|target| &target.texture));
-            textures.extend(snapshot.post_water_depth.iter().map(|target| &target.texture));
+            textures.extend(
+                snapshot
+                    .post_water_depth
+                    .iter()
+                    .map(|target| &target.texture),
+            );
             if stock_mesh_alpha {
                 textures.push(snapshot.before_alpha.as_ref().expect("reflection depth"));
             }

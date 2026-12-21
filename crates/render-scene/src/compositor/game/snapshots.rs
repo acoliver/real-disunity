@@ -323,7 +323,10 @@ impl FrameRenderer {
                 .filter(|_| request.device.opaque)
                 .map(|depth| SnapshotImage::from_view(depth.texture.clone(), depth.view.clone())),
             post_water_depth: request.final_depth.then(|| {
-                let target = bank.post_water_depth.as_ref().expect("planned post-water snapshot");
+                let target = bank
+                    .post_water_depth
+                    .as_ref()
+                    .expect("planned post-water snapshot");
                 SnapshotImage::from_view(target.texture.clone(), target.view.clone())
             }),
             post_water_device_depth: bank

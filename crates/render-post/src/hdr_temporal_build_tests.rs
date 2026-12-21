@@ -44,7 +44,14 @@ fn target_set(
         velocity: true,
         temporal_mask,
     };
-    FrameTargets::new(device, config, options, crate::SceneDepth::Independent).unwrap()
+    FrameTargets::new(
+        device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        config,
+        options,
+        crate::SceneDepth::Independent,
+    )
+    .unwrap()
 }
 
 pub(crate) fn slots(
@@ -320,6 +327,7 @@ fn a_temporal_chain_dispatches_every_stage_at_the_output_extent_and_writes_every
     let factory = public_factory(&device, &full_chain_settings());
     let chain = crate::PostChain::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         config,
         crate::Resources::default(),
         factory,

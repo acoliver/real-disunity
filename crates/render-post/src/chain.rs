@@ -10,6 +10,7 @@ mod geometry_prefix;
 mod resources;
 
 use crate::{FrameConfig, FrameTargets, PostError};
+use worldrunner_render_gpu::census::MemoryCensus;
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 
 #[derive(Clone, Copy)]
@@ -144,6 +145,7 @@ pub struct TimingState(std::rc::Rc<std::cell::RefCell<Option<crate::PassTimer>>>
 
 /// Owns scene/MSAA resolve, fixed history, sized resources and stage execution order.
 pub struct PostChain<F> {
+    census: MemoryCensus,
     targets: FrameTargets,
     persistent: Resources,
     factory: F,
@@ -192,18 +194,27 @@ impl TimingState {
 }
 
 impl<F: StageFactory> PostChain<F> {
-    /// Creates frame targets with the depth ownership representation `depth` selects.
+    /// Creates frame targets with the depth ownership representation `depth` selects, counted
+    /// against the caller's `census` from the submission authority.
     pub fn new(
         device: &wgpu::Device,
+        census: &MemoryCensus,
         config: FrameConfig,
         persistent: Resources,
         factory: F,
         depth: crate::SceneDepth,
     ) -> Result<Self, PostError> {
         factory.validate_config(device, config)?;
-        let targets = FrameTargets::new(device, config, target_options(&factory, config), depth)?;
+        let targets = FrameTargets::new(
+            device,
+            census,
+            config,
+            target_options(&factory, config),
+            depth,
+        )?;
         let configured = build_slots(&factory, device, &targets, &persistent)?;
         Ok(Self {
+            census: census.clone(),
             targets,
             persistent,
             factory,
@@ -307,6 +318,7 @@ impl<F: StageFactory> PostChain<F> {
         self.factory.validate_config(device, config)?;
         let targets = FrameTargets::new(
             device,
+            &self.census,
             config,
             target_options(&self.factory, config),
             self.targets.scene_depth(),

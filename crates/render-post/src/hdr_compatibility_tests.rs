@@ -56,6 +56,7 @@ fn gpu_graded_aces_preserves_previous_positive_input() {
     .unwrap();
     let chain = PostChain::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([3, 3], wgpu::TextureFormat::Rgba16Float, 1),
         Resources::default(),
         factory,

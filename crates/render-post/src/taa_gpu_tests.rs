@@ -393,6 +393,7 @@ fn encode_case(
         .map(|v| velocity_tests::upload((device, queue), v));
     let chain = PostChain::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new(size, taa_gpu::FORMAT, 1),
         Resources::default(),
         Resolve {

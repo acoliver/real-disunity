@@ -105,6 +105,7 @@ fn passes_run_in_authored_order_and_a_role_can_run_twice() {
     let config = FrameConfig::new(SIZE, FORMAT, 1);
     let mut chain = PostChain::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         config,
         Resources::default(),
         CopyOutput::new(&device, FORMAT),
@@ -210,6 +211,7 @@ fn a_repeated_entry_is_refused_before_any_feature_prepares_or_draws() {
     let config = FrameConfig::new(SIZE, FORMAT, 1);
     let mut chain = PostChain::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         config,
         Resources::default(),
         CopyOutput::new(&device, FORMAT),
@@ -259,6 +261,7 @@ fn a_prefix_that_encoded_one_entry_of_a_role_does_not_skip_the_next_entry_of_tha
     let config = FrameConfig::new(SIZE, FORMAT, 1);
     let mut chain = PostChain::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         config,
         Resources::default(),
         CopyOutput::new(&device, FORMAT),
@@ -356,6 +359,7 @@ fn a_feature_declared_in_two_entries_of_one_role_tells_them_apart() {
     let config = FrameConfig::new(SIZE, FORMAT, 1);
     let mut chain = PostChain::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         config,
         Resources::default(),
         CopyOutput::new(&device, FORMAT),

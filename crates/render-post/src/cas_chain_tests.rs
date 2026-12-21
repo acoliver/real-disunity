@@ -91,6 +91,7 @@ fn cas_runs_before_the_upscale_stage() {
     };
     let upscaled = PostChain::new(
         &rig.device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([32, 16], wgpu::TextureFormat::Rgba16Float, 1).with_render_extent([16, 8]),
         Resources::default(),
         ToneMapOutput::new(wgpu::TextureFormat::Rgba8UnormSrgb, 1.0, ToneMap::Reinhard)
@@ -291,6 +292,7 @@ fn fxaa_scratch_survives_slot_changes_and_resize() {
         .with_render_extent([32, 16]);
     let mut chain = PostChain::new(
         &rig.device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         config,
         Resources::default(),
         ToneMapOutput::new(wgpu::TextureFormat::Rgba8UnormSrgb, 1.0, ToneMap::Reinhard)

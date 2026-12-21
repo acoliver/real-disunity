@@ -36,6 +36,7 @@ fn factory(device: &wgpu::Device, settings: &HdrPostSettings) -> ToneMapOutput {
 fn targets(device: &wgpu::Device, size: [u32; 2], samples: u32) -> FrameTargets {
     FrameTargets::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new(size, wgpu::TextureFormat::Rgba16Float, samples),
         crate::TargetOptions::default(),
         crate::SceneDepth::Independent,
@@ -169,6 +170,7 @@ fn tone_row(device: &wgpu::Device, queue: &wgpu::Queue, settings: &HdrPostSettin
     .to_bytes();
     let chain = PostChain::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([8, 4], wgpu::TextureFormat::Rgba16Float, 1),
         Resources::default(),
         factory(device, settings),
@@ -290,6 +292,7 @@ fn a_failed_replacement_keeps_the_committed_history_bank() {
     let config = FrameConfig::new([8, 8], wgpu::TextureFormat::Rgba16Float, 1);
     let mut chain = PostChain::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         config,
         Resources::default(),
         factory,
@@ -321,6 +324,7 @@ fn a_rejected_settings_change_that_turns_taa_off_keeps_the_committed_bank() {
     };
     let mut chain = PostChain::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         config,
         Resources::default(),
         live,

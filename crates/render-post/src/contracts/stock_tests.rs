@@ -436,6 +436,7 @@ fn frozen_stock_alpha_guards_against_native_reflection_composition() {
     ];
     let mut chain = crate::PostChain::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         crate::FrameConfig::new([4, 4], FORMAT, 1),
         crate::Resources::default(),
         crate::CopyOutput::new(&device, FORMAT),

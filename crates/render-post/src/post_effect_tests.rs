@@ -23,6 +23,7 @@ pub(super) fn chain(
 ) -> PostChain<ToneMapOutput> {
     PostChain::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new(size, wgpu::TextureFormat::Rgba16Float, 1),
         Resources::default(),
         ToneMapOutput::new(wgpu::TextureFormat::Rgba8UnormSrgb, 1.0, ToneMap::Reinhard)
@@ -487,6 +488,7 @@ impl OverflowReadback {
     ) -> PostChain<Self> {
         PostChain::new(
             device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             FrameConfig::new(size, wgpu::TextureFormat::Rgba32Float, 1),
             Resources::default(),
             Self(

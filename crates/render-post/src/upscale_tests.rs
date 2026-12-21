@@ -166,6 +166,7 @@ fn stored_intermediate(
     };
     let chain = PostChain::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new(
             output.map(|v| u32::try_from(v).unwrap()),
             wgpu::TextureFormat::Rgba32Float,
@@ -194,6 +195,7 @@ fn chain(
 ) -> PostChain<SpatialUpscale> {
     PostChain::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new(output, wgpu::TextureFormat::Rgba32Float, 1).with_render_extent(input),
         Resources::default(),
         SpatialUpscale {

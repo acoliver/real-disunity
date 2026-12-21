@@ -24,6 +24,7 @@ fn render(
         .unwrap();
     let chain = PostChain::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         config,
         Resources::default(),
         factory,

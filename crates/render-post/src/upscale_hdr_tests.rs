@@ -26,6 +26,7 @@ fn gpu_hdr_upscale_runs_after_tone_mapping_before_transfer() {
     for sharpness in [None, Some(0.0)] {
         let chain = PostChain::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             config,
             Resources::default(),
             factory(&device, sharpness),
@@ -95,6 +96,7 @@ fn gpu_native_extent_omits_reconstruction_and_sharpening() {
         ToneMapOutput::new(wgpu::TextureFormat::Rgba8UnormSrgb, 1.0, ToneMap::Reinhard).unwrap();
     let control = PostChain::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         config,
         Resources::default(),
         plain,
@@ -103,6 +105,7 @@ fn gpu_native_extent_omits_reconstruction_and_sharpening() {
     .unwrap();
     let candidate = PostChain::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         config,
         Resources::default(),
         factory(&device, Some(0.0)),
@@ -138,6 +141,7 @@ fn gpu_post_chain_scale_timings_are_informational() {
             .with_render_extent(render);
         let chain = PostChain::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             config,
             Resources::default(),
             factory(&device, Some(0.0)),
@@ -199,6 +203,7 @@ fn gpu_hdr_reduced_extent_requires_explicit_reconstruction() {
     assert!(matches!(
         PostChain::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             config,
             Resources::default(),
             plain,

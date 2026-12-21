@@ -50,6 +50,7 @@ impl Rig {
         let factory = public_factory(&device, &settings());
         let chain = PostChain::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             config,
             Resources::default(),
             factory,

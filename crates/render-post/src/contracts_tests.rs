@@ -91,6 +91,7 @@ fn stock_lowering_preserves_exact_clear_load_and_resolve_bytes() {
         let config = crate::FrameConfig::new([4, 4], wgpu::TextureFormat::Rgba8Unorm, samples);
         let direct = crate::FrameTargets::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             config,
             crate::TargetOptions::default(),
             crate::SceneDepth::Independent,
@@ -98,6 +99,7 @@ fn stock_lowering_preserves_exact_clear_load_and_resolve_bytes() {
         .unwrap();
         let lowered = crate::FrameTargets::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             config,
             crate::TargetOptions::default(),
             crate::SceneDepth::Independent,

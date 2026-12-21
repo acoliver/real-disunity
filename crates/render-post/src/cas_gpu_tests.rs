@@ -83,6 +83,7 @@ fn gpu_sharpen(
     let size = extent(image);
     let chain = PostChain::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new(size, wgpu::TextureFormat::Rgba16Float, 1),
         Resources::default(),
         CasOnly {

@@ -188,6 +188,7 @@ mod tests {
         let config = crate::FrameConfig::new([32, 24], wgpu::TextureFormat::Rgba16Float, 1);
         let mut chain = crate::PostChain::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             config,
             crate::Resources::default(),
             factory,

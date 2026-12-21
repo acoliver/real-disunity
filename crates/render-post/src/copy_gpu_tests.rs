@@ -23,6 +23,7 @@ fn invalid_frame_targets_fail_without_gpu_validation_errors() {
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let result = FrameTargets::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             FrameConfig::new([8, 8], format, samples),
             crate::TargetOptions::default(),
             crate::SceneDepth::Independent,
@@ -56,6 +57,7 @@ fn copy_texture_load_preserves_float32_without_requiring_filterability() {
             let config = FrameConfig::new([3, 2], format, 1);
             let chain = PostChain::new(
                 &device,
+                &worldrunner_render_gpu::census::MemoryCensus::new(),
                 config,
                 Resources::default(),
                 CopyOutput::new(&device, format),
@@ -104,6 +106,7 @@ fn hdr_four_sample_resolve_and_copy_preserve_values_outside_unorm_range() {
     let factory = CopyOutput::new(&device, format);
     let mut chain = PostChain::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([17, 9], format, 4),
         Resources::default(),
         factory.clone(),
@@ -150,6 +153,7 @@ fn copy_rejects_integer_sources_without_gpu_validation_errors() {
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let targets = FrameTargets::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             FrameConfig::new([8, 8], format, 1),
             crate::TargetOptions::default(),
             crate::SceneDepth::Independent,
@@ -185,6 +189,7 @@ fn copy_rejects_non_float_or_non_renderable_outputs_without_gpu_validation_error
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let result = PostChain::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             FrameConfig::new([8, 8], wgpu::TextureFormat::Rgba8Unorm, 1),
             Resources::default(),
             CopyOutput::new(&device, format),
@@ -209,6 +214,7 @@ fn copy_preserves_pattern_orientation_alpha_and_every_srgb_code() {
         let config = FrameConfig::new([257, 3], format, 1);
         let chain = PostChain::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             config,
             Resources::default(),
             CopyOutput::new(&device, format),
@@ -370,6 +376,7 @@ fn a_screen_through_the_clamp_output_keeps_every_srgb_code() {
     let config = FrameConfig::new(size, wgpu::TextureFormat::Rgba16Float, 1);
     let chain = PostChain::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         config,
         Resources::default(),
         crate::ToneMapOutput::new(screen_format, 1.0, crate::ToneMap::Clamp).unwrap(),
@@ -468,6 +475,7 @@ fn standard_copy_round_trips_every_eight_bit_code_exactly() {
         let config = FrameConfig::new(size, format, 1);
         let chain = PostChain::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             config,
             Resources::default(),
             CopyOutput::new(&device, format),

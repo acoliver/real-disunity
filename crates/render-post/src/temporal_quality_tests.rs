@@ -110,6 +110,7 @@ impl Rig {
         let frames = crate::history_parity::SubmittedFrames::default();
         let chain = PostChain::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             config,
             Resources::default(),
             factory,

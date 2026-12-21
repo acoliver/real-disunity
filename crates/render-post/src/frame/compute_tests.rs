@@ -377,6 +377,7 @@ fn run(items: Vec<Item>) -> (Result<(), FrameError>, Vec<String>) {
     let output = wgpu::TextureFormat::Rgba8Unorm;
     let mut chain = PostChain::new(
         &rig.device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new(SIZE, output, 1),
         Resources::default(),
         CopyOutput::new(&rig.device, output),
@@ -539,6 +540,7 @@ fn captured(own_chain: bool) -> (Result<(), CaptureError<FrameError>>, WriteKey,
     let output = wgpu::TextureFormat::Rgba8Unorm;
     let mut chain = PostChain::new(
         &rig.device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new(SIZE, output, 1),
         Resources::default(),
         CopyOutput::new(&rig.device, output),

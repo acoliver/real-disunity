@@ -248,6 +248,7 @@ impl Rig {
         });
         let chain = PostChain::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             FrameConfig::new(output, taa_upscale_gpu::FORMAT, 1),
             Resources::default(),
             Stage1 {

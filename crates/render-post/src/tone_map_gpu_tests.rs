@@ -89,6 +89,7 @@ fn nonfinite_output(device: &wgpu::Device, queue: &wgpu::Queue, samples: u32, ex
     let config = FrameConfig::new([3, 1], wgpu::TextureFormat::Rgba16Float, samples);
     let chain = PostChain::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         config,
         Resources::default(),
         ToneMapOutput::new(
@@ -284,6 +285,7 @@ fn hdr_edge_resolve_fixed_exposure_and_single_srgb_transfer() {
         let config = FrameConfig::new([17, 17], wgpu::TextureFormat::Rgba16Float, samples);
         let chain = PostChain::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             config,
             Resources::default(),
             ToneMapOutput::new(wgpu::TextureFormat::Rgba8UnormSrgb, 0.5, ToneMap::Reinhard)
@@ -332,6 +334,7 @@ fn clamp_output_shows_radiance_below_one_unchanged() {
     let config = FrameConfig::new([17, 17], wgpu::TextureFormat::Rgba16Float, 1);
     let chain = PostChain::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         config,
         Resources::default(),
         ToneMapOutput::new(wgpu::TextureFormat::Rgba8UnormSrgb, 1.0, ToneMap::Clamp).unwrap(),
@@ -389,6 +392,7 @@ fn hdr_resize_failure_preserves_targets_depth_and_output_bindings() {
     let config = FrameConfig::new([5, 3], wgpu::TextureFormat::Rgba16Float, 4);
     let mut chain = PostChain::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         config,
         Resources::default(),
         ToneMapOutput::new(wgpu::TextureFormat::Rgba8UnormSrgb, 1.0, ToneMap::Reinhard).unwrap(),

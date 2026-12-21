@@ -15,7 +15,7 @@ fn frame_targets_are_counted_until_they_drop() {
     let census = MemoryCensus::new();
     let config = crate::FrameConfig::new([8, 8], wgpu::TextureFormat::Rgba16Float, 1);
     let before = census.snapshot().get(ResourceClass::RenderTarget);
-    let targets = crate::FrameTargets::new_with_census(
+    let targets = crate::FrameTargets::new(
         &device,
         &census,
         config,
@@ -42,7 +42,7 @@ fn a_census_below_the_target_request_refuses_without_panicking() {
     let census = MemoryCensus::new();
     census.set_capacity(4);
     let config = crate::FrameConfig::new([8, 8], wgpu::TextureFormat::Rgba16Float, 1);
-    let refused = crate::FrameTargets::new_with_census(
+    let refused = crate::FrameTargets::new(
         &device,
         &census,
         config,
@@ -79,4 +79,42 @@ fn query_sets_are_counted_and_refused_by_the_submission_census() {
             .is_err()
     );
     assert_eq!(census.snapshot().total(), 0);
+}
+
+#[test]
+fn frame_targets_new_counts_through_the_caller_census() {
+    let (device, _) = test_gpu();
+    let census = MemoryCensus::new();
+    let config = crate::FrameConfig::new([8, 8], wgpu::TextureFormat::Rgba16Float, 1);
+    let before = census.snapshot().get(ResourceClass::RenderTarget);
+    let targets = crate::FrameTargets::new(
+        &device,
+        &census,
+        config,
+        crate::TargetOptions::default(),
+        crate::SceneDepth::Independent,
+    )
+    .unwrap();
+    assert!(census.snapshot().get(ResourceClass::RenderTarget) > before);
+    drop(targets);
+    assert_eq!(census.snapshot().get(ResourceClass::RenderTarget), before);
+}
+
+#[test]
+fn post_chain_counts_its_targets_until_the_chain_drops() {
+    let (device, _) = test_gpu();
+    let census = MemoryCensus::new();
+    let before = census.snapshot().get(ResourceClass::RenderTarget);
+    let chain = crate::PostChain::new(
+        &device,
+        &census,
+        crate::FrameConfig::new([8, 8], wgpu::TextureFormat::Rgba16Float, 1),
+        crate::Resources::default(),
+        crate::CopyOutput::new(&device, wgpu::TextureFormat::Rgba8Unorm),
+        crate::SceneDepth::Independent,
+    )
+    .unwrap();
+    assert!(census.snapshot().get(ResourceClass::RenderTarget) > before);
+    drop(chain);
+    assert_eq!(census.snapshot().get(ResourceClass::RenderTarget), before);
 }

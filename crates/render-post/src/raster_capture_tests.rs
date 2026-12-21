@@ -219,6 +219,7 @@ fn stock_geometry_capture_latches_unowned_attachment_write() {
     let config = FrameConfig::new([1, 1], wgpu::TextureFormat::Rgba8Unorm, 1);
     let mut chain = crate::PostChain::new(
         &f.device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         config,
         crate::Resources::default(),
         crate::CopyOutput::new(&f.device, config.format),

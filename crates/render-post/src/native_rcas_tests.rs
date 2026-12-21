@@ -21,6 +21,7 @@ fn gpu_native_rcas_follows_resolve_and_cas() {
         let config = FrameConfig::new([7, 3], wgpu::TextureFormat::Rgba16Float, 1);
         let chain = PostChain::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             config,
             Resources::default(),
             ToneMapOutput::new(wgpu::TextureFormat::Rgba8UnormSrgb, 1.0, ToneMap::Reinhard)
@@ -66,6 +67,7 @@ fn gpu_native_rcas_setting_does_not_change_upscaled_bytes() {
             .with_render_extent([4, 2]);
         let chain = PostChain::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             config,
             Resources::default(),
             ToneMapOutput::new(wgpu::TextureFormat::Rgba8UnormSrgb, 1.0, ToneMap::Reinhard)
@@ -158,6 +160,7 @@ fn verify_linear(
     let config = FrameConfig::new(size, wgpu::TextureFormat::Rgba32Float, 1);
     let chain = PostChain::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         config,
         Resources::default(),
         NativeOnly(NativeRcasSettings {
@@ -219,6 +222,7 @@ fn chain(
 ) -> PostChain<ToneMapOutput> {
     PostChain::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([7, 3], wgpu::TextureFormat::Rgba16Float, 1),
         Resources::default(),
         ToneMapOutput::new(wgpu::TextureFormat::Rgba8UnormSrgb, 1.0, ToneMap::Reinhard)
@@ -330,6 +334,7 @@ fn gpu_native_rcas_default_is_byte_identical() {
     let candidate = chain(&device, None);
     let control = PostChain::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         candidate.targets().config(),
         Resources::default(),
         ToneMapOutput::new(wgpu::TextureFormat::Rgba8UnormSrgb, 1.0, ToneMap::Reinhard).unwrap(),

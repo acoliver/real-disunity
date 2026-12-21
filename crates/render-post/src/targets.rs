@@ -210,17 +210,9 @@ impl FrameTargets {
     /// The velocity attachment sits beside the depth: same extent and sample count, never
     /// resolved (averaging the residuals of two objects has no meaning), and the TAA resolve
     /// reads it per sample. A host clears it to zero, which means "camera reprojection only".
+    /// Allocates the targets through `census`, holding the tracked textures until drop. The census
+    /// comes from the caller's submission authority, so the targets count against shared memory.
     pub fn new(
-        device: &wgpu::Device,
-        config: FrameConfig,
-        options: TargetOptions,
-        scene_depth: SceneDepth,
-    ) -> Result<Self, PostError> {
-        Self::new_with_census(device, &MemoryCensus::new(), config, options, scene_depth)
-    }
-
-    /// Allocates the targets through `census`, holding the tracked textures until drop.
-    pub fn new_with_census(
         device: &wgpu::Device,
         census: &MemoryCensus,
         config: FrameConfig,

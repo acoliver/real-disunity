@@ -35,6 +35,7 @@ impl crate::PreparedFeature for ProjectionObserver<'_> {
 fn projection_chain(device: &wgpu::Device) -> crate::PostChain<crate::CopyOutput> {
     crate::PostChain::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         crate::FrameConfig::new([4, 4], FORMAT, 1),
         crate::Resources::default(),
         crate::CopyOutput::new(device, FORMAT),

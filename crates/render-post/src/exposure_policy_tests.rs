@@ -14,6 +14,7 @@ fn gpu_output_scale_precedes_bloom_addition() {
     };
     let c = PostChain::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([8, 8], wgpu::TextureFormat::Rgba16Float, 1),
         Resources::default(),
         ToneMapOutput::new(wgpu::TextureFormat::Rgba8UnormSrgb, 1.0, ToneMap::Reinhard)

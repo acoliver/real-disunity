@@ -11,6 +11,7 @@ fn reported_name(id: PassId) -> String {
 fn targets(device: &wgpu::Device) -> FrameTargets {
     FrameTargets::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig {
             size: [32, 32],
             output_size: None,

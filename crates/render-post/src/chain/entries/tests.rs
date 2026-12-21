@@ -108,6 +108,7 @@ fn mixed_schedule_reserves_stamps_only_for_an_active_frame_and_skips_the_prefix(
     };
     let mut chain = PostChain::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([4, 4], FORMAT, 1),
         Resources::default(),
         CopyOutput::new(&device, FORMAT),
@@ -347,6 +348,7 @@ mod replayed_lists {
         let authority = crate::test_authority(&queue);
         let mut chain = PostChain::new(
             &rig.device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             FrameConfig::new([4, 4], FORMAT, 1),
             Resources::default(),
             CopyOutput::new(&rig.device, FORMAT),

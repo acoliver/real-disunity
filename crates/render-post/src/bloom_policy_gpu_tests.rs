@@ -159,6 +159,7 @@ fn host_with_levels(
     };
     PostChain::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new(size.map(u32::from), wgpu::TextureFormat::Rgba16Float, 1),
         Resources::default(),
         Host {
@@ -421,6 +422,7 @@ fn gpu_bloom_stock_hdr_uses_fixed_and_adaptive_exposure_inputs() {
                 .unwrap();
         let chain = PostChain::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             FrameConfig::new([17, 11], wgpu::TextureFormat::Rgba16Float, 1),
             Resources::default(),
             factory,

@@ -23,6 +23,7 @@ impl Rig {
         let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
         let chain = PostChain::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             FrameConfig::new(SIZE, FORMAT, 1),
             Resources::default(),
             CopyOutput::new(&device, FORMAT),

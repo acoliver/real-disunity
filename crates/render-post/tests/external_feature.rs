@@ -86,6 +86,7 @@ fn external_features_draw_in_registration_order_in_one_frame_submission() {
     let config = FrameConfig::new([8, 8], wgpu::TextureFormat::Rgba8Unorm, 1);
     let mut chain = PostChain::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         config,
         Resources::default(),
         CopyOutput::new(&device, config.format),

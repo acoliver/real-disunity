@@ -92,6 +92,7 @@ fn copy_only_is_exact_with_msaa_hdr_resolve_and_unaligned_readback() {
             let config = FrameConfig::new([17, 9], format, samples);
             let chain = PostChain::new(
                 &device,
+                &worldrunner_render_gpu::census::MemoryCensus::new(),
                 config,
                 Resources::default(),
                 CopyOutput::new(&device, wgpu::TextureFormat::Rgba8Unorm),
@@ -272,6 +273,7 @@ fn configured_optional_effect_changes_pixels_and_resize_preserves_fixed_history(
     let mut effect = AuthoredEffect::new(&device);
     let mut chain = PostChain::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([17, 9], wgpu::TextureFormat::Rgba16Float, 1),
         resources,
         effect.clone(),
@@ -316,6 +318,7 @@ fn invalid_resources_and_missing_output_fail_before_encoding() {
     assert!(matches!(
         PostChain::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             config,
             Resources::default(),
             InvalidStages,

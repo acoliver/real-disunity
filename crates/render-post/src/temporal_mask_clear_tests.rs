@@ -11,7 +11,14 @@ fn targets(device: &wgpu::Device) -> FrameTargets {
         velocity: false,
         temporal_mask: true,
     };
-    FrameTargets::new(device, config, options, crate::SceneDepth::Independent).unwrap()
+    FrameTargets::new(
+        device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        config,
+        options,
+        crate::SceneDepth::Independent,
+    )
+    .unwrap()
 }
 
 /// The `Rg8Unorm` bytes of a mask, row major.
@@ -111,6 +118,7 @@ fn clearing_targets_without_a_mask_encodes_nothing() {
         FrameConfig::new(OUTPUT, wgpu::TextureFormat::Rgba16Float, 1).with_render_extent(RENDER);
     let plain = FrameTargets::new(
         &gpu.0,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         config,
         crate::TargetOptions::default(),
         crate::SceneDepth::Independent,

@@ -52,6 +52,7 @@ impl Rig {
         let gpu = TestGpu::shared(&DeviceRequirements::default()).unwrap();
         let chain = PostChain::new(
             &gpu.device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             FrameConfig::new(SIZE, FORMAT, 1),
             Resources::default(),
             CopyOutput::new(&gpu.device, FORMAT),

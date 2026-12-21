@@ -477,6 +477,7 @@ fn gpu_timing_covers_executor_order_and_unread_ring_never_blocks_rendering() {
     let (device, queue) = device(wgpu::Features::TIMESTAMP_QUERY);
     let mut chain = PostChain::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([8, 8], wgpu::TextureFormat::Rgba8Unorm, 4),
         Resources::default(),
         Factory,
@@ -529,6 +530,7 @@ fn gpu_timing_names_a_repeated_role_by_occurrence_and_keeps_the_first_name() {
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let mut chain = PostChain::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([8, 8], format, 1),
         Resources::default(),
         Factory,

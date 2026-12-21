@@ -313,6 +313,15 @@ impl GameResources {
         };
         let bytes =
             (declaration.contents.len() as u64).next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT);
+        if bytes > self.device.limits().max_buffer_size {
+            return Err(GameResourceError::Allocation {
+                label: label.to_owned(),
+                reason: format!(
+                    "buffer size {bytes} exceeds the device limit {}",
+                    self.device.limits().max_buffer_size
+                ),
+            });
+        }
         let hold = self.admit(label, bytes)?;
         let census = self.authority.census().clone();
         let device = self.device.clone();

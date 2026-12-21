@@ -279,6 +279,45 @@ impl GameResources {
             .map_err(GameResourceError::from)
     }
 
+    /// Declares uniform buffers with checked sizes and optional initial bytes.
+    /// Missing initial values are zero-filled. Every buffer is counted in the generation's
+    /// allocation census and budget.
+    pub fn declare_uniforms(
+        &self,
+        label: &str,
+        sizes: &[u64],
+        initial: Option<&[&[u8]]>,
+    ) -> Result<Vec<GameBuffer>, GameResourceError> {
+        if initial.is_some_and(|values| values.len() != sizes.len()) {
+            return Err(refuse(label, "uniform initial values must match the sizes"));
+        }
+        sizes
+            .iter()
+            .enumerate()
+            .map(|(index, &size)| {
+                let size = usize::try_from(size)
+                    .map_err(|_| refuse(label, "uniform size does not fit this platform"))?;
+                if size == 0 {
+                    return Err(refuse(label, "a uniform buffer needs at least one byte"));
+                }
+                let contents = initial
+                    .and_then(|values| values.get(index).copied())
+                    .map_or_else(|| vec![0; size], <[u8]>::to_vec);
+                if contents.len() != size {
+                    return Err(refuse(
+                        label,
+                        "uniform initial bytes must match the declared size",
+                    ));
+                }
+                self.declare_buffer(&GameBufferDeclaration {
+                    label,
+                    usage: GameBufferUsage::Uniform,
+                    contents: &contents,
+                })
+            })
+            .collect()
+    }
+
     /// Creates the buffer `declaration` describes, holding its contents.
     ///
     /// # Errors

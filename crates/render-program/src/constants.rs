@@ -6,6 +6,9 @@
 
 use std::num::NonZeroU32;
 
+mod reflected;
+pub use reflected::{BlockError, BlockField, ReflectedBlock};
+
 use crate::binding::{BindingAddress, BindingSource};
 use crate::properties::{PropertySet, PropertyValue, lookup};
 

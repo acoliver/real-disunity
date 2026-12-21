@@ -3,6 +3,7 @@
 //! These are this crate's own types. A host adapter maps the world's export onto them; nothing
 //! here depends on the world.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::sync::Arc;
@@ -591,6 +592,14 @@ pub struct ReadRange {
     pub layers: Range<u32>,
 }
 
+#[doc(hidden)]
+#[derive(Clone, Debug, PartialEq)]
+pub struct SplitPrefixOrigin {
+    range: Range<usize>,
+    prefix: Record,
+    records: Vec<Record>,
+}
+
 /// One frame of offscreen work.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OffscreenFrame {
@@ -625,6 +634,9 @@ pub struct OffscreenFrame {
     /// depth. A read leaves the frame's work as it was; see
     /// [`OffscreenOperations::take_taps`](super::OffscreenOperations::take_taps).
     pub taps: Vec<usize>,
+    /// Per-frame proof of globals prefixes inserted by the synchronous splitter.
+    #[doc(hidden)]
+    pub split_prefix_origins: RefCell<Vec<SplitPrefixOrigin>>,
 }
 
 /// The texture an unset, undeclared slot reads, by the view dimension of the slot.
@@ -668,12 +680,60 @@ impl Default for OffscreenFrame {
             probe: CameraProbe::default(),
             undeclared_textures: UndeclaredTextures::default(),
             taps: Vec::new(),
+            split_prefix_origins: RefCell::new(Vec::new()),
         }
     }
 }
 
 impl OffscreenFrame {
-    /// The most draws building `record` plans, which a host that builds a frame in parts uses to
+    /// Replaces the origin proofs for the parts emitted by one synchronous split.
+    pub fn register_split_prefixes(&self, prefixes: Vec<(Range<usize>, Record, Vec<Record>)>) {
+        *self.split_prefix_origins.borrow_mut() = prefixes
+            .into_iter()
+            .map(|(range, prefix, records)| SplitPrefixOrigin {
+                range,
+                prefix,
+                records,
+            })
+            .collect();
+    }
+
+    /// Whether this first globals record is the splitter's verified prefix for this part.
+    pub fn is_split_prefix(
+        &self,
+        index: usize,
+        record_offset: usize,
+        record: &Record,
+        remaining: &[Record],
+        original_len: Option<usize>,
+        ordinals: Option<&[usize]>,
+    ) -> bool {
+        if index != 0 || !matches!(record, Record::Globals(_)) {
+            return false;
+        }
+        self.split_prefix_origins.borrow().iter().any(|origin| {
+            let matches_records = match ordinals {
+                Some(slots) => {
+                    original_len == Some(origin.range.len())
+                        && slots.len() == remaining.len()
+                        && slots
+                            .iter()
+                            .zip(remaining)
+                            .all(|(&ordinal, record)| origin.records.get(ordinal) == Some(record))
+                }
+                None => origin.records == remaining,
+            };
+            matches!(
+                (record, &origin.prefix),
+                (Record::Globals(actual), Record::Globals(expected)) if Arc::ptr_eq(actual, expected)
+            ) && origin.range.start.checked_sub(1) == Some(record_offset)
+                && original_len.is_none_or(|len| len == origin.range.len())
+                && matches_records
+                && !matches!(origin.records.first(), Some(Record::Globals(_)))
+        })
+    }
+
+    /// The most draws building `record`, which a host that builds a frame in parts uses to
     /// keep a part within a budget of planned draws before it plans any.
     ///
     /// A camera render is bound by the material slots of the renderers its mask selects, a list

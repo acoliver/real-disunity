@@ -128,7 +128,7 @@ pub(super) fn plan_steps(
     svc: &mut Services<'_>,
     frame: &OffscreenFrame,
     selected_record: Option<usize>,
-    position: (usize, Option<&[usize]>),
+    position: (usize, Option<&[usize]>, Option<usize>),
 ) -> Result<PlannedSteps, Refusal> {
     let mut steps = Vec::with_capacity(frame.records.len());
     let mut taps = Vec::new();
@@ -194,7 +194,7 @@ fn plan_range<'a>(
     svc: &mut Services<'_>,
     frame: &'a OffscreenFrame,
     range: Range<usize>,
-    position: (usize, Option<&[usize]>),
+    position: (usize, Option<&[usize]>, Option<usize>),
     globals: &mut Globals<'a>,
     steps: &mut Vec<Step>,
     taps: &mut Vec<TapRead>,
@@ -211,7 +211,7 @@ fn plan_one<'a>(
     svc: &mut Services<'_>,
     frame: &'a OffscreenFrame,
     index: usize,
-    position: (usize, Option<&[usize]>),
+    position: (usize, Option<&[usize]>, Option<usize>),
     record: &'a Record,
     globals: &mut Globals<'a>,
     steps: &mut Vec<Step>,
@@ -227,6 +227,25 @@ fn plan_one<'a>(
         steps.push(step);
         return Ok(());
     }
+    let (record_offset, record_slots, original_len) = position;
+    let split_prefix = frame.records.get(1..).is_some_and(|remaining| {
+        frame.is_split_prefix(
+            index,
+            record_offset,
+            record,
+            remaining,
+            original_len,
+            record_slots,
+        )
+    });
+    if split_prefix {
+        plan_record(svc, frame, (index, record), globals, steps)
+            .map_err(|error| Refusal::at(index, error))?;
+        if let Some(list_plan) = list_plan {
+            list_plan.finish_on_miss();
+        }
+        return Ok(());
+    }
     if !retains_record_state(record) {
         plan_record(svc, frame, (index, record), globals, steps)
             .map_err(|error| Refusal::at(index, error))?;
@@ -236,7 +255,7 @@ fn plan_one<'a>(
         return Ok(());
     }
     let key = super::selection::RecordKey::read(svc.textures, frame, record);
-    let (record_offset, record_slots) = position;
+    let (record_offset, record_slots, _) = position;
     let slot = record_slots.map_or(index, |slots| slots[index]);
     svc.planning().begin_record(record_offset + slot, key);
     let result = plan_record(svc, frame, (index, record), globals, steps);
@@ -249,14 +268,14 @@ fn plan_one<'a>(
 fn retains_record_state(record: &Record) -> bool {
     matches!(
         record,
-        Record::CameraRender { .. }
+        Record::Globals(_)
+            | Record::CameraRender { .. }
             | Record::Blit { .. }
             | Record::Clear { .. }
             | Record::Draws(_)
             | Record::Procedural(_)
     )
 }
-
 
 /// Plans one record into the steps it adds to `steps`: none for a record of globals or one that
 /// does nothing, which replaces `globals` for the records after it.

@@ -421,6 +421,10 @@ impl OffscreenState {
                 attempt.offer.record_offset,
                 attempt.finish_frame,
                 attempt.offer.record_slots.map(|mapping| mapping.ordinals),
+                attempt
+                    .offer
+                    .record_slots
+                    .map(|mapping| mapping.original_len),
             ),
             selected,
             &mut storage,

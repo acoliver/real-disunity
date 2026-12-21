@@ -407,11 +407,11 @@ impl OffscreenState {
         runtime: &mut ProgramRuntime,
         frame: &OffscreenFrame,
         defaults: DefaultBuffers,
-        position: (usize, bool, Option<&[usize]>),
+        position: (usize, bool, Option<&[usize]>, Option<usize>),
         selected: Option<&(AuthoredProducer, producer::ProducerObservation)>,
         storage: &mut AssemblyStorage<'_>,
     ) -> Result<PlannedRecords, Refusal> {
-        let (record_offset, finish_frame, record_slots) = position;
+        let (record_offset, finish_frame, record_slots, original_len) = position;
         self.selection_inputs
             .begin(&self.textures, frame.undeclared_textures);
         self.prepared_keywords.begin_build();
@@ -454,7 +454,7 @@ impl OffscreenState {
             &mut services,
             frame,
             selected.map(|(producer, _)| producer.record_index),
-            (record_offset, record_slots),
+            (record_offset, record_slots, original_len),
         );
         if finish_frame {
             let extent = record_slots.map_or(frame.records.len(), |slots| {

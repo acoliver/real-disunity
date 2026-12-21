@@ -104,6 +104,57 @@ fn mismatched_copy(frame: &mut OffscreenFrame, source: TextureId, target: Textur
     }
 }
 
+fn assert_refusal_reuses_surviving_draw(refusal: &Observation, source: TextureId) {
+    assert_eq!(refusal.kept, 1, "the surviving draw is kept");
+    assert_eq!(
+        refusal.draws,
+        [(source, 1)],
+        "the surviving draw is emitted"
+    );
+    assert_eq!(
+        refusal.report.failures.len(),
+        1,
+        "{:?}",
+        refusal.report.failures
+    );
+    assert_eq!(
+        refusal
+            .report
+            .failures
+            .get("record:CopyTexture:CopyMismatch"),
+        Some(&1)
+    );
+    assert_eq!(
+        (refusal.report.phases.refusals, refusal.report.phases.probes),
+        (1, 1)
+    );
+    assert_eq!(
+        refusal.delta,
+        (0, 1),
+        "refusal rebuild reuses the surviving draw"
+    );
+}
+
+fn assert_clean_retry_reuses_both_draws(followup: &Observation, source: TextureId) {
+    assert!(
+        followup.report.failures.is_empty(),
+        "{:?}",
+        followup.report.failures
+    );
+    assert_eq!(followup.kept, 2, "both draws kept");
+    assert_eq!(
+        followup.draws,
+        [(source, 1), (source, 1)],
+        "two emitted draws"
+    );
+    assert_eq!(followup.omitted, [0, 0]);
+    assert_eq!(
+        followup.delta,
+        (0, 2),
+        "immediate clean first-part rebuild after the retry reuses both draws"
+    );
+}
+
 #[test]
 fn first_part_retry_followup_reuses_both_draws_on_original_slots() {
     let (_directory, mut host, mut adapted) = fixture();
@@ -135,35 +186,45 @@ fn first_part_retry_followup_reuses_both_draws_on_original_slots() {
     assert_eq!(second_seed.draws, [(source, 1), (source, 1)]);
 
     let refusal = build_part(&mut host, &mut adapted.frame, refused_first, 0);
-    assert_eq!(refusal.kept, 1, "the surviving draw is kept");
-    assert_eq!(refusal.draws, [(source, 1)], "the surviving draw is emitted");
-    assert_eq!(refusal.report.failures.len(), 1, "{:?}", refusal.report.failures);
-    assert_eq!(
-        refusal
-            .report
-            .failures
-            .get("record:CopyTexture:CopyMismatch"),
-        Some(&1)
-    );
-    assert_eq!(
-        (refusal.report.phases.refusals, refusal.report.phases.probes),
-        (1, 1)
-    );
-
-    assert_eq!(
-        refusal.delta,
-        (0, 1),
-        "refusal rebuild reuses the surviving draw"
-    );
+    assert_refusal_reuses_surviving_draw(&refusal, source);
     let followup = build_part(&mut host, &mut adapted.frame, records[..3].to_vec(), 0);
-    assert!(followup.report.failures.is_empty(), "{:?}", followup.report.failures);
-    assert_eq!(followup.kept, 2, "both draws kept");
-    assert_eq!(followup.draws, [(source, 1), (source, 1)], "two emitted draws");
-    assert_eq!(followup.omitted, [0, 0]);
-    assert_eq!(
-        followup.delta,
-        (0, 2),
-        "immediate clean first-part rebuild after the retry reuses both draws"
+    assert_clean_retry_reuses_both_draws(&followup, source);
+    host.settle();
+}
+
+#[test]
+fn authored_globals_at_nonzero_slot_invalidate_the_replaced_draw() {
+    let (_directory, mut host, mut adapted) = fixture();
+    let records = adapted.frame.records.clone();
+    let globals = records[0].clone();
+    let draw = records[1].clone();
+    let worldrunner_render_program::unity::offscreen::frame::Record::Globals(state) = &globals
+    else {
+        unreachable!()
+    };
+    adapted.frame.globals = std::sync::Arc::clone(state);
+
+    for slot in [2, 3] {
+        let first = build_part(&mut host, &mut adapted.frame, vec![draw.clone()], slot);
+        assert_eq!(first.delta.0, 1, "warm slot {slot}");
+        let second = build_part(&mut host, &mut adapted.frame, vec![draw.clone()], slot);
+        assert_eq!(second.delta.1, 1, "warm slot {slot}");
+    }
+
+    let authored = build_part(
+        &mut host,
+        &mut adapted.frame,
+        vec![globals, draw.clone(), draw.clone()],
+        2,
     );
+    assert_eq!(
+        authored.delta,
+        (1, 1),
+        "authored globals must invalidate only the draw at slot 2"
+    );
+    let replaced = build_part(&mut host, &mut adapted.frame, vec![draw.clone()], 2);
+    assert_eq!(replaced.delta, (1, 0), "slot 2 was replaced");
+    let retained = build_part(&mut host, &mut adapted.frame, vec![draw], 3);
+    assert_eq!(retained.delta, (0, 1), "slot 3 remains warm");
     host.settle();
 }

@@ -154,7 +154,23 @@ impl<'a> VolumeUpload<'a> {
         if !missing.is_empty() {
             return Err(UploadError::MissingFeatures(missing));
         }
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
+        let texture = device.create_texture(&self.descriptor(label, extra_usage)?);
+        self.write(authority, &texture)?;
+        Ok(texture)
+    }
+
+    /// The descriptor `upload` creates, so a caller that admits the texture through the
+    /// census first can create it counted and write into it with [`Self::write`].
+    ///
+    /// # Errors
+    /// [`UploadError`] when the mip count overflows.
+    pub fn descriptor<'b>(
+        &self,
+        label: &'b str,
+        extra_usage: wgpu::TextureUsages,
+    ) -> Result<wgpu::TextureDescriptor<'b>, UploadError> {
+        let base = self.levels[0];
+        Ok(wgpu::TextureDescriptor {
             label: Some(label),
             size: Extent3d {
                 width: base.width,
@@ -169,7 +185,15 @@ impl<'a> VolumeUpload<'a> {
                 | wgpu::TextureUsages::COPY_DST
                 | extra_usage,
             view_formats: &[],
-        });
+        })
+    }
+
+    /// Writes every level into an already created texture, as `upload` does.
+    pub fn write(
+        &self,
+        authority: &crate::submission::SubmissionAuthority,
+        texture: &wgpu::Texture,
+    ) -> Result<(), UploadError> {
         for (level, image) in self.levels.iter().enumerate() {
             authority.write_texture(
                 wgpu::TexelCopyTextureInfo {
@@ -191,6 +215,6 @@ impl<'a> VolumeUpload<'a> {
                 },
             );
         }
-        Ok(texture)
+        Ok(())
     }
 }

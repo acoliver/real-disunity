@@ -297,3 +297,66 @@ fn a_shared_block_chain_is_counted_once_by_the_census_and_by_each_declaring_fact
     drop(shared);
     assert_eq!(in_census(), before, "the last holder releases it once");
 }
+
+#[test]
+fn populated_texture_is_charged_once_under_its_owner_and_refused_without_allocation() {
+    use crate::compositor::game::resources::{GameResources, SharedTextures};
+    use worldrunner_render_gpu::census::ResourceClass;
+    use worldrunner_render_gpu::submission::SubmissionAuthority;
+
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = pollster::block_on(crate::device::GpuContext::request_for_test()).unwrap();
+    let device = context.device();
+    let authority = context.submission();
+    let store = GameResources::new(device, authority, SharedTextures::default());
+    let census = authority.census().clone();
+    let in_census = || census.snapshot().get(ResourceClass::Texture);
+    let owner_total = |label: &str| {
+        let snapshot = census.snapshot();
+        snapshot
+            .owners()
+            .iter()
+            .filter(|(name, _)| name == label)
+            .map(|(_, bytes)| *bytes)
+            .sum::<u64>()
+    };
+    let texels = [0x11, 0x22, 0x33, 0x44];
+    let declared = GameTextureDeclaration {
+        label: "populated census probe",
+        format: Format::Rgba8Unorm,
+        size: [1, 1, 1],
+        dimension: View::D2,
+        mip_levels: 1,
+        texels: Some(&texels),
+    };
+    let before = in_census();
+    let handle = store.declare_texture(&declared).unwrap();
+    assert_eq!(in_census() - before, 4);
+    assert_eq!(owner_total("populated census probe"), 4);
+    assert_eq!(store.bytes(), 4);
+    let texture = match store
+        .import_texture(worldrunner_render_program::binding::EngineSemantic::named("probe"), handle)
+        .unwrap()
+        .resource
+    {
+        worldrunner_render_program::runtime::ImportedResource::Texture(texture) => texture.texture,
+        _ => panic!("a declared texture imports as a texture"),
+    };
+    let mut readback = worldrunner_render_post::Readback::new(
+        &device,
+        worldrunner_render_post::FrameConfig::new([1, 1], Format::Rgba8Unorm, 1),
+        1 << 20,
+    )
+    .unwrap();
+    let pixels = readback.read(&device, &authority, &texture).unwrap();
+    assert_eq!(pixels, texels.to_vec());
+    census.set_capacity(4);
+    let refused = store.declare_texture(&declared);
+    assert!(
+        matches!(&refused, Err(GameResourceError::Memory(_))),
+        "{refused:?}"
+    );
+    assert_eq!(in_census() - before, 4, "a refusal allocates nothing");
+    assert_eq!(owner_total("populated census probe"), 4);
+    assert_eq!(store.bytes(), 4);
+}

@@ -258,28 +258,31 @@ pub(super) fn unsampleable(
         .then(|| format!("the device cannot sample {format:?}"))
 }
 
-/// Creates the texture a validated `declaration` describes with its `texels`, through the
-/// scene textures' upload plan (a volume's for a 3D texture).
-pub(super) fn upload(
-    device: &wgpu::Device,
-    authority: &SubmissionAuthority,
-    declaration: &GameTextureDeclaration<'_>,
-    texels: &[u8],
-) -> Result<wgpu::Texture, GameResourceError> {
+/// Validates a populated `declaration` and returns its descriptor and the writes
+/// that fill it, through the scene textures' upload plans (a volume's for a 3D
+/// texture). The descriptor matches what the plan's `upload` creates, so the
+/// census can create the texture counted and the caller writes into it.
+pub(super) fn upload_plan<'a>(
+    declaration: &'a GameTextureDeclaration<'_>,
+    texels: &'a [u8],
+) -> Result<UploadPlan<'a>, GameResourceError> {
     let label = declaration.label;
     let upload_error = |error: UploadError| refuse(label, &error.to_string());
     let [width, height, depth] = declaration.size;
     if declaration.dimension == wgpu::TextureViewDimension::D3 {
         // `packed_levels` admits texels for a volume one slice deep only.
-        return packed_volume_levels(
+        let levels = packed_volume_levels(
             declaration.format,
             [width, height, depth],
             declaration.mip_levels,
             texels,
         )
-        .and_then(|levels| VolumeUpload::new(declaration.format, &levels))
-        .and_then(|plan| plan.upload(device, authority, label, wgpu::TextureUsages::empty()))
-        .map_err(upload_error);
+        .map_err(upload_error)?;
+        let plan = VolumeUpload::new(declaration.format, &levels).map_err(upload_error)?;
+        let descriptor = plan
+            .descriptor(label, wgpu::TextureUsages::empty())
+            .map_err(upload_error)?;
+        return Ok(UploadPlan::Volume(plan, descriptor));
     }
     let levels = declaration.packed_levels()?;
     let chain: u64 = levels
@@ -288,9 +291,9 @@ pub(super) fn upload(
         .map(|level| level.len)
         .sum();
     let chain = usize::try_from(chain).map_err(|_| refuse(label, "the mip chain is too large"))?;
-    let chains = texels
-        .chunks_exact(chain)
-        .map(|layer| {
+    let mut chains: Vec<Vec<MipLevel<'a>>> = Vec::with_capacity(depth.max(1) as usize);
+    for layer in texels.chunks_exact(chain) {
+        chains.push(
             packed_mips(
                 declaration.format,
                 width,
@@ -298,25 +301,84 @@ pub(super) fn upload(
                 declaration.mip_levels,
                 layer,
             )
-        })
-        .collect::<Result<Vec<Vec<MipLevel<'_>>>, _>>()
-        .map_err(upload_error)?;
-    let layers: Vec<TextureLayer<'_>> = chains
-        .iter()
-        .map(|mips| TextureLayer {
-            format: declaration.format,
-            width,
-            height,
-            mips,
-        })
-        .collect();
+            .map_err(upload_error)?,
+        );
+    }
     let kind = match declaration.dimension {
         wgpu::TextureViewDimension::D2Array => TextureKind::Array,
         _ => TextureKind::D2,
     };
-    TextureUpload::new(&layers, 0, kind)
-        .and_then(|plan| plan.upload(device, authority, label, copy_usage(declaration.format)))
-        .map_err(upload_error)
+    let descriptor = {
+        let layers: Vec<TextureLayer<'_>> = chains
+            .iter()
+            .map(|mips| TextureLayer {
+                format: declaration.format,
+                width,
+                height,
+                mips,
+            })
+            .collect();
+        TextureUpload::new(&layers, 0, kind)
+            .map_err(upload_error)?
+            .descriptor(label, copy_usage(declaration.format))
+            .map_err(upload_error)?
+    };
+    Ok(UploadPlan::Texture(chains, descriptor))
+}
+
+/// The validated writes that fill a populated declaration and the descriptor they fill.
+pub(super) enum UploadPlan<'a> {
+    Texture(Vec<Vec<MipLevel<'a>>>, wgpu::TextureDescriptor<'a>),
+    Volume(VolumeUpload<'a>, wgpu::TextureDescriptor<'a>),
+}
+
+impl UploadPlan<'_> {
+    pub(super) fn descriptor(&self) -> &wgpu::TextureDescriptor<'_> {
+        match self {
+            Self::Texture(_, descriptor) | Self::Volume(_, descriptor) => descriptor,
+        }
+    }
+
+    pub(super) fn write(
+        &self,
+        authority: &SubmissionAuthority,
+        texture: &wgpu::Texture,
+    ) -> Result<(), UploadError> {
+        match self {
+            Self::Texture(chains, _) => {
+                let (bw, bh) = texture.format().block_dimensions();
+                for (layer, mips) in chains.iter().enumerate() {
+                    for (level, mip) in mips.iter().enumerate() {
+                        authority.write_texture(
+                            wgpu::TexelCopyTextureInfo {
+                                texture,
+                                mip_level: u32::try_from(level).map_err(|_| UploadError::Overflow)?,
+                                origin: wgpu::Origin3d {
+                                    x: 0,
+                                    y: 0,
+                                    z: u32::try_from(layer).map_err(|_| UploadError::Overflow)?,
+                                },
+                                aspect: wgpu::TextureAspect::All,
+                            },
+                            mip.bytes,
+                            wgpu::TexelCopyBufferLayout {
+                                offset: 0,
+                                bytes_per_row: Some(mip.bytes_per_row),
+                                rows_per_image: Some(mip.rows),
+                            },
+                            wgpu::Extent3d {
+                                width: mip.width.next_multiple_of(bw),
+                                height: mip.height.next_multiple_of(bh),
+                                depth_or_array_layers: 1,
+                            },
+                        );
+                    }
+                }
+                Ok(())
+            }
+            Self::Volume(plan, _) => plan.write(authority, texture),
+        }
+    }
 }
 
 /// The copies a declared texture of `format` allows: a colour or block-compressed format can be

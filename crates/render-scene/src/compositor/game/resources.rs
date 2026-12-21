@@ -11,7 +11,7 @@
 //! siblings, [`GameResources::vertex_input`], [`GameResources::indices`]). It never holds the
 //! device, the queue or a resource of its own. Everything is released with the generation.
 use super::declared_textures::{
-    GameTextureDeclaration, TextureIdentity, beyond_limits, refuse, unsampleable, upload,
+    GameTextureDeclaration, TextureIdentity, beyond_limits, refuse, unsampleable, upload_plan,
 };
 use super::level_import::{LevelAccess, import_level};
 use std::collections::HashMap;
@@ -446,11 +446,20 @@ impl GameResources {
         let hold = self.admit(declaration.label, bytes)?;
         let census = self.authority.census();
         let texture = match declaration.texels {
-            Some(texels) => census.track_texture(
-                ResourceClass::Texture,
-                declaration.label,
-                upload(&self.device, &self.authority, declaration, texels)?,
-            ),
+            Some(texels) => {
+                let plan = upload_plan(declaration, texels)?;
+                let tracked = census
+                    .create_texture_unadmitted(
+                        &self.device,
+                        declaration.label,
+                        ResourceClass::Texture,
+                        plan.descriptor(),
+                    )
+                    .map_err(GameResourceError::from)?;
+                plan.write(&self.authority, &tracked)
+                    .map_err(|error| refuse(declaration.label, &error.to_string()))?;
+                tracked
+            }
             None => census
                 .create_texture(
                     &self.device,

@@ -20,7 +20,7 @@ use worldrunner_render_program::state::RenderState;
 /// A prepared frame's draw and its own selected group.
 pub struct ReadyDraw {
     entry: PassEntry,
-    draw: PreparedProgramDraw,
+    draw: Arc<PreparedProgramDraw>,
     group: ExternalGroup,
 }
 
@@ -55,6 +55,7 @@ pub struct GameDraw {
     geometry: ImportedGeometry,
     instances: Range<u32>,
     external: GameExternalSet,
+    cached: Option<(PassTarget, RenderState, Arc<PreparedProgramDraw>)>,
 }
 
 impl GameDraw {
@@ -76,6 +77,7 @@ impl GameDraw {
             geometry: geometry.geometry,
             instances: geometry.instances,
             external: GameExternalSet::new(layout, base),
+            cached: None,
         }
     }
 
@@ -91,7 +93,22 @@ impl GameDraw {
         let group = self
             .external
             .resolve(&self.resources, imports)
-            .map_err(|error| refusal(self.name, entry, error.to_string()))?;
+            .map_err(|error| refusal(self.name, entry, &error.to_string()))?;
+        let draw = self.prepare_draw(&target, state)?;
+        Ok(ReadyDraw { entry, draw, group })
+    }
+
+    fn prepare_draw(
+        &mut self,
+        target: &PassTarget,
+        state: &RenderState,
+    ) -> Result<Arc<PreparedProgramDraw>, FrameError> {
+        if let Some((cached_target, cached_state, draw)) = &self.cached
+            && cached_target == target
+            && cached_state == state
+        {
+            return Ok(draw.clone());
+        }
         let draw = self
             .resources
             .runtime()
@@ -110,11 +127,13 @@ impl GameDraw {
                 },
                 target
                     .signature()
-                    .map_err(|error| refusal(self.name, entry, error.to_string()))?,
+                    .map_err(|error| refusal(self.name, target.entry(), &error.to_string()))?,
             )
-            .map_err(|error| refusal(self.name, entry, error.to_string()))?;
+            .map_err(|error| refusal(self.name, target.entry(), &error.to_string()))?;
         target.admit(self.name, &draw)?;
-        Ok(ReadyDraw { entry, draw, group })
+        let draw = Arc::new(draw);
+        self.cached = Some((target.clone(), state.clone(), draw.clone()));
+        Ok(draw)
     }
 }
 
@@ -198,15 +217,22 @@ where
 {
     fn prepare(&mut self, context: &mut PrepareContext<'_>) -> Result<(), FrameError> {
         self.ready.clear();
-        let mut callback = self.prepare_frame.lock().unwrap_or_else(|e| e.into_inner());
+        let mut callback = self
+            .prepare_frame
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let ready = callback(context)?;
         drop(callback);
         let actual: Vec<_> = ready.iter().map(ReadyDraw::entry).collect();
         if !entries_match(&self.entries, &actual) {
             return Err(refusal(
                 "game draw feature",
-                self.entries[0],
-                "prepared entries differ from declared entries".to_owned(),
+                self.entries.first().copied().unwrap_or_else(|| {
+                    PassEntry::new(worldrunner_render_post::PassSlot::Game(
+                        worldrunner_render_post::GamePlace::BeforeOpaque,
+                    ))
+                }),
+                "prepared entries differ from declared entries",
             ));
         }
         self.ready = ready;
@@ -225,7 +251,7 @@ where
     }
 }
 
-fn refusal(name: &'static str, entry: PassEntry, reason: String) -> FrameError {
+fn refusal(name: &'static str, entry: PassEntry, reason: &str) -> FrameError {
     FrameError::FeaturePreparation {
         feature: name,
         reason: format!("pass {entry}: {reason}"),

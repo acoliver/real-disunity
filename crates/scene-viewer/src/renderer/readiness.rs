@@ -1,6 +1,8 @@
 use super::game_screen::ViewMisses;
 use super::texture_tiers::TextureTiers;
 use super::{Presentation, Renderer, Resident, ViewerError, Viewport};
+use crate::RenderHost;
+#[cfg(test)]
 use crate::RetainedHost;
 use crate::retained::readiness::Preparation;
 use crate::retained::readiness::QueuedUpdate;
@@ -46,7 +48,7 @@ impl Renderer {
     /// renderer.
     pub(super) fn retained_pages_ready(
         &mut self,
-        host: &mut RetainedHost,
+        host: &mut RenderHost,
         view: &worldrunner_render_scene::SceneView,
     ) -> Result<ViewReadiness, ViewerError> {
         let needs_pages = host.readiness.page_wait
@@ -66,6 +68,11 @@ impl Renderer {
             pages: needs_pages && !ready,
             geometry: !host.captures.geometry_ready,
         };
+        let before = (
+            host.readiness.page_wait,
+            host.readiness.geometry_wait,
+            host.readiness.ready,
+        );
         if ready {
             host.readiness.page_wait = false;
         }
@@ -74,6 +81,15 @@ impl Renderer {
         }
         if !host.readiness.page_wait && !host.readiness.geometry_wait {
             host.readiness.ready = host.readiness.published;
+        }
+        if before
+            != (
+                host.readiness.page_wait,
+                host.readiness.geometry_wait,
+                host.readiness.ready,
+            )
+        {
+            host.report_progress();
         }
         Ok(ViewReadiness {
             pages_ready: ready,
@@ -94,7 +110,7 @@ pub(super) struct ViewReadiness {
 impl Renderer {
     pub(super) fn admit_retained_offscreen(
         &mut self,
-        host: &mut RetainedHost,
+        host: &mut RenderHost,
     ) -> Result<bool, ViewerError> {
         let serial = self.context.submission().submitted_serial();
         self.publish_retained(host)?;
@@ -112,7 +128,7 @@ impl Renderer {
     /// grow until it refuses updates. Publishing stops at the first generation that is not ready
     /// (a scene still preparing, a page or geometry wait) and at one a capture holds, so a
     /// requested capture still sees its own generation.
-    pub(crate) fn publish_retained(&mut self, host: &mut RetainedHost) -> Result<(), ViewerError> {
+    pub(crate) fn publish_retained(&mut self, host: &mut RenderHost) -> Result<(), ViewerError> {
         let _span = crate::cpu_profile::CpuProfile::span("viewer_scene");
         while self.first_drawable_for_frame(host).is_none() {
             let queued = host.readiness.queue.len();
@@ -130,9 +146,18 @@ impl Renderer {
                     .queue
                     .iter()
                     .any(|entry| entry.generation == generation)
-                && host.readiness.replacement_events.iter().any(|event| {
-                    matches!(event, crate::RetainedEvent::SceneReplacement { generation: refused, outcome: crate::SceneReplacementOutcome::Rejected { .. } | crate::SceneReplacementOutcome::Cancelled } if *refused == generation)
-                })
+                && host
+                    .readiness
+                    .replacement_events
+                    .iter()
+                    .any(|(refused, outcome)| {
+                        *refused == generation
+                            && matches!(
+                                outcome,
+                                crate::SceneReplacementOutcome::Rejected { .. }
+                                    | crate::SceneReplacementOutcome::Cancelled
+                            )
+                    })
             {
                 self.fail_first_drawable(host, crate::FirstPresentedDrawableFailure::Superseded);
             }
@@ -151,7 +176,7 @@ impl Streaming {
         context: &super::GpuContext,
         resident: &mut Resident,
         presentation: &mut Presentation,
-        host: &mut RetainedHost,
+        host: &mut RenderHost,
         viewport: Option<Viewport>,
     ) -> Result<(), ViewerError> {
         let result = self.try_publish(context, resident, presentation, host, viewport);
@@ -176,7 +201,7 @@ impl Streaming {
         context: &super::GpuContext,
         resident: &mut Resident,
         presentation: &mut Presentation,
-        host: &mut RetainedHost,
+        host: &mut RenderHost,
         viewport: Option<Viewport>,
     ) -> Result<(), ViewerError> {
         self.collect(context.submission().completed_serial());
@@ -193,7 +218,7 @@ impl Streaming {
             return Ok(());
         }
         let serial = context.submission().submitted_serial();
-        if !self.advance_preparation(context, Some(resident), presentation, front)? {
+        if !self.advance_preparation(context, Some(resident), (presentation, 0), front)? {
             return Ok(());
         }
         let shadow_policy = self.shadow_policy();
@@ -279,11 +304,13 @@ impl Streaming {
         }
         Ok(super::retained::UiPublication::Applied)
     }
+    /// `beside` is what the frame allocates beside the incoming scene: for a replacement, the
+    /// renderer generation built alongside the live one.
     fn advance_preparation(
         &mut self,
         context: &super::GpuContext,
         previous: Option<&mut Resident>,
-        presentation: &mut Presentation,
+        (presentation, beside): (&mut Presentation, u64),
         front: &Preparation,
     ) -> Result<bool, ViewerError> {
         if previous.is_some() {
@@ -295,7 +322,7 @@ impl Streaming {
                 Poll::Ready(result) => result?,
             };
             if let Some(prepared) = prepared {
-                self.stage_resident(context, previous, presentation, front, prepared)?;
+                self.stage_resident(context, previous, (presentation, beside), front, prepared)?;
             }
         }
         let Some(pending) = &mut self.preparing else {
@@ -316,7 +343,7 @@ impl Streaming {
         &mut self,
         context: &super::GpuContext,
         previous: Option<&mut Resident>,
-        presentation: &mut Presentation,
+        (presentation, beside): (&mut Presentation, u64),
         front: &Preparation,
         mut prepared: worldrunner_render_scene::draw::PreparedScene,
     ) -> Result<(), ViewerError> {
@@ -331,8 +358,7 @@ impl Streaming {
                 (self.shadows, self.profile, None)
             }
         };
-        let game = presentation.game_resource_budget();
-        let chosen = self.tiers.apply(context, &mut prepared, shadows, game);
+        let chosen = self.tiers.apply(context, &mut prepared, shadows, beside);
         let scene = prepared.scene().clone();
         let reservation = presentation.prepare_scene(context, &prepared, budget)?;
         let before = context.submission().submitted_serial();

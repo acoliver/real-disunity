@@ -76,7 +76,7 @@ pub(super) mod raw_depth;
 
 fn clear_receivers(context: &GpuContext, water: &crate::water::Water) {
     let mut encoder = context.submission().begin(context.device()).unwrap();
-    let views = water.receivers[0]
+    let views = water.receivers()[0]
         .each_ref()
         .map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()));
     let colors = [
@@ -126,7 +126,8 @@ fn clear_receivers(context: &GpuContext, water: &crate::water::Water) {
 }
 pub(super) fn water_fixture(context: &GpuContext, config: FrameConfig) -> crate::water::Water {
     let mut water =
-        crate::water::Water::new(context.device(), context.submission(), config, vec![]).unwrap();
+        crate::water::Water::new(context.device(), context.submission(), config, vec![], true)
+            .unwrap();
     let lut =
         crate::ssao::passes::texture(context.device(), [1, 1], wgpu::TextureFormat::Rgba16Float);
     upload(context, &lut, &[0.5, 0.0, 0.0, 1.0]);
@@ -150,7 +151,7 @@ fn water_resolve(context: &GpuContext, samples: u32, confidence: f32, partial: b
             &[confidence; 4].repeat(usize::try_from(texture.width() * texture.height()).unwrap()),
         );
     }
-    let target = water.receivers[1][0].clone();
+    let target = water.receivers()[1][0].clone();
     let output =
         crate::ssao::passes::texture(context.device(), size, wgpu::TextureFormat::Rgba16Float);
     let inputs = water::Inputs::new(&water, 0);
@@ -266,7 +267,7 @@ fn select_last_sample(context: &GpuContext, water: &crate::water::Water) {
         &mut encoder,
         Some("sample-independent water edge"),
         wgpu::RenderPassColorAttachment {
-            view: &water.receivers[0][0].create_view(&wgpu::TextureViewDescriptor::default()),
+            view: &water.receivers()[0][0].create_view(&wgpu::TextureViewDescriptor::default()),
             depth_slice: None,
             resolve_target: None,
             ops: wgpu::Operations {

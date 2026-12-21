@@ -21,6 +21,9 @@ pub(crate) struct InstanceBatch {
     placements: Vec<Option<(SceneObject, bool)>>,
     object_ids: Vec<usize>,
     free: BTreeSet<usize>,
+    /// How many live placements have a fade band of their own, which fades fragments out of
+    /// every draw of the batch.
+    banded: usize,
     dirty: BTreeSet<usize>,
     pub bytes: Vec<u8>,
     uploaded: std::sync::Arc<parking_lot::RwLock<Vec<u8>>>,
@@ -112,6 +115,7 @@ impl InstanceBatch {
             position
         });
         self.placements[position] = Some((object, visible));
+        self.banded += usize::from(object.fade().is_some());
         self.edited();
         self.bounds.get_mut().invalidate(position);
         self.history.add(position);
@@ -132,6 +136,9 @@ impl InstanceBatch {
     }
 
     pub fn remove(&mut self, position: usize) {
+        if let Some((object, _)) = self.placements[position] {
+            self.banded -= usize::from(object.fade().is_some());
+        }
         self.placements[position] = None;
         self.edited();
         self.bounds.get_mut().invalidate(position);
@@ -147,7 +154,10 @@ impl InstanceBatch {
     }
 
     pub fn set_object(&mut self, position: usize, object: SceneObject) {
-        self.placements[position].as_mut().expect("live instance").0 = object;
+        let live = self.placements[position].as_mut().expect("live instance");
+        let was = live.0.fade().is_some();
+        live.0 = object;
+        self.banded = self.banded + usize::from(object.fade().is_some()) - usize::from(was);
         self.edited();
         self.bounds.get_mut().invalidate(position);
         self.pack(position);
@@ -184,6 +194,12 @@ impl InstanceBatch {
     fn staged_content(&mut self) {
         self.content += 1;
         self.totals.content.add(1);
+    }
+
+    /// Whether some placement of the batch fades by a band of its own, so that fragments of its
+    /// draws can be dropped by distance.
+    pub fn has_fade_band(&self) -> bool {
+        self.banded != 0
     }
 
     pub fn edits(&self) -> u64 {
@@ -451,18 +467,21 @@ fn grow(
         "instance buffer exceeds device limit"
     );
     let create = |label, capacity| {
-        census.create_buffer(
-            &device,
-            ResourceClass::Instance,
-            &wgpu::BufferDescriptor {
-                label: Some(label),
-                size: capacity,
-                usage: wgpu::BufferUsages::VERTEX
-                    | wgpu::BufferUsages::COPY_DST
-                    | wgpu::BufferUsages::COPY_SRC,
-                mapped_at_creation: false,
-            },
-        )
+        census
+            .create_buffer(
+                &device,
+                label,
+                ResourceClass::Instance,
+                &wgpu::BufferDescriptor {
+                    label: Some(label),
+                    size: capacity,
+                    usage: wgpu::BufferUsages::VERTEX
+                        | wgpu::BufferUsages::COPY_DST
+                        | wgpu::BufferUsages::COPY_SRC,
+                    mapped_at_creation: false,
+                },
+            )
+            .expect("instance buffer fits the device memory")
     };
     if !current_fits {
         let buffer = create("retained instances", capacity);

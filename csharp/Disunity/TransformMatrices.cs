@@ -30,6 +30,12 @@ public partial class Transform
 
     public Matrix4x4 worldToLocalMatrix => localToWorldMatrix.inverse;
 
+    /// <summary>A number that changes whenever this transform's world matrix does (its own values or any ancestor's).</summary>
+    internal ulong WorldPoseVersion
+    {
+        get { EnsureWorldMatrix(); return _worldVersion; }
+    }
+
     /// <summary>The lengths of the world matrix's axes, which approximate scale under rotated, unevenly scaled ancestors.</summary>
     public Vector3 lossyScale
     {

@@ -205,6 +205,7 @@ fn disunity_presentation_prepare_profile(world: u64, output: *mut DisunityPrepar
 fn disunity_presentation_quad(world: u64, index: u32, output: *mut DisunityQuad) -> DisunityResult
 fn disunity_presentation_render_shadows(world: u64, value: *mut u32) -> DisunityResult
 fn disunity_presentation_revisions_address(address: *mut*const u64) -> DisunityResult
+fn disunity_presentation_screen(world: u64, width: u32, height: u32, glyph_floor: u64, output: *mut DisunityPresentation) -> DisunityResult
 fn disunity_presentation_ui_count(world: u64, draws: *mut u32, textures: *mut u32) -> DisunityResult
 fn disunity_presentation_ui_coverage(world: u64, index: u32, output: *mut DisunityCoverage, bytes: *mut u8, capacity: u32) -> DisunityResult
 fn disunity_presentation_ui_draw(world: u64, index: u32, output: *mut DisunityUiDraw, quad: *mut DisunityQuad) -> DisunityResult

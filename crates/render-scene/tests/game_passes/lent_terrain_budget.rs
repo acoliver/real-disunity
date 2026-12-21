@@ -1,8 +1,9 @@
-//! The terrain material arrays the engine lends are charged to the same budget and runtime ledger
-//! as the factory's declared resources, and the charge is returned when the array is dropped.
+//! The terrain material arrays the engine lends are charged to the runtime ledger of each
+//! factory that asks, and the charge is returned when the array is dropped. The census bounds
+//! every declaration, so a capacity below an array's bytes refuses it by name.
 use super::fixture::{Rig, SIZE};
 use super::lent_terrain_game::{
-    Ask, CHANNELS, Clear, Factory, KEPT, OUT, Run, Script, Seen, layered_scene, run_with_budget,
+    Ask, CHANNELS, Clear, Factory, KEPT, OUT, Run, Script, Seen, layered_scene, run,
 };
 use std::sync::{Arc, Mutex};
 use worldrunner_render_plan::RenderScene;
@@ -21,7 +22,6 @@ const ALBEDO_BYTES: u64 = 4 * (16 + 4);
 const HEIGHT_BYTES: u64 = 4 * (4 + 1);
 const ALBEDO: TerrainMaterialChannel = CHANNELS[0];
 const HEIGHT: TerrainMaterialChannel = CHANNELS[2];
-const BUDGET: u64 = 1 << 20;
 
 /// What the runtime ledger of factory `factory` holds.
 fn held(factory: usize) -> u64 {
@@ -39,25 +39,40 @@ fn ask(
     run.seen.lock().unwrap().refusals.pop().unwrap()
 }
 
-fn budget_error(bytes: u64, held: u64, budget: u64) -> TerrainMaterialArrayError {
-    TerrainMaterialArrayError::Budget(GameResourceError::Budget {
-        label: LABEL.to_owned(),
-        bytes,
-        held,
-        budget,
-    })
+fn memory_error(bytes: u64, free: u64) -> TerrainMaterialArrayError {
+    TerrainMaterialArrayError::Budget(GameResourceError::Memory(
+        worldrunner_render_gpu::census::MemoryRefusal {
+            owner: LABEL.to_owned(),
+            class: worldrunner_render_gpu::census::ResourceClass::Uniform,
+            bytes,
+            free,
+        },
+    ))
+}
+
+/// States a capacity that leaves `bytes` free beside what the census holds once a frame has
+/// been rendered, so the frame's own resources are counted before the room is measured.
+fn leave_free(run: &mut Run, bytes: u64) {
+    run.rig.render().unwrap();
+    let census = run.rig.context.submission().census();
+    let held = census.capacity().map_or_else(
+        || u64::try_from(census.snapshot().total()).unwrap(),
+        |capacity| capacity - census.free().unwrap(),
+    );
+    census.set_capacity(held + bytes);
 }
 
 #[test]
-fn an_array_beyond_the_remaining_budget_is_refused_and_nothing_stays_held() {
+fn an_array_beyond_the_census_is_refused_and_nothing_stays_held() {
     let _session = SceneTestSession::acquire();
     let _clear = Clear;
-    let mut run = run_with_budget(&layered_scene(0), Ask::Refusals, ALBEDO_BYTES - 1);
+    let mut run = run(&layered_scene(0), Ask::Refusals);
+    leave_free(&mut run, ALBEDO_BYTES - 1);
     let (ledger, census) = (held(0), run.texture_bytes());
 
     assert_eq!(
         ask(&mut run, ALBEDO, &[0, 1, 2, 3]),
-        Err(budget_error(ALBEDO_BYTES, ledger, ALBEDO_BYTES - 1))
+        Err(memory_error(ALBEDO_BYTES, ALBEDO_BYTES - 1))
     );
     assert_eq!(held(0), ledger, "a refused array holds nothing");
     assert_eq!(run.texture_bytes(), census, "a refused array is never made");
@@ -73,7 +88,7 @@ fn an_array_beyond_the_remaining_budget_is_refused_and_nothing_stays_held() {
 fn building_an_array_holds_exactly_its_physical_bytes() {
     let _session = SceneTestSession::acquire();
     let _clear = Clear;
-    let mut run = run_with_budget(&layered_scene(0), Ask::Refusals, BUDGET);
+    let mut run = run(&layered_scene(0), Ask::Refusals);
     let (ledger, census) = (held(0), run.texture_bytes());
 
     assert_eq!(ask(&mut run, ALBEDO, &[0, 1, 2, 3]), Ok(()));
@@ -95,7 +110,7 @@ fn building_an_array_holds_exactly_its_physical_bytes() {
 fn dropping_an_array_returns_its_bytes() {
     let _session = SceneTestSession::acquire();
     let _clear = Clear;
-    let mut run = run_with_budget(&layered_scene(0), Ask::Refusals, BUDGET);
+    let mut run = run(&layered_scene(0), Ask::Refusals);
     let ledger = held(0);
     assert_eq!(ask(&mut run, ALBEDO, &[0, 1, 2, 3]), Ok(()));
     assert_eq!(ask(&mut run, HEIGHT, &[0, 1, 2, 3]), Ok(()));
@@ -113,13 +128,15 @@ fn dropping_an_array_returns_its_bytes() {
 }
 
 #[test]
-fn declared_resources_and_arrays_share_one_budget() {
+fn declared_resources_and_arrays_share_the_census() {
     let _session = SceneTestSession::acquire();
     let _clear = Clear;
-    let mut run = run_with_budget(&layered_scene(0), Ask::Refusals, BUDGET);
+    let mut run = run(&layered_scene(0), Ask::Refusals);
     let ledger = held(0);
     let room = HEIGHT_BYTES * 2;
-    let filler = vec![0u8; usize::try_from(BUDGET - ledger - room).unwrap()];
+    let fill: u64 = 1 << 16;
+    leave_free(&mut run, fill + room);
+    let filler = vec![0u8; usize::try_from(fill).unwrap()];
     KEPT.with_borrow(|kept| {
         kept.resources[0]
             .declare_buffer(&GameBufferDeclaration {
@@ -129,15 +146,16 @@ fn declared_resources_and_arrays_share_one_budget() {
             })
             .unwrap();
     });
-    assert_eq!(held(0), BUDGET - room);
+    assert_eq!(held(0), ledger + fill);
 
+    let free = run.rig.context.submission().census().free().unwrap();
     assert_eq!(
         ask(&mut run, ALBEDO, &[0, 1, 2, 3]),
-        Err(budget_error(ALBEDO_BYTES, BUDGET - room, BUDGET)),
+        Err(memory_error(ALBEDO_BYTES, free)),
         "the declared resource leaves too little for the array"
     );
     assert_eq!(ask(&mut run, HEIGHT, &[0, 1, 2, 3]), Ok(()));
-    assert_eq!(held(0), BUDGET - room + HEIGHT_BYTES);
+    assert_eq!(held(0), ledger + fill + HEIGHT_BYTES);
 
     let refused = KEPT.with_borrow(|kept| {
         kept.resources[0].declare_buffer(&GameBufferDeclaration {
@@ -146,15 +164,11 @@ fn declared_resources_and_arrays_share_one_budget() {
             contents: &vec![0u8; usize::try_from(HEIGHT_BYTES).unwrap() + 4],
         })
     });
-    assert_eq!(
-        refused.unwrap_err(),
-        GameResourceError::Budget {
-            label: "late".to_owned(),
-            bytes: HEIGHT_BYTES + 4,
-            held: BUDGET - room + HEIGHT_BYTES,
-            budget: BUDGET,
-        },
-        "the array's bytes count against what a game declares after it"
+    let error = refused.unwrap_err();
+    assert!(
+        matches!(&error, GameResourceError::Memory(refusal)
+            if refusal.owner == "late" && refusal.bytes == HEIGHT_BYTES + 4),
+        "{error}"
     );
 }
 
@@ -166,14 +180,13 @@ struct Pair {
     second_seen: Arc<Mutex<Seen>>,
 }
 
-fn two_factories(scene: &RenderScene, budgets: [u64; 2]) -> Pair {
+fn two_factories(scene: &RenderScene) -> Pair {
     let (script, seen): (Arc<Mutex<Script>>, Arc<Mutex<Seen>>) = (Arc::default(), Arc::default());
     let (second, second_seen): (Arc<Mutex<Script>>, Arc<Mutex<Seen>>) =
         (Arc::default(), Arc::default());
     let first = Factory {
         name: OUT,
         owns_target: true,
-        budget: budgets[0],
         ask: Ask::Refusals,
         script: script.clone(),
         seen: seen.clone(),
@@ -181,7 +194,6 @@ fn two_factories(scene: &RenderScene, budgets: [u64; 2]) -> Pair {
     let other = Factory {
         name: "lent.second",
         owns_target: false,
-        budget: budgets[1],
         ask: Ask::Refusals,
         script: second.clone(),
         seen: second_seen.clone(),
@@ -219,7 +231,7 @@ impl Pair {
 fn a_factory_that_asks_for_an_array_another_made_is_charged_in_its_own_ledger() {
     let _session = SceneTestSession::acquire();
     let _clear = Clear;
-    let mut pair = two_factories(&layered_scene(0), [BUDGET, BUDGET]);
+    let mut pair = two_factories(&layered_scene(0));
     let ledgers = [held(0), held(1)];
     let census = pair.run.texture_bytes();
 
@@ -238,16 +250,16 @@ fn a_factory_that_asks_for_an_array_another_made_is_charged_in_its_own_ledger() 
 }
 
 #[test]
-fn a_factory_whose_budget_cannot_hold_a_shared_array_is_refused_it() {
+fn a_factory_past_the_census_is_refused_a_shared_array() {
     let _session = SceneTestSession::acquire();
     let _clear = Clear;
-    let mut pair = two_factories(&layered_scene(0), [BUDGET, ALBEDO_BYTES - 1]);
+    let mut pair = two_factories(&layered_scene(0));
+    leave_free(&mut pair.run, ALBEDO_BYTES - 1);
     let ledgers = [held(0), held(1)];
 
     assert_eq!(
         pair.both_ask(),
-        Err(budget_error(ALBEDO_BYTES, ledgers[1], ALBEDO_BYTES - 1))
+        Err(memory_error(ALBEDO_BYTES, ALBEDO_BYTES - 1))
     );
-    assert_eq!(held(0), ledgers[0] + ALBEDO_BYTES, "the array stays lent");
     assert_eq!(held(1), ledgers[1], "the refused factory holds nothing");
 }

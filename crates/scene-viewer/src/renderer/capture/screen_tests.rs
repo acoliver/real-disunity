@@ -60,7 +60,7 @@ fn assert_refused(host: &mut RetainedHost, renderer: &mut Renderer) {
         "nothing was submitted"
     );
     assert_eq!(
-        host.captures.waiting.len(),
+        host.render.captures.waiting.len(),
         1,
         "the request was not consumed"
     );
@@ -89,7 +89,7 @@ fn attachments_are_refused_before_the_queued_screen_writer_is_taken() {
     assert_refused(&mut host, &mut renderer);
 
     assert!(
-        host.offscreen.is_some(),
+        host.queued_offscreen_for_test().is_some(),
         "the refused frame left the queued write with the host"
     );
 }
@@ -112,7 +112,7 @@ fn attachments_are_captured_from_the_stock_scene_while_the_screen_has_no_content
         id: actual,
         outcome: RetainedCaptureOutcome::RecipeCompleted { products, .. },
         ..
-    }) = host.captures.take_event()
+    }) = host.take_capture_event()
     else {
         panic!("recipe result");
     };
@@ -140,7 +140,7 @@ fn lighting_only_capture_is_refused_before_the_screen_writer_is_taken() {
     .unwrap();
     host.request_capture_recipe(0, lighting).unwrap();
     assert_refused(&mut host, &mut renderer);
-    assert!(host.offscreen.is_some());
+    assert!(host.queued_offscreen_for_test().is_some());
 }
 
 #[test]
@@ -190,7 +190,7 @@ fn mixed_display_and_lighting_capture_completes_after_the_screen_is_withdrawn() 
         id: completed,
         outcome: RetainedCaptureOutcome::RecipeCompleted { products, .. },
         ..
-    }) = host.captures.take_event()
+    }) = host.take_capture_event()
     else {
         panic!("expected the refused request to complete on the stock frame");
     };
@@ -217,7 +217,7 @@ fn attachments_are_captured_when_the_queued_writer_exports_another_texture() {
         id: actual,
         outcome: RetainedCaptureOutcome::RecipeCompleted { products, .. },
         ..
-    }) = host.captures.take_event()
+    }) = host.take_capture_event()
     else {
         panic!("recipe result");
     };

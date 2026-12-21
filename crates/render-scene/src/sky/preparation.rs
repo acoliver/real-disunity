@@ -3,7 +3,6 @@
 pub mod authored;
 mod uploaded;
 use crate::shader::rewrite::ShaderRewrite;
-use wgpu::util::DeviceExt;
 use worldrunner_render_gpu::{
     configuration::{AllocationBudget, AllocationSet},
     submission::{Publications, TransactionStatus},
@@ -86,6 +85,8 @@ pub enum PreparationError {
     Source,
     #[error(transparent)]
     Transaction(#[from] worldrunner_render_gpu::submission::TransactionError),
+    #[error(transparent)]
+    Memory(#[from] worldrunner_render_gpu::census::MemoryRefusal),
     #[error("environment preparation has not submitted")]
     NotSubmitted,
 }
@@ -98,6 +99,7 @@ pub struct PreparedEnvironmentMaps {
     specular_intensity_micro: u32,
     transaction: Option<Publications>,
     convention: worldrunner_render_plan::SceneSpecularConvention,
+    _integration_parameters: Vec<worldrunner_render_gpu::census::Tracked<wgpu::Buffer>>,
 }
 impl PreparedEnvironmentMaps {
     /// Cube-radiance scale; preparation intensity is already baked into the LUT.
@@ -140,6 +142,7 @@ impl PreparedEnvironmentMaps {
 /// and must already be included in that caller's budget; this budget covers generated resources.
 pub fn encode(
     device: &wgpu::Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
     encoder: &mut wgpu::CommandEncoder,
     source: &wgpu::TextureView,
     settings: EnvironmentPreparation,
@@ -157,8 +160,10 @@ pub fn encode(
     let cube = texture(device, settings.cube_size, 6, settings.mip_count);
     let lut = texture(device, settings.lut_size, 1, 1);
     let job = Integration::new(device, source, settings.specular_intensity_micro);
+    let mut integration_parameters = Vec::with_capacity(settings.mip_count as usize + 1);
     for mip in 0..=settings.mip_count {
-        job.dispatch(
+        integration_parameters.push(job.dispatch(
+            census,
             encoder,
             if mip == settings.mip_count {
                 &lut
@@ -167,7 +172,7 @@ pub fn encode(
             },
             settings,
             mip,
-        );
+        )?);
     }
     Ok(PreparedEnvironmentMaps {
         cube,
@@ -177,6 +182,7 @@ pub fn encode(
         authored_brdf: None,
         baked_specular_intensity_micro: settings.specular_intensity_micro,
         specular_intensity_micro: 1_000_000,
+        _integration_parameters: integration_parameters,
     })
 }
 fn validate_source(
@@ -265,12 +271,13 @@ impl<'a> Integration<'a> {
     }
     fn dispatch(
         &self,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
         encoder: &mut wgpu::CommandEncoder,
         output: &wgpu::Texture,
         settings: EnvironmentPreparation,
         mip: u32,
-    ) {
-        let (group, workgroups) = self.job(output, settings, mip);
+    ) -> Result<worldrunner_render_gpu::census::Tracked<wgpu::Buffer>, PreparationError> {
+        let (group, workgroups, parameters) = self.job(census, output, settings, mip)?;
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("environment integration"),
             timestamp_writes: None,
@@ -278,14 +285,23 @@ impl<'a> Integration<'a> {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &group, &[]);
         pass.dispatch_workgroups(workgroups[0], workgroups[1], workgroups[2]);
+        Ok(parameters)
     }
     /// The bind group and workgroup counts of the dispatch that writes level `mip` of `output`.
     fn job(
         &self,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
         output: &wgpu::Texture,
         settings: EnvironmentPreparation,
         mip: u32,
-    ) -> (wgpu::BindGroup, [u32; 3]) {
+    ) -> Result<
+        (
+            wgpu::BindGroup,
+            [u32; 3],
+            worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
+        ),
+        PreparationError,
+    > {
         let is_lut = mip == settings.mip_count;
         let size = if is_lut {
             settings.lut_size
@@ -313,18 +329,36 @@ impl<'a> Integration<'a> {
         .into_iter()
         .flat_map(u32::to_le_bytes)
         .collect::<Vec<_>>();
-        let group = self.bind(&view, &bytes);
-        (group, [size.div_ceil(8), size.div_ceil(8), layers])
+        let (group, parameters) = self.bind(census, &view, &bytes)?;
+        Ok((
+            group,
+            [size.div_ceil(8), size.div_ceil(8), layers],
+            parameters,
+        ))
     }
-    fn bind(&self, view: &wgpu::TextureView, bytes: &[u8]) -> wgpu::BindGroup {
-        let uniform = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+    fn bind(
+        &self,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
+        view: &wgpu::TextureView,
+        bytes: &[u8],
+    ) -> Result<
+        (
+            wgpu::BindGroup,
+            worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
+        ),
+        PreparationError,
+    > {
+        let uniform = census.create_buffer_init(
+            self.device,
+            "environment integration parameters",
+            worldrunner_render_gpu::census::ResourceClass::Uniform,
+            &wgpu::util::BufferInitDescriptor {
                 label: Some("environment integration parameters"),
                 contents: bytes,
                 usage: wgpu::BufferUsages::UNIFORM,
-            });
-        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            },
+        )?;
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("environment integration"),
             layout: &self.pipeline.get_bind_group_layout(0),
             entries: &[
@@ -345,7 +379,8 @@ impl<'a> Integration<'a> {
                     resource: wgpu::BindingResource::TextureView(view),
                 },
             ],
-        })
+        });
+        Ok((group, uniform))
     }
 }
 /// The roughness level `mip` of a `count`-level filtered cube is prefiltered for, before the
@@ -368,9 +403,10 @@ pub(crate) fn table_texture(device: &wgpu::Device, size: u32) -> wgpu::Texture {
 /// for each texel.
 pub(crate) fn stage_table(
     context: &mut worldrunner_render_post::PrepareContext<'_>,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
     table: &wgpu::Texture,
     (convention, samples): (worldrunner_render_plan::SceneSpecularConvention, u32),
-) {
+) -> worldrunner_render_gpu::census::Tracked<wgpu::Buffer> {
     let device = context.device().clone();
     // The table job reads no source; the integration still declares a cube for it.
     let [source, _] = crate::water::receivers::empty_environment(&device);
@@ -384,8 +420,11 @@ pub(crate) fn stage_table(
         source_lod_tail: 1,
     };
     let job = Integration::new(&device, &source, settings.specular_intensity_micro);
-    let (group, workgroups) = job.job(table, settings, settings.mip_count);
+    let (group, workgroups, parameters) = job
+        .job(census, table, settings, settings.mip_count)
+        .expect("BRDF table allocation");
     context.dispatch("environment integration", &job.pipeline, &group, workgroups);
+    parameters
 }
 fn texture(device: &wgpu::Device, size: u32, layers: u32, mips: u32) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {

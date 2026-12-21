@@ -42,7 +42,15 @@ fn taa_bytes(config: FrameConfig, upscale: Option<UpscaleMode>) -> u64 {
             .validate(&limits)
             .unwrap()
     };
-    bytes(PostResolve::taa(0.9)) - bytes(PostResolve::None)
+    // The stage sets only: the uniform blocks and fallbacks HdrPost holds beside them are
+    // counted by `taa_frame_allocations`, which these tests do not measure.
+    let mut frame = worldrunner_render_gpu::configuration::AllocationSet::default();
+    crate::allocation::taa_frame_allocations(
+        &mut frame,
+        config,
+        &settings(PostResolve::taa(0.9), upscale),
+    );
+    bytes(PostResolve::taa(0.9)) - bytes(PostResolve::None) - frame.validate(&limits).unwrap()
 }
 
 #[test]

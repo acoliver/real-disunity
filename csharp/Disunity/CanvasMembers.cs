@@ -123,6 +123,13 @@ public sealed partial class Canvas
         }
     }
 
+    /// <summary>How many times a root search looked up the Canvas on an object; tests use it to see repeated
+    /// searches reuse the answer.</summary>
+    internal static long CanvasLookups;
+
+    /// <summary>How many times a root read walked the parents; tests use it to see repeated reads reuse the root.</summary>
+    internal static long RootSearches;
+
     /// <summary>True when no enabled canvas sits above this one.</summary>
     public bool isRootCanvas => ReferenceEquals(rootCanvas, this);
 
@@ -131,14 +138,45 @@ public sealed partial class Canvas
     {
         get
         {
+            var key = RootKey();
+            if (_rootKey == key && _root is { } known && known.Life < ComponentLife.Hidden) return known;
+            RootSearches++;
             var root = this;
             for (var parent = transform.parent; parent != null; parent = parent.parent)
             {
-                var above = parent.GetComponent<Canvas>();
+                var above = CanvasOn(parent.gameObject);
                 if (above != null && above.enabled) root = above;
             }
+            (_root, _rootKey) = (root, key);
             return root;
         }
+    }
+
+    // The root depends only on the parent chain, which canvases exist and which are enabled. The world counts every
+    // parent change and every enabled change, so the root is searched again only after one of them or after a
+    // Canvas joins or leaves.
+    private readonly record struct CanvasRootKey(ulong World, ulong Hierarchy, ulong Enabled, int Canvases);
+
+    private Canvas? _root;
+    private CanvasRootKey _rootKey = new(0, ulong.MaxValue, ulong.MaxValue, -1);
+
+    private static CanvasRootKey RootKey()
+    {
+        var (hierarchy, _, enabled) = PresentationReadCache.Membership;
+        return new(DisunityHost.WorldHandle, hierarchy, enabled, DisunityHost.NativeComponentVersion<Canvas>());
+    }
+
+    // The Canvas on an object, remembered until a Canvas joins or leaves the world. A remembered canvas that is
+    // being destroyed (hidden, still listed until the frame ends) is looked up again, as GetComponent skips it.
+    private static Canvas? CanvasOn(GameObject owner)
+    {
+        var version = DisunityHost.NativeComponentVersion<Canvas>();
+        if (owner.CanvasStamp == version && (owner.OwnCanvas is not { } known || known.Life < ComponentLife.Hidden))
+            return owner.OwnCanvas;
+        CanvasLookups++;
+        owner.OwnCanvas = owner.GetComponent<Canvas>();
+        owner.CanvasStamp = version;
+        return owner.OwnCanvas;
     }
 
     /// <summary>The size in pixels of the display the canvas draws to: the screen in every render mode, whatever

@@ -250,6 +250,7 @@ fn drawn_frame() -> OffscreenFrame {
     inputs.renderers.insert(
         RENDERER,
         Renderer {
+            revision: 0,
             mesh: MeshId(9),
             materials: Arc::default(),
             layer: 0,

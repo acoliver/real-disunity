@@ -81,7 +81,12 @@ fn modifier_only_replace_updates_each_slot_without_rebuilding_palettes() {
     tinted.color_modifier.rgb_scale_micro = [1_770_000, 0, 500_000];
     tinted.color_modifier.opacity_micro = 500_000;
     tinted.color_modifier.alpha_mode = SceneDecalAlphaMode::OpacityEdge;
-    let buffers = gpu.decals.buffers.clone();
+    let buffers: Vec<_> = gpu
+        .decals
+        .buffers
+        .iter()
+        .map(|buffer| (**buffer).clone())
+        .collect();
     gpu.set_decal_placements(vec![(0, tinted)]).unwrap();
     let expected = capture(&context, &scene.with_decals(vec![tinted]).unwrap(), 1);
     for (slot, (bytes, group)) in before.iter().enumerate() {
@@ -94,7 +99,12 @@ fn modifier_only_replace_updates_each_slot_without_rebuilding_palettes() {
             capture_gpu(&context, &mut gpu, &pipelines, 1, true)
         );
     }
-    assert_eq!(buffers, gpu.decals.buffers);
+    assert!(
+        buffers
+            .iter()
+            .zip(&gpu.decals.buffers)
+            .all(|(buffer, tracked)| buffer == &**tracked)
+    );
     gpu.set_decal_placements(vec![(0, d)]).unwrap();
     for (slot, (bytes, group)) in before.iter().enumerate() {
         gpu.select_frame_slot(slot);

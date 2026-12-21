@@ -69,7 +69,7 @@ fn environment_source_installation_publication_and_shutdown() {
     let generation = run.host().accepted_generation();
     let deadline = Instant::now() + Duration::from_secs(10);
     while run.host().ready_generation() != generation {
-        run.frame().unwrap();
+        run.frame_settled().unwrap();
         run.poll().unwrap();
         assert!(Instant::now() < deadline);
     }

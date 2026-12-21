@@ -11,7 +11,7 @@ use worldrunner_render_scene::device::DeviceError;
 use worldrunner_render_scene::device::DeviceRequest;
 
 /// The instance and a device without block compression, made before any surface exists.
-fn shared(event_loop: &EventLoop<()>) -> super::super::Shared {
+fn shared(event_loop: &EventLoop<UserEvent>) -> super::super::Shared {
     let descriptor = wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(
         event_loop.owned_display_handle(),
     ));
@@ -54,7 +54,10 @@ fn encoded_scene() -> RenderScene {
     .unwrap()
 }
 
-pub(super) fn presents_through_a_shared_device(event_loop: &EventLoop<()>, window: &Arc<Window>) {
+pub(super) fn presents_through_a_shared_device(
+    event_loop: &EventLoop<UserEvent>,
+    window: &Arc<Window>,
+) {
     let shared = shared(event_loop);
     let device = shared.context.device().clone();
     let authority = shared.context.submission().clone();
@@ -70,7 +73,7 @@ pub(super) fn presents_through_a_shared_device(event_loop: &EventLoop<()>, windo
         "the viewer draws on the shared device"
     );
     let before = authority.submitted_serial();
-    present(&mut renderer);
+    present(&mut renderer, window);
     assert!(
         authority.submitted_serial() > before,
         "the frame went through the shared submission authority"
@@ -79,7 +82,7 @@ pub(super) fn presents_through_a_shared_device(event_loop: &EventLoop<()>, windo
 }
 
 pub(super) fn refuses_a_scene_the_shared_device_cannot_draw(
-    event_loop: &EventLoop<()>,
+    event_loop: &EventLoop<UserEvent>,
     window: &Arc<Window>,
 ) {
     let shared = shared(event_loop);

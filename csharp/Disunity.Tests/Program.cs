@@ -234,6 +234,7 @@ CheckImport("disunity_camera_matrix_write", u64, u64, u32, f32.MakePointerType()
 CheckImport("disunity_camera_target_buffers_read", u64, u64, u64.MakePointerType(), u32.MakePointerType(), u64.MakePointerType());
 CheckImport("disunity_camera_target_buffers_write", u64, u64, u64.MakePointerType(), u32, u64);
 CheckImport("disunity_presentation_prepare", u64, u32, u32, u64, AbiType("DisunityPresentation").MakePointerType());
+CheckImport("disunity_presentation_screen", u64, u32, u32, u64, AbiType("DisunityPresentation").MakePointerType());
 CheckImport("disunity_presentation_prepare_from_base", u64, AbiType("DisunityPrepareFromBase").MakePointerType(), AbiType("DisunityPresentation").MakePointerType());
 CheckImport("disunity_presentation_prepare_profile", u64, AbiType("DisunityPrepareProfile").MakePointerType());
 CheckImport("disunity_presentation_quad", u64, u32, AbiType("DisunityQuad").MakePointerType());

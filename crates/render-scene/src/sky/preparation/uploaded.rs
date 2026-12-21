@@ -35,10 +35,11 @@ impl PreparedEnvironmentMaps {
             cube: cube.clone(),
             lut: lut.clone(),
             authored_brdf: None,
-            baked_specular_intensity_micro: 1_000_000,
-            specular_intensity_micro,
             transaction: None,
             convention,
+            baked_specular_intensity_micro: 1_000_000,
+            specular_intensity_micro: 1_000_000,
+            _integration_parameters: Vec::new(),
         })
     }
 }

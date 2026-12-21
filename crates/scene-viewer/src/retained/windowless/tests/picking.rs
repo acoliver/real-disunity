@@ -21,7 +21,7 @@ fn present_until(
 ) {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        run.frame().unwrap();
+        run.frame_settled().unwrap();
         run.poll().unwrap();
         if run.host().statistics().is_some_and(&presented) {
             break;
@@ -53,8 +53,7 @@ fn picking_tracks_presented_objects_and_not_accepted_or_renderer_published_edits
     assert_eq!(run.host().accepted_generation(), 1);
     assert_eq!(run.host().pick(center, |_| true).unwrap().generation, 0);
     // Publishing to renderer residency alone must not replace the displayed snapshot.
-    run.renderer
-        .publish_retained(&mut run.session.host)
+    run.with_renderer_and_host(crate::renderer::Renderer::publish_retained)
         .unwrap();
     assert_eq!(run.host().ready_generation(), 1);
     assert_eq!(run.host().pick(center, |_| true).unwrap().generation, 0);
@@ -148,7 +147,7 @@ fn event_thread_picking_supports_both_handedness_conventions() {
     ] {
         let mut host = host(crate::renderer::retained_tests::source());
         host.options.camera_convention = worldrunner_camera::ViewConvention { handedness };
-        host.readiness.camera.2 = host.options.camera_convention;
+        host.render.readiness.camera.2 = host.options.camera_convention;
         let mut driver = Picker;
         let mut run = host.windowless(&mut driver, None).unwrap();
         present_generation(&mut run, 0);
@@ -164,7 +163,7 @@ fn picking_keeps_displayed_resources_while_preparation_is_held() {
     present_generation(&mut run, 0);
     let center = [32.0; 2];
     let (release, wait) = std::sync::mpsc::channel();
-    run.host_mut().readiness.preparation_hook = Some(Box::new(move || {
+    run.host_mut().preparation_hook = Some(Box::new(move || {
         wait.recv().unwrap();
     }));
     let lod = &source.geometry().meshes()[0].lods()[0];
@@ -182,7 +181,7 @@ fn picking_keeps_displayed_resources_while_preparation_is_held() {
             meshes: vec![mesh],
         })
         .unwrap();
-    assert!(run.frame().unwrap());
+    assert!(run.frame_settled().unwrap());
     assert_eq!(run.host().accepted_generation(), 1);
     assert_eq!(run.host().ready_generation(), 0);
     assert_eq!(run.host().pick(center, |_| true).unwrap().generation, 0);
@@ -211,9 +210,9 @@ fn windowless_accumulated_capture_publishes_picking_without_presented_event() {
     let id = run.host_mut().request_capture_recipe(0, recipe).unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        assert!(!run.frame().unwrap());
-        run.renderer.drain().unwrap();
-        run.poll().unwrap();
+        assert!(!run.frame_settled().unwrap());
+        run.with_renderer(|renderer| renderer.drain()).unwrap();
+        run.poll_settled().unwrap();
         if events.borrow().iter().any(
             |event| matches!(event, RetainedEvent::Capture { id: actual, .. } if *actual == id),
         ) {

@@ -27,11 +27,16 @@
 //! `SRPDefaultUnlit` and left out of the rest.
 
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use glam::Vec3;
+use worldrunner_render_program::ids::RendererId;
+use worldrunner_render_program::layers::PropertyLayer;
+use worldrunner_render_program::unity::offscreen::frame::Attachments;
 use worldrunner_render_program::unity::offscreen::frame::DrawList;
+use worldrunner_render_program::unity::offscreen::frame::DrawRaster;
 use worldrunner_render_program::unity::offscreen::frame::Instances;
 use worldrunner_render_program::unity::offscreen::frame::ListDraw;
 use worldrunner_render_program::unity::offscreen::frame::Record;
@@ -56,7 +61,11 @@ use super::light_data::MainLight;
 use super::light_data::has_layer;
 use super::light_data::item_layer;
 use super::light_data::item_lit;
+use super::record_set::RecordSet;
 use super::script::Culled;
+
+mod retained;
+use retained::RetainedInputs;
 
 /// The `LightMode` value of the passes that draw a shadow caster into a shadow map. The names of
 /// the passes of the Old World player's shaders come from the decoded pass tags, which the report
@@ -79,6 +88,27 @@ const SHADOWS_ONLY_LEFT_OUT: &str = "casts shadows only";
 /// mesh and procedural draws. It follows from the clip-space Y the stages write (see
 /// `camera::clip_from_gl`).
 pub(super) const IMAGE_FRONT_FACE: wgpu::FrontFace = wgpu::FrontFace::Ccw;
+
+/// The lit pattern of a main light over every layer, in two halves: the
+/// ordinary-layer pattern and the rendering-layer pattern. The pattern is
+/// a function of the picked light's culling and rendering masks, so a
+/// change to either changes the key.
+fn main_key(main: &MainLight) -> (bool, u32, u32) {
+    let mut ordinary = 0u32;
+    let mut rendering = 0u32;
+    for layer in 0..32u32 {
+        if main.affects(layer).is_some_and(|lit| lit) {
+            ordinary |= 1u32 << layer;
+        }
+        if main
+            .affects_rendering_layer(layer, u32::MAX)
+            .is_some_and(|lit| lit)
+        {
+            rendering |= 1u32 << layer;
+        }
+    }
+    (main.affects(0).is_some(), ordinary, rendering)
+}
 
 impl ShaderInfo {
     /// Whether a pass of the shader has the `LightMode` value `mode`, by the rule that selects
@@ -146,6 +176,32 @@ impl<'a> Mapper<'a> {
     pub(super) fn cull(&mut self, record: usize, id: u64, mask: u32, planes: &[[f32; 4]]) {
         let snapshot = self.snapshot;
         let candidates = snapshot.record_renderers(record).unwrap_or_default();
+        let candidate_inputs: Vec<(usize, Option<u64>)> = candidates
+            .iter()
+            .map(|&index| {
+                let index = index as usize;
+                (index, snapshot.renderer_revisions.get(index).copied())
+            })
+            .collect();
+        if let Some(held) = self.storage.retained_culls.get(&id)
+            && held.record == record
+            && held.mask == mask
+            && held.planes.len() == planes.len()
+            && held.planes.iter().zip(planes).all(|(held, plane)| {
+                held.iter()
+                    .zip(plane)
+                    .all(|(held, current)| held.to_bits() == current.to_bits())
+            })
+            && held.candidates == candidate_inputs
+        {
+            let report = &mut self.report.lists;
+            report.culls += 1;
+            report.kept += held.kept;
+            report.out_by_planes += held.out_by_planes;
+            self.script.culls.insert(id, Arc::clone(&held.culled));
+            self.script.cull_masks.insert(id, mask);
+            return;
+        }
         let mut by_planes = 0;
         let mut culled = Culled::default();
         for &index in candidates {
@@ -161,11 +217,25 @@ impl<'a> Mapper<'a> {
                 culled.kept.push(index);
             }
         }
+        let kept = culled.kept.len();
         let report = &mut self.report.lists;
         report.culls += 1;
-        report.kept += culled.kept.len();
+        report.kept += kept;
         report.out_by_planes += by_planes;
-        self.script.culls.insert(id, Arc::new(culled));
+        self.storage.retained_culls.insert(
+            id,
+            super::frame::storage::RetainedCull {
+                record,
+                mask,
+                planes: planes.to_vec(),
+                candidates: candidate_inputs,
+                culled: Arc::new(culled),
+                kept,
+                out_by_planes: by_planes,
+            },
+        );
+        let culled = Arc::clone(&self.storage.retained_culls[&id].culled);
+        self.script.culls.insert(id, culled);
         self.script.cull_masks.insert(id, mask);
     }
 
@@ -213,7 +283,7 @@ impl<'a> Mapper<'a> {
     }
 
     /// Resolves list `id` at this place in the frame into a draw record.
-    pub(super) fn draw_list(&mut self, id: u64) -> Result<Vec<Record>, Skip> {
+    pub(super) fn draw_list(&mut self, id: u64) -> Result<RecordSet, Skip> {
         let started = crate::update_timing::Profile::enabled().then(Instant::now);
         let result = self.draw_list_inner(id);
         if let Some(started) = started {
@@ -223,7 +293,7 @@ impl<'a> Mapper<'a> {
         result
     }
 
-    fn draw_list_inner(&mut self, id: u64) -> Result<Vec<Record>, Skip> {
+    fn draw_list_inner(&mut self, id: u64) -> Result<RecordSet, Skip> {
         let desc = self
             .script
             .lists
@@ -237,32 +307,108 @@ impl<'a> Mapper<'a> {
             .get(cull)
             .map(Arc::clone)
             .ok_or(Skip::UnknownList)?;
-        let (target, raster) = self.draw_target()?;
+        let raster = self.draw_target()?;
         let (values, eye) = self.current_view()?;
+        let target = self.script.target.clone().ok_or(Skip::UnboundTarget)?;
         let mask = self.script.cull_masks.get(cull).copied().unwrap_or(0);
         let main = self.light_memo.main_light(&self.snapshot.lights, mask);
+        let inputs = RetainedInputs {
+            position: self.storage.retained_list_position,
+            desc: &desc,
+            culled: &culled,
+            mask,
+            target: &target,
+            raster: &raster,
+            values: &values,
+            eye,
+            main: &main,
+        };
+        self.storage.retained_list_position += 1;
+        if let Some(hit) = self.retained_hit(&inputs) {
+            return Ok(hit);
+        }
+        let counts_before = self.list_counts_snapshot();
         let draws = match &*desc {
             RendererListDesc::Draw { .. } => self.draw_items(&culled.kept, &desc, (eye, &main)),
             RendererListDesc::Shadow { .. } => self.shadow_items(&culled, &desc, &main),
         };
-        let lists = &mut self.report.lists;
+        let mut counts = self.list_counts_delta(counts_before);
         if draws.is_empty() {
-            lists.empty += 1;
-            return Ok(Vec::new());
-        }
-        if matches!(*desc, RendererListDesc::Shadow { .. }) {
-            lists.shadow_drawn += 1;
+            self.report.lists.empty += 1;
+            counts.empty = true;
+        } else if matches!(*desc, RendererListDesc::Shadow { .. }) {
+            self.report.lists.shadow_drawn += 1;
+            counts.shadow_drawn = true;
         } else {
-            lists.drawn += 1;
+            self.report.lists.drawn += 1;
+            counts.drawn = true;
         }
-        Ok(vec![Record::Draws(Arc::new(DrawList {
-            camera_ui: None,
-            raster,
-            target,
-            values,
-            front_face: IMAGE_FRONT_FACE,
-            draws,
-        }))])
+        let list = self.retain_list(&inputs, counts, draws);
+        if list.draws.is_empty() {
+            Ok(RecordSet::None)
+        } else {
+            Ok(RecordSet::One(Record::Draws(list)))
+        }
+    }
+
+    fn override_material_key(
+        &self,
+        desc: &RendererListDesc,
+    ) -> Option<(worldrunner_world_simulation::graphics::MaterialId, u64, u64)> {
+        let RendererListDesc::Draw {
+            override_material: Some(id),
+            ..
+        } = desc
+        else {
+            return None;
+        };
+        let material = self.snapshot.materials.get(id)?;
+        Some((
+            *id,
+            material.generation,
+            self.available
+                .shader_revisions
+                .get(&material.shader)
+                .copied()
+                .unwrap_or(0),
+        ))
+    }
+
+    /// A snapshot of the list-report counters, taken before a resolution.
+    fn list_counts_snapshot(&self) -> (BTreeMap<String, usize>, BTreeMap<String, usize>, usize) {
+        (
+            self.report.lists.left_out.clone(),
+            self.report.lists.draws_by_tag.clone(),
+            self.report.lists.shadow_outside_view,
+        )
+    }
+
+    fn list_counts_delta(
+        &self,
+        (left_before, tag_before, shadow_before): (
+            BTreeMap<String, usize>,
+            BTreeMap<String, usize>,
+            usize,
+        ),
+    ) -> super::frame::storage::RetainedCounts {
+        let delta = |before: &BTreeMap<String, usize>,
+                     now: &BTreeMap<String, usize>|
+         -> Vec<(String, usize)> {
+            now.iter()
+                .filter_map(|(key, count)| {
+                    let before = before.get(key).copied().unwrap_or(0);
+                    (*count > before).then(|| (key.clone(), *count - before))
+                })
+                .collect()
+        };
+        super::frame::storage::RetainedCounts {
+            left_out: delta(&left_before, &self.report.lists.left_out),
+            draws_by_tag: delta(&tag_before, &self.report.lists.draws_by_tag),
+            drawn: false,
+            shadow_drawn: false,
+            empty: false,
+            shadow_outside_view: self.report.lists.shadow_outside_view - shadow_before,
+        }
     }
 
     fn left_out(&mut self, reason: &str, count: usize) {
@@ -608,4 +754,21 @@ fn sort(candidates: &mut [Candidate], sorting: u32) {
         }
         order
     });
+}
+
+/// The candidate renderer indices of a list, in the order its resolution reads them.
+fn candidate_indices<'a>(
+    culled: &'a Culled,
+    desc: &RendererListDesc,
+) -> Box<dyn Iterator<Item = usize> + 'a> {
+    match desc {
+        RendererListDesc::Draw { .. } => Box::new(culled.kept.iter().copied()),
+        RendererListDesc::Shadow { .. } => Box::new(
+            culled
+                .kept
+                .iter()
+                .copied()
+                .chain(culled.outside_view.iter().copied()),
+        ),
+    }
 }

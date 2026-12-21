@@ -178,7 +178,7 @@ impl PropertySet {
 
     /// Equal stamps mean equal values: every change gives the set a stamp no other content has,
     /// and an empty set has 0.
-    #[cfg(feature = "unity")]
+    #[cfg(any(feature = "unity", test))]
     pub(crate) fn stamp(&self) -> u64 {
         self.stamp
     }
@@ -207,6 +207,9 @@ impl PropertySet {
     /// [`PropertyValue::same_bits`].
     #[cfg(feature = "unity")]
     pub(crate) fn same_bits(&self, other: &Self) -> bool {
+        if self.stamp != 0 && self.stamp == other.stamp {
+            return true;
+        }
         self.values.len() == other.values.len()
             && self
                 .values
@@ -293,6 +296,7 @@ mod tests {
         assert_eq!(set.get(BUILTINS[1]), Some(&value(4)));
     }
 
+    #[cfg(feature = "unity")]
     #[test]
     fn an_empty_set_has_stamp_zero_and_a_set_one_does_not() {
         let mut set = PropertySet::new();
@@ -302,6 +306,7 @@ mod tests {
         assert_ne!(set.stamp(), 0);
     }
 
+    #[cfg(feature = "unity")]
     #[test]
     fn every_change_gives_a_stamp_no_earlier_content_had() {
         let mut first = PropertySet::new();
@@ -324,6 +329,7 @@ mod tests {
         assert_eq!(sorted.len(), seen.len(), "no stamp repeats: {seen:?}");
     }
 
+    #[cfg(feature = "unity")]
     #[test]
     fn sets_with_the_same_values_print_the_same() {
         // Structural comparisons of adapted frames print them; the stamp is identity, not content.
@@ -335,6 +341,7 @@ mod tests {
         assert_eq!(format!("{first:#?}"), format!("{second:#?}"));
     }
 
+    #[cfg(feature = "unity")]
     #[test]
     fn a_clone_keeps_the_stamp_until_either_side_changes() {
         let mut set = PropertySet::new();
@@ -350,6 +357,7 @@ mod tests {
         assert_ne!(set.stamp(), copy.stamp());
     }
 
+    #[cfg(feature = "unity")]
     #[test]
     fn equality_ignores_the_stamp() {
         let mut a = PropertySet::new();

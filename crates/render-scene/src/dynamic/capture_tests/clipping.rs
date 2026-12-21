@@ -238,6 +238,7 @@ fn overlay(context: &GpuContext, textures: &[SceneTexture], quads: &[DynamicQuad
                 crate::dynamic::OverlayPipelines {
                     ordinary: &pipeline,
                     depth: None,
+                    depth_group: None,
                     stream: None,
                     blur: None,
                 },

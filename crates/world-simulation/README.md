@@ -48,6 +48,42 @@ Small box and radius queries visit only intersecting grid cells and collect matc
 A query also checks objects waiting for placement, so moves and removals are reflected before `refresh_spatial_index`.
 When the query bounds span more cells than the grid contains, it scans the occupied cells instead.
 
+## 3D segment queries (`physics3d` feature)
+
+`physics3d` is an opt-in module of segment queries against axis-aligned boxes
+for 3D games. It works in metres and has no up axis, gravity or normals, so
+callers may use any Cartesian frame consistently for boxes and segments; the
+module introduces no frame conversion. `Box3::try_from_min_max(min, max)` takes
+f64 corners, refuses non-finite corners (`NonFiniteBox`), `min > max` on any
+axis (`InvertedBox`) and corners beyond `±COORDINATE_LIMIT` (2^40 m,
+`OutOfRange`), and stores the centre and half extents. A zero-size box is
+valid. Callers with f32 data widen it with `as_dvec3`, which is exact. The box
+queried is `[c - h, c + h]` from the stored centre and half extents. Where
+`min + max` or `max - min` rounds in f64, each end can move by about one ulp of
+the larger corner magnitude on that axis, past its corner or short of it. It
+equals `[min, max]` when the sums are exact, as for widened ship-scale f32
+corners.
+
+`Segment::try_new(start, end)` checks for non-finite endpoints
+(`NonFiniteSegment`), endpoints beyond `±COORDINATE_LIMIT` (`OutOfRange`) and a
+segment shorter than `MIN_SEGMENT_AXIS` (2^-30 m) on every axis
+(`DegenerateSegment`), in that order. It then stores every smaller component of
+`end - start`, including subnormals and `-0.0`, as `+0.0`. The end moves by less
+than 2^-30 m on that axis, and every value the box test computes stays finite.
+
+`RapierQueries` implements the `QueryService` trait on Rapier (`rapier3d-f64`,
+built with only `dim3` and `f64`). `replace_group(group, colliders)` replaces a
+`ColliderGroup`'s boxes in the given order and refuses a batch with two equal
+ids (`DuplicateId`) without changing any group. `cast_segment(group, segment)`
+returns the nearest `SegmentHit { id, fraction }` in that group, refusing a
+group never set (`UnknownGroup`); on equal fractions the collider given earlier
+wins. Fractions lie in `[0, 1)` and are never `-0.0`: a start inside or on a
+box hits at `+0.0`, and a box touched only at the segment's end is not hit. The
+search reaches every box whose own ray test reports a hit, at any coordinate
+within the limit: each box enters the BVH widened by a fixed 2^-10 m margin,
+which covers every rounding difference between the BVH's test and the box's.
+The feature's dependency licences are listed in `THIRD-PARTY-LICENSES.md`.
+
 ## Short-clip audio
 
 The caller-owned `audio::AudioMixer` holds typed clip and voice identities,

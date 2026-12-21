@@ -19,12 +19,12 @@ use super::super::frame::{Adapted, Available, Settings, Skip, adapt};
 use super::super::ids;
 use super::support::{available, material, render_texture, shader, snapshot, world};
 
-const FORWARD: &str = "UniversalForward";
+pub(crate) const FORWARD: &str = "UniversalForward";
 const CASTER: &str = "ShadowCaster";
 const UNLIT: &str = "Unlit";
 const DEFAULT_UNLIT: &str = "SRPDefaultUnlit";
 /// The meshes the renderers draw, one for each so a test can tell them apart in the frame.
-pub(super) const MESH: u64 = 100;
+pub(crate) const MESH: u64 = 100;
 
 mod bound_targets;
 mod census_keys;
@@ -37,7 +37,7 @@ mod shared_layers;
 mod sorting_order;
 
 /// A renderer of `MESH + number` at `position` on `layer`, one slot per material, that casts shadows.
-pub(super) fn placed(
+pub(crate) fn placed(
     world: &mut World,
     place: (u64, u8, Vec3),
     materials: &[MaterialId],
@@ -140,7 +140,7 @@ fn placed_casting_with_rendering_mask(
 ///
 /// The world copies the renderers of the layers that camera renders name, and only those, so the
 /// scene also has a camera render of every layer into a texture of its own.
-pub(super) fn scene(world: &mut World, view: Mat4, mask: u32) {
+pub(crate) fn scene(world: &mut World, view: Mat4, mask: u32) {
     scene_with_planes(world, view, mask, Vec::new());
 }
 
@@ -193,7 +193,7 @@ pub(super) fn cull(world: &mut World, id: u64, mask: u32, planes: Vec<[f32; 4]>)
         .unwrap();
 }
 
-pub(super) fn drawing(tags: &[&str]) -> RendererListDesc {
+pub(crate) fn drawing(tags: &[&str]) -> RendererListDesc {
     RendererListDesc::Draw {
         cull: 5,
         pass_tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
@@ -208,7 +208,7 @@ pub(super) fn drawing(tags: &[&str]) -> RendererListDesc {
     }
 }
 
-pub(super) fn draw(world: &mut World, desc: RendererListDesc) {
+pub(crate) fn draw(world: &mut World, desc: RendererListDesc) {
     let list = world.create_renderer_list(desc).unwrap();
     world
         .record_offscreen(OffscreenWork::DrawRendererList { list })
@@ -217,7 +217,7 @@ pub(super) fn draw(world: &mut World, desc: RendererListDesc) {
 
 /// The shaders `available` knows, each with the `LightMode` values and the pass with no tag that
 /// `MODES` gives its name.
-pub(super) fn with_modes(
+pub(crate) fn with_modes(
     snapshot: &worldrunner_world_simulation::graphics::GraphicsSnapshot,
 ) -> Available {
     let mut available = available(snapshot, 3, &[]);
@@ -255,7 +255,7 @@ pub(super) fn lists(adapted: &Adapted) -> Vec<&DrawList> {
 }
 
 /// The numbers of the meshes of a list's draws, in order, and their slots.
-pub(super) fn meshes(adapted: &Adapted, list: &DrawList) -> Vec<(u64, usize)> {
+pub(crate) fn meshes(adapted: &Adapted, list: &DrawList) -> Vec<(u64, usize)> {
     list.draws
         .iter()
         .map(|draw: &ListDraw| {
@@ -273,7 +273,7 @@ pub(super) fn counts(pairs: &[(&str, usize)]) -> BTreeMap<String, usize> {
 }
 
 /// Three shaders: 0 draws forward and casts, 1 is unlit, 2 draws forward only.
-pub(super) fn shaders(world: &mut World) -> [MaterialId; 3] {
+pub(crate) fn shaders(world: &mut World) -> [MaterialId; 3] {
     [
         shader(world, "forward-and-caster"),
         shader(world, "unlit"),

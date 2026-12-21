@@ -27,13 +27,15 @@ fn default_capture_pool_plain_execution_after_resize_preserves_driver_error() {
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     });
+    host.stage_render();
     let result = renderer.streaming.captures.prepare(
         device,
-        &mut host,
+        &mut host.render,
         crate::renderer::execution::OutputShape::of(&texture),
         &renderer.presentation.scheduler,
         true,
     );
+    host.apply_render_effects();
     assert!(matches!(result, Err(crate::ViewerError::Driver(message))
         if message == "capture recipe requires 314572800 bytes, limit is 268435456"));
 }
@@ -155,7 +157,7 @@ fn capture_pool_in_flight_shrink_keeps_inventory_through_delivery() {
         assert_inventory(&renderer, pool_bytes(), [128, 128]);
     }
     assert!(
-        matches!(host.captures.take_event(), Some(RetainedEvent::Capture {
+        matches!(host.take_capture_event(), Some(RetainedEvent::Capture {
         id: actual, outcome: RetainedCaptureOutcome::RecipeCompleted { products, .. }, ..
     }) if actual == id && products.srgb8.as_ref().unwrap().viewport.width == 64)
     );

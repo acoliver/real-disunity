@@ -1,6 +1,7 @@
 #[cfg(test)]
 use std::cell::Cell;
 use std::sync::{Arc, mpsc};
+use worldrunner_render_gpu::census::{CensusEntry, ResourceClass};
 use worldrunner_render_gpu::submission::{Publications, TransactionError, TransactionStatus};
 use worldrunner_render_post::{FrameTiming, PassId, PassSlot};
 
@@ -100,6 +101,7 @@ pub(super) struct Capture {
     histogram: wgpu::Buffer,
     cpu: crossbeam_utils::atomic::AtomicCell<LocalLightFrameStatistics>,
     group: parking_lot::RwLock<Option<DiagnosticBinding>>,
+    _counted: CensusEntry,
 }
 
 #[derive(Debug)]
@@ -117,6 +119,7 @@ pub struct PendingLocalLightDiagnostics {
     cpu: LocalLightFrameStatistics,
     readback: wgpu::Buffer,
     ready: Option<mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>>,
+    _counted: CensusEntry,
 }
 
 impl PendingLocalLightDiagnostics {
@@ -210,9 +213,11 @@ impl SceneGpu {
         if self.active_light_capture().is_some() {
             return Err(LocalLightDiagnosticsError::AlreadyCapturing);
         }
-        let histogram = buffer(
+        let (histogram, counted) = buffer(
             device,
+            owner.authority().census(),
             "local-light histogram",
+            ResourceClass::Staging,
             wgpu::BufferUsages::STORAGE
                 | wgpu::BufferUsages::COPY_SRC
                 | wgpu::BufferUsages::COPY_DST,
@@ -224,6 +229,7 @@ impl SceneGpu {
             histogram,
             cpu: crossbeam_utils::atomic::AtomicCell::default(),
             group: parking_lot::RwLock::default(),
+            _counted: counted,
         });
         self.light_capture = Arc::downgrade(&capture);
         Ok(LocalLightCapture(Some(capture)))
@@ -238,9 +244,11 @@ impl SceneGpu {
         token: &mut LocalLightCapture,
     ) -> Result<PendingLocalLightDiagnostics, LocalLightDiagnosticsError> {
         let capture = self.take_light_capture(encoder, token)?;
-        let readback = buffer(
+        let (readback, counted) = buffer(
             device,
+            capture.owner.authority().census(),
             "local-light histogram readback",
+            ResourceClass::Staging,
             wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
         );
         encoder.copy_buffer_to_buffer(&capture.histogram, 0, &readback, 0, HISTOGRAM_BYTES);
@@ -254,6 +262,7 @@ impl SceneGpu {
             cpu: capture.cpu.load(),
             readback,
             ready: Some(ready),
+            _counted: counted,
         })
     }
 
@@ -369,18 +378,26 @@ impl SceneGpu {
     }
 }
 
-fn buffer(device: &wgpu::Device, label: &str, usage: wgpu::BufferUsages) -> wgpu::Buffer {
+fn buffer(
+    device: &wgpu::Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
+    label: &str,
+    class: ResourceClass,
+    usage: wgpu::BufferUsages,
+) -> (wgpu::Buffer, CensusEntry) {
     #[cfg(test)]
     COUNTS.with(|counts| {
         let [buffers, groups] = counts.get();
         counts.set([buffers + 1, groups]);
     });
-    device.create_buffer(&wgpu::BufferDescriptor {
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some(label),
         size: HISTOGRAM_BYTES,
         usage,
         mapped_at_creation: false,
-    })
+    });
+    let entry = census.track_owned(class, label, buffer.size());
+    (buffer, entry)
 }
 
 #[cfg(test)]

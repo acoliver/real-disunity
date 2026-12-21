@@ -883,7 +883,7 @@ impl RetainedHost {
     }
 
     /// Borrows the packet awaiting a viewer frame without taking or settling its offer.
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn queued_offscreen_for_test(&self) -> Option<&PendingOffscreen> {
         // An offer not yet staged replaces the renderer's when the next frame is staged.
         self.offscreen_offer

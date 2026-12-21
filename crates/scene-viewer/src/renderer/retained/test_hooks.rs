@@ -10,6 +10,7 @@ impl Renderer {
     }
 
     /// Holds or releases delivery of ordinary capture readbacks that have already finished.
+    #[cfg(feature = "test-support")]
     pub(crate) fn hold_capture_readback(&mut self, held: bool) {
         self.streaming.captures.readback_held = held;
     }

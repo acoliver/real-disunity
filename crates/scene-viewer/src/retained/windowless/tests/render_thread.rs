@@ -2,13 +2,15 @@
 //! produced it. A test-controlled gate holds that work so the rest of the session can be observed
 //! while a frame is still being recorded.
 
+#[cfg(feature = "test-support")]
+use super::capture_with;
 use super::game_screen::{scene, shared};
-use super::{Driver, capture_with, host};
+use super::{Driver, host};
+#[cfg(feature = "test-support")]
+use crate::RetainedCaptureOutcome;
 use crate::render_thread::gate::Gate;
 use crate::renderer::retained_tests::offscreen::{clearing_operations, is_cleared};
-use crate::{
-    OffscreenOutcome, OffscreenReceipt, RetainedCaptureOutcome, RetainedEvent, ViewerError,
-};
+use crate::{OffscreenOutcome, OffscreenReceipt, RetainedEvent, ViewerError};
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -195,6 +197,7 @@ fn render_thread_panic_surfaces_as_viewer_error_on_next_call() {
     assert!(run.is_closed());
 }
 
+#[cfg(feature = "test-support")]
 #[test]
 fn frame_sent_while_observing_records_a_composed_capture_on_the_render_thread() {
     let (gpu, _device, _authority) = shared();

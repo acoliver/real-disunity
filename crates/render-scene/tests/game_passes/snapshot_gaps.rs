@@ -170,7 +170,7 @@ fn render_publication(
     seen.lock().unwrap().replan = Some(Plan {
         copy_color: true,
         probe_depth: true,
-        fill: if frame % 2 == 0 {
+        fill: if frame.is_multiple_of(2) {
             Fill::AfterOpaque
         } else {
             Fill::Nowhere
@@ -182,7 +182,7 @@ fn render_publication(
     let probe = rig.renderer.game_targets().texture(DEPTH_PROBE).unwrap();
     let probed = read_texels(rig, &probe, 16);
     let [device, linear, ..] = texel(&probed, 4, COVERED.0, COVERED.1);
-    let metres = height as f32 / 1000.0;
+    let metres = f32::from(u16::try_from(height).unwrap()) / 1000.0;
     assert!(
         (linear - metres).abs() < 1e-3,
         "frame {frame}: {linear} m, expected {metres} m"
@@ -248,17 +248,17 @@ fn views_follow_slot_and_publication() {
             "frame {frame} lent colour, linear and device depth"
         );
     }
-    for product in 0..3 {
+    for (product, first_view) in views[0].iter().enumerate() {
         assert_eq!(
-            views[0][product], views[3][product],
+            first_view, &views[3][product],
             "the fourth publication reuses slot zero's product {product} view"
         );
         assert_ne!(
-            views[0][product], views[1][product],
+            first_view, &views[1][product],
             "slot one has its own product {product} view"
         );
         assert_ne!(
-            views[0][product], views[2][product],
+            first_view, &views[2][product],
             "slot two has its own product {product} view"
         );
     }

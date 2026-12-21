@@ -75,7 +75,11 @@ impl Context {
             .clone()
     }
 
-    pub(crate) fn contour_group(&self, id: u8) -> wgpu::BindGroup {
+    pub(crate) fn contour_group(
+        &self,
+        id: u8,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
+    ) -> wgpu::BindGroup {
         use wgpu::util::DeviceExt;
         self.0
             .contour_groups
@@ -89,6 +93,14 @@ impl Context {
                         contents: &[u32::from(id).to_le_bytes(), [0; 4], [0; 4], [0; 4]].concat(),
                         usage: wgpu::BufferUsages::UNIFORM,
                     });
+                self.0.contour_counts.write().insert(
+                    id,
+                    census.track_owned(
+                        worldrunner_render_gpu::census::ResourceClass::Uniform,
+                        "immutable contour ID",
+                        buffer.size(),
+                    ),
+                );
                 self.device().create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("contour ID only"),
                     layout: self.contour_layout(),

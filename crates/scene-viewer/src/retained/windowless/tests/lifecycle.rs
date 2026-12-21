@@ -39,7 +39,7 @@ fn completion_while_paused_exits_through_poll_without_another_update() {
             .windowless(&mut driver, None)
             .unwrap();
         let id = run.host_mut().request_capture(0).unwrap();
-        assert!(run.frame().unwrap());
+        assert!(run.frame_settled().unwrap());
         if zero_extent {
             run.resize([0, 0]).unwrap();
         } else {
@@ -92,7 +92,7 @@ fn zero_extent_and_restored_resize_are_delivered_without_frames() {
         .windowless(&mut driver, None)
         .unwrap();
     run.resize([0, 0]).unwrap();
-    assert!(!run.frame().unwrap());
+    assert!(!run.frame_settled().unwrap());
     run.resize([32, 48]).unwrap();
     assert_eq!(run.host().size(), [32, 48]);
     assert_eq!(run.session.frame, 0);

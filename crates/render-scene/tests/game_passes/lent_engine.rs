@@ -41,6 +41,7 @@ fn stock_table(rig: &Rig) -> Vec<[f32; 4]> {
     let mut encoder = rig.context.submission().begin(device).unwrap();
     let maps = encode(
         device,
+        rig.context.submission().census(),
         &mut encoder,
         &cube,
         EnvironmentPreparation {

@@ -140,7 +140,7 @@ impl SceneGpu {
             terrain_pages: self
                 .terrain
                 .as_ref()
-                .and_then(|terrain| terrain.pages.as_ref())
+                .and_then(super::GpuTerrain::pages)
                 .map_or_else(TerrainPageStatistics::default, |pages| {
                     pages.read().statistics.load()
                 }),

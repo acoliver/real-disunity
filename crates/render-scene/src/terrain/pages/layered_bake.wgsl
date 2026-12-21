@@ -49,7 +49,7 @@ fn layered_mark_present(lane: u32) {
     var marked = 0xffffffffu;
     for (var i = lane; i < cells; i += 64u) {
         let at = first + vec2<i32>(vec2<u32>(i % width, i / width));
-        let value = layered_grid[layered_source.grid.z + u32(at.y) * layered_source.grid.x + u32(at.x)];
+        let value = layered_type_index(u32(at.y) * layered_source.grid.x + u32(at.x));
         if value == marked { continue; }
         let reach = layered_reach(layered_source.layers[value].tint_radius.w);
         if all(at >= low - reach) && all(at <= high + reach) {

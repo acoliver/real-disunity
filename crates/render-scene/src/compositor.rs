@@ -432,7 +432,9 @@ impl FrameRenderer {
         if settings.is_empty() {
             return Ok(());
         }
-        let water = crate::water::Water::new(device, authority, self.targets().config(), settings)?;
+        let stock = !self.game.replaces.water;
+        let water =
+            crate::water::Water::new(device, authority, self.targets().config(), settings, stock)?;
         *self.snapshot_ready.write() = Default::default();
         self.snapshots = Some(water.snapshots.clone());
         self.register_water(device)?;
@@ -468,7 +470,7 @@ impl FrameRenderer {
                         .color
                         .create_view(&wgpu::TextureViewDescriptor::default()),
                     snapshot
-                        .depth
+                        .depth()
                         .create_view(&wgpu::TextureViewDescriptor::default()),
                 )
             })
@@ -481,7 +483,7 @@ impl FrameRenderer {
             .filter(|_| self.snapshot_ready.read()[self.frame_slot].final_depth)
             .map(|snapshots| {
                 snapshots[self.frame_slot]
-                    .final_depth
+                    .final_depth()
                     .create_view(&wgpu::TextureViewDescriptor::default())
             })
     }
@@ -541,9 +543,11 @@ impl FrameRenderer {
             self.snapshots = Some(water.snapshots.clone());
             self.water = Some(water);
         } else if changed && self.snapshots.is_some() {
-            self.snapshots = Some(std::array::from_fn(|_| {
-                crate::water::snapshots::Snapshots::new(device, self.targets().config())
-            }));
+            let config = self.targets().config();
+            self.snapshots = self
+                .snapshots
+                .as_ref()
+                .map(|banks| resized_banks(banks, device, config));
         }
         if changed {
             self.ensure_game_snapshots(device);
@@ -786,6 +790,15 @@ impl FrameRenderer {
     }
 }
 
+/// The banks of a resized frame, each holding the depths it held before.
+fn resized_banks(
+    banks: &[crate::water::snapshots::Snapshots; 3],
+    device: &wgpu::Device,
+    config: FrameConfig,
+) -> [crate::water::snapshots::Snapshots; 3] {
+    banks.each_ref().map(|bank| bank.resized(device, config))
+}
+
 pub(crate) fn attachment_resource(
     name: &'static str,
     view: &AttachmentView,
@@ -833,6 +846,9 @@ mod post_tests;
 #[cfg(test)]
 #[path = "compositor_repeated_opaque_tests.rs"]
 mod repeated_opaque_tests;
+#[cfg(test)]
+#[path = "compositor_stock_release_tests.rs"]
+mod stock_release_tests;
 #[cfg(test)]
 #[path = "compositor_stock_water_color_declarations_tests.rs"]
 mod stock_water_color_declarations_tests;

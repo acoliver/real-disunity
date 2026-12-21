@@ -116,7 +116,9 @@ impl Fixture {
             None,
         )
         .unwrap();
-        renderer.prepare_scene_inputs(self.context.device(), scene);
+        renderer
+            .prepare_scene_inputs(self.context.device(), scene)
+            .unwrap();
         renderer
     }
 

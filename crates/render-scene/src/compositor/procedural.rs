@@ -5,6 +5,7 @@ use super::pass_plan::OpaqueRouting;
 use super::{ComposedFrameInput, FrameInput, FrameRenderer, PassPlan, PassTarget};
 use pipeline::{Pipelines, Signature};
 use std::sync::Arc;
+use worldrunner_render_gpu::census::{CensusEntry, ResourceClass};
 use worldrunner_render_plan::world_procedural::{WorldProceduralFrame, WorldProceduralMaterial};
 use worldrunner_render_post::{
     AttachmentLoad, BorrowedFeature, DrawContext, FeatureDeclaration, FeaturePass, FrameError,
@@ -31,6 +32,8 @@ struct Resources {
 struct Slot {
     vertices: Option<wgpu::Buffer>,
     camera: Option<wgpu::Buffer>,
+    _counted_vertices: Option<CensusEntry>,
+    _counted_camera: Option<CensusEntry>,
 }
 
 struct Feature {
@@ -191,17 +194,31 @@ impl PreparedFeature for Feature {
         }
         let pipelines = pipelines.as_ref().expect("prepared pipelines");
         let slot = &mut slots[self.slot];
+        let Slot {
+            vertices: vertex_slot,
+            camera: camera_slot,
+            _counted_vertices: counted_vertices,
+            _counted_camera: counted_camera,
+        } = slot;
         let bytes = pack_vertices(&self.frame);
         let size = bytes.len() as u64;
+        let publications = context.publications();
+        let census = publications.authority().census();
         let vertices = reserve(
             device,
-            &mut slot.vertices,
+            census,
+            ResourceClass::Mesh,
+            vertex_slot,
+            counted_vertices,
             size.next_power_of_two(),
             wgpu::BufferUsages::VERTEX,
         );
         let camera = reserve(
             device,
-            &mut slot.camera,
+            census,
+            ResourceClass::Uniform,
+            camera_slot,
+            counted_camera,
             CAMERA_BYTES,
             wgpu::BufferUsages::UNIFORM,
         );
@@ -246,17 +263,22 @@ impl PreparedFeature for Feature {
 
 fn reserve(
     device: &wgpu::Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
+    class: ResourceClass,
     slot: &mut Option<wgpu::Buffer>,
+    counted: &mut Option<CensusEntry>,
     size: u64,
     usage: wgpu::BufferUsages,
 ) -> wgpu::Buffer {
     if slot.as_ref().is_none_or(|buffer| buffer.size() < size) {
-        *slot = Some(device.create_buffer(&wgpu::BufferDescriptor {
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some(LABEL),
             size,
             usage: usage | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
-        }));
+        });
+        *counted = Some(census.track_owned(class, LABEL, buffer.size()));
+        *slot = Some(buffer);
     }
     slot.as_ref().expect("reserved stream buffer").clone()
 }

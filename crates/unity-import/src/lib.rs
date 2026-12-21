@@ -48,6 +48,7 @@ mod player_sorting;
 pub mod player_sprites;
 pub mod player_structs;
 pub mod player_texture_arrays;
+mod player_textures;
 mod player_values;
 pub mod player_variants;
 pub mod project;

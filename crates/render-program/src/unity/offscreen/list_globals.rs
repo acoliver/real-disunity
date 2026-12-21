@@ -93,21 +93,51 @@ pub(super) enum ReadChange {
 
 #[derive(Default)]
 pub(super) struct ReadNames {
+    #[cfg(test)]
+    pub(super) keywords: BTreeSet<String>,
+    #[cfg(not(test))]
     keywords: BTreeSet<String>,
     /// Values a pass reads as render state, which choose its pipeline.
+    #[cfg(test)]
+    pub(super) state_values: BTreeSet<String>,
+    #[cfg(not(test))]
     state_values: BTreeSet<String>,
     /// Values read only by constant blocks.
+    #[cfg(test)]
+    pub(super) values: BTreeSet<String>,
+    #[cfg(not(test))]
     values: BTreeSet<String>,
     /// Every name a constant block reads from any layer, whichever layer supplies it now.
+    #[cfg(test)]
+    pub(super) constants: BTreeSet<String>,
+    #[cfg(not(test))]
     constants: BTreeSet<String>,
     /// Every name a pass reads as render state from any layer.
+    #[cfg(test)]
+    pub(super) state_reads: BTreeSet<String>,
+    #[cfg(not(test))]
     state_reads: BTreeSet<String>,
     /// Values whose presence in the globals decides which other names the list reads: a builtin
     /// that beats the member it stands for, and a texel size that a value shadows.
+    #[cfg(test)]
+    pub(super) presence: BTreeSet<String>,
+    #[cfg(not(test))]
     presence: BTreeSet<String>,
+    #[cfg(test)]
+    pub(super) textures: BTreeSet<String>,
+    #[cfg(not(test))]
     textures: BTreeSet<String>,
+    #[cfg(test)]
+    pub(super) texel_textures: BTreeSet<String>,
+    #[cfg(not(test))]
     texel_textures: BTreeSet<String>,
+    #[cfg(test)]
+    pub(super) none_textures: BTreeSet<String>,
+    #[cfg(not(test))]
     none_textures: BTreeSet<String>,
+    #[cfg(test)]
+    pub(super) buffers: BTreeSet<String>,
+    #[cfg(not(test))]
     buffers: BTreeSet<String>,
 }
 

@@ -3,6 +3,8 @@
 //! module drives it as a client, sending `step`, `capture`, `ui_tree` and
 //! `quit` JSON lines and reading one `SessionResult` per line.
 
+#[path = "session_e2e_tests/capture_write_failure.rs"]
+mod capture_write_failure;
 #[path = "session_e2e_tests/late_scheduled_click.rs"]
 mod late_scheduled_click;
 
@@ -15,7 +17,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
-fn prepared(request: &str) -> (PreparedPlayer, tempfile::TempDir) {
+pub(crate) fn prepared(request: &str) -> (PreparedPlayer, tempfile::TempDir) {
     let data = tempfile::tempdir().unwrap();
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let prepared = PreparedPlayer {
@@ -28,7 +30,7 @@ fn prepared(request: &str) -> (PreparedPlayer, tempfile::TempDir) {
     (prepared, data)
 }
 
-fn window(size: [u32; 2]) -> PlayerWindow {
+pub(crate) fn window(size: [u32; 2]) -> PlayerWindow {
     PlayerWindow {
         title: "windowless session".into(),
         size,

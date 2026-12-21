@@ -111,6 +111,8 @@ struct PendingDisplay {
 struct PendingCapture {
     frame: u64,
     refused_from: Option<u64>,
+    // A later capture of the same frame must not write a cancelled request’s file.
+    session_file: Option<PathBuf>,
     check: Option<CaptureCheck>,
     #[cfg(feature = "test-support")]
     display: Option<PendingDisplay>,
@@ -296,6 +298,7 @@ impl WindowScript {
             id,
             frame,
             None,
+            None,
             #[cfg(feature = "test-support")]
             None,
         );
@@ -306,6 +309,7 @@ impl WindowScript {
         &mut self,
         id: u64,
         frame: u64,
+        session_file: Option<PathBuf>,
         check: Option<CaptureCheck>,
         #[cfg(feature = "test-support")] display: Option<PendingDisplay>,
     ) {
@@ -314,6 +318,7 @@ impl WindowScript {
             PendingCapture {
                 frame,
                 refused_from: None,
+                session_file,
                 check,
                 #[cfg(feature = "test-support")]
                 display,
@@ -350,10 +355,10 @@ impl WindowScript {
         let id = viewer
             .request_capture(generation)
             .map_err(|error| PlayError::Invalid(format!("capture {frame}: {error}")))?;
-        self.unwritten.push((frame, file));
         self.requested_with_check(
             id,
             frame,
+            Some(file),
             None,
             #[cfg(feature = "test-support")]
             None,
@@ -385,6 +390,7 @@ impl WindowScript {
         self.requested_with_check(
             id,
             frame,
+            None,
             check,
             #[cfg(feature = "test-support")]
             display.map(|request| PendingDisplay {
@@ -540,6 +546,9 @@ impl WindowScript {
                 height: image.viewport.height,
                 pixels: image.pixels.clone(),
             };
+            if let Some(file) = frame.session_file {
+                self.unwritten.push((frame.frame, file));
+            }
             self.write_files(&capture)?;
             if let Some(terminal_capture) = terminal_capture {
                 self.terminal_captures.push(terminal_capture);

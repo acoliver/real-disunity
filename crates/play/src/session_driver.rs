@@ -8,7 +8,8 @@ use crate::session_socket::SessionSocket;
 use crate::window_script::Turn;
 use crate::{PlayError, PlayerWindow, PreparedPlayer};
 use worldrunner_scene_viewer::{
-    RetainedDriver, RetainedEvent, RetainedEventHost, RetainedHost, RetainedTick,
+    RetainedCaptureOutcome, RetainedDriver, RetainedEvent, RetainedEventHost, RetainedHost,
+    RetainedTick,
 };
 
 pub(crate) struct SessionDriver {
@@ -32,7 +33,11 @@ impl SessionDriver {
     fn request_capture(&mut self, viewer: &mut RetainedHost) -> Result<(), PlayError> {
         if let Some(path) = self.session.claim_capture_request() {
             let frame = self.session.advanced().saturating_sub(1);
-            self.driver.request_session_capture(viewer, frame, path)?;
+            if let Err(error) = self.driver.request_session_capture(viewer, frame, path) {
+                self.session
+                    .finish_capture(&self.driver.host, Err(error.to_string()));
+                return Err(error);
+            }
         }
         Ok(())
     }
@@ -89,15 +94,14 @@ impl SessionDriver {
         Ok(())
     }
 
-    fn on_capture(&mut self, outcome: &worldrunner_scene_viewer::RetainedCaptureOutcome) {
-        if self.session.pending_capture()
-            && matches!(
-                outcome,
-                worldrunner_scene_viewer::RetainedCaptureOutcome::Completed { .. }
-            )
-        {
-            self.session.capture_delivered(&self.driver.host);
-        }
+    fn on_capture(&mut self, outcome: &RetainedCaptureOutcome, written: &Result<(), String>) {
+        let reply = match (written, outcome) {
+            (Err(error), _) => Err(error.clone()),
+            (Ok(()), RetainedCaptureOutcome::Cancelled) => Err("capture cancelled".into()),
+            (Ok(()), RetainedCaptureOutcome::Completed { .. }) => Ok(()),
+            (_, RetainedCaptureOutcome::RecipeCompleted { .. }) => return,
+        };
+        self.session.finish_capture(&self.driver.host, reply);
     }
 }
 
@@ -119,7 +123,7 @@ impl RetainedDriver for SessionDriver {
         }
         let result = self.driver.event(viewer, event);
         if let RetainedEvent::Capture { outcome, .. } = event {
-            self.on_capture(outcome);
+            self.on_capture(outcome, &result);
         }
         self.maybe_exit(viewer);
         result
@@ -171,4 +175,71 @@ pub fn play_player_windowless_session(
     drop(run);
     socket.join();
     crate::retained_driver::finish(session_driver.driver, Ok(()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::retained_driver::ui_tests::fixture_turn;
+    use crate::session_e2e_tests::{prepared, window};
+    use crate::session_protocol::SessionCommand;
+    use std::sync::mpsc;
+
+    #[test]
+    fn cancelling_a_claimed_capture_replies_once_and_releases_the_next_command() {
+        let _turn = fixture_turn();
+        let (prepared, _data) = prepared("session-ui.fixture");
+        let (_viewer, driver, _gpu) =
+            crate::retained_driver::start_driver_for_session(&prepared, &window([64, 64])).unwrap();
+        let (commands, inbox) = mpsc::channel();
+        let (replies, results) = mpsc::channel();
+        let dt = Duration::from_millis(16);
+        let tick = RetainedTick {
+            frame: 0,
+            elapsed: Duration::ZERO,
+            dt,
+        };
+        let mut driver = SessionDriver::new(driver, SessionScript::new(inbox, replies, dt));
+        let cancelled = RetainedCaptureOutcome::Cancelled;
+        driver.on_capture(&cancelled, &Ok(()));
+        assert!(results.try_recv().is_err());
+        commands.send(SessionCommand::Step { ticks: 1 }).unwrap();
+        assert!(matches!(driver.session.next(&tick), Turn::Advance { .. }));
+        driver.session.after_presented(false);
+        assert!(results.try_recv().unwrap().error.is_none());
+        commands
+            .send(SessionCommand::Capture {
+                path: "cancelled.png".into(),
+            })
+            .unwrap();
+        assert_eq!(driver.session.next(&tick), Turn::Held);
+        driver
+            .session
+            .apply_pending(&mut driver.driver.host)
+            .unwrap();
+        driver.on_capture(&cancelled, &Ok(()));
+        assert!(
+            results.try_recv().is_err(),
+            "an unclaimed capture cannot reply"
+        );
+        assert!(driver.session.claim_capture_request().is_some());
+        driver.on_capture(&cancelled, &Ok(()));
+        let reply = results.try_recv().expect("cancelled capture never replied");
+        assert_eq!((reply.frame, reply.tick), (0, 1));
+        assert!(reply.error.unwrap().contains("cancelled"));
+        assert!(!driver.session.pending_capture());
+        driver.on_capture(&cancelled, &Ok(()));
+        assert!(results.try_recv().is_err());
+        commands.send(SessionCommand::Clock).unwrap();
+        assert_eq!(driver.session.next(&tick), Turn::Held);
+        driver
+            .session
+            .apply_pending(&mut driver.driver.host)
+            .unwrap();
+        let clock = results.try_recv().unwrap();
+        assert_eq!((clock.frame, clock.tick), (0, 1));
+        assert!(clock.error.is_none());
+        assert!(clock.value.unwrap()["game_time"].is_number());
+        assert!(results.try_recv().is_err());
+    }
 }

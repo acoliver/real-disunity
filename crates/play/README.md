@@ -83,6 +83,8 @@ Use `run_until` to check the result after presentation. Its conditions are `labe
 A failed wait returns an error such as `condition timed out: label_present:Clicked`. Read `ui_tree` and request a `capture` to inspect that tick before stepping again.
 Step at least once before sending `capture`. An earlier request returns an error and leaves scheduled files untouched.
 Capture paths are relative to the player process unless absolute.
+Play reports success only after writing the PNG. If the write fails, the reply names the frame and path, then Play ends the session with the same error.
+If the viewer cancels a capture, Play replies with an error. A later capture of the same frame writes only its own file.
 
 Direct input commands acknowledge the input when Play accepts it. Use `step` or `run_until` to observe its effect.
 

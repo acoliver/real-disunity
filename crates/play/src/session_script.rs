@@ -87,7 +87,7 @@ impl SessionScript {
     /// step per update until the caller completes or times out the wait.
     pub(crate) fn next(&mut self, _tick: &RetainedTick) -> Turn {
         self.poll_inbox();
-        if self.pending_capture.is_some() || self.quit {
+        if self.pending_capture() || self.quit {
             return Turn::Held;
         }
         if self.session.active_wait().is_none() && !self.pending_pointer.is_empty() {
@@ -200,11 +200,17 @@ impl SessionScript {
         Ok(())
     }
 
-    /// Records a delivered capture and replies with the frame and clock.
-    pub(crate) fn capture_delivered(&mut self, host: &DisunityHost) {
+    /// Clears the claimed capture and replies with its result exactly once.
+    pub(crate) fn finish_capture(&mut self, host: &DisunityHost, result: Result<(), String>) {
+        if !self.capture_requested {
+            return;
+        }
         self.pending_capture = None;
         self.capture_requested = false;
-        self.reply_ok(host, None);
+        match result {
+            Ok(()) => self.reply_ok(host, None),
+            Err(error) => self.reply_error(error),
+        }
     }
 
     /// Called after each presented update: completes a `run_until` wait whose condition

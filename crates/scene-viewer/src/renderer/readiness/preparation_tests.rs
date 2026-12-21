@@ -5,6 +5,55 @@ use worldrunner_render_plan::*;
 use worldrunner_render_scene::{Viewport, draw::PreparedScene};
 
 #[test]
+fn replaced_declared_store_stays_charged_until_retired_owner_is_dropped() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let context = pollster::block_on(super::super::GpuContext::request_for_test()).unwrap();
+    let retired = worldrunner_render_scene::compositor::GameResources::for_context(&context);
+    retired
+        .declare_buffer(
+            &worldrunner_render_scene::compositor::GameBufferDeclaration {
+                label: "retired declared store census",
+                usage: worldrunner_render_scene::compositor::GameBufferUsage::Uniform,
+                contents: &[0; 16],
+            },
+        )
+        .unwrap();
+    let current = worldrunner_render_scene::compositor::GameResources::for_context(&context);
+    current
+        .declare_buffer(
+            &worldrunner_render_scene::compositor::GameBufferDeclaration {
+                label: "current declared store census",
+                usage: worldrunner_render_scene::compositor::GameBufferUsage::Uniform,
+                contents: &[0; 16],
+            },
+        )
+        .unwrap();
+    let owners = context.submission().census().snapshot().owners().to_vec();
+    assert!(
+        owners
+            .iter()
+            .any(|(name, _)| name == "retired declared store census")
+    );
+    assert!(
+        owners
+            .iter()
+            .any(|(name, _)| name == "current declared store census")
+    );
+    drop(retired);
+    let owners = context.submission().census().snapshot().owners().to_vec();
+    assert!(
+        !owners
+            .iter()
+            .any(|(name, _)| name == "retired declared store census")
+    );
+    assert!(
+        owners
+            .iter()
+            .any(|(name, _)| name == "current declared store census")
+    );
+}
+
+#[test]
 fn first_resident_registers_declared_programs_and_deferred_route() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();

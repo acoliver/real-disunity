@@ -517,6 +517,7 @@ fn gpu_timing_covers_executor_order_and_unread_ring_never_blocks_rendering() {
     assert_results(&device, &queue, &chain, &passes, &output_view, frames);
     let bytes = Readback::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([8, 8], wgpu::TextureFormat::Rgba8Unorm, 1),
         4096,
     )

@@ -288,7 +288,7 @@ pub use readback::{BufferReadback, Readback, ReadbackError, unpad_rows, wait_for
 pub use readback::{Layout, TerminalObservationResult, TerminalStagingClaim};
 pub use targets::{
     FrameConfig, FrameTargets, SceneDepth, TEMPORAL_MASK_FORMAT, TargetOptions, VELOCITY_FORMAT,
-    color_texture,
+    color_texture, color_texture_with_census,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

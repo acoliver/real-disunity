@@ -101,6 +101,7 @@ fn frame(renderer: &mut Renderer, host: &mut RetainedHost, time: Duration, cut: 
     }
     Readback::new(
         renderer.context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([64, 64], texture.format(), 1),
         64 * 64 * 4,
     )

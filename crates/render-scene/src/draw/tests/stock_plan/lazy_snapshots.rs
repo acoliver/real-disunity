@@ -233,6 +233,7 @@ fn gpu_caller_snapshot_reader_without_screen_space_effects_hits_from_the_second_
     let frame = FrameUniform::new(&view, None).unwrap();
     let mut readback = Readback::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([EXTENT, EXTENT], format, 1),
         1_000_000,
     )

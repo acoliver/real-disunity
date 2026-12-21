@@ -207,6 +207,7 @@ fn mixed_schedule_reserves_through_overflow_before_an_early_recording_refusal() 
         &[prefix_view, suffix_view],
         &[],
         &mut registry.clone(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
     )
     .unwrap();
     let mut timer = PassTimer::new(&device, &authority, TimingMode::Required).unwrap();
@@ -437,6 +438,7 @@ mod replayed_lists {
                 &[],
                 &[],
                 &mut rig.registry.clone(),
+                &worldrunner_render_gpu::census::MemoryCensus::new(),
             )
             .unwrap();
             let compile = started.elapsed();

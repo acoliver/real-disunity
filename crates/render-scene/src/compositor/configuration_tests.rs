@@ -327,7 +327,13 @@ fn capture(context: &GpuContext, renderer: &mut ConfiguredFrameRenderer) -> (Vec
         frame.size,
         output_config.format,
     );
-    let mut image = Readback::new(device, output_config, 100_000).unwrap();
+    let mut image = Readback::new(
+        device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        output_config,
+        100_000,
+    )
+    .unwrap();
     let mut exposure = BufferReadback::new(device, 16, 16).unwrap();
     renderer.set_frame_delta(0.25).unwrap();
     let prepared = context

@@ -7,7 +7,13 @@ fn abandoned_capture_readback_reuse_survives_cancel_and_preparation_failure() {
     let authority = crate::test_authority(&queue);
     let config = FrameConfig::new([17, 3], wgpu::TextureFormat::R32Float, 1);
     let source = diagnostic_texture(&device, config.format);
-    let mut readback = Readback::new(&device, config, 4096).unwrap();
+    let mut readback = Readback::new(
+        &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        config,
+        4096,
+    )
+    .unwrap();
     for fail_preparation in [false, true] {
         let bytes = if fail_preparation { 456u32 } else { 123u32 }
             .to_le_bytes()
@@ -61,7 +67,13 @@ fn abandoned_capture_readback_slot_is_reusable_only_after_drain() {
     let authority = crate::test_authority(&queue);
     let config = FrameConfig::new([17, 3], wgpu::TextureFormat::R32Float, 1);
     let source = diagnostic_texture(&device, config.format);
-    let mut readback = Readback::new(&device, config, 4096).unwrap();
+    let mut readback = Readback::new(
+        &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        config,
+        4096,
+    )
+    .unwrap();
     let writes = CaptureWrites::new([readback.write_key()], [], []).unwrap();
     let prefix = authority
         .begin_capture(&device, writes, 42u64, |encoder, _, _| {
@@ -91,7 +103,13 @@ fn retained_texture_readback_declares_capture_slot_and_reuses_it_after_failure()
         },
         source.size(),
     );
-    let mut readback = Readback::new(&device, config, 4096).unwrap();
+    let mut readback = Readback::new(
+        &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        config,
+        4096,
+    )
+    .unwrap();
     let writes = CaptureWrites::new([readback.write_key()], [], []).unwrap();
     let prefix = authority
         .begin_capture(&device, writes, 42u64, |encoder, _, _| {
@@ -148,7 +166,13 @@ fn native_float_readback_preserves_every_bit_and_rejects_wrong_format() {
             },
             source.size(),
         );
-        let mut readback = Readback::new(&device, config, 4096).unwrap();
+        let mut readback = Readback::new(
+            &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+            config,
+            4096,
+        )
+        .unwrap();
         for _ in 0..2 {
             assert_eq!(
                 readback
@@ -182,7 +206,13 @@ fn ordered_capture_observes_copy_point_and_preserves_opaque_diagnostic_bytes() {
     let (device, queue) = crate::gpu_tests::gpu();
     let config = FrameConfig::new([17, 3], wgpu::TextureFormat::Bgra8Unorm, 1);
     let source = color_texture(&device, "ordered capture", config.size, config.format);
-    let mut readback = Readback::new(&device, config, 4096).unwrap();
+    let mut readback = Readback::new(
+        &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        config,
+        4096,
+    )
+    .unwrap();
     let mut diagnostic = BufferReadback::new(&device, 4, 4).unwrap();
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
@@ -289,6 +319,35 @@ fn assert_padded(
             .unwrap(),
         bytes
     );
+}
+
+#[test]
+fn census_readback_counts_pitch_times_height_through_async_map() {
+    use worldrunner_render_gpu::census::ResourceClass;
+    let (device, queue) = crate::gpu_tests::gpu();
+    let authority = crate::test_authority(&queue);
+    let census = authority.census().clone();
+    let config = FrameConfig::new([17, 3], wgpu::TextureFormat::R32Float, 1);
+    let mut readback = Readback::new(&device, &census, config, 4096).unwrap();
+    assert_eq!(census.snapshot().get(ResourceClass::Staging), 256 * 3);
+    let source = diagnostic_texture(&device, config.format);
+    let prepared = authority
+        .prepare(&device, |encoder, _| readback.encode(encoder, &source))
+        .unwrap();
+    let submitted = prepared.submit().unwrap();
+    submitted.index().unwrap();
+    let mut mapping = readback.begin_async().unwrap();
+    drop(readback);
+    assert_eq!(census.snapshot().get(ResourceClass::Staging), 256 * 3);
+    device
+        .poll(wgpu::PollType::Wait {
+            submission_index: Some(submitted.index().unwrap()),
+            timeout: Some(std::time::Duration::from_secs(10)),
+        })
+        .unwrap();
+    assert!(mapping.try_read().unwrap().is_some());
+    drop(mapping);
+    assert_eq!(census.snapshot().get(ResourceClass::Staging), 0);
 }
 
 #[test]

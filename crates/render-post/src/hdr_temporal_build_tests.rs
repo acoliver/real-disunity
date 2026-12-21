@@ -387,6 +387,7 @@ fn a_temporal_chain_dispatches_every_stage_at_the_output_extent_and_writes_every
     });
     let bytes = crate::Readback::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new(output, out.format(), 1),
         1_000_000,
     )

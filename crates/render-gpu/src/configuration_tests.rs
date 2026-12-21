@@ -527,16 +527,29 @@ fn a_replacement_the_device_cannot_hold_is_refused_before_it_is_allocated() {
 /// refusing it: the capacity's headroom is what it draws on.
 #[test]
 fn upload_staging_is_counted_but_never_refused() {
-    use crate::census::ResourceClass;
+    use crate::census::{HEADROOM_BYTES, ResourceClass};
     let (device, authority) = fresh_context();
     let census = authority.census().clone();
-    census.set_capacity(1);
+    census.set_device_local(HEADROOM_BYTES);
+    assert_eq!(census.free(), Some(0));
     let frame = authority
         .prepare(&device, |_, transaction| {
             transaction.stage_upload(&device, &[7; 256]);
             Ok::<_, ()>(())
         })
         .unwrap();
-    assert!(census.snapshot().get(ResourceClass::Staging) >= 256);
+    assert_eq!(census.snapshot().get(ResourceClass::Staging), 256 * 1024);
+    assert_eq!(
+        census.snapshot().owners(),
+        &[("frame upload staging".to_owned(), 256 * 1024)]
+    );
+    frame.cancel();
+    let frame = authority
+        .prepare(&device, |_, transaction| {
+            transaction.stage_upload(&device, &[7; 256]);
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+    assert_eq!(authority.upload_staging().chunks_created, 1);
     frame.cancel();
 }

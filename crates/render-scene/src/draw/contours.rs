@@ -84,17 +84,13 @@ impl SceneGpu {
                 }
             }
         }
-        let groups = self
-            .instances
-            .contour_members
-            .values()
-            .map(|&id| {
-                (
-                    id,
-                    context.contour_group(id, self.objects.authority().census()),
-                )
-            })
-            .collect();
+        let mut groups = BTreeMap::new();
+        for &id in self.instances.contour_members.values() {
+            groups.insert(
+                id,
+                context.contour_group(id, self.objects.authority().census())?,
+            );
+        }
         Ok(ContourDraw { context, groups })
     }
 

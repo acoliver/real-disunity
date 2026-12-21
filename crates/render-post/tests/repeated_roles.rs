@@ -175,7 +175,13 @@ fn passes_run_in_authored_order_and_a_role_can_run_twice() {
     let mut readbacks: Vec<_> = textures
         .iter()
         .map(|texture| {
-            let mut readback = Readback::new(&device, config, 4096).unwrap();
+            let mut readback = Readback::new(
+                &device,
+                &worldrunner_render_gpu::census::MemoryCensus::new(),
+                config,
+                4096,
+            )
+            .unwrap();
             readback.encode(&mut encoder, texture).unwrap();
             readback
         })

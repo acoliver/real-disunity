@@ -153,9 +153,14 @@ fn draw_hdr(context: &GpuContext, scene: &RenderScene) -> LinearRgbaImage {
         )
         .unwrap();
     encoder.finish().submit().unwrap().index().unwrap();
-    let bytes = Readback::new(device, FrameConfig::new(size, format, 1), 100_000)
-        .unwrap()
-        .read(device, submission, color.texture())
-        .unwrap();
+    let bytes = Readback::new(
+        device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        FrameConfig::new(size, format, 1),
+        100_000,
+    )
+    .unwrap()
+    .read(device, submission, color.texture())
+    .unwrap();
     LinearRgbaImage::from_native(viewport, format, &bytes).unwrap()
 }

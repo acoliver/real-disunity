@@ -55,6 +55,7 @@ impl Capture {
         Ok(Self {
             readback: worldrunner_render_post::Readback::new(
                 device,
+                &worldrunner_render_gpu::census::MemoryCensus::new(),
                 config,
                 CAPTURE_READBACK_REQUEST_BYTES,
             )?,

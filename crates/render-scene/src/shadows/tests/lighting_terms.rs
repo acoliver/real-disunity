@@ -70,6 +70,7 @@ fn read(context: &GpuContext, texture: &wgpu::Texture) -> LinearRgbaImage {
     let size = [texture.width(), texture.height()];
     let mut read = Readback::new(
         context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new(size, wgpu::TextureFormat::Rgba16Float, 1),
         1024 * 1024,
     )

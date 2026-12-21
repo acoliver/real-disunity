@@ -294,19 +294,20 @@ impl Timeline<'_> {
                 }
                 ProgramAccesses::Packet(index)
             }
-            Staging::Mixed(_) | Staging::None => ProgramAccesses::Local(
+            Staging::Mixed(..) | Staging::None { .. } => ProgramAccesses::Local(
                 self.registry
                     .validate_operation(device, operation, &mut self.textures, &mut self.buffers)
                     .map_err(|source| pass_error(operation.id, source))?,
             ),
         };
-        Ok(ProgramEntry::new(
+        ProgramEntry::new(
             device,
             staging.census(),
             operation,
             accesses,
             staging.get(operation, index),
-        ))
+        )
+        .map_err(FrameError::from)
     }
 }
 
@@ -376,11 +377,6 @@ impl Frame<'_> {
     }
 }
 
-/// The census for schedules with no packet to stage against: staging built there has no
-/// authority, so it counts against a census that counts nothing, as before this sweep.
-static UNCENSORED: std::sync::LazyLock<worldrunner_render_gpu::census::MemoryCensus> =
-    std::sync::LazyLock::new(worldrunner_render_gpu::census::MemoryCensus::new);
-
 fn pass_error(pass: RasterId, source: ContractError) -> ContractError {
     ContractError::Pass {
         pass,
@@ -389,36 +385,48 @@ fn pass_error(pass: RasterId, source: ContractError) -> ContractError {
 }
 
 enum Staging<'a> {
-    None,
+    None {
+        census: worldrunner_render_gpu::census::MemoryCensus,
+    },
     Packet {
         packet: &'a super::CompiledOperations,
         slots: &'a [Option<super::operations::StagedUpload>],
     },
-    Mixed(PlanMap<*const TypedOperation, &'a super::operations::StagedUpload>),
+    Mixed(
+        PlanMap<*const TypedOperation, &'a super::operations::StagedUpload>,
+        worldrunner_render_gpu::census::MemoryCensus,
+    ),
 }
 
 impl<'a> Staging<'a> {
     fn access_rows(&self) -> Option<&[super::operation_validation::Accesses]> {
         match self {
             Self::Packet { packet, .. } => Some(packet.accesses.as_slice()),
-            Self::Mixed(_) | Self::None => None,
+            Self::Mixed(..) | Self::None { .. } => None,
         }
     }
 
-    fn for_schedule(schedule: crate::FrameEntries<'a>) -> Self {
+    fn for_schedule(
+        schedule: crate::FrameEntries<'a>,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
+    ) -> Result<Self, FrameError> {
         match schedule {
-            crate::FrameEntries::Declared(_) => Self::None,
-            crate::FrameEntries::ProgramThenFeatures { packet, .. } => Self::Packet {
+            crate::FrameEntries::Declared(_) => Ok(Self::None {
+                census: census.clone(),
+            }),
+            crate::FrameEntries::ProgramThenFeatures { packet, .. } => Ok(Self::Packet {
                 packet,
-                slots: packet.upload_buffers(),
-            },
-            crate::FrameEntries::Mixed { imports, .. } => Self::Mixed(
-                imports
-                    .original_packet
-                    .into_iter()
-                    .flat_map(super::CompiledOperations::staged_uploads)
-                    .collect(),
-            ),
+                slots: packet.upload_buffers().map_err(FrameError::from)?,
+            }),
+            crate::FrameEntries::Mixed { imports, .. } => {
+                let mut entries = PlanMap::default();
+                for packet in imports.original_packet.into_iter() {
+                    for (operation, staged) in packet.staged_uploads()? {
+                        entries.insert(operation, staged);
+                    }
+                }
+                Ok(Self::Mixed(entries, census.clone()))
+            }
         }
     }
 
@@ -428,9 +436,9 @@ impl<'a> Staging<'a> {
         packet_position: usize,
     ) -> Option<&super::operations::StagedUpload> {
         match self {
-            Self::None => None,
+            Self::None { .. } => None,
             Self::Packet { slots, .. } => slots.get(packet_position).and_then(Option::as_ref),
-            Self::Mixed(operations) => operations.get(&std::ptr::from_ref(operation)).copied(),
+            Self::Mixed(operations, ..) => operations.get(&std::ptr::from_ref(operation)).copied(),
         }
     }
 
@@ -438,7 +446,8 @@ impl<'a> Staging<'a> {
     fn census(&self) -> &worldrunner_render_gpu::census::MemoryCensus {
         match self {
             Self::Packet { packet, .. } => &packet.census,
-            Self::Mixed(_) | Self::None => &UNCENSORED,
+            Self::Mixed(_, census) => census,
+            Self::None { census } => census,
         }
     }
 }
@@ -494,6 +503,7 @@ pub(crate) fn compile_entries(
     views: &[AttachmentView],
     features: &[FeatureDeclaration],
     registry: &mut ResourceRegistry,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
 ) -> Result<StockRaster, FrameError> {
     let schedule = entries.schedule();
     let imports = schedule.program_imports();
@@ -504,7 +514,7 @@ pub(crate) fn compile_entries(
         crate::FrameEntries::Declared(_) | crate::FrameEntries::Mixed { .. } => None,
     };
     let frame = Frame::import(registry, views, imports.map(|imports| imports.registry))?;
-    let staging = Staging::for_schedule(schedule);
+    let staging = Staging::for_schedule(schedule, census)?;
     let mut timeline = Timeline {
         registry,
         textures: Versions::default(),
@@ -612,6 +622,7 @@ pub(crate) fn compile(
         views,
         features,
         registry,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
     )
     .map_err(|error| match error {
         FrameError::ResourceContract(error) => error,

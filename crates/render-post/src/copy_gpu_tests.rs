@@ -73,7 +73,13 @@ fn copy_texture_load_preserves_float32_without_requiring_filterability() {
                 &output.create_view(&wgpu::TextureViewDescriptor::default()),
             );
             queue.submit([encoder.finish()]);
-            let mut readback = Readback::new(&device, config, 1024).unwrap();
+            let mut readback = Readback::new(
+                &device,
+                &worldrunner_render_gpu::census::MemoryCensus::new(),
+                config,
+                1024,
+            )
+            .unwrap();
             let original = readback
                 .read(
                     &device,
@@ -124,7 +130,13 @@ fn hdr_four_sample_resolve_and_copy_preserve_values_outside_unorm_range() {
             &output.create_view(&wgpu::TextureViewDescriptor::default()),
         );
         queue.submit([encoder.finish()]);
-        let mut readback = Readback::new(&device, FrameConfig::new(size, format, 1), 4096).unwrap();
+        let mut readback = Readback::new(
+            &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+            FrameConfig::new(size, format, 1),
+            4096,
+        )
+        .unwrap();
         let pixels = readback
             .read(&device, &crate::test_authority(&queue), &output)
             .unwrap();
@@ -245,7 +257,13 @@ fn copy_preserves_pattern_orientation_alpha_and_every_srgb_code() {
             &output.create_view(&wgpu::TextureViewDescriptor::default()),
         );
         queue.submit([encoder.finish()]);
-        let mut readback = Readback::new(&device, config, 1024 * 1024).unwrap();
+        let mut readback = Readback::new(
+            &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+            config,
+            1024 * 1024,
+        )
+        .unwrap();
         let original = readback
             .read(
                 &device,
@@ -429,7 +447,13 @@ fn a_screen_through_the_clamp_output_keeps_every_srgb_code() {
     );
     queue.submit([encoder.finish()]);
     let readable = FrameConfig::new(size, screen_format, 1);
-    let mut readback = Readback::new(&device, readable, 1024 * 1024).unwrap();
+    let mut readback = Readback::new(
+        &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        readable,
+        1024 * 1024,
+    )
+    .unwrap();
     let shown = readback
         .read(&device, &crate::test_authority(&queue), &output)
         .unwrap();
@@ -513,7 +537,13 @@ fn standard_copy_round_trips_every_eight_bit_code_exactly() {
             &output.create_view(&wgpu::TextureViewDescriptor::default()),
         );
         queue.submit([encoder.finish()]);
-        let mut readback = Readback::new(&device, config, 1024 * 1024).unwrap();
+        let mut readback = Readback::new(
+            &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+            config,
+            1024 * 1024,
+        )
+        .unwrap();
         let scene = readback
             .read(
                 &device,

@@ -310,6 +310,7 @@ fn hdr_post_effects_run_after_resolve_with_msaa_and_deterministic_capture() {
 fn read_hdr(context: &GpuContext, frame: &FrameRenderer, size: [u32; 2]) -> Vec<u8> {
     Readback::new(
         context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new(size, wgpu::TextureFormat::Rgba16Float, 1),
         2_000_000,
     )

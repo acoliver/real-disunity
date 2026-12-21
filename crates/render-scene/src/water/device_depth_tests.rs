@@ -149,6 +149,7 @@ fn gpu_the_device_depth_snapshot_keeps_the_nearest_sample_of_each_pixel() {
 
         let mut readback = Readback::new(
             device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             FrameConfig::new(SIZE, wgpu::TextureFormat::R32Float, 1),
             1 << 16,
         )

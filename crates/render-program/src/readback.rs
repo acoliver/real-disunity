@@ -329,7 +329,7 @@ impl PendingTargetRead {
     /// # Errors
     /// Fails when the map cannot be asked for.
     pub fn begin(self) -> Result<MappingTargetRead, ProgramError> {
-        let mapping = AsyncReadback::begin(&self.staged.buffer)
+        let mapping = AsyncReadback::begin(&self.staged.buffer, None)
             .map_err(|error| ProgramError::Readback(error.to_string()))?;
         Ok(MappingTargetRead {
             staged: self.staged,

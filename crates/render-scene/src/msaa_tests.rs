@@ -134,10 +134,15 @@ fn render_edge(context: &GpuContext, frame: &FrameRenderer) -> Vec<f32> {
         pass.draw(0..6, 0..1);
     }
     encoder.finish().submit().unwrap().index().unwrap();
-    let bytes = Readback::new(device, FrameConfig::new([SIZE, SIZE], HDR, 1), 1_000_000)
-        .unwrap()
-        .read(device, context.submission(), targets.texture())
-        .unwrap();
+    let bytes = Readback::new(
+        device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        FrameConfig::new([SIZE, SIZE], HDR, 1),
+        1_000_000,
+    )
+    .unwrap()
+    .read(device, context.submission(), targets.texture())
+    .unwrap();
     bytes
         .chunks_exact(8)
         .map(|texel| half_to_f32(u16::from_le_bytes([texel[0], texel[1]])))

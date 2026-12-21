@@ -108,6 +108,7 @@ fn gpu_sharpen(
     queue.submit([encoder.finish()]);
     let raw = Readback::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new(size, target.format(), 1),
         1_000_000,
     )

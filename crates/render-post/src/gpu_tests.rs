@@ -75,10 +75,15 @@ fn render<F: StageFactory>(
         &output.create_view(&wgpu::TextureViewDescriptor::default()),
     );
     queue.submit([encoder.finish()]);
-    Readback::new(device, config, 1024 * 1024)
-        .unwrap()
-        .read(device, &crate::test_authority(queue), &output)
-        .unwrap()
+    Readback::new(
+        device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        config,
+        1024 * 1024,
+    )
+    .unwrap()
+    .read(device, &crate::test_authority(queue), &output)
+    .unwrap()
 }
 
 #[test]
@@ -343,7 +348,12 @@ fn invalid_resources_and_missing_output_fail_before_encoding() {
         Err(PostError::BufferSize(3))
     ));
     assert!(matches!(
-        Readback::new(&device, config, 1),
+        Readback::new(
+            &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+            config,
+            1
+        ),
         Err(ReadbackError::Limit)
     ));
 }

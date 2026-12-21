@@ -243,6 +243,7 @@ pub(super) fn capture_shadow(
     submit(context, &source, &view, &mut frame, shadow);
     Readback::new(
         context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([256, 256], wgpu::TextureFormat::Rgba16Float, 1),
         1_000_000,
     )

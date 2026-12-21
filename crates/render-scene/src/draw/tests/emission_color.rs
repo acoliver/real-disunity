@@ -615,6 +615,7 @@ fn center_hdr_rgb(context: &GpuContext, renderer: &FrameRenderer) -> [f32; 3] {
     assert_eq!(texture.format(), TextureFormat::Rgba16Float);
     let bytes = Readback::new(
         context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([32, 32], texture.format(), 1),
         100_000,
     )

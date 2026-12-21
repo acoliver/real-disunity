@@ -16,7 +16,7 @@ impl<F: StageFactory> PostChain<F> {
             return Ok(());
         }
         let contour = mask
-            .map(|mask| ContourComposite::new(device, mask, table))
+            .map(|mask| ContourComposite::new(device, &self.census, mask, table))
             .transpose()?;
         // A factory with no slot-dependent effects normally shares one schedule. Once a mask
         // activates, keep separate schedules so another admitted slot can remain contour-free.
@@ -254,6 +254,84 @@ mod tests {
         assert!(chain.configured[1].resources.textures.is_empty());
         assert_eq!(chain.configured[1].stages.len(), 1);
         assert!(chain.contours.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn census_contour_buffers_count_once_across_composite_and_stages() {
+        use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass};
+        let (device, queue) = crate::gpu_tests::gpu();
+        let census = MemoryCensus::new();
+        let factory = crate::ToneMapOutput::new(
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            1.0,
+            crate::ToneMap::Reinhard,
+        )
+        .unwrap();
+        let config = crate::FrameConfig::new([32, 24], wgpu::TextureFormat::Rgba16Float, 1);
+        let mut chain = crate::PostChain::new(
+            &device,
+            &census,
+            config,
+            crate::Resources::default(),
+            factory,
+            crate::SceneDepth::Independent,
+        )
+        .unwrap();
+        let before = census.snapshot().get(ResourceClass::Uniform);
+        let mask = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: crate::targets::extent([32, 24]),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Uint,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let table = worldrunner_render_plan::SceneContours::default();
+        chain.set_contours(&device, Some(&mask), &table).unwrap();
+        // The composite's two buffers count once. The stage set built for
+        // the active slot clones the same tracked owners, which share one
+        // count per entry, so the total does not grow again.
+        let expected = before + 256 * 96 + 32 + 16;
+        assert_eq!(
+            census.snapshot().get(ResourceClass::Uniform),
+            expected,
+            "composite buffers plus the 16-byte exposure binding built for the contour stage"
+        );
+        assert_eq!(
+            census
+                .snapshot()
+                .owners()
+                .iter()
+                .filter(|(owner, _)| owner == "contour style table")
+                .map(|(_, bytes)| *bytes)
+                .sum::<u64>(),
+            256 * 96
+        );
+        let authority = crate::test_authority(&queue);
+        let mut encoder = authority.begin(&device).unwrap();
+        chain
+            .contour_composite()
+            .unwrap()
+            .prepare(&device, &mut encoder, 1, [0.0, 0.0])
+            .unwrap();
+        chain
+            .contour_composite()
+            .unwrap()
+            .prepare(&device, &mut encoder, 2, [0.0, 0.0])
+            .unwrap();
+        assert_eq!(census.snapshot().get(ResourceClass::Uniform), expected);
+        let prepared = encoder.finish();
+        prepared.cancel();
+        chain.set_contours(&device, None, &table).unwrap();
+        assert_eq!(
+            census.snapshot().get(ResourceClass::Uniform),
+            before,
+            "clearing the slot releases the composite and its stage clones"
+        );
+        drop(chain);
+        assert_eq!(census.snapshot().get(ResourceClass::Uniform), before);
     }
 
     #[test]

@@ -33,12 +33,15 @@ impl FrameRenderer {
         } = scene;
         let ContourEncoding { device, encoder } = encoding;
         let count = scene.contour_member_count();
-        let mask = self.provision_contours(device, count, plan.passes)?;
+        let mask = self.provision_contours(device, scene, count, plan.passes)?;
         self.chain
             .set_contours(device, mask.as_ref(), scene.contours())
-            .map_err(|error| FrameError::FeaturePreparation {
-                feature: "contour composite",
-                reason: error.to_string(),
+            .map_err(|error| match error {
+                worldrunner_render_post::PostError::Memory(refusal) => FrameError::Memory(refusal),
+                error => FrameError::FeaturePreparation {
+                    feature: "contour composite",
+                    reason: error.to_string(),
+                },
             })?;
         if let Some(composite) = self.chain.contour_composite() {
             let jitter = if self.post_requested.resolve.active_taa().is_some() {
@@ -50,9 +53,14 @@ impl FrameRenderer {
             };
             composite
                 .prepare(device, encoder, frame.animation_time_milliseconds, jitter)
-                .map_err(|error| FrameError::FeaturePreparation {
-                    feature: "contour composite",
-                    reason: error.to_string(),
+                .map_err(|error| match error {
+                    worldrunner_render_post::PostError::Memory(refusal) => {
+                        FrameError::Memory(refusal)
+                    }
+                    error => FrameError::FeaturePreparation {
+                        feature: "contour composite",
+                        reason: error.to_string(),
+                    },
                 })?;
         }
         let draw = if count == 0 {
@@ -68,6 +76,7 @@ impl FrameRenderer {
     fn provision_contours(
         &mut self,
         device: &wgpu::Device,
+        scene: &crate::draw::SceneGpu,
         members: usize,
         passes: &[PassDeclaration],
     ) -> Result<Option<wgpu::Texture>, FrameError> {
@@ -77,9 +86,13 @@ impl FrameRenderer {
             .iter()
             .find(|pass| pass.slot == worldrunner_render_post::PassSlot::Opaque)
             .and_then(|pass| pass.depth.as_ref());
-        Ok(self
-            .contours
-            .provision(device, self.frame_slot, members, depth))
+        self.contours.provision(
+            device,
+            &scene.instances.census,
+            self.frame_slot,
+            members,
+            depth,
+        )
     }
 
     pub(crate) fn capture_contour_keys(
@@ -90,7 +103,8 @@ impl FrameRenderer {
     ) -> Result<Vec<worldrunner_render_gpu::submission::capture::WriteKey>, FrameError> {
         let mut opaque = PassDeclaration::new(worldrunner_render_post::PassSlot::Opaque);
         opaque.depth = Some(super::attachment(depth.resource(), depth, true));
-        let texture = self.provision_contours(device, scene.contour_member_count(), &[opaque])?;
+        let texture =
+            self.provision_contours(device, scene, scene.contour_member_count(), &[opaque])?;
         self.capture_texture_keys(&texture.iter().collect::<Vec<_>>())
     }
 

@@ -39,6 +39,7 @@ fn mesh_instance_tint_scales_blend_rgb_without_changing_alpha_or_opt_in_depth() 
         let texture = snapshot.texture();
         let depth = Readback::new(
             context.device(),
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             FrameConfig::new([TARGET; 2], texture.format(), 1),
             1_000_000,
         )

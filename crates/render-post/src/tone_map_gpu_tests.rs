@@ -3,6 +3,7 @@ use crate::*;
 fn read_texture(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) -> Vec<u8> {
     Readback::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([texture.width(), texture.height()], texture.format(), 1),
         8192,
     )
@@ -439,10 +440,15 @@ fn hdr_resize_failure_preserves_targets_depth_and_output_bindings() {
         &output.create_view(&wgpu::TextureViewDescriptor::default()),
     );
     queue.submit([encoder.finish()]);
-    let pixels = Readback::new(&device, FrameConfig::new([7, 9], output.format(), 1), 8192)
-        .unwrap()
-        .read(&device, &crate::test_authority(&queue), &output)
-        .unwrap();
+    let pixels = Readback::new(
+        &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        FrameConfig::new([7, 9], output.format(), 1),
+        8192,
+    )
+    .unwrap()
+    .read(&device, &crate::test_authority(&queue), &output)
+    .unwrap();
     assert_resized_output(&pixels, radiance);
 }
 

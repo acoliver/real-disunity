@@ -130,9 +130,14 @@ fn probe_red(case: &Case, pixel: usize) -> f32 {
         .unwrap()
     };
     encode_case(case, (&device, &queue), &targets);
-    let bytes = Readback::new(&device, FrameConfig::new(size, format, 1), 1024)
-        .unwrap()
-        .read(&device, &crate::test_authority(&queue), &targets.output)
-        .unwrap();
+    let bytes = Readback::new(
+        &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        FrameConfig::new(size, format, 1),
+        1024,
+    )
+    .unwrap()
+    .read(&device, &crate::test_authority(&queue), &targets.output)
+    .unwrap();
     f32::from_le_bytes(bytes[pixel * 16..pixel * 16 + 4].try_into().unwrap())
 }

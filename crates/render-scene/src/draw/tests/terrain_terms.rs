@@ -36,6 +36,7 @@ fn terrain_albedo_capture_matches_two_layer_cpu_blend() {
     prepared.submit().unwrap().index().unwrap();
     let mut read = worldrunner_render_post::Readback::new(
         context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         worldrunner_render_post::FrameConfig::new([32, 32], TextureFormat::Rgba16Float, 1),
         1024 * 1024,
     )

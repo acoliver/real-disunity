@@ -54,7 +54,7 @@ impl PairedAtlas {
         worldrunner_render_post::contracts::AsyncReadback,
         worldrunner_render_post::ReadbackError,
     > {
-        worldrunner_render_post::contracts::AsyncReadback::begin(&self.pending.buffer)
+        worldrunner_render_post::contracts::AsyncReadback::begin(&self.pending.buffer, None)
     }
 }
 

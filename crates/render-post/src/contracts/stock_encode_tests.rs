@@ -38,6 +38,7 @@ fn stock_compilation_does_not_validate_admitted_packet_operations_again() {
         &[],
         &[],
         &mut rig.registry.clone(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
     )
     .unwrap();
     assert_eq!(raster.passes.len(), OPERATIONS as usize);
@@ -81,6 +82,7 @@ fn features_after_program_operations_read_the_version_the_packet_leaves() {
         &views,
         &features,
         &mut registry.clone(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
     )
     .unwrap();
     assert_eq!(encode_stats::take(), EncodeStats::default());
@@ -137,6 +139,7 @@ fn a_stale_version_read_in_a_packet_is_still_refused_when_the_stock_schedule_com
         &[],
         &[],
         &mut registry.clone(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
     );
     let stale = matches!(
         &result,

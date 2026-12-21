@@ -49,10 +49,15 @@ fn gpu_output_scale_precedes_bloom_addition() {
         Ok::<_, PostError>(())
     });
     device.poll(wgpu::PollType::Poll).unwrap();
-    let bytes = Readback::new(&device, FrameConfig::new([8, 8], out.format(), 1), 100_000)
-        .unwrap()
-        .read(&device, &crate::test_authority(&queue), &out)
-        .unwrap();
+    let bytes = Readback::new(
+        &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        FrameConfig::new([8, 8], out.format(), 1),
+        100_000,
+    )
+    .unwrap()
+    .read(&device, &crate::test_authority(&queue), &out)
+    .unwrap();
     let observed = bytes[0];
     let raw = buffer(&device, &queue, c.factory().exposure_buffer(0).unwrap());
     let exposure = f32::from_le_bytes(raw[..4].try_into().unwrap());

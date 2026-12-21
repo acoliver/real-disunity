@@ -406,6 +406,7 @@ impl SceneRig {
     pub(crate) fn display_bytes(&self) -> Vec<u8> {
         crate::Readback::new(
             &self.device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             FrameConfig::new(self.output, wgpu::TextureFormat::Rgba8UnormSrgb, 1),
             1_000_000,
         )

@@ -118,6 +118,7 @@ fn direct_linear(
 ) -> worldrunner_render_scene::offscreen::LinearRgbaImage {
     let mut readback = worldrunner_render_post::Readback::new(
         h.context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         worldrunner_render_post::FrameConfig::new([64, 64], wgpu::TextureFormat::Rgba16Float, 1),
         1024 * 1024,
     )

@@ -93,8 +93,13 @@ impl<'a> Harness<'a> {
             gpu,
             pipelines,
             output: output_texture,
-            readback: Readback::new(device, FrameConfig::new(extent, COLOR_FORMAT, 1), 1 << 24)
-                .unwrap(),
+            readback: Readback::new(
+                device,
+                &worldrunner_render_gpu::census::MemoryCensus::new(),
+                FrameConfig::new(extent, COLOR_FORMAT, 1),
+                1 << 24,
+            )
+            .unwrap(),
             submitted: 0,
         }
     }

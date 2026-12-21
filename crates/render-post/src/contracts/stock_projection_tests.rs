@@ -134,8 +134,13 @@ fn feature_projection_is_built_once_per_mixed_encode_in_authored_order() {
     };
     let mut chain = projection_chain(&device);
     let mut counts = Vec::new();
-    let mut readback =
-        crate::Readback::new(&device, crate::FrameConfig::new([4, 4], FORMAT, 1), 4096).unwrap();
+    let mut readback = crate::Readback::new(
+        &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        crate::FrameConfig::new([4, 4], FORMAT, 1),
+        4096,
+    )
+    .unwrap();
     for prefixed in [false, true] {
         let mut encoder = authority.begin(&device).unwrap();
         if prefixed {

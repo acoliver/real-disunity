@@ -147,6 +147,7 @@ impl Fixture {
             post::color_texture(context.device(), "consumer-owned post output", size, FORMAT);
         let mut readback = post::Readback::new(
             context.device(),
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             post::FrameConfig::new(size, FORMAT, 1),
             1_048_576,
         )

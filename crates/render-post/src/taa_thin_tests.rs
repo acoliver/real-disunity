@@ -59,6 +59,7 @@ fn candidates(
     queue.submit([encoder.finish()]);
     let raw = crate::Readback::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new(size, CANDIDATE_FORMAT, 1),
         1_000_000,
     )

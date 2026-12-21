@@ -88,6 +88,7 @@ fn same_view(a: &CheckedView, b: &CheckedView) -> bool {
         format,
         usage,
         lease,
+        ..
     } = a;
     *allocation == b.allocation
         && *view == b.view

@@ -376,7 +376,7 @@ pub struct SceneGpu {
     arena: MeshArena,
     meshes: Vec<GpuMesh>,
     mesh_selection: Vec<MeshSelection>,
-    instances: Instances,
+    pub(crate) instances: Instances,
     instance_history:
         std::sync::Arc<parking_lot::RwLock<Vec<crate::instances::history::Candidate>>>,
     frame: std::sync::Arc<crossbeam_utils::atomic::AtomicCell<Option<FrameUniform>>>,

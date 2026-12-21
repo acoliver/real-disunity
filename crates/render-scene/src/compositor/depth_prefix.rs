@@ -207,7 +207,8 @@ impl FrameRenderer {
                 "stock depth prefix needs screen-space metadata",
             ));
         }
-        self.prepare_scene_inputs(device, gpu);
+        self.prepare_scene_inputs(device, gpu)
+            .map_err(|refusal| overlay_refusal(&refusal))?;
         self.adopt_scene_velocity(gpu, pipelines);
         let source = self.ssao.as_ref().expect("metadata checked").clone();
         StockDepthPrefix::new(self, source, gpu.has_relief())
@@ -535,5 +536,14 @@ impl FrameRenderer {
         ];
         keys.extend(self.game_capture_publications());
         keys
+    }
+}
+
+fn overlay_refusal(
+    refusal: &worldrunner_render_gpu::census::MemoryRefusal,
+) -> worldrunner_render_post::FrameError {
+    worldrunner_render_post::FrameError::FeaturePreparation {
+        feature: "UI back buffer",
+        reason: refusal.to_string(),
     }
 }

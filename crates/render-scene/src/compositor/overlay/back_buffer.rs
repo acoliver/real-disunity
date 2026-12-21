@@ -40,7 +40,7 @@ impl BackBuffer {
         size: [u32; 2],
         format: gpu::TextureFormat,
         material: &gpu::BindGroupLayout,
-    ) -> Self {
+    ) -> Result<Self, worldrunner_render_gpu::census::MemoryRefusal> {
         let (display, view) = target(
             device,
             census,
@@ -48,7 +48,7 @@ impl BackBuffer {
             size,
             format,
             gpu::TextureUsages::COPY_SRC,
-        );
+        )?;
         let module = device.create_shader_module(gpu::ShaderModuleDescriptor {
             label: Some("UI back-buffer filter"),
             source: gpu::ShaderSource::Wgsl(
@@ -95,7 +95,7 @@ impl BackBuffer {
         );
         let composite =
             crate::renderer::overlay::build_blur(device, format, size, material, &linear_layout);
-        Self {
+        Ok(Self {
             view,
             composite,
             size,
@@ -113,10 +113,13 @@ impl BackBuffer {
             strides: BTreeMap::new(),
             present_pipeline,
             present_source,
-        }
+        })
     }
 
-    pub(super) fn prepare(&mut self, filters: impl Iterator<Item = UiBlur>) {
+    pub(super) fn prepare(
+        &mut self,
+        filters: impl Iterator<Item = UiBlur>,
+    ) -> Result<(), worldrunner_render_gpu::census::MemoryRefusal> {
         let mut needed = BTreeSet::new();
         let mut radii = BTreeSet::new();
         for filter in filters {
@@ -125,12 +128,12 @@ impl BackBuffer {
         }
         self.reduced.retain(|key, _| needed.contains(key));
         for key in needed {
-            self.reduced.entry(key).or_insert_with(|| {
-                let size = self.size.map(|d| d.div_ceil(key));
-                let created: [(
-                    worldrunner_render_gpu::census::Tracked<gpu::Texture>,
-                    gpu::TextureView,
-                ); 2] = std::array::from_fn(|_| {
+            if self.reduced.contains_key(&key) {
+                continue;
+            }
+            let size = self.size.map(|d| d.div_ceil(key));
+            let created: Vec<_> = (0..2)
+                .map(|_| {
                     target(
                         &self.device,
                         &self.census,
@@ -139,21 +142,24 @@ impl BackBuffer {
                         FILTER_FORMAT,
                         gpu::TextureUsages::empty(),
                     )
-                });
-                let mut created = created.into_iter();
-                let (first_texture, first_view) = created.next().expect("two reduced textures");
-                let (second_texture, second_view) = created.next().expect("two reduced textures");
-                let views = [first_view, second_view];
-                let textures = [first_texture, second_texture];
-                let sources = views.each_ref().map(|view| {
-                    image_group(&self.device, &self.linear_layout, view, Some(&self.sampler))
-                });
+                })
+                .collect::<Result<_, _>>()?;
+            let mut created = created.into_iter();
+            let (first_texture, first_view) = created.next().expect("two reduced textures");
+            let (second_texture, second_view) = created.next().expect("two reduced textures");
+            let views = [first_view, second_view];
+            let textures = [first_texture, second_texture];
+            let sources = views.each_ref().map(|view| {
+                image_group(&self.device, &self.linear_layout, view, Some(&self.sampler))
+            });
+            self.reduced.insert(
+                key,
                 Reduced {
                     views,
                     sources,
                     _textures: textures,
-                }
-            });
+                },
+            );
         }
 
         // The back buffer is replaced on resize, so exact radius bits identify the stride pair.
@@ -182,6 +188,7 @@ impl BackBuffer {
         if self.strides.len() > STRIDE_CACHE_LIMIT {
             self.strides.retain(|radius, _| radii.contains(radius));
         }
+        Ok(())
     }
 
     pub(super) fn filter(
@@ -292,35 +299,36 @@ fn target(
     [width, height]: [u32; 2],
     format: gpu::TextureFormat,
     extra: gpu::TextureUsages,
-) -> (
-    worldrunner_render_gpu::census::Tracked<gpu::Texture>,
-    gpu::TextureView,
-) {
-    let texture = census
-        .create_texture(
-            device,
-            label,
-            worldrunner_render_gpu::census::ResourceClass::RenderTarget,
-            &gpu::TextureDescriptor {
-                label: Some(label),
-                size: gpu::Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: gpu::TextureDimension::D2,
-                format,
-                usage: gpu::TextureUsages::RENDER_ATTACHMENT
-                    | gpu::TextureUsages::TEXTURE_BINDING
-                    | extra,
-                view_formats: &[],
+) -> Result<
+    (
+        worldrunner_render_gpu::census::Tracked<gpu::Texture>,
+        gpu::TextureView,
+    ),
+    worldrunner_render_gpu::census::MemoryRefusal,
+> {
+    let texture = census.create_texture(
+        device,
+        label,
+        worldrunner_render_gpu::census::ResourceClass::RenderTarget,
+        &gpu::TextureDescriptor {
+            label: Some(label),
+            size: gpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
             },
-        )
-        .expect("UI back buffer texture fits the device memory");
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: gpu::TextureDimension::D2,
+            format,
+            usage: gpu::TextureUsages::RENDER_ATTACHMENT
+                | gpu::TextureUsages::TEXTURE_BINDING
+                | extra,
+            view_formats: &[],
+        },
+    )?;
     let view = texture.create_view(&gpu::TextureViewDescriptor::default());
-    (texture, view)
+    Ok((texture, view))
 }
 
 fn entry(binding: u32, ty: gpu::BindingType) -> gpu::BindGroupLayoutEntry {
@@ -472,7 +480,8 @@ mod tests {
             [64, 32],
             gpu::TextureFormat::Rgba8Unorm,
             &material,
-        );
+        )
+        .unwrap();
         let blur = UiBlur {
             radius_px: 16.,
             scale: glam::Vec2::ONE,
@@ -502,7 +511,7 @@ mod tests {
     }
 
     fn blur_frame(context: &GpuContext, buffer: &mut BackBuffer, filter: UiBlur) {
-        buffer.prepare(std::iter::once(filter));
+        buffer.prepare(std::iter::once(filter)).unwrap();
         let mut encoder = context
             .device()
             .create_command_encoder(&gpu::CommandEncoderDescriptor::default());
@@ -529,12 +538,13 @@ mod tests {
             [64, 32],
             gpu::TextureFormat::Rgba8Unorm,
             &material,
-        );
+        )
+        .unwrap();
         let blur = UiBlur {
             radius_px: 16.,
             scale: glam::Vec2::ONE,
         };
-        buffer.prepare(std::iter::once(blur));
+        buffer.prepare(std::iter::once(blur)).unwrap();
         let snapshot = census.snapshot();
         let display = texture_bytes(buffer.view.texture());
         let reduced = texture_bytes(buffer.reduced[&2].views[0].texture());

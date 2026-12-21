@@ -138,7 +138,9 @@ pub(super) fn encode_game_screen(
             "player program draws with the game screen",
         ));
     }
-    renderer.prepare_scene_inputs(device, scene);
+    renderer
+        .prepare_scene_inputs(device, scene)
+        .map_err(|refusal| overlay_refusal(&refusal))?;
     let mut screen_view = AttachmentView::new(pass.resource, screen)?;
     if retained {
         screen_view = screen_view.with_retained_contents();
@@ -172,4 +174,13 @@ pub(super) fn encode_game_screen(
         }
     }
     result
+}
+
+fn overlay_refusal(
+    refusal: &worldrunner_render_gpu::census::MemoryRefusal,
+) -> worldrunner_render_post::FrameError {
+    worldrunner_render_post::FrameError::FeaturePreparation {
+        feature: "UI back buffer",
+        reason: refusal.to_string(),
+    }
 }

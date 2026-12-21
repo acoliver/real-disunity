@@ -406,7 +406,9 @@ fn prepare_scene_draw<'a, 'b>(
     if let Some(screen) = &mut renderer.ssao {
         screen.receiver = None;
     }
-    renderer.prepare_scene_inputs(device, gpu);
+    renderer
+        .prepare_scene_inputs(device, gpu)
+        .map_err(|refusal| overlay_refusal(&refusal))?;
     let depth_mode = renderer.forward_depth(gpu, depth);
     let selected = renderer.color_pipelines(pipelines, depth_mode);
     let pipelines = &selected;
@@ -477,5 +479,14 @@ impl<'a> SceneDraw<'a, '_> {
             pipelines: Cow::Owned(self.pipelines),
             frame: self.frame,
         }
+    }
+}
+
+fn overlay_refusal(
+    refusal: &worldrunner_render_gpu::census::MemoryRefusal,
+) -> worldrunner_render_post::FrameError {
+    worldrunner_render_post::FrameError::FeaturePreparation {
+        feature: "UI back buffer",
+        reason: refusal.to_string(),
     }
 }

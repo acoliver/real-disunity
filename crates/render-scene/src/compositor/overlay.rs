@@ -99,7 +99,11 @@ pub(super) struct OverlayStage {
     back_buffer: Option<BackBuffer>,
 }
 impl super::FrameRenderer {
-    pub(crate) fn prepare_scene_inputs(&mut self, device: &wgpu::Device, scene: &SceneGpu) {
+    pub(crate) fn prepare_scene_inputs(
+        &mut self,
+        device: &wgpu::Device,
+        scene: &SceneGpu,
+    ) -> Result<(), worldrunner_render_gpu::census::MemoryRefusal> {
         self.prepare_metadata_depth(device, scene);
         scene.set_terrain_surface_replaced(self.game.replaces.terrain_surface);
         self.bind_water_inputs(&scene.water_inputs, scene.pass_counters.water.clone());
@@ -108,7 +112,7 @@ impl super::FrameRenderer {
         self.overlay.tested_counter = Some(scene.pass_counters.ui_depth_tested.clone());
         let Some(geometry) = &scene.overlay else {
             self.overlay.back_buffer = None;
-            return;
+            return Ok(());
         };
         let size = self.targets().config().output_extent();
         let format = self.output_format;
@@ -140,7 +144,9 @@ impl super::FrameRenderer {
             let stream = crate::renderer::overlay::build_stream(device, format, size, layout);
             pipelines.stream = Some((layout.clone(), stream));
         }
-        self.overlay.prepare_back_buffer(device);
+        self.overlay
+            .prepare_back_buffer(device, &scene.instances.census)?;
+        Ok(())
     }
 
     /// Captures the staged fixture roles and owner-selected pass resources before tracing.
@@ -194,13 +200,17 @@ impl OverlayStage {
             )
         });
     }
-    fn prepare_back_buffer(&mut self, device: &wgpu::Device) {
+    fn prepare_back_buffer(
+        &mut self,
+        device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
+    ) -> Result<(), worldrunner_render_gpu::census::MemoryRefusal> {
         let geometry = self.geometry.as_ref().expect("prepared overlay geometry");
         let pipeline = self.pipeline.as_ref().expect("prepared overlay pipeline");
         let mut filters = geometry.geometry.overlay_filters().peekable();
         if filters.peek().is_none() {
             self.back_buffer = None;
-            return;
+            return Ok(());
         }
         if self
             .back_buffer
@@ -209,16 +219,17 @@ impl OverlayStage {
         {
             self.back_buffer = Some(BackBuffer::new(
                 device,
-                &worldrunner_render_gpu::census::MemoryCensus::new(),
+                census,
                 pipeline.size,
                 pipeline.format,
                 &geometry.layout,
-            ));
+            )?);
         }
         self.back_buffer
             .as_mut()
             .expect("prepared back buffer")
-            .prepare(filters);
+            .prepare(filters)?;
+        Ok(())
     }
 
     pub(super) fn back_buffer_view(&self) -> Option<&wgpu::TextureView> {

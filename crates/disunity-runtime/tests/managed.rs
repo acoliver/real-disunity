@@ -518,12 +518,14 @@ fn answer_read(
 fn fake_executor(
     log: std::rc::Rc<std::cell::RefCell<Vec<Seen>>>,
     assets: std::rc::Rc<std::cell::RefCell<Vec<SeenAssets>>>,
+    work_log: std::rc::Rc<std::cell::RefCell<Vec<Vec<OffscreenWork>>>>,
 ) -> impl FnMut(&mut GpuFlush<'_>) -> Result<(), String> + 'static {
     move |flush| {
         assets
             .borrow_mut()
             .push(flush_assets(flush).map_err(|error| error.to_string())?);
         let snapshot = flush.snapshot().map_err(|error| error.to_string())?;
+        work_log.borrow_mut().push(snapshot.work.to_vec());
         let mut seen = Seen::new();
         for item in &snapshot.work {
             if let OffscreenWork::ReadPixels {
@@ -646,8 +648,13 @@ fn assert_gpu_flush(host: &mut DisunityHost, root: &Path) {
     let fixture = root.join("csharp/PortableFixture/compute.fixture");
     let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let assets = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-    host.set_gpu_flush(Box::new(fake_executor(log.clone(), assets.clone())))
-        .unwrap();
+    let work_log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    host.set_gpu_flush(Box::new(fake_executor(
+        log.clone(),
+        assets.clone(),
+        work_log.clone(),
+    )))
+    .unwrap();
     host.run_slice(&fixture).unwrap();
     let positions: Vec<_> = host
         .export_objects()
@@ -667,7 +674,27 @@ fn assert_gpu_flush(host: &mut DisunityHost, root: &Path) {
     assert_eq!(
         flushes.len(),
         3,
-        "one flush for the group size, one for the buffer read and one for the pixel read"
+        "one flush for the group size, one for the queued blit before the buffer read and one for the pixel read"
+    );
+    let work = work_log.borrow();
+    assert!(
+        matches!(work[1].as_slice(), [OffscreenWork::Blit { .. }]),
+        "the middle flush must take the fixture's Graphics.Blit and no other work: {:?}",
+        work[1]
+    );
+    assert!(
+        matches!(
+            work[2].as_slice(),
+            [OffscreenWork::ReadPixels {
+                x: 1,
+                y: 1,
+                width: 2,
+                height: 1,
+                ..
+            }]
+        ),
+        "the final flush must take only the fixture's pixel read: {:?}",
+        work[2]
     );
     let names = vec!["_Width".to_owned(), "_Output".to_owned()];
     assert_eq!(

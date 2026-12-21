@@ -167,6 +167,11 @@ fn groups_track_exact_imports() {
         .resolve(&resources, &current(&other_view, &linear))
         .unwrap();
     assert_eq!(built(&resources), before + 3, "a different view misses");
+    let other_params = uniform_buffer(device, 7);
+    let mut different_buffer = current(&sample_view, &linear);
+    different_buffer[0] = Import::buffer(EngineSemantic::named("params"), other_params);
+    external.resolve(&resources, &different_buffer).unwrap();
+    assert_eq!(built(&resources), before + 4, "a different buffer misses");
 }
 
 #[test]
@@ -391,4 +396,84 @@ fn three_recent_import_sets_reuse_and_uniform_writes_hit() {
         .resolve(&resources, &imports(&sample, &view_a))
         .unwrap();
     assert_eq!(resources.runtime().stats().bind_groups_built, before + 3);
+}
+
+#[test]
+fn fourth_distinct_import_set_evicts_the_oldest() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let (context, resources) = resources();
+    let device = context.device();
+    let mut external = GameExternalSet::new(
+        external_set(&resources),
+        base_imports(device, uniform_buffer(device, 0)),
+    );
+    let params = uniform_buffer(device, 0);
+    let linear = sampler(device, true);
+    let sample_a = texture(device);
+    let sample_b = texture(device);
+    let sample_c = texture(device);
+    let sample_d = texture(device);
+    let view =
+        |texture: &wgpu::Texture| texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let view_a = view(&sample_a);
+    let view_b = view(&sample_b);
+    let view_c = view(&sample_c);
+    let view_d = view(&sample_d);
+    let imports = |texture: &wgpu::Texture, view: &wgpu::TextureView| {
+        vec![
+            Import::buffer(EngineSemantic::named("params"), params.clone()),
+            Import::texture(
+                EngineSemantic::named("sample"),
+                texture.clone(),
+                view.clone(),
+            ),
+            Import::sampler(EngineSemantic::named("sampled"), linear.clone()),
+        ]
+    };
+    let before = resources.runtime().stats().bind_groups_built;
+    external
+        .resolve(&resources, &imports(&sample_a, &view_a))
+        .unwrap();
+    external
+        .resolve(&resources, &imports(&sample_b, &view_b))
+        .unwrap();
+    external
+        .resolve(&resources, &imports(&sample_c, &view_c))
+        .unwrap();
+    external
+        .resolve(&resources, &imports(&sample_d, &view_d))
+        .unwrap();
+    assert_eq!(resources.runtime().stats().bind_groups_built, before + 4);
+    external
+        .resolve(&resources, &imports(&sample_a, &view_a))
+        .unwrap();
+    assert_eq!(
+        resources.runtime().stats().bind_groups_built,
+        before + 5,
+        "returning to the first set after four distinct sets rebuilds"
+    );
+    external
+        .resolve(&resources, &imports(&sample_c, &view_c))
+        .unwrap();
+    assert_eq!(
+        resources.runtime().stats().bind_groups_built,
+        before + 5,
+        "returning to a set among the last three hits"
+    );
+    external
+        .resolve(&resources, &imports(&sample_d, &view_d))
+        .unwrap();
+    assert_eq!(
+        resources.runtime().stats().bind_groups_built,
+        before + 5,
+        "returning to another of the last three hits"
+    );
+    external
+        .resolve(&resources, &imports(&sample_b, &view_b))
+        .unwrap();
+    assert_eq!(
+        resources.runtime().stats().bind_groups_built,
+        before + 6,
+        "the set evicted by the first set's rebuild misses again"
+    );
 }

@@ -522,6 +522,7 @@ mod tests {
         frame.renderers.insert(
             id,
             Renderer {
+                revision: 0,
                 mesh: MeshId(2),
                 layer: 1,
                 materials: std::sync::Arc::default(),

@@ -146,6 +146,7 @@ impl Source<'_> {
         let declared = fallback_layer(&self.material.properties, &self.info.fill, textures);
         let (fallback, below_globals) = split_below_globals(declared, host_names);
         Material {
+            revision: 0,
             shader: Some(ids::shader(self.material.shader)),
             keywords: self.material.keywords.clone(),
             properties,
@@ -165,9 +166,15 @@ impl Mapped {
             && source.buffers().eq(self.buffers.iter().copied())
     }
 
-    fn new(source: &Source<'_>, textures: &Textures<'_>, host_names: &[&str]) -> Self {
+    fn new(
+        source: &Source<'_>,
+        textures: &Textures<'_>,
+        host_names: &[&str],
+        revision: u64,
+    ) -> Self {
         let mut local = textures.without_notes();
-        let material = source.build(&mut local, host_names);
+        let mut material = source.build(&mut local, host_names);
+        material.revision = revision;
         Self {
             generation: source.material.generation,
             shader: source.material.shader,
@@ -288,7 +295,9 @@ impl<'a> Mapper<'a> {
             {
                 self.report.material_rebuilds += 1;
             }
-            let material = source.build(&mut self.textures, &host_filled(&self.settings.supplied));
+            let mut material =
+                source.build(&mut self.textures, &host_filled(&self.settings.supplied));
+            material.revision = self.storage.next_revision();
             return Arc::new(material);
         };
         let entry = cache.entries.entry(id);
@@ -299,11 +308,13 @@ impl<'a> Mapper<'a> {
                 {
                     self.report.material_rebuilds += 1;
                 }
+                let revision = self.storage.next_revision();
                 entry
                     .insert_entry(Mapped::new(
                         source,
                         &self.textures,
                         &host_filled(&self.settings.supplied),
+                        revision,
                     ))
                     .into_mut()
             }

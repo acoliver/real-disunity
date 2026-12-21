@@ -15,7 +15,7 @@ const RECENT_GROUPS: usize = 3;
 /// `current` imports overlay the base by semantic, and a group is built only when the exact
 /// effective imports differ from every retained group of the generation. Uniform byte writes
 /// alone never rebuild a group.
-pub struct GameExternalSet {
+pub(crate) struct GameExternalSet {
     layout: ExternalSet,
     base: Vec<Import>,
     groups: Vec<(Vec<Import>, ExternalGroup)>,
@@ -66,7 +66,6 @@ impl GameExternalSet {
                 worldrunner_render_program::binding::BindingSource::Engine(semantic) => {
                     effective.iter().find(|import| import.semantic == *semantic)
                 }
-                worldrunner_render_program::binding::BindingSource::Property(_) => None,
                 _ => None,
             })
             .cloned()

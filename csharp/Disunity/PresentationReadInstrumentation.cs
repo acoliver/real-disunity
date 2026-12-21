@@ -21,7 +21,8 @@ internal enum PresentationReadKind
     RectListenerSize,
     WorldMatrix,
     ObjectState,
-    CanvasDepths
+    CanvasDepths,
+    CameraRectMatrix
 }
 
 internal static class PresentationReadInstrumentation

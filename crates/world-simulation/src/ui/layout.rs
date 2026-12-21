@@ -4,6 +4,9 @@ use crate::{ComponentDesc, ComponentHandle, ObjectHandle, World, WorldError};
 use glam::{Mat4, UVec2, Vec2, Vec3};
 use std::collections::BTreeMap;
 
+/// Room reserved for an object's ancestor chain before walking it.
+const ANCESTRY_CAPACITY: usize = 32;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct RectLayout {
     pub object: ObjectHandle,
@@ -111,6 +114,9 @@ pub(super) struct UiNodeParts {
 
 #[derive(Clone, Copy)]
 pub(super) struct UiPlacement {
+    /// The `ui_parts_epoch` the placement was composed at, which lets an ancestry cache answer
+    /// a placement read before an edit that changes what the placement reads.
+    pub(super) parts_epoch: u64,
     is_rect: bool,
     size: Vec2,
     pivot: Vec2,
@@ -222,7 +228,9 @@ impl World {
 
     /// The object and its ancestors, root first.
     pub(super) fn ancestry(&self, object: ObjectHandle) -> Result<Vec<ObjectHandle>, WorldError> {
-        let mut chain = Vec::new();
+        // Every rectangle query builds one, so reserve room for a deep interface chain up front
+        // instead of growing the vector one parent at a time.
+        let mut chain = Vec::with_capacity(ANCESTRY_CAPACITY);
         let mut current = Some(object);
         while let Some(node) = current {
             chain.push(node);
@@ -565,6 +573,7 @@ impl World {
         rect: Option<&RectTransform>,
         parent: Option<UiPlacement>,
     ) -> Result<UiPlacement, WorldError> {
+        let parts_epoch = self.ui_epoch();
         let mut local = self.local_transform(object)?;
         let mut size = Vec2::ZERO;
         let pivot = rect.map_or(Vec2::ZERO, |r| r.pivot);
@@ -583,6 +592,7 @@ impl World {
         }
         let matrix = parent.map_or(Mat4::IDENTITY, |p| p.matrix) * local.matrix();
         Ok(UiPlacement {
+            parts_epoch,
             is_rect: rect.is_some(),
             size,
             pivot,

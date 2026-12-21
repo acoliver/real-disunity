@@ -22,6 +22,7 @@ fn package(dir: &Directory, folder: &str, name: &str, extra: &str) {
 }
 
 fn graph(dir: &Directory) -> Metadata {
+    write_rules(dir, "");
     metadata::read(dir.path(), &["--offline", "--all-features"]).unwrap()
 }
 
@@ -110,6 +111,16 @@ fn local_paths_cannot_escape_even_through_nonmember_dependencies() {
         "worldrunner-asset-id",
         "[dependencies]\nhelper = { path = \"../../../outside\" }",
     );
+    write_rules(&parent, "");
+    // write_rules writes at parent root; the check reads rules from the inside root.
+    let inside_rules =
+        std::fs::read_to_string(parent.path().join(".hn/quality-rules.toml")).unwrap();
+    std::fs::create_dir_all(parent.path().join("inside/.hn")).unwrap();
+    std::fs::write(
+        parent.path().join("inside/.hn/quality-rules.toml"),
+        inside_rules,
+    )
+    .unwrap();
     let data = metadata::read(&parent.path().join("inside"), &["--offline"]).unwrap();
     assert!(check(&data).unwrap_err().contains("escapes workspace"));
 }
@@ -136,6 +147,7 @@ fn engine_cannot_depend_on_tool_and_unknown_members_fail_closed() {
 #[test]
 fn facade_probe_distinguishes_optional_gpu_from_unconditional_gpu() {
     let dir = workspace();
+    write_rules(&dir, "");
     package(&dir, "crates/gfx", "worldrunner-render-scene", "");
     let dependencies = "[dependencies]\nworldrunner-render-scene = { path = \"../gfx\", optional = true }\n[features]\ndefault = [\"gpu\"]\ngpu = [\"dep:worldrunner-render-scene\"]\n";
     package(&dir, "crates/worldrunner", "worldrunner", dependencies);
@@ -236,8 +248,8 @@ fn shared_shadow_backend_is_graphics_and_rejected_from_cpu_graphs() {
         Layer::Graphics
     );
     check(&data).unwrap();
-    assert!(forbidden("worldrunner-render-shadow"));
-    assert!(forbidden("worldrunner-render-program"));
+    assert!(forbidden(&rules(dir.path()), "worldrunner-render-shadow"));
+    assert!(forbidden(&rules(dir.path()), "worldrunner-render-program"));
 
     package(
         &dir,
@@ -285,6 +297,7 @@ fn excluded_game_paths_are_not_an_engine_dependency_escape_hatch() {
 #[test]
 fn facade_probe_uses_the_workspace_lock_without_rewriting_it() {
     let dir = workspace();
+    write_rules(&dir, "");
     package(&dir, "crates/worldrunner", "worldrunner", "");
     graph(&dir);
     let lock = dir.path().join("Cargo.lock");
@@ -300,4 +313,69 @@ fn facade_probe_uses_the_workspace_lock_without_rewriting_it() {
         error.contains("lock file") || error.contains("lockfile"),
         "{error}"
     );
+}
+
+fn rules(root: &std::path::Path) -> crate::quality_rules::Layers {
+    crate::quality_rules::read(root).unwrap().layers
+}
+
+fn write_rules(dir: &Directory, extra: &str) {
+    dir.write(
+        ".hn/quality-rules.toml",
+        &format!(
+            "[complexity]\nallow = []\ndeny = [\"clippy::all\"]\n[source_size]\nwarn = 1\nhard = 2\n[shards]\nmax_count = 256\n[formatting]\ncommand_line_budget = 30000\n[layers]\ncpu = [\"foundation\", \"world\", \"bridge\"]\npackages = {{ \"worldrunner-asset-id\" = \"foundation\", \"worldrunner-world-model\" = \"world\", \"worldrunner-render-scene\" = \"graphics\", \"worldrunner-render-shadow\" = \"graphics\", \"worldrunner-render-gpu\" = \"graphics\", \"worldrunner-render-lighting\" = \"graphics\", \"worldrunner-render-post\" = \"graphics\", \"worldrunner-render-program\" = \"graphics\", \"worldrunner-scene-viewer\" = \"host\", \"worldrunner-disunity-runtime\" = \"managed\", \"worldrunner-disunity-ffi\" = \"foundation\", \"worldrunner-content-tool\" = \"tool\", \"xtask\" = \"tool\", \"worldrunner\" = \"facade\" }}\nallowed = {{ foundation = [\"foundation\"], world = [\"foundation\", \"world\"], bridge = [\"foundation\", \"world\", \"bridge\"], graphics = [\"foundation\", \"bridge\", \"graphics\"], facade = [\"foundation\", \"world\", \"bridge\", \"graphics\", \"host\", \"managed\"], host = [\"foundation\", \"world\", \"bridge\", \"graphics\", \"host\", \"managed\"], managed = [\"foundation\", \"managed\"], tool = [\"foundation\", \"world\", \"bridge\", \"graphics\", \"facade\", \"host\", \"managed\", \"tool\"], game = [\"facade\"] }}\nforbidden_prefixes = [\"wgpu\", \"netcorehost\"]\nforbidden_names = [\"worldrunner-render-scene\", \"worldrunner-render-shadow\", \"worldrunner-render-gpu\", \"worldrunner-render-lighting\", \"worldrunner-render-post\", \"worldrunner-render-program\", \"worldrunner-scene-viewer\", \"worldrunner-disunity-runtime\"]\n[[boundaries]]\npackage = \"worldrunner-render-program\"\nadapter = \"unity\"\nfeature = \"unity\"\nforeign_package = \"worldrunner-unity-serialized\"\nforeign_crate = \"worldrunner_unity_serialized\"\nfeature_users = [\"worldrunner-play\"]\n[explicit]\nfile = \".hn/explicit.toml\"\n{extra}"
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn rules_file_flips_layer_verdict() {
+    // Same workspace, same edge: world -> graphics is a violation under the
+    // shipped matrix, allowed when the rules file permits it.
+    let dir = workspace();
+    write_rules(&dir, "");
+    package(&dir, "crates/gfx", "worldrunner-render-scene", "");
+    package(
+        &dir,
+        "crates/world",
+        "worldrunner-world-model",
+        "[dependencies]\nworldrunner-render-scene = { path = \"../gfx\" }",
+    );
+    assert!(
+        check(&graph(&dir)).unwrap_err().contains("layer violation"),
+        "baseline rules must reject world -> graphics"
+    );
+    // Relax only the matrix in the rules file.
+    let text = std::fs::read_to_string(dir.path().join(".hn/quality-rules.toml")).unwrap();
+    let relaxed = text
+        .replace(
+            "world = [\"foundation\", \"world\"]",
+            "world = [\"foundation\", \"world\", \"graphics\"]",
+        )
+        .replace(
+            "forbidden_names = [\"worldrunner-render-scene\", \"worldrunner-render-shadow\", \"worldrunner-render-gpu\", \"worldrunner-render-lighting\", \"worldrunner-render-post\", \"worldrunner-render-program\", \"worldrunner-scene-viewer\", \"worldrunner-disunity-runtime\"]",
+            "forbidden_names = [\"unrelated-name\"]",
+        );
+    assert_ne!(relaxed, text);
+    dir.write(".hn/quality-rules.toml", &relaxed).unwrap();
+    check(&metadata::read(dir.path(), &["--offline", "--all-features"]).unwrap()).unwrap();
+}
+
+#[test]
+fn rules_file_controls_forbidden_cpu_dependencies() {
+    let dir = workspace();
+    write_rules(&dir, "");
+    package(&dir, "crates/asset", "worldrunner-asset-id", "");
+    assert!(forbidden(&rules(dir.path()), "worldrunner-render-scene"));
+    assert!(forbidden(&rules(dir.path()), "wgpu"));
+    let text = std::fs::read_to_string(dir.path().join(".hn/quality-rules.toml")).unwrap();
+    // Empty forbidden_names is invalid (fail loud), so use a different name.
+    let relaxed = text.replace(
+        "forbidden_names = [\"worldrunner-render-scene\", \"worldrunner-render-shadow\", \"worldrunner-render-gpu\", \"worldrunner-render-lighting\", \"worldrunner-render-post\", \"worldrunner-render-program\", \"worldrunner-scene-viewer\", \"worldrunner-disunity-runtime\"]",
+        "forbidden_names = [\"something-else\"]",
+    );
+    dir.write(".hn/quality-rules.toml", &relaxed).unwrap();
+    assert!(!forbidden(&rules(dir.path()), "worldrunner-render-scene"));
+    assert!(forbidden(&rules(dir.path()), "wgpu"));
 }

@@ -144,6 +144,7 @@ fn frame() -> OffscreenFrame {
         materials: BTreeMap::from([(
             MaterialId(1),
             Material {
+                revision: 0,
                 shader: Some(SHADER),
                 keywords: Vec::new(),
                 properties,

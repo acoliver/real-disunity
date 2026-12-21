@@ -80,17 +80,20 @@ public sealed class ComputeBuffer : IDisposable
 
     public void Dispose() => Release();
 
-    /// <summary>Copies the buffer's contents into <paramref name="data"/> after a GPU flush, as many elements as the array holds.</summary>
+    /// <summary>Copies the buffer's contents into <paramref name="data"/>, as many elements as the array holds, after a GPU flush if a
+    /// kernel binds the buffer.</summary>
     public void GetData(Array data) => GetData(data, 0, 0, data?.Length ?? 0);
 
     /// <summary>Copies <paramref name="count"/> elements from element <paramref name="computeBufferStartIndex"/> of the buffer into
-    /// <paramref name="data"/> from element <paramref name="managedBufferStartIndex"/>, after a GPU flush.</summary>
+    /// <paramref name="data"/> from element <paramref name="managedBufferStartIndex"/>. Only a kernel writes a buffer on the GPU (draws
+    /// refuse writable storage buffers), so the GPU flush runs first only for a buffer a kernel binds; any other buffer holds what the
+    /// CPU wrote, and pending work waits for the frame's own flush.</summary>
     public void GetData(Array data, int managedBufferStartIndex, int computeBufferStartIndex, int count)
     {
         ArgumentNullException.ThrowIfNull(data);
         var link = WorldLink;
         var (size, start, bytes) = Range(data, managedBufferStartIndex, computeBufferStartIndex, count, nameof(GetData));
-        WorldCompute.Flush();
+        if (BoundToKernel) WorldCompute.Flush();
         var handle = GCHandle.Alloc(data, GCHandleType.Pinned);
         try
         {

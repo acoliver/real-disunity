@@ -388,3 +388,33 @@ fn the_world_plan_culls_by_layer_and_lights_lit_sprites() {
         frame.plan.quads
     );
 }
+
+/// A screen with no canvas has nothing for a resize to dirty, so the UI cache must still drop its
+/// snapshot: the layout carries the viewport, and the screen compose refuses a UI prepared at
+/// another size than its camera. Unchanged inputs keep reusing the snapshot.
+#[cfg(feature = "ui")]
+#[test]
+fn a_resize_without_a_canvas_prepares_the_ui_at_the_new_size() {
+    let mut world = World::new(WorldSettings::default()).unwrap();
+    let fonts = FontBook::new(UiLimits::default()).unwrap();
+    camera(&mut world, true, Camera::default());
+    let first = super::extract_ui_frame(&mut world, &fonts, [64, 64]).unwrap();
+    let again = super::extract_ui_frame(&mut world, &fonts, [64, 64]).unwrap();
+    assert!(
+        Arc::ptr_eq(&first, &again),
+        "unchanged inputs reuse the snapshot"
+    );
+    let resized = super::extract_ui_frame(&mut world, &fonts, [128, 64]).unwrap();
+    assert_eq!(
+        (
+            resized.plan.layout.viewport.x,
+            resized.plan.layout.viewport.y
+        ),
+        (128, 64)
+    );
+    let back = super::extract_ui_frame(&mut world, &fonts, [64, 64]).unwrap();
+    assert_eq!(
+        (back.plan.layout.viewport.x, back.plan.layout.viewport.y),
+        (64, 64)
+    );
+}

@@ -12,6 +12,7 @@ fn input(frame: u64) -> CascadeRefreshInput {
         toward_light: Vec3::Z,
         resolution: 1024,
         generation: 0,
+        casters_changed: false,
         capture: false,
     }
 }

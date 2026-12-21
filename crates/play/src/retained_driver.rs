@@ -366,20 +366,7 @@ fn play_player_windowless_inner(
             "terminal frame {frame} is not among the window's captured frames"
         )));
     }
-    let mut shared = headless_shared_gpu();
-    let options = ViewerOptions {
-        render_clock: RenderClock::Fixed(Duration::ZERO),
-        ..viewer_options(window)
-    };
-    let gpu = window_gpu(
-        &prepared.data,
-        &prepared.gpu,
-        &mut SharedDevice {
-            gpu: &mut shared,
-            options: &options,
-        },
-    )?;
-    let (viewer, mut driver) = start_window(prepared, window, options, gpu)?;
+    let (viewer, mut driver, shared) = start_windowless(prepared, window)?;
     driver.terminal_frame = terminal_frame;
     #[cfg(feature = "test-support")]
     match diagnostic {
@@ -472,8 +459,6 @@ pub(crate) fn finish(
     driver.script.finish()
 }
 
-/// Boots the host, loads the scene and makes the viewer and the driver that plays it. `gpu`
-/// answers the scene's GPU flushes from the first one, so it is installed before the scene loads.
 /// Starts a session run's viewer, driver and shared GPU, windowless. The caller
 /// drives the windowless host until the session script quits.
 pub(crate) fn start_driver_for_session(
@@ -484,10 +469,18 @@ pub(crate) fn start_driver_for_session(
     let mut scheduled = window.clone();
     scheduled.max_frames = None;
     scheduled.validate()?;
+    // Capture the composed UI even before the game draws a screen texture.
+    start_windowless(prepared, &scheduled)
+}
+
+fn start_windowless(
+    prepared: &PreparedPlayer,
+    window: &PlayerWindow,
+) -> Result<(RetainedHost, PlayerRetainedDriver, SharedGpu), PlayError> {
     let mut shared = headless_shared_gpu();
     let options = ViewerOptions {
         render_clock: RenderClock::Fixed(Duration::ZERO),
-        ..viewer_options(&scheduled)
+        ..viewer_options(window)
     };
     let gpu = window_gpu(
         &prepared.data,
@@ -497,11 +490,12 @@ pub(crate) fn start_driver_for_session(
             options: &options,
         },
     )?;
-    // Capture the composed UI even before the game draws a screen texture.
-    let (viewer, driver) = start_window(prepared, &scheduled, options, gpu)?;
+    let (viewer, driver) = start_window(prepared, window, options, gpu)?;
     Ok((viewer, driver, shared))
 }
 
+/// Boots the host, loads the scene and makes the viewer and the driver that plays it. `gpu`
+/// answers the scene's GPU flushes from the first one, so it is installed before the scene loads.
 fn start_window(
     prepared: &PreparedPlayer,
     window: &PlayerWindow,
@@ -630,6 +624,8 @@ struct ScreenOffer {
 
 pub(crate) struct PlayerRetainedDriver {
     pub(crate) host: DisunityHost,
+    #[cfg(test)]
+    drain_seen: std::sync::Arc<std::sync::Mutex<Option<bool>>>,
     accepted_base: Option<scene_frame::SceneBase>,
     launch_start: Option<Instant>,
     viewer_started: Option<Instant>,
@@ -686,6 +682,8 @@ impl PlayerRetainedDriver {
         let player_textures = PlayerTextures::for_features(gpu.features());
         Ok(Self {
             host,
+            #[cfg(test)]
+            drain_seen: std::sync::Arc::new(std::sync::Mutex::new(None)),
             accepted_base: None,
             launch_start: None,
             viewer_started: None,
@@ -804,7 +802,12 @@ impl PlayerRetainedDriver {
             self.lighting.allocation_changed();
         }
         self.size = size;
-        self.gpu.set_screen(Some(self.size));
+        // Re-ask only while a screen is still wanted: a screen taken away
+        // with `set_screen(None)` stays away until it is offered again, so
+        // an update whose resize changed nothing does not bring it back.
+        if self.gpu.has_screen() {
+            self.gpu.set_screen(Some(self.size));
+        }
     }
 
     /// Hands the frame's offscreen work to the viewer, which runs it in its next frame, and
@@ -957,6 +960,14 @@ impl Drop for PlayerRetainedDriver {
 impl RetainedDriver for PlayerRetainedDriver {
     fn update(&mut self, viewer: &mut RetainedHost, tick: &RetainedTick) -> Result<(), String> {
         self.step(viewer, tick).map_err(|error| error.to_string())
+    }
+
+    fn render_thread_drain(&mut self, drain: worldrunner_scene_viewer::RenderDrain) {
+        #[cfg(test)]
+        {
+            *self.drain_seen.lock().unwrap() = Some(drain.is_attached());
+        }
+        self.gpu.set_render_drain(drain);
     }
 
     fn event(

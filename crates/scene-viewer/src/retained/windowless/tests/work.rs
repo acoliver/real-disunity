@@ -74,12 +74,12 @@ fn work_ready_between_frames_precedes_next_update_and_is_delivered_once() {
     let observed = driver.observations.clone();
     let mut run = host.windowless(&mut driver, None).unwrap();
     let ready = ready(&mut run);
-    assert!(run.frame().unwrap());
-    run.renderer.drain().unwrap();
+    assert!(run.frame_settled().unwrap());
+    run.with_renderer(|renderer| renderer.drain()).unwrap();
     observed.borrow_mut().events.clear();
     let ticket = queue.submit(|_| 42).unwrap();
     ready.recv_timeout(WAIT).unwrap();
-    assert!(run.frame().unwrap());
+    assert!(run.frame_settled().unwrap());
     assert_eq!(observed.borrow().events, ["work", "update", "presented"]);
     assert_eq!(observed.borrow().results, [(ticket, 42)]);
     run.poll().unwrap();
@@ -132,7 +132,7 @@ fn cancelled_and_replaced_ready_tickets_never_notify_or_deliver_stale_results() 
             3
         })
         .unwrap();
-    run.frame().unwrap();
+    run.frame_settled().unwrap();
     run.poll().unwrap();
     assert_eq!(observed.borrow().events, ["update", "presented"]);
     assert!(observed.borrow().results.is_empty());
@@ -159,12 +159,12 @@ fn exit_and_shutdown_discard_ready_work_without_delivery() {
         ready.recv_timeout(WAIT).unwrap();
         if exit {
             run.host_mut().request_exit();
-            assert!(!run.frame().unwrap());
+            assert!(!run.frame_settled().unwrap());
         } else {
             run.shutdown().unwrap();
         }
         assert!(run.poll().is_err());
-        assert!(run.frame().is_err());
+        assert!(run.frame_settled().is_err());
         assert_eq!(observed.borrow().events, ["shutdown"]);
         assert!(observed.borrow().results.is_empty());
         assert!(queue.try_recv().is_none());
@@ -183,10 +183,17 @@ fn work_ready_exit_shuts_down_before_windowless_update_or_presentation() {
         let ready = ready(&mut run);
         let ticket = queue.submit(|_| 42).unwrap();
         ready.recv_timeout(WAIT).unwrap();
-        assert!(!if frame { run.frame() } else { run.poll() }.unwrap());
+        assert!(
+            !if frame {
+                run.frame_settled()
+            } else {
+                run.poll()
+            }
+            .unwrap()
+        );
         assert_eq!(observed.borrow().events, ["work", "shutdown"]);
         assert_eq!(observed.borrow().results, [(ticket, 42)]);
         assert!(run.poll().is_err());
-        assert!(run.frame().is_err());
+        assert!(run.frame_settled().is_err());
     }
 }

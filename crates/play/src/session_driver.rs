@@ -119,6 +119,10 @@ impl RetainedDriver for SessionDriver {
         self.step(viewer, tick).map_err(|error| error.to_string())
     }
 
+    fn render_thread_drain(&mut self, drain: worldrunner_scene_viewer::RenderDrain) {
+        self.driver.render_thread_drain(drain);
+    }
+
     fn event(
         &mut self,
         viewer: &mut RetainedEventHost<'_>,

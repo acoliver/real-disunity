@@ -279,6 +279,10 @@ public static class NativeBridge
         shader.Dispatch(0, 3, 2, 1);
         shader.Dispatch(1, 5, 1, 1);
         shader.GetKernelThreadGroupSizes(1, out var x, out var y, out var z);
+        // The size query drained both dispatches. Give GetData distinct work to flush.
+        var source = new RenderTexture(1, 1, 0);
+        var target = new RenderTexture(1, 1, 0);
+        Graphics.Blit(source, target);
         var result = new int[2];
         buffer.GetData(result);
         DisunityHost.CreateGameObject().transform.position = new Vector3(result[0], result[1], x * 100 + y * 10 + z);

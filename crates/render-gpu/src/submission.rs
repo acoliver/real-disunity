@@ -20,6 +20,7 @@ use std::hash::Hash;
 use std::hash::Hasher;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
@@ -249,6 +250,8 @@ struct State {
 #[derive(Debug)]
 struct Inner {
     queue: wgpu::Queue,
+    /// Whether the negotiated device can execute indexed-indirect draws.
+    indirect_draws: AtomicBool,
     /// Every submission and authority queue write, in push order.
     lane: lane::Lane<lane::WgpuTarget>,
     state: Mutex<State>,
@@ -309,6 +312,7 @@ impl SubmissionAuthority {
         );
         Self(Arc::new(Inner {
             queue,
+            indirect_draws: AtomicBool::new(true),
             lane,
             state: Mutex::new(State::default()),
             in_flight: AtomicUsize::new(0),
@@ -326,6 +330,18 @@ impl SubmissionAuthority {
     /// authority share it.
     pub fn census(&self) -> &crate::census::MemoryCensus {
         &self.0.census
+    }
+    /// Whether this authority's device can execute indirect draws with nonzero first instances.
+    #[must_use]
+    pub fn supports_indirect_draws(&self) -> bool {
+        self.0.indirect_draws.load(Ordering::Relaxed)
+    }
+
+    /// Records the negotiated capabilities for this authority.
+    pub fn set_indirect_draw_support(&self, flags: wgpu::DownlevelFlags, features: wgpu::Features) {
+        let supported = flags.contains(wgpu::DownlevelFlags::INDIRECT_EXECUTION)
+            && features.contains(wgpu::Features::INDIRECT_FIRST_INSTANCE);
+        self.0.indirect_draws.store(supported, Ordering::Relaxed);
     }
     /// The render task pool the renderer runs its parallel work on, sized for this machine. It is
     /// started on the first call and shared by every clone of the authority after it.
@@ -617,6 +633,15 @@ impl PreparedFrame {
     }
 
     pub fn cancel(self) {}
+
+    /// Records `commands` after everything the frame already recorded, into the same unfinished
+    /// encoder, so they reach the queue in the frame's own submission. A presenting frame copies
+    /// its output into the drawable this way once the drawable is acquired at submit.
+    pub fn record_after(&mut self, commands: impl FnOnce(&mut wgpu::CommandEncoder)) {
+        if let Some(encoder) = self.commands.as_mut() {
+            commands(encoder);
+        }
+    }
     /// Pushes the frame to the lane and returns at once: its publications are committed and the
     /// next frame may begin while the lane finishes and submits this one. Callers that need the
     /// GPU to have the work wait on [`Submitted::index`].

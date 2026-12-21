@@ -13,10 +13,32 @@ pub(super) fn publish(
     io: Option<&PlanIo>,
     encode: impl FnOnce(&mut BufWriter<TimedFile<'_>>) -> io::Result<()>,
 ) -> Result<(), PlayerError> {
+    write_temp(path, io, |output| {
+        encode(output).and_then(|()| output.flush())
+    })
+}
+
+/// Publishes raw bytes the same way: write to a temporary file in the same
+/// directory, then rename, so a failure leaves no partial sidecar behind.
+pub(super) fn publish_bytes(
+    path: &Path,
+    io: Option<&PlanIo>,
+    bytes: &[u8],
+) -> Result<(), PlayerError> {
+    write_temp(path, io, |output| {
+        output.write_all(bytes).and_then(|()| output.flush())
+    })
+}
+
+fn write_temp(
+    path: &Path,
+    io: Option<&PlanIo>,
+    write: impl FnOnce(&mut BufWriter<TimedFile<'_>>) -> io::Result<()>,
+) -> Result<(), PlayerError> {
     static SEQUENCE: AtomicU64 = AtomicU64::new(0);
     let parent = path.parent().expect("resource sidecar directory");
     let temporary = parent.join(format!(
-        ".script-{}-{}.tmp",
+        ".sidecar-{}-{}.tmp",
         std::process::id(),
         SEQUENCE.fetch_add(1, Ordering::Relaxed),
     ));
@@ -30,7 +52,7 @@ pub(super) fn publish(
     })
     .map_err(io_error)?;
     let mut output = BufWriter::with_capacity(128 * 1024, TimedFile { file, io });
-    let written = encode(&mut output).and_then(|()| output.flush());
+    let written = write(&mut output);
     // Close before renaming, and don't flush more of a failed encoding on drop.
     drop(output.into_parts());
     let result = written.and_then(|()| timed(io, || fs::rename(&temporary, path)));

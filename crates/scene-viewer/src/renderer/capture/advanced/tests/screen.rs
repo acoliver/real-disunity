@@ -37,7 +37,7 @@ fn an_accumulated_capture_runs_the_queued_screen_writer_and_shows_the_screen() {
         .unwrap();
 
     assert!(
-        host.offscreen.is_none(),
+        host.queued_offscreen_for_test().is_none(),
         "the capture's first submission took the queued writer"
     );
     assert!(
@@ -122,7 +122,8 @@ fn screen_preparation_fixture() -> (RetainedHost, Renderer) {
         .unwrap();
     let (send, receive) = std::sync::mpsc::sync_channel(1);
     send.send(Ok(PreparedScene::new(&next).unwrap())).unwrap();
-    host.readiness.queue.front_mut().unwrap().scene = Some(receive);
+    host.stage_render();
+    host.render.readiness.queue.front_mut().unwrap().scene = Some(receive);
     (host, renderer)
 }
 
@@ -150,10 +151,16 @@ fn preparation_preserves_the_screen_writer_for_the_first_capture_sample() {
     assert_eq!(host.ready_generation(), 0);
     assert_eq!(renderer.streaming.captures.next_frame(), frame);
     assert!(
-        host.offscreen.is_some(),
+        host.queued_offscreen_for_test().is_some(),
         "preparation took the screen writer"
     );
-    assert!(host.captures.waiting.iter().any(|request| request.0 == id));
+    assert!(
+        host.render
+            .captures
+            .waiting
+            .iter()
+            .any(|request| request.0 == id)
+    );
     renderer.drain().unwrap();
 
     assert!(renderer.render_retained(&mut host).unwrap().is_none());
@@ -169,14 +176,14 @@ fn preparation_preserves_the_screen_writer_for_the_first_capture_sample() {
         id: actual,
         generation: 1,
         outcome: RetainedCaptureOutcome::RecipeCompleted { products, .. },
-    }) = host.captures.take_event()
+    }) = host.take_capture_event()
     else {
         panic!("first sample did not complete")
     };
     assert_eq!(actual, id);
     let image = products.srgb8.unwrap();
     assert_eq!(host.ready_generation(), 1);
-    assert!(host.offscreen.is_none());
+    assert!(host.queued_offscreen_for_test().is_none());
     assert_eq!(image.pixels.len(), 64 * 64 * 4);
     assert!(
         is_all(&image, YELLOW),
@@ -198,7 +205,7 @@ fn screen_warmup_restores_the_missing_page_and_the_capture_completes() {
 
     assert!(renderer.render_retained(&mut host).unwrap().is_none());
     assert_eq!(authority.submitted_serial(), before + 1);
-    assert!(host.offscreen.is_none());
+    assert!(host.queued_offscreen_for_test().is_none());
     let active = renderer.streaming.captures.active.as_ref().unwrap();
     assert_eq!((active.id, active.sample), (id, 0));
     assert!(
@@ -230,7 +237,7 @@ fn screen_warmup_restores_the_missing_page_and_the_capture_completes() {
                 observation,
                 products,
             },
-    }) = host.captures.take_event()
+    }) = host.take_capture_event()
     else {
         panic!("two samples after warmup did not complete");
     };
@@ -259,7 +266,7 @@ fn an_ordinary_screen_frame_makes_pages_ready_for_a_queued_capture() {
     host.offer_program_entries(ops);
     assert!(renderer.render_retained(&mut host).unwrap().is_some());
     assert!(renderer.streaming.captures.active.is_none());
-    assert!(host.captures.waiting.iter().any(|r| r.0 == id));
+    assert!(host.render.captures.waiting.iter().any(|r| r.0 == id));
     renderer.drain().unwrap();
     assert!(
         renderer.view_pages_ready(&view).unwrap(),

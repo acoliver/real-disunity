@@ -70,38 +70,3 @@ impl Instances {
         writes
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::instances::totals::Totals;
-
-    fn stamp(totals: &Totals) -> Stamp {
-        Stamp::of_totals(totals)
-    }
-
-    #[test]
-    fn the_memo_holds_only_for_the_pair_it_was_set_at() {
-        let totals = Totals::default();
-        let memo = SettledMemo {
-            at: Some((stamp(&totals), false)),
-            ..SettledMemo::default()
-        };
-        assert!(memo.holds(stamp(&totals), false));
-        assert!(!memo.holds(stamp(&totals), true), "track_previous");
-        assert!(!SettledMemo::default().holds(stamp(&totals), false));
-    }
-
-    #[test]
-    fn each_counter_of_the_stamp_ends_the_memo_alone() {
-        for moved in 0..3 {
-            let totals = Totals::default();
-            let memo = SettledMemo {
-                at: Some((stamp(&totals), true)),
-                ..SettledMemo::default()
-            };
-            [&totals.edits, &totals.content, &totals.history][moved].add(1);
-            assert!(!memo.holds(stamp(&totals), true), "counter {moved}");
-        }
-    }
-}

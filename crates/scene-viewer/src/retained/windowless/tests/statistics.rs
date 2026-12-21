@@ -16,7 +16,7 @@ fn geometry_capture_observations_freeze_source_submission() {
     let mut run = host(source).windowless(&mut driver, None).unwrap();
     let id = run.host_mut().request_capture(0).unwrap();
     run.frame().unwrap();
-    let first = *run.host().statistics().unwrap();
+    let first = run.host().statistics().unwrap().clone();
     let Some(crate::TerrainGeometryStatistics::Streaming(geometry)) = first.scene.terrain_geometry
     else {
         panic!("streaming source observation");
@@ -78,7 +78,7 @@ fn supplier_prestart_capture_freezes_selected_scene_statistics_and_shadows() {
         assert_eq!(run.host().options().shadows, shadows);
         assert!(run.host().statistics().is_none());
         assert!(run.frame().unwrap());
-        let source = *run.host().statistics().unwrap();
+        let source = run.host().statistics().unwrap().clone();
         assert_eq!(source.generation, 0);
         assert_eq!(source.scene.passes.opaque_objects.meshes.instances, 1);
         run.renderer.drain().unwrap();
@@ -165,7 +165,7 @@ fn capture_statistics_match_source_frame_and_survive_later_edits() {
         .unwrap();
     let id = run.host_mut().request_capture(0).unwrap();
     assert!(run.frame().unwrap());
-    let first = *run.host().statistics().unwrap();
+    let first = run.host().statistics().unwrap().clone();
     run.host_mut()
         .apply(RetainedUpdate::Remove(crate::ObjectId(0)))
         .unwrap();
@@ -211,7 +211,7 @@ fn statistics_follow_presented_frames_and_consume_uploads_once() {
         .unwrap();
     assert!(run.host().statistics().is_none());
     assert!(run.frame().unwrap());
-    let first = *run.host().statistics().unwrap();
+    let first = run.host().statistics().unwrap().clone();
     assert_eq!(first.frame, 0);
     assert_eq!(first.generation, 0);
     assert_eq!(first.scene.passes.opaque_objects.meshes.calls, 1);

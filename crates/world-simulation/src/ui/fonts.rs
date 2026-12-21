@@ -117,7 +117,7 @@ impl FontBook {
             .get(&run.font)
             .ok_or(UiError::MissingFont(run.font))?;
         for c in run.text.chars() {
-            if !c.is_ascii() || c == '\n' || c == '\r' {
+            if c == '\n' || c == '\r' || !super::text::simple_scalar(c) {
                 return Err(UiError::UnsupportedShaping(c));
             }
             if font.font.glyph_id(c).0 == 0 {

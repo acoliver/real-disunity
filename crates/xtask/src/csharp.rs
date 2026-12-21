@@ -148,7 +148,10 @@ mod tests {
             uncovered(&referring, &covered),
             vec!["new-consumer".to_owned()]
         );
-        assert!(uncovered(&set(&["worldrunner"]), &BTreeSet::new()).is_empty());
+        assert_eq!(
+            uncovered(&set(&["worldrunner"]), &BTreeSet::new()),
+            Vec::<String>::new()
+        );
     }
 
     #[test]

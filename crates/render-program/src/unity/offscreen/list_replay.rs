@@ -18,14 +18,19 @@ use crate::ids::ShaderId;
 use crate::stats::Counters;
 
 use super::build_metrics::{BuildKind, BuildOffer, ReplayMetrics};
+use super::constants_plan::{Segment, Tail};
 use super::counts::DrawCounts;
 use super::error::OffscreenError;
-use super::frame::{OffscreenFrame, Record};
-use super::list_effects::{Closed, Effects};
+use super::frame::{GlobalState, OffscreenFrame, Record};
+use super::list_effects::{Closed, Effects, EffectsRefusal};
 use super::list_globals::GlobalReads;
-use super::list_stamp::{Env, Interned, ListStamp, StampMismatch};
+use super::list_repack::{Reach, RepackLog, RepackPlan};
+use super::list_stamp::{
+    Env, Interned, ListMismatch, ListStamp, Refreshed, StampMismatch, Verdict,
+};
 use super::list_steps;
 use super::plan::{ProgramEntry, Services};
+use super::retire::Retirement;
 use super::steps::{Globals, Step};
 
 /// What a build does with the lists it plans.
@@ -55,6 +60,26 @@ pub(super) struct ListEntry {
     draws: usize,
     /// The constants buffers the operation binds, as (chunk, allocation key).
     constants: Vec<(usize, AllocationKey)>,
+    /// What packs the constants a global value can change, when the list's reads are named.
+    repack: Option<RepackPlan>,
+}
+
+/// What a list replayed under other values holds in place of what it was planned with.
+pub(super) struct Repacked {
+    segment: Segment,
+    globals: Arc<GlobalState>,
+    /// The list and draw inputs, when values of those differ.
+    refreshed: Option<Refreshed>,
+}
+
+impl ListEntry {
+    fn adopt(&mut self, repacked: Repacked) {
+        self.stamp.adopt_globals(repacked.globals);
+        if let Some(refreshed) = repacked.refreshed {
+            self.stamp.adopt_values(refreshed);
+        }
+        self.effects.adopt_segment(repacked.segment);
+    }
 }
 
 /// The lists the last build of one kind kept, by record index.
@@ -79,17 +104,32 @@ impl Book {
 pub(super) struct ListBook {
     lease: Option<FrameLease>,
     books: [Book; 2],
+    /// Frees the entries a publication or another arena replaces, off the thread that builds.
+    retired: Retirement<Vec<Option<ListEntry>>>,
 }
 
 impl ListBook {
     /// Forgets the entries of another arena, whose allocations this arena does not have.
     pub(super) fn begin(&mut self, lease: &FrameLease) {
         if !self.lease.as_ref().is_some_and(|old| old.same_owner(lease)) {
-            *self = Self {
-                lease: Some(lease.clone()),
-                ..Self::default()
-            };
+            self.lease = Some(lease.clone());
+            for book in std::mem::take(&mut self.books) {
+                self.retire(book.slots);
+            }
         }
+    }
+
+    /// Hands `slots` to the freeing thread unless every entry was taken from it.
+    fn retire(&mut self, slots: Vec<Option<ListEntry>>) {
+        if slots.iter().any(Option::is_some) {
+            self.retired.retire(slots);
+        }
+    }
+
+    /// The batches of replaced entries handed to the freeing thread.
+    #[cfg(test)]
+    pub(super) fn retired_batches(&self) -> usize {
+        self.retired.retired
     }
 
     /// Replaced shaders can affect skipped draws that never produced a program entry.
@@ -136,6 +176,11 @@ impl ListBook {
         for (previous, current) in build.replayed {
             next[current] = book.slots[previous].take();
         }
+        for (current, repacked) in build.repacked {
+            if let Some(entry) = next[current].as_mut() {
+                entry.adopt(repacked);
+            }
+        }
         for kept in build.captured {
             let operation = operations[uploads + kept.step].clone();
             let used = constants
@@ -155,11 +200,13 @@ impl ListBook {
                 operation,
                 draws: kept.draws,
                 constants: used,
+                repack: kept.repack,
             });
         }
         book.positions = build.positions;
-        book.slots = next;
+        let replaced = std::mem::replace(&mut book.slots, next);
         book.published = true;
+        self.retire(replaced);
     }
 }
 
@@ -170,6 +217,7 @@ struct Kept {
     stamp: ListStamp,
     effects: Effects,
     draws: usize,
+    repack: Option<RepackPlan>,
 }
 
 /// What one build replayed and planned of its lists.
@@ -179,6 +227,10 @@ pub(super) struct ListBuild {
     interned: Interned,
     positions: Vec<usize>,
     replayed: Vec<(usize, usize)>,
+    /// The replayed lists, by their record index, whose constants were packed again.
+    repacked: Vec<(usize, Repacked)>,
+    /// The constants of the list being planned that a global value can change.
+    pub(super) repack: RepackLog,
     replayed_draws: usize,
     /// The lists planned from their inputs.
     built: usize,
@@ -216,6 +268,8 @@ impl ListBuild {
             interned: Interned::default(),
             positions: Vec::new(),
             replayed: Vec::new(),
+            repacked: Vec::new(),
+            repack: RepackLog::default(),
             replayed_draws: 0,
             built: 0,
             misses: measured.then(ReplayMetrics::default),
@@ -245,6 +299,12 @@ impl ListBuild {
         }
     }
 
+    fn repacked(&mut self) {
+        if let Some(counts) = &mut self.misses {
+            counts.repacked += 1;
+        }
+    }
+
     fn miss(&mut self, why: ReplayMiss) {
         let Some(counts) = &mut self.misses else {
             return;
@@ -254,9 +314,23 @@ impl ListBuild {
             ReplayMiss::Missing(None) => &mut counts.missing_none,
             ReplayMiss::Missing(Some(BuildKind::Ordinary)) => &mut counts.missing_ordinary,
             ReplayMiss::Missing(Some(BuildKind::Sync)) => &mut counts.missing_sync,
-            ReplayMiss::Effects => &mut counts.effects,
+            ReplayMiss::Effects(why) => {
+                counts.effects += 1;
+                match why {
+                    EffectsRefusal::Imports => &mut counts.effects_imports,
+                    EffectsRefusal::Tracker => &mut counts.effects_tracker,
+                    EffectsRefusal::Constants => &mut counts.effects_constants,
+                }
+            }
             ReplayMiss::Stamp(why) => match why {
-                StampMismatch::List => &mut counts.stamp_list,
+                StampMismatch::List(why) => {
+                    counts.stamp_list += 1;
+                    match why {
+                        ListMismatch::Shape => &mut counts.stamp_list_shape,
+                        ListMismatch::Draws => &mut counts.stamp_list_draws,
+                        ListMismatch::Values => &mut counts.stamp_list_values,
+                    }
+                }
                 StampMismatch::Globals => &mut counts.stamp_globals,
                 StampMismatch::StateNames => &mut counts.stamp_state_names,
                 StampMismatch::Record => &mut counts.stamp_record,
@@ -273,7 +347,7 @@ enum ReplayMiss {
     Disabled,
     Missing(Option<BuildKind>),
     Stamp(StampMismatch),
-    Effects,
+    Effects(EffectsRefusal),
 }
 
 /// A list replayed: the operation the build before finished, and the constants buffers its bind
@@ -341,7 +415,7 @@ pub(super) fn replay(
     if !matches!(record, Record::Draws(_)) {
         return None;
     }
-    let (previous, entry) = match replay_entry(svc, frame, (index, record), globals) {
+    let (previous, entry, repacked) = match replay_entry(svc, frame, (index, record), globals) {
         Ok(entry) => entry,
         Err(why) => {
             svc.lists.miss(why);
@@ -357,6 +431,10 @@ pub(super) fn replay(
     operation.id.occurrence = u32::try_from(index).unwrap_or(u32::MAX);
     pass.id = operation.id;
     svc.lists.replayed.push((previous, index));
+    if let Some(repacked) = repacked {
+        svc.lists.repacked.push((index, repacked));
+        svc.lists.repacked();
+    }
     svc.lists.replayed_draws += entry.draws;
     Some(Step::Replay(Box::new(Replayed {
         operation,
@@ -370,7 +448,7 @@ fn replay_entry<'a>(
     frame: &OffscreenFrame,
     (index, record): (usize, &Record),
     globals: Globals<'_>,
-) -> Result<(usize, &'a ListEntry), ReplayMiss> {
+) -> Result<(usize, &'a ListEntry, Option<Repacked>), ReplayMiss> {
     if svc.lists.mode != ListMode::Replay {
         return Err(ReplayMiss::Disabled);
     }
@@ -387,14 +465,86 @@ fn replay_entry<'a>(
         programs: &*svc.programs,
         state_names: svc.selection_inputs.state_names().len(),
     };
-    entry
+    let verdict = entry
         .stamp
         .validate(&env, &mut svc.lists.interned, (record, globals.source))
         .map_err(ReplayMiss::Stamp)?;
-    if !entry.effects.apply(svc) {
-        return Err(ReplayMiss::Effects);
+    let repacked = match verdict {
+        Verdict::Exact => None,
+        Verdict::Repack => Some(repack(
+            svc,
+            frame,
+            entry,
+            (record, globals),
+            Reach::Globals,
+        )?),
+        Verdict::RepackValues => Some(repack(svc, frame, entry, (record, globals), Reach::Draws)?),
+    };
+    let applied = match &repacked {
+        Some(repacked) => entry.effects.apply_with(svc, &repacked.segment),
+        None => entry.effects.apply(svc),
+    };
+    if let Err(refusal) = applied {
+        // A repacked list whose constants do not land as they did is a miss of what it was
+        // repacked for.
+        return Err(match verdict {
+            Verdict::Exact => ReplayMiss::Effects(refusal),
+            Verdict::Repack => ReplayMiss::Stamp(StampMismatch::Globals),
+            Verdict::RepackValues => ReplayMiss::Stamp(StampMismatch::Draws),
+        });
     }
-    Ok((previous, entry))
+    Ok((previous, entry, repacked))
+}
+
+/// The constants `entry` pushed, packed again under the values in force. `reach` tells which
+/// blocks can differ.
+fn repack(
+    svc: &mut Services<'_>,
+    frame: &OffscreenFrame,
+    entry: &ListEntry,
+    (record, globals): (&Record, Globals<'_>),
+    reach: Reach,
+) -> Result<Repacked, ReplayMiss> {
+    let refused = || {
+        ReplayMiss::Stamp(match reach {
+            Reach::Globals => StampMismatch::Globals,
+            Reach::Draws => StampMismatch::Draws,
+        })
+    };
+    let Record::Draws(list) = record else {
+        return Err(refused());
+    };
+    let segment = entry
+        .repack
+        .as_ref()
+        .and_then(|plan| {
+            let held = (entry.effects.segment(), reach);
+            plan.segment(svc, frame, (list, globals), held)
+        })
+        .ok_or_else(refused)?;
+    let refreshed = match reach {
+        Reach::Globals => None,
+        Reach::Draws => {
+            let env = Env {
+                frame,
+                textures: svc.textures,
+                meshes: svc.meshes,
+                programs: &*svc.programs,
+                state_names: svc.selection_inputs.state_names().len(),
+            };
+            Some(
+                entry
+                    .stamp
+                    .refresh(&env, &mut svc.lists.interned, list)
+                    .ok_or_else(refused)?,
+            )
+        }
+    };
+    Ok(Repacked {
+        segment,
+        globals: svc.lists.interned.globals(globals.source),
+        refreshed,
+    })
 }
 
 /// Plans the list `record` holds, and keeps what planning it left when the build keeps lists.
@@ -408,16 +558,22 @@ pub(super) fn build(
     let Record::Draws(list) = record else {
         return Err(OffscreenError::Unknown("a draw list".to_owned()));
     };
-    svc.lists.built += 1;
     let retains = svc.lists.mode.retains_lists();
+    // Where the plan ended after this list last build, taken before the list is counted as planned.
+    let previous_end = retains.then(|| previous_end(svc, index)).flatten();
+    svc.lists.built += 1;
     // An empty list reads no globals. Only an actual skipped item makes coverage incomplete.
     let mut reads = GlobalReads::capture(retains);
     if !retains {
         return list_steps::list_step(svc, frame, index, globals, list, &mut reads);
     }
+    svc.lists.repack.start(true);
     let scope = Scope::open(svc);
     let planned = list_steps::list_step(svc, frame, index, globals, list, &mut reads);
-    let closed = scope.close(svc);
+    let mut closed = scope.close(svc);
+    svc.constants.stabilize(&mut closed.segment, previous_end);
+    // The log is spent whether or not the list is kept, so later pushes are not noted.
+    let repack = svc.lists.repack.finish(closed.segment.pushes());
     let planned = planned?;
     if let Step::Camera { draws, .. } = &planned {
         keep(
@@ -425,10 +581,18 @@ pub(super) fn build(
             frame,
             (index, record, globals),
             (step, draws.clone()),
-            (closed, reads),
+            (closed, reads, repack),
         );
     }
     Ok(planned)
+}
+
+/// Where the constants plan ended after the list the build before kept in the place of the list at
+/// `index`.
+fn previous_end(svc: &Services<'_>, index: usize) -> Option<Tail> {
+    let book = svc.list_book?.book(svc.lists.kind);
+    let entry = book.entry(svc.lists.previous(book, index))?;
+    entry.effects.segment().end()
 }
 
 /// Keeps the list just planned, including the dependencies of draws it left out.
@@ -437,13 +601,14 @@ fn keep(
     frame: &OffscreenFrame,
     (index, record, globals): (usize, &Record, Globals<'_>),
     (step, draws): (usize, Range<usize>),
-    (closed, reads): (Closed, GlobalReads),
+    (closed, reads, repack): (Closed, GlobalReads, Option<RepackPlan>),
 ) {
     let global_reads = if closed.complete() {
         reads
     } else {
         GlobalReads::All
     };
+    let repack = repack.filter(|_| global_reads.is_named());
     let programs = programs_of(svc, &draws);
     let env = Env {
         frame,
@@ -468,6 +633,7 @@ fn keep(
         stamp,
         effects,
         draws: draws.len(),
+        repack,
     });
 }
 
@@ -543,7 +709,42 @@ mod tests {
 mod replay_metrics_test {
     use std::cell::Cell;
 
-    use super::{BuildKind, Counters, ListBuild, ListMode, ReplayMetrics, ReplayMiss};
+    use super::{
+        BuildKind, Counters, EffectsRefusal, ListBuild, ListMode, ReplayMetrics, ReplayMiss,
+    };
+
+    #[test]
+    fn replay_metrics_effects_refusals_split_by_reason_and_sum_to_the_total() {
+        let counters = Counters::default();
+        let measured = Cell::default();
+        let mut build = ListBuild::new(ListMode::Replay, BuildKind::Ordinary, true);
+        build.built = 4;
+        for why in [
+            EffectsRefusal::Imports,
+            EffectsRefusal::Tracker,
+            EffectsRefusal::Tracker,
+            EffectsRefusal::Constants,
+        ] {
+            build.miss(ReplayMiss::Effects(why));
+        }
+        build.count(&counters, Some(&measured));
+        let counts = measured.get();
+        assert_eq!(
+            counts,
+            ReplayMetrics {
+                eligible: 4,
+                effects: 4,
+                effects_imports: 1,
+                effects_tracker: 2,
+                effects_constants: 1,
+                ..Default::default()
+            }
+        );
+        assert_eq!(
+            counts.effects,
+            counts.effects_imports + counts.effects_tracker + counts.effects_constants
+        );
+    }
 
     #[test]
     fn replay_metrics_capture_retry_counts_only_final_disabled_lists() {
@@ -551,7 +752,7 @@ mod replay_metrics_test {
         let measured = Cell::default();
         let mut stale = ListBuild::new(ListMode::Replay, BuildKind::Ordinary, true);
         stale.replayed.push((0, 0));
-        stale.miss(ReplayMiss::Effects);
+        stale.miss(ReplayMiss::Effects(EffectsRefusal::Tracker));
         // A stale attempt is discarded without counting; its capture retry starts a fresh tally.
         let mut retry = ListBuild::new(ListMode::Capture, BuildKind::Ordinary, true);
         retry.built = 2;

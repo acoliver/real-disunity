@@ -54,7 +54,6 @@ fn terrain_passes() -> (GamePasses, Arc<Mutex<Script>>, Arc<Mutex<Seen>>) {
     let factory = Factory {
         name: OUT,
         owns_target: true,
-        budget: 1 << 20,
         ask: Ask::Arrays,
         script: script.clone(),
         seen: seen.clone(),

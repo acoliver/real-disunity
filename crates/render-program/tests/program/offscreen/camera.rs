@@ -32,6 +32,7 @@ pub fn alpha() -> PassSelector {
 
 pub fn material(tint: [f32; 4], queue: i32) -> Material {
     Material {
+        revision: 0,
         shader: Some(SHADER),
         keywords: Vec::new(),
         properties: layer(&[("_Tint", tint)]),
@@ -43,12 +44,13 @@ pub fn material(tint: [f32; 4], queue: i32) -> Material {
 
 pub fn renderer(material: u64, layer_index: u32, place: [f32; 4]) -> Renderer {
     Renderer {
+        revision: 0,
         mesh: QUAD,
         materials: vec![MaterialId(material)].into(),
         layer: layer_index,
-        block: PropertyLayer::default(),
-        slot_blocks: std::collections::BTreeMap::new(),
-        per_draw: layer(&[("_Place", place)]),
+        block: std::sync::Arc::default(),
+        slot_blocks: std::sync::Arc::default(),
+        per_draw: std::sync::Arc::new(layer(&[("_Place", place)])),
     }
 }
 
@@ -177,7 +179,8 @@ fn renderers_are_drawn_in_render_queue_order_and_a_later_one_covers_an_earlier_o
         (RendererId(1), [1.0, 1.0, 0.0, 0.0]),
         (RendererId(2), [1.0, 1.0, 0.0, 0.0]),
     ] {
-        frame.renderers.get_mut(&id).unwrap().per_draw = layer(&[("_Place", place)]);
+        frame.renderers.get_mut(&id).unwrap().per_draw =
+            std::sync::Arc::new(layer(&[("_Place", place)]));
     }
     frame
         .materials
@@ -208,7 +211,8 @@ fn renderers_are_drawn_in_render_queue_order_and_a_later_one_covers_an_earlier_o
 fn a_property_no_layer_supplies_is_listed_and_keeps_zero() {
     let mut rig = Rig::new();
     let mut frame = halves(&mut rig, 1 << LEFT);
-    frame.renderers.get_mut(&RendererId(1)).unwrap().per_draw = PropertyLayer::default();
+    frame.renderers.get_mut(&RendererId(1)).unwrap().per_draw =
+        std::sync::Arc::new(PropertyLayer::default());
     let operations = rig.build(&frame).unwrap();
     assert_eq!(operations.missing(), ["_Place".to_owned()]);
     drop(operations);
@@ -403,7 +407,8 @@ fn a_member_only_a_draw_left_out_for_want_of_a_channel_lacked_is_not_listed() {
     let mut frame = left_without_a_channel(&mut rig);
     // The left renderer's draw alone has no `_Place`. It is left out, so the member is the
     // frame's only when a draw that was kept lacked it, and the right one has every member.
-    frame.renderers.get_mut(&RendererId(1)).unwrap().per_draw = PropertyLayer::default();
+    frame.renderers.get_mut(&RendererId(1)).unwrap().per_draw =
+        std::sync::Arc::new(PropertyLayer::default());
     let operations = rig.build(&frame).unwrap();
     assert_eq!(operations.camera_draws(), drawn(1, 0, 0, 1));
     assert_eq!(
@@ -669,7 +674,8 @@ fn the_larger_depth_is_nearer_and_the_clear_is_the_far_value() {
         .set_mesh(&mut rig.runtime, super::rig::NEAR_QUAD, &quad(0.2))
         .unwrap();
     for id in [RendererId(1), RendererId(2)] {
-        frame.renderers.get_mut(&id).unwrap().per_draw = layer(&[("_Place", [1.0, 1.0, 0.0, 0.0])]);
+        frame.renderers.get_mut(&id).unwrap().per_draw =
+            std::sync::Arc::new(layer(&[("_Place", [1.0, 1.0, 0.0, 0.0])]));
     }
     frame.renderers.get_mut(&RendererId(2)).unwrap().mesh = super::rig::NEAR_QUAD;
     // The farther blue quad is drawn after the nearer red one: the depth test rejects it.

@@ -47,6 +47,7 @@ impl ResourceRegistry {
             reads: Vec::new(),
             device: device.clone(),
             staging: std::sync::OnceLock::new(),
+            run: std::sync::OnceLock::new(),
         };
         let writes = CaptureWrites::new(
             compiled.write_keys(),

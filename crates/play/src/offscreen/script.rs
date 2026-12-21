@@ -166,7 +166,7 @@ pub(super) fn covers(rect: [f32; 4], size: [u32; 2]) -> bool {
 }
 
 /// The renderers a culling record sorted, as indices into the snapshot's renderers.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Culled {
     /// The renderers of the layer mask inside the view volume: what a drawing list draws from.
     pub(super) kept: Vec<usize>,
@@ -198,7 +198,7 @@ pub(super) struct Script {
     /// The renderer lists made so far.
     pub(super) lists: BTreeMap<u64, Arc<RendererListDesc>>,
     /// The renderers a list asked the frame to hold, and whether it could.
-    pub(super) renderers: BTreeMap<usize, Result<(), RendererSkip>>,
+    pub(super) renderers: Vec<Option<Result<(), RendererSkip>>>,
     /// How many mesh draws have made a renderer of their own.
     pub(super) mesh_draws: u64,
     /// The screen of the host, if it has one.
@@ -219,7 +219,7 @@ impl Script {
             culls: BTreeMap::new(),
             cull_masks: BTreeMap::new(),
             lists: BTreeMap::new(),
-            renderers: BTreeMap::new(),
+            renderers: Vec::new(),
             mesh_draws: 0,
             screen: screen.map(Screen::new),
         }
@@ -251,6 +251,7 @@ pub(super) fn kind(work: &OffscreenWork) -> &'static str {
         OffscreenWork::DisableScissor => "DisableScissor",
         OffscreenWork::SetDepthBias { .. } => "SetDepthBias",
         OffscreenWork::DrawMesh { .. } => "DrawMesh",
+        OffscreenWork::DrawMeshIndirect { .. } => "DrawMeshIndirect",
         OffscreenWork::DrawMeshBatch { .. } => "DrawMeshBatch",
         OffscreenWork::DrawProcedural { .. } => "DrawProcedural",
         OffscreenWork::GenerateMips { .. } => "GenerateMips",
@@ -311,6 +312,7 @@ impl Mapper<'_> {
                 block.as_deref(),
                 *instances,
             ),
+            OffscreenWork::DrawMeshIndirect { .. } => self.draw_mesh_indirect_work(work),
             OffscreenWork::DrawMeshBatch {
                 mesh,
                 material,

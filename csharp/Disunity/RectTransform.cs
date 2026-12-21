@@ -7,6 +7,7 @@ public sealed partial class RectTransform : Transform
 {
     private PresentationCache<DisunityRect> _layout;
     private PresentationCache<DisunityRect> _extent;
+    private PresentationCache<DisunityMatrix> _cameraMatrix;
     private bool _extentUsesCamera;
 
     public RectTransform() { }
@@ -70,7 +71,7 @@ public sealed partial class RectTransform : Transform
         var objectHandle = gameObject.NativeHandle;
         var (width, height) = (DisunityHost.ViewportWidth, DisunityHost.ViewportHeight);
         var context = DisunityHost.ViewportKey;
-        var stamp = PresentationReadCache.Current(gameObject, PresentationReadRevision.Extent, cameraLayout: true);
+        var stamp = PresentationReadCache.Size(gameObject);
         if (!_extent.TryRead(ExtentStamp(stamp), out var value, context))
         {
             stats.Add(RectFlushWork.NativeMiss);
@@ -82,6 +83,18 @@ public sealed partial class RectTransform : Transform
         }
         return new(value.position_x, value.position_y, value.size_x, value.size_y);
     }
+    /// <summary>The layout matrix a camera canvas gives this rectangle, or null when it has none.</summary>
+    internal Matrix4x4? CameraLayoutMatrix()
+    {
+        var context = DisunityHost.ViewportKey;
+        var stamp = PresentationReadCache.Current(gameObject, PresentationReadRevision.Extent, cameraLayout: true);
+        if (!_cameraMatrix.TryRead(stamp, out var matrix, context))
+        {
+            matrix = _cameraMatrix.Store(stamp, RectTransformUtility.ReadCameraMatrix(this), context);
+        }
+        return RectTransformUtility.ToMatrix(matrix);
+    }
+
     internal ulong ExtentCameraRevision(ulong revision) => _extentUsesCamera ? revision : 0;
 
     internal (PresentationStamp Stamp, ulong Viewport) ExtentInputs =>

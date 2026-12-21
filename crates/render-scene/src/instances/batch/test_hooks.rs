@@ -3,16 +3,6 @@
 use super::*;
 
 impl InstanceBatch {
-    pub(crate) fn visible_ranges(&self) -> Vec<Range<u32>> {
-        ranges(
-            self.placements
-                .iter()
-                .enumerate()
-                .filter(|(_, placement)| placement.is_some_and(|(_, visible)| visible))
-                .map(|(position, _)| position),
-        )
-    }
-
     pub(crate) fn pending_ranges(&self) -> Vec<Range<u32>> {
         self.pending_ranges_for(Publications::current().as_ref())
     }

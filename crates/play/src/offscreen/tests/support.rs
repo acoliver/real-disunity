@@ -208,6 +208,7 @@ pub fn available(snapshot: &GraphicsSnapshot, passes: usize, textures: &[u64]) -
         buffers: BTreeMap::new(),
         test_variants: false,
         float32_filterable: false,
+        indirect_draws: false,
     }
 }
 

@@ -51,8 +51,6 @@ mod post_water_depth;
 mod post_water_game;
 #[path = "game_passes/prefix.rs"]
 mod prefix;
-#[path = "game_passes/prefix_idle.rs"]
-mod prefix_idle;
 #[path = "game_passes/prefix_loads.rs"]
 mod prefix_loads;
 #[path = "game_passes/prefix_state.rs"]

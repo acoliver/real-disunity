@@ -351,8 +351,7 @@ fn changed_globals_pack_once_per_layout_and_movement_only_repacks_its_object() {
 
     let before = rig.runtime.stats();
     let moving = frame.renderers.get_mut(&RendererId(1)).unwrap();
-    moving
-        .per_draw
+    std::sync::Arc::make_mut(&mut moving.per_draw)
         .values
         .set("_Place", PropertyValue::Vector([0.25, 0.25, -0.5, -0.5]));
     let moved = global_pixels(&mut rig, &frame);

@@ -2,10 +2,16 @@
 mod fullscreen;
 mod geometry;
 pub use geometry::{DrawGeometry, IndexBinding};
+mod admit_memo;
+mod draw_bundles;
 mod draws;
+pub mod encode_stats;
+pub use encode_stats::{EncodeStats, take as take_encode_stats};
 pub mod intervals;
 mod layout_limits;
 mod leases;
+mod pass_state;
+pub use draw_bundles::DrawRecording;
 pub use draws::CheckedDraw;
 mod capture;
 pub use capture::CompiledCapture;
@@ -24,6 +30,7 @@ pub mod dependencies;
 mod layout_cost_tests;
 mod operation_validation;
 mod operations;
+mod run_summary;
 #[cfg(feature = "test-support")]
 pub(crate) use operations::native_trace::ProgramTrace;
 mod raster;
@@ -31,6 +38,8 @@ mod registry;
 #[cfg(test)]
 mod registry_tests;
 mod texture_hazards;
+#[cfg(test)]
+mod view_cache_tests;
 pub use declared_texture::DeclaredTexture;
 pub(crate) mod stock;
 #[cfg(debug_assertions)]

@@ -5,7 +5,6 @@ use super::fixture::{Rig, SIZE, view};
 use super::lent::{near, semantic};
 use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::census::ResourceClass;
-use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_plan::{
     MaterialHandle, RenderScene, SceneAlphaMode, SceneAppend, SceneGeometry, SceneMaterial,
     SceneMaterialParts, SceneNormalEncoding, SceneParts, SceneResources, SceneTerrain,
@@ -265,7 +264,6 @@ pub(super) struct Factory {
     pub(super) name: &'static str,
     /// Whether this factory declares the output target; only one factory of a renderer may.
     pub(super) owns_target: bool,
-    pub(super) budget: u64,
     pub(super) ask: Ask,
     pub(super) script: Arc<Mutex<Script>>,
     pub(super) seen: Arc<Mutex<Seen>>,
@@ -284,10 +282,6 @@ impl GameFeatureFactory for Factory {
             TargetDeclaration::new(OUT, wgpu::TextureFormat::Rgba8Unorm, TargetExtent::Frame)
                 .with_usage(wgpu::TextureUsages::COPY_SRC),
         ]
-    }
-
-    fn resource_budget(&self) -> AllocationBudget {
-        AllocationBudget(self.budget)
     }
 
     fn build(&self, context: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {
@@ -507,17 +501,11 @@ pub(super) struct Run {
 }
 
 pub(super) fn run(scene: &RenderScene, ask: Ask) -> Run {
-    run_with_budget(scene, ask, 1 << 20)
-}
-
-/// As [`run`], with a game resource budget of `budget` bytes.
-pub(super) fn run_with_budget(scene: &RenderScene, ask: Ask, budget: u64) -> Run {
     let script = Arc::new(Mutex::new(Script::default()));
     let seen = Arc::new(Mutex::new(Seen::default()));
     let factory = Factory {
         name: OUT,
         owns_target: true,
-        budget,
         ask,
         script: script.clone(),
         seen: seen.clone(),

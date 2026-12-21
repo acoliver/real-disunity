@@ -438,14 +438,16 @@ fn repeated_records_prepare_each_material_only_once_per_build() {
         frame.records.extend(pair.iter().cloned());
     }
 
-    for _ in 0..2 {
+    // The first build prepares each material once; the keyword sets last across builds, so an
+    // unchanged frame prepares none again.
+    for prepared in [frame.materials.len(), 0] {
         let metrics = BuildMetrics::default();
         let operations = rig
             .state
             .build_measured(&mut rig.runtime, &rig.arena, &frame, Some(&metrics))
             .unwrap();
         assert_eq!(operations.planned_draws(), repeats * frame.materials.len());
-        assert_eq!(metrics.material_preparations.get(), frame.materials.len());
+        assert_eq!(metrics.material_preparations.get(), prepared);
     }
 }
 

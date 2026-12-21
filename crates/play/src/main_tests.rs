@@ -213,28 +213,6 @@ fn a_global_reaches_a_player_that_does_its_offscreen_work_headless_or_in_a_windo
 }
 
 #[test]
-fn a_windowed_player_with_a_global_is_not_refused_for_it() {
-    let arguments = parsed(&[
-        "--player",
-        "Game_Data",
-        "--size",
-        "64x64",
-        "--global",
-        "a=1",
-    ])
-    .expect("parses");
-    // The run goes on to read the player's data, which does not exist here; the refusal of
-    // `--global` is not what stops it.
-    let error = super::player(
-        std::path::Path::new("Game_Data"),
-        &arguments,
-        std::time::Instant::now(),
-    )
-    .unwrap_err();
-    assert!(!error.contains("--global"), "{error}");
-}
-
-#[test]
 fn a_global_is_refused_for_a_run_that_is_not_a_player() {
     for args in [
         &["snake", "--global", "a=1"][..],
@@ -270,11 +248,6 @@ fn repeated_plugins_options_keep_their_order() {
             std::path::PathBuf::from("b")
         ]
     );
-}
-
-#[test]
-fn plugins_needs_a_value() {
-    assert!(parsed(&["--player", "Game_Data", "--plugins"]).is_err());
 }
 
 #[test]

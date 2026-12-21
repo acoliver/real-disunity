@@ -15,6 +15,7 @@ use std::task::Context;
 use std::task::Poll;
 use std::task::Waker;
 
+use worldrunner_render_gpu::census::ResourceClass;
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_gpu::configuration::AllocationSet;
 use worldrunner_render_gpu::submission::Publications;
@@ -136,6 +137,8 @@ pub struct ProgramRuntime {
     pub(crate) counters: Counters,
     /// The staging buffer of block-image transfers, made by the first and reused after.
     pub(crate) block_staging: Mutex<Option<crate::block_transfer::Staging>>,
+    /// Whether the device runs draws whose instance counts a buffer holds.
+    indirect_draws: bool,
 }
 
 /// Receives a completed renderer wall-time span on the calling thread.
@@ -200,7 +203,19 @@ impl ProgramRuntime {
             compute_pipelines: HashMap::new(),
             counters: Counters::default(),
             block_staging: Mutex::new(None),
+            indirect_draws: false,
         }
+    }
+
+    /// Records whether the device runs indirect draws, which render-gpu's negotiated device
+    /// reports. Without it a draw whose count a buffer holds is refused when it is planned.
+    pub fn set_indirect_draws_supported(&mut self, supported: bool) {
+        self.indirect_draws = supported;
+    }
+
+    #[must_use]
+    pub fn supports_indirect_draws(&self) -> bool {
+        self.indirect_draws
     }
 
     #[must_use]
@@ -257,18 +272,33 @@ impl ProgramRuntime {
         self.collect();
         self.ledger.admit(
             &self.device.limits(),
-            self.budget(),
-            self.census_bytes(),
+            self.admission_budget(),
+            (self.authority.census(), self.census_bytes()),
             allocations,
             note,
         )
     }
 
-    /// What the census counts, when this runtime shares its budget with it.
+    /// The budget admission is held to: for a runtime that counts the viewer, no more than the
+    /// census capacity, which the host may state after the runtime is made.
+    fn admission_budget(&self) -> AllocationBudget {
+        let budget = self.budget();
+        match self.authority.census().capacity() {
+            Some(capacity) if self.viewer_counted => AllocationBudget(budget.0.min(capacity)),
+            _ => budget,
+        }
+    }
+
+    /// What the census counts, when this runtime shares its budget with it: live resources
+    /// plus reserved bytes, so admission sees reservations the census holds for planned work.
     fn census_bytes(&self) -> u64 {
         if self.viewer_counted {
-            // The census sums in u128; more than u64 holds leaves no room at all.
-            u64::try_from(self.authority.census().snapshot().total()).unwrap_or(u64::MAX)
+            let census = self.authority.census();
+            let Some(capacity) = census.capacity() else {
+                // The census sums in u128; more than u64 holds leaves no room at all.
+                return u64::try_from(census.snapshot().total()).unwrap_or(u64::MAX);
+            };
+            capacity.saturating_sub(census.free().unwrap_or(0))
         } else {
             0
         }
@@ -278,8 +308,7 @@ impl ProgramRuntime {
     /// [`viewer_bytes`](Self::viewer_bytes)), so this runtime and the viewer, which count their
     /// storage in the one memory census of the authority, share one card. A runtime built
     /// without it has an allotment of its own, which bounds what it and its owners hold whatever
-    /// else the renderer counts; the renderer's runtimes for games and scene programs are
-    /// allotments like that.
+    /// else the renderer counts.
     pub fn count_viewer(&mut self) {
         self.viewer_counted = true;
     }
@@ -357,22 +386,33 @@ impl ProgramRuntime {
                             label: Some("render-program storage probe"),
                             entries: &[entry],
                         });
-                let _texture = self.device.create_texture(&wgpu::TextureDescriptor {
-                    label: Some("render-program storage probe"),
-                    size: wgpu::Extent3d {
-                        width: 1,
-                        height: 1,
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format,
-                    usage: wgpu::TextureUsages::STORAGE_BINDING,
-                    view_formats: &[],
-                });
+                self.authority
+                    .census()
+                    .create_texture(
+                        &self.device,
+                        "render-program storage probe",
+                        ResourceClass::Texture,
+                        &wgpu::TextureDescriptor {
+                            label: Some("render-program storage probe"),
+                            size: wgpu::Extent3d {
+                                width: 1,
+                                height: 1,
+                                depth_or_array_layers: 1,
+                            },
+                            mip_level_count: 1,
+                            sample_count: 1,
+                            dimension: wgpu::TextureDimension::D2,
+                            format,
+                            usage: wgpu::TextureUsages::STORAGE_BINDING,
+                            view_formats: &[],
+                        },
+                    )
+                    .map_err(|refusal| ProgramError::OverBudget {
+                        required: refusal.bytes,
+                        budget: refusal.free,
+                    })
             })
-            .is_ok();
+            .is_ok_and(|result| result.is_ok());
         self.storage_support
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

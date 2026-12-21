@@ -148,15 +148,12 @@ impl TextRun {
         if self.rich_text && self.text.contains('<') {
             return Err(UiError::UnsupportedRichText);
         }
-        for c in self.text.chars() {
-            if !(c.is_ascii_graphic()
-                || c == ' '
-                || c == '\n'
-                || c == '\r'
-                || ('\u{a0}'..='\u{ff}').contains(&c))
-            {
-                return Err(UiError::UnsupportedShaping(c));
-            }
+        if let Some(c) = self
+            .text
+            .chars()
+            .find(|&c| c != '\n' && c != '\r' && !simple_scalar(c))
+        {
+            return Err(UiError::UnsupportedShaping(c));
         }
         self.validate_spans()
     }
@@ -218,6 +215,30 @@ pub struct TextLayout {
     pub lines: Vec<LineMetrics>,
     pub glyphs: Vec<GlyphLayout>,
     pub atlas: GlyphAtlas,
+}
+/// Whether `c` is drawn as one glyph per scalar, left to right, with no shaping. Layout places
+/// each such scalar by its own advance, so text made only of them needs no ligature, joining,
+/// reordering or mark attachment. Whether the font covers the scalar is a separate check
+/// (`MissingGlyph`). LF and CR are not simple scalars; callers handle them as line separators.
+///
+/// Admitted: printable ASCII, space, Latin-1 U+00A0..=U+00FF, Latin Extended-A/B and Additional,
+/// Greek and Cyrillic letters, the General Punctuation quotes, dashes and bullets, superscripts,
+/// subscripts, currency, letterlike symbols, number forms, arrows, mathematical operators,
+/// miscellaneous technical, box drawing, blocks, geometric shapes and miscellaneous symbols.
+/// Everything else is refused, including combining marks, variation selectors, joiners,
+/// zero-width and bidirectional controls, right-to-left and complex scripts, and private use.
+pub(super) fn simple_scalar(c: char) -> bool {
+    matches!(c,
+        ' '..='~'
+        | '\u{a0}'..='\u{24f}'
+        | '\u{370}'..='\u{482}'
+        | '\u{48a}'..='\u{4ff}'
+        | '\u{1e00}'..='\u{1eff}'
+        | '\u{2010}'..='\u{2027}'
+        | '\u{2030}'..='\u{205e}'
+        | '\u{2070}'..='\u{20cf}'
+        | '\u{2100}'..='\u{23ff}'
+        | '\u{2500}'..='\u{26ff}')
 }
 /// Unity font sizes are pixels per em; `ab_glyph` scales by ascent minus descent.
 pub(super) fn scale(font: &FontArc, font_size: f32) -> Result<PxScale, UiError> {

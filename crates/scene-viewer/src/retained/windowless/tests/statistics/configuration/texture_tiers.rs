@@ -16,13 +16,13 @@ fn retained_reduced_texture_survives_capture_reconfiguration() {
     let mut plans = Vec::new();
     let mut mesh_residency = None;
     for (generation, reach, exposure, center) in GENERATIONS {
-        let prior = run.host().statistics().copied();
+        let prior = run.host().statistics().cloned();
         if generation != 0 {
             let effects = prepass_effects(run.host().scene().effects().unwrap(), reach, exposure);
             run.host_mut()
                 .apply(RetainedUpdate::Settings(Box::new(effects)))
                 .unwrap();
-            assert_eq!(run.host().statistics().copied(), prior);
+            assert_eq!(run.host().statistics().cloned(), prior);
         }
         assert_eq!(run.host().accepted_generation(), generation);
         let capture = submit_capture(&mut run, center);
@@ -45,7 +45,7 @@ fn retained_reduced_texture_survives_capture_reconfiguration() {
     warm_every_frame_slot(&mut run);
     let before_steady = run.renderer.stock_plan_statistics();
     assert!(run.frame().unwrap());
-    let steady = *run.host().statistics().unwrap();
+    let steady = run.host().statistics().unwrap().clone();
     let after_steady = run.renderer.stock_plan_statistics();
     assert_stock_plan_reused_for_steady_frame(before_steady, after_steady);
     assert!(steady.frame > captures.last().unwrap().statistics.frame);
@@ -90,11 +90,14 @@ fn install_reducible_texture(host: &mut RetainedHost) {
         .unwrap();
     host.scene = Some(scene.clone());
     host.initial_scene = Some(scene);
+    // A device with room for the scene, whose texture share (one millionth of 1 GiB, about
+    // 1 KiB) holds not even the deepest tier: the tier drops all it may and still does not fit,
+    // while the census admits everything the scene creates.
     host.options.texture_tiers = Some(TextureTierPolicy {
-        budget_fraction_micro: 1_000_000,
+        budget_fraction_micro: 1,
         max_dropped_levels: 2,
     });
-    host.texture_tier_memory_override = Some(1);
+    host.texture_tier_memory_override = Some(1 << 30);
 }
 
 fn seven_level_texture() -> SceneTexture {
@@ -142,6 +145,8 @@ fn assert_tier_generation(
             kept_bytes: 1_364,
             dropped_levels: 2,
             fits: false,
+            budget_bytes: choice.budget_bytes,
+            other_bytes: choice.other_bytes,
         }
     );
     assert_eq!(choice.saved_bytes(), 20_480);

@@ -12,7 +12,7 @@ use worldrunner_render_plan::{
 mod channels;
 mod coverage;
 use channels::{CHANNELS, ChannelPlan};
-pub(crate) use channels::{extra_bindings, shader_source};
+pub(crate) use channels::{SHAPES_MARKER, extra_bindings, shader_source};
 #[cfg(test)]
 pub(crate) use coverage::EVERY_VOLUME as EVERY_DECAL_VOLUME;
 
@@ -644,14 +644,4 @@ mod tests;
 
 pub(super) fn selected_count(bytes: &[u8]) -> usize {
     u32::from_le_bytes(bytes[..4].try_into().expect("decal header")) as usize
-}
-
-#[cfg(test)]
-pub(super) fn test_selections(scene: &RenderScene) -> Vec<[u32; 4]> {
-    let channels = plan_channels(scene, &placed_materials(scene)).unwrap();
-    scene
-        .decals()
-        .iter()
-        .map(|decal| selection(decal, &channels))
-        .collect()
 }

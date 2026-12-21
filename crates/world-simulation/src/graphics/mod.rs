@@ -44,7 +44,7 @@ pub use compute::{
     MAX_COMPUTE_TOTAL_BYTES, WorldComputeBuffer, WorldComputeShader,
 };
 pub use context::MAX_CULL_PLANES;
-pub use draw_batch::{DrawBatch, MAX_BATCH_PASS_TAGS, MAX_BATCH_VISIBLE};
+pub use draw_batch::{DrawBatch, INDIRECT_ARGS_BYTES, MAX_BATCH_PASS_TAGS, MAX_BATCH_VISIBLE};
 pub use environment::Environment;
 pub use material::{GlobalShaderState, MaterialEdit, WorldMaterial};
 pub use offscreen::{DrawTopology, MAX_OFFSCREEN_WORK, OffscreenWork};
@@ -274,6 +274,9 @@ pub(crate) struct GraphicsState {
     /// Counts the layout revision bumps that carry no change-ledger entry, so a retained
     /// reader cannot tell which object they concern.
     unattributed_layout: u64,
+    /// Counts the edits that change what an ancestry node reads: a component added or removed
+    /// from an object, an object's active flag, or its parent.
+    pub(crate) ui_parts_epoch: u64,
 }
 
 impl GraphicsState {
@@ -332,6 +335,7 @@ impl GraphicsState {
             render_sets: render_sets::RenderSets::new(),
             drawable_epoch: 0,
             unattributed_layout: 0,
+            ui_parts_epoch: 0,
         }
     }
 }

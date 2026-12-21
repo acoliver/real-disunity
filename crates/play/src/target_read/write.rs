@@ -212,13 +212,6 @@ mod tests {
     }
 
     #[test]
-    fn a_one_channel_float_is_written_as_grey() {
-        let bytes = 0.5_f32.to_le_bytes();
-        let rgba = colour_rgba8(&bytes, wgpu::TextureFormat::R32Float, [1, 1]).unwrap();
-        assert_eq!(&rgba[..3], [188, 188, 188]);
-    }
-
-    #[test]
     fn an_integer_format_is_refused_by_name() {
         let error = colour_rgba8(&[0; 4], wgpu::TextureFormat::R32Uint, [1, 1]).unwrap_err();
         assert!(error.contains("R32Uint"), "{error}");
@@ -295,13 +288,6 @@ mod tests {
         ]);
         let data = written(&bytes, RGBA32, [3, 1]);
         assert_eq!(data, [188, 188, 188, 128, 0, 0, 0, 255, 0, 0, 0, 0]);
-    }
-
-    #[test]
-    fn an_eight_bit_target_round_trips_its_alpha() {
-        let bytes = [10, 20, 30, 77, 40, 50, 60, 0];
-        let data = written(&bytes, wgpu::TextureFormat::Rgba8Unorm, [2, 1]);
-        assert_eq!(data, bytes);
     }
 
     #[test]

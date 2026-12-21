@@ -10,24 +10,24 @@
 //! are then the ones a list draw gives them. The record's instance count goes to each item.
 
 use rustc_hash::FxHashMap;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::Instant;
 
 use worldrunner_render_program::ids::MaterialId;
 use worldrunner_render_program::layers::PropertyLayer;
 use worldrunner_render_program::unity::offscreen::frame::{
-    DotsBatch, DrawList, Instances, ListDraw, Record, Renderer,
+    Attachments, DotsBatch, DrawList, DrawRaster, IndirectArgs, Instances, ListDraw, Record,
 };
-use worldrunner_render_program::unity::shader::PassSelector;
 use worldrunner_world_simulation::graphics::{
-    DrawBatch, MaterialId as WorldMaterialId, ShaderProperties,
+    ComputeBufferId, DrawBatch, MaterialId as WorldMaterialId, OffscreenWork, ShaderProperties,
 };
 
 use super::frame::{Mapper, Skip};
 use super::ids;
 use super::lists::{IMAGE_FRONT_FACE, list_pass_selector};
-use super::properties::layer;
+use super::mesh_draw_memory::Passes;
 
 /// What a mesh draw makes instances of.
 enum Instanced<'a> {
@@ -36,6 +36,14 @@ enum Instanced<'a> {
         matrix: &'a [f32; 16],
         block: Option<&'a ShaderProperties>,
         instances: u32,
+    },
+    /// The sub-mesh repeated as many times as the draw args at byte `offset` of compute buffer
+    /// `args` say, with `matrix` and the record's own `block`.
+    Indirect {
+        matrix: &'a [f32; 16],
+        block: Option<&'a ShaderProperties>,
+        args: ComputeBufferId,
+        offset: u64,
     },
     /// The instances a shader reads from a window of a compute buffer.
     Batch(&'a DrawBatch),
@@ -63,7 +71,7 @@ struct PassPlans {
 #[derive(Clone)]
 struct MeshPlan {
     material: MaterialId,
-    passes: Arc<[PassSelector]>,
+    passes: Passes,
 }
 
 impl PassPlans {
@@ -86,20 +94,63 @@ impl PassPlans {
 
 /// The renderer a mesh draw makes, and the instances each of its passes draws.
 struct Prepared {
-    block: PropertyLayer,
-    per_draw: PropertyLayer,
+    block: Arc<PropertyLayer>,
+    per_draw: Arc<PropertyLayer>,
     instances: Instances,
 }
 
-/// The passes a draw of pass index `pass` makes: that one, or each of the shader's `passes` in
-/// order for -1.
-fn indexed_selectors(pass: i32, passes: usize) -> Result<Vec<PassSelector>, Skip> {
-    let range = match usize::try_from(pass) {
-        Ok(one) if one < passes => one..one + 1,
-        Err(_) if passes > 0 => 0..passes,
-        _ => return Err(Skip::NoSuchPass),
-    };
-    Ok(range.map(PassSelector::Index).collect())
+struct MeshDrawListInputs {
+    draw: MeshDraw,
+    tags: Vec<String>,
+    passes: Passes,
+    matrix: [u32; 16],
+    block: Arc<PropertyLayer>,
+    /// The per-draw layer, which also carries the frame's light answer. The memory that makes it
+    /// keeps one `Arc` while its matrix and light answer hold, so a new `Arc` means new values.
+    per_draw: Arc<PropertyLayer>,
+    batch: Option<DrawBatch>,
+    instances: Instances,
+    layer: u32,
+}
+
+pub(super) struct RetainedMeshList {
+    inputs: MeshDrawListInputs,
+    pub(super) list: Arc<DrawList>,
+    pub(super) revision: u64,
+}
+
+impl MeshDrawListInputs {
+    fn matches(
+        &self,
+        now: &Self,
+        list: &DrawList,
+        target: &Attachments,
+        raster: DrawRaster,
+        values: &Arc<PropertyLayer>,
+    ) -> bool {
+        self.draw == now.draw
+            && self.tags == now.tags
+            && Arc::ptr_eq(&self.passes, &now.passes)
+            && self.matrix == now.matrix
+            && (Arc::ptr_eq(&self.block, &now.block) || self.block.same_bits(&now.block))
+            && (Arc::ptr_eq(&self.per_draw, &now.per_draw)
+                || self.per_draw.same_bits(&now.per_draw))
+            && self.batch == now.batch
+            && self.instances == now.instances
+            && self.layer == now.layer
+            && list.target == *target
+            && list.raster == raster
+            && (Arc::ptr_eq(&list.values, values) || list.values.same_bits(values))
+    }
+}
+/// The indices of the passes a draw of pass index `pass` makes: that one, or each of the
+/// shader's `passes` in order for -1.
+fn indexed_range(pass: i32, passes: usize) -> Result<Range<usize>, Skip> {
+    match usize::try_from(pass) {
+        Ok(one) if one < passes => Ok(one..one + 1),
+        Err(_) if passes > 0 => Ok(0..passes),
+        _ => Err(Skip::NoSuchPass),
+    }
 }
 
 impl Mapper<'_> {
@@ -121,6 +172,58 @@ impl Mapper<'_> {
             instances,
         };
         self.mesh_draw(draw, &counted)
+    }
+
+    /// The record of `work`, an [`OffscreenWork::DrawMeshIndirect`]; any other work has none.
+    pub(super) fn draw_mesh_indirect_work(
+        &mut self,
+        work: &OffscreenWork,
+    ) -> Result<Vec<Record>, Skip> {
+        let OffscreenWork::DrawMeshIndirect {
+            mesh,
+            matrix,
+            material,
+            submesh,
+            pass,
+            block,
+            args,
+            offset,
+        } = work
+        else {
+            return Ok(Vec::new());
+        };
+        self.draw_mesh_indirect(
+            MeshDraw {
+                mesh: *mesh,
+                submesh: *submesh,
+                material: *material,
+                pass: *pass,
+            },
+            matrix,
+            block.as_deref(),
+            (*args, *offset),
+        )
+    }
+
+    /// The record of a mesh draw whose instance count is in the draw args at byte `offset` of
+    /// compute buffer `args`, which a kernel may write on the device between the draws that read
+    /// them. Unlike a counted draw it is never dropped for a count of 0: the count is not known
+    /// here. A buffer the host does not hold, or a device that cannot draw with a count a buffer
+    /// holds, leaves the draw out.
+    pub(super) fn draw_mesh_indirect(
+        &mut self,
+        draw: MeshDraw,
+        matrix: &[f32; 16],
+        block: Option<&ShaderProperties>,
+        args: (ComputeBufferId, u64),
+    ) -> Result<Vec<Record>, Skip> {
+        let indirect = Instanced::Indirect {
+            matrix,
+            block,
+            args: args.0,
+            offset: args.1,
+        };
+        self.mesh_draw(draw, &indirect)
     }
 
     /// The record of mesh `mesh`, its sub-mesh `submesh` drawn as `material` for each instance
@@ -199,48 +302,94 @@ impl Mapper<'_> {
         let (target, raster) = self.draw_target()?;
         let tags = match instanced {
             Instanced::Batch(batch) => batch.pass_tags.as_slice(),
-            Instanced::Count { .. } => &[],
+            Instanced::Count { .. } | Instanced::Indirect { .. } => &[],
         };
         let plan = self.mesh_plan(draw, tags)?;
         let (values, _) = self.current_view()?;
-        let Some(prepared) = self.prepare(instanced)? else {
+        let number = self.script.mesh_draws;
+        let Some(prepared) = self.prepare(number, instanced)? else {
             return Ok(Vec::new());
         };
-        let renderer = ids::mesh_draw_renderer(self.script.mesh_draws);
+        let renderer = ids::mesh_draw_renderer(number);
         self.script.mesh_draws += 1;
-        let materials = Arc::clone(&self.storage.empty_slots);
-        self.insert_renderer(
+        let layer = match instanced {
+            Instanced::Batch(batch) => batch.layer,
+            Instanced::Count { .. } | Instanced::Indirect { .. } => 0,
+        };
+        let (matrix, batch) = match instanced {
+            Instanced::Count { matrix, .. } | Instanced::Indirect { matrix, .. } => {
+                (matrix.map(f32::to_bits), None)
+            }
+            Instanced::Batch(batch) => ([0; 16], Some((*batch).clone())),
+        };
+        let inputs = MeshDrawListInputs {
+            draw,
+            tags: tags.to_vec(),
+            passes: Arc::clone(&plan.passes),
+            matrix,
+            block: Arc::clone(&prepared.block),
+            per_draw: Arc::clone(&prepared.per_draw),
+            batch,
+            instances: prepared.instances.clone(),
+            layer,
+        };
+        let index = usize::try_from(number).unwrap_or(usize::MAX);
+        let retained = self
+            .storage
+            .mesh_draws
+            .lists
+            .get(index)
+            .and_then(Option::as_ref)
+            .filter(|held| {
+                held.inputs
+                    .matches(&inputs, &held.list, &target, raster, &values)
+            })
+            .map(|held| (Arc::clone(&held.list), held.revision));
+        if let Some((list, revision)) = retained {
+            self.place_mesh_draw(
+                renderer,
+                (ids::mesh(draw.mesh), layer),
+                (prepared.block, prepared.per_draw),
+                revision,
+            );
+            return Ok(vec![Record::Draws(list)]);
+        }
+        let revision = self.storage.next_revision();
+        self.place_mesh_draw(
             renderer,
-            Renderer {
-                mesh: ids::mesh(draw.mesh),
-                materials,
-                layer: match instanced {
-                    Instanced::Batch(batch) => batch.layer,
-                    Instanced::Count { .. } => 0,
-                },
-                block: prepared.block,
-                slot_blocks: BTreeMap::new(),
-                per_draw: prepared.per_draw,
-            },
+            (ids::mesh(draw.mesh), layer),
+            (prepared.block, prepared.per_draw),
+            revision,
         );
+        let no_values = self.storage.mesh_draws.empty_draw();
         let slot = usize::try_from(draw.submesh).unwrap_or(usize::MAX);
         let mut draws = self.storage.draws.pop().unwrap_or_default();
-        draws.extend(plan.passes.iter().cloned().map(|pass| ListDraw {
+        draws.extend(plan.passes.iter().map(|pass| ListDraw {
             renderer,
             slot,
             material: Some(plan.material),
-            pass,
+            pass: Arc::clone(pass),
             instances: prepared.instances.clone(),
-            per_draw: PropertyLayer::default(),
+            per_draw: Arc::clone(&no_values),
         }));
-        Ok(vec![Record::Draws(Arc::new(DrawList {
+        let list = Arc::new(DrawList {
             camera_ui: None,
             raster,
             target,
             values,
             front_face: IMAGE_FRONT_FACE,
             draws,
-        }))])
+        });
+        let cache = &mut self.storage.mesh_draws.lists;
+        if cache.len() <= index {
+            cache.resize_with(index + 1, || None);
+        }
+        cache[index] = Some(RetainedMeshList {
+            inputs,
+            list: Arc::clone(&list),
+            revision,
+        });
+        Ok(vec![Record::Draws(list)])
     }
 
     fn mesh_plan(&mut self, draw: MeshDraw, tags: &[String]) -> Result<MeshPlan, Skip> {
@@ -268,10 +417,12 @@ impl Mapper<'_> {
     fn map_mesh_plan(&mut self, draw: MeshDraw, tags: &[String]) -> Result<MeshPlan, Skip> {
         self.check_sub_mesh(draw.mesh, draw.submesh)?;
         let binding = self.material_binding(draw.material, None)?;
-        let passes: Arc<[PassSelector]> = if tags.is_empty() {
-            indexed_selectors(draw.pass, binding.info.passes)?.into()
+        let keep = self.storage.cache_drain();
+        let memory = &mut self.storage.mesh_draws;
+        let passes = if tags.is_empty() {
+            memory.indexed(draw, indexed_range(draw.pass, binding.info.passes)?, keep)
         } else if binding.info.list_tag(tags).is_some() {
-            Arc::new([list_pass_selector(tags)])
+            memory.tagged(draw, tags, keep, || list_pass_selector(tags))
         } else {
             return Err(Skip::NoTaggedPass);
         };
@@ -282,20 +433,51 @@ impl Mapper<'_> {
     }
 
     /// The renderer values and instances of a draw, or `None` for a draw of no instance.
-    fn prepare(&mut self, instanced: &Instanced<'_>) -> Result<Option<Prepared>, Skip> {
+    fn prepare(
+        &mut self,
+        number: u64,
+        instanced: &Instanced<'_>,
+    ) -> Result<Option<Prepared>, Skip> {
         match instanced {
             Instanced::Count { instances: 0, .. } => Ok(None),
             Instanced::Count {
                 matrix,
                 block,
                 instances,
-            } => Ok(Some(Prepared {
-                block: block.map_or_else(PropertyLayer::default, |block| {
-                    layer(block, &mut self.textures)
-                }),
-                per_draw: self.layerless_draw(matrix),
-                instances: Instances::Count(*instances),
-            })),
+            } => {
+                let number = usize::try_from(number).unwrap_or(usize::MAX);
+                let (block, per_draw) = self.counted_layers(number, matrix, *block);
+                Ok(Some(Prepared {
+                    block,
+                    per_draw,
+                    instances: Instances::Count(*instances),
+                }))
+            }
+            Instanced::Indirect {
+                matrix,
+                block,
+                args,
+                offset,
+            } => {
+                if !self.available.indirect_draws {
+                    return Err(Skip::IndirectUnsupported);
+                }
+                let buffer = *self
+                    .available
+                    .buffers
+                    .get(args)
+                    .ok_or(Skip::BufferUnavailable)?;
+                let number = usize::try_from(number).unwrap_or(usize::MAX);
+                let (block, per_draw) = self.counted_layers(number, matrix, *block);
+                Ok(Some(Prepared {
+                    block,
+                    per_draw,
+                    instances: Instances::Indirect(IndirectArgs {
+                        buffer,
+                        offset: *offset,
+                    }),
+                }))
+            }
             Instanced::Batch(batch) => {
                 let buffer = *self
                     .available
@@ -306,9 +488,13 @@ impl Mapper<'_> {
                     .offset
                     .checked_add(batch.size)
                     .ok_or(Skip::BufferUnavailable)?;
-                Ok((!batch.visible.is_empty()).then(|| Prepared {
-                    block: PropertyLayer::default(),
-                    per_draw: self.layerless_batch_draw(),
+                if batch.visible.is_empty() {
+                    return Ok(None);
+                }
+                let (block, per_draw) = self.batch_layers();
+                Ok(Some(Prepared {
+                    block,
+                    per_draw,
                     instances: Instances::Dots(DotsBatch {
                         buffer,
                         window: batch.offset..end,

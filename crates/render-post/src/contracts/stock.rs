@@ -262,6 +262,8 @@ struct Timeline<'a> {
     registry: &'a ResourceRegistry,
     textures: Versions,
     buffers: BufferVersions,
+    /// The versions have been moved past the whole packet, so its programs are not walked.
+    packet_advanced: bool,
 }
 
 impl Timeline<'_> {
@@ -277,17 +279,19 @@ impl Timeline<'_> {
         }
         let accesses = match staging {
             Staging::Packet { packet, .. } => {
-                super::operation_validation::validate_work(device, operation)
-                    .and_then(|()| {
-                        self.registry.validate_operation_accesses(
-                            device,
+                // The packet was admitted by `compile_operations`; only the versions advance,
+                // as one run when the whole packet checks out and otherwise operation by
+                // operation, which reports the refusal.
+                if !self.packet_advanced {
+                    self.registry
+                        .advance_versions(
                             operation,
                             &packet.accesses[index],
                             &mut self.textures,
                             &mut self.buffers,
                         )
-                    })
-                    .map_err(|source| pass_error(operation.id, source))?;
+                        .map_err(|source| pass_error(operation.id, source))?;
+                }
                 ProgramAccesses::Packet(index)
             }
             Staging::Mixed(_) | Staging::None => ProgramAccesses::Local(
@@ -487,6 +491,7 @@ pub(crate) fn compile_entries(
         registry,
         textures: Versions::default(),
         buffers: BufferVersions::default(),
+        packet_advanced: false,
     };
     let prepared = frame.prepared_writes(&mut timeline, views)?;
     let declarations = entries.passes();
@@ -495,6 +500,14 @@ pub(crate) fn compile_entries(
     } else {
         None
     };
+    if let Staging::Packet { packet, .. } = &staging {
+        // Nothing reads the timeline between the packet's programs but the readable state a
+        // program leaves, which the last writer of each resource leaves the same at the end.
+        timeline.packet_advanced =
+            timeline
+                .registry
+                .advance_run(packet, &mut timeline.textures, &mut timeline.buffers);
+    }
     let declared = EntryFeatures::new(declarations, features);
     let total_entries = schedule.ordered().size_hint().0;
     let program_count = total_entries.saturating_sub(declarations.len());

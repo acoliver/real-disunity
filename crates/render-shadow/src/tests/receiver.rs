@@ -118,8 +118,9 @@ fn receiver_abis_keep_binding_order_uniform_extent_dimension_and_equality_rule()
     let (device, queue) = device();
     let caster = triangle_pipeline(&device);
     for (abi, compare, layers) in variants() {
-        let map = DepthMap::new(&device, descriptor(layers, abi.dimension)).unwrap();
-        let output = DepthMap::new(&device, descriptor(1, ReceiverDimension::D2)).unwrap();
+        let map = DepthMap::new(&device, &census(), descriptor(layers, abi.dimension)).unwrap();
+        let output =
+            DepthMap::new(&device, &census(), descriptor(1, ReceiverDimension::D2)).unwrap();
         let pipeline = receiver_pipeline(&device, abi);
         let group = receiver_group(&device, &queue, &map, abi, compare);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -138,7 +139,7 @@ fn receiver_abis_keep_binding_order_uniform_extent_dimension_and_equality_rule()
             pass.draw(0..3, 0..1);
         }
         let copy = output
-            .copy_layer_to_readback(&device, &mut encoder, 0)
+            .copy_layer_to_readback(&device, &census(), &mut encoder, 0)
             .unwrap();
         queue.submit([encoder.finish()]);
         let actual = depths(&device, &copy)[8 * 17 + 8];

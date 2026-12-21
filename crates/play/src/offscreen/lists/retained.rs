@@ -6,6 +6,7 @@ use super::{
     PropertyLayer, Record, RendererId, RendererListDesc, Vec3, candidate_indices, census_text,
     main_key,
 };
+use crate::offscreen::record_set::RecordSet;
 
 #[derive(Clone, Copy)]
 pub(super) struct RetainedInputs<'a> {
@@ -21,7 +22,7 @@ pub(super) struct RetainedInputs<'a> {
 }
 
 impl Mapper<'_> {
-    pub(super) fn retained_hit(&mut self, inputs: &RetainedInputs<'_>) -> Option<Vec<Record>> {
+    pub(super) fn retained_hit(&mut self, inputs: &RetainedInputs<'_>) -> Option<RecordSet> {
         let held = self
             .storage
             .retained_lists
@@ -36,7 +37,7 @@ impl Mapper<'_> {
         &mut self,
         held: &super::super::frame::storage::RetainedList,
         inputs: &RetainedInputs<'_>,
-    ) -> Option<Vec<Record>> {
+    ) -> Option<RecordSet> {
         let RetainedInputs {
             desc,
             culled,
@@ -79,7 +80,7 @@ impl Mapper<'_> {
         }
         if held.counts.empty {
             self.report.lists.empty += 1;
-            return Some(Vec::new());
+            return Some(RecordSet::None);
         }
         if held.counts.shadow_drawn {
             self.report.lists.shadow_drawn += 1;
@@ -87,7 +88,7 @@ impl Mapper<'_> {
             self.report.lists.drawn += 1;
         }
         self.report.lists.shadow_outside_view += held.counts.shadow_outside_view;
-        Some(vec![Record::Draws(Arc::clone(&held.list))])
+        Some(RecordSet::One(Record::Draws(Arc::clone(&held.list))))
     }
 
     pub(super) fn candidates_match(

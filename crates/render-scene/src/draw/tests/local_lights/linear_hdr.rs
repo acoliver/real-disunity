@@ -43,6 +43,7 @@ fn linear_capture(context: &GpuContext, scene: &RenderScene) -> LinearRgbaImage 
     let texture = target.renderer.targets().scene().texture();
     let bytes = Readback::new(
         context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([EDGE; 2], OffscreenTarget::SCENE_FORMAT, 1),
         1_000_000,
     )

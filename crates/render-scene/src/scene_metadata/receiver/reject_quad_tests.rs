@@ -160,7 +160,13 @@ fn written_lanes(
         .unwrap()
         .index()
         .unwrap();
-    let mut readback = Readback::new(device, FrameConfig::new([2, 2], TARGET, 1), 4096).unwrap();
+    let mut readback = Readback::new(
+        device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        FrameConfig::new([2, 2], TARGET, 1),
+        4096,
+    )
+    .unwrap();
     let pixels = readback
         .read(device, context.submission(), &target)
         .unwrap();

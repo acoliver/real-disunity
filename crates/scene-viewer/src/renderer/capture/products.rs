@@ -49,6 +49,7 @@ impl Native {
             layer: target.layer,
             readback: Readback::new(
                 device,
+                &worldrunner_render_gpu::census::MemoryCensus::new(),
                 FrameConfig::new(target.size, target.texture.format(), 1),
                 256 * 1024 * 1024,
             )?,

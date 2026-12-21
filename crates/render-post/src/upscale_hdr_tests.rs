@@ -83,10 +83,15 @@ fn capture(
         &output.create_view(&wgpu::TextureViewDescriptor::default()),
     );
     queue.submit([encoder.finish()]);
-    Readback::new(device, config, 100_000)
-        .unwrap()
-        .read(device, &crate::test_authority(queue), &output)
-        .unwrap()
+    Readback::new(
+        device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        config,
+        100_000,
+    )
+    .unwrap()
+    .read(device, &crate::test_authority(queue), &output)
+    .unwrap()
 }
 
 #[test]

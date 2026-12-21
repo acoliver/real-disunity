@@ -55,6 +55,7 @@ fn compile_capture(f: &Fixture) -> CompiledCapture {
         .registry
         .compile_capture(
             &f.device,
+            &f.authority.census(),
             vec![prefix_op.clone()],
             vec![suffix_op.clone()],
             &[f.key],
@@ -136,7 +137,13 @@ fn compiled_capture_rejects_undeclared_writes_and_unowned_overlap() {
     let upload = f.upload(0, 123);
     let capture = f
         .registry
-        .compile_capture(&f.device, vec![upload.clone()], Vec::new(), &[])
+        .compile_capture(
+            &f.device,
+            &f.authority.census(),
+            vec![upload.clone()],
+            Vec::new(),
+            &[],
+        )
         .unwrap();
     let undeclared = f.authority.begin_capture(
         &f.device,
@@ -152,8 +159,12 @@ fn compiled_capture_rejects_undeclared_writes_and_unowned_overlap() {
         undeclared,
         Err(CaptureError::Preparation(ContractError::CaptureWrite(_)))
     ));
-    let overlap = f
-        .registry
-        .compile_capture(&f.device, vec![upload], vec![f.upload(1, 456)], &[]);
+    let overlap = f.registry.compile_capture(
+        &f.device,
+        &f.authority.census(),
+        vec![upload],
+        vec![f.upload(1, 456)],
+        &[],
+    );
     assert!(matches!(overlap, Err(ContractError::CaptureWrite(_))));
 }

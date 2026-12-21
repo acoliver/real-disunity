@@ -116,6 +116,7 @@ fn render(
     queue.submit([encoder.finish()]);
     let raw = Readback::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new(size, output.format(), 1),
         1_000_000,
     )

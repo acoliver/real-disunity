@@ -13,7 +13,7 @@ pub(crate) mod scheduler;
 pub use linear::{LinearRgbaImage, Rgba16FloatImage};
 use thiserror::Error;
 use worldrunner_render_plan::RenderScene;
-use worldrunner_render_post::{FrameConfig, Readback, ReadbackError, color_texture};
+use worldrunner_render_post::{FrameConfig, Readback, ReadbackError, color_texture_with_census};
 
 use crate::device::GpuContext;
 use crate::draw::{DrawError, SceneGpu};
@@ -175,7 +175,7 @@ impl ReadbackLayout {
 /// The convenience methods use slot zero. Explicit slots retain unread captures independently.
 #[derive(Debug)]
 pub struct OffscreenTarget {
-    color: wgpu::Texture,
+    color: worldrunner_render_gpu::census::Tracked<wgpu::Texture>,
     color_view: wgpu::TextureView,
     _depth: worldrunner_render_gpu::census::Tracked<wgpu::Texture>,
     depth_view: wgpu::TextureView,
@@ -216,7 +216,13 @@ impl OffscreenTarget {
     ) -> Result<Self, OffscreenError> {
         let layout = ReadbackLayout::new(viewport, &device.limits(), max_bytes)?;
         let config = FrameConfig::new([viewport.width, viewport.height], Self::COLOR_FORMAT, 1);
-        let color = color_texture(device, "offscreen RGBA target", config.size, config.format);
+        let color = color_texture_with_census(
+            device,
+            census,
+            "offscreen RGBA target",
+            config.size,
+            config.format,
+        )?;
         let color_view = color.create_view(&wgpu::TextureViewDescriptor::default());
         let depth = depth_texture(device, census, viewport)
             .map_err(|refusal| OffscreenError::Draw(DrawError::Memory(refusal)))?;
@@ -226,9 +232,9 @@ impl OffscreenTarget {
             layout.padded_bytes as u64
         );
         let readback = [
-            Readback::new(device, config, max_bytes).map_err(OffscreenError::Output)?,
-            Readback::new(device, config, max_bytes).map_err(OffscreenError::Output)?,
-            Readback::new(device, config, max_bytes).map_err(OffscreenError::Output)?,
+            Readback::new(device, census, config, max_bytes).map_err(OffscreenError::Output)?,
+            Readback::new(device, census, config, max_bytes).map_err(OffscreenError::Output)?,
+            Readback::new(device, census, config, max_bytes).map_err(OffscreenError::Output)?,
         ];
         Ok(Self {
             color,

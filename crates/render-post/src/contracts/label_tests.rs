@@ -31,6 +31,7 @@ fn capture_segments_retain_their_compute_labels_and_occurrences() {
     let capture = registry
         .compile_capture(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             operations[..1].to_vec(),
             operations[1..].to_vec(),
             &[],

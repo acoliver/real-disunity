@@ -362,6 +362,7 @@ pub(super) fn read_texture(
 ) -> Vec<u8> {
     Readback::new(
         context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new(size, texture.format(), 1),
         1_000_000,
     )

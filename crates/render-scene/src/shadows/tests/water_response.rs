@@ -98,6 +98,7 @@ fn water_capture(context: &GpuContext, response: Option<SceneWaterShadowResponse
         .map(|texture| {
             Readback::new(
                 context.device(),
+                &worldrunner_render_gpu::census::MemoryCensus::new(),
                 FrameConfig::new([32, 32], texture.format(), 1),
                 100_000,
             )

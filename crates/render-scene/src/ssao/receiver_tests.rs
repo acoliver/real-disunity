@@ -97,6 +97,7 @@ fn prepare_depth(
     metadata.passes.draw_receiver_metadata(context);
     let bytes = worldrunner_render_post::Readback::new(
         context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         worldrunner_render_post::FrameConfig::new(size, input.format(), 1),
         1_000_000,
     )

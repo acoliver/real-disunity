@@ -370,7 +370,7 @@ impl WindowRing {
                 && let SlotState::Recorded { request, .. } =
                     std::mem::replace(&mut slot.state, SlotState::Taken)
             {
-                slot.state = match AsyncReadback::begin(&slot.buffer) {
+                slot.state = match AsyncReadback::begin(&slot.buffer, None) {
                     Ok(mapping) => SlotState::Mapping { request, mapping },
                     Err(error) => SlotState::Failed(error.to_string()),
                 };

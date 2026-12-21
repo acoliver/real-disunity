@@ -318,6 +318,7 @@ fn read_depth(gpu: (&wgpu::Device, &wgpu::Queue), texture: &wgpu::Texture) -> Ve
     let size = [texture.width(), texture.height()];
     Readback::new(
         gpu.0,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new(size, texture.format(), 1),
         1_000_000,
     )

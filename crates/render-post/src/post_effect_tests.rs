@@ -99,6 +99,7 @@ pub(super) fn pixels(
 ) -> Vec<u8> {
     Readback::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([texture.width(), texture.height()], texture.format(), 1),
         1_000_000,
     )
@@ -277,6 +278,7 @@ fn gpu_bloom_spreads_energy_and_saturates_positive_overflow() {
     let bloom = c.configured[0].resources.textures.last().unwrap();
     let raw = Readback::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([64, 64], bloom.format(), 1),
         65536,
     )
@@ -300,6 +302,7 @@ fn gpu_bloom_spreads_energy_and_saturates_positive_overflow() {
     );
     let raw = Readback::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([64, 64], bloom.format(), 1),
         65536,
     )
@@ -422,10 +425,15 @@ fn gpu_nonfinite_inputs_cannot_poison_histogram_or_bloom() {
         let history = buffer(&device, &queue, c.factory().exposure_buffer(0).unwrap());
         assert!(f32::from_le_bytes(history[..4].try_into().unwrap()).is_finite());
         let bloom = c.configured[0].resources.textures.last().unwrap();
-        let raw = Readback::new(&device, FrameConfig::new([9, 7], bloom.format(), 1), 4096)
-            .unwrap()
-            .read(&device, &crate::test_authority(&queue), bloom)
-            .unwrap();
+        let raw = Readback::new(
+            &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+            FrameConfig::new([9, 7], bloom.format(), 1),
+            4096,
+        )
+        .unwrap()
+        .read(&device, &crate::test_authority(&queue), bloom)
+        .unwrap();
         for channel in 0..3 {
             let values: Vec<_> = raw
                 .chunks_exact(8)
@@ -668,10 +676,15 @@ fn gpu_bloom_threshold_and_quadratic_knee_match_exact_reference() {
         false,
     );
     let bloom = &c.configured[0].resources.textures[0];
-    let raw = Readback::new(&device, FrameConfig::new([4, 1], bloom.format(), 1), 4096)
-        .unwrap()
-        .read(&device, &crate::test_authority(&queue), bloom)
-        .unwrap();
+    let raw = Readback::new(
+        &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        FrameConfig::new([4, 1], bloom.format(), 1),
+        4096,
+    )
+    .unwrap()
+    .read(&device, &crate::test_authority(&queue), bloom)
+    .unwrap();
     // The shader computes rgb * (extracted / brightness) in float32, which is
     // inexact for 0.75 (extracted = 1/32), and the float16 store may round
     // toward zero. Exact references: 0, 1/32, 1/8, 1. A zero input stays exactly

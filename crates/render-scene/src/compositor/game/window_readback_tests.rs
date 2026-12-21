@@ -361,7 +361,7 @@ fn complete(
         .collect();
     queue.write_buffer(&slot.buffer, 0, &padded);
     queue.submit([]);
-    let mapping = AsyncReadback::begin(&slot.buffer).unwrap();
+    let mapping = AsyncReadback::begin(&slot.buffer, None).unwrap();
     device
         .poll(wgpu::PollType::Wait {
             submission_index: None,

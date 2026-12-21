@@ -152,6 +152,7 @@ impl Rig {
         self.frames.submitted();
         crate::Readback::new(
             &self.device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             FrameConfig::new(self.output, out.format(), 1),
             1_000_000,
         )

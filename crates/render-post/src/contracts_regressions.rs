@@ -611,6 +611,7 @@ fn execute_read_only_draw(device: &wgpu::Device, queue: &wgpu::Queue, storage: b
         .unwrap();
     let mut bytes = crate::Readback::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         crate::FrameConfig::new([4, 4], wgpu::TextureFormat::Rgba8Unorm, 1),
         4096,
     )

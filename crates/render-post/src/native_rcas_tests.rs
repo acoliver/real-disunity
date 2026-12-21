@@ -197,10 +197,15 @@ fn verify_linear(
         &output.create_view(&wgpu::TextureViewDescriptor::default()),
     );
     queue.submit([encoder.finish()]);
-    let bytes = Readback::new(device, config, 4096)
-        .unwrap()
-        .read(device, &crate::test_authority(queue), &output)
-        .unwrap();
+    let bytes = Readback::new(
+        device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        config,
+        4096,
+    )
+    .unwrap()
+    .read(device, &crate::test_authority(queue), &output)
+    .unwrap();
     let expected = fixture(size.map(|v| i32::try_from(v).unwrap()), pattern).sharpen(0.75);
     for (actual, expected) in bytes.chunks_exact(16).zip(expected.pixels) {
         for (channel, expected) in expected.into_iter().enumerate() {
@@ -273,10 +278,15 @@ fn capture(
         &output.create_view(&wgpu::TextureViewDescriptor::default()),
     );
     queue.submit([encoder.finish()]);
-    Readback::new(device, config, 4096)
-        .unwrap()
-        .read(device, &crate::test_authority(queue), &output)
-        .unwrap()
+    Readback::new(
+        device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        config,
+        4096,
+    )
+    .unwrap()
+    .read(device, &crate::test_authority(queue), &output)
+    .unwrap()
 }
 
 fn srgb(v: f64) -> f64 {

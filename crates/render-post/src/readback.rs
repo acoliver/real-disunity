@@ -55,6 +55,7 @@ pub struct Readback {
 impl Readback {
     pub fn new(
         device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
         config: FrameConfig,
         max_bytes: u64,
     ) -> Result<Self, ReadbackError> {
@@ -84,12 +85,7 @@ impl Readback {
         let length = pitch
             .checked_mul(u64::from(config.size[1]))
             .ok_or(ReadbackError::Limit)?;
-        let buffer = staging_buffer(
-            device,
-            &worldrunner_render_gpu::census::MemoryCensus::new(),
-            length,
-            max_bytes,
-        )?;
+        let buffer = staging_buffer(device, census, length, max_bytes)?;
         Ok(Self {
             buffer,
             size: config.size,
@@ -314,7 +310,7 @@ impl Readback {
         if !self.pending.load(std::sync::atomic::Ordering::Acquire) {
             return Err(ReadbackError::Callback);
         }
-        crate::contracts::AsyncReadback::begin(&self.buffer)
+        crate::contracts::AsyncReadback::begin(&self.buffer, Some(self.buffer.clone()))
     }
 
     /// Consumes a completed asynchronous map and releases the retained slot.
@@ -456,20 +452,19 @@ fn staging_buffer(
     {
         return Err(ReadbackError::Limit);
     }
-    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("post diagnostic readback"),
-        size,
-        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-    Ok(worldrunner_render_gpu::census::Tracked::new(
-        buffer,
-        census.track_owned(
-            worldrunner_render_gpu::census::ResourceClass::Staging,
+    census
+        .create_buffer(
+            device,
             "post diagnostic readback",
-            size,
-        ),
-    ))
+            worldrunner_render_gpu::census::ResourceClass::Staging,
+            &wgpu::BufferDescriptor {
+                label: Some("post diagnostic readback"),
+                size,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            },
+        )
+        .map_err(|refusal| ReadbackError::Config(PostError::Memory(refusal)))
 }
 
 fn read_buffer(

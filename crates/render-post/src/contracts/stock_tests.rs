@@ -130,6 +130,7 @@ fn transfer_reads_the_declared_writer_at_its_position_and_feeds_a_declared_reade
             &views,
             &features,
             &mut registry.clone(),
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
         )
     };
     let compiled = compile(&correct).unwrap();
@@ -198,6 +199,7 @@ fn authored_packet_upload_stages_once_for_both_recording_surfaces() {
         &views,
         &[],
         &mut joined,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
     )
     .unwrap();
     let [_, StockPass::Program(program_index)] = raster.passes.as_slice() else {
@@ -210,7 +212,14 @@ fn authored_packet_upload_stages_once_for_both_recording_surfaces() {
     );
     assert_eq!(
         program.upload_staging().unwrap(),
-        &packet.staged_uploads().next().unwrap().1.buffer,
+        &packet
+            .staged_uploads()
+            .unwrap()
+            .next()
+            .unwrap()
+            .1
+            .buffer
+            .resource(),
         "authored and standalone recording should share the packet upload buffer"
     );
 }
@@ -275,6 +284,7 @@ fn compiled_packet_schedules_retain_one_access_table_owner_each() {
             &[],
             &[],
             &mut registry.clone(),
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
         )
         .unwrap()
     };
@@ -331,6 +341,7 @@ fn stock_program_storage_does_not_allocate_once_per_admitted_compute_operation()
             &[],
             &[],
             &mut registry,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
         )
         .unwrap()
     };
@@ -678,6 +689,7 @@ fn frozen_stock_alpha_allows_later_native_writer_of_a_reflection_trace_input() {
         &views,
         &features,
         &mut registry.clone(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
     )
     .unwrap();
 }
@@ -733,6 +745,7 @@ impl RetainedResolve {
                 passes: vec![resolve],
             }],
             &mut registry.clone(),
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
         )
     }
 }
@@ -803,12 +816,13 @@ fn stock_packet_validation_does_not_revisit_superseded_or_unrelated_buffer_write
                 &views,
                 &features,
                 &mut joined,
+                &worldrunner_render_gpu::census::MemoryCensus::new(),
             )
             .unwrap();
             let visits = take_version_visits();
             let uploads = packet.operations().len() - 1;
             assert_eq!(raster.passes.len(), uploads + 2);
-            assert_eq!(packet.staged_uploads().count(), uploads);
+            assert_eq!(packet.staged_uploads().unwrap().count(), uploads);
             let sampled = raster.sampled_views();
             assert_eq!(sampled.len(), 1);
             assert_eq!(sampled[0].version(), 1, "sample this frame's writer");

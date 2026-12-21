@@ -37,6 +37,7 @@ fn outcome(rig: &Rig, packet: &CompiledOperations, reference: bool) -> Result<us
         &[],
         &[],
         &mut rig.registry.clone(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
     );
     set_reference_walk(false);
     result

@@ -17,6 +17,9 @@ pub fn encode_program_segment(
     if let Some(imports) = schedule.program_imports() {
         registry.join(imports.registry)?;
     }
+    let census = worldrunner_render_gpu::submission::Publications::for_encoder(encoder)
+        .map(|publications| publications.authority().census().clone())
+        .unwrap_or_else(|_| worldrunner_render_gpu::census::MemoryCensus::new());
     let raster = crate::contracts::stock::compile_entries(
         device,
         super::Checks::Contract,
@@ -24,6 +27,7 @@ pub fn encode_program_segment(
         &[],
         &[],
         &mut registry,
+        &census,
     )?;
     raster.preflight_programs(schedule, encoder)?;
     record_schedule(schedule, &raster, encoder, &[], None, |_, _, _, _| {
@@ -223,6 +227,7 @@ impl<F: StageFactory> PostChain<F> {
             plan.views,
             declarations,
             registry,
+            &self.census,
         )?;
         if native.is_some() {
             crate::frame::validate_products(

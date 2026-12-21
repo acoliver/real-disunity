@@ -100,10 +100,15 @@ pub fn read(
     authority: &SubmissionAuthority,
     texture: &wgpu::Texture,
 ) -> Vec<u8> {
-    Readback::new(device, FrameConfig::new([1, 1], texture.format(), 1), 256)
-        .unwrap()
-        .read(device, authority, texture)
-        .unwrap()
+    Readback::new(
+        device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        FrameConfig::new([1, 1], texture.format(), 1),
+        256,
+    )
+    .unwrap()
+    .read(device, authority, texture)
+    .unwrap()
 }
 pub const VERTEX: &str = "@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> { let p = array(vec2<f32>(-1., -1.), vec2<f32>(3., -1.), vec2<f32>(-1., 3.)); return vec4<f32>(p[i], 0., 1.); }";
 pub fn draw(

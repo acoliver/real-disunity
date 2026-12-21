@@ -27,7 +27,7 @@ pub(in crate::contracts) struct ProgramEntry {
 impl ProgramEntry {
     #[cfg(test)]
     pub(in crate::contracts) fn upload_staging(&self) -> Option<&wgpu::Buffer> {
-        self.staging.as_ref().map(|staged| &staged.buffer)
+        self.staging.as_ref().map(|staged| &*staged.buffer)
     }
 
     pub(in crate::contracts) fn new(
@@ -36,22 +36,16 @@ impl ProgramEntry {
         operation: &TypedOperation,
         accesses: ProgramAccesses,
         staged: Option<&super::StagedUpload>,
-    ) -> Self {
-        let staging = staged.cloned().or_else(|| {
-            super::stage_upload(device, operation).map(|buffer| {
-                let counted = std::sync::Arc::new(census.track_owned(
-                    worldrunner_render_gpu::census::ResourceClass::Staging,
-                    "ordered upload staging",
-                    buffer.size(),
-                ));
-                super::counted_upload(buffer, counted)
-            })
-        });
-        Self {
+    ) -> Result<Self, ContractError> {
+        let staging = match staged {
+            Some(staged) => Some(staged.clone()),
+            None => super::stage_upload(device, census, operation)?,
+        };
+        Ok(Self {
             device: device.clone(),
             staging,
             accesses,
-        }
+        })
     }
 
     pub(in crate::contracts) fn texture_reads<'a>(
@@ -111,7 +105,7 @@ impl ProgramEntry {
         crate::entry_observation::record(crate::entry_observation::Recording::Entry(context.entry));
         #[cfg(feature = "test-support")]
         let emission = trace.as_ref().and_then(|trace| trace.before(encoder));
-        let staging = self.staging.as_ref().map(|staged| &staged.buffer);
+        let staging = self.staging.as_ref().map(|staged| &*staged.buffer);
         operation.encode(
             encoder,
             OperationEncoding {

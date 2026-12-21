@@ -119,6 +119,7 @@ fn fitted_color(context: &GpuContext, independent: bool) -> Vec<u8> {
     );
     let mut readback = Readback::new(
         context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         worldrunner_render_post::FrameConfig::new(size, wgpu::TextureFormat::Rgba16Float, 1),
         16 * 1024 * 1024,
     )
@@ -159,6 +160,7 @@ struct Fitted {
 fn read(context: &GpuContext, texture: &wgpu::Texture) -> Vec<u8> {
     Readback::new(
         context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         worldrunner_render_post::FrameConfig::new(
             [texture.width(), texture.height()],
             texture.format(),

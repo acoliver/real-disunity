@@ -31,6 +31,8 @@ pub enum FrameError {
     DuplicatePass(PassEntry),
     #[error(transparent)]
     ResourceContract(#[from] crate::contracts::ContractError),
+    #[error(transparent)]
+    Memory(#[from] worldrunner_render_gpu::census::MemoryRefusal),
     #[error("feature requests an undeclared pass entry {0}")]
     MissingPass(PassEntry),
     #[error("resource has no preceding producer: {0:?}")]

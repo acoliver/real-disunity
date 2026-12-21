@@ -221,6 +221,7 @@ fn capture(
     encoder.finish().submit().unwrap().index().unwrap();
     p::Readback::new(
         context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         p::FrameConfig::new([2, 2], output.format(), 1),
         4096,
     )

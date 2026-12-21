@@ -118,7 +118,7 @@ impl MemoryCensus {
             owners: Arc::clone(&self.owners),
             holds: Arc::new(AtomicU64::new(1)),
             class,
-            owner: owner.to_owned(),
+            owner: Arc::from(owner),
             bytes,
         }
     }
@@ -270,6 +270,20 @@ impl MemoryCensus {
                     .then(|| std::io::Error::other(error.to_string())),
             })?;
         Ok(Tracked::new(buffer, entry))
+    }
+
+    /// Creates a reusable staging buffer for `owner` without admission, for the frame upload
+    /// pool the census funds from headroom below device-local capacity, and counts it under
+    /// `Staging`. The caller must keep the returned [`Tracked`] alive for the buffer's use.
+    pub fn create_staging_buffer(
+        &self,
+        device: &wgpu::Device,
+        owner: &str,
+        descriptor: &wgpu::BufferDescriptor<'_>,
+    ) -> Tracked<wgpu::Buffer> {
+        let buffer = device.create_buffer(descriptor);
+        let entry = self.count_named(ResourceClass::Staging, owner, buffer.size());
+        Tracked::new(buffer, entry)
     }
 
     /// Counts an already created texture's backing bytes under `class` and `owner`, for textures
@@ -468,7 +482,7 @@ pub struct CensusEntry {
     /// Live clones of this entry, including itself.
     holds: Arc<AtomicU64>,
     class: ResourceClass,
-    owner: String,
+    owner: Arc<str>,
     bytes: u64,
 }
 
@@ -480,7 +494,7 @@ impl Clone for CensusEntry {
             owners: Arc::clone(&self.owners),
             holds: Arc::clone(&self.holds),
             class: self.class,
-            owner: self.owner.clone(),
+            owner: Arc::clone(&self.owner),
             bytes: self.bytes,
         }
     }
@@ -518,7 +532,10 @@ impl Drop for CensusEntry {
                 .owners
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(at) = owners.iter().position(|(name, _)| *name == self.owner) {
+            if let Some(at) = owners
+                .iter()
+                .position(|(name, _)| name.as_str() == self.owner.as_ref())
+            {
                 let held = owners[at].1.saturating_sub(self.bytes);
                 if held == 0 {
                     owners.remove(at);
@@ -899,6 +916,32 @@ mod tests {
             .unwrap();
         assert_eq!(census.snapshot().get(ResourceClass::Uniform), 64);
         drop((made, buffer));
+        assert_eq!(census.snapshot(), CensusSnapshot::default());
+    }
+
+    #[test]
+    fn census_staging_buffer_counts_at_zero_free_and_releases_on_drop() {
+        let gpu =
+            crate::test_support::TestGpu::shared(&crate::device::DeviceRequirements::default())
+                .unwrap();
+        let census = MemoryCensus::new();
+        census.set_device_local(crate::census::HEADROOM_BYTES);
+        assert_eq!(census.free(), Some(0));
+        let descriptor = wgpu::BufferDescriptor {
+            label: Some("frame upload staging"),
+            size: 256,
+            usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: true,
+        };
+        let staged = census.create_staging_buffer(&gpu.device, "frame upload staging", &descriptor);
+        assert_eq!(staged.size(), 256);
+        let snapshot = census.snapshot();
+        assert_eq!(snapshot.get(ResourceClass::Staging), 256);
+        assert_eq!(
+            snapshot.owners(),
+            &[("frame upload staging".to_owned(), 256)]
+        );
+        drop(staged);
         assert_eq!(census.snapshot(), CensusSnapshot::default());
     }
 

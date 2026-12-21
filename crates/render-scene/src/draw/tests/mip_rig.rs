@@ -91,6 +91,7 @@ pub(super) fn center(
     encoder.finish().submit().unwrap().index().unwrap();
     let image = Readback::new(
         context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([RENDER; 2], HDR, 1),
         1_000_000,
     )

@@ -48,6 +48,7 @@ fn sun_visibility_capture_matches_cpu_occluder_projection_across_edge() {
     prepared.submit().unwrap().index().unwrap();
     let mut read = worldrunner_render_post::Readback::new(
         context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         worldrunner_render_post::FrameConfig::new([64, 64], wgpu::TextureFormat::Rgba16Float, 1),
         1024 * 1024,
     )

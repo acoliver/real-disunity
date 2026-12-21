@@ -74,6 +74,7 @@ fn direct(
     let format = texture.format();
     let mut readback = worldrunner_render_post::Readback::new(
         renderer.context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         worldrunner_render_post::FrameConfig::new([viewport.width, viewport.height], format, 1),
         1024 * 1024,
     )

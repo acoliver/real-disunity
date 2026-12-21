@@ -281,8 +281,13 @@ impl<'a> Rig<'a> {
             renderer,
             scene: Scene::new(device, samples.count()),
             output: texture(device, SIZE, OUTPUT),
-            readback: Readback::new(device, FrameConfig::new([SIZE, SIZE], OUTPUT, 1), 1 << 20)
-                .unwrap(),
+            readback: Readback::new(
+                device,
+                &worldrunner_render_gpu::census::MemoryCensus::new(),
+                FrameConfig::new([SIZE, SIZE], OUTPUT, 1),
+                1 << 20,
+            )
+            .unwrap(),
             submitted: 0,
         }
     }
@@ -385,10 +390,15 @@ pub(super) fn supersampled(context: &GpuContext, eye_x: i64) -> Image {
         frame(eye_x, big).view_projection,
     );
     encoder.finish().submit().unwrap().index().unwrap();
-    let bytes = Readback::new(device, FrameConfig::new([big, big], HDR, 1), 1 << 24)
-        .unwrap()
-        .read(device, context.submission(), &color)
-        .unwrap();
+    let bytes = Readback::new(
+        device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        FrameConfig::new([big, big], HDR, 1),
+        1 << 24,
+    )
+    .unwrap()
+    .read(device, context.submission(), &color)
+    .unwrap();
     let fine = decode_hdr(&bytes);
     let mut average = vec![[0.0; 3]; WIDTH * WIDTH];
     for (index, pixel) in average.iter_mut().enumerate() {

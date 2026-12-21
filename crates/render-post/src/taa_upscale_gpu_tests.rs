@@ -630,10 +630,15 @@ fn assert_history_rgb_range(pixels: &[[f64; 4]]) {
 fn probe_red(rig: &Rig, case: &Case, pixel: usize) -> f64 {
     let target = rig.encode(case, false);
     let config = FrameConfig::new(case.output(), target.format(), 1);
-    let bytes = crate::Readback::new(&rig.device, config, 1024)
-        .unwrap()
-        .read(&rig.device, &crate::test_authority(&rig.queue), target)
-        .unwrap();
+    let bytes = crate::Readback::new(
+        &rig.device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        config,
+        1024,
+    )
+    .unwrap()
+    .read(&rig.device, &crate::test_authority(&rig.queue), target)
+    .unwrap();
     f64::from(f32::from_le_bytes(
         bytes[pixel * 16..pixel * 16 + 4].try_into().unwrap(),
     ))

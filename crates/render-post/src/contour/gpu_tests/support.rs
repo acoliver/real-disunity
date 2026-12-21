@@ -205,6 +205,7 @@ impl Rig {
         encoder.finish().submit().unwrap();
         Readback::new(
             device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             FrameConfig::new(
                 [self.output.width(), self.output.height()],
                 self.output.format(),

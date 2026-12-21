@@ -312,8 +312,7 @@ struct ContextState {
     contour_layout: Option<BindGroupLayout>,
     contour: parking_lot::RwLock<Option<Context>>,
     blends: parking_lot::RwLock<BTreeMap<(SceneBlendKind, bool), Context>>,
-    contour_groups: parking_lot::RwLock<BTreeMap<u8, wgpu::BindGroup>>,
-    contour_counts: parking_lot::RwLock<BTreeMap<u8, worldrunner_render_gpu::census::CensusEntry>>,
+    contour_groups: parking_lot::RwLock<BTreeMap<u8, contour::ContourGroup>>,
     vertex: parking_lot::RwLock<BTreeMap<GeometryLayout, StageProgram>>,
     programs: parking_lot::RwLock<BTreeMap<(GeometryLayout, FeatureSet), GraphicsProgram>>,
 }
@@ -359,7 +358,6 @@ impl Context {
             contour: parking_lot::RwLock::default(),
             blends: parking_lot::RwLock::default(),
             contour_groups: parking_lot::RwLock::default(),
-            contour_counts: parking_lot::RwLock::default(),
             description,
             family: family.clone(),
             screen,

@@ -60,3 +60,28 @@ fn a_declaration_the_device_memory_cannot_hold_is_refused_by_name_before_creatio
     vertices(&resources, 512).unwrap();
     assert_eq!(census.free(), Some(1000 - 512));
 }
+
+#[test]
+fn uniform_declarations_validate_and_count_each_buffer() {
+    let resources = resources();
+    let initial = [1_u8, 2, 3, 4];
+    let second = [5_u8; 8];
+    let buffers = resources
+        .declare_uniforms("uniforms", &[4, 8], Some(&[&initial, &second]))
+        .unwrap();
+    assert_eq!(buffers.len(), 2);
+    assert_eq!(resources.bytes(), 12);
+    assert!(matches!(
+        resources.declare_uniforms("uniforms", &[4, 8], Some(&[&initial])),
+        Err(GameResourceError::Declaration { .. })
+    ));
+    assert!(matches!(
+        resources.declare_uniforms("uniforms", &[4], Some(&[&[1, 2]])),
+        Err(GameResourceError::Declaration { .. })
+    ));
+    assert!(matches!(
+        resources.declare_uniforms("uniforms", &[0], None),
+        Err(GameResourceError::Declaration { .. })
+    ));
+    assert_eq!(resources.bytes(), 12);
+}

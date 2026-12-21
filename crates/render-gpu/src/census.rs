@@ -314,6 +314,37 @@ impl MemoryCensus {
         Ok(Tracked::new(texture, entry))
     }
 
+    /// Creates a query set for `owner` once its counter storage is admitted, and counts it under
+    /// `class`. Timestamp queries use eight bytes per query.
+    ///
+    /// # Errors
+    /// [`MemoryRefusal`](crate::census::MemoryRefusal) when it does not fit; nothing is created.
+    pub fn create_query_set(
+        &self,
+        device: &wgpu::Device,
+        owner: &str,
+        descriptor: &wgpu::QuerySetDescriptor<'_>,
+    ) -> Result<Tracked<wgpu::QuerySet>, crate::census::MemoryRefusal> {
+        let bytes = u64::from(descriptor.count).saturating_mul(8);
+        let class = ResourceClass::Staging;
+        self.admit_bytes(class, owner, bytes)?;
+        let scope = crate::configuration::AllocationScope::new(device);
+        let query_set = device.create_query_set(descriptor);
+        let entry = self.count_named(class, owner, bytes);
+        scope
+            .finish()
+            .map_err(|error| crate::census::MemoryRefusal {
+                owner: owner.to_owned(),
+                class,
+                bytes,
+                free: self.free().unwrap_or(0),
+                cause: error
+                    .is_out_of_memory()
+                    .then(|| std::io::Error::other(error.to_string())),
+            })?;
+        Ok(Tracked::new(query_set, entry))
+    }
+
     /// Creates a texture for `owner` without admission, for storage a counted configuration's
     /// `AllocationSet` already admitted, and counts it under `class`.
     ///

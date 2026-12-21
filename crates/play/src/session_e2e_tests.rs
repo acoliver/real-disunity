@@ -501,7 +501,7 @@ fn assert_unshifted_read_replies(client: &mut Client) {
     let tree = client.send(&SessionCommand::UiTree);
     assert!(tree.error.is_none(), "{tree:?}");
     assert_eq!((tree.frame, tree.tick), (0, 1));
-    assert!(tree.value.as_ref().is_some_and(|value| value.is_array()));
+    assert!(tree.value.as_ref().is_some_and(serde_json::Value::is_array));
 
     let next = client.send(&SessionCommand::Step { ticks: 1 });
     assert!(next.error.is_none(), "{next:?}");
@@ -648,26 +648,10 @@ fn an_initial_capture_cannot_consume_the_scheduled_first_frame() {
 
 #[test]
 fn a_session_returns_the_scheduled_capture_after_the_window_limit() {
-    let _turn = fixture_turn();
-    let (prepared, _data) = prepared("screen-count.fixture");
-    let dir = tempfile::tempdir().unwrap();
-    let socket = dir.path().join("session.sock");
     let mut scheduled = window([64, 32]);
     scheduled.max_frames = Some(1);
     scheduled.capture_frames.insert(0);
-    let handle = spawn_session(&prepared, &scheduled, socket.clone());
-    let mut client = client(&socket);
-    let step = client.send(&SessionCommand::Step { ticks: 1 });
-    let clock = client.send(&SessionCommand::Clock);
-    let quit = client.send(&SessionCommand::Quit);
-    drop(client);
-    let captures = handle.join().unwrap().unwrap();
-    assert_eq!(captures.len(), 1);
-    assert_eq!(captures[0].frame, 0);
-    for reply in [&step, &clock, &quit] {
-        assert!(reply.error.is_none(), "{reply:?}");
-        assert_eq!((reply.frame, reply.tick), (0, 1));
-    }
+    check_session_capture(&scheduled, 0);
 }
 
 #[test]
@@ -702,4 +686,64 @@ fn rejected_text_does_not_close_the_session() {
         assert!(reply.error.is_some());
         assert_unshifted_read_replies(client);
     });
+}
+
+#[test]
+fn a_finite_max_frames_session_delivers_a_frame_one_capture_and_pointer() {
+    let dir = tempfile::tempdir().unwrap();
+    let scheduled_png = dir.path().join("scheduled.png");
+    let mut scheduled = window([64, 32]);
+    scheduled.max_frames = Some(1);
+    scheduled.capture_files.push((1, scheduled_png.clone()));
+    scheduled.pointer_events.push(ScheduledPointer {
+        frame: 1,
+        event: worldrunner_world_simulation::PointerEvent::Moved([32., 16.]),
+    });
+    check_session_capture(&scheduled, 1);
+    assert!(scheduled_png.is_file());
+}
+
+fn check_session_capture(scheduled: &PlayerWindow, frame: u64) {
+    let _turn = fixture_turn();
+    let (prepared, _data) = prepared("screen-count.fixture");
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("session.sock");
+    let ticks = frame + 1;
+    let handle = spawn_session(&prepared, scheduled, socket.clone());
+    let mut client = client(&socket);
+    let step = client.send(&SessionCommand::Step { ticks });
+    let clock = client.send(&SessionCommand::Clock);
+    let quit = client.send(&SessionCommand::Quit);
+    drop(client);
+    let captures = handle.join().unwrap().unwrap();
+    assert_eq!(captures.len(), 1);
+    assert_eq!(captures[0].frame, frame);
+    for reply in [&step, &clock, &quit] {
+        assert!(reply.error.is_none(), "{reply:?}");
+        assert_eq!((reply.frame, reply.tick), (frame, ticks), "{reply:?}");
+    }
+    assert!(clock.value.unwrap()["game_time"].is_number());
+    assert!(quit.value.is_none());
+    assert!(!socket.exists());
+}
+
+#[test]
+fn a_session_rejects_invalid_positions_even_past_the_window_limit() {
+    let _turn = fixture_turn();
+    let (prepared, _data) = prepared("session-ui.fixture");
+    let mut scheduled = window([64, 64]);
+    scheduled.max_frames = Some(1);
+    scheduled.pointer_events.push(ScheduledPointer {
+        frame: 1,
+        event: worldrunner_world_simulation::PointerEvent::Moved([f64::NAN, 32.]),
+    });
+    let Err(error) = crate::retained_driver::start_driver_for_session(&prepared, &scheduled) else {
+        panic!("an invalid scheduled pointer was accepted");
+    };
+    assert!(
+        error
+            .to_string()
+            .contains("pointer event at frame 1 is invalid"),
+        "{error}"
+    );
 }

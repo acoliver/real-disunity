@@ -480,11 +480,14 @@ pub(crate) fn start_driver_for_session(
     prepared: &PreparedPlayer,
     window: &PlayerWindow,
 ) -> Result<(RetainedHost, PlayerRetainedDriver, SharedGpu), PlayError> {
-    window.validate()?;
+    // The client decides when the session ends, including for scheduled input and captures.
+    let mut scheduled = window.clone();
+    scheduled.max_frames = None;
+    scheduled.validate()?;
     let mut shared = headless_shared_gpu();
     let options = ViewerOptions {
         render_clock: RenderClock::Fixed(Duration::ZERO),
-        ..viewer_options(window)
+        ..viewer_options(&scheduled)
     };
     let gpu = window_gpu(
         &prepared.data,
@@ -494,10 +497,7 @@ pub(crate) fn start_driver_for_session(
             options: &options,
         },
     )?;
-    // A session ends on client shutdown. Its captures include the composed UI,
-    // even when the game has not drawn into a screen texture.
-    let mut scheduled = window.clone();
-    scheduled.max_frames = None;
+    // Capture the composed UI even before the game draws a screen texture.
     let (viewer, driver) = start_window(prepared, &scheduled, options, gpu)?;
     Ok((viewer, driver, shared))
 }

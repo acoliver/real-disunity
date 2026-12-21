@@ -325,6 +325,30 @@ fn move_schedules_only_position_on_its_requested_frame() {
 }
 
 #[test]
+fn session_pointer_scripts_ignore_window_frame_limits_but_check_coordinates() {
+    let mut options = parsed(&[
+        "--player",
+        "Game_Data",
+        "--session",
+        "run.sock",
+        "--frames",
+        "1",
+        "--move",
+        "1",
+        "16",
+        "8",
+    ])
+    .unwrap();
+    super::check_pointer_scripts(&options).unwrap();
+    options.size = Some([16, 16]);
+    assert!(
+        super::check_pointer_scripts(&options)
+            .unwrap_err()
+            .contains("outside the 16x16 client")
+    );
+}
+
+#[test]
 fn pointer_scripts_reject_bad_coordinates_frames_and_headless_modes() {
     for args in [
         &["--move", "0", "-1", "2"][..],

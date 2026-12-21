@@ -162,7 +162,7 @@ impl SessionScript {
                 match push_text(host, &TextInput::Commit(text.clone())) {
                     Ok(()) => self.reply_ok(host, None),
                     Err(PlayError::Host(HostError::Native { message, .. })) => {
-                        self.reply_error(message)
+                        self.reply_error(message);
                     }
                     Err(error) => return Err(error),
                 }

@@ -98,7 +98,7 @@ Key actions are `down`, `up` and `tap`. Buttons are `left`, `middle` and `right`
 `--key`, `--move`, `--click`, `--wheel` and `--capture` run at their scheduled game frames and produce no socket replies.
 For example, with `--capture 0:first.png`, sending `{"command":"step","ticks":2}` writes `first.png` at frame 0 and returns one reply at frame 1, tick 2.
 
-A session ends on Quit or disconnect, regardless of `--frames`. Play reports any unwritten scheduled files after closing the socket.
+In a session, `--frames` limits neither scheduled input nor captures. The client controls how far Play advances. Quit or disconnect ends the session. Play reports any unwritten scheduled files after closing the socket.
 To finish, send `{"command":"quit"}` and read the final reply. Play closes the connection after that reply, so the client can read to EOF without closing its end first.
 Disconnecting between commands also ends the session. Play removes the socket path on shutdown. If writing a reply takes more than one second, Play closes the connection.
 

@@ -516,7 +516,9 @@ fn play(arguments: Arguments, origin: std::time::Instant) -> Result<(), String> 
 }
 
 fn check_pointer_scripts(arguments: &Arguments) -> Result<(), String> {
-    if let Some(frames) = arguments.frames
+    let session = arguments.player.is_some() && arguments.session_socket.is_some();
+    if !session
+        && let Some(frames) = arguments.frames
         && let Some(event) = arguments
             .pointer_events
             .iter()

@@ -105,7 +105,7 @@ impl RendererConfiguration {
         screen_allocations(self, &mut set);
         if self.contour_ids {
             set.extend(worldrunner_render_post::allocation::contour_allocations(
-                self.frame,
+                self.frame, self.post,
             ));
             set.texture(
                 "contour IDs",

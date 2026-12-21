@@ -3,12 +3,13 @@
 use crate::{FrameConfig, HdrPostSettings};
 use worldrunner_render_gpu::configuration::AllocationSet;
 
-/// Worst-case reservation for three dynamically active contour slots. The display input is
-/// created at the frame's output extent by `CopyOutput::build_contours`; the remaining buffers
-/// are per slot. No resources are allocated here; inactive slots retain none of this storage.
-pub fn contour_allocations(config: FrameConfig) -> AllocationSet {
+/// Worst-case reservation for three dynamically active contour slots. The scene compositor builds
+/// contours through `ToneMapOutput`, whose tone pass writes the display input on the post grid
+/// (`HdrPostSettings::post_extent`); the remaining buffers are per slot. No resources are
+/// allocated here; inactive slots retain none of this storage.
+pub fn contour_allocations(config: FrameConfig, settings: HdrPostSettings) -> AllocationSet {
     let mut set = AllocationSet::default();
-    let [w, h] = config.output_extent();
+    let [w, h] = settings.post_extent(config);
     set.texture(
         "contour display input",
         [w, h, 1],

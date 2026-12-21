@@ -54,6 +54,191 @@ fn replaced_declared_store_stays_charged_until_retired_owner_is_dropped() {
 }
 
 #[test]
+fn declared_store_charge_lasts_until_the_retired_resident_is_collected() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let context = pollster::block_on(super::super::GpuContext::request_for_test()).unwrap();
+    let old = source(128, false);
+    let next = source(4, true);
+    let profile = crate::FrameProfile::Hdr {
+        samples: 1,
+        tone_map: crate::ToneMap::Reinhard,
+    };
+    let mut host = RetainedHost::new(
+        old.clone(),
+        crate::ViewerOptions {
+            size: [8, 8],
+            frame_profile: profile,
+            ..crate::tests::options()
+        },
+    )
+    .unwrap();
+    let mut presentation = Presentation::new(
+        &context,
+        crate::presentation::COLOR,
+        [Viewport {
+            width: 8,
+            height: 8,
+        }; 2],
+        profile,
+        old.effects(),
+        &crate::presentation::PresentationPolicy {
+            game: crate::GameRendering::default(),
+            receiver_gradients:
+                worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
+            budget: crate::PresentationBudget(2 * 1024 * 1024).into(),
+            recipes: false,
+            capture_pool: crate::CapturePoolPolicy::default(),
+        },
+    )
+    .unwrap();
+    let mut resident = super::super::environment::new_resident(
+        &context,
+        &old,
+        None,
+        profile,
+        &mut presentation,
+        &mut crate::renderer::texture_tiers::TextureTiers::default(),
+        &old_game(),
+    )
+    .unwrap();
+    let mut target = worldrunner_render_scene::offscreen::OffscreenTarget::new(
+        context.device(),
+        Viewport {
+            width: 8,
+            height: 8,
+        },
+    )
+    .unwrap();
+    super::tests::draw(
+        &context,
+        &mut resident,
+        &mut presentation,
+        &host,
+        &mut target,
+    );
+    assert_census_total(&context, "old declared store census", 16);
+    host.apply(crate::RetainedUpdate::ReplaceScene(Box::new(
+        crate::SceneContent {
+            scene: next.clone(),
+            game: new_game(),
+            camera: crate::tests::START_CAMERA,
+            settings: Some(crate::FrameSettings {
+                shadows: None,
+                frame_profile: profile,
+                presentation_budget: crate::PresentationBudget(512 * 1024 * 1024).into(),
+            }),
+        },
+    )))
+    .unwrap();
+    let mut streaming = Streaming::new(None, profile);
+    let viewport = Viewport {
+        width: 8,
+        height: 8,
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while streaming.retired.is_empty() {
+        context.device().poll(wgpu::PollType::Poll).unwrap();
+        let outcome = streaming.publish(
+            &context,
+            &mut resident,
+            &mut presentation,
+            &mut host,
+            Some(viewport),
+        );
+        outcome.unwrap();
+        assert!(
+            std::time::Instant::now() < deadline,
+            "replacement did not publish"
+        );
+        std::thread::yield_now();
+    }
+    assert_eq!(host.ready_generation(), 1);
+    assert_eq!(streaming.retired.len(), 1);
+    let serial = streaming.retired[0].0;
+    assert!(serial > 0);
+    assert_eq!(
+        resident.scene_mut().declared_resources().unwrap().bytes(),
+        32
+    );
+    assert_census_total(&context, "old declared store census", 16);
+    assert_census_total(&context, "new declared store census", 32);
+    streaming.collect(serial - 1);
+    assert_eq!(streaming.retired.len(), 1);
+    assert_census_total(&context, "old declared store census", 16);
+    assert_census_total(&context, "new declared store census", 32);
+    streaming.collect(serial);
+    assert!(streaming.retired.is_empty());
+    assert_census_total(&context, "new declared store census", 32);
+    let snapshot = context.submission().census().snapshot();
+    assert!(
+        !snapshot
+            .owners()
+            .iter()
+            .any(|(name, _)| name == "old declared store census"),
+        "the retired store's census entry drops once the retired resident is collected"
+    );
+}
+
+fn old_game() -> crate::GameRendering {
+    crate::GameRendering {
+        declared: Some(std::sync::Arc::new(|_, resources| {
+            resources
+                .declare_buffer(
+                    &worldrunner_render_scene::compositor::GameBufferDeclaration {
+                        label: "old declared store census",
+                        usage: worldrunner_render_scene::compositor::GameBufferUsage::Uniform,
+                        contents: &[0; 16],
+                    },
+                )
+                .map_err(|error| error.to_string())?;
+            Ok((
+                crate::GameMaterialPrograms::default(),
+                Some(crate::DeferredRoute::new(vec![(
+                    "albedo",
+                    wgpu::TextureFormat::Rgba8Unorm,
+                )])),
+            ))
+        })),
+        ..crate::GameRendering::default()
+    }
+}
+
+fn new_game() -> crate::GameRendering {
+    crate::GameRendering {
+        declared: Some(std::sync::Arc::new(|_, resources| {
+            resources
+                .declare_buffer(
+                    &worldrunner_render_scene::compositor::GameBufferDeclaration {
+                        label: "new declared store census",
+                        usage: worldrunner_render_scene::compositor::GameBufferUsage::Uniform,
+                        contents: &[0; 32],
+                    },
+                )
+                .map_err(|error| error.to_string())?;
+            Ok((
+                crate::GameMaterialPrograms::default(),
+                Some(crate::DeferredRoute::new(vec![(
+                    "albedo",
+                    wgpu::TextureFormat::Rgba8Unorm,
+                )])),
+            ))
+        })),
+        ..crate::GameRendering::default()
+    }
+}
+
+fn assert_census_total(context: &super::super::GpuContext, label: &str, bytes: u64) {
+    let snapshot = context.submission().census().snapshot();
+    let total = snapshot
+        .owners()
+        .iter()
+        .filter(|(name, _)| name == label)
+        .map(|(_, bytes)| *bytes)
+        .sum::<u64>();
+    assert_eq!(total, bytes, "census total for {label}");
+}
+
+#[test]
 fn first_resident_registers_declared_programs_and_deferred_route() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();

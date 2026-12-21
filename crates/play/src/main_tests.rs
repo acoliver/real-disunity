@@ -412,3 +412,82 @@ fn a_screen_belongs_to_a_windowless_player_run() {
 fn arg_needs_a_value() {
     assert!(parsed(&["--player", "Game_Data", "--arg"]).is_err());
 }
+
+#[test]
+fn session_mode_requires_player_even_when_a_game_name_is_given() {
+    for args in [
+        &["--session", "run.sock"][..],
+        &["snake", "--session", "run.sock"][..],
+    ] {
+        let error =
+            super::play(parsed(args).expect("parses"), std::time::Instant::now()).unwrap_err();
+        assert_eq!(error, "--session requires --player", "{args:?}");
+    }
+}
+
+#[test]
+fn session_mode_rejects_screen_and_read_target_before_player_preparation() {
+    for (option, file) in [("--screen", "0:out.png"), ("--read-target", "0:0:out.png")] {
+        let args = [
+            "--player",
+            "Game_Data",
+            "--session",
+            "run.sock",
+            option,
+            file,
+        ];
+        let error =
+            super::play(parsed(&args).expect("parses"), std::time::Instant::now()).unwrap_err();
+        assert!(
+            error.contains("--session") && error.contains(option),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn session_mode_rejects_update_phase_timers_with_every_window_selector() {
+    for extra in [
+        &[][..],
+        &["--size", "64x64"][..],
+        &["--capture", "0:out.png"][..],
+        &["--key", "0:w:down"][..],
+    ] {
+        let mut args = vec![
+            "--player",
+            "Game_Data",
+            "--session",
+            "run.sock",
+            "--update-phase-timers",
+        ];
+        args.extend_from_slice(extra);
+        let arguments = parsed(&args).expect("parses");
+        assert_eq!(
+            arguments.check_update_timings().unwrap_err(),
+            "--update-phase-timers requires a windowed --player run",
+            "{extra:?}"
+        );
+    }
+}
+
+#[test]
+fn session_mode_selects_the_default_extent_without_changing_other_launches() {
+    let screen = |extra: &[&str]| {
+        let mut args = vec!["--player", "Game_Data"];
+        args.extend_from_slice(extra);
+        super::launch_screen(&parsed(&args).expect("parses"))
+    };
+    assert_eq!(screen(&[]), None);
+    assert_eq!(screen(&["--session", "run.sock"]), Some([1920, 1080]));
+    assert_eq!(
+        screen(&["--session", "run.sock", "--size", "64x32"]),
+        Some([64, 32])
+    );
+    assert_eq!(screen(&["--size", "64x32"]), Some([64, 32]));
+    assert_eq!(screen(&["--screen", "0:out.png"]), Some([1920, 1080]));
+    assert_eq!(
+        screen(&["--read-target", "0:0:out.png"]),
+        Some([1920, 1080])
+    );
+    assert_eq!(screen(&["--move", "0", "12", "15"]), Some([1920, 1080]));
+}

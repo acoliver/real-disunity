@@ -58,9 +58,11 @@ It writes the script layouts of the player's game assemblies with `csharp/Disuni
 The bridge resolves the player's assemblies in its load context, runs the player's startup hooks in Unity's phase order around the scene, loads the scene's plan and the host advances `--frames` frames (one by default) of `--fixed-dt` milliseconds (1/60 s by default).
 `--scene` names the scene file, `level0` by default.
 
-With `--session SOCKET`, the windowless player accepts one client on a Unix socket. Choose an unused path in a private directory.
+With `--player DATA --session SOCKET`, the windowless player accepts one client on a Unix socket.
+Choose an unused path in a private directory. Play refuses to bind over an existing file or socket.
+The player and viewer use `--size` or default to 1920×1080.
 Send one UTF-8 JSON command per line and read each reply before sending the next command.
-Session updates use a fixed 1/60-second step by default. `--fixed-dt` sets a positive step in milliseconds. `--screen` and `--read-target` cannot be combined with `--session`.
+Session updates use a fixed 1/60-second step by default. `--fixed-dt` sets a positive step in milliseconds. `--session` requires `--player` and rejects `--screen`, `--read-target` and `--update-phase-timers` before loading the player.
 
 The portable `session-ui.fixture` tests use the labels `Press` and `Clicked`. This example steps once to show the controls, clicks the button, and captures the result:
 
@@ -106,7 +108,7 @@ In a session, `--frames` limits neither scheduled input nor captures. The client
 For example, with `--frames 1 --click 1 32 32`, step three ticks to process the press at frame 1 and the release at frame 2.
 Quit or disconnect ends the session. Play reports any unwritten scheduled files after closing the socket.
 To finish, send `{"command":"quit"}` and read the final reply. Play closes the connection after that reply, so the client can read to EOF without closing its end first.
-Closing the connection during a long step ends the session without waiting for the remaining ticks. Closing only the client’s write end still lets it read the pending reply. Play removes the socket path on shutdown. If writing a reply takes more than one second, Play closes the connection.
+Closing the connection during a long step ends the session without waiting for the remaining ticks. Closing only the client’s write end still lets it read the pending reply. On shutdown, Play removes the path only if it still identifies the original socket. If writing a reply takes more than one second, Play closes the connection.
 
 `--player-font NAME=FILE` supplies bytes for a built player's font with the exact plan name when that font has a zero-length embedded range, for example `--player-font LegacyRuntime=/path/to/font.ttf`. Repeat it for additional names; duplicate or empty names and missing file paths are rejected. Embedded font bytes remain authoritative. A zero-length font uses its exact-name override when supplied, otherwise the bridge's bundled Liberation Sans Regular 2.1.5 face. The font is embedded in `Disunity.Play.dll`, so built players do not depend on host font installation or font discovery. The supplied file path is read by the managed player loader. This option applies only to `--player`; project `--font FILE` behavior is unchanged.
 

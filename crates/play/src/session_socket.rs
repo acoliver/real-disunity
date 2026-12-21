@@ -7,6 +7,7 @@
 //! Join follows a queued Quit reply. Every blocking operation checks for shutdown
 //! between chunks or has a deadline, so even a stalled client cannot hold the driver.
 use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::Arc;
@@ -23,6 +24,7 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
 pub(crate) struct SessionSocket {
     handle: Option<thread::JoinHandle<()>>,
     path: std::path::PathBuf,
+    identity: (u64, u64),
     stop: Arc<AtomicBool>,
 }
 
@@ -34,17 +36,19 @@ impl SessionSocket {
         commands: Sender<SessionCommand>,
         replies: Receiver<SessionResult>,
     ) -> Result<Self, std::io::Error> {
-        let _ = std::fs::remove_file(path);
         let listener = UnixListener::bind(path)?;
-        listener.set_nonblocking(true)?;
-        let stop = Arc::new(AtomicBool::new(false));
-        let stopping = Arc::clone(&stop);
-        let handle = thread::spawn(move || serve(&listener, &commands, &replies, &stopping));
-        Ok(Self {
-            handle: Some(handle),
+        let mut socket = Self {
+            handle: None,
             path: path.to_path_buf(),
-            stop,
-        })
+            identity: socket_identity(path)?,
+            stop: Arc::new(AtomicBool::new(false)),
+        };
+        listener.set_nonblocking(true)?;
+        let stopping = Arc::clone(&socket.stop);
+        socket.handle = Some(thread::spawn(move || {
+            serve(&listener, &commands, &replies, &stopping);
+        }));
+        Ok(socket)
     }
 
     /// The caller has queued the Quit result before joining.
@@ -60,8 +64,19 @@ impl Drop for SessionSocket {
             handle.thread().unpark();
             let _ = handle.join();
         }
-        let _ = std::fs::remove_file(&self.path);
+        if socket_identity(&self.path).ok() == Some(self.identity) {
+            let _ = std::fs::remove_file(&self.path);
+        }
     }
+}
+
+// The name can be reused while the session still holds its original listener.
+fn socket_identity(path: &Path) -> std::io::Result<(u64, u64)> {
+    let meta = std::fs::symlink_metadata(path)?;
+    if !meta.file_type().is_socket() {
+        return Err(std::io::Error::other("session path is no longer a socket"));
+    }
+    Ok((meta.dev(), meta.ino()))
 }
 
 fn serve(

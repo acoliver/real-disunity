@@ -4,7 +4,7 @@
 use super::*;
 use crate::session_protocol::{SessionCommand, SessionResult};
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -412,4 +412,62 @@ fn closing_only_the_write_end_preserves_the_pending_reply() {
         assert!(join_within(socket, limit));
         assert!(!path.exists());
     }
+}
+
+#[test]
+fn session_path_failed_bind_keeps_existing_regular_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("session.sock");
+    std::fs::write(&path, b"keep me").unwrap();
+    let (commands, _inbox) = mpsc::channel();
+    let (_replies, results) = mpsc::channel();
+    let Err(error) = SessionSocket::listen(&path, commands, results) else {
+        panic!("bind over an existing file must fail");
+    };
+    assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
+    assert_eq!(std::fs::read(&path).unwrap(), b"keep me");
+}
+
+#[test]
+fn session_path_failed_bind_keeps_active_listener_usable() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("session.sock");
+    let original = UnixListener::bind(&path).unwrap();
+    let (commands, _inbox) = mpsc::channel();
+    let (_replies, results) = mpsc::channel();
+    let Err(error) = SessionSocket::listen(&path, commands, results) else {
+        panic!("bind over an active listener must fail");
+    };
+    assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
+    original.set_nonblocking(true).unwrap();
+    let _client = UnixStream::connect(&path).unwrap();
+    original.accept().unwrap();
+}
+
+#[test]
+fn session_path_drop_keeps_replaced_regular_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("session.sock");
+    let (commands, _inbox) = mpsc::channel();
+    let (_replies, results) = mpsc::channel();
+    let socket = SessionSocket::listen(&path, commands, results).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    std::fs::write(&path, b"replacement").unwrap();
+    drop(socket);
+    assert_eq!(std::fs::read(&path).unwrap(), b"replacement");
+}
+
+#[test]
+fn session_path_drop_keeps_replaced_listener() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("session.sock");
+    let (commands, _inbox) = mpsc::channel();
+    let (_replies, results) = mpsc::channel();
+    let socket = SessionSocket::listen(&path, commands, results).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let replacement = UnixListener::bind(&path).unwrap();
+    drop(socket);
+    replacement.set_nonblocking(true).unwrap();
+    let _client = UnixStream::connect(&path).unwrap();
+    replacement.accept().unwrap();
 }

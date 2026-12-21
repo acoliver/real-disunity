@@ -2,7 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use crate::binding::{BindingAddress, BindingSource, ResourceBinding, ResourceLayout};
+use crate::binding::{
+    BindingAddress, BindingSource, ResourceBinding, ResourceKind, ResourceLayout,
+};
 use crate::module::{StageKind, StageProgram};
 use crate::program::ExternalSet;
 use crate::reflect::Reflected;
@@ -339,4 +341,114 @@ fn used_by(stage: &StageProgram, declared: &ResourceBinding) -> bool {
         .reflected()
         .iter()
         .any(|r| r.set == declared.at.set && r.binding == declared.at.binding)
+}
+
+/// Reflects one external set from the resources used by the supplied stages.
+/// The mapping selects each engine semantic and may refine its reflected resource kind.
+pub fn reflected_external_layout<F>(
+    stages: &[&StageProgram],
+    set: u32,
+    mut map: F,
+) -> Result<(ResourceLayout, Vec<String>), LayoutError>
+where
+    F: FnMut(&str, ResourceKind) -> (crate::binding::EngineSemantic, ResourceKind),
+{
+    let mut merged = BTreeMap::new();
+    let mut names = BTreeMap::new();
+    for stage in stages {
+        for resource in stage.reflected() {
+            if resource.set != set {
+                return Err(LayoutError::Declaration {
+                    reason: format!(
+                        "reflected resource {} is at unexpected set {}; expected set {set}",
+                        resource.name, resource.set
+                    ),
+                });
+            }
+            let kind = ResourceKind::of_binding_type(&resource.ty, resource.min_size).ok_or_else(
+                || LayoutError::Mismatch {
+                    set,
+                    binding: resource.binding,
+                    declared: "supported external resource".into(),
+                    found: format!("{:?}", resource.ty),
+                },
+            )?;
+            let (semantic, kind) = map(&resource.name, kind);
+            merge(
+                &mut merged,
+                Slot {
+                    set,
+                    binding: resource.binding,
+                    visibility: stage.module().kind.visibility(),
+                    ty: kind.binding_type(),
+                    min_size: kind.min_size().max(resource.min_size),
+                    source: BindingSource::Engine(semantic),
+                },
+            )?;
+            names
+                .entry(resource.binding)
+                .or_insert_with(|| resource.name.clone());
+        }
+    }
+    let names = names.into_values().collect();
+    let bindings = merged
+        .into_values()
+        .map(|slot| crate::binding::ResourceBinding {
+            at: BindingAddress {
+                set: slot.set,
+                binding: slot.binding,
+            },
+            source: slot.source,
+            visibility: slot.visibility,
+            kind: ResourceKind::of_binding_type(&slot.ty, slot.min_size)
+                .expect("reflected binding types have resource kinds"),
+        })
+        .collect();
+    Ok((ResourceLayout::new(bindings), names))
+}
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+    use crate::module::{StageDeclarations, StageKind, StageModule, StageSource};
+    use std::sync::Arc;
+
+    fn stage(kind: StageKind, source: &str) -> StageProgram {
+        StageProgram::new(
+            StageModule {
+                source: StageSource::Wgsl(Arc::from(source)),
+                entry_point: "main".into(),
+                kind,
+            },
+            StageDeclarations::default(),
+        )
+        .expect("synthetic stage validates")
+    }
+
+    #[test]
+    fn reflected_external_layout() {
+        let vertex = stage(
+            StageKind::Vertex,
+            "struct U { value: vec4<f32> }; @group(2) @binding(4) var<uniform> shared_data: U; @vertex fn main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> { return shared_data.value + vec4<f32>(f32(i)); }",
+        );
+        let fragment = stage(
+            StageKind::Fragment,
+            "struct U { value: vec4<f32> }; @group(2) @binding(4) var<uniform> shared_data: U; @group(2) @binding(8) var tex: texture_2d<f32>; @group(2) @binding(9) var samp: sampler; @fragment fn main() -> @location(0) vec4<f32> { return textureSample(tex, samp, vec2<f32>(0.5)) + shared_data.value; }",
+        );
+        let (layout, names) =
+            super::reflected_external_layout(&[&vertex, &fragment], 2, |_, kind| {
+                (crate::binding::EngineSemantic::named("game.input"), kind)
+            })
+            .expect("external declarations reflect");
+        assert_eq!(names, ["shared_data", "tex", "samp"]);
+        assert_eq!(layout.bindings.len(), 3);
+        assert!(
+            layout.bindings[0]
+                .visibility
+                .contains(wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT)
+        );
+        assert_eq!(
+            layout.bindings[0].kind,
+            crate::binding::ResourceKind::Uniform { min_size: 16 }
+        );
+    }
 }

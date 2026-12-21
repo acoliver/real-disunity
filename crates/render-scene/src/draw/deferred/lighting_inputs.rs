@@ -3,6 +3,7 @@
 //! named engine semantic, so a lighting program names the ones it reads and the route fixes no
 //! binding order. A frame without one of them imports a neutral stand-in under the same name:
 //! cascades that light every point, occlusion that hides nothing and a black environment.
+use worldrunner_render_gpu::census::{MemoryCensus, MemoryRefusal, ResourceClass, Tracked};
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_program::binding::EngineSemantic;
 use worldrunner_render_program::runtime::{Import, ImportTable};
@@ -71,29 +72,38 @@ impl LightingInputs {
 /// neutral stand-ins. They outlive the prepared sets that import them.
 #[derive(Debug)]
 pub(super) struct InputResources {
-    matrices: wgpu::Buffer,
+    matrices: Tracked<wgpu::Buffer>,
     specular_sampler: wgpu::Sampler,
-    cascades: (wgpu::Texture, wgpu::TextureView),
+    cascades: (Tracked<wgpu::Texture>, wgpu::TextureView),
     compare: wgpu::Sampler,
-    ssao: (wgpu::Texture, wgpu::TextureView),
-    cube: (wgpu::Texture, wgpu::TextureView),
+    ssao: (Tracked<wgpu::Texture>, wgpu::TextureView),
+    cube: (Tracked<wgpu::Texture>, wgpu::TextureView),
 }
 
 impl InputResources {
-    pub(super) fn new(device: &wgpu::Device, authority: &SubmissionAuthority) -> Self {
-        let neutral = |format, bytes: &[u8], layers, dimension| {
-            neutral_texture(device, authority, (format, bytes), layers, dimension)
+    pub(super) fn new(
+        device: &wgpu::Device,
+        census: &MemoryCensus,
+        authority: &SubmissionAuthority,
+    ) -> Result<Self, MemoryRefusal> {
+        let neutral = |name: &str, spec: &NeutralSpec<'_>| {
+            neutral_texture(device, census, authority, name, spec)
         };
-        Self {
-            matrices: device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("deferred shadow matrices"),
-                size: SHADOW_MATRICES_BYTES,
-                // Copied out only by readbacks of the frame's inputs.
-                usage: wgpu::BufferUsages::UNIFORM
-                    | wgpu::BufferUsages::COPY_DST
-                    | wgpu::BufferUsages::COPY_SRC,
-                mapped_at_creation: false,
-            }),
+        Ok(Self {
+            matrices: census.create_buffer(
+                device,
+                "deferred lighting matrices",
+                ResourceClass::Uniform,
+                &wgpu::BufferDescriptor {
+                    label: Some("deferred shadow matrices"),
+                    size: SHADOW_MATRICES_BYTES,
+                    // Copied out only by readbacks of the frame's inputs.
+                    usage: wgpu::BufferUsages::UNIFORM
+                        | wgpu::BufferUsages::COPY_DST
+                        | wgpu::BufferUsages::COPY_SRC,
+                    mapped_at_creation: false,
+                },
+            )?,
             specular_sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("deferred specular sampler"),
                 mag_filter: wgpu::FilterMode::Linear,
@@ -102,29 +112,38 @@ impl InputResources {
                 ..Default::default()
             }),
             cascades: neutral(
-                wgpu::TextureFormat::Depth16Unorm,
-                &[0xff; 2],
-                1,
-                wgpu::TextureViewDimension::D2Array,
-            ),
+                "deferred lighting neutral cascades",
+                &NeutralSpec {
+                    format: wgpu::TextureFormat::Depth16Unorm,
+                    texel: &[0xff; 2],
+                    layers: 1,
+                    dimension: wgpu::TextureViewDimension::D2Array,
+                },
+            )?,
             compare: device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("deferred neutral shadow sampler"),
                 compare: Some(wgpu::CompareFunction::LessEqual),
                 ..Default::default()
             }),
             ssao: neutral(
-                wgpu::TextureFormat::R32Float,
-                &1.0_f32.to_le_bytes(),
-                1,
-                wgpu::TextureViewDimension::D2,
-            ),
+                "deferred lighting neutral ssao",
+                &NeutralSpec {
+                    format: wgpu::TextureFormat::R32Float,
+                    texel: &1.0_f32.to_le_bytes(),
+                    layers: 1,
+                    dimension: wgpu::TextureViewDimension::D2,
+                },
+            )?,
             cube: neutral(
-                wgpu::TextureFormat::Rgba16Float,
-                &[0; 8],
-                6,
-                wgpu::TextureViewDimension::Cube,
-            ),
-        }
+                "deferred lighting neutral cube",
+                &NeutralSpec {
+                    format: wgpu::TextureFormat::Rgba16Float,
+                    texel: &[0; 8],
+                    layers: 6,
+                    dimension: wgpu::TextureViewDimension::Cube,
+                },
+            )?,
+        })
     }
 
     /// Writes the frame's cascade data into the matrices uniform.
@@ -136,31 +155,31 @@ impl InputResources {
     pub(super) fn import(&self, table: &mut ImportTable, inputs: &LightingInputs) {
         let named = EngineSemantic::named;
         let (texture, view, compare) = inputs.shadows.as_ref().map_or_else(
-            || (&self.cascades.0, &self.cascades.1, &self.compare),
-            |input| (&input.texture, &input.depth, &input.sampler),
+            || (self.cascades.0.resource(), &self.cascades.1, &self.compare),
+            |input| (input.texture.clone(), &input.depth, &input.sampler),
         );
         table.insert(Import::texture_array(
             named(SHADOW_CASCADES),
-            texture.clone(),
+            texture,
             view.clone(),
         ));
         table.insert(Import::sampler(named(SHADOW_SAMPLER), compare.clone()));
         table.insert(Import::buffer(
             named(SHADOW_MATRICES),
-            self.matrices.clone(),
+            self.matrices.resource(),
         ));
         let (texture, view) = inputs.occlusion.as_ref().map_or_else(
-            || (&self.ssao.0, &self.ssao.1),
-            |input| (&input.texture, &input.view),
+            || (self.ssao.0.resource(), &self.ssao.1),
+            |input| (input.texture.clone(), &input.view),
         );
-        table.insert(Import::texture(named(SSAO), texture.clone(), view.clone()));
+        table.insert(Import::texture(named(SSAO), texture, view.clone()));
         let (texture, view) = inputs.environment.as_ref().map_or_else(
-            || (&self.cube.0, &self.cube.1),
-            |input| (&input.texture, &input.cube),
+            || (self.cube.0.resource(), &self.cube.1),
+            |input| (input.texture.clone(), &input.cube),
         );
         table.insert(Import::texture_view(
             named(SPECULAR_CUBE),
-            texture.clone(),
+            texture,
             view.clone(),
             wgpu::TextureViewDimension::Cube,
         ));
@@ -176,29 +195,47 @@ impl InputResources {
     }
 }
 
+struct NeutralSpec<'a> {
+    format: wgpu::TextureFormat,
+    texel: &'a [u8],
+    layers: u32,
+    dimension: wgpu::TextureViewDimension,
+}
+
 /// A 1x1 texture of `layers` layers, each holding `texel`.
 fn neutral_texture(
     device: &wgpu::Device,
+    census: &MemoryCensus,
     authority: &SubmissionAuthority,
-    (format, texel): (wgpu::TextureFormat, &[u8]),
-    layers: u32,
-    dimension: wgpu::TextureViewDimension,
-) -> (wgpu::Texture, wgpu::TextureView) {
+    owner: &str,
+    spec: &NeutralSpec<'_>,
+) -> Result<(Tracked<wgpu::Texture>, wgpu::TextureView), MemoryRefusal> {
+    let NeutralSpec {
+        format,
+        texel,
+        layers,
+        dimension,
+    } = *spec;
     let size = wgpu::Extent3d {
         width: 1,
         height: 1,
         depth_or_array_layers: layers,
     };
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("deferred lighting neutral input"),
-        size,
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-    });
+    let texture = census.create_texture(
+        device,
+        owner,
+        ResourceClass::Texture,
+        &wgpu::TextureDescriptor {
+            label: Some("deferred lighting neutral input"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        },
+    )?;
     let bytes: Vec<u8> = (0..layers).flat_map(|_| texel.iter().copied()).collect();
     authority.write_texture(
         texture.as_image_copy(),
@@ -214,7 +251,7 @@ fn neutral_texture(
         dimension: Some(dimension),
         ..Default::default()
     });
-    (texture, view)
+    Ok((texture, view))
 }
 
 /// The [`SHADOW_MATRICES`] uniform for `shadows`, zero cascades when there are none.

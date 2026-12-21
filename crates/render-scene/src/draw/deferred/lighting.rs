@@ -70,10 +70,10 @@ impl super::super::SceneGpu {
             return Ok(());
         }
         let device = pipelines.object_context().device();
-        let resources = cache.take().map_or_else(
-            || InputResources::new(device, authority),
-            |stale| stale.inputs,
-        );
+        let resources = match cache.take() {
+            Some(stale) => stale.inputs,
+            None => InputResources::new(device, &self.instances.census, authority)?,
+        };
         resources.write(authority, inputs);
         let formats = PassFormats {
             color: color_format,

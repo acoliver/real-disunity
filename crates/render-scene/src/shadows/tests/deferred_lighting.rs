@@ -5,6 +5,7 @@ use super::deferred_gbuffer::{ALBEDO, read_rgba8, route};
 use super::fixture::{settings, view};
 use super::*;
 use std::sync::Arc;
+use worldrunner_render_gpu::census::ResourceClass;
 use worldrunner_render_program::binding::{
     BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind, ResourceLayout,
 };
@@ -69,6 +70,89 @@ fn render(
         .gbuffer_texture(0)
         .map(|texture| read_rgba8(context, &texture));
     (image, albedo)
+}
+
+fn owner_bytes(census: &worldrunner_render_gpu::census::MemoryCensus, owner: &str) -> Option<u64> {
+    census
+        .snapshot()
+        .owners()
+        .iter()
+        .find(|(name, _)| name == owner)
+        .map(|(_, bytes)| *bytes)
+}
+
+fn lit_renderer(context: &GpuContext) -> ShadowedScene {
+    let mut renderer = shadowed(context, &declared_scene(), settings()).unwrap();
+    renderer
+        .scene_mut()
+        .set_game_material_programs(&programs(0))
+        .unwrap();
+    renderer.scene_mut().set_deferred_route(Some(lit_route()));
+    renderer
+}
+
+fn render_lit_frame(context: &GpuContext, renderer: &mut ShadowedScene) {
+    let target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
+    let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
+    render_target(renderer, &mut scheduler, context, &view(), &target).unwrap();
+}
+
+#[test]
+fn deferred_lighting_inputs_are_counted_by_the_census() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let census = context.submission().census().clone();
+    let mut renderer = lit_renderer(&context);
+    render_lit_frame(&context, &mut renderer);
+
+    assert_eq!(
+        owner_bytes(&census, "deferred lighting matrices"),
+        Some(336),
+        "the matrices uniform is counted under its owner"
+    );
+    for neutral in ["cascades", "ssao", "cube"] {
+        assert!(
+            owner_bytes(&census, &format!("deferred lighting neutral {neutral}")).is_some(),
+            "the neutral {neutral} texture is counted under its owner"
+        );
+    }
+    assert!(census.snapshot().get(ResourceClass::Uniform) >= 336);
+}
+
+#[test]
+fn deferred_lighting_inputs_refuse_when_the_census_has_no_room() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let census = context.submission().census().clone();
+    let mut renderer = lit_renderer(&context);
+    render_lit_frame(&context, &mut renderer);
+    let matrices = owner_bytes(&census, "deferred lighting matrices").unwrap();
+    let neutrals: u64 = ["cascades", "ssao", "cube"]
+        .iter()
+        .map(|name| owner_bytes(&census, &format!("deferred lighting neutral {name}")).unwrap())
+        .sum();
+    drop(renderer);
+
+    let viewport = view().viewport();
+    let target_bytes = u64::from(viewport.width) * u64::from(viewport.height) * 4 * 2;
+    let mut fresh = lit_renderer(&context);
+    let held = u64::try_from(census.snapshot().total()).unwrap();
+    census.set_capacity(held + target_bytes + 1);
+    let target = OffscreenTarget::new(context.device(), viewport).unwrap();
+    let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
+    let error = render_target(&mut fresh, &mut scheduler, &context, &view(), &target)
+        .expect_err("the lighting inputs exceed the remaining census capacity");
+    let message = error.to_string();
+    assert!(
+        message.contains("deferred lighting matrices")
+            || message.contains("deferred lighting neutral"),
+        "{message}"
+    );
+    assert!(
+        matrices + neutrals > 0,
+        "the first frame held the lighting inputs"
+    );
+    census.set_capacity(u64::MAX);
 }
 
 #[test]

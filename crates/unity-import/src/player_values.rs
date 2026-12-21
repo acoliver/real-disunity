@@ -4,7 +4,7 @@
 //! entries.
 
 pub(crate) mod stream;
-mod stream_references;
+pub(crate) mod stream_references;
 
 use std::{
     collections::BTreeMap,

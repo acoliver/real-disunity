@@ -1,4 +1,4 @@
-use super::write_fields;
+use super::{write_fields, write_fields_owned};
 use crate::player_values::REFERENCES;
 use worldrunner_unity_serialized::{object::PPtr, script_data::Value};
 
@@ -109,4 +109,77 @@ fn references_resolve_in_layout_order_including_discarded_fields() {
             "Owner.missing: [SerializeReference] value 9 is not in the object's reference registry",
         ]
     );
+}
+
+fn node(
+    rid: i64,
+    class: &'static str,
+    data: Vec<(&'static str, Value<&'static str>)>,
+) -> Value<&'static str> {
+    Value::Struct(vec![
+        ("rid", Value::Int(rid)),
+        ("class", Value::String(class.into())),
+        ("namespace", Value::String("Game".into())),
+        ("assembly", Value::String("Example".into())),
+        ("data", Value::Struct(data)),
+    ])
+}
+
+/// Both discoveries on one tree: bytes and differences.
+fn both(fields: &[(&'static str, Value<&'static str>)]) -> [(String, Vec<String>); 2] {
+    let fields = fields.to_vec();
+    let run = |owned: bool| {
+        let (mut bytes, mut notes) = (Vec::new(), Vec::new());
+        let mut next = 0;
+        let resolve = |_| {
+            next += 1;
+            Ok(next)
+        };
+        if owned {
+            write_fields_owned(&mut bytes, &"Owner", &fields, resolve, &mut notes).unwrap();
+        } else {
+            write_fields(&mut bytes, &"Owner", &fields, resolve, &mut notes).unwrap();
+        }
+        (String::from_utf8(bytes).unwrap(), notes)
+    };
+    [run(false), run(true)]
+}
+
+#[test]
+fn owned_discovery_matches_borrowed_on_layout_order_and_cycles() {
+    let [borrowed, owned] = both(&[
+        ("z", asset(37)),
+        ("a", Value::Reference(7)),
+        ("second", Value::Reference(7)),
+        ("missing", Value::Reference(9)),
+        (
+            REFERENCES,
+            Value::Array(vec![node(
+                7,
+                "Node",
+                vec![("next", Value::Reference(7)), ("asset", asset(55))],
+            )]),
+        ),
+    ]);
+    assert_eq!(owned, borrowed);
+}
+
+#[test]
+fn a_repeated_registry_id_resolves_to_its_last_entry_in_both_discoveries() {
+    let [borrowed, owned] = both(&[
+        ("a", Value::Reference(7)),
+        ("b", Value::Reference(8)),
+        ("c", Value::Reference(7)),
+        (
+            REFERENCES,
+            Value::Array(vec![
+                node(7, "First", vec![("asset", asset(1))]),
+                node(8, "Other", vec![("next", Value::Reference(7))]),
+                node(7, "Last", vec![("asset", asset(2))]),
+            ]),
+        ),
+    ]);
+    assert!(borrowed.0.contains("Game.Last"), "{}", borrowed.0);
+    assert!(!borrowed.0.contains("Game.First"), "{}", borrowed.0);
+    assert_eq!(owned, borrowed);
 }

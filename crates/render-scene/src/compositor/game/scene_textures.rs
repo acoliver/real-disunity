@@ -214,7 +214,13 @@ impl SceneViewCache {
         body: usize,
         semantic: EngineSemantic,
     ) -> Result<Import, FrameWaterNormalError> {
-        let handle = textures.water_normal_handle(body)?;
+        let handle = match textures.water_normal_handle(body) {
+            Ok(handle) => handle,
+            Err(error) => {
+                self.entry = None;
+                return Err(error);
+            }
+        };
         if let Some(cached) = &self.entry
             && cached
                 .table
@@ -229,6 +235,7 @@ impl SceneViewCache {
                 cached.view.clone(),
             ));
         }
+        self.entry = None;
         let texture = textures.texture(handle)?;
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         self.entry = Some(CachedNormal {
@@ -365,5 +372,26 @@ mod tests {
             weak.upgrade().is_none(),
             "the cache must not pin retired textures"
         );
+    }
+
+    #[test]
+    fn failed_scene_replacement_discards_the_previous_normal_view() {
+        let _session = SceneTestSession::acquire();
+        let context =
+            GpuContext::shared_for_test_with_features(wgpu::Features::empty()).expect("a test GPU");
+        let valid = FrameSceneTextures::new(
+            [texture(&context, wgpu::TextureDimension::D2)].into(),
+            [Some(TextureHandle::from_raw(0))].into(),
+        );
+        let missing = FrameSceneTextures::new(
+            [texture(&context, wgpu::TextureDimension::D2)].into(),
+            super::Arc::from([]),
+        );
+        let mut cache = SceneViewCache::default();
+        cache
+            .water_normal(&valid, 0, EngineSemantic::named("normal"))
+            .unwrap();
+        assert!(cache.water_normal(&missing, 0, EngineSemantic::named("normal")).is_err());
+        assert!(cache.entry.is_none());
     }
 }

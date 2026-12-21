@@ -10,10 +10,10 @@ use worldrunner_render_program::binding::{
 use worldrunner_render_program::module::{
     StageDeclarations, StageKind, StageModule, StageProgram, StageSource,
 };
-use worldrunner_render_program::runtime::{Import, ImportedGeometry};
+use worldrunner_render_program::runtime::Import;
 use worldrunner_render_program::state::RasterState;
 use worldrunner_render_scene::compositor::{
-    ColorOutput, GameBuild, GameDraw, GameDrawGeometry, GameFeatureFactory, GamePassSpec,
+    ColorOutput, GameBuild, GameDraw, GameFeatureFactory, GamePassSpec,
     GamePasses, PassTarget,
 };
 use worldrunner_render_scene::wgpu;
@@ -65,19 +65,13 @@ impl GameFeatureFactory for ColorGame {
                 feature: "prepared external color",
                 reason: error.to_string(),
             })?;
-        let mut draw = GameDraw::new(
+        let mut draw = GameDraw::fullscreen(
             "prepared external color",
             build.resources.clone(),
             program,
-            GameDrawGeometry {
-                vertices: Vec::new(),
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                geometry: ImportedGeometry::Vertices { first: 0, count: 3 },
-                instances: 0..1,
-            },
             external,
             Vec::new(),
-        );
+        )?;
         *self.resources.lock().unwrap() = Some(build.resources.clone());
         let resources = build.resources.clone();
         let next_group = self.next_group.clone();

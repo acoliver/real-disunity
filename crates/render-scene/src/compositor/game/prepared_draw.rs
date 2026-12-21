@@ -106,7 +106,7 @@ pub struct GameDraw {
 
 impl GameDraw {
     /// Creates a draw whose buffers and runtime resources belong to `resources`.
-    pub fn new(
+    fn new(
         name: &'static str,
         resources: GameResources,
         program: GraphicsProgram,

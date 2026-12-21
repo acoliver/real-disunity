@@ -52,7 +52,8 @@ fn a_declaration_the_device_memory_cannot_hold_is_refused_by_name_before_creatio
     let refused = vertices(&resources, 1024).unwrap_err();
     assert!(
         matches!(&refused, GameResourceError::Memory(refusal)
-            if refusal.owner == "DL_Mesh vertices" && refusal.bytes == 1024 && refusal.free == 1000),
+            if refusal.owner == "DL_Mesh vertices" && refusal.bytes == 1024 && refusal.free == 1000
+                && refusal.class == worldrunner_render_gpu::census::ResourceClass::Mesh),
         "{refused}"
     );
     assert_eq!(census.snapshot().total(), 0);

@@ -16,8 +16,7 @@ use worldrunner_render_gpu::submission::{FrameOwner, Publications};
 #[cfg(test)]
 use worldrunner_render_shadow::{DepthFragmentState, DepthPipelineDescriptor};
 use worldrunner_render_shadow::{
-    DepthMap, DepthMapDescriptor, DepthMapError, ReceiverDescriptor,
-    ReceiverDimension,
+    DepthMap, DepthMapDescriptor, DepthMapError, ReceiverDescriptor, ReceiverDimension,
 };
 
 use super::DirectionalShadowSettings;
@@ -235,14 +234,11 @@ impl ShadowMap {
     ) -> Result<Self, DepthMapError> {
         let device = context.device();
         // The depth map is admitted before it exists; a device that cannot hold it refuses it.
-        let reserved = context
-            .submission()
-            .census()
-            .reserve(
-                worldrunner_render_gpu::census::ResourceClass::ShadowMap,
-                "directional shadow depth",
-                settings.depth_bytes(layers),
-            )?;
+        let reserved = context.submission().census().reserve(
+            worldrunner_render_gpu::census::ResourceClass::ShadowMap,
+            "directional shadow depth",
+            settings.depth_bytes(layers),
+        )?;
         let depth = shadow_depth_map(device, &reserved, settings, layers)?;
         let sampler = settings.configuration().comparison_sampler(device);
         let slots: Vec<_> = (0..3)

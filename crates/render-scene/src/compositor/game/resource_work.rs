@@ -225,7 +225,7 @@ impl GameResources {
     /// # Errors
     /// [`GameResourceError::Foreign`] for another store's texture,
     /// [`GameResourceError::Readback`] for a level outside the texture or a format that cannot
-    /// be copied, and [`GameResourceError::Memory`] when the staging does not fit the device budget.
+    /// be copied. A staging refusal is reported when the queued readback is taken.
     pub fn read_back_texture(
         &self,
         texture: GameTexture,
@@ -245,7 +245,7 @@ impl GameResources {
     ///
     /// # Errors
     /// [`GameResourceError::Readback`] for an undeclared target, a level outside it or a target
-    /// without `COPY_SRC`, and [`GameResourceError::Memory`] when the staging does not fit.
+    /// without `COPY_SRC`. A staging refusal is reported when the queued readback is taken.
     pub fn read_back_target(
         &self,
         targets: &GameTargets,
@@ -267,14 +267,12 @@ impl GameResources {
         texture: wgpu::Texture,
         level: TextureLevel,
     ) -> Result<GameReadback, GameResourceError> {
-        let bytes =
-            level
-                .readback_bytes(&texture)
-                .map_err(|error| GameResourceError::Readback {
-                    label: label.clone(),
-                    reason: reason(error),
-                })?;
-        self.fits(&label, bytes)?;
+        level
+            .readback_bytes(&texture)
+            .map_err(|error| GameResourceError::Readback {
+                label: label.clone(),
+                reason: reason(error),
+            })?;
         let mut store = self.store.write();
         let work = &mut store.work;
         let index = work.next_read;
@@ -423,15 +421,14 @@ impl GameResources {
         frame: &Publications,
         index: u32,
     ) -> Option<Work> {
-        let (label, queued) = {
+        let queued = {
             let mut store = self.store.write();
             let read = store
                 .work
                 .reads
                 .get_mut(&index)
                 .expect("a queued readback is held until it is taken");
-            let state = std::mem::replace(&mut read.state, ReadState::Taken);
-            (read.label.clone(), state)
+            std::mem::replace(&mut read.state, ReadState::Taken)
         };
         let ReadState::Queued { texture, level } = queued else {
             unreachable!("only a queued readback is in the queue")
@@ -439,8 +436,7 @@ impl GameResources {
         let state = level
             .readback_bytes(&texture)
             .map_err(reason)
-            .and_then(|bytes| self.fits(&label, bytes).map_err(|error| error.to_string()))
-            .and_then(|()| {
+            .and_then(|_| {
                 self.runtime
                     .read()
                     .read_lent_texture(encoder, &texture, level)

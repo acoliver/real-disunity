@@ -23,7 +23,7 @@ fn slot_material(texture: u32, alpha_mode: SceneAlphaMode) -> SceneMaterial {
     .unwrap()
 }
 
-pub(super) fn scene(explicit: bool) -> RenderScene {
+pub(crate) fn scene(explicit: bool) -> RenderScene {
     let near = quad().lods()[0].clone();
     let far = SceneMeshLod::new(1, near.vertices().to_vec(), near.indices().to_vec(), None)
         .unwrap()
@@ -206,7 +206,7 @@ fn scene_rejects_a_level_material_outside_the_resource_table() {
     ));
 }
 
-pub(super) fn transition_scene(coverage: u32) -> RenderScene {
+pub(crate) fn transition_scene(coverage: u32) -> RenderScene {
     use worldrunner_render_plan::SceneCard;
     let near = card(None).lods()[0]
         .clone()

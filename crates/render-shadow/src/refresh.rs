@@ -3,7 +3,7 @@ use glam::{Mat4, Vec3};
 
 use crate::InvalidFit;
 
-/// Periodic slots bound far-cascade refreshes. Depth-range and correctness changes
+/// Periodic slots make far cascades eligible to refresh. Depth-range and correctness changes
 /// refresh immediately. Each phase must be below its interval; incompatible slots fail validation.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CascadeRefreshPolicy {
@@ -24,7 +24,9 @@ impl Default for CascadeRefreshPolicy {
 }
 
 /// Evidence for the candidate projection. Generation covers caller-owned settings
-/// and caster membership. Frame numbers advance only when work is submitted.
+/// and caster membership. `casters_changed` is the caller's comparison of the cascade's own
+/// casters with those its map was rendered with, so churn that returns to the rendered casters
+/// is not a change. Frame numbers advance only when work is submitted.
 #[derive(Clone, Copy, Debug)]
 pub struct CascadeRefreshInput {
     pub frame: u64,
@@ -32,6 +34,7 @@ pub struct CascadeRefreshInput {
     pub toward_light: Vec3,
     pub resolution: u32,
     pub generation: u64,
+    pub casters_changed: bool,
     pub capture: bool,
 }
 
@@ -93,7 +96,9 @@ impl CascadeRefreshPolicy {
     }
 
     /// Returns a refresh reason without mutating the retained map evidence.
-    /// Call only with a validated policy, index below four and finite invertible fits.
+    /// `Interval` marks a slot where the cascade is eligible to refresh; the caller redraws it
+    /// only when its projection or casters moved. Call only with a validated policy, index below
+    /// four and finite invertible fits.
     pub fn reason(
         self,
         index: usize,
@@ -110,7 +115,7 @@ impl CascadeRefreshPolicy {
         let Some(old) = state.rendered else {
             return Some(R::Uninitialized);
         };
-        if input.generation != old.generation {
+        if input.generation != old.generation || input.casters_changed {
             return Some(R::Generation);
         }
         if input.resolution != old.resolution {

@@ -46,8 +46,6 @@ pub(super) struct CasterTerrain {
     /// The program geometry of `meshes`, apart from the camera's so that its release rule
     /// leaves these alone.
     pub(super) geometry: ChunkGeometry,
-    /// Changes whenever a cascade's casters change, so that retained cascades redraw.
-    generations: Vec<u64>,
     /// Camera residency generation used by cascades that cast the camera's chunks.
     residency_snapshots: Vec<u64>,
 }
@@ -69,7 +67,7 @@ pub(super) struct CasterFrame<'a> {
 
 impl CasterTerrain {
     pub fn generation(&self, index: usize) -> u64 {
-        self.generations[index].wrapping_add(self.residency_snapshots[index])
+        self.residency_snapshots[index]
     }
 
     /// The chunks cascade `index` casts from, or `None` when it casts the camera's.
@@ -123,11 +121,9 @@ impl CasterTerrain {
                     .then_some(leaves)
             })
             .collect();
-        advance_generations(
-            &self.drawn,
+        advance_residency(
             &drawn,
             frame.residency_generation,
-            &mut self.generations,
             &mut self.residency_snapshots,
         );
         self.drawn = drawn;
@@ -161,19 +157,15 @@ impl CasterTerrain {
     }
 }
 
-fn advance_generations(
-    previous: &[Option<Vec<TerrainChunk>>],
-    next: &[Option<Vec<TerrainChunk>>],
+/// Records the camera residency generation of each cascade that casts the camera's chunks. A
+/// cascade's own chunk list is compared with the list its map was rendered with, not counted.
+fn advance_residency(
+    drawn: &[Option<Vec<TerrainChunk>>],
     residency_generation: u64,
-    generations: &mut Vec<u64>,
     residency_snapshots: &mut Vec<u64>,
 ) {
-    generations.resize(next.len(), 0);
-    residency_snapshots.resize(next.len(), 0);
-    for (index, drawn) in next.iter().enumerate() {
-        if previous.get(index) != Some(drawn) {
-            generations[index] = generations[index].wrapping_add(1);
-        }
+    residency_snapshots.resize(drawn.len(), 0);
+    for (index, drawn) in drawn.iter().enumerate() {
         if drawn.is_none() {
             residency_snapshots[index] = residency_generation;
         }
@@ -304,74 +296,36 @@ mod tests {
     }
 
     #[test]
-    fn unchanged_drawn_lists_keep_cascade_generations() {
-        let drawn = [Some(vec![chunk(0, 1)]), None];
-        let mut generations = vec![4, 9];
-        let mut snapshots = vec![0, 0];
+    fn own_chunk_churn_leaves_the_residency_snapshot_unchanged() {
+        let mut snapshots = vec![4_u64];
 
-        advance_generations(&drawn, &drawn, 0, &mut generations, &mut snapshots);
+        advance_residency(&[Some(vec![chunk(0, 1)])], 7, &mut snapshots);
+        advance_residency(&[Some(vec![chunk(1, 1)])], 9, &mut snapshots);
+        advance_residency(&[Some(vec![chunk(0, 1)])], 11, &mut snapshots);
 
-        assert_eq!(generations, [4, 9]);
-    }
-
-    #[test]
-    fn switching_camera_chunks_advances_only_that_cascade_generation() {
-        let original = [None, Some(vec![chunk(1, 1)])];
-        let next = [Some(vec![chunk(0, 1)]), Some(vec![chunk(1, 1)])];
-        let mut generations = vec![4, 9];
-        let mut snapshots = vec![0, 0];
-
-        advance_generations(&original, &next, 0, &mut generations, &mut snapshots);
-
-        assert_eq!(generations, [5, 9]);
-    }
-
-    #[test]
-    fn camera_to_own_switch_advances_generation_even_with_residency_one() {
-        let previous = [None];
-        let next = [Some(vec![chunk(0, 1)])];
-        let mut generations = vec![4_u64];
-        let mut snapshots = vec![1_u64];
-        let before = generations[0].wrapping_add(snapshots[0]);
-
-        advance_generations(&previous, &next, 1, &mut generations, &mut snapshots);
-
-        assert!(generations[0].wrapping_add(snapshots[0]) > before);
-    }
-
-    #[test]
-    fn own_to_camera_switch_includes_current_residency_generation() {
-        let previous = [Some(vec![chunk(0, 1)])];
-        let next = [None];
-        let mut generations = vec![4_u64];
-        let mut snapshots = vec![0_u64];
-        let before = generations[0].wrapping_add(snapshots[0]);
-
-        advance_generations(&previous, &next, 2, &mut generations, &mut snapshots);
-
-        assert!(generations[0].wrapping_add(snapshots[0]) > before);
-    }
-
-    #[test]
-    fn own_chunk_cascade_ignores_residency_advances() {
-        let drawn = [Some(vec![chunk(0, 1)])];
-        let mut generations = vec![4_u64];
-        let mut snapshots = vec![0_u64];
-
-        advance_generations(&drawn, &drawn, 3, &mut generations, &mut snapshots);
-
-        assert_eq!(generations[0].wrapping_add(snapshots[0]), 4);
+        assert_eq!(snapshots, [4]);
     }
 
     #[test]
     fn camera_chunk_cascade_tracks_residency_advances() {
-        let drawn = [None];
-        let mut generations = vec![4_u64];
         let mut snapshots = vec![2_u64];
 
-        advance_generations(&drawn, &drawn, 3, &mut generations, &mut snapshots);
+        advance_residency(&[None], 3, &mut snapshots);
+        assert_eq!(snapshots, [3]);
 
-        assert_eq!(generations[0].wrapping_add(snapshots[0]), 7);
+        advance_residency(&[None], 5, &mut snapshots);
+        assert_eq!(snapshots, [5]);
+    }
+
+    #[test]
+    fn switching_to_camera_chunks_takes_the_current_residency() {
+        let mut snapshots = vec![0_u64];
+
+        advance_residency(&[Some(vec![chunk(0, 1)])], 2, &mut snapshots);
+        assert_eq!(snapshots, [0]);
+
+        advance_residency(&[None], 2, &mut snapshots);
+        assert_eq!(snapshots, [2]);
     }
 
     #[test]

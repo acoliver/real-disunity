@@ -484,8 +484,10 @@ fn buffer(
 
 impl SceneGpu {
     /// Every term only increases, so this value never repeats one a retained cascade was rendered
-    /// with. It changes when placements, the cascade's own chunk list, or camera residency while
-    /// it casts camera chunks change.
+    /// with. It changes when placements change, or when camera residency changes while the cascade
+    /// casts camera chunks. A cascade's own chunk list is not counted here: the refresh compares it
+    /// with the list its retained map was rendered with, so churn that returns to that list
+    /// refreshes nothing.
     pub(crate) fn shadow_caster_generation(&self, index: usize) -> u64 {
         self.terrain
             .as_ref()
@@ -498,6 +500,12 @@ impl SceneGpu {
                         .wrapping_add(casters.generation(index))
                 },
             )
+    }
+    /// The chunks cascade `index` casts from, or `None` when it casts the camera's.
+    pub(crate) fn shadow_caster_chunks(&self, index: usize) -> Option<Vec<TerrainChunk>> {
+        let streaming = self.terrain.as_ref()?.streaming.as_ref()?;
+        let casters = streaming.casters.read();
+        casters.drawn(index).map(<[TerrainChunk]>::to_vec)
     }
     pub(crate) fn prepare_frame_geometry(
         &self,

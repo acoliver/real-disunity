@@ -132,6 +132,7 @@ pub use game::LayerShape;
 pub use game::LevelAccess;
 pub use game::MAX_WINDOW_SLOTS;
 pub use game::OcclusionDepth;
+pub use game::OpaqueBoxCopy;
 pub use game::PassTarget;
 pub use game::PostWaterDepth;
 pub use game::SampledMatch;
@@ -148,9 +149,13 @@ pub use game::TerrainMaterialArrayError;
 pub use game::TerrainMaterialChannel;
 pub use game::WINDOW_FORMATS;
 pub use game::WindowReadbackError;
+pub use game::box_mean;
 #[cfg(test)]
 pub(crate) use game::declaring_stock;
+pub use game::device_depth_filterable;
+pub use game::output_extent;
 pub use game::prepass_writes_frame_depth;
+pub use game::replicated_grid;
 #[cfg(test)]
 pub(crate) use game::terrain_probe;
 pub use output::FrameProfile;

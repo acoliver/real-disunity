@@ -195,6 +195,9 @@ impl GameTargets {
     /// the ordinary feature takes its attachments from `Opaque#0`. Without stock mesh alpha,
     /// a lone Opaque entry can have another occurrence.
     ///
+    /// The walk also refuses a pass whose colour outputs differ in size or sample count:
+    /// wgpu draws every colour attachment of one pass at one viewport.
+    ///
     /// # Errors
     /// [`FrameError::MissingPass`] when the scene Opaque entry is absent or ambiguous
     /// (no depth prepass at [`GamePlace::AfterDepthPrepass`]),
@@ -231,6 +234,22 @@ impl GameTargets {
         let mut colors = Vec::new();
         for output in &spec.colors {
             colors.push(self.color_attachment(spec, *output, source, &mut added)?);
+        }
+        // A pass whose colour outputs have different sizes or sample counts cannot open:
+        // wgpu draws every colour attachment in one pass at one viewport. A mixed-size MRT
+        // (e.g. a HalfFrame target beside a Frame target) is refused here, before any draw.
+        // The frame's prepass products are exempt: they carry the prepass's own extents, and
+        // the prepass itself opens with them (see `prefix_tests`).
+        if colors.len() > 1
+            && colors
+                .iter()
+                .any(|color| color.size != colors[0].size || color.samples != colors[0].samples)
+            && !spec
+                .colors
+                .iter()
+                .any(|output| matches!(output, ColorOutput::Prepass(_)))
+        {
+            return Err(FrameError::AttachmentContract(spec.entry()));
         }
         let mut colors = colors.into_iter();
         pass.color = colors.next();

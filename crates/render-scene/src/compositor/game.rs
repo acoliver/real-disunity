@@ -48,6 +48,7 @@
 //! [`GamePlace`]: worldrunner_render_post::GamePlace
 //! [`GamePlace::AfterOpaqueSnapshots`]: worldrunner_render_post::GamePlace::AfterOpaqueSnapshots
 //! [`GamePlace::BeforePost`]: worldrunner_render_post::GamePlace::BeforePost
+mod box_copy;
 mod camera;
 mod compute;
 mod declared_textures;
@@ -73,6 +74,11 @@ mod snapshots;
 mod targets;
 mod terrain;
 
+pub use box_copy::OpaqueBoxCopy;
+pub use box_copy::box_mean;
+pub use box_copy::device_depth_filterable;
+pub use box_copy::output_extent;
+pub use box_copy::replicated_grid;
 pub use camera::FrameCamera;
 pub use camera::FrameCameraHandle;
 pub use compute::GameComputeSpec;

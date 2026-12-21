@@ -5,6 +5,10 @@
 mod accounting;
 #[path = "game_passes/before_post.rs"]
 mod before_post;
+#[path = "game_passes/box_copy.rs"]
+mod box_copy;
+#[path = "game_passes/box_copy_game.rs"]
+mod box_copy_game;
 #[path = "game_passes/common.rs"]
 mod common;
 #[path = "game_passes/composition.rs"]

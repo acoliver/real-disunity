@@ -278,6 +278,7 @@ fn stage_slot(
             declared: found.visibility,
             needed: stage.visibility(),
         });
+
     }
     Ok(Slot {
         set: at.set,
@@ -289,12 +290,30 @@ fn stage_slot(
     })
 }
 
+fn compatible_binding_types(first: &wgpu::BindingType, second: &wgpu::BindingType) -> bool {
+    match (first, second) {
+        (
+            wgpu::BindingType::Buffer {
+                ty: first_ty,
+                has_dynamic_offset: first_dynamic,
+                ..
+            },
+            wgpu::BindingType::Buffer {
+                ty: second_ty,
+                has_dynamic_offset: second_dynamic,
+                ..
+            },
+        ) => first_ty == second_ty && first_dynamic == second_dynamic,
+        _ => first == second,
+    }
+}
+
 fn merge(merged: &mut BTreeMap<(u32, u32), Slot>, slot: Slot) -> Result<(), LayoutError> {
     let Some(existing) = merged.get_mut(&(slot.set, slot.binding)) else {
         merged.insert((slot.set, slot.binding), slot);
         return Ok(());
     };
-    if existing.ty != slot.ty {
+    if !compatible_binding_types(&existing.ty, &slot.ty) {
         return Err(LayoutError::Conflict {
             set: slot.set,
             binding: slot.binding,
@@ -450,5 +469,27 @@ mod layout_tests {
             layout.bindings[0].kind,
             crate::binding::ResourceKind::Uniform { min_size: 16 }
         );
+    }
+
+    #[test]
+    fn shared_uniform_layout_uses_the_larger_stage_minimum() {
+        let vertex = stage(
+            StageKind::Vertex,
+            "struct U { value: vec4<f32> }; @group(0) @binding(0) var<uniform> shared_data: U; @vertex fn main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> { return shared_data.value + vec4<f32>(f32(i)); }",
+        );
+        let fragment = stage(
+            StageKind::Fragment,
+            "struct U { first: vec4<f32>, second: vec4<f32> }; @group(0) @binding(0) var<uniform> shared_data: U; @fragment fn main() -> @location(0) vec4<f32> { return shared_data.first + shared_data.second; }",
+        );
+        for stages in [[&vertex, &fragment], [&fragment, &vertex]] {
+            let (layout, _) = super::reflected_external_layout(&stages, 0, |_, kind| {
+                (crate::binding::EngineSemantic::named("shared"), kind)
+            })
+            .expect("compatible uniform minima merge");
+            assert_eq!(
+                layout.bindings[0].kind,
+                crate::binding::ResourceKind::Uniform { min_size: 32 }
+            );
+        }
     }
 }

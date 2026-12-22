@@ -682,26 +682,18 @@ fn check_depth_write(
     target: &PassTarget,
     state: &RenderState,
 ) -> Result<(), FrameError> {
-    let Some(depth) = &state.depth else {
-        return Ok(());
-    };
-    if depth.write && !target.writes_depth() {
+    if state.depth.as_ref().is_some_and(|depth| depth.write) && !target.writes_depth() {
         return Err(refusal(
             name,
             target.entry(),
             "the draw writes depth the pass attaches read-only or not at all",
         ));
     }
-    if let Some(stencil) = &state.stencil
-        && stencil.ops.write_mask != 0
+    if state
+        .stencil
+        .as_ref()
+        .is_some_and(|stencil| stencil.ops.write_mask != 0)
     {
-        if !target.writes_depth() {
-            return Err(refusal(
-                name,
-                target.entry(),
-                "the draw writes stencil the pass attaches depth read-only",
-            ));
-        }
         if target
             .depth_format()
             .is_none_or(|format| !format.has_stencil_aspect())
@@ -710,6 +702,13 @@ fn check_depth_write(
                 name,
                 target.entry(),
                 "the draw writes stencil the pass attaches no stencil for",
+            ));
+        }
+        if !target.writes_depth() {
+            return Err(refusal(
+                name,
+                target.entry(),
+                "the draw writes stencil the pass attaches depth read-only",
             ));
         }
     }

@@ -250,9 +250,7 @@ impl GameFeatureFactory for ZeroUniformGame {
             Vec::new(),
         )?;
         let resources = build.resources.clone();
-        let spec = GamePassSpec::new(GamePlace::BeforePost, 0)
-            .writing([ColorOutput::Frame])
-            .with_depth(DepthAccess::ReadOnly);
+        let spec = GamePassSpec::new(GamePlace::BeforePost, 0).writing([ColorOutput::Frame]);
         Ok(
             build.draw_feature(vec![spec], move |context: &mut PrepareContext<'_>| {
                 let import = resources
@@ -262,17 +260,10 @@ impl GameFeatureFactory for ZeroUniformGame {
                         reason: error.to_string(),
                     })?;
                 let entry = PassEntry::new(PassSlot::Game(GamePlace::BeforePost));
-                let mut state = PassTarget::of(context, entry)?.render_state(RasterState {
+                let state = PassTarget::of(context, entry)?.render_state(RasterState {
                     cull: None,
                     front_face: wgpu::FrontFace::Ccw,
                     alpha_to_coverage: false,
-                });
-                state.stencil = Some(worldrunner_render_program::state::StencilState {
-                    ops: wgpu::StencilState {
-                        write_mask: 0xff,
-                        ..Default::default()
-                    },
-                    reference: 0,
                 });
                 draw.prepare(context, entry, &state, &[import])
                     .map(|prepared| vec![prepared])
@@ -288,13 +279,64 @@ fn submitted_draw_reads_zero_initialized_uniform_without_mapping_error() {
     let mut rig = super::fixture::Rig::new(&scene, super::fixture::SIZE, |settings| {
         settings.game_passes = GamePasses::new().with(Arc::new(ZeroUniformGame));
     });
+    let pixels = rig.render().unwrap();
+    let center = pixels[(super::fixture::SIZE[1] / 2 * super::fixture::SIZE[0]
+        + super::fixture::SIZE[0] / 2) as usize];
+    assert_eq!(center, [0, 0, 0, 0]);
+}
+
+struct StencilWriteGame;
+
+impl GameFeatureFactory for StencilWriteGame {
+    fn name(&self) -> &'static str {
+        "stencil write"
+    }
+
+    fn build(&self, build: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {
+        let (program, external) = color_program(&build.resources)?;
+        let mut draw = GameDraw::fullscreen(
+            self.name(),
+            build.resources.clone(),
+            program,
+            external,
+            Vec::new(),
+        )?;
+        let spec = GamePassSpec::new(GamePlace::BeforePost, 0)
+            .writing([ColorOutput::Frame])
+            .with_depth(DepthAccess::ReadOnly);
+        Ok(
+            build.draw_feature(vec![spec], move |context: &mut PrepareContext<'_>| {
+                let entry = PassEntry::new(PassSlot::Game(GamePlace::BeforePost));
+                let mut state = PassTarget::of(context, entry)?.render_state(RasterState {
+                    cull: None,
+                    front_face: wgpu::FrontFace::Ccw,
+                    alpha_to_coverage: false,
+                });
+                state.stencil = Some(worldrunner_render_program::state::StencilState {
+                    ops: wgpu::StencilState {
+                        write_mask: 0xff,
+                        ..Default::default()
+                    },
+                    reference: 0,
+                });
+                draw.prepare(context, entry, &state, &[])
+                    .map(|prepared| vec![prepared])
+            }),
+        )
+    }
+}
+
+#[test]
+fn stencil_write_without_stencil_attachment_is_refused() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let scene = super::fixture::quad_scene();
+    let mut rig = super::fixture::Rig::new(&scene, super::fixture::SIZE, |settings| {
+        settings.game_passes = GamePasses::new().with(Arc::new(StencilWriteGame));
+    });
     let error = rig.render().unwrap_err();
     assert!(
-        matches!(
-            error,
-            FrameError::FeaturePreparation { ref reason, .. }
-                if reason == "pass Game(BeforePost): the draw writes stencil the pass attaches depth read-only"
-        ),
+        matches!(error, FrameError::FeaturePreparation { ref reason, .. }
+        if reason == "pass Game(BeforePost): the draw writes stencil the pass attaches no stencil for"),
         "{error:?}"
     );
 }

@@ -1,11 +1,91 @@
+use super::check_depth_write;
 use super::{IndexDeclaration, IndexedGeometry, VertexInputDeclaration};
+use crate::compositor::game::PassTarget;
 use crate::compositor::game::resources::{
     GameBufferDeclaration, GameBufferUsage, GameResourceError, GameResources,
 };
 use crate::device::GpuContext;
 use std::ops::Range;
 use worldrunner_render_gpu::submission::SubmissionAuthority;
+use worldrunner_render_post::FrameError;
+use worldrunner_render_post::{
+    AttachmentDeclaration, AttachmentLoad, PassDeclaration, ResourceRef,
+};
 use worldrunner_render_post::{GamePlace, PassEntry, PassSlot};
+use worldrunner_render_program::state::{DepthState, RasterState, StencilState};
+
+fn stencil_target(read_only: Option<bool>) -> PassTarget {
+    let mut pass = PassDeclaration::new(PassSlot::Game(GamePlace::BeforeOpaque));
+    pass.depth = read_only.map(|read_only| AttachmentDeclaration {
+        resource: ResourceRef::new("depth"),
+        format: wgpu::TextureFormat::Depth32FloatStencil8,
+        size: [8, 8],
+        samples: 1,
+        load: AttachmentLoad::Load,
+        store: wgpu::StoreOp::Store,
+        read_only,
+    });
+    PassTarget::in_plan(
+        &[pass],
+        PassEntry::new(PassSlot::Game(GamePlace::BeforeOpaque)),
+    )
+    .unwrap()
+}
+
+fn stencil_writer(
+    target: &PassTarget,
+    depth: Option<DepthState>,
+) -> worldrunner_render_program::state::RenderState {
+    let mut state = target.render_state(RasterState {
+        cull: None,
+        front_face: wgpu::FrontFace::Ccw,
+        alpha_to_coverage: false,
+    });
+    state.depth = depth;
+    state.stencil = Some(StencilState {
+        ops: wgpu::StencilState {
+            write_mask: 0xff,
+            ..Default::default()
+        },
+        reference: 0,
+    });
+    state
+}
+
+#[test]
+fn stencil_admission_checks_read_only_with_and_without_depth_state() {
+    let target = stencil_target(Some(true));
+    let entry = target.entry();
+    for state in [
+        stencil_writer(&target, None),
+        stencil_writer(
+            &target,
+            Some(DepthState {
+                test: wgpu::CompareFunction::Always,
+                write: false,
+                bias: wgpu::DepthBiasState::default(),
+            }),
+        ),
+    ] {
+        let result = check_depth_write("stencil test", &target, &state);
+        assert!(
+            matches!(result, Err(FrameError::FeaturePreparation { ref reason, .. })
+            if reason == &format!("pass {entry}: the draw writes stencil the pass attaches depth read-only"))
+        );
+    }
+}
+
+#[test]
+fn stencil_admission_accepts_writable_and_refuses_missing_attachment() {
+    let writable = stencil_target(Some(false));
+    assert!(check_depth_write("stencil test", &writable, &stencil_writer(&writable, None)).is_ok());
+    let missing = stencil_target(None);
+    let result = check_depth_write("stencil test", &missing, &stencil_writer(&missing, None));
+    assert!(
+        matches!(result, Err(FrameError::FeaturePreparation { reason, .. })
+        if reason == format!("pass {}: the draw writes stencil the pass attaches no stencil for", missing.entry()))
+    );
+}
 
 fn resources() -> (GpuContext, GameResources) {
     let context = GpuContext::shared_for_test_with_features(wgpu::Features::empty()).unwrap();

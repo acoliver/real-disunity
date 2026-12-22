@@ -150,7 +150,12 @@ fn assert_tier_generation(
         }
     );
     assert_eq!(choice.saved_bytes(), 20_480);
-    assert_eq!(statistics.resident_bytes.get(ResourceClass::Texture), 1_364);
+    // No decal names a material here, so the scene also holds the 1x1 Rgba8 empty decal palette.
+    let empty_decal_palette = 4;
+    assert_eq!(
+        statistics.resident_bytes.get(ResourceClass::Texture),
+        1_364 + empty_decal_palette
+    );
     assert_eq!(
         statistics.resident_bytes.total(),
         statistics

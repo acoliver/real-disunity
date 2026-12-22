@@ -84,7 +84,7 @@ impl Budgeted {
             crate::tests::CLAMP,
             &mut presentation,
             &mut crate::renderer::texture_tiers::TextureTiers::default(),
-            &crate::GameRendering::default(),
+            None,
         )
         .unwrap();
         Self {

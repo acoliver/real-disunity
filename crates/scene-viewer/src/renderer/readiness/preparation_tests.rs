@@ -98,7 +98,9 @@ fn declared_store_charge_lasts_until_the_retired_resident_is_collected() {
         profile,
         &mut presentation,
         &mut crate::renderer::texture_tiers::TextureTiers::default(),
-        &old_game(),
+        super::super::environment::Declared::register(&context, &old_game())
+            .unwrap()
+            .0,
     )
     .unwrap();
     let mut target = worldrunner_render_scene::offscreen::OffscreenTarget::new(
@@ -298,7 +300,9 @@ fn first_resident_registers_declared_programs_and_deferred_route() {
         profile,
         &mut presentation,
         &mut crate::renderer::texture_tiers::TextureTiers::default(),
-        &game,
+        super::super::environment::Declared::register(&context, &game)
+            .unwrap()
+            .0,
     )
     .unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 1);
@@ -511,7 +515,7 @@ fn setup(
         profile,
         &mut presentation,
         &mut crate::renderer::texture_tiers::TextureTiers::default(),
-        &crate::GameRendering::default(),
+        None,
     )
     .unwrap();
     let mut target = worldrunner_render_scene::offscreen::OffscreenTarget::new(

@@ -253,6 +253,8 @@ impl FrameRenderer {
             .transpose()?;
         let PrefixScene { gpu, pipelines } = scene;
         gpu.prepare_dynamic(encoder, pipelines)?;
+        // The game's prefix passes may write the route's targets before the suffix plans them.
+        gpu.prepare_route_targets(device, prefix.source.size)?;
         gpu.prepare_terrain_geometry(device, encoder, frame, prefix.source.size)?;
         // Prefix features prepare after this, so they read the chunks the suffix will lend. The
         // suffix publishes again with its colour target's extent. The frame's terrain is

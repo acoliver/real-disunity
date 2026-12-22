@@ -162,6 +162,14 @@ impl TargetStore {
             .collect()
     }
 
+    /// The current textures of the route targets this store borrows.
+    pub(crate) fn route_textures(&self) -> Vec<wgpu::Texture> {
+        self.route_targets
+            .iter()
+            .filter_map(RouteTarget::texture)
+            .collect()
+    }
+
     /// The keys of the retained-state bookkeeping a frame publishes for the persistent backings.
     pub(crate) fn write_keys(&self) -> Vec<WriteKey> {
         self.backings

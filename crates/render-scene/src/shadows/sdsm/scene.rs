@@ -135,6 +135,8 @@ impl ShadowedScene {
             scheduler,
         } = work;
         self.prepare_sdsm_producers(context, attachments.depth, source_frame, state, scheduler)?;
+        self.gpu
+            .prepare_route_targets(context.device(), attachments.color.size())?;
         let metadata = state.bind(context, scheduler, attachments.color.size())?;
         let frame = scheduler.prepare_uniform(FrameUniform::new(view, Some(&self.effects))?)?;
         let clip = view.clip_distances_meters();
@@ -248,50 +250,6 @@ impl ShadowedScene {
             input.attachments.depth.texture(),
             self.map.depth.texture(),
         ])?);
-        // The suffix plans the G-buffer and lighting after the prefix, so a
-        // capture contract must declare those target writes before the suffix
-        // encodes them. This is a no-op when the route was never planned.
-        if self.gpu.has_deferred_route() && self.gpu.gbuffer_textures().is_empty() {
-            let mut opaque = worldrunner_render_post::PassDeclaration::new(
-                worldrunner_render_post::PassSlot::Opaque,
-            );
-            opaque.color = Some(crate::compositor::attachment(
-                crate::compositor::attachment_resource(
-                    "capture G-buffer opaque",
-                    input.attachments.color,
-                ),
-                input.attachments.color,
-                false,
-            ));
-            opaque.depth = Some(crate::compositor::attachment(
-                crate::compositor::attachment_resource(
-                    "capture G-buffer depth",
-                    input.attachments.depth,
-                ),
-                input.attachments.depth,
-                true,
-            ));
-            let mut passes = vec![opaque];
-            let mut views = Vec::new();
-            let mut declaration = worldrunner_render_post::FeatureDeclaration::new(
-                worldrunner_render_post::PassSlot::DeferredGbuffer,
-            );
-            self.gpu
-                .plan_gbuffer(
-                    input.context.device(),
-                    input.attachments.color.size(),
-                    &mut passes,
-                    &mut views,
-                    &mut declaration,
-                )
-                .map_err(
-                    |error| worldrunner_render_post::FrameError::FeaturePreparation {
-                        feature: "deferred G-buffer",
-                        reason: error.to_string(),
-                    },
-                )
-                .map_err(ShadowError::from)?;
-        }
         let gbuffer = self.gpu.gbuffer_textures();
         if !gbuffer.is_empty() {
             suffix.extend(scheduler.capture_texture_keys(&gbuffer.iter().collect::<Vec<_>>())?);

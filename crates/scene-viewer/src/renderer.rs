@@ -176,11 +176,13 @@ impl Renderer {
         let extents = Extents::for_device(policy.size, context.device())?;
         let initial = extents.unwrap_or_else(Extents::placeholder);
         let viewport = extents.map(|extents| extents.surface);
+        let (declared, route) = environment::Declared::register(&context, &resolved.startup.game)?;
         let mut presentation = assembly::surface_presentation(
             &context,
             policy,
             [initial.render, initial.surface],
             &resolved,
+            route,
         )?;
         let Resolved {
             scene,
@@ -200,7 +202,7 @@ impl Renderer {
             profile,
             &mut presentation,
             &mut streaming.tiers,
-            &startup.game,
+            declared,
         )?;
         #[cfg(all(test, target_os = "linux"))]
         let test_instance = instance.clone();

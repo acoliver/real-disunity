@@ -402,7 +402,7 @@ fn center(pixels: &[[u8; 4]]) -> [u8; 4] {
     pixels[(fixture::SIZE[1] / 2 * fixture::SIZE[0] + fixture::SIZE[0] / 2) as usize]
 }
 
-fn assert_refusal(result: Result<Vec<[u8; 4]>, FrameError>, expected: String) {
+fn assert_refusal(result: Result<Vec<[u8; 4]>, FrameError>, expected: &str) {
     match result {
         Err(FrameError::FeaturePreparation { feature, reason }) => {
             assert_eq!(feature, FEATURE);
@@ -471,7 +471,7 @@ fn diagonal_mip_layer_lending_is_refused() {
     );
     assert_refusal(
         render(case),
-        format!(
+        &format!(
             "pass {}: external texture binding {SEMANTIC} does not match its declared sampled read",
             reader_entry(10)
         ),
@@ -490,7 +490,7 @@ fn missing_middle_mip_is_refused() {
     );
     assert_refusal(
         render(case),
-        format!(
+        &format!(
             "pass {}: external texture binding {SEMANTIC} does not match its declared sampled read",
             reader_entry(10)
         ),
@@ -504,7 +504,7 @@ fn mapped_layer_requires_its_full_mip_range() {
     let partial = range_case(mapped.clone(), reads.clone(), 0..1, 0..1, false, false);
     assert_refusal(
         render(partial),
-        format!(
+        &format!(
             "pass {}: external texture binding {SEMANTIC} does not match its declared sampled read",
             reader_entry(10)
         ),
@@ -525,7 +525,7 @@ fn mapped_layer_the_pass_does_not_read_is_refused() {
     );
     assert_refusal(
         render(case),
-        format!(
+        &format!(
             "pass {}: external binding {SEMANTIC} names a layer the pass does not read",
             reader_entry(10)
         ),
@@ -544,7 +544,7 @@ fn declared_resident_texture_is_admitted_base_and_per_frame() {
 fn unmapped_current_target_texture_is_refused_even_without_target_reads() {
     assert_refusal(
         render(Lending::Target),
-        format!(
+        &format!(
             "pass {}: external texture binding {SEMANTIC} belongs to this frame or target store and must be mapped",
             reader_entry(0)
         ),
@@ -555,7 +555,7 @@ fn unmapped_current_target_texture_is_refused_even_without_target_reads() {
 fn mapped_semantic_without_effective_import_is_refused() {
     assert_refusal(
         render(Lending::Missing),
-        format!(
+        &format!(
             "pass {}: external binding {SEMANTIC} has no effective import",
             reader_entry(0)
         ),

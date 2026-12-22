@@ -29,19 +29,12 @@ pub struct ReadyDraw {
     group: Option<ExternalGroup>,
 }
 impl ReadyDraw {
-    /// The draw itself, for a caller that records it through its own pass.
-    pub fn draw(&self) -> Arc<PreparedProgramDraw> {
-        self.draw.clone()
-    }
-}
-
-impl ReadyDraw {
     /// The pass entry this draw was prepared for.
     pub fn entry(&self) -> PassEntry {
         self.entry
     }
 
-    pub fn record(&self, pass: &mut wgpu::RenderPass<'_>) {
+    fn record(&self, pass: &mut wgpu::RenderPass<'_>) {
         let mut recorder = ProgramPass::new(pass);
         if let Some(group) = &self.group {
             recorder.bind_external(group);

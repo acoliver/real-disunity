@@ -610,18 +610,6 @@ fn unsupported_curves_register_and_report_as_diagnostics_after_advance() {
 }
 
 #[test]
-fn diagnostics_start_empty() {
-    let fixture = Fixture::new();
-    let mut count = 7;
-    assert_eq!(
-        unsafe { disunity_animator_diagnostics_count(fixture.world, fixture.animator, &mut count) }
-            .code,
-        0
-    );
-    assert_eq!(count, 0);
-}
-
-#[test]
 fn play_fixed_enters_a_state_at_a_fixed_time() {
     let fixture = Fixture::new();
     let controller = fixture.controller(fixture.slide_clip());

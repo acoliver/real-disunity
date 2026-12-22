@@ -285,6 +285,7 @@ impl GamePasses {
         for factory in &self.factories {
             let resources =
                 GameResources::new(context.device(), context.submission(), shared.clone());
+            resources.install_target_store(store.clone());
             renderer.game.resources.push(resources.clone());
             let build = |targets: GameTargets| GameBuild {
                 context,

@@ -619,7 +619,7 @@ impl<P: PassCommands + ?Sized> DrawSink for PreparedSink<'_, P> {
             self.recorder.context,
             draw.pipeline,
             draw.material,
-            draw.whole,
+            draw.whole && draw.declared.is_none(),
         );
         draw.pipeline = pipeline;
         if draw.declared.is_none() {

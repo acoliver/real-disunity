@@ -144,9 +144,12 @@ impl DrawSink for CasterSink<'_> {
     }
 
     fn draw(&mut self, draw: Draw) {
-        let (index, _) =
-            self.objects
-                .recorded_as(self.context, draw.pipeline, draw.material, draw.whole);
+        let (index, _) = self.objects.recorded_as(
+            self.context,
+            draw.pipeline,
+            draw.material,
+            draw.whole && draw.declared.is_none(),
+        );
         self.drawn.insert((index, draw.geometry));
     }
 }

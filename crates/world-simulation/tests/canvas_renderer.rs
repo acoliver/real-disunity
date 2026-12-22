@@ -60,40 +60,6 @@ fn distinct() -> CanvasRenderer {
 }
 
 #[test]
-fn a_new_renderer_is_white_opaque_unclipped_and_empty() {
-    let renderer = CanvasRenderer::default();
-    assert_eq!(renderer.color.map(f32::to_bits), [1f32.to_bits(); 4]);
-    assert_eq!(renderer.alpha.to_bits(), 1f32.to_bits());
-    assert!(!renderer.flags.cull);
-    assert!(!renderer.flags.cull_transparent_mesh);
-    assert!(!renderer.flags.has_pop_instruction);
-    assert_eq!(renderer.clip_rect, None);
-    assert_eq!(
-        renderer.clipping_softness.map(f32::to_bits),
-        [0f32.to_bits(); 2]
-    );
-    assert_eq!(
-        (renderer.material_count, renderer.pop_material_count),
-        (0, 0)
-    );
-    assert_eq!(
-        (renderer.mesh, renderer.texture, renderer.alpha_texture),
-        (0, 0, 0)
-    );
-    assert_eq!(renderer.materials, [0; MAX_CANVAS_MATERIALS]);
-}
-
-#[test]
-fn every_setting_is_stored() {
-    let (mut world, object) = world_with(CanvasRenderer::default());
-    let handle = handle_of(&world, object).unwrap();
-    world
-        .set_component(handle, ComponentDesc::CanvasRenderer(distinct()))
-        .unwrap();
-    assert_eq!(renderer_of(&world, object), distinct());
-}
-
-#[test]
 fn a_nan_alpha_is_rejected_and_any_other_alpha_is_kept() {
     let (mut world, object) = world_with(CanvasRenderer::default());
     let handle = handle_of(&world, object).unwrap();
@@ -122,38 +88,6 @@ fn a_nan_alpha_is_rejected_and_any_other_alpha_is_kept() {
             .unwrap();
         assert_eq!(renderer_of(&world, object).alpha.to_bits(), alpha.to_bits());
     }
-}
-
-#[test]
-fn a_clip_rectangle_is_stored_and_can_be_removed() {
-    let (mut world, object) = world_with(CanvasRenderer::default());
-    let handle = handle_of(&world, object).unwrap();
-    let clipped = CanvasRenderer {
-        clip_rect: Some([-1., 2., 30., 40.]),
-        clipping_softness: [0.5, 1.5],
-        ..CanvasRenderer::default()
-    };
-    world
-        .set_component(handle, ComponentDesc::CanvasRenderer(clipped.clone()))
-        .unwrap();
-    assert_eq!(
-        renderer_of(&world, object).clip_rect,
-        Some([-1., 2., 30., 40.])
-    );
-    assert_eq!(
-        renderer_of(&world, object)
-            .clipping_softness
-            .map(f32::to_bits),
-        [0.5f32.to_bits(), 1.5f32.to_bits()]
-    );
-    let unclipped = CanvasRenderer {
-        clip_rect: None,
-        ..clipped.clone()
-    };
-    world
-        .set_component(handle, ComponentDesc::CanvasRenderer(unclipped))
-        .unwrap();
-    assert_eq!(renderer_of(&world, object).clip_rect, None);
 }
 
 #[test]

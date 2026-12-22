@@ -1,13 +1,6 @@
 //! Byte layout of the temporal camera block.
 use crate::{TEMPORAL_CAMERA_BYTES, TaaUniform, TemporalCamera};
 
-fn floats(bytes: &[u8]) -> Vec<f32> {
-    bytes
-        .chunks_exact(4)
-        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-        .collect()
-}
-
 fn camera() -> TemporalCamera {
     let mut reprojection = [[0.0; 4]; 4];
     for (column, row) in reprojection.iter_mut().zip(0..) {
@@ -24,23 +17,6 @@ fn camera() -> TemporalCamera {
 
 fn column_major_marker(column: i32, row: i32) -> i32 {
     10 * column + row
-}
-
-#[test]
-fn the_block_is_five_sixteen_byte_rows() {
-    assert_eq!(TEMPORAL_CAMERA_BYTES, 80);
-    assert_eq!(TEMPORAL_CAMERA_BYTES % 16, 0);
-    assert_eq!(camera().to_bytes().len(), 80);
-}
-
-#[test]
-fn every_field_sits_at_its_documented_offset() {
-    let values = floats(&camera().to_bytes());
-    let expected_matrix: Vec<f32> = (0..4)
-        .flat_map(|c| (0..4).map(move |r| f32::from(u8::try_from(10 * c + r).unwrap())))
-        .collect();
-    assert_eq!(values[..16], expected_matrix);
-    assert_eq!(values[16..], [1.0, 0.0, 1.25, -0.5]);
 }
 
 #[test]

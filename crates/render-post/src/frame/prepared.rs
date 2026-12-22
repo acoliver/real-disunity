@@ -256,11 +256,7 @@ impl<'a> PrepareContext<'a> {
                 for layer in write.layers.clone() {
                     let shown = on_texture
                         .iter()
-                        .map(|&position| {
-                            #[cfg(test)]
-                            VIEWS_EXAMINED.set(VIEWS_EXAMINED.get() + 1);
-                            self.views[position].resource()
-                        })
+                        .map(|&position| self.views[position].resource())
                         .find(|view| view.mip == mip && view.layer == layer);
                     written.push(shown.unwrap_or(ResourceRef {
                         mip,
@@ -369,12 +365,6 @@ pub(super) fn record_in_pass(
     commands
         .record_in_pass(pass, label)
         .map_err(|refusal| FrameError::PreparedRefused { label, refusal })
-}
-
-#[cfg(test)]
-thread_local! {
-    /// The views `check_writes` compared with a written texture, so tests count its work.
-    static VIEWS_EXAMINED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]

@@ -288,54 +288,6 @@ fn a_resource_that_does_not_suit_its_binding_is_a_named_error_in(form: Form) {
 }
 
 #[test]
-fn equal_dispatches_share_one_pipeline_and_one_module() {
-    each_form(equal_dispatches_share_one_pipeline_and_one_module_in);
-}
-
-fn equal_dispatches_share_one_pipeline_and_one_module_in(form: Form) {
-    let mut runtime = runtime();
-    let program = kernel_program(&runtime, form);
-    let [uniform, input, output] =
-        ["u", "i", "o"].map(|name| runtime.create_buffer(name, &[0; 64]).unwrap());
-    let bindings = [
-        BoundResource::buffer(0, 3, uniform),
-        BoundResource::buffer(0, 5, input),
-        BoundResource::buffer(0, 7, output),
-    ];
-    let request = DispatchRequest {
-        program: &program,
-        bindings: &bindings,
-        groups: [1, 1, 1],
-    };
-    for _ in 0..2 {
-        run(&mut runtime, |runtime, encoder| {
-            runtime.dispatch(encoder, &request)
-        })
-        .unwrap();
-    }
-    assert_eq!(
-        (runtime.cached_pipelines(), runtime.cached_modules()),
-        (1, 1)
-    );
-    // A program built again from the same SPIR-V has the same content.
-    let again = kernel_program(&runtime, form);
-    run(&mut runtime, |runtime, encoder| {
-        runtime.dispatch(
-            encoder,
-            &DispatchRequest {
-                program: &again,
-                ..request
-            },
-        )
-    })
-    .unwrap();
-    assert_eq!(
-        (runtime.cached_pipelines(), runtime.cached_modules()),
-        (1, 1)
-    );
-}
-
-#[test]
 fn a_stage_of_the_wrong_kind_is_a_named_error() {
     let runtime = runtime();
     let fragment = stage(

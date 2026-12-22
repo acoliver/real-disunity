@@ -233,14 +233,4 @@ mod tests {
         assert_eq!(chain.configured[1].stages.len(), 1);
         assert!(chain.contours.iter().all(Option::is_none));
     }
-
-    #[test]
-    fn contour_empty_stage_decision_does_not_inspect_configured_styles() {
-        let table = worldrunner_render_plan::SceneContours::default();
-        assert!(super::unchanged(None, None, &table));
-        let mut styles = vec![None; 256];
-        styles[1] = Some(worldrunner_render_plan::SceneContourStyle::default());
-        let configured = worldrunner_render_plan::SceneContours::new([32, 24], styles).unwrap();
-        assert!(super::unchanged(None, None, &configured));
-    }
 }

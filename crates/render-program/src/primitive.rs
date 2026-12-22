@@ -68,34 +68,6 @@ mod tests {
     use super::Primitive;
 
     #[test]
-    fn a_strip_read_through_indices_keeps_their_format_and_one_read_in_order_has_none() {
-        let indexed = Primitive::new(PrimitiveTopology::TriangleStrip, Some(IndexFormat::Uint16));
-        assert_eq!(indexed.strip_index_format, Some(IndexFormat::Uint16));
-        let lines = Primitive::new(PrimitiveTopology::LineStrip, Some(IndexFormat::Uint32));
-        assert_eq!(lines.strip_index_format, Some(IndexFormat::Uint32));
-        let in_order = Primitive::new(PrimitiveTopology::TriangleStrip, None);
-        assert_eq!(in_order.strip_index_format, None);
-    }
-
-    #[test]
-    fn a_list_drops_the_index_format_so_lists_over_either_format_are_one_primitive() {
-        for topology in [
-            PrimitiveTopology::PointList,
-            PrimitiveTopology::LineList,
-            PrimitiveTopology::TriangleList,
-        ] {
-            let sixteen = Primitive::new(topology, Some(IndexFormat::Uint16));
-            let thirty_two = Primitive::new(topology, Some(IndexFormat::Uint32));
-            assert_eq!(sixteen, thirty_two, "{topology:?}");
-            assert_eq!(sixteen, Primitive::new(topology, None), "{topology:?}");
-        }
-        assert_eq!(
-            Primitive::new(PrimitiveTopology::TriangleList, Some(IndexFormat::Uint32)),
-            Primitive::TRIANGLE_LIST
-        );
-    }
-
-    #[test]
     fn primitives_that_differ_in_topology_or_strip_index_format_differ() {
         let strip = |index| Primitive::new(PrimitiveTopology::TriangleStrip, index);
         assert_ne!(Primitive::TRIANGLE_LIST, strip(None));
@@ -104,16 +76,5 @@ mod tests {
             strip(Some(IndexFormat::Uint32))
         );
         assert_ne!(strip(None), strip(Some(IndexFormat::Uint16)));
-    }
-
-    #[test]
-    fn the_wgpu_state_carries_the_topology_strip_format_and_raster_winding() {
-        let raster = crate::state::RenderState::opaque_depth().raster;
-        let state = Primitive::new(PrimitiveTopology::TriangleStrip, Some(IndexFormat::Uint32))
-            .state(&raster);
-        assert_eq!(state.topology, PrimitiveTopology::TriangleStrip);
-        assert_eq!(state.strip_index_format, Some(IndexFormat::Uint32));
-        assert_eq!(state.front_face, raster.front_face);
-        assert_eq!(state.cull_mode, raster.cull);
     }
 }

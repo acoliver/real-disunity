@@ -679,8 +679,10 @@ fn has_state_reads_from_the_world() {
     );
     assert_eq!(has, 0, "an unknown hash");
     assert_ne!(
-        unsafe { disunity_animator_has_state(fixture.world, fixture.animator, 11, std::ptr::null_mut()) }
-            .code,
+        unsafe {
+            disunity_animator_has_state(fixture.world, fixture.animator, 11, std::ptr::null_mut())
+        }
+        .code,
         0,
         "a null output is rejected"
     );

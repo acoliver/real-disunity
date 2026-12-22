@@ -691,7 +691,11 @@ fn play_at_a_fixed_time_refuses_non_finite_and_unknown_states() {
 fn animator_has_state_matches_short_and_full_path_hashes() {
     let Scene { mut world, rigs } = scene();
     assert!(world.animator_has_state(rigs[0].animator, SWING).unwrap());
-    assert!(world.animator_has_state(rigs[0].animator, SWING_PATH).unwrap());
+    assert!(
+        world
+            .animator_has_state(rigs[0].animator, SWING_PATH)
+            .unwrap()
+    );
     assert!(!world.animator_has_state(rigs[0].animator, HOLD).unwrap());
     let plain = object(&mut world, 0, Vec3::ZERO, Quat::IDENTITY);
     let animator = world
@@ -729,7 +733,10 @@ fn play_in_fixed_time_takes_seconds_on_a_two_second_clip() {
         .play_animator_state_in_fixed_time(rig.animator, SWING, 0.5)
         .unwrap();
     frame(&mut world);
-    let state = world.animator_state(rig.animator).unwrap().expect("a state");
+    let state = world
+        .animator_state(rig.animator)
+        .unwrap()
+        .expect("a state");
     assert!((state.time - 0.5).abs() < 1e-9, "{state:?}");
     assert!((state.normalized_time - 0.25).abs() < 1e-9, "{state:?}");
     let x = world.local_transform(rig.hip).unwrap().translation.x;

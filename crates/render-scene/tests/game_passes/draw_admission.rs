@@ -14,7 +14,7 @@ use worldrunner_render_program::module::{
 use worldrunner_render_program::runtime::Import;
 use worldrunner_render_scene::compositor::{
     ColorOutput, GameBuild, GameDraw, GameFeatureFactory, GamePassSpec, GamePasses, GameTargets,
-    GameTextureDeclaration, TargetDeclaration, TargetExtent,
+    GameTexture, GameTextureDeclaration, TargetDeclaration, TargetExtent,
 };
 use worldrunner_render_scene::wgpu;
 
@@ -27,8 +27,9 @@ const WGSL: &str = "
     let p = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));
     return vec4<f32>(p[i], 0.0, 1.0);
 }
-@fragment fn fs() -> @location(0) vec4<f32> {
-    return textureLoad(source, vec2<i32>(0, 0), 0);
+@fragment fn fs(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    if position.x < HALF_WIDTH { return textureLoad(source, vec2<i32>(0, 0), 0); }
+    return textureLoad(source, vec2<i32>(0, 0), textureNumLevels(source) - 1);
 }";
 
 const ARRAY_WGSL: &str = "
@@ -37,8 +38,9 @@ const ARRAY_WGSL: &str = "
     let p = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));
     return vec4<f32>(p[i], 0.0, 1.0);
 }
-@fragment fn fs() -> @location(0) vec4<f32> {
-    return textureLoad(source, vec2<i32>(0, 0), 0, 0);
+@fragment fn fs(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    if position.x < HALF_WIDTH { return textureLoad(source, vec2<i32>(0, 0), 0, 0); }
+    return textureLoad(source, vec2<i32>(0, 0), textureNumLayers(source) - 1, textureNumLevels(source) - 1);
 }";
 
 #[derive(Clone)]
@@ -47,14 +49,17 @@ enum Lending {
     Resident,
     Target,
     Missing,
-    Range {
-        mapped: Vec<ResourceRef>,
-        reads: Vec<ResourceRef>,
-        view_mips: Range<u32>,
-        view_layers: Range<u32>,
-        array: bool,
-        read_all_mips: bool,
-    },
+    Range(RangeLending),
+}
+
+#[derive(Clone)]
+struct RangeLending {
+    mapped: Vec<ResourceRef>,
+    reads: Vec<ResourceRef>,
+    view_mips: Range<u32>,
+    view_layers: Range<u32>,
+    array: bool,
+    read_all_mips: bool,
 }
 
 struct AdmissionGame {
@@ -67,274 +72,331 @@ impl GameFeatureFactory for AdmissionGame {
     }
 
     fn targets(&self) -> Vec<TargetDeclaration> {
-        vec![
-            TargetDeclaration::new(
-                TARGET,
-                wgpu::TextureFormat::Rgba8Unorm,
-                TargetExtent::Fixed([4, 4]),
-            )
-            .layers(2)
-            .mips(3)
-            .persistent(),
-        ]
+        vec![target_declaration()]
     }
 
     fn build(&self, build: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {
-        let declaration = GameTextureDeclaration {
-            label: "admission resident",
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            size: [1, 1, 1],
-            dimension: wgpu::TextureViewDimension::D2,
-            mip_levels: 1,
-            texels: Some(&[255, 0, 0, 255]),
-        };
-        let resident = build
-            .resources
-            .declare_texture(&declaration)
-            .map_err(|error| FrameError::FeaturePreparation {
-                feature: FEATURE,
-                reason: error.to_string(),
-            })?;
-        let runtime = build.resources.runtime();
-        let array = matches!(
-            *self.lending.lock().unwrap(),
-            Lending::Range { array: true, .. }
-        );
-        let binding = if array {
-            array_binding(0, SEMANTIC)
-        } else {
-            texture_binding(
-                0,
-                SEMANTIC,
-                wgpu::TextureSampleType::Float { filterable: false },
-            )
-        };
-        let external_layout = ResourceLayout::new(vec![binding]);
-        let layout = runtime
-            .external_set(external_layout.clone())
-            .map_err(|error| FrameError::FeaturePreparation {
-                feature: FEATURE,
-                reason: error.to_string(),
-            })?;
-        let producer_external = ResourceLayout::new(vec![texture_binding(
-            0,
-            SEMANTIC,
-            wgpu::TextureSampleType::Float { filterable: false },
-        )]);
-        let producer_layout = runtime
-            .external_set(producer_external.clone())
-            .map_err(|error| FrameError::FeaturePreparation {
-                feature: FEATURE,
-                reason: error.to_string(),
-            })?;
-        let producer_vertex = stage("vs", StageKind::Vertex, WGSL, StageDeclarations::default());
-        let producer_fragment = stage(
-            "fs",
-            StageKind::Fragment,
-            WGSL,
-            StageDeclarations {
-                resources: producer_external,
-                constants: Vec::new(),
-            },
-        );
-        let producer_program = runtime
-            .graphics_program_in(
-                &producer_vertex,
-                &producer_fragment,
-                std::slice::from_ref(&producer_layout),
-            )
-            .map_err(|error| FrameError::FeaturePreparation {
-                feature: FEATURE,
-                reason: error.to_string(),
-            })?;
+        let lending = self.lending.lock().unwrap().clone();
+        let resident = resident_texture(build, "admission resident", [255, 0, 0, 255])?;
+        let array = matches!(lending, Lending::Range(RangeLending { array: true, .. }));
         let source = if array { ARRAY_WGSL } else { WGSL };
-        let vertex = stage(
-            "vs",
-            StageKind::Vertex,
-            source,
-            StageDeclarations::default(),
-        );
-        let fragment = stage(
-            "fs",
-            StageKind::Fragment,
-            source,
-            StageDeclarations {
-                resources: external_layout,
-                constants: Vec::new(),
-            },
-        );
-        let program = runtime
-            .graphics_program_in(&vertex, &fragment, std::slice::from_ref(&layout))
-            .map_err(|error| FrameError::FeaturePreparation {
-                feature: FEATURE,
-                reason: error.to_string(),
-            })?;
-        drop(runtime);
-        let base = build
-            .resources
-            .import_texture(EngineSemantic::named(SEMANTIC), resident)
-            .map_err(|error| FrameError::FeaturePreparation {
-                feature: FEATURE,
-                reason: error.to_string(),
-            })?;
-        let base_imports = if matches!(*self.lending.lock().unwrap(), Lending::Missing) {
+        let producer = fullscreen_draw(
+            build,
+            float_binding(),
+            WGSL,
+            vec![resident_import(build, resident)?],
+        )?;
+        let reader_imports = if matches!(lending, Lending::Missing) {
             Vec::new()
         } else {
-            vec![base]
+            vec![resident_import(build, resident)?]
         };
-        let mut draw = GameDraw::fullscreen(
-            FEATURE,
-            build.resources.clone(),
-            program,
-            layout,
-            base_imports,
+        let mut reader = fullscreen_draw(
+            build,
+            if array {
+                array_binding(0, SEMANTIC)
+            } else {
+                float_binding()
+            },
+            source,
+            reader_imports,
         )?;
-        let producer_base = build
-            .resources
-            .import_texture(EngineSemantic::named(SEMANTIC), resident)
-            .map_err(|error| FrameError::FeaturePreparation {
-                feature: FEATURE,
-                reason: error.to_string(),
-            })?;
-        let mut producer_draw = GameDraw::fullscreen(
-            FEATURE,
-            build.resources.clone(),
-            producer_program,
-            producer_layout,
-            vec![producer_base],
-        )?;
-        let mapped = match &*self.lending.lock().unwrap() {
-            Lending::Range { mapped, .. } => mapped.clone(),
-            Lending::Missing => vec![target_cell(0, 0)],
-            _ => Vec::new(),
-        };
+        let mapped = mapped_cells_of(&lending);
         if !mapped.is_empty() {
-            draw = draw.reading(
+            reader = reader.reading(
                 mapped
                     .iter()
                     .map(|resource| (EngineSemantic::named(SEMANTIC), *resource))
                     .collect(),
             )?;
         }
-        let resources = build.resources.clone();
-        let targets = build.targets.clone();
-        let lending = self.lending.clone();
-        let range_case = matches!(*self.lending.lock().unwrap(), Lending::Range { .. });
-        let reader_occurrence = if range_case { 10 } else { 0 };
-        let mut specs = Vec::new();
-        if range_case {
+        let cells = cell_imports(build, matches!(lending, Lending::Range(_)))?;
+        let reader_occurrence = if matches!(lending, Lending::Range(_)) {
+            10
+        } else {
+            0
+        };
+        let mut specs = producer_specs_if(&lending);
+        specs.push(reader_spec(&lending));
+        let mut frame = AdmissionFrame {
+            reader,
+            producer,
+            cells,
+            resident,
+            resources: build.resources.clone(),
+            targets: build.targets.clone(),
+            lending: self.lending.clone(),
+            cached_views: Vec::new(),
+            reader_occurrence,
+        };
+        Ok(build.draw_feature(specs, move |context| frame.prepare(context)))
+    }
+}
+
+struct AdmissionFrame {
+    reader: GameDraw,
+    producer: GameDraw,
+    cells: Vec<Import>,
+    resident: GameTexture,
+    resources: worldrunner_render_scene::compositor::GameResources,
+    targets: GameTargets,
+    lending: Arc<Mutex<Lending>>,
+    cached_views: Vec<(Range<u32>, Range<u32>, bool, Import)>,
+    reader_occurrence: u32,
+}
+
+impl AdmissionFrame {
+    fn prepare(
+        &mut self,
+        context: &mut PrepareContext<'_>,
+    ) -> Result<Vec<worldrunner_render_scene::compositor::ReadyDraw>, FrameError> {
+        let lending = self.lending.lock().unwrap().clone();
+        let mut ready = Vec::new();
+        if matches!(lending, Lending::Range(_)) {
             for layer in 0..2 {
                 for mip in 0..3 {
-                    specs.push(
-                        GamePassSpec::new(GamePlace::BeforePost, layer * 3 + mip)
-                            .writing([ColorOutput::Target(target_cell(layer, mip))]),
-                    );
+                    let index = (layer * 3 + mip) as usize;
+                    let entry =
+                        PassEntry::nth(PassSlot::Game(GamePlace::BeforePost), layer * 3 + mip);
+                    ready.push(prepare_at(
+                        context,
+                        &mut self.producer,
+                        entry,
+                        &[self.cells[index].clone()],
+                    )?);
                 }
             }
         }
-        let reader = match &*self.lending.lock().unwrap() {
-            Lending::Range {
-                reads,
-                read_all_mips,
-                ..
-            } => {
-                let mut pass = GamePassSpec::new(GamePlace::BeforePost, reader_occurrence)
-                    .writing([ColorOutput::Frame]);
-                if *read_all_mips {
-                    pass = pass.reading(reads.iter().copied());
-                } else {
-                    pass = pass.reading_mips(reads.iter().copied());
-                }
-                pass
+        let imports = self.imports(&lending)?;
+        let entry = PassEntry::nth(
+            PassSlot::Game(GamePlace::BeforePost),
+            self.reader_occurrence,
+        );
+        ready.push(prepare_at(context, &mut self.reader, entry, &imports)?);
+        Ok(ready)
+    }
+
+    fn imports(&mut self, lending: &Lending) -> Result<Vec<Import>, FrameError> {
+        match lending {
+            Lending::Base | Lending::Missing => Ok(Vec::new()),
+            Lending::Resident => Ok(vec![resident_import_from_resources(
+                &self.resources,
+                self.resident,
+            )?]),
+            Lending::Target => {
+                let texture = self.targets.texture(TARGET)?;
+                let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                Ok(vec![Import::texture(
+                    EngineSemantic::named(SEMANTIC),
+                    texture,
+                    view,
+                )])
             }
-            _ => GamePassSpec::new(GamePlace::BeforePost, reader_occurrence)
-                .writing([ColorOutput::Frame]),
+            Lending::Range(range) => Ok(vec![self.range_import(range)?]),
+        }
+    }
+
+    fn range_import(&mut self, range: &RangeLending) -> Result<Import, FrameError> {
+        if let Some((_, _, _, import)) =
+            self.cached_views.iter().find(|(mips, layers, array, _)| {
+                mips == &range.view_mips && layers == &range.view_layers && array == &range.array
+            })
+        {
+            return Ok(import.clone());
+        }
+        let import = target_import(
+            &self.targets,
+            range.view_mips.clone(),
+            range.view_layers.clone(),
+            range.array,
+        )?;
+        self.cached_views.push((
+            range.view_mips.clone(),
+            range.view_layers.clone(),
+            range.array,
+            import.clone(),
+        ));
+        Ok(import)
+    }
+}
+
+fn shader_source(source: &str) -> String {
+    format!(
+        "const HALF_WIDTH: f32 = {}.0 / 2.0;\n{source}",
+        fixture::SIZE[0]
+    )
+}
+
+fn refused(error: impl std::fmt::Display) -> FrameError {
+    FrameError::FeaturePreparation {
+        feature: FEATURE,
+        reason: error.to_string(),
+    }
+}
+
+fn float_binding() -> worldrunner_render_program::binding::ResourceBinding {
+    texture_binding(
+        0,
+        SEMANTIC,
+        wgpu::TextureSampleType::Float { filterable: false },
+    )
+}
+
+fn resident_texture(
+    build: &GameBuild<'_>,
+    label: &'static str,
+    colour: [u8; 4],
+) -> Result<GameTexture, FrameError> {
+    let declaration = GameTextureDeclaration {
+        label,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        size: [1, 1, 1],
+        dimension: wgpu::TextureViewDimension::D2,
+        mip_levels: 1,
+        texels: Some(&colour),
+    };
+    build
+        .resources
+        .declare_texture(&declaration)
+        .map_err(refused)
+}
+
+fn cell_imports(build: &GameBuild<'_>, needed: bool) -> Result<Vec<Import>, FrameError> {
+    if !needed {
+        return Ok(Vec::new());
+    }
+    (0..2)
+        .flat_map(|layer| (0..3).map(move |mip| (layer, mip)))
+        .map(|(layer, mip)| {
+            resident_texture(build, "admission cell", cell_colour(layer, mip))
+                .and_then(|resource| resident_import(build, resource))
+        })
+        .collect()
+}
+
+fn resident_import(build: &GameBuild<'_>, resource: GameTexture) -> Result<Import, FrameError> {
+    build
+        .resources
+        .import_texture(EngineSemantic::named(SEMANTIC), resource)
+        .map_err(refused)
+}
+
+fn resident_import_from_resources(
+    resources: &worldrunner_render_scene::compositor::GameResources,
+    resource: GameTexture,
+) -> Result<Import, FrameError> {
+    resources
+        .import_texture(EngineSemantic::named(SEMANTIC), resource)
+        .map_err(refused)
+}
+
+fn fullscreen_draw(
+    build: &GameBuild<'_>,
+    binding: worldrunner_render_program::binding::ResourceBinding,
+    source: &str,
+    base: Vec<Import>,
+) -> Result<GameDraw, FrameError> {
+    let external = ResourceLayout::new(vec![binding]);
+    let source = shader_source(source);
+    let (layout, program) = {
+        let runtime = build.resources.runtime();
+        let layout = runtime.external_set(external.clone()).map_err(refused)?;
+        let vertex = stage(
+            "vs",
+            StageKind::Vertex,
+            &source,
+            StageDeclarations::default(),
+        );
+        let fragment = stage(
+            "fs",
+            StageKind::Fragment,
+            &source,
+            StageDeclarations {
+                resources: external,
+                constants: Vec::new(),
+            },
+        );
+        let program = runtime
+            .graphics_program_in(&vertex, &fragment, std::slice::from_ref(&layout))
+            .map_err(refused)?;
+        (layout, program)
+    };
+    GameDraw::fullscreen(FEATURE, build.resources.clone(), program, layout, base)
+}
+
+fn producer_specs() -> Vec<GamePassSpec> {
+    (0..2)
+        .flat_map(|layer| (0..3).map(move |mip| (layer, mip)))
+        .map(|(layer, mip)| {
+            GamePassSpec::new(GamePlace::BeforePost, layer * 3 + mip)
+                .writing([ColorOutput::Target(target_cell(layer, mip))])
+        })
+        .collect()
+}
+
+fn producer_specs_if(lending: &Lending) -> Vec<GamePassSpec> {
+    if matches!(lending, Lending::Range(_)) {
+        producer_specs()
+    } else {
+        Vec::new()
+    }
+}
+
+fn reader_spec(lending: &Lending) -> GamePassSpec {
+    let occurrence = if matches!(lending, Lending::Range(_)) {
+        10
+    } else {
+        0
+    };
+    let mut pass =
+        GamePassSpec::new(GamePlace::BeforePost, occurrence).writing([ColorOutput::Frame]);
+    if let Lending::Range(RangeLending {
+        reads,
+        read_all_mips,
+        ..
+    }) = lending
+    {
+        pass = if *read_all_mips {
+            pass.reading(reads.iter().copied())
+        } else {
+            pass.reading_mips(reads.iter().copied())
         };
-        specs.push(reader);
-        let mut cached_views: Vec<(Range<u32>, Range<u32>, bool, Import)> = Vec::new();
-        Ok(
-            build.draw_feature(specs, move |context: &mut PrepareContext<'_>| {
-                let mut ready = Vec::new();
-                if range_case {
-                    for layer in 0..2 {
-                        for mip in 0..3 {
-                            let entry = PassEntry::nth(
-                                PassSlot::Game(GamePlace::BeforePost),
-                                layer * 3 + mip,
-                            );
-                            let target = worldrunner_render_scene::compositor::PassTarget::of(
-                                context, entry,
-                            )?;
-                            let state = target.render_state(
-                                worldrunner_render_program::state::RasterState {
-                                    cull: None,
-                                    front_face: wgpu::FrontFace::Ccw,
-                                    alpha_to_coverage: false,
-                                },
-                            );
-                            ready.push(producer_draw.prepare(context, entry, &state, &[])?);
-                        }
-                    }
-                }
-                let imports = match &*lending.lock().unwrap() {
-                    Lending::Base | Lending::Missing => Vec::new(),
-                    Lending::Resident => vec![
-                        resources
-                            .import_texture(EngineSemantic::named(SEMANTIC), resident)
-                            .map_err(|error| FrameError::FeaturePreparation {
-                                feature: FEATURE,
-                                reason: error.to_string(),
-                            })?,
-                    ],
-                    Lending::Target => {
-                        let texture = targets.texture(TARGET)?;
-                        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-                        vec![Import::texture(
-                            EngineSemantic::named(SEMANTIC),
-                            texture,
-                            view,
-                        )]
-                    }
-                    Lending::Range {
-                        view_mips,
-                        view_layers,
-                        array,
-                        ..
-                    } => {
-                        let cached = cached_views.iter().find(|(mips, layers, dimension, _)| {
-                            mips == view_mips && layers == view_layers && dimension == array
-                        });
-                        if let Some((_, _, _, import)) = cached {
-                            vec![import.clone()]
-                        } else {
-                            let import = target_import(
-                                &targets,
-                                view_mips.clone(),
-                                view_layers.clone(),
-                                *array,
-                            )?;
-                            cached_views.push((
-                                view_mips.clone(),
-                                view_layers.clone(),
-                                *array,
-                                import.clone(),
-                            ));
-                            vec![import]
-                        }
-                    }
-                };
-                let entry =
-                    PassEntry::nth(PassSlot::Game(GamePlace::BeforePost), reader_occurrence);
-                let target = worldrunner_render_scene::compositor::PassTarget::of(context, entry)?;
-                let state = target.render_state(worldrunner_render_program::state::RasterState {
-                    cull: None,
-                    front_face: wgpu::FrontFace::Ccw,
-                    alpha_to_coverage: false,
-                });
-                ready.push(draw.prepare(context, entry, &state, &imports)?);
-                Ok(ready)
-            }),
-        )
+    }
+    pass
+}
+
+fn mapped_cells_of(lending: &Lending) -> Vec<ResourceRef> {
+    match lending {
+        Lending::Range(RangeLending { mapped, .. }) => mapped.clone(),
+        Lending::Missing => vec![target_cell(0, 0)],
+        _ => Vec::new(),
+    }
+}
+
+fn prepare_at(
+    context: &mut PrepareContext<'_>,
+    draw: &mut GameDraw,
+    entry: PassEntry,
+    imports: &[Import],
+) -> Result<worldrunner_render_scene::compositor::ReadyDraw, FrameError> {
+    let target = worldrunner_render_scene::compositor::PassTarget::of(context, entry)?;
+    let state = target.render_state(worldrunner_render_program::state::RasterState {
+        cull: None,
+        front_face: wgpu::FrontFace::Ccw,
+        alpha_to_coverage: false,
+    });
+    draw.prepare(context, entry, &state, imports)
+}
+
+fn cell_colour(layer: u32, mip: u32) -> [u8; 4] {
+    match (layer, mip) {
+        (0, 0) => [255, 0, 0, 255],
+        (0, 1) => [0, 255, 0, 255],
+        (0, 2) => [0, 0, 255, 255],
+        (1, 0) => [255, 255, 0, 255],
+        (1, 1) => [255, 0, 255, 255],
+        (1, 2) => [0, 255, 255, 255],
+        _ => panic!("invalid target cell ({layer}, {mip})"),
     }
 }
 
@@ -372,34 +434,29 @@ fn reader_entry(occurrence: u32) -> PassEntry {
 }
 
 fn target_cell(layer: u32, mip: u32) -> ResourceRef {
+    target_declaration().mip(layer, mip)
+}
+
+fn target_declaration() -> TargetDeclaration {
     TargetDeclaration::new(
         TARGET,
         wgpu::TextureFormat::Rgba8Unorm,
         TargetExtent::Fixed([4, 4]),
     )
-    .mip(layer, mip)
-}
-
-fn range_case(
-    mapped: Vec<ResourceRef>,
-    reads: Vec<ResourceRef>,
-    view_mips: Range<u32>,
-    view_layers: Range<u32>,
-    array: bool,
-    read_all_mips: bool,
-) -> Lending {
-    Lending::Range {
-        mapped,
-        reads,
-        view_mips,
-        view_layers,
-        array,
-        read_all_mips,
-    }
+    .layers(2)
+    .mips(3)
+    .persistent()
 }
 
 fn center(pixels: &[[u8; 4]]) -> [u8; 4] {
     pixels[(fixture::SIZE[1] / 2 * fixture::SIZE[0] + fixture::SIZE[0] / 2) as usize]
+}
+
+fn halves(pixels: &[[u8; 4]]) -> ([u8; 4], [u8; 4]) {
+    let row = (fixture::SIZE[1] / 2 * fixture::SIZE[0]) as usize;
+    let quarter = (fixture::SIZE[0] / 4) as usize;
+    let three_quarters = (fixture::SIZE[0] * 3 / 4) as usize;
+    (pixels[row + quarter], pixels[row + three_quarters])
 }
 
 fn assert_refusal(result: Result<Vec<[u8; 4]>, FrameError>, expected: &str) {
@@ -448,27 +505,30 @@ fn target_import(
 
 #[test]
 fn complete_two_layer_array_draws() {
-    let case = range_case(
-        vec![target_cell(0, 0), target_cell(1, 0)],
-        vec![target_cell(0, 0), target_cell(1, 0)],
-        0..3,
-        0..2,
-        true,
-        true,
+    let case = Lending::Range(RangeLending {
+        mapped: vec![target_cell(0, 0), target_cell(1, 0)],
+        reads: vec![target_cell(0, 0), target_cell(1, 0)],
+        view_mips: 0..3,
+        view_layers: 0..2,
+        array: true,
+        read_all_mips: true,
+    });
+    assert_eq!(
+        halves(&render(case).unwrap()),
+        ([255, 0, 0, 255], [0, 255, 255, 255])
     );
-    assert_eq!(center(&render(case).unwrap()), [255, 0, 0, 255]);
 }
 
 #[test]
 fn diagonal_mip_layer_lending_is_refused() {
-    let case = range_case(
-        vec![target_cell(0, 0), target_cell(1, 1)],
-        vec![target_cell(0, 0), target_cell(1, 1)],
-        0..2,
-        0..2,
-        true,
-        false,
-    );
+    let case = Lending::Range(RangeLending {
+        mapped: vec![target_cell(0, 0), target_cell(1, 1)],
+        reads: vec![target_cell(0, 0), target_cell(1, 1)],
+        view_mips: 0..2,
+        view_layers: 0..2,
+        array: true,
+        read_all_mips: false,
+    });
     assert_refusal(
         render(case),
         &format!(
@@ -480,14 +540,14 @@ fn diagonal_mip_layer_lending_is_refused() {
 
 #[test]
 fn missing_middle_mip_is_refused() {
-    let case = range_case(
-        vec![target_cell(0, 0)],
-        vec![target_cell(0, 0), target_cell(0, 2)],
-        0..3,
-        0..1,
-        false,
-        false,
-    );
+    let case = Lending::Range(RangeLending {
+        mapped: vec![target_cell(0, 0)],
+        reads: vec![target_cell(0, 0), target_cell(0, 2)],
+        view_mips: 0..3,
+        view_layers: 0..1,
+        array: false,
+        read_all_mips: false,
+    });
     assert_refusal(
         render(case),
         &format!(
@@ -501,7 +561,14 @@ fn missing_middle_mip_is_refused() {
 fn mapped_layer_requires_its_full_mip_range() {
     let mapped = vec![target_cell(0, 0)];
     let reads = vec![target_cell(0, 0), target_cell(0, 1)];
-    let partial = range_case(mapped.clone(), reads.clone(), 0..1, 0..1, false, false);
+    let partial = Lending::Range(RangeLending {
+        mapped: mapped.clone(),
+        reads: reads.clone(),
+        view_mips: 0..1,
+        view_layers: 0..1,
+        array: false,
+        read_all_mips: false,
+    });
     assert_refusal(
         render(partial),
         &format!(
@@ -509,20 +576,30 @@ fn mapped_layer_requires_its_full_mip_range() {
             reader_entry(10)
         ),
     );
-    let complete = range_case(mapped, reads, 0..2, 0..1, false, false);
-    assert_eq!(center(&render(complete).unwrap()), [255, 0, 0, 255]);
+    let complete = Lending::Range(RangeLending {
+        mapped,
+        reads,
+        view_mips: 0..2,
+        view_layers: 0..1,
+        array: false,
+        read_all_mips: false,
+    });
+    assert_eq!(
+        halves(&render(complete).unwrap()),
+        ([255, 0, 0, 255], [0, 255, 0, 255])
+    );
 }
 
 #[test]
 fn mapped_layer_the_pass_does_not_read_is_refused() {
-    let case = range_case(
-        vec![target_cell(0, 0), target_cell(1, 0)],
-        vec![target_cell(0, 0)],
-        0..3,
-        0..1,
-        false,
-        true,
-    );
+    let case = Lending::Range(RangeLending {
+        mapped: vec![target_cell(0, 0), target_cell(1, 0)],
+        reads: vec![target_cell(0, 0)],
+        view_mips: 0..3,
+        view_layers: 0..1,
+        array: false,
+        read_all_mips: true,
+    });
     assert_refusal(
         render(case),
         &format!(

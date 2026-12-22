@@ -319,6 +319,15 @@ fn custom_space_outside_hierarchy_is_reported() {
     ));
 }
 #[test]
+fn custom_space_inside_hierarchy_is_planned() {
+    let mut spec = default_spec();
+    spec.simulation_space = 2;
+    spec.custom_space = ptr(2);
+    let plan = planned(spec, renderer_bytes(ptr(0), ptr(0)));
+    assert_eq!(component(&plan, 0)["custom_simulation_space"], 0);
+    assert!(!has_difference(&plan, "custom simulation space"));
+}
+#[test]
 fn missing_renderer_material_is_reported() {
     let plan = planned(default_spec(), renderer_bytes(ptr(0), external_ptr(1, 77)));
     assert!(has_difference(
@@ -379,7 +388,6 @@ fn two_zero_random_start_rotations_add_no_difference() {
 fn random_start_rotation_with_nonzero_value_is_reported() {
     let mut spec = default_spec();
     spec.start_rotation_x = CurveSpec::constant(0.0, 0.5);
-
     spec.start_rotation_x.mode = 3;
     spec.start_rotation_y = c(0.0, 0.0);
     assert!(has_difference(
@@ -507,28 +515,16 @@ fn particle_renderer_resolves_mesh_and_material_assets() {
             .unwrap();
     let renderer = &json["objects"][0]["components"][1];
     assert_eq!(renderer["type"], "ParticleSystemRenderer");
-    assert!(
-        renderer["meshes"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(Value::is_number)
-    );
-    assert!(
-        renderer["materials"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(Value::is_number)
-    );
-    assert!(
-        plan.assets
-            .iter()
-            .any(|asset| matches!(asset, ResourceAsset::Mesh { .. }))
-    );
-    assert!(
-        plan.assets
-            .iter()
-            .any(|asset| matches!(asset, ResourceAsset::Material { .. }))
-    );
+    let mesh = plan
+        .assets
+        .iter()
+        .position(|asset| matches!(asset, ResourceAsset::Mesh { .. }))
+        .expect("particle mesh asset");
+    let material = plan
+        .assets
+        .iter()
+        .position(|asset| matches!(asset, ResourceAsset::Material { .. }))
+        .expect("particle material asset");
+    assert_eq!(renderer["meshes"], json!([mesh, mesh, mesh, mesh]));
+    assert_eq!(renderer["materials"], json!([material]));
 }

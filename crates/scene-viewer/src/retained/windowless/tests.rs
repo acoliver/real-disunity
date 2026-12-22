@@ -1,5 +1,6 @@
 mod audio;
 mod budget;
+mod capture_waiting;
 mod celestial;
 mod convention;
 mod environment;

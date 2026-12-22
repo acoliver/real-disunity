@@ -53,7 +53,7 @@ impl RetainedHost {
             changed_inputs: super::render_host::ChangedInputs::default(),
             statistics: None,
             capture_events: std::collections::VecDeque::new(),
-            pending_capture_events: 0,
+            capture_counts: super::capture::CaptureCounts::default(),
             remote: None,
             remote_flight: None,
             finished_frames: std::collections::VecDeque::new(),

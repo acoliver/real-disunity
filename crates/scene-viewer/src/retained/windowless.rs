@@ -221,7 +221,8 @@ impl WindowlessRetained<'_> {
     /// including one that `poll` finished. Returns false when there is no room for a frame, when
     /// the frame it sent is still being drawn, and for the subframes of an accumulated capture.
     /// While a capture is outstanding, waits for the frame it sent, so that the frame's event is
-    /// delivered before the next update.
+    /// delivered before the next update. While a capture waits for the frame that takes it,
+    /// earlier draws stay unreported, so that a caller never counts one as the captured frame.
     pub fn frame(&mut self) -> Result<bool, ViewerError> {
         self.session.host.submitted_sample = None;
         if !self.begin()? {
@@ -229,11 +230,14 @@ impl WindowlessRetained<'_> {
         }
         if !self.viewport {
             self.poll()?;
-            return Ok(self.take_draw());
+            return Ok(self.report_draw());
         }
         let finished = self.session.finish_remote();
-        if self.close_on_exit(finished)? || !Surface::frame_slot_free(&self.session) {
+        if self.close_on_exit(finished)? {
             return Ok(self.take_draw());
+        }
+        if !Surface::frame_slot_free(&self.session) {
+            return Ok(self.report_draw());
         }
         let sent = self.session.redraw_remote();
         if self.close_on_exit(sent)? {
@@ -248,7 +252,12 @@ impl WindowlessRetained<'_> {
         if self.session.host.submitted_sample.is_some() {
             return Ok(false);
         }
-        Ok(self.take_draw())
+        Ok(self.report_draw())
+    }
+
+    /// Reports a drawn frame unless a capture still waits for the frame that takes it.
+    fn report_draw(&mut self) -> bool {
+        !self.session.host.capture_waiting() && self.take_draw()
     }
 
     /// Whether a drawn frame has not been reported yet; reports one.

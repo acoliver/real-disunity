@@ -285,7 +285,7 @@ impl<'a> Session<'a> {
             .pop_front()
             .or_else(|| {
                 self.host.capture_events.pop_front().map(|capture| {
-                    self.host.pending_capture_events -= 1;
+                    self.host.capture_counts.undelivered -= 1;
                     capture.into_event()
                 })
             })
@@ -538,7 +538,7 @@ impl Session<'_> {
                 .clone()
                 .expect("a remote renderer's flight");
             CpuProfile::with_tick(&flight, || self.tick())?;
-            if !self.pending {
+            if !self.pending || (self.host.capture_waiting() && self.finish_remote()?) {
                 return Ok(true);
             }
         }

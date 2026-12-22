@@ -983,8 +983,12 @@ It returns `Ok(false)` when admission has no room, when the frame it sent is sti
 being drawn and no earlier draw is left to report, or when the submitted work is a
 capture-only subframe. With no capture outstanding, a call does not wait for the
 render thread. While any capture is outstanding, `frame()` waits for its submitted
-frame so that the draw event is delivered before the next update. For an
-accumulated recipe sample, read `submitted_recipe_sample()` immediately after
+frame so that the draw event is delivered before the next update. While a capture
+still waits for the frame that takes it, `frame()` returns `Ok(false)` and later
+calls report the draws finished before it. A caller with a stall timeout should
+count `Presented` and `RenderedOffscreen` events as progress, because they arrive
+for every drawn frame during that wait. For an accumulated recipe sample, read
+`submitted_recipe_sample()` immediately after
 `frame()`; that call returns false and the accessor gives the sample's logical
 frame number. Ordinary frames, blocked requests and page warmup return `None`.
 Polling for readback does not clear the accessor; the next `frame()` replaces it.

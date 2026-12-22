@@ -47,7 +47,7 @@ impl Clip {
     pub fn duration(&self, pitch: Pitch, start_frame: u64) -> Result<TimeSpan, AudioError> {
         let step = self.step(pitch, start_frame)?;
         let remaining = self.samples.len() as u64 - start_frame;
-        Ok(TimeSpan::new(remaining, step).expect("clip limits bound the length and the step"))
+        Ok(TimeSpan::new(remaining, step)?)
     }
     /// Phase units a voice advances per output frame, where one source frame is `output_rate`
     /// units. Refuses a pitch that would never advance the clip and a start at or past its end.

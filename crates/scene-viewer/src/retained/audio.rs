@@ -12,7 +12,7 @@ use super::{RetainedEvent, RetainedEventHost, RetainedHost};
 use glam::Vec3;
 use std::{
     collections::VecDeque,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard},
     thread::JoinHandle,
     time::Duration,
 };
@@ -25,13 +25,9 @@ use worldrunner_world_simulation::audio::{
     headless::{AudioSink, BufferSink, HashSink},
 };
 
-#[expect(
-    clippy::large_enum_variant,
-    reason = "capture variants hold the public sink types directly"
-)]
 #[derive(Clone, Debug)]
 pub enum AudioCapture {
-    Hash(HashSink),
+    Hash(Box<HashSink>),
     Buffer(BufferSink),
 }
 impl AudioSink for AudioCapture {
@@ -108,6 +104,9 @@ impl Default for AudioService {
     }
 }
 impl AudioService {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().expect("audio mixer poisoned")
+    }
     pub fn status(&self) -> AudioStatus {
         if self
             .ring
@@ -126,12 +125,7 @@ impl AudioService {
         if self.status == AudioStatus::Closed {
             return Err(AudioServiceError::Unavailable(self.status));
         }
-        Ok(self
-            .state
-            .lock()
-            .expect("audio mixer poisoned")
-            .mixer
-            .load_wav(bytes)?)
+        Ok(self.lock().mixer.load_wav(bytes)?)
     }
     /// Null-device playback is explicit simulated playback, never a Ready device.
     pub fn play(&mut self, clip: &ClipHandle, gain: f32) -> Result<VoiceHandle, AudioServiceError> {
@@ -254,23 +248,17 @@ impl AudioService {
         self.capture.take()
     }
     pub fn set_listener(&mut self, listener: Listener) -> Result<(), AudioServiceError> {
-        match self.command(AudioCommand::SetListener(listener))? {
-            AudioReply::Applied => Ok(()),
-            _ => unreachable!("SetListener returns Applied"),
-        }
+        self.require_open()?;
+        self.lock().mixer.set_listener(listener);
+        Ok(())
     }
     pub fn set_voice_position(
         &mut self,
         voice: &VoiceHandle,
         position: Vec3,
     ) -> Result<bool, AudioServiceError> {
-        match self.command(AudioCommand::SetVoicePosition {
-            voice: voice.clone(),
-            position,
-        })? {
-            AudioReply::Positioned(moved) => Ok(moved),
-            _ => unreachable!("SetVoicePosition returns Positioned"),
-        }
+        self.require_open()?;
+        Ok(self.lock().mixer.set_voice_position(voice, position)?)
     }
     pub fn voice_frames(
         &self,
@@ -279,12 +267,7 @@ impl AudioService {
         start_frame: u64,
     ) -> Result<u64, AudioServiceError> {
         self.require_open()?;
-        Ok(self
-            .state
-            .lock()
-            .expect("audio mixer poisoned")
-            .mixer
-            .voice_frames(clip, pitch, start_frame)?)
+        Ok(self.lock().mixer.voice_frames(clip, pitch, start_frame)?)
     }
     pub fn command(&mut self, command: AudioCommand) -> Result<AudioReply, AudioServiceError> {
         Ok(match command {

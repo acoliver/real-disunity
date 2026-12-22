@@ -205,6 +205,10 @@ pub enum AudioError {
     NoListener,
     #[error("voice was not started as a positional voice")]
     NotPositional,
+    #[error("captured audio exceeds the 32-bit RIFF size")]
+    CaptureTooLarge,
+    #[error(transparent)]
+    Time(#[from] crate::TimeError),
 }
 
 fn validate_gain(gain: f32) -> Result<(), AudioError> {

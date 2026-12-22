@@ -144,10 +144,10 @@ fn hash_matches_wav_payload_and_buffer_round_trips_by_bits() {
         .unwrap();
     assert_eq!(
         hash.finish(),
-        *blake3::hash(&buffer.to_wav()[44..]).as_bytes()
+        *blake3::hash(&buffer.to_wav().unwrap()[44..]).as_bytes()
     );
     let mut wav_mixer = AudioMixer::new(8_000).unwrap();
-    let loaded = wav_mixer.load_wav(&buffer.to_wav()).unwrap();
+    let loaded = wav_mixer.load_wav(&buffer.to_wav().unwrap()).unwrap();
     let mut output = vec![[0.0; 2]; buffer.frames().len()];
     wav_mixer.play(&loaded, 1.0).unwrap();
     wav_mixer.render(&mut output);

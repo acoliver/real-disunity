@@ -31,23 +31,12 @@ impl BufferSink {
     }
     /// Encodes the captured frames as float32 stereo RIFF/WAVE.
     ///
-    /// # Panics
-    ///
-    /// If the payload exceeds the 32-bit RIFF size.
-    pub fn to_wav(&self) -> Vec<u8> {
-        let payload = self
-            .frames
-            .len()
-            .checked_mul(8)
-            .expect("WAV payload size overflow");
-        assert!(
-            payload <= (u32::MAX as usize) - 36,
-            "WAV payload exceeds RIFF size"
-        );
-        let size = u32::try_from(payload).expect("checked RIFF payload size");
-        let mut wav = Vec::with_capacity(payload + 44);
+    /// Refuses (`CaptureTooLarge`) a payload that exceeds the 32-bit RIFF size.
+    pub fn to_wav(&self) -> Result<Vec<u8>, AudioError> {
+        let (size, riff_size) = riff_sizes(self.frames.len()).ok_or(AudioError::CaptureTooLarge)?;
+        let mut wav = Vec::with_capacity(self.frames.len() * 8 + 44);
         wav.extend_from_slice(b"RIFF");
-        wav.extend_from_slice(&(size + 36).to_le_bytes());
+        wav.extend_from_slice(&riff_size.to_le_bytes());
         wav.extend_from_slice(b"WAVEfmt \x10\0\0\0\x03\0\x02\0");
         wav.extend_from_slice(&self.rate.to_le_bytes());
         wav.extend_from_slice(&(self.rate * 8).to_le_bytes());
@@ -58,8 +47,13 @@ impl BufferSink {
             wav.extend_from_slice(&frame[0].to_le_bytes());
             wav.extend_from_slice(&frame[1].to_le_bytes());
         }
-        wav
+        Ok(wav)
     }
+}
+/// The `data` and `RIFF` chunk sizes for a float32 stereo capture.
+fn riff_sizes(frames: usize) -> Option<(u32, u32)> {
+    let data = u32::try_from(frames.checked_mul(8)?).ok()?;
+    Some((data, data.checked_add(36)?))
 }
 impl AudioSink for BufferSink {
     fn accept(&mut self, frames: &[[f32; 2]]) {
@@ -86,7 +80,7 @@ impl AudioSink for HashSink {
             self.hasher.update(&frame[0].to_bits().to_le_bytes());
             self.hasher.update(&frame[1].to_bits().to_le_bytes());
         }
-        self.frames += u64::try_from(frames.len()).expect("slice length fits u64");
+        self.frames += frames.len() as u64;
     }
 }
 
@@ -130,12 +124,24 @@ impl TickRenderer {
         let mut block = [[0.0; 2]; RENDER_BLOCK];
         let mut remaining = frames;
         while remaining != 0 {
-            let count =
-                usize::try_from(remaining.min(RENDER_BLOCK as u64)).expect("bounded render block");
+            let count = usize::try_from(remaining).map_or(RENDER_BLOCK, |n| n.min(RENDER_BLOCK));
             mixer.render(&mut block[..count]);
             sink.accept(&block[..count]);
             remaining -= count as u64;
         }
         Ok(frames)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::riff_sizes;
+
+    #[test]
+    fn riff_sizes_stop_at_the_last_frame_the_header_can_describe() {
+        let last = (u32::MAX as usize - 36) / 8;
+        assert_eq!(riff_sizes(last), Some((4_294_967_256, 4_294_967_292)));
+        assert_eq!(riff_sizes(last + 1), None);
+        assert_eq!(riff_sizes(usize::MAX), None);
     }
 }

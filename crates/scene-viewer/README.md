@@ -62,7 +62,7 @@ device startup. Its status remains `Unavailable(NullDevice)` even while simulate
 voices run. `advance_time` renders at 48 kHz, carrying fractional frames between
 calls. `frame` or `poll` delivers the resulting endings; wall time alone cannot
 complete a simulated voice. To retain the rendered samples, install
-`AudioCapture::Hash(HashSink::default())` or
+`AudioCapture::Hash(Box::default())` or
 `AudioCapture::Buffer(BufferSink::new(48_000)?)` through
 `host_mut().audio().set_capture(...)`; `HashSink` and `BufferSink` are in
 `worldrunner_world_simulation::audio::headless`. Each advance appends the same

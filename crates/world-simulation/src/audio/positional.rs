@@ -93,16 +93,23 @@ impl Listener {
     /// Distance from the listener to `position`, as `((dx*dx + dy*dy) + dz*dz).sqrt()`.
     /// Refuses (`InvalidPosition`) a non-finite component or one beyond `MAX_POSITION`.
     pub fn distance(&self, position: Vec3) -> Result<f32, AudioError> {
-        let [dx, dy, dz] = self.offset(position)?;
+        check_position(position)?;
+        let [dx, dy, dz] = self.offset(position);
         Ok(((dx * dx + dy * dy) + dz * dz).sqrt())
     }
 
     /// Exactly the per-channel gains the mixer targets for `source`.
     pub fn gains(&self, source: &Positional) -> Result<[f32; 2], AudioError> {
-        let [dx, dy, dz] = self.offset(source.position)?;
+        check_position(source.position)?;
+        Ok(self.checked_gains(source))
+    }
+
+    /// `gains` for a source whose position has already passed `check_position`.
+    pub(super) fn checked_gains(&self, source: &Positional) -> [f32; 2] {
+        let [dx, dy, dz] = self.offset(source.position);
         let distance = ((dx * dx + dy * dy) + dz * dz).sqrt();
         let gain = source.attenuation.gain(distance);
-        Ok(match source.panning {
+        match source.panning {
             Panning::Centre => [gain, gain],
             Panning::ConstantPower => {
                 let [rx, ry, rz] = self.right;
@@ -116,13 +123,12 @@ impl Listener {
                     gain * ((1.0 + x) * 0.5).sqrt(),
                 ]
             }
-        })
+        }
     }
 
-    fn offset(&self, position: Vec3) -> Result<[f32; 3], AudioError> {
-        check_position(position)?;
+    fn offset(&self, position: Vec3) -> [f32; 3] {
         let [lx, ly, lz] = self.position;
-        Ok([position.x - lx, position.y - ly, position.z - lz])
+        [position.x - lx, position.y - ly, position.z - lz]
     }
 }
 

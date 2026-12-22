@@ -67,7 +67,7 @@ fn null_capture_hashes_what_a_tick_renderer_renders() {
     let clip = host.audio.load_wav(&wav).unwrap();
     host.audio.play(&clip, 1.0).unwrap();
     host.audio
-        .set_capture(AudioCapture::Hash(HashSink::default()))
+        .set_capture(AudioCapture::Hash(Box::default()))
         .unwrap();
     let mut driver = Driver::default();
     let mut session = Session::new(host, &mut driver);
@@ -114,11 +114,9 @@ fn sixty_hertz_steps_render_800_frames_each() {
 
 #[test]
 fn capture_is_refused_off_the_null_device() {
-    use worldrunner_world_simulation::audio::headless::HashSink;
-
     let mut audio = crate::retained::audio::AudioService::default();
     assert!(matches!(
-        audio.set_capture(AudioCapture::Hash(HashSink::default())),
+        audio.set_capture(AudioCapture::Hash(Box::default())),
         Err(crate::AudioServiceError::Unavailable(
             AudioStatus::Unavailable(AudioUnavailable::NotStarted)
         ))
@@ -127,12 +125,10 @@ fn capture_is_refused_off_the_null_device() {
 
 #[test]
 fn start_device_refuses_a_capturing_null_device() {
-    use worldrunner_world_simulation::audio::headless::HashSink;
-
     let mut audio = crate::retained::audio::AudioService::default();
     audio.null_device();
     audio
-        .set_capture(AudioCapture::Hash(HashSink::default()))
+        .set_capture(AudioCapture::Hash(Box::default()))
         .unwrap();
     assert!(matches!(
         audio.start_device(|_| unreachable!("null device refuses before opening")),
@@ -145,12 +141,10 @@ fn start_device_refuses_a_capturing_null_device() {
 
 #[test]
 fn capture_is_readable_after_shutdown() {
-    use worldrunner_world_simulation::audio::headless::HashSink;
-
     let mut audio = crate::retained::audio::AudioService::default();
     audio.null_device();
     audio
-        .set_capture(AudioCapture::Hash(HashSink::default()))
+        .set_capture(AudioCapture::Hash(Box::default()))
         .unwrap();
     assert!(matches!(
         audio
@@ -170,12 +164,10 @@ fn capture_is_readable_after_shutdown() {
 
 #[test]
 fn completions_still_arrive_as_events() {
-    use worldrunner_world_simulation::audio::headless::HashSink;
-
     let mut host = RetainedHost::new(crate::tests::scene(false), crate::tests::options()).unwrap();
     host.audio.null_device();
     host.audio
-        .set_capture(AudioCapture::Hash(HashSink::default()))
+        .set_capture(AudioCapture::Hash(Box::default()))
         .unwrap();
     let clip = host.audio.load_wav(&clip()).unwrap();
     let voice = host.audio.play(&clip, 1.0).unwrap();

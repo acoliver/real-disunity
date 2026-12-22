@@ -298,10 +298,7 @@ impl AudioMixer {
         self.listener = Some(listener);
         for voice in &mut self.voices {
             if let Some(state) = &mut voice.positional {
-                let gains = listener
-                    .gains(state.source())
-                    .expect("source position validated at admission");
-                state.retarget(gains);
+                state.retarget(listener.checked_gains(state.source()));
             }
         }
     }
@@ -321,14 +318,9 @@ impl AudioMixer {
         let Some(state) = &mut voice.positional else {
             return Err(AudioError::NotPositional);
         };
-        let listener = self
-            .listener
-            .expect("a positional voice was admitted with a listener");
+        let listener = self.listener.ok_or(AudioError::NoListener)?;
         state.set_position(position);
-        let gains = listener
-            .gains(state.source())
-            .expect("position checked in step 1");
-        state.retarget(gains);
+        state.retarget(listener.checked_gains(state.source()));
         Ok(true)
     }
 

@@ -130,8 +130,9 @@ returns `AudioError::RateMismatch` before the mixer, sink, or step remainder cha
 
 Implement `audio::headless::AudioSink` to receive each rendered block.
 `BufferSink::new(rate)` captures stereo frames and `to_wav` writes float32 stereo
-RIFF/WAVE. `HashSink` hashes each channel's IEEE bits in little-endian order with
-BLAKE3 and counts frames. Its digest matches BLAKE3 over the WAV data payload.
+RIFF/WAVE, or returns `AudioError::CaptureTooLarge` past the 32-bit RIFF size.
+`HashSink` hashes each channel's IEEE bits in little-endian order with BLAKE3 and
+counts frames. Its digest matches BLAKE3 over the WAV data payload.
 These sinks provide deterministic headless output for the mixer inputs covered by
 `audio_golden.rs`; `LinearDb` routing remains outside the sample-exact promise.
 

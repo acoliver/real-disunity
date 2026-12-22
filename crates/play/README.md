@@ -118,12 +118,16 @@ Each timer includes the replay check and excludes nested constant packing.
 Replay hits, empty lists, camera UI and lists with mixed producers contribute to neither pair.
 Recovery uses separate measurements. The attempt counts can therefore differ from `lists_built`.
 
-Each update also reports one `encode_counters` group after the viewer has admitted and encoded its frame: `operations_validated`, `operations_reused`, `draws_validated`, `draws_recorded`, `bundles_built`, `bundles_executed`, `passes_begun`, `draw_ops_fresh`, `draw_ops_unremembered` and `draw_ops_changed`.
+Each update also reports one `encode_counters` group after the viewer has admitted and encoded its frame: `operations_validated`, `operations_reused`, `draws_validated`, `draws_fresh_checked`, `draws_packet_reused`, `draws_recorded`, `bundles_built`, `bundles_executed`, `passes_begun`, `draw_ops_fresh`, `draw_ops_unremembered` and `draw_ops_changed`.
 `operations_reused` counts operations admitted without their own checks because the same operation was admitted unchanged before, and `operations_validated` counts those checked in full.
 A draw operation checked in full is also counted by why its remembered admission did not apply: `draw_ops_fresh` when its recording was never admitted before (the operation was authored this update), `draw_ops_unremembered` when it was admitted once and nothing is remembered yet, and `draw_ops_changed` when it differs from what its recording remembers.
 `draws_recorded` counts draws recorded one at a time. `bundles_built` and `bundles_executed` count draw lists recorded as render bundles and replayed in a pass, so a hit on the replay shows as `bundles_executed` with few `draws_recorded`.
 The counts are those of the update thread since the previous update, and a group appears only when update timers are on.
 The window report gives each key's per-update samples, sum, median and p90 under `encode_counters`; a key absent from the log has no entry.
+
+For a reused draw operation, `draws_fresh_checked` counts distinct packets checked for fresh geometry and bindings. `draws_packet_reused` counts distinct packets whose earlier check still applies.
+For example, one operation can draw A, B, A, B. Its first reused admission checks two packets and reports `(2, 0)`. With both checks cached and the backing unchanged, the next admission reports `(0, 2)`.
+The registry still checks declared accesses and versions. Replacing a backing invalidates cached freshness checks. These counts measure work, not elapsed time.
 
 The list planning timers are part of `offscreen_offer_plan`, which also covers other records in the initial offer.
 Read `offscreen_offer_pack_constants` separately for packing. Both fields use seconds on `[upd]`.

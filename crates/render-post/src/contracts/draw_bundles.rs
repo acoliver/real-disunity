@@ -62,18 +62,7 @@ struct State {
     encoded: AtomicBool,
     admissions: AtomicBool,
     held: Mutex<Held>,
-    admitted: Mutex<Option<Admitted>>,
-    /// The packet data the last reused admission checked fresh, with the registry's
-    /// backing revision at that check. A draw whose packet data matches this entry is
-    /// not checked again unless a backing was replaced under a key since.
-    checked: Mutex<Option<CheckedPacket>>,
-}
-
-/// What a draw's packet data was last checked fresh against: its packet data and the
-/// registry revision at the check.
-struct CheckedPacket {
-    draw: CheckedDraw,
-    revision: u64,
+    admitted: Mutex<Option<Arc<Admitted>>>,
 }
 
 /// Shared by every clone of an operation, so a list replayed from the same entry keeps its
@@ -101,46 +90,27 @@ impl std::fmt::Debug for DrawRecording {
 pub(super) struct Replay(Arc<Recorded>);
 
 impl DrawRecording {
-    /// Whether `operation` is the one last admitted through this recording, against the same
-    /// views, so its operation-local checks already hold.
-    pub(super) fn was_admitted(&self, device: &wgpu::Device, operation: &TypedOperation) -> bool {
-        let remembered = self
-            .0
-            .admitted
-            .lock()
-            .map(|admitted| admitted.as_ref().map(|a| a.admits(device, operation)));
-        let reason = match remembered {
-            Ok(Some(true)) => return true,
-            Ok(Some(false)) => super::encode_stats::Count::DrawsChanged,
-            _ if self.0.admissions.load(Ordering::Relaxed) => {
-                super::encode_stats::Count::DrawsUnremembered
+    /// Keep the exact matching snapshot alive even if another admission replaces it.
+    pub(super) fn matching_admission(
+        &self,
+        device: &wgpu::Device,
+        operation: &TypedOperation,
+        registry: &super::ResourceRegistry,
+    ) -> Option<Arc<Admitted>> {
+        let snapshot = self.0.admitted.lock().ok().and_then(|slot| slot.clone());
+        let reason = match snapshot {
+            Some(admitted)
+                if admitted.admits(device, operation)
+                    && admitted.uncovered_leases_live(registry) =>
+            {
+                return Some(admitted);
             }
-            _ => super::encode_stats::Count::DrawsFresh,
+            Some(_) => Count::DrawsChanged,
+            None if self.0.admissions.load(Ordering::Relaxed) => Count::DrawsUnremembered,
+            None => Count::DrawsFresh,
         };
-        super::encode_stats::add(reason, 1);
-        false
-    }
-
-    /// Whether `draw`'s packet data was already checked fresh on this recording against
-    /// the current registry revision, so its freshness check may be reused.
-    pub(super) fn packet_checked(&self, revision: u64, draw: &CheckedDraw) -> bool {
-        self.0.checked.lock().is_ok_and(|checked| {
-            checked.as_ref().is_some_and(|checked| {
-                checked.revision == revision && draw.same_freshness(&checked.draw)
-            })
-        })
-    }
-
-    /// Records that `draw`'s packet data was checked fresh against `revision`. The next
-    /// reused admission of the same packet data skips the freshness walk unless a
-    /// backing was replaced under a key since.
-    pub(super) fn packet_checked_at(&self, revision: u64, draw: &CheckedDraw) {
-        if let Ok(mut checked) = self.0.checked.lock() {
-            *checked = Some(CheckedPacket {
-                draw: draw.clone(),
-                revision,
-            });
-        }
+        encode_stats::add(reason, 1);
+        None
     }
 
     /// Remembers what `operation` was admitted against. The first admission only notes that the
@@ -150,7 +120,7 @@ impl DrawRecording {
         if !self.0.admissions.swap(true, Ordering::Relaxed) {
             return;
         }
-        let admitted = Admitted::of(device, operation);
+        let admitted = Admitted::of(device, operation).map(Arc::new);
         if let Ok(mut slot) = self.0.admitted.lock() {
             *slot = admitted;
         }

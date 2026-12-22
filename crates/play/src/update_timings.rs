@@ -732,7 +732,8 @@ mod tests {
     #[test]
     fn update_report_includes_encode_counters() {
         let detail = concat!(
-            "operations_validated=2 operations_reused=5 draws_validated=9 draws_recorded=3 ",
+            "operations_validated=2 operations_reused=5 draws_validated=9 ",
+            "draws_fresh_checked=4 draws_packet_reused=11 draws_recorded=3 ",
             "bundles_built=1 bundles_executed=4 passes_begun=6 draw_ops_fresh=7 ",
             "draw_ops_unremembered=8 draw_ops_changed=1"
         );
@@ -751,9 +752,23 @@ mod tests {
             dropped: 0,
         });
         let fields: Vec<_> = line.split_whitespace().collect();
-        for field in detail.split(' ') {
-            assert!(fields.contains(&field), "{line}");
+        let mut keys = std::collections::BTreeSet::new();
+        for field in detail.split_whitespace() {
+            let (key, _) = field.split_once('=').unwrap();
+            assert!(keys.insert(key), "duplicate key in fixture: {key}");
+            assert!(fields.contains(&field), "{field} missing from {line}");
+            let prefix = format!("{key}=");
+            assert_eq!(
+                fields
+                    .iter()
+                    .filter(|word| word.starts_with(&prefix))
+                    .count(),
+                1,
+                "{line}"
+            );
         }
+        assert_eq!(line.matches("draws_fresh_checked=").count(), 1, "{line}");
+        assert_eq!(line.matches("draws_packet_reused=").count(), 1, "{line}");
     }
 
     #[test]

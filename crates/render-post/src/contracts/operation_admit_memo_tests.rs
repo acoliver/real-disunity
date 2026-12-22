@@ -1,6 +1,10 @@
 //! What admitting an operation again costs when the same stored operation, cloned, is admitted
 //! against the same resources. A noop device is enough: the counts show which checks ran.
+#[path = "mixed_packet_tests.rs"]
+mod mixed_packet_tests;
+
 use super::*;
+use crate::AttachmentLoad;
 use crate::contracts::encode_stats::{self, EncodeStats};
 use crate::contracts::{
     BufferUse, BufferView, ResourceLifetime, ResourceUse, Semantic, TextureRange,
@@ -8,13 +12,13 @@ use crate::contracts::{
 use crate::operations_draw_test_support::{Rig, geometry, quad, reads};
 use worldrunner_render_gpu::submission::{FrameOwner, SubmissionAuthority};
 
-fn noop_rig() -> Rig {
+pub(super) fn noop_rig() -> Rig {
     let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
     Rig::with_device(device, queue)
 }
 
 /// Admits `operations` against `registry` and returns the result and what the admission did.
-fn admit_in(
+pub(super) fn admit_in(
     registry: &ResourceRegistry,
     device: &wgpu::Device,
     operations: Vec<TypedOperation>,

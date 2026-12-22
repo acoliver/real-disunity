@@ -10,12 +10,15 @@ pub(crate) fn encode_counters() {
         format!(
             concat!(
                 "operations_validated={} operations_reused={} draws_validated={} ",
-                "draws_recorded={} bundles_built={} bundles_executed={} passes_begun={} ",
+                "draws_fresh_checked={} draws_packet_reused={} draws_recorded={} ",
+                "bundles_built={} bundles_executed={} passes_begun={} ",
                 "draw_ops_fresh={} draw_ops_unremembered={} draw_ops_changed={}"
             ),
             stats.operations_validated,
             stats.operations_reused,
             stats.draws_validated,
+            stats.draws_fresh_checked,
+            stats.draws_packet_reused,
             stats.draws_recorded,
             stats.bundles_built,
             stats.bundles_executed,
@@ -54,6 +57,8 @@ mod tests {
                 "operations_validated",
                 "operations_reused",
                 "draws_validated",
+                "draws_fresh_checked",
+                "draws_packet_reused",
                 "draws_recorded",
                 "bundles_built",
                 "bundles_executed",

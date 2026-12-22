@@ -8,6 +8,9 @@ mod operation_cost_tests;
 #[path = "operation_encode_cost_tests.rs"]
 mod operation_encode_cost_tests;
 #[cfg(test)]
+#[path = "operation_lease_memo_tests.rs"]
+mod operation_lease_memo_tests;
+#[cfg(test)]
 #[path = "pass_state_tests.rs"]
 mod pass_state_tests;
 
@@ -184,19 +187,16 @@ impl ResourceRegistry {
     ) -> Result<Accesses, ContractError> {
         let recording =
             matches!(operation.work, TypedWork::Draws { .. }).then_some(&operation.recording);
-        if recording.is_some_and(|recording| recording.was_admitted(device, operation)) {
+        let admitted =
+            recording.and_then(|recording| recording.matching_admission(device, operation, self));
+        if let Some(admitted) = admitted {
             // Everything below that reads only the operation and the resources it names held
-            // when it was last admitted. The version cells and the freshness of every view and
-            // buffer are checked again, so cross-operation ordering and expiry still are.
+            // when it was last admitted. Version cells and uncovered binding leases are checked
+            // again, while packet backing checks are tied to this admitted snapshot's revision.
             super::encode_stats::add(super::encode_stats::Count::OperationsReused, 1);
             let accesses = implicit_accesses(operation)?;
             self.advance_versions(operation, &accesses, textures, buffers)?;
-            if let TypedWork::Draws { draws, .. } = &operation.work {
-                self.check_reused_draws(
-                    recording.expect("reused admission needs a recording"),
-                    draws,
-                )?;
-            }
+            admitted.check_draws_fresh(self)?;
             return Ok(accesses);
         }
         validate_work(device, operation)?;
@@ -206,33 +206,6 @@ impl ResourceRegistry {
             recording.admit(device, operation);
         }
         Ok(accesses)
-    }
-
-    /// Checks the freshness of each distinct packet data in a reused operation once per
-    /// admission, and reuses the check the recording already made for a packet data it
-    /// checked fresh against the current registry revision. The operation memo has already
-    /// matched the whole operation, so a draw here is the same packet, pass state and
-    /// declared uses as the one admitted before; only the backing freshness of its packet
-    /// data remains, and a replaced backing bumps the registry revision, which defeats the
-    /// reuse and re-checks the packet.
-    fn check_reused_draws(
-        &self,
-        recording: &super::DrawRecording,
-        draws: &[super::CheckedDraw],
-    ) -> Result<(), ContractError> {
-        for (index, draw) in draws.iter().enumerate() {
-            if index != 0 && draw.same_data(&draws[index - 1]) {
-                continue;
-            }
-            if recording.packet_checked(self.backing_revision, draw) {
-                super::encode_stats::add(super::encode_stats::Count::DrawsPacketReused, 1);
-                continue;
-            }
-            super::encode_stats::add(super::encode_stats::Count::DrawsFreshChecked, 1);
-            draw.check_fresh(self)?;
-            recording.packet_checked_at(self.backing_revision, draw);
-        }
-        Ok(())
     }
 
     /// Moves the version cells past every operation of `packet` in one step, checking the views,

@@ -28,6 +28,10 @@ fn admit_frame(rig: &mut Rig, frame: &OffscreenFrame) -> (EncodeStats, Vec<Typed
     (stats, authored)
 }
 
+fn packet_counts(stats: &EncodeStats) -> (usize, usize) {
+    (stats.draws_fresh_checked, stats.draws_packet_reused)
+}
+
 fn draws(operations: &[TypedOperation]) -> Vec<&TypedOperation> {
     operations
         .iter()
@@ -78,6 +82,13 @@ fn replayed_lists_of_steady_frames_hit_the_admit_memo() {
         (lists, 0),
         "{steady:?}"
     );
+    // Only admission contributes to these counts. Prepare remembers the first frame.
+    assert_eq!(frames[0].0.draws_validated, lists);
+    assert_eq!(packet_counts(&frames[0].0), (0, 0));
+    assert_eq!(packet_counts(&frames[1].0), (lists, 0));
+    for (stats, _) in &frames[2..] {
+        assert_eq!(packet_counts(stats), (0, lists), "{stats:?}");
+    }
 }
 
 #[test]
@@ -126,4 +137,44 @@ fn replayed_lists_beside_a_moving_renderer_hit_the_admit_memo() {
         (3, 1),
         "{steady:?}"
     );
+    // The draw lists are unchanged, so all three hit the packet memo; only the constants
+    // upload, which carries the move, is validated.
+    assert_eq!(steady.draws_validated, 0, "{steady:?}");
+    assert_eq!(packet_counts(&steady), (0, 3), "{steady:?}");
+}
+
+#[test]
+fn a_texture_upload_rechecks_only_the_rebuilt_lists_packet() {
+    let mut rig = noop();
+    let mut frame = lists_frame(&mut rig);
+    // Admit and prepare twice so each list has a checked packet before the upload.
+    admit_frame(&mut rig, &frame);
+    admit_frame(&mut rig, &frame);
+    frame.records = super::records(&frame, 15.0, super::VIEW_TINT);
+    let first = admit_frame(&mut rig, &frame).0;
+    assert_eq!(
+        (first.operations_reused, first.draws_validated),
+        (3, 0),
+        "{first:?}"
+    );
+
+    assert_eq!(packet_counts(&first), (0, 3), "{first:?}");
+
+    // Only the list sampling the uploaded texture gets a new recording.
+    super::put_albedo(&mut rig, 64);
+    frame.records = super::records(&frame, 15.0, super::VIEW_TINT);
+    let rebuilt = admit_frame(&mut rig, &frame).0;
+    assert_eq!(rebuilt.operations_reused, 2, "{rebuilt:?}");
+    assert_eq!(rebuilt.draws_validated, 1, "{rebuilt:?}");
+    assert_eq!(packet_counts(&rebuilt), (0, 2), "{rebuilt:?}");
+
+    // Prepare remembers the rebuilt list. Its first reuse must check its packet
+    // once, while the two unaffected lists keep their earlier checks throughout.
+    for expected in [(1, 2), (0, 3)] {
+        frame.records = super::records(&frame, 15.0, super::VIEW_TINT);
+        let replay = admit_frame(&mut rig, &frame).0;
+        assert_eq!(replay.operations_reused, 3, "{replay:?}");
+        assert_eq!(replay.draws_validated, 0, "{replay:?}");
+        assert_eq!(packet_counts(&replay), expected, "{replay:?}");
+    }
 }

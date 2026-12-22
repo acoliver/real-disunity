@@ -1,0 +1,295 @@
+//! A reused draw packet may skip its freshness walk only when the declared uses
+//! guarantee the lease of every leased view the packet binds. An unleased declared
+//! sampled view covering a leased draw binding does not guarantee it.
+use super::operation_admit_memo_tests::{admit_in, noop_rig};
+use super::*;
+use crate::contracts::{
+    BufferView, CheckedBindings, CheckedDraw, ResourceImportKeys, ResourceLifetime, ResourceUse,
+    Semantic, TextureBinding, TextureBindingKind, TextureRange,
+};
+use crate::operations_draw_test_support::{Rig, geometry, quad, reads};
+use worldrunner_render_gpu::submission::{FrameOwner, SubmissionAuthority};
+
+fn refused_lease(result: Result<(), ContractError>) -> bool {
+    matches!(
+        result,
+        Err(ContractError::Pass { source, .. }) if matches!(*source, ContractError::Lease(_))
+    )
+}
+
+fn refused_identity(result: Result<(), ContractError>) -> bool {
+    matches!(
+        result,
+        Err(ContractError::Pass { source, .. }) if matches!(*source, ContractError::Identity(_))
+    )
+}
+
+/// The same operation with a fresh recording, so admission checks it in full.
+fn fresh_recording(operation: &TypedOperation) -> TypedOperation {
+    let mut fresh = TypedOperation::new(operation.id, operation.work.clone());
+    fresh.textures.clone_from(&operation.textures);
+    fresh.buffers.clone_from(&operation.buffers);
+    fresh
+}
+
+const SAMPLED_SHADER: &str = "@group(0) @binding(0) var tex: texture_2d<f32>;
+@vertex fn vs(@location(0) p: vec2<f32>) -> @builtin(position) vec4<f32> {
+    return vec4<f32>(p, 0.0, 1.0);
+}
+@fragment fn fs() -> @location(0) vec4<f32> { return textureLoad(tex, vec2(0, 0), 0); }";
+
+fn sampled_draw(
+    device: &wgpu::Device,
+    module: &wgpu::ShaderModule,
+    group: CheckedBindings,
+    vertex: BufferView,
+) -> CheckedDraw {
+    const ATTRIBUTES: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0 => Float32x2];
+    let descriptor = wgpu::RenderPipelineDescriptor {
+        label: None,
+        layout: None,
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("vs"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: 8,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &ATTRIBUTES,
+            })],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some("fs"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    };
+    CheckedDraw::with_geometry(device, &descriptor, vec![group], geometry(vertex)).unwrap()
+}
+
+/// A registry reusing the imported keys, with the target and vertex imported as in the
+/// original registry and the sampled texture imported leased under `owner`.
+fn registry_for_owner(
+    keys: ResourceImportKeys,
+    rig: &Rig,
+    vertex: &BufferView,
+    sampled: &wgpu::Texture,
+    owner: &FrameOwner<()>,
+) -> ResourceRegistry {
+    let mut registry = ResourceRegistry::reusing_import_keys(keys);
+    registry
+        .import(
+            &rig.target,
+            ResourceLifetime::FrameLocal,
+            Semantic::Unspecified,
+            None,
+            &[],
+        )
+        .unwrap();
+    registry
+        .import_buffer(vertex.buffer(), ResourceLifetime::ImportedReadOnly, Some(0))
+        .unwrap();
+    registry
+        .import_leased(sampled, &owner.lease(), Semantic::Unspecified, Some(0))
+        .unwrap();
+    registry
+}
+
+struct Scenario {
+    r1: ResourceRegistry,
+    keys: ResourceImportKeys,
+    operation: TypedOperation,
+    owner: FrameOwner<()>,
+    vertex: BufferView,
+    sampled: wgpu::Texture,
+}
+
+/// R0 (`rig.registry`) imports the target, vertex and sampled texture unleased. R1 reuses
+/// those import keys but imports the sampled texture leased under owner A. The operation
+/// declares the sampled read from `leased_declaration` (the R1 leased view when true, the
+/// R0 unleased view when false) over a draw whose binding is the R1 leased view.
+fn scenario(rig: &mut Rig, leased_declaration: bool) -> Scenario {
+    let vertex = rig.vertices(&quad([-1.0, 1.0]));
+    let sampled = rig.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("lease memo sampled"),
+        size: wgpu::Extent3d {
+            width: 4,
+            height: 4,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let sampled_key = rig
+        .registry
+        .import(
+            &sampled,
+            ResourceLifetime::FrameLocal,
+            Semantic::Unspecified,
+            Some(0),
+            &[],
+        )
+        .unwrap();
+    let sampled_r0 = rig
+        .registry
+        .view(
+            sampled_key,
+            TextureRange::single(0, 0, wgpu::TextureAspect::All),
+            0,
+        )
+        .unwrap();
+    let keys = rig.registry.finish_imports();
+    let authority = SubmissionAuthority::new(rig.queue.clone());
+    let owner = FrameOwner::new((), &authority);
+    let r1 = registry_for_owner(keys.clone(), rig, &vertex, &sampled, &owner);
+    let leased_view = r1
+        .view(
+            sampled_key,
+            TextureRange::single(0, 0, wgpu::TextureAspect::All),
+            0,
+        )
+        .unwrap();
+    let group = CheckedBindings::build(
+        &rig.device,
+        &r1,
+        &[TextureBinding {
+            binding: 0,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            view: leased_view.clone(),
+            samples: 1,
+            semantic: Semantic::Unspecified,
+            kind: TextureBindingKind::Sampled(wgpu::TextureSampleType::Float { filterable: false }),
+        }],
+    )
+    .unwrap();
+    let module = rig
+        .device
+        .create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: None,
+            source: wgpu::ShaderSource::Wgsl(SAMPLED_SHADER.into()),
+        });
+    let draw = sampled_draw(&rig.device, &module, group, vertex.clone());
+    let declared = if leased_declaration {
+        leased_view
+    } else {
+        sampled_r0
+    };
+    let mut pass = rig.pass("lease memo");
+    pass.uses
+        .push(ResourceUse::read(declared, UseKind::Sampled));
+    let mut operation = TypedOperation::new(
+        pass.id,
+        TypedWork::Draws {
+            pass,
+            draws: vec![draw],
+        },
+    );
+    operation.buffers = reads(&[], &[&vertex]);
+    Scenario {
+        r1,
+        keys,
+        operation,
+        owner,
+        vertex,
+        sampled,
+    }
+}
+
+/// Admits three times: the first is fresh, the second stores the memo, and the third
+/// takes the reused path and checks the packet fresh.
+fn warm(registry: &ResourceRegistry, device: &wgpu::Device, operation: &TypedOperation) {
+    for _ in 0..3 {
+        let (result, _) = admit_in(registry, device, vec![operation.clone()]);
+        result.unwrap();
+    }
+}
+
+#[test]
+fn an_unleased_declaration_does_not_let_a_reused_packet_skip_a_dropped_lease() {
+    let mut rig = noop_rig();
+    let built = scenario(&mut rig, false);
+    warm(&built.r1, &rig.device, &built.operation);
+
+    // Precondition: the fourth admission reuses the operation and its packet.
+    let (result, stats) = admit_in(&built.r1, &rig.device, vec![built.operation.clone()]);
+    result.unwrap();
+    assert_eq!(stats.operations_reused, 1);
+    assert_eq!(stats.draws_packet_reused, 1);
+
+    drop(built.owner);
+
+    // The fresh-recording control refuses the expired lease on R0.
+    let (control, _) = admit_in(
+        &rig.registry,
+        &rig.device,
+        vec![fresh_recording(&built.operation)],
+    );
+    assert!(
+        refused_lease(control),
+        "fresh control must refuse the dropped lease"
+    );
+
+    // The reused operation must refuse the same way, not skip the binding's freshness.
+    let (result, _) = admit_in(&rig.registry, &rig.device, vec![built.operation]);
+    assert!(
+        refused_lease(result),
+        "reused admission must refuse the dropped lease"
+    );
+}
+
+#[test]
+fn an_unleased_declaration_does_not_let_a_reused_packet_skip_a_different_owner() {
+    let mut rig = noop_rig();
+    let built = scenario(&mut rig, false);
+    warm(&built.r1, &rig.device, &built.operation);
+
+    let authority = SubmissionAuthority::new(rig.queue.clone());
+    let second_owner = FrameOwner::new((), &authority);
+    let other = registry_for_owner(
+        built.keys.clone(),
+        &rig,
+        &built.vertex,
+        &built.sampled,
+        &second_owner,
+    );
+
+    // The fresh-recording control refuses the binding's owner mismatch.
+    let (control, _) = admit_in(&other, &rig.device, vec![fresh_recording(&built.operation)]);
+    assert!(
+        refused_identity(control),
+        "fresh control must refuse the different owner"
+    );
+
+    // The reused operation must refuse the same way.
+    let (result, _) = admit_in(&other, &rig.device, vec![built.operation]);
+    assert!(
+        refused_identity(result),
+        "reused admission must refuse the different owner"
+    );
+}
+
+#[test]
+fn a_leased_declaration_keeps_the_warm_packet_memo() {
+    let mut rig = noop_rig();
+    let built = scenario(&mut rig, true);
+    warm(&built.r1, &rig.device, &built.operation);
+
+    let (result, stats) = admit_in(&built.r1, &rig.device, vec![built.operation]);
+    result.unwrap();
+    assert_eq!(stats.operations_reused, 1);
+    assert_eq!(stats.draws_packet_reused, 1);
+}

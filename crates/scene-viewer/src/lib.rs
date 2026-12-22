@@ -133,16 +133,15 @@ pub struct ViewerOptions {
     pub game: GameRendering,
 }
 
-/// A game's additions to the stock render of a retained scene.
-///
-/// The viewer registers the inventoried factories on every renderer it builds, at startup and
-/// after every reconfiguration, so the game's passes take part in each frame the viewer draws and
-/// its persistent targets survive replacement. The viewer itself knows nothing of what they draw.
+/// What a game registers for a scene's declared vertex formats.
 pub struct DeclaredGameRegistration {
+    /// The material programs that draw the declared formats.
     pub programs: worldrunner_render_scene::GameMaterialPrograms,
+    /// The deferred route the programs fill, if the game declares one.
     pub route: Option<worldrunner_render_scene::draw::DeferredRoute>,
 }
 
+/// The game callback that builds its [`DeclaredGameRegistration`] on a renderer's device.
 #[derive(Clone)]
 pub struct DeclaredRegistration(std::sync::Arc<dyn RegistrationCallback + Send + Sync>);
 
@@ -192,6 +191,11 @@ impl DeclaredRegistration {
     }
 }
 
+/// A game's additions to the stock render of a retained scene.
+///
+/// The viewer registers the inventoried factories on every renderer it builds, at startup and
+/// after every reconfiguration, so the game's passes take part in each frame the viewer draws and
+/// its persistent targets survive replacement. The viewer itself knows nothing of what they draw.
 #[derive(Clone, Default)]
 pub struct GameRendering {
     /// The game's feature factories and the targets they declare. A factory that draws the

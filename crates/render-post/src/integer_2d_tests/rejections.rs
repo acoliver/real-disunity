@@ -140,7 +140,7 @@ fn stamp_rejects_oversized_work() {
         run_stamp(
             &device,
             &queue,
-            &[7; 128 * 128],
+            &vec![7; 128 * 128],
             &[0],
             [128, 128],
             &vec![at_limit; 1_024],
@@ -152,7 +152,7 @@ fn stamp_rejects_oversized_work() {
         run_stamp(
             &device,
             &queue,
-            &[7; 129 * 128],
+            &vec![7; 129 * 128],
             &[0],
             [129, 128],
             &vec![over_limit; 1_024],

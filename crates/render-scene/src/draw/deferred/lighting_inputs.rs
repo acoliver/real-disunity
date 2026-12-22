@@ -265,8 +265,7 @@ fn matrix_bytes(shadows: Option<&FrameShadows>) -> Vec<u8> {
     values.extend((0..4).map(|i| cascade(i).map_or(0.0, |c| c.split_distance)));
     match shadows {
         Some(input) => {
-            #[expect(clippy::cast_precision_loss, reason = "at most four cascades")]
-            let count = input.cascades.len().min(4) as f32;
+            let count: f32 = input.cascades.iter().take(4).map(|_| 1.0_f32).sum();
             values.extend(input.view_depth.to_array());
             values.extend([
                 count,

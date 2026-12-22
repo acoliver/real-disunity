@@ -2,7 +2,6 @@
 
 use std::collections::BTreeSet;
 use worldrunner_disunity_runtime::DisunityHost;
-use worldrunner_render_plan::TextureSampler;
 use worldrunner_render_scene::simulation::UiTarget;
 use worldrunner_world_simulation::graphics::{RenderTextureId, WorldSampler};
 use worldrunner_world_simulation::ui::{UiTexture, presentation::UiPresentation};
@@ -71,7 +70,7 @@ impl PlayerGpu {
                     None => UiOffer::Unavailable("destroyed"),
                     Some(sampler) => {
                         let read = self.host().render_texture_for_ui(id);
-                        match UiTarget::new(id, read.texture, ui_sampler(&sampler)) {
+                        match UiTarget::new(id, read.texture, sampler_of_world_plan(&sampler)) {
                             Ok(target) if read.written => UiOffer::Written(target),
                             Ok(target) => UiOffer::Unwritten(target),
                             Err(refusal) => UiOffer::Unavailable(refusal.reason()),
@@ -84,12 +83,5 @@ impl PlayerGpu {
     }
 }
 
-/// The sampler the overlay uses for a render texture: the world's wrap and filter modes, read as
-/// the offscreen host reads them for a draw.
-fn ui_sampler(sampler: &WorldSampler) -> TextureSampler {
-    sampler_of_world_plan(sampler)
-}
-
-#[cfg(test)]
 #[path = "ui_offer_tests.rs"]
 mod tests;

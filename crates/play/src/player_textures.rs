@@ -116,7 +116,7 @@ impl PlayerTextures {
         Ok(())
     }
 
-    fn refresh_one(
+    pub(crate) fn refresh_one(
         &mut self,
         identity: u64,
         stored: Option<PlayerTexture>,
@@ -146,18 +146,17 @@ impl PlayerTextures {
         sampler: &TextureSampler,
         textures: &mut SpriteTextures,
     ) {
-        let Some(held) = textures.textures.remove(&identity) else {
+        let Some(held) = textures.textures.get(&identity) else {
             return;
         };
-        let held = Arc::unwrap_or_clone(held);
-        let rewrapped = held.clone().with_sampler(sampler_of_stored_plan(sampler));
-        if rewrapped == held {
-            textures.textures.insert(identity, Arc::new(held));
+        let new_sampler = sampler_of_stored_plan(sampler);
+        if held.sampler() == new_sampler {
+            self.sampler_generations.insert(identity, sampler.generation);
             return;
         }
-        textures
-            .textures
-            .insert(identity, Arc::new(rewrapped));
+        let held = textures.textures.remove(&identity).expect("checked above");
+        let rewrapped = Arc::unwrap_or_clone(held).with_sampler(new_sampler);
+        textures.textures.insert(identity, Arc::new(rewrapped));
         self.sampler_generations.insert(identity, sampler.generation);
         self.changed.insert(identity);
     }

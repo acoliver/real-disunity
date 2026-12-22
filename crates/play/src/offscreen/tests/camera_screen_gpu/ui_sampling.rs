@@ -1,3 +1,4 @@
+
 //! Orientation of camera color sampled by the stock overlay and an authored canvas pass.
 
 use std::{collections::BTreeMap, sync::Arc};
@@ -5,6 +6,7 @@ use std::{collections::BTreeMap, sync::Arc};
 use glam::Quat;
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_plan::{SceneCamera, TextureSampler};
+use worldrunner_disunity_runtime::{PlayerTexture, TextureDimension, TextureSampler as StoredSampler};
 use worldrunner_render_scene::device::GpuContext;
 use worldrunner_render_scene::draw::SceneGpu;
 use worldrunner_render_scene::frame::FrameUniform;
@@ -18,6 +20,8 @@ use worldrunner_world_simulation::ui::{
     Canvas, CanvasMode, CanvasRenderer, FontBook, RectTransform, UiExtraUv, UiGeometry, UiLimits,
     UiTexture, UiVertex,
 };
+use worldrunner_world_simulation::ui::presentation::{UiDraw, UiDrawKind};
+use crate::player_textures::{FIRST_PLAYER_TEXTURE, PlayerTextures};
 use worldrunner_world_simulation::{ComponentDesc, LocalTransform, ObjectDesc};
 
 use super::super::draw_mesh::ui_frame::{draw_camera_list, quad, set_ui_queue, ui_element};
@@ -208,6 +212,15 @@ fn raw_image(world: &mut World, source: RenderTextureId) -> UiPresentation {
 }
 
 fn show(context: &GpuContext, plan: &UiPresentation, binding: UiTarget) -> Vec<u8> {
+    show_images(context, plan, Some(binding), &BTreeMap::new())
+}
+
+fn show_images(
+    context: &GpuContext,
+    plan: &UiPresentation,
+    binding: Option<UiTarget>,
+    images: &BTreeMap<u64, Arc<worldrunner_render_plan::SceneTexture>>,
+) -> Vec<u8> {
     let viewport = Viewport {
         width: SIZE,
         height: SIZE,
@@ -233,13 +246,13 @@ fn show(context: &GpuContext, plan: &UiPresentation, binding: UiTarget) -> Vec<u
     let mut scene = SceneGpu::empty(context.device(), context.submission(), &pipelines).unwrap();
     scene.set_frame(context.submission(), FrameUniform::unlit(&view));
     let overlay =
-        UiOverlay::from_presentation(plan, &BTreeMap::new(), &plan.layers([SIZE; 2], 16)).unwrap();
+        UiOverlay::from_presentation(plan, images, &plan.layers([SIZE; 2], 16)).unwrap();
     scene
         .set_ui_overlay(
             context.device(),
             context.submission(),
             &Arc::new(overlay),
-            &[binding],
+            &binding.into_iter().collect::<Vec<_>>(),
         )
         .unwrap();
     OffscreenTarget::new(context.device(), viewport)
@@ -281,4 +294,75 @@ fn raw_image_keeps_the_top_of_a_camera_texture_at_the_top() {
     };
     assert_eq!(at(2), RED, "upper edge of the RawImage");
     assert_eq!(at(5), BLUE, "lower edge of the RawImage");
+}
+
+fn player_image_plan() -> UiPresentation {
+    UiPresentation {
+        draws: vec![UiDraw {
+            canvas_camera: None,
+            kind: UiDrawKind::Graphic,
+            depth_test: false,
+            corner_colors: None,
+            extra_uv: Default::default(),
+            distance_field: None,
+            triangle_uv: None,
+            corners: [[0., 0., 0.], [8., 0., 0.], [8., 8., 0.], [0., 8., 0.]],
+            uv_rect: [0., 0., 1., 1.],
+            color: [1.; 4],
+            desaturation: 0.,
+            gamma: 1.,
+            texture: Some(UiTexture::Image(FIRST_PLAYER_TEXTURE)),
+            material: None,
+            sorting_layer: 0,
+            sorting_order: 0,
+            hierarchy_order: 1,
+            clip_rect: [0, 0, SIZE, SIZE],
+        }],
+        ..Default::default()
+    }
+}
+
+fn narrow_player_image() -> PlayerTexture {
+    PlayerTexture {
+        format: 4,
+        width: 3,
+        height: 1,
+        mips: 1,
+        linear: true,
+        generation: 1,
+        distance_spread: 0,
+        depth: 0,
+        dimension: TextureDimension::D2,
+        graphics_format: 0,
+        bytes: vec![255, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 0],
+    }
+}
+
+#[test]
+fn player_image_overlay_uses_stored_filter_and_reuses_converted_texels() {
+    let context = crate::gpu_device::test_gpu_context();
+    let sampler = |generation, filter| StoredSampler {
+        generation,
+        wrap_u: 1,
+        wrap_v: 1,
+        wrap_w: 1,
+        filter,
+        aniso_level: 1,
+        mip_bias: 0.,
+    };
+    let mut player = PlayerTextures::default();
+    let mut textures = worldrunner_render_plan::simulation::SpriteTextures::default();
+    player.convert(
+        FIRST_PLAYER_TEXTURE,
+        &narrow_player_image(),
+        Some(&sampler(1, 0)),
+        &mut textures,
+    );
+    let plan = player_image_plan();
+    let point = show_images(&context, &plan, None, &textures.textures);
+    assert!(point.chunks_exact(4).all(|pixel| pixel[0] == 0 || pixel[0] == 255));
+
+    player.refresh_one(FIRST_PLAYER_TEXTURE, None, Some(sampler(2, 1)), &mut textures);
+    let bilinear = show_images(&context, &plan, None, &textures.textures);
+    assert!(bilinear.chunks_exact(4).any(|pixel| pixel[0] > 0 && pixel[0] < 255));
 }

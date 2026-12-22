@@ -365,6 +365,10 @@ fn player_image_overlay_uses_stored_filter_and_reuses_converted_texels() {
             .chunks_exact(4)
             .all(|pixel| pixel[0] == 0 || pixel[0] == 255)
     );
+    assert!(
+        point.chunks_exact(4).any(|pixel| pixel[0] == 255),
+        "the image is drawn"
+    );
 
     player.refresh_one(
         FIRST_PLAYER_TEXTURE,

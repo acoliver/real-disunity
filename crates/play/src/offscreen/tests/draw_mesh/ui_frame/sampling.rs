@@ -4,8 +4,8 @@
 use worldrunner_disunity_runtime::{MeshChannels, PlayerTexture, TextureDimension, TextureSampler};
 
 use super::super::{
-    FRAGMENT, PassSpec, ResourceKind, SyntheticShader, VariantParameters, binding, no_cull,
-    shader, slot, synthetic_shader, variant,
+    FRAGMENT, PassSpec, ResourceKind, SyntheticShader, VariantParameters, binding, no_cull, shader,
+    slot, synthetic_shader, variant,
 };
 use super::{Atlas, frame_snapshot, material, plan, quad, world};
 use crate::offscreen::assets::{AssetError, Assets};

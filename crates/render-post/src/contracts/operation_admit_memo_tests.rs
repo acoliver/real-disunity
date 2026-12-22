@@ -526,25 +526,84 @@ fn a_reused_draw_still_refuses_when_a_uniform_backing_is_replaced_under_its_key(
 #[test]
 fn a_reused_operation_rechecks_when_a_bound_texture_version_changes() {
     let mut rig = noop_rig();
-    let (operation, _vertex, _group) = bound_packet(&mut rig);
-    settle(&rig, std::slice::from_ref(&operation));
-    let (result, _) = admit(&rig, vec![operation.clone()]);
-    result.unwrap();
-
-    // Same pass and geometry, but the declared texture use names a newer version.
-    let mut changed = operation.clone();
-    let view = rig
+    // A texture only ever sampled by the operation, never attached in its pass, so a version
+    // refusal cannot hide behind a hazard between a sampled read and an attachment.
+    let sampled_texture = rig.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("memo sampled texture"),
+        size: wgpu::Extent3d {
+            width: 4,
+            height: 4,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let sampled_key = rig
+        .registry
+        .import(
+            &sampled_texture,
+            ResourceLifetime::FrameLocal,
+            Semantic::Unspecified,
+            Some(1),
+            &[],
+        )
+        .unwrap();
+    let sampled = rig
         .registry
         .view(
-            rig.target_view.allocation(),
+            sampled_key,
+            TextureRange::single(0, 0, wgpu::TextureAspect::All),
+            1,
+        )
+        .unwrap();
+
+    let (mut operation, vertex, _group) = bound_packet(&mut rig);
+    pass_of(&mut operation).uses.push(ResourceUse::read(
+        sampled,
+        crate::contracts::UseKind::Sampled,
+    ));
+    settle(&rig, std::slice::from_ref(&operation));
+    let (result, stats) = admit(&rig, vec![operation.clone()]);
+    result.unwrap();
+    assert_eq!(
+        stats.operations_reused, 1,
+        "precondition: operation is memoized"
+    );
+
+    // The same operation, unchanged, after a writer advances the sampled texture to version 2.
+    let mut writer_pass = rig.pass("memo writer");
+    writer_pass.colors[0].as_mut().unwrap().view = rig
+        .registry
+        .view(
+            sampled_key,
             TextureRange::single(0, 0, wgpu::TextureAspect::All),
             2,
         )
         .unwrap();
-    pass_of(&mut changed)
-        .uses
-        .push(ResourceUse::read(view, crate::contracts::UseKind::Sampled));
-    let (result, stats) = admit(&rig, vec![changed]);
-    assert!(result.is_err(), "an undeclared hazard stays refused");
-    assert_eq!(stats.operations_reused, 0);
+    let writer = TypedOperation::new(
+        writer_pass.id,
+        TypedWork::Draws {
+            pass: writer_pass,
+            draws: vec![
+                rig.draw("fs_plain", Vec::new(), geometry(vertex.clone()))
+                    .unwrap(),
+            ],
+        },
+    );
+    let mut writer = writer;
+    writer.buffers = reads(&[], &[&vertex]);
+
+    let (result, stats) = admit(&rig, vec![writer, operation]);
+    assert!(
+        refused_for_producer(result),
+        "the memoized sampled read of version 1 is refused once version 2 is available"
+    );
+    assert_eq!(
+        stats.operations_reused, 1,
+        "the refusal came from the memoized path's version walk"
+    );
 }

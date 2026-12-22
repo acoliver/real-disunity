@@ -330,6 +330,24 @@ class UpdateWindow(unittest.TestCase):
             with self.subTest(detail=detail), self.assertRaises(ValueError):
                 summarize([row(1, 0.1) + " " + detail], 1, 1)
 
+    def test_two_complete_encode_counter_groups_sum_within_an_update(self):
+        def complete(first):
+            return (" operations_validated=%d operations_reused=%d draws_validated=%d"
+                    " draws_fresh_checked=%d draws_packet_reused=%d draws_recorded=%d"
+                    " bundles_built=%d bundles_executed=%d passes_begun=%d"
+                    " draw_ops_fresh=%d draw_ops_unremembered=%d draw_ops_changed=%d"
+                    % tuple(first + i for i in range(12)))
+        encode = summarize([row(1, 0.1) + complete(1) + complete(13)], 1, 1)["encode_counters"]
+        self.assertEqual(set(encode), set(
+            "operations_validated operations_reused draws_validated draws_fresh_checked"
+            " draws_packet_reused draws_recorded bundles_built bundles_executed passes_begun"
+            " draw_ops_fresh draw_ops_unremembered draw_ops_changed".split()))
+        for index, key in enumerate(encode):
+            self.assertEqual(encode[key],
+                             {"samples": 1, "sum": (index + 1) + (index + 13),
+                              "median": (index + 1) + (index + 13),
+                              "p90": (index + 1) + (index + 13)}, key)
+
     def test_packet_counters_report_per_update_stats_and_exclude_dropped_updates(self):
         # Fresh checks and packet reuse each accrue per update. The
         # dropped update (99 of each) must not leak into samples, sums or p90.

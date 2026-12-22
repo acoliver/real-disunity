@@ -94,6 +94,26 @@ pub fn take() -> EncodeStats {
     STATS.replace(EncodeStats::default())
 }
 
+/// Adds `stats` to this thread's counts, so a test can stand in for admission and encoding work
+/// and check what a report of the counts carries.
+#[cfg(any(test, feature = "test-support"))]
+pub fn seed(stats: EncodeStats) {
+    let mut current = STATS.get();
+    current.operations_validated += stats.operations_validated;
+    current.operations_reused += stats.operations_reused;
+    current.draws_validated += stats.draws_validated;
+    current.draws_fresh_checked += stats.draws_fresh_checked;
+    current.draws_packet_reused += stats.draws_packet_reused;
+    current.draws_recorded += stats.draws_recorded;
+    current.bundles_built += stats.bundles_built;
+    current.bundles_executed += stats.bundles_executed;
+    current.passes_begun += stats.passes_begun;
+    current.draw_ops_fresh += stats.draw_ops_fresh;
+    current.draw_ops_unremembered += stats.draw_ops_unremembered;
+    current.draw_ops_changed += stats.draw_ops_changed;
+    STATS.set(current);
+}
+
 /// The render-pass set calls one thread has recorded or skipped since the counts were last taken.
 /// A call is skipped when the pass already holds the value it would set.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

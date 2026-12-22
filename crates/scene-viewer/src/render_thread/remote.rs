@@ -385,6 +385,9 @@ fn draw_frame_done(
     };
     let facts = FrameFacts::of(&mut state.renderer, &drawn);
     let returns = host.take_returns();
+    // Report this thread's encode counts before the frame's spans leave, so the row travels
+    // with them and main's next merge carries it into the update that is then current.
+    crate::cpu_profile::CpuProfile::encode_counters();
     FrameDone {
         drawn,
         facts,

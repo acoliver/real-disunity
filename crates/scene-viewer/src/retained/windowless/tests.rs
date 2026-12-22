@@ -2,6 +2,7 @@ mod audio;
 mod budget;
 mod celestial;
 mod convention;
+mod encode_counters;
 mod environment;
 mod errors;
 mod game_screen;

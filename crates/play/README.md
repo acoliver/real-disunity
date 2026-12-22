@@ -121,11 +121,11 @@ Each timer includes the replay check and excludes nested constant packing.
 Replay hits, empty lists, camera UI and lists with mixed producers contribute to neither pair.
 Recovery uses separate measurements. The attempt counts can therefore differ from `lists_built`.
 
-Each update also reports one `encode_counters` group after the viewer has admitted and encoded its frame: `operations_validated`, `operations_reused`, `draws_validated`, `draws_fresh_checked`, `draws_packet_reused`, `draws_recorded`, `bundles_built`, `bundles_executed`, `passes_begun`, `draw_ops_fresh`, `draw_ops_unremembered` and `draw_ops_changed`.
+Each update also reports `encode_counters` groups after the viewer has admitted and encoded its frame: `operations_validated`, `operations_reused`, `draws_validated`, `draws_fresh_checked`, `draws_packet_reused`, `draws_recorded`, `bundles_built`, `bundles_executed`, `passes_begun`, `draw_ops_fresh`, `draw_ops_unremembered` and `draw_ops_changed`.
 `operations_reused` counts operations admitted without their own checks because the same operation was admitted unchanged before, and `operations_validated` counts those checked in full.
 A draw operation checked in full is also counted by why its remembered admission did not apply: `draw_ops_fresh` when its recording was never admitted before (the operation was authored this update), `draw_ops_unremembered` when it was admitted once and nothing is remembered yet, and `draw_ops_changed` when it differs from what its recording remembers.
 `draws_recorded` counts draws recorded one at a time. `bundles_built` and `bundles_executed` count draw lists recorded as render bundles and replayed in a pass, so a hit on the replay shows as `bundles_executed` with few `draws_recorded`.
-The counts are those of the update thread since the previous update, and a group appears only when update timers are on.
+Each thread that admits and encodes reports its own counts: the render thread reports at the end of every frame it draws, and main reports when the update completes, so an update usually carries one group per thread. The render thread's groups land in the update that is current when main collects its finished frames, so an update can carry the groups of several frames, or none. Groups collected into an update that is then refused for its memory budget are discarded with it. A group appears only when update timers are on.
 The window report gives each key's per-update samples, sum, median and p90 under `encode_counters`; a key absent from the log has no entry.
 
 For a reused draw operation, `draws_fresh_checked` counts distinct packets checked for fresh geometry and bindings. `draws_packet_reused` counts distinct packets whose earlier check still applies.

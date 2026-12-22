@@ -381,4 +381,51 @@ mod tests {
         assert_eq!(line.matches("draws_fresh_checked=").count(), 1, "{line}");
         assert_eq!(line.matches("draws_packet_reused=").count(), 1, "{line}");
     }
+
+    #[test]
+    fn update_report_prints_two_encode_counter_groups_in_order() {
+        let first = concat!(
+            "operations_validated=1 operations_reused=2 draws_validated=3 ",
+            "draws_fresh_checked=4 draws_packet_reused=5 draws_recorded=6 ",
+            "bundles_built=7 bundles_executed=8 passes_begun=9 draw_ops_fresh=10 ",
+            "draw_ops_unremembered=11 draw_ops_changed=12"
+        );
+        let second = concat!(
+            "operations_validated=13 operations_reused=14 draws_validated=15 ",
+            "draws_fresh_checked=16 draws_packet_reused=17 draws_recorded=18 ",
+            "bundles_built=19 bundles_executed=20 passes_begun=21 draw_ops_fresh=22 ",
+            "draw_ops_unremembered=23 draw_ops_changed=24"
+        );
+        let row = |detail: &str| worldrunner_scene_viewer::cpu_profile::CpuSpan {
+            frame: 42,
+            stage: "encode_counters",
+            duration: Duration::ZERO,
+            exclusive: Duration::ZERO,
+            detail: Some(detail.into()),
+        };
+        let (line, _) = format_update(&UpdateSpans {
+            frame: 42,
+            elapsed: Duration::ZERO,
+            total: Duration::ZERO,
+            gap: Duration::ZERO,
+            rows: &[row(first), row(second)],
+            dropped: 0,
+        });
+        let position = |field: &str| {
+            line.split_whitespace()
+                .position(|word| word == field)
+                .unwrap_or_else(|| panic!("{field} missing from {line}"))
+        };
+        let first_at = position("operations_validated=1");
+        let second_at = position("operations_validated=13");
+        assert!(first_at < second_at, "{line}");
+        for field in first.split_whitespace().chain(second.split_whitespace()) {
+            assert!(
+                line.split_whitespace().any(|word| word == field),
+                "{field} missing from {line}"
+            );
+        }
+        assert_eq!(line.matches("operations_validated=").count(), 2, "{line}");
+        assert_eq!(line.matches("draws_packet_reused=").count(), 2, "{line}");
+    }
 }

@@ -16,6 +16,26 @@ fn halton(index: u32, base: u32) -> f64 {
 }
 
 #[test]
+fn first_eight_offsets_are_the_halton_two_three_points_centred_on_the_pixel() {
+    let expected: [(f64, f64); 8] = [
+        (1.0 / 2.0, 1.0 / 3.0),
+        (1.0 / 4.0, 2.0 / 3.0),
+        (3.0 / 4.0, 1.0 / 9.0),
+        (1.0 / 8.0, 4.0 / 9.0),
+        (5.0 / 8.0, 7.0 / 9.0),
+        (3.0 / 8.0, 2.0 / 9.0),
+        (7.0 / 8.0, 5.0 / 9.0),
+        (1.0 / 16.0, 8.0 / 9.0),
+    ];
+    let jitter = ProjectionJitter::default();
+    for (index, (x, y)) in expected.into_iter().enumerate() {
+        let [got_x, got_y] = jitter.offset_pixels(index as u64);
+        assert!((f64::from(got_x) - (x - 0.5)).abs() < 1e-7, "x at {index}");
+        assert!((f64::from(got_y) - (y - 0.5)).abs() < 1e-7, "y at {index}");
+    }
+}
+
+#[test]
 fn offsets_wrap_after_the_sequence_length() {
     let jitter = ProjectionJitter::new(5).unwrap();
     for index in 0..5_u64 {
@@ -50,6 +70,27 @@ fn offsets_follow_the_halton_sequence_beyond_the_first_eight() {
         let [x, y] = jitter.offset_pixels(u64::from(index));
         assert!((f64::from(x) - (halton(index + 1, 2) - 0.5)).abs() < 1e-6);
         assert!((f64::from(y) - (halton(index + 1, 3) - 0.5)).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn a_sequence_of_one_is_a_fixed_offset() {
+    let jitter = ProjectionJitter::new(1).unwrap();
+    assert_eq!(
+        bits(jitter.offset_pixels(0)),
+        bits(jitter.offset_pixels(41))
+    );
+}
+
+#[test]
+fn clip_offset_maps_pixels_to_ndc_with_screen_y_down() {
+    let jitter = ProjectionJitter::default();
+    let size = [1920, 1080];
+    for index in 0..8_u64 {
+        let [px, py] = jitter.offset_pixels(index);
+        let [cx, cy] = jitter.clip_offset(index, size);
+        assert!((cx - px * 2.0 / 1920.0).abs() < 1e-9);
+        assert!((cy + py * 2.0 / 1080.0).abs() < 1e-9);
     }
 }
 

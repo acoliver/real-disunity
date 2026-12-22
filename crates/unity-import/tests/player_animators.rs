@@ -290,6 +290,13 @@ fn expected_parameters() -> Json {
 }
 
 #[test]
+fn a_controller_plans_its_parameters_in_serialized_order() {
+    let (_dir, plan) = plan();
+    let (_, base) = named(&plan, "AnimatorController", "Base");
+    assert_eq!(base["parameters"], expected_parameters());
+}
+
+#[test]
 fn a_clip_plans_once_however_many_controllers_list_it() {
     let (_dir, plan) = plan();
     let clips = (0..plan.assets.len())

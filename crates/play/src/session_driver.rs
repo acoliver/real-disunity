@@ -496,6 +496,6 @@ mod tests {
     #[test]
     fn watchdog_expires_at_the_exact_limit() {
         assert!(!session_timed_out(Duration::from_secs(299)));
-        assert!(session_timed_out(Duration::from_secs(300)));
+        assert!(session_timed_out(Duration::from_mins(5)));
     }
 }

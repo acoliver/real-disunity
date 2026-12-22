@@ -1,35 +1,49 @@
 //! Integer 2D compute passes for sprite stamping and layer composition.
-//! Pixels are top-row-first 32-bit words in R, G, B, low-byte order. Limits
-//! are 1,024 sprites, 16,777,216 visible sprite-pixel combinations, 8,192
-//! layers and 1,048,576 aggregate image words per call.
+//! Pixel buffers contain top-row-first 32-bit words in red, green, blue, and
+//! low-byte order. Sprite stamping accepts up to [`MAX_SPRITES`] sprites and
+//! [`MAX_SPRITE_WORK`] visible destination-pixel/sprite combinations per call.
+//! Layer composition accepts up to [`MAX_LAYERS`] layers. Images may share
+//! source words; the storage binding limit is the only aggregate source limit.
 
 use wgpu::util::DeviceExt;
 
+/// Maximum number of sprites accepted by one stamping call.
 pub const MAX_SPRITES: usize = 1_024;
+/// Maximum sum of visible destination pixels across all sprites in one call.
 pub const MAX_SPRITE_WORK: u64 = 16_777_216;
+/// Maximum number of layers accepted by one composition call.
 pub const MAX_LAYERS: usize = 8_192;
-pub const MAX_SOURCE_WORDS: u64 = 1_048_576;
 const SPRITE_WORDS: usize = 11;
 const LAYER_WORDS: usize = 10;
 const WORKGROUP: u32 = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SpriteMode {
+    /// Writes all 32 source bits.
     Opaque,
+    /// Skips exact 32-bit matches; writes all other words with low byte zero.
     ColourKey(u32),
+    /// Uses the low source byte as an index; `first` is a source-word offset.
     Palette { key: Option<u8>, first: u32 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Sprite {
+    /// First source word.
     pub first: u32,
+    /// Number of source words between row starts.
     pub stride: u32,
+    /// Source width and height in pixels.
     pub size: [u32; 2],
+    /// Signed destination-pixel coordinate of the sprite top-left.
     pub origin: [i32; 2],
+    /// Signed half-open destination clip `[left, top, right, bottom]`.
     pub clip: [i32; 4],
+    /// Transfer mode applied to each visible source pixel.
     pub mode: SpriteMode,
 }
 impl Sprite {
+    /// Creates an opaque sprite. Source offsets/stride are words; size, origin, and clip are pixels.
     pub fn opaque(
         first: u32,
         stride: u32,
@@ -46,6 +60,7 @@ impl Sprite {
             mode: SpriteMode::Opaque,
         }
     }
+    /// Creates a colour-key sprite. The exact 32-bit `key` is skipped.
     pub fn colour_key(
         first: u32,
         stride: u32,
@@ -63,6 +78,7 @@ impl Sprite {
             mode: SpriteMode::ColourKey(key),
         }
     }
+    /// Creates a palette sprite using 256 words beginning at `palette`.
     pub fn palette(
         first: u32,
         stride: u32,
@@ -88,15 +104,24 @@ impl Sprite {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Layer {
+    /// Source image, clipped in destination coordinates.
     Image {
+        /// First source word.
         first: u32,
+        /// Width and height in pixels.
         size: [u32; 2],
+        /// Signed half-open destination-pixel rectangle.
         clip: [i32; 4],
+        /// Interpret the source low byte as alpha rather than forcing 255.
         low_byte_is_alpha: bool,
+        /// Layer opacity in the inclusive range 0 through 255.
         opacity: u8,
     },
+    /// Solid colour covering the full destination.
     Colour {
+        /// Red, green, and blue channel values.
         rgb: [u8; 3],
+        /// Layer opacity in the inclusive range 0 through 255.
         opacity: u8,
     },
 }
@@ -104,57 +129,85 @@ pub enum Layer {
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum Integer2dError {
     #[error("source and destination are the same buffer")]
+    /// Source and destination handles refer to the same buffer.
     SameBuffer,
     #[error("source buffer lacks storage usage")]
+    /// The source buffer does not have storage usage.
     SourceUsage,
     #[error("destination buffer lacks storage usage")]
+    /// The destination buffer does not have storage usage.
     DestinationUsage,
     #[error("pixel buffer lacks storage usage")]
+    /// The layer pixel buffer does not have storage usage.
     PixelUsage,
+    #[error("pixel buffer must contain at least one 32-bit word")]
+    /// The layer pixel buffer is smaller than one word.
+    EmptyPixelBuffer,
     #[error("buffer size {size} exceeds storage binding limit {limit}")]
+    /// A buffer exceeds the device storage binding size.
     BindingLimit { size: u64, limit: u64 },
     #[error("destination extent {extent:?} is empty")]
+    /// The destination width or height is zero.
     EmptyExtent { extent: [u32; 2] },
     #[error("destination extent {extent:?} exceeds texture limit {limit}")]
+    /// A destination extent exceeds the device texture dimension limit.
     ExtentLimit { extent: [u32; 2], limit: u32 },
+    #[error("destination extent {extent:?} requires {groups} compute workgroups per dimension, limit is {limit}")]
+    /// The destination extent exceeds the compute dispatch workgroup limit.
+    DispatchLimit { extent: [u32; 2], groups: u32, limit: u32 },
     #[error("destination pixel count exceeds destination buffer size {size} bytes")]
+    /// The destination pixel area does not fit in its buffer.
     DestinationSize { size: u64 },
     #[error("sprite {index}: source rectangle is empty")]
+    /// The sprite source width or height is zero.
     EmptySprite { index: usize },
     #[error("sprite {index}: stride {stride} is smaller than width {width}")]
+    /// The sprite row stride is smaller than its source width.
     Stride {
         index: usize,
         stride: u32,
         width: u32,
     },
     #[error("sprite {index}: source rectangle ends outside source buffer")]
+    /// The complete sprite source rectangle is outside its buffer.
     SourceOutside { index: usize },
     #[error("sprite {index}: palette is outside source buffer")]
+    /// The 256-word palette is outside the source buffer.
     PaletteOutside { index: usize },
     #[error("sprite {index}: clip rectangle is inverted")]
+    /// A sprite clip has right before left or bottom before top.
     InvertedClip { index: usize },
     #[error("more than {limit} sprites in one pass")]
+    /// The sprite count exceeds [`MAX_SPRITES`].
     TooManySprites { limit: usize },
     #[error("sprite work exceeds {limit} visible pixel combinations")]
+    /// Visible sprite-pixel combinations exceed [`MAX_SPRITE_WORK`].
     TooMuchWork { limit: u64 },
     #[error("layer {index}: image is empty")]
+    /// The image width or height is zero.
     EmptyImage { index: usize },
     #[error("layer {index}: image is outside pixel buffer")]
+    /// The complete image source area is outside the pixel buffer.
     ImageOutside { index: usize },
     #[error("layer {index}: clip rectangle is inverted")]
+    /// A layer clip has right before left or bottom before top.
     LayerClip { index: usize },
     #[error("more than {limit} layers in one pass")]
+    /// The layer count exceeds [`MAX_LAYERS`].
     TooManyLayers { limit: usize },
-    #[error("image source words exceed {limit}")]
-    TooManySourceWords { limit: u64 },
-    #[error("destination texture is not {width}x{height} rgba8unorm storage")]
-    DestinationTexture { width: u32, height: u32 },
+    #[error("destination texture format is {actual:?}, expected rgba8unorm")]
+    /// The output texture format is not `rgba8unorm`.
+    DestinationFormat { actual: wgpu::TextureFormat },
+    #[error("destination texture lacks storage-binding usage")]
+    /// The output texture lacks storage binding usage.
+    DestinationTextureUsage,
 }
 
 pub struct SpriteStampPass {
     pipeline: wgpu::ComputePipeline,
 }
 impl SpriteStampPass {
+    /// Builds the compute pipeline on `device`.
     pub fn new(device: &wgpu::Device) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("integer 2d sprite stamp"),
@@ -171,9 +224,14 @@ impl SpriteStampPass {
         Self { pipeline }
     }
 
-    /// Records a dispatch into the caller's encoder without submitting. Empty and fully clipped
-    /// lists record no GPU work. Buffers must fit one storage binding. Coordinates are clipped
-    /// in signed 64-bit host arithmetic, so extreme origins cannot wrap in the shader.
+    /// Records into the caller's encoder without submitting. `extent` is the
+    /// destination width and height in pixels, tightly packed from word zero.
+    /// Buffers need storage usage and must fit the device storage-binding limit.
+    /// At most [`MAX_SPRITES`] sprites and [`MAX_SPRITE_WORK`] visible
+    /// pixel/sprite combinations are accepted. Empty or fully clipped input
+    /// records no work. Origins and clips are signed destination-pixel
+    /// coordinates; clipping does not shift source pixels. Rejections return
+    /// [`Integer2dError`] before commands are recorded.
     pub fn stamp(
         &self,
         device: &wgpu::Device,
@@ -284,12 +342,10 @@ fn validate_buffers(
     if extent.contains(&0) {
         return Err(Integer2dError::EmptyExtent { extent });
     }
-    let texture_limit = device.limits().max_texture_dimension_2d;
-    if extent[0] > texture_limit || extent[1] > texture_limit {
-        return Err(Integer2dError::ExtentLimit {
-            extent,
-            limit: texture_limit,
-        });
+    let dispatch_limit = device.limits().max_compute_workgroups_per_dimension;
+    let groups = extent[0].div_ceil(WORKGROUP).max(extent[1].div_ceil(WORKGROUP));
+    if groups > dispatch_limit {
+        return Err(Integer2dError::DispatchLimit { extent, groups, limit: dispatch_limit });
     }
     let needed = u64::from(extent[0]) * u64::from(extent[1]) * 4;
     if needed > destination.size() {
@@ -354,6 +410,7 @@ pub struct LayerCompositePass {
     pipeline: wgpu::ComputePipeline,
 }
 impl LayerCompositePass {
+    /// Builds the compute pipeline on `device`.
     pub fn new(device: &wgpu::Device) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("integer 2d layer composite"),
@@ -370,18 +427,24 @@ impl LayerCompositePass {
         Self { pipeline }
     }
 
-    /// Composites ordered layers from opaque black into an exactly sized rgba8unorm storage
-    /// texture. The pixel buffer remains GPU-resident, and the caller retains submission control.
+    /// Composites ordered layers from opaque black into `destination`, recording
+    /// but not submitting GPU work. The destination dimensions define the pixel
+    /// extent and must be nonzero and within texture and dispatch limits. Image
+    /// offsets and sizes are in words and pixels respectively. Even a list with
+    /// no images requires a pixel buffer of at least one word. At most
+    /// [`MAX_LAYERS`] layers are accepted; images may share source words. The
+    /// destination must be `rgba8unorm` with storage-binding usage. Rejections
+    /// return [`Integer2dError`] before commands are recorded.
     pub fn compose(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         pixels: &wgpu::Buffer,
         destination: &wgpu::Texture,
-        extent: [u32; 2],
         layers: &[Layer],
         flip: bool,
     ) -> Result<(), Integer2dError> {
+        let extent = [destination.width(), destination.height()];
         if extent.contains(&0) {
             return Err(Integer2dError::EmptyExtent { extent });
         }
@@ -389,20 +452,22 @@ impl LayerCompositePass {
         if extent[0] > limit || extent[1] > limit {
             return Err(Integer2dError::ExtentLimit { extent, limit });
         }
-        if destination.width() != extent[0]
-            || destination.height() != extent[1]
-            || destination.format() != wgpu::TextureFormat::Rgba8Unorm
-            || !destination
-                .usage()
-                .contains(wgpu::TextureUsages::STORAGE_BINDING)
-        {
-            return Err(Integer2dError::DestinationTexture {
-                width: extent[0],
-                height: extent[1],
-            });
+        if destination.format() != wgpu::TextureFormat::Rgba8Unorm {
+            return Err(Integer2dError::DestinationFormat { actual: destination.format() });
+        }
+        if !destination.usage().contains(wgpu::TextureUsages::STORAGE_BINDING) {
+            return Err(Integer2dError::DestinationTextureUsage);
+        }
+        let dispatch_limit = device.limits().max_compute_workgroups_per_dimension;
+        let groups = extent[0].div_ceil(WORKGROUP).max(extent[1].div_ceil(WORKGROUP));
+        if groups > dispatch_limit {
+            return Err(Integer2dError::DispatchLimit { extent, groups, limit: dispatch_limit });
         }
         if !pixels.usage().contains(wgpu::BufferUsages::STORAGE) {
             return Err(Integer2dError::PixelUsage);
+        }
+        if pixels.size() < 4 {
+            return Err(Integer2dError::EmptyPixelBuffer);
         }
         let binding_limit = u64::from(device.limits().max_storage_buffer_binding_size);
         if pixels.size() > binding_limit {
@@ -414,7 +479,6 @@ impl LayerCompositePass {
         if layers.len() > MAX_LAYERS {
             return Err(Integer2dError::TooManyLayers { limit: MAX_LAYERS });
         }
-        let mut source_words = 0u64;
         for (index, layer) in layers.iter().enumerate() {
             if let Layer::Image {
                 first, size, clip, ..
@@ -426,15 +490,11 @@ impl LayerCompositePass {
                 if clip[0] > clip[2] || clip[1] > clip[3] {
                     return Err(Integer2dError::LayerClip { index });
                 }
-                let count = u64::from(size[0]) * u64::from(size[1]);
-                if u64::from(*first) + count > pixels.size() / 4 {
+                let end = u64::from(size[0])
+                    .checked_mul(u64::from(size[1]))
+                    .and_then(|words| u64::from(*first).checked_add(words));
+                if end.is_none_or(|end| end > pixels.size() / 4) {
                     return Err(Integer2dError::ImageOutside { index });
-                }
-                source_words += count;
-                if source_words > MAX_SOURCE_WORDS {
-                    return Err(Integer2dError::TooManySourceWords {
-                        limit: MAX_SOURCE_WORDS,
-                    });
                 }
             }
         }

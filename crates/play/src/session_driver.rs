@@ -168,6 +168,16 @@ impl SessionDriver {
 
 impl RetainedDriver for SessionDriver {
     fn update(&mut self, viewer: &mut RetainedHost, tick: &RetainedTick) -> Result<(), String> {
+        if let Some(generation) = self.waiting_generation
+            && viewer.published_generation() < generation
+        {
+            // The previous update accepted a generation that has not published
+            // yet. Draw another frame, which retries publication, without
+            // advancing the script: the step or wait replies only on a
+            // presentation that includes the generation.
+            self.fence.mark_submitted();
+            return Ok(());
+        }
         let before = viewer.accepted_generation();
         self.step(viewer, tick).map_err(|error| error.to_string())?;
         let after = viewer.accepted_generation();
@@ -202,15 +212,17 @@ impl RetainedDriver for SessionDriver {
                 {
                     // The frame still shows the previous scene; the update
                     // accepted this generation has not been published yet.
-                    // Keep the fence up so the loop keeps driving the
-                    // preparation, and keep the presentation from
-                    // completing a step or wait.
-                    return self.driver.event(viewer, event);
+                    // The submission finished, so the fence drops and the
+                    // loop draws again, but `update` holds the script until
+                    // a presentation includes the generation.
+                    self.awaiting_submission = false;
+                    self.fence.mark_presented();
+                } else {
+                    self.waiting_generation = None;
+                    self.awaiting_submission = false;
+                    self.fence.mark_presented();
+                    self.on_presented().map_err(|error| error.to_string())?;
                 }
-                self.waiting_generation = None;
-                self.awaiting_submission = false;
-                self.fence.mark_presented();
-                self.on_presented().map_err(|error| error.to_string())?;
             }
             _ => {}
         }
@@ -273,9 +285,15 @@ fn drive_session(
         }
         // Collection alone keeps poll busy. Only the viewer's pending bit means
         // the same update needs another submission, without advancing the script.
+        // A held update that waits on an unpublished generation still submits
+        // a frame each loop, so the watchdog resets only on a frame whose
+        // publication advanced the published generation.
+        let published_before = run.host().published_generation();
         match session_action(fence.is_outstanding(), run.needs_redraw()) {
             SessionAction::Update => {
-                if run.frame().map_err(failed)? {
+                if run.frame().map_err(failed)?
+                    && run.host().published_generation() > published_before
+                {
                     progress = std::time::Instant::now();
                 } else {
                     std::thread::yield_now();
@@ -563,8 +581,13 @@ mod tests {
             )
             .unwrap();
         // The stale presentation still shows the previous scene, so the
-        // step must not reply and the fence must stay up.
-        assert!(driver.fence.is_outstanding());
+        // step must not reply, but the submission finished.
+        assert!(!driver.fence.is_outstanding());
+        assert!(results.try_recv().is_err());
+        // The script must not advance while the generation is unpublished.
+        let before = driver.session.advanced();
+        driver.update(&mut viewer, &tick).unwrap();
+        assert_eq!(driver.session.advanced(), before);
         assert!(results.try_recv().is_err());
         // Publish the generation, then a presentation completes the step.
         viewer.publish_next_edit_for_test();
@@ -581,6 +604,57 @@ mod tests {
         assert!(!driver.fence.is_outstanding());
         let reply = results.try_recv().unwrap();
         assert_eq!(reply.tick, 1);
+        assert!(reply.error.is_none(), "{reply:?}");
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_refusal_releases_the_waited_generation() {
+        use worldrunner_render_plan::{SceneDirection, SceneSun};
+        use worldrunner_scene_viewer::RetainedUpdate;
+
+        let _turn = fixture_turn();
+        let (prepared, _data) = prepared("session-ui.fixture");
+        let (mut viewer, inner, _gpu) =
+            crate::retained_driver::start_driver_for_session(&prepared, &window([64, 64])).unwrap();
+        let (commands, inbox) = mpsc::channel();
+        let (replies, results) = mpsc::channel();
+        let dt = Duration::from_millis(16);
+        let tick = RetainedTick {
+            frame: 0,
+            elapsed: Duration::ZERO,
+            dt,
+        };
+        let mut driver = SessionDriver::new(inner, SessionScript::new(inbox, replies, dt));
+        commands.send(SessionCommand::Step { ticks: 1 }).unwrap();
+        assert!(matches!(driver.session.next(&tick), Turn::Advance { .. }));
+        let sun = SceneSun {
+            direction: SceneDirection::new([0, 0, 1_000_000]).unwrap(),
+            irradiance_micro: 1_000_000,
+        };
+        let effects = crate::scene_light::lit_effects(sun, viewer.options().camera).unwrap();
+        viewer
+            .apply(RetainedUpdate::Settings(Box::new(effects)))
+            .unwrap();
+        let generation = viewer.accepted_generation();
+        assert!(generation > viewer.published_generation());
+        driver.waiting_generation = Some(generation);
+        driver.fence.mark_submitted();
+        viewer.refuse_settings_for_test(&mut driver);
+        assert_eq!(driver.waiting_generation, None);
+        assert!(!driver.fence.is_outstanding());
+        let reply = results.try_recv().unwrap();
+        assert_eq!(reply.tick, 1);
+        assert_eq!(
+            reply.error.as_deref(),
+            Some("settings refused: update discarded before presentation")
+        );
+        // A later step runs and replies normally.
+        commands.send(SessionCommand::Step { ticks: 1 }).unwrap();
+        assert!(matches!(driver.session.next(&tick), Turn::Advance { .. }));
+        driver.session.after_presented(false);
+        let reply = results.try_recv().unwrap();
+        assert_eq!(reply.tick, 2);
         assert!(reply.error.is_none(), "{reply:?}");
     }
 

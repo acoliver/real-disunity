@@ -54,7 +54,8 @@ internal static class AnimatorWorld
     internal static ulong RegisterController(RuntimeAnimatorController controller)
     {
         if (ControllerIsCurrent(controller)) return ControllerHandles[controller].Handle;
-        var states = controller.StateClips();
+        if (!controller.HasPlaybackData) return 0;
+        var states = controller.PlayStates();
         if (states.Length == 0) return 0;
         var stateRecords = new DisunityControllerState[states.Length];
         for (var i = 0; i < states.Length; i++)
@@ -63,8 +64,8 @@ internal static class AnimatorWorld
             {
                 short_name_hash = Animator.StringToHash(states[i].Name),
                 full_path_hash = Animator.StringToHash("Base Layer." + states[i].Name),
-                clip = RegisterClip(states[i].Clip),
-                speed = 1f,
+                clip = states[i].Clip is { } clip ? RegisterClip(clip) : 0UL,
+                speed = states[i].Speed,
             };
         }
         var name = NativeText.Of(controller.name);
@@ -75,7 +76,8 @@ internal static class AnimatorWorld
             fixed (DisunityControllerState* stateBytes = stateRecords)
             {
                 DisunityHost.ThrowIfError(NativeBindings.disunity_animation_controller_register(
-                    DisunityHost.WorldHandle, (ulong)nameBytes, stateBytes, (uint)stateRecords.Length, 0, &registered));
+                    DisunityHost.WorldHandle, (ulong)nameBytes, stateBytes, (uint)stateRecords.Length,
+                    (uint)controller.DefaultStateIndex(states.Length), &registered));
             }
         }
         ControllerHandles[controller] = (registered, controller.RegistrationRevision);

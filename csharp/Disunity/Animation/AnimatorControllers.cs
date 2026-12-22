@@ -35,14 +35,77 @@ public class RuntimeAnimatorController : Object
         var clips = animationClips;
         return clips.Select(clip => (clip.name, clip)).ToArray();
     }
+
+    /// <summary>The state bindings a controller registers with, when it carries them
+    /// explicitly; otherwise one state per listed clip, named after the clip.</summary>
+    internal virtual (string Name, AnimationClip? Clip, float Speed)[] PlayStates() =>
+        StateClips().Select(state => (state.Name, (AnimationClip?)state.Clip, 1f)).ToArray();
+
+    internal virtual int DefaultStateIndex(int stateCount) => 0;
 }
 
-/// <summary>A controller built from a player's plan, with its ordered clips and parameter definitions.</summary>
-internal sealed class PlannedAnimatorController(AnimationClip[] clips, AnimatorControllerParameter[] definitions) : RuntimeAnimatorController
+/// <summary>A controller built from a player's plan, with its ordered clips and parameter definitions.
+/// A third constructor takes explicit state bindings so a test can pair clips with state names,
+/// hashes and speeds; the plan constructor leaves no states, and the controller stays name-only.</summary>
+internal sealed class PlannedAnimatorController : RuntimeAnimatorController
 {
-    public override AnimationClip[] animationClips => (AnimationClip[])clips.Clone();
-    internal override ParameterTable Parameters { get; } = new(definitions);
-    internal override bool HasPlaybackData => false;
+    public PlannedAnimatorController(AnimationClip[] clips, AnimatorControllerParameter[] definitions)
+    {
+        Clips = clips;
+        Definitions = definitions;
+    }
+
+    public PlannedAnimatorController(AnimationClip[] clips, AnimatorControllerParameter[] definitions,
+        (AnimationClip? Clip, int ShortNameHash, int FullPathHash, float Speed)[] states, int defaultState)
+        : this(clips, definitions)
+    {
+        States = states;
+        DefaultState = defaultState;
+    }
+
+    private readonly AnimationClip[] Clips;
+    private readonly AnimatorControllerParameter[] Definitions;
+    internal (AnimationClip? Clip, int ShortNameHash, int FullPathHash, float Speed)[] States { get; } = [];
+    internal int DefaultState { get; }
+
+    public override AnimationClip[] animationClips => (AnimationClip[])Clips.Clone();
+    internal override ParameterTable Parameters => _parameters ??= new(Definitions);
+    private ParameterTable? _parameters;
+    internal override bool HasPlaybackData => States.Length != 0;
+
+    internal override (string Name, AnimationClip? Clip, float Speed)[] PlayStates() => States.Length == 0
+        ? base.PlayStates()
+        : States.Select(state => (StateName(state.ShortNameHash, state.FullPathHash, state.Clip), state.Clip, state.Speed)).ToArray();
+
+    internal override int DefaultStateIndex(int stateCount) =>
+        States.Length == 0 ? base.DefaultStateIndex(stateCount) : Math.Min(DefaultState, stateCount - 1);
+
+    internal override long RegistrationRevision
+    {
+        get
+        {
+            long total = base.RegistrationRevision;
+            foreach (var state in States)
+            {
+                total = total * 31 + state.ShortNameHash;
+                total = total * 31 + state.FullPathHash;
+                total = total * 31 + (long)(state.Speed * 1000f);
+            }
+            return total * 31 + DefaultState;
+        }
+    }
+
+    // A state with a clip is named after the clip; a clipless state is named by
+    // its full-path hash, which the binding wrote from "Base Layer." plus the
+    // state name.
+    private static string StateName(int shortNameHash, int fullPathHash, AnimationClip? clip)
+    {
+        if (clip is not null) return clip.name;
+        foreach (var name in new[] { "Idle", "Walk" })
+            if (Animator.StringToHash(name) == shortNameHash && Animator.StringToHash("Base Layer." + name) == fullPathHash)
+                return name;
+        return "";
+    }
 }
 
 internal sealed class ParameterTable

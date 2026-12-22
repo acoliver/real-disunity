@@ -1,3 +1,4 @@
+using Disunity.Hosting;
 using System.Text.Json.Nodes;
 using UnityEngine;
 
@@ -17,7 +18,143 @@ internal static class PlayerAnimatorTests
             AnAnimatorWithoutAControllerHasNone();
             ClonesKeepTheControllerAndTheEnabledState();
             ParameterChecks();
+            PlaybackChecks();
         });
+    }
+
+    private static void PlaybackChecks()
+    {
+        var failures = new List<Exception>();
+        foreach (Action test in new Action[] { AControllerWithStatesEntersItsDefaultState, PlayEntersAStateAndReportsItsClip,
+                     SpeedLivesInTheWorld, RefusedCommandsWarnAndKeepTheState, ClearingTheControllerStopsPlayback,
+                     APlannedControllerWithoutStatesKeepsTodaysAnswers })
+        {
+            try { test(); Console.WriteLine($"PASS: {test.Method.Name}"); }
+            catch (Exception error) { failures.Add(new InvalidOperationException(test.Method.Name, error)); }
+        }
+        if (failures.Count != 0) throw new AggregateException(failures);
+    }
+
+    private static readonly int Idle = Animator.StringToHash("Idle"), IdlePath = Animator.StringToHash("Base Layer.Idle");
+    private static readonly int Walk = Animator.StringToHash("Walk"), WalkPath = Animator.StringToHash("Base Layer.Walk");
+
+    /// <summary>A looping two-second clip moving the animator's object from x 0 to x 2,
+    /// built through the managed clip API. The y and z curves span the same two seconds
+    /// so the clip's length reads 2, not the 0 of a single-key constant.</summary>
+    private static AnimationClip WalkClip()
+    {
+        var clip = new AnimationClip { name = "Walk", legacy = true, frameRate = 60f, wrapMode = WrapMode.Loop };
+        clip.SetCurve("", typeof(Transform), "localPosition.x", AnimationCurve.Linear(0f, 0f, 2f, 2f));
+        clip.SetCurve("", typeof(Transform), "localPosition.y", AnimationCurve.Linear(0f, 0f, 2f, 0f));
+        clip.SetCurve("", typeof(Transform), "localPosition.z", AnimationCurve.Linear(0f, 0f, 2f, 0f));
+        return clip;
+    }
+
+    /// <summary>An animator in the loaded world playing a controller of Idle (no clip,
+    /// the default) and Walk.</summary>
+    private static (Animator Animator, AnimationClip Walk) Walker()
+    {
+        var walk = WalkClip();
+        var controller = new PlannedAnimatorController([walk], [],
+            [(null, Idle, IdlePath, 1f), (walk, Walk, WalkPath, 1f)], defaultState: 0);
+        var animator = new GameObject("Walker").AddComponent<Animator>();
+        animator.runtimeAnimatorController = controller;
+        return (animator, walk);
+    }
+
+    private static void AControllerWithStatesEntersItsDefaultState()
+    {
+        var (animator, _) = Walker();
+        Expect.Equal(1, animator.layerCount, "one layer");
+        var state = animator.GetCurrentAnimatorStateInfo(0);
+        Expect.That(state.shortNameHash == Idle && state.fullPathHash == IdlePath && state.IsName("Idle") && state.IsName("Base Layer.Idle"), "the default state is current");
+        Expect.Equal(0f, state.normalizedTime, "the default state starts at time 0");
+        Expect.Equal(0, animator.GetCurrentAnimatorClipInfo(0).Length, "a state without a clip reports none");
+        Expect.That(animator.HasState(0, Walk) && animator.HasState(0, WalkPath) && animator.HasState(-1, Idle), "states by short name and full path");
+        Expect.That(!animator.HasState(0, Animator.StringToHash("Run")), "a state the controller does not have");
+    }
+
+    private static void PlayEntersAStateAndReportsItsClip()
+    {
+        var (animator, walk) = Walker();
+        animator.Play("Walk");
+        var state = animator.GetCurrentAnimatorStateInfo(0);
+        Expect.That(state.shortNameHash == Walk && state.length == 2f && state.loop && state.speed == 1f && state.speedMultiplier == 1f, "Play enters the named state");
+        Expect.Equal(0f, state.normalizedTime, "Play without a time starts at 0");
+        var clips = animator.GetCurrentAnimatorClipInfo(0);
+        Expect.That(clips.Length == 1 && ReferenceEquals(clips[0].clip, walk) && clips[0].weight == 1f, "the state's clip at full weight");
+        Expect.Equal(1, animator.GetCurrentAnimatorClipInfoCount(0), "one current clip");
+        var list = new List<AnimatorClipInfo> { default, default };
+        animator.GetCurrentAnimatorClipInfo(0, list);
+        Expect.That(list.Count == 1 && ReferenceEquals(list[0].clip, walk), "the list overload holds the same clip");
+
+        animator.Play(Idle, 0);
+        Expect.Equal(Idle, animator.GetCurrentAnimatorStateInfo(0).shortNameHash, "Play by hash");
+        animator.Play("Base Layer.Walk", 0, 0.5f);
+        Expect.Equal(0.5f, animator.GetCurrentAnimatorStateInfo(0).normalizedTime, "Play at a normalized time, by full path");
+        DisunityHost.Step(0);
+        Expect.That(Math.Abs(animator.transform.localPosition.x - 1f) < 1e-4f, $"the clip moves the object halfway: {animator.transform.localPosition.x}");
+        animator.PlayInFixedTime("Walk", 0, 0.5f);
+        Expect.Equal(0.25f, animator.GetCurrentAnimatorStateInfo(0).normalizedTime, "PlayInFixedTime takes seconds");
+        animator.PlayInFixedTime(Idle);
+        Expect.That(animator.GetCurrentAnimatorStateInfo(0).shortNameHash == Idle && animator.GetCurrentAnimatorStateInfo(0).normalizedTime == 0f, "PlayInFixedTime without a time starts at 0");
+    }
+
+    private static void SpeedLivesInTheWorld()
+    {
+        var (animator, _) = Walker();
+        Expect.Equal(1f, animator.speed, "speed starts at 1");
+        animator.Play("Walk");
+        animator.speed = 0f;
+        Expect.Equal(0f, animator.speed, "speed reads back");
+        DisunityHost.Step(0.1f);
+        Expect.Equal(0f, animator.GetCurrentAnimatorStateInfo(0).normalizedTime, "speed 0 pauses the animator");
+        animator.speed = 2f;
+        DisunityHost.Step(0.1f);
+        Expect.That(animator.GetCurrentAnimatorStateInfo(0).normalizedTime > 0f, "a running animator advances");
+        var clone = UnityEngine.Object.Instantiate(animator.gameObject).GetComponent<Animator>()!;
+        Expect.Equal(2f, clone.speed, "a clone keeps the speed");
+        Expect.That(ReferenceEquals(clone.runtimeAnimatorController, animator.runtimeAnimatorController), "a clone keeps the controller");
+    }
+
+    private static void RefusedCommandsWarnAndKeepTheState()
+    {
+        var (animator, _) = Walker();
+        animator.Play("Walk", 0, 0.25f);
+        var warnings = AnimationTests.Warnings(() =>
+        {
+            animator.Play("Run");
+            animator.Play(Walk, 3);
+            animator.PlayInFixedTime("Walk", 0, float.NaN);
+        });
+        Expect.Equal(3, warnings.Count, $"each refused command warns: {string.Join("|", warnings)}");
+        foreach (var (warning, command) in warnings.Zip(new[] { "Play(Run)", $"Play({Walk})", "PlayInFixedTime(Walk)" }))
+            Expect.That(warning.StartsWith($"Animator.{command} was ignored"), warning);
+        var state = animator.GetCurrentAnimatorStateInfo(0);
+        Expect.That(state.shortNameHash == Walk && state.normalizedTime == 0.25f, "a refused command leaves the state");
+        animator.logWarnings = false;
+        Expect.Equal(0, AnimationTests.Warnings(() => animator.Play("Run")).Count, "logWarnings silences a refusal");
+    }
+
+    private static void ClearingTheControllerStopsPlayback()
+    {
+        var (animator, _) = Walker();
+        animator.runtimeAnimatorController = null;
+        Expect.Equal(0, animator.layerCount, "no controller, no layer");
+        Expect.Equal(0, animator.GetCurrentAnimatorStateInfo(0).fullPathHash, "no current state");
+        Expect.That(animator.GetCurrentAnimatorClipInfo(0).Length == 0 && !animator.HasState(0, Walk), "no clips or states");
+    }
+
+    private static void APlannedControllerWithoutStatesKeepsTodaysAnswers()
+    {
+        var animator = UnityEngine.Object.Instantiate(Resources.Load<GameObject>("prefabs/twin")!).GetComponent<Animator>()!;
+        Expect.Equal(0, animator.layerCount, "a name-only imported controller stays at 0");
+        var warnings = AnimationTests.Warnings(() => animator.Play("Walk"));
+        Expect.That(warnings.Count == 1 && warnings[0].StartsWith("Animator.Play(Walk) was ignored"), $"Play is ignored: {string.Join("|", warnings)}");
+        Expect.Equal(0, animator.GetCurrentAnimatorStateInfo(0).fullPathHash, "no current state");
+        Expect.That(animator.GetCurrentAnimatorClipInfo(0).Length == 0 && !animator.HasState(0, Walk), "no clips or states");
+        animator.speed = 0.5f;
+        Expect.Equal(0.5f, animator.speed, "speed still round trips");
     }
 
     private static JsonArray Floats(params float[] values) => new(values.Select(v => (JsonNode)JsonValue.Create(v)!).ToArray());
@@ -124,7 +261,7 @@ internal static class PlayerAnimatorTests
         Expect.Equal(AnimatorUpdateMode.Fixed, animator.updateMode, "update mode");
         Expect.That(animator.applyRootMotion && !animator.linearVelocityBlending && animator.stabilizeFeet, "root motion flags");
         Expect.That(animator.keepAnimatorStateOnDisable && !animator.writeDefaultValuesOnDisable, "disable flags");
-        Expect.Equal(0, animator.layerCount, "no playback state: the engine plays no animation");
+        Expect.Equal(0, animator.layerCount, "a name-only imported controller stays at 0");
         Console.WriteLine("PASS: a planned animator has its settings and its planned controller");
     }
 
@@ -309,7 +446,7 @@ internal static class PlayerAnimatorTests
         var definitions = Enumerable.Range(0, 200)
             .Select(i => new AnimatorControllerParameter($"Parameter{i}", 1000 + i, AnimatorControllerParameterType.Int) { defaultInt = i })
             .ToArray();
-        var animator = new Animator { runtimeAnimatorController = new PlannedAnimatorController([], definitions) };
+        var animator = new Animator { runtimeAnimatorController = new PlannedAnimatorController([], definitions, [], 0) };
         Expect.Equal(200, animator.parameterCount, "all slots are present");
         foreach (var definition in definitions)
         {
@@ -347,7 +484,7 @@ internal static class PlayerAnimatorTests
                 new("Speed", 7, AnimatorControllerParameterType.Int) { defaultInt = 22 },
                 new("Speed", 8, AnimatorControllerParameterType.Float) { defaultFloat = 0.5f },
                 new("Rate", 7, AnimatorControllerParameterType.Float) { defaultFloat = 0.75f },
-            ]),
+            ], [], 0),
         };
         Expect.Equal(11, animator.GetInteger("Speed"), "duplicate names select the first matching slot");
         Expect.Equal(11, animator.GetInteger(7), "duplicate hashes select the first matching slot");

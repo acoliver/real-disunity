@@ -30,8 +30,6 @@ public sealed class AnimationClip : Motion
     /// fixes, and the frame rate, wrap mode and name a registration reads.</summary>
     internal long Revision => _revision;
 
-    internal void NoteNameChanged() => _revision++;
-
     internal override void WriteName(string value)
     {
         base.WriteName(value);

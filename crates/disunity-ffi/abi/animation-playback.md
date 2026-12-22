@@ -1,6 +1,6 @@
 # Animation playback
 
-Managed animation commands reach the world through ten exports. A clip is
+Managed animation commands reach the world through twelve exports. A clip is
 registered with `disunity_animation_clip_register` from its name, length, frame
 rate and wrap mode and its transform curves: each curve names a path below the
 animator's object, a target kind (translation, rotation or scale) and its
@@ -24,8 +24,11 @@ leaves the output handle unchanged.
 
 An animator's controller is set with `disunity_animator_controller_write` (0
 clears it). `disunity_animator_play` enters a state by short or full-path hash
-at a normalized time; `disunity_animator_speed_write` and
-`disunity_animator_speed_read` set and read the animator's speed;
+at a normalized time; `disunity_animator_play_fixed` enters the same state at
+a time in seconds; `disunity_animator_has_state` writes 1 when the
+animator's controller has a state with the given short or full-path hash and
+0 otherwise, including when it plays no controller. `disunity_animator_speed_write`
+and `disunity_animator_speed_read` set and read the animator's speed;
 `disunity_animator_pause` and `disunity_animator_resume` hold and resume it.
 `disunity_animator_state_read` returns the current state, or `present` 0 when
 the animator plays no controller, and `disunity_animator_diagnostics_count`

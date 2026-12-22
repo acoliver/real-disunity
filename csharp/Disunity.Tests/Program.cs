@@ -280,6 +280,8 @@ CheckImport("disunity_animation_clip_register", u64, u64, f32, f32, typeof(uint)
 CheckImport("disunity_animation_controller_register", u64, u64, AbiType("DisunityControllerState").MakePointerType(), typeof(uint), typeof(uint), u64.MakePointerType());
 CheckImport("disunity_animator_controller_write", u64, u64, u64);
 CheckImport("disunity_animator_play", u64, u64, typeof(int), f32);
+CheckImport("disunity_animator_play_fixed", u64, u64, typeof(int), f32);
+CheckImport("disunity_animator_has_state", u64, u64, typeof(int), typeof(uint).MakePointerType());
 CheckImport("disunity_animator_speed_write", u64, u64, f32);
 CheckImport("disunity_animator_speed_read", u64, u64, f32.MakePointerType());
 CheckImport("disunity_animator_pause", u64, u64);

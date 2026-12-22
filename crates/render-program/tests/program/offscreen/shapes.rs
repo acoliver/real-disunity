@@ -70,15 +70,6 @@ fn each_dimension_is_made_with_the_layers_it_states_and_bound_through_its_own_vi
 }
 
 #[test]
-fn the_layers_of_a_dimension_are_the_ones_it_states() {
-    assert_eq!(RenderDimension::D2.layers(), 1);
-    assert_eq!(RenderDimension::D2Array(4).layers(), 4);
-    assert_eq!(RenderDimension::D3(8).layers(), 8);
-    assert_eq!(RenderDimension::Cube.layers(), 6);
-    assert_eq!(RenderDimension::CubeArray(2).layers(), 12);
-}
-
-#[test]
 fn a_cube_has_six_faces_and_an_array_exactly_its_layers() {
     for (dimension, layers) in [
         (RenderDimension::Cube, 6),

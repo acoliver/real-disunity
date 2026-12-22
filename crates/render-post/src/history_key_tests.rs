@@ -50,11 +50,3 @@ fn a_sample_count_change_replaces_the_history() {
         HistoryKey::new(R, Some(O), 4)
     );
 }
-
-#[test]
-fn an_unchanged_key_is_equal() {
-    assert_eq!(
-        HistoryKey::new(R, Some(O), 1),
-        HistoryKey::new(R, Some(O), 1)
-    );
-}

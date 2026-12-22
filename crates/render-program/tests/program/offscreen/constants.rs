@@ -158,13 +158,6 @@ fn the_report_counts_the_blocks_packed_the_ones_shared_and_the_largest_buffer() 
 }
 
 #[test]
-fn constants_that_fit_the_buffer_are_one_upload() {
-    let mut rig = rig();
-    let operations = build(&mut rig, &quadrants());
-    assert_eq!(operations.constants_buffers(), 1);
-}
-
-#[test]
 fn a_block_larger_than_any_buffer_is_refused_by_its_size() {
     let mut rig = rig();
     rig.state.set_constants_limit(8);

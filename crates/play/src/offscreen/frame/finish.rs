@@ -15,7 +15,7 @@ use super::super::{
 use super::drain::Slots;
 use super::reuse::RendererParts;
 use super::skip::texture_kind;
-use super::{Adapted, Mapper, RendererSkip, render_dimension, textures_of};
+use super::{Adapted, Mapper, RendererSkip, each_texture, render_dimension};
 
 pub(in crate::offscreen) fn texture_spec(
     id: TextureId,
@@ -87,6 +87,7 @@ impl<'a> Mapper<'a> {
         ));
         Ok(Self::renderer_of(
             view,
+            self.storage.next_revision(),
             (mesh, materials),
             (block, slot_blocks),
             per_draw,
@@ -126,11 +127,13 @@ impl<'a> Mapper<'a> {
     /// The renderer of `view` with the mapped `mesh` and slots and the layers of its `blocks`.
     pub(super) fn renderer_of(
         view: &RendererView,
+        revision: u64,
         (mesh, materials): (MeshId, Arc<Vec<MaterialId>>),
         (block, slot_blocks): (Arc<PropertyLayer>, Arc<BTreeMap<usize, PropertyLayer>>),
         per_draw: Arc<PropertyLayer>,
     ) -> Renderer {
         Renderer {
+            revision,
             mesh,
             materials,
             layer: view.layer,
@@ -229,21 +232,22 @@ impl<'a> Mapper<'a> {
     }
 
     pub(super) fn finish(mut self) -> Adapted {
+        self.storage
+            .mesh_draws
+            .lists
+            .truncate(usize::try_from(self.script.mesh_draws).unwrap_or(usize::MAX));
         let mut used = self.textures.used().clone();
-        used.extend(
-            self.frame
-                .records
-                .iter()
-                .flat_map(textures_of)
-                .filter_map(ids::render_texture_of),
-        );
-        let temporaries: BTreeSet<_> = self
-            .frame
-            .records
-            .iter()
-            .flat_map(textures_of)
-            .filter(|id| ids::is_temporary(*id) || ids::is_screen(*id))
-            .collect();
+        let mut temporaries = BTreeSet::new();
+        for record in &self.frame.records {
+            each_texture(record, |id| {
+                if let Some(id) = ids::render_texture_of(id) {
+                    used.insert(id);
+                }
+                if ids::is_temporary(id) || ids::is_screen(id) {
+                    temporaries.insert(id);
+                }
+            });
+        }
         for spec in self.held_specs(&temporaries) {
             self.note_format(spec.graphics_format);
             self.frame.render_textures.push(spec);

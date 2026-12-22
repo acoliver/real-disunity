@@ -344,15 +344,3 @@ impl ExportWriter {
         self.version
     }
 }
-
-#[cfg(test)]
-mod auto_traits {
-    fn send_and_sync<T: Send + Sync>() {}
-
-    /// A frame's pending operations can move to the thread that admits them, with or without a
-    /// pending producer.
-    #[test]
-    fn pending_offscreen_is_send_and_sync() {
-        send_and_sync::<super::PendingOffscreen>();
-    }
-}

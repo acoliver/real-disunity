@@ -17,6 +17,7 @@ fn selected_prefilter_matches_directional_radiance_equations() {
         let mut encoder = context.submission().begin(context.device()).unwrap();
         let maps = encode(
             context.device(),
+            context.submission().census(),
             &mut encoder,
             &source,
             config,

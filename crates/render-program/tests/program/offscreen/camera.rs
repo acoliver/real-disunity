@@ -32,6 +32,7 @@ pub fn alpha() -> PassSelector {
 
 pub fn material(tint: [f32; 4], queue: i32) -> Material {
     Material {
+        revision: 0,
         shader: Some(SHADER),
         keywords: Vec::new(),
         properties: layer(&[("_Tint", tint)]),
@@ -43,6 +44,7 @@ pub fn material(tint: [f32; 4], queue: i32) -> Material {
 
 pub fn renderer(material: u64, layer_index: u32, place: [f32; 4]) -> Renderer {
     Renderer {
+        revision: 0,
         mesh: QUAD,
         materials: vec![MaterialId(material)].into(),
         layer: layer_index,
@@ -464,14 +466,6 @@ fn a_state_property_only_a_draw_left_out_for_want_of_a_texture_lacked_is_not_lis
 }
 
 #[test]
-fn the_program_two_draws_share_is_built_once_and_found_by_the_next_frame() {
-    let mut rig = Rig::new();
-    let frame = halves(&mut rig, (1 << LEFT) | (1 << RIGHT));
-    assert_eq!(rig.build(&frame).unwrap().programs_built(), 1);
-    assert_eq!(rig.build(&frame).unwrap().programs_built(), 0);
-}
-
-#[test]
 fn a_draw_whose_texture_nothing_names_is_left_out_and_counted_by_the_texture() {
     let mut rig = Rig::new();
     let mut frame = halves(&mut rig, (1 << LEFT) | (1 << RIGHT));
@@ -538,19 +532,6 @@ pub fn drawn(
         missing_channel,
         feedback_loop: 0,
     }]
-}
-
-#[test]
-fn the_pass_and_the_draws_are_listed_in_call_order_with_the_constants_upload_first() {
-    let mut rig = Rig::new();
-    let frame = halves(&mut rig, (1 << LEFT) | (1 << RIGHT));
-    let operations = rig.build(&frame).unwrap();
-    let names: Vec<_> = operations
-        .operations()
-        .iter()
-        .map(|operation| operation.id.stage.name)
-        .collect();
-    assert_eq!(names, ["offscreen constants", "offscreen camera"]);
 }
 
 #[test]

@@ -9,7 +9,7 @@ use worldrunner_render_program::unity::offscreen::{
     BuildMetrics, BuildOffer, OffscreenError, OffscreenOperations, OffscreenState, Refusal,
 };
 
-use super::super::frame::{Adapted, textures_of};
+use super::super::frame::{Adapted, each_texture};
 use super::super::{holdings, record_names};
 
 /// Builds the frame again after `first` refused it, without the parts that do not build alone.
@@ -228,7 +228,11 @@ fn drop_unusable_textures(
         .frame
         .records
         .iter()
-        .map(|record| !textures_of(record).iter().any(|id| unusable.contains(id)))
+        .map(|record| {
+            let mut hit = false;
+            each_texture(record, |id| hit |= unusable.contains(&id));
+            !hit
+        })
         .collect();
     if let Some(ordinals) = &mut adapted.record_ordinals {
         assert_eq!(

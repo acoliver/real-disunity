@@ -165,7 +165,7 @@ fn overlay_pixels(
         None,
     )
     .unwrap();
-    renderer.prepare_scene_inputs(device, scene);
+    renderer.prepare_scene_inputs(device, scene).unwrap();
     renderer.overlay.prepare_depth(device, None, &frame());
     let target = OffscreenTarget::new(
         device,

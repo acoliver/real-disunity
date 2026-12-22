@@ -73,7 +73,7 @@ fn check_abandonment(depth_test: bool, clip_rect: Option<[u32; 4]>) {
         )
         .unwrap();
     let mut renderer = FrameRenderer::new(device);
-    renderer.prepare_scene_inputs(device, &scene);
+    renderer.prepare_scene_inputs(device, &scene).unwrap();
     let snapshot = depth_test
         .then(|| crate::water::snapshots::Snapshots::new(device, renderer.targets().config()));
     renderer

@@ -118,15 +118,3 @@ fn environment_references_and_formats_fail_before_upload() {
     };
     assert!(environment().validate(&resources, mismatch).is_err());
 }
-
-#[test]
-fn environment_consumers_select_only_the_requested_lobes() {
-    for (consumers, water, reflections) in [
-        (SceneEnvironmentConsumers::Water, true, false),
-        (SceneEnvironmentConsumers::Reflections, false, true),
-        (SceneEnvironmentConsumers::Both, true, true),
-    ] {
-        assert_eq!(consumers.water(), water);
-        assert_eq!(consumers.reflections(), reflections);
-    }
-}

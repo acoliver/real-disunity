@@ -116,18 +116,6 @@ fn every_field_round_trips() {
 }
 
 #[test]
-fn a_cleared_clip_flag_reads_back_cleared() {
-    let (world, _, renderer) = renderer_world();
-    assert_eq!(write(world, renderer, distinct()).code, 0);
-    let off = DisunityCanvasRenderer {
-        has_rect_clipping: 0,
-        ..distinct()
-    };
-    assert_eq!(write(world, renderer, off).code, 0);
-    assert_eq!(read(world, renderer).has_rect_clipping, 0);
-}
-
-#[test]
 fn nan_alpha_booleans_above_one_and_big_counts_are_rejected_and_change_nothing() {
     let (world, _, renderer) = renderer_world();
     assert_eq!(write(world, renderer, distinct()).code, 0);

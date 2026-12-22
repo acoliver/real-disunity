@@ -23,6 +23,7 @@ pub use extraction_cache::PreparedUi;
 pub(crate) mod graphics;
 mod group;
 mod interaction;
+mod labels;
 mod layers;
 mod layout;
 mod layout_groups;
@@ -37,6 +38,7 @@ pub use interaction::{
     UiSemanticTree, UiSemanticUpdate, UiSemanticValue, UiSemantics, UiStyle,
 };
 pub use interaction::{UiAction, UiControl, UiControlKind, UiKey, UiResponse, UiRouter, UiSlider};
+pub use labels::UiLabel;
 pub use layout_groups::{UiAlign, UiAxis, UiGridFlow, UiLayoutGroup, UiLayoutRules, UiSize};
 pub use scroll::UiScrollView;
 mod distance;

@@ -93,7 +93,7 @@ fn water_capture(context: &GpuContext, response: Option<SceneWaterShadowResponse
         .unwrap();
     encoder.finish().submit().unwrap().index().unwrap();
     let snapshot = &frame.water.as_ref().unwrap().snapshots[0];
-    [&snapshot.color, &snapshot.depth, frame.targets().texture()]
+    [&snapshot.color, snapshot.depth(), frame.targets().texture()]
         .into_iter()
         .map(|texture| {
             Readback::new(

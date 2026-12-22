@@ -1,0 +1,244 @@
+//! What a configured renderer counts for the stock surfaces a game replaces. The census holds the
+//! renderer's allocations under the render-target class, so these read that class beside the
+//! renderer that holds them.
+use super::*;
+use crate::device::GpuContext;
+use std::sync::Arc;
+use worldrunner_render_gpu::census::ResourceClass;
+use worldrunner_render_gpu::configuration::AllocationBudget;
+use worldrunner_render_plan::{SceneSsr, SceneWaterBody, SceneWaterSettings, SceneWaterSurface};
+use worldrunner_render_post::{
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
+    PassDeclaration, PlanningViews, PrepareContext, PreparedFeature, ToneMap,
+};
+
+const NO_READS: SnapshotReads = SnapshotReads::NONE;
+
+fn water_body() -> SceneWaterBody {
+    SceneWaterBody {
+        material: SceneWaterSettings::STOCK,
+        surface: SceneWaterSurface::Rectangle,
+        flow_millimeters_per_second: [0; 2],
+        height_millimeters: 0,
+        east_min_millimeters: -30_000,
+        north_min_millimeters: -9_500,
+        east_extent_millimeters: 60_000,
+        north_extent_millimeters: 18_000,
+        color_micro: [50_000, 200_000, 250_000],
+        absorption_micro: [300_000, 100_000, 50_000],
+        roughness_micro: 200_000,
+    }
+}
+
+/// A game that reads the snapshots it is given from one pass after the transparent passes and
+/// draws nothing.
+struct Reader {
+    reads: SnapshotReads,
+    replaces: StockReplacement,
+}
+
+struct ReaderFeature(SnapshotReads, GameTargets);
+
+struct Idle;
+
+impl GameFeatureFactory for Reader {
+    fn name(&self) -> &'static str {
+        "stock release reader"
+    }
+
+    fn snapshot_reads(&self) -> SnapshotReads {
+        self.reads
+    }
+
+    fn replaces_stock(&self) -> StockReplacement {
+        self.replaces
+    }
+
+    fn build(&self, context: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {
+        Ok(Box::new(ReaderFeature(self.reads, context.targets.clone())))
+    }
+}
+
+impl FrameFeature for ReaderFeature {
+    fn declare(&self) -> FeatureDeclaration {
+        FeatureDeclaration {
+            passes: Vec::new(),
+            effects: Vec::new(),
+        }
+    }
+
+    fn plan(
+        &self,
+        passes: &mut Vec<PassDeclaration>,
+        views: &mut PlanningViews<'_>,
+    ) -> Result<FeatureDeclaration, FrameError> {
+        let spec = GamePassSpec::new(GamePlace::AfterTransparent, 0)
+            .writing([ColorOutput::Frame])
+            .reading_snapshots(self.0);
+        Ok(FeatureDeclaration {
+            passes: vec![self.1.plan_pass(&spec, passes, views)?],
+            effects: Vec::new(),
+        })
+    }
+
+    fn build(&self, _: &BuildContext<'_>) -> Result<Box<dyn PreparedFeature>, FrameError> {
+        Ok(Box::new(Idle))
+    }
+}
+
+impl PreparedFeature for Idle {
+    fn prepare(&mut self, _: &mut PrepareContext<'_>) -> Result<(), FrameError> {
+        Ok(())
+    }
+
+    fn draw(
+        &self,
+        _: &DrawContext,
+        _: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        worldrunner_render_post::DrawRecord::none()
+    }
+}
+
+/// The game of a configuration: a reader when it reads snapshots, a declaration when it only
+/// replaces, and no game otherwise.
+fn game(replaces: StockReplacement, reads: SnapshotReads) -> GamePasses {
+    if reads.any() {
+        GamePasses::new().with(Arc::new(Reader { reads, replaces }))
+    } else if replaces != StockReplacement::NONE {
+        declaring_stock(replaces)
+    } else {
+        GamePasses::new()
+    }
+}
+
+/// A 5 x 3 configuration with the screen-space occlusion that reflections need, and water when
+/// `water` is set and reflections when `reflections` is set.
+fn configuration(
+    replaces: StockReplacement,
+    reads: SnapshotReads,
+    water: bool,
+    reflections: bool,
+) -> RendererConfiguration {
+    let mut configuration =
+        RendererConfiguration::new([5, 3], wgpu::TextureFormat::Rgba8UnormSrgb, ToneMap::Clamp);
+    configuration.ssao = Some(crate::ssr::neutral_ao());
+    if water {
+        configuration.water = vec![water_body()];
+    }
+    if reflections {
+        configuration.ssr = Some(SceneSsr::default());
+    }
+    configuration.game_passes = game(replaces, reads);
+    configuration
+}
+
+/// The render-target bytes a configured renderer adds to the census while it lives.
+fn render_target_bytes(context: &GpuContext, configuration: RendererConfiguration) -> u64 {
+    let census = context.submission().census().clone();
+    let before = census.snapshot().get(ResourceClass::RenderTarget);
+    let renderer =
+        ConfiguredFrameRenderer::new(context, configuration, AllocationBudget(u64::MAX)).unwrap();
+    let bytes = census.snapshot().get(ResourceClass::RenderTarget) - before;
+    drop(renderer);
+    bytes
+}
+
+#[test]
+fn a_replaced_water_counts_no_receivers_and_no_depth_snapshot_nobody_reads() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = pollster::block_on(GpuContext::request_for_test()).unwrap();
+    let stock = render_target_bytes(
+        &context,
+        configuration(StockReplacement::NONE, NO_READS, true, false),
+    );
+    let replaced = render_target_bytes(
+        &context,
+        configuration(StockReplacement::WATER, NO_READS, true, false),
+    );
+    // Nine Rgba16Float receivers and the linear and post-water depth snapshots, three slots
+    // each, at 5 x 3 texels.
+    let receivers = 9 * 15 * 8;
+    let depths = 6 * 15 * 4;
+    assert_eq!(stock - replaced, receivers + depths);
+}
+
+#[test]
+fn a_replaced_water_keeps_the_depth_snapshot_a_game_reads_and_no_other() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = pollster::block_on(GpuContext::request_for_test()).unwrap();
+    let unread = render_target_bytes(
+        &context,
+        configuration(StockReplacement::WATER, NO_READS, true, false),
+    );
+    let device_depth = SnapshotReads {
+        device_depth: true,
+        ..SnapshotReads::NONE
+    };
+    let read = render_target_bytes(
+        &context,
+        configuration(StockReplacement::WATER, device_depth, true, false),
+    );
+    // The device depth pass also writes the linear depth, and no post-water depth is read.
+    let linear_and_device = 3 * 15 * 4 + 3 * 15 * 4;
+    assert_eq!(read - unread, linear_and_device);
+}
+
+#[test]
+fn a_replaced_reflection_counts_no_stock_reflection_bytes() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = pollster::block_on(GpuContext::request_for_test()).unwrap();
+    let plain = render_target_bytes(
+        &context,
+        configuration(StockReplacement::NONE, NO_READS, false, false),
+    );
+    let replaced = render_target_bytes(
+        &context,
+        configuration(StockReplacement::REFLECTIONS, NO_READS, false, true),
+    );
+    assert_eq!(replaced, plain);
+}
+
+/// Which depth snapshots every frame slot of a configured renderer holds once it is built:
+/// `[linear, post-water]`.
+fn configured_depths(context: &GpuContext, configuration: RendererConfiguration) -> [bool; 2] {
+    let mut renderer =
+        ConfiguredFrameRenderer::new(context, configuration, AllocationBudget(u64::MAX)).unwrap();
+    let banks = renderer
+        .renderer_mut()
+        .snapshots
+        .as_ref()
+        .expect("snapshot banks");
+    let all = |held: fn(&crate::water::snapshots::Snapshots) -> bool| banks.iter().all(held);
+    [
+        all(|bank| bank.linear_depth.is_some()),
+        all(|bank| bank.post_water_depth.is_some()),
+    ]
+}
+
+/// A configured renderer allocates every depth snapshot its frames write when it is built. A
+/// frame that allocated one itself would write a resource that a capture begun before it does
+/// not own.
+#[test]
+fn a_replaced_water_allocates_the_depths_its_frames_write_when_configured() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = pollster::block_on(GpuContext::request_for_test()).unwrap();
+    let mut ui_depth = configuration(StockReplacement::WATER, NO_READS, true, false);
+    ui_depth.ui_depth = true;
+    assert!(
+        configured_depths(&context, ui_depth)[1],
+        "the overlay's post-water depth"
+    );
+    let linear = SnapshotReads {
+        linear_depth: true,
+        ..SnapshotReads::NONE
+    };
+    assert_eq!(
+        configured_depths(
+            &context,
+            configuration(StockReplacement::WATER, linear, true, false)
+        ),
+        [true, false],
+        "the linear depth a game reads, and no post-water depth nobody reads"
+    );
+}

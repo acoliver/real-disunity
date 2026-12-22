@@ -88,6 +88,7 @@ pub fn blit_frame(red: f32, format: u32, size: [u32; 2]) -> OffscreenFrame {
         materials: std::collections::BTreeMap::from([(
             MaterialId(1),
             Material {
+                revision: 0,
                 shader: Some(BLIT_SHADER),
                 keywords: Vec::new(),
                 properties: layer(&[("_Tint", [red, 1.0, 1.0, 1.0])]),

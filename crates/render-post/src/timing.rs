@@ -13,8 +13,8 @@ use worldrunner_render_gpu::submission::SubmissionAuthority;
 /// resolve, a later submission, completes behind up to as many frames already on the queue. The
 /// last slot is for the frame that begins before the take that reads the resolve.
 pub const TIMING_RING_SIZE: usize = 2 * worldrunner_render_gpu::flight::MAX_FRAMES_IN_FLIGHT + 1;
-const MAX_PASSES: u32 = 1024;
-const BUFFER_BYTES: u64 = MAX_PASSES as u64 * 16;
+pub(crate) const MAX_PASSES: u32 = 1024;
+pub(crate) const BUFFER_BYTES: u64 = MAX_PASSES as u64 * 16;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TimingMode {

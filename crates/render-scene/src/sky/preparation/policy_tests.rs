@@ -18,6 +18,7 @@ fn filter_sample_count_and_source_tail_match_constant_mip_oracle() {
         let mut encoder = context.submission().begin(context.device()).unwrap();
         let maps = encode(
             context.device(),
+            context.submission().census(),
             &mut encoder,
             &source,
             config,
@@ -64,6 +65,7 @@ fn authored_table_keeps_identity_and_view_cosine_roughness_axes() {
             let mut encoder = context.submission().begin(context.device()).unwrap();
             let maps = encode_with_authored_brdf(
                 context.device(),
+                context.submission().census(),
                 &mut encoder,
                 &source,
                 EnvironmentPreparation {

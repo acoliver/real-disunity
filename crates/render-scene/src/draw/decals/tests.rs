@@ -54,3 +54,51 @@ fn alpha_test_selection_packing_preserves_default_receiver_bytes_and_boundaries(
         assert_eq!((packed >> 2) & 0xfffff, cutoff);
     }
 }
+
+#[test]
+fn empty_decal_texture_and_frame_buffers_count_while_they_live() {
+    use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass, texture_bytes};
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = crate::device::GpuContext::shared_for_test().unwrap();
+    let census = context.submission().census().clone();
+    let before = census.snapshot();
+    let texture = tracked_empty_texture(context.device(), &census).unwrap();
+    let snapshot = census.snapshot();
+    assert_eq!(
+        snapshot.get(ResourceClass::Texture) - before.get(ResourceClass::Texture),
+        texture_bytes(&texture),
+        "the empty decal texture counts as a texture"
+    );
+    assert!(
+        snapshot
+            .owners()
+            .contains(&("empty decal array".to_owned(), texture_bytes(&texture)))
+    );
+    drop(texture);
+    assert_eq!(census.snapshot(), before);
+
+    let census = MemoryCensus::new();
+    let decals = empty_buffer(context.device(), &census).unwrap();
+    let previous = previous_buffer(context.device(), &census).unwrap();
+    assert_eq!(
+        census.snapshot().get(ResourceClass::Uniform),
+        decals.size() + previous.size()
+    );
+    assert!(
+        census
+            .snapshot()
+            .owners()
+            .contains(&("decal volumes".to_owned(), decals.size()))
+    );
+    assert!(
+        census
+            .snapshot()
+            .owners()
+            .contains(&("previous frame".to_owned(), previous.size()))
+    );
+    drop((decals, previous));
+    assert_eq!(
+        census.snapshot(),
+        worldrunner_render_gpu::census::CensusSnapshot::default()
+    );
+}

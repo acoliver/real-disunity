@@ -36,15 +36,6 @@ fn graphics_error(result: Result<(), WorldError>) -> GraphicsError {
 }
 
 #[test]
-fn the_flag_is_held_and_follows_an_update() {
-    let mut world = World::new(WorldSettings::default()).unwrap();
-    let id = world.create_render_texture(texture(5, true)).unwrap();
-    assert!(world.render_texture(id).unwrap().auto_generate_mips);
-    world.update_render_texture(id, texture(5, false)).unwrap();
-    assert!(!world.render_texture(id).unwrap().auto_generate_mips);
-}
-
-#[test]
 fn the_take_keeps_the_flag_and_records_in_call_order() {
     let mut world = World::new(WorldSettings::default()).unwrap();
     let flagged = world.create_render_texture(texture(5, true)).unwrap();

@@ -58,8 +58,31 @@ pub(crate) struct LightDiagnosticsState {
 }
 
 impl LightDiagnosticsState {
+    /// Moves the renderer's outcomes into main's copy and takes its remaining count, unless main
+    /// has a newer request the next frame will hand over.
+    pub(crate) fn hand_over(&mut self, main: &mut Self, request_pending: bool) {
+        if !request_pending {
+            main.requested = self.requested;
+        }
+        for frame in self.untaken.drain(..) {
+            main.deliver(frame);
+        }
+    }
+
+    /// The outcomes since the last take, with the remaining count, for main.
+    pub(crate) fn take_return(&mut self) -> Self {
+        Self {
+            requested: self.requested,
+            untaken: std::mem::take(&mut self.untaken),
+        }
+    }
+
     pub(crate) fn has_request(&self) -> bool {
         self.requested > 0
+    }
+
+    pub(crate) fn request(&mut self, frames: u32) {
+        self.requested = frames;
     }
 
     /// Records that one requested frame opened a capture.
@@ -81,6 +104,7 @@ impl super::RetainedHost {
     /// cancels frames not yet drawn.
     pub fn request_local_light_diagnostics(&mut self, frames: u32) {
         self.light_diagnostics.requested = frames;
+        self.changed_inputs.light_diagnostics = Some(frames);
     }
 
     /// Requested frames not yet drawn.

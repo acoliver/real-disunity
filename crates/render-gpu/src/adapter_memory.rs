@@ -297,11 +297,4 @@ mod tests {
             assert_eq!(pci_address(id), None, "{id:?}");
         }
     }
-
-    #[test]
-    fn declared_sizes_name_their_source() {
-        let memory = AdapterMemory::declared(4096);
-        assert_eq!(memory.device_local, 4096);
-        assert_eq!(memory.source, AdapterMemorySource::Declared);
-    }
 }

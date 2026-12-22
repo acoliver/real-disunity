@@ -4,6 +4,9 @@ use crate::compositor::PrefixScene;
 use crate::draw::PreparedScene;
 use crate::shadows::ShadowedTarget;
 use crate::test_support::upload_scene;
+#[path = "depth_reuse_scene_depth.rs"]
+mod scene_depth;
+use scene_depth::{assert_scene_depth_is_the_nearer_surface, depths, read_scene_depth};
 
 fn scenes() -> [RenderScene; 3] {
     let ordinary = source();
@@ -171,18 +174,22 @@ fn depth_route() -> crate::draw::DeferredRoute {
     )
 }
 
+struct ReliefRun {
+    products: Vec<Vec<u8>>,
+    gbuffer: Option<Vec<u8>>,
+    depth_mode: crate::renderer::depth::DepthMode,
+    distinct_depth: bool,
+    combined_depth_stencil: bool,
+    scene_depth: Vec<u8>,
+    gbuffer_depth: Option<Vec<u8>>,
+}
+
 fn draw_relief_with_route(
     context: &GpuContext,
     source: &RenderScene,
     route: bool,
     shadows: bool,
-) -> (
-    Vec<Vec<u8>>,
-    Option<Vec<u8>>,
-    crate::renderer::depth::DepthMode,
-    bool,
-    bool,
-) {
+) -> ReliefRun {
     let device = context.device();
     let pipelines = ScenePipelines::new(
         device,
@@ -219,7 +226,7 @@ fn draw_relief_with_route(
         4,
         0.125,
     );
-    let (gbuffer, shared, combined_depth_stencil) = match shadowed.as_mut() {
+    let observed = match shadowed.as_mut() {
         Some(shadowed) => observe_relief(context, &mut renderer, shadowed.scene_mut()),
         None => observe_relief(context, &mut renderer, &mut gpu),
     };
@@ -227,23 +234,36 @@ fn draw_relief_with_route(
         .ssao
         .as_ref()
         .is_some_and(|screen| screen.depth != *renderer.targets().depth().texture());
-    (
+    ReliefRun {
         products,
-        gbuffer,
-        shared,
+        gbuffer: observed.gbuffer,
+        depth_mode: observed.depth_mode,
         distinct_depth,
-        combined_depth_stencil,
-    )
+        combined_depth_stencil: observed.combined_depth_stencil,
+        scene_depth: read_scene_depth(context, renderer.targets().depth().texture()),
+        gbuffer_depth: observed.gbuffer_depth,
+    }
+}
+
+struct ReliefObservation {
+    gbuffer: Option<Vec<u8>>,
+    gbuffer_depth: Option<Vec<u8>>,
+    depth_mode: crate::renderer::depth::DepthMode,
+    combined_depth_stencil: bool,
 }
 
 fn observe_relief(
     context: &GpuContext,
     renderer: &mut crate::compositor::FrameRenderer,
     gpu: &mut SceneGpu,
-) -> (Option<Vec<u8>>, crate::renderer::depth::DepthMode, bool) {
+) -> ReliefObservation {
     let gbuffer = gpu
         .gbuffer_texture(0)
         .map(|texture| capture::read(context, &texture));
+    let gbuffer_depth = gpu
+        .gbuffer_textures()
+        .last()
+        .map(|texture| read_scene_depth(context, texture));
     let depth = AttachmentView::new(
         ResourceRef::new("scene depth"),
         renderer.targets().depth().texture(),
@@ -251,7 +271,12 @@ fn observe_relief(
     .unwrap();
     let mode = renderer.forward_depth(gpu, &depth);
     let combined = depth.texture().format().has_stencil_aspect();
-    (gbuffer, mode, combined)
+    ReliefObservation {
+        gbuffer,
+        gbuffer_depth,
+        depth_mode: mode,
+        combined_depth_stencil: combined,
+    }
 }
 
 #[test]
@@ -260,24 +285,25 @@ fn gpu_lit_relief_shared_depth_is_produced_and_composed() {
     let context = context();
     let source = combined_relief_scene();
     assert_eq!(source.geometry().objects().len(), 2);
-    let (baseline, _, _, _, _) = draw_relief_with_route(&context, &source, false, false);
-    let (lit, gbuffer, shared, distinct_depth, combined) =
-        draw_relief_with_route(&context, &source, true, false);
-    assert_eq!(shared, crate::renderer::depth::DepthMode::Shared);
+    let baseline = draw_relief_with_route(&context, &source, false, false);
+    let lit = draw_relief_with_route(&context, &source, true, false);
+    assert_eq!(lit.depth_mode, crate::renderer::depth::DepthMode::Shared);
     assert!(
-        distinct_depth,
+        lit.distinct_depth,
         "the unpaired relief prepass must not produce scene depth"
     );
     assert!(
-        combined,
+        lit.combined_depth_stencil,
         "scene depth must be a combined depth-stencil target"
     );
-    let gbuffer = gbuffer.expect("the lit route must allocate its G-buffer");
+    let gbuffer = lit
+        .gbuffer
+        .expect("the lit route must allocate its G-buffer");
     assert!(
         gbuffer.chunks_exact(4).any(|pixel| pixel[3] != 0),
         "the relief scene must draw into the G-buffer"
     );
-    assert_lit_pixels_are_composed(&baseline, &lit, &gbuffer);
+    assert_lit_pixels_are_composed(&baseline.products, &lit.products, &gbuffer);
 }
 
 fn shadowed_relief(
@@ -309,20 +335,133 @@ fn gpu_shadowed_lit_relief_reuses_depth_and_composes() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let source = combined_relief_scene();
-    let (baseline, _, _, _, _) = draw_relief_with_route(&context, &source, false, true);
-    let (lit, gbuffer, mode, distinct_depth, combined) =
-        draw_relief_with_route(&context, &source, true, true);
-    assert_eq!(mode, crate::renderer::depth::DepthMode::Reuse);
+    let baseline = draw_relief_with_route(&context, &source, false, true);
+    let lit = draw_relief_with_route(&context, &source, true, true);
+    assert_eq!(lit.depth_mode, crate::renderer::depth::DepthMode::Reuse);
     assert!(
-        !distinct_depth,
+        !lit.distinct_depth,
         "the shadowed receiver must pair SSAO depth"
     );
     assert!(
-        combined,
-        "scene depth must be a combined depth-stencil target"
+        lit.combined_depth_stencil,
+        "scene depth must be combined depth-stencil"
     );
-    let gbuffer = gbuffer.expect("the shadowed lit route must allocate its G-buffer");
-    assert_lit_pixels_are_composed(&baseline, &lit, &gbuffer);
+    let gbuffer = lit
+        .gbuffer
+        .expect("the shadowed lit route must allocate its G-buffer");
+    assert_lit_pixels_are_composed(&baseline.products, &lit.products, &gbuffer);
+}
+
+struct ShadowedSharedRun {
+    output: Vec<u8>,
+    gbuffer: Option<Vec<u8>>,
+    depth_mode: crate::renderer::depth::DepthMode,
+}
+
+fn shadowed_shared_frame(context: &GpuContext, route: bool) -> ShadowedSharedRun {
+    let device = context.device();
+    let original = combined_relief_scene();
+    let mut effects = effect_parts();
+    effects.ssao = Some(crate::ssr::neutral_ao());
+    let source = original
+        .with_objects_and_effects(
+            original.geometry().objects().to_vec(),
+            Some(SceneEffects::new(effects).unwrap()),
+        )
+        .unwrap();
+    let mut renderer = crate::compositor::FrameRenderer::hdr(
+        context,
+        SIZE,
+        COLOR_FORMAT,
+        1,
+        worldrunner_render_post::ToneMap::Reinhard,
+        source.effects(),
+    )
+    .unwrap();
+    let mut shadowed = shadowed_relief(context, &source, route);
+    let color = AttachmentView::new(
+        ResourceRef::new("scene color"),
+        renderer.targets().scene().texture(),
+    )
+    .unwrap();
+    let depth_texture =
+        crate::ssao::passes::texture(device, SIZE, TextureFormat::Depth32FloatStencil8);
+    let depth =
+        AttachmentView::new(ResourceRef::new("external scene depth"), &depth_texture).unwrap();
+    assert_eq!(depth_texture.sample_count(), 1);
+    assert_eq!(depth_texture.format(), TextureFormat::Depth32FloatStencil8);
+    let view = SceneView::new(
+        pose(),
+        camera(),
+        Viewport {
+            width: SIZE[0],
+            height: SIZE[1],
+        },
+    )
+    .unwrap();
+    encode_shadowed_shared_frame(context, &mut renderer, &mut shadowed, &color, &depth, &view)
+}
+
+fn encode_shadowed_shared_frame(
+    context: &GpuContext,
+    renderer: &mut crate::compositor::FrameRenderer,
+    shadowed: &mut crate::shadows::ShadowedScene,
+    color: &AttachmentView,
+    depth: &AttachmentView,
+    view: &SceneView,
+) -> ShadowedSharedRun {
+    let device = context.device();
+    let mut encoder = context.submission().begin(device).unwrap();
+    shadowed
+        .encode_with(
+            context,
+            view,
+            crate::compositor::ColorDepth { color, depth },
+            &mut encoder,
+            renderer,
+        )
+        .unwrap();
+    let depth_mode = renderer.forward_depth(shadowed.scene_mut(), depth);
+    assert_eq!(depth_mode, crate::renderer::depth::DepthMode::Shared);
+    let output = worldrunner_render_post::color_texture(
+        device,
+        "shadowed shared output",
+        SIZE,
+        COLOR_FORMAT,
+    );
+    renderer
+        .encode_output(
+            &mut encoder,
+            &output.create_view(&TextureViewDescriptor::default()),
+        )
+        .unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
+    let gbuffer = shadowed
+        .scene_mut()
+        .gbuffer_texture(0)
+        .map(|texture| capture::read(context, &texture));
+    ShadowedSharedRun {
+        output: capture::read(context, &output),
+        gbuffer,
+        depth_mode,
+    }
+}
+
+#[test]
+fn gpu_shadowed_lit_relief_uses_external_shared_depth() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let baseline = shadowed_shared_frame(&context, false);
+    let lit = shadowed_shared_frame(&context, true);
+    assert_eq!(lit.depth_mode, crate::renderer::depth::DepthMode::Shared);
+    let gbuffer = lit
+        .gbuffer
+        .expect("the shadowed lit route must allocate its G-buffer");
+    assert!(
+        gbuffer.chunks_exact(4).any(|pixel| pixel[3] != 0),
+        "shadowed shared route must draw G-buffer pixels"
+    );
+    assert_lit_pixels_are_composed(&[baseline.output], &[lit.output], &gbuffer);
 }
 
 #[test]
@@ -330,17 +469,26 @@ fn gpu_lit_shared_depth_clears_combined_depth_stencil_outside_reuse() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let source = combined_relief_scene();
-    let (baseline, _, _, _, _) = draw_relief_with_route(&context, &source, false, false);
-    let (lit, gbuffer, mode, _, combined) = draw_relief_with_route(&context, &source, true, false);
-    assert_eq!(mode, crate::renderer::depth::DepthMode::Shared);
+    let baseline = draw_relief_with_route(&context, &source, false, false);
+    let lit = draw_relief_with_route(&context, &source, true, false);
+    assert_eq!(lit.depth_mode, crate::renderer::depth::DepthMode::Shared);
     assert!(
-        combined,
+        lit.combined_depth_stencil,
         "the route must exercise combined depth-stencil attachments"
     );
-    assert_lit_pixels_are_composed(
-        &baseline,
-        &lit,
-        &gbuffer.expect("the route must allocate its G-buffer"),
+    let gbuffer = lit
+        .gbuffer
+        .as_ref()
+        .expect("the route must allocate its G-buffer");
+    assert_lit_pixels_are_composed(&baseline.products, &lit.products, gbuffer);
+    let gbuffer_depth = lit
+        .gbuffer_depth
+        .as_ref()
+        .expect("the route must allocate its G-buffer depth");
+    assert_scene_depth_is_the_nearer_surface(
+        &depths(&baseline.scene_depth),
+        &depths(gbuffer_depth),
+        &depths(&lit.scene_depth),
     );
 }
 

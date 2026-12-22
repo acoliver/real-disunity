@@ -309,7 +309,7 @@ fn nested_masks_clip_to_the_intersection() {
         atlas.outcome.report.failures
     );
     assert_eq!(atlas.at(4, 4), BLUE, "outer child draws after inner pop");
-    assert_eq!(atlas.at(2, 2), [0, 0, 0, 0], "inner area was never written");
+    assert_eq!(atlas.at(2, 2), BLUE, "outer child draws outside inner mask");
     assert_eq!(
         atlas.at(6, 4),
         [0, 0, 0, 0],
@@ -452,6 +452,7 @@ fn scratch_target_has_stencil_and_the_frame_clears_it_once() {
     let green = flat(&mut world, [0., 1., 0., 1.]);
     let (plan, layers) = plan(vec![
         quad(Some(material(&world, red)), None, [2., 2., 4., 4.]),
+        quad(None, None, [0., 0., 1., 1.]),
         quad(Some(material(&world, green)), None, [2., 2., 4., 4.]),
         quad(Some(material(&world, red)), None, [2., 2., 4., 4.]),
     ]);

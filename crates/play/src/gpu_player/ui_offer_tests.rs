@@ -1,5 +1,6 @@
 use super::*;
 use crate::GpuLaunch;
+use worldrunner_render_plan::{TextureFilter, TextureWrap};
 use worldrunner_world_simulation::graphics::WorldSampler;
 
 fn id(bits: u64) -> RenderTextureId {

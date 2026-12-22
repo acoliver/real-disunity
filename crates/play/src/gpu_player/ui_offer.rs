@@ -2,14 +2,13 @@
 
 use std::collections::BTreeSet;
 use worldrunner_disunity_runtime::DisunityHost;
-use worldrunner_render_plan::{TextureFilter, TextureSampler, TextureWrap};
-use worldrunner_render_program::sampler::{Filter, Wrap};
+use worldrunner_render_plan::TextureSampler;
 use worldrunner_render_scene::simulation::UiTarget;
 use worldrunner_world_simulation::graphics::{RenderTextureId, WorldSampler};
 use worldrunner_world_simulation::ui::{UiTexture, presentation::UiPresentation};
 
 use super::PlayerGpu;
-use crate::offscreen::sampler_of_world;
+use crate::offscreen::sampler_of_world_plan;
 
 /// What the host holds of a render texture a UI draw reads.
 #[derive(Clone, Debug)]
@@ -88,21 +87,7 @@ impl PlayerGpu {
 /// The sampler the overlay uses for a render texture: the world's wrap and filter modes, read as
 /// the offscreen host reads them for a draw.
 fn ui_sampler(sampler: &WorldSampler) -> TextureSampler {
-    let state = sampler_of_world(sampler);
-    let wrap = |wrap| match wrap {
-        Wrap::Repeat => TextureWrap::Repeat,
-        Wrap::Clamp => TextureWrap::Clamp,
-        Wrap::Mirror => TextureWrap::Mirror,
-    };
-    TextureSampler {
-        filter: match state.filter {
-            Filter::Point => TextureFilter::Point,
-            Filter::Bilinear => TextureFilter::Bilinear,
-            Filter::Trilinear => TextureFilter::Trilinear,
-        },
-        wrap_u: wrap(state.wrap_u),
-        wrap_v: wrap(state.wrap_v),
-    }
+    sampler_of_world_plan(sampler)
 }
 
 #[cfg(test)]

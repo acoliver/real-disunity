@@ -223,10 +223,7 @@ fn visibility_survives_materialization_and_picking_replay() {
     .unwrap();
     assert_eq!(host.object(ObjectId(0)), Some(before));
     host.materialize_objects().unwrap();
-    assert_eq!(
-        host.accepted_scene_for_test().geometry().objects(),
-        [before]
-    );
+    assert_eq!(host.scene().geometry().objects(), [before]);
     publish_all(&mut host);
     assert_eq!(
         host.picking.published_visibility().get(&ObjectId(0)),

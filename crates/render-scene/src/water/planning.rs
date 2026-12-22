@@ -127,11 +127,7 @@ impl SnapshotRequest {
 
 /// The snapshots the declared reads ask for. Water the stock passes draw always asks for the
 /// final depth; a read of it, or of its device depth, asks for it whether or not they do.
-pub(crate) fn snapshot_request(
-    reads: &[ResourceRef],
-    water: bool,
-    before_alpha: bool,
-) -> SnapshotRequest {
+pub(crate) fn snapshot_request(reads: &[ResourceRef]) -> SnapshotRequest {
     let reads_named = |name: &str| reads.iter().any(|read| read.name == name);
     let device = DeviceCopies {
         opaque: reads_named(DEVICE_DEPTH),
@@ -141,8 +137,8 @@ pub(crate) fn snapshot_request(
         color: reads_named(COLOR),
         depths: DepthWrites {
             linear: reads_named(LINEAR_DEPTH) || device.opaque,
-            post_water: water || reads_named(POST_WATER_DEPTH) || device.post_water,
-            before_alpha,
+            post_water: reads_named(POST_WATER_DEPTH) || device.post_water,
+            before_alpha: false,
         },
         device,
     }
@@ -305,11 +301,19 @@ pub(crate) fn snapshot_feature(
 #[test]
 fn a_caller_owned_resource_name_does_not_request_pre_alpha_depth() {
     let reads = [ResourceRef::new(super::snapshots::BEFORE_ALPHA_DEPTH)];
+    assert_eq!(snapshot_request(&reads), SnapshotRequest::default());
     assert_eq!(
-        snapshot_request(&reads, false, false),
-        SnapshotRequest::default()
+        stock_snapshot_request(true, false, true),
+        SnapshotRequest {
+            color: true,
+            depths: DepthWrites {
+                linear: true,
+                post_water: true,
+                before_alpha: true,
+            },
+            device: DeviceCopies::default(),
+        }
     );
-    assert!(snapshot_request(&[], false, true).depths.before_alpha);
 }
 
 #[test]

@@ -55,7 +55,7 @@ pub(super) fn plan(
         frame,
         plan,
         opaque,
-        snapshot_request(&reads, false, false).union(stock_snapshot_request(
+        snapshot_request(&reads).union(stock_snapshot_request(
             stock_reflections,
             water,
             before_alpha,

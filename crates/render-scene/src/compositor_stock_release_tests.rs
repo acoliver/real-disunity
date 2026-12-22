@@ -290,16 +290,49 @@ fn fixed_reader_capture_uses_only_its_declared_depth_products() {
     let effects = frame.capture_effect_keys(context.device()).unwrap();
     let textures = {
         let bank = &frame.snapshots.as_ref().unwrap()[frame.frame_slot];
-        [
-            bank.linear_depth.as_ref().unwrap().texture.clone(),
-            bank.device_depth.as_ref().unwrap().texture.clone(),
-        ]
+        let mut textures = vec![bank.color.clone()];
+        textures.extend(
+            bank.linear_depth
+                .as_ref()
+                .map(|target| target.texture.clone()),
+        );
+        textures.extend(
+            bank.post_water_depth
+                .as_ref()
+                .map(|target| target.texture.clone()),
+        );
+        textures.extend(bank.before_alpha.clone());
+        textures.extend(
+            bank.device_depth
+                .as_ref()
+                .map(|depth| depth.texture.clone()),
+        );
+        textures.extend(
+            bank.final_device_depth
+                .as_ref()
+                .map(|depth| depth.texture.clone()),
+        );
+        textures
     };
-    let expected = frame
+    let keys = frame
         .capture_texture_keys(&textures.iter().collect::<Vec<_>>())
         .unwrap();
-    assert_eq!(expected.len(), 2);
-    for key in expected {
-        assert_eq!(effects.iter().filter(|write| **write == key).count(), 1);
+    assert_eq!(keys.len(), textures.len());
+    for (index, key) in keys.into_iter().enumerate() {
+        let count = effects.iter().filter(|write| **write == key).count();
+        assert_eq!(count, usize::from(index == 1 || index == 2));
     }
+}
+
+#[test]
+fn capture_snapshot_reads_defaults_to_the_generation_reservation() {
+    let reserved = SnapshotReads {
+        color: true,
+        ..SnapshotReads::NONE
+    };
+    let reader = Reader {
+        reads: reserved,
+        replaces: StockReplacement::NONE,
+    };
+    assert_eq!(reader.capture_snapshot_reads(2).unwrap(), reserved);
 }

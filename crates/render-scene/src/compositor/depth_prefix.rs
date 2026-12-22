@@ -476,22 +476,14 @@ impl FrameRenderer {
     }
 
     fn capture_read_request(&self) -> crate::water::planning::SnapshotRequest {
-        let fixed = crate::water::planning::snapshot_request(
-            &self.game.snapshot_reads.resources(),
-            false,
-            false,
-        );
+        let fixed = crate::water::planning::snapshot_request(&self.game.snapshot_reads.resources());
         let overlay = self
             .overlay
             .needs_depth()
             .then(|| {
-                crate::water::planning::snapshot_request(
-                    &[worldrunner_render_post::ResourceRef::new(
-                        "post-water depth",
-                    )],
-                    false,
-                    false,
-                )
+                crate::water::planning::snapshot_request(&[
+                    worldrunner_render_post::ResourceRef::new("post-water depth"),
+                ])
             })
             .unwrap_or_default();
         crate::water::planning::stock_snapshot_request(

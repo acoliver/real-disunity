@@ -61,14 +61,11 @@ fn stock_alpha_reflections_use_stock_attachments_with_auxiliary_opaque_first() {
             },
             PassPlanMut::new(&mut passes, &mut views),
             &opaque,
-            planning::snapshot_request(
-                &[
-                    ResourceRef::new(snapshots::COLOR),
-                    ResourceRef::new(snapshots::POST_WATER_DEPTH),
-                ],
-                false,
-                before_alpha,
-            ),
+            planning::snapshot_request(&[
+                ResourceRef::new(snapshots::COLOR),
+                ResourceRef::new(snapshots::POST_WATER_DEPTH),
+            ])
+            .union(planning::stock_snapshot_request(true, false, before_alpha)),
         )
         .unwrap()
         .drawing

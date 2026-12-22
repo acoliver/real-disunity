@@ -41,6 +41,7 @@ use super::plan::PlannedPass;
 use super::snapshots::SnapshotReads;
 use super::targets::{Backing, GameTargets};
 use super::{GamePassSpec, TargetLifetime};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
@@ -289,7 +290,18 @@ pub(super) fn plan_pass(
     views: &mut PlanningViews<'_>,
 ) -> Result<FeaturePass, FrameError> {
     let source = targets.source_pass(spec, passes)?;
-    let key = Key::of(targets, source, spec);
+    let mut frame_source = Cow::Borrowed(source);
+    if spec.place == worldrunner_render_post::GamePlace::BeforeOpaque
+        && let Some(lighting_color) = passes
+            .iter()
+            .find(|pass| pass.slot == PassSlot::DeferredLighting)
+            .and_then(|pass| pass.color.as_ref())
+    {
+        let mut adjusted = source.clone();
+        adjusted.color = Some(lighting_color.clone());
+        frame_source = Cow::Owned(adjusted);
+    }
+    let key = Key::of(targets, &frame_source, spec);
     let memo = targets.plan_memo();
     let hit = memo
         .entries
@@ -299,7 +311,7 @@ pub(super) fn plan_pass(
     if let Some(planned) = hit {
         return planned.place(passes, views);
     }
-    let planned = targets.plan_pass_uncached(spec, source)?;
+    let planned = targets.plan_pass_uncached(spec, &frame_source)?;
     memo.insert(key, planned.clone());
     planned.place(passes, views)
 }

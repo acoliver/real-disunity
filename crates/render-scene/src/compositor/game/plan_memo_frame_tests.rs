@@ -105,6 +105,33 @@ fn opaque() -> PassDeclaration {
     pass
 }
 
+/// A frame whose clear moved from Opaque to `DeferredLighting` for the lit route.
+fn lit_frame(rig: &Rig, specs: &[GamePassSpec], clear: wgpu::Color) -> Planned {
+    let mut passes = vec![opaque()];
+    passes[0].color.as_mut().unwrap().load = AttachmentLoad::Load;
+    let mut lighting = PassDeclaration::new(PassSlot::DeferredLighting);
+    let mut color = attachment(SCENE_COLOR, COLOR);
+    color.load = AttachmentLoad::ClearColor(clear);
+    lighting.color = Some(color);
+    passes.push(lighting);
+    let mut views = rig.stock.clone();
+    let mut table = PlanningViews::new(&mut views);
+    let features = specs
+        .iter()
+        .map(|spec| {
+            rig.targets
+                .plan_pass(spec, &mut passes, &mut table)
+                .unwrap()
+        })
+        .collect();
+    forward_order(&mut passes);
+    reconcile_loads(&mut passes);
+    Planned {
+        passes,
+        views,
+        features,
+    }
+}
 /// One declaration exactly as the binding table holds it: its resource, the declared contents
 /// (kept, initialized allocation), and the texture it selects, comparable across plans.
 fn row(view: &AttachmentView) -> (ResourceRef, bool, bool, wgpu::Texture) {
@@ -253,6 +280,72 @@ fn frame(rig: &Rig, specs: &[GamePassSpec], name: &str) -> u64 {
     assert_eq!(memo.features, walk.features, "{name}: the feature passes");
     assert_eq!(memo.table(), walk.table(), "{name}: the binding table");
     computed
+}
+
+#[test]
+fn lit_route_frame_writer_starts_with_the_frame_colour_clear() {
+    let rig = Rig::new();
+    let writer = GamePassSpec::new(GamePlace::BeforeOpaque, 0).writing([ColorOutput::Frame]);
+    let planned = lit_frame(&rig, &[writer], wgpu::Color::BLACK);
+    assert_eq!(schedule(&rig, &planned), Ok(()));
+}
+#[test]
+fn an_empty_game_frame_writer_preserves_the_stock_clear() {
+    let rig = Rig::new();
+    let writer = GamePassSpec::new(GamePlace::BeforeOpaque, 0).writing([ColorOutput::Frame]);
+    let planned = lit_frame(&rig, &[writer], wgpu::Color::BLACK);
+    let first = planned
+        .passes
+        .iter()
+        .find(|pass| pass.slot == PassSlot::Game(GamePlace::BeforeOpaque))
+        .unwrap();
+    assert_eq!(
+        first.color.as_ref().unwrap().load,
+        AttachmentLoad::ClearColor(wgpu::Color::BLACK)
+    );
+    assert_eq!(schedule(&rig, &planned), Ok(()));
+}
+
+#[test]
+fn a_second_game_frame_writer_loads_the_first_writer() {
+    let rig = Rig::new();
+    let writers = [
+        GamePassSpec::new(GamePlace::BeforeOpaque, 0).writing([ColorOutput::Frame]),
+        GamePassSpec::new(GamePlace::BeforeOpaque, 1).writing([ColorOutput::Frame]),
+    ];
+    let planned = lit_frame(&rig, &writers, wgpu::Color::BLACK);
+    let mut game_writers = planned
+        .passes
+        .iter()
+        .filter(|pass| pass.slot == PassSlot::Game(GamePlace::BeforeOpaque));
+    assert_eq!(
+        game_writers.next().unwrap().color.as_ref().unwrap().load,
+        AttachmentLoad::ClearColor(wgpu::Color::BLACK)
+    );
+    assert_eq!(
+        game_writers.next().unwrap().color.as_ref().unwrap().load,
+        AttachmentLoad::Load
+    );
+    assert_eq!(schedule(&rig, &planned), Ok(()));
+}
+
+#[test]
+fn a_replanned_frame_writer_keeps_the_current_route_clear() {
+    let rig = Rig::new();
+    let writer = GamePassSpec::new(GamePlace::BeforeOpaque, 0).writing([ColorOutput::Frame]);
+    for clear in [wgpu::Color::BLACK, wgpu::Color::RED] {
+        let planned = lit_frame(&rig, std::slice::from_ref(&writer), clear);
+        let first = planned
+            .passes
+            .iter()
+            .find(|pass| pass.slot == PassSlot::Game(GamePlace::BeforeOpaque))
+            .unwrap();
+        assert_eq!(
+            first.color.as_ref().unwrap().load,
+            AttachmentLoad::ClearColor(clear)
+        );
+        assert_eq!(schedule(&rig, &planned), Ok(()));
+    }
 }
 
 #[test]

@@ -462,50 +462,12 @@ impl FrameRenderer {
         device: &wgpu::Device,
         scene: &crate::draw::SceneGpu,
     ) -> Result<Vec<worldrunner_render_gpu::submission::capture::WriteKey>, FrameError> {
-        self.validate_scene_mesh_alpha(scene)?;
-        let stock_reflections = self.ssr.is_some();
-        let stock_mesh_alpha = stock_reflections && scene.uses_stock_mesh_alpha();
-        let request =
-            self.capture_read_request()?
-                .union(crate::water::planning::stock_snapshot_request(
-                    stock_reflections,
-                    self.stock_water().is_some(),
-                    stock_mesh_alpha,
-                ));
+        let request = self.capture_scene_request(scene)?.total;
         self.capture_effect_keys_for_suffix(device, request)
     }
 
     fn capture_read_request(&self) -> Result<crate::water::planning::SnapshotRequest, FrameError> {
-        let mut reads = crate::water::planning::SnapshotRequest::default();
-        for installed in &self.game.factories {
-            let selected = installed.factory.capture_snapshot_reads(self.frame_slot)?;
-            if !installed.reservation.covers(selected) {
-                return Err(FrameError::FeaturePreparation {
-                    feature: installed.factory.name(),
-                    reason: format!(
-                        "slot {} feature {} selected {selected:?} beyond reservation {:?}",
-                        self.frame_slot, installed.retained_index, installed.reservation
-                    ),
-                });
-            }
-            reads = reads.union(crate::water::planning::snapshot_request(
-                &selected.resources(),
-            ));
-        }
-        let overlay = if self.overlay.needs_depth() {
-            crate::water::planning::snapshot_request(&[worldrunner_render_post::ResourceRef::new(
-                "post-water depth",
-            )])
-        } else {
-            crate::water::planning::SnapshotRequest::default()
-        };
-        Ok(crate::water::planning::stock_snapshot_request(
-            self.ssr.is_some(),
-            self.stock_water().is_some(),
-            false,
-        )
-        .union(reads)
-        .union(overlay))
+        Ok(self.capture_request()?.total)
     }
 
     fn capture_fallback_request(
@@ -519,7 +481,7 @@ impl FrameRenderer {
         Ok(self.capture_read_request()?.union(submitted))
     }
 
-    fn capture_effect_keys_for_suffix(
+    pub(crate) fn capture_effect_keys_for_suffix(
         &mut self,
         device: &wgpu::Device,
         request: crate::water::planning::SnapshotRequest,

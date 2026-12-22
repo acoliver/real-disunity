@@ -65,6 +65,8 @@ fn new_renderer(
         game_camera: super::super::FrameCameraHandle::default(),
         game_terrain: super::super::FrameTerrainHandle::default(),
         game_textures: super::super::game::FrameSceneTexturesHandle::default(),
+        capture_state: crate::compositor::snapshot_capture::CaptureState::Idle,
+        capture_retained: Vec::new(),
         chain: scene_chain(context, settings, factory)?,
         environment_conventions: [None; 2],
         water: None,

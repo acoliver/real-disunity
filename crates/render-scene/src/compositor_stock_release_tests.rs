@@ -556,3 +556,58 @@ fn conditional_capture_selects_reads_per_frame_slot() {
         assert_eq!(effects.iter().filter(|write| **write == key).count(), count);
     }
 }
+
+struct CountingReader(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+impl GameFeatureFactory for CountingReader {
+    fn name(&self) -> &'static str {
+        "counting snapshot reader"
+    }
+
+    fn snapshot_reads(&self) -> SnapshotReads {
+        SnapshotReads {
+            color: true,
+            ..SnapshotReads::NONE
+        }
+    }
+
+    fn capture_snapshot_reads(&self, _: usize) -> Result<SnapshotReads, FrameError> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(self.snapshot_reads())
+    }
+
+    fn build(&self, context: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {
+        Ok(Box::new(ReaderFeature(
+            self.snapshot_reads(),
+            context.targets.clone(),
+        )))
+    }
+}
+
+#[test]
+fn scene_capture_calls_each_factory_hook_once() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = pollster::block_on(GpuContext::request_for_test()).unwrap();
+    let pipelines = crate::renderer::ScenePipelines::new(
+        context.device(),
+        crate::renderer::ScenePipelineOptions::new(wgpu::TextureFormat::Rgba16Float, 1),
+    )
+    .unwrap();
+    let scene =
+        crate::draw::SceneGpu::empty(context.device(), context.submission(), &pipelines).unwrap();
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut settings = configuration(StockReplacement::NONE, NO_READS, false, false);
+    settings.game_passes = GamePasses::new().with(Arc::new(CountingReader(calls.clone())));
+    let mut configured =
+        ConfiguredFrameRenderer::new(&context, settings, AllocationBudget(u64::MAX)).unwrap();
+    configured
+        .renderer_mut()
+        .prepare_scene_inputs(context.device(), &scene)
+        .unwrap();
+    let capture = configured
+        .renderer_mut()
+        .scene_capture(context.device(), &scene, &[])
+        .unwrap();
+    assert!(!capture.keys().is_empty());
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+}

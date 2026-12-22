@@ -91,6 +91,7 @@ pub(crate) struct Parts<'a> {
     pub chain: &'a mut PostChain<ToneMapOutput>,
     pub snapshots: &'a mut Option<[Snapshots; 3]>,
     pub overlay: &'a mut OverlayStage,
+    pub expected: Option<&'a crate::compositor::snapshot_capture::ExpectedWrites>,
 }
 
 /// The per-frame executors of the stock effects. Each holds this frame's uniforms and bind
@@ -173,6 +174,7 @@ pub(crate) fn plan_frame<'s>(
         chain,
         snapshots,
         overlay,
+        expected,
     } = parts;
     let probe = probe(environment, authored, snapshots.as_ref());
     let cacheable = chain.registered_feature_count() == usize::from(environment.water.is_some());
@@ -187,6 +189,9 @@ pub(crate) fn plan_frame<'s>(
         binding,
     } = lookup
     {
+        if let Some(expected) = expected {
+            expected.check(environment.slot, schedule.request, &schedule.retained)?;
+        }
         #[cfg(any(test, debug_assertions))]
         verify(
             device,
@@ -217,7 +222,7 @@ pub(crate) fn plan_frame<'s>(
             executors,
         }
     } else {
-        let built = derive(device, chain, snapshots, environment, authored)?;
+        let built = derive(device, chain, snapshots, environment, authored, expected)?;
         let Derived {
             schedule,
             views,
@@ -311,6 +316,7 @@ fn derive<'s>(
     snapshots: &mut Option<[Snapshots; 3]>,
     environment: &Environment<'s>,
     authored: &Authored<'_>,
+    expected: Option<&crate::compositor::snapshot_capture::ExpectedWrites>,
 ) -> Result<Derived<'s>, FrameError> {
     let mut passes = authored.opaque.passes.to_vec();
     let mut views = authored.views.to_vec();
@@ -334,6 +340,9 @@ fn derive<'s>(
         })
         .transpose()?;
     let retained = chain.plan_features(&mut passes, &mut views)?;
+    if let Some(expected) = expected {
+        expected.check_retained(environment.slot, &retained)?;
+    }
     let declared: Vec<&FeatureDeclaration> = authored
         .features
         .iter()
@@ -359,6 +368,7 @@ fn derive<'s>(
         FrameFeatures {
             own: &declared,
             retained: &retained,
+            expected,
         },
     )?;
     let (mut snapshot_declaration, snapshot) = drawing
@@ -499,7 +509,7 @@ fn verify(
     authored: &Authored<'_>,
     cached: Planned<'_>,
 ) {
-    let fresh = derive(device, chain, snapshots, environment, authored)
+    let fresh = derive(device, chain, snapshots, environment, authored, None)
         .unwrap_or_else(|error| panic!("a cached plan stands where a fresh build fails: {error}"));
     assert_eq!(
         fresh.schedule, *cached.schedule,

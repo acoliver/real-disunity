@@ -224,16 +224,17 @@ impl ShadowedScene {
     fn capture_contract(
         &mut self,
         input: &RenderInput<'_>,
-        scheduler: &mut crate::compositor::FrameRenderer,
+        capture: &mut crate::compositor::SceneCapture<'_>,
         key: worldrunner_render_gpu::submission::capture::WriteKey,
     ) -> Result<CaptureWrites, ShadowError> {
-        scheduler.prepare_scene_inputs(input.context.device(), &self.gpu)?;
+        let captured_keys = capture.keys().to_vec();
+        let scheduler = capture.renderer();
         let scene_keys = self.gpu.capture_write_keys(input.context.device())?;
         let mut suffix = scene_keys.clone();
         suffix.push(self.gpu.instance_history_key());
         suffix.push(crate::compositor::publication::key(&self.refresh));
         suffix.extend(scheduler.capture_write_keys());
-        suffix.extend(scheduler.capture_effect_keys_for_scene(input.context.device(), &self.gpu)?);
+        suffix.extend(captured_keys);
         suffix.extend(scheduler.capture_contour_keys(
             input.context.device(),
             &self.gpu,
@@ -320,7 +321,9 @@ impl ShadowedScene {
         let context = input.context;
         drain_capture(context)?;
         let key = fitting.reducer().write_key();
-        let contract = self.capture_contract(input, scheduler, key)?;
+        scheduler.prepare_scene_inputs(context.device(), &self.gpu)?;
+        let mut capture = scheduler.scene_capture(context.device(), &self.gpu, &[])?;
+        let contract = self.capture_contract(input, &mut capture, key)?;
         let prefix = fitting
             .reducer()
             .begin_capture(
@@ -335,7 +338,7 @@ impl ShadowedScene {
                 },
                 fitting.ticket(input.source_frame),
                 |encoder, _, _| {
-                    self.encode_fitted_prefix(input, scheduler, encoder)?;
+                    self.encode_fitted_prefix(input, capture.renderer(), encoder)?;
                     Ok::<_, ShadowError>(())
                 },
             )
@@ -348,8 +351,9 @@ impl ShadowedScene {
             .resume(context.device(), |encoder, _, frozen, mut fit| {
                 opaque = Some(fit);
                 fit.depth = receiver_union(fit.depth, input.blend_depth);
+                let scheduler = capture.renderer();
                 let fitted = FitInput {
-                    scheduler: &mut *scheduler,
+                    scheduler,
                     fitting: Some(CascadeFitting {
                         range: fit.depth,
                         fit: state.settings.range,

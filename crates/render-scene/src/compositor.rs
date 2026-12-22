@@ -35,8 +35,10 @@ mod game_screen_tests;
 pub use game_screen::GameScreenComposite;
 pub use game_screen_sampling::SamplingRefusal as GameScreenSamplingRefusal;
 mod game_screen_frame;
+mod snapshot_capture;
 pub use game_screen_frame::GameScreenFrame;
 pub use game_screen_frame::GameScreenPass;
+pub use snapshot_capture::SceneCapture;
 mod hdr;
 pub(crate) mod offscreen;
 mod output;
@@ -243,6 +245,8 @@ pub struct FrameRenderer {
     game_terrain: FrameTerrainHandle,
     /// Where every route lends the scene's resident textures to the game's features.
     game_textures: game::FrameSceneTexturesHandle,
+    capture_state: snapshot_capture::CaptureState,
+    capture_retained: Vec<(usize, crate::water::planning::SnapshotRequest)>,
 }
 impl std::fmt::Debug for FrameRenderer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -250,6 +254,10 @@ impl std::fmt::Debug for FrameRenderer {
     }
 }
 impl FrameRenderer {
+    pub(crate) fn snapshot_overlay_depth(&self) -> bool {
+        self.overlay.needs_depth()
+    }
+
     pub fn set_clear_color(&mut self, color: wgpu::Color) -> Result<(), PostError> {
         validate_clear(color)?;
         self.clear_color = color;
@@ -271,6 +279,9 @@ impl FrameRenderer {
     }
     /// Select the host's admitted frame slot before preparing any features.
     pub fn select_frame_slot(&mut self, slot: usize) {
+        if !matches!(self.capture_state, snapshot_capture::CaptureState::Idle) {
+            self.capture_state = snapshot_capture::CaptureState::Spent;
+        }
         self.chain.select_frame_slot(slot);
         self.frame_slot = slot;
         self.snapshot_ready.write()[slot] = crate::water::planning::SnapshotRequest::default();
@@ -326,6 +337,8 @@ impl FrameRenderer {
             game_camera: FrameCameraHandle::default(),
             game_terrain: FrameTerrainHandle::default(),
             game_textures: game::FrameSceneTexturesHandle::default(),
+            capture_state: snapshot_capture::CaptureState::Idle,
+            capture_retained: Vec::new(),
             water: None,
             water_state: std::sync::Arc::default(),
             snapshots: None,
@@ -503,6 +516,9 @@ impl FrameRenderer {
         device: &wgpu::Device,
         size: [u32; 2],
     ) -> Result<bool, worldrunner_render_post::PostError> {
+        if !matches!(self.capture_state, snapshot_capture::CaptureState::Idle) {
+            self.capture_state = snapshot_capture::CaptureState::Spent;
+        }
         let config = FrameConfig {
             size,
             ..self.targets().config()
@@ -632,7 +648,11 @@ impl FrameRenderer {
         device: &wgpu::Device,
         feature: Box<dyn worldrunner_render_post::FrameFeature>,
     ) -> Result<worldrunner_render_post::FeatureId, FrameError> {
-        self.chain.register(device, feature)
+        let index = self.chain.registered_feature_count();
+        let reads = snapshot_capture::declaration_request(&feature.declare());
+        let id = self.chain.register(device, feature)?;
+        self.capture_retained.push((index, reads));
+        Ok(id)
     }
     fn set_water_input(
         &mut self,
@@ -679,79 +699,6 @@ impl FrameRenderer {
             .transpose()?;
         self.water_state.write().input = input;
         Ok(())
-    }
-    fn encode_composed_frame(
-        &mut self,
-        device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        plan: PassPlan<'_>,
-        program: Option<&worldrunner_render_program::offscreen::AdmittedOffscreen>,
-        features: &mut [BorrowedFeature<'_>],
-        input: &ComposedFrameInput<'_>,
-    ) -> Result<(), FrameError> {
-        let config = self.targets().config();
-        let frame = &input.frame.uniform;
-        let shadow = input.frame.shadow;
-        self.game_camera
-            .set(&FrameCamera::of(frame, self.frame_slot));
-        self.validate_environment_conventions(frame.specular_convention)?;
-        let listed = self.with_prefix_prepass(encoder, plan)?;
-        let PassPlan { passes, views } = listed
-            .as_ref()
-            .map_or(plan, depth_prefix::ListedPlan::as_plan);
-        worldrunner_render_gpu::submission::Publications::for_encoder(encoder)?;
-        self.publish_game_inputs();
-        let opaque = pass_plan::OpaqueRouting::new(passes, input.mesh_alpha);
-        self.set_water_input(frame, shadow, encoder, &opaque)?;
-        let declarations: Vec<_> = features
-            .iter()
-            .map(|feature| feature.declaration.clone())
-            .collect();
-        let environment = stock_plan::Environment {
-            config,
-            frame: *frame,
-            slot: self.frame_slot,
-            ssao: self.ssao.as_ref(),
-            ssr: self.ssr.as_ref(),
-            water: self.game.replaces.stock_water(self.water.as_ref()),
-            velocity: self.chain.targets().velocity_texture().cloned(),
-            ssao_requested: self.ssao_requested,
-            ssr_requested: self.ssr_requested,
-            overlay_depth: self.overlay.needs_depth(),
-            shadow: shadow.is_some(),
-        };
-        let authored = stock_plan::Authored {
-            opaque,
-            views,
-            features: &declarations,
-        };
-        let parts = stock_plan::Parts {
-            cache: &self.plan_cache,
-            chain: &mut self.chain,
-            snapshots: &mut self.snapshots,
-            overlay: &mut self.overlay,
-        };
-        let mut planned = stock_plan::plan_frame(device, parts, &environment, &authored)?;
-        let (schedule, views) = (planned.schedule.clone(), planned.views.clone());
-        let views = views.as_slice();
-        self.publish_game_snapshots(schedule.request);
-        {
-            let mut combined = planned.features(features);
-            frozen::encode_frozen_plan(
-                &mut self.chain,
-                device,
-                encoder,
-                &worldrunner_render_post::FramePlan {
-                    entries: offscreen::authored_entries(program, &schedule.passes),
-                    views,
-                    requested: &[],
-                },
-                &mut combined,
-            )?;
-        }
-        self.record_game_work(encoder)?;
-        self.publish_snapshots(encoder, schedule.request);
-        self.stage_temporal_history(encoder, frame)
     }
     fn publish_snapshots(
         &self,

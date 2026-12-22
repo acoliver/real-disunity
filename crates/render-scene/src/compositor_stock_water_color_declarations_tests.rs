@@ -108,6 +108,7 @@ fn stock_water_declarations_preserve_opaque_color_and_load_it_after_snapshot() {
             chain: &mut renderer.chain,
             snapshots: &mut renderer.snapshots,
             overlay: &mut renderer.overlay,
+            expected: None,
         },
         &environment,
         &authored,

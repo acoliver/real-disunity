@@ -483,7 +483,7 @@ pub(crate) fn plan_particle_system(
     if unresolved_rotation {
         differences.push(format!("{owner}: ParticleSystem start rotation x/y are not planned because their enable flag is unknown"));
     }
-    PlanComponent::ParticleSystem(PlanParticleSystem {
+    PlanComponent::ParticleSystem(Box::new(PlanParticleSystem {
         duration: system.duration,
         simulation_speed: system.simulation_speed,
         loop_flag: system.loop_flag,
@@ -506,7 +506,7 @@ pub(crate) fn plan_particle_system(
         external_forces: plan_external_forces(&system.external_forces),
         limit_velocity: plan_limit_velocity(&system.limit_velocity),
         noise: plan_noise(&system.noise),
-    })
+    }))
 }
 fn add_unplanned_modules(owner: &str, system: &ParticleSystem, differences: &mut Vec<String>) {
     for (enabled, module) in [

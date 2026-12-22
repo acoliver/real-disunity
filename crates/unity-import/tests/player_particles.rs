@@ -10,8 +10,17 @@ use particle_writer::{BurstSpec, CurveSpec, Key};
 #[path = "../../unity-serialized/tests/particle_cases/system_support.rs"]
 mod system_support;
 
+#[path = "support/mesh_bytes.rs"]
+mod mesh_bytes;
+#[path = "support/shader_bytes/materials.rs"]
+mod particle_shader_bytes;
+
 use serde_json::{Value, json};
-use worldrunner_unity_import::{plan::ScenePlan, player_plan::plan_player_scene};
+use worldrunner_unity_import::{
+    plan::ScenePlan,
+    player_plan::plan_player_scene,
+    player_resources::{ResourceAsset, plan_player_resources},
+};
 use worldrunner_unity_serialized::{
     ClassId, object::PPtr, script_data::ScriptLayouts, write::ObjectWriter,
 };
@@ -179,6 +188,7 @@ fn plans_burst_fields() {
     let system = component(&planned(spec, renderer_bytes(ptr(0), ptr(0))), 0);
     assert_eq!(system["bursts"][0]["time"], 0.25);
     assert_eq!(system["bursts"][0]["count"]["scalar_max"], 7.0);
+    assert_eq!(system["bursts"][0]["count"]["scalar_min"], 3.0);
     assert_eq!(system["bursts"][0]["cycles"], 2);
     assert_eq!(system["bursts"][0]["interval"], 0.5);
     assert_eq!(system["bursts"][0]["probability"], 0.75);
@@ -369,6 +379,151 @@ fn two_zero_random_start_rotations_add_no_difference() {
 fn random_start_rotation_with_nonzero_value_is_reported() {
     let mut spec = default_spec();
     spec.start_rotation_x = CurveSpec::constant(0.0, 0.5);
+
+    const RESOURCE_TYPES: [ClassId; 8] = [
+        ClassId::RESOURCE_MANAGER,
+        ClassId::GAME_OBJECT,
+        ClassId::TRANSFORM,
+        ClassId::PARTICLE_SYSTEM,
+        ClassId::PARTICLE_SYSTEM_RENDERER,
+        ClassId::MESH,
+        ClassId::MATERIAL,
+        ClassId::SHADER,
+    ];
+
+    fn particle_resource_manager() -> Vec<u8> {
+        let mut w = ObjectWriter::new(false);
+        w.i32(1).string("prefabs/particles").unwrap().pptr(ptr(1));
+        w.i32(0);
+        w.finish()
+    }
+
+    fn particle_material() -> Vec<u8> {
+        let mut w = ObjectWriter::new(false);
+        w.string("ParticleMaterial").unwrap().pptr(ptr(12));
+        w.i32(0).i32(0).u32(4).u8(1).u8(0).align().i32(2000);
+        w.i32(0).i32(0).i32(0).i32(0).i32(0).i32(0).i32(0);
+        w.finish()
+    }
+
+    fn particle_mesh() -> Vec<u8> {
+        mesh_bytes::mesh_bytes(&mesh_bytes::MeshSpec {
+            name: "ParticleMesh",
+            sub_meshes: Vec::new(),
+            compression: 0,
+            index_format: 0,
+            indices: Vec::new(),
+            vertex_count: 0,
+            channels: vec![[0; 4]; 14],
+            vertex_data: Vec::new(),
+            stream: (0, 0, ""),
+            skin: mesh_bytes::SkinSpec::default(),
+        })
+    }
+
+    fn particle_prefab_bytes() -> Vec<worldrunner_unity_serialized::write::ObjectData> {
+        vec![
+            object(&RESOURCE_TYPES, 1, ClassId::GAME_OBJECT, {
+                let mut w = ObjectWriter::new(false);
+                w.pptrs(&[ptr(2), ptr(3), ptr(4)]).unwrap();
+                w.u32(0).string("Particles").unwrap().u16(0).u8(1);
+                w.finish()
+            }),
+            object(&RESOURCE_TYPES, 2, ClassId::TRANSFORM, {
+                let mut w = ObjectWriter::new(false);
+                w.pptr(ptr(1)).floats(&[0.0, 0.0, 0.0, 1.0]);
+                w.floats(&[0.0; 3]).floats(&[1.0; 3]);
+                w.pptrs(&[]).unwrap().pptr(ptr(0));
+                w.finish()
+            }),
+            object(
+                &RESOURCE_TYPES,
+                3,
+                ClassId::PARTICLE_SYSTEM,
+                system_bytes(&default_spec()),
+            ),
+            object(
+                &RESOURCE_TYPES,
+                4,
+                ClassId::PARTICLE_SYSTEM_RENDERER,
+                renderer_bytes(ptr(10), ptr(11)),
+            ),
+            object(&RESOURCE_TYPES, 10, ClassId::MESH, particle_mesh()),
+            object(&RESOURCE_TYPES, 11, ClassId::MATERIAL, particle_material()),
+            object(
+                &RESOURCE_TYPES,
+                12,
+                ClassId::SHADER,
+                particle_shader_bytes::lit(),
+            ),
+        ]
+    }
+
+    #[test]
+    fn particle_renderer_resolves_mesh_and_material_assets() {
+        let dir = tempfile::tempdir().unwrap();
+        write_file(
+            dir.path(),
+            "globalgamemanagers",
+            &RESOURCE_TYPES,
+            None,
+            vec![object(
+                &RESOURCE_TYPES,
+                20,
+                ClassId::RESOURCE_MANAGER,
+                particle_resource_manager(),
+            )],
+            &["resources.assets"],
+        );
+        write_file(
+            dir.path(),
+            "resources.assets",
+            &RESOURCE_TYPES,
+            None,
+            particle_prefab_bytes(),
+            &[],
+        );
+        let plan = plan_player_resources(
+            dir.path(),
+            &ScriptLayouts::new(Vec::new()),
+            &dir.path().join("out"),
+        )
+        .unwrap();
+        let prefab = plan.assets.iter().find_map(|asset| match asset {
+            ResourceAsset::Prefab { plan, .. } => Some(plan),
+            _ => None,
+        });
+        let prefab = prefab.expect("particle prefab asset");
+        let json: Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join("out").join(prefab)).unwrap())
+                .unwrap();
+        let renderer = &json["objects"][0]["components"][1];
+        assert_eq!(renderer["type"], "ParticleSystemRenderer");
+        assert!(
+            renderer["meshes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(Value::is_number)
+        );
+        assert!(
+            renderer["materials"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(Value::is_number)
+        );
+        assert!(
+            plan.assets
+                .iter()
+                .any(|asset| matches!(asset, ResourceAsset::Mesh { .. }))
+        );
+        assert!(
+            plan.assets
+                .iter()
+                .any(|asset| matches!(asset, ResourceAsset::Material { .. }))
+        );
+    }
     spec.start_rotation_x.mode = 3;
     spec.start_rotation_y = c(0.0, 0.0);
     assert!(has_difference(

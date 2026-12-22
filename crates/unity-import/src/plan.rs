@@ -239,7 +239,7 @@ pub enum PlanComponent {
         renderer: crate::renderers::PlanRenderer,
     },
     /// A particle system's authored settings in a player scene or prefab.
-    ParticleSystem(crate::player_particles::PlanParticleSystem),
+    ParticleSystem(Box<crate::player_particles::PlanParticleSystem>),
     /// A particle renderer's shared and particle-specific settings.
     ParticleSystemRenderer {
         #[serde(flatten)]

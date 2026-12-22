@@ -1,7 +1,9 @@
 //! GPU tests for the integer 2D passes. All expectations are hand computed
 //! from the spec; the reference file is read through `serde_json` and run
 //! case by case.
-use crate::{Integer2dError, Layer, LayerCompositePass, Sprite, SpriteMode, SpriteStampPass};
+use crate::{
+    BlendDivisor, Integer2dError, Layer, LayerCompositePass, Sprite, SpriteMode, SpriteStampPass,
+};
 use wgpu::util::DeviceExt;
 
 mod reference;
@@ -341,6 +343,7 @@ fn opaque_image_preserves_every_colour_channel_value() {
             clip: [0, 0, 256, 1],
             low_byte_is_alpha: false,
             opacity: 255,
+            divisor: BlendDivisor::By255,
         }],
         false,
     )
@@ -384,6 +387,7 @@ fn sprite_and_layer_passes_share_one_encoder_submission() {
                 clip: [0, 0, 1, 1],
                 low_byte_is_alpha: false,
                 opacity: 255,
+                divisor: BlendDivisor::By255,
             }],
             false,
         )
@@ -422,7 +426,8 @@ fn solid_colour_truncates_both_divisions() {
             [1, 1],
             &[Layer::Colour {
                 rgb: [200, 100, 50],
-                opacity: 128
+                opacity: 128,
+                divisor: BlendDivisor::By255,
             }],
             false,
         )
@@ -447,6 +452,7 @@ fn image_without_alpha_flag_uses_opaque_source_alpha() {
                 clip: FULL_CLIP,
                 low_byte_is_alpha: false,
                 opacity: 128,
+                divisor: BlendDivisor::By255,
             }],
             false,
         )
@@ -471,6 +477,7 @@ fn image_with_alpha_flag_applies_source_alpha_and_truncates_weight() {
                 clip: FULL_CLIP,
                 low_byte_is_alpha: true,
                 opacity: 128,
+                divisor: BlendDivisor::By255,
             }],
             false,
         )
@@ -494,6 +501,7 @@ fn opacity_zero_and_clip_leave_pixels_unchanged() {
                 clip: FULL_CLIP,
                 low_byte_is_alpha: true,
                 opacity: 0,
+                divisor: BlendDivisor::By255,
             }],
             false,
         )
@@ -512,6 +520,7 @@ fn opacity_zero_and_clip_leave_pixels_unchanged() {
                 clip: [1, 0, 2, 1],
                 low_byte_is_alpha: true,
                 opacity: 255,
+                divisor: BlendDivisor::By255,
             }],
             false,
         )
@@ -529,6 +538,7 @@ fn vertical_flip_swaps_rows() {
         clip: FULL_CLIP,
         low_byte_is_alpha: false,
         opacity: 255,
+        divisor: BlendDivisor::By255,
     };
     assert_eq!(
         run_layers(
@@ -567,11 +577,67 @@ fn solid_layers_accept_a_one_word_pixel_buffer() {
             [1, 1],
             &[Layer::Colour {
                 rgb: [20, 30, 40],
-                opacity: 255
+                opacity: 255,
+                divisor: BlendDivisor::By255,
             }],
             false
         )
         .unwrap(),
         [20, 30, 40, 255]
+    );
+}
+
+const fn cyan(opacity: u8, divisor: BlendDivisor) -> Layer {
+    Layer::Colour {
+        rgb: [0, 255, 255],
+        opacity,
+        divisor,
+    }
+}
+
+const fn red(opacity: u8, divisor: BlendDivisor) -> Layer {
+    Layer::Colour {
+        rgb: [255, 0, 0],
+        opacity,
+        divisor,
+    }
+}
+
+#[test]
+fn blend_divisor_changes_partial_weights_only() {
+    let (device, queue) = crate::gpu_tests::gpu();
+    // At weight 128, green is 255 * 128 / 255 = 128 or 255 * 128 / 256 = 127.
+    for (divisor, half) in [
+        (BlendDivisor::By255, [127, 128, 128, 255]),
+        (BlendDivisor::By256, [127, 127, 127, 255]),
+    ] {
+        for (opacity, expected) in [
+            (0, [255, 0, 0, 255]),
+            (128, half),
+            (255, [0, 255, 255, 255]),
+        ] {
+            let layers = [red(255, BlendDivisor::By255), cyan(opacity, divisor)];
+            assert_eq!(
+                run_layers(&device, &queue, &[], [1, 1], &layers, false).unwrap(),
+                expected,
+                "{divisor:?} at opacity {opacity}"
+            );
+        }
+    }
+}
+
+#[test]
+fn each_layer_blends_with_its_own_divisor() {
+    let (device, queue) = crate::gpu_tests::gpu();
+    // Green is 255 * 128 / 255 = 128 after cyan, then 128 * 128 / 256 = 64.
+    // Using either divisor for both layers gives 63.
+    let layers = [
+        red(255, BlendDivisor::By255),
+        cyan(128, BlendDivisor::By255),
+        red(128, BlendDivisor::By256),
+    ];
+    assert_eq!(
+        run_layers(&device, &queue, &[], [1, 1], &layers, false).unwrap(),
+        [191, 64, 64, 255]
     );
 }

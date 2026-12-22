@@ -2,12 +2,12 @@
 @group(0) @binding(1) var out: texture_storage_2d<rgba8unorm, write>;
 @group(0) @binding(2) var<storage, read> params: array<u32>;
 
-// Header: width, height, layer count, flip. Ten words per layer.
+// Header: width, height, layer count, flip. Eleven words per layer.
 fn field(layer: u32, index: u32) -> u32 {
-    return params[4u + layer * 10u + index];
+    return params[4u + layer * 11u + index];
 }
-fn mix_channel(source: u32, current: u32, weight: u32) -> u32 {
-    return (source * weight + current * (255u - weight)) / 255u;
+fn mix_channel(source: u32, current: u32, weight: u32, divisor: u32) -> u32 {
+    return (source * weight + current * (divisor - weight)) / divisor;
 }
 @compute @workgroup_size(16, 16)
 fn main(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -52,10 +52,12 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         }
         if covered && opacity != 0u {
             let weight = sa * opacity / 255u;
-            r = mix_channel(sr, r, weight);
-            g = mix_channel(sg, g, weight);
-            b = mix_channel(sb, b, weight);
-            a = mix_channel(sa, a, weight);
+            // Full weight copies the source whichever divisor the layer uses.
+            let divisor = select(field(layer, 10u), 255u, weight == 255u);
+            r = mix_channel(sr, r, weight, divisor);
+            g = mix_channel(sg, g, weight, divisor);
+            b = mix_channel(sb, b, weight, divisor);
+            a = mix_channel(sa, a, weight, divisor);
         }
     }
     textureStore(out, vec2<i32>(x, i32(id.y)), vec4<f32>(f32(r), f32(g), f32(b), f32(a)) / 255.0);

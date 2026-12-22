@@ -244,6 +244,7 @@ fn layer_rejects_an_empty_destination() {
         clip: FULL_CLIP,
         low_byte_is_alpha: false,
         opacity: 255,
+        divisor: BlendDivisor::By255,
     };
     // wgpu refuses a zero-sized texture, and the test device aborts on an
     // error no scope catches.
@@ -267,7 +268,8 @@ fn layer_rejections() {
                 size: [1, 1],
                 clip: FULL_CLIP,
                 low_byte_is_alpha: false,
-                opacity: 255
+                opacity: 255,
+                divisor: BlendDivisor::By255,
             }],
             false
         ),
@@ -284,7 +286,8 @@ fn layer_rejections() {
                 size: [1, 1],
                 clip: [1, 0, 0, 1],
                 low_byte_is_alpha: false,
-                opacity: 255
+                opacity: 255,
+                divisor: BlendDivisor::By255,
             }],
             false,
         ),
@@ -301,7 +304,8 @@ fn layer_rejections() {
                 size: [0, 1],
                 clip: FULL_CLIP,
                 low_byte_is_alpha: false,
-                opacity: 255
+                opacity: 255,
+                divisor: BlendDivisor::By255,
             }],
             false,
         ),
@@ -321,7 +325,8 @@ fn layer_count_limit_and_shared_source_words() {
             &vec![
                 Layer::Colour {
                     rgb: [0, 0, 0],
-                    opacity: 0
+                    opacity: 0,
+                    divisor: BlendDivisor::By255,
                 };
                 8_193
             ],
@@ -335,6 +340,7 @@ fn layer_count_limit_and_shared_source_words() {
         clip: FULL_CLIP,
         low_byte_is_alpha: false,
         opacity: 255,
+        divisor: BlendDivisor::By255,
     };
     assert!(
         run_layers(

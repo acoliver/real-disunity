@@ -227,8 +227,8 @@ mod integer_2d;
 #[cfg(test)]
 mod integer_2d_tests;
 pub use integer_2d::{
-    Integer2dError, Layer, LayerCompositePass, MAX_LAYERS, MAX_SPRITE_WORK, MAX_SPRITES, Sprite,
-    SpriteMode, SpriteStampPass,
+    BlendDivisor, Integer2dError, Layer, LayerCompositePass, MAX_LAYERS, MAX_SPRITE_WORK,
+    MAX_SPRITES, Sprite, SpriteMode, SpriteStampPass,
 };
 mod native_rcas;
 mod tone_map;

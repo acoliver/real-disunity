@@ -14,7 +14,7 @@ pub const MAX_SPRITE_WORK: u64 = 16_777_216;
 /// Maximum number of layers accepted by one composition call.
 pub const MAX_LAYERS: usize = 8_192;
 const SPRITE_WORDS: usize = 11;
-const LAYER_WORDS: usize = 10;
+const LAYER_WORDS: usize = 11;
 const WORKGROUP: u32 = 16;
 
 /// How a sprite's source words are transferred to the destination.
@@ -104,6 +104,20 @@ impl Sprite {
     }
 }
 
+/// Integer divisor used to blend a layer over the pixels below it.
+///
+/// The layer weight is `source alpha * opacity / 255`, truncated. Each output
+/// channel is `(source * weight + below * (divisor - weight)) / divisor`,
+/// truncated. Weight 0 keeps the pixels below and weight 255 copies the source
+/// with either divisor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlendDivisor {
+    /// Divide by 255, so weights are fractions of full opacity.
+    By255,
+    /// Divide by 256, so weights are eight-bit fixed-point fractions.
+    By256,
+}
+
 /// One layer in a [`LayerCompositePass::compose`] list, ordered bottom to top.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Layer {
@@ -119,6 +133,8 @@ pub enum Layer {
         low_byte_is_alpha: bool,
         /// Layer opacity in the inclusive range 0 through 255.
         opacity: u8,
+        /// Divisor for blending this layer.
+        divisor: BlendDivisor,
     },
     /// Solid colour covering the full destination.
     Colour {
@@ -126,6 +142,8 @@ pub enum Layer {
         rgb: [u8; 3],
         /// Layer opacity in the inclusive range 0 through 255.
         opacity: u8,
+        /// Divisor for blending this layer.
+        divisor: BlendDivisor,
     },
 }
 
@@ -581,6 +599,7 @@ fn layer_record(layer: &Layer) -> [u32; LAYER_WORDS] {
             clip,
             low_byte_is_alpha,
             opacity,
+            divisor,
         } => [
             0,
             first,
@@ -592,8 +611,13 @@ fn layer_record(layer: &Layer) -> [u32; LAYER_WORDS] {
             clip[3].cast_unsigned(),
             u32::from(low_byte_is_alpha),
             u32::from(opacity),
+            divisor_word(divisor),
         ],
-        Layer::Colour { rgb, opacity } => [
+        Layer::Colour {
+            rgb,
+            opacity,
+            divisor,
+        } => [
             1,
             (u32::from(rgb[0]) << 16) | (u32::from(rgb[1]) << 8) | u32::from(rgb[2]),
             0,
@@ -604,7 +628,14 @@ fn layer_record(layer: &Layer) -> [u32; LAYER_WORDS] {
             0,
             0,
             u32::from(opacity),
+            divisor_word(divisor),
         ],
+    }
+}
+const fn divisor_word(divisor: BlendDivisor) -> u32 {
+    match divisor {
+        BlendDivisor::By255 => 255,
+        BlendDivisor::By256 => 256,
     }
 }
 fn buffer_entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {

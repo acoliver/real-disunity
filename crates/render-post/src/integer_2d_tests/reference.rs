@@ -73,6 +73,7 @@ fn layer_from_json(value: &Value) -> Layer {
                 clip: [clip_array[0], clip_array[1], clip_array[2], clip_array[3]],
                 low_byte_is_alpha: value["alpha"].as_bool().unwrap(),
                 opacity: byte(&value["opacity"]),
+                divisor: BlendDivisor::By255,
             }
         }
         "colour" => {
@@ -80,6 +81,7 @@ fn layer_from_json(value: &Value) -> Layer {
             Layer::Colour {
                 rgb: [rgb[0], rgb[1], rgb[2]],
                 opacity: byte(&value["opacity"]),
+                divisor: BlendDivisor::By255,
             }
         }
         other => panic!("unknown layer type {other}"),
@@ -168,6 +170,7 @@ fn timing_layers(side: [u32; 2], count: u32, extent: [u32; 2]) -> Vec<Layer> {
             clip: [0, 0, extent[0].cast_signed(), extent[1].cast_signed()],
             low_byte_is_alpha: false,
             opacity: 255,
+            divisor: BlendDivisor::By255,
         })
         .collect()
 }

@@ -207,13 +207,15 @@ fn a_sibling_after_the_mask_children_is_not_clipped_by_the_pop() {
     let child = child_material(&mut world, [0., 1., 0., 1.]);
     let pop = pop_material(&mut world, [1., 1., 1., 1.]);
     let sibling = plain_material(&mut world, [0., 0., 1., 1.]);
-    let (plan, layers) = plan(vec![
+    let after_pop = child_material(&mut world, [1., 1., 0., 1.]);
+    let (presentation, layers) = plan(vec![
         quad(Some(material(&world, mask)), None, [2., 2., 4., 4.]),
         quad(Some(material(&world, child)), None, [0., 0., 8., 8.]),
         quad(Some(material(&world, pop)), None, [2., 2., 4., 4.]),
         quad(Some(material(&world, sibling)), None, [0., 0., 8., 8.]),
+        quad(Some(material(&world, after_pop)), None, [0., 0., 8., 8.]),
     ]);
-    let atlas = draw(&mut world, &plan, &layers, &stored([]));
+    let atlas = draw(&mut world, &presentation, &layers, &stored([]));
     assert!(
         atlas.outcome.report.failures.is_empty(),
         "{:?}",

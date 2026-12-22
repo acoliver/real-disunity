@@ -191,13 +191,14 @@ fn pop_draws_use_the_mask_geometry_and_clip() {
 #[test]
 fn pop_world_materials_are_stored_and_cleared_with_the_count() {
     let id = MaterialId::from_bits(9);
-    let renderer = CanvasRenderer {
+    let result = CanvasRenderer {
         material_count: 1,
         pop_material_count: 1,
         ..CanvasRenderer::default()
     }
-    .with_material(true, 0, 7, Some(id))
-    .unwrap();
+    .with_material(true, 0, 7, Some(id));
+    assert!(result.is_ok(), "pop slot zero accepts a world material");
+    let renderer = result.unwrap();
     assert_eq!(renderer.pop_world_material, Some(id));
     let emptied = CanvasRenderer {
         pop_material_count: 0,

@@ -18,10 +18,10 @@ use worldrunner_render_scene::compositor::{
 };
 use worldrunner_render_scene::wgpu;
 
-const FEATURE: &str = "draw admission";
-const SEMANTIC: &str = "admission.texture";
+pub(super) const FEATURE: &str = "draw admission";
+pub(super) const SEMANTIC: &str = "admission.texture";
 const TARGET: &str = "admission.target";
-const WGSL: &str = "
+pub(super) const WGSL: &str = "
 @group(0) @binding(0) var source: texture_2d<f32>;
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
     let p = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));
@@ -84,12 +84,12 @@ impl GameFeatureFactory for AdmissionGame {
             build,
             float_binding(),
             WGSL,
-            vec![resident_import(build, resident)?],
+            vec![resident_import(&build.resources, resident)?],
         )?;
         let reader_imports = if matches!(lending, Lending::Missing) {
             Vec::new()
         } else {
-            vec![resident_import(build, resident)?]
+            vec![resident_import(&build.resources, resident)?]
         };
         let mut reader = fullscreen_draw(
             build,
@@ -111,11 +111,6 @@ impl GameFeatureFactory for AdmissionGame {
             )?;
         }
         let cells = cell_imports(build, matches!(lending, Lending::Range(_)))?;
-        let reader_occurrence = if matches!(lending, Lending::Range(_)) {
-            10
-        } else {
-            0
-        };
         let mut specs = producer_specs_if(&lending);
         specs.push(reader_spec(&lending));
         let mut frame = AdmissionFrame {
@@ -127,7 +122,7 @@ impl GameFeatureFactory for AdmissionGame {
             targets: build.targets.clone(),
             lending: self.lending.clone(),
             cached_views: Vec::new(),
-            reader_occurrence,
+            reader_occurrence: reader_occurrence(&lending),
         };
         Ok(build.draw_feature(specs, move |context| frame.prepare(context)))
     }
@@ -179,10 +174,7 @@ impl AdmissionFrame {
     fn imports(&mut self, lending: &Lending) -> Result<Vec<Import>, FrameError> {
         match lending {
             Lending::Base | Lending::Missing => Ok(Vec::new()),
-            Lending::Resident => Ok(vec![resident_import_from_resources(
-                &self.resources,
-                self.resident,
-            )?]),
+            Lending::Resident => Ok(vec![resident_import(&self.resources, self.resident)?]),
             Lending::Target => {
                 let texture = self.targets.texture(TARGET)?;
                 let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
@@ -234,7 +226,7 @@ fn refused(error: impl std::fmt::Display) -> FrameError {
     }
 }
 
-fn float_binding() -> worldrunner_render_program::binding::ResourceBinding {
+pub(super) fn float_binding() -> worldrunner_render_program::binding::ResourceBinding {
     texture_binding(
         0,
         SEMANTIC,
@@ -242,7 +234,7 @@ fn float_binding() -> worldrunner_render_program::binding::ResourceBinding {
     )
 }
 
-fn resident_texture(
+pub(super) fn resident_texture(
     build: &GameBuild<'_>,
     label: &'static str,
     colour: [u8; 4],
@@ -269,19 +261,12 @@ fn cell_imports(build: &GameBuild<'_>, needed: bool) -> Result<Vec<Import>, Fram
         .flat_map(|layer| (0..3).map(move |mip| (layer, mip)))
         .map(|(layer, mip)| {
             resident_texture(build, "admission cell", cell_colour(layer, mip))
-                .and_then(|resource| resident_import(build, resource))
+                .and_then(|resource| resident_import(&build.resources, resource))
         })
         .collect()
 }
 
-fn resident_import(build: &GameBuild<'_>, resource: GameTexture) -> Result<Import, FrameError> {
-    build
-        .resources
-        .import_texture(EngineSemantic::named(SEMANTIC), resource)
-        .map_err(refused)
-}
-
-fn resident_import_from_resources(
+pub(super) fn resident_import(
     resources: &worldrunner_render_scene::compositor::GameResources,
     resource: GameTexture,
 ) -> Result<Import, FrameError> {
@@ -290,7 +275,15 @@ fn resident_import_from_resources(
         .map_err(refused)
 }
 
-fn fullscreen_draw(
+fn reader_occurrence(lending: &Lending) -> u32 {
+    if matches!(lending, Lending::Range(_)) {
+        10
+    } else {
+        0
+    }
+}
+
+pub(super) fn fullscreen_draw(
     build: &GameBuild<'_>,
     binding: worldrunner_render_program::binding::ResourceBinding,
     source: &str,
@@ -343,13 +336,8 @@ fn producer_specs_if(lending: &Lending) -> Vec<GamePassSpec> {
 }
 
 fn reader_spec(lending: &Lending) -> GamePassSpec {
-    let occurrence = if matches!(lending, Lending::Range(_)) {
-        10
-    } else {
-        0
-    };
-    let mut pass =
-        GamePassSpec::new(GamePlace::BeforePost, occurrence).writing([ColorOutput::Frame]);
+    let mut pass = GamePassSpec::new(GamePlace::BeforePost, reader_occurrence(lending))
+        .writing([ColorOutput::Frame]);
     if let Lending::Range(RangeLending {
         reads,
         read_all_mips,
@@ -373,7 +361,7 @@ fn mapped_cells_of(lending: &Lending) -> Vec<ResourceRef> {
     }
 }
 
-fn prepare_at(
+pub(super) fn prepare_at(
     context: &mut PrepareContext<'_>,
     draw: &mut GameDraw,
     entry: PassEntry,
@@ -433,11 +421,11 @@ fn reader_entry(occurrence: u32) -> PassEntry {
     PassEntry::nth(PassSlot::Game(GamePlace::BeforePost), occurrence)
 }
 
-fn target_cell(layer: u32, mip: u32) -> ResourceRef {
+pub(super) fn target_cell(layer: u32, mip: u32) -> ResourceRef {
     target_declaration().mip(layer, mip)
 }
 
-fn target_declaration() -> TargetDeclaration {
+pub(super) fn target_declaration() -> TargetDeclaration {
     TargetDeclaration::new(
         TARGET,
         wgpu::TextureFormat::Rgba8Unorm,
@@ -448,7 +436,7 @@ fn target_declaration() -> TargetDeclaration {
     .persistent()
 }
 
-fn center(pixels: &[[u8; 4]]) -> [u8; 4] {
+pub(super) fn center(pixels: &[[u8; 4]]) -> [u8; 4] {
     pixels[(fixture::SIZE[1] / 2 * fixture::SIZE[0] + fixture::SIZE[0] / 2) as usize]
 }
 
@@ -459,7 +447,7 @@ fn halves(pixels: &[[u8; 4]]) -> ([u8; 4], [u8; 4]) {
     (pixels[row + quarter], pixels[row + three_quarters])
 }
 
-fn assert_refusal(result: Result<Vec<[u8; 4]>, FrameError>, expected: &str) {
+pub(super) fn assert_refusal(result: Result<Vec<[u8; 4]>, FrameError>, expected: &str) {
     match result {
         Err(FrameError::FeaturePreparation { feature, reason }) => {
             assert_eq!(feature, FEATURE);
@@ -470,7 +458,7 @@ fn assert_refusal(result: Result<Vec<[u8; 4]>, FrameError>, expected: &str) {
     }
 }
 
-fn target_import(
+pub(super) fn target_import(
     targets: &GameTargets,
     mips: Range<u32>,
     layers: Range<u32>,

@@ -19,6 +19,8 @@ mod compute;
 mod declaring;
 #[path = "game_passes/draw_admission.rs"]
 mod draw_admission;
+#[path = "game_passes/draw_import_refusals.rs"]
+mod draw_import_refusals;
 #[path = "game_passes/environment.rs"]
 mod environment;
 #[path = "game_passes/fixture.rs"]

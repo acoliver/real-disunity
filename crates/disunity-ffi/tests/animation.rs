@@ -508,7 +508,12 @@ fn last_error(fixture: &Fixture) -> String {
     let mut length = 0;
     assert_eq!(
         unsafe {
-            disunity_error_message(fixture.world, buffer.as_mut_ptr(), buffer.len() as u32, &mut length)
+            disunity_error_message(
+                fixture.world,
+                buffer.as_mut_ptr(),
+                buffer.len() as u32,
+                &mut length,
+            )
         }
         .code,
         0

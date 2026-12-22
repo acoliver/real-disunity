@@ -145,7 +145,11 @@ fn read_text(value: u64, null_message: &str, utf8_message: &str) -> Result<Strin
 }
 
 fn path(value: u64) -> Result<String, AbiError> {
-    read_text(value, "a curve's path is null", "a curve's path is not UTF-8")
+    read_text(
+        value,
+        "a curve's path is null",
+        "a curve's path is not UTF-8",
+    )
 }
 
 fn unsupported_description(value: u64) -> Result<String, AbiError> {

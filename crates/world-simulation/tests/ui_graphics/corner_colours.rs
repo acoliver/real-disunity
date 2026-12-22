@@ -34,7 +34,7 @@ fn coloured_vertices(positions: [[f32; 3]; 4], uvs: [[f32; 2]; 4]) -> Vec<UiVert
 fn graphic_quad(
     vertices: Vec<UiVertex>,
     indices: Vec<u32>,
-    renderer: CanvasRenderer,
+    renderer: &CanvasRenderer,
 ) -> worldrunner_world_simulation::ui::UiGraphicQuad {
     let (mut world, canvas) = canvas_world(CanvasMode::ScreenSpaceOverlay);
     let object = element(&mut world, canvas);
@@ -43,7 +43,7 @@ fn graphic_quad(
         object,
         CanvasRenderer {
             geometry: Some(geometry(vertices, indices)),
-            ..renderer
+            ..*renderer
         },
     );
     let found = graphics(&world);
@@ -64,7 +64,7 @@ fn usual_winding_quad() -> UiGraphicQuad {
         ],
         [[0., 0.], [0., 1.], [1., 1.], [1., 0.]],
     );
-    graphic_quad(vertices, vec![0, 1, 2, 2, 3, 0], CanvasRenderer::default())
+    graphic_quad(vertices, vec![0, 1, 2, 2, 3, 0], &CanvasRenderer::default())
 }
 
 fn assert_corner_colours(quad: &UiGraphicQuad) {
@@ -99,7 +99,7 @@ fn the_other_winding_keeps_each_vertex_colour_at_its_corner() {
         ],
         [[0., 0.], [0., 1.], [1., 1.], [1., 0.]],
     );
-    let quad = graphic_quad(vertices, vec![0, 1, 2, 0, 2, 3], CanvasRenderer::default());
+    let quad = graphic_quad(vertices, vec![0, 1, 2, 0, 2, 3], &CanvasRenderer::default());
     for (actual, expected) in quad.colors.iter().zip(usual_winding_colours()) {
         near(actual, &expected);
     }
@@ -116,7 +116,7 @@ fn vertices_listed_around_the_quad_keep_each_colour_at_its_corner() {
         ],
         [[0., 0.], [1., 0.], [1., 1.], [0., 1.]],
     );
-    let quad = graphic_quad(vertices, vec![0, 1, 2, 2, 3, 0], CanvasRenderer::default());
+    let quad = graphic_quad(vertices, vec![0, 1, 2, 2, 3, 0], &CanvasRenderer::default());
     assert_corner_colours(&quad);
 }
 
@@ -134,7 +134,7 @@ fn the_renderer_colour_and_inherited_alpha_multiply_every_corner() {
     let quad = graphic_quad(
         vertices,
         vec![0, 1, 2, 2, 3, 0],
-        CanvasRenderer {
+        &CanvasRenderer {
             color: [2., 0.5, 1., 0.5],
             alpha: 0.5,
             ..CanvasRenderer::default()
@@ -247,12 +247,10 @@ fn presentation_keeps_multipliers_in_range_above_one_and_at_zero() {
     ];
     assert_draw_colours(&draws[0], expected);
     assert!(draws[0].color[0] > 1., "color carries the maximum, above 1");
-    assert_eq!(draws[0].color[2], 0.);
+    near(&draws[0].color[2..3], &[0.]);
     for multiplier in draws[0].corner_colors.unwrap() {
-        assert_eq!(
-            multiplier[2], 1.,
-            "a channel 0 everywhere uses multiplier 1"
-        );
+        // A channel that is 0 at every corner uses multiplier 1.
+        near(&multiplier[2..3], &[1.]);
     }
 }
 

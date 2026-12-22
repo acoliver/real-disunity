@@ -2,9 +2,13 @@
 use super::common::texture_binding;
 use super::fixture::{self, Rig};
 use std::sync::{Arc, Mutex};
-use worldrunner_render_post::{FrameError, FrameFeature, GamePlace, PassEntry, PassSlot, PrepareContext};
+use worldrunner_render_post::{
+    FrameError, FrameFeature, GamePlace, PassEntry, PassSlot, PrepareContext,
+};
 use worldrunner_render_program::binding::{EngineSemantic, ResourceLayout};
-use worldrunner_render_program::module::{StageDeclarations, StageKind, StageModule, StageProgram, StageSource};
+use worldrunner_render_program::module::{
+    StageDeclarations, StageKind, StageModule, StageProgram, StageSource,
+};
 use worldrunner_render_program::runtime::Import;
 use worldrunner_render_scene::compositor::{
     ColorOutput, GameBuild, GameDraw, GameFeatureFactory, GamePassSpec, GamePasses,
@@ -58,9 +62,13 @@ impl GameFeatureFactory for AdmissionGame {
             mip_levels: 1,
             texels: Some(&[255, 0, 0, 255]),
         };
-        let resident = build.resources.declare_texture(&declaration).map_err(|error| {
-            FrameError::FeaturePreparation { feature: FEATURE, reason: error.to_string() }
-        })?;
+        let resident = build
+            .resources
+            .declare_texture(&declaration)
+            .map_err(|error| FrameError::FeaturePreparation {
+                feature: FEATURE,
+                reason: error.to_string(),
+            })?;
         let runtime = build.resources.runtime();
         let binding = texture_binding(
             0,
@@ -68,60 +76,89 @@ impl GameFeatureFactory for AdmissionGame {
             wgpu::TextureSampleType::Float { filterable: false },
         );
         let external_layout = ResourceLayout::new(vec![binding]);
-        let layout = runtime.external_set(external_layout.clone()).map_err(|error| {
-            FrameError::FeaturePreparation { feature: FEATURE, reason: error.to_string() }
-        })?;
+        let layout = runtime
+            .external_set(external_layout.clone())
+            .map_err(|error| FrameError::FeaturePreparation {
+                feature: FEATURE,
+                reason: error.to_string(),
+            })?;
         let vertex = stage("vs", StageKind::Vertex, WGSL, StageDeclarations::default());
         let fragment = stage(
             "fs",
             StageKind::Fragment,
             WGSL,
-            StageDeclarations { resources: external_layout, constants: Vec::new() },
+            StageDeclarations {
+                resources: external_layout,
+                constants: Vec::new(),
+            },
         );
-        let program = runtime.graphics_program_in(&vertex, &fragment, std::slice::from_ref(&layout))
+        let program = runtime
+            .graphics_program_in(&vertex, &fragment, std::slice::from_ref(&layout))
             .map_err(|error| FrameError::FeaturePreparation {
                 feature: FEATURE,
                 reason: error.to_string(),
             })?;
         drop(runtime);
-        let base = build.resources.import_texture(EngineSemantic::named(SEMANTIC), resident)
+        let base = build
+            .resources
+            .import_texture(EngineSemantic::named(SEMANTIC), resident)
             .map_err(|error| FrameError::FeaturePreparation {
                 feature: FEATURE,
                 reason: error.to_string(),
             })?;
-        let mut draw = GameDraw::fullscreen(FEATURE, build.resources.clone(), program, layout, vec![base])?;
+        let mut draw = GameDraw::fullscreen(
+            FEATURE,
+            build.resources.clone(),
+            program,
+            layout,
+            vec![base],
+        )?;
         let resources = build.resources.clone();
         let targets = build.targets.clone();
         let lending = self.lending.clone();
         let pass = GamePassSpec::new(GamePlace::BeforePost, 0).writing([ColorOutput::Frame]);
-        Ok(build.draw_feature(vec![pass], move |context: &mut PrepareContext<'_>| {
-            let imports = match *lending.lock().unwrap() {
-                Lending::Base => Vec::new(),
-                Lending::Resident => vec![resources.import_texture(
-                    EngineSemantic::named(SEMANTIC), resident,
-                ).map_err(|error| FrameError::FeaturePreparation {
-                    feature: FEATURE,
-                    reason: error.to_string(),
-                })?],
-                Lending::Target => {
-                    let texture = targets.texture(TARGET)?;
-                    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-                    vec![Import::texture(EngineSemantic::named(SEMANTIC), texture, view)]
-                }
-            };
-            let entry = PassEntry::new(PassSlot::Game(GamePlace::BeforePost));
-            let target = worldrunner_render_scene::compositor::PassTarget::of(context, entry)?;
-            let state = target.render_state(worldrunner_render_program::state::RasterState {
-                cull: None,
-                front_face: wgpu::FrontFace::Ccw,
-                alpha_to_coverage: false,
-            });
-            draw.prepare(context, entry, &state, &imports).map(|ready| vec![ready])
-        }))
+        Ok(
+            build.draw_feature(vec![pass], move |context: &mut PrepareContext<'_>| {
+                let imports = match *lending.lock().unwrap() {
+                    Lending::Base => Vec::new(),
+                    Lending::Resident => vec![
+                        resources
+                            .import_texture(EngineSemantic::named(SEMANTIC), resident)
+                            .map_err(|error| FrameError::FeaturePreparation {
+                                feature: FEATURE,
+                                reason: error.to_string(),
+                            })?,
+                    ],
+                    Lending::Target => {
+                        let texture = targets.texture(TARGET)?;
+                        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                        vec![Import::texture(
+                            EngineSemantic::named(SEMANTIC),
+                            texture,
+                            view,
+                        )]
+                    }
+                };
+                let entry = PassEntry::new(PassSlot::Game(GamePlace::BeforePost));
+                let target = worldrunner_render_scene::compositor::PassTarget::of(context, entry)?;
+                let state = target.render_state(worldrunner_render_program::state::RasterState {
+                    cull: None,
+                    front_face: wgpu::FrontFace::Ccw,
+                    alpha_to_coverage: false,
+                });
+                draw.prepare(context, entry, &state, &imports)
+                    .map(|ready| vec![ready])
+            }),
+        )
     }
 }
 
-fn stage(entry: &str, kind: StageKind, source: &str, declarations: StageDeclarations) -> StageProgram {
+fn stage(
+    entry: &str,
+    kind: StageKind,
+    source: &str,
+    declarations: StageDeclarations,
+) -> StageProgram {
     StageProgram::new(
         StageModule {
             source: StageSource::Wgsl(Arc::from(source)),
@@ -136,7 +173,9 @@ fn stage(entry: &str, kind: StageKind, source: &str, declarations: StageDeclarat
 fn render(lending: Lending) -> Result<Vec<[u8; 4]>, FrameError> {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let scene = fixture::quad_scene();
-    let factory = Arc::new(AdmissionGame { lending: Arc::new(Mutex::new(lending)) });
+    let factory = Arc::new(AdmissionGame {
+        lending: Arc::new(Mutex::new(lending)),
+    });
     let mut rig = Rig::new(&scene, fixture::SIZE, |settings| {
         settings.game_passes = GamePasses::new().with(factory);
     });

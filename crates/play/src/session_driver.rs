@@ -30,7 +30,7 @@ fn session_action(outstanding: bool, needs_redraw: bool) -> SessionAction {
 }
 
 fn session_timed_out(elapsed: Duration) -> bool {
-    elapsed >= Duration::from_secs(300)
+    elapsed >= Duration::from_mins(5)
 }
 
 /// The windowless loop and its driver callbacks run on the same thread. Even a held

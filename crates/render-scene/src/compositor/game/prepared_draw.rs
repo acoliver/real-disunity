@@ -125,6 +125,10 @@ impl GameDraw {
     /// Maps external texture bindings to frame or target layers they sample. Every frame or
     /// target texture must be mapped; independent resident textures may remain unmapped.
     /// Repeating a semantic maps each layer of an array texture.
+    ///
+    /// # Errors
+    /// [`FrameError::FeaturePreparation`] when a semantic is missing, is not a texture binding,
+    /// or repeats the same read layer.
     pub fn reading(
         mut self,
         reads: Vec<(
@@ -161,6 +165,7 @@ impl GameDraw {
         self.reads = reads;
         Ok(self)
     }
+    /// A fullscreen triangle draw with the supplied external set and base imports.
 
     /// # Errors
     /// [`FrameError::FeaturePreparation`] when the program declares external sets
@@ -251,7 +256,15 @@ impl GameDraw {
     ) -> Result<ReadyDraw, FrameError> {
         let target = PassTarget::of(context, entry)?;
         check_depth_write(self.name, &target, state)?;
-        check_external_textures(self.name, context, entry, imports, &self.reads)?;
+        check_external_textures(
+            self.name,
+            context,
+            entry,
+            imports,
+            &self.reads,
+            self.external.layout(),
+            target.writes_depth(),
+        )?;
         let group = self
             .external
             .resolve(&self.resources, imports)
@@ -455,14 +468,30 @@ fn check_external_textures(
         worldrunner_render_program::binding::EngineSemantic,
         worldrunner_render_post::ResourceRef,
     )],
+    layout: &worldrunner_render_program::runtime::ExternalSet,
+    writes_depth: bool,
 ) -> Result<(), FrameError> {
     let reads = context.sampled_reads(entry)?;
     let pass = context.pass(entry)?;
     for import in imports {
+        let is_storage = layout.bindings.bindings.iter().any(|binding| {
+            matches!(&binding.source, worldrunner_render_program::binding::BindingSource::Engine(semantic) if semantic == &import.semantic)
+                && matches!(binding.kind, worldrunner_render_program::binding::ResourceKind::StorageImage { .. })
+        });
+        if is_storage {
+            return Err(refusal(
+                name,
+                entry,
+                &format!(
+                    "external binding {} imports a storage texture",
+                    import.semantic
+                ),
+            ));
+        }
         let ImportedResource::Texture(texture) = &import.resource else {
             continue;
         };
-        if attachment_aliases(context, pass, texture) {
+        if attachment_aliases(context, pass, texture, writes_depth) {
             return Err(refusal(
                 name,
                 entry,
@@ -515,17 +544,20 @@ fn attachment_aliases(
     context: &PrepareContext<'_>,
     pass: &worldrunner_render_post::PassDeclaration,
     texture: &worldrunner_render_program::runtime::ImportedTexture,
+    writes_depth: bool,
 ) -> bool {
+    let overlaps = |resource: worldrunner_render_post::ResourceRef| {
+        context.resource(resource).is_ok_and(|view| {
+            view.texture() == &texture.texture
+                && texture.range.mips.contains(&resource.mip)
+                && texture.range.layers.contains(&resource.layer)
+        })
+    };
     pass.color
         .iter()
         .chain(&pass.additional_colors)
-        .any(|color| {
-            context.resource(color.resource).is_ok_and(|view| {
-                view.texture() == &texture.texture
-                    && texture.range.mips.contains(&color.resource.mip)
-                    && texture.range.layers.contains(&color.resource.layer)
-            })
-        })
+        .any(|attachment| overlaps(attachment.resource))
+        || writes_depth && pass.depth.as_ref().is_some_and(|depth| overlaps(depth.resource))
 }
 
 fn refusal(name: &'static str, entry: PassEntry, reason: &str) -> FrameError {

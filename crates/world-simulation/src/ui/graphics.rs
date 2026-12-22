@@ -5,7 +5,7 @@ use crate::presentation::SpriteLighting;
 use crate::presentation::extraction::{
     ScreenCamera, SpriteQuad, WorldRenderPlan, camera_admits, ui_corners,
 };
-use crate::ui::clip::{CanvasClip, Clipped};
+use crate::ui::clip::{CanvasClip, ClipQuad};
 use crate::ui::group::{effective_alpha, groups_by_object};
 use crate::ui::tint::{channel, modulate, unit};
 use crate::ui::{CanvasRenderer, RectLayout, UiLayout, UiMaterial, UiTexture};
@@ -136,23 +136,23 @@ fn graphic(
         .quads
         .iter()
         .filter_map(|quad| {
-            let world = quad
-                .positions
-                .map(|p| rect.local_to_world.transform_point3(glam::Vec3::from(p)));
-            let (world, uv_rect, extra_uv, colors) = match clip.map_or(Clipped::Whole, |c| {
-                c.clip(world, quad.uv_rect, quad.extra_uv, quad.colors)
-            }) {
-                Clipped::Whole => (world, quad.uv_rect, quad.extra_uv, quad.colors),
-                Clipped::Outside => return None,
-                Clipped::Cut(world, uv_rect, extra_uv, colors) => {
-                    (world, uv_rect, extra_uv, colors)
-                }
+            let whole = ClipQuad {
+                world: quad
+                    .positions
+                    .map(|p| rect.local_to_world.transform_point3(glam::Vec3::from(p))),
+                uv_rect: quad.uv_rect,
+                extra_uv: quad.extra_uv,
+                colors: quad.colors,
+            };
+            let drawn = match clip {
+                Some(clip) => clip.clip(whole)?,
+                None => whole,
             };
             Some(UiGraphicQuad {
-                corners: world.map(|p| rect.drawn_world_point(p).to_array()),
-                uv_rect,
-                colors: colors.map(|color| modulate(tint, color)),
-                extra_uv,
+                corners: drawn.world.map(|p| rect.drawn_world_point(p).to_array()),
+                uv_rect: drawn.uv_rect,
+                colors: drawn.colors.map(|color| modulate(tint, color)),
+                extra_uv: drawn.extra_uv,
             })
         })
         .collect();

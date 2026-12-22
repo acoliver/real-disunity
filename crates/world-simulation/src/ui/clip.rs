@@ -16,16 +16,17 @@ pub(crate) struct CanvasClip {
     world_from_canvas: Mat4,
 }
 
-/// What the clip rectangle does to one quad.
+/// A quad to clip, or the part of it that is drawn.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Clipped {
-    /// The quad is drawn as it is.
-    Whole,
-    /// No part of the quad is inside the rectangle.
-    Outside,
-    /// The part inside the rectangle: world corners, texture rectangle, the extra texture
-    /// coordinates of each corner and its colour.
-    Cut([Vec3; 4], [f32; 4], [UiExtraUv; 4], [[f32; 4]; 4]),
+pub(crate) struct ClipQuad {
+    /// The world corners.
+    pub(crate) world: [Vec3; 4],
+    /// As `UiGraphicQuad::uv_rect`.
+    pub(crate) uv_rect: [f32; 4],
+    /// The extra texture coordinates of each corner.
+    pub(crate) extra_uv: [UiExtraUv; 4],
+    /// The colour of each corner.
+    pub(crate) colors: [[f32; 4]; 4],
 }
 
 /// The bounding box of four canvas-space corners that form an axis aligned rectangle, and where
@@ -52,39 +53,34 @@ impl CanvasClip {
         })
     }
 
-    /// Clips the quad with the world corners `world`, texture rectangle `uv_rect` (as
-    /// `UiGraphicQuad::uv_rect`), extra texture coordinates `extra_uv` and colours at the
-    /// corners. A quad that is not axis aligned in canvas space is kept whole.
-    pub(crate) fn clip(
-        &self,
-        world: [Vec3; 4],
-        uv_rect: [f32; 4],
-        extra_uv: [UiExtraUv; 4],
-        colors: [[f32; 4]; 4],
-    ) -> Clipped {
-        let canvas = world.map(|p| self.canvas_from_world.transform_point3(p));
+    /// The part of `quad` inside the rectangle, or `None` when no part is. A quad that is not
+    /// axis aligned in canvas space is kept whole.
+    pub(crate) fn clip(&self, quad: ClipQuad) -> Option<ClipQuad> {
+        let canvas = quad
+            .world
+            .map(|p| self.canvas_from_world.transform_point3(p));
         let Some(frame) = Frame::of(&canvas.map(Vec3::truncate)) else {
-            return Clipped::Whole;
+            return Some(quad);
         };
         let low = frame.min.max(self.min);
         let high = frame.max.min(self.max);
         if low.x >= high.x || low.y >= high.y {
-            return Clipped::Outside;
+            return None;
         }
         if low.cmple(frame.min).all() && high.cmpge(frame.max).all() {
-            return Clipped::Whole;
+            return Some(quad);
         }
         let kept: [Vec2; 4] = std::array::from_fn(|i| low + (high - low) * frame.sides[i]);
-        let corners = std::array::from_fn(|i| {
+        let world = std::array::from_fn(|i| {
             self.world_from_canvas
                 .transform_point3(kept[i].extend(canvas[i].z))
         });
-        Clipped::Cut(
-            corners,
-            frame.texture_rect(&kept, uv_rect),
-            frame.extra_uv(&kept, extra_uv),
-            frame.colors(&kept, colors),
-        )
+        Some(ClipQuad {
+            world,
+            uv_rect: frame.texture_rect(&kept, quad.uv_rect),
+            extra_uv: frame.extra_uv(&kept, quad.extra_uv),
+            colors: frame.colors(&kept, quad.colors),
+        })
     }
 }
 

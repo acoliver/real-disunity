@@ -157,20 +157,11 @@ internal static class AnimatorRegistrationTests
             var overrides = new AnimatorOverrideController(new TwoClips(original, other));
             animator.runtimeAnimatorController = overrides;
             animator.Play("Walk");
-            DisunityHost.Step(0f);
-            DisunityHost.Step(1f / 3f);
-            DisunityHost.Step(1f / 6f);
-            Expect.Near(0.5f, child.transform.localPosition.x, "the original plays before any override");
+            HalfSecond(animator, child, 0.5f);
 
-            overrides["Walk"] = replacement;
-            animator.runtimeAnimatorController = overrides;
-            animator.Play("Walk");
-            DisunityHost.Step(0f);
-            DisunityHost.Step(1f / 3f);
-            DisunityHost.Step(1f / 6f);
-            Expect.Near(2f, child.transform.localPosition.x, "an override change reaches the world on reassignment");
-
-            // Changing the base controller also re-registers.
+            // Changing the base controller also re-registers, with a distinct
+            // value: a quarter second of the 8x clip reads 2. Covered more
+            // fully by OverrideControllersReregisterOnDistinctValueChange.
             var fast = new AnimationClip { name = "Fast", legacy = true };
             fast.SetCurve("Child", typeof(Transform), "localPosition.x", AnimationCurve.Linear(0f, 0f, 1f, 8f));
             overrides.runtimeAnimatorController = new TwoClips(fast, other);
@@ -317,30 +308,34 @@ internal static class AnimatorRegistrationTests
         try
         {
             var (_, child, animator) = AnimatorWithChild();
-            var first = new AnimatorOverrideController(new TwoClips(LinearClip("Walk", 1f), new AnimationClip { name = "Idle" }));
-            animator.runtimeAnimatorController = first;
+            // One override object, two clips of the same shape, swapped inside
+            // the same controller object and re-assigned by the same reference.
+            var walkOne = LinearClip("Walk", 1f);
+            var walkTwo = LinearClip("Walk", 2f);
+            var baseController = new TwoClips(walkOne, new AnimationClip { name = "Idle" });
+            var overrides = new AnimatorOverrideController(baseController);
+            animator.runtimeAnimatorController = overrides;
             animator.Play("Walk");
             HalfSecond(animator, child, 0.5f);
 
-            var second = new AnimatorOverrideController(new TwoClips(LinearClip("Walk", 2f), new AnimationClip { name = "Idle" }));
-            animator.runtimeAnimatorController = second;
+            var baseSecond = new TwoClips(walkTwo, new AnimationClip { name = "Idle" });
+            overrides.runtimeAnimatorController = baseSecond;
+            animator.runtimeAnimatorController = overrides;
             animator.Play("Walk");
             HalfSecond(animator, child, 1f);
 
-            var holder = new AnimatorOverrideController(new TwoClips(LinearClip("Walk", 1f), new AnimationClip { name = "Idle" }));
-            animator.runtimeAnimatorController = holder;
+            overrides.runtimeAnimatorController = baseController;
+            animator.runtimeAnimatorController = overrides;
             animator.Play("Walk");
             HalfSecond(animator, child, 0.5f);
 
-            var baseFirst = new TwoClips(LinearClip("Walk", 1f), new AnimationClip { name = "Idle" });
-            animator.runtimeAnimatorController = baseFirst;
-            animator.Play("Walk");
-            HalfSecond(animator, child, 0.5f);
-
-            var baseSecond = new TwoClips(LinearClip("Walk", 4f), new AnimationClip { name = "Idle" });
+            // The same clip swap inside one plain controller object.
             animator.runtimeAnimatorController = baseSecond;
             animator.Play("Walk");
-            HalfSecond(animator, child, 2f);
+            HalfSecond(animator, child, 1f);
+            animator.runtimeAnimatorController = baseController;
+            animator.Play("Walk");
+            HalfSecond(animator, child, 0.5f);
         }
         finally { DisunityHost.UnloadWorld(); }
     }
@@ -382,6 +377,17 @@ internal static class AnimatorRegistrationTests
             animator.runtimeAnimatorController = duplicates;
             animator.Play("Dup");
             HalfSecond(animator, child, 0.5f);
+
+            // Override one of the two by clip and re-assign; the other still plays.
+            var duplicateReplacement = LinearClip("DupReplacement", 4f);
+            var duplicateOverrides = new AnimatorOverrideController(duplicates);
+            duplicateOverrides[duplicateOne] = duplicateReplacement;
+            animator.runtimeAnimatorController = duplicateOverrides;
+            animator.Play("Dup");
+            HalfSecond(animator, child, 2f);
+            Expect.That(duplicateOverrides[duplicateOne] == duplicateReplacement, "the by-clip override sticks");
+            Expect.That(duplicateOverrides.animationClips.Contains(duplicateTwo), "the other same-named clip still lists");
+            Expect.That(AnimatorWorld.ClipHandleOf(duplicateTwo) != 0, "the other clip still registers its own curve");
         }
         finally { DisunityHost.UnloadWorld(); }
     }
@@ -560,6 +566,9 @@ internal static class AnimatorRegistrationTests
             overrides.runtimeAnimatorController = null;
             animator.runtimeAnimatorController = overrides;
             Expect.Equal(0, animator.GetCurrentAnimatorClipInfoCount(0), "an override without a base stops playback");
+            var stoppedAt = child.transform.localPosition.x;
+            DisunityHost.Step(0.25f);
+            Expect.Near(stoppedAt, child.transform.localPosition.x, "the child's position no longer changes after the base is lost");
 
             var other = new TwoClips(LinearClip("Walk", 1f), new AnimationClip { name = "Idle" });
             animator.runtimeAnimatorController = other;

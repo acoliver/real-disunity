@@ -140,10 +140,9 @@ fn the_renderer_colour_and_inherited_alpha_multiply_every_corner() {
             ..CanvasRenderer::default()
         },
     );
-    // Renderer colour [2, 0.5, 1, 0.5] times alpha 0.5 gives tint [2, 0.5, 1, 0.25];
-    // modulate clamps each product and the alpha to 0..=1. Corners run lower left,
-    // lower right, upper right, upper left, so the vertex colours are CORNERS in
-    // input order 0, 3, 2, 1.
+    // Renderer colour [2, 0.5, 1, 0.5] with alpha 0.5 gives the tint [2, 0.5, 1, 0.25], and
+    // products above 1 are kept. Corners run lower left, lower right, upper right, upper
+    // left, so the vertex colours are CORNERS in input order 0, 3, 2, 1.
     let expected = [
         [2., 0.125, 0., 0.25],
         [2., 0.5, 1., 0.0625],
@@ -155,7 +154,9 @@ fn the_renderer_colour_and_inherited_alpha_multiply_every_corner() {
     }
 }
 
-fn presentation_draws(world: &World) -> Vec<worldrunner_world_simulation::ui::presentation::UiDraw> {
+fn presentation_draws(
+    world: &World,
+) -> Vec<worldrunner_world_simulation::ui::presentation::UiDraw> {
     let fonts = FontBook::new(UiLimits::default()).unwrap();
     let plan = extract_ui(world, &fonts, VIEWPORT).unwrap();
     UiPresentation::from_plan(&plan).draws
@@ -248,7 +249,10 @@ fn presentation_keeps_multipliers_in_range_above_one_and_at_zero() {
     assert!(draws[0].color[0] > 1., "color carries the maximum, above 1");
     assert_eq!(draws[0].color[2], 0.);
     for multiplier in draws[0].corner_colors.unwrap() {
-        assert_eq!(multiplier[2], 1., "a channel 0 everywhere uses multiplier 1");
+        assert_eq!(
+            multiplier[2], 1.,
+            "a channel 0 everywhere uses multiplier 1"
+        );
     }
 }
 

@@ -138,9 +138,7 @@ impl Frame {
     fn colors(&self, kept: &[Vec2; 4], colors: [[f32; 4]; 4]) -> [[f32; 4]; 4] {
         std::array::from_fn(|corner| {
             let place = (kept[corner] - self.min) / (self.max - self.min);
-            std::array::from_fn(|channel| {
-                self.blend(colors.map(|color| color[channel]), place)
-            })
+            std::array::from_fn(|channel| self.blend(colors.map(|color| color[channel]), place))
         })
     }
 

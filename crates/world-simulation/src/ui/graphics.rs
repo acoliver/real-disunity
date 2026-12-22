@@ -144,7 +144,9 @@ fn graphic(
             }) {
                 Clipped::Whole => (world, quad.uv_rect, quad.extra_uv, quad.colors),
                 Clipped::Outside => return None,
-                Clipped::Cut(world, uv_rect, extra_uv, colors) => (world, uv_rect, extra_uv, colors),
+                Clipped::Cut(world, uv_rect, extra_uv, colors) => {
+                    (world, uv_rect, extra_uv, colors)
+                }
             };
             Some(UiGraphicQuad {
                 corners: world.map(|p| rect.drawn_world_point(p).to_array()),

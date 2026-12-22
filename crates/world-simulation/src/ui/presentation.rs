@@ -288,8 +288,7 @@ impl UiPresentation {
             let canvas_camera = cameras.get(&graphic.object).copied();
             for triangle in &graphic.triangles {
                 let [a, b, c] = *triangle;
-                let (color, corner_colors) =
-                    split_colors([a.color, b.color, c.color, c.color]);
+                let (color, corner_colors) = split_colors([a.color, b.color, c.color, c.color]);
                 self.draws.push(UiDraw {
                     canvas_camera,
                     kind: UiDrawKind::Graphic,
@@ -369,6 +368,7 @@ impl UiPresentation {
         }
     }
 }
+
 /// Splits four corner colours into a draw's `color` and `corner_colors`. Uniform colours
 /// stay as one `color` with `corner_colors` unset. Otherwise `color` holds the per-channel
 /// maximum and each corner colour is a multiplier of it, 1 where the maximum is 0.

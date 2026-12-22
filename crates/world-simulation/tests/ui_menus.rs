@@ -287,10 +287,7 @@ fn scroll_clip_reaches_text_and_graphic_contributions_and_style() {
     );
     r.style_plan(&w, &mut plan).unwrap();
     for color in plan.graphics[0].graphic.quads[0].colors {
-        assert_eq!(
-            color.map(f32::to_bits),
-            [1., 0., 0., 1.].map(f32::to_bits)
-        );
+        assert_eq!(color.map(f32::to_bits), [1., 0., 0., 1.].map(f32::to_bits));
     }
     assert_eq!(
         plan.texts[0].color.map(f32::to_bits),

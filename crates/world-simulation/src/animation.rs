@@ -260,7 +260,28 @@ fn validate_clip(clip: &AnimationClip) -> Result<(), WorldError> {
             }
         }
     }
+    if clip
+        .curves
+        .iter()
+        .flat_map(|curve| curve.target.curves())
+        .flatten()
+        .flat_map(|curve| curve.keys.iter())
+        .any(|key| f64::from(key.time) > f64::from(clip.length))
+    {
+        return Err(invalid("a key's time is past the clip's length"));
+    }
     Ok(())
+}
+
+impl CurveTarget {
+    fn curves(&self) -> Vec<&Option<Curve>> {
+        match self {
+            CurveTarget::Translation(curves) | CurveTarget::Scale(curves) => {
+                curves.iter().collect()
+            }
+            CurveTarget::Rotation(curves) => curves.iter().collect(),
+        }
+    }
 }
 
 fn next_id(len: usize) -> Result<u32, WorldError> {
@@ -269,7 +290,8 @@ fn next_id(len: usize) -> Result<u32, WorldError> {
 
 impl World {
     /// Stores a clip. Every curve needs a key, finite key times and values in ascending time
-    /// and slopes that are not NaN; the length must be finite and not negative.
+    /// and slopes that are not NaN; the length must be finite and not negative, and no key
+    /// may sit past it.
     pub fn add_animation_clip(
         &mut self,
         clip: AnimationClip,

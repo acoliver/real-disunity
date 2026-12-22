@@ -57,6 +57,11 @@ pub(crate) struct SessionDriver {
     session: SessionScript,
     awaiting_submission: bool,
     fence: PresentationFence,
+    /// The latest generation accepted by the update in flight, or `None`
+    /// when no update has accepted one. A presentation drawn before that
+    /// generation publishes still shows the previous scene, so the fence
+    /// stays up until a presentation includes it or a refusal arrives.
+    waiting_generation: Option<u64>,
 }
 
 impl SessionDriver {
@@ -66,6 +71,7 @@ impl SessionDriver {
             session,
             awaiting_submission: false,
             fence: PresentationFence::default(),
+            waiting_generation: None,
         }
     }
 
@@ -162,7 +168,12 @@ impl SessionDriver {
 
 impl RetainedDriver for SessionDriver {
     fn update(&mut self, viewer: &mut RetainedHost, tick: &RetainedTick) -> Result<(), String> {
+        let before = viewer.accepted_generation();
         self.step(viewer, tick).map_err(|error| error.to_string())?;
+        let after = viewer.accepted_generation();
+        if after > before {
+            self.waiting_generation = Some(after);
+        }
         // Held turns submit a frame too, so every successful update leaves a
         // submission outstanding until its presentation event clears the fence.
         self.fence.mark_submitted();
@@ -181,10 +192,22 @@ impl RetainedDriver for SessionDriver {
         match event {
             RetainedEvent::SettingsRefused { .. } => {
                 self.awaiting_submission = true;
+                self.waiting_generation = None;
                 self.fence.mark_presented();
                 self.session.refused_submission();
             }
             RetainedEvent::Presented { .. } | RetainedEvent::RenderedOffscreen { .. } => {
+                if let Some(generation) = self.waiting_generation
+                    && generation > viewer.published_generation()
+                {
+                    // The frame still shows the previous scene; the update
+                    // accepted this generation has not been published yet.
+                    // Keep the fence up so the loop keeps driving the
+                    // preparation, and keep the presentation from
+                    // completing a step or wait.
+                    return self.driver.event(viewer, event);
+                }
+                self.waiting_generation = None;
                 self.awaiting_submission = false;
                 self.fence.mark_presented();
                 self.on_presented().map_err(|error| error.to_string())?;
@@ -498,4 +521,67 @@ mod tests {
         assert!(!session_timed_out(Duration::from_secs(299)));
         assert!(session_timed_out(Duration::from_mins(5)));
     }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn stale_presentation_holds_the_step_until_the_generation_publishes() {
+        use worldrunner_render_plan::{SceneDirection, SceneSun};
+        use worldrunner_scene_viewer::RetainedUpdate;
+
+        let _turn = fixture_turn();
+        let (prepared, _data) = prepared("session-ui.fixture");
+        let (mut viewer, inner, _gpu) =
+            crate::retained_driver::start_driver_for_session(&prepared, &window([64, 64])).unwrap();
+        let (commands, inbox) = mpsc::channel();
+        let (replies, results) = mpsc::channel();
+        let dt = Duration::from_millis(16);
+        let tick = RetainedTick {
+            frame: 0,
+            elapsed: Duration::ZERO,
+            dt,
+        };
+        let mut driver = SessionDriver::new(inner, SessionScript::new(inbox, replies, dt));
+        commands.send(SessionCommand::Step { ticks: 1 }).unwrap();
+        assert!(matches!(driver.session.next(&tick), Turn::Advance { .. }));
+        let sun = SceneSun {
+            direction: SceneDirection::new([0, 0, 1_000_000]).unwrap(),
+            irradiance_micro: 1_000_000,
+        };
+        let effects = crate::scene_light::lit_effects(sun, viewer.options().camera).unwrap();
+        viewer
+            .apply(RetainedUpdate::Settings(Box::new(effects)))
+            .unwrap();
+        let generation = viewer.accepted_generation();
+        assert!(generation > viewer.published_generation());
+        driver.waiting_generation = Some(generation);
+        driver.fence.mark_submitted();
+        let mut event_host = RetainedEventHost::new(&mut viewer);
+        driver
+            .event(
+                &mut event_host,
+                &RetainedEvent::Presented { frame: 0 },
+            )
+            .unwrap();
+        // The stale presentation still shows the previous scene, so the
+        // step must not reply and the fence must stay up.
+        assert!(driver.fence.is_outstanding());
+        assert!(results.try_recv().is_err());
+        // Publish the generation, then a presentation completes the step.
+        viewer.publish_next_edit_for_test();
+        assert!(viewer.published_generation() >= generation);
+        driver.waiting_generation = Some(generation);
+        driver.fence.mark_submitted();
+        let mut event_host = RetainedEventHost::new(&mut viewer);
+        driver
+            .event(
+                &mut event_host,
+                &RetainedEvent::Presented { frame: 1 },
+            )
+            .unwrap();
+        assert!(!driver.fence.is_outstanding());
+        let reply = results.try_recv().unwrap();
+        assert_eq!(reply.tick, 1);
+        assert!(reply.error.is_none(), "{reply:?}");
+    }
+
 }

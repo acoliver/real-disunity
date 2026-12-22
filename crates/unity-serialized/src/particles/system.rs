@@ -2,7 +2,10 @@
 //! not establish keep a neutral name and a comment saying so; the decoder reads every field
 //! in order and never seeks.
 
-use crate::{object::PPtr, particles::common::{MinMaxCurve, MinMaxGradient}};
+use crate::{
+    object::PPtr,
+    particles::common::{MinMaxCurve, MinMaxGradient},
+};
 
 /// The fields before the modules: the component header and the emitter's general settings.
 #[derive(Clone, Debug, PartialEq)]

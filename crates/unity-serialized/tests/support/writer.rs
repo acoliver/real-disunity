@@ -38,7 +38,13 @@ impl CurveSpec {
     }
 
     /// A curve-mode curve with the given keys and scalar pair.
-    pub fn curved(mode: i32, scalar_max: f32, scalar_min: f32, max_keys: Vec<Key>, min_keys: Vec<Key>) -> Self {
+    pub fn curved(
+        mode: i32,
+        scalar_max: f32,
+        scalar_min: f32,
+        max_keys: Vec<Key>,
+        min_keys: Vec<Key>,
+    ) -> Self {
         Self {
             mode,
             scalar_max,
@@ -156,7 +162,9 @@ pub fn bursts(w: &mut ObjectWriter, list: &[BurstSpec]) {
     for burst in list {
         w.f32(burst.time);
         minmax_curve(w, &burst.count);
-        w.i32(burst.cycles).f32(burst.interval).f32(burst.probability);
+        w.i32(burst.cycles)
+            .f32(burst.interval)
+            .f32(burst.probability);
     }
 }
 

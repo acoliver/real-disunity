@@ -1,7 +1,5 @@
 //! Synthetic serialized files for tests, so no test depends on a game.
 
-pub mod writer;
-
 use worldrunner_unity_serialized::{
     ClassId, External, ScriptRef, SerializedType,
     write::{FileContents, ObjectData},

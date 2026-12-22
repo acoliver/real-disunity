@@ -1,25 +1,27 @@
 #[path = "support/decode.rs"]
 mod decode;
 mod support;
+#[path = "support/writer.rs"]
+mod writer;
 
 use decode::decode_one;
-use support::writer::{
-    BurstSpec, CurveSpec, GradientSpec, Key, byte_list, bursts, gradient, minmax_curve,
-    minmax_gradient, refs, renderer_base,
-};
 use worldrunner_unity_serialized::{
     ClassId, SerializedError,
     graphics::{Renderer, RendererSettings},
     object::{ObjectReader, PPtr},
     particles::{
-        AnimationCurve, Burst, ColorBySpeedModule, ColorOverLifetimeModule,
-        CollisionModule, EmissionModule, ExternalForcesModule, ForceOverLifetimeModule,
-        Gradient, InheritVelocityModule, InitialModule, Keyframe, LimitVelocityModule,
-        MinMaxCurve, MinMaxGradient, NoiseModule, ParticleSystem, ParticleSystemRenderer,
-        RotationBySpeedModule, RotationOverLifetimeModule, ShapeModule, SizeOverLifetimeModule,
-        SubEmittersModule, TextureSheetModule, TrailsModule, VelocityOverLifetimeModule,
+        AnimationCurve, Burst, CollisionModule, ColorBySpeedModule, ColorOverLifetimeModule,
+        EmissionModule, ExternalForcesModule, ForceOverLifetimeModule, Gradient,
+        InheritVelocityModule, InitialModule, Keyframe, LimitVelocityModule, MinMaxCurve,
+        MinMaxGradient, NoiseModule, ParticleSystem, ParticleSystemRenderer, RotationBySpeedModule,
+        RotationOverLifetimeModule, ShapeModule, SizeOverLifetimeModule, SubEmittersModule,
+        TextureSheetModule, TrailsModule, VelocityOverLifetimeModule,
     },
     write::ObjectWriter,
+};
+use writer::{
+    BurstSpec, CurveSpec, GradientSpec, Key, bursts, byte_list, gradient, minmax_curve,
+    minmax_gradient, refs, renderer_base,
 };
 
 const fn ptr(path_id: i64) -> PPtr {
@@ -29,7 +31,15 @@ const fn ptr(path_id: i64) -> PPtr {
     }
 }
 
-fn key(time: f32, value: f32, in_slope: f32, out_slope: f32, weighted_mode: i32, in_weight: f32, out_weight: f32) -> Key {
+fn key(
+    time: f32,
+    value: f32,
+    in_slope: f32,
+    out_slope: f32,
+    weighted_mode: i32,
+    in_weight: f32,
+    out_weight: f32,
+) -> Key {
     Key {
         time,
         value,
@@ -127,7 +137,14 @@ fn renderer_bytes(big_endian: bool, materials: &[PPtr], tail: &RendererTail) -> 
     let mut w = ObjectWriter::new(big_endian);
     renderer_base(&mut w, materials);
     w.u8(0).bytes(&[0, 0]).u8(0).align();
-    w.f32(0.0).f32(0.5).f32(0.0).f32(0.0).f32(0.0).f32(0.0).f32(1.0).f32(0.0);
+    w.f32(0.0)
+        .f32(0.5)
+        .f32(0.0)
+        .f32(0.0)
+        .f32(0.0)
+        .f32(0.0)
+        .f32(1.0)
+        .f32(0.0);
     w.i32(0);
     w.floats(&[0.0, 0.0, 0.0]).floats(&[0.0, 0.0, 0.0]);
     w.u32(0).f32(1.0).f32(0.0);
@@ -212,10 +229,7 @@ fn decodes_renderer_with_several_materials_and_stream_lengths() {
     let bytes = renderer_bytes(true, &materials, &tail);
     let decoded: ParticleSystemRenderer =
         decode_one(ClassId::PARTICLE_SYSTEM_RENDERER, bytes, true).unwrap();
-    assert_eq!(
-        decoded.renderer,
-        expected_renderer_base(materials.to_vec())
-    );
+    assert_eq!(decoded.renderer, expected_renderer_base(materials.to_vec()));
     assert_eq!(decoded.vertex_streams, tail.streams.concat());
     assert_eq!(decoded.second_vertex_streams, tail.second.concat());
     assert_eq!(decoded.meshes, tail.meshes);
@@ -252,14 +266,21 @@ fn decodes_a_gradient_of_each_mode() {
         gradient(&mut w, &spec);
         let bytes = w.finish();
         let mut reader = worldrunner_unity_serialized::object::ObjectReader::new(&bytes, false);
-        assert_eq!(Gradient::read(&mut reader).unwrap(), decoded_gradient(&spec), "mode {mode}");
+        assert_eq!(
+            Gradient::read(&mut reader).unwrap(),
+            decoded_gradient(&spec),
+            "mode {mode}"
+        );
     }
 }
 
 #[test]
 fn rejects_an_unknown_curve_mode() {
     let mut w = ObjectWriter::new(false);
-    minmax_curve(&mut w, &CurveSpec::curved(4, 1.0, 0.0, Vec::new(), Vec::new()));
+    minmax_curve(
+        &mut w,
+        &CurveSpec::curved(4, 1.0, 0.0, Vec::new(), Vec::new()),
+    );
     let bytes = w.finish();
     let mut reader = worldrunner_unity_serialized::object::ObjectReader::new(&bytes, false);
     assert!(matches!(
@@ -300,10 +321,12 @@ fn curves_of_different_lengths_do_not_shift_later_fields() {
     w.i32(77);
     let bytes = w.finish();
     let mut reader = worldrunner_unity_serialized::object::ObjectReader::new(&bytes, false);
-    assert_eq!(MinMaxCurve::read(&mut reader).unwrap(), decoded_minmax(&long));
+    assert_eq!(
+        MinMaxCurve::read(&mut reader).unwrap(),
+        decoded_minmax(&long)
+    );
     assert_eq!(reader.i32().unwrap(), 77);
 }
-
 
 // ---------------------------------------------------------------------------
 // System builder: writes every field in order with distinct values.

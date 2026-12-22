@@ -11,7 +11,7 @@ mod system_read;
 pub use common::{AnimationCurve, Burst, Gradient, Keyframe, MinMaxCurve, MinMaxGradient};
 pub use renderer::ParticleSystemRenderer;
 pub use system::{
-    ColorBySpeedModule, ColorOverLifetimeModule, CollisionModule, EmissionModule,
+    CollisionModule, ColorBySpeedModule, ColorOverLifetimeModule, EmissionModule,
     ExternalForcesModule, ForceOverLifetimeModule, InheritVelocityModule, InitialModule,
     LimitVelocityModule, NoiseModule, ParticleSystem, RotationBySpeedModule,
     RotationOverLifetimeModule, ShapeModule, SizeOverLifetimeModule, SubEmittersModule,

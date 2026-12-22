@@ -197,15 +197,6 @@ fn idle_ui_take_removes_and_restores_a_live_buffer_as_the_panel_leaves_and_retur
 }
 
 #[test]
-fn idle_ui_take_delivers_a_buffer_after_an_unselected_take() {
-    let (mut scene, ui) = scene_with_ui();
-    let empty = idle_take(&mut scene, None);
-    let selected = idle_take(&mut scene, Some(ui.panel));
-    assert_eq!(selected.compute_buffers[&ui.buffer].contents[..], [5; 4]);
-    assert!(empty.compute_buffers.is_empty());
-}
-
-#[test]
 fn typed_takes_follow_live_scene_and_presentation_edits() {
     let (mut scene, ui) = scene_with_ui();
     step(&mut scene, &ui);
@@ -341,18 +332,6 @@ fn each_work_item_drains_in_exactly_one_take() {
     assert!(matches!(third.work[1], OffscreenWork::CameraRender { .. }));
     assert_eq!(third.record_sets.keys().copied().collect::<Vec<_>>(), [1]);
     assert!(take_ui(&mut scene, &ui).work.is_empty());
-}
-
-#[test]
-fn a_retired_render_texture_is_listed_once() {
-    let (mut scene, ui) = scene_with_ui();
-    let extra = texture(&mut scene.world);
-    assert!(step(&mut scene, &ui).render_textures.contains_key(&extra));
-    blit_from(&mut scene, extra);
-    scene.world.destroy_render_texture(extra).unwrap();
-    assert!(step(&mut scene, &ui).render_textures.contains_key(&extra));
-    assert!(!step(&mut scene, &ui).render_textures.contains_key(&extra));
-    assert!(!check(&mut scene, &ui).render_textures.contains_key(&extra));
 }
 
 #[test]

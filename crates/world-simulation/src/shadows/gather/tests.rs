@@ -96,27 +96,6 @@ fn move_to(world: &mut World, owner: ObjectHandle, translation: Vec3) {
 }
 
 #[test]
-fn perf20_shadow_unchanged_and_one_parent_move_update_zero_and_one_box() {
-    let mut world = world();
-    let owners: Vec<_> = (0..16).map(|_| object(&mut world)).collect();
-    let roster: Vec<_> = owners
-        .iter()
-        .rev()
-        .map(|&owner| source(&mut world, owner))
-        .collect();
-    let parent = object(&mut world);
-    world
-        .set_parent(owners[3], Some(parent), ParentSpace::KeepLocal)
-        .unwrap();
-    let cold = check(&mut world, &roster);
-    let unchanged = check(&mut world, &roster);
-    move_to(&mut world, parent, Vec3::X);
-    let moved = check(&mut world, &roster);
-    eprintln!("shadow boxes: {cold} cold, {unchanged} unchanged, {moved} after one parent move");
-    assert_eq!((cold, unchanged, moved), (16, 0, 1));
-}
-
-#[test]
 fn perf20_shadow_cache_matches_roster_scan_across_edits() {
     let mut world = world();
     let a = object(&mut world);

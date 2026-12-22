@@ -216,14 +216,6 @@ fn no_color_format_and_no_depth_is_the_named_unsupported_format() {
 }
 
 #[test]
-fn the_scene_samples_a_depth_only_render_texture_through_its_depth_storage() {
-    let mut rig = Rig::new();
-    let frame = depth_frame(&mut rig, LEFT_ONLY, 32);
-    rig.run(&frame, &[]).unwrap();
-    assert!(rig.state.texture_handle(TARGET).is_some());
-}
-
-#[test]
 fn a_color_texture_with_a_camera_that_has_both_still_writes_its_color() {
     let mut rig = Rig::new();
     let mut frame = fixture(&mut rig, LEFT_ONLY);

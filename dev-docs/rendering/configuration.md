@@ -25,26 +25,22 @@ The stock wrapper exposes explicit frame operations and a restricted `FrameEncod
 
 Custom compositions can use `Configuration<T>` with a builder that includes their feature objects and allocation inventory.
 
-The viewer uses this transaction for attachment resize and retained settings changes,
-with `ViewerOptions::presentation_budget` (a fixed 1 GiB by default).
-`PresentationBudgetPolicy::Derived` delegates to `AllocationBudgetPolicy` in the
-existing configuration owner. The policy resolves the exact live replacement peak
-before allocation, adding headroom and rounding up to a positive byte granularity.
-An optional cap clamps the result and preserves typed budget rejection. Failed
-replacement leaves the published configuration and effective budget unchanged.
-The host reports the effective limit in `RetainedFrameStatistics::presentation_budget_bytes`.
-`scene-viewer::plan_presentation` uses the same configuration descriptors and
-capture reservations without constructing a device; recipe plans use the recipe's
-raster extent and native RCAS selection. `PresentationPlanning` also carries the
-retained effect-history state exposed by `ConfiguredFrameRenderer::has_effect_history`.
-Planning and live replacement share `RendererConfiguration::allocations_with_history`,
-which retains exposure storage after effects are disabled or a recipe is restored.
-Budget errors retain `required` and `budget` through `ViewerError::Configuration`.
-Retained desktop and windowless hosts include `ViewerOptions::capture_pool`
-in the initial inventory, defaulting to a fixed 256 MiB. `CapturePoolPolicy::Derived`
-evaluates the largest declared recipe once at host creation, at the policy's
-nonzero `max_extent`, using initial frame samples and AO format. It uses the
-presentation budget's checked headroom, granularity and optional cap rule.
+The viewer uses this transaction for attachment resize and retained settings changes.
+`RendererConfiguration::allocations_with_history` describes the complete allocation set,
+including retained exposure storage after effects are disabled or a recipe is restored.
+The viewer admits the set through its memory census, which tracks live and reserved device
+allocations and refuses a replacement before it is published. Capacity is device-derived;
+the viewer has no user-configurable admission limit. `scene-viewer::plan_presentation` uses the
+same descriptors and capture reservations without constructing a device; recipe plans use
+the recipe's raster extent and native RCAS selection. `PresentationPlanning` also carries
+the retained effect-history state exposed by `ConfiguredFrameRenderer::has_effect_history`.
+
+Retained desktop and windowless hosts include `ViewerOptions::capture_pool` in the initial
+inventory, defaulting to a fixed 256 MiB. `CapturePoolPolicy::Derived` evaluates the largest
+declared recipe once at host creation, at the policy's nonzero `max_extent`, using initial
+frame samples and AO format. It retains its own checked headroom, granularity and optional
+cap rule. This policy describes the host capture pool; the census counts the complete frame
+configuration allocation set once.
 Capacity stays constant across resize, effect reconfiguration and capture raster
 overrides. The inventory uses `AllocationSet::shared_cpu` with the same descriptor
 across replacements, counting the host pool once even after GPU retirement.
@@ -77,7 +73,7 @@ The retained host reads the capability from `SceneEffects::with_mesh_alpha`; cha
 
 `RetainedHost::apply` can refuse an invalid edit immediately, before changing CPU state or queuing GPU work.
 For a settings edit that `apply` accepts and queues, the renderer configuration validates the candidate before publishing its effects, shadow fitting state or scheduler.
-If the replacement peak exceeds the presentation budget, the viewer discards the refused settings and queued edits based on them.
+If the census cannot admit the replacement allocation set, the viewer discards the refused settings and queued edits based on them.
 The last published generation remains drawable and supplies the base for the next edit.
 The session delivers `RetainedEvent::SettingsRefused` before any capture cancellations for the discarded edits.
 The viewer cancels the pending offscreen packet and its receipt. The next frame can offer another packet.

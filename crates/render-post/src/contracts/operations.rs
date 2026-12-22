@@ -347,7 +347,7 @@ impl CompiledOperations {
             .get_or_init(|| stage_uploads(&self.device, &self.census, &self.operations))
             .as_ref()
             .map(Vec::as_slice)
-            .map_err(|error| error.clone())
+            .map_err(std::clone::Clone::clone)
     }
 
     /// Stage the packet once for either authored or standalone recording.

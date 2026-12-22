@@ -591,9 +591,9 @@ construction keeps its synchronous validation and pre-start editing behavior.
 
 Desktop and windowless retained startup apply the decision before presentation
 target allocation, scene preparation or residency. They use the existing option,
-selected-adapter capability and presentation-budget validation, with the same
+selected-adapter capability and census admission, with the same
 `ViewerError::InvalidOptions` and `ViewerError::Configuration` errors. No quality
-reduction or budget fallback is performed. Every prequeued retained settings
+reduction or alternate allocation path is used. Every prequeued retained settings
 generation is revalidated against the resolved profile before presentation
 allocation, and before device creation on owned paths; incompatible effects fail
 as `ViewerError::UnsupportedScene`, even if a later generation removes them.

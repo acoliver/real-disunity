@@ -18,6 +18,9 @@ use crate::resources::TextureHandle;
 use crate::resources::{BufferEntry, BufferHandle, TargetEntry, TargetHandle, TextureEntry};
 use crate::runtime::ProgramRuntime;
 
+mod source_shape;
+use source_shape::{SourceShape, chain_len, padded};
+
 impl ProgramRuntime {
     /// Uploads `bytes` to a new buffer usable as uniform, storage, vertex and index data.
     ///
@@ -718,38 +721,4 @@ fn entry_viewed(
         view,
         dimension,
     }
-}
-
-/// The bytes, extended with zeros to a multiple of four as buffer copies require.
-fn padded(bytes: &[u8]) -> Cow<'_, [u8]> {
-    if bytes.len().is_multiple_of(4) {
-        return Cow::Borrowed(bytes);
-    }
-    let mut owned = bytes.to_vec();
-    owned.resize(bytes.len().next_multiple_of(4), 0);
-    Cow::Owned(owned)
-}
-
-/// What an upload of a source texture holds: `faces` layers or cube faces, each of `size` with
-/// `mips` levels.
-#[derive(Clone, Copy)]
-struct SourceShape {
-    kind: TextureKind,
-    size: [u32; 2],
-    faces: u32,
-    mips: u32,
-}
-
-/// The bytes of one face's levels, base level first, each tightly packed in blocks of `block`
-/// bytes. Levels are as wide as the base level shifted down, and at least one texel.
-fn chain_len(format: wgpu::TextureFormat, shape: SourceShape, block: u32) -> usize {
-    let (block_width, block_height) = format.block_dimensions();
-    let level = |side: u32, level: u32| side.checked_shr(level).unwrap_or(0).max(1);
-    (0..shape.mips)
-        .map(|mip| {
-            level(shape.size[0], mip).div_ceil(block_width) as usize
-                * level(shape.size[1], mip).div_ceil(block_height) as usize
-                * block as usize
-        })
-        .sum()
 }

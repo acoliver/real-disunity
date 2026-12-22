@@ -1,10 +1,7 @@
-//! Admission of a scene upload against the device's free memory.
+//! Admission of the complete scene upload against the device memory census.
 //!
-//! The presentation budget counts descriptor bytes against a limit the host chose. It does not
-//! know how much memory the device has, so a scene that fits the budget can still be larger
-//! than the card. The memory census knows both what is resident and the device's capacity.
-//! An upload that would pass that capacity is refused here, before any buffer or texture of
-//! it is created. A device whose capacity is unknown admits every upload, as before.
+//! The census accounts for live and reserved allocations and checks the whole upload before any
+//! buffer or texture is created. A device whose capacity is unknown admits every upload.
 use wgpu::Device;
 use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass};
 use worldrunner_render_gpu::configuration::AllocationSet;

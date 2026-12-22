@@ -136,8 +136,8 @@ impl PreparedAppend {
 
 impl PreparedScene {
     /// The device storage the whole scene keeps resident: every plain texture and mesh, counted
-    /// as an append counts them, and the specular cubes. The presentation budget reserves this
-    /// when the scene is built and again for a full rebuild, so appended resources stay counted.
+    /// as an append counts them, and the specular cubes. The census checks this set on scene build
+    /// and full rebuild, while appended resources are admitted as their own whole upload.
     #[must_use]
     pub fn resident_allocations(&self) -> AllocationSet {
         let mut set = self.non_texture_allocations();

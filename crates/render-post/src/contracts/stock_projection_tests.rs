@@ -80,6 +80,16 @@ fn feature_projection_borrows_the_declared_slice_through_preparation() {
 }
 
 #[test]
+fn projection_readback(device: &wgpu::Device) -> crate::Readback {
+    crate::Readback::new(
+        device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        crate::FrameConfig::new([4, 4], FORMAT, 1),
+        4096,
+    )
+    .unwrap()
+}
+
 fn feature_projection_is_built_once_per_mixed_encode_in_authored_order() {
     let (device, queue) = crate::gpu_tests::gpu();
     let authority = crate::test_authority(&queue);
@@ -134,13 +144,7 @@ fn feature_projection_is_built_once_per_mixed_encode_in_authored_order() {
     };
     let mut chain = projection_chain(&device);
     let mut counts = Vec::new();
-    let mut readback = crate::Readback::new(
-        &device,
-        &worldrunner_render_gpu::census::MemoryCensus::new(),
-        crate::FrameConfig::new([4, 4], FORMAT, 1),
-        4096,
-    )
-    .unwrap();
+    let mut readback = projection_readback(&device);
     for prefixed in [false, true] {
         let mut encoder = authority.begin(&device).unwrap();
         if prefixed {

@@ -289,8 +289,7 @@ The path is `PlayerLaunch::globals` to `PreparedPlayer::globals` to `PlayerGpu::
 `play_player_windowless` makes the viewer's `SharedGpu` (`SharedGpu::headless`, so there is no event loop and no display), builds `PlayerGpu` on its device with `window_gpu` and `SharedDevice`, and plays the scene in `RetainedHost::windowless` with the same `PlayerRetainedDriver` and `WindowScript` that `play_player_window` runs, so there is one path from the world to a captured frame.
 The loop calls `WindowlessRetained::frame` and `poll` until the script closes the session, and fails when no frame is submitted for five minutes or a capture does not arrive in that time.
 
-The viewer holds the presentation allocations of a player's scene to `PRESENTATION_BUDGET` (`retained_driver.rs`): the scene's live allocation peak plus 64 MiB, rounded up to 64 MiB, capped at 2 GiB. A scene above the cap is refused with the viewer's typed budget error. Old World's RomeTurn42 with its units and animals drawn needs 1,115,354,872 bytes, over the viewer's fixed 1 GiB default.
-If the viewer later refuses queued settings, Play reports their generation, required peak and actual budget in bytes.
+The viewer's memory census tracks live and reserved device allocations and refuses settings that exceed the currently available capacity. Play reports the refused generation, required bytes and available bytes. The last published scene stays available, and Play offers a later lighting update through the normal retained path.
 The last published scene stays available. On the next update Play resends the UI overlay, even if the camera still has to wait for drawable geometry or a usable lens.
 If the UI plan and viewport are unchanged, Play reuses the prepared frame. Play offers new lighting when it changes.
 A resize changes the presentation peak, so Play also tries the refused lighting again at the new size.

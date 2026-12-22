@@ -89,7 +89,10 @@ fn contour_display_input_uses_the_post_extent_for_a_non_temporal_upscale() {
     assert_eq!(frame.output_extent(), output);
     let buffers = (96 * 256 + 32 + 32 + 16) * SLOTS;
     let expected = 16 * u64::from(render[0]) * u64::from(render[1]) * SLOTS;
-    assert_eq!(bytes(&contour_allocations(frame, settings)) - buffers, expected);
+    assert_eq!(
+        bytes(&contour_allocations(frame, settings)) - buffers,
+        expected
+    );
     let plain = FrameConfig::new(render, wgpu::TextureFormat::Rgba16Float, 1);
     assert_eq!(
         bytes(&contour_allocations(plain, HdrPostSettings::default())),

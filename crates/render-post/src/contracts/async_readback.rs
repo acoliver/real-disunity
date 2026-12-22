@@ -10,7 +10,7 @@ pub(super) mod paired_map;
 /// Dropping an unfinished readback unmaps it without waiting for GPU completion.
 pub struct AsyncReadback {
     buffer: wgpu::Buffer,
-    owned: Option<worldrunner_render_gpu::census::Tracked<wgpu::Buffer>>,
+    _owned: Option<worldrunner_render_gpu::census::Tracked<wgpu::Buffer>>,
     /// Behind a lock only so that a readback can be shared; only `&mut` reads take from it.
     pending: Option<std::sync::Mutex<Receiver<Result<(), wgpu::BufferAsyncError>>>>,
     #[cfg(feature = "test-support")]
@@ -34,7 +34,7 @@ impl AsyncReadback {
             });
         Ok(Self {
             buffer: buffer.clone(),
-            owned,
+            _owned: owned,
             pending: Some(std::sync::Mutex::new(receive)),
             #[cfg(feature = "test-support")]
             read_owner: paired_map::begun(buffer),

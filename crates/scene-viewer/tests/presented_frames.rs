@@ -12,8 +12,8 @@ use worldrunner_render_plan::{
 };
 use worldrunner_render_scene::CameraPose;
 use worldrunner_scene_viewer::{
-    FrameProfile, OrbitLimits, RetainedDriver, RetainedEvent,
-    RetainedEventHost, RetainedHost, RetainedTick, ViewerOptions, ViewerStart,
+    FrameProfile, OrbitLimits, RetainedDriver, RetainedEvent, RetainedEventHost, RetainedHost,
+    RetainedTick, ViewerOptions, ViewerStart,
 };
 
 const FRAMES: u64 = 240;

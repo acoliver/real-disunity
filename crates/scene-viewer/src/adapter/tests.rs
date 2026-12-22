@@ -50,7 +50,6 @@ fn adapter_frame_none_and_absent_callback_preserve_options() {
     }
 }
 
-
 #[test]
 fn adapter_frame_callback_error_is_typed() {
     let mut options = crate::tests::options();

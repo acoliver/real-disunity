@@ -17,9 +17,8 @@ pub fn encode_program_segment(
     if let Some(imports) = schedule.program_imports() {
         registry.join(imports.registry)?;
     }
-    let census = worldrunner_render_gpu::submission::Publications::for_encoder(encoder)
-        .map(|publications| publications.authority().census().clone())
-        .unwrap_or_else(|_| worldrunner_render_gpu::census::MemoryCensus::new());
+    let publications = worldrunner_render_gpu::submission::Publications::for_encoder(encoder)?;
+    let census = publications.authority().census().clone();
     let raster = crate::contracts::stock::compile_entries(
         device,
         super::Checks::Contract,

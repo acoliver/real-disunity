@@ -90,7 +90,7 @@ pub struct SceneContent {
     pub scene: worldrunner_render_plan::RenderScene,
     pub game: crate::GameRendering,
     pub camera: SceneStartCamera,
-    /// `None` keeps the effective frame profile, shadows, and presentation budget.
+    /// `None` keeps the effective frame profile, shadows, and census capacity.
     pub settings: Option<FrameSettings>,
 }
 

@@ -149,7 +149,7 @@ fn supplier_capture_host(
                     samples: 1,
                     tone_map: crate::ToneMap::Reinhard,
                 },
-                }),
+            }),
         })
     })
     .unwrap()

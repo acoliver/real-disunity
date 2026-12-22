@@ -544,7 +544,7 @@ impl ResourceRegistry {
             format,
             usage,
             lease: entry.lease.clone(),
-            owned: entry.owned.clone(),
+            _owned: entry.owned.clone(),
         })
     }
 }

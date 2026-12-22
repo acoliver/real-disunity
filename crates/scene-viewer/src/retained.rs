@@ -190,7 +190,7 @@ pub enum RetainedUpdate {
     /// Adds textures, materials and meshes after the resident ones without rebuilding the scene.
     /// The new items take the next handles in each table, and the new materials and later
     /// objects may use old and new items alike. Validation covers only the new items; only
-    /// their bytes are prepared, admitted against the presentation budget and uploaded.
+    /// their bytes are prepared, admitted against the memory census and uploaded.
     /// Items that depend on state shared by the whole scene (impostors, fade thresholds, terrain
     /// contact, specular cubes) fail with `DrawError::NeedsRebuild` and change nothing.
     AppendResources(worldrunner_render_plan::SceneAppend),
@@ -285,12 +285,12 @@ pub enum RetainedEvent {
         generation: u64,
         outcome: RetainedCaptureOutcome,
     },
-    /// The presentation peak exceeded the budget (both in bytes). This settings generation
-    /// and its queued dependents were discarded. The published scene remains available.
+    /// This settings generation exceeds the available device memory. It and its queued
+    /// dependents were discarded, and the published scene remains available.
     SettingsRefused {
         generation: u64,
         required: u64,
-        budget: u64,
+        available: u64,
     },
     /// Outcome of a previously accepted whole-scene update.
     SceneReplacement {

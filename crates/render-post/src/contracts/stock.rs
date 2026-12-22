@@ -420,7 +420,7 @@ impl<'a> Staging<'a> {
             }),
             crate::FrameEntries::Mixed { imports, .. } => {
                 let mut entries = PlanMap::default();
-                for packet in imports.original_packet.into_iter() {
+                if let Some(packet) = imports.original_packet {
                     for (operation, staged) in packet.staged_uploads()? {
                         entries.insert(operation, staged);
                     }
@@ -446,8 +446,7 @@ impl<'a> Staging<'a> {
     fn census(&self) -> &worldrunner_render_gpu::census::MemoryCensus {
         match self {
             Self::Packet { packet, .. } => &packet.census,
-            Self::Mixed(_, census) => census,
-            Self::None { census } => census,
+            Self::Mixed(_, census) | Self::None { census } => census,
         }
     }
 }

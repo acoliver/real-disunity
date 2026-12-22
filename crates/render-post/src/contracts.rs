@@ -148,7 +148,7 @@ pub struct CheckedView {
     format: wgpu::TextureFormat,
     usage: wgpu::TextureUsages,
     lease: Option<worldrunner_render_gpu::submission::FrameLease>,
-    owned: Option<worldrunner_render_gpu::census::Tracked<wgpu::Texture>>,
+    _owned: Option<worldrunner_render_gpu::census::Tracked<wgpu::Texture>>,
 }
 impl CheckedView {
     pub const fn allocation(&self) -> AllocationKey {

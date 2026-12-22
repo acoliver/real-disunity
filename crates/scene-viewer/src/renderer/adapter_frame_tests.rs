@@ -1,8 +1,5 @@
 use super::Renderer;
-use crate::{
-    AdapterCallback, FrameProfile, FrameSettings, RetainedHost, ToneMap,
-    ViewerError,
-};
+use crate::{AdapterCallback, FrameProfile, FrameSettings, RetainedHost, ToneMap, ViewerError};
 use worldrunner_render_gpu::configuration::ConfigurationError;
 use worldrunner_render_plan::post::{RenderScale, UpscaleMode, UpscaleSettings};
 

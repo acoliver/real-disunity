@@ -80,7 +80,16 @@ public partial class Animator : Behaviour
     public float rightFeetBottomHeight => 0f;
     public Transform? avatarRoot => null;
     public AnimatorRecorderMode recorderMode => AnimatorRecorderMode.Offline;
-    public int layerCount => 0;
+    public int layerCount
+    {
+        get
+        {
+            if (Handle == 0 || !Disunity.Hosting.DisunityHost.IsLoaded) return 0;
+            if (_controller is not { HasPlaybackData: true }) return 0;
+            var state = AnimatorWorld.ReadState(this);
+            return state.present != 0 ? 1 : 0;
+        }
+    }
     /// <summary>The hash Unity gives names of states, layers and parameters: the CRC-32 (IEEE 802.3, as in zlib) of the name's UTF-8 bytes, as a signed int.</summary>
     public static int StringToHash(string name)
     {
@@ -91,7 +100,13 @@ public partial class Animator : Behaviour
     public string GetLayerName(int layerIndex) => "";
     public int GetLayerIndex(string layerName) => -1;
     public float GetLayerWeight(int layerIndex) => 0f;
-    public bool HasState(int layerIndex, int stateID) => false;
+    public bool HasState(int layerIndex, int stateID)
+    {
+        if (layerIndex is not 0 and not -1) return false;
+        if (Handle == 0 || !Disunity.Hosting.DisunityHost.IsLoaded) return false;
+        try { return AnimatorWorld.HasState(this, stateID); }
+        catch (Disunity.Hosting.DisunityException) { return false; }
+    }
     public bool IsInTransition(int layerIndex) => false;
     public bool IsControlled(Transform transform) => false;
     public Transform? GetBoneTransform(HumanBodyBones humanBoneId) => null;

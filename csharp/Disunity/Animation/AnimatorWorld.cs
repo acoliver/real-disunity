@@ -90,6 +90,17 @@ internal static class AnimatorWorld
         DisunityHost.ThrowIfError(NativeBindings.disunity_animator_play(
             DisunityHost.WorldHandle, animator.Handle, stateHash, normalizedTime));
 
+    internal static void PlayInFixedTime(Animator animator, int stateHash, float fixedTime) =>
+        DisunityHost.ThrowIfError(NativeBindings.disunity_animator_play_fixed(
+            DisunityHost.WorldHandle, animator.Handle, stateHash, fixedTime));
+
+    internal static bool HasState(Animator animator, int stateHash)
+    {
+        uint has;
+        unsafe { DisunityHost.ThrowIfError(NativeBindings.disunity_animator_has_state(DisunityHost.WorldHandle, animator.Handle, stateHash, &has)); }
+        return has != 0;
+    }
+
     internal static void SetSpeed(Animator animator, float speed) =>
         DisunityHost.ThrowIfError(NativeBindings.disunity_animator_speed_write(
             DisunityHost.WorldHandle, animator.Handle, speed));

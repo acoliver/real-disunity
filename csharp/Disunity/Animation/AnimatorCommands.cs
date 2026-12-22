@@ -16,23 +16,27 @@ public partial class Animator
     public void SetQuaternion(int id, Quaternion value) => Ignored($"SetQuaternion({id})");
     public void SetLayerWeight(int layerIndex, float weight) => Ignored("SetLayerWeight");
 
-    public void Play(string stateName) => PlayByHash(StringToHash(stateName), 0, 0f);
-    public void Play(string stateName, int layer) => PlayByHash(StringToHash(stateName), layer, 0f);
-    public void Play(string stateName, int layer, float normalizedTime) => PlayByHash(StringToHash(stateName), layer, normalizedTime);
-    public void Play(int stateNameHash) => PlayByHash(stateNameHash, 0, 0f);
+    public void Play(string stateName) => PlayByName(stateName, -1, 0f);
+    public void Play(string stateName, int layer) => PlayByName(stateName, layer, 0f);
+    public void Play(string stateName, int layer, float normalizedTime) => PlayByName(stateName, layer, normalizedTime);
+    public void Play(int stateNameHash) => PlayByHash(stateNameHash, -1, 0f);
     public void Play(int stateNameHash, int layer) => PlayByHash(stateNameHash, layer, 0f);
     public void Play(int stateNameHash, int layer, float normalizedTime) => PlayByHash(stateNameHash, layer, normalizedTime);
 
-    private void PlayByHash(int stateHash, int layer, float normalizedTime)
+    private void PlayByName(string stateName, int layer, float normalizedTime) =>
+        PlayByHash(StringToHash(stateName), layer, normalizedTime, stateName);
+
+    private void PlayByHash(int stateHash, int layer, float normalizedTime, string? argument = null)
     {
-        if (layer != 0)
+        argument ??= stateHash.ToString();
+        if (LayerUnusable(layer))
         {
-            Ignored($"Play({stateHash})");
+            Ignored($"Play({argument})");
             return;
         }
         if (Handle == 0 || !Disunity.Hosting.DisunityHost.IsLoaded)
         {
-            Ignored($"Play({stateHash})");
+            Ignored($"Play({argument})");
             return;
         }
         try
@@ -41,15 +45,43 @@ public partial class Animator
         }
         catch (Disunity.Hosting.DisunityException error)
         {
-            if (logWarnings) Debug.LogWarning($"Animator.Play({stateHash}) was ignored: {error.Message}", this);
+            if (logWarnings) Debug.LogWarning($"Animator.Play({argument}) was ignored: {error.Message}", this);
         }
     }
-    public void PlayInFixedTime(string stateName) => Ignored($"PlayInFixedTime({stateName})");
-    public void PlayInFixedTime(string stateName, int layer) => Ignored($"PlayInFixedTime({stateName})");
-    public void PlayInFixedTime(string stateName, int layer, float fixedTime) => Ignored($"PlayInFixedTime({stateName})");
-    public void PlayInFixedTime(int stateNameHash) => Ignored($"PlayInFixedTime({stateNameHash})");
-    public void PlayInFixedTime(int stateNameHash, int layer) => Ignored($"PlayInFixedTime({stateNameHash})");
-    public void PlayInFixedTime(int stateNameHash, int layer, float fixedTime) => Ignored($"PlayInFixedTime({stateNameHash})");
+    public void PlayInFixedTime(string stateName) => PlayInFixedTimeByName(stateName, -1, 0f);
+    public void PlayInFixedTime(string stateName, int layer) => PlayInFixedTimeByName(stateName, layer, 0f);
+    public void PlayInFixedTime(string stateName, int layer, float fixedTime) => PlayInFixedTimeByName(stateName, layer, fixedTime);
+    public void PlayInFixedTime(int stateNameHash) => PlayInFixedTimeByHash(stateNameHash, -1, 0f);
+    public void PlayInFixedTime(int stateNameHash, int layer) => PlayInFixedTimeByHash(stateNameHash, layer, 0f);
+    public void PlayInFixedTime(int stateNameHash, int layer, float fixedTime) => PlayInFixedTimeByHash(stateNameHash, layer, fixedTime);
+
+    private void PlayInFixedTimeByName(string stateName, int layer, float fixedTime) =>
+        PlayInFixedTimeByHash(StringToHash(stateName), layer, fixedTime, stateName);
+
+    private void PlayInFixedTimeByHash(int stateHash, int layer, float fixedTime, string? argument = null)
+    {
+        argument ??= stateHash.ToString();
+        if (LayerUnusable(layer))
+        {
+            Ignored($"PlayInFixedTime({argument})");
+            return;
+        }
+        if (Handle == 0 || !Disunity.Hosting.DisunityHost.IsLoaded)
+        {
+            Ignored($"PlayInFixedTime({argument})");
+            return;
+        }
+        try
+        {
+            AnimatorWorld.PlayInFixedTime(this, stateHash, fixedTime);
+        }
+        catch (Disunity.Hosting.DisunityException error)
+        {
+            if (logWarnings) Debug.LogWarning($"Animator.PlayInFixedTime({argument}) was ignored: {error.Message}", this);
+        }
+    }
+
+    private static bool LayerUnusable(int layer) => layer is not 0 and not -1;
 
     public void CrossFade(string stateName, float normalizedTransitionDuration) => Ignored($"CrossFade({stateName})");
     public void CrossFade(string stateName, float normalizedTransitionDuration, int layer) => Ignored($"CrossFade({stateName})");

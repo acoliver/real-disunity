@@ -19,6 +19,7 @@ const RECENT_GROUPS: usize = 3;
 pub(crate) struct GameExternalSet {
     layout: ExternalSet,
     base: Vec<Import>,
+    base_error: Option<ProgramError>,
     groups: Vec<(Vec<Import>, ExternalGroup)>,
     store: u64,
     generation: Option<u64>,
@@ -27,14 +28,20 @@ pub(crate) struct GameExternalSet {
 
 impl GameExternalSet {
     pub fn new(layout: ExternalSet, base: Vec<Import>) -> Self {
+        let base_error = check_base_duplicates(&base).err();
         Self {
             layout,
             base,
+            base_error,
             groups: Vec::new(),
             store: u64::MAX,
             generation: None,
             cache_key_allocations: 0,
         }
+    }
+
+    pub fn layout(&self) -> &ExternalSet {
+        &self.layout
     }
 
     /// The group for `current` overlaid on the base, built against `resources`' runtime when
@@ -43,10 +50,6 @@ impl GameExternalSet {
     /// # Errors
     /// A `ProgramError` from `prepare_external_set` when the effective imports do not suit the
     /// layout. Nothing is published then, and the last retained group stays retained.
-
-    pub fn layout(&self) -> &ExternalSet {
-        &self.layout
-    }
     pub fn resolve(
         &mut self,
         resources: &GameResources,
@@ -59,7 +62,9 @@ impl GameExternalSet {
             self.store = store;
             self.generation = generation;
         }
-        check_base_duplicates(&self.base)?;
+        if let Some(error) = &self.base_error {
+            return Err(error.clone());
+        }
         if let Some((_, group)) = self
             .groups
             .iter()

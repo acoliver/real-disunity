@@ -5,7 +5,7 @@ use super::plan_memo::PlanMemo;
 use super::snapshots::SnapshotReads;
 mod route_target;
 mod store;
-pub(crate) use route_target::{RouteTarget, RouteViewFn};
+pub(crate) use route_target::{RouteTarget, RouteViews};
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;

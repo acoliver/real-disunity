@@ -2,16 +2,42 @@ use super::TargetDeclaration;
 use std::sync::Arc;
 use worldrunner_render_post::AttachmentView;
 
-pub(crate) type RouteViewFn = Arc<dyn Fn(&str) -> Option<AttachmentView> + Send + Sync>;
+#[derive(Clone)]
+pub(crate) struct RouteViews(Arc<dyn RouteViewLookup + Send + Sync>);
+
+trait RouteViewLookup {
+    fn lookup(&self, name: &str) -> Option<AttachmentView>;
+}
+
+impl<F> RouteViewLookup for F
+where
+    F: Fn(&str) -> Option<AttachmentView> + Send + Sync,
+{
+    fn lookup(&self, name: &str) -> Option<AttachmentView> {
+        self(name)
+    }
+}
+
+impl RouteViews {
+    pub(crate) fn new(
+        lookup: impl Fn(&str) -> Option<AttachmentView> + Send + Sync + 'static,
+    ) -> Self {
+        Self(Arc::new(lookup))
+    }
+
+    pub(crate) fn lookup(&self, name: &str) -> Option<AttachmentView> {
+        self.0.lookup(name)
+    }
+}
 
 #[derive(Clone)]
 pub(crate) struct RouteTarget {
     declaration: TargetDeclaration,
-    source: RouteViewFn,
+    source: RouteViews,
 }
 
 impl RouteTarget {
-    pub(crate) fn new(declaration: TargetDeclaration, source: RouteViewFn) -> Self {
+    pub(crate) fn new(declaration: TargetDeclaration, source: RouteViews) -> Self {
         Self {
             declaration,
             source,
@@ -19,7 +45,7 @@ impl RouteTarget {
     }
 
     pub(crate) fn current(&self) -> Option<AttachmentView> {
-        (self.source)(self.declaration.name)
+        self.source.lookup(self.declaration.name)
     }
 
     pub(crate) fn name(&self) -> &'static str {

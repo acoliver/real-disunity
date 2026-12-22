@@ -138,19 +138,59 @@ pub struct ViewerOptions {
 /// The viewer registers the inventoried factories on every renderer it builds, at startup and
 /// after every reconfiguration, so the game's passes take part in each frame the viewer draws and
 /// its persistent targets survive replacement. The viewer itself knows nothing of what they draw.
-pub type DeclaredRegistration = std::sync::Arc<
-    dyn Fn(
+pub struct DeclaredGameRegistration {
+    pub programs: worldrunner_render_scene::GameMaterialPrograms,
+    pub route: Option<worldrunner_render_scene::draw::DeferredRoute>,
+}
+
+#[derive(Clone)]
+pub struct DeclaredRegistration(std::sync::Arc<dyn RegistrationCallback + Send + Sync>);
+
+trait RegistrationCallback {
+    fn register(
+        &self,
+        context: &worldrunner_render_scene::device::GpuContext,
+        resources: &worldrunner_render_scene::compositor::GameResources,
+    ) -> Result<DeclaredGameRegistration, String>;
+}
+
+impl<F> RegistrationCallback for F
+where
+    F: Fn(
+        &worldrunner_render_scene::device::GpuContext,
+        &worldrunner_render_scene::compositor::GameResources,
+    ) -> Result<DeclaredGameRegistration, String>,
+{
+    fn register(
+        &self,
+        context: &worldrunner_render_scene::device::GpuContext,
+        resources: &worldrunner_render_scene::compositor::GameResources,
+    ) -> Result<DeclaredGameRegistration, String> {
+        self(context, resources)
+    }
+}
+
+impl DeclaredRegistration {
+    pub fn new(
+        register: impl Fn(
             &worldrunner_render_scene::device::GpuContext,
             &worldrunner_render_scene::compositor::GameResources,
-        ) -> Result<
-            (
-                worldrunner_render_scene::GameMaterialPrograms,
-                Option<worldrunner_render_scene::draw::DeferredRoute>,
-            ),
-            String,
-        > + Send
-        + Sync,
->;
+        ) -> Result<DeclaredGameRegistration, String>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        Self(std::sync::Arc::new(register))
+    }
+
+    pub fn register(
+        &self,
+        context: &worldrunner_render_scene::device::GpuContext,
+        resources: &worldrunner_render_scene::compositor::GameResources,
+    ) -> Result<DeclaredGameRegistration, String> {
+        self.0.register(context, resources)
+    }
+}
 
 #[derive(Clone, Default)]
 pub struct GameRendering {

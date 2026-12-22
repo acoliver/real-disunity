@@ -1,6 +1,6 @@
 //! A game pass that writes a target under a deferred route target's name: the frame must
 //! hold one texture for the name, and route lighting must read what the game pass wrote.
-use super::targets::RouteViewFn;
+use super::targets::RouteViews;
 use super::{
     ColorOutput, GamePassSpec, GameTargets, TargetDeclaration, TargetExtent, TargetStore,
     reconcile_loads,
@@ -104,8 +104,7 @@ fn game_pass_writing_a_route_target_renders_and_lights_its_value() {
     let texture = route_texture(&context, SIZE);
     let view = AttachmentView::new(ResourceRef::new(NAME), &texture).unwrap();
     let borrowed = view.clone();
-    let route_view: RouteViewFn =
-        Arc::new(move |name: &str| (name == NAME).then(|| borrowed.clone()));
+    let route_view = RouteViews::new(move |name: &str| (name == NAME).then(|| borrowed.clone()));
     let store = Arc::new(TargetStore::build_with_route(
         context.device(),
         None,
@@ -184,7 +183,7 @@ fn borrowed_route_view_tracks_the_scheduled_game_resource_version() {
     let context = GpuContext::shared_for_test().unwrap();
     let texture = route_texture(&context, SIZE);
     let route_view = AttachmentView::new(ResourceRef::new(NAME), &texture).unwrap();
-    let source: RouteViewFn = Arc::new(move |_| Some(route_view.clone()));
+    let source = RouteViews::new(move |_| Some(route_view.clone()));
     let store = TargetStore::build_with_route(
         context.device(),
         None,
@@ -212,7 +211,7 @@ fn route_target_with_extra_mips_is_rejected_before_schedule_use() {
     let context = GpuContext::shared_for_test().unwrap();
     let texture = route_texture(&context, SIZE);
     let route_view = AttachmentView::new(ResourceRef::new(NAME), &texture).unwrap();
-    let source: RouteViewFn = Arc::new(move |_| Some(route_view.clone()));
+    let source = RouteViews::new(move |_| Some(route_view.clone()));
     let store = TargetStore::build_with_route(
         context.device(),
         None,
@@ -237,7 +236,7 @@ fn route_view_rejects_a_name_the_route_does_not_declare() {
     let context = GpuContext::shared_for_test().unwrap();
     let texture = route_texture(&context, SIZE);
     let view = AttachmentView::new(ResourceRef::new(NAME), &texture).unwrap();
-    let source: RouteViewFn = Arc::new(move |name| (name == NAME).then(|| view.clone()));
+    let source = RouteViews::new(move |name| (name == NAME).then(|| view.clone()));
     let store = TargetStore::build_with_route(
         context.device(),
         None,
@@ -267,9 +266,9 @@ fn route_view_follows_the_route_texture_after_resize() {
     let resized_texture = route_texture(&context, resized);
     let initial = AttachmentView::new(ResourceRef::new(NAME), &initial_texture).unwrap();
     let current = Arc::new(RwLock::new(initial));
-    let source: RouteViewFn = {
+    let source = {
         let current = current.clone();
-        Arc::new(move |_| Some(current.read().clone()))
+        RouteViews::new(move |_| Some(current.read().clone()))
     };
     let store = TargetStore::build_with_route(
         context.device(),

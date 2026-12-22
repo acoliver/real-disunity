@@ -213,7 +213,7 @@ fn wait_for_retired(
 
 fn old_game() -> crate::GameRendering {
     crate::GameRendering {
-        declared: Some(std::sync::Arc::new(|_, resources| {
+        declared: Some(crate::DeclaredRegistration::new(|_, resources| {
             resources
                 .declare_buffer(
                     &worldrunner_render_scene::compositor::GameBufferDeclaration {
@@ -223,13 +223,13 @@ fn old_game() -> crate::GameRendering {
                     },
                 )
                 .map_err(|error| error.to_string())?;
-            Ok((
-                crate::GameMaterialPrograms::default(),
-                Some(crate::DeferredRoute::new(vec![(
+            Ok(crate::DeclaredGameRegistration {
+                programs: crate::GameMaterialPrograms::default(),
+                route: Some(crate::DeferredRoute::new(vec![(
                     "albedo",
                     wgpu::TextureFormat::Rgba8Unorm,
                 )])),
-            ))
+            })
         })),
         ..crate::GameRendering::default()
     }
@@ -237,7 +237,7 @@ fn old_game() -> crate::GameRendering {
 
 fn new_game() -> crate::GameRendering {
     crate::GameRendering {
-        declared: Some(std::sync::Arc::new(|_, resources| {
+        declared: Some(crate::DeclaredRegistration::new(|_, resources| {
             resources
                 .declare_buffer(
                     &worldrunner_render_scene::compositor::GameBufferDeclaration {
@@ -247,13 +247,13 @@ fn new_game() -> crate::GameRendering {
                     },
                 )
                 .map_err(|error| error.to_string())?;
-            Ok((
-                crate::GameMaterialPrograms::default(),
-                Some(crate::DeferredRoute::new(vec![(
+            Ok(crate::DeclaredGameRegistration {
+                programs: crate::GameMaterialPrograms::default(),
+                route: Some(crate::DeferredRoute::new(vec![(
                     "albedo",
                     wgpu::TextureFormat::Rgba8Unorm,
                 )])),
-            ))
+            })
         })),
         ..crate::GameRendering::default()
     }
@@ -279,7 +279,7 @@ fn first_resident_registers_declared_programs_and_deferred_route() {
     let calls = std::sync::Arc::new(AtomicUsize::new(0));
     let registration_calls = calls.clone();
     let game = crate::GameRendering {
-        declared: Some(std::sync::Arc::new(move |_, resources| {
+        declared: Some(crate::DeclaredRegistration::new(move |_, resources| {
             resources
                 .declare_buffer(
                     &worldrunner_render_scene::compositor::GameBufferDeclaration {
@@ -290,13 +290,13 @@ fn first_resident_registers_declared_programs_and_deferred_route() {
                 )
                 .map_err(|error| error.to_string())?;
             registration_calls.fetch_add(1, Ordering::SeqCst);
-            Ok((
-                crate::GameMaterialPrograms::default(),
-                Some(crate::DeferredRoute::new(vec![(
+            Ok(crate::DeclaredGameRegistration {
+                programs: crate::GameMaterialPrograms::default(),
+                route: Some(crate::DeferredRoute::new(vec![(
                     "albedo",
                     wgpu::TextureFormat::Rgba8Unorm,
                 )])),
-            ))
+            })
         })),
         ..crate::GameRendering::default()
     };
@@ -467,7 +467,7 @@ fn declared_game() -> (
     let registrations = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let calls = registrations.clone();
     let game = crate::GameRendering {
-        declared: Some(std::sync::Arc::new(move |_, resources| {
+        declared: Some(crate::DeclaredRegistration::new(move |_, resources| {
             resources
                 .declare_buffer(
                     &worldrunner_render_scene::compositor::GameBufferDeclaration {
@@ -478,13 +478,13 @@ fn declared_game() -> (
                 )
                 .map_err(|error| error.to_string())?;
             calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Ok((
-                crate::GameMaterialPrograms::default(),
-                Some(crate::DeferredRoute::new(vec![(
+            Ok(crate::DeclaredGameRegistration {
+                programs: crate::GameMaterialPrograms::default(),
+                route: Some(crate::DeferredRoute::new(vec![(
                     "albedo",
                     wgpu::TextureFormat::Rgba8Unorm,
                 )])),
-            ))
+            })
         })),
         ..crate::GameRendering::default()
     };

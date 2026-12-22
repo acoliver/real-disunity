@@ -4,8 +4,8 @@
 use super::operation_admit_memo_tests::{admit_in, noop_rig};
 use super::*;
 use crate::contracts::{
-    BufferView, CheckedBindings, CheckedDraw, ResourceImportKeys, ResourceLifetime, ResourceUse,
-    Semantic, TextureBinding, TextureBindingKind, TextureRange,
+    BufferView, CheckedBindings, CheckedDraw, CheckedView, ResourceImportKeys, ResourceLifetime,
+    ResourceUse, Semantic, TextureBinding, TextureBindingKind, TextureRange,
 };
 use crate::operations_draw_test_support::{Rig, geometry, quad, reads};
 use worldrunner_render_gpu::submission::{FrameOwner, SubmissionAuthority};
@@ -120,20 +120,7 @@ struct Scenario {
 /// R0 unleased view when false) over a draw whose binding is the R1 leased view.
 fn scenario(rig: &mut Rig, leased_declaration: bool) -> Scenario {
     let vertex = rig.vertices(&quad([-1.0, 1.0]));
-    let sampled = rig.device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("lease memo sampled"),
-        size: wgpu::Extent3d {
-            width: 4,
-            height: 4,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
-        view_formats: &[],
-    });
+    let sampled = sampled_texture(&rig.device);
     let sampled_key = rig
         .registry
         .import(
@@ -163,26 +150,7 @@ fn scenario(rig: &mut Rig, leased_declaration: bool) -> Scenario {
             0,
         )
         .unwrap();
-    let group = CheckedBindings::build(
-        &rig.device,
-        &r1,
-        &[TextureBinding {
-            binding: 0,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            view: leased_view.clone(),
-            samples: 1,
-            semantic: Semantic::Unspecified,
-            kind: TextureBindingKind::Sampled(wgpu::TextureSampleType::Float { filterable: false }),
-        }],
-    )
-    .unwrap();
-    let module = rig
-        .device
-        .create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: None,
-            source: wgpu::ShaderSource::Wgsl(SAMPLED_SHADER.into()),
-        });
-    let draw = sampled_draw(&rig.device, &module, group, vertex.clone());
+    let draw = leased_draw(&rig.device, &r1, &leased_view, &vertex);
     let declared = if leased_declaration {
         leased_view
     } else {
@@ -207,6 +175,57 @@ fn scenario(rig: &mut Rig, leased_declaration: bool) -> Scenario {
         vertex,
         sampled,
     }
+}
+
+fn leased_draw(
+    device: &wgpu::Device,
+    registry: &ResourceRegistry,
+    leased_view: &CheckedView,
+    vertex: &BufferView,
+) -> CheckedDraw {
+    let group = sampled_group(device, registry, leased_view);
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: None,
+        source: wgpu::ShaderSource::Wgsl(SAMPLED_SHADER.into()),
+    });
+    sampled_draw(device, &module, group, vertex.clone())
+}
+
+fn sampled_texture(device: &wgpu::Device) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("lease memo sampled"),
+        size: wgpu::Extent3d {
+            width: 4,
+            height: 4,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    })
+}
+
+fn sampled_group(
+    device: &wgpu::Device,
+    registry: &ResourceRegistry,
+    leased_view: &CheckedView,
+) -> CheckedBindings {
+    CheckedBindings::build(
+        device,
+        registry,
+        &[TextureBinding {
+            binding: 0,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            view: leased_view.clone(),
+            samples: 1,
+            semantic: Semantic::Unspecified,
+            kind: TextureBindingKind::Sampled(wgpu::TextureSampleType::Float { filterable: false }),
+        }],
+    )
+    .unwrap()
 }
 
 /// Admits three times: the first is fresh, the second stores the memo, and the third

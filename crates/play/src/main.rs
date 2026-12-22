@@ -163,6 +163,13 @@ fn wheel(frame: u64, dx: f64, dy: f64) -> Result<ScheduledPointer, String> {
     })
 }
 
+fn frame_file(option: &str, value: &str) -> Result<(u64, PathBuf), String> {
+    let (frame, file) = value
+        .split_once(':')
+        .ok_or_else(|| format!("{option} `{value}` is not FRAME:FILE"))?;
+    Ok((number(frame, &format!("{option} frame"))?, file.into()))
+}
+
 fn option(arguments: &mut Arguments, name: &str, value: &str) -> Result<(), String> {
     match name {
         "--size" => {
@@ -181,22 +188,8 @@ fn option(arguments: &mut Arguments, name: &str, value: &str) -> Result<(), Stri
             ));
         }
         "--key" => arguments.keys.push(key(value)?),
-        "--capture" => {
-            let (frame, file) = value
-                .split_once(':')
-                .ok_or_else(|| format!("--capture `{value}` is not FRAME:FILE"))?;
-            arguments
-                .captures
-                .push((number(frame, "--capture frame")?, file.into()));
-        }
-        "--screen" => {
-            let (frame, file) = value
-                .split_once(':')
-                .ok_or_else(|| format!("--screen `{value}` is not FRAME:FILE"))?;
-            arguments
-                .screens
-                .push((number(frame, "--screen frame")?, file.into()));
-        }
+        "--capture" => arguments.captures.push(frame_file("--capture", value)?),
+        "--screen" => arguments.screens.push(frame_file("--screen", value)?),
         "--read-target" => {
             let read = TargetRead::parse(value)
                 .and_then(|read| read.check_new(&arguments.reads).map(|()| read))
@@ -220,21 +213,7 @@ fn option(arguments: &mut Arguments, name: &str, value: &str) -> Result<(), Stri
             arguments.stand_ins = StandInLook::from_name(value)
                 .ok_or_else(|| format!("--stand-ins `{value}` is declared or magenta"))?;
         }
-        "--global" => {
-            let global = SuppliedGlobal::parse(value)
-                .map_err(|reason| format!("--global `{value}`: {reason}"))?;
-            if arguments
-                .globals
-                .iter()
-                .any(|held| held.name() == global.name())
-            {
-                return Err(format!(
-                    "--global `{value}`: {} is given twice",
-                    global.name()
-                ));
-            }
-            arguments.globals.push(global);
-        }
+        "--global" => option_global(arguments, value)?,
         "--trace-lifecycle" => {
             if value.trim().is_empty() {
                 return Err("--trace-lifecycle needs a full script type".into());
@@ -244,6 +223,23 @@ fn option(arguments: &mut Arguments, name: &str, value: &str) -> Result<(), Stri
         "--arg" => arguments.command_line.push(value.to_owned()),
         _ => return Err(format!("unknown option {name}")),
     }
+    Ok(())
+}
+
+fn option_global(arguments: &mut Arguments, value: &str) -> Result<(), String> {
+    let global =
+        SuppliedGlobal::parse(value).map_err(|reason| format!("--global `{value}`: {reason}"))?;
+    if arguments
+        .globals
+        .iter()
+        .any(|held| held.name() == global.name())
+    {
+        return Err(format!(
+            "--global `{value}`: {} is given twice",
+            global.name()
+        ));
+    }
+    arguments.globals.push(global);
     Ok(())
 }
 
@@ -309,6 +305,117 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Arguments, String> {
     Ok(arguments)
 }
 
+/// Pointer events also open a player window, but do not by themselves enable timers.
+fn player_is_windowed(arguments: &Arguments) -> bool {
+    arguments.player_windowed()
+        || (!arguments.pointer_events.is_empty()
+            && arguments.screens.is_empty()
+            && arguments.reads.is_empty())
+}
+
+struct PlayerRun<'a> {
+    data: &'a std::path::Path,
+    arguments: &'a Arguments,
+    origin: std::time::Instant,
+    size: [u32; 2],
+    dt: Duration,
+    screens: bool,
+    windowed: bool,
+}
+
+impl PlayerRun<'_> {
+    /// Builds the run's launch, preparing the player. A windowless run that writes a screen
+    /// reads the same size a window would open at, which the player reads as its own screen.
+    fn prepare(&self, scene: &str) -> Result<worldrunner_play::PreparedPlayer, String> {
+        let launch = PlayerLaunch {
+            arguments: &self.arguments.command_line,
+            screen: (self.windowed || self.screens || !self.arguments.reads.is_empty())
+                .then_some(self.size),
+            plugins: &self.arguments.plugins,
+            player_fonts: &self.arguments.player_fonts,
+            globals: &self.arguments.globals,
+            stand_ins: self.arguments.stand_ins,
+            report_each_frame: self.arguments.report_each_frame,
+            update_phase_timers: self.arguments.update_phase_timers,
+            lifecycle_trace: self.arguments.lifecycle_trace.as_deref(),
+            read_targets: &self.arguments.reads,
+            seed: self.arguments.seed,
+        };
+        worldrunner_play::startup::measure("prepare_player", || {
+            prepare_player(self.data, scene, launch).map_err(|error| error.to_string())
+        })
+    }
+
+    fn window(
+        &self,
+        frames: Option<u64>,
+        requested: &[(u64, PathBuf)],
+        fixed_dt: Option<Duration>,
+    ) -> PlayerWindow {
+        PlayerWindow {
+            title: format!("Disunity: {}", self.data.display()),
+            size: self.size,
+            fixed_dt,
+            max_frames: frames,
+            capture_frames: BTreeSet::new(),
+            capture_files: requested.to_vec(),
+            keys: self.arguments.keys.clone(),
+            pointer_events: self.arguments.pointer_events.clone(),
+        }
+    }
+
+    fn run(&self, prepared: &worldrunner_play::PreparedPlayer) -> Result<(), String> {
+        if let Some(path) = &self.arguments.session_socket {
+            return self.session(prepared, path);
+        }
+        if self.screens {
+            let window = self.window(
+                Some(self.arguments.frames.unwrap_or(1)),
+                &self.arguments.screens,
+                Some(self.dt),
+            );
+            return play_player_windowless(prepared, &window)
+                .map(drop)
+                .map_err(|error| error.to_string());
+        }
+        if self.windowed {
+            return self.windowed_run(prepared);
+        }
+        run_player(prepared, self.arguments.frames.unwrap_or(1), self.dt)
+            .map_err(|error| error.to_string())
+    }
+
+    fn session(
+        &self,
+        prepared: &worldrunner_play::PreparedPlayer,
+        path: &std::path::Path,
+    ) -> Result<(), String> {
+        if !self.arguments.screens.is_empty() || !self.arguments.reads.is_empty() {
+            return Err("--session cannot be combined with --screen or --read-target".into());
+        }
+        let session_window = self.window(None, &self.arguments.captures, self.arguments.fixed_dt);
+        worldrunner_play::play_player_windowless_session(prepared, &session_window, path, self.dt)
+            .map(drop)
+            .map_err(|error| error.to_string())
+    }
+
+    fn windowed_run(&self, prepared: &worldrunner_play::PreparedPlayer) -> Result<(), String> {
+        let _profile = if self.arguments.update_phase_timers {
+            Some(update_timings::begin()?)
+        } else {
+            None
+        };
+        let window = self.window(
+            self.arguments.frames,
+            &self.arguments.captures,
+            self.arguments.fixed_dt,
+        );
+        worldrunner_play::play_player_window_from(prepared, &window, self.origin)
+            .map(drop)
+            .map_err(|error| error.to_string())
+    }
+}
+
 /// Starts a player's scene, `level0` unless `--scene` names another. With `--size`,
 /// `--capture` or `--key` it plays in a window like an original game; with `--screen` it plays
 /// the same driver in a windowless host, at `--size` (else the window's default) with no display,
@@ -326,82 +433,24 @@ fn player(
     if arguments.game.is_some() || arguments.font.is_some() {
         return Err("--player takes no game name or --font".into());
     }
-    let scene = arguments.scene.as_deref().unwrap_or("level0");
-    let screens = !arguments.screens.is_empty();
-    let reading = !arguments.reads.is_empty();
-    let windowed = !screens
-        && !reading
-        && (arguments.size.is_some()
-            || !arguments.keys.is_empty()
-            || !arguments.pointer_events.is_empty()
-            || !arguments.captures.is_empty());
+    let windowed = player_is_windowed(arguments);
     if arguments.update_phase_timers && !windowed {
         return Err("--update-phase-timers requires a windowed --player run".into());
     }
-    // The window opens at `--size`, else at `WINDOW_SIZE`; a windowless run that writes the
-    // screen has the same size, which the player reads as its own screen.
-    let size = arguments.size.unwrap_or(WINDOW_SIZE);
-    let launch = PlayerLaunch {
-        arguments: &arguments.command_line,
-        screen: (windowed || screens || reading).then_some(size),
-        plugins: &arguments.plugins,
-        player_fonts: &arguments.player_fonts,
-        globals: &arguments.globals,
-        stand_ins: arguments.stand_ins,
-        report_each_frame: arguments.report_each_frame,
-        update_phase_timers: arguments.update_phase_timers,
-        lifecycle_trace: arguments.lifecycle_trace.as_deref(),
-        read_targets: &arguments.reads,
-        seed: arguments.seed,
+    let run = PlayerRun {
+        data,
+        arguments,
+        origin,
+        // The window opens at `--size`, else at `WINDOW_SIZE`.
+        size: arguments.size.unwrap_or(WINDOW_SIZE),
+        dt: arguments
+            .fixed_dt
+            .unwrap_or(Duration::from_nanos(1_000_000_000 / 60)),
+        screens: !arguments.screens.is_empty(),
+        windowed,
     };
-    let prepared = worldrunner_play::startup::measure("prepare_player", || {
-        prepare_player(data, scene, launch).map_err(|error| error.to_string())
-    })?;
-    let dt = arguments
-        .fixed_dt
-        .unwrap_or(Duration::from_nanos(1_000_000_000 / 60));
-    let window = |frames: Option<u64>, requested: &[(u64, PathBuf)], fixed_dt| PlayerWindow {
-        title: format!("Disunity: {}", data.display()),
-        size,
-        fixed_dt,
-        max_frames: frames,
-        capture_frames: BTreeSet::new(),
-        capture_files: requested.to_vec(),
-        keys: arguments.keys.clone(),
-        pointer_events: arguments.pointer_events.clone(),
-    };
-    if let Some(path) = &arguments.session_socket {
-        if !arguments.screens.is_empty() || !arguments.reads.is_empty() {
-            return Err("--session cannot be combined with --screen or --read-target".into());
-        }
-        let session_window = window(None, &arguments.captures, arguments.fixed_dt);
-        return worldrunner_play::play_player_windowless_session(
-            &prepared,
-            &session_window,
-            path,
-            dt,
-        )
-        .map(drop)
-        .map_err(|error| error.to_string());
-    }
-    if screens {
-        let window = window(
-            Some(arguments.frames.unwrap_or(1)),
-            &arguments.screens,
-            Some(dt),
-        );
-        return play_player_windowless(&prepared, &window)
-            .map(drop)
-            .map_err(|error| error.to_string());
-    }
-    if windowed {
-        let _profile = arguments.update_phase_timers.then(update_timings::begin);
-        let window = window(arguments.frames, &arguments.captures, arguments.fixed_dt);
-        return worldrunner_play::play_player_window_from(&prepared, &window, origin)
-            .map(drop)
-            .map_err(|error| error.to_string());
-    }
-    run_player(&prepared, arguments.frames.unwrap_or(1), dt).map_err(|error| error.to_string())
+    let prepared = run.prepare(arguments.scene.as_deref().unwrap_or("level0"))?;
+    run.run(&prepared)
 }
 
 /// Plays `prepared` in a window of `--size` (else `size`) and writes the requested captures.

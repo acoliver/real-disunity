@@ -8,6 +8,7 @@ use worldrunner_render_program::unity::offscreen::frame::OffscreenFrame;
 use worldrunner_render_program::unity::offscreen::{BuildKind, BuildOffer, OffscreenOperations};
 
 use super::camera::{CAMERA, LEFT, TARGET, halves};
+use super::packet_counts;
 use super::rig::{Rig, layer};
 use crate::common::Gpu;
 
@@ -63,10 +64,6 @@ fn admit_and_encode(rig: &Rig, operations: OffscreenOperations) -> EncodeStats {
         .index()
         .unwrap();
     encode_stats::take()
-}
-
-fn packet_counts(stats: &EncodeStats) -> (usize, usize) {
-    (stats.draws_fresh_checked, stats.draws_packet_reused)
 }
 
 fn only_draw_op(stats: &EncodeStats) -> (usize, usize, usize, usize) {

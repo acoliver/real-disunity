@@ -7,6 +7,7 @@ use worldrunner_render_post::contracts::{TypedOperation, TypedWork};
 use worldrunner_render_program::unity::offscreen::frame::OffscreenFrame;
 
 use super::{Rig, lists_frame, noop};
+use crate::offscreen::packet_counts;
 
 /// Builds `frame` and admits it as one frame of the rig, returning what admission did and the
 /// operations it admitted.
@@ -26,10 +27,6 @@ fn admit_frame(rig: &mut Rig, frame: &OffscreenFrame) -> (EncodeStats, Vec<Typed
         .index()
         .unwrap();
     (stats, authored)
-}
-
-fn packet_counts(stats: &EncodeStats) -> (usize, usize) {
-    (stats.draws_fresh_checked, stats.draws_packet_reused)
 }
 
 fn draws(operations: &[TypedOperation]) -> Vec<&TypedOperation> {

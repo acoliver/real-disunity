@@ -17,6 +17,7 @@ pub struct CheckedDraw {
 #[derive(Clone, Debug)]
 struct DrawData {
     pipeline: wgpu::RenderPipeline,
+    // with_geometry bounds the count by max_bind_groups; rebind preserves its length.
     bindings: Vec<CheckedBindings>,
     targets: Vec<Option<wgpu::ColorTargetState>>,
     depth: Option<wgpu::DepthStencilState>,
@@ -343,12 +344,8 @@ impl CheckedDraw {
     /// Records what `encode_commands` records except the pass state, which a bundle cannot set.
     pub(super) fn encode_bundle<'a>(&'a self, bundle: &mut wgpu::RenderBundleEncoder<'a>) {
         bundle.set_pipeline(&self.data.pipeline);
-        for (index, binding) in self.data.bindings.iter().enumerate() {
-            bundle.set_bind_group(
-                u32::try_from(index).expect("bounded binding count"),
-                binding.group(),
-                binding.dynamic_offsets(),
-            );
+        for (index, binding) in (0_u32..).zip(&self.data.bindings) {
+            bundle.set_bind_group(index, binding.group(), binding.dynamic_offsets());
         }
         self.data.geometry.encode_bundle(bundle);
     }
@@ -376,13 +373,8 @@ impl CheckedDraw {
         if let Some(rect) = self.scissor {
             state.set_scissor(pass, rect);
         }
-        for (index, binding) in self.data.bindings.iter().enumerate() {
-            state.set_bind_group(
-                pass,
-                u32::try_from(index).expect("bounded binding count"),
-                binding.group(),
-                binding.dynamic_offsets(),
-            );
+        for (index, binding) in (0_u32..).zip(&self.data.bindings) {
+            state.set_bind_group(pass, index, binding.group(), binding.dynamic_offsets());
         }
         self.data.geometry.encode(pass, state);
     }

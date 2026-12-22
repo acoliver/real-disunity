@@ -1,6 +1,8 @@
 //! Offscreen work through the checked operations: resolving player shaders, packing property
 //! layers and building the operations of a frame.
 
+use worldrunner_render_post::contracts::encode_stats::EncodeStats;
+
 mod blit;
 mod blit_values;
 mod block_sources;
@@ -49,3 +51,7 @@ mod undeclared_volume;
 mod unfilterable;
 mod views;
 mod volume;
+
+fn packet_counts(stats: &EncodeStats) -> (usize, usize) {
+    (stats.draws_fresh_checked, stats.draws_packet_reused)
+}

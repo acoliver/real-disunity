@@ -36,9 +36,14 @@ def adapter_line(name="AMD"):
             '"driver":"AMD RADV","driver_info":"Mesa 24.1.0"}')
 
 
-def cli_command(log):
+def packet(fresh, reused, validated=0):
+    return (f" draws_validated={validated} draws_fresh_checked={fresh}"
+            f" draws_packet_reused={reused}")
+
+
+def cli_command(log, last=1):
     return [sys.executable, "-B", str(Path(__file__).with_name("update_window.py")),
-            log, "1", "1"]
+            log, "1", str(last)]
 
 
 REPLAY_FIELDS = ("eligible", "disabled", "missing_none", "missing_ordinary", "missing_sync",
@@ -328,9 +333,6 @@ class UpdateWindow(unittest.TestCase):
     def test_packet_counters_report_per_update_stats_and_exclude_dropped_updates(self):
         # Fresh checks and packet reuse each accrue per update. The
         # dropped update (99 of each) must not leak into samples, sums or p90.
-        def packet(fresh, reused, validated=0):
-            return (f" draws_validated={validated} draws_fresh_checked={fresh}"
-                    f" draws_packet_reused={reused}")
         lines = [row(1, 0.1) + packet(4, 0, 2),
                  row(2, 0.1) + packet(0, 4, 2),
                  row(3, 0.9, 1) + packet(99, 99, 99),
@@ -370,6 +372,61 @@ class UpdateWindow(unittest.TestCase):
                        "draws_fresh_checked=1.5", "draws_packet_reused=x"):
             with self.subTest(detail=detail), self.assertRaises(ValueError):
                 summarize([row(1, 0.1) + " " + detail], 1, 1)
+
+    def test_cli_reports_both_packet_counters_for_a_multi_update_window(self):
+        # One stdin window holds a repeat, an explicit zero, a dropped update
+        # with huge counts, and out-of-window noise. The CLI JSON must report
+        # both counters exactly and keep the dropped counts out of every stat.
+        payload = ("\n".join([
+            row(0, 0.1) + packet(9, 9, 9),
+            row(1, 0.1) + packet(4, 0, 2),
+            row(2, 0.1) + " draws_fresh_checked=1 draws_packet_reused=1"
+            " draws_fresh_checked=2 draws_packet_reused=3",
+            row(3, 0.9, 1) + packet(99, 99, 99),
+            row(4, 0.1) + " draws_fresh_checked=0 draws_packet_reused=0",
+            row(5, 0.1) + packet(0, 6, 2),
+        ]) + "\n").encode("utf-8")
+        result = subprocess.run(cli_command("-", 5), input=payload,
+                                capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        summary = json.loads(result.stdout)
+        self.assertEqual((summary["first"], summary["last"],
+                          summary["included"], summary["dropped_frames"]),
+                         (1, 5, 4, [3]))
+        self.assertEqual(summary["encode_counters"], {
+            "draws_fresh_checked": {"samples": 4, "sum": 7, "median": 1.5, "p90": 4},
+            "draws_packet_reused": {"samples": 4, "sum": 10, "median": 2.0, "p90": 6},
+            "draws_validated": {"samples": 2, "sum": 4, "median": 2.0, "p90": 2}})
+        self.assertNotIn("draws_fresh_checked", summary["counters"])
+        self.assertNotIn("draws_packet_reused", summary["counters"])
+
+    def test_cli_packet_counters_distinguish_absent_from_explicit_zero(self):
+        payload = (row(1, 0.1) + "\n" + row(2, 0.1)
+                   + " draws_fresh_checked=0 draws_packet_reused=0\n").encode("utf-8")
+        result = subprocess.run(cli_command("-", 2), input=payload,
+                                capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        encode = json.loads(result.stdout)["encode_counters"]
+        self.assertEqual(encode["draws_fresh_checked"],
+                         {"samples": 1, "sum": 0, "median": 0, "p90": 0})
+        self.assertEqual(encode["draws_packet_reused"],
+                         {"samples": 1, "sum": 0, "median": 0, "p90": 0})
+
+    def test_cli_rejects_negative_or_fractional_packet_counters_without_a_summary(self):
+        for detail in ("draws_fresh_checked=-1", "draws_packet_reused=-1",
+                       "draws_fresh_checked=1.5", "draws_packet_reused=2.5"):
+            with self.subTest(detail=detail):
+                result = subprocess.run(cli_command("-"),
+                                        input=(row(1, 0.1) + " " + detail + "\n").encode("utf-8"),
+                                        capture_output=True, check=False)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(result.stdout, b"")
+                # Negatives name the key; fractional values surface as the
+                # raw int() error carrying the offending value.
+                self.assertTrue(
+                    detail.partition("=")[0].encode("utf-8") in result.stderr
+                    or detail.partition("=")[2].encode("utf-8") in result.stderr,
+                    result.stderr)
 
     def test_plan_timings_and_offscreen_offer_timings_sum_and_keep_existing_fields(self):
         measured = (

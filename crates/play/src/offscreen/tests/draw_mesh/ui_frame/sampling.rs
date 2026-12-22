@@ -4,8 +4,8 @@
 use worldrunner_disunity_runtime::{MeshChannels, PlayerTexture, TextureDimension, TextureSampler};
 
 use super::super::{
-    FRAGMENT, PassSpec, ResourceKind, SyntheticShader, VariantParameters, binding, no_cull, shader,
-    slot, synthetic_shader, variant,
+    FRAGMENT, PassSpec, ResourceKind, SyntheticShader, VERTEX, VariantParameters, binding,
+    constant_buffer, matrix_member, no_cull, shader, slot, synthetic_shader, variant,
 };
 use super::{Atlas, frame_snapshot, material, plan, quad, world};
 use crate::offscreen::assets::{AssetError, Assets};
@@ -33,8 +33,13 @@ struct VOut {
 
 pub(in super::super) fn sampling_pass() -> SyntheticShader {
     let params = VariantParameters {
-        constant_buffers: Vec::new(),
+        constant_buffers: vec![constant_buffer(
+            "Draw",
+            64,
+            vec![matrix_member("unity_MatrixVP", 0)],
+        )],
         bindings: vec![
+            binding("Draw", slot(0, 0, VERTEX), ResourceKind::ConstantBuffer),
             binding(
                 MAIN,
                 slot(0, 1, FRAGMENT),

@@ -38,7 +38,7 @@ impl PreparedEnvironmentMaps {
             transaction: None,
             convention,
             baked_specular_intensity_micro: 1_000_000,
-            specular_intensity_micro: 1_000_000,
+            specular_intensity_micro,
             _integration_parameters: Vec::new(),
         })
     }

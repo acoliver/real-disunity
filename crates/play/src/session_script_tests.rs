@@ -127,11 +127,60 @@ fn run_until_times_out_with_a_named_error() {
     assert_eq!(frame_of(&script.next(&tick())), Some(0));
     assert_eq!(frame_of(&script.next(&tick())), Some(1));
     assert_eq!(script.next(&tick()), Turn::Held);
+    assert!(replies.try_recv().is_err(), "timeout before presentation");
+    script.after_presented(false);
     let result = replies.try_recv().unwrap();
     assert_eq!(
         result.error.as_deref(),
         Some("condition timed out: tick_reached:100")
     );
+}
+
+#[test]
+fn one_tick_wait_checks_its_final_condition_after_the_advance() {
+    let (mut script, inbox, replies) = script();
+    inbox
+        .send(SessionCommand::RunUntil {
+            condition: Condition::TickReached { tick: 1 },
+            timeout_ticks: 1,
+        })
+        .unwrap();
+
+    assert_eq!(frame_of(&script.next(&tick())), Some(0));
+    assert_eq!(script.next(&tick()), Turn::Held);
+    assert!(replies.try_recv().is_err(), "presentation owns the result");
+
+    script.after_presented(true);
+    let result = replies.try_recv().unwrap();
+    assert_eq!((result.frame, result.tick), (0, 1));
+    assert!(result.error.is_none(), "{result:?}");
+    assert_eq!(script.advanced(), 1, "checking the wait adds no turn");
+}
+
+#[test]
+fn one_tick_wait_miss_times_out_after_presentation_and_resumes_commands() {
+    let (mut script, inbox, replies) = script();
+    inbox
+        .send(SessionCommand::RunUntil {
+            condition: Condition::TickReached { tick: 2 },
+            timeout_ticks: 1,
+        })
+        .unwrap();
+    inbox.send(SessionCommand::Step { ticks: 1 }).unwrap();
+
+    assert_eq!(frame_of(&script.next(&tick())), Some(0));
+    assert_eq!(script.next(&tick()), Turn::Held);
+    assert!(replies.try_recv().is_err(), "presentation owns the timeout");
+
+    script.after_presented(false);
+    let timed_out = replies.try_recv().unwrap();
+    assert_eq!((timed_out.frame, timed_out.tick), (0, 1));
+    assert_eq!(
+        timed_out.error.as_deref(),
+        Some("condition timed out: tick_reached:2")
+    );
+    assert_eq!(frame_of(&script.next(&tick())), Some(1));
+    assert_eq!(script.advanced(), 2, "the resumed step advances once");
 }
 
 #[test]
@@ -185,4 +234,101 @@ fn click_label_unknown_name_returns_an_error_without_input_events() {
     let result = super::label_click(&labels, "missing", None);
 
     assert_eq!(result.unwrap_err(), "unknown label `missing`");
+}
+
+#[test]
+fn dropped_command_sender_requests_exit_without_advancing_or_replying() {
+    let (mut script, inbox, replies) = script();
+    drop(inbox);
+
+    assert_eq!(script.next(&tick()), Turn::Held);
+    assert!(script.quit());
+    assert_eq!(script.advanced(), 0);
+    assert!(
+        replies.try_recv().is_err(),
+        "disconnect must not manufacture a reply"
+    );
+
+    assert_eq!(script.next(&tick()), Turn::Held);
+    assert_eq!(script.advanced(), 0);
+    assert!(replies.try_recv().is_err());
+}
+
+#[test]
+fn dropped_command_sender_does_not_advance_a_queued_step() {
+    let (mut script, inbox, replies) = script();
+    inbox.send(SessionCommand::Step { ticks: 1 }).unwrap();
+    drop(inbox);
+
+    assert_eq!(script.next(&tick()), Turn::Held);
+    assert!(script.quit());
+    assert_eq!(script.advanced(), 0);
+    assert!(replies.try_recv().is_err());
+}
+
+#[test]
+fn connected_empty_inbox_holds_without_quitting() {
+    let (mut script, _inbox, replies) = script();
+
+    assert_eq!(script.next(&tick()), Turn::Held);
+    assert!(!script.quit());
+    assert_eq!(script.advanced(), 0);
+    assert!(replies.try_recv().is_err());
+}
+
+#[test]
+fn quit_replies_exactly_once_across_repeated_turns() {
+    let (mut script, inbox, replies) = script();
+    inbox.send(SessionCommand::Quit).unwrap();
+
+    assert_eq!(script.next(&tick()), Turn::Held);
+    assert!(script.quit());
+    assert_eq!(script.advanced(), 0);
+    let result = replies.try_recv().unwrap();
+    assert!(result.error.is_none());
+
+    assert_eq!(script.next(&tick()), Turn::Held);
+    assert!(replies.try_recv().is_err(), "Quit must reply exactly once");
+}
+
+#[test]
+fn a_timed_out_wait_replies_once_and_holds_until_the_next_command() {
+    for limit in [0, 1, 2] {
+        let (mut script, inbox, replies) = script();
+        inbox
+            .send(SessionCommand::RunUntil {
+                condition: Condition::LabelPresent {
+                    label: "missing".into(),
+                },
+                timeout_ticks: limit,
+            })
+            .unwrap();
+        for frame in 0..limit {
+            assert_eq!(frame_of(&script.next(&tick())), Some(frame));
+            assert!(replies.try_recv().is_err(), "timeout before presentation");
+            script.after_presented(false);
+            if frame + 1 < limit {
+                assert!(replies.try_recv().is_err(), "timeout before the last tick");
+            }
+        }
+        assert_eq!(script.next(&tick()), Turn::Held);
+        let timeout = replies.try_recv().unwrap();
+        assert_eq!(timeout.tick, limit);
+        assert_eq!(
+            timeout.error.as_deref(),
+            Some("condition timed out: label_present:missing")
+        );
+        assert_eq!(script.next(&tick()), Turn::Held);
+        assert!(
+            replies.try_recv().is_err(),
+            "a second timeout would consume the next command's reply"
+        );
+        inbox.send(SessionCommand::Step { ticks: 1 }).unwrap();
+        assert_eq!(frame_of(&script.next(&tick())), Some(limit));
+        script.after_presented(false);
+        let result = replies.try_recv().unwrap();
+        assert_eq!(result.tick, limit + 1);
+        assert!(result.error.is_none(), "{result:?}");
+        assert!(replies.try_recv().is_err());
+    }
 }

@@ -262,6 +262,46 @@ fn a_mask_without_children_emits_push_then_pop() {
 }
 
 #[test]
+fn nested_masks_sharing_a_last_descendant_pop_inner_first() {
+    let mut world = World::new(WorldSettings::default()).unwrap();
+    let outer_push = game_material(&mut world, "ui-outer-push");
+    let inner_push = game_material(&mut world, "ui-inner-push");
+    let child = game_material(&mut world, "ui-shared-child");
+    let inner_pop = game_material(&mut world, "ui-inner-pop");
+    let outer_pop = game_material(&mut world, "ui-outer-pop");
+    let root = canvas_root(&mut world);
+    let outer = node(&mut world, Some(root));
+    world
+        .add_component(
+            outer,
+            ComponentDesc::CanvasRenderer(renderer(Some(outer_push), Some(outer_pop), 4.)),
+        )
+        .unwrap();
+    let inner = node(&mut world, Some(outer));
+    world
+        .add_component(
+            inner,
+            ComponentDesc::CanvasRenderer(renderer(Some(inner_push), Some(inner_pop), 3.)),
+        )
+        .unwrap();
+    let last = node(&mut world, Some(inner));
+    world
+        .add_component(
+            last,
+            ComponentDesc::CanvasRenderer(renderer(Some(child), None, 2.)),
+        )
+        .unwrap();
+    let fonts = FontBook::new(UiLimits::default()).unwrap();
+    let plan = UiPresentation::from_plan(&extract_ui(&world, &fonts, [8, 8]).unwrap());
+    let ids: Vec<_> = plan
+        .draws
+        .iter()
+        .filter_map(|draw| draw.material.map(|material| material.id))
+        .collect();
+    assert_eq!(ids, [outer_push, inner_push, child, inner_pop, outer_pop]);
+}
+
+#[test]
 fn a_zero_alpha_mask_emits_neither_push_nor_pop() {
     let mut world = World::new(WorldSettings::default()).unwrap();
     let push = game_material(&mut world, "ui-transparent-mask-push");
@@ -285,6 +325,7 @@ fn a_mask_root_of_a_nested_canvas_still_orders_its_child_and_pop() {
     let push = game_material(&mut world, "ui-nested-mask-push");
     let child = game_material(&mut world, "ui-nested-mask-child");
     let pop = game_material(&mut world, "ui-nested-mask-pop");
+    let sibling_material = game_material(&mut world, "ui-nested-mask-sibling");
     let root = canvas_root(&mut world);
     let mask = node(&mut world, Some(root));
     world
@@ -310,6 +351,13 @@ fn a_mask_root_of_a_nested_canvas_still_orders_its_child_and_pop() {
             ComponentDesc::CanvasRenderer(renderer(Some(child), None, 6.)),
         )
         .unwrap();
+    let sibling = node(&mut world, Some(root));
+    world
+        .add_component(
+            sibling,
+            ComponentDesc::CanvasRenderer(renderer(Some(sibling_material), None, 4.)),
+        )
+        .unwrap();
     let fonts = FontBook::new(UiLimits::default()).unwrap();
     let plan = extract_ui(&world, &fonts, [8, 8]).unwrap();
     let draws = UiPresentation::from_plan(&plan);
@@ -318,5 +366,5 @@ fn a_mask_root_of_a_nested_canvas_still_orders_its_child_and_pop() {
         .iter()
         .filter_map(|draw| draw.material.map(|material| material.id))
         .collect();
-    assert_eq!(ids, [push, child, pop]);
+    assert_eq!(ids, [push, child, pop, sibling_material]);
 }

@@ -166,7 +166,7 @@ impl GameDraw {
         Ok(self)
     }
     /// A fullscreen triangle draw with the supplied external set and base imports.
-
+    ///
     /// # Errors
     /// [`FrameError::FeaturePreparation`] when the program declares external sets
     /// other than the one `layout` names, or a different layout at that set.

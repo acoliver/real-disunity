@@ -50,7 +50,13 @@ pub struct Sprite {
 }
 
 impl Sprite {
-    pub fn opaque(first: u32, stride: u32, size: [u32; 2], origin: [i32; 2], clip: [i32; 4]) -> Self {
+    pub fn opaque(
+        first: u32,
+        stride: u32,
+        size: [u32; 2],
+        origin: [i32; 2],
+        clip: [i32; 4],
+    ) -> Self {
         Self {
             first,
             stride,
@@ -127,7 +133,11 @@ pub enum Integer2dError {
     #[error("sprite {index}: source rectangle is empty")]
     EmptySprite { index: usize },
     #[error("sprite {index}: stride {stride} is smaller than width {width}")]
-    Stride { index: usize, stride: u32, width: u32 },
+    Stride {
+        index: usize,
+        stride: u32,
+        width: u32,
+    },
     #[error("sprite {index}: source rectangle ends outside the source buffer")]
     SourceOutside { index: usize },
     #[error("sprite {index}: palette is outside the source buffer")]
@@ -239,7 +249,12 @@ fn record_stamp(
     sprites: &[Sprite],
 ) -> Result<(), Integer2dError> {
     let mut params = Vec::with_capacity(4 + sprites.len() * SPRITE_RECORD_WORDS);
-    params.extend_from_slice(&[extent[0], extent[1], u32::try_from(sprites.len()).unwrap(), 0]);
+    params.extend_from_slice(&[
+        extent[0],
+        extent[1],
+        u32::try_from(sprites.len()).unwrap(),
+        0,
+    ]);
     for sprite in sprites {
         params.extend_from_slice(&sprite_record(sprite));
     }
@@ -332,20 +347,18 @@ pub fn stamp_sprites(
     if extent[0] > limit || extent[1] > limit {
         return Err(Integer2dError::ExtentLimit { extent, limit });
     }
-    let pixels = u64::from(extent[0]).checked_mul(u64::from(extent[1])).ok_or(
-        Integer2dError::DestinationSize {
+    let pixels = u64::from(extent[0])
+        .checked_mul(u64::from(extent[1]))
+        .ok_or(Integer2dError::DestinationSize {
             size: destination.size(),
-        },
-    )?;
+        })?;
     if pixels * 4 > destination.size() {
         return Err(Integer2dError::DestinationSize {
             size: destination.size(),
         });
     }
     if sprites.len() > MAX_SPRITES {
-        return Err(Integer2dError::TooManySprites {
-            limit: MAX_SPRITES,
-        });
+        return Err(Integer2dError::TooManySprites { limit: MAX_SPRITES });
     }
     let mut work: u64 = 0;
     for sprite in sprites {
@@ -461,18 +474,13 @@ pub fn compose_layers(
         return Err(Integer2dError::PixelUsage);
     }
     if layers.len() > MAX_LAYERS {
-        return Err(Integer2dError::TooManyLayers {
-            limit: MAX_LAYERS,
-        });
+        return Err(Integer2dError::TooManyLayers { limit: MAX_LAYERS });
     }
     let pixel_words = pixels.size() / 4;
     let mut source_words: u64 = 0;
     for (index, layer) in layers.iter().enumerate() {
         if let Layer::Image {
-            first,
-            size,
-            clip,
-            ..
+            first, size, clip, ..
         } = layer
         {
             if size[0] == 0 || size[1] == 0 {

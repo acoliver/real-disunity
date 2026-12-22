@@ -1,9 +1,7 @@
 //! GPU tests for the integer 2D passes. All expectations are hand computed
 //! from the spec; the reference file is read through `serde_json` and run
 //! case by case.
-use crate::{
-    Integer2dError, Layer, Sprite, SpriteMode, compose_layers, stamp_sprites,
-};
+use crate::{Integer2dError, Layer, Sprite, SpriteMode, compose_layers, stamp_sprites};
 use serde_json::Value;
 
 const FULL_CLIP: [i32; 4] = [-1_000, -1_000, 1_000, 1_000];
@@ -24,15 +22,12 @@ fn storage(device: &wgpu::Device, words: &[u32]) -> wgpu::Buffer {
     buffer(
         device,
         words,
-        wgpu::BufferUsages::STORAGE
-            | wgpu::BufferUsages::COPY_SRC
-            | wgpu::BufferUsages::COPY_DST,
+        wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
     )
 }
 
 fn read_words(device: &wgpu::Device, queue: &wgpu::Queue, buffer: &wgpu::Buffer) -> Vec<u32> {
-    let mut capture =
-        crate::BufferReadback::new(device, buffer.size(), buffer.size()).unwrap();
+    let mut capture = crate::BufferReadback::new(device, buffer.size(), buffer.size()).unwrap();
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     capture.encode(&mut encoder, buffer).unwrap();
     let submission = queue.submit([encoder.finish()]);
@@ -55,7 +50,9 @@ fn run_stamp(
     let source = storage(device, source);
     let mut destination_words = initial.to_vec();
     destination_words.resize(
-        destination_words.len().max(usize::try_from(extent[0]).unwrap() * usize::try_from(extent[1]).unwrap()),
+        destination_words
+            .len()
+            .max(usize::try_from(extent[0]).unwrap() * usize::try_from(extent[1]).unwrap()),
         0,
     );
     let destination = storage(device, &destination_words);
@@ -97,7 +94,15 @@ fn run_layers(
     let pixels = storage(device, source);
     let texture = output_texture(device, extent);
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    let result = compose_layers(device, &mut encoder, &pixels, &texture, extent, layers, flip);
+    let result = compose_layers(
+        device,
+        &mut encoder,
+        &pixels,
+        &texture,
+        extent,
+        layers,
+        flip,
+    );
     if result.is_err() {
         return result;
     }
@@ -153,7 +158,14 @@ fn colour_key_skips_exact_word_and_zeroes_low_byte_of_others() {
         &[0x1122_3344, 0x1122_33FF],
         &[0xBBBB_BBBB; 2],
         [2, 1],
-        &[Sprite::colour_key(0, 2, [2, 1], [0, 0], FULL_CLIP, 0x1122_3344)],
+        &[Sprite::colour_key(
+            0,
+            2,
+            [2, 1],
+            [0, 0],
+            FULL_CLIP,
+            0x1122_3344,
+        )],
     )
     .unwrap();
     assert_eq!(got, [0xBBBB_BBBB, 0x1122_3300]);
@@ -167,7 +179,15 @@ fn palette_uses_low_byte_index_and_skips_key_index_before_lookup() {
     let got = run_stamp(
         &device,
         &queue,
-        &[0x0000_0001, 0x0000_0002, 0x0000_0001, 0x0000_0009, 0xCCCC_CCCC, 0x1122_3344, 0x5566_7788],
+        &[
+            0x0000_0001,
+            0x0000_0002,
+            0x0000_0001,
+            0x0000_0009,
+            0xCCCC_CCCC,
+            0x1122_3344,
+            0x5566_7788,
+        ],
         &[0xDDDD_DDDD; 2],
         [2, 1],
         &[Sprite::palette(0, 2, [2, 1], [0, 0], FULL_CLIP, Some(2), 4)],
@@ -177,7 +197,15 @@ fn palette_uses_low_byte_index_and_skips_key_index_before_lookup() {
     let got = run_stamp(
         &device,
         &queue,
-        &[0x0000_0001, 0x0000_0002, 0x0000_0001, 0x0000_0009, 0xCCCC_CCCC, 0x1122_3344, 0x5566_7788],
+        &[
+            0x0000_0001,
+            0x0000_0002,
+            0x0000_0001,
+            0x0000_0009,
+            0xCCCC_CCCC,
+            0x1122_3344,
+            0x5566_7788,
+        ],
         &[0xDDDD_DDDD; 2],
         [2, 1],
         &[Sprite::palette(0, 2, [2, 1], [0, 0], FULL_CLIP, None, 4)],
@@ -272,7 +300,13 @@ fn empty_list_and_offscreen_sprite_draw_nothing() {
             &[1],
             &[0x5555_5555],
             [1, 1],
-            &[Sprite::opaque(0, 1, [1, 1], [i32::MIN, i32::MAX], FULL_CLIP)],
+            &[Sprite::opaque(
+                0,
+                1,
+                [1, 1],
+                [i32::MIN, i32::MAX],
+                FULL_CLIP
+            )],
         )
         .unwrap(),
         [0x5555_5555]
@@ -298,7 +332,10 @@ fn solid_colour_truncates_both_divisions() {
             &queue,
             &[],
             [1, 1],
-            &[Layer::Colour { rgb: [200, 100, 50], opacity: 128 }],
+            &[Layer::Colour {
+                rgb: [200, 100, 50],
+                opacity: 128
+            }],
             false,
         )
         .unwrap(),
@@ -406,11 +443,27 @@ fn vertical_flip_swaps_rows() {
         opacity: 255,
     };
     assert_eq!(
-        run_layers(&device, &queue, &[0xFF00_00FF, 0x00FF_0000], [1, 2], &[layer], false).unwrap(),
+        run_layers(
+            &device,
+            &queue,
+            &[0xFF00_00FF, 0x00FF_0000],
+            [1, 2],
+            &[layer],
+            false
+        )
+        .unwrap(),
         [255, 0, 0, 255, 0, 255, 0, 255]
     );
     assert_eq!(
-        run_layers(&device, &queue, &[0xFF00_00FF, 0x00FF_0000], [1, 2], &[layer], true).unwrap(),
+        run_layers(
+            &device,
+            &queue,
+            &[0xFF00_00FF, 0x00FF_0000],
+            [1, 2],
+            &[layer],
+            true
+        )
+        .unwrap(),
         [0, 255, 0, 255, 255, 0, 0, 255]
     );
 }
@@ -428,7 +481,14 @@ fn stamp_rejections() {
         let source = storage(&device, &[1]);
         let destination = storage(&device, &[0]);
         assert_eq!(
-            stamp_sprites(&device, &mut encoder, &source, &destination, [2, 1], &[good]),
+            stamp_sprites(
+                &device,
+                &mut encoder,
+                &source,
+                &destination,
+                [2, 1],
+                &[good]
+            ),
             Err(Integer2dError::DestinationSize { size: 4 })
         );
     }
@@ -452,7 +512,11 @@ fn stamp_rejections() {
             [1, 1],
             &[Sprite::opaque(0, 1, [2, 1], [0, 0], FULL_CLIP)],
         ),
-        Err(Integer2dError::Stride { index: 0, stride: 1, width: 2 })
+        Err(Integer2dError::Stride {
+            index: 0,
+            stride: 1,
+            width: 2
+        })
     );
     assert_eq!(
         run_stamp(
@@ -574,7 +638,14 @@ fn layer_rejections() {
         Err(Integer2dError::EmptyExtent { extent: [0, 1] })
     );
     assert_eq!(
-        run_layers(&device, &queue, &[1], [1, 1], &[Layer::Image { first: 1, ..image }], false),
+        run_layers(
+            &device,
+            &queue,
+            &[1],
+            [1, 1],
+            &[Layer::Image { first: 1, ..image }],
+            false
+        ),
         Err(Integer2dError::ImageOutside { index: 0 })
     );
     assert_eq!(
@@ -597,7 +668,10 @@ fn layer_rejections() {
             &queue,
             &[1],
             [1, 1],
-            &[Layer::Image { size: [0, 1], ..image }],
+            &[Layer::Image {
+                size: [0, 1],
+                ..image
+            }],
             false,
         ),
         Err(Integer2dError::EmptyImage { index: 0 })
@@ -608,7 +682,13 @@ fn layer_rejections() {
             &queue,
             &[1],
             [1, 1],
-            &vec![Layer::Colour { rgb: [0, 0, 0], opacity: 0 }; 8_193],
+            &vec![
+                Layer::Colour {
+                    rgb: [0, 0, 0],
+                    opacity: 0
+                };
+                8_193
+            ],
             false,
         ),
         Err(Integer2dError::TooManyLayers { limit: 8_192 })
@@ -643,7 +723,10 @@ fn layer_rejections_use_pixel_usage_and_destination() {
     let wrong = output_texture(&device, [2, 1]);
     assert_eq!(
         compose_layers(&device, &mut encoder, &pixels, &wrong, [1, 1], &[], false),
-        Err(Integer2dError::DestinationTexture { width: 1, height: 1 })
+        Err(Integer2dError::DestinationTexture {
+            width: 1,
+            height: 1
+        })
     );
 }
 
@@ -736,7 +819,12 @@ fn layer_from_json(value: &Value) -> Layer {
 #[test]
 fn reference_sprite_cases() {
     let (device, queue) = crate::gpu_tests::gpu();
-    for (index, case) in reference()["sprites"].as_array().unwrap().iter().enumerate() {
+    for (index, case) in reference()["sprites"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+    {
         let sprites: Vec<Sprite> = case["sprites"]
             .as_array()
             .unwrap()

@@ -268,3 +268,78 @@ fn text_leaf(
         .unwrap();
     (object, handle)
 }
+
+#[test]
+fn cached_and_full_extraction_keep_pop_materials_in_sync_after_edits() {
+    let mut f = fixture();
+    let shader = f
+        .world
+        .create_shader(WorldShader {
+            name: "pop-patch".into(),
+            source: Some(ShaderSource {
+                file: "pop-patch.assets".into(),
+                path_id: 1,
+            }),
+        })
+        .unwrap();
+    let first = f.world.create_material(shader).unwrap();
+    let second = f.world.create_material(shader).unwrap();
+    let handle = f
+        .world
+        .add_component(
+            f.leaf,
+            ComponentDesc::CanvasRenderer(CanvasRenderer {
+                material_count: 1,
+                pop_material_count: 1,
+                pop_world_material: Some(first),
+                ..renderer(mesh(false))
+            }),
+        )
+        .unwrap();
+    let has_pop = |f: &mut Fixture, material| {
+        prepare(&mut f.world, &f.fonts, SIZE)
+            .unwrap()
+            .presentation
+            .draws
+            .iter()
+            .any(|draw| {
+                draw.material
+                    .is_some_and(|draw_material| draw_material.id == material)
+            })
+    };
+
+    equal(&mut f, SIZE);
+    assert!(
+        has_pop(&mut f, first),
+        "pop draw appears after adding its material"
+    );
+    f.world
+        .set_component(
+            handle,
+            ComponentDesc::CanvasRenderer(CanvasRenderer {
+                material_count: 1,
+                pop_material_count: 1,
+                pop_world_material: Some(second),
+                ..renderer(mesh(false))
+            }),
+        )
+        .unwrap();
+    equal(&mut f, SIZE);
+    assert!(
+        has_pop(&mut f, second),
+        "edited pop draw uses the new material"
+    );
+    f.world
+        .set_component(
+            handle,
+            ComponentDesc::CanvasRenderer(CanvasRenderer {
+                ..renderer(mesh(false))
+            }),
+        )
+        .unwrap();
+    equal(&mut f, SIZE);
+    assert!(
+        !has_pop(&mut f, second),
+        "pop draw disappears after removing its material"
+    );
+}

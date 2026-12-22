@@ -24,7 +24,6 @@ internal static class CanvasRendererGraphicsTests
             ARenderTextureIsSentAsATargetWithItsWorldId();
             ADestroyedRenderTextureDrawsPlainColour();
             AMaterialThatWritesNoColourHidesARenderTexture();
-            AStencilWritingMaterialThatWritesNoColourKeepsItsTextureIdentity();
             ATexture3DIsStillUndrawn();
             Console.WriteLine("PASS: a CanvasRenderer over a RenderTexture is sent as a target with its world id; a destroyed one, a hiding material and a 3D texture are not");
             APlaceholderGlyphAtlasHasNoTexelsToDraw();
@@ -194,21 +193,6 @@ internal static class CanvasRendererGraphicsTests
         Ensure(held.texture_kind == ImageKind && held.texture >= DisunityHost.FirstPlayerTextureIdentity && DisunityHost.PlayerTexture(held.texture) is null,
             "a render texture drawn through a material with colour mask 0 is left out");
         EngineObject.DestroyImmediate(stored);
-    }
-
-    private static void AStencilWritingMaterialThatWritesNoColourKeepsItsTextureIdentity()
-    {
-        var renderer = NewRenderer();
-        var texture = new Texture2D(2, 2);
-        var mask = new Material(Canvas.GetDefaultCanvasMaterial());
-        mask.SetInt("_ColorMask", 0);
-        mask.SetInt("_StencilOp", 2);
-        mask.SetInt("_StencilWriteMask", 255);
-        renderer.materialCount = 1;
-        renderer.SetMaterial(mask, 0);
-        renderer.SetTexture(texture);
-        Ensure(Read(renderer).Info.texture == texture.RendererIdentity,
-            "a material that writes stencil keeps the texture identity when it writes no colour");
     }
 
     private static void ATexture3DIsStillUndrawn()

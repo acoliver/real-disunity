@@ -52,9 +52,7 @@ fn material_index_finds_pop_slot_zero_and_deduplicates_both_slots() {
         pop_material_count: 1,
         pop_world_material: Some(material),
         ..CanvasRenderer::default()
-    }
-    .with_material(true, 0, 1, Some(material))
-    .unwrap();
+    };
     world
         .add_component(pop_owner, ComponentDesc::CanvasRenderer(pop_renderer))
         .unwrap();

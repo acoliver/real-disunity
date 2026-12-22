@@ -5,8 +5,10 @@ use std::sync::Arc;
 
 use worldrunner_world_simulation::graphics::{MaterialId, ShaderSource, WorldShader};
 use worldrunner_world_simulation::ui::{
-    Canvas, CanvasMode, CanvasRenderer, FontBook, RectTransform, UiExtraUv, UiGeometry, UiLimits,
-    UiVertex, contribution::extract_ui, presentation::UiPresentation,
+    Canvas, CanvasMode, CanvasRenderer, FontBook, RectTransform, TextRun, UiExtraUv, UiGeometry,
+    UiLimits, UiVertex,
+    contribution::extract_ui,
+    presentation::{UiDrawKind, UiPresentation},
 };
 use worldrunner_world_simulation::{
     ComponentDesc, ObjectDesc, ObjectHandle, ParentSpace, World, WorldSettings,
@@ -367,4 +369,52 @@ fn a_mask_root_of_a_nested_canvas_still_orders_its_child_and_pop() {
         .filter_map(|draw| draw.material.map(|material| material.id))
         .collect();
     assert_eq!(ids, [push, child, pop, sibling_material]);
+}
+
+#[path = "../../world-simulation/tests/ui_font/mod.rs"]
+mod test_font;
+
+#[test]
+fn pop_draw_follows_a_masked_text_last_descendant() {
+    let mut world = World::new(WorldSettings::default()).unwrap();
+    let push = game_material(&mut world, "ui-text-mask-push");
+    let pop = game_material(&mut world, "ui-text-mask-pop");
+    let root = canvas_root(&mut world);
+    let mask = node(&mut world, Some(root));
+    world
+        .add_component(
+            mask,
+            ComponentDesc::CanvasRenderer(renderer(Some(push), Some(pop), 4.)),
+        )
+        .unwrap();
+    let text_node = node(&mut world, Some(mask));
+    let mut fonts = FontBook::new(UiLimits::default()).unwrap();
+    let font = fonts.register(test_font::font()).unwrap();
+    let mut text = TextRun::new(font);
+    text.text = "A".into();
+    world
+        .add_component(text_node, ComponentDesc::Text(text))
+        .unwrap();
+
+    let plan = extract_ui(&world, &fonts, [8, 8]).unwrap();
+    let draws = UiPresentation::from_plan(&plan);
+    let push_at = draws
+        .draws
+        .iter()
+        .position(|draw| draw.material.is_some_and(|m| m.id == push))
+        .unwrap();
+    let text_at = draws
+        .draws
+        .iter()
+        .position(|draw| draw.kind == UiDrawKind::Text)
+        .unwrap();
+    let pop_at = draws
+        .draws
+        .iter()
+        .position(|draw| draw.material.is_some_and(|m| m.id == pop))
+        .unwrap();
+    assert!(
+        push_at < text_at && text_at < pop_at,
+        "push, masked text, pop order: {draws:?}"
+    );
 }

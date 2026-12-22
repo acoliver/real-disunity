@@ -57,7 +57,7 @@ pub(super) fn owned<'a>(environment: &'a Environment<'_>) -> Owned<'a> {
     }
     if let Some(water) = environment.water {
         owned.extend(
-            water.receivers[environment.slot]
+            water.receivers()[environment.slot]
                 .iter()
                 .map(|texture| ("water receiver", texture)),
         );
@@ -74,7 +74,9 @@ pub(super) fn snapshot_bank<'a>(
 ) -> Vec<&'a wgpu::Texture> {
     snapshots.map_or_else(Vec::new, |snapshots| {
         let snapshot = &snapshots[environment.slot];
-        let mut bank = vec![&snapshot.color, &snapshot.depth, &snapshot.final_depth];
+        let mut bank = vec![&snapshot.color];
+        bank.extend(snapshot.linear_depth.iter());
+        bank.extend(snapshot.post_water_depth.iter());
         bank.extend(snapshot.before_alpha.iter());
         bank.extend(snapshot.device_depth.as_ref().map(|depth| &depth.texture));
         bank.extend(

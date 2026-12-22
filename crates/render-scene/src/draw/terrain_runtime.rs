@@ -1,4 +1,4 @@
-use super::{DrawCount, GpuTerrain, SceneGpu};
+use super::{DrawCount, DrawError, GpuTerrain, SceneGpu};
 use crate::renderer::ScenePipelines;
 use crate::terrain::pages::scene::ScenePages;
 use wgpu::BindGroup;
@@ -20,7 +20,10 @@ impl SceneGpu {
         let Some(terrain) = &self.terrain else {
             return Ok(None);
         };
-        let slot = match terrain.pages.as_ref().map(|pages| page_slot(&pages.read())) {
+        if !self.draws_terrain_in_camera_passes() {
+            return Ok(None);
+        }
+        let slot = match terrain.pages().map(|pages| page_slot(&pages.read())) {
             Some(None) => return Ok(None),
             Some(Some(slot)) => Some(slot),
             None => None,
@@ -60,7 +63,7 @@ impl SceneGpu {
         &self,
         pipelines: &ScenePipelines,
     ) -> Result<(), worldrunner_render_post::FrameError> {
-        if self.terrain.is_none() {
+        if self.terrain.is_none() || !self.draws_terrain_in_camera_passes() {
             return Ok(());
         }
         self.terrain_pipeline(pipelines, ScenePages::prepared_slot)
@@ -89,9 +92,20 @@ impl SceneGpu {
     }
 
     /// Records whether a game feature draws the terrain surface. The renderer sets it from its
-    /// game inventory whenever it takes the scene's inputs, so every pass of a frame agrees.
-    pub(crate) fn set_terrain_surface_replaced(&self, replaced: bool) {
+    /// game inventory whenever it takes the scene's inputs, so every pass of a frame agrees, and
+    /// the stock surface's GPU resources follow it.
+    ///
+    /// # Errors
+    /// Returns the error of making the stock surface's resources when the game stops replacing it.
+    pub(crate) fn set_terrain_surface_replaced(
+        &self,
+        device: &wgpu::Device,
+        replaced: bool,
+    ) -> Result<(), DrawError> {
         self.terrain_surface_replaced.store(replaced);
+        self.terrain
+            .as_ref()
+            .map_or(Ok(()), |terrain| terrain.sync_surface(device, replaced))
     }
 
     /// Whether the camera passes draw the terrain: the opaque colour pass, the depth prepass,
@@ -106,7 +120,7 @@ impl SceneGpu {
         self.terrain.as_ref().map(|terrain| {
             crate::terrain::program::Surface::new(
                 terrain.layered.is_some(),
-                terrain.pages.is_some(),
+                terrain.pages().is_some(),
             )
         })
     }
@@ -179,15 +193,12 @@ impl SceneGpu {
 
 /// The page cache and the page table of `slot` that a pages surface's material set reads.
 fn terrain_pages(terrain: &GpuTerrain, slot: Option<usize>) -> crate::terrain::prepared::Pages {
-    let pages = terrain
-        .pages
-        .as_ref()
-        .expect("a pages surface has pages")
-        .read();
+    let shared = terrain.pages().expect("a pages surface has pages");
+    let pages = shared.read();
     crate::terrain::prepared::Pages {
         texture: pages.cache.texture(),
         view: pages.cache.texture_view(),
-        table: pages.tables[slot.expect("a pages surface has a slot")].clone(),
+        table: wgpu::Buffer::clone(&pages.tables[slot.expect("a pages surface has a slot")]),
     }
 }
 

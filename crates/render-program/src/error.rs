@@ -200,6 +200,8 @@ pub enum ProgramError {
         base_vertex: i32,
         vertices: u64,
     },
+    #[error("an indirect draw needs indexed geometry, which a vertex draw is not")]
+    IndirectGeometryUnsupported,
     #[error("the allocation takes the runtime to {required} bytes, over its budget of {budget}")]
     OverBudget { required: u64, budget: u64 },
     #[error("the runtime may hold {budget} bytes and the arena reserves {arena}")]

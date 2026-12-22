@@ -38,7 +38,10 @@ struct VertexOutput {
     @location(0) colour: vec4<f32>,
 }
 @fragment fn fs_gbuffer(input: VertexOutput) -> @location(0) vec4<f32> { return input.colour; }
-@fragment fn fs_caster_masked() {}
+
+@fragment fn fs_caster_masked(input: VertexOutput) {
+    if (input.position.x < 256.0) { discard; }
+}
 ";
 
 pub(super) fn position_format() -> DeclaredVertexFormat {
@@ -106,6 +109,23 @@ pub(super) fn declared_scene_with_scale(scale: f32) -> RenderScene {
     .unwrap()
 }
 
+fn masked_declared_scene() -> RenderScene {
+    let source = scene(&[[0, 0, 1_000]], 600_000, Some([255, 0, 255, 0]));
+    let geometry = SceneGeometry::new(
+        vec![super::fixture::quad(3_000), declared_quad(1.0)],
+        source.geometry().objects().to_vec(),
+    )
+    .and_then(|geometry| geometry.with_declared_formats(vec![position_format()]))
+    .unwrap();
+    RenderScene::new(SceneParts {
+        resources: source.resources().clone(),
+        geometry,
+        terrain: None,
+        effects: source.effects().cloned(),
+    })
+    .unwrap()
+}
+
 pub(super) fn game_program(format_id: u16) -> GameMaterialProgram {
     GameMaterialProgram {
         format_id,
@@ -167,6 +187,20 @@ fn cast(
     depth_layers(context, &renderer)
 }
 
+fn cast_indirect(context: &GpuContext, source: &RenderScene) -> (Vec<Vec<f32>>, bool) {
+    let mut renderer = shadowed(context, source, settings()).unwrap();
+    renderer
+        .scene_mut()
+        .set_game_material_programs(&programs(0))
+        .unwrap();
+    renderer.scene_mut().set_indirect_draws_for_test(true);
+    let _ = crate::draw::SceneGpu::take_declared_indirect_draw_for_test();
+    let target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
+    let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
+    render_target(&mut renderer, &mut scheduler, context, &view(), &target).unwrap();
+    let declared_draw_was_indirect = crate::draw::SceneGpu::take_declared_indirect_draw_for_test();
+    (depth_layers(context, &renderer), declared_draw_was_indirect)
+}
 fn largest_difference(a: &[Vec<f32>], b: &[Vec<f32>]) -> f32 {
     assert_eq!(a.len(), b.len());
     a.iter()
@@ -202,6 +236,66 @@ fn declared_caster_unpack_restores_the_stored_position_scale() {
         largest_difference(&plain, &packed) < 1e-4,
         "unpack changed caster depth by {}",
         largest_difference(&plain, &packed)
+    );
+}
+
+#[test]
+fn indirect_declared_caster_draws_the_same_shadow_depth_as_the_direct_path() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let direct = cast(&context, &declared_scene(), Some(programs(0)));
+    let missing = cast(&context, &declared_scene(), None);
+    let (indirect, declared_draw_was_indirect) = cast_indirect(&context, &declared_scene());
+    assert!(
+        declared_draw_was_indirect,
+        "the declared caster did not draw through an indirect argument record"
+    );
+    assert!(
+        largest_difference(&direct, &missing) > 1e-3,
+        "direct path did not draw the declared caster"
+    );
+    assert!(
+        largest_difference(&direct, &indirect) < 1e-4,
+        "indirect declared caster depth differs by {}",
+        largest_difference(&direct, &indirect)
+    );
+}
+
+#[test]
+fn whole_masked_declared_caster_discards_cutout_texels() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let source = masked_declared_scene();
+    let masked = cast(&context, &source, Some(programs(0)));
+    let opaque = cast(&context, &declared_scene(), Some(programs(0)));
+    let missing = cast(&context, &source, None);
+    let masked_layer = masked.first().expect("a shadow cascade is present");
+    let opaque_layer = opaque.first().expect("an opaque cascade is present");
+    let missing_layer = missing
+        .first()
+        .expect("a missing-caster cascade is present");
+    let pair = (0..512).find_map(|y| {
+        let left = (0..256).find(|&x| {
+            let index = y * 512 + x;
+            (opaque_layer[index] - missing_layer[index]).abs() > 1e-3
+        })?;
+        let right = (256..512).find(|&x| {
+            let index = y * 512 + x;
+            (opaque_layer[index] - missing_layer[index]).abs() > 1e-3
+        })?;
+        Some((y * 512 + left, y * 512 + right))
+    });
+    let (discarded_index, kept_index) = pair.expect("caster footprint crosses x = 256");
+    let discarded = masked_layer[discarded_index];
+    let kept = masked_layer[kept_index];
+    assert!(
+        (discarded - missing_layer[discarded_index]).abs() < 1e-6,
+        "masked declared caster changed a cut-out texel: {discarded}"
+    );
+    assert!(
+        (kept - opaque_layer[kept_index]).abs() < 1e-6,
+        "masked declared caster differs from the opaque caster at a kept texel: {kept} vs {}",
+        opaque_layer[kept_index]
     );
 }
 

@@ -298,47 +298,80 @@ fn depth_tested_annotation_preserves_shadowed_capture_continuation() {
 
 #[test]
 fn depth_tested_and_always_visible_annotations_share_painter_order() {
-    let mut driver = Driver::default();
-    let events = driver.events.clone();
-    let mut run = depth_host(profiles()[2])
-        .windowless(&mut driver, None)
-        .unwrap();
-    capture(&mut run, &events);
-    let fonts = FontBook::new(UiLimits::default()).unwrap();
-    for (tested_order, expected) in [(1, [255, 0, 0, 255]), (-1, [0, 255, 0, 255])] {
-        let mut tested = line(
-            glam::Vec3::new(-0.8, -0.6, 0.),
-            glam::Vec3::new(0.8, -0.6, 0.),
-            AnnotationDepth::DepthTested,
-        );
-        tested.draw_order.0 = tested_order;
-        let mut hidden = line(
-            glam::Vec3::new(-0.8, 0.6, 0.),
-            glam::Vec3::new(0.8, 0.6, 0.),
-            AnnotationDepth::DepthTested,
-        );
-        hidden.draw_order.0 = 2;
-        let always = screen_line();
-        let plan = extract_annotations(
-            &[hidden, always, tested],
-            &fonts,
-            run.host().presented_view().unwrap(),
-        )
-        .unwrap();
-        run.host_mut()
-            .apply(RetainedUpdate::Ui(std::sync::Arc::new(
-                UiOverlay::from_presentation(
-                    &plan,
-                    &std::collections::BTreeMap::new(),
-                    &worldrunner_world_simulation::ui::presentation::UiLayers::default(),
-                )
-                .unwrap(),
-            )))
+    fn run_case(
+        orders: &[i32],
+        include_hidden: bool,
+        expected: &[&str],
+    ) -> Vec<(i32, Vec<u8>, [u8; 4])> {
+        let mut driver = Driver::default();
+        let events = driver.events.clone();
+        let mut run = depth_host(profiles()[2])
+            .windowless(&mut driver, None)
             .unwrap();
-        assert_eq!(pixel(&capture(&mut run, &events).1, 32, 32), expected);
-        let stats = run.host().statistics().unwrap().scene.passes;
-        assert_eq!(stats.ui.instances, 6);
-        assert_eq!(stats.ui_depth_tested.instances, 4);
+        let baseline = capture(&mut run, &events).1;
+        let fonts = FontBook::new(UiLimits::default()).unwrap();
+        let mut mismatches = Vec::new();
+        for (&tested_order, expected_color) in orders.iter().zip(expected) {
+            let mut tested = line(
+                glam::Vec3::new(-0.8, -0.6, 0.),
+                glam::Vec3::new(0.8, -0.6, 0.),
+                AnnotationDepth::DepthTested,
+            );
+            tested.draw_order.0 = tested_order;
+            let mut annotations = Vec::new();
+            if include_hidden {
+                let mut hidden = line(
+                    glam::Vec3::new(-0.8, 0.6, 0.),
+                    glam::Vec3::new(0.8, 0.6, 0.),
+                    AnnotationDepth::DepthTested,
+                );
+                hidden.draw_order.0 = 2;
+                annotations.push(hidden);
+            }
+            annotations.extend([screen_line(), tested]);
+            let plan =
+                extract_annotations(&annotations, &fonts, run.host().presented_view().unwrap())
+                    .unwrap();
+            run.host_mut()
+                .apply(RetainedUpdate::Ui(std::sync::Arc::new(
+                    UiOverlay::from_presentation(
+                        &plan,
+                        &std::collections::BTreeMap::new(),
+                        &worldrunner_world_simulation::ui::presentation::UiLayers::default(),
+                    )
+                    .unwrap(),
+                )))
+                .unwrap();
+            let image = capture(&mut run, &events).1;
+            let stats = run.host().statistics().unwrap().scene.passes;
+            let expected_ui = if include_hidden { 6 } else { 4 };
+            assert_eq!(stats.ui.instances, expected_ui);
+            assert_eq!(stats.ui_depth_tested.instances, expected_ui - 2);
+            let center = pixel(&image, 32, 32).to_vec();
+            let off_lines = pixel(&image, 32, 8).to_vec();
+            assert_eq!(off_lines.as_slice(), pixel(&baseline, 32, 8));
+            let expected = match *expected_color {
+                "red" => [255, 0, 0, 255],
+                "green" => [0, 255, 0, 255],
+                _ => unreachable!(),
+            };
+            if center != expected {
+                mismatches.push((tested_order, center, expected));
+            }
+        }
+        run.shutdown().unwrap();
+        mismatches
     }
-    run.shutdown().unwrap();
+
+    let mut mismatches = Vec::new();
+    // A fresh -1-only run separates second-update state from painter-order behavior.
+    mismatches.extend(run_case(&[-1], true, &["green"]));
+    // This sequence reproduces the failure and reports stats and an off-line pixel first.
+    mismatches.extend(run_case(&[1, -1], true, &["red", "green"]));
+    // The depth-tested order -1 draw precedes the always-visible order 0 draw.
+    mismatches.extend(run_case(&[-1], false, &["green"]));
+    assert!(
+        mismatches.is_empty(),
+        "annotation pixel mismatches: {mismatches:?}"
+    );
 }

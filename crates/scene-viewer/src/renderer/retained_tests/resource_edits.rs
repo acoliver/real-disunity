@@ -285,16 +285,18 @@ fn an_append_over_the_budget_fails_and_changes_nothing() {
             },
         ))
         .unwrap();
+    fixture.host.stage_render();
     let error = fixture
         .streaming
         .publish(
             &fixture.context,
             &mut fixture.resident,
             &mut presentation,
-            &mut fixture.host,
+            &mut fixture.host.render,
             None,
         )
         .unwrap_err();
+    fixture.host.apply_render_effects();
     assert!(
         matches!(
             error,
@@ -323,16 +325,18 @@ fn an_append_inside_the_budget_is_admitted() {
             },
         ))
         .unwrap();
+    fixture.host.stage_render();
     fixture
         .streaming
         .publish(
             &fixture.context,
             &mut fixture.resident,
             &mut presentation,
-            &mut fixture.host,
+            &mut fixture.host.render,
             None,
         )
         .unwrap();
+    fixture.host.apply_render_effects();
     assert_eq!(fixture.resident.scene_mut().resource_base().textures, 2);
 }
 
@@ -358,7 +362,7 @@ fn the_edit_after_a_resource_edit_publishes_in_the_same_frame() {
     })
     .unwrap();
     assert_eq!(host.accepted_generation(), 3);
-    renderer.publish_retained(&mut host).unwrap();
+    host.publish_with(&mut renderer).unwrap();
     assert_eq!(
         host.ready_generation(),
         3,
@@ -387,7 +391,8 @@ fn prepared_rebuild(host: &mut RetainedHost) {
     let prepared = worldrunner_render_scene::draw::PreparedScene::new(host.scene()).unwrap();
     let (send, receive) = std::sync::mpsc::sync_channel(1);
     send.send(Ok(prepared)).unwrap();
-    host.readiness.queue.back_mut().unwrap().scene = Some(receive);
+    host.stage_render();
+    host.render.readiness.queue.back_mut().unwrap().scene = Some(receive);
 }
 
 #[test]
@@ -425,7 +430,7 @@ fn every_ready_object_edit_publishes_in_one_frame() {
         })
         .unwrap();
     }
-    renderer.publish_retained(&mut host).unwrap();
+    host.publish_with(&mut renderer).unwrap();
     assert_eq!(host.ready_generation(), 2);
 }
 
@@ -440,7 +445,8 @@ fn a_driver_sending_two_updates_a_frame_never_meets_back_pressure() {
             })
             .unwrap();
         }
-        renderer.publish_retained(&mut host).unwrap();
+        // Publishing without a frame leaves main its effects to apply.
+        host.publish_with(&mut renderer).unwrap();
         assert_eq!(host.ready_generation(), host.accepted_generation());
     }
 }
@@ -536,16 +542,18 @@ fn an_append_prepared_for_other_tables_is_refused_and_changes_nothing() {
             height: 64,
         },
     );
+    fixture.host.stage_render();
     let error = fixture
         .streaming
         .publish(
             &fixture.context,
             &mut fixture.resident,
             &mut presentation,
-            &mut fixture.host,
+            &mut fixture.host.render,
             None,
         )
         .unwrap_err();
+    fixture.host.apply_render_effects();
     assert!(
         matches!(
             error,

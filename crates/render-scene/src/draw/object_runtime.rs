@@ -25,7 +25,7 @@ mod test_hooks;
 use std::sync::Arc;
 
 use wgpu::{Buffer, RenderPipeline};
-use worldrunner_render_program::runtime::{BorrowedGeometry, PassCommands, PreparedPipeline};
+use worldrunner_render_program::runtime::{PassCommands, PreparedPipeline};
 
 use super::compaction::SelectionView;
 use super::lod_material::{BoundState, Draw, DrawSink};
@@ -36,6 +36,7 @@ use crate::object::program::Context;
 use grouping::{BufferTable, GroupKey, Grouping, grouped};
 
 mod grouping;
+mod record;
 mod transparent;
 
 /// The buffers the walk has named since the last draw, which the next draw must set.
@@ -147,6 +148,10 @@ impl<P: PassCommands + ?Sized> PassCommands for Elided<'_, P> {
     ) {
         self.pass.draw_indexed(indices, base_vertex, instances);
     }
+
+    fn draw_indexed_indirect(&mut self, buffer: &Buffer, offset: u64) {
+        self.pass.draw_indexed_indirect(buffer, offset);
+    }
 }
 
 /// Records draws through the prepared pipelines of a context.
@@ -173,6 +178,13 @@ pub(super) struct SinkScratch {
     blended_ranges: Vec<(
         worldrunner_render_plan::SceneBlendSortKey,
         super::visibility::SelectedRange,
+    )>,
+    /// The argument buffer, group and index range for each indirect draw record.
+    indirect: Vec<(
+        Buffer,
+        super::visibility::SelectedRange,
+        std::ops::Range<u32>,
+        u64,
     )>,
 }
 
@@ -210,6 +222,7 @@ impl SinkScratch {
     fn clear(&mut self) {
         self.names.clear();
         self.held.clear();
+        self.indirect.clear();
     }
 }
 
@@ -250,6 +263,10 @@ struct Held {
     vertices: u32,
     indices: u32,
     instances: u32,
+    /// The argument record of the compacted group this draw belongs to, when the walk
+    /// named one. The sink draws the held draws of the group from the record's offset
+    /// instead of the direct ranges.
+    indirect: Option<u64>,
 }
 
 /// The pass, the pipelines and the state a draw is recorded with.
@@ -304,6 +321,7 @@ impl<'a, P: PassCommands + ?Sized> PreparedSink<'a, P> {
             held,
             keys,
             grouping,
+            indirect,
             ..
         } = &mut *self.scratch;
         let (vertex_ranks, index_ranks, current_ranks) = (
@@ -345,12 +363,28 @@ impl<'a, P: PassCommands + ?Sized> PreparedSink<'a, P> {
             // The walk's names say nothing about the order recorded here; the pass leaves out
             // what the buffers it holds already are.
             self.recorder.pass.named = Named::ALL;
-            self.recorder.record(
-                draw,
-                names.vertex_buffers.get(held_first.vertices),
-                names.index_buffers.get(held_first.indices),
-                instances,
-            );
+            if let Some(offset) = held_first.indirect {
+                let args = indirect
+                    .iter()
+                    .find(|(_, _, _, record)| *record == offset)
+                    .map(|(buffer, _, _, _)| buffer)
+                    .expect("a held indirect draw names its argument record");
+                self.recorder.record_indirect(
+                    draw,
+                    names.vertex_buffers.get(held_first.vertices),
+                    names.index_buffers.get(held_first.indices),
+                    instances,
+                    args,
+                    offset,
+                );
+            } else {
+                self.recorder.record(
+                    draw,
+                    names.vertex_buffers.get(held_first.vertices),
+                    names.index_buffers.get(held_first.indices),
+                    instances,
+                );
+            }
         }
         self.scratch.clear();
     }
@@ -362,131 +396,6 @@ impl<P: ?Sized> Drop for PreparedSink<'_, P> {
             self.scratch.held.is_empty() || std::thread::panicking(),
             "a sink was dropped holding draws it never recorded"
         );
-    }
-}
-
-impl<P: PassCommands + ?Sized> Recorder<'_, P> {
-    /// Records one draw: binds its pipeline and material when they changed and draws it over
-    /// the buffers, which the pass sets when they differ from the ones it holds.
-    fn record(&mut self, draw: Draw, vertices: &Buffer, indices: &Buffer, instances: &Instances) {
-        if let Some(format) = draw.declared {
-            self.record_declared(draw, format, vertices, indices, instances);
-            return;
-        }
-        let index = draw.pipeline;
-        #[cfg(test)]
-        let index = index ^ self.mask;
-        let (set_pipeline, set_material) = self.state.bind(index, draw.geometry, draw.material);
-        if set_pipeline || set_material {
-            let blend = self.transparent.then(|| {
-                let blend = self
-                    .objects
-                    .blend(draw.material)
-                    .expect("sorted blend material");
-                self.context.blend(blend.kind, blend.depth_write)
-            });
-            let pipeline = self
-                .objects
-                .pipeline(
-                    blend.as_ref().unwrap_or(self.context),
-                    index,
-                    draw.material,
-                    draw.geometry,
-                )
-                .expect("the object program prepares against the layouts of its context");
-            pipeline.bind(&mut self.pass);
-            self.current = Some(pipeline);
-        }
-        let pipeline = self.current.as_ref().expect("a draw binds its pipeline");
-        let skinned = draw.geometry.is_skinned();
-        let previous = self.context.previous_transforms() && !skinned;
-        let stream = if skinned {
-            // A compacted view names its instances once for groups of both layouts, and a
-            // static group before this one never set the skin slot.
-            self.pass.named.instances = true;
-            Some(
-                instances
-                    .skin
-                    .as_ref()
-                    .expect("a skinned level has a skin stream"),
-            )
-        } else if previous {
-            Some(
-                instances
-                    .previous
-                    .as_ref()
-                    .expect("a pass that writes velocity tracks previous transforms"),
-            )
-        } else {
-            None
-        };
-        let buffers: &[&Buffer] = match stream {
-            Some(stream) => &[vertices, &instances.current, stream],
-            None => &[vertices, &instances.current],
-        };
-        let indices = BorrowedGeometry::Indexed {
-            buffer: indices,
-            format: super::mesh_arena::INDEX_FORMAT,
-            first: draw.indices.start,
-            count: draw.indices.end - draw.indices.start,
-            base_vertex: draw.base_vertex,
-        };
-        pipeline
-            .draw_borrowed(
-                &mut self.pass,
-                vertex_layout(previous, draw.geometry),
-                buffers,
-                indices,
-                draw.instances,
-            )
-            .expect("a selected range fits the buffers of the objects' vertex layout");
-        self.pass.named = Named::default();
-    }
-
-    /// Records a draw of a level in game-declared `format` with the game's program, over the
-    /// level's vertices and the engine instance stream.
-    fn record_declared(
-        &mut self,
-        draw: Draw,
-        format: u16,
-        vertices: &Buffer,
-        indices: &Buffer,
-        instances: &Instances,
-    ) {
-        let offset = draw
-            .declared_unpack_offset
-            .expect("declared draw has an unpack offset");
-        let (set_pipeline, set_material) =
-            self.state
-                .bind_declared(draw.pipeline, (draw.geometry, Some(format)), draw.material);
-        if set_pipeline || set_material {
-            let pipeline = self
-                .objects
-                .declared_pipeline(self.context, draw.pipeline, draw.material, format)
-                .expect("the game material program prepares against its declared layout");
-            pipeline.bind(&mut self.pass);
-            self.current = Some(pipeline);
-        }
-        let pipeline = self.current.as_ref().expect("a draw binds its pipeline");
-        let group = self.objects.declared_unpack_group(self.context, format);
-        self.pass.set_bind_group(3, &group, &[offset]);
-        let indices = BorrowedGeometry::Indexed {
-            buffer: indices,
-            format: super::mesh_arena::INDEX_FORMAT,
-            first: draw.indices.start,
-            count: draw.indices.end - draw.indices.start,
-            base_vertex: draw.base_vertex,
-        };
-        pipeline
-            .draw_borrowed(
-                &mut self.pass,
-                self.objects.declared_layout(format),
-                &[vertices, &instances.current],
-                indices,
-                draw.instances,
-            )
-            .expect("a selected range fits the buffers of the declared vertex layout");
-        self.pass.named = Named::default();
     }
 }
 
@@ -540,12 +449,13 @@ impl<P: PassCommands + ?Sized> DrawSink for PreparedSink<'_, P> {
     }
 
     fn draw(&mut self, mut draw: Draw) {
-        let (pipeline, material) =
-            self.recorder
-                .objects
-                .recorded_as(self.recorder.context, draw.pipeline, draw.material);
+        let (pipeline, material) = self.recorder.objects.recorded_as(
+            self.recorder.context,
+            draw.pipeline,
+            draw.material,
+            draw.uses_depth_only_pipeline(),
+        );
         draw.pipeline = pipeline;
-        // A declared draw binds the game's imports of the scene material it names.
         if draw.declared.is_none() {
             draw.material = material;
         }
@@ -553,12 +463,42 @@ impl<P: PassCommands + ?Sized> DrawSink for PreparedSink<'_, P> {
         let instances = names.current_instances.expect("a draw names its instances");
         let vertices = names.vertices.expect("a draw names its vertices");
         let indices = names.indices.expect("a draw names its indices");
+        let indirect = self
+            .scratch
+            .indirect
+            .iter()
+            .find_map(|(_, group, indices, offset)| {
+                (group.slots == draw.instances && *indices == draw.indices).then_some(*offset)
+            });
         self.scratch.held.push(Held {
             draw,
             vertices,
             indices,
             instances,
+            indirect,
         });
+    }
+
+    fn indirect(
+        &mut self,
+        buffer: &Buffer,
+        records: &[(
+            super::visibility::SelectedRange,
+            std::ops::Range<u32>,
+            super::compaction::IndirectArgs,
+        )],
+    ) {
+        self.scratch.indirect.clear();
+        self.scratch.indirect.extend(records.iter().enumerate().map(
+            |(index, (group, indices, _))| {
+                (
+                    buffer.clone(),
+                    group.clone(),
+                    indices.clone(),
+                    u64::try_from(index).unwrap() * 20,
+                )
+            },
+        ));
     }
 }
 

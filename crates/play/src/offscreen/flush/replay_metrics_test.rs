@@ -646,6 +646,7 @@ fn producer_lists() -> Adapted {
         adapted.frame.renderers.insert(
             id,
             Renderer {
+                revision: 0,
                 mesh: MeshId(0),
                 layer: 0,
                 materials: Arc::default(),

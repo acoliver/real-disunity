@@ -38,6 +38,7 @@ fn declared_lod(vertices: u32) -> PreparedLod {
             .collect(),
         transition: None,
         index_count: vertices,
+        card_whole: true,
     }
 }
 
@@ -49,6 +50,7 @@ fn engine_lod() -> PreparedLod {
         indices: [0_u32, 1, 2].iter().flat_map(|i| i.to_le_bytes()).collect(),
         transition: None,
         index_count: 3,
+        card_whole: true,
     }
 }
 

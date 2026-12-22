@@ -123,7 +123,9 @@ fn finish_renderer(
     carried: Carried<'_>,
 ) -> Result<(), PostError> {
     let device = context.device();
-    renderer.install_reflections(device)?;
+    if !settings.game_passes.stock_replacement().reflections {
+        renderer.install_reflections(device)?;
+    }
     renderer.share_metadata_depth(device);
     install_jitter(renderer, settings)?;
     // The route registers first: the inventory borrows the route's targets only when the
@@ -159,6 +161,12 @@ fn ensure_snapshots(
         renderer.snapshots = Some(std::array::from_fn(|_| {
             crate::water::snapshots::Snapshots::new(device, settings.frame)
         }));
+    }
+    // Water banks hold only the stock passes' depths. The overlay and the game read others,
+    // which are allocated here so that no frame allocates one inside a capture.
+    let depths = super::snapshots::depth_snapshots(settings);
+    for bank in renderer.snapshots.iter_mut().flatten() {
+        bank.ensure_depths(device, settings.frame, depths.linear, depths.post_water);
     }
 }
 

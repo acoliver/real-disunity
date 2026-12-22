@@ -32,6 +32,7 @@ pub fn alpha() -> PassSelector {
 
 pub fn material(tint: [f32; 4], queue: i32) -> Material {
     Material {
+        revision: 0,
         shader: Some(SHADER),
         keywords: Vec::new(),
         properties: layer(&[("_Tint", tint)]),
@@ -43,6 +44,7 @@ pub fn material(tint: [f32; 4], queue: i32) -> Material {
 
 pub fn renderer(material: u64, layer_index: u32, place: [f32; 4]) -> Renderer {
     Renderer {
+        revision: 0,
         mesh: QUAD,
         materials: vec![MaterialId(material)].into(),
         layer: layer_index,

@@ -192,9 +192,17 @@ fn wait_for_retired(
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while streaming.retired.is_empty() {
         context.device().poll(wgpu::PollType::Poll).unwrap();
+        host.stage_render();
         streaming
-            .publish(context, resident, presentation, host, Some(viewport))
+            .publish(
+                context,
+                resident,
+                presentation,
+                &mut host.render,
+                Some(viewport),
+            )
             .unwrap();
+        host.apply_render_effects();
         assert!(
             std::time::Instant::now() < deadline,
             "replacement did not publish"
@@ -395,11 +403,20 @@ fn check_deferred(check_presentation: bool) {
     .unwrap();
     let (send, receive) = std::sync::mpsc::channel();
     send.send(Ok(PreparedScene::new(&next).unwrap())).unwrap();
-    host.readiness.queue.front_mut().unwrap().scene = Some(receive);
+    host.stage_render();
+    host.render.readiness.queue.front_mut().unwrap().scene = Some(receive);
     let mut streaming = Streaming::new(None, profile);
+    host.stage_render();
     streaming
-        .publish(&context, &mut resident, &mut presentation, &mut host, None)
+        .publish(
+            &context,
+            &mut resident,
+            &mut presentation,
+            &mut host.render,
+            None,
+        )
         .unwrap();
+    host.apply_render_effects();
     assert_eq!(host.ready_generation(), 0);
     assert!(streaming.preparing.is_some());
     if check_presentation {
@@ -408,9 +425,17 @@ fn check_deferred(check_presentation: bool) {
         assert!(presentation.scheduler.has_temporal_history());
     }
     assert_pending_bytes(&context, &presentation, baseline, &next);
+    host.stage_render();
     streaming
-        .publish(&context, &mut resident, &mut presentation, &mut host, None)
+        .publish(
+            &context,
+            &mut resident,
+            &mut presentation,
+            &mut host.render,
+            None,
+        )
         .unwrap();
+    host.apply_render_effects();
     assert_eq!(host.ready_generation(), 1);
     assert!(resident.scene_mut().has_deferred_route());
     assert_eq!(registrations.load(std::sync::atomic::Ordering::SeqCst), 1);

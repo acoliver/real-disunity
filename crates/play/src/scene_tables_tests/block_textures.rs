@@ -75,7 +75,7 @@ fn resident_texture_bytes(mut textures: PlayerTextures) -> u64 {
     let mut run = viewer
         .windowless(&mut driver, Some(SharedGpu::headless_for_test()))
         .unwrap();
-    assert!(run.frame().unwrap());
+    assert!(run.frame_settled().unwrap());
     let bytes = run
         .host()
         .statistics()

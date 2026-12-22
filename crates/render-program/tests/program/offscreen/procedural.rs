@@ -128,6 +128,7 @@ pub(super) fn material(shader: ShaderId, tint: [f32; 4], reference: f32) -> Mate
         .values
         .set("_StencilRef", PropertyValue::Float(reference));
     Material {
+        revision: 0,
         shader: Some(shader),
         keywords: Vec::new(),
         properties,

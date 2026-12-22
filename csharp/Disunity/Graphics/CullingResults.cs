@@ -84,7 +84,7 @@ public struct CullingResults : IEquatable<CullingResults>
         out Matrix4x4 projMatrix, out ShadowSplitData shadowSplitData)
     {
         RequireLight(activeLightIndex, nameof(activeLightIndex));
-        return Split(Query(activeLightIndex, ShadowQueryKind.Spot, default), 1, out viewMatrix, out projMatrix, out shadowSplitData);
+        return Split(Query(activeLightIndex, ShadowQueryKind.Spot, default), out viewMatrix, out projMatrix, out shadowSplitData);
     }
 
     /// <summary>The view and projection of one face of a point light's shadow map, with <paramref name="fovBias"/> degrees added
@@ -95,7 +95,7 @@ public struct CullingResults : IEquatable<CullingResults>
     {
         RequireLight(activeLightIndex, nameof(activeLightIndex));
         var query = new ShadowQueryArguments { Face = (uint)cubemapFace, FovBias = fovBias };
-        return Split(Query(activeLightIndex, ShadowQueryKind.Point, query), (ushort)(1 << (int)cubemapFace), out viewMatrix, out projMatrix, out shadowSplitData);
+        return Split(Query(activeLightIndex, ShadowQueryKind.Point, query), out viewMatrix, out projMatrix, out shadowSplitData);
     }
 
     /// <summary>The view and projection of one cascade of a directional light's shadow map, the culling sphere around the camera's
@@ -115,7 +115,7 @@ public struct CullingResults : IEquatable<CullingResults>
             SplitIndex = (uint)splitIndex, SplitCount = (uint)splitCount, Ratio = splitRatio, Resolution = (uint)shadowResolution,
             NearPlaneOffset = shadowNearPlaneOffset,
         };
-        return Split(Query(activeLightIndex, ShadowQueryKind.Directional, query), (ushort)(1 << splitIndex), out viewMatrix, out projMatrix, out shadowSplitData);
+        return Split(Query(activeLightIndex, ShadowQueryKind.Directional, query), out viewMatrix, out projMatrix, out shadowSplitData);
     }
 
     private readonly ShadowCasterSet.Answer Query(int lightIndex, ShadowQueryKind kind, ShadowQueryArguments arguments)
@@ -126,7 +126,7 @@ public struct CullingResults : IEquatable<CullingResults>
     }
 
     /// <summary>Fills the matrices and split data from an answer, or gives identity matrices and empty split data when no caster cast.</summary>
-    private static bool Split(ShadowCasterSet.Answer answer, ushort visibilityMask, out Matrix4x4 view, out Matrix4x4 projection, out ShadowSplitData split)
+    private static bool Split(ShadowCasterSet.Answer answer, out Matrix4x4 view, out Matrix4x4 projection, out ShadowSplitData split)
     {
         (view, projection, split) = (Matrix4x4.identity, Matrix4x4.identity, default);
         if (!answer.Found) return false;
@@ -140,7 +140,6 @@ public struct CullingResults : IEquatable<CullingResults>
             var at = 48 + index * 4;
             split.SetCullingPlane(index, new Plane(new Vector3(answer.Output[at], answer.Output[at + 1], answer.Output[at + 2]), answer.Output[at + 3]));
         }
-        split.SplitVisibilityMask = visibilityMask;
         return true;
     }
 

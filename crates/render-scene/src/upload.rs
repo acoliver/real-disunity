@@ -204,10 +204,9 @@ pub fn upload_palette_array(
     layers: &[PreparedTexture],
 ) -> Result<Tracked<wgpu::Texture>, UploadError> {
     let layers: Vec<_> = layers.iter().map(texture_layer).collect();
-    TextureUpload::new(&layers, 0, TextureKind::Array)?.upload_counted(
+    TextureUpload::new(&layers, 0, TextureKind::Array)?.upload(
         device,
         writer,
-        writer.census(),
         label,
         if cfg!(test) {
             TextureUsages::COPY_SRC

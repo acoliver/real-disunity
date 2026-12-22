@@ -228,11 +228,7 @@ impl Targets {
 }
 
 impl Deferred {
-    pub(super) fn new(route: DeferredRoute) -> Self {
-        Self::with_slot(route, DeferredSlot::default())
-    }
-
-    pub(super) fn with_slot(route: DeferredRoute, slot: DeferredSlot) -> Self {
+    pub(super) fn with_slot(route: DeferredRoute, slot: &DeferredSlot) -> Self {
         Self {
             route,
             targets: slot.shared(),
@@ -382,7 +378,7 @@ impl super::SceneGpu {
         slot: Option<DeferredSlot>,
     ) {
         self.declared_route.clone_from(&route);
-        self.deferred = route.map(|route| Deferred::with_slot(route, slot.unwrap_or_default()));
+        self.deferred = route.map(|route| Deferred::with_slot(route, &slot.unwrap_or_default()));
     }
 
     /// The deferred route's shared target slot, for a renderer generation that borrows the

@@ -302,7 +302,6 @@ fn a_shared_block_chain_is_counted_once_by_the_census_and_by_each_declaring_fact
 fn populated_texture_is_charged_once_under_its_owner_and_refused_without_allocation() {
     use crate::compositor::game::resources::{GameResources, SharedTextures};
     use worldrunner_render_gpu::census::ResourceClass;
-    use worldrunner_render_gpu::submission::SubmissionAuthority;
 
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = pollster::block_on(crate::device::GpuContext::request_for_test()).unwrap();
@@ -346,12 +345,12 @@ fn populated_texture_is_charged_once_under_its_owner_and_refused_without_allocat
         _ => panic!("a declared texture imports as a texture"),
     };
     let mut readback = worldrunner_render_post::Readback::new(
-        &device,
+        device,
         worldrunner_render_post::FrameConfig::new([1, 1], Format::Rgba8Unorm, 1),
         1 << 20,
     )
     .unwrap();
-    let pixels = readback.read(&device, &authority, &texture).unwrap();
+    let pixels = readback.read(device, authority, &texture).unwrap();
     assert_eq!(pixels, texels.to_vec());
     census.set_capacity(4);
     let refused = store.declare_texture(&declared);

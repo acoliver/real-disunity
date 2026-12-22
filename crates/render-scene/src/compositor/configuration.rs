@@ -506,12 +506,12 @@ impl ConfiguredFrameRenderer {
         budget: impl Into<AllocationBudgetPolicy>,
         handle: Option<crate::compositor::RouteHandle>,
     ) -> Result<Self, ConfigurationError<PostError>> {
-        Self::new_with(context, settings, budget, |settings| {
+        Self::new_with(context, settings, budget, move |settings| {
             allocate(
                 context,
                 settings,
                 Carried {
-                    route: handle.clone(),
+                    route: handle,
                     ..Carried::default()
                 },
             )

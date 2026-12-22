@@ -197,7 +197,7 @@ impl<'a> VolumeUpload<'a> {
         for (level, image) in self.levels.iter().enumerate() {
             authority.write_texture(
                 wgpu::TexelCopyTextureInfo {
-                    texture: &texture,
+                    texture,
                     mip_level: u32::try_from(level).map_err(|_| UploadError::Overflow)?,
                     origin: wgpu::Origin3d::ZERO,
                     aspect: wgpu::TextureAspect::All,

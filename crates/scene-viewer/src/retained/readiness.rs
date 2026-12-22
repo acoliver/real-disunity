@@ -242,7 +242,7 @@ impl RetainedHost {
         }
     }
 
-    pub fn ready_generation(&self) -> u64 {
+    pub(crate) fn ready_generation(&self) -> u64 {
         self.progress().ready
     }
 

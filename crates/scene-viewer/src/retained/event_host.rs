@@ -9,13 +9,15 @@ pub struct RetainedEventHost<'a> {
     pub(super) host: &'a mut RetainedHost,
 }
 
+#[cfg(feature = "test-support")]
 impl<'a> RetainedEventHost<'a> {
-    /// Builds an event host over a viewer, for drivers that present events
-    /// outside the session loop (tests, headless drivers).
+    /// Builds an event host over a viewer, for tests that deliver events themselves.
     pub fn new(host: &'a mut RetainedHost) -> Self {
         Self { host }
     }
+}
 
+impl RetainedEventHost<'_> {
     /// Returns the published retained camera and the CPU scene's effects. During
     /// `SettingsRefused`, these are the view and effects left in place after rollback.
     /// Outside that event the CPU scene can include queued edits.
@@ -29,12 +31,6 @@ impl<'a> RetainedEventHost<'a> {
     /// before an accepted update still shows.
     pub fn published_generation(&self) -> u64 {
         self.host.published_generation()
-    }
-
-    /// The latest generation main accepted, whether published or still
-    /// awaiting preparation.
-    pub fn accepted_generation(&self) -> u64 {
-        self.host.accepted_generation()
     }
 
     pub fn request_exit(&mut self) {

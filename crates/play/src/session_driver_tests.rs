@@ -59,18 +59,17 @@ fn a_waiting_generation_that_never_publishes_expires_the_watchdog() {
 
 #[test]
 fn an_idle_session_keeps_running_past_the_watchdog_and_quits_normally() {
-    // Wait for the first frame's reply before the idle period, so the
-    // first frame taking longer than the limit cannot expire the session
-    // before the idle period starts.
+    // The watchdog starts before the first frame, so the limit must also cover a slow first frame.
+    let limit = Duration::from_secs(2);
     let result = drive_until(
         "session-ui.fixture",
         None,
-        Duration::from_millis(400),
+        limit,
         |commands, results| {
             commands.send(SessionCommand::Clock).unwrap();
             let clock = next_reply(&results, Duration::from_secs(5));
             assert!(clock.error.is_none(), "{clock:?}");
-            std::thread::sleep(Duration::from_millis(600));
+            std::thread::sleep(Duration::from_secs(3));
             commands.send(SessionCommand::Quit).unwrap();
             let quit = next_reply(&results, Duration::from_secs(5));
             assert!(quit.error.is_none(), "{quit:?}");

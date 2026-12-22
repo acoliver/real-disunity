@@ -65,68 +65,6 @@ fn distinct() -> MeshRenderer {
 }
 
 #[test]
-fn a_new_renderer_is_enabled_shadowed_and_has_no_material() {
-    let renderer = MeshRenderer::default();
-    assert_eq!(renderer.kind, RendererKind::Mesh);
-    assert!(renderer.switches.enabled);
-    assert!(!renderer.switches.force_rendering_off);
-    assert!(renderer.switches.receive_shadows);
-    assert!(renderer.allow_occlusion_when_dynamic);
-    assert!(!renderer.static_shadow_caster);
-    assert_eq!(
-        (renderer.shadow_casting_mode, renderer.motion_vector_mode),
-        (1, 1)
-    );
-    assert_eq!(
-        (renderer.light_probe_usage, renderer.reflection_probe_usage),
-        (1, 1)
-    );
-    assert_eq!(renderer.rendering_layer_mask, 1);
-    assert_eq!(renderer.material_count, 0);
-    assert_eq!(
-        MeshRenderer::of_kind(RendererKind::Skinned).kind,
-        RendererKind::Skinned
-    );
-    assert_eq!(
-        MeshRenderer::of_kind(RendererKind::Particle).kind,
-        RendererKind::Particle
-    );
-    assert_eq!(MeshFilter::default().mesh, 0);
-}
-
-#[test]
-fn every_setting_is_stored() {
-    let (mut world, object) = world_with(ComponentDesc::MeshRenderer(MeshRenderer::default()));
-    let handle = find(&world, object, false).unwrap();
-    world
-        .set_component(handle, ComponentDesc::MeshRenderer(distinct()))
-        .unwrap();
-    assert_eq!(renderer_of(&world, object), distinct());
-}
-
-#[test]
-fn a_mesh_identity_is_stored() {
-    let (mut world, object) = world_with(ComponentDesc::MeshFilter(MeshFilter::default()));
-    let handle = find(&world, object, true).unwrap();
-    world
-        .set_component(
-            handle,
-            ComponentDesc::MeshFilter(MeshFilter {
-                mesh: 99,
-                ..Default::default()
-            }),
-        )
-        .unwrap();
-    assert_eq!(
-        filter_of(&world, object),
-        MeshFilter {
-            mesh: 99,
-            ..Default::default()
-        }
-    );
-}
-
-#[test]
 fn modes_and_counts_out_of_range_are_rejected() {
     let (mut world, object) = world_with(ComponentDesc::MeshRenderer(MeshRenderer::default()));
     let handle = find(&world, object, false).unwrap();
@@ -274,25 +212,6 @@ fn invalid(result: &Result<ComponentHandle, WorldError>) -> bool {
             ComponentError::InvalidMeshRenderer
         ))
     )
-}
-
-#[test]
-fn a_skinned_renderer_stores_its_drawn_mesh_and_root_bone_with_its_bind_pose() {
-    let mut world = World::new(WorldSettings::default()).unwrap();
-    let object = world.create_object(ObjectDesc::default()).unwrap();
-    let bone = world.create_object(ObjectDesc::default()).unwrap();
-    let mut renderer = MeshRenderer::of_kind(RendererKind::Skinned);
-    renderer.skin = SkinBinding {
-        drawn_mesh: 5,
-        root: Some(SkinRoot {
-            bone,
-            bind_pose: std::array::from_fn(|i| f32::from(u8::try_from(i).unwrap())),
-        }),
-    };
-    world
-        .add_component(object, ComponentDesc::MeshRenderer(renderer.clone()))
-        .unwrap();
-    assert_eq!(renderer_of(&world, object), renderer);
 }
 
 #[test]

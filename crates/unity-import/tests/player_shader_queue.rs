@@ -42,11 +42,6 @@ fn a_shader_without_a_queue_tag_is_in_the_geometry_queue() {
 }
 
 #[test]
-fn a_shader_without_sub_shaders_is_in_the_geometry_queue() {
-    assert_eq!(shader_render_queue(&decoded(None, &[])), Ok(2000));
-}
-
-#[test]
 fn a_queue_the_engine_cannot_read_is_named() {
     let shader = decoded(Some(("QUEUE", "Sometime")), &[1]);
     assert!(

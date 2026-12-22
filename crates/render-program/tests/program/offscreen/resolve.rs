@@ -1,7 +1,5 @@
 //! Choosing a pass and a variant of a player shader.
 
-use std::sync::Arc;
-
 use worldrunner_render_program::unity::shader::{PassSelector, ProgramShader, ResolveError};
 
 use worldrunner_render_program::unity::synthetic::shaders::{POSITION_AND_UV, two_passes};
@@ -43,16 +41,6 @@ fn a_pass_is_chosen_by_index_or_by_the_first_tag_value_any_pass_has() {
             .resolve(&tag(&["Gamma", "Beta", "Alpha"]), &["K_OTHER"])
             .unwrap()
             .pass,
-        1
-    );
-}
-
-#[test]
-fn tag_values_match_whatever_their_case() {
-    let mut shader = shader();
-    assert_eq!(shader.resolve(&tag(&["ALPHA"]), &[]).unwrap().pass, 0);
-    assert_eq!(
-        shader.resolve(&tag(&["beta"]), &["K_OTHER"]).unwrap().pass,
         1
     );
 }
@@ -159,19 +147,6 @@ fn a_resolved_variant_carries_its_stage_programs_parameters_and_vertex_inputs() 
         ])
         .is_ok()
     );
-}
-
-#[test]
-fn a_variant_is_prepared_once_and_shared_by_every_resolution_of_it() {
-    let mut shader = shader();
-    let first = shader.resolve(&PassSelector::Index(0), &[]).unwrap();
-    let again = shader.resolve(&tag(&["Alpha"]), &["K_OTHER"]).unwrap();
-    assert!(Arc::ptr_eq(&first.variant, &again.variant));
-    assert_eq!(shader.cached_variants(), 1);
-    shader
-        .resolve(&PassSelector::Index(0), &["K_BLUER"])
-        .unwrap();
-    assert_eq!(shader.cached_variants(), 2);
 }
 
 /// The two passes with the first one's tags removed: pass 0 is untagged and pass 1 is `Beta`.

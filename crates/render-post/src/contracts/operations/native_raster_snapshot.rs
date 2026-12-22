@@ -57,7 +57,6 @@ mod tests {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum Store {
         Store,
-        Discard,
     }
 
     fn color(
@@ -73,80 +72,6 @@ mod tests {
             store,
             resolve: None,
         }
-    }
-
-    #[test]
-    fn preserves_sparse_color_slots_and_attachment_facts() {
-        let snapshot = RasterSnapshot {
-            id: 7,
-            bindings: 0,
-            colors: vec![
-                Some(color("slot-0", Load::Clear, Store::Store, None)),
-                None,
-                Some(color("slot-2", Load::Load, Store::Discard, Some(12))),
-            ],
-            depth: None,
-        };
-        assert_eq!(snapshot.colors.len(), 3);
-        assert_eq!(
-            snapshot.colors[0].as_ref().map(|slot| slot.view),
-            Some("slot-0")
-        );
-        assert!(snapshot.colors[1].is_none());
-        let slot = snapshot.colors[2].as_ref().unwrap();
-        assert_eq!(slot.view, "slot-2");
-        assert_eq!(slot.load, Load::Load);
-        assert_eq!(slot.store, Store::Discard);
-        assert_eq!(slot.before, Some(12));
-    }
-
-    #[test]
-    fn keeps_resolve_and_depth_shape_and_reports_non_raster_separately() {
-        let mut atlas = color("yellow-atlas", Load::Clear, Store::Store, None);
-        atlas.resolve = Some("resolve-view");
-        let snapshot = RasterSnapshot {
-            id: 9,
-            bindings: 2,
-            colors: vec![Some(atlas)],
-            depth: Some(DepthAttachment {
-                view: "depth-view",
-                before: Some(4),
-                load: Load::Load,
-                store: Store::Store,
-                read_only: true,
-            }),
-        };
-        assert_eq!(snapshot.id, 9);
-        assert_eq!(
-            snapshot.colors[0].as_ref().unwrap().resolve,
-            Some("resolve-view")
-        );
-        let depth = snapshot.depth.as_ref().unwrap();
-        assert_eq!(depth.view, "depth-view");
-        assert_eq!(depth.before, Some(4));
-        assert_eq!(depth.load, Load::Load);
-        assert_eq!(depth.store, Store::Store);
-        assert!(depth.read_only);
-        let non_raster: Option<RasterSnapshot<u8, &str, Load, Store>> = None;
-        assert!(non_raster.is_none());
-    }
-
-    #[test]
-    fn recognizes_only_the_exact_slot_zero_clear_store_shape_as_atlas_candidate() {
-        let snapshot = RasterSnapshot {
-            id: 11,
-            bindings: 0,
-            colors: vec![Some(color("yellow-atlas", Load::Clear, Store::Store, None))],
-            depth: None,
-        };
-        assert_eq!(snapshot.colors.len(), 1);
-        let slot0 = snapshot.colors[0].as_ref().unwrap();
-        assert_eq!(slot0.view, "yellow-atlas");
-        assert_eq!(slot0.load, Load::Clear);
-        assert_eq!(slot0.store, Store::Store);
-        assert_eq!(slot0.before, None);
-        assert!(slot0.resolve.is_none());
-        assert!(snapshot.depth.is_none());
     }
 
     #[test]

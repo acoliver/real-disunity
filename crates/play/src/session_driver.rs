@@ -328,7 +328,6 @@ fn frame_is_progress(submitted: bool, waiting_on_presentation: bool) -> bool {
     submitted && !waiting_on_presentation
 }
 
-
 #[cfg(test)]
 #[path = "session_driver_tests.rs"]
 mod tests;

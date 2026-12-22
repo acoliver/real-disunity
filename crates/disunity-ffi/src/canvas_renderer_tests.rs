@@ -21,6 +21,7 @@ fn held(world: u64, handle: u64) -> CanvasRenderer {
 fn set_count(world: u64, handle: u64, count: u32) {
     let value = DisunityCanvasRenderer {
         material_count: count,
+        pop_material_count: count,
         ..DisunityCanvasRenderer::default()
     };
     assert_eq!(

@@ -25,11 +25,11 @@ fn screen_pixel(
     let [left, top, width, height] = bounds;
     assert!(
         x >= left as u32 && x < left as u32 + width as u32,
-        "x {x} outside run bounds {run:?}"
+        "x {x} outside run bounds {bounds:?}"
     );
     assert!(
         y >= top as u32 && y < top as u32 + height as u32,
-        "y {y} outside run bounds {run:?}"
+        "y {y} outside run bounds {bounds:?}"
     );
     atlas.at(atlas_origin[0] + x - left, atlas_origin[1] + y - top)
 }
@@ -468,7 +468,13 @@ fn stencil_does_not_carry_into_the_next_frame() {
         atlas.outcome.report.failures
     );
     assert_eq!(
-        screen_pixel(&atlas, second.runs[0].atlas, second.runs[0].bounds, 3, 3),
+        screen_pixel(
+            &atlas,
+            second_layers.runs[0].atlas,
+            second_layers.runs[0].bounds,
+            3,
+            3
+        ),
         super::ZERO,
         "a new frame clears the prior mask stencil"
     );

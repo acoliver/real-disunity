@@ -192,6 +192,7 @@ fn pop_draws_use_the_mask_geometry_and_clip() {
 fn pop_world_materials_are_stored_and_cleared_with_the_count() {
     let id = MaterialId::from_bits(9);
     let renderer = CanvasRenderer {
+        material_count: 1,
         pop_material_count: 1,
         ..CanvasRenderer::default()
     }
@@ -203,6 +204,12 @@ fn pop_world_materials_are_stored_and_cleared_with_the_count() {
         ..renderer
     };
     assert_eq!(emptied.normalized().unwrap().pop_world_material, None);
+    let slot_one = CanvasRenderer {
+        material_count: 1,
+        pop_material_count: 2,
+        ..CanvasRenderer::default()
+    };
+    assert!(slot_one.with_material(true, 1, 8, Some(id)).is_err());
 }
 
 #[test]
@@ -282,19 +289,19 @@ fn a_mask_root_of_a_nested_canvas_still_orders_its_child_and_pop() {
     world
         .add_component(
             mask,
-            ComponentDesc::CanvasRenderer(renderer(Some(push), Some(pop), 4.)),
-        )
-        .unwrap();
-    let nested = node(&mut world, Some(mask));
-    world
-        .add_component(
-            nested,
             ComponentDesc::Canvas(Canvas {
                 mode: CanvasMode::ScreenSpaceOverlay,
                 ..Default::default()
             }),
         )
         .unwrap();
+    world
+        .add_component(
+            mask,
+            ComponentDesc::CanvasRenderer(renderer(Some(push), Some(pop), 4.)),
+        )
+        .unwrap();
+    let nested = node(&mut world, Some(mask));
     let leaf = node(&mut world, Some(nested));
     world
         .add_component(

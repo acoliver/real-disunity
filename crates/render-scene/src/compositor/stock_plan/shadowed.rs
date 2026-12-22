@@ -222,6 +222,7 @@ impl ShadowSchedule {
         depth: &AttachmentView,
         pipelines: &crate::renderer::ScenePipelines,
         refresh: [bool; 4],
+        renderer: &crate::compositor::FrameRenderer,
     ) -> Result<Self, ShadowError> {
         let color_id = crate::compositor::attachment_resource("scene color", color);
         let depth_id = crate::compositor::attachment_resource("scene depth", depth);
@@ -254,7 +255,7 @@ impl ShadowSchedule {
             opaque_feature.reads.push(shadow);
         }
         let mut opaque = PassDeclaration::new(PassSlot::Opaque);
-        opaque.color = Some(crate::compositor::attachment(color_id, color, false));
+        opaque.color = Some(renderer.color_attachment(color_id, color));
         opaque.depth = Some(crate::compositor::attachment(depth_id, depth, true));
         passes.push(opaque);
         views.push(color.with_resource(color_id)?);

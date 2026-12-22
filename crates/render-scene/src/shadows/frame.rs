@@ -329,6 +329,7 @@ impl ShadowWork {
             depth,
             &scene.selected,
             self.refresh,
+            scheduler,
         )?;
         schedule.complete(
             scheduler,

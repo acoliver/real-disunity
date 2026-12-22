@@ -278,7 +278,8 @@ impl TargetShape {
     }
 }
 
-/// Plans one pass through the memo: the memoized plan when the key matches, and the planning
+/// Returns the declaration used to plan a game pass, including the lit frame colour for a
+/// `BeforeOpaque` frame writer when deferred lighting is present.
 pub(super) fn source_for_plan<'a>(
     targets: &GameTargets,
     spec: &GamePassSpec,
@@ -300,6 +301,7 @@ pub(super) fn source_for_plan<'a>(
     Ok(Cow::Owned(adjusted))
 }
 
+/// Plans one pass through the memo: the memoized plan when the key matches, and the planning
 /// walk, which records what it computed, otherwise. Either plan is then placed the same way. A
 /// refusal of the walk is never recorded; a refusal to place (a view the frame's table already
 /// names with another texture) depends on the table, not the key, so it is checked on every

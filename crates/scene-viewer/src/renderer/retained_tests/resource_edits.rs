@@ -568,3 +568,53 @@ fn an_append_prepared_for_other_tables_is_refused_and_changes_nothing() {
     );
     assert_eq!(fixture.resident.scene_mut().resource_base(), base);
 }
+
+#[test]
+fn an_unsupported_prepared_edit_remains_pending() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    use crate::retained::resource_edits::PreparedEdit;
+    use worldrunner_render_scene::draw::PreparedAppend;
+
+    let context = GpuContext::shared_for_test_with_features(wgpu::Features::empty()).unwrap();
+    let source = source();
+    let mut resident = Resident::new(&context, &source, None, crate::tests::CLAMP).unwrap();
+    let mut append = append();
+    let mut bytes = vec![0; 156];
+    bytes[..4].copy_from_slice(b"DDS ");
+    bytes[4..8].copy_from_slice(&124u32.to_le_bytes());
+    bytes[12..16].copy_from_slice(&4u32.to_le_bytes());
+    bytes[16..20].copy_from_slice(&4u32.to_le_bytes());
+    bytes[76..80].copy_from_slice(&32u32.to_le_bytes());
+    bytes[84..88].copy_from_slice(b"DX10");
+    bytes[128..132].copy_from_slice(&72u32.to_le_bytes());
+    bytes[132..136].copy_from_slice(&3u32.to_le_bytes());
+    bytes[140..144].copy_from_slice(&1u32.to_le_bytes());
+    append.textures[0] = SceneTexture::Encoded {
+        encoding: TextureEncoding::DdsContainer,
+        color_space: TextureColorSpace::Srgb,
+        bytes: bytes.into(),
+    };
+    let prepared = PreparedAppend::new(
+        ResourceBase {
+            textures: source.resources().textures().len(),
+            materials: source.resources().materials().len(),
+            meshes: source.geometry().meshes().len(),
+        },
+        &append,
+    )
+    .unwrap();
+    assert!(prepared
+        .required_features()
+        .contains(wgpu::Features::TEXTURE_COMPRESSION_BC));
+    let update = RetainedUpdate::AppendResources(append);
+    let mut pending = Some(PreparedEdit::Append(prepared));
+    let result = super::super::resource_edit::publish(
+        &context,
+        &mut resident,
+        &mut pending,
+        &update,
+    );
+
+    assert!(matches!(result, Err(crate::ViewerError::UnsupportedScene(_))));
+    assert!(pending.is_some());
+}

@@ -164,14 +164,20 @@ fn a_filter_change_alone_updates_the_sampler_and_reports_the_texture_changed() {
         Some(stored_sampler(1, [0, 0, 0], 0)),
         &mut scene,
     );
-    assert_eq!(player.take_changed(), BTreeSet::from([FIRST_PLAYER_TEXTURE]));
+    assert_eq!(
+        player.take_changed(),
+        BTreeSet::from([FIRST_PLAYER_TEXTURE])
+    );
     convert_with_sampler(
         &mut player,
         &texture,
         Some(stored_sampler(2, [0, 0, 0], 1)),
         &mut scene,
     );
-    assert_eq!(player.take_changed(), BTreeSet::from([FIRST_PLAYER_TEXTURE]));
+    assert_eq!(
+        player.take_changed(),
+        BTreeSet::from([FIRST_PLAYER_TEXTURE])
+    );
     assert_eq!(sampler_of(&scene).filter, TextureFilter::Bilinear);
 }
 
@@ -225,7 +231,10 @@ fn a_texture_released_and_shown_again_keeps_its_sampler() {
             wrap_v: TextureWrap::Clamp,
         }
     );
-    assert_eq!(player.take_changed(), BTreeSet::from([FIRST_PLAYER_TEXTURE]));
+    assert_eq!(
+        player.take_changed(),
+        BTreeSet::from([FIRST_PLAYER_TEXTURE])
+    );
 }
 
 #[test]
@@ -233,13 +242,26 @@ fn refresh_rewraps_a_sampler_only_change_and_reports_it_once() {
     let mut player = PlayerTextures::default();
     let mut scene = SpriteTextures::default();
     let texture = stored(DXT1, 8);
-    convert_with_sampler(&mut player, &texture, Some(stored_sampler(1, [0, 0, 0], 0)), &mut scene);
+    convert_with_sampler(
+        &mut player,
+        &texture,
+        Some(stored_sampler(1, [0, 0, 0], 0)),
+        &mut scene,
+    );
     player.take_changed();
 
-    player.refresh_one(FIRST_PLAYER_TEXTURE, None, Some(stored_sampler(2, [0, 0, 0], 1)), &mut scene);
+    player.refresh_one(
+        FIRST_PLAYER_TEXTURE,
+        None,
+        Some(stored_sampler(2, [0, 0, 0], 1)),
+        &mut scene,
+    );
 
     assert_eq!(sampler_of(&scene).filter, TextureFilter::Bilinear);
-    assert_eq!(player.take_changed(), BTreeSet::from([FIRST_PLAYER_TEXTURE]));
+    assert_eq!(
+        player.take_changed(),
+        BTreeSet::from([FIRST_PLAYER_TEXTURE])
+    );
 }
 
 #[test]
@@ -247,14 +269,32 @@ fn refresh_records_an_equal_sampler_generation_without_reporting_a_change() {
     let mut player = PlayerTextures::default();
     let mut scene = SpriteTextures::default();
     let texture = stored(DXT1, 8);
-    convert_with_sampler(&mut player, &texture, Some(stored_sampler(1, [0, 0, 0], 0)), &mut scene);
+    convert_with_sampler(
+        &mut player,
+        &texture,
+        Some(stored_sampler(1, [0, 0, 0], 0)),
+        &mut scene,
+    );
     player.take_changed();
     let held = Arc::clone(scene.textures.get(&FIRST_PLAYER_TEXTURE).unwrap());
 
-    player.refresh_one(FIRST_PLAYER_TEXTURE, None, Some(stored_sampler(2, [0, 0, 0], 0)), &mut scene);
-    player.refresh_one(FIRST_PLAYER_TEXTURE, None, Some(stored_sampler(2, [0, 0, 0], 0)), &mut scene);
+    player.refresh_one(
+        FIRST_PLAYER_TEXTURE,
+        None,
+        Some(stored_sampler(2, [0, 0, 0], 0)),
+        &mut scene,
+    );
+    player.refresh_one(
+        FIRST_PLAYER_TEXTURE,
+        None,
+        Some(stored_sampler(2, [0, 0, 0], 0)),
+        &mut scene,
+    );
 
-    assert!(Arc::ptr_eq(&held, scene.textures.get(&FIRST_PLAYER_TEXTURE).unwrap()));
+    assert!(Arc::ptr_eq(
+        &held,
+        scene.textures.get(&FIRST_PLAYER_TEXTURE).unwrap()
+    ));
     assert_eq!(player.take_changed(), BTreeSet::new());
     assert_eq!(player.sampler_generation(FIRST_PLAYER_TEXTURE), 2);
 }

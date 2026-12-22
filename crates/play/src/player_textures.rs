@@ -11,7 +11,9 @@ use std::{
     sync::Arc,
 };
 
-use worldrunner_disunity_runtime::{DisunityHost, PlayerTexture, StoredAssetReader, TextureSampler};
+use worldrunner_disunity_runtime::{
+    DisunityHost, PlayerTexture, StoredAssetReader, TextureSampler,
+};
 use worldrunner_render_plan::simulation::SpriteTextures;
 
 use crate::{
@@ -135,7 +137,10 @@ impl PlayerTextures {
     }
 
     fn sampler_generation(&self, identity: u64) -> u64 {
-        self.sampler_generations.get(&identity).copied().unwrap_or(0)
+        self.sampler_generations
+            .get(&identity)
+            .copied()
+            .unwrap_or(0)
     }
 
     /// Replaces the sampler of the held scene texture with the one the host stored, keeping the
@@ -151,13 +156,15 @@ impl PlayerTextures {
         };
         let new_sampler = sampler_of_stored_plan(sampler);
         if held.sampler() == new_sampler {
-            self.sampler_generations.insert(identity, sampler.generation);
+            self.sampler_generations
+                .insert(identity, sampler.generation);
             return;
         }
         let held = textures.textures.remove(&identity).expect("checked above");
         let rewrapped = Arc::unwrap_or_clone(held).with_sampler(new_sampler);
         textures.textures.insert(identity, Arc::new(rewrapped));
-        self.sampler_generations.insert(identity, sampler.generation);
+        self.sampler_generations
+            .insert(identity, sampler.generation);
         self.changed.insert(identity);
     }
 
@@ -188,8 +195,7 @@ impl PlayerTextures {
         self.generations.insert(identity, stored.generation);
         self.offscreen_images.remove(&identity);
         if let Some(found) = sampler {
-            self.sampler_generations
-                .insert(identity, found.generation);
+            self.sampler_generations.insert(identity, found.generation);
         }
         match player_scene_texture(stored, self.block_path()) {
             Ok(scene) => {

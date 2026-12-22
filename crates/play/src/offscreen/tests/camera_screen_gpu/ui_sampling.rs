@@ -1,12 +1,14 @@
-
 //! Orientation of camera color sampled by the stock overlay and an authored canvas pass.
 
 use std::{collections::BTreeMap, sync::Arc};
 
+use crate::player_textures::{FIRST_PLAYER_TEXTURE, PlayerTextures};
 use glam::Quat;
+use worldrunner_disunity_runtime::{
+    PlayerTexture, TextureDimension, TextureSampler as StoredSampler,
+};
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_plan::{SceneCamera, TextureSampler};
-use worldrunner_disunity_runtime::{PlayerTexture, TextureDimension, TextureSampler as StoredSampler};
 use worldrunner_render_scene::device::GpuContext;
 use worldrunner_render_scene::draw::SceneGpu;
 use worldrunner_render_scene::frame::FrameUniform;
@@ -16,12 +18,11 @@ use worldrunner_render_scene::simulation::{UiOverlay, UiTarget};
 use worldrunner_render_scene::{CameraPose, SceneView, Viewport};
 use worldrunner_world_simulation::ui::contribution::extract_ui;
 use worldrunner_world_simulation::ui::presentation::{CanvasCamera, UiMaterial, UiPresentation};
+use worldrunner_world_simulation::ui::presentation::{UiDraw, UiDrawKind};
 use worldrunner_world_simulation::ui::{
     Canvas, CanvasMode, CanvasRenderer, FontBook, RectTransform, UiExtraUv, UiGeometry, UiLimits,
     UiTexture, UiVertex,
 };
-use worldrunner_world_simulation::ui::presentation::{UiDraw, UiDrawKind};
-use crate::player_textures::{FIRST_PLAYER_TEXTURE, PlayerTextures};
 use worldrunner_world_simulation::{ComponentDesc, LocalTransform, ObjectDesc};
 
 use super::super::draw_mesh::ui_frame::{draw_camera_list, quad, set_ui_queue, ui_element};
@@ -245,8 +246,7 @@ fn show_images(
     .unwrap();
     let mut scene = SceneGpu::empty(context.device(), context.submission(), &pipelines).unwrap();
     scene.set_frame(context.submission(), FrameUniform::unlit(&view));
-    let overlay =
-        UiOverlay::from_presentation(plan, images, &plan.layers([SIZE; 2], 16)).unwrap();
+    let overlay = UiOverlay::from_presentation(plan, images, &plan.layers([SIZE; 2], 16)).unwrap();
     scene
         .set_ui_overlay(
             context.device(),
@@ -360,9 +360,22 @@ fn player_image_overlay_uses_stored_filter_and_reuses_converted_texels() {
     );
     let plan = player_image_plan();
     let point = show_images(&context, &plan, None, &textures.textures);
-    assert!(point.chunks_exact(4).all(|pixel| pixel[0] == 0 || pixel[0] == 255));
+    assert!(
+        point
+            .chunks_exact(4)
+            .all(|pixel| pixel[0] == 0 || pixel[0] == 255)
+    );
 
-    player.refresh_one(FIRST_PLAYER_TEXTURE, None, Some(sampler(2, 1)), &mut textures);
+    player.refresh_one(
+        FIRST_PLAYER_TEXTURE,
+        None,
+        Some(sampler(2, 1)),
+        &mut textures,
+    );
     let bilinear = show_images(&context, &plan, None, &textures.textures);
-    assert!(bilinear.chunks_exact(4).any(|pixel| pixel[0] > 0 && pixel[0] < 255));
+    assert!(
+        bilinear
+            .chunks_exact(4)
+            .any(|pixel| pixel[0] > 0 && pixel[0] < 255)
+    );
 }

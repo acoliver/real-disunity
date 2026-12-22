@@ -83,5 +83,6 @@ impl PlayerGpu {
     }
 }
 
+#[cfg(test)]
 #[path = "ui_offer_tests.rs"]
 mod tests;

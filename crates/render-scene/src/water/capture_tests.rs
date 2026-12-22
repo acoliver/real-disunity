@@ -340,7 +340,7 @@ fn capture(
         },
     );
     let water = renderer.water.as_ref().unwrap();
-    let receivers = &water.receivers[1];
+    let receivers = &water.receivers()[1];
     let sample_read = lighting_tests::environment_tests::sample_read;
     let samples = (0..water.samples)
         .map(|sample| {

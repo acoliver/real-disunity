@@ -8,6 +8,7 @@ pub use chunk_view::{
 };
 #[cfg(test)]
 use test_hooks::record_preparation;
+use worldrunner_render_gpu::census::ResourceClass;
 mod culling;
 mod meshes;
 mod observations;
@@ -161,8 +162,11 @@ impl Streaming {
                 continue;
             }
             let built = builds.get(*chunk).expect("an admitted chunk has a mesh");
-            insert(&mut residents, *chunk, upload_built(context, built)?);
-            uploaded = true;
+            // A chunk the device cannot hold stays unuploaded; the next frame selects it again.
+            if let Some(lod) = try_upload_built(context, built)? {
+                insert(&mut residents, *chunk, lod);
+                uploaded = true;
+            }
         }
         builds.update(&selection)?;
         self.residency
@@ -442,14 +446,36 @@ fn upload_chunk(
     upload_built(context, &crate::terrain::chunks::build(terrain, chunk))
 }
 
-fn upload_built(context: &mut PrepareContext<'_>, built: &Built) -> Result<GpuLod, FrameError> {
+pub(super) fn upload_built(
+    context: &mut PrepareContext<'_>,
+    built: &Built,
+) -> Result<GpuLod, FrameError> {
+    try_upload_built(context, built)?.ok_or_else(|| FrameError::FeaturePreparation {
+        feature: "terrain streaming",
+        reason: "the device memory cannot hold a terrain chunk".into(),
+    })
+}
+
+/// Uploads a built chunk, or `None` when the device memory cannot hold its buffers.
+fn try_upload_built(
+    context: &mut PrepareContext<'_>,
+    built: &Built,
+) -> Result<Option<GpuLod>, FrameError> {
     let mesh = built
         .as_ref()
         .map_err(|error| FrameError::FeaturePreparation {
             feature: "terrain streaming",
             reason: error.to_string(),
         })?;
-    Ok(GpuLod {
+    let census = context.publications().authority().census().clone();
+    let bytes = (mesh.vertices.len() + mesh.indices.len()) as u64;
+    if census
+        .admits(ResourceClass::Mesh, CHUNK_OWNER, bytes)
+        .is_err()
+    {
+        return Ok(None);
+    }
+    Ok(Some(GpuLod {
         vertices: buffer(
             context,
             "terrain chunk vertices",
@@ -463,8 +489,12 @@ fn upload_built(context: &mut PrepareContext<'_>, built: &Built) -> Result<GpuLo
             &mesh.indices,
         ),
         index_count: mesh.index_count,
-    })
+        _counted: Some(census.track_owned(ResourceClass::Mesh, CHUNK_OWNER, bytes)),
+    }))
 }
+
+/// The census owner of streamed terrain chunk buffers.
+const CHUNK_OWNER: &str = "terrain chunks";
 
 fn buffer(
     context: &mut PrepareContext<'_>,
@@ -484,8 +514,10 @@ fn buffer(
 
 impl SceneGpu {
     /// Every term only increases, so this value never repeats one a retained cascade was rendered
-    /// with. It changes when placements, the cascade's own chunk list, or camera residency while
-    /// it casts camera chunks change.
+    /// with. It changes when placements change, or when camera residency changes while the cascade
+    /// casts camera chunks. A cascade's own chunk list is not counted here: the refresh compares it
+    /// with the list its retained map was rendered with, so churn that returns to that list
+    /// refreshes nothing.
     pub(crate) fn shadow_caster_generation(&self, index: usize) -> u64 {
         self.terrain
             .as_ref()
@@ -498,6 +530,12 @@ impl SceneGpu {
                         .wrapping_add(casters.generation(index))
                 },
             )
+    }
+    /// The chunks cascade `index` casts from, or `None` when it casts the camera's.
+    pub(crate) fn shadow_caster_chunks(&self, index: usize) -> Option<Vec<TerrainChunk>> {
+        let streaming = self.terrain.as_ref()?.streaming.as_ref()?;
+        let casters = streaming.casters.read();
+        casters.drawn(index).map(<[TerrainChunk]>::to_vec)
     }
     pub(crate) fn prepare_frame_geometry(
         &self,

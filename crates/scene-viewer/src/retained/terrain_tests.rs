@@ -92,7 +92,7 @@ fn unrelated_edits_and_resource_replacement_share_unchanged_terrain() {
         original.terrain().unwrap(),
         host.scene().terrain().unwrap()
     ));
-    let prepared = host.readiness.queue[1]
+    let prepared = host.preparations_for_test()[1]
         .scene
         .as_ref()
         .unwrap()
@@ -123,9 +123,9 @@ fn terrain_preparations_keep_each_atomic_generation_and_obey_pressure() {
     ));
     for (index, expected) in [Some(first), Some(second), None].iter().enumerate() {
         let prepared = host
-            .readiness
-            .queue
-            .front()
+            .preparations_for_test()
+            .into_iter()
+            .next()
             .unwrap()
             .scene
             .as_ref()
@@ -140,7 +140,7 @@ fn terrain_preparations_keep_each_atomic_generation_and_obey_pressure() {
             )),
             None => assert!(prepared.scene().terrain().is_none()),
         }
-        host.readiness.publish_front();
+        host.publish_front();
         assert_eq!(host.ready_generation(), index as u64 + 1);
     }
 }

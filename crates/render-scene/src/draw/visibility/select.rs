@@ -23,7 +23,7 @@ use crate::instances::fade::Fade;
 use crate::instances::slot_bounds::{Computed, Level, LevelKey, Node, SlotBounds};
 use crate::instances::{BatchKey, Instances, LayoutStamp};
 #[cfg(test)]
-mod test_hooks;
+pub(super) mod test_hooks;
 #[cfg(test)]
 use test_hooks::fade_cull_disabled;
 
@@ -176,6 +176,12 @@ thread_local! {
     pub(super) static ROW_WORK: std::cell::Cell<[usize; 2]> = const { std::cell::Cell::new([0; 2]) };
 }
 
+#[cfg(test)]
+static SPATIAL_TESTS: [std::sync::atomic::AtomicUsize; 2] = [
+    std::sync::atomic::AtomicUsize::new(0),
+    std::sync::atomic::AtomicUsize::new(0),
+];
+
 #[cfg(not(test))]
 fn fade_cull_disabled(_: &Instances) -> bool {
     false
@@ -260,6 +266,14 @@ impl Selection {
             if batch.view_flags & view.flag == 0 {
                 continue;
             }
+            if view.gpu_cull_candidates {
+                admitted.reset(batch.flags.len());
+                self.admit_caster_candidates(batch, view, &mut stack, &mut admitted);
+                for slot in admitted.slots() {
+                    chosen.push_level(placements, batch, slot);
+                }
+                continue;
+            }
             if batch.small {
                 // The slots of a lone small leaf ascend, so they are tested and emitted in
                 // place, without the list and sort of a walk.
@@ -315,10 +329,48 @@ impl Selection {
         view: ViewTests<'_>,
         passed: Passed,
     ) -> bool {
-        batch.flags[slot as usize] & view.flag != 0
-            && self.admits(view.frustum, view.light, passed, || {
-                placement::placement(boxes, batch.bounds.reliefs(), view.stretch)
-            })
+        if batch.flags[slot as usize] & view.flag == 0 {
+            return false;
+        }
+        #[cfg(test)]
+        SPATIAL_TESTS[usize::from(view.flag == CASTER)]
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.admits(view.frustum, view.light, passed, || {
+            placement::placement(boxes, batch.bounds.reliefs(), view.stretch)
+        })
+    }
+
+    fn admit_caster_candidates(
+        &self,
+        batch: &IndexedBatch<'_>,
+        view: ViewTests<'_>,
+        stack: &mut Vec<(usize, Passed)>,
+        admitted: &mut Admitted,
+    ) {
+        let tree = batch.bounds.tree();
+        let growth = Vec3::splat(batch.largest_relief * view.stretch);
+        stack.clear();
+        stack.extend(tree.root().map(|root| (root, Passed::default())));
+        while let Some((index, passed)) = stack.pop() {
+            let node = tree.node(index);
+            let [min, max] = node.bounds();
+            let group = Bounds { min, max }.expanded(growth);
+            let Some(passed) = self.classify(view.frustum, view.light, group, passed) else {
+                continue;
+            };
+            match node {
+                Node::Inner { children, .. } => {
+                    stack.extend(children.map(|child| (child, passed)));
+                }
+                Node::Leaf { slots, .. } => {
+                    for &slot in slots {
+                        if batch.flags[slot as usize] & view.flag != 0 {
+                            admitted.insert(slot);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// Collects the slots of `batch` that are visible, cast when only casters count, are not
@@ -410,6 +462,7 @@ struct ViewTests<'a> {
     stretch: f32,
     /// The flag a slot must have for the view to draw it.
     flag: u8,
+    gpu_cull_candidates: bool,
 }
 
 impl Placements<'_> {
@@ -465,6 +518,7 @@ impl Placements<'_> {
                 } else {
                     CAMERA
                 },
+                gpu_cull_candidates: selection.gpu_cull_candidates,
             };
             selection.select_chunk(self, view, chunk.batches.clone())
         });

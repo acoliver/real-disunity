@@ -35,7 +35,7 @@ fn retained_reduced_texture_survives_capture_reconfiguration() {
         assert!(!events.borrow().iter().any(|event| matches!(
             event, RetainedEvent::Capture { id, .. } if *id == capture.id
         )));
-        plans.push(run.renderer.stock_plan_statistics());
+        plans.push(run.with_renderer(|renderer| renderer.stock_plan_statistics()));
         assert!(captures.last().is_none_or(|previous: &QueuedCapture| {
             capture.statistics.frame > previous.statistics.frame
         }));
@@ -43,17 +43,17 @@ fn retained_reduced_texture_survives_capture_reconfiguration() {
     }
     assert_stock_plan_reused_after_reconfiguration(&plans);
     warm_every_frame_slot(&mut run);
-    let before_steady = run.renderer.stock_plan_statistics();
-    assert!(run.frame().unwrap());
+    let before_steady = run.with_renderer(|renderer| renderer.stock_plan_statistics());
+    assert!(run.frame_settled().unwrap());
     let steady = run.host().statistics().unwrap().clone();
-    let after_steady = run.renderer.stock_plan_statistics();
+    let after_steady = run.with_renderer(|renderer| renderer.stock_plan_statistics());
     assert_stock_plan_reused_for_steady_frame(before_steady, after_steady);
     assert!(steady.frame > captures.last().unwrap().statistics.frame);
     assert_eq!(steady.generation, 2);
     assert_tier_generation(&steady, 2, mesh_residency.unwrap());
     assert_generation(&steady, 2);
-    run.renderer.drain().unwrap();
-    run.poll().unwrap();
+    run.with_renderer(|renderer| renderer.drain()).unwrap();
+    run.poll_settled().unwrap();
     for capture in &captures {
         assert_completed_capture(&events.borrow(), capture);
     }
@@ -69,9 +69,9 @@ const MOST_FRAME_SLOTS: usize = 3;
 /// gives it.
 fn warm_every_frame_slot(run: &mut WindowlessRetained<'_>) {
     for _ in 0..2 * MOST_FRAME_SLOTS {
-        assert!(run.frame().unwrap());
-        run.renderer.drain().unwrap();
-        run.poll().unwrap();
+        assert!(run.frame_settled().unwrap());
+        run.with_renderer(|renderer| renderer.drain()).unwrap();
+        run.poll_settled().unwrap();
     }
 }
 
@@ -150,7 +150,12 @@ fn assert_tier_generation(
         }
     );
     assert_eq!(choice.saved_bytes(), 20_480);
-    assert_eq!(statistics.resident_bytes.get(ResourceClass::Texture), 1_364);
+    // No decal names a material here, so the scene also holds the 1x1 Rgba8 empty decal palette.
+    let empty_decal_palette = 4;
+    assert_eq!(
+        statistics.resident_bytes.get(ResourceClass::Texture),
+        1_364 + empty_decal_palette
+    );
     assert_eq!(
         statistics.resident_bytes.total(),
         statistics

@@ -238,7 +238,7 @@ fn stream_and_still_bindings_record_together_on_noop() {
     });
     install(&mut f, overlay).unwrap();
     let mut renderer = crate::compositor::FrameRenderer::new(&f.device);
-    renderer.prepare_scene_inputs(&f.device, &f.scene);
+    renderer.prepare_scene_inputs(&f.device, &f.scene).unwrap();
     let target = crate::offscreen::OffscreenTarget::new(
         &f.device,
         crate::Viewport {

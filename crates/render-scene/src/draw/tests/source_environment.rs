@@ -96,6 +96,7 @@ fn direct(context: &crate::device::GpuContext, source: &wgpu::Texture) -> wgpu::
         .prepare(context.device(), |encoder, _| {
             maps = Some(preparation::encode(
                 context.device(),
+                context.submission().census(),
                 encoder,
                 &view,
                 EnvironmentPreparation::from(request()),
@@ -112,6 +113,7 @@ fn direct(context: &crate::device::GpuContext, source: &wgpu::Texture) -> wgpu::
         .prepare(context.device(), |encoder, _| {
             maps = Some(preparation::encode(
                 context.device(),
+                context.submission().census(),
                 encoder,
                 &view,
                 EnvironmentPreparation::from(request()),

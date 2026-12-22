@@ -298,6 +298,13 @@ impl CameraPublication {
         self.desired.1
     }
 
+    /// The view last queued for the viewer. A viewer without a renderer publishes nothing, so
+    /// tests read what Play sent here.
+    #[cfg(test)]
+    pub(crate) const fn queued_for_test(&self) -> (CameraPose, SceneCamera) {
+        self.queued
+    }
+
     #[cfg(test)]
     pub(crate) fn invalidate_lens_for_test(&mut self) {
         self.desired.1.vertical_fov_millidegrees = 0;

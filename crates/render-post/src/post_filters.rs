@@ -242,7 +242,12 @@ impl<'a> Filters<'a> {
         size: [u32; 2],
         format: wgpu::TextureFormat,
     ) -> wgpu::TextureView {
-        let texture = color_texture(self.device, "display-linear post input", size, format);
+        let label = if format == wgpu::TextureFormat::Rgba32Float {
+            "native RCAS input"
+        } else {
+            "display-linear post input"
+        };
+        let texture = color_texture(self.device, label, size, format);
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         self.set.resources.textures.push(texture);
         view

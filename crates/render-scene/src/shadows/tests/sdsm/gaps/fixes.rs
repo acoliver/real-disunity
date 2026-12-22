@@ -52,6 +52,7 @@ fn gpu_sdsm_capture_interval_matches_cascade_construction() {
     let metadata =
         crate::shadows::sdsm::gpu_tests::source(&context, [9.75, 10.0, 9.75, 10.0], true);
     let reducer = DepthReducer::new(
+        context.submission().census(),
         context.device(),
         ProductSource {
             product: FrameProduct::linear_depth(0),

@@ -1,63 +1,4 @@
-use worldrunner_render_post::contracts::{AccessMode, NativeTrace, TextureRange};
-
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum NativeError {
-    IncompleteTrace,
-    Audit(Error),
-    WriterState(WriterStateError),
-}
-
-/// Audits every original typed texture access against a separately authenticated atlas writer.
-pub(super) fn verify_native_trace(
-    trace: &NativeTrace,
-    writer: Occurrence,
-    atlas: &wgpu::Texture,
-    range: &TextureRange,
-) -> Result<(), NativeError> {
-    if !trace.complete {
-        return Err(NativeError::IncompleteTrace);
-    }
-
-    verify(&native_accesses(trace), writer, atlas, range).map_err(NativeError::Audit)
-}
-
-pub(super) fn verify_native_writer_state(
-    trace: &NativeTrace,
-    writer: Occurrence,
-    expected_version: u32,
-) -> Result<(), NativeError> {
-    if !trace.complete {
-        return Err(NativeError::IncompleteTrace);
-    }
-    let accesses = native_accesses(trace);
-    verify_writer_state(&accesses, writer, expected_version).map_err(NativeError::WriterState)
-}
-
-fn native_accesses(trace: &NativeTrace) -> Vec<Access<'_, wgpu::Texture>> {
-    trace
-        .rows
-        .iter()
-        .flat_map(|operation| {
-            operation
-                .textures
-                .iter()
-                .enumerate()
-                .map(move |(access, usage)| Access {
-                    occurrence: Occurrence {
-                        invocation: operation.invocation,
-                        operation: operation.ordinal,
-                        access,
-                    },
-                    backing: usage.view.view().texture(),
-                    range: usage.view.range().clone(),
-                    mode: usage.access,
-                    store: usage.store,
-                    version: usage.view.version(),
-                    before: usage.before,
-                })
-        })
-        .collect()
-}
+use worldrunner_render_post::contracts::{AccessMode, TextureRange};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Occurrence {
@@ -400,16 +341,5 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn adapter_binds_original_trace_and_physical_texture_identity() {
-        let _: fn(
-            &NativeTrace,
-            Occurrence,
-            &wgpu::Texture,
-            &TextureRange,
-        ) -> Result<(), NativeError> = verify_native_trace;
-        let _: u64 = EXPECTED.invocation;
     }
 }

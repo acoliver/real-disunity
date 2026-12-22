@@ -1,0 +1,94 @@
+# Strict complexity lints applied by `cargo xtask complexity`.
+[complexity]
+allow = ["clippy::all", "clippy::pedantic", "clippy::nursery"]
+deny = [
+  "clippy::cognitive_complexity",
+  "clippy::too_many_lines",
+  "clippy::too_many_arguments",
+  "clippy::type_complexity",
+  "clippy::struct_excessive_bools",
+]
+
+# Rust source size checks. Files above warn report; files above hard fail.
+[source_size]
+warn = 750
+hard = 1000
+
+# Maximum accepted partition count for GPU test sharding.
+[shards]
+max_count = 256
+
+# Command-line budget for the per-package `cargo fmt --check` plan. Kept below
+# Windows' 32,767-character limit; the check fails if a package's rustfmt
+# command line would reach this budget.
+[formatting]
+command_line_budget = 30000
+
+# Layer assignments, allowed dependency matrix, CPU layer names, and the
+# forbidden CPU dependency prefixes and exact names.
+[layers]
+cpu = ["foundation", "world", "bridge"]
+forbidden_prefixes = ["wgpu", "winit", "naga", "glow", "ash", "vulkano", "glium", "gfx-hal", "netcorehost", "nethost", "hostfxr", "coreclr"]
+forbidden_names = ["worldrunner-render-gpu", "worldrunner-render-scene", "worldrunner-render-shadow", "worldrunner-render-lighting", "worldrunner-render-post", "worldrunner-render-program", "worldrunner-scene-viewer", "worldrunner-disunity-runtime"]
+
+
+[layers.packages]
+"worldrunner-asset-id" = "foundation"
+"worldrunner-core-types" = "foundation"
+"worldrunner-catalog" = "foundation"
+"worldrunner-package" = "foundation"
+"worldrunner-texture" = "foundation"
+"worldrunner-mesh" = "foundation"
+"worldrunner-material" = "foundation"
+"worldrunner-import-schema" = "foundation"
+"worldrunner-script" = "foundation"
+"worldrunner-camera" = "foundation"
+"worldrunner-unity-serialized" = "foundation"
+"worldrunner-disunity-ffi" = "foundation"
+"worldrunner-silent-wwise" = "foundation"
+"worldrunner-world-simulation" = "foundation"
+"worldrunner-world-schema" = "world"
+"worldrunner-world-model" = "world"
+"worldrunner-world-generation" = "world"
+"worldrunner-save" = "world"
+"worldrunner-render-plan" = "bridge"
+"worldrunner-render-gpu" = "graphics"
+"worldrunner-render-scene" = "graphics"
+"worldrunner-render-shadow" = "graphics"
+"worldrunner-render-lighting" = "graphics"
+"worldrunner-render-post" = "graphics"
+"worldrunner-render-program" = "graphics"
+"worldrunner-scene-viewer" = "host"
+"worldrunner-disunity-runtime" = "managed"
+"worldrunner-content-tool" = "tool"
+"worldrunner-unity-import" = "tool"
+"worldrunner-original-games" = "tool"
+"worldrunner-play" = "tool"
+"xtask" = "tool"
+"worldrunner" = "facade"
+
+[layers.allowed]
+foundation = ["foundation"]
+world = ["foundation", "world"]
+bridge = ["foundation", "world", "bridge"]
+graphics = ["foundation", "bridge", "graphics"]
+facade = ["foundation", "world", "bridge", "graphics", "host", "managed"]
+host = ["foundation", "world", "bridge", "graphics", "host", "managed"]
+managed = ["foundation", "managed"]
+tool = ["foundation", "world", "bridge", "graphics", "facade", "host", "managed", "tool"]
+game = ["facade"]
+
+
+# Adapter boundaries: one entry per package whose source is split into a
+# neutral part and a format adapter.
+[[boundaries]]
+package = "worldrunner-render-program"
+adapter = "unity"
+feature = "unity"
+foreign_package = "worldrunner-unity-serialized"
+foreign_crate = "worldrunner_unity_serialized"
+feature_users = ["worldrunner-play", "worldrunner-unity-import"]
+
+# Explicit policy registry data, kept under .hn/ and named here.
+[explicit]
+file = ".hn/explicit.toml"

@@ -57,6 +57,7 @@ scene = [
 script = ["dep:worldrunner-script"]
 simulation = ["dep:worldrunner-world-simulation", "worldrunner-render-plan?/simulation"]
 ui = ["simulation", "worldrunner-world-simulation/ui"]
+physics3d = ["simulation", "worldrunner-world-simulation/physics3d"]
 world = [
     "simulation",
     "dep:worldrunner-render-plan",

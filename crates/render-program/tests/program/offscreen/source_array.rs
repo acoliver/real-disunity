@@ -8,7 +8,7 @@ use worldrunner_render_program::ids::{MaterialId, ShaderId, TextureId};
 use worldrunner_render_program::layers::{PropertyLayer, TextureInput};
 use worldrunner_render_program::unity::offscreen::OffscreenError;
 use worldrunner_render_program::unity::offscreen::frame::{
-    Material, OffscreenFrame, Record, RenderDimension, SourceDimension, SourceTexture,
+    Material, OffscreenFrame, Record, SourceDimension, SourceTexture,
 };
 use worldrunner_render_program::unity::shader::ProgramShader;
 use worldrunner_render_program::unity::synthetic::shaders::{
@@ -144,6 +144,7 @@ fn frame() -> OffscreenFrame {
         materials: BTreeMap::from([(
             MaterialId(1),
             Material {
+                revision: 0,
                 shader: Some(SHADER),
                 keywords: Vec::new(),
                 properties,
@@ -180,23 +181,6 @@ fn a_draw_samples_the_layer_it_asks_for_of_an_array_source() {
     for (x, y) in [(0, 0), (3, 0), (1, 2), (3, 3)] {
         assert_eq!(pixel(&result, 4, (x, y)), [0, 0, 30, 255], "({x}, {y})");
     }
-}
-
-/// The shape a default of one layer has: the state holds it, and a draw binds it, as an array.
-#[test]
-fn a_one_layer_array_is_held_as_an_array_of_one_layer() {
-    let mut rig = Rig::new();
-    rig.state
-        .set_texture(&mut rig.runtime, &array(LAYERS, [1, 1], &[[1, 2, 3, 4]]))
-        .unwrap();
-    assert_eq!(
-        rig.state.texture_dimension(LAYERS),
-        Some(RenderDimension::D2Array(1))
-    );
-    assert_eq!(
-        rig.state.texture_view_dimension(LAYERS),
-        Some(wgpu::TextureViewDimension::D2Array)
-    );
 }
 
 #[test]

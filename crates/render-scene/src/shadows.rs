@@ -144,6 +144,8 @@ pub enum ShadowError {
     /// Shared GPU resource validation rejected the allocation.
     #[error(transparent)]
     DepthMap(#[from] worldrunner_render_shadow::DepthMapError),
+    #[error(transparent)]
+    Memory(#[from] worldrunner_render_gpu::census::MemoryRefusal),
     /// The bounded stock shader supports up to four cascades.
     #[error("directional shadows support one to four cascades")]
     UnsupportedCascades,
@@ -206,6 +208,7 @@ pub struct ShadowedScene {
     caster_slope_bits: u32,
     depth_frames: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
     depth_slots: Vec<Vec<(wgpu::Buffer, wgpu::BindGroup)>>,
+    _depth_zero_lights: Vec<worldrunner_render_gpu::census::Tracked<wgpu::Buffer>>,
     frame_slot: usize,
     shadow_layout: wgpu::BindGroupLayout,
     map: ShadowMap,
@@ -266,14 +269,16 @@ impl ShadowedScene {
             &pipelines,
             previous,
         )?;
-        let depth_frames = resources::depth_frames(context, pipelines.frame_layout());
+        let (depth_frames, first_zero_lights) =
+            resources::depth_frames(context, pipelines.frame_layout())?;
         let layers = settings::cascade_layers(Some(effects));
         let map = ShadowMap::new(context, settings, &shadow_layout, layers)?;
-        let depth_slots = vec![
-            depth_frames.clone(),
-            resources::depth_frames(context, pipelines.frame_layout()),
-            resources::depth_frames(context, pipelines.frame_layout()),
-        ];
+        let (second_frames, second_zero_lights) =
+            resources::depth_frames(context, pipelines.frame_layout())?;
+        let (third_frames, third_zero_lights) =
+            resources::depth_frames(context, pipelines.frame_layout())?;
+        let depth_slots = vec![depth_frames.clone(), second_frames, third_frames];
+        let depth_zero_lights = vec![first_zero_lights, second_zero_lights, third_zero_lights];
         Ok(Self {
             gpu,
             pipelines,
@@ -282,6 +287,7 @@ impl ShadowedScene {
             caster_slope_bits: resources::slope_bias(sampling).to_bits(),
             depth_slots,
             depth_frames,
+            _depth_zero_lights: depth_zero_lights,
             frame_slot: 0,
             depth_fitting: None,
             refresh: std::sync::Arc::default(),

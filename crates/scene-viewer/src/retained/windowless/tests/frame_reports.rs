@@ -539,3 +539,36 @@ fn frame_reports_the_draw_whose_event_requests_exit() {
     }
     assert_eq!(late_updates.get(), 0, "no update follows the exit request");
 }
+
+#[test]
+fn poll_settled_returns_closed_when_its_first_poll_delivers_exit() {
+    let (gpu, _device, _authority) = shared();
+    let mut driver = ExitOnDraw::default();
+    let delivered = driver.drawn.clone();
+    let mut run = host(scene()).windowless(&mut driver, Some(gpu)).unwrap();
+    let gate = Gate::closed();
+    run.hold_render_work(gate.clone());
+    assert!(!run.frame().unwrap(), "the gated draw is not delivered yet");
+    gate.wait_for_arrivals(1);
+    gate.open();
+    run.with_renderer(|_| ());
+    let result = run.poll_settled();
+    assert!(
+        matches!(result, Ok(false)),
+        "poll_settled reports the delivered exit: {result:?}"
+    );
+    assert!(run.is_closed(), "the first poll closes the session");
+    assert_eq!(delivered.get(), 1, "the first poll delivered the draw");
+}
+
+#[test]
+fn poll_settled_errors_when_the_session_was_already_closed() {
+    let (gpu, _device, _authority) = shared();
+    let mut driver = Driver::default();
+    let mut run = host(scene()).windowless(&mut driver, Some(gpu)).unwrap();
+    run.shutdown().unwrap();
+    assert!(
+        matches!(run.poll_settled(), Err(crate::ViewerError::Driver(message)) if message == "windowless host is closed"),
+        "poll_settled must reject a session closed before the call"
+    );
+}

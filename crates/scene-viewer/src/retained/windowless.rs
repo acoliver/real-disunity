@@ -382,8 +382,15 @@ impl WindowlessRetained<'_> {
     /// Like [`Self::poll`], then waits for the collection it queued and delivers what completed.
     #[cfg(any(test, feature = "test-support"))]
     pub fn poll_settled(&mut self) -> Result<bool, ViewerError> {
+        self.ensure_open()?;
         self.poll()?;
+        if self.closed {
+            return Ok(false);
+        }
         self.settle()?;
+        if self.closed {
+            return Ok(false);
+        }
         self.poll()
     }
 

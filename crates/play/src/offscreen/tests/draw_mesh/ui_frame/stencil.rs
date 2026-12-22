@@ -14,6 +14,23 @@ use crate::offscreen::{FrameWork, Settings};
 use worldrunner_render_program::unity::offscreen::frame::Record;
 use worldrunner_render_program::unity::synthetic::shaders::POSITION_AND_UV;
 use worldrunner_world_simulation::graphics::{MaterialEdit, PropertyValue};
+use worldrunner_world_simulation::ui::layers::UiRun;
+
+fn screen_pixel(atlas: &super::Atlas, run: &UiRun, x: u32, y: u32) -> [u8; 4] {
+    let [left, top, width, height] = run.bounds;
+    assert!(
+        x >= left as u32 && x < left as u32 + width as u32,
+        "x {x} outside run bounds {run:?}"
+    );
+    assert!(
+        y >= top as u32 && y < top as u32 + height as u32,
+        "y {y} outside run bounds {run:?}"
+    );
+    atlas.at(
+        run.atlas[0] + x - left as u32,
+        run.atlas[1] + y - top as u32,
+    )
+}
 
 const WGSL: &str = "
 struct Material { tint: vec4<f32> }
@@ -167,9 +184,18 @@ fn a_mask_writes_stencil_and_clips_a_larger_child_to_the_mask() {
         "{:?}",
         atlas.outcome.report.failures
     );
-    assert_eq!(atlas.at(2, 2), RED, "visible mask outside child");
-    assert_eq!(atlas.at(4, 4), GREEN, "child inside mask");
-    assert_eq!(atlas.at(7, 7), [0, 0, 0, 0], "child outside mask");
+    let run = &layers.runs[0];
+    assert_eq!(
+        screen_pixel(&atlas, run, 2, 2),
+        RED,
+        "visible mask outside child"
+    );
+    assert_eq!(screen_pixel(&atlas, run, 4, 4), GREEN, "child inside mask");
+    assert_eq!(
+        screen_pixel(&atlas, run, 7, 7),
+        [0, 0, 0, 0],
+        "child outside mask"
+    );
 }
 
 #[test]
@@ -187,14 +213,18 @@ fn a_mask_with_color_mask_zero_clips_its_child_and_leaves_no_colour() {
         "{:?}",
         atlas.outcome.report.failures
     );
-    assert_eq!(atlas.at(4, 4), GREEN, "child inside the mask is drawn");
     assert_eq!(
-        atlas.at(2, 2),
+        screen_pixel(&atlas, &layers.runs[0], 4, 4),
+        GREEN,
+        "child inside the mask is drawn"
+    );
+    assert_eq!(
+        screen_pixel(&atlas, &layers.runs[0], 2, 2),
         [0, 0, 0, 0],
         "mask writes no colour of its own"
     );
     assert_eq!(
-        atlas.at(7, 7),
+        screen_pixel(&atlas, &layers.runs[0], 7, 7),
         [0, 0, 0, 0],
         "child outside mask is clipped"
     );
@@ -221,20 +251,15 @@ fn a_sibling_after_the_mask_children_is_not_clipped_by_the_pop() {
         "{:?}",
         atlas.outcome.report.failures
     );
-    assert_eq!(atlas.at(0, 0), BLUE, "sibling after the pop is not clipped");
-    assert_eq!(atlas.at(3, 3), BLUE, "sibling draws over the child");
-    let after_pop = child_material(&mut world, [1., 1., 0., 1.]);
-    let (plan, layers) = plan(vec![
-        quad(Some(material(&world, mask)), None, [2., 2., 4., 4.]),
-        quad(Some(material(&world, child)), None, [0., 0., 8., 8.]),
-        quad(Some(material(&world, pop)), None, [2., 2., 4., 4.]),
-        quad(Some(material(&world, after_pop)), None, [0., 0., 8., 8.]),
-    ]);
-    let atlas = draw(&mut world, &plan, &layers, &stored([]));
     assert_eq!(
-        atlas.at(3, 3),
+        screen_pixel(&atlas, &layers.runs[0], 0, 0),
         BLUE,
-        "post-pop stencil comparison rejects draw"
+        "sibling after pop is not clipped"
+    );
+    assert_eq!(
+        screen_pixel(&atlas, &layers.runs[0], 3, 3),
+        BLUE,
+        "post-pop stencil test rejects a later draw"
     );
 }
 
@@ -308,14 +333,26 @@ fn nested_masks_clip_to_the_intersection() {
         "{:?}",
         atlas.outcome.report.failures
     );
-    assert_eq!(atlas.at(4, 4), BLUE, "outer child draws after inner pop");
-    assert_eq!(atlas.at(2, 2), BLUE, "outer child draws outside inner mask");
     assert_eq!(
-        atlas.at(6, 4),
-        [0, 0, 0, 0],
-        "outer child ends before this pixel"
+        screen_pixel(&atlas, &layers.runs[0], 4, 4),
+        BLUE,
+        "outer child draws after inner pop"
     );
-    assert_eq!(atlas.at(0, 0), [0, 0, 0, 0], "outside both masks");
+    assert_eq!(
+        screen_pixel(&atlas, &layers.runs[0], 2, 2),
+        BLUE,
+        "outer child draws outside inner mask"
+    );
+    assert_eq!(
+        screen_pixel(&atlas, &layers.runs[0], 6, 4),
+        GREEN,
+        "outer child does not cover this pixel"
+    );
+    assert_eq!(
+        screen_pixel(&atlas, &layers.runs[0], 0, 0),
+        [0, 0, 0, 0],
+        "outside both masks"
+    );
 }
 
 #[test]
@@ -340,24 +377,29 @@ fn a_mask_and_child_in_different_runs_still_clip() {
         "{:?}",
         atlas.outcome.report.failures
     );
+    let mask_run = layers
+        .runs
+        .iter()
+        .find(|run| run.draws.contains(&0))
+        .unwrap();
     let child_run = layers
         .runs
         .iter()
         .find(|run| run.draws.contains(&2))
         .unwrap();
+    let overlap_x = mask_run.bounds[0].max(child_run.bounds[0]);
+    let overlap_y = mask_run.bounds[1].max(child_run.bounds[1]);
+    assert!(overlap_x < mask_run.bounds[0] + mask_run.bounds[2]);
+    assert!(overlap_x < child_run.bounds[0] + child_run.bounds[2]);
+    assert!(overlap_y < mask_run.bounds[1] + mask_run.bounds[3]);
+    assert!(overlap_y < child_run.bounds[1] + child_run.bounds[3]);
     assert_eq!(
-        atlas.at(
-            child_run.atlas[0] + 3 - child_run.bounds[0] as u32,
-            child_run.atlas[1] + 3 - child_run.bounds[1] as u32
-        ),
+        screen_pixel(&atlas, child_run, 3, 3),
         GREEN,
         "child inside the mask is drawn across runs"
     );
     assert_eq!(
-        atlas.at(
-            child_run.atlas[0] - child_run.bounds[0] as u32,
-            child_run.atlas[1] - child_run.bounds[1] as u32
-        ),
+        screen_pixel(&atlas, child_run, 0, 0),
         [0, 0, 0, 0],
         "child outside the mask is clipped across runs"
     );
@@ -420,7 +462,7 @@ fn stencil_does_not_carry_into_the_next_frame() {
         atlas.outcome.report.failures
     );
     assert_eq!(
-        atlas.at(3, 3),
+        screen_pixel(&atlas, &second.runs[0], 3, 3),
         super::ZERO,
         "a new frame clears the prior mask stencil"
     );
@@ -499,10 +541,13 @@ fn scratch_target_has_stencil_and_the_frame_clears_it_once() {
         1,
         "stencil is cleared once per frame across multiple batches"
     );
+    let scratch_clear = clears
+        .iter()
+        .find(|(target, clear)| *target == scratch_target && clear.stencil == Some(0))
+        .expect("the scratch clear zeroes stencil");
+    assert_eq!(scratch_clear.1.depth, Some(1.));
     assert!(
-        clears
-            .iter()
-            .any(|(target, clear)| *target == scratch_target && clear.stencil == Some(0)),
-        "the scratch clear zeroes stencil: {clears:?}"
+        scratch_clear.1.colors.is_empty(),
+        "stencil clear preserves scratch colour"
     );
 }

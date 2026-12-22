@@ -268,12 +268,7 @@ pub fn play_player_windowless_session(
     let mut run = viewer
         .windowless(&mut session_driver, Some(shared))
         .map_err(|error| PlayError::Invalid(format!("the viewer cannot start: {error}")))?;
-    let result = drive_session(
-        &mut run,
-        &fence,
-        &progress_flag,
-        Duration::from_mins(5),
-    );
+    let result = drive_session(&mut run, &fence, &progress_flag, Duration::from_mins(5));
     drop(run);
     socket.join();
     match result {
@@ -294,8 +289,7 @@ fn drive_session(
     while !run.is_closed() {
         if progress.elapsed() >= limit {
             return Err(PlayError::Invalid(format!(
-                "the session run submitted no frame in {} s",
-                limit.as_secs()
+                "the session run submitted no frame in {limit:?}"
             )));
         }
         // Collection alone keeps poll busy. Only the viewer's pending bit means

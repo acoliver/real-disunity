@@ -699,3 +699,39 @@ fn animator_has_state_matches_short_and_full_path_hashes() {
         .unwrap();
     assert!(!world.animator_has_state(animator, SWING).unwrap());
 }
+
+#[test]
+fn play_in_fixed_time_takes_seconds_on_a_two_second_clip() {
+    let mut world = world();
+    let mut clip = swing_clip();
+    clip.length = 2.0;
+    clip.curves.truncate(1);
+    clip.curves[0].target =
+        CurveTarget::Translation([Some(line(&[(0.0, 0.0), (2.0, 4.0)])), None, None]);
+    let clip = world.add_animation_clip(clip).unwrap();
+    let controller = world
+        .add_animator_controller(AnimatorController {
+            name: "Two Seconds".into(),
+            states: vec![ControllerState {
+                short_name_hash: SWING,
+                full_path_hash: SWING_PATH,
+                clip: Some(clip),
+                speed: 1.0,
+            }],
+            default_state: 0,
+        })
+        .unwrap();
+    let rig = rig(&mut world);
+    world
+        .set_animator_controller(rig.animator, Some(controller))
+        .unwrap();
+    world
+        .play_animator_state_in_fixed_time(rig.animator, SWING, 0.5)
+        .unwrap();
+    frame(&mut world);
+    let state = world.animator_state(rig.animator).unwrap().expect("a state");
+    assert!((state.time - 0.5).abs() < 1e-9, "{state:?}");
+    assert!((state.normalized_time - 0.25).abs() < 1e-9, "{state:?}");
+    let x = world.local_transform(rig.hip).unwrap().translation.x;
+    assert!(close(x, 1.0), "half a second into the clip: {x}");
+}

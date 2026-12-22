@@ -53,6 +53,8 @@ mod persistence;
 mod post_water_depth;
 #[path = "game_passes/post_water_game.rs"]
 mod post_water_game;
+#[path = "game_passes/draw_admission.rs"]
+mod draw_admission;
 #[path = "game_passes/prefix.rs"]
 mod prefix;
 #[path = "game_passes/prefix_loads.rs"]

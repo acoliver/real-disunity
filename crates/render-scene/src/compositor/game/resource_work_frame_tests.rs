@@ -283,6 +283,67 @@ impl RenderProbe<'_> {
 }
 
 #[test]
+fn resolved_upload_staging_chunk_is_reused_by_the_same_authority() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = pollster::block_on(crate::device::GpuContext::request_for_test()).unwrap();
+    let resources = GameResources::for_context(&context);
+    let buffer = resources
+        .declare_buffer(&GameBufferDeclaration {
+            label: "staging reuse probe",
+            usage: GameBufferUsage::Uniform,
+            contents: &[0; 4],
+        })
+        .unwrap();
+    upload(&context, &resources, buffer, [9, 8, 7, 6]);
+    context.submission().wait_submitted().unwrap();
+    context
+        .device()
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
+    let census = context.submission().census().clone();
+    let first = staging_bytes(&census);
+    assert_eq!(first, 256 * 1024, "the first write creates one chunk");
+
+    upload(&context, &resources, buffer, [1, 2, 3, 4]);
+    assert_eq!(
+        staging_bytes(&census),
+        first,
+        "the resolved chunk is reused without increasing staging bytes"
+    );
+}
+
+fn upload(
+    context: &crate::device::GpuContext,
+    resources: &GameResources,
+    buffer: GameBuffer,
+    bytes: [u8; 4],
+) {
+    context
+        .submission()
+        .prepare(context.device(), |encoder, _| {
+            let mut prepare =
+                worldrunner_render_post::PrepareContext::new(context.device(), encoder)?;
+            resources.write(&mut prepare, buffer, 0, &bytes).unwrap();
+            prepare.finish();
+            Ok::<_, worldrunner_render_post::FrameError>(())
+        })
+        .unwrap()
+        .submit()
+        .unwrap()
+        .index()
+        .unwrap();
+}
+
+fn staging_bytes(census: &worldrunner_render_gpu::census::MemoryCensus) -> u64 {
+    census
+        .snapshot()
+        .owners()
+        .iter()
+        .filter(|(owner, _)| owner == "frame upload staging")
+        .map(|(_, bytes)| *bytes)
+        .sum()
+}
+#[test]
 fn resolved_write_upload_staging_owner_leaves_the_census_with_its_authority() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = pollster::block_on(crate::device::GpuContext::request_for_test()).unwrap();

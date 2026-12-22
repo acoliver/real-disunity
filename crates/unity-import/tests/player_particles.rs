@@ -28,9 +28,6 @@ const fn external_ptr(file_id: i32, path_id: i64) -> PPtr {
 fn c(max: f32, min: f32) -> CurveSpec {
     CurveSpec::constant(max, min)
 }
-fn white() -> GradientSpec {
-    GradientSpec::white()
-}
 fn key(time: f32, value: f32, in_slope: f32, out_slope: f32) -> Key {
     Key {
         time,

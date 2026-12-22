@@ -17,6 +17,360 @@ fn scenes() -> [RenderScene; 3] {
     [ordinary.clone(), relief, ordinary]
 }
 
+fn combined_relief_scene() -> RenderScene {
+    use worldrunner_render_plan::{SceneGeometry, SceneParts, SceneResources};
+    let relief = scenes()[1].clone();
+    let (mesh, format) = declared_quad_mesh();
+    let mut meshes = relief.geometry().meshes().to_vec();
+    meshes.push(mesh);
+    let mut objects = relief.geometry().objects().to_vec();
+    objects.push(SceneObject::new(
+        worldrunner_render_plan::SceneTransform::IDENTITY,
+        MeshHandle::from_raw(1),
+        MaterialHandle::from_raw(1),
+    ));
+    let geometry = SceneGeometry::new(meshes, objects)
+        .unwrap()
+        .with_declared_formats(vec![format])
+        .unwrap();
+    let mut materials = relief.resources().materials().to_vec();
+    let impostor = materials[0];
+    materials.push(
+        worldrunner_render_plan::SceneMaterial::new(worldrunner_render_plan::SceneMaterialParts {
+            albedo: impostor.albedo(),
+            normal: impostor.normal(),
+            roughness_metallic: impostor.roughness_metallic(),
+            ambient_occlusion: impostor.ambient_occlusion(),
+            self_illumination: impostor.self_illumination(),
+            roughness_micro: impostor.roughness_micro(),
+            metalness_micro: impostor.metalness_micro(),
+            alpha_mode: worldrunner_render_plan::SceneAlphaMode::Opaque,
+            double_sided: impostor.double_sided(),
+        })
+        .unwrap(),
+    );
+    let resources = SceneResources::new(relief.resources().textures().to_vec(), materials).unwrap();
+    RenderScene::new(SceneParts {
+        resources,
+        geometry,
+        terrain: None,
+        effects: relief.effects().cloned(),
+    })
+    .unwrap()
+}
+
+fn declared_quad_mesh() -> (SceneMesh, worldrunner_render_plan::DeclaredVertexFormat) {
+    use worldrunner_render_plan::{
+        AttributeFormat, DeclaredAttribute, DeclaredFormatId, DeclaredVertexFormat,
+        DeclaredVertices,
+    };
+    let positions = [
+        [-0.3_f32, -0.3, 0.0],
+        [0.3, -0.3, 0.0],
+        [0.3, 0.3, 0.0],
+        [-0.3, 0.3, 0.0],
+    ];
+    let bytes: Vec<u8> = positions
+        .iter()
+        .flatten()
+        .flat_map(|value| value.to_le_bytes())
+        .collect();
+    let mesh = SceneMesh::new(vec![SceneMeshLod::declared(
+        0,
+        DeclaredVertices {
+            format: DeclaredFormatId::from_raw(0),
+            bytes: bytes.into(),
+            unpack: Some([1.0, 1.0, 1.0, 1.0]),
+        },
+        vec![0, 1, 2, 0, 2, 3].into(),
+        ([-300, -300, 0], [300, 300, 0]),
+    )])
+    .unwrap();
+    let format = DeclaredVertexFormat {
+        name: "position".into(),
+        stride: 12,
+        attributes: vec![DeclaredAttribute {
+            location: 0,
+            offset: 0,
+            format: AttributeFormat::Float32x3,
+        }],
+    };
+    (mesh, format)
+}
+
+fn declared_programs() -> crate::object::GameMaterialPrograms {
+    use crate::object::{GameMaterialProgram, GameMaterialPrograms};
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+    use worldrunner_render_program::binding::ResourceLayout;
+    use worldrunner_render_program::module::StageSource;
+    let shader = "
+struct Frame { view_projection: mat4x4<f32> }
+@group(0) @binding(0) var<uniform> frame: Frame;
+struct Record { colour: vec4<f32> }
+@group(3) @binding(1) var<storage, read> instance_data: array<Record>;
+struct VertexOutput { @builtin(position) position: vec4<f32>, @location(0) colour: vec4<f32> }
+@vertex fn vs_game(@location(0) position: vec3<f32>, @location(9) object: vec4<u32>,
+    @location(3) c0: vec4<f32>, @location(4) c1: vec4<f32>,
+    @location(5) c2: vec4<f32>, @location(6) c3: vec4<f32>) -> VertexOutput {
+    let world = c0.xyz * position.x + c1.xyz * position.y + c2.xyz * position.z + c3.xyz;
+    var output: VertexOutput;
+    output.position = frame.view_projection * vec4<f32>(world, 1.0);
+    output.colour = instance_data[object.x].colour;
+    return output;
+}
+@fragment fn fs_gbuffer(input: VertexOutput) -> @location(0) vec4<f32> { return input.colour; }
+@fragment fn fs_caster_masked(input: VertexOutput) { if (input.position.x < 256.0) { discard; } }
+";
+    let program = GameMaterialProgram {
+        format_id: 0,
+        source: StageSource::Wgsl(Arc::from(shader)),
+        vertex_entry: "vs_game".into(),
+        fragment_entry: "fs_gbuffer".into(),
+        masked_caster_entry: "fs_caster_masked".into(),
+        material_layout: ResourceLayout::default(),
+        materials: BTreeMap::from([(
+            1,
+            worldrunner_render_program::runtime::ImportTable::default(),
+        )]),
+        instance_stride: 48,
+        instance_data: Arc::from(
+            [[0.0_f32; 4], [0.25, 0.5, 0.75, 1.0], [0.25, 0.5, 0.75, 1.0]]
+                .into_iter()
+                .flatten()
+                .flat_map(f32::to_le_bytes)
+                .collect::<Vec<_>>(),
+        ),
+        caster_displacement: 0.0,
+        skinned: false,
+    };
+    let mut programs = GameMaterialPrograms::default();
+    programs.register(program);
+    programs
+}
+
+fn depth_route() -> crate::draw::DeferredRoute {
+    use worldrunner_render_program::binding::{
+        BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind,
+    };
+    crate::draw::DeferredRoute::new(vec![("lit", wgpu::TextureFormat::Rgba8Unorm)]).with_lighting(
+        worldrunner_render_program::module::StageSource::Wgsl(std::sync::Arc::from(
+            "@group(1) @binding(0) var lit: texture_2d<f32>; @fragment fn fs_lit(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> { return vec4<f32>(textureLoad(lit, vec2<i32>(at.xy), 0).rgb * 4.0, 1.0); }",
+        )),
+        "fs_lit",
+        worldrunner_render_program::binding::ResourceLayout::new(vec![ResourceBinding {
+            at: BindingAddress { set: 1, binding: 0 },
+            source: BindingSource::Engine(EngineSemantic::named("deferred.lit")),
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            kind: ResourceKind::Texture {
+                dimension: wgpu::TextureViewDimension::D2,
+                sample: wgpu::TextureSampleType::Float { filterable: false },
+                multisampled: false,
+            },
+        }]),
+    )
+}
+
+fn draw_relief_with_route(
+    context: &GpuContext,
+    source: &RenderScene,
+    route: bool,
+    shadows: bool,
+) -> (
+    Vec<Vec<u8>>,
+    Option<Vec<u8>>,
+    crate::renderer::depth::DepthMode,
+    bool,
+    bool,
+) {
+    let device = context.device();
+    let pipelines = ScenePipelines::new(
+        device,
+        ScenePipelineOptions {
+            ssao: true,
+            taa_velocity: true,
+            ..ScenePipelineOptions::new(TextureFormat::Rgba16Float, 1)
+        },
+    )
+    .unwrap();
+    let mut renderer = crate::compositor::FrameRenderer::hdr(
+        context,
+        SIZE,
+        COLOR_FORMAT,
+        1,
+        worldrunner_render_post::ToneMap::Reinhard,
+        source.effects(),
+    )
+    .unwrap();
+    let mut gpu = upload_scene(device, context.submission(), source, &pipelines).unwrap();
+    gpu.set_game_material_programs(&declared_programs())
+        .unwrap();
+    stage_quad(context, &mut gpu, &pipelines);
+    if route {
+        gpu.set_deferred_route(Some(depth_route()));
+    }
+    let mut shadowed = shadows.then(|| shadowed_relief(context, source, route));
+    let products = draw_frame(
+        context,
+        &mut renderer,
+        (&mut gpu, &pipelines),
+        shadowed.as_mut(),
+        source,
+        4,
+        0.125,
+    );
+    let (gbuffer, shared, combined_depth_stencil) = match shadowed.as_mut() {
+        Some(shadowed) => observe_relief(context, &mut renderer, shadowed.scene_mut()),
+        None => observe_relief(context, &mut renderer, &mut gpu),
+    };
+    let distinct_depth = renderer
+        .ssao
+        .as_ref()
+        .is_some_and(|screen| screen.depth != *renderer.targets().depth().texture());
+    (
+        products,
+        gbuffer,
+        shared,
+        distinct_depth,
+        combined_depth_stencil,
+    )
+}
+
+fn observe_relief(
+    context: &GpuContext,
+    renderer: &mut crate::compositor::FrameRenderer,
+    gpu: &mut SceneGpu,
+) -> (Option<Vec<u8>>, crate::renderer::depth::DepthMode, bool) {
+    let gbuffer = gpu
+        .gbuffer_texture(0)
+        .map(|texture| capture::read(context, &texture));
+    let depth = AttachmentView::new(
+        ResourceRef::new("scene depth"),
+        renderer.targets().depth().texture(),
+    )
+    .unwrap();
+    let mode = renderer.forward_depth(gpu, &depth);
+    let combined = depth.texture().format().has_stencil_aspect();
+    (gbuffer, mode, combined)
+}
+
+#[test]
+fn gpu_lit_relief_shared_depth_is_produced_and_composed() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let source = combined_relief_scene();
+    assert_eq!(source.geometry().objects().len(), 2);
+    let (baseline, _, _, _, _) = draw_relief_with_route(&context, &source, false, false);
+    let (lit, gbuffer, shared, distinct_depth, combined) =
+        draw_relief_with_route(&context, &source, true, false);
+    assert_eq!(shared, crate::renderer::depth::DepthMode::Shared);
+    assert!(
+        distinct_depth,
+        "the unpaired relief prepass must not produce scene depth"
+    );
+    assert!(
+        combined,
+        "scene depth must be a combined depth-stencil target"
+    );
+    let gbuffer = gbuffer.expect("the lit route must allocate its G-buffer");
+    assert!(
+        gbuffer.chunks_exact(4).any(|pixel| pixel[3] != 0),
+        "the relief scene must draw into the G-buffer"
+    );
+    assert_lit_pixels_are_composed(&baseline, &lit, &gbuffer);
+}
+
+fn shadowed_relief(
+    context: &GpuContext,
+    source: &RenderScene,
+    route: bool,
+) -> crate::shadows::ShadowedScene {
+    let mut shadowed = crate::shadows::ShadowedScene::new(
+        context,
+        PreparedScene::new(source).unwrap(),
+        shadow_settings(),
+        ShadowedTarget {
+            velocity: false,
+            ..ShadowedTarget::new(TextureFormat::Rgba16Float, 1)
+        },
+    )
+    .unwrap();
+    let (gpu, pipelines) = shadowed.scene_and_pipelines_mut();
+    gpu.set_game_material_programs(&declared_programs())
+        .unwrap();
+    stage_quad(context, gpu, pipelines);
+    if route {
+        gpu.set_deferred_route(Some(depth_route()));
+    }
+    shadowed
+}
+#[test]
+fn gpu_shadowed_lit_relief_reuses_depth_and_composes() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let source = combined_relief_scene();
+    let (baseline, _, _, _, _) = draw_relief_with_route(&context, &source, false, true);
+    let (lit, gbuffer, mode, distinct_depth, combined) =
+        draw_relief_with_route(&context, &source, true, true);
+    assert_eq!(mode, crate::renderer::depth::DepthMode::Reuse);
+    assert!(
+        !distinct_depth,
+        "the shadowed receiver must pair SSAO depth"
+    );
+    assert!(
+        combined,
+        "scene depth must be a combined depth-stencil target"
+    );
+    let gbuffer = gbuffer.expect("the shadowed lit route must allocate its G-buffer");
+    assert_lit_pixels_are_composed(&baseline, &lit, &gbuffer);
+}
+
+#[test]
+fn gpu_lit_shared_depth_clears_combined_depth_stencil_outside_reuse() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let source = combined_relief_scene();
+    let (baseline, _, _, _, _) = draw_relief_with_route(&context, &source, false, false);
+    let (lit, gbuffer, mode, _, combined) = draw_relief_with_route(&context, &source, true, false);
+    assert_eq!(mode, crate::renderer::depth::DepthMode::Shared);
+    assert!(
+        combined,
+        "the route must exercise combined depth-stencil attachments"
+    );
+    assert_lit_pixels_are_composed(
+        &baseline,
+        &lit,
+        &gbuffer.expect("the route must allocate its G-buffer"),
+    );
+}
+
+fn assert_lit_pixels_are_composed(baseline: &[Vec<u8>], lit: &[Vec<u8>], gbuffer: &[u8]) {
+    let baseline = baseline.last().expect("the baseline frame has an output");
+    let output = lit.last().expect("the lit frame has an output");
+    assert_eq!(baseline.len(), output.len());
+    assert_eq!(gbuffer.len(), output.len(), "G-buffer and frame extents");
+    let mut lit_pixels = 0;
+    let mut composed_pixels = 0;
+    for (index, (before, after)) in baseline
+        .chunks_exact(4)
+        .zip(output.chunks_exact(4))
+        .enumerate()
+    {
+        if gbuffer[index * 4 + 3] != 0 {
+            lit_pixels += 1;
+            assert_ne!(before, after, "G-buffer pixel {index} must be lit");
+        } else {
+            composed_pixels += 1;
+            assert_eq!(before, after, "forward/background pixel {index}");
+        }
+    }
+    assert!(
+        lit_pixels > 0,
+        "the route must light visible G-buffer pixels"
+    );
+    assert!(composed_pixels > 0, "the relief frame has composed pixels");
+}
+
 fn sequence(context: &GpuContext, independent: bool, shadows: bool) -> Vec<Vec<Vec<u8>>> {
     let sources = scenes();
     let device = context.device();

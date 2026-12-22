@@ -281,7 +281,7 @@ impl Deferred {
         _views: &mut Vec<AttachmentView>,
         declaration: &mut FeatureDeclaration,
     ) {
-        let (color_attachment, color_format, depth_format, samples) = {
+        let (color_attachment, depth_load, color_format, depth_format, samples) = {
             let opaque = passes
                 .iter_mut()
                 .find(|pass| pass.slot == PassSlot::Opaque)
@@ -289,9 +289,16 @@ impl Deferred {
             let color = opaque.color.as_mut().expect("opaque color");
             let depth = opaque.depth.as_mut().expect("opaque depth");
             let lighting_color = color.clone();
+            let lighting_depth_load = depth.load;
             color.load = AttachmentLoad::Load;
             depth.load = AttachmentLoad::Load;
-            (lighting_color, color.format, depth.format, color.samples)
+            (
+                lighting_color,
+                lighting_depth_load,
+                color.format,
+                depth.format,
+                color.samples,
+            )
         };
         let mut lighting = PassDeclaration::new(PassSlot::DeferredLighting);
         lighting.color = Some(color_attachment);
@@ -301,11 +308,7 @@ impl Deferred {
             .and_then(|pass| pass.depth.clone())
             .map(|mut depth| {
                 depth.read_only = false;
-                if depth.format.has_stencil_aspect() {
-                    depth.load = AttachmentLoad::Load;
-                } else {
-                    depth.load = AttachmentLoad::ClearDepth(1.0);
-                }
+                depth.load = depth_load;
                 depth
             });
         // The G-buffer views are already in `views` from the G-buffer pass.

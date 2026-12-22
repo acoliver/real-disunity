@@ -41,7 +41,7 @@ struct VertexOutput {
 @fragment fn fs_caster_masked() {}
 ";
 
-fn position_format() -> DeclaredVertexFormat {
+pub(super) fn position_format() -> DeclaredVertexFormat {
     DeclaredVertexFormat {
         name: "position".into(),
         stride: 12,
@@ -131,6 +131,20 @@ pub(super) fn game_program(format_id: u16) -> GameMaterialProgram {
 pub(super) fn programs(format_id: u16) -> GameMaterialPrograms {
     let mut programs = GameMaterialPrograms::default();
     programs.register(game_program(format_id));
+    programs
+}
+
+pub(super) fn colored_programs(format_id: u16) -> GameMaterialPrograms {
+    let mut program = game_program(format_id);
+    program.instance_data = Arc::from(
+        [[0.25_f32, 0.5, 0.75, 1.0]; 3]
+            .into_iter()
+            .flatten()
+            .flat_map(f32::to_le_bytes)
+            .collect::<Vec<_>>(),
+    );
+    let mut programs = GameMaterialPrograms::default();
+    programs.register(program);
     programs
 }
 

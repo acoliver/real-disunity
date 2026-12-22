@@ -300,6 +300,7 @@ impl Deferred {
             .find(|pass| pass.slot == PassSlot::Opaque)
             .and_then(|pass| pass.depth.clone())
             .map(|mut depth| {
+                depth.read_only = false;
                 if depth.format.has_stencil_aspect() {
                     depth.load = AttachmentLoad::Load;
                 } else {

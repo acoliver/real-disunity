@@ -140,31 +140,6 @@ impl ShadowSchedule {
             card_reject,
         } = completion;
         self.screen_space(scheduler, selected.writes_velocity(), depth_mode)?;
-        if depth_mode == crate::renderer::depth::DepthMode::Reuse {
-            let opaque_depth = self
-                .passes
-                .iter()
-                .find(|pass| pass.slot == PassSlot::Opaque)
-                .and_then(|pass| pass.depth.clone());
-            if let Some(mut depth) = opaque_depth {
-                depth.load = worldrunner_render_post::AttachmentLoad::Load;
-                if let Some(lighting) = self
-                    .passes
-                    .iter_mut()
-                    .find(|pass| pass.slot == PassSlot::DeferredLighting)
-                {
-                    lighting.depth = Some(depth.clone());
-                    if let Some(feature) = self
-                        .declaration
-                        .passes
-                        .iter_mut()
-                        .find(|feature| feature.slot == PassSlot::DeferredLighting)
-                    {
-                        feature.depth_format = Some(depth.format);
-                    }
-                }
-            }
-        }
         if card_reject {
             debug_assert_eq!(depth_mode, crate::renderer::depth::DepthMode::Reuse);
             self.card_reject_depth();

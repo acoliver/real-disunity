@@ -234,6 +234,8 @@ mod native_rcas;
 mod tone_map;
 pub use native_rcas::{NativeRcasSettings, RcasDomain};
 mod upscale;
+mod xbr;
+pub use xbr::{XBR_FACTORS, XBR_UNIFORM_BYTES, XbrFrame, XbrUpscale, xbr_scale};
 mod upscale_temporal;
 pub use hdr_post::{AdaptiveExposure, Bloom, HdrPostSettings, histogram_bin};
 #[cfg(test)]

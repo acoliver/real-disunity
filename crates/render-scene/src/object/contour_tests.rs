@@ -48,3 +48,34 @@ fn contour_shader_entries_validate_for_static_and_skinned_geometry() {
         }
     }
 }
+
+#[test]
+fn immutable_contour_id_counts_while_the_context_lives() {
+    use worldrunner_render_gpu::census::ResourceClass;
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = crate::device::GpuContext::shared_for_test().unwrap();
+    let census = context.submission().census().clone();
+    let before = census.snapshot();
+    let pipelines = crate::renderer::ScenePipelines::new(
+        context.device(),
+        crate::renderer::ScenePipelineOptions::new(TextureFormat::Rgba8UnormSrgb, 1),
+    )
+    .unwrap();
+    let contour = pipelines.object_context().contour();
+    let group = contour.contour_group(7, &census);
+    let snapshot = census.snapshot();
+    assert_eq!(
+        snapshot.get(ResourceClass::Uniform) - before.get(ResourceClass::Uniform),
+        16,
+        "the immutable contour ID counts as a uniform buffer"
+    );
+    assert!(
+        snapshot
+            .owners()
+            .contains(&("immutable contour ID".to_owned(), 16))
+    );
+    drop(group);
+    drop(contour);
+    drop(pipelines);
+    assert_eq!(census.snapshot(), before);
+}

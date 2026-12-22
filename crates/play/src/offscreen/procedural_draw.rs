@@ -15,6 +15,7 @@ use worldrunner_world_simulation::graphics::{DrawTopology, MaterialId as WorldMa
 
 use super::frame::{Mapper, Skip};
 use super::lists::IMAGE_FRONT_FACE;
+use super::record_set::RecordSet;
 
 impl Mapper<'_> {
     /// The record of a procedural draw with `matrix`, `material` and `pass` (-1 for every pass in
@@ -25,8 +26,8 @@ impl Mapper<'_> {
         (material, pass): (WorldMaterialId, i32),
         topology: DrawTopology,
         (vertices, instances): (u32, u32),
-    ) -> Result<Vec<Record>, Skip> {
-        let (target, raster) = self.draw_target()?;
+    ) -> Result<RecordSet, Skip> {
+        let raster = self.draw_target()?;
         let (named, passes) = self.material_and_passes(material)?;
         let passes = match usize::try_from(pass) {
             Ok(one) if one < passes => one..one + 1,
@@ -35,22 +36,25 @@ impl Mapper<'_> {
         };
         let (values, _) = self.current_view()?;
         if vertices == 0 || instances == 0 {
-            return Ok(Vec::new());
+            return Ok(RecordSet::None);
         }
-        Ok(vec![Record::Procedural(Arc::new(ProceduralDraw {
-            raster,
-            target,
-            values,
-            per_draw: self.layerless_draw(matrix),
-            front_face: IMAGE_FRONT_FACE,
-            material: named,
-            passes: passes.map(PassSelector::Index).collect(),
-            topology: match topology {
-                DrawTopology::TriangleList => wgpu::PrimitiveTopology::TriangleList,
-                DrawTopology::LineList => wgpu::PrimitiveTopology::LineList,
+        let target = self.script.target.clone().ok_or(Skip::UnboundTarget)?;
+        Ok(RecordSet::One(Record::Procedural(Arc::new(
+            ProceduralDraw {
+                raster,
+                target,
+                values,
+                per_draw: self.layerless_draw(matrix),
+                front_face: IMAGE_FRONT_FACE,
+                material: named,
+                passes: passes.map(PassSelector::Index).collect(),
+                topology: match topology {
+                    DrawTopology::TriangleList => wgpu::PrimitiveTopology::TriangleList,
+                    DrawTopology::LineList => wgpu::PrimitiveTopology::LineList,
+                },
+                vertices,
+                instances,
             },
-            vertices,
-            instances,
-        }))])
+        ))))
     }
 }

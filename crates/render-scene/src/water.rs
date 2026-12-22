@@ -162,6 +162,16 @@ pub fn transmittance(absorption_per_meter: f32, distance_meters: f32) -> f32 {
     (-absorption_per_meter * distance_meters.max(0.0)).exp()
 }
 
+/// The snapshot banks of water. The stock passes read both depths of the water they draw; a
+/// game-drawn water reads neither, so it holds none.
+fn snapshot_banks(
+    device: &wgpu::Device,
+    config: worldrunner_render_post::FrameConfig,
+    stock: bool,
+) -> [Snapshots; 3] {
+    std::array::from_fn(|_| Snapshots::with_depths(device, config, stock, stock))
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Water {
     pub draw_count: crate::draw::pass_statistics::PassCounter,
@@ -173,7 +183,8 @@ pub(crate) struct Water {
     programs: std::sync::Arc<parking_lot::RwLock<program::Programs>>,
     samples: u32,
     depth: DepthMode,
-    pub receivers: [[wgpu::Texture; 3]; 3],
+    /// The stock receivers of every frame slot. Kept only for water the stock passes draw.
+    pub(crate) receivers: Option<[[wgpu::Texture; 3]; 3]>,
     pub environment: [wgpu::TextureView; 2],
     pub environment_intensity_micro: u32,
     sampler: wgpu::Sampler,
@@ -181,24 +192,36 @@ pub(crate) struct Water {
     pub surface_inputs: Vec<[Option<wgpu::TextureView>; 3]>,
 }
 impl Water {
+    /// The stock receivers of each frame slot. Only water the stock passes draw keeps them, so
+    /// this is read only by the stock passes.
+    pub fn receivers(&self) -> &[[wgpu::Texture; 3]; 3] {
+        self.receivers
+            .as_ref()
+            .expect("the stock passes read the receivers of water they draw")
+    }
+
     pub fn resized(
         &self,
         device: &wgpu::Device,
         config: worldrunner_render_post::FrameConfig,
     ) -> Result<Self, FrameError> {
         let authority = self.programs.read().runtime().authority().clone();
-        let mut replacement = Self::new(device, &authority, config, self.settings.to_vec())?;
+        let stock = self.receivers.is_some();
+        let mut replacement = Self::new(device, &authority, config, self.settings.to_vec(), stock)?;
         replacement.programs = self.programs.clone();
         replacement.environment.clone_from(&self.environment);
         replacement.environment_intensity_micro = self.environment_intensity_micro;
         replacement.surface_inputs.clone_from(&self.surface_inputs);
         Ok(replacement)
     }
+    /// Water whose stock passes draw it when `stock` is set. Otherwise the game draws it, and no
+    /// receivers or depth snapshot are created for it.
     pub fn new(
         device: &wgpu::Device,
         authority: &worldrunner_render_gpu::submission::SubmissionAuthority,
         config: worldrunner_render_post::FrameConfig,
         settings: Vec<SceneWaterBody>,
+        stock: bool,
     ) -> Result<Self, FrameError> {
         if config.format != wgpu::TextureFormat::Rgba16Float
             || !matches!(config.samples, 1 | 2 | 4 | 8)
@@ -233,7 +256,7 @@ impl Water {
             .into();
         Ok(Self {
             draw_count: crate::draw::pass_statistics::PassCounter::default(),
-            receivers: std::array::from_fn(|_| receivers::textures(device, config)),
+            receivers: stock.then(|| receivers::slots(device, config)),
             environment: receivers::empty_environment(device),
             environment_intensity_micro: 1_000_000,
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
@@ -246,7 +269,7 @@ impl Water {
             surface_samplers: surface::samplers(device, &settings),
             bodies,
             settings: settings.into(),
-            snapshots: std::array::from_fn(|_| Snapshots::new(device, config)),
+            snapshots: snapshot_banks(device, config, stock),
             programs: std::sync::Arc::new(parking_lot::RwLock::new(program::Programs::new(
                 device, authority,
             ))),
@@ -322,7 +345,7 @@ impl Water {
                 let inputs = program::BodyInputs {
                     uniform: &body.uniforms[slot],
                     snapshot_color: &snapshots.color,
-                    snapshot_depth: &snapshots.depth,
+                    snapshot_depth: snapshots.depth(),
                     environment: &self.environment,
                     sampler: &self.sampler,
                     surface: self.surface_inputs[index].each_ref().map(Option::as_ref),
@@ -440,7 +463,7 @@ impl WaterFeature {
         depth.load = AttachmentLoad::Load;
         // The surface writes depth even when relief card rejection made the Opaque copy read-only.
         depth.read_only = false;
-        for view in receivers::views(&self.water.receivers[self.slot])? {
+        for view in receivers::views(&self.water.receivers()[self.slot])? {
             let mut attachment = crate::compositor::attachment(view.resource(), &view, false);
             attachment.load = AttachmentLoad::ClearColor(wgpu::Color::TRANSPARENT);
             water.additional_colors.push(attachment);

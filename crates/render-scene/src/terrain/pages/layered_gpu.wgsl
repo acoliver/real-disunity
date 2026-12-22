@@ -17,6 +17,12 @@ struct Source {
 @group(0) @binding(1) var<storage, read> layered_grid: array<u32>;
 @group(0) @binding(2) var<storage, read> layered_images: array<Image>;
 
+fn layered_type_index(index: u32) -> u32 {
+    let byte_index = layered_source.grid.z + index;
+    let word = layered_grid[byte_index / 4u];
+    return (word >> ((byte_index % 4u) * 8u)) & 255u;
+}
+
 @group(0) @binding(5) var layered_array_0: texture_2d_array<f32>;
 @group(0) @binding(6) var layered_array_1: texture_2d_array<f32>;
 @group(0) @binding(7) var layered_array_2: texture_2d_array<f32>;
@@ -107,7 +113,7 @@ fn layered_rotate(value: vec2<f32>, layer: Layer) -> vec2<f32> {
 }
 fn layered_member_at(layer: u32, at: vec2<i32>) -> f32 {
     let p = vec2<u32>(clamp(at, vec2<i32>(0), vec2<i32>(layered_source.grid.xy) - 1));
-    return select(0.0, 1.0, layered_grid[layered_source.grid.z + p.y * layered_source.grid.x + p.x] == layer);
+    return select(0.0, 1.0, layered_type_index(p.y * layered_source.grid.x + p.x) == layer);
 }
 fn layered_membership(layer: u32, grid: vec2<f32>) -> f32 {
     let p = clamp(grid - 0.5, vec2<f32>(-1.0), vec2<f32>(layered_source.grid.xy));

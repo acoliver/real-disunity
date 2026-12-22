@@ -83,7 +83,7 @@ pub(super) struct Rig {
 }
 
 impl Rig {
-    fn new(ranged_only: bool) -> Self {
+    pub(super) fn new(ranged_only: bool) -> Self {
         let mut rig = Self::over(&cards(), ranged_only);
         let handles = rig.handles();
         // Slot 2 of material 0 and slot 1 of material 2.

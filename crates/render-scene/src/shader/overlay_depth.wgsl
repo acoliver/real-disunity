@@ -2,8 +2,8 @@ struct UiDepthFrame {
     clip_to_view: mat4x4<f32>,
     output_size: vec4<f32>,
 }
-@group(0) @binding(0) var<uniform> ui_depth_frame: UiDepthFrame;
-@group(0) @binding(1) var ui_scene_depth: texture_2d<f32>;
+@group(3) @binding(0) var<uniform> ui_depth_frame: UiDepthFrame;
+@group(3) @binding(1) var ui_scene_depth: texture_2d<f32>;
 // One millimetre in view space keeps surface annotations visible without a distance-dependent bias.
 const UI_DEPTH_BIAS_METRES: f32 = 0.001;
 fn test_ui_depth(input: UiOverlayVertex) {

@@ -322,11 +322,12 @@ fn an_upload_over_the_adapters_device_local_memory_is_refused_before_anything_is
     let census = context.submission().census();
     census.set_device_local(256);
     let refused = upload_scene(context.device(), context.submission(), &scene, &pipelines);
-    let Err(DrawError::DeviceMemory(exceeded)) = refused else {
+    let Err(DrawError::Memory(refusal)) = refused else {
         panic!("the scene cannot fit 256 bytes of device memory");
     };
-    assert_eq!(exceeded.device_local, 256);
-    assert!(exceeded.requested > 256);
+    assert_eq!(refusal.owner, "scene upload");
+    assert!(refusal.bytes > 256);
+    assert_eq!(refusal.free, 0);
     assert_eq!(
         census.snapshot().total(),
         0,
@@ -372,7 +373,7 @@ fn an_append_over_the_adapters_memory_is_refused_and_changes_nothing() {
         prepared,
         &append,
     );
-    assert!(matches!(refused, Err(DrawError::DeviceMemory(_))));
+    assert!(matches!(refused, Err(DrawError::Memory(_))));
     assert_eq!(gpu.resource_base(), base);
     assert_eq!(census.snapshot().total(), resident);
 }

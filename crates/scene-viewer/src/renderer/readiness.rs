@@ -218,7 +218,7 @@ impl Streaming {
             return Ok(());
         }
         let serial = context.submission().submitted_serial();
-        if !self.advance_preparation(context, Some(resident), presentation, front)? {
+        if !self.advance_preparation(context, Some(resident), (presentation, 0), front)? {
             return Ok(());
         }
         let shadow_policy = self.shadow_policy();
@@ -304,11 +304,13 @@ impl Streaming {
         }
         Ok(super::retained::UiPublication::Applied)
     }
+    /// `beside` is what the frame allocates beside the incoming scene: for a replacement, the
+    /// renderer generation built alongside the live one.
     fn advance_preparation(
         &mut self,
         context: &super::GpuContext,
         previous: Option<&mut Resident>,
-        presentation: &mut Presentation,
+        (presentation, beside): (&mut Presentation, u64),
         front: &Preparation,
     ) -> Result<bool, ViewerError> {
         if previous.is_some() {
@@ -320,7 +322,7 @@ impl Streaming {
                 Poll::Ready(result) => result?,
             };
             if let Some(prepared) = prepared {
-                self.stage_resident(context, previous, presentation, front, prepared)?;
+                self.stage_resident(context, previous, (presentation, beside), front, prepared)?;
             }
         }
         let Some(pending) = &mut self.preparing else {
@@ -341,7 +343,7 @@ impl Streaming {
         &mut self,
         context: &super::GpuContext,
         previous: Option<&mut Resident>,
-        presentation: &mut Presentation,
+        (presentation, beside): (&mut Presentation, u64),
         front: &Preparation,
         mut prepared: worldrunner_render_scene::draw::PreparedScene,
     ) -> Result<(), ViewerError> {
@@ -356,8 +358,7 @@ impl Streaming {
                 (self.shadows, self.profile, None)
             }
         };
-        let game = presentation.game_resource_budget();
-        let chosen = self.tiers.apply(context, &mut prepared, shadows, game);
+        let chosen = self.tiers.apply(context, &mut prepared, shadows, beside);
         let scene = prepared.scene().clone();
         let reservation = presentation.prepare_scene(context, &prepared, budget)?;
         let before = context.submission().submitted_serial();

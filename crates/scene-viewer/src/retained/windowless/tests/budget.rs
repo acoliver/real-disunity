@@ -30,7 +30,7 @@ fn windowless_statistics_report_resident_bytes_by_class() {
     let host = host(crate::renderer::retained_tests::source());
     let mut run = host.windowless(&mut driver, None).unwrap();
     assert!(run.frame_settled().unwrap());
-    let resident = run.host().statistics().unwrap().resident_bytes;
+    let resident = run.host().statistics().unwrap().resident_bytes.clone();
     // The scene's placements are drawn from instance buffers, which the census counts.
     assert!(resident.get(ResourceClass::Instance) > 0, "{resident}");
     assert_eq!(
@@ -87,7 +87,7 @@ fn windowless_steady_frames_reuse_upload_staging() {
             .all(|stats| stats.chunks_created == in_flight),
         "in flight {staging:?}, settled {settled:?}"
     );
-    let resident = run.host().statistics().unwrap().resident_bytes;
+    let resident = run.host().statistics().unwrap().resident_bytes.clone();
     assert_eq!(
         resident.get(crate::ResourceClass::Staging),
         settled[7].bytes,

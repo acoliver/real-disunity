@@ -95,7 +95,7 @@ fn capture_variant(
     if perturbed {
         perturb_normals(context, &ssr, &water, case);
     }
-    let target = water.receivers[1][0].clone();
+    let target = water.receivers()[1][0].clone();
     commit(context, &ssr, &target);
     reduce(context, &ssr, case.size);
     let mut views = vec![
@@ -142,7 +142,7 @@ fn perturb_normals(context: &GpuContext, ssr: &Ssr, water: &crate::water::Water,
     );
     fill(
         context,
-        &water.receivers[0][0],
+        &water.receivers()[0][0],
         "vec4<f32>(0.2, 0.0, 0.9797959, 1.0)",
     );
 }
@@ -240,15 +240,15 @@ fn initialize_water(context: &GpuContext, water: &crate::water::Water, case: Cas
         Edge::None | Edge::Depth => "vec4<f32>(0.0, 0.0, 1.0, 1.0)",
     };
     let normal = normal.replace("9.0", &format!("{}.0", case.size[0] / 2 + 1));
-    fill(context, &water.receivers[0][0], &normal);
+    fill(context, &water.receivers()[0][0], &normal);
     fill(
         context,
-        &water.receivers[0][1],
+        &water.receivers()[0][1],
         &format!("vec4<f32>(0.5, 0.5, 1.0, {})", case.roughness),
     );
     fill(
         context,
-        &water.receivers[0][2],
+        &water.receivers()[0][2],
         "vec4<f32>(2.0, 2.0, 2.0, 1.0)",
     );
 }

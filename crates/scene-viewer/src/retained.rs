@@ -458,6 +458,7 @@ pub struct RetainedHost {
     pub(crate) occluded: bool,
     pub(crate) keep_drawing_while_occluded: bool,
     window_level: winit::window::WindowLevel,
+    /// Test census capacity for texture tiers, set on the context before the first resident.
     #[cfg(test)]
     pub(crate) texture_tier_memory_override: Option<u64>,
 }
@@ -882,7 +883,7 @@ impl RetainedHost {
     }
 
     /// Borrows the packet awaiting a viewer frame without taking or settling its offer.
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn queued_offscreen_for_test(&self) -> Option<&PendingOffscreen> {
         // An offer not yet staged replaces the renderer's when the next frame is staged.
         self.offscreen_offer

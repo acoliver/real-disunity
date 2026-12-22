@@ -18,7 +18,6 @@ use std::path::Path;
 use crate::commands::{self, Profile};
 use crate::metadata::{self, Metadata};
 
-const MAX_SHARDS: usize = 256;
 const SECTIONS: [(&str, Kind); 5] = [
     ("lib", Kind::Lib),
     ("bin", Kind::Bin),
@@ -235,16 +234,17 @@ pub struct Assignment {
 }
 
 fn parse_number(text: &str, what: &str) -> Result<usize, String> {
+    let max = crate::quality_rules::read(&crate::root()?)?
+        .shards
+        .max_count;
     if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(format!("{what} must be a positive integer, got `{text}`"));
     }
     let value: usize = text
         .parse()
         .map_err(|_| format!("{what} `{text}` is too large"))?;
-    if value == 0 || value > MAX_SHARDS {
-        return Err(format!(
-            "{what} must be between 1 and {MAX_SHARDS}, got {value}"
-        ));
+    if value == 0 || value > max {
+        return Err(format!("{what} must be between 1 and {max}, got {value}"));
     }
     Ok(value)
 }

@@ -41,6 +41,8 @@ impl OverlayPassState {
         self.scissor = Some([x, y, width, height]);
     }
 
+    /// A pipeline switch invalidates every cached bind group. Keep the
+    /// ordinary and depth-tested overlay layouts aligned for their shared groups.
     pub(super) fn set_pipeline(&mut self, pass: &mut RenderPass<'_>, pipeline: &RenderPipeline) {
         if skip(self.pipeline.as_ref() == Some(pipeline)) {
             return;
@@ -48,6 +50,7 @@ impl OverlayPassState {
         #[cfg(all(test, feature = "test-support"))]
         record_set(SetKind::Pipeline);
         pass.set_pipeline(pipeline);
+        self.bind_groups = std::array::from_fn(|_| None);
         self.pipeline = Some(pipeline.clone());
     }
 

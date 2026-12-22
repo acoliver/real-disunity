@@ -13,6 +13,7 @@ pub struct PassDrawStatistics {
     pub terrain: DrawCount,
     pub water: DrawCount,
     pub sky: DrawCount,
+    /// Cascade counts are instances submitted to the GPU cull, before per-instance rejection.
     pub shadow_cascades: [DrawCount; 4],
     /// Objects the main camera's depth/normal prepass recorded.
     pub prepass_objects: ObjectDraws,

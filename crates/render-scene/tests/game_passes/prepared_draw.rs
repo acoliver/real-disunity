@@ -16,32 +16,106 @@ use worldrunner_render_scene::compositor::{
     ColorOutput, GameBuild, GameDraw, GameFeatureFactory, GamePassSpec, GamePasses,
     IndexDeclaration, IndexedGeometry, PassTarget, VertexInputDeclaration,
 };
+struct IndexedGame;
+
+impl GameFeatureFactory for IndexedGame {
+    fn name(&self) -> &'static str {
+        "indexed public draw"
+    }
+
+    fn build(&self, build: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {
+        let vertices = [-1.0_f32, -1.0, 3.0, -1.0, -1.0, 3.0]
+            .into_iter()
+            .flat_map(f32::to_le_bytes)
+            .collect::<Vec<_>>();
+        let indices = [0_u16, 1, 2]
+            .into_iter()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>();
+        let vertex_buffer = build.resources.declare_buffer(
+            &worldrunner_render_scene::compositor::GameBufferDeclaration {
+                label: "indexed vertices",
+                usage: worldrunner_render_scene::compositor::GameBufferUsage::Vertex,
+                contents: &vertices,
+            },
+        )?;
+        let index_buffer = build.resources.declare_buffer(
+            &worldrunner_render_scene::compositor::GameBufferDeclaration {
+                label: "indexed indices",
+                usage: worldrunner_render_scene::compositor::GameBufferUsage::Index,
+                contents: &indices,
+            },
+        )?;
+        let (program, layout) = color_program(&build.resources)?;
+        let color = [0.0_f32, 1.0, 0.0, 1.0]
+            .into_iter()
+            .flat_map(f32::to_le_bytes)
+            .collect::<Vec<_>>();
+        let color_buffer =
+            build
+                .resources
+                .declare_uniforms("indexed color", &[16], Some(&[&color]))?[0];
+        let resources = build.resources.clone();
+        let mut draw = GameDraw::indexed(
+            "indexed public draw",
+            build.resources.clone(),
+            program,
+            IndexedGeometry {
+                vertices: vec![VertexInputDeclaration {
+                    buffer: vertex_buffer,
+                    stride: 8,
+                    step: wgpu::VertexStepMode::Vertex,
+                    attributes: vec![wgpu::VertexAttribute {
+                        format: wgpu::VertexFormat::Float32x2,
+                        offset: 0,
+                        shader_location: 0,
+                    }],
+                }],
+                indices: IndexDeclaration {
+                    buffer: index_buffer,
+                    format: wgpu::IndexFormat::Uint16,
+                    range: 0..3,
+                },
+                instances: 0..1,
+            },
+            layout,
+            Vec::new(),
+        )?;
+        let spec = GamePassSpec::new(GamePlace::BeforePost, 0).writing([ColorOutput::Frame]);
+        Ok(
+            build.draw_feature(vec![spec], move |context: &mut PrepareContext<'_>| {
+                let import = resources
+                    .import_buffer(EngineSemantic::named("frame color"), color_buffer)
+                    .map_err(|error| FrameError::FeaturePreparation {
+                        feature: "indexed public draw",
+                        reason: error.to_string(),
+                    })?;
+                let entry = PassEntry::new(PassSlot::Game(GamePlace::BeforePost));
+                let state = PassTarget::of(context, entry)?.render_state(RasterState {
+                    cull: None,
+                    front_face: wgpu::FrontFace::Ccw,
+                    alpha_to_coverage: false,
+                });
+                draw.prepare(context, entry, &state, &[import])
+                    .map(|ready| vec![ready])
+            }),
+        )
+    }
+}
+
 #[test]
-fn indexed_draw_geometry_is_available_from_the_public_compositor_api() {
-    let make_geometry: fn(Vec<VertexInputDeclaration>, IndexDeclaration) -> IndexedGeometry =
-        |vertices, indices| IndexedGeometry {
-            vertices,
-            indices,
-            instances: 0..1,
-        };
-    let make_indexed: fn(
-        &'static str,
-        worldrunner_render_scene::compositor::GameResources,
-        worldrunner_render_program::runtime::GraphicsProgram,
-        IndexedGeometry,
-        worldrunner_render_program::runtime::ExternalSet,
-        Vec<worldrunner_render_program::runtime::Import>,
-    ) -> Result<
-        GameDraw,
-        worldrunner_render_scene::compositor::GameResourceError,
-    > = GameDraw::indexed;
-    assert_eq!(
-        std::mem::size_of_val(&make_geometry),
-        std::mem::size_of::<usize>()
-    );
-    assert_eq!(
-        std::mem::size_of_val(&make_indexed),
-        std::mem::size_of::<usize>()
+fn public_indexed_draw_renders_its_declared_geometry() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let scene = super::fixture::quad_scene();
+    let mut rig = super::fixture::Rig::new(&scene, super::fixture::SIZE, |settings| {
+        settings.game_passes = GamePasses::new().with(Arc::new(IndexedGame));
+    });
+    let pixels = rig.render().unwrap();
+    let center = pixels[(super::fixture::SIZE[1] / 2 * super::fixture::SIZE[0]
+        + super::fixture::SIZE[0] / 2) as usize];
+    assert!(
+        center[1] > 240 && center[0] < 10 && center[2] < 10,
+        "{center:?}"
     );
 }
 

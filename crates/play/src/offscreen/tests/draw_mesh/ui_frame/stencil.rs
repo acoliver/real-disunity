@@ -14,10 +14,15 @@ use crate::offscreen::{FrameWork, Settings};
 use worldrunner_render_program::unity::offscreen::frame::Record;
 use worldrunner_render_program::unity::synthetic::shaders::POSITION_AND_UV;
 use worldrunner_world_simulation::graphics::{MaterialEdit, PropertyValue};
-use worldrunner_world_simulation::ui::layers::UiRun;
 
-fn screen_pixel(atlas: &super::Atlas, run: &UiRun, x: u32, y: u32) -> [u8; 4] {
-    let [left, top, width, height] = run.bounds;
+fn screen_pixel(
+    atlas: &super::Atlas,
+    atlas_origin: [u32; 4],
+    bounds: [u32; 4],
+    x: u32,
+    y: u32,
+) -> [u8; 4] {
+    let [left, top, width, height] = bounds;
     assert!(
         x >= left as u32 && x < left as u32 + width as u32,
         "x {x} outside run bounds {run:?}"
@@ -26,10 +31,7 @@ fn screen_pixel(atlas: &super::Atlas, run: &UiRun, x: u32, y: u32) -> [u8; 4] {
         y >= top as u32 && y < top as u32 + height as u32,
         "y {y} outside run bounds {run:?}"
     );
-    atlas.at(
-        run.atlas[0] + x - left as u32,
-        run.atlas[1] + y - top as u32,
-    )
+    atlas.at(atlas_origin[0] + x - left, atlas_origin[1] + y - top)
 }
 
 const WGSL: &str = "
@@ -186,13 +188,17 @@ fn a_mask_writes_stencil_and_clips_a_larger_child_to_the_mask() {
     );
     let run = &layers.runs[0];
     assert_eq!(
-        screen_pixel(&atlas, run, 2, 2),
+        screen_pixel(&atlas, run.atlas, run.bounds, 2, 2),
         RED,
         "visible mask outside child"
     );
-    assert_eq!(screen_pixel(&atlas, run, 4, 4), GREEN, "child inside mask");
     assert_eq!(
-        screen_pixel(&atlas, run, 7, 7),
+        screen_pixel(&atlas, run.atlas, run.bounds, 4, 4),
+        GREEN,
+        "child inside mask"
+    );
+    assert_eq!(
+        screen_pixel(&atlas, run.atlas, run.bounds, 7, 7),
         [0, 0, 0, 0],
         "child outside mask"
     );
@@ -214,17 +220,17 @@ fn a_mask_with_color_mask_zero_clips_its_child_and_leaves_no_colour() {
         atlas.outcome.report.failures
     );
     assert_eq!(
-        screen_pixel(&atlas, &layers.runs[0], 4, 4),
+        screen_pixel(&atlas, layers.runs[0].atlas, layers.runs[0].bounds, 4, 4),
         GREEN,
         "child inside the mask is drawn"
     );
     assert_eq!(
-        screen_pixel(&atlas, &layers.runs[0], 2, 2),
+        screen_pixel(&atlas, layers.runs[0].atlas, layers.runs[0].bounds, 2, 2),
         [0, 0, 0, 0],
         "mask writes no colour of its own"
     );
     assert_eq!(
-        screen_pixel(&atlas, &layers.runs[0], 7, 7),
+        screen_pixel(&atlas, layers.runs[0].atlas, layers.runs[0].bounds, 7, 7),
         [0, 0, 0, 0],
         "child outside mask is clipped"
     );
@@ -252,12 +258,12 @@ fn a_sibling_after_the_mask_children_is_not_clipped_by_the_pop() {
         atlas.outcome.report.failures
     );
     assert_eq!(
-        screen_pixel(&atlas, &layers.runs[0], 0, 0),
+        screen_pixel(&atlas, layers.runs[0].atlas, layers.runs[0].bounds, 0, 0),
         BLUE,
         "sibling after pop is not clipped"
     );
     assert_eq!(
-        screen_pixel(&atlas, &layers.runs[0], 3, 3),
+        screen_pixel(&atlas, layers.runs[0].atlas, layers.runs[0].bounds, 3, 3),
         BLUE,
         "post-pop stencil test rejects a later draw"
     );
@@ -334,22 +340,22 @@ fn nested_masks_clip_to_the_intersection() {
         atlas.outcome.report.failures
     );
     assert_eq!(
-        screen_pixel(&atlas, &layers.runs[0], 4, 4),
+        screen_pixel(&atlas, layers.runs[0].atlas, layers.runs[0].bounds, 4, 4),
         BLUE,
         "outer child draws after inner pop"
     );
     assert_eq!(
-        screen_pixel(&atlas, &layers.runs[0], 2, 2),
+        screen_pixel(&atlas, layers.runs[0].atlas, layers.runs[0].bounds, 2, 2),
         BLUE,
         "outer child draws outside inner mask"
     );
     assert_eq!(
-        screen_pixel(&atlas, &layers.runs[0], 6, 4),
+        screen_pixel(&atlas, layers.runs[0].atlas, layers.runs[0].bounds, 6, 4),
         GREEN,
         "outer child does not cover this pixel"
     );
     assert_eq!(
-        screen_pixel(&atlas, &layers.runs[0], 0, 0),
+        screen_pixel(&atlas, layers.runs[0].atlas, layers.runs[0].bounds, 0, 0),
         [0, 0, 0, 0],
         "outside both masks"
     );
@@ -394,12 +400,12 @@ fn a_mask_and_child_in_different_runs_still_clip() {
     assert!(overlap_y < mask_run.bounds[1] + mask_run.bounds[3]);
     assert!(overlap_y < child_run.bounds[1] + child_run.bounds[3]);
     assert_eq!(
-        screen_pixel(&atlas, child_run, 3, 3),
+        screen_pixel(&atlas, child_run.atlas, child_run.bounds, 3, 3),
         GREEN,
         "child inside the mask is drawn across runs"
     );
     assert_eq!(
-        screen_pixel(&atlas, child_run, 0, 0),
+        screen_pixel(&atlas, child_run.atlas, child_run.bounds, 0, 0),
         [0, 0, 0, 0],
         "child outside the mask is clipped across runs"
     );
@@ -462,7 +468,7 @@ fn stencil_does_not_carry_into_the_next_frame() {
         atlas.outcome.report.failures
     );
     assert_eq!(
-        screen_pixel(&atlas, &second.runs[0], 3, 3),
+        screen_pixel(&atlas, second.runs[0].atlas, second.runs[0].bounds, 3, 3),
         super::ZERO,
         "a new frame clears the prior mask stencil"
     );
@@ -547,7 +553,7 @@ fn scratch_target_has_stencil_and_the_frame_clears_it_once() {
         .expect("the scratch clear zeroes stencil");
     assert_eq!(scratch_clear.1.depth, Some(1.));
     assert!(
-        scratch_clear.1.colors.is_empty(),
+        scratch_clear.1.color.is_none(),
         "stencil clear preserves scratch colour"
     );
 }

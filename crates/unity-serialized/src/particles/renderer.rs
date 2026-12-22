@@ -14,7 +14,7 @@ pub struct ParticleSystemRenderer {
     /// A `ParticleSystemRenderMode` value.
     pub render_mode: u8,
     /// Meaning unknown.
-    pub unknown_149_150: [u8; 2],
+    pub unknown_renderer_values_f: [u8; 2],
     /// Meaning unknown.
     pub unknown_renderer_value_a: u8,
     pub min_particle_size: f32,
@@ -24,9 +24,9 @@ pub struct ParticleSystemRenderer {
     pub length_scale: f32,
     pub sorting_fudge: f32,
     /// Meaning unknown.
-    pub unknown_176: f32,
+    pub unknown_renderer_value_g: f32,
     /// Meaning unknown.
-    pub unknown_180: f32,
+    pub unknown_renderer_value_h: f32,
     /// A `ParticleSystemRenderSpace` value.
     pub alignment: i32,
     pub pivot: [f32; 3],
@@ -53,7 +53,7 @@ impl Layout for ParticleSystemRenderer {
     fn read(r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
         let renderer = Renderer::read(r)?;
         let render_mode = r.u8()?;
-        let unknown_149_150 = r.bytes()?;
+        let unknown_renderer_values_f = r.bytes()?;
         let unknown_renderer_value_a = r.u8()?;
         r.align()?;
         let min_particle_size = r.f32()?;
@@ -62,8 +62,8 @@ impl Layout for ParticleSystemRenderer {
         let velocity_scale = r.f32()?;
         let length_scale = r.f32()?;
         let sorting_fudge = r.f32()?;
-        let unknown_176 = r.f32()?;
-        let unknown_180 = r.f32()?;
+        let unknown_renderer_value_g = r.f32()?;
+        let unknown_renderer_value_h = r.f32()?;
         let alignment = r.i32()?;
         let pivot = r.floats()?;
         let unknown_renderer_values_b = r.floats()?;
@@ -81,7 +81,7 @@ impl Layout for ParticleSystemRenderer {
         Ok(Self {
             renderer,
             render_mode,
-            unknown_149_150,
+            unknown_renderer_values_f,
             unknown_renderer_value_a,
             min_particle_size,
             max_particle_size,
@@ -89,8 +89,8 @@ impl Layout for ParticleSystemRenderer {
             velocity_scale,
             length_scale,
             sorting_fudge,
-            unknown_176,
-            unknown_180,
+            unknown_renderer_value_g,
+            unknown_renderer_value_h,
             alignment,
             pivot,
             unknown_renderer_values_b,

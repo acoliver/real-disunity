@@ -6,6 +6,7 @@
 pub mod common;
 pub mod renderer;
 pub mod system;
+mod system_read;
 
 pub use common::{AnimationCurve, Burst, Gradient, Keyframe, MinMaxCurve, MinMaxGradient};
 pub use renderer::ParticleSystemRenderer;

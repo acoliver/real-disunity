@@ -236,6 +236,8 @@ fn pack_model(matrix: Mat4, stride: usize) -> Vec<u8> {
     bytes
 }
 
+pub(crate) const INSTANCE_OBJECT_ID_OFFSET: usize = 80;
+
 pub(crate) fn pack_object(object: worldrunner_render_plan::SceneObject) -> Vec<u8> {
     let mut bytes = pack_model_instance(model_matrix(object.transform()));
     if let Some(band) = object.fade() {

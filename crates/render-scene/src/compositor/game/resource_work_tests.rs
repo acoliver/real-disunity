@@ -314,3 +314,6 @@ fn declared_buffer_readback_returns_its_initial_contents() {
         .unwrap();
     assert_eq!(&resources.read_buffer(buffer).unwrap()[..4], &[4, 3, 2, 1]);
 }
+
+#[path = "resource_work_frame_tests.rs"]
+mod frame_tests;

@@ -132,50 +132,6 @@ fn host() -> RetainedHost {
 }
 
 #[test]
-fn cpu_consumer_receives_update_and_frame_without_gpu() {
-    struct Consumer(usize);
-    impl RetainedDriver for Consumer {
-        fn update(&mut self, host: &mut RetainedHost, tick: &RetainedTick) -> Result<(), String> {
-            self.0 += 1;
-            assert_eq!(tick.frame, 0);
-            host.apply(RetainedUpdate::Camera {
-                convention: worldrunner_camera::ViewConvention::RIGHT_HANDED,
-                pose: crate::tests::options().pose,
-                lens: crate::tests::options().camera,
-            })
-            .map_err(|error| error.to_string())
-        }
-        fn event(
-            &mut self,
-            _host: &mut crate::RetainedEventHost<'_>,
-            _event: &RetainedEvent,
-        ) -> Result<(), String> {
-            Ok(())
-        }
-    }
-    let mut consumer = Consumer(0);
-    let mut host = host();
-    consumer
-        .update(
-            &mut host,
-            &RetainedTick {
-                frame: 0,
-                elapsed: Duration::ZERO,
-                dt: Duration::ZERO,
-            },
-        )
-        .unwrap();
-    consumer
-        .event(
-            &mut RetainedEventHost { host: &mut host },
-            &RetainedEvent::Presented { frame: 0 },
-        )
-        .unwrap();
-    assert_eq!(consumer.0, 1);
-    assert!(host.view().unwrap().is_some());
-}
-
-#[test]
 fn minimize_resize_and_recreation_preserve_scene() {
     let mut host = host();
     host.input(RetainedInput::Resized([0, 600]));

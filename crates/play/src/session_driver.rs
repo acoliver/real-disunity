@@ -29,10 +29,6 @@ fn session_action(outstanding: bool, needs_redraw: bool) -> SessionAction {
     }
 }
 
-fn session_timed_out(elapsed: Duration) -> bool {
-    elapsed >= Duration::from_mins(5)
-}
-
 /// The windowless loop and its driver callbacks run on the same thread. Even a held
 /// turn submits a frame, so finish it before reading the next socket command.
 #[derive(Clone, Default)]
@@ -272,7 +268,12 @@ pub fn play_player_windowless_session(
     let mut run = viewer
         .windowless(&mut session_driver, Some(shared))
         .map_err(|error| PlayError::Invalid(format!("the viewer cannot start: {error}")))?;
-    let result = drive_session(&mut run, &fence, &progress_flag);
+    let result = drive_session(
+        &mut run,
+        &fence,
+        &progress_flag,
+        Duration::from_mins(5),
+    );
     drop(run);
     socket.join();
     match result {
@@ -285,15 +286,17 @@ fn drive_session(
     run: &mut worldrunner_scene_viewer::WindowlessRetained<'_>,
     fence: &PresentationFence,
     progress_flag: &PresentationFence,
+    limit: Duration,
 ) -> Result<(), PlayError> {
     let failed =
         |error: worldrunner_scene_viewer::ViewerError| PlayError::Invalid(error.to_string());
     let mut progress = std::time::Instant::now();
     while !run.is_closed() {
-        if session_timed_out(progress.elapsed()) {
-            return Err(PlayError::Invalid(
-                "the session run submitted no frame in 300 s".into(),
-            ));
+        if progress.elapsed() >= limit {
+            return Err(PlayError::Invalid(format!(
+                "the session run submitted no frame in {} s",
+                limit.as_secs()
+            )));
         }
         // Collection alone keeps poll busy. Only the viewer's pending bit means
         // the same update needs another submission, without advancing the script.

@@ -1,9 +1,91 @@
 use super::*;
 use crate::retained_driver::ui_tests::fixture_turn;
 use crate::session_e2e_tests::{prepared, window};
-use crate::session_protocol::SessionCommand;
+use crate::session_protocol::{SessionCommand, SessionResult};
 use std::sync::mpsc;
 
+/// Runs a windowless session through `drive_session`, the same loop
+/// `play_player_windowless_session` runs, with a short watchdog limit so
+/// the tests end in seconds. `feed` runs on its own thread and drives
+/// the session through the command and reply channels, exactly as the
+/// socket thread feeds commands in production, while this thread runs
+/// the loop. Returns the loop result.
+fn drive_until(
+    fixture: &str,
+    waiting_generation: Option<u64>,
+    limit: Duration,
+    feed: impl FnOnce(mpsc::Sender<SessionCommand>, mpsc::Receiver<SessionResult>) + Send + 'static,
+) -> Result<(), PlayError> {
+    let _turn = fixture_turn();
+    let (prepared, _data) = prepared(fixture);
+    let (viewer, driver, shared) =
+        crate::retained_driver::start_driver_for_session(&prepared, &window([64, 64])).unwrap();
+    let (commands, inbox) = mpsc::channel();
+    let (replies, results) = mpsc::channel();
+    let dt = Duration::from_millis(16);
+    let mut session_driver = SessionDriver::new(driver, SessionScript::new(inbox, replies, dt));
+    session_driver.waiting_generation = waiting_generation;
+    let fence = session_driver.fence.clone();
+    let progress_flag = session_driver.progress_flag.clone();
+    let mut run = viewer
+        .windowless(&mut session_driver, Some(shared))
+        .unwrap();
+    let feeder = std::thread::spawn(move || feed(commands, results));
+    let result = drive_session(&mut run, &fence, &progress_flag, limit);
+    feeder.join().unwrap();
+    result
+}
+
+fn next_reply(results: &mpsc::Receiver<SessionResult>, timeout: Duration) -> SessionResult {
+    results.recv_timeout(timeout).unwrap()
+}
+
+#[test]
+fn a_waiting_generation_that_never_publishes_expires_the_watchdog() {
+    // Accept a generation that is never published, then hold the script on
+    // it: every update retries publication but must not reset the watchdog.
+    let error = drive_until(
+        "session-ui.fixture",
+        Some(u64::MAX),
+        Duration::from_millis(400),
+        |commands, _results| {
+            commands.send(SessionCommand::Step { ticks: 1 }).unwrap();
+        },
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("submitted no frame"), "{error}");
+    assert!(error.to_string().contains("0 s"), "{error}");
+}
+
+#[test]
+fn an_idle_session_keeps_running_past_the_watchdog_and_quits_normally() {
+    let result = drive_until("session-ui.fixture", None, Duration::from_millis(400), |commands, results| {
+        std::thread::sleep(Duration::from_millis(600));
+        commands.send(SessionCommand::Quit).unwrap();
+        let quit = next_reply(&results, Duration::from_secs(5));
+        assert!(quit.error.is_none(), "{quit:?}");
+    });
+    result.unwrap();
+}
+
+#[test]
+fn a_step_and_clock_sent_together_reply_once_each_in_order() {
+    let result = drive_until("session-ui.fixture", None, Duration::from_millis(400), |commands, results| {
+        commands.send(SessionCommand::Step { ticks: 3 }).unwrap();
+        commands.send(SessionCommand::Clock).unwrap();
+        let step = next_reply(&results, Duration::from_secs(5));
+        assert_eq!((step.frame, step.tick), (2, 3));
+        assert!(step.error.is_none(), "{step:?}");
+        let clock = next_reply(&results, Duration::from_secs(5));
+        assert_eq!((clock.frame, clock.tick), (2, 3));
+        assert!(clock.error.is_none(), "{clock:?}");
+        assert!(clock.value.as_ref().is_some_and(|value| value["game_time"].is_number()));
+        commands.send(SessionCommand::Quit).unwrap();
+        let quit = next_reply(&results, Duration::from_secs(5));
+        assert!(quit.error.is_none(), "{quit:?}");
+    });
+    result.unwrap();
+}
 #[test]
 fn cancelling_a_claimed_capture_replies_once_and_releases_the_next_command() {
     let _turn = fixture_turn();
@@ -164,76 +246,6 @@ fn refused_step_update_errors_instead_of_acknowledging_on_next_tick() {
     let reply = results.try_recv().unwrap();
     assert_eq!(reply.tick, 3);
     assert!(reply.error.is_none(), "{reply:?}");
-}
-
-#[test]
-fn outstanding_frame_is_polled_until_viewer_requests_a_redraw() {
-    assert_eq!(session_action(true, false), SessionAction::Poll);
-    assert_eq!(session_action(true, true), SessionAction::Retry);
-}
-
-#[test]
-fn a_presented_submission_allows_a_new_update() {
-    assert_eq!(session_action(false, true), SessionAction::Update);
-    assert_eq!(session_action(false, false), SessionAction::Update);
-    let fence = PresentationFence::default();
-    fence.mark_submitted();
-    assert_eq!(
-        session_action(fence.is_outstanding(), false),
-        SessionAction::Poll
-    );
-    fence.mark_presented();
-    assert_eq!(
-        session_action(fence.is_outstanding(), false),
-        SessionAction::Update
-    );
-}
-
-#[test]
-fn undrawn_retry_keeps_the_fence_until_a_delayed_presentation() {
-    let fence = PresentationFence::default();
-    fence.mark_submitted();
-    assert_eq!(
-        session_action(fence.is_outstanding(), true),
-        SessionAction::Retry
-    );
-    assert!(fence.is_outstanding());
-    assert_eq!(
-        session_action(fence.is_outstanding(), false),
-        SessionAction::Poll
-    );
-    fence.mark_presented();
-    assert_eq!(
-        session_action(fence.is_outstanding(), false),
-        SessionAction::Update
-    );
-}
-
-#[test]
-fn fence_clone_shares_the_outstanding_flag() {
-    let fence = PresentationFence::default();
-    let shared = fence.clone();
-    fence.mark_submitted();
-    assert!(shared.is_outstanding());
-    shared.mark_presented();
-    assert!(!fence.is_outstanding());
-}
-
-#[test]
-fn watchdog_expires_at_the_exact_limit() {
-    assert!(!session_timed_out(Duration::from_secs(299)));
-    assert!(session_timed_out(Duration::from_mins(5)));
-}
-
-#[test]
-fn held_frames_count_as_progress_only_without_a_waited_generation() {
-    assert!(frame_is_progress(true, false));
-    // A held frame on an unchanged scene still submitted a frame.
-    assert!(frame_is_progress(true, false));
-    // A held frame waiting on an unpresented generation does not reset
-    // the watchdog, so a stuck preparation still expires.
-    assert!(!frame_is_progress(true, true));
-    assert!(!frame_is_progress(false, false));
 }
 
 #[cfg(feature = "test-support")]

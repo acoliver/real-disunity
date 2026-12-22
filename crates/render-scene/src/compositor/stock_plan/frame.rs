@@ -158,6 +158,13 @@ struct Derived<'s> {
     executors: Executors<'s>,
 }
 
+/// The cache decision and identity used to make or reuse a plan.
+struct PlanDecision {
+    probe: Probe,
+    lookup: Lookup<LogicalSchedule>,
+    cacheable: bool,
+}
+
 /// Plans a frame: reuses its schedule and binding table when the cache has them for this key and
 /// these allocations, and builds what it lacks.
 ///
@@ -165,105 +172,174 @@ struct Derived<'s> {
 /// The errors of the contributors, in the order they plan.
 pub(crate) fn plan_frame<'s>(
     device: &wgpu::Device,
-    parts: Parts<'_>,
+    mut parts: Parts<'_>,
     environment: &Environment<'s>,
     authored: &Authored<'_>,
 ) -> Result<StockFrame<'s>, FrameError> {
-    let Parts {
-        cache,
-        chain,
-        snapshots,
-        overlay,
-        expected,
-    } = parts;
-    let probe = probe(environment, authored, snapshots.as_ref());
-    let cacheable = chain.registered_feature_count() == usize::from(environment.water.is_some());
+    let probe = probe(environment, authored, parts.snapshots.as_ref());
+    let cacheable =
+        parts.chain.registered_feature_count() == usize::from(environment.water.is_some());
     let lookup = if cacheable {
-        cache.write().frames.lookup(&probe)
+        parts.cache.write().frames.lookup(&probe)
     } else {
         Lookup::Absent
     };
-    let frame = if let Lookup::Bound {
-        schedule,
-        views,
-        binding,
-    } = lookup
-    {
-        if let Some(expected) = expected {
-            expected.check(environment.slot, schedule.request, &schedule.retained)?;
-        }
-        #[cfg(any(test, debug_assertions))]
-        verify(
+    plan_decision(
+        device,
+        &mut parts,
+        environment,
+        authored,
+        PlanDecision {
+            probe,
+            lookup,
+            cacheable,
+        },
+    )
+}
+
+fn plan_decision<'s>(
+    device: &wgpu::Device,
+    parts: &mut Parts<'_>,
+    environment: &Environment<'s>,
+    authored: &Authored<'_>,
+    decision: PlanDecision,
+) -> Result<StockFrame<'s>, FrameError> {
+    let PlanDecision {
+        probe,
+        lookup,
+        cacheable,
+    } = decision;
+    let frame = match lookup {
+        Lookup::Bound {
+            schedule,
+            views,
+            binding,
+        } => reuse_bound(
             device,
-            chain,
-            snapshots,
+            parts,
             environment,
             authored,
-            Planned {
-                schedule: &schedule,
-                views: &views,
+            BoundLookup {
+                schedule,
+                views,
+                binding,
             },
-        );
-        chain.adopt_planned_features(&schedule.retained);
-        let executors = executors(
-            device,
-            snapshots,
-            environment,
-            Planned {
-                schedule: &schedule,
-                views: &views,
-            },
-            &authored.opaque,
-        )?;
-        cache.write().counters.reused(binding);
-        StockFrame {
-            schedule,
-            views,
-            executors,
-        }
-    } else {
-        let built = derive(device, chain, snapshots, environment, authored, expected)?;
-        let Derived {
-            schedule,
-            views,
-            executors,
-        } = built;
-        let mut cache = cache.write();
-        let (schedule, views) = if cacheable {
-            let cache = &mut *cache;
-            // Deriving allocates the snapshot banks when the schedule first reads them. The
-            // table is resolved against them, so it is stored for the allocations the next
-            // frame is bound to rather than the ones this frame was probed with.
-            let probe = Probe {
-                identity: identity(
-                    environment,
-                    authored,
-                    Allocations {
-                        owned: &shape::owned(environment),
-                        snapshots: snapshots.as_ref(),
-                    },
-                ),
-                key: probe.key,
-            };
-            cache
-                .frames
-                .store(&mut cache.counters, probe, schedule, views)
-        } else {
-            cache.counters.uncached();
-            (Arc::new(schedule), Arc::new(views))
-        };
-        StockFrame {
-            schedule,
-            views,
-            executors,
+        )?,
+        Lookup::Unbound | Lookup::Absent => {
+            build_plan(device, parts, environment, authored, probe, cacheable)?
         }
     };
-    overlay.prepare_depth(
+    parts.overlay.prepare_depth(
         device,
-        snapshots.as_ref().map(|slots| &slots[environment.slot]),
+        parts
+            .snapshots
+            .as_ref()
+            .map(|slots| &slots[environment.slot]),
         &environment.frame,
     );
     Ok(frame)
+}
+
+struct BoundLookup {
+    schedule: Arc<LogicalSchedule>,
+    views: Arc<Vec<AttachmentView>>,
+    binding: u64,
+}
+
+fn reuse_bound<'s>(
+    device: &wgpu::Device,
+    parts: &mut Parts<'_>,
+    environment: &Environment<'s>,
+    authored: &Authored<'_>,
+    bound: BoundLookup,
+) -> Result<StockFrame<'s>, FrameError> {
+    let BoundLookup {
+        schedule,
+        views,
+        binding,
+    } = bound;
+    if let Some(expected) = parts.expected {
+        expected.check(environment.slot, schedule.request, &schedule.retained)?;
+    }
+    #[cfg(any(test, debug_assertions))]
+    verify(
+        device,
+        parts.chain,
+        parts.snapshots,
+        environment,
+        authored,
+        Planned {
+            schedule: &schedule,
+            views: &views,
+        },
+    );
+    parts.chain.adopt_planned_features(&schedule.retained);
+    let executors = executors(
+        device,
+        parts.snapshots,
+        environment,
+        Planned {
+            schedule: &schedule,
+            views: &views,
+        },
+        &authored.opaque,
+    )?;
+    parts.cache.write().counters.reused(binding);
+    Ok(StockFrame {
+        schedule,
+        views,
+        executors,
+    })
+}
+
+fn build_plan<'s>(
+    device: &wgpu::Device,
+    parts: &mut Parts<'_>,
+    environment: &Environment<'s>,
+    authored: &Authored<'_>,
+    probe: Probe,
+    cacheable: bool,
+) -> Result<StockFrame<'s>, FrameError> {
+    let Derived {
+        schedule,
+        views,
+        executors,
+    } = derive(
+        device,
+        parts.chain,
+        parts.snapshots,
+        environment,
+        authored,
+        parts.expected,
+    )?;
+    let mut cache = parts.cache.write();
+    let (schedule, views) = if cacheable {
+        // Deriving may allocate the snapshot banks. Resolve the table against those allocations
+        // so the next frame probes the same bank that this plan was stored for.
+        let probe = Probe {
+            identity: identity(
+                environment,
+                authored,
+                Allocations {
+                    owned: &shape::owned(environment),
+                    snapshots: parts.snapshots.as_ref(),
+                },
+            ),
+            key: probe.key,
+        };
+        let PlanCache {
+            frames, counters, ..
+        } = &mut *cache;
+        frames.store(counters, probe, schedule, views)
+    } else {
+        cache.counters.uncached();
+        (Arc::new(schedule), Arc::new(views))
+    };
+    Ok(StockFrame {
+        schedule,
+        views,
+        executors,
+    })
 }
 
 pub(super) fn probe(
@@ -308,6 +384,17 @@ fn identity(
     Identity::new(environment, authored, owned, &bank)
 }
 
+struct Contributors<'s> {
+    passes: Vec<PassDeclaration>,
+    views: Vec<AttachmentView>,
+    screen: Option<ScreenFeature<'s>>,
+    screen_declaration: Option<FeatureDeclaration>,
+    reflection: Option<ReflectionFeature<'s>>,
+    reflection_declaration: Option<FeatureDeclaration>,
+    pre_alpha: bool,
+    retained: Vec<FeatureDeclaration>,
+}
+
 /// Plans the frame from the caller's passes in the order the contributors add theirs, then
 /// orders it. This is where the stock plan is decided; the cache only remembers its result.
 fn derive<'s>(
@@ -318,10 +405,28 @@ fn derive<'s>(
     authored: &Authored<'_>,
     expected: Option<&crate::compositor::snapshot_capture::ExpectedWrites>,
 ) -> Result<Derived<'s>, FrameError> {
+    let mut contributors = schedule_contributors(chain, environment, authored, expected)?;
+    let SnapshotPlan { request, drawing } = snapshot_plan(
+        device,
+        snapshots,
+        environment,
+        authored,
+        &mut contributors,
+        expected,
+    )?;
+    finish_derived(environment, authored, contributors, request, drawing)
+}
+
+fn schedule_contributors<'s>(
+    chain: &mut PostChain<ToneMapOutput>,
+    environment: &Environment<'s>,
+    authored: &Authored<'_>,
+    expected: Option<&crate::compositor::snapshot_capture::ExpectedWrites>,
+) -> Result<Contributors<'s>, FrameError> {
     let mut passes = authored.opaque.passes.to_vec();
     let mut views = authored.views.to_vec();
     let screen = ScreenFeature::installed(environment.ssao, environment.ssr, &environment.frame);
-    let mut screen_declaration = screen
+    let screen_declaration = screen
         .as_ref()
         .map(|screen| screen.schedule(&authored.opaque, PassPlanMut::new(&mut passes, &mut views)))
         .transpose()?;
@@ -329,7 +434,7 @@ fn derive<'s>(
     let pre_alpha = reflection
         .as_ref()
         .is_some_and(ReflectionFeature::before_alpha);
-    let mut reflection_declaration = reflection
+    let reflection_declaration = reflection
         .as_ref()
         .map(|reflection| {
             reflection.schedule(
@@ -343,18 +448,38 @@ fn derive<'s>(
     if let Some(expected) = expected {
         expected.check_retained(environment.slot, &retained)?;
     }
+    Ok(Contributors {
+        passes,
+        views,
+        screen,
+        screen_declaration,
+        reflection,
+        reflection_declaration,
+        pre_alpha,
+        retained,
+    })
+}
+
+fn snapshot_plan(
+    device: &wgpu::Device,
+    snapshots: &mut Option<[Snapshots; 3]>,
+    environment: &Environment<'_>,
+    authored: &Authored<'_>,
+    contributors: &mut Contributors<'_>,
+    expected: Option<&crate::compositor::snapshot_capture::ExpectedWrites>,
+) -> Result<SnapshotPlan, FrameError> {
     let declared: Vec<&FeatureDeclaration> = authored
         .features
         .iter()
-        .chain(&screen_declaration)
-        .chain(&reflection_declaration)
+        .chain(&contributors.screen_declaration)
+        .chain(&contributors.reflection_declaration)
         .collect();
-    let SnapshotPlan { request, drawing } = snapshots::plan(
+    snapshots::plan(
         device,
         SnapshotState {
             banks: snapshots,
             overlay_depth: environment.overlay_depth,
-            before_alpha: pre_alpha,
+            before_alpha: contributors.pre_alpha,
             stock_reflections: environment.ssr.is_some(),
             opaque: &authored.opaque,
         },
@@ -364,43 +489,81 @@ fn derive<'s>(
             slot: environment.slot,
         },
         environment.water.is_some(),
-        PassPlanMut::new(&mut passes, &mut views),
+        PassPlanMut::new(&mut contributors.passes, &mut contributors.views),
         FrameFeatures {
             own: &declared,
-            retained: &retained,
+            retained: &contributors.retained,
             expected,
         },
-    )?;
+    )
+}
+
+fn finish_derived<'s>(
+    environment: &Environment<'s>,
+    authored: &Authored<'_>,
+    mut contributors: Contributors<'s>,
+    request: crate::water::planning::SnapshotRequest,
+    drawing: Option<crate::water::planning::SnapshotDrawing>,
+) -> Result<Derived<'s>, FrameError> {
     let (mut snapshot_declaration, snapshot) = drawing
         .map(|drawing| (drawing.declaration, drawing.feature))
         .unzip();
     schedule_screen_reads(
         environment.ssao,
-        screen_declaration.as_mut(),
+        contributors.screen_declaration.as_mut(),
         authored.features,
         [
-            reflection_declaration.as_ref(),
+            contributors.reflection_declaration.as_ref(),
             snapshot_declaration.as_ref(),
         ],
-        &retained,
-        PassPlanMut::new(&mut passes, &mut views),
+        &contributors.retained,
+        PassPlanMut::new(&mut contributors.passes, &mut contributors.views),
     )?;
     let mut features = authored.features.to_vec();
     apply_planned_colour_layouts(
         &mut features,
         [
-            screen_declaration.as_mut(),
-            reflection_declaration.as_mut(),
+            contributors.screen_declaration.as_mut(),
+            contributors.reflection_declaration.as_mut(),
             snapshot_declaration.as_mut(),
         ],
-        &passes,
+        &contributors.passes,
     );
     forward_order::with_pre_alpha_reflections(
-        &mut passes,
-        reflection_declaration.as_ref().filter(|_| pre_alpha),
+        &mut contributors.passes,
+        contributors
+            .reflection_declaration
+            .as_ref()
+            .filter(|_| contributors.pre_alpha),
     );
-    reconcile_loads(&mut passes);
-    Ok(Derived {
+    reconcile_loads(&mut contributors.passes);
+    Ok(derived_from_contributors(
+        contributors,
+        features,
+        snapshot_declaration,
+        snapshot,
+        request,
+    ))
+}
+
+fn derived_from_contributors(
+    contributors: Contributors<'_>,
+    features: Vec<FeatureDeclaration>,
+    snapshot_declaration: Option<FeatureDeclaration>,
+    snapshot: Option<SnapshotFeature>,
+    request: crate::water::planning::SnapshotRequest,
+) -> Derived<'_> {
+    let Contributors {
+        passes,
+        views,
+        screen,
+        screen_declaration,
+        reflection,
+        reflection_declaration,
+        retained,
+        ..
+    } = contributors;
+    Derived {
         schedule: LogicalSchedule {
             passes,
             features,
@@ -416,7 +579,7 @@ fn derive<'s>(
             reflection,
             snapshot,
         },
-    })
+    }
 }
 
 /// Adds to the screen feature the stages that the caller's, reflection, snapshot and retained

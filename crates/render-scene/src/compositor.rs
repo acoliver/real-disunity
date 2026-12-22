@@ -35,7 +35,7 @@ mod game_screen_tests;
 pub use game_screen::GameScreenComposite;
 pub use game_screen_sampling::SamplingRefusal as GameScreenSamplingRefusal;
 mod game_screen_frame;
-mod snapshot_capture;
+pub(crate) mod snapshot_capture;
 pub use game_screen_frame::GameScreenFrame;
 pub use game_screen_frame::GameScreenPass;
 pub use snapshot_capture::SceneCapture;
@@ -279,9 +279,7 @@ impl FrameRenderer {
     }
     /// Select the host's admitted frame slot before preparing any features.
     pub fn select_frame_slot(&mut self, slot: usize) {
-        if !matches!(self.capture_state, snapshot_capture::CaptureState::Idle) {
-            self.capture_state = snapshot_capture::CaptureState::Spent;
-        }
+        self.capture_state.spend();
         self.chain.select_frame_slot(slot);
         self.frame_slot = slot;
         self.snapshot_ready.write()[slot] = crate::water::planning::SnapshotRequest::default();
@@ -516,9 +514,7 @@ impl FrameRenderer {
         device: &wgpu::Device,
         size: [u32; 2],
     ) -> Result<bool, worldrunner_render_post::PostError> {
-        if !matches!(self.capture_state, snapshot_capture::CaptureState::Idle) {
-            self.capture_state = snapshot_capture::CaptureState::Spent;
-        }
+        self.capture_state.spend();
         let config = FrameConfig {
             size,
             ..self.targets().config()
@@ -559,6 +555,18 @@ impl FrameRenderer {
                 None
             };
         let changed = self.chain.resize(device, size)?;
+        self.update_resized_state(device, changed, replacement, water, reflection);
+        Ok(changed)
+    }
+
+    fn update_resized_state(
+        &mut self,
+        device: &wgpu::Device,
+        changed: bool,
+        replacement: Option<crate::scene_metadata::SceneMetadata>,
+        water: Option<crate::water::Water>,
+        reflection: Option<crate::ssr::Ssr>,
+    ) {
         if let Some(reflection) = reflection {
             self.ssr = Some(reflection);
         }
@@ -581,8 +589,8 @@ impl FrameRenderer {
             self.ssao = Some(replacement);
         }
         self.share_metadata_depth(device);
-        Ok(changed)
     }
+
     pub fn encode_output(
         &self,
         encoder: &mut wgpu::CommandEncoder,

@@ -310,6 +310,28 @@ impl ShadowedScene {
         Ok(())
     }
 
+    fn capture_setup<'a>(
+        &mut self,
+        input: &RenderInput<'_>,
+        fitting: &DepthFitting,
+        scheduler: &'a mut crate::compositor::FrameRenderer,
+    ) -> Result<
+        (
+            crate::compositor::SceneCapture<'a>,
+            CaptureWrites,
+            worldrunner_render_gpu::submission::capture::WriteKey,
+        ),
+        ShadowError,
+    > {
+        self.request_shadow_capture();
+        drain_capture(input.context)?;
+        let key = fitting.reducer().write_key();
+        scheduler.prepare_scene_inputs(input.context.device(), &self.gpu)?;
+        let mut capture = scheduler.scene_capture(input.context.device(), &self.gpu, &[])?;
+        let contract = self.capture_contract(input, &mut capture, key)?;
+        Ok((capture, contract, key))
+    }
+
     fn render_capture(
         &mut self,
         input: &RenderInput<'_>,
@@ -317,13 +339,8 @@ impl ShadowedScene {
         fitting: &DepthFitting,
         scheduler: &mut crate::compositor::FrameRenderer,
     ) -> Result<FittedFrame, ShadowError> {
-        self.request_shadow_capture();
         let context = input.context;
-        drain_capture(context)?;
-        let key = fitting.reducer().write_key();
-        scheduler.prepare_scene_inputs(context.device(), &self.gpu)?;
-        let mut capture = scheduler.scene_capture(context.device(), &self.gpu, &[])?;
-        let contract = self.capture_contract(input, &mut capture, key)?;
+        let (mut capture, contract, key) = self.capture_setup(input, fitting, scheduler)?;
         let prefix = fitting
             .reducer()
             .begin_capture(
@@ -370,11 +387,7 @@ impl ShadowedScene {
             .map_err(capture_error)?
             .finish(context.device(), |_, _| Ok::<_, ShadowError>(()))
             .map_err(capture_error)?;
-        state.opaque_current = opaque;
-        Ok(FittedFrame {
-            fit: adopted,
-            scene,
-        })
+        Ok(finish_capture(state, opaque, adopted, scene))
     }
 
     fn render_interactive(
@@ -465,6 +478,16 @@ fn receiver_union(opaque: DepthRange, blended: DepthRange) -> DepthRange {
             }
         }
     }
+}
+
+fn finish_capture(
+    state: &mut SceneDepthFitting,
+    opaque: Option<AdoptedFit>,
+    fit: Option<AdoptedFit>,
+    scene: worldrunner_render_gpu::submission::Submitted,
+) -> FittedFrame {
+    state.opaque_current = opaque;
+    FittedFrame { fit, scene }
 }
 
 fn authored_fitting(

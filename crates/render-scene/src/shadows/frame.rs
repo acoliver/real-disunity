@@ -1,4 +1,5 @@
 use crate::compositor::pass_plan::PassPlanMut;
+use crate::compositor::snapshot_capture::ComposedCapture;
 use crate::compositor::{ColorDepth, ComposedFrameInput, FrameInput, PassPlan};
 
 use super::{
@@ -125,7 +126,7 @@ impl ShadowedScene {
             },
             map,
         )?;
-        resources.encode_schedule(context, encoder, scheduler, scene, work)?;
+        resources.encode_schedule(context, encoder, scheduler, &scene, work)?;
         if let Some(map) = replacement {
             self.map = map;
         }
@@ -228,7 +229,7 @@ impl ShadowFrameResources<'_> {
         context: &GpuContext,
         encoder: &mut wgpu::CommandEncoder,
         scheduler: &mut crate::compositor::FrameRenderer,
-        scene: SceneFrame,
+        scene: &SceneFrame,
         work: ShadowScheduleWork<'_>,
     ) -> Result<(), ShadowError> {
         let offscreen = self.offscreen.take();
@@ -247,16 +248,50 @@ impl ShadowFrameResources<'_> {
                 self.effects.shadows().sampling(),
             )
         });
-        let mut feature = ShadowFeature {
+        let mut feature = self.make_shadow_feature(scene, shadow, &groups, contour, map);
+        scheduler.encode_authored_frame(
+            context.device(),
+            encoder,
+            ComposedCapture {
+                plan: PassPlan {
+                    passes: &schedule.passes,
+                    views: &schedule.views,
+                },
+                program: offscreen.as_ref(),
+                features: &mut [BorrowedFeature {
+                    declaration: schedule.declaration,
+                    prepared: &mut feature,
+                }],
+                input: &ComposedFrameInput {
+                    frame: FrameInput {
+                        uniform: scene.frame,
+                        shadow: Some(&map.group),
+                    },
+                    mesh_alpha: Some(schedule.mesh_alpha),
+                },
+            },
+        )?;
+        Ok(())
+    }
+
+    fn make_shadow_feature<'a>(
+        &'a mut self,
+        scene: &'a SceneFrame,
+        shadow: ShadowWork,
+        groups: &'a crate::scene_metadata::receiver::SetTwo,
+        contour: Option<crate::draw::ContourDraw>,
+        map: &'a ShadowMap,
+    ) -> ShadowFeature<'a> {
+        ShadowFeature {
             publications: crate::draw::DrawPublications::default(),
-            screen: scene.screen,
+            screen: scene.screen.clone(),
             contour,
             gpu: self.gpu,
             pipelines: &scene.selected,
             object_caster: self.object_caster,
             terrain_caster: self.terrain_caster,
             depth_frames: self.depth_frames,
-            shadow_groups: &groups,
+            shadow_groups: groups,
             alpha_shadow: &map.group,
             cascades: shadow.cascades,
             refresh: shadow.refresh,
@@ -264,28 +299,7 @@ impl ShadowFrameResources<'_> {
             shadow_uniform: &map.uniform,
             settings: self.settings,
             sampling: self.effects.shadows().sampling(),
-        };
-        scheduler.encode_authored_frame(
-            context.device(),
-            encoder,
-            PassPlan {
-                passes: &schedule.passes,
-                views: &schedule.views,
-            },
-            offscreen.as_ref(),
-            &mut [BorrowedFeature {
-                declaration: schedule.declaration,
-                prepared: &mut feature,
-            }],
-            &ComposedFrameInput {
-                frame: FrameInput {
-                    uniform: scene.frame,
-                    shadow: Some(&map.group),
-                },
-                mesh_alpha: Some(schedule.mesh_alpha),
-            },
-        )?;
-        Ok(())
+        }
     }
 }
 

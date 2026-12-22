@@ -2,19 +2,40 @@ use super::{
     BorrowedFeature, ComposedFrameInput, FrameCamera, FrameRenderer, PassPlan, depth_prefix,
     frozen, offscreen, pass_plan, stock_plan,
 };
+use crate::frame::FrameUniform;
+use crate::water::planning::{SnapshotRequest, snapshot_request};
+use worldrunner_render_gpu::submission::capture::WriteKey;
+use worldrunner_render_post::{FeatureDeclaration, FrameError};
+
+pub(crate) struct ComposedCapture<'plan, 'feature, 'prepared, 'input, 'uniform> {
+    pub plan: PassPlan<'plan>,
+    pub program: Option<&'plan worldrunner_render_program::offscreen::AdmittedOffscreen>,
+    pub features: &'feature mut [BorrowedFeature<'prepared>],
+    pub input: &'input ComposedFrameInput<'uniform>,
+}
+struct PlannedCapture<'authored, 'feature, 'prepared, 'program, 'frame> {
+    authored: stock_plan::Authored<'authored>,
+    expected: Option<ExpectedWrites>,
+    program: Option<&'program worldrunner_render_program::offscreen::AdmittedOffscreen>,
+    features: &'feature mut [BorrowedFeature<'prepared>],
+    frame: &'frame FrameUniform,
+    shadow: bool,
+}
 
 impl FrameRenderer {
     pub(super) fn encode_composed_frame(
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        plan: PassPlan<'_>,
-        program: Option<&worldrunner_render_program::offscreen::AdmittedOffscreen>,
-        features: &mut [BorrowedFeature<'_>],
-        input: &ComposedFrameInput<'_>,
+        composed: ComposedCapture<'_, '_, '_, '_, '_>,
     ) -> Result<(), FrameError> {
+        let ComposedCapture {
+            plan,
+            program,
+            features,
+            input,
+        } = composed;
         let expected = take_expected(&mut self.capture_state)?;
-        let config = self.targets().config();
         let frame = &input.frame.uniform;
         let shadow = input.frame.shadow;
         self.game_camera
@@ -32,8 +53,40 @@ impl FrameRenderer {
             .iter()
             .map(|feature| feature.declaration.clone())
             .collect();
+        self.encode_planned_frame(
+            device,
+            encoder,
+            PlannedCapture {
+                authored: stock_plan::Authored {
+                    opaque,
+                    views,
+                    features: &declarations,
+                },
+                expected,
+                program,
+                features,
+                frame,
+                shadow: shadow.is_some(),
+            },
+        )
+    }
+
+    fn encode_planned_frame(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        capture: PlannedCapture<'_, '_, '_, '_, '_>,
+    ) -> Result<(), FrameError> {
+        let PlannedCapture {
+            authored,
+            expected,
+            program,
+            features,
+            frame,
+            shadow,
+        } = capture;
         let environment = stock_plan::Environment {
-            config,
+            config: self.targets().config(),
             frame: *frame,
             slot: self.frame_slot,
             ssao: self.ssao.as_ref(),
@@ -43,12 +96,7 @@ impl FrameRenderer {
             ssao_requested: self.ssao_requested,
             ssr_requested: self.ssr_requested,
             overlay_depth: self.overlay.needs_depth(),
-            shadow: shadow.is_some(),
-        };
-        let authored = stock_plan::Authored {
-            opaque,
-            views,
-            features: &declarations,
+            shadow,
         };
         let parts = stock_plan::Parts {
             cache: &self.plan_cache,
@@ -59,7 +107,6 @@ impl FrameRenderer {
         };
         let mut planned = stock_plan::plan_frame(device, parts, &environment, &authored)?;
         let (schedule, views) = (planned.schedule.clone(), planned.views.clone());
-        let views = views.as_slice();
         self.publish_game_snapshots(schedule.request);
         let mut combined = planned.features(features);
         frozen::encode_frozen_plan(
@@ -68,7 +115,7 @@ impl FrameRenderer {
             encoder,
             &worldrunner_render_post::FramePlan {
                 entries: offscreen::authored_entries(program, &schedule.passes),
-                views,
+                views: views.as_slice(),
                 requested: &[],
             },
             &mut combined,
@@ -78,10 +125,6 @@ impl FrameRenderer {
         self.stage_temporal_history(encoder, frame)
     }
 }
-
-use crate::water::planning::{SnapshotRequest, snapshot_request};
-use worldrunner_render_gpu::submission::capture::WriteKey;
-use worldrunner_render_post::{FeatureDeclaration, FrameError};
 
 pub(crate) struct ExpectedWrites {
     pub(crate) slot: usize,
@@ -132,6 +175,14 @@ pub(crate) enum CaptureState {
     Spent,
 }
 
+impl CaptureState {
+    pub(crate) fn spend(&mut self) {
+        if !matches!(self, Self::Idle) {
+            *self = Self::Spent;
+        }
+    }
+}
+
 pub(crate) fn take_expected(
     state: &mut CaptureState,
 ) -> Result<Option<ExpectedWrites>, FrameError> {
@@ -145,16 +196,21 @@ pub(crate) fn take_expected(
     }
 }
 
+/// Holds the snapshot-write contract for a scene suffix. While this guard is held, the suffix
+/// encoded through the renderer must request exactly the captured snapshot writes. Changing the
+/// frame slot or resizing spends the guard and makes that suffix fail before snapshot allocation.
 pub struct SceneCapture<'r> {
     renderer: &'r mut FrameRenderer,
     keys: Vec<WriteKey>,
 }
 
 impl SceneCapture<'_> {
+    /// The writes captured for the suffix that this guard authorizes.
     pub fn keys(&self) -> &[WriteKey] {
         &self.keys
     }
 
+    /// The renderer whose suffix must preserve the captured snapshot-write contract.
     pub fn renderer(&mut self) -> &mut FrameRenderer {
         self.renderer
     }
@@ -167,6 +223,8 @@ impl Drop for SceneCapture<'_> {
 }
 
 impl FrameRenderer {
+    /// Captures the writes a suffix must request while the returned guard is held. A frame-slot
+    /// change or resize spends the guard before any snapshot allocation for that suffix.
     pub fn scene_capture<'r>(
         &'r mut self,
         device: &wgpu::Device,
@@ -297,7 +355,13 @@ mod tests {
             retained: Vec::new(),
         });
         assert!(take_expected(&mut state).unwrap().is_some());
-        assert!(take_expected(&mut state).is_err());
+        let Err(error) = take_expected(&mut state) else {
+            panic!("spent capture state was reused");
+        };
+        assert_eq!(
+            error.to_string(),
+            "frame snapshots preparation failed: capture guard already consumed"
+        );
     }
 
     #[test]

@@ -5,19 +5,25 @@ use worldrunner_render_post::{FeatureDeclaration, FrameError, ResourceRef};
 /// The snapshot banks a plan allocates from, and what else decides the reads it plans for.
 pub(super) struct SnapshotState<'a, 'passes> {
     pub banks: &'a mut Option<[crate::water::snapshots::Snapshots; 3]>,
+    /// Whether depth-tested overlay geometry reads the post-water depth.
     pub overlay_depth: bool,
     pub before_alpha: bool,
     pub stock_reflections: bool,
     pub opaque: &'a OpaqueRouting<'passes>,
 }
 
+/// The feature declarations whose reads contribute to a frame's snapshot request.
 #[derive(Clone, Copy)]
 pub(super) struct FrameFeatures<'a> {
+    /// Features authored for this frame, including stock passes.
     pub own: &'a [&'a FeatureDeclaration],
+    /// Features retained by the post-processing chain.
     pub retained: &'a [FeatureDeclaration],
+    /// Captured writes that the planned slot and declarations must reproduce.
     pub expected: Option<&'a super::snapshot_capture::ExpectedWrites>,
 }
 
+/// Plans snapshot allocations from declared reads, validating captured writes before allocation.
 pub(super) fn plan(
     device: &wgpu::Device,
     state: SnapshotState<'_, '_>,

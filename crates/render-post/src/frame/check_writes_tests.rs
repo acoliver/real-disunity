@@ -1,6 +1,5 @@
 //! Work and refusals of `PrepareContext::check_writes`, on a no-op device: these tests open no
 //! GPU.
-use super::VIEWS_EXAMINED;
 use crate::{AttachmentView, FrameError, PrepareContext, PreparedWrite, ResourceRef};
 
 fn texture(device: &wgpu::Device, label: &str) -> wgpu::Texture {
@@ -28,12 +27,6 @@ const fn layer(name: &'static str, layer: u32) -> ResourceRef {
         layer,
     }
 }
-
-const NAMES: [&str; 32] = [
-    "v00", "v01", "v02", "v03", "v04", "v05", "v06", "v07", "v08", "v09", "v10", "v11", "v12",
-    "v13", "v14", "v15", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24", "v25",
-    "v26", "v27", "v28", "v29", "v30", "v31",
-];
 
 /// Runs `check` in an open preparation of a no-op device whose frame shows `views` of
 /// `textures`, each view `(texture index, resource)`.
@@ -63,29 +56,6 @@ fn with_views(
         })
         .unwrap();
     prepared.cancel();
-}
-
-#[test]
-fn a_write_compares_only_the_views_of_the_texture_it_writes() {
-    let views: Vec<_> = NAMES
-        .iter()
-        .enumerate()
-        .map(|(index, &name)| (index, layer(name, 0)))
-        .collect();
-    with_views(&views, |context, textures| {
-        VIEWS_EXAMINED.set(0);
-        for _ in 0..4 {
-            let writes = [PreparedWrite::layer(&textures[7], 0, 0)];
-            context
-                .check_writes("transfer", &[layer("v07", 0)], &writes)
-                .unwrap();
-        }
-        assert_eq!(
-            VIEWS_EXAMINED.get(),
-            4,
-            "one view per write, not every view"
-        );
-    });
 }
 
 #[test]

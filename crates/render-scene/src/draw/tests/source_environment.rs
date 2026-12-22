@@ -221,8 +221,9 @@ fn map_read(context: &crate::device::GpuContext, buffer: &wgpu::Buffer, side: u3
     let mapped = buffer.slice(..).get_mapped_range().unwrap();
     let result = mapped
         .chunks_exact(256)
-        .flat_map(|row| row[..side as usize * 8].iter().copied())
-        .collect();
+        .map(|row| &row[..side as usize * 8])
+        .collect::<Vec<_>>()
+        .concat();
     drop(mapped);
     buffer.unmap();
     result

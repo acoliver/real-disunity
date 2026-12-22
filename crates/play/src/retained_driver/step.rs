@@ -14,7 +14,25 @@ impl PlayerRetainedDriver {
         tick: &RetainedTick,
     ) -> Result<(), PlayError> {
         let turn = self.script.next(tick);
-        let Turn::Advance { frame, .. } = turn else {
+        self.play_turn(viewer, &turn)
+    }
+
+    pub(crate) fn holding_for_capture(&self) -> Result<bool, PlayError> {
+        self.check_waiting()?;
+        Ok(self.script.holding())
+    }
+
+    pub(crate) fn step_session(
+        &mut self,
+        viewer: &mut RetainedHost,
+        step: std::time::Duration,
+    ) -> Result<(), PlayError> {
+        let turn = self.script.scheduled_turn(step);
+        self.play_turn(viewer, &turn)
+    }
+
+    fn play_turn(&mut self, viewer: &mut RetainedHost, turn: &Turn) -> Result<(), PlayError> {
+        let &Turn::Advance { frame, .. } = turn else {
             return self.check_waiting();
         };
         CpuProfile::start_update(frame);
@@ -32,7 +50,7 @@ impl PlayerRetainedDriver {
         let views = self.update_phase_timers.then(|| self.gpu.report().planner);
         let advanced = {
             let _span = CpuProfile::span("game_loop");
-            self.script.advance(&mut self.host, &turn)
+            self.script.advance(&mut self.host, turn)
         };
         if let Some(views) = views {
             self.host.report_update_timings()?;
@@ -81,52 +99,6 @@ impl PlayerRetainedDriver {
         path: std::path::PathBuf,
     ) -> Result<(), PlayError> {
         self.script.request_session_capture(viewer, frame, path)
-    }
-
-    /// Advances one frame for a session run: the session script has already decided the
-    /// frame and delivered its input; this brings the viewer's scene to the frame and
-    /// asks for its capture when the window keeps it.
-    pub(crate) fn advance_session_frame(
-        &mut self,
-        viewer: &mut RetainedHost,
-        frame: u64,
-        session: &mut crate::session_script::SessionScript,
-    ) -> Result<(), PlayError> {
-        let turn = Turn::Advance {
-            frame,
-            keys: Vec::new(),
-            pointer_events: Vec::new(),
-            step: Self::session_fixed_dt(),
-        };
-        CpuProfile::start_update(frame);
-        let driver = CpuProfile::span("driver_step");
-        self.resize_screen(viewer.size());
-        self.host.set_screen(self.size[0], self.size[1])?;
-        if let Some(start) = self.viewer_started.take() {
-            crate::startup::report("viewer_startup", start.elapsed());
-            crate::startup::before_update(&self.gpu, self.launch_start);
-        }
-        let advanced = {
-            let _span = CpuProfile::span("game_loop");
-            session.advance(&mut self.host, &turn)
-        };
-        advanced?;
-        let shown = {
-            let _span = CpuProfile::span("play_scene");
-            self.show_frame(viewer, frame)
-        };
-        let (check, candidate) = shown?;
-        self.accepted_base = Some(candidate);
-        if let Some(path) = session.claim_capture_request() {
-            self.script.request_session_capture(viewer, frame, path)?;
-        }
-        let captured = self.capture(viewer, frame, check);
-        drop(driver);
-        captured
-    }
-
-    fn session_fixed_dt() -> std::time::Duration {
-        std::time::Duration::from_nanos(1_000_000_000 / 60)
     }
 
     /// Exports against the viewer's last accepted frame. Keep the validated disposition until

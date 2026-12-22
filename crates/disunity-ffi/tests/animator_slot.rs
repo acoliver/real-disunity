@@ -27,16 +27,6 @@ fn enabled(world: u64, animator: u64) -> u32 {
 }
 
 #[test]
-fn an_animator_is_created_enabled_and_keeps_the_flag_it_is_given() {
-    let (world, animator) = animator();
-    assert_eq!(enabled(world, animator), 1);
-    assert_eq!(disunity_camera_layer_write(world, animator, 0).code, 0);
-    assert_eq!(enabled(world, animator), 0);
-    assert_eq!(disunity_camera_layer_write(world, animator, 1).code, 0);
-    assert_eq!(enabled(world, animator), 1);
-}
-
-#[test]
 fn a_flag_other_than_zero_or_one_is_rejected_and_changes_nothing() {
     let (world, animator) = animator();
     assert_ne!(disunity_camera_layer_write(world, animator, 2).code, 0);

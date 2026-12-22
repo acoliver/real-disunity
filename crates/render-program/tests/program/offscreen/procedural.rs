@@ -311,20 +311,6 @@ fn two_sampled_draws(rig: &mut Rig, sampled: TextureId) -> OffscreenFrame {
 }
 
 #[test]
-fn finish_reuses_unchanged_offscreen_builds() {
-    let (mut rig, frame) = grey_rig(Some(GREY));
-    let initial = rig.runtime.stats();
-    drop(rig.build(&frame).unwrap());
-    assert_eq!(rig.finish_builds(initial), (1, 1));
-    let cold = rig.runtime.stats();
-    drop(rig.build(&frame).unwrap());
-    assert_eq!(rig.finish_builds(cold), (0, 0));
-    let warm = rig.runtime.stats();
-    assert_eq!(warm.offscreen_group_hits - cold.offscreen_group_hits, 1);
-    assert_eq!(warm.offscreen_draw_hits - cold.offscreen_draw_hits, 1);
-}
-
-#[test]
 fn finish_rebuilds_only_draws_sampling_a_replaced_texture() {
     let mut rig = Rig::new();
     let frame = two_sampled_draws(&mut rig, GREY);

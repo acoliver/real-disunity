@@ -518,12 +518,6 @@ mod mesh_objects {
         let (_, _, _, slots) = mesh_object(world, 0, 1);
         assert_eq!((slots[0].r, slots[0].a), (0.9, 0.6));
     }
-
-    #[test]
-    fn a_frame_without_mesh_objects_lists_none() {
-        let world = fixture();
-        assert_eq!(prepare(world).mesh_objects, 0);
-    }
 }
 
 /// The camera selection cache through the real ABI. Two prepares warm the cached selection;

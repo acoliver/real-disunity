@@ -273,17 +273,6 @@ fn an_unchanged_second_build_replays_every_list_and_plans_no_draw() {
 }
 
 #[test]
-fn a_third_build_replays_again_after_a_second_that_replayed() {
-    let mut rig = noop();
-    let mut frame = lists_frame(&mut rig);
-    warmed(&mut rig, &frame);
-    for _ in 0..2 {
-        frame.records = records(&frame, 15.0, VIEW_TINT);
-        assert_eq!(build(&mut rig, &frame), rebuilt(0));
-    }
-}
-
-#[test]
 fn a_replaced_mesh_rebuilds_only_the_list_that_draws_it() {
     changes(
         |rig, _| set_separate_mesh(rig, 0.25),

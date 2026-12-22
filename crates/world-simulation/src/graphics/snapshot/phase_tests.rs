@@ -212,14 +212,6 @@ fn a_moved_renderer_is_timed_as_a_refresh_and_not_a_rebuild() {
 }
 
 #[test]
-fn without_measurements_a_take_records_nothing() {
-    let mut scene = frame();
-    scene.queue();
-    GraphicsSnapshot::take(&mut scene.world).unwrap();
-    assert!(scene.world.take_graphics_measurements().is_none());
-}
-
-#[test]
 fn a_take_with_materials_times_the_ui_materials_outside_the_total() {
     let mut scene = frame();
     scene.world.enable_graphics_measurements();

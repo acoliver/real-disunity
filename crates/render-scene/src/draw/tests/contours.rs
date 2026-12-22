@@ -305,8 +305,9 @@ fn read(context: &GpuContext, texture: &Texture) -> Vec<u8> {
         .unwrap();
     map_pixels(context.device(), &buffer)
         .chunks_exact(stride as usize)
-        .flat_map(|r| r[..row as usize].iter().copied())
-        .collect()
+        .map(|r| &r[..row as usize])
+        .collect::<Vec<_>>()
+        .concat()
 }
 
 #[test]

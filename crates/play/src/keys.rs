@@ -55,7 +55,10 @@ pub fn key_code(name: &str) -> Option<u16> {
         };
     }
     let number: u16 = name.strip_prefix('f')?.parse().ok()?;
-    (1..=12).contains(&number).then_some(281 + number)
+    if !(1..=12).contains(&number) {
+        return None;
+    }
+    Some(281 + number)
 }
 
 #[cfg(test)]
@@ -117,6 +120,23 @@ mod tests {
     #[test]
     fn names_the_engine_does_not_deliver_map_to_nothing() {
         for name in ["", "unidentified", "f0", "f13", "ff", "A", "10", "meta"] {
+            assert_eq!(key_code(name), None, "{name:?}");
+        }
+    }
+
+    #[test]
+    fn function_key_numbers_outside_the_supported_range_return_nothing() {
+        for name in [
+            "f13",
+            "f99",
+            "f65254",
+            "f65255",
+            "f65534",
+            "f65535",
+            "f65536",
+            "f99999",
+            "f99999999999999999999",
+        ] {
             assert_eq!(key_code(name), None, "{name:?}");
         }
     }

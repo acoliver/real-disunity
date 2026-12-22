@@ -93,6 +93,7 @@ fn same_but_placement(a: &RendererView, b: &RendererView) -> bool {
         render_queue,
         sorting_layer,
         sorting_order,
+        sort_key,
         property_block,
         slot_blocks,
     } = a;
@@ -104,6 +105,7 @@ fn same_but_placement(a: &RendererView, b: &RendererView) -> bool {
         && *render_queue == b.render_queue
         && *sorting_layer == b.sorting_layer
         && *sorting_order == b.sorting_order
+        && *sort_key == b.sort_key
         && *property_block == b.property_block
         && *slot_blocks == b.slot_blocks
 }

@@ -112,6 +112,8 @@ pub struct RendererView {
     /// renderers of one queue for a list that sorts by sorting layer.
     pub sorting_layer: i32,
     pub sorting_order: i32,
+    /// Group path plus this renderer's own order, independent of its lighting layer.
+    pub sort_key: crate::DrawSortKey,
     /// The values that override every slot's material.
     pub property_block: Option<ShaderProperties>,
     /// The values that override one slot's material, by slot index. A slot's draws read its own
@@ -660,12 +662,14 @@ impl RendererBuilder {
                     return Ok(None);
                 };
                 let layer = u32::from(world.object_layer(component.object)?);
-                Ok(Some(renderer_view(
+                renderer_view(
                     (handle, renderer),
                     placement,
                     (mesh, layer),
+                    component.object,
                     world,
-                )))
+                )
+                .map(Some)
             }
             ComponentDesc::Sprite(renderer) => {
                 if world.lifetime.components.contains(&handle)
@@ -676,7 +680,11 @@ impl RendererBuilder {
                 let placement = self.placement.object(world, component.object)?;
                 let layer = world.object_layer(component.object)?;
                 let renderer = renderer.clone();
-                super::sprite_view::view(world, handle, layer, &renderer, placement).map(Some)
+                let Some(sprite) = renderer.authored_sprite() else {
+                    return Ok(None);
+                };
+                super::sprite_view::view(world, handle, layer, &renderer, sprite, placement)
+                    .map(Some)
             }
             #[cfg(feature = "ui")]
             ComponentDesc::CanvasRenderer(renderer) => {
@@ -698,10 +706,11 @@ fn renderer_view(
     (component, renderer): (ComponentHandle, &MeshRenderer),
     placement: Mat4,
     (mesh, layer): (u64, u32),
+    object: crate::ObjectHandle,
     world: &World,
-) -> RendererView {
+) -> Result<RendererView, WorldError> {
     let slots = renderer.material_count as usize;
-    RendererView {
+    Ok(RendererView {
         component,
         local_to_world: placement.to_cols_array(),
         mesh: RendererMesh::Asset(mesh),
@@ -717,9 +726,10 @@ fn renderer_view(
         render_queue: renderer.render_queue,
         sorting_layer: renderer.sorting_layer,
         sorting_order: renderer.sorting_order,
+        sort_key: world.draw_sort_key(object, renderer.sorting_layer, renderer.sorting_order)?,
         property_block: renderer.property_block.clone(),
         slot_blocks: renderer.slot_blocks.clone(),
-    }
+    })
 }
 
 struct Frame {

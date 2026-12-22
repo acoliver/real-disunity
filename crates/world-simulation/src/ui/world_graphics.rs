@@ -139,14 +139,12 @@ impl WorldGraphics {
             })
             .transpose()?;
         let property_block = draw_properties(clip, renderer.authored_texture)?;
-        let [r, g, b, _] = renderer.color;
-        let tint = [
-            channel(r),
-            channel(g),
-            channel(b),
-            alpha(renderer) * unit(node.alpha),
-        ];
-        let geometry = Arc::clone(renderer.geometry.as_ref().expect("checked triangles"));
+        let tint = view_tint(renderer, node.alpha);
+        let Some(geometry) = renderer.geometry.as_ref() else {
+            return Ok(None);
+        };
+        let geometry = Arc::clone(geometry);
+        let sort_key = world.draw_sort_key(object, node.sorting.0, node.sorting.1)?;
         Ok(Some(RendererView {
             component: component.handle,
             local_to_world: leaf_matrix.to_cols_array(),
@@ -164,18 +162,31 @@ impl WorldGraphics {
             layer: u32::from(world.object_layer(object)?),
             rendering_layer_mask: 1,
             shadow_casting_mode: CASTS_NO_SHADOW,
-            materials: vec![
-                renderer
-                    .world_material
-                    .filter(|id| world.material(*id).is_ok()),
-            ],
+            materials: vec![world_material(world, renderer)],
             render_queue: None,
             sorting_layer: node.sorting.0,
             sorting_order: node.sorting.1,
+            sort_key,
             property_block,
             slot_blocks: BTreeMap::new(),
         }))
     }
+}
+
+fn world_material(world: &World, renderer: &CanvasRenderer) -> Option<crate::graphics::MaterialId> {
+    renderer
+        .world_material
+        .filter(|id| world.material(*id).is_ok())
+}
+
+fn view_tint(renderer: &CanvasRenderer, group_alpha: f32) -> [f32; 4] {
+    let [r, g, b, _] = renderer.color;
+    [
+        channel(r),
+        channel(g),
+        channel(b),
+        alpha(renderer) * unit(group_alpha),
+    ]
 }
 
 fn draw_properties(

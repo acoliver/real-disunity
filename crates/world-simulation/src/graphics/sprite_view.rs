@@ -47,11 +47,10 @@ pub(super) fn view(
     component: ComponentHandle,
     layer: u8,
     renderer: &SpriteRenderer,
+    sprite: Sprite,
     placement: Mat4,
 ) -> Result<RendererView, WorldError> {
-    let sprite = renderer
-        .authored_sprite()
-        .expect("captured authored sprite");
+    let object = world.component(component)?.object;
     let geometry = geometry(sprite, renderer.flip_x, renderer.flip_y)?;
     let mut block = ShaderProperties::default();
     block.set(PropertyValue::Texture(
@@ -82,6 +81,7 @@ pub(super) fn view(
         render_queue: None,
         sorting_layer: renderer.sorting_layer,
         sorting_order: renderer.sorting_order,
+        sort_key: world.draw_sort_key(object, renderer.sorting_layer, renderer.sorting_order)?,
         property_block: None,
         slot_blocks: BTreeMap::from([(0, block)]),
     })

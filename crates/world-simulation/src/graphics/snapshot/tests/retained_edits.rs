@@ -453,14 +453,6 @@ fn a_pending_object_keeps_its_views_until_it_retires() {
 }
 
 #[test]
-fn host_sibling_reorder_rebuilds_the_table() {
-    let mut pair = pair();
-    pair.scene.world.notify_sibling_order(pair.a).unwrap();
-    pair.scene.frame();
-    assert_eq!(renderer_work(&pair.scene), ["renderers"]);
-}
-
-#[test]
 fn material_destruction_and_creation_rebuild_the_table() {
     let mut pair = pair();
     let other = second_material(&mut pair.scene);
@@ -695,6 +687,14 @@ mod canvas {
         scene.world.set_active(first, true).unwrap();
         assert_eq!(scene.frame().renderers.len(), 4);
     }
+}
+
+#[test]
+fn host_sibling_reorder_rebuilds_the_table() {
+    let mut pair = pair();
+    pair.scene.world.notify_sibling_order(pair.a).unwrap();
+    pair.scene.frame();
+    assert_eq!(renderer_work(&pair.scene), ["renderers"]);
 }
 
 #[test]

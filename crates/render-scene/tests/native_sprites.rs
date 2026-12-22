@@ -237,6 +237,7 @@ fn glyph_frame(size: [u32; 2]) -> WorldSceneContribution {
             overlay: true,
             sorting_layer: 0,
             sorting_order: 0,
+            sort_key: worldrunner_world_simulation::DrawSortKey::ungrouped(0, 0),
             color: [1., 1., 1., 0.5],
             texture: Some(CoverageTexture {
                 width: 1,

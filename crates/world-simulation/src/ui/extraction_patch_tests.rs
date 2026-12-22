@@ -32,6 +32,191 @@ fn render_only_edits_on_two_hosts_patch_one_warm_partition() {
     assert_eq!(work, [((Work::Rows, Some(f.roots[0])), 2)].into());
 }
 
+fn sorting_sprite(texture: u64, order: i32) -> crate::presentation::SpriteRenderer {
+    use crate::presentation::{Sprite, SpritePlacement, SpriteRenderer};
+
+    SpriteRenderer {
+        sprite: Some(Sprite {
+            identity: texture,
+            texture,
+            rect: [0., 0., 8., 8.],
+            pivot: [0.5; 2],
+            pixels_per_unit: 8.,
+            texture_size: [8, 8],
+            placement: SpritePlacement::FullRect,
+        }),
+        sorting_order: order,
+        ..Default::default()
+    }
+}
+
+fn grouped_ui_fixture() -> Fixture {
+    use crate::ui::{Canvas, CanvasMode, TextSpan, UiLinkId};
+
+    let mut f = fixture();
+    f.world
+        .set_component(
+            f.canvases[0],
+            ComponentDesc::Canvas(Canvas {
+                mode: CanvasMode::WorldSpace,
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    f.world
+        .add_component(
+            f.branches[0],
+            ComponentDesc::SortingGroup(crate::SortingGroup {
+                sorting_order: -3,
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    let mut linked = TextRun::new(f.font);
+    linked.text = "AAA".into();
+    linked.spans.push(TextSpan {
+        range: 0..3,
+        color: [1.; 4],
+        link: Some(UiLinkId(9)),
+    });
+    f.world
+        .set_component(f.text, ComponentDesc::Text(linked))
+        .unwrap();
+    for (object, texture, order) in [(f.leaf, 901, 2), (f.roots[1], 902, 1)] {
+        f.world
+            .add_component(
+                object,
+                ComponentDesc::Sprite(sorting_sprite(texture, order)),
+            )
+            .unwrap();
+    }
+    f
+}
+
+#[test]
+fn grouped_world_text_and_sprite_keep_order_through_ui_appends() {
+    let f = grouped_ui_fixture();
+    let (ui, graphics) = full(&f.world, &f.fonts, SIZE).unwrap();
+    let mut plan = extract_world(&f.world, SIZE).unwrap();
+    append_graphics(&mut plan, &graphics).unwrap();
+    append_ui_from(&mut plan, &ui, 100).unwrap();
+    let position = |texture| {
+        plan.quads
+            .iter()
+            .position(|quad| quad.texture == Some(texture))
+            .unwrap()
+    };
+    assert!(
+        position(100) < position(902),
+        "world text escaped its group"
+    );
+    assert!(
+        position(901) < position(902),
+        "grouped sprite escaped its group"
+    );
+    let text_sort_key = ui
+        .texts
+        .iter()
+        .find(|text| text.object == f.leaf)
+        .unwrap()
+        .sort_key
+        .clone();
+    assert!(
+        ui.graphics
+            .iter()
+            .any(|row| { row.link.is_some() && row.graphic.sort_key == text_sort_key }),
+        "underline escaped the text group"
+    );
+}
+
+fn grouped_canvas_fixture() -> (Fixture, ComponentHandle, ObjectHandle) {
+    use crate::ui::{Canvas, CanvasMode, TextSpan, UiLinkId};
+
+    let mut f = fixture();
+    f.world
+        .set_component(
+            f.canvases[0],
+            ComponentDesc::Canvas(Canvas {
+                mode: CanvasMode::WorldSpace,
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    let group = f
+        .world
+        .add_component(
+            f.branches[0],
+            ComponentDesc::SortingGroup(crate::SortingGroup::default()),
+        )
+        .unwrap();
+    let mut linked = TextRun::new(f.font);
+    linked.text = "AAA".into();
+    linked.spans.push(TextSpan {
+        range: 0..3,
+        color: [1.; 4],
+        link: Some(UiLinkId(7)),
+    });
+    f.world
+        .set_component(f.text, ComponentDesc::Text(linked))
+        .unwrap();
+    let (moved, _) = object(&mut f.world, Some(f.roots[0]));
+    f.world
+        .add_component(moved, ComponentDesc::CanvasRenderer(renderer(mesh(false))))
+        .unwrap();
+    (f, group, moved)
+}
+
+fn graphic_key(
+    prepared: &super::super::extraction_cache::PreparedUi,
+    object: ObjectHandle,
+) -> crate::DrawSortKey {
+    prepared
+        .graphics
+        .iter()
+        .find(|row| row.object == object)
+        .unwrap()
+        .sort_key
+        .clone()
+}
+
+#[test]
+fn sorting_group_changes_refresh_cached_world_canvas_rows() {
+    let (mut f, group, moved) = grouped_canvas_fixture();
+    let before = prepare(&mut f.world, &f.fonts, SIZE).unwrap();
+    let old_key = graphic_key(&before, moved);
+    f.world
+        .set_parent(moved, Some(f.branches[0]), ParentSpace::KeepLocal)
+        .unwrap();
+    let parented = prepare_with_counts(&mut f).0;
+    equal(&mut f, SIZE);
+    let group_key = graphic_key(&parented, moved);
+    assert_ne!(group_key, old_key);
+    let text = text_row(&parented, f.leaf);
+    assert!(
+        parented
+            .plan
+            .graphics
+            .iter()
+            .any(|row| { row.link.is_some() && row.graphic.sort_key == text.sort_key })
+    );
+    f.world
+        .set_component(
+            group,
+            ComponentDesc::SortingGroup(crate::SortingGroup {
+                sorting_order: 8,
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    let changed = prepare_with_counts(&mut f).0;
+    equal(&mut f, SIZE);
+    assert_ne!(graphic_key(&changed, moved), group_key);
+    f.world.destroy_component(group).unwrap();
+    let removed = prepare_with_counts(&mut f).0;
+    equal(&mut f, SIZE);
+    assert_ne!(graphic_key(&removed, moved), graphic_key(&changed, moved));
+}
+
 #[test]
 fn real_host_input_changes_still_refresh_descendants() {
     let mut f = fixture();

@@ -557,7 +557,11 @@ fn attachment_aliases(
         .iter()
         .chain(&pass.additional_colors)
         .any(|attachment| overlaps(attachment.resource))
-        || writes_depth && pass.depth.as_ref().is_some_and(|depth| overlaps(depth.resource))
+        || writes_depth
+            && pass
+                .depth
+                .as_ref()
+                .is_some_and(|depth| overlaps(depth.resource))
 }
 
 fn refusal(name: &'static str, entry: PassEntry, reason: &str) -> FrameError {

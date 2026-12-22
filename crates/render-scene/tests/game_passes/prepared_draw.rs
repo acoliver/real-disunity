@@ -283,3 +283,34 @@ fn submitted_draw_reads_zero_initialized_uniform_without_mapping_error() {
         + super::fixture::SIZE[0] / 2) as usize];
     assert_eq!(center, [0, 0, 0, 0]);
 }
+
+struct EmptyDrawFeature;
+
+impl GameFeatureFactory for EmptyDrawFeature {
+    fn name(&self) -> &'static str {
+        "empty draw feature"
+    }
+
+    fn build(&self, build: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {
+        Ok(
+            build.draw_feature(Vec::new(), |_context: &mut PrepareContext<'_>| {
+                Ok(Vec::new())
+            }),
+        )
+    }
+}
+
+#[test]
+fn empty_draw_feature_is_refused_with_the_declared_error() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let scene = super::fixture::quad_scene();
+    let mut rig = super::fixture::Rig::new(&scene, super::fixture::SIZE, |settings| {
+        settings.game_passes = GamePasses::new().with(Arc::new(EmptyDrawFeature));
+    });
+    let error = rig.render().unwrap_err();
+    assert!(matches!(
+        error,
+        FrameError::FeaturePreparation { reason, .. }
+            if reason == "a draw feature declared no passes"
+    ));
+}

@@ -12,6 +12,8 @@ use crate::{
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParticleSystem {
     pub game_object: PPtr,
+    pub duration: f32,
+    pub simulation_speed: f32,
     pub enabled: bool,
     /// Meaning unknown.
     pub stop_action: i32,

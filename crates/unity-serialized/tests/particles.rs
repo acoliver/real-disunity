@@ -10,7 +10,7 @@ use support::writer::{
 use worldrunner_unity_serialized::{
     ClassId, SerializedError,
     graphics::{Renderer, RendererSettings},
-    object::PPtr,
+    object::{ObjectReader, PPtr},
     particles::{
         AnimationCurve, Burst, ColorBySpeedModule, ColorOverLifetimeModule,
         CollisionModule, EmissionModule, ExternalForcesModule, ForceOverLifetimeModule,
@@ -530,7 +530,7 @@ fn write_trails(w: &mut ObjectWriter) {
 fn system_bytes(spec: &SystemSpec) -> Vec<u8> {
     let mut w = ObjectWriter::new(false);
     w.pptr(ptr(19086));
-    w.u8(1).align();
+    w.f32(2.5).f32(0.75);
     w.i32(0).i32(0).i32(0).f32(0.0).f32(1.0).i32(0);
     w.u8(1).u8(1).u8(1).u8(0).align();
     w.i32(1);
@@ -562,6 +562,8 @@ fn system_bytes(spec: &SystemSpec) -> Vec<u8> {
 fn expected_system(spec: &SystemSpec) -> ParticleSystem {
     ParticleSystem {
         game_object: ptr(19086),
+        duration: 2.5,
+        simulation_speed: 0.75,
         enabled: true,
         stop_action: 0,
         culling_mode: 0,
@@ -909,7 +911,7 @@ fn rejects_an_oversized_count() {
     // Corrupt the burst list count by rebuilding a minimal object: a burst count of
     // 1_000_000 cannot fit in the bytes that follow.
     let mut w = ObjectWriter::new(false);
-    w.pptr(ptr(19086)).u8(1).align();
+    w.pptr(ptr(19086)).f32(2.5).f32(0.75);
     w.i32(0).i32(0).i32(0).f32(0.0).f32(1.0).i32(0);
     w.u8(1).u8(1).u8(1).u8(0).align();
     w.i32(1);
@@ -924,5 +926,15 @@ fn rejects_an_oversized_count() {
     w.i32(1_000_000);
     let _ = &mut bytes;
     let error = decode_one::<ParticleSystem>(ClassId::PARTICLE_SYSTEM, w.finish(), false).unwrap_err();
+    assert!(matches!(error, SerializedError::InvalidCount { .. }), "{error}");
+}
+
+#[test]
+fn rejects_burst_count_that_fits_only_at_sixteen_bytes_per_entry() {
+    let mut bytes = vec![0; 20];
+    bytes[..4].copy_from_slice(&1_i32.to_le_bytes());
+    let mut reader = ObjectReader::new(&bytes, false);
+    let error = worldrunner_unity_serialized::particles::common::read_bursts(&mut reader)
+        .unwrap_err();
     assert!(matches!(error, SerializedError::InvalidCount { .. }), "{error}");
 }

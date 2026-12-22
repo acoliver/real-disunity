@@ -1,4 +1,18 @@
-use super::*;
+use super::{Draw, Instances, Named, Recorder, vertex_layout};
+#[cfg(test)]
+use std::cell::Cell;
+use wgpu::Buffer;
+use worldrunner_render_program::runtime::{BorrowedGeometry, PassCommands};
+
+#[cfg(test)]
+thread_local! {
+    static DECLARED_INDIRECT_DRAW: Cell<bool> = const { Cell::new(false) };
+}
+
+#[cfg(test)]
+pub(crate) fn take_declared_indirect_draw_for_test() -> bool {
+    DECLARED_INDIRECT_DRAW.with(|drawn| drawn.replace(false))
+}
 
 impl<P: PassCommands + ?Sized> Recorder<'_, P> {
     /// Records one draw: binds its pipeline and material when they changed and draws it over
@@ -132,6 +146,9 @@ impl<P: PassCommands + ?Sized> Recorder<'_, P> {
         let offset = draw
             .declared_unpack_offset
             .expect("declared draw has an unpack offset");
+        #[cfg(test)]
+        DECLARED_INDIRECT_DRAW.with(|drawn| drawn.set(drawn.get() || indirect.is_some()));
+
         let (set_pipeline, set_material) =
             self.state
                 .bind_declared(draw.pipeline, (draw.geometry, Some(format)), draw.material);

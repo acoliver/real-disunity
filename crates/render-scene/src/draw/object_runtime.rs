@@ -21,11 +21,11 @@
 //! `base_vertex`.
 
 #[cfg(test)]
-mod test_hooks;
+pub(crate) mod test_hooks;
 use std::sync::Arc;
 
 use wgpu::{Buffer, RenderPipeline};
-use worldrunner_render_program::runtime::{BorrowedGeometry, PassCommands, PreparedPipeline};
+use worldrunner_render_program::runtime::{PassCommands, PreparedPipeline};
 
 use super::compaction::SelectionView;
 use super::lod_material::{BoundState, Draw, DrawSink};
@@ -453,7 +453,7 @@ impl<P: PassCommands + ?Sized> DrawSink for PreparedSink<'_, P> {
             self.recorder.context,
             draw.pipeline,
             draw.material,
-            draw.whole && draw.declared.is_none(),
+            draw.uses_depth_only_pipeline(),
         );
         draw.pipeline = pipeline;
         if draw.declared.is_none() {

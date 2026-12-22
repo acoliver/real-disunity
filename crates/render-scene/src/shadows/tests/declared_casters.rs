@@ -180,17 +180,18 @@ fn cast_indirect(context: &GpuContext, source: &RenderScene) -> (Vec<Vec<f32>>, 
         .set_game_material_programs(&programs(0))
         .unwrap();
     renderer.scene_mut().set_indirect_draws_for_test(true);
+    let _ =
+        super::super::super::draw::object_runtime::test_hooks::take_declared_indirect_draw_for_test(
+            renderer.scene_mut(),
+        );
     let target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
     let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
     render_target(&mut renderer, &mut scheduler, context, &view(), &target).unwrap();
-    let cascade_drew = renderer
-        .scene_mut()
-        .statistics()
-        .passes
-        .shadow_cascades
-        .iter()
-        .any(|cascade| cascade.calls > 0);
-    (depth_layers(context, &renderer), cascade_drew)
+    let declared_draw_was_indirect =
+        super::super::super::draw::object_runtime::test_hooks::take_declared_indirect_draw_for_test(
+            renderer.scene_mut(),
+        );
+    (depth_layers(context, &renderer), declared_draw_was_indirect)
 }
 fn largest_difference(a: &[Vec<f32>], b: &[Vec<f32>]) -> f32 {
     assert_eq!(a.len(), b.len());
@@ -235,8 +236,16 @@ fn indirect_declared_caster_draws_the_same_shadow_depth_as_the_direct_path() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let direct = cast(&context, &declared_scene(), Some(programs(0)));
-    let (indirect, cascade_drew) = cast_indirect(&context, &declared_scene());
-    assert!(cascade_drew, "no cascade recorded the indirect caster");
+    let missing = cast(&context, &declared_scene(), None);
+    let (indirect, declared_draw_was_indirect) = cast_indirect(&context, &declared_scene());
+    assert!(
+        declared_draw_was_indirect,
+        "the declared caster did not draw through an indirect argument record"
+    );
+    assert!(
+        largest_difference(&direct, &missing) > 1e-3,
+        "direct path did not draw the declared caster"
+    );
     assert!(
         largest_difference(&direct, &indirect) < 1e-4,
         "indirect declared caster depth differs by {}",
@@ -248,11 +257,37 @@ fn indirect_declared_caster_draws_the_same_shadow_depth_as_the_direct_path() {
 fn whole_masked_declared_caster_discards_cutout_texels() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
+    let source = masked_declared_scene();
+    let masked = cast(&context, &source, Some(programs(0)));
     let opaque = cast(&context, &declared_scene(), Some(programs(0)));
-    let masked = cast(&context, &masked_declared_scene(), Some(programs(0)));
+    let missing = cast(&context, &source, None);
+    let masked_layer = masked.first().expect("a shadow cascade is present");
+    let opaque_layer = opaque.first().expect("an opaque cascade is present");
+    let missing_layer = missing
+        .first()
+        .expect("a missing-caster cascade is present");
+    let pair = (0..512).find_map(|y| {
+        let left = (0..256).find(|&x| {
+            let index = y * 512 + x;
+            (opaque_layer[index] - missing_layer[index]).abs() > 1e-3
+        })?;
+        let right = (256..512).find(|&x| {
+            let index = y * 512 + x;
+            (opaque_layer[index] - missing_layer[index]).abs() > 1e-3
+        })?;
+        Some((y * 512 + left, y * 512 + right))
+    });
+    let (discarded_index, kept_index) = pair.expect("caster footprint crosses x = 256");
+    let discarded = masked_layer[discarded_index];
+    let kept = masked_layer[kept_index];
     assert!(
-        largest_difference(&opaque, &masked) > 1e-3,
-        "masked declared caster filled its cut-out texels"
+        (discarded - missing_layer[discarded_index]).abs() < 1e-6,
+        "masked declared caster changed a cut-out texel: {discarded}"
+    );
+    assert!(
+        (kept - opaque_layer[kept_index]).abs() < 1e-6,
+        "masked declared caster differs from the opaque caster at a kept texel: {kept} vs {}",
+        opaque_layer[kept_index]
     );
 }
 

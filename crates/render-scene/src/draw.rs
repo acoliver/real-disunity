@@ -76,7 +76,7 @@ mod lod_material;
 mod mesh_arena;
 use mesh_arena::GpuMesh;
 use mesh_arena::MeshArena;
-mod object_runtime;
+pub(crate) mod object_runtime;
 pub(crate) mod overlay;
 pub use overlay::OverlayInstallError;
 mod pages;

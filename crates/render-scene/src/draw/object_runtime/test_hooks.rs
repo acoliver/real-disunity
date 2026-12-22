@@ -2,6 +2,11 @@
 
 use super::*;
 
+pub(crate) fn take_declared_indirect_draw_for_test(gpu: &SceneGpu) -> bool {
+    gpu.indirect_draws.load();
+    super::record::take_declared_indirect_draw_for_test()
+}
+
 impl SceneGpu {
     /// The group the object draws bind at set 0, for tests that record the objects into pass
     /// commands of their own.
@@ -148,7 +153,7 @@ impl DrawSink for CasterSink<'_> {
             self.context,
             draw.pipeline,
             draw.material,
-            draw.whole && draw.declared.is_none(),
+            draw.uses_depth_only_pipeline(),
         );
         self.drawn.insert((index, draw.geometry));
     }

@@ -88,6 +88,12 @@ pub(super) struct Draw {
     pub whole: bool,
 }
 
+impl Draw {
+    pub(super) fn uses_depth_only_pipeline(&self) -> bool {
+        self.whole && self.declared.is_none()
+    }
+}
+
 /// Where the draws of a selection go. The walk over a selection says which buffers a draw reads
 /// and in what order, and a sink decides how they reach the pass: the test-only `FixedSink` sets
 /// each buffer as it is named, and the runtime sink draws a geometry over them.

@@ -126,9 +126,9 @@ fn curve(value: DisunityCurve) -> Result<Curve, AbiError> {
         .map(|keys| Curve { keys })
 }
 
-fn path(value: u64) -> Result<String, AbiError> {
+fn read_text(value: u64, null_message: &str, utf8_message: &str) -> Result<String, AbiError> {
     if value == 0 {
-        return Err("a curve's path is null".into());
+        return Err(null_message.into());
     }
     let value = value as *const u8;
     let mut bytes = Vec::new();
@@ -141,7 +141,19 @@ fn path(value: u64) -> Result<String, AbiError> {
         bytes.push(byte);
         offset += 1;
     }
-    String::from_utf8(bytes).map_err(|_| AbiError::from("a curve's path is not UTF-8"))
+    String::from_utf8(bytes).map_err(|_| AbiError::from(utf8_message))
+}
+
+fn path(value: u64) -> Result<String, AbiError> {
+    read_text(value, "a curve's path is null", "a curve's path is not UTF-8")
+}
+
+fn unsupported_description(value: u64) -> Result<String, AbiError> {
+    read_text(
+        value,
+        "an unsupported curve's description is null",
+        "an unsupported curve's description is not UTF-8",
+    )
 }
 
 fn channels<const N: usize>(curves: &[DisunityCurve]) -> Result<[Option<Curve>; N], AbiError> {
@@ -277,7 +289,7 @@ pub unsafe extern "C" fn disunity_animation_clip_register(
     };
     let parsed_unsupported: Result<Vec<String>, AbiError> = raw_unsupported
         .iter()
-        .map(|&value| path(value.text))
+        .map(|&value| unsupported_description(value.text))
         .collect();
     let Ok(parsed_unsupported) = parsed_unsupported else {
         return crate::abi::translate_error(Some(world), &parsed_unsupported.unwrap_err());

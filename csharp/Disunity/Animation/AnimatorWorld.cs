@@ -16,7 +16,9 @@ namespace UnityEngine;
 internal static class AnimatorWorld
 {
     private static readonly Dictionary<AnimationClip, (ulong Handle, long Revision)> ClipHandles = new(ReferenceEqualityComparer.Instance);
-    private static readonly Dictionary<AnimationClip, HashSet<ulong>> ClipHandleHistory = new(ReferenceEqualityComparer.Instance);
+    // Every handle a clip has registered with in this world. Clip info resolves a
+    // playing handle through this map, so a replaced or re-registered clip still reports.
+    private static readonly Dictionary<ulong, AnimationClip> HandleToClip = new();
     private static readonly Dictionary<RuntimeAnimatorController, (ulong Handle, long Revision)> ControllerHandles = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>Registers a script-built clip, or returns the handle it already has when its
@@ -27,7 +29,7 @@ internal static class AnimatorWorld
         if (ClipHandles.TryGetValue(clip, out var cached) && cached.Revision == clip.Revision) return cached.Handle;
         var handle = RegisterClipFresh(clip);
         ClipHandles[clip] = (handle, clip.Revision);
-        (ClipHandleHistory.TryGetValue(clip, out var history) ? history : ClipHandleHistory[clip] = []).Add(handle);
+        HandleToClip[handle] = clip;
         return handle;
     }
 
@@ -41,10 +43,10 @@ internal static class AnimatorWorld
     internal static ulong ClipHandleOf(AnimationClip clip) =>
         ClipHandles.TryGetValue(clip, out var cached) ? cached.Handle : 0;
 
-    /// <summary>True when the clip registered with the handle at some point in this world, so
-    /// an animator playing an older snapshot still resolves its clip.</summary>
-    internal static bool ClipEverHadHandle(AnimationClip clip, ulong handle) =>
-        ClipHandleHistory.TryGetValue(clip, out var history) && history.Contains(handle);
+    /// <summary>The clip a handle names, from any registration in this world. A snapshot
+    /// keeps playing the handle it registered with even after the clip registers again.</summary>
+    internal static AnimationClip? ClipForHandle(ulong handle) =>
+        HandleToClip.GetValueOrDefault(handle);
 
     /// <summary>Registers a controller built from clips: one state per clip, named by the
     /// state name the controller reports and playing its clip at speed 1, with the first state
@@ -122,7 +124,7 @@ internal static class AnimatorWorld
     internal static void ClearRegistrations()
     {
         ClipHandles.Clear();
-        ClipHandleHistory.Clear();
+        HandleToClip.Clear();
         ControllerHandles.Clear();
     }
 

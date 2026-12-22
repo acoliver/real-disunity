@@ -10,9 +10,21 @@ public class RuntimeAnimatorController : Object
 
     /// <summary>What a world registration reads from this controller, used to tell whether the
     /// cached handle still matches the current data. Plain controllers fold in each clip's
-    /// revision, so editing a clip re-registers its controller.</summary>
-    internal virtual long RegistrationRevision =>
-        animationClips.Aggregate(0L, (total, clip) => total * 31 + clip.Revision);
+    /// identity, name and revision, so a swap with the same revision counts still re-registers.</summary>
+    internal virtual long RegistrationRevision
+    {
+        get
+        {
+            long total = 0;
+            foreach (var (name, clip) in StateClips())
+            {
+                total = total * 31 + clip.GetInstanceID();
+                total = total * 31 + Animator.StringToHash(name);
+                total = total * 31 + clip.Revision;
+            }
+            return total;
+        }
+    }
 
     internal virtual bool RegistrationChanged(long stored) => RegistrationRevision != stored;
 
@@ -167,13 +179,20 @@ public sealed class AnimatorOverrideController : RuntimeAnimatorController
 
     /// <summary>Own changes plus the base controller's identity and its effective clips, so a
     /// change to either side re-registers this controller. The base revision is folded in
-    /// before the own counter, so changing the base and then overriding back still differs.</summary>
+    /// before the own counter, so changing the base and then overriding back still differs.
+    /// The state names are folded in again from StateClips, so renaming a clip's state
+    /// re-registers through this controller.</summary>
     internal override long RegistrationRevision
     {
         get
         {
-            var total = runtimeAnimatorController is { } baseController ? baseController.RegistrationRevision : 0L;
-            foreach (var clip in animationClips) total = total * 31 + clip.Revision;
+            long total = runtimeAnimatorController is { } baseController ? baseController.RegistrationRevision : 0L;
+            foreach (var clip in animationClips)
+            {
+                total = total * 31 + clip.GetInstanceID();
+                total = total * 31 + clip.Revision;
+            }
+            foreach (var (name, _) in StateClips()) total = total * 31 + Animator.StringToHash(name);
             return total * 31 + _revision;
         }
     }

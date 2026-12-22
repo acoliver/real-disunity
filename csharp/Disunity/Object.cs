@@ -58,7 +58,6 @@ public partial class Object
     {
         ArgumentNullException.ThrowIfNull(value);
         _name = value;
-        if (this is AnimationClip clip) clip.NoteNameChanged();
     }
 
     /// <summary>Why this object cannot be destroyed, or null; built-in assets the engine shares process-wide refuse.</summary>

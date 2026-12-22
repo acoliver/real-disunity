@@ -2,7 +2,7 @@
 //! state, speed and pause reach the world, and invalid handles and curves are rejected.
 
 use worldrunner_disunity_ffi::{
-    abi::*,
+    abi::{disunity_error_message, *},
     animation::*,
     camera_layers::disunity_camera_layer_create,
     scheduling::{DisunityAdvance, disunity_world_advance},
@@ -503,15 +503,22 @@ fn register_unsupported(
     }
 }
 
-#[test]
-fn unsupported_curves_register_and_report_as_diagnostics_after_advance() {
-    let fixture = Fixture::new();
-    let unsupported = fixture.text(b"a float curve of m_Materials on Body");
+fn last_error(fixture: &Fixture) -> String {
+    let mut buffer = [0u8; 256];
+    let mut length = 0;
     assert_eq!(
-        register_unsupported(&fixture, b"Unsupported", std::ptr::null(), 0).code,
-        0,
-        "a clip with unsupported curves registers"
+        unsafe {
+            disunity_error_message(fixture.world, buffer.as_mut_ptr(), buffer.len() as u32, &mut length)
+        }
+        .code,
+        0
     );
+    String::from_utf8(buffer[..length as usize].to_vec()).expect("error message is UTF-8")
+}
+
+#[test]
+fn unsupported_curves_reject_bad_descriptions() {
+    let fixture = Fixture::new();
     assert_ne!(
         register_unsupported(&fixture, b"Unsupported", std::ptr::null(), 1).code,
         0,
@@ -526,6 +533,28 @@ fn unsupported_curves_register_and_report_as_diagnostics_after_advance() {
         0,
         "an unsupported description that is not UTF-8 is rejected"
     );
+    let message = last_error(&fixture);
+    assert!(
+        message.contains("unsupported"),
+        "the non-UTF-8 error names the unsupported description: {message}"
+    );
+    let null_record = DisunityUnsupportedCurve { text: 0 };
+    assert_ne!(
+        register_unsupported(&fixture, b"Unsupported", &null_record, 1).code,
+        0,
+        "an unsupported description with a null text pointer is rejected"
+    );
+    let message = last_error(&fixture);
+    assert!(
+        message.contains("unsupported"),
+        "the null text error names the unsupported description: {message}"
+    );
+}
+
+#[test]
+fn unsupported_curves_register_and_report_as_diagnostics_after_advance() {
+    let fixture = Fixture::new();
+    let unsupported = fixture.text(b"a float curve of m_Materials on Body");
     let record = DisunityUnsupportedCurve {
         text: unsupported.as_ptr() as u64,
     };
@@ -547,7 +576,8 @@ fn unsupported_curves_register_and_report_as_diagnostics_after_advance() {
             )
         }
         .code,
-        0
+        0,
+        "a clip with one unsupported description registers"
     );
     let clip = handle;
     let controller = fixture.controller(clip);

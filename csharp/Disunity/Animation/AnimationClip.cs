@@ -32,6 +32,12 @@ public sealed class AnimationClip : Motion
 
     internal void NoteNameChanged() => _revision++;
 
+    internal override void WriteName(string value)
+    {
+        base.WriteName(value);
+        _revision++;
+    }
+
     public bool humanMotion => false;
     public bool empty => _curves.Empty;
     public bool hasGenericRootTransform => false;

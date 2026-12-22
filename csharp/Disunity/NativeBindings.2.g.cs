@@ -11,6 +11,22 @@ namespace Disunity.Native
     internal static unsafe partial class NativeBindings
     {
         /// <summary>
+        ///  Copies the last diagnostic into independently owned storage.
+        ///  # Safety
+        ///  `output` is writable for one buffer descriptor.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_error_take", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_error_take(ulong world, DisunityBuffer* output);
+        /// <summary>
+        ///  No partial copies. A capacity probe returns BUDGET and the required byte count.
+        ///  # Safety
+        ///  `output` is writable for capacity bytes, `written` for one u32.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_buffer_copy", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_buffer_copy(ulong handle, byte* output, uint capacity, uint* written);
+        [DllImport(__DllName, EntryPoint = "disunity_buffer_free", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_buffer_free(ulong handle);
+        /// <summary>
         ///  Allocates the complete native subtree without invoking scripts.
         ///  # Safety
         ///  All output pointers are writable for one value.
@@ -728,20 +744,5 @@ namespace Disunity.Native
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_compute_buffer_destroy", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_compute_buffer_destroy(ulong world, ulong buffer);
-        /// <summary>
-        ///  # Safety
-        ///  `output` is writable for one record.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_compute_buffer_info", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_compute_buffer_info(ulong world, ulong buffer, DisunityComputeBufferInfo* output);
-        /// <summary>
-        ///  Writes `length` bytes into a compute buffer at `byte_offset`. The range must lie inside the
-        ///  buffer; a rejected call changes nothing.
-        ///
-        ///  # Safety
-        ///  `data` is readable for `length` bytes, or null when `length` is zero.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_compute_buffer_write", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_compute_buffer_write(ulong world, ulong buffer, ulong byte_offset, byte* data, uint length);
     }
 }

@@ -620,3 +620,73 @@ fn diagnostics_start_empty() {
     );
     assert_eq!(count, 0);
 }
+
+#[test]
+fn play_fixed_enters_a_state_at_a_fixed_time() {
+    let fixture = Fixture::new();
+    let controller = fixture.controller(fixture.slide_clip());
+    assert_eq!(
+        disunity_animator_controller_write(fixture.world, fixture.animator, controller).code,
+        0
+    );
+    assert_eq!(
+        disunity_animator_play_fixed(fixture.world, fixture.animator, 111, 0.5).code,
+        0
+    );
+    let state = fixture.state();
+    assert_eq!(state.short_name_hash, 11);
+    assert_eq!(state.time, 0.5);
+    assert_eq!(state.normalized_time, 0.5);
+    assert_ne!(
+        disunity_animator_play_fixed(fixture.world, fixture.animator, 11, f32::NAN).code,
+        0,
+        "a non-finite fixed time is rejected"
+    );
+    assert_ne!(
+        disunity_animator_play_fixed(fixture.world, fixture.animator, 999, 0.5).code,
+        0,
+        "an unknown state hash"
+    );
+}
+
+#[test]
+fn has_state_reads_from_the_world() {
+    let fixture = Fixture::new();
+    let mut has = 7;
+    assert_eq!(
+        unsafe { disunity_animator_has_state(fixture.world, fixture.animator, 11, &mut has) }.code,
+        0
+    );
+    assert_eq!(has, 0, "no controller yet");
+    let controller = fixture.controller(fixture.slide_clip());
+    assert_eq!(
+        disunity_animator_controller_write(fixture.world, fixture.animator, controller).code,
+        0
+    );
+    assert_eq!(
+        unsafe { disunity_animator_has_state(fixture.world, fixture.animator, 22, &mut has) }.code,
+        0
+    );
+    assert_eq!(has, 1, "the short name hash of the second state");
+    assert_eq!(
+        unsafe { disunity_animator_has_state(fixture.world, fixture.animator, 222, &mut has) }.code,
+        0
+    );
+    assert_eq!(has, 1, "the full path hash of the second state");
+    assert_eq!(
+        unsafe { disunity_animator_has_state(fixture.world, fixture.animator, 999, &mut has) }.code,
+        0
+    );
+    assert_eq!(has, 0, "an unknown hash");
+    assert_ne!(
+        unsafe { disunity_animator_has_state(fixture.world, fixture.animator, 11, std::ptr::null_mut()) }
+            .code,
+        0,
+        "a null output is rejected"
+    );
+    assert_ne!(
+        unsafe { disunity_animator_has_state(fixture.world, 999_999, 11, &mut has) }.code,
+        0,
+        "an unknown animator handle"
+    );
+}

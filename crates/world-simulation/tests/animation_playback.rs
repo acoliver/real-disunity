@@ -654,3 +654,48 @@ fn weighted_key_tangents_use_the_bezier_curve_shape() {
     let sampled = world.local_transform(rig.hip).unwrap().translation.x;
     assert!(close(sampled, 0.875), "weighted Bezier sample: {sampled}");
 }
+
+#[test]
+fn play_at_a_fixed_time_gives_that_pose_on_the_next_evaluation() {
+    let Scene { mut world, rigs } = scene();
+    frame(&mut world);
+    world
+        .play_animator_state_in_fixed_time(rigs[0].animator, SWING, 0.5)
+        .unwrap();
+    frame(&mut world);
+    assert_time(&world, &rigs[0], 0.5);
+    assert_pose(&world, &rigs[0], 0.5);
+    world
+        .play_animator_state_in_fixed_time(rigs[0].animator, SWING_PATH, 0.25)
+        .unwrap();
+    frame(&mut world);
+    assert_pose(&world, &rigs[0], 0.25);
+}
+
+#[test]
+fn play_at_a_fixed_time_refuses_non_finite_and_unknown_states() {
+    let Scene { mut world, rigs } = scene();
+    assert!(
+        world
+            .play_animator_state_in_fixed_time(rigs[0].animator, SWING, f32::NAN)
+            .is_err()
+    );
+    assert!(
+        world
+            .play_animator_state_in_fixed_time(rigs[0].animator, HOLD, 0.5)
+            .is_err()
+    );
+}
+
+#[test]
+fn animator_has_state_matches_short_and_full_path_hashes() {
+    let Scene { mut world, rigs } = scene();
+    assert!(world.animator_has_state(rigs[0].animator, SWING).unwrap());
+    assert!(world.animator_has_state(rigs[0].animator, SWING_PATH).unwrap());
+    assert!(!world.animator_has_state(rigs[0].animator, HOLD).unwrap());
+    let plain = object(&mut world, 0, Vec3::ZERO, Quat::IDENTITY);
+    let animator = world
+        .add_component(plain, ComponentDesc::Animator { enabled: true })
+        .unwrap();
+    assert!(!world.animator_has_state(animator, SWING).unwrap());
+}

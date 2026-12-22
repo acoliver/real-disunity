@@ -11,6 +11,21 @@ namespace Disunity.Native
     internal static unsafe partial class NativeBindings
     {
         /// <summary>
+        ///  # Safety
+        ///  `output` is writable for one record.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_compute_buffer_info", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_compute_buffer_info(ulong world, ulong buffer, DisunityComputeBufferInfo* output);
+        /// <summary>
+        ///  Writes `length` bytes into a compute buffer at `byte_offset`. The range must lie inside the
+        ///  buffer; a rejected call changes nothing.
+        ///
+        ///  # Safety
+        ///  `data` is readable for `length` bytes, or null when `length` is zero.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_compute_buffer_write", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_compute_buffer_write(ulong world, ulong buffer, ulong byte_offset, byte* data, uint length);
+        /// <summary>
         ///  Reads `length` bytes of a compute buffer from `byte_offset`. The range must lie inside the
         ///  buffer.
         ///
@@ -723,15 +738,5 @@ namespace Disunity.Native
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_presentation_prepare_profile", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_presentation_prepare_profile(ulong world, DisunityPrepareProfile* output);
-        /// <summary>
-        ///  Refreshes the UI, lights, shadow switch and presented camera for `width` by
-        ///  `height`, and writes the camera header into `output`. Fails when no full
-        ///  extraction has stored a world picture to compose the UI over.
-        ///
-        ///  # Safety
-        ///  `output` is writable for one presentation header.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_presentation_screen", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_presentation_screen(ulong world, uint width, uint height, ulong glyph_floor, DisunityPresentation* output);
     }
 }

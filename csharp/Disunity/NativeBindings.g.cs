@@ -156,6 +156,20 @@ namespace Disunity.Native
         [DllImport(__DllName, EntryPoint = "disunity_animator_play", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_animator_play(ulong world, ulong handle, int state_hash, float normalized_time);
         /// <summary>
+        ///  Plays a state of the animator's controller by its short or full-path hash at a
+        ///  time in seconds.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_animator_play_fixed", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_animator_play_fixed(ulong world, ulong handle, int state_hash, float fixed_time);
+        /// <summary>
+        ///  Whether the animator's controller has a state with this short or full-path hash.
+        ///
+        ///  # Safety
+        ///  A non-null `output` must be writable for one `u32`.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_animator_has_state", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_animator_has_state(ulong world, ulong handle, int state_hash, uint* output);
+        /// <summary>
         ///  Sets an animator's speed, which multiplies every state's speed.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_animator_speed_write", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -727,21 +741,5 @@ namespace Disunity.Native
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_cleanup_flush", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_cleanup_flush(ulong world, DisunityAdvance* output);
-        /// <summary>
-        ///  Copies the last diagnostic into independently owned storage.
-        ///  # Safety
-        ///  `output` is writable for one buffer descriptor.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_error_take", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_error_take(ulong world, DisunityBuffer* output);
-        /// <summary>
-        ///  No partial copies. A capacity probe returns BUDGET and the required byte count.
-        ///  # Safety
-        ///  `output` is writable for capacity bytes, `written` for one u32.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_buffer_copy", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_buffer_copy(ulong handle, byte* output, uint capacity, uint* written);
-        [DllImport(__DllName, EntryPoint = "disunity_buffer_free", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_buffer_free(ulong handle);
     }
 }

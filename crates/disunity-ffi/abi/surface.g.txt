@@ -7,8 +7,10 @@ fn disunity_animation_clip_register(world: u64, name: u64, length: f32, frame_ra
 fn disunity_animation_controller_register(world: u64, name: u64, states: *const DisunityControllerState, state_count: u32, default_state: u32, output: *mut u64) -> DisunityResult
 fn disunity_animator_controller_write(world: u64, handle: u64, controller: u64) -> DisunityResult
 fn disunity_animator_diagnostics_count(world: u64, handle: u64, output: *mut u32) -> DisunityResult
+fn disunity_animator_has_state(world: u64, handle: u64, state_hash: i32, output: *mut u32) -> DisunityResult
 fn disunity_animator_pause(world: u64, handle: u64) -> DisunityResult
 fn disunity_animator_play(world: u64, handle: u64, state_hash: i32, normalized_time: f32) -> DisunityResult
+fn disunity_animator_play_fixed(world: u64, handle: u64, state_hash: i32, fixed_time: f32) -> DisunityResult
 fn disunity_animator_resume(world: u64, handle: u64) -> DisunityResult
 fn disunity_animator_speed_read(world: u64, handle: u64, output: *mut f32) -> DisunityResult
 fn disunity_animator_speed_write(world: u64, handle: u64, speed: f32) -> DisunityResult

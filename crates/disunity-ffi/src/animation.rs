@@ -414,6 +414,45 @@ pub extern "C" fn disunity_animator_play(
     })
 }
 
+/// Plays a state of the animator's controller by its short or full-path hash at a
+/// time in seconds.
+#[unsafe(no_mangle)]
+pub extern "C" fn disunity_animator_play_fixed(
+    world: u64,
+    handle: u64,
+    state_hash: i32,
+    fixed_time: f32,
+) -> DisunityResult {
+    mutate(world, |session| {
+        let id = animator(session, handle)?;
+        session
+            .native
+            .play_animator_state_in_fixed_time(id, state_hash, fixed_time)?;
+        Ok(())
+    })
+}
+
+/// Whether the animator's controller has a state with this short or full-path hash.
+///
+/// # Safety
+/// A non-null `output` must be writable for one `u32`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn disunity_animator_has_state(
+    world: u64,
+    handle: u64,
+    state_hash: i32,
+    output: *mut u32,
+) -> DisunityResult {
+    if output.is_null() {
+        return DisunityResult::invalid_argument();
+    }
+    read(world, |session| {
+        let id = animator(session, handle)?;
+        unsafe { *output = u32::from(session.native.animator_has_state(id, state_hash)?) };
+        Ok(())
+    })
+}
+
 /// Sets an animator's speed, which multiplies every state's speed.
 #[unsafe(no_mangle)]
 pub extern "C" fn disunity_animator_speed_write(

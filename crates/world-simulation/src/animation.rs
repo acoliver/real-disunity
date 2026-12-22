@@ -160,6 +160,13 @@ pub struct AnimatorStateInfo {
     pub speed: f32,
 }
 
+/// Where Play enters a state: in clip lengths or in seconds.
+#[derive(Clone, Copy)]
+enum StateTime {
+    Normalized(f32),
+    Seconds(f32),
+}
+
 /// One animator's playback.
 #[derive(Clone, Debug)]
 pub(crate) struct Playback {
@@ -372,9 +379,53 @@ impl World {
         state_hash: i32,
         normalized_time: f32,
     ) -> Result<(), WorldError> {
+        self.play_state_at(animator, state_hash, StateTime::Normalized(normalized_time))
+    }
+
+    /// Enters the state whose short name or full path hashes to `state_hash` at `seconds` into
+    /// it, as [`World::play_animator_state`] does at a normalized time.
+    pub fn play_animator_state_in_fixed_time(
+        &mut self,
+        animator: ComponentHandle,
+        state_hash: i32,
+        seconds: f32,
+    ) -> Result<(), WorldError> {
+        self.play_state_at(animator, state_hash, StateTime::Seconds(seconds))
+    }
+
+    /// Whether the animator's controller has a state whose short name or full path hashes to
+    /// `state_hash`; false when it plays no controller.
+    pub fn animator_has_state(
+        &self,
+        animator: ComponentHandle,
+        state_hash: i32,
+    ) -> Result<bool, WorldError> {
         self.require_animator(animator)?;
-        if !normalized_time.is_finite() {
-            return Err(invalid("a normalized time is not finite"));
+        let Some(controller) = self
+            .animation
+            .playback
+            .get(&animator)
+            .and_then(|playback| playback.controller)
+        else {
+            return Ok(false);
+        };
+        Ok(self
+            .controller(controller)?
+            .states
+            .iter()
+            .any(|s| s.short_name_hash == state_hash || s.full_path_hash == state_hash))
+    }
+
+    fn play_state_at(
+        &mut self,
+        animator: ComponentHandle,
+        state_hash: i32,
+        at: StateTime,
+    ) -> Result<(), WorldError> {
+        self.require_animator(animator)?;
+        let (StateTime::Normalized(value) | StateTime::Seconds(value)) = at;
+        if !value.is_finite() {
+            return Err(invalid("a state time is not finite"));
         }
         let controller = self
             .animation
@@ -388,8 +439,10 @@ impl World {
             .enumerate()
             .find(|(_, s)| s.short_name_hash == state_hash || s.full_path_hash == state_hash)
             .ok_or_else(|| invalid("the animator's controller has no state with this hash"))?;
-        let length = self.state_length(state)?;
-        let time = f64::from(normalized_time) * f64::from(length);
+        let time = match at {
+            StateTime::Normalized(value) => f64::from(value) * f64::from(self.state_length(state)?),
+            StateTime::Seconds(value) => f64::from(value),
+        };
         let playback = self.animation.playback.get_mut(&animator).expect("checked");
         playback.enter(index, time);
         Ok(())

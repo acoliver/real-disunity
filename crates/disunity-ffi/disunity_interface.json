@@ -46,12 +46,22 @@
       "rets": "DisunityResult"
     },
     {
+      "name": "disunity_animator_has_state",
+      "since": "7.0.0",
+      "rets": "DisunityResult"
+    },
+    {
       "name": "disunity_animator_pause",
       "since": "7.0.0",
       "rets": "DisunityResult"
     },
     {
       "name": "disunity_animator_play",
+      "since": "7.0.0",
+      "rets": "DisunityResult"
+    },
+    {
+      "name": "disunity_animator_play_fixed",
       "since": "7.0.0",
       "rets": "DisunityResult"
     },

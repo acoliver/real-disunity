@@ -564,7 +564,6 @@ fn expected_system(spec: &SystemSpec) -> ParticleSystem {
         game_object: ptr(19086),
         duration: 2.5,
         simulation_speed: 0.75,
-        enabled: true,
         stop_action: 0,
         culling_mode: 0,
         ring_buffer_mode: 0,

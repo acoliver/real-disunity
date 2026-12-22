@@ -16,7 +16,7 @@ pub struct ParticleSystemRenderer {
     /// Meaning unknown.
     pub unknown_149_150: [u8; 2],
     /// Meaning unknown.
-    pub sort_mode: u8,
+    pub unknown_renderer_value_a: u8,
     pub min_particle_size: f32,
     pub max_particle_size: f32,
     pub camera_velocity_scale: f32,
@@ -31,14 +31,14 @@ pub struct ParticleSystemRenderer {
     pub alignment: i32,
     pub pivot: [f32; 3],
     /// Meaning unknown.
-    pub unknown_188_flip: [f32; 3],
+    pub unknown_renderer_values_b: [f32; 3],
     /// Meaning unknown.
-    pub unknown_212: u32,
+    pub unknown_renderer_value_c: u32,
     /// Meaning unknown.
-    pub unknown_216: f32,
+    pub unknown_renderer_value_d: f32,
     /// Meaning unknown.
-    pub unknown_220: f32,
-    /// Vertex stream byte lists, one per stream, padded to four bytes.
+    pub unknown_renderer_value_e: f32,
+    /// A byte list padded to four bytes.
     pub vertex_streams: Vec<u8>,
     /// Meaning unknown.
     pub unknown_between_streams: u32,
@@ -54,7 +54,7 @@ impl Layout for ParticleSystemRenderer {
         let renderer = Renderer::read(r)?;
         let render_mode = r.u8()?;
         let unknown_149_150 = r.bytes()?;
-        let sort_mode = r.u8()?;
+        let unknown_renderer_value_a = r.u8()?;
         r.align()?;
         let min_particle_size = r.f32()?;
         let max_particle_size = r.f32()?;
@@ -66,10 +66,10 @@ impl Layout for ParticleSystemRenderer {
         let unknown_180 = r.f32()?;
         let alignment = r.i32()?;
         let pivot = r.floats()?;
-        let unknown_188_flip = r.floats()?;
-        let unknown_212 = r.u32()?;
-        let unknown_216 = r.f32()?;
-        let unknown_220 = r.f32()?;
+        let unknown_renderer_values_b = r.floats()?;
+        let unknown_renderer_value_c = r.u32()?;
+        let unknown_renderer_value_d = r.f32()?;
+        let unknown_renderer_value_e = r.f32()?;
         let vertex_streams = read_byte_list(r)?;
         let unknown_between_streams = r.u32()?;
         let second_vertex_streams = read_byte_list(r)?;
@@ -82,7 +82,7 @@ impl Layout for ParticleSystemRenderer {
             renderer,
             render_mode,
             unknown_149_150,
-            sort_mode,
+            unknown_renderer_value_a,
             min_particle_size,
             max_particle_size,
             camera_velocity_scale,
@@ -93,10 +93,10 @@ impl Layout for ParticleSystemRenderer {
             unknown_180,
             alignment,
             pivot,
-            unknown_188_flip,
-            unknown_212,
-            unknown_216,
-            unknown_220,
+            unknown_renderer_values_b,
+            unknown_renderer_value_c,
+            unknown_renderer_value_d,
+            unknown_renderer_value_e,
             vertex_streams,
             unknown_between_streams,
             second_vertex_streams,

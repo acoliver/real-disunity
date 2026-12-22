@@ -14,7 +14,6 @@ pub struct ParticleSystem {
     pub game_object: PPtr,
     pub duration: f32,
     pub simulation_speed: f32,
-    pub enabled: bool,
     /// Meaning unknown.
     pub stop_action: i32,
     /// Meaning unknown.
@@ -64,11 +63,12 @@ impl Layout for ParticleSystem {
 
     fn read(r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
         let game_object = r.pptr()?;
-        let enabled = r.bool()?;
-        r.align()?;
+        let duration = r.f32()?;
+        let simulation_speed = r.f32()?;
         let value = Self {
             game_object,
-            enabled,
+            duration,
+            simulation_speed,
             stop_action: r.i32()?,
             culling_mode: r.i32()?,
             ring_buffer_mode: r.i32()?,

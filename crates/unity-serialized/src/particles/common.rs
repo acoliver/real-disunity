@@ -54,7 +54,7 @@ impl AnimationCurve {
 }
 
 /// A value sampled between a maximum and a minimum, each either a constant or a curve.
-/// `mode` 0 uses the constants, 1 uses curves, 2 uses constants and curves, 3 uses curves.
+/// `mode` 0 is constant, 1 is a curve, 2 is random between two curves, and 3 is random between two constants.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MinMaxCurve {
     pub mode: i32,
@@ -126,8 +126,8 @@ impl Gradient {
 }
 
 /// A colour sampled between a maximum and a minimum, each a constant colour or a gradient.
-/// `mode` 0 uses the constants, 1 uses gradients, 2 uses constants and gradients, 3 uses
-/// gradients, 4 is a random choice between the two constants.
+/// `mode` 0 is a colour, 1 a gradient, 2 random between two colours, 3 random between two
+/// gradients, and 4 a random colour from a gradient.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MinMaxGradient {
     pub mode: i32,
@@ -178,5 +178,5 @@ impl Burst {
 
 /// A burst list: a count, then one burst per entry.
 pub fn read_bursts(r: &mut ObjectReader<'_>) -> Result<Vec<Burst>, SerializedError> {
-    r.array("burst", 16, Burst::read)
+    r.array("burst", 60, Burst::read)
 }

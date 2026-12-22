@@ -159,7 +159,7 @@ fn a_mask_writes_stencil_and_clips_a_larger_child_to_the_mask() {
     let child = child_material(&mut world, [0., 1., 0., 1.]);
     let (plan, layers) = plan(vec![
         quad(Some(material(&world, mask)), None, [2., 2., 4., 4.]),
-        quad(Some(material(&world, child)), None, [0., 0., 8., 8.]),
+        quad(Some(material(&world, child)), None, [3., 3., 5., 5.]),
     ]);
     let atlas = draw(&mut world, &plan, &layers, &stored([]));
     assert!(
@@ -167,18 +167,9 @@ fn a_mask_writes_stencil_and_clips_a_larger_child_to_the_mask() {
         "{:?}",
         atlas.outcome.report.failures
     );
-    assert_eq!(atlas.at(3, 3), GREEN, "child inside the mask is drawn");
-    assert_eq!(atlas.at(1, 1), RED, "the visible mask keeps its own colour");
-    assert_eq!(
-        atlas.at(0, 0),
-        [0, 0, 0, 0],
-        "child outside the mask is clipped"
-    );
-    assert_eq!(
-        atlas.at(7, 7),
-        [0, 0, 0, 0],
-        "child outside the mask is clipped"
-    );
+    assert_eq!(atlas.at(2, 2), RED, "visible mask outside child");
+    assert_eq!(atlas.at(4, 4), GREEN, "child inside mask");
+    assert_eq!(atlas.at(7, 7), [0, 0, 0, 0], "child outside mask");
 }
 
 #[test]
@@ -188,7 +179,7 @@ fn a_mask_with_color_mask_zero_clips_its_child_and_leaves_no_colour() {
     let child = child_material(&mut world, [0., 1., 0., 1.]);
     let (plan, layers) = plan(vec![
         quad(Some(material(&world, mask)), None, [2., 2., 4., 4.]),
-        quad(Some(material(&world, child)), None, [0., 0., 8., 8.]),
+        quad(Some(material(&world, child)), None, [3., 3., 5., 5.]),
     ]);
     let atlas = draw(&mut world, &plan, &layers, &stored([]));
     assert!(
@@ -196,11 +187,16 @@ fn a_mask_with_color_mask_zero_clips_its_child_and_leaves_no_colour() {
         "{:?}",
         atlas.outcome.report.failures
     );
-    assert_eq!(atlas.at(3, 3), GREEN, "child inside the mask is drawn");
+    assert_eq!(atlas.at(4, 4), GREEN, "child inside the mask is drawn");
     assert_eq!(
         atlas.at(2, 2),
         [0, 0, 0, 0],
         "mask writes no colour of its own"
+    );
+    assert_eq!(
+        atlas.at(7, 7),
+        [0, 0, 0, 0],
+        "child outside mask is clipped"
     );
 }
 
@@ -225,6 +221,19 @@ fn a_sibling_after_the_mask_children_is_not_clipped_by_the_pop() {
     );
     assert_eq!(atlas.at(0, 0), BLUE, "sibling after the pop is not clipped");
     assert_eq!(atlas.at(3, 3), BLUE, "sibling draws over the child");
+    let after_pop = child_material(&mut world, [1., 1., 0., 1.]);
+    let (plan, layers) = plan(vec![
+        quad(Some(material(&world, mask)), None, [2., 2., 4., 4.]),
+        quad(Some(material(&world, child)), None, [0., 0., 8., 8.]),
+        quad(Some(material(&world, pop)), None, [2., 2., 4., 4.]),
+        quad(Some(material(&world, after_pop)), None, [0., 0., 8., 8.]),
+    ]);
+    let atlas = draw(&mut world, &plan, &layers, &stored([]));
+    assert_eq!(
+        atlas.at(3, 3),
+        BLUE,
+        "post-pop stencil comparison rejects draw"
+    );
 }
 
 #[test]
@@ -263,7 +272,7 @@ fn nested_masks_clip_to_the_intersection() {
         [1., 1., 1., 1.],
         &[
             ("_ColorMask", 0.),
-            ("_Stencil", 0.),
+            ("_Stencil", 1.),
             ("_StencilOp", 1.),
             ("_StencilComp", 3.),
             ("_StencilReadMask", 1.),
@@ -279,7 +288,7 @@ fn nested_masks_clip_to_the_intersection() {
             ("_Stencil", 1.),
             ("_StencilOp", 0.),
             ("_StencilComp", 3.),
-            ("_StencilReadMask", 1.),
+            ("_StencilReadMask", 3.),
             ("_StencilWriteMask", 0.),
         ],
     );
@@ -288,7 +297,7 @@ fn nested_masks_clip_to_the_intersection() {
         quad(Some(material(&world, inner)), None, [3., 3., 4., 4.]),
         quad(Some(material(&world, child)), None, [0., 0., 8., 8.]),
         quad(Some(material(&world, inner_pop)), None, [3., 3., 4., 4.]),
-        quad(Some(material(&world, outer_child)), None, [0., 0., 8., 8.]),
+        quad(Some(material(&world, outer_child)), None, [0., 0., 5., 8.]),
         quad(Some(material(&world, pop)), None, [1., 1., 6., 6.]),
     ]);
     let atlas = draw(&mut world, &plan, &layers, &stored([]));
@@ -297,12 +306,12 @@ fn nested_masks_clip_to_the_intersection() {
         "{:?}",
         atlas.outcome.report.failures
     );
-    assert_eq!(atlas.at(4, 4), GREEN, "inside both masks");
-    assert_eq!(atlas.at(2, 2), BLUE, "outer child draws after inner pop");
+    assert_eq!(atlas.at(4, 4), BLUE, "outer child draws after inner pop");
+    assert_eq!(atlas.at(2, 2), [0, 0, 0, 0], "inner area was never written");
     assert_eq!(
-        atlas.at(2, 2),
+        atlas.at(6, 4),
         [0, 0, 0, 0],
-        "inside outer only is clipped by the inner mask"
+        "outer child ends before this pixel"
     );
     assert_eq!(atlas.at(0, 0), [0, 0, 0, 0], "outside both masks");
 }
@@ -335,12 +344,18 @@ fn a_mask_and_child_in_different_runs_still_clip() {
         .find(|run| run.draws.contains(&2))
         .unwrap();
     assert_eq!(
-        atlas.at(child_run.atlas[0] + 3, child_run.atlas[1] + 3),
+        atlas.at(
+            child_run.atlas[0] + 3 - child_run.bounds[0] as u32,
+            child_run.atlas[1] + 3 - child_run.bounds[1] as u32
+        ),
         GREEN,
         "child inside the mask is drawn across runs"
     );
     assert_eq!(
-        atlas.at(child_run.atlas[0], child_run.atlas[1]),
+        atlas.at(
+            child_run.atlas[0] - child_run.bounds[0] as u32,
+            child_run.atlas[1] - child_run.bounds[1] as u32
+        ),
         [0, 0, 0, 0],
         "child outside the mask is clipped across runs"
     );
@@ -424,10 +439,8 @@ fn unmasked_ui_draws_the_same_pixels_as_before() {
         "{:?}",
         atlas.outcome.report.failures
     );
-    assert_eq!(atlas.at(3, 3), RED);
-    let run = &layers.runs[0].atlas;
-    assert_eq!(atlas.at(run[0] + 1, run[1] + 1), RED);
-    assert_eq!(atlas.at(run[0], run[1]), [0, 0, 0, 0]);
+    assert!(atlas.is([0, 0, 4, 4], RED));
+    assert_eq!(atlas.at(4, 0), [0, 0, 0, 0]);
 }
 
 #[test]

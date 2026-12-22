@@ -137,23 +137,23 @@ fn declared_store_charge_lasts_until_the_retired_resident_is_collected() {
         width: 8,
         height: 8,
     };
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while streaming.retired.is_empty() {
-        context.device().poll(wgpu::PollType::Poll).unwrap();
-        let outcome = streaming.publish(
-            &context,
-            &mut resident,
-            &mut presentation,
-            &mut host,
-            Some(viewport),
-        );
-        outcome.unwrap();
-        assert!(
-            std::time::Instant::now() < deadline,
-            "replacement did not publish"
-        );
-        std::thread::yield_now();
-    }
+    wait_for_retired(
+        &context,
+        &mut streaming,
+        &mut resident,
+        &mut presentation,
+        &mut host,
+        viewport,
+    );
+    assert_retirement_lifecycle(&context, &mut streaming, &mut resident, &host);
+}
+
+fn assert_retirement_lifecycle(
+    context: &super::super::GpuContext,
+    streaming: &mut Streaming,
+    resident: &mut super::super::Resident,
+    host: &RetainedHost,
+) {
     assert_eq!(host.ready_generation(), 1);
     assert_eq!(streaming.retired.len(), 1);
     let serial = streaming.retired[0].0;
@@ -162,15 +162,15 @@ fn declared_store_charge_lasts_until_the_retired_resident_is_collected() {
         resident.scene_mut().declared_resources().unwrap().bytes(),
         32
     );
-    assert_census_total(&context, "old declared store census", 16);
-    assert_census_total(&context, "new declared store census", 32);
+    assert_census_total(context, "old declared store census", 16);
+    assert_census_total(context, "new declared store census", 32);
     streaming.collect(serial - 1);
     assert_eq!(streaming.retired.len(), 1);
-    assert_census_total(&context, "old declared store census", 16);
-    assert_census_total(&context, "new declared store census", 32);
+    assert_census_total(context, "old declared store census", 16);
+    assert_census_total(context, "new declared store census", 32);
     streaming.collect(serial);
     assert!(streaming.retired.is_empty());
-    assert_census_total(&context, "new declared store census", 32);
+    assert_census_total(context, "new declared store census", 32);
     let snapshot = context.submission().census().snapshot();
     assert!(
         !snapshot
@@ -179,6 +179,28 @@ fn declared_store_charge_lasts_until_the_retired_resident_is_collected() {
             .any(|(name, _)| name == "old declared store census"),
         "the retired store's census entry drops once the retired resident is collected"
     );
+}
+
+fn wait_for_retired(
+    context: &super::super::GpuContext,
+    streaming: &mut Streaming,
+    resident: &mut super::super::Resident,
+    presentation: &mut Presentation,
+    host: &mut RetainedHost,
+    viewport: Viewport,
+) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while streaming.retired.is_empty() {
+        context.device().poll(wgpu::PollType::Poll).unwrap();
+        streaming
+            .publish(context, resident, presentation, host, Some(viewport))
+            .unwrap();
+        assert!(
+            std::time::Instant::now() < deadline,
+            "replacement did not publish"
+        );
+        std::thread::yield_now();
+    }
 }
 
 fn old_game() -> crate::GameRendering {

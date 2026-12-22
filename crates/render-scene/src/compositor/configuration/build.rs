@@ -128,7 +128,7 @@ fn finish_renderer(
     install_jitter(renderer, settings)?;
     // The route registers first: the inventory borrows the route's targets only when the
     // handle is on the renderer before it installs.
-    renderer.game.route = carried.route.clone();
+    renderer.game.route.clone_from(&carried.route);
     // The inventory installs first: what its factories draw decides whether the stock water
     // registers.
     settings

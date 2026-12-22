@@ -30,6 +30,20 @@ use worldrunner_render_program::runtime::{
 #[cfg(feature = "test-support")]
 #[path = "resources_readback.rs"]
 mod readback;
+
+fn buffer_size(label: &str, contents: &[u8], maximum: u64) -> Result<u64, GameResourceError> {
+    if contents.is_empty() {
+        return Err(refuse(label, "a buffer needs at least one byte"));
+    }
+    let bytes = (contents.len() as u64).next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT);
+    if bytes > maximum {
+        return Err(GameResourceError::Allocation {
+            label: label.to_owned(),
+            reason: format!("buffer size {bytes} exceeds the device limit {maximum}"),
+        });
+    }
+    Ok(bytes)
+}
 /// What a declared buffer is bound as. Every declared buffer can also be written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GameBufferUsage {
@@ -302,26 +316,17 @@ impl GameResources {
         declaration: &GameBufferDeclaration<'_>,
     ) -> Result<GameBuffer, GameResourceError> {
         let label = declaration.label;
-        if declaration.contents.is_empty() {
-            return Err(refuse(label, "a buffer needs at least one byte"));
-        }
+        let bytes = buffer_size(
+            label,
+            declaration.contents,
+            self.device.limits().max_buffer_size,
+        )?;
         let (usage, class) = match declaration.usage {
             GameBufferUsage::Uniform => (wgpu::BufferUsages::UNIFORM, ResourceClass::Uniform),
             GameBufferUsage::Storage => (wgpu::BufferUsages::STORAGE, ResourceClass::Uniform),
             GameBufferUsage::Vertex => (wgpu::BufferUsages::VERTEX, ResourceClass::Mesh),
             GameBufferUsage::Index => (wgpu::BufferUsages::INDEX, ResourceClass::Mesh),
         };
-        let bytes =
-            (declaration.contents.len() as u64).next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT);
-        if bytes > self.device.limits().max_buffer_size {
-            return Err(GameResourceError::Allocation {
-                label: label.to_owned(),
-                reason: format!(
-                    "buffer size {bytes} exceeds the device limit {}",
-                    self.device.limits().max_buffer_size
-                ),
-            });
-        }
         let hold = self.admit(label, bytes)?;
         let census = self.authority.census().clone();
         let device = self.device.clone();

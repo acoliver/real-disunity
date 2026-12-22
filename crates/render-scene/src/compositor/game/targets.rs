@@ -440,7 +440,7 @@ pub(super) struct SubresourceWrite {
 
 /// What one frame leaves in one persistent backing: for each (layer, mip) it wrote, whether the
 /// last write stored its contents.
-pub(super) struct FrameEffect {
+pub(crate) struct FrameEffect {
     pub(super) backing: Arc<Backing>,
     pub(super) written: Vec<SubresourceWrite>,
 }

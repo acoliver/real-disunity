@@ -1,5 +1,12 @@
 //! Storage and frame-state accounting for declared game targets.
-use super::*;
+use super::{
+    AllocationSet, AttachmentView, Backing, FrameEffect, FrameError, PassDeclaration, PlanMemo,
+    PrepareContext, ResourceRef, RouteTarget, RouteViewFn, Source, SubresourceWrite,
+    TargetDeclaration, WriteKey,
+};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 
 /// The textures behind every declared target of one renderer generation. A generation's store
 /// is made privately, from the store of the generation it replaces, and becomes the renderer's
@@ -19,7 +26,7 @@ pub(crate) struct TargetStore {
     pub(crate) views: Arc<AtomicU64>,
     /// The plans `plan_pass` computed for the generation this store belongs to, shared by every
     /// [`GameTargets`] of it, so a renderer replacement that keeps the store keeps its plans.
-    pub(crate) plan_memo: Arc<PlanMemo>,
+    pub(super) plan_memo: Arc<PlanMemo>,
 }
 
 impl TargetStore {

@@ -98,7 +98,7 @@ enum LoadShape {
 
 /// One declared target's backing as the key holds it.
 #[derive(Clone, PartialEq, Eq)]
-pub(super) struct TargetShape {
+pub(crate) struct TargetShape {
     name: &'static str,
     format: wgpu::TextureFormat,
     extent: [u32; 2],

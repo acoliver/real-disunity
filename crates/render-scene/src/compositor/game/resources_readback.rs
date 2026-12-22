@@ -1,4 +1,5 @@
 use super::{GameBuffer, GameResourceError, GameResources};
+use wgpu::{Buffer, Device};
 use worldrunner_render_gpu::census::ResourceClass;
 
 impl GameResources {
@@ -29,54 +30,62 @@ impl GameResources {
                 },
             )
             .map_err(GameResourceError::from)?;
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        encoder.copy_buffer_to_buffer(&source, 0, &staging, 0, size);
-        let submitted = self
-            .authority
-            .submit_commands([encoder.finish()])
-            .map_err(|error| GameResourceError::Readback {
-                label: label.clone(),
-                reason: error.to_string(),
-            })?;
-        submitted
-            .index()
-            .map_err(|error| GameResourceError::Readback {
-                label: label.clone(),
-                reason: error.to_string(),
-            })?;
-        let (send, receive) = std::sync::mpsc::channel();
-        staging
-            .slice(..)
-            .map_async(wgpu::MapMode::Read, move |result| {
-                let _ = send.send(result);
-            });
-        self.device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .map_err(|error| GameResourceError::Readback {
-                label: label.clone(),
-                reason: error.to_string(),
-            })?;
-        receive
-            .recv()
-            .map_err(|error| GameResourceError::Readback {
-                label: label.clone(),
-                reason: error.to_string(),
-            })?
-            .map_err(|error| GameResourceError::Readback {
-                label: label.clone(),
-                reason: error.to_string(),
-            })?;
-        let bytes = staging
-            .slice(..)
-            .get_mapped_range()
-            .map_err(|error| GameResourceError::Readback {
-                label: label.clone(),
-                reason: error.to_string(),
-            })?
-            .to_vec();
-        staging.unmap();
-        Ok(bytes)
+        submit_copy(self, &source, &staging, size, &label)?;
+        resolve_staging(&self.device, &staging, &label)
+    }
+}
+
+fn submit_copy(
+    resources: &GameResources,
+    source: &Buffer,
+    staging: &Buffer,
+    size: u64,
+    label: &str,
+) -> Result<(), GameResourceError> {
+    let mut encoder = resources
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    encoder.copy_buffer_to_buffer(source, 0, staging, 0, size);
+    let submitted = resources
+        .authority
+        .submit_commands([encoder.finish()])
+        .map_err(|error| readback_error(label, error))?;
+    submitted
+        .index()
+        .map_err(|error| readback_error(label, error))?;
+    Ok(())
+}
+
+fn resolve_staging(
+    device: &Device,
+    staging: &Buffer,
+    label: &str,
+) -> Result<Vec<u8>, GameResourceError> {
+    let (send, receive) = std::sync::mpsc::channel();
+    staging
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, move |result| {
+            let _ = send.send(result);
+        });
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(|error| readback_error(label, error))?;
+    receive
+        .recv()
+        .map_err(|error| readback_error(label, error))?
+        .map_err(|error| readback_error(label, error))?;
+    let bytes = staging
+        .slice(..)
+        .get_mapped_range()
+        .map_err(|error| readback_error(label, error))?
+        .to_vec();
+    staging.unmap();
+    Ok(bytes)
+}
+
+fn readback_error(label: &str, error: impl std::fmt::Display) -> GameResourceError {
+    GameResourceError::Readback {
+        label: label.to_owned(),
+        reason: error.to_string(),
     }
 }

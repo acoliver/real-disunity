@@ -42,7 +42,7 @@ use crate::{
     player_environment::plan_environment,
     player_files::PlayerFiles,
     player_graphics::{plan_camera, plan_canvas, plan_canvas_group, plan_light},
-    player_particles::{particle_materials, plan_particle_renderer, plan_particle_system},
+    player_particles::{plan_particle_renderer, plan_particle_system},
     player_scripts::script_fields,
     player_shader_refs::SceneSource,
     player_sorting::plan_sorting_group,
@@ -564,29 +564,20 @@ impl<'t> PlayerPlanner<'t> {
                 let system: worldrunner_unity_serialized::particles::ParticleSystem =
                     src.files().local(&self.path, component)?.decode(id)?;
                 let custom = self.planned_transform(system.custom_space_reference);
-                Ok(plan_particle_system(
-                    owner,
-                    &system,
-                    custom,
-                    &mut self.differences,
-                ))?
+                plan_particle_system(owner, &system, custom, &mut self.differences)
             }
             ClassId::PARTICLE_SYSTEM_RENDERER => {
                 let renderer: worldrunner_unity_serialized::particles::ParticleSystemRenderer =
                     src.files().local(&self.path, component)?.decode(id)?;
-                let slots = particle_materials(
-                    owner,
-                    &renderer.renderer,
-                    |pptr| src.asset(&self.path, pptr),
-                    &mut self.differences,
-                );
-                Ok(plan_particle_renderer(
+                let slots =
+                    self.material_slots(src, owner, "ParticleSystemRenderer", &renderer.renderer);
+                plan_particle_renderer(
                     owner,
                     &renderer,
                     slots,
                     |pptr| src.asset(&self.path, pptr),
                     &mut self.differences,
-                ))?
+                )
             }
             ClassId::SKINNED_MESH_RENDERER => {
                 let skinned: SkinnedMeshRenderer =

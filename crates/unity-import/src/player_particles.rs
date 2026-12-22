@@ -2,17 +2,16 @@
 
 use serde::Serialize;
 use worldrunner_unity_serialized::{
-    graphics::Renderer,
     object::PPtr,
     particles::{
         AnimationCurve, MinMaxCurve, MinMaxGradient, ParticleSystem, ParticleSystemRenderer,
     },
 };
 
-use crate::{plan::PlanComponent, renderers::plan_material_slots};
+use crate::plan::PlanComponent;
 
 #[derive(Clone, Debug, Serialize)]
-pub(crate) struct PlanCurve {
+pub struct PlanCurve {
     pub mode: i32,
     pub scalar_max: f32,
     pub scalar_min: f32,
@@ -21,7 +20,7 @@ pub(crate) struct PlanCurve {
 }
 
 #[derive(Clone, Debug, Serialize)]
-pub(crate) struct PlanAnimationCurve {
+pub struct PlanAnimationCurve {
     pub keys: Vec<PlanKeyframe>,
     pub pre_infinity: i32,
     pub post_infinity: i32,
@@ -29,7 +28,7 @@ pub(crate) struct PlanAnimationCurve {
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
-pub(crate) struct PlanKeyframe {
+pub struct PlanKeyframe {
     pub time: f32,
     pub value: f32,
     pub in_slope: f32,
@@ -40,7 +39,7 @@ pub(crate) struct PlanKeyframe {
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
-pub(crate) struct PlanGradientKeys {
+pub struct PlanGradientKeys {
     pub colors: [[f32; 4]; 8],
     pub color_times: [u16; 8],
     pub alpha_times: [u16; 8],
@@ -51,7 +50,7 @@ pub(crate) struct PlanGradientKeys {
 }
 
 #[derive(Clone, Debug, Serialize)]
-pub(crate) struct PlanGradient {
+pub struct PlanGradient {
     pub mode: i32,
     pub max_color: [f32; 4],
     pub min_color: [f32; 4],
@@ -60,7 +59,16 @@ pub(crate) struct PlanGradient {
 }
 
 #[derive(Clone, Debug, Serialize)]
-pub(crate) struct PlanParticleSystem {
+pub struct PlanBurst {
+    pub time: f32,
+    pub count: PlanCurve,
+    pub cycles: i32,
+    pub interval: f32,
+    pub probability: f32,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct PlanParticleSystem {
     pub duration: f32,
     pub simulation_speed: f32,
     pub loop_flag: bool,
@@ -79,6 +87,7 @@ pub(crate) struct PlanParticleSystem {
     pub start_size_z: PlanCurve,
     pub start_rotation_z: PlanCurve,
     pub max_particles: i32,
+    pub size_3d: bool,
     pub gravity_modifier: PlanCurve,
     pub shape_enabled: bool,
     pub shape_type: i32,
@@ -95,6 +104,7 @@ pub(crate) struct PlanParticleSystem {
     pub emission_enabled: bool,
     pub rate_over_time: PlanCurve,
     pub rate_over_distance: PlanCurve,
+    pub bursts: Vec<PlanBurst>,
     pub size_over_lifetime_enabled: bool,
     pub size_x: PlanCurve,
     pub size_y: PlanCurve,
@@ -219,10 +229,7 @@ pub(crate) fn plan_particle_system(
     custom_space: Option<usize>,
     differences: &mut Vec<String>,
 ) -> PlanComponent {
-    if system.simulation_space == 2
-        && !system.custom_space_reference.is_null()
-        && custom_space.is_none()
-    {
+    if system.simulation_space == 2 && custom_space.is_none() {
         differences.push(format!(
             "{owner}: ParticleSystem custom simulation space is outside the planned hierarchy"
         ));
@@ -236,6 +243,19 @@ pub(crate) fn plan_particle_system(
         if enabled {
             differences.push(format!(
                 "{owner}: ParticleSystem {module} module is not planned"
+            ));
+        }
+    }
+    for (enabled, module) in [
+        (
+            system.velocity_over_lifetime.enabled,
+            "velocity over lifetime",
+        ),
+        (system.force_over_lifetime.enabled, "force over lifetime"),
+    ] {
+        if enabled {
+            differences.push(format!(
+                "{owner}: ParticleSystem {module} world space is unknown"
             ));
         }
     }
@@ -279,6 +299,7 @@ pub(crate) fn plan_particle_system(
         start_size_z: curve(&i.start_size_z),
         start_rotation_z: curve(&i.start_rotation_z),
         max_particles: i.max_particles,
+        size_3d: i.size_3d,
         gravity_modifier: curve(&i.gravity_modifier),
         shape_enabled: s.enabled,
         shape_type: s.shape_type,
@@ -295,6 +316,17 @@ pub(crate) fn plan_particle_system(
         emission_enabled: e.enabled,
         rate_over_time: curve(&e.rate_over_time),
         rate_over_distance: curve(&e.rate_over_distance),
+        bursts: e
+            .bursts
+            .iter()
+            .map(|burst| PlanBurst {
+                time: burst.time,
+                count: curve(&burst.count),
+                cycles: burst.cycles,
+                interval: burst.interval,
+                probability: burst.probability,
+            })
+            .collect(),
         size_over_lifetime_enabled: size.enabled,
         size_x: curve(&size.x),
         size_y: curve(&size.y),
@@ -362,7 +394,11 @@ pub(crate) fn plan_particle_system(
 }
 
 fn is_zero_constant(value: &MinMaxCurve) -> bool {
-    value.mode == 0 && value.scalar_max == 0.0 && value.scalar_min == 0.0
+    match value.mode {
+        0 => value.scalar_max == 0.0,
+        3 => value.scalar_max == 0.0 && value.scalar_min == 0.0,
+        _ => false,
+    }
 }
 
 pub(crate) fn plan_particle_renderer(
@@ -408,19 +444,4 @@ pub(crate) fn plan_particle_renderer(
         pivot: renderer.pivot,
         meshes,
     }
-}
-
-pub(crate) fn particle_materials(
-    owner: &str,
-    renderer: &Renderer,
-    resolve: impl FnMut(PPtr) -> Result<usize, String>,
-    differences: &mut Vec<String>,
-) -> Vec<Option<usize>> {
-    plan_material_slots(
-        owner,
-        "ParticleSystemRenderer",
-        &renderer.materials,
-        resolve,
-        differences,
-    )
 }

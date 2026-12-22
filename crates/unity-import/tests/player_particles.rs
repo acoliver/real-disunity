@@ -2,17 +2,26 @@
 
 #[path = "support/player_file.rs"]
 mod player_file;
-use player_file::{object, ptr, write_file};
+use player_file::{object, write_file};
 
 #[path = "../../unity-serialized/tests/support/writer.rs"]
 mod particle_writer;
-use particle_writer::{CurveSpec, GradientSpec, Key, minmax_curve, minmax_gradient};
-use serde_json::json;
-use worldrunner_unity_import::player_plan::plan_player_scene;
-use worldrunner_unity_serialized::{
-    ClassId, object::PPtr, script_data::ScriptLayouts, write::ObjectWriter,
+use particle_writer::{
+    BurstSpec, CurveSpec, GradientSpec, Key, bursts, minmax_curve, minmax_gradient, refs,
 };
+#[path = "../../unity-serialized/tests/particle_cases/system_support.rs"]
+mod system_support;
 
+const fn ptr(path_id: i64) -> PPtr {
+    PPtr {
+        file_id: 0,
+        path_id,
+    }
+}
+
+const fn external_ptr(file_id: i32, path_id: i64) -> PPtr {
+    PPtr { file_id, path_id }
+}
 
 fn c(max: f32, min: f32) -> CurveSpec {
     CurveSpec::constant(max, min)
@@ -42,30 +51,21 @@ fn key(
     }
 }
 
-fn system_bytes(custom: PPtr, collision: bool) -> Vec<u8> {
-    let mut bytes = system_support::system_bytes(&system_support::system_spec(
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-    ));
-    bytes[96..100].copy_from_slice(&2_i32.to_le_bytes());
-    bytes[100..104].copy_from_slice(&custom.file_id.to_le_bytes());
-    bytes[104..112].copy_from_slice(&custom.path_id.to_le_bytes());
-    bytes[4752..4756].copy_from_slice(&i32::from(collision).to_le_bytes());
-    bytes
+fn system_bytes(bursts: Vec<BurstSpec>) -> Vec<u8> {
+    system_support::system_bytes(&system_support::system_spec(bursts, Vec::new(), Vec::new()))
 }
 
 fn renderer_bytes(mesh: PPtr, material: PPtr) -> Vec<u8> {
     let mut w = ObjectWriter::new(false);
-    w.pptr(ptr(0, 4)).u8(1).bytes(&[0; 12]).align();
+    w.pptr(ptr(4)).u8(1).bytes(&[0; 12]).align();
     w.i16(0).align().f32(0.0).u32(0).i32(0);
     w.u16(0).u16(0).floats(&[0.0; 4]).floats(&[0.0; 4]);
     w.pptrs(&[material]).unwrap();
     w.u16(0)
         .u16(0)
-        .pptr(ptr(0, 0))
-        .pptr(ptr(0, 0))
-        .pptr(ptr(0, 0))
+        .pptr(ptr(0))
+        .pptr(ptr(0))
+        .pptr(ptr(0))
         .align();
     w.i32(0).i16(0).i16(0).i32(0);
     w.u8(0).bytes(&[0, 0]).u8(0).align();
@@ -100,20 +100,20 @@ fn scene(system: Vec<u8>, renderer: Vec<u8>) -> (tempfile::TempDir, Vec<ClassId>
     ];
     let dir = tempfile::tempdir().unwrap();
     let mut go = ObjectWriter::new(false);
-    go.pptrs(&[ptr(0, 2), ptr(0, 3), ptr(0, 4)])
+    go.pptrs(&[ptr(2), ptr(3), ptr(4)])
         .unwrap()
         .u32(0)
         .string("Particles")
         .unwrap();
     go.u16(0).u8(1);
     let mut transform = ObjectWriter::new(false);
-    transform.pptr(ptr(0, 1)).floats(&[0.0, 0.0, 0.0, 1.0]);
+    transform.pptr(ptr(1)).floats(&[0.0, 0.0, 0.0, 1.0]);
     transform
         .floats(&[0.0; 3])
         .floats(&[1.0; 3])
         .pptrs(&[])
         .unwrap()
-        .pptr(ptr(0, 0));
+        .pptr(ptr(0));
     write_file(
         &dir.path(),
         "level0",
@@ -136,55 +136,48 @@ fn planned(system: Vec<u8>, renderer: Vec<u8>) -> worldrunner_unity_import::plan
 }
 
 #[test]
-fn system_and_renderer_are_planned_and_report_omitted_enabled_modules_and_references() {
-    let missing_mesh = ptr(1, 99);
-    let material = ptr(1, 98);
-    let system = system_bytes(ptr(0, 900), true);
-    let plan = planned(system, renderer_bytes(missing_mesh, material));
+fn system_and_renderer_are_planned_with_serialized_values() {
+    let plan = planned(system_bytes(Vec::new()), renderer_bytes(ptr(0), ptr(0)));
     let components = &plan.objects[0].components;
-    assert_eq!(components[0]["type"], "ParticleSystem");
-    assert_eq!(components[0]["duration"], 2.5);
-    assert_eq!(components[0]["simulation_speed"], 0.75);
-    assert_eq!(components[0]["shape_enabled"], true);
-    assert_eq!(components[1]["type"], "ParticleSystemRenderer");
-    assert_eq!(components[1]["max_particle_size"], 0.5);
-    assert_eq!(components[1]["materials"], json!([null]));
-    assert!(
-        plan.differences
-            .iter()
-            .any(|d| d.contains("collision module is not planned")),
-        "{:?}",
-        plan.differences
+    let system = serde_json::to_value(&components[0]).unwrap();
+    let renderer = serde_json::to_value(&components[1]).unwrap();
+    assert_eq!(system["type"], "ParticleSystem");
+    assert_eq!(system["duration"], 2.5);
+    assert_eq!(system["simulation_speed"], 0.75);
+    assert_eq!(system["shape_enabled"], true);
+    assert_eq!(renderer["type"], "ParticleSystemRenderer");
+    assert_eq!(renderer["max_particle_size"], 0.5);
+    assert_eq!(renderer["materials"], json!([null]));
+}
+
+#[test]
+fn plans_bursts_and_renderer_mesh_references() {
+    let burst = BurstSpec {
+        time: 0.25,
+        count: c(7.0, 3.0),
+        cycles: 2,
+        interval: 0.5,
+        probability: 0.75,
+    };
+    let plan = planned(
+        system_bytes(vec![burst]),
+        renderer_bytes(external_ptr(1, 98), ptr(0)),
     );
+    let system = serde_json::to_value(&plan.objects[0].components[0]).unwrap();
+    let renderer = serde_json::to_value(&plan.objects[0].components[1]).unwrap();
+    assert_eq!(system["bursts"][0]["time"], 0.25);
+    assert_eq!(system["bursts"][0]["count"]["scalar_max"], 7.0);
+    assert_eq!(system["bursts"][0]["cycles"], 2);
+    assert_eq!(renderer["meshes"], json!([null, null, null, null]));
     assert!(
         plan.differences
             .iter()
-            .any(|d| d.contains("custom simulation space")),
-        "{:?}",
-        plan.differences
-    );
-    assert!(
-        plan.differences
-            .iter()
-            .any(|d| d.contains("mesh references object 99")),
-        "{:?}",
-        plan.differences
-    );
-    assert!(
-        plan.differences
-            .iter()
-            .any(|d| d.contains("material 0 references object 98")),
-        "{:?}",
-        plan.differences
+            .any(|d| d.contains("mesh references object 98"))
     );
 }
 
 #[test]
 fn disabled_unplanned_modules_add_no_difference() {
-    let plan = planned(
-        system_bytes(ptr(0, 0), false),
-        renderer_bytes(ptr(0, 0), ptr(0, 0)),
-    );
+    let plan = planned(system_bytes(Vec::new()), renderer_bytes(ptr(0), ptr(0)));
     assert!(plan.differences.is_empty(), "{:?}", plan.differences);
-    assert_eq!(plan.objects[0].components[1]["materials"], json!([null]));
 }

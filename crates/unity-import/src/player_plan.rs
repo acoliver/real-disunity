@@ -641,14 +641,11 @@ impl<'t> PlayerPlanner<'t> {
     /// The object index of the planned transform a bone reference names; `None` for an empty
     /// reference, and for one to anything else, which is listed.
     fn bone(&mut self, owner: &str, what: &str, bone: PPtr) -> Option<usize> {
+        if let Some(object) = self.planned_transform(bone) {
+            return Some(object);
+        }
         if bone.is_null() {
             return None;
-        }
-        let planned = (bone.file_id == 0)
-            .then(|| self.index.get(&bone.path_id))
-            .flatten();
-        if let Some(&Target::Transform(object)) = planned {
-            return Some(object);
         }
         self.differences.push(format!(
             "{owner}: SkinnedMeshRenderer {what} references an object outside the planned hierarchy"

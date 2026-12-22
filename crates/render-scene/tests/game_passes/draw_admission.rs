@@ -13,7 +13,7 @@ use worldrunner_render_program::module::{
 };
 use worldrunner_render_program::runtime::Import;
 use worldrunner_render_scene::compositor::{
-    ColorOutput, GameBuild, GameDraw, GameFeatureFactory, GamePassSpec, GamePasses,
+    ColorOutput, GameBuild, GameDraw, GameFeatureFactory, GamePassSpec, GamePasses, GameTargets,
     GameTextureDeclaration, TargetDeclaration, TargetExtent,
 };
 use worldrunner_render_scene::wgpu;
@@ -46,6 +46,7 @@ enum Lending {
     Base,
     Resident,
     Target,
+    Missing,
     Range {
         mapped: Vec<ResourceRef>,
         reads: Vec<ResourceRef>,
@@ -176,12 +177,17 @@ impl GameFeatureFactory for AdmissionGame {
                 feature: FEATURE,
                 reason: error.to_string(),
             })?;
+        let base_imports = if matches!(*self.lending.lock().unwrap(), Lending::Missing) {
+            Vec::new()
+        } else {
+            vec![base]
+        };
         let mut draw = GameDraw::fullscreen(
             FEATURE,
             build.resources.clone(),
             program,
             layout,
-            vec![base],
+            base_imports,
         )?;
         let producer_base = build
             .resources
@@ -197,7 +203,12 @@ impl GameFeatureFactory for AdmissionGame {
             producer_layout,
             vec![producer_base],
         )?;
-        if let Lending::Range { mapped, .. } = &*self.lending.lock().unwrap() {
+        let mapped = match &*self.lending.lock().unwrap() {
+            Lending::Range { mapped, .. } => mapped.clone(),
+            Lending::Missing => vec![target_cell(0, 0)],
+            _ => Vec::new(),
+        };
+        if !mapped.is_empty() {
             draw = draw.reading(
                 mapped
                     .iter()
@@ -240,6 +251,7 @@ impl GameFeatureFactory for AdmissionGame {
                 .writing([ColorOutput::Frame]),
         };
         specs.push(reader);
+        let mut cached_views: Vec<(Range<u32>, Range<u32>, bool, Import)> = Vec::new();
         Ok(
             build.draw_feature(specs, move |context: &mut PrepareContext<'_>| {
                 let mut ready = Vec::new();
@@ -265,7 +277,7 @@ impl GameFeatureFactory for AdmissionGame {
                     }
                 }
                 let imports = match &*lending.lock().unwrap() {
-                    Lending::Base => Vec::new(),
+                    Lending::Base | Lending::Missing => Vec::new(),
                     Lending::Resident => vec![
                         resources
                             .import_texture(EngineSemantic::named(SEMANTIC), resident)
@@ -289,34 +301,26 @@ impl GameFeatureFactory for AdmissionGame {
                         array,
                         ..
                     } => {
-                        let texture = targets.texture(TARGET)?;
-                        let view = texture.create_view(&wgpu::TextureViewDescriptor {
-                            dimension: Some(if *array {
-                                wgpu::TextureViewDimension::D2Array
-                            } else {
-                                wgpu::TextureViewDimension::D2
-                            }),
-                            base_mip_level: view_mips.start,
-                            mip_level_count: Some(view_mips.end - view_mips.start),
-                            base_array_layer: view_layers.start,
-                            array_layer_count: Some(view_layers.end - view_layers.start),
-                            ..Default::default()
+                        let cached = cached_views.iter().find(|(mips, layers, dimension, _)| {
+                            mips == view_mips && layers == view_layers && dimension == array
                         });
-                        vec![Import::texture_range(
-                            EngineSemantic::named(SEMANTIC),
-                            texture,
-                            view,
-                            if *array {
-                                wgpu::TextureViewDimension::D2Array
-                            } else {
-                                wgpu::TextureViewDimension::D2
-                            },
-                            TextureRange {
-                                mips: view_mips.clone(),
-                                layers: view_layers.clone(),
-                                aspect: wgpu::TextureAspect::All,
-                            },
-                        )]
+                        if let Some((_, _, _, import)) = cached {
+                            vec![import.clone()]
+                        } else {
+                            let import = target_import(
+                                &targets,
+                                view_mips.clone(),
+                                view_layers.clone(),
+                                *array,
+                            )?;
+                            cached_views.push((
+                                view_mips.clone(),
+                                view_layers.clone(),
+                                *array,
+                                import.clone(),
+                            ));
+                            vec![import]
+                        }
                     }
                 };
                 let entry =
@@ -407,6 +411,39 @@ fn assert_refusal(result: Result<Vec<[u8; 4]>, FrameError>, expected: String) {
         Err(error) => panic!("unexpected error: {error}"),
         Ok(_) => panic!("expected the game draw admission refusal"),
     }
+}
+
+fn target_import(
+    targets: &GameTargets,
+    mips: Range<u32>,
+    layers: Range<u32>,
+    array: bool,
+) -> Result<Import, FrameError> {
+    let dimension = if array {
+        wgpu::TextureViewDimension::D2Array
+    } else {
+        wgpu::TextureViewDimension::D2
+    };
+    let texture = targets.texture(TARGET)?;
+    let view = texture.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(dimension),
+        base_mip_level: mips.start,
+        mip_level_count: Some(mips.end - mips.start),
+        base_array_layer: layers.start,
+        array_layer_count: Some(layers.end - layers.start),
+        ..Default::default()
+    });
+    Ok(Import::texture_range(
+        EngineSemantic::named(SEMANTIC),
+        texture,
+        view,
+        dimension,
+        TextureRange {
+            mips,
+            layers,
+            aspect: wgpu::TextureAspect::All,
+        },
+    ))
 }
 
 #[test]
@@ -509,6 +546,17 @@ fn unmapped_current_target_texture_is_refused_even_without_target_reads() {
         render(Lending::Target),
         format!(
             "pass {}: external texture binding {SEMANTIC} belongs to this frame or target store and must be mapped",
+            reader_entry(0)
+        ),
+    );
+}
+
+#[test]
+fn mapped_semantic_without_effective_import_is_refused() {
+    assert_refusal(
+        render(Lending::Missing),
+        format!(
+            "pass {}: external binding {SEMANTIC} has no effective import",
             reader_entry(0)
         ),
     );

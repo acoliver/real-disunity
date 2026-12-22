@@ -32,7 +32,6 @@ use worldrunner_world_simulation::graphics::WorldRenderTexture;
 use worldrunner_world_simulation::graphics::WorldSampler;
 use worldrunner_world_simulation::graphics::dimension;
 
-use super::builtins::ProjectionTarget;
 use super::frame::Mapper;
 use super::frame::RendererSkip;
 use super::frame::Skip;
@@ -141,7 +140,6 @@ impl Screen {
 /// the camera's rectangle of its target.
 pub(super) struct CameraSetup {
     target: TargetRef,
-    pub(super) destination: ProjectionTarget,
     /// The buffers the camera drew into when the script set it up, which are its target when it
     /// has them.
     pub(super) buffers: Option<CameraBuffers>,
@@ -631,7 +629,7 @@ impl Mapper<'_> {
         }))
     }
 
-    /// Both setup calls supply the camera destination. Only the context setup replaces the
+    /// Both setup calls set the view and projection. Only the context setup replaces the
     /// attachments and the state used to bind `CameraTarget` later.
     fn setup_camera(
         &mut self,
@@ -641,16 +639,8 @@ impl Mapper<'_> {
         buffers: Option<CameraBuffers>,
         bind_targets: bool,
     ) -> Result<(), Skip> {
-        let destination = if buffers.is_some()
-            || matches!(target, TargetRef::Render(_) | TargetRef::Temporary(_))
-        {
-            ProjectionTarget::Texture
-        } else {
-            ProjectionTarget::Screen
-        };
         let held = self.snapshot.cameras.get(&camera).map(|held| held.settings);
         let setup = self.set_view_projection(view, projection);
-        setup.destination = destination;
         if !bind_targets {
             return Ok(());
         }
@@ -705,7 +695,6 @@ impl Mapper<'_> {
         );
         let setup = self.script.camera.get_or_insert(CameraSetup {
             target: TargetRef::CameraTarget,
-            destination: ProjectionTarget::Screen,
             buffers: None,
             view,
             projection,

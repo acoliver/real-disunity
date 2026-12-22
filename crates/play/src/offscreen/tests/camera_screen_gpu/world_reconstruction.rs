@@ -321,21 +321,20 @@ fn reconstruction_for_a_camera_render_texture_aligns_world_depth_and_grab() {
 }
 
 #[test]
-fn reconstruction_for_a_presenting_camera_preserves_its_projection_convention() {
+fn reconstruction_for_a_presenting_camera_aligns_world_depth_and_grab() {
     let mut world = world();
-    // Preserve the screen projection and verify its depth and grab rows independently.
     render(&mut world, TargetRef::CameraTarget, lens().inverse());
     let image = flush(&mut world).read_screen(0).unwrap();
     for x in 0..SIDE {
         assert_eq!(
             image.pixel(x, 0),
-            [0, 255, 255, 255],
-            "top: near depth, red grab"
+            [255, 255, 255, 255],
+            "top: positive world Z, near depth, red grab"
         );
         assert_eq!(
             image.pixel(x, SIDE - 1),
-            [255, 0, 0, 255],
-            "bottom: clear depth and grab"
+            [0, 0, 0, 255],
+            "bottom: world Z not positive, clear depth and grab"
         );
     }
 }

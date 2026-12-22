@@ -101,25 +101,6 @@ internal static class RequireComponentTests
 
     private sealed class NoAttributeDerivedScript : CameraBaseScript { }
 
-    [ManagedTest("--require-one", Library = LibraryUse.Before, Early = true)]
-    public static void RunOne()
-    {
-        DisunityHost.LoadWorld();
-        try
-        {
-            switch (Environment.GetEnvironmentVariable("REQUIRE_ONE"))
-            {
-                case "1": DerivedRequirementSatisfiesBaseRequirement(); break;
-                case "2": ThreeLevelsDerivedRequirementSatisfiesAll(); break;
-                case "3": UnrelatedRequirementsWakeDerivedFirst(); break;
-                case "4": DerivedClassWithoutAttributeKeepsBaseRequirement(); break;
-                case "5": CloneHoldsOneDerivedRequirement(); break;
-                default: throw new InvalidOperationException("REQUIRE_ONE must be 1..5");
-            }
-        }
-        finally { DisunityHost.UnloadWorld(); }
-    }
-
     [ManagedTest("RequireComponentTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 126)]
 
     public static void Run()

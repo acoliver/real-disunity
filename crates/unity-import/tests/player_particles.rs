@@ -313,7 +313,7 @@ fn missing_renderer_material_is_reported() {
     let plan = planned(default_spec(), renderer_bytes(ptr(0), external_ptr(1, 77)));
     assert!(has_difference(
         &plan,
-        "ParticleSystemRenderer material references object 77"
+        "ParticleSystemRenderer material 0 references object 77"
     ));
 }
 

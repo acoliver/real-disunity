@@ -481,7 +481,6 @@ fn refused_pointer_turn_does_not_error_a_step_that_has_not_started() {
     // `apply_pending` drains the due click and queues its button edges on
     // the held turn.
     script.session.take_due();
-    use worldrunner_world_simulation::PointerButton;
     script
         .pending_pointer
         .extend(super::button_edges(PointerButton::Left));

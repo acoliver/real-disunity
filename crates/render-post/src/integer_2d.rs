@@ -152,9 +152,15 @@ pub enum Integer2dError {
     #[error("destination extent {extent:?} exceeds texture limit {limit}")]
     /// A destination extent exceeds the device texture dimension limit.
     ExtentLimit { extent: [u32; 2], limit: u32 },
-    #[error("destination extent {extent:?} requires {groups} compute workgroups per dimension, limit is {limit}")]
+    #[error(
+        "destination extent {extent:?} requires {groups} compute workgroups per dimension, limit is {limit}"
+    )]
     /// The destination extent exceeds the compute dispatch workgroup limit.
-    DispatchLimit { extent: [u32; 2], groups: u32, limit: u32 },
+    DispatchLimit {
+        extent: [u32; 2],
+        groups: u32,
+        limit: u32,
+    },
     #[error("destination pixel count exceeds destination buffer size {size} bytes")]
     /// The destination pixel area does not fit in its buffer.
     DestinationSize { size: u64 },
@@ -343,9 +349,15 @@ fn validate_buffers(
         return Err(Integer2dError::EmptyExtent { extent });
     }
     let dispatch_limit = device.limits().max_compute_workgroups_per_dimension;
-    let groups = extent[0].div_ceil(WORKGROUP).max(extent[1].div_ceil(WORKGROUP));
+    let groups = extent[0]
+        .div_ceil(WORKGROUP)
+        .max(extent[1].div_ceil(WORKGROUP));
     if groups > dispatch_limit {
-        return Err(Integer2dError::DispatchLimit { extent, groups, limit: dispatch_limit });
+        return Err(Integer2dError::DispatchLimit {
+            extent,
+            groups,
+            limit: dispatch_limit,
+        });
     }
     let needed = u64::from(extent[0]) * u64::from(extent[1]) * 4;
     if needed > destination.size() {
@@ -453,15 +465,26 @@ impl LayerCompositePass {
             return Err(Integer2dError::ExtentLimit { extent, limit });
         }
         if destination.format() != wgpu::TextureFormat::Rgba8Unorm {
-            return Err(Integer2dError::DestinationFormat { actual: destination.format() });
+            return Err(Integer2dError::DestinationFormat {
+                actual: destination.format(),
+            });
         }
-        if !destination.usage().contains(wgpu::TextureUsages::STORAGE_BINDING) {
+        if !destination
+            .usage()
+            .contains(wgpu::TextureUsages::STORAGE_BINDING)
+        {
             return Err(Integer2dError::DestinationTextureUsage);
         }
         let dispatch_limit = device.limits().max_compute_workgroups_per_dimension;
-        let groups = extent[0].div_ceil(WORKGROUP).max(extent[1].div_ceil(WORKGROUP));
+        let groups = extent[0]
+            .div_ceil(WORKGROUP)
+            .max(extent[1].div_ceil(WORKGROUP));
         if groups > dispatch_limit {
-            return Err(Integer2dError::DispatchLimit { extent, groups, limit: dispatch_limit });
+            return Err(Integer2dError::DispatchLimit {
+                extent,
+                groups,
+                limit: dispatch_limit,
+            });
         }
         if !pixels.usage().contains(wgpu::BufferUsages::STORAGE) {
             return Err(Integer2dError::PixelUsage);

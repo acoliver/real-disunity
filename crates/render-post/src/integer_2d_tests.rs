@@ -158,8 +158,15 @@ fn opaque_writes_all_32_bits_and_keeps_unwritten_pixels() {
 #[test]
 fn sprite_stamp_preserves_storage_after_last_destination_pixel() {
     let (device, queue) = crate::gpu_tests::gpu();
-    let got = run_stamp(&device, &queue, &[7], &[0, 0xDEAD_BEEF, 0xCAFE_BABE], [1, 1],
-        &[Sprite::opaque(0, 1, [1, 1], [0, 0], FULL_CLIP)]).unwrap();
+    let got = run_stamp(
+        &device,
+        &queue,
+        &[7],
+        &[0, 0xDEAD_BEEF, 0xCAFE_BABE],
+        [1, 1],
+        &[Sprite::opaque(0, 1, [1, 1], [0, 0], FULL_CLIP)],
+    )
+    .unwrap();
     assert_eq!(got, [7, 0xDEAD_BEEF, 0xCAFE_BABE]);
 }
 
@@ -317,75 +324,75 @@ fn empty_list_and_offscreen_sprite_draw_nothing() {
 
 #[test]
 fn rgba8_storage_preserves_every_integer_channel_value() {
-        let (device, queue) = crate::gpu_tests::gpu();
-        let source: Vec<u32> = (0..=255)
-            .map(|v| (v << 24) | (v << 16) | (v << 8) | v)
-            .collect();
-        let got = run_layers(
+    let (device, queue) = crate::gpu_tests::gpu();
+    let source: Vec<u32> = (0..=255)
+        .map(|v| (v << 24) | (v << 16) | (v << 8) | v)
+        .collect();
+    let got = run_layers(
+        &device,
+        &queue,
+        &source,
+        [256, 1],
+        &[Layer::Image {
+            first: 0,
+            size: [256, 1],
+            clip: [0, 0, 256, 1],
+            low_byte_is_alpha: true,
+            opacity: 255,
+        }],
+        false,
+    )
+    .unwrap();
+    for (value, pixel) in got.chunks_exact(4).enumerate() {
+        assert_eq!(pixel, [value as u8; 4], "channel value {value}");
+    }
+}
+
+#[test]
+fn sprite_and_layer_passes_share_one_encoder_submission() {
+    let (device, queue) = crate::gpu_tests::gpu();
+    let source = storage(&device, &[0xC864_32FF]);
+    let destination = storage(&device, &[0]);
+    let texture = output_texture(&device, [1, 1]);
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    SpriteStampPass::new(&device)
+        .stamp(
             &device,
-            &queue,
+            &mut encoder,
             &source,
-            [256, 1],
+            &destination,
+            [1, 1],
+            &[Sprite::opaque(0, 1, [1, 1], [0, 0], [0, 0, 1, 1])],
+        )
+        .unwrap();
+    LayerCompositePass::new(&device)
+        .compose(
+            &device,
+            &mut encoder,
+            &destination,
+            &texture,
             &[Layer::Image {
                 first: 0,
-                size: [256, 1],
-                clip: [0, 0, 256, 1],
-                low_byte_is_alpha: true,
+                size: [1, 1],
+                clip: [0, 0, 1, 1],
+                low_byte_is_alpha: false,
                 opacity: 255,
             }],
             false,
         )
         .unwrap();
-        for (value, pixel) in got.chunks_exact(4).enumerate() {
-            assert_eq!(pixel, [value as u8; 4], "channel value {value}");
-        }
-    }
-
-#[test]
-fn sprite_and_layer_passes_share_one_encoder_submission() {
-        let (device, queue) = crate::gpu_tests::gpu();
-        let source = storage(&device, &[0xC864_32FF]);
-        let destination = storage(&device, &[0]);
-        let texture = output_texture(&device, [1, 1]);
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        SpriteStampPass::new(&device)
-            .stamp(
-                &device,
-                &mut encoder,
-                &source,
-                &destination,
-                [1, 1],
-                &[Sprite::opaque(0, 1, [1, 1], [0, 0], [0, 0, 1, 1])],
-            )
-            .unwrap();
-        LayerCompositePass::new(&device)
-            .compose(
-                &device,
-                &mut encoder,
-                &destination,
-                &texture,
-                &[Layer::Image {
-                    first: 0,
-                    size: [1, 1],
-                    clip: [0, 0, 1, 1],
-                    low_byte_is_alpha: false,
-                    opacity: 255,
-                }],
-                false,
-            )
-            .unwrap();
-        queue.submit([encoder.finish()]);
-        let mut readback = crate::Readback::new(
-            &device,
-            crate::FrameConfig::new([1, 1], wgpu::TextureFormat::Rgba8Unorm, 1),
-            1_000_000,
-        )
+    queue.submit([encoder.finish()]);
+    let mut readback = crate::Readback::new(
+        &device,
+        crate::FrameConfig::new([1, 1], wgpu::TextureFormat::Rgba8Unorm, 1),
+        1_000_000,
+    )
+    .unwrap();
+    let result = readback
+        .read(&device, &crate::test_authority(&queue), &texture)
         .unwrap();
-        let result = readback
-            .read(&device, &crate::test_authority(&queue), &texture)
-            .unwrap();
-        assert_eq!(result, [200, 100, 50, 255]);
-    }
+    assert_eq!(result, [200, 100, 50, 255]);
+}
 
 #[test]
 fn empty_layer_list_produces_opaque_black() {
@@ -676,7 +683,10 @@ fn stamp_rejections() {
 #[test]
 fn stamp_rejects_dispatches_over_device_workgroup_limit() {
     let (device, _queue) = crate::gpu_tests::gpu();
-    let extent = [device.limits().max_compute_workgroups_per_dimension * 16 + 1, 1];
+    let extent = [
+        device.limits().max_compute_workgroups_per_dimension * 16 + 1,
+        1,
+    ];
     let source = storage(&device, &[1]);
     let destination = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("oversized dispatch destination"),
@@ -685,8 +695,17 @@ fn stamp_rejects_dispatches_over_device_workgroup_limit() {
         mapped_at_creation: false,
     });
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    assert!(matches!(SpriteStampPass::new(&device).stamp(&device, &mut encoder, &source, &destination, extent, &[]),
-        Err(Integer2dError::DispatchLimit { .. })));
+    assert!(matches!(
+        SpriteStampPass::new(&device).stamp(
+            &device,
+            &mut encoder,
+            &source,
+            &destination,
+            extent,
+            &[]
+        ),
+        Err(Integer2dError::DispatchLimit { .. })
+    ));
 }
 
 #[test]
@@ -755,7 +774,13 @@ fn layer_rejections() {
             &queue,
             &[1],
             [1, 1],
-            &[Layer::Image { first: 1, size: [1, 1], clip: FULL_CLIP, low_byte_is_alpha: false, opacity: 255 }],
+            &[Layer::Image {
+                first: 1,
+                size: [1, 1],
+                clip: FULL_CLIP,
+                low_byte_is_alpha: false,
+                opacity: 255
+            }],
             false
         ),
         Err(Integer2dError::ImageOutside { index: 0 })
@@ -766,7 +791,13 @@ fn layer_rejections() {
             &queue,
             &[1],
             [1, 1],
-            &[Layer::Image { first: 0, size: [1, 1], clip: [1, 0, 0, 1], low_byte_is_alpha: false, opacity: 255 }],
+            &[Layer::Image {
+                first: 0,
+                size: [1, 1],
+                clip: [1, 0, 0, 1],
+                low_byte_is_alpha: false,
+                opacity: 255
+            }],
             false,
         ),
         Err(Integer2dError::LayerClip { index: 0 })
@@ -777,7 +808,13 @@ fn layer_rejections() {
             &queue,
             &[1],
             [1, 1],
-            &[Layer::Image { first: 0, size: [0, 1], clip: FULL_CLIP, low_byte_is_alpha: false, opacity: 255 }],
+            &[Layer::Image {
+                first: 0,
+                size: [0, 1],
+                clip: FULL_CLIP,
+                low_byte_is_alpha: false,
+                opacity: 255
+            }],
             false,
         ),
         Err(Integer2dError::EmptyImage { index: 0 })
@@ -799,14 +836,34 @@ fn layer_rejections() {
         ),
         Err(Integer2dError::TooManyLayers { limit: 8_192 })
     );
-    let shared = Layer::Image { first: 0, size: [1025, 512], clip: FULL_CLIP, low_byte_is_alpha: false, opacity: 255 };
+    let shared = Layer::Image {
+        first: 0,
+        size: [1025, 512],
+        clip: FULL_CLIP,
+        low_byte_is_alpha: false,
+        opacity: 255,
+    };
     assert!(run_layers(&device, &queue, &[1; 525_000], [1, 1], &[shared; 3], false).is_ok());
 }
 
 #[test]
 fn solid_layers_accept_a_one_word_pixel_buffer() {
     let (device, queue) = crate::gpu_tests::gpu();
-    assert_eq!(run_layers(&device, &queue, &[0], [1, 1], &[Layer::Colour { rgb: [20, 30, 40], opacity: 255 }], false).unwrap(), [20, 30, 40, 255]);
+    assert_eq!(
+        run_layers(
+            &device,
+            &queue,
+            &[0],
+            [1, 1],
+            &[Layer::Colour {
+                rgb: [20, 30, 40],
+                opacity: 255
+            }],
+            false
+        )
+        .unwrap(),
+        [20, 30, 40, 255]
+    );
 }
 
 #[test]
@@ -826,21 +883,62 @@ fn layer_rejections_use_pixel_usage_and_destination() {
         ),
         Err(Integer2dError::PixelUsage)
     );
-    let empty_pixels = device.create_buffer(&wgpu::BufferDescriptor { label: Some("empty"), size: 0, usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false });
-    assert_eq!(LayerCompositePass::new(&device).compose(&device, &mut encoder, &empty_pixels, &texture, &[], false), Err(Integer2dError::EmptyPixelBuffer));
+    let empty_pixels = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("empty"),
+        size: 0,
+        usage: wgpu::BufferUsages::STORAGE,
+        mapped_at_creation: false,
+    });
+    assert_eq!(
+        LayerCompositePass::new(&device).compose(
+            &device,
+            &mut encoder,
+            &empty_pixels,
+            &texture,
+            &[],
+            false
+        ),
+        Err(Integer2dError::EmptyPixelBuffer)
+    );
     let pixels = storage(&device, &[1]);
     let no_storage = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("no storage usage"), size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
-        mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm, usage: wgpu::TextureUsages::COPY_SRC, view_formats: &[],
+        label: Some("no storage usage"),
+        size: wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
     });
-    assert_eq!(LayerCompositePass::new(&device).compose(&device, &mut encoder, &pixels, &no_storage, &[], false), Err(Integer2dError::DestinationTextureUsage));
+    assert_eq!(
+        LayerCompositePass::new(&device).compose(
+            &device,
+            &mut encoder,
+            &pixels,
+            &no_storage,
+            &[],
+            false
+        ),
+        Err(Integer2dError::DestinationTextureUsage)
+    );
     let wrong = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("wrong format"),
-        size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
-        mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
+        size: wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba16Float,
-        usage: wgpu::TextureUsages::STORAGE_BINDING, view_formats: &[],
+        usage: wgpu::TextureUsages::STORAGE_BINDING,
+        view_formats: &[],
     });
     assert_eq!(
         LayerCompositePass::new(&device).compose(
@@ -851,7 +949,9 @@ fn layer_rejections_use_pixel_usage_and_destination() {
             &[],
             false
         ),
-        Err(Integer2dError::DestinationFormat { actual: wgpu::TextureFormat::Rgba16Float })
+        Err(Integer2dError::DestinationFormat {
+            actual: wgpu::TextureFormat::Rgba16Float
+        })
     );
 }
 
@@ -1003,7 +1103,6 @@ fn reference_layer_cases() {
     }
 }
 
-
 #[test]
 #[ignore = "timing diagnostic; run separately"]
 fn integer_2d_pass_timing() {
@@ -1016,36 +1115,93 @@ fn integer_2d_pass_timing() {
     ];
     for (name, extent, count) in cases {
         let is_layers = name.ends_with("layers");
-        let side = if is_layers { [320, 240] } else if count == 1 { [1, 1] } else { [256, 256] };
+        let side = if is_layers {
+            [320, 240]
+        } else if count == 1 {
+            [1, 1]
+        } else {
+            [256, 256]
+        };
         let words_per = usize::try_from(side[0] * side[1]).unwrap();
         let pixels = storage(&device, &vec![0xFF12_3456; words_per.max(1) * count]);
         let destination = storage(&device, &vec![0; extent[0] as usize * extent[1] as usize]);
         let texture = output_texture(&device, extent);
-        let sprites: Vec<Sprite> = (0..count).map(|i| Sprite::opaque((i * words_per) as u32, side[0], side,
-            [(i as u32 * 37 % (extent[0] - side[0])) as i32, (i as u32 * 53 % (extent[1] - side[1])) as i32],
-            [0, 0, extent[0] as i32, extent[1] as i32])).collect();
-        let layers: Vec<Layer> = (0..count).map(|i| Layer::Image { first: (i * words_per) as u32,
-            size: side, clip: [0, 0, extent[0] as i32, extent[1] as i32], low_byte_is_alpha: false, opacity: 255 }).collect();
+        let sprites: Vec<Sprite> = (0..count)
+            .map(|i| {
+                Sprite::opaque(
+                    (i * words_per) as u32,
+                    side[0],
+                    side,
+                    [
+                        (i as u32 * 37 % (extent[0] - side[0])) as i32,
+                        (i as u32 * 53 % (extent[1] - side[1])) as i32,
+                    ],
+                    [0, 0, extent[0] as i32, extent[1] as i32],
+                )
+            })
+            .collect();
+        let layers: Vec<Layer> = (0..count)
+            .map(|i| Layer::Image {
+                first: (i * words_per) as u32,
+                size: side,
+                clip: [0, 0, extent[0] as i32, extent[1] as i32],
+                low_byte_is_alpha: false,
+                opacity: 255,
+            })
+            .collect();
         let sprite_pass = SpriteStampPass::new(&device);
         let layer_pass = LayerCompositePass::new(&device);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        if is_layers { layer_pass.compose(&device, &mut encoder, &pixels, &texture, &layers, false).unwrap(); }
-        else { sprite_pass.stamp(&device, &mut encoder, &pixels, &destination, extent, &sprites).unwrap(); }
+        if is_layers {
+            layer_pass
+                .compose(&device, &mut encoder, &pixels, &texture, &layers, false)
+                .unwrap();
+        } else {
+            sprite_pass
+                .stamp(
+                    &device,
+                    &mut encoder,
+                    &pixels,
+                    &destination,
+                    extent,
+                    &sprites,
+                )
+                .unwrap();
+        }
         queue.submit([encoder.finish()]);
         device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         let mut record_total = std::time::Duration::ZERO;
         let mut idle_total = std::time::Duration::ZERO;
         for _ in 0..5 {
             let start = Instant::now();
-            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-            if is_layers { layer_pass.compose(&device, &mut encoder, &pixels, &texture, &layers, false).unwrap(); }
-            else { sprite_pass.stamp(&device, &mut encoder, &pixels, &destination, extent, &sprites).unwrap(); }
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            if is_layers {
+                layer_pass
+                    .compose(&device, &mut encoder, &pixels, &texture, &layers, false)
+                    .unwrap();
+            } else {
+                sprite_pass
+                    .stamp(
+                        &device,
+                        &mut encoder,
+                        &pixels,
+                        &destination,
+                        extent,
+                        &sprites,
+                    )
+                    .unwrap();
+            }
             record_total += start.elapsed();
             let start = Instant::now();
             queue.submit([encoder.finish()]);
             device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             idle_total += start.elapsed();
         }
-        println!("{name}: CPU record {:?}/call; submit-to-idle {:?}/call", record_total / 5, idle_total / 5);
+        println!(
+            "{name}: CPU record {:?}/call; submit-to-idle {:?}/call",
+            record_total / 5,
+            idle_total / 5
+        );
     }
 }

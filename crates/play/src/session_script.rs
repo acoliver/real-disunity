@@ -30,6 +30,7 @@ pub(crate) struct SessionScript {
     pending_pointer: VecDeque<PointerEvent>,
     pending_ui: Option<SessionCommand>,
     pending_step: bool,
+    outstanding: bool,
     quit: bool,
 }
 
@@ -50,6 +51,7 @@ impl SessionScript {
             pending_pointer: VecDeque::new(),
             pending_ui: None,
             pending_step: false,
+            outstanding: false,
             quit: false,
         }
     }
@@ -100,6 +102,7 @@ impl SessionScript {
             return Turn::Held;
         }
         if self.session.active_wait().is_none() && !self.pending_pointer.is_empty() {
+            self.outstanding = true;
             let frame = self.advanced;
             self.advanced += 1;
             return Turn::Advance {
@@ -111,13 +114,13 @@ impl SessionScript {
         }
         match self.session.next_turn(false) {
             SessionTurn::Held => {
-                if self.pending_step && self.session.is_idle() {
-                    self.pending_step = false;
-                    self.reply_ok_no_host(None);
-                }
+                // A step finishes on the presentation of its final update, in
+                // `after_presented`. Replying here would acknowledge a step
+                // whose update may still be on the render thread.
                 Turn::Held
             }
             SessionTurn::Advance { .. } => {
+                self.outstanding = true;
                 let frame = self.advanced;
                 self.advanced += 1;
                 Turn::Advance {
@@ -222,9 +225,31 @@ impl SessionScript {
         }
     }
 
+    /// The viewer discarded the update in flight. If it belonged to a step or
+    /// a wait, reply with the refusal once, discard the rest of that step or
+    /// wait without replaying it, and keep the consumed tick. A refusal with
+    /// no step or wait in flight (a held frame) replies nothing.
+    pub(crate) fn refused_submission(&mut self) {
+        if !self.outstanding {
+            return;
+        }
+        self.outstanding = false;
+        if self.session.active_wait().is_some() {
+            self.session.complete_wait();
+            self.reply_error("settings refused: update discarded before presentation".into());
+            return;
+        }
+        if self.pending_step {
+            self.pending_step = false;
+            self.session.cancel_remaining();
+            self.reply_error("settings refused: update discarded before presentation".into());
+        }
+    }
+
     /// Called after each presented update: completes a `run_until` wait whose condition
     /// the caller checked against the live UI tree, and reports the result.
     pub(crate) fn after_presented(&mut self, condition_met: bool) {
+        self.outstanding = false;
         if condition_met && self.session.active_wait().is_some() {
             self.session.complete_wait();
             self.reply_ok_no_host(None);

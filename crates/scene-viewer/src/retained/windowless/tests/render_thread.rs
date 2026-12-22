@@ -254,3 +254,64 @@ fn frame_sent_while_observing_records_a_composed_capture_on_the_render_thread() 
     );
     run.shutdown().unwrap();
 }
+
+#[test]
+fn collection_busy_is_distinct_from_retrying_an_undrawn_update() {
+    let mut driver = Driver::default();
+    let events = driver.events.clone();
+    let mut run = host(scene()).windowless(&mut driver, None).unwrap();
+    assert!(run.poll().unwrap(), "collection alone can be busy");
+    assert!(!run.needs_redraw());
+    assert_eq!(run.session.frames_sent, 0);
+
+    // Stage an empty extent for just the first packet, leaving the viewer open.
+    let extent = run.host().size();
+    run.host_mut().size = [0, 0];
+    assert!(run.frame().unwrap());
+    run.host_mut().size = extent;
+    let deadline = Instant::now() + DEADLINE;
+    while !run.needs_redraw() {
+        run.poll().unwrap();
+        assert!(Instant::now() < deadline, "no undrawn completion");
+        std::thread::yield_now();
+    }
+    assert!(delivered_frames(&events).is_empty());
+    run.resize([0, 0]).unwrap();
+    assert!(!run.needs_redraw(), "no retry without a viewport");
+    run.resize(extent).unwrap();
+    assert!(run.needs_redraw(), "the pending update survives suspension");
+
+    let gate = Gate::closed();
+    run.hold_render_work(gate.clone());
+    let opened_by_timeout = gate.open_after(HELD);
+    assert!(run.frame().unwrap());
+    gate.wait_for_arrivals(1);
+    assert!(run.poll().unwrap());
+    assert!(!run.needs_redraw(), "the retry is in flight");
+    assert!(delivered_frames(&events).is_empty());
+    assert!(!opened(&opened_by_timeout));
+    gate.open();
+    while delivered_frames(&events).is_empty() {
+        run.poll().unwrap();
+        assert!(Instant::now() < deadline, "retry never presented");
+        std::thread::yield_now();
+    }
+    assert!(!run.needs_redraw());
+    assert_eq!(run.session.frames_sent, 2);
+    assert_eq!(delivered_frames(&events).len(), 1);
+    run.shutdown().unwrap();
+    drop(run);
+    assert_eq!(driver.ticks, 1);
+}
+
+#[test]
+fn closing_an_undrawn_run_disables_retry() {
+    let mut driver = Driver::default();
+    let mut run = host(scene()).windowless(&mut driver, None).unwrap();
+    run.host_mut().size = [0, 0];
+    assert!(run.frame().unwrap());
+    run.settle().unwrap();
+    assert!(run.needs_redraw());
+    run.shutdown().unwrap();
+    assert!(!run.needs_redraw(), "a closed session cannot retry");
+}

@@ -1,5 +1,7 @@
 //! Socket commands control when the retained driver advances. Window inputs and captures
 //! stay on their game frames, including across held turns. Only the socket script replies.
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use crate::retained_driver::PlayerRetainedDriver;
@@ -12,10 +14,49 @@ use worldrunner_scene_viewer::{
     RetainedTick,
 };
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SessionAction {
+    Update,
+    Poll,
+    Retry,
+}
+
+fn session_action(outstanding: bool, needs_redraw: bool) -> SessionAction {
+    match (outstanding, needs_redraw) {
+        (true, true) => SessionAction::Retry,
+        (true, false) => SessionAction::Poll,
+        (false, _) => SessionAction::Update,
+    }
+}
+
+fn session_timed_out(elapsed: Duration) -> bool {
+    elapsed >= Duration::from_secs(300)
+}
+
+/// The windowless loop and its driver callbacks run on the same thread. Even a held
+/// turn submits a frame, so finish it before reading the next socket command.
+#[derive(Clone, Default)]
+struct PresentationFence(Rc<Cell<bool>>);
+
+impl PresentationFence {
+    fn mark_submitted(&self) {
+        self.0.set(true);
+    }
+
+    fn mark_presented(&self) {
+        self.0.set(false);
+    }
+
+    fn is_outstanding(&self) -> bool {
+        self.0.get()
+    }
+}
+
 pub(crate) struct SessionDriver {
     driver: PlayerRetainedDriver,
     session: SessionScript,
     awaiting_submission: bool,
+    fence: PresentationFence,
 }
 
 impl SessionDriver {
@@ -24,6 +65,7 @@ impl SessionDriver {
             driver,
             session,
             awaiting_submission: false,
+            fence: PresentationFence::default(),
         }
     }
 
@@ -76,6 +118,10 @@ impl SessionDriver {
             return Ok(());
         }
         let Some(condition) = self.session.pending_wait() else {
+            // A presentation still completes a finished step even when no
+            // wait is active; skipping this would reply from the next `Held`
+            // update instead of from this frame.
+            self.session.after_presented(false);
             return Ok(());
         };
         let labels = self
@@ -116,7 +162,11 @@ impl SessionDriver {
 
 impl RetainedDriver for SessionDriver {
     fn update(&mut self, viewer: &mut RetainedHost, tick: &RetainedTick) -> Result<(), String> {
-        self.step(viewer, tick).map_err(|error| error.to_string())
+        self.step(viewer, tick).map_err(|error| error.to_string())?;
+        // Held turns submit a frame too, so every successful update leaves a
+        // submission outstanding until its presentation event clears the fence.
+        self.fence.mark_submitted();
+        Ok(())
     }
 
     fn render_thread_drain(&mut self, drain: worldrunner_scene_viewer::RenderDrain) {
@@ -129,9 +179,14 @@ impl RetainedDriver for SessionDriver {
         event: &RetainedEvent,
     ) -> Result<(), String> {
         match event {
-            RetainedEvent::SettingsRefused { .. } => self.awaiting_submission = true,
+            RetainedEvent::SettingsRefused { .. } => {
+                self.awaiting_submission = true;
+                self.fence.mark_presented();
+                self.session.refused_submission();
+            }
             RetainedEvent::Presented { .. } | RetainedEvent::RenderedOffscreen { .. } => {
                 self.awaiting_submission = false;
+                self.fence.mark_presented();
                 self.on_presented().map_err(|error| error.to_string())?;
             }
             _ => {}
@@ -167,29 +222,52 @@ pub fn play_player_windowless_session(
     let (viewer, driver, shared) =
         crate::retained_driver::start_driver_for_session(prepared, window)?;
     let mut session_driver = SessionDriver::new(driver, session);
-    let failed =
-        |error: worldrunner_scene_viewer::ViewerError| PlayError::Invalid(error.to_string());
+    let fence = session_driver.fence.clone();
     let mut run = viewer
         .windowless(&mut session_driver, Some(shared))
         .map_err(|error| PlayError::Invalid(format!("the viewer cannot start: {error}")))?;
+    let result = drive_session(&mut run, &fence);
+    drop(run);
+    socket.join();
+    match result {
+        Ok(()) => crate::retained_driver::finish(session_driver.driver, Ok(())),
+        Err(error) => Err(error),
+    }
+}
+
+fn drive_session(
+    run: &mut worldrunner_scene_viewer::WindowlessRetained<'_>,
+    fence: &PresentationFence,
+) -> Result<(), PlayError> {
+    let failed =
+        |error: worldrunner_scene_viewer::ViewerError| PlayError::Invalid(error.to_string());
     let mut progress = std::time::Instant::now();
     while !run.is_closed() {
-        if run.frame().map_err(failed)? {
-            progress = std::time::Instant::now();
-        } else if progress.elapsed() > Duration::from_mins(5) {
+        if session_timed_out(progress.elapsed()) {
             return Err(PlayError::Invalid(
                 "the session run submitted no frame in 300 s".into(),
             ));
-        } else {
-            std::thread::yield_now();
         }
-        if !run.is_closed() {
-            run.poll().map_err(failed)?;
+        // Collection alone keeps poll busy. Only the viewer's pending bit means
+        // the same update needs another submission, without advancing the script.
+        match session_action(fence.is_outstanding(), run.needs_redraw()) {
+            SessionAction::Update => {
+                if run.frame().map_err(failed)? {
+                    progress = std::time::Instant::now();
+                } else {
+                    std::thread::yield_now();
+                }
+            }
+            SessionAction::Poll => {
+                run.poll().map_err(failed)?;
+                std::thread::yield_now();
+            }
+            SessionAction::Retry => {
+                run.frame().map_err(failed)?;
+            }
         }
     }
-    drop(run);
-    socket.join();
-    crate::retained_driver::finish(session_driver.driver, Ok(()))
+    Ok(())
 }
 
 #[cfg(test)]
@@ -309,5 +387,115 @@ mod tests {
             assert!(!path.exists());
         }
         assert_eq!(driver.session.claim_capture_request(), Some(path));
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn refused_step_update_errors_instead_of_acknowledging_on_next_tick() {
+        use worldrunner_render_plan::{SceneDirection, SceneSun};
+        use worldrunner_scene_viewer::RetainedUpdate;
+
+        let _turn = fixture_turn();
+        let (prepared, _data) = prepared("session-ui.fixture");
+        let (mut viewer, inner, _gpu) =
+            crate::retained_driver::start_driver_for_session(&prepared, &window([64, 64])).unwrap();
+        let (commands, inbox) = mpsc::channel();
+        let (replies, results) = mpsc::channel();
+        let dt = Duration::from_millis(16);
+        let tick = RetainedTick {
+            frame: 0,
+            elapsed: Duration::ZERO,
+            dt,
+        };
+        let mut driver = SessionDriver::new(inner, SessionScript::new(inbox, replies, dt));
+        commands.send(SessionCommand::Step { ticks: 2 }).unwrap();
+        assert!(matches!(driver.session.next(&tick), Turn::Advance { .. }));
+        driver.session.after_presented(false);
+        assert!(results.try_recv().is_err());
+        assert!(matches!(driver.session.next(&tick), Turn::Advance { .. }));
+        let sun = SceneSun {
+            direction: SceneDirection::new([0, 0, 1_000_000]).unwrap(),
+            irradiance_micro: 1_000_000,
+        };
+        let effects = crate::scene_light::lit_effects(sun, viewer.options().camera).unwrap();
+        viewer
+            .apply(RetainedUpdate::Settings(Box::new(effects)))
+            .unwrap();
+        viewer.refuse_settings_for_test(&mut driver);
+        let reply = results
+            .try_recv()
+            .expect("refused final update must reply through the driver");
+        assert_eq!(reply.tick, 2);
+        assert_eq!(
+            reply.error.as_deref(),
+            Some("settings refused: update discarded before presentation")
+        );
+        assert_eq!(driver.session.next(&tick), Turn::Held);
+        assert!(results.try_recv().is_err());
+        commands.send(SessionCommand::Step { ticks: 1 }).unwrap();
+        assert!(matches!(driver.session.next(&tick), Turn::Advance { .. }));
+        driver.session.after_presented(false);
+        let reply = results.try_recv().unwrap();
+        assert_eq!(reply.tick, 3);
+        assert!(reply.error.is_none(), "{reply:?}");
+    }
+
+    #[test]
+    fn outstanding_frame_is_polled_until_viewer_requests_a_redraw() {
+        assert_eq!(session_action(true, false), SessionAction::Poll);
+        assert_eq!(session_action(true, true), SessionAction::Retry);
+    }
+
+    #[test]
+    fn a_presented_submission_allows_a_new_update() {
+        assert_eq!(session_action(false, true), SessionAction::Update);
+        assert_eq!(session_action(false, false), SessionAction::Update);
+        let fence = PresentationFence::default();
+        fence.mark_submitted();
+        assert_eq!(
+            session_action(fence.is_outstanding(), false),
+            SessionAction::Poll
+        );
+        fence.mark_presented();
+        assert_eq!(
+            session_action(fence.is_outstanding(), false),
+            SessionAction::Update
+        );
+    }
+
+    #[test]
+    fn undrawn_retry_keeps_the_fence_until_a_delayed_presentation() {
+        let fence = PresentationFence::default();
+        fence.mark_submitted();
+        assert_eq!(
+            session_action(fence.is_outstanding(), true),
+            SessionAction::Retry
+        );
+        assert!(fence.is_outstanding());
+        assert_eq!(
+            session_action(fence.is_outstanding(), false),
+            SessionAction::Poll
+        );
+        fence.mark_presented();
+        assert_eq!(
+            session_action(fence.is_outstanding(), false),
+            SessionAction::Update
+        );
+    }
+
+    #[test]
+    fn fence_clone_shares_the_outstanding_flag() {
+        let fence = PresentationFence::default();
+        let shared = fence.clone();
+        fence.mark_submitted();
+        assert!(shared.is_outstanding());
+        shared.mark_presented();
+        assert!(!fence.is_outstanding());
+    }
+
+    #[test]
+    fn watchdog_expires_at_the_exact_limit() {
+        assert!(!session_timed_out(Duration::from_secs(299)));
+        assert!(session_timed_out(Duration::from_secs(300)));
     }
 }

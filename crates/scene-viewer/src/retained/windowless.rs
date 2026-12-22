@@ -188,6 +188,13 @@ impl WindowlessRetained<'_> {
     pub fn is_closed(&self) -> bool {
         self.closed
     }
+
+    /// Whether an undrawn submission is ready to be retried by `frame`.
+    #[must_use]
+    pub fn needs_redraw(&self) -> bool {
+        !self.closed && self.viewport && self.session.needs_redraw()
+    }
+
     pub fn host_mut(&mut self) -> &mut RetainedHost {
         &mut self.session.host
     }

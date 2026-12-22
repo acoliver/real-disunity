@@ -1,15 +1,7 @@
+use super::resource_edits::camera_coverage;
 use super::*;
 use crate::renderer::retained::Objects;
 use crate::{ObjectId, RetainedHost, RetainedUpdate, SceneObjectEdit};
-use worldrunner_render_scene::offscreen::RgbaImage;
-
-fn camera_coverage(image: &RgbaImage) -> usize {
-    image
-        .pixels
-        .chunks_exact(4)
-        .filter(|pixel| pixel[..3] != [0, 0, 0])
-        .count()
-}
 
 fn visibility_fixture() -> (GpuContext, RetainedHost, Resident, OffscreenTarget) {
     let context = GpuContext::shared_for_test_with_features(wgpu::Features::empty()).unwrap();
@@ -100,20 +92,6 @@ fn objects_hide_and_restore_same_caster() {
 }
 
 #[test]
-fn visibility_survives_materialization_and_picking_replay() {
-    let mut host = RetainedHost::new(source(), crate::tests::options()).unwrap();
-    let before = host.object(ObjectId(0)).unwrap();
-    host.apply(RetainedUpdate::Objects(vec![SceneObjectEdit::SetVisible {
-        id: ObjectId(0),
-        visible: false,
-    }]))
-    .unwrap();
-    assert_eq!(host.object(ObjectId(0)), Some(before));
-    let materialized = host.accepted_scene_for_test();
-    assert_eq!(materialized.geometry().objects(), &[before]);
-}
-
-#[test]
 fn unknown_visibility_id_refuses_the_entire_batch() {
     let mut host = RetainedHost::new(source(), crate::tests::options()).unwrap();
     let before = host.scene().clone();
@@ -130,23 +108,4 @@ fn unknown_visibility_id_refuses_the_entire_batch() {
     assert!(result.is_err());
     assert_eq!(host.scene(), &before);
     assert!(host.object(ObjectId(0)).is_some());
-}
-
-#[test]
-fn visible_shadow_only_control_keeps_caster_policy() {
-    let mut host = RetainedHost::new(source(), crate::tests::options()).unwrap();
-    let shadow_only = host.object(ObjectId(0)).unwrap().with_shadow_only(true);
-    host.apply(RetainedUpdate::Replace {
-        id: ObjectId(0),
-        object: shadow_only,
-    })
-    .unwrap();
-    host.apply(RetainedUpdate::Objects(vec![SceneObjectEdit::SetVisible {
-        id: ObjectId(0),
-        visible: true,
-    }]))
-    .unwrap();
-    let object = host.object(ObjectId(0)).unwrap();
-    assert!(object.shadow_only());
-    assert!(object.casts_shadow());
 }

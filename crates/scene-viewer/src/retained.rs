@@ -564,6 +564,12 @@ impl RetainedHost {
     pub fn object(&self, id: ObjectId) -> Option<SceneObject> {
         self.objects.get(&id).copied()
     }
+
+    #[cfg(test)]
+    pub(crate) fn visible_for_test(&self, id: ObjectId) -> bool {
+        self.visible.get(&id).copied().unwrap_or(true)
+    }
+
     pub fn size(&self) -> [u32; 2] {
         self.size
     }

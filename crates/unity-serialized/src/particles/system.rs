@@ -53,7 +53,7 @@ pub struct ParticleSystem {
     pub rotation_by_speed: RotationBySpeedModule,
     pub color_by_speed: ColorBySpeedModule,
     pub collision: CollisionModule,
-    pub unknown_module_block_a: SubEmittersModule,
+    pub unknown_module_block_a: UnknownModuleBlockA,
     pub trails: TrailsModule,
 }
 
@@ -342,9 +342,9 @@ pub struct CollisionModule {
     pub unknown_references_5036: Vec<PPtr>,
 }
 
-/// Particle systems emitted by this one.
+/// Meaning unknown.
 #[derive(Clone, Debug, PartialEq)]
-pub struct SubEmittersModule {
+pub struct UnknownModuleBlockA {
     /// Meaning unknown.
     pub unknown_field_51: [i32; 5],
     pub enabled: bool,

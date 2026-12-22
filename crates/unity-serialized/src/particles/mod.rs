@@ -14,6 +14,6 @@ pub use system::{
     CollisionModule, ColorBySpeedModule, ColorOverLifetimeModule, EmissionModule,
     ExternalForcesModule, ForceOverLifetimeModule, InheritVelocityModule, InitialModule,
     LimitVelocityModule, NoiseModule, ParticleSystem, RotationBySpeedModule,
-    RotationOverLifetimeModule, ShapeModule, SizeOverLifetimeModule, SubEmittersModule,
-    TextureSheetModule, TrailsModule, VelocityOverLifetimeModule,
+    RotationOverLifetimeModule, ShapeModule, SizeOverLifetimeModule, TextureSheetModule,
+    TrailsModule, UnknownModuleBlockA, VelocityOverLifetimeModule,
 };

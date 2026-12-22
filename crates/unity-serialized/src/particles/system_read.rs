@@ -52,7 +52,7 @@ impl Layout for ParticleSystem {
             rotation_by_speed: RotationBySpeedModule::read(r)?,
             color_by_speed: ColorBySpeedModule::read(r)?,
             collision: CollisionModule::read(r)?,
-            unknown_module_block_a: SubEmittersModule::read(r)?,
+            unknown_module_block_a: UnknownModuleBlockA::read(r)?,
             trails: TrailsModule::read(r)?,
         };
         r.align()?;
@@ -370,7 +370,7 @@ impl CollisionModule {
     }
 }
 
-impl SubEmittersModule {
+impl UnknownModuleBlockA {
     fn read(r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
         Ok(Self {
             unknown_field_51: i32s(r)?,

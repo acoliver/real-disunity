@@ -671,7 +671,7 @@ pub(super) fn expected_system(spec: &SystemSpec) -> ParticleSystem {
             unknown_field_50: 1.0,
             unknown_references_5036: spec.second_refs.clone(),
         },
-        unknown_module_block_a: SubEmittersModule {
+        unknown_module_block_a: UnknownModuleBlockA {
             unknown_field_51: [0; 5],
             enabled: false,
             unknown_field_52: 0,

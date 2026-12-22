@@ -14,8 +14,8 @@ use worldrunner_unity_serialized::{
         EmissionModule, ExternalForcesModule, ForceOverLifetimeModule, Gradient,
         InheritVelocityModule, InitialModule, Keyframe, LimitVelocityModule, MinMaxCurve,
         MinMaxGradient, NoiseModule, ParticleSystem, ParticleSystemRenderer, RotationBySpeedModule,
-        RotationOverLifetimeModule, ShapeModule, SizeOverLifetimeModule, SubEmittersModule,
-        TextureSheetModule, TrailsModule, VelocityOverLifetimeModule,
+        RotationOverLifetimeModule, ShapeModule, SizeOverLifetimeModule, TextureSheetModule,
+        TrailsModule, UnknownModuleBlockA, VelocityOverLifetimeModule,
     },
     write::ObjectWriter,
 };
@@ -211,7 +211,10 @@ fn decodes_renderer_with_one_material() {
     assert_eq!(decoded.renderer, expected_renderer_base(vec![ptr(42)]));
     assert_eq!(decoded.vertex_streams, tail.streams.concat());
     assert_eq!(decoded.unknown_between_streams, 7);
-    assert_eq!(decoded.second_vertex_streams, tail.second.concat());
+    assert_eq!(
+        decoded.unknown_byte_list_after_streams,
+        tail.second.concat()
+    );
     assert_eq!(decoded.meshes, tail.meshes);
     assert_eq!(decoded.mesh_weights, tail.weights);
 }
@@ -231,7 +234,10 @@ fn decodes_renderer_with_several_materials_and_stream_lengths() {
         decode_one(ClassId::PARTICLE_SYSTEM_RENDERER, bytes, true).unwrap();
     assert_eq!(decoded.renderer, expected_renderer_base(materials.to_vec()));
     assert_eq!(decoded.vertex_streams, tail.streams.concat());
-    assert_eq!(decoded.second_vertex_streams, tail.second.concat());
+    assert_eq!(
+        decoded.unknown_byte_list_after_streams,
+        tail.second.concat()
+    );
     assert_eq!(decoded.meshes, tail.meshes);
     assert_eq!(decoded.mesh_weights, tail.weights);
 }

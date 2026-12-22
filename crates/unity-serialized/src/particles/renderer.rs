@@ -42,7 +42,8 @@ pub struct ParticleSystemRenderer {
     pub vertex_streams: Vec<u8>,
     /// Meaning unknown.
     pub unknown_between_streams: u32,
-    pub second_vertex_streams: Vec<u8>,
+    /// A byte list padded to four bytes. Meaning unknown.
+    pub unknown_byte_list_after_streams: Vec<u8>,
     pub meshes: Vec<PPtr>,
     pub mesh_weights: [f32; 4],
 }
@@ -72,7 +73,7 @@ impl Layout for ParticleSystemRenderer {
         let unknown_renderer_value_e = r.f32()?;
         let vertex_streams = read_byte_list(r)?;
         let unknown_between_streams = r.u32()?;
-        let second_vertex_streams = read_byte_list(r)?;
+        let unknown_byte_list_after_streams = read_byte_list(r)?;
         let mut meshes = Vec::with_capacity(4);
         for _ in 0..4 {
             meshes.push(r.pptr()?);
@@ -99,7 +100,7 @@ impl Layout for ParticleSystemRenderer {
             unknown_renderer_value_e,
             vertex_streams,
             unknown_between_streams,
-            second_vertex_streams,
+            unknown_byte_list_after_streams,
             meshes,
             mesh_weights,
         })

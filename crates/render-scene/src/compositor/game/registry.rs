@@ -294,7 +294,6 @@ impl GamePasses {
             let resources =
                 GameResources::new(context.device(), context.submission(), shared.clone());
             renderer.game.resources.push(resources.clone());
-            let retained_index = renderer.chain.registered_feature_count();
             let reservation = factory.snapshot_reads();
             let build = |targets: GameTargets| GameBuild {
                 context,
@@ -318,6 +317,7 @@ impl GamePasses {
                 renderer.chain.register_prefix(context.device(), prefix)?;
                 renderer.game.features += 1;
             }
+            let retained_index = renderer.chain.registered_feature_count();
             renderer.chain.register(
                 context.device(),
                 Box::new(Registered {

@@ -37,6 +37,8 @@ struct Reader {
     capture_reads: Option<SnapshotReads>,
     capture_error: Option<&'static str>,
     replaces: StockReplacement,
+    prefix: bool,
+    capture_slot: Option<usize>,
 }
 
 struct ReaderFeature(SnapshotReads, GameTargets);
@@ -52,18 +54,33 @@ impl GameFeatureFactory for Reader {
         self.reads
     }
 
-    fn capture_snapshot_reads(&self, _slot: usize) -> Result<SnapshotReads, FrameError> {
+    fn capture_snapshot_reads(&self, slot: usize) -> Result<SnapshotReads, FrameError> {
         match self.capture_error {
             Some(reason) => Err(FrameError::FeaturePreparation {
                 feature: self.name(),
                 reason: reason.into(),
             }),
-            None => Ok(self.capture_reads.unwrap_or(self.reads)),
+            None => Ok(
+                if self.capture_slot.is_some_and(|selected| selected != slot) {
+                    SnapshotReads::NONE
+                } else {
+                    self.capture_reads.unwrap_or(self.reads)
+                },
+            ),
         }
     }
 
     fn replaces_stock(&self) -> StockReplacement {
         self.replaces
+    }
+
+    fn build_depth_prefix(
+        &self,
+        context: &GameBuild<'_>,
+    ) -> Result<Option<Box<dyn FrameFeature>>, FrameError> {
+        Ok(self.prefix.then(|| {
+            Box::new(ReaderFeature(self.reads, context.targets.clone())) as Box<dyn FrameFeature>
+        }))
     }
 
     fn build(&self, context: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {
@@ -121,6 +138,8 @@ fn game(replaces: StockReplacement, reads: SnapshotReads) -> GamePasses {
             capture_reads: None,
             capture_error: None,
             replaces,
+            prefix: false,
+            capture_slot: None,
         }))
     } else if replaces != StockReplacement::NONE {
         declaring_stock(replaces)
@@ -355,6 +374,8 @@ fn conditional_capture_uses_the_slot_read_selection() {
         capture_reads: Some(SnapshotReads::NONE),
         capture_error: None,
         replaces: StockReplacement::NONE,
+        prefix: false,
+        capture_slot: None,
     }));
     let mut renderer =
         ConfiguredFrameRenderer::new(&context, settings, AllocationBudget(u64::MAX)).unwrap();
@@ -378,6 +399,8 @@ fn capture_snapshot_reads_defaults_to_the_generation_reservation() {
         capture_reads: None,
         capture_error: None,
         replaces: StockReplacement::NONE,
+        prefix: false,
+        capture_slot: None,
     };
     assert_eq!(reader.capture_snapshot_reads(2).unwrap(), reserved);
 }
@@ -396,6 +419,8 @@ fn conditional_capture_lists_selected_colour_once() {
         capture_reads: Some(selected),
         capture_error: None,
         replaces: StockReplacement::NONE,
+        prefix: false,
+        capture_slot: None,
     }));
     let mut renderer =
         ConfiguredFrameRenderer::new(&context, settings, AllocationBudget(u64::MAX)).unwrap();
@@ -421,6 +446,8 @@ fn conditional_capture_rejects_reads_beyond_reservation_before_capture() {
         capture_reads: Some(SnapshotReads::ALL),
         capture_error: None,
         replaces: StockReplacement::NONE,
+        prefix: false,
+        capture_slot: None,
     }));
     let mut renderer =
         ConfiguredFrameRenderer::new(&context, settings, AllocationBudget(u64::MAX)).unwrap();
@@ -461,6 +488,8 @@ fn conditional_capture_propagates_hook_error_unchanged() {
         capture_reads: None,
         capture_error: Some("selector refused this slot"),
         replaces: StockReplacement::NONE,
+        prefix: false,
+        capture_slot: None,
     }));
     let mut renderer =
         ConfiguredFrameRenderer::new(&context, settings, AllocationBudget(u64::MAX)).unwrap();
@@ -471,4 +500,59 @@ fn conditional_capture_propagates_hook_error_unchanged() {
     assert!(
         matches!(error, FrameError::FeaturePreparation { feature: "stock release reader", reason } if reason == "selector refused this slot")
     );
+}
+
+#[test]
+fn prefixed_factory_error_names_ordinary_feature_index() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = pollster::block_on(GpuContext::request_for_test()).unwrap();
+    let mut settings = configuration(StockReplacement::NONE, NO_READS, false, false);
+    settings.game_passes = GamePasses::new().with(Arc::new(Reader {
+        reads: SnapshotReads {
+            color: true,
+            ..SnapshotReads::NONE
+        },
+        capture_reads: Some(SnapshotReads::ALL),
+        capture_error: None,
+        replaces: StockReplacement::NONE,
+        prefix: true,
+        capture_slot: None,
+    }));
+    let mut renderer =
+        ConfiguredFrameRenderer::new(&context, settings, AllocationBudget(u64::MAX)).unwrap();
+    let error = renderer
+        .renderer_mut()
+        .capture_effect_keys(context.device())
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("feature 1"), "{error}");
+}
+
+#[test]
+fn conditional_capture_selects_reads_per_frame_slot() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = pollster::block_on(GpuContext::request_for_test()).unwrap();
+    let selected = SnapshotReads {
+        color: true,
+        ..SnapshotReads::NONE
+    };
+    let mut settings = configuration(StockReplacement::NONE, NO_READS, false, false);
+    settings.game_passes = GamePasses::new().with(Arc::new(Reader {
+        reads: SnapshotReads::ALL,
+        capture_reads: Some(selected),
+        capture_error: None,
+        replaces: StockReplacement::NONE,
+        prefix: false,
+        capture_slot: Some(1),
+    }));
+    let mut renderer =
+        ConfiguredFrameRenderer::new(&context, settings, AllocationBudget(u64::MAX)).unwrap();
+    let frame = renderer.renderer_mut();
+    for (slot, count) in [(0, 0), (1, 1)] {
+        frame.select_frame_slot(slot);
+        let effects = frame.capture_effect_keys(context.device()).unwrap();
+        let color = frame.snapshots.as_ref().unwrap()[slot].color.clone();
+        let key = frame.capture_texture_keys(&[&color]).unwrap()[0];
+        assert_eq!(effects.iter().filter(|write| **write == key).count(), count);
+    }
 }

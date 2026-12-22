@@ -492,15 +492,13 @@ impl FrameRenderer {
                 &selected.resources(),
             ));
         }
-        let overlay = self
-            .overlay
-            .needs_depth()
-            .then(|| {
-                crate::water::planning::snapshot_request(&[
-                    worldrunner_render_post::ResourceRef::new("post-water depth"),
-                ])
-            })
-            .unwrap_or_default();
+        let overlay = if self.overlay.needs_depth() {
+            crate::water::planning::snapshot_request(&[worldrunner_render_post::ResourceRef::new(
+                "post-water depth",
+            )])
+        } else {
+            crate::water::planning::SnapshotRequest::default()
+        };
         Ok(crate::water::planning::stock_snapshot_request(
             self.ssr.is_some(),
             self.stock_water().is_some(),
@@ -515,7 +513,7 @@ impl FrameRenderer {
     ) -> Result<crate::water::planning::SnapshotRequest, FrameError> {
         let mut submitted = self.snapshot_ready.read().iter().copied().fold(
             crate::water::planning::SnapshotRequest::default(),
-            |all, ready| all.union(ready),
+            crate::water::planning::SnapshotRequest::union,
         );
         submitted.depths.before_alpha = false;
         Ok(self.capture_read_request()?.union(submitted))

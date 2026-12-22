@@ -575,10 +575,7 @@ mod tests {
         driver.fence.mark_submitted();
         let mut event_host = RetainedEventHost::new(&mut viewer);
         driver
-            .event(
-                &mut event_host,
-                &RetainedEvent::Presented { frame: 0 },
-            )
+            .event(&mut event_host, &RetainedEvent::Presented { frame: 0 })
             .unwrap();
         // The stale presentation still shows the previous scene, so the
         // step must not reply, but the submission finished.
@@ -596,10 +593,7 @@ mod tests {
         driver.fence.mark_submitted();
         let mut event_host = RetainedEventHost::new(&mut viewer);
         driver
-            .event(
-                &mut event_host,
-                &RetainedEvent::Presented { frame: 1 },
-            )
+            .event(&mut event_host, &RetainedEvent::Presented { frame: 1 })
             .unwrap();
         assert!(!driver.fence.is_outstanding());
         let reply = results.try_recv().unwrap();
@@ -657,5 +651,4 @@ mod tests {
         assert_eq!(reply.tick, 2);
         assert!(reply.error.is_none(), "{reply:?}");
     }
-
 }

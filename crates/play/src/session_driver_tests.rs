@@ -61,20 +61,15 @@ fn a_waiting_generation_that_never_publishes_expires_the_watchdog() {
 fn an_idle_session_keeps_running_past_the_watchdog_and_quits_normally() {
     // The watchdog starts before the first frame, so the limit must also cover a slow first frame.
     let limit = Duration::from_secs(2);
-    let result = drive_until(
-        "session-ui.fixture",
-        None,
-        limit,
-        |commands, results| {
-            commands.send(SessionCommand::Clock).unwrap();
-            let clock = next_reply(&results, Duration::from_secs(5));
-            assert!(clock.error.is_none(), "{clock:?}");
-            std::thread::sleep(Duration::from_secs(3));
-            commands.send(SessionCommand::Quit).unwrap();
-            let quit = next_reply(&results, Duration::from_secs(5));
-            assert!(quit.error.is_none(), "{quit:?}");
-        },
-    );
+    let result = drive_until("session-ui.fixture", None, limit, |commands, results| {
+        commands.send(SessionCommand::Clock).unwrap();
+        let clock = next_reply(&results, Duration::from_secs(5));
+        assert!(clock.error.is_none(), "{clock:?}");
+        std::thread::sleep(Duration::from_secs(3));
+        commands.send(SessionCommand::Quit).unwrap();
+        let quit = next_reply(&results, Duration::from_secs(5));
+        assert!(quit.error.is_none(), "{quit:?}");
+    });
     result.unwrap();
 }
 

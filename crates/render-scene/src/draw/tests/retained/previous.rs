@@ -323,8 +323,13 @@ fn scene_textures_and_mesh_buffers_count_in_the_authority_census_until_the_scene
     }
     let meshes: u64 = chunks.iter().map(|buffer| buffer.size()).sum();
     assert!(textures > 0 && meshes > 0);
+    // No decal names a material here, so the scene also holds the 1x1 Rgba8 empty decal palette.
+    let empty_decal_palette = 4;
     let snapshot = authority.census().snapshot();
-    assert_eq!(snapshot.get(ResourceClass::Texture), textures);
+    assert_eq!(
+        snapshot.get(ResourceClass::Texture),
+        textures + empty_decal_palette
+    );
     assert_eq!(snapshot.get(ResourceClass::Mesh), meshes);
     drop(gpu);
     let snapshot = authority.census().snapshot();

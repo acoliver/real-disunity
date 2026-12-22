@@ -143,6 +143,10 @@ struct PreparedList {
 }
 
 impl PreparedObjects {
+    pub(crate) fn authority(&self) -> &SubmissionAuthority {
+        &self.authority
+    }
+
     pub(crate) fn new(
         authority: SubmissionAuthority,
         materials: Vec<LentMaterial>,
@@ -253,11 +257,6 @@ impl PreparedObjects {
             },
             material,
         )
-    }
-
-    #[cfg(test)]
-    pub(crate) fn authority(&self) -> &SubmissionAuthority {
-        &self.authority
     }
 
     /// The index of the caster with no fragment stage that `index` has a form as, when a draw of

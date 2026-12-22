@@ -2,7 +2,9 @@
 //! against the same resources. A noop device is enough: the counts show which checks ran.
 use super::*;
 use crate::contracts::encode_stats::{self, EncodeStats};
-use crate::contracts::{BufferUse, ResourceLifetime, ResourceUse, Semantic, TextureRange};
+use crate::contracts::{
+    BufferUse, BufferView, ResourceLifetime, ResourceUse, Semantic, TextureRange,
+};
 use crate::operations_draw_test_support::{Rig, geometry, quad, reads};
 use worldrunner_render_gpu::submission::{FrameOwner, SubmissionAuthority};
 
@@ -338,5 +340,207 @@ fn operations_authored_again_with_their_kept_recording_are_memoized_and_still_re
     let (result, stats) = admit(&rig, vec![edited]);
     result.unwrap();
     assert_eq!(stats.draw_ops_changed, 1);
+    assert_eq!(stats.operations_reused, 0);
+}
+
+/// A packet built with a uniform group and vertex geometry, so a reuse walk can be told apart
+/// from the declared uses and the version cells alone.
+fn bound_packet(rig: &mut Rig) -> (TypedOperation, BufferView, BufferView) {
+    let vertex = rig.vertices(&quad([-1.0, 1.0]));
+    let group = rig.fill([1.0, 0.0, 0.0, 1.0], wgpu::ShaderStages::FRAGMENT);
+    let draw = rig
+        .draw("fs", vec![group.bindings.clone()], geometry(vertex.clone()))
+        .unwrap();
+    let mut operation = TypedOperation::new(
+        rig.pass("bound packet").id,
+        TypedWork::Draws {
+            pass: rig.pass("bound packet"),
+            draws: vec![draw],
+        },
+    );
+    operation.buffers = reads(&[&group.view], &[&vertex]);
+    (operation, vertex, group.view)
+}
+
+#[test]
+fn a_reused_operation_checks_its_draws_only_when_their_packet_data_changes() {
+    let mut rig = noop_rig();
+    let (operation, _vertex, _group) = bound_packet(&mut rig);
+    settle(&rig, std::slice::from_ref(&operation));
+
+    let (result, stats) = admit(&rig, vec![operation.clone()]);
+    result.unwrap();
+    assert_eq!(stats.operations_reused, 1);
+    assert_eq!(
+        stats.draws_fresh_checked, 1,
+        "the first reused packet checks its one draw"
+    );
+    assert_eq!(stats.draws_packet_reused, 0);
+
+    let (result, stats) = admit(&rig, vec![operation.clone()]);
+    result.unwrap();
+    assert_eq!(stats.operations_reused, 1);
+    assert_eq!(stats.draws_packet_reused, 1, "the draw packet is reused");
+    assert_eq!(
+        stats.draws_fresh_checked, 0,
+        "an unchanged draw is not checked again"
+    );
+}
+
+#[test]
+fn a_reused_operation_rechecks_a_draw_whose_pass_state_changed() {
+    let mut rig = noop_rig();
+    let (mut operation, _vertex, _group) = bound_packet(&mut rig);
+    settle(&rig, std::slice::from_ref(&operation));
+    let (result, _) = admit(&rig, vec![operation.clone()]);
+    result.unwrap();
+
+    let TypedWork::Draws { draws, .. } = &mut operation.work else {
+        unreachable!()
+    };
+    draws[0] = draws[0].clone().with_scissor([0, 0, 2, 2]);
+    let (result, stats) = admit(&rig, vec![operation.clone()]);
+    result.unwrap();
+    assert_eq!(stats.operations_validated, 1, "pass state is packet-local");
+    assert_eq!(stats.operations_reused, 0);
+}
+
+#[test]
+fn a_reused_operation_rechecks_a_draw_whose_geometry_backing_changed() {
+    let mut rig = noop_rig();
+    let (operation, _vertex, _group) = bound_packet(&mut rig);
+    settle(&rig, std::slice::from_ref(&operation));
+    let (result, _) = admit(&rig, vec![operation.clone()]);
+    result.unwrap();
+
+    let replacement = rig.vertices(&[quad([-1.0, 1.0]), quad([-1.0, 1.0])].concat());
+    let mut changed = operation.clone();
+    *draws_of(&mut changed) = vec![
+        rig.draw("fs_plain", Vec::new(), geometry(replacement.clone()))
+            .unwrap(),
+    ];
+    changed.buffers = reads(&[], &[&replacement]);
+    let (result, stats) = admit(&rig, vec![changed]);
+    result.unwrap();
+    assert_eq!(stats.operations_validated, 1, "geometry is packet-local");
+    assert_eq!(stats.operations_reused, 0);
+}
+
+#[test]
+fn a_reused_operation_rechecks_a_draw_whose_uniform_backing_changed() {
+    let mut rig = noop_rig();
+    let (operation, vertex, group_view) = bound_packet(&mut rig);
+    settle(&rig, std::slice::from_ref(&operation));
+    let (result, _) = admit(&rig, vec![operation.clone()]);
+    result.unwrap();
+
+    let other = rig.fill([0.0, 1.0, 0.0, 1.0], wgpu::ShaderStages::FRAGMENT);
+    let mut changed = operation.clone();
+    let TypedWork::Draws { draws, .. } = &mut changed.work else {
+        unreachable!()
+    };
+    draws[0] = rig
+        .draw("fs", vec![other.bindings.clone()], geometry(vertex.clone()))
+        .unwrap();
+    changed.buffers = reads(&[&other.view], &[&vertex]);
+    let (result, stats) = admit(&rig, vec![changed]);
+    result.unwrap();
+    assert_eq!(stats.operations_validated, 1, "bindings are packet-local");
+    assert_eq!(stats.operations_reused, 0);
+    let _ = group_view;
+}
+
+#[test]
+fn a_reused_draw_still_refuses_when_the_registry_replaces_its_geometry_backing() {
+    let mut rig = noop_rig();
+    let (operation, vertex, _group) = bound_packet(&mut rig);
+    settle(&rig, std::slice::from_ref(&operation));
+    let (result, _) = admit(&rig, vec![operation.clone()]);
+    result.unwrap();
+    let (result, stats) = admit(&rig, vec![operation.clone()]);
+    result.unwrap();
+    assert_eq!(
+        stats.draws_packet_reused, 1,
+        "precondition: packet was reused"
+    );
+
+    let key = vertex.allocation();
+    let replacement = rig.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("replacement vertices"),
+        size: 48,
+        usage: wgpu::BufferUsages::VERTEX,
+        mapped_at_creation: false,
+    });
+    // The fixture imports vertices read-only; upgrade so the registry accepts a replacement.
+    rig.registry
+        .upgrade_buffer_lifetime(key, ResourceLifetime::PersistentMutable)
+        .unwrap();
+    rig.registry.replace_buffer(key, &replacement).unwrap();
+
+    let (result, stats) = admit(&rig, vec![operation]);
+    assert!(result.is_err(), "stale geometry backing must refuse");
+    assert_eq!(
+        stats.draws_packet_reused, 0,
+        "freshness is checked on every reuse"
+    );
+}
+
+#[test]
+fn a_reused_draw_still_refuses_when_a_uniform_backing_is_replaced_under_its_key() {
+    let mut rig = noop_rig();
+    let (operation, _vertex, group_view) = bound_packet(&mut rig);
+    settle(&rig, std::slice::from_ref(&operation));
+    let (result, _) = admit(&rig, vec![operation.clone()]);
+    result.unwrap();
+    let (result, stats) = admit(&rig, vec![operation.clone()]);
+    result.unwrap();
+    assert_eq!(
+        stats.draws_packet_reused, 1,
+        "precondition: packet was reused"
+    );
+
+    let key = group_view.allocation();
+    let replacement = rig.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("replacement uniform"),
+        size: 16,
+        usage: wgpu::BufferUsages::UNIFORM,
+        mapped_at_creation: false,
+    });
+    rig.registry
+        .upgrade_buffer_lifetime(key, ResourceLifetime::PersistentMutable)
+        .unwrap();
+    rig.registry.replace_buffer(key, &replacement).unwrap();
+
+    let (result, stats) = admit(&rig, vec![operation]);
+    assert!(result.is_err(), "stale uniform backing must refuse");
+    assert_eq!(
+        stats.draws_packet_reused, 0,
+        "freshness is checked on every reuse"
+    );
+}
+
+#[test]
+fn a_reused_operation_rechecks_when_a_bound_texture_version_changes() {
+    let mut rig = noop_rig();
+    let (operation, _vertex, _group) = bound_packet(&mut rig);
+    settle(&rig, std::slice::from_ref(&operation));
+    let (result, _) = admit(&rig, vec![operation.clone()]);
+    result.unwrap();
+
+    // Same pass and geometry, but the declared texture use names a newer version.
+    let mut changed = operation.clone();
+    let view = rig
+        .registry
+        .view(
+            rig.target_view.allocation(),
+            TextureRange::single(0, 0, wgpu::TextureAspect::All),
+            2,
+        )
+        .unwrap();
+    pass_of(&mut changed)
+        .uses
+        .push(ResourceUse::read(view, crate::contracts::UseKind::Sampled));
+    let (result, stats) = admit(&rig, vec![changed]);
+    assert!(result.is_err(), "an undeclared hazard stays refused");
     assert_eq!(stats.operations_reused, 0);
 }

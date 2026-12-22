@@ -121,6 +121,9 @@ pub struct ResourceRegistry {
     pub(super) prior_keys: ResourceImportKeys,
     views: ViewCache,
     pub(super) allocations: Vec<Allocation>,
+    /// Bumps whenever a backing is replaced under an existing key. A packet-freshness
+    /// memo recorded before the bump cannot stand for a packet checked after it.
+    pub(super) backing_revision: u64,
     texture_index: AllocationIndex,
     texture_handles: FxHashMap<wgpu::Texture, usize>,
     pub(super) buffers: Vec<super::buffers::BufferAllocation>,
@@ -355,6 +358,7 @@ impl ResourceRegistry {
             .generation
             .checked_add(1)
             .ok_or(ContractError::Identity(key))?;
+        self.backing_revision = self.backing_revision.wrapping_add(1);
         self.retired.push((key, entry.texture.clone()));
         replace_handle(&mut self.texture_handles, &entry.texture, texture, slot);
         entry.texture = texture.clone();

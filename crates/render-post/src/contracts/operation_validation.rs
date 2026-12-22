@@ -192,11 +192,10 @@ impl ResourceRegistry {
             let accesses = implicit_accesses(operation)?;
             self.advance_versions(operation, &accesses, textures, buffers)?;
             if let TypedWork::Draws { draws, .. } = &operation.work {
-                for (index, draw) in draws.iter().enumerate() {
-                    if index == 0 || !draw.same_data(&draws[index - 1]) {
-                        draw.check_fresh(self)?;
-                    }
-                }
+                self.check_reused_draws(
+                    recording.expect("reused admission needs a recording"),
+                    draws,
+                )?;
             }
             return Ok(accesses);
         }
@@ -207,6 +206,33 @@ impl ResourceRegistry {
             recording.admit(device, operation);
         }
         Ok(accesses)
+    }
+
+    /// Checks the freshness of each distinct packet data in a reused operation once per
+    /// admission, and reuses the check the recording already made for a packet data it
+    /// checked fresh against the current registry revision. The operation memo has already
+    /// matched the whole operation, so a draw here is the same packet, pass state and
+    /// declared uses as the one admitted before; only the backing freshness of its packet
+    /// data remains, and a replaced backing bumps the registry revision, which defeats the
+    /// reuse and re-checks the packet.
+    fn check_reused_draws(
+        &self,
+        recording: &super::DrawRecording,
+        draws: &[super::CheckedDraw],
+    ) -> Result<(), ContractError> {
+        for (index, draw) in draws.iter().enumerate() {
+            if index != 0 && draw.same_data(&draws[index - 1]) {
+                continue;
+            }
+            if recording.packet_checked(self.backing_revision, draw) {
+                super::encode_stats::add(super::encode_stats::Count::DrawsPacketReused, 1);
+                continue;
+            }
+            super::encode_stats::add(super::encode_stats::Count::DrawsFreshChecked, 1);
+            draw.check_fresh(self)?;
+            recording.packet_checked_at(self.backing_revision, draw);
+        }
+        Ok(())
     }
 
     /// Moves the version cells past every operation of `packet` in one step, checking the views,

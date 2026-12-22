@@ -261,6 +261,16 @@ impl CheckedDraw {
         }
         Ok(())
     }
+
+    /// Whether `other` names the same packet data, so a freshness check of one stands for the
+    /// other. This is the identity the reused-operation walk keeps: the same packet data is
+    /// checked once, and every later draw of it is checked only when its packet data differs.
+    /// The comparison is by the draw's own data, so a rebind or a new packet of the same
+    /// pipeline with different bindings or geometry checks again.
+    pub(super) fn same_freshness(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.data, &other.data)
+    }
+
     pub(super) fn validate(
         &self,
         registry: &ResourceRegistry,

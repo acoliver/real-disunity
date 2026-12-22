@@ -63,6 +63,17 @@ struct State {
     admissions: AtomicBool,
     held: Mutex<Held>,
     admitted: Mutex<Option<Admitted>>,
+    /// The packet data the last reused admission checked fresh, with the registry's
+    /// backing revision at that check. A draw whose packet data matches this entry is
+    /// not checked again unless a backing was replaced under a key since.
+    checked: Mutex<Option<CheckedPacket>>,
+}
+
+/// What a draw's packet data was last checked fresh against: its packet data and the
+/// registry revision at the check.
+struct CheckedPacket {
+    draw: CheckedDraw,
+    revision: u64,
 }
 
 /// Shared by every clone of an operation, so a list replayed from the same entry keeps its
@@ -108,6 +119,28 @@ impl DrawRecording {
         };
         super::encode_stats::add(reason, 1);
         false
+    }
+
+    /// Whether `draw`'s packet data was already checked fresh on this recording against
+    /// the current registry revision, so its freshness check may be reused.
+    pub(super) fn packet_checked(&self, revision: u64, draw: &CheckedDraw) -> bool {
+        self.0.checked.lock().is_ok_and(|checked| {
+            checked.as_ref().is_some_and(|checked| {
+                checked.revision == revision && draw.same_freshness(&checked.draw)
+            })
+        })
+    }
+
+    /// Records that `draw`'s packet data was checked fresh against `revision`. The next
+    /// reused admission of the same packet data skips the freshness walk unless a
+    /// backing was replaced under a key since.
+    pub(super) fn packet_checked_at(&self, revision: u64, draw: &CheckedDraw) {
+        if let Ok(mut checked) = self.0.checked.lock() {
+            *checked = Some(CheckedPacket {
+                draw: draw.clone(),
+                revision,
+            });
+        }
     }
 
     /// Remembers what `operation` was admitted against. The first admission only notes that the

@@ -245,24 +245,8 @@ impl MaterialUniform {
         }
     }
 
-    /// Encodes the uniform in the layout the shader's `Material` struct declares.
-    ///
-    /// Hand-encoded because the workspace forbids `unsafe`, so there is no
-    /// casting a struct to bytes. The scalars become floats here rather than in
-    /// the shader so that the micro-unit convention stops at this boundary.
-    #[must_use]
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "governed material micro units are inside f32's exact integer range"
-    )]
-    pub fn to_bytes(self) -> [u8; MATERIAL_UNIFORM_BYTES] {
-        let mut bytes = [0u8; MATERIAL_UNIFORM_BYTES];
-        let alpha_cutoff = self.alpha_cutoff_micro as f32 / MICRO_SCALE;
-        let roughness = self.roughness_micro as f32 / MICRO_SCALE;
-        let metalness = self.metalness_micro as f32 / MICRO_SCALE;
-        bytes[0..4].copy_from_slice(&alpha_cutoff.to_le_bytes());
-        bytes[4..8].copy_from_slice(&roughness.to_le_bytes());
-        bytes[8..12].copy_from_slice(&metalness.to_le_bytes());
+    /// Combines the texture bits with the ones the other fields own.
+    fn flags(self) -> u32 {
         let owned = shader::FLAG_EMISSION_COLOR
             | shader::FLAG_SPECULAR_DISABLED
             | shader::FLAG_DIELECTRIC_SPECULAR
@@ -270,11 +254,8 @@ impl MaterialUniform {
             | shader::FLAG_LAMBERT_DIFFUSE
             | (u32::MAX << shader::SPECULAR_SHIFT);
         let mut flags = self.texture_flags & !owned;
-        if let Some(color) = self.emission_color {
+        if self.emission_color.is_some() {
             flags |= shader::FLAG_EMISSION_COLOR;
-            for (slot, channel) in bytes[500..512].chunks_exact_mut(4).zip(color.channels()) {
-                slot.copy_from_slice(&(channel as f32 / MICRO_SCALE).to_le_bytes());
-            }
         }
         match self.surface_shading {
             worldrunner_render_plan::SceneSurfaceShading::Standard => {}
@@ -293,7 +274,33 @@ impl MaterialUniform {
             flags |=
                 shader::FLAG_DIELECTRIC_SPECULAR | (self.specular_micro << shader::SPECULAR_SHIFT);
         }
-        bytes[12..16].copy_from_slice(&flags.to_le_bytes());
+        flags
+    }
+
+    /// Encodes the uniform in the layout the shader's `Material` struct declares.
+    ///
+    /// Hand-encoded because the workspace forbids `unsafe`, so there is no
+    /// casting a struct to bytes. The scalars become floats here rather than in
+    /// the shader so that the micro-unit convention stops at this boundary.
+    #[must_use]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "governed material micro units are inside f32's exact integer range"
+    )]
+    pub fn to_bytes(self) -> [u8; MATERIAL_UNIFORM_BYTES] {
+        let mut bytes = [0u8; MATERIAL_UNIFORM_BYTES];
+        let alpha_cutoff = self.alpha_cutoff_micro as f32 / MICRO_SCALE;
+        let roughness = self.roughness_micro as f32 / MICRO_SCALE;
+        let metalness = self.metalness_micro as f32 / MICRO_SCALE;
+        bytes[0..4].copy_from_slice(&alpha_cutoff.to_le_bytes());
+        bytes[4..8].copy_from_slice(&roughness.to_le_bytes());
+        bytes[8..12].copy_from_slice(&metalness.to_le_bytes());
+        if let Some(color) = self.emission_color {
+            for (slot, channel) in bytes[500..512].chunks_exact_mut(4).zip(color.channels()) {
+                slot.copy_from_slice(&(channel as f32 / MICRO_SCALE).to_le_bytes());
+            }
+        }
+        bytes[12..16].copy_from_slice(&self.flags().to_le_bytes());
         features::encode(&mut bytes, self.features.as_ref());
         features::encode_impostor(&mut bytes, self.impostor);
         features::encode_surface(&mut bytes, self.translucency_micro, self.terrain_contact);

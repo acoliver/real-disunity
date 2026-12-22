@@ -238,8 +238,8 @@ impl ViewerError {
             Self::Configuration(ConfigurationError::Budget { required, budget }) => {
                 Some((*required, *budget))
             }
-            Self::Configuration(ConfigurationError::Memory(refusal)) => memory(refusal),
-            Self::Draw(DrawError::Memory(refusal)) => memory(refusal),
+            Self::Configuration(ConfigurationError::Memory(refusal))
+            | Self::Draw(DrawError::Memory(refusal)) => memory(refusal),
             _ => None,
         }
     }

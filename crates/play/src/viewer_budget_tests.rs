@@ -10,7 +10,7 @@ fn a_budget_refusal_names_the_budget_and_the_required_bytes() {
         required: 1_234_567_890,
         budget: 1_073_741_824,
     });
-    let described = viewer_budget_error("the lighting update", error);
+    let described = viewer_budget_error("the lighting update", &error);
     let text = described.to_string();
     assert!(
         text.contains("1,234,567,890") || text.contains("1234567890"),
@@ -31,7 +31,7 @@ fn census_capacity_refusal_reports_bytes_free_and_required() {
         .admits(ResourceClass::Mesh, "settings test", 10)
         .unwrap_err();
     let error = ViewerError::Configuration(ConfigurationError::Memory(refusal));
-    let message = viewer_budget_error("the lighting update", error).to_string();
+    let message = viewer_budget_error("the lighting update", &error).to_string();
     assert!(
         message.contains("10") && message.contains("9 bytes free"),
         "{message}"
@@ -48,7 +48,7 @@ fn census_device_cause_is_not_reported_as_capacity() {
         free: 9,
         cause: Some(std::io::Error::other("device lost")),
     }));
-    let message = viewer_budget_error("the lighting update", error).to_string();
+    let message = viewer_budget_error("the lighting update", &error).to_string();
     assert!(message.contains("needs 10 bytes"), "{message}");
     assert!(!message.contains("viewer has 9 bytes free"), "{message}");
 }
@@ -59,7 +59,7 @@ fn a_non_budget_configuration_error_is_returned_as_is() {
         required: 2048,
         available: 1024,
     });
-    let described = viewer_budget_error("the camera update", error);
+    let described = viewer_budget_error("the camera update", &error);
     match described {
         PlayError::Invalid(message) => {
             assert!(
@@ -77,7 +77,7 @@ fn the_error_names_the_what_before_the_cause() {
         required: 2_000_000_000,
         budget: 1_500_000_000,
     });
-    let described = viewer_budget_error("the lighting update", error);
+    let described = viewer_budget_error("the lighting update", &error);
     let text = described.to_string();
     assert!(
         text.starts_with("the lighting update:"),

@@ -215,7 +215,7 @@ pub(super) fn run_order(cancel: bool, reverse: bool) {
     );
     let prefix_ids: Vec<_> = prefix.iter().map(|op| op.id).collect();
     let capture = registry
-        .compile_capture(&device, &authority.census(), prefix, suffix, &[owned])
+        .compile_capture(&device, authority.census(), prefix, suffix, &[owned])
         .unwrap();
     assert_eq!(capture.prefix().ids().collect::<Vec<_>>(), prefix_ids);
     if cancel {

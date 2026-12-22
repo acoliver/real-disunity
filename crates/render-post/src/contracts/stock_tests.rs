@@ -360,7 +360,7 @@ fn stock_program_storage_does_not_allocate_once_per_admitted_compute_operation()
 
 #[test]
 fn authored_program_schedule_accepts_checked_compute_entries() {
-    let (device, _) = crate::gpu_tests::gpu();
+    let (device, queue) = crate::gpu_tests::gpu();
     let operation = compute_operation(&device, 0, [1, 1, 1]);
     let entries = [AuthoredEntry::Program {
         entry: PassEntry::new(PassSlot::GameProgram),
@@ -376,9 +376,10 @@ fn authored_program_schedule_accepts_checked_compute_entries() {
         },
     )
     .unwrap();
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let authority = crate::test_authority(&queue);
+    let mut encoder = authority.begin(&device).unwrap();
     crate::encode_program_segment(&device, &mut encoder, segment).unwrap();
-    let _commands = encoder.finish();
+    encoder.finish().cancel();
 }
 
 #[test]

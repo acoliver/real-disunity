@@ -188,6 +188,12 @@ fn passes_run_in_authored_order_and_a_role_can_run_twice() {
         .collect();
     let submission = encoder.finish().submit().unwrap();
 
+    assert_draw_order(&draws);
+    assert_authored_pixels(&device, &mut readbacks, &submission);
+    assert!(pollster::block_on(scope.pop()).is_none());
+}
+
+fn assert_draw_order(draws: &Arc<parking_lot::RwLock<Vec<(&'static str, PassSlot)>>>) {
     assert_eq!(
         *draws.read(),
         [
@@ -197,17 +203,23 @@ fn passes_run_in_authored_order_and_a_role_can_run_twice() {
         ],
         "each feature drew once, in the authored position of the entry it names"
     );
+}
+
+fn assert_authored_pixels(
+    device: &wgpu::Device,
+    readbacks: &mut [Readback],
+    submission: &worldrunner_render_gpu::submission::Submitted,
+) {
     for (readback, expected) in
         readbacks
             .iter_mut()
             .zip([[255, 0, 0, 255], [0, 0, 255, 255], [0, 255, 0, 255]])
     {
         let pixels = readback
-            .read_encoded(&device, Some(submission.clone().index().unwrap()))
+            .read_encoded(device, Some(submission.clone().index().unwrap()))
             .unwrap();
         assert!(pixels.chunks_exact(4).all(|pixel| pixel == expected));
     }
-    assert!(pollster::block_on(scope.pop()).is_none());
 }
 
 #[test]

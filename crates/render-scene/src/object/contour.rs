@@ -11,7 +11,7 @@ pub(super) const BINDING: u32 = 30;
 /// A cached contour ID group and the tracked uniform buffer it binds.
 pub(super) struct ContourGroup {
     pub(super) group: wgpu::BindGroup,
-    pub(super) buffer: worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
+    pub(super) _buffer: worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
 }
 
 pub(super) fn layout(device: &Device) -> BindGroupLayout {
@@ -112,7 +112,7 @@ impl Context {
             id,
             ContourGroup {
                 group: group.clone(),
-                buffer,
+                _buffer: buffer,
             },
         );
         Ok(group)

@@ -123,7 +123,7 @@ fn census_offscreen_target_counts_color_and_readbacks_until_drop() {
     )
     .unwrap();
     let color_and_depth = worldrunner_render_gpu::census::texture_bytes(&target.color)
-        + worldrunner_render_gpu::census::texture_bytes(&target._depth);
+        + worldrunner_render_gpu::census::texture_bytes(target.depth_view().texture());
     assert_eq!(
         census.snapshot().get(ResourceClass::RenderTarget),
         before + color_and_depth,

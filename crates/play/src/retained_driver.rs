@@ -430,10 +430,10 @@ fn run_windowless(
 }
 
 /// Formats a viewer capacity refusal with its required and available byte counts.
-fn viewer_budget_error(what: &str, error: ViewerError) -> PlayError {
-    if let Some((required, budget)) = error.capacity_refusal() {
+fn viewer_budget_error(what: &str, error: &ViewerError) -> PlayError {
+    if let Some((required, available)) = error.capacity_refusal() {
         return PlayError::Invalid(format!(
-            "{what}: the viewer has {budget} bytes free and the scene requires {required}"
+            "{what}: the viewer has {available} bytes free and the scene requires {required}"
         ));
     }
     PlayError::Invalid(error.to_string())
@@ -919,7 +919,7 @@ impl PlayerRetainedDriver {
                 let settings = matches!(&update, RetainedUpdate::Settings(_));
                 viewer.apply(update).map_err(|error| {
                     if settings {
-                        viewer_budget_error("the lighting update", error)
+                        viewer_budget_error("the lighting update", &error)
                     } else {
                         PlayError::Invalid(format!("the camera is not accepted: {error}"))
                     }

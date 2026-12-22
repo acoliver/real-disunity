@@ -60,10 +60,10 @@ pub(super) struct CameraDraw {
 }
 
 pub(super) enum Step {
-    Ready(TypedOperation),
+    Ready(Box<TypedOperation>),
     Camera {
         id: RasterId,
-        pass: RasterPass,
+        pass: Box<RasterPass>,
         draws: Range<usize>,
     },
     Blit(BlitStep),

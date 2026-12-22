@@ -92,7 +92,7 @@ pub(super) fn procedural_step(
     )?;
     Ok(Step::Camera {
         id: pass.id,
-        pass,
+        pass: Box::new(pass),
         draws,
     })
 }

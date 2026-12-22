@@ -256,8 +256,10 @@ impl<'a> Session<'a> {
         result: Result<Option<FrameOutput>, ViewerError>,
     ) -> Result<Option<FrameOutput>, ViewerError> {
         match (self.host.refused_settings.take(), result) {
-            (Some(generation), Err(error)) if error.capacity_refusal().is_some() => {
-                let (required, available) = error.capacity_refusal().expect("matched refusal");
+            (Some(generation), Err(error)) => {
+                let Some((required, available)) = error.capacity_refusal() else {
+                    return Err(error);
+                };
                 // No frame was submitted. Let the next tick offer a replacement rather than
                 // retrying the discarded update or counting the previous image as new.
                 self.pending = false;

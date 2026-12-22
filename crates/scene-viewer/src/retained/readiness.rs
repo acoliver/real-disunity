@@ -518,7 +518,7 @@ impl RetainedHost {
             unreachable!();
         };
         let required = refusal.bytes;
-        let budget = refusal.free;
+        let available = refusal.free;
         let generation = self.refused_settings.take().unwrap();
         driver
             .event(
@@ -526,7 +526,7 @@ impl RetainedHost {
                 &super::RetainedEvent::SettingsRefused {
                     generation,
                     required,
-                    available: budget,
+                    available,
                 },
             )
             .unwrap();

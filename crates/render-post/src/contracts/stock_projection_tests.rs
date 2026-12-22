@@ -79,7 +79,6 @@ fn feature_projection_borrows_the_declared_slice_through_preparation() {
     encoder.finish().cancel();
 }
 
-#[test]
 fn projection_readback(device: &wgpu::Device) -> crate::Readback {
     crate::Readback::new(
         device,
@@ -90,6 +89,7 @@ fn projection_readback(device: &wgpu::Device) -> crate::Readback {
     .unwrap()
 }
 
+#[test]
 fn feature_projection_is_built_once_per_mixed_encode_in_authored_order() {
     let (device, queue) = crate::gpu_tests::gpu();
     let authority = crate::test_authority(&queue);

@@ -60,7 +60,7 @@ impl Targets {
     pub(crate) fn target(&self, slot: usize) -> Option<wgpu::Texture> {
         self.published.read()[slot]
             .as_ref()
-            .map(|tracked| tracked.resource())
+            .map(worldrunner_render_gpu::census::Tracked::resource)
     }
 
     pub(crate) fn capture_source(
@@ -78,7 +78,7 @@ impl Targets {
         {
             Ok(self.pending[slot]
                 .as_ref()
-                .map(|tracked| tracked.resource()))
+                .map(worldrunner_render_gpu::census::Tracked::resource))
         } else {
             Ok(self.target(slot))
         }
@@ -148,7 +148,7 @@ impl Targets {
         }
         Ok(self.pending[slot]
             .as_ref()
-            .map(|tracked| tracked.resource()))
+            .map(worldrunner_render_gpu::census::Tracked::resource))
     }
 
     pub(crate) fn schedule(
@@ -173,7 +173,7 @@ impl Targets {
                     .expect("validated opaque depth");
                 let texture = self.pending[slot]
                     .as_ref()
-                    .map(|tracked| tracked.resource())
+                    .map(worldrunner_render_gpu::census::Tracked::resource)
                     .expect("active contour target");
                 views.push(AttachmentView::new(RESOURCE, &texture)?);
                 let pass = pass(depth);

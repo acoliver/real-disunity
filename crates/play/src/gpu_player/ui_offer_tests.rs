@@ -39,3 +39,24 @@ fn a_texture_the_world_holds_and_no_frame_made_is_unwritten_with_its_sampler() {
     assert_eq!(target.sampler().wrap_u, TextureWrap::Clamp);
     assert_eq!(target.sampler().filter, TextureFilter::Point);
 }
+
+#[test]
+fn a_bilinear_mirror_world_sampler_is_offered_to_the_overlay() {
+    let directory = tempfile::tempdir().unwrap();
+    let gpu = PlayerGpu::headless(directory.path(), &GpuLaunch::default()).unwrap();
+    let mirrored = WorldSampler {
+        wrap_u: 2,
+        wrap_v: 3,
+        filter: 1,
+        ..WorldSampler::default()
+    };
+
+    let offers = gpu.ui_textures([id(1)], |_| Some(mirrored));
+
+    let [(_, UiOffer::Unwritten(target))] = offers.as_slice() else {
+        panic!("{offers:?}");
+    };
+    assert_eq!(target.sampler().filter, TextureFilter::Bilinear);
+    assert_eq!(target.sampler().wrap_u, TextureWrap::Mirror);
+    assert_eq!(target.sampler().wrap_v, TextureWrap::Mirror);
+}

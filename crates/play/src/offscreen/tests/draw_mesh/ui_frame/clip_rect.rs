@@ -296,7 +296,7 @@ mod stored_images {
     fn without_sprite(stored: &PlayerTexture) -> (PlayerTextures, SpriteTextures) {
         let mut player = PlayerTextures::default();
         let mut sprites = SpriteTextures::default();
-        player.convert(IMAGE, stored, &mut sprites);
+        player.convert(IMAGE, stored, None, &mut sprites);
         assert!(
             !sprites.textures.contains_key(&IMAGE),
             "fixture must lack a converted sprite"

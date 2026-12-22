@@ -11,7 +11,6 @@ use crate::{
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParticleSystemRenderer {
     pub renderer: Renderer,
-    pub enabled: bool,
     /// A `ParticleSystemRenderMode` value.
     pub render_mode: u8,
     /// Meaning unknown.
@@ -40,10 +39,10 @@ pub struct ParticleSystemRenderer {
     /// Meaning unknown.
     pub unknown_220: f32,
     /// Vertex stream byte lists, one per stream, padded to four bytes.
-    pub vertex_streams: Vec<Vec<u8>>,
+    pub vertex_streams: Vec<u8>,
     /// Meaning unknown.
     pub unknown_between_streams: u32,
-    pub second_vertex_streams: Vec<Vec<u8>>,
+    pub second_vertex_streams: Vec<u8>,
     pub meshes: Vec<PPtr>,
     pub mesh_weights: [f32; 4],
 }
@@ -51,10 +50,68 @@ pub struct ParticleSystemRenderer {
 impl Layout for ParticleSystemRenderer {
     const CLASS: ClassId = ClassId::PARTICLE_SYSTEM_RENDERER;
 
-    fn read(_r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
-        Err(SerializedError::InvalidEnum {
-            what: "particle layout",
-            value: 0,
+    fn read(r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
+        let renderer = Renderer::read(r)?;
+        let render_mode = r.u8()?;
+        let unknown_149_150 = r.bytes()?;
+        let sort_mode = r.u8()?;
+        r.align()?;
+        let min_particle_size = r.f32()?;
+        let max_particle_size = r.f32()?;
+        let camera_velocity_scale = r.f32()?;
+        let velocity_scale = r.f32()?;
+        let length_scale = r.f32()?;
+        let sorting_fudge = r.f32()?;
+        let unknown_176 = r.f32()?;
+        let unknown_180 = r.f32()?;
+        let alignment = r.i32()?;
+        let pivot = r.floats()?;
+        let unknown_188_flip = r.floats()?;
+        let unknown_212 = r.u32()?;
+        let unknown_216 = r.f32()?;
+        let unknown_220 = r.f32()?;
+        let vertex_streams = read_byte_list(r)?;
+        let unknown_between_streams = r.u32()?;
+        let second_vertex_streams = read_byte_list(r)?;
+        let mut meshes = Vec::with_capacity(4);
+        for _ in 0..4 {
+            meshes.push(r.pptr()?);
+        }
+        let mesh_weights = r.floats()?;
+        Ok(Self {
+            renderer,
+            render_mode,
+            unknown_149_150,
+            sort_mode,
+            min_particle_size,
+            max_particle_size,
+            camera_velocity_scale,
+            velocity_scale,
+            length_scale,
+            sorting_fudge,
+            unknown_176,
+            unknown_180,
+            alignment,
+            pivot,
+            unknown_188_flip,
+            unknown_212,
+            unknown_216,
+            unknown_220,
+            vertex_streams,
+            unknown_between_streams,
+            second_vertex_streams,
+            meshes,
+            mesh_weights,
         })
     }
+}
+
+fn read_byte_list(r: &mut ObjectReader<'_>) -> Result<Vec<u8>, SerializedError> {
+    let len = r.count("vertex stream", 1)?;
+    let mut bytes = Vec::with_capacity(len);
+    for _ in 0..len {
+        bytes.push(r.u8()?);
+    }
+    r.align()?;
+    Ok(bytes)
 }

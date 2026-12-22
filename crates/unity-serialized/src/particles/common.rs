@@ -3,11 +3,8 @@
 
 use crate::{SerializedError, object::ObjectReader};
 
-fn not_implemented() -> SerializedError {
-    SerializedError::InvalidEnum {
-        what: "particle layout",
-        value: 0,
-    }
+fn invalid(what: &'static str, value: i32) -> SerializedError {
+    SerializedError::InvalidEnum { what, value }
 }
 
 /// One key of an animation curve: 28 bytes.
@@ -23,8 +20,16 @@ pub struct Keyframe {
 }
 
 impl Keyframe {
-    pub fn read(_r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
-        Err(not_implemented())
+    pub fn read(r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
+        Ok(Self {
+            time: r.f32()?,
+            value: r.f32()?,
+            in_slope: r.f32()?,
+            out_slope: r.f32()?,
+            weighted_mode: r.i32()?,
+            in_weight: r.f32()?,
+            out_weight: r.f32()?,
+        })
     }
 }
 
@@ -38,8 +43,13 @@ pub struct AnimationCurve {
 }
 
 impl AnimationCurve {
-    pub fn read(_r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
-        Err(not_implemented())
+    pub fn read(r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
+        Ok(Self {
+            keys: r.array("animation curve key", 28, Keyframe::read)?,
+            pre_infinity: r.i32()?,
+            post_infinity: r.i32()?,
+            rotation_order: r.i32()?,
+        })
     }
 }
 
@@ -55,8 +65,18 @@ pub struct MinMaxCurve {
 }
 
 impl MinMaxCurve {
-    pub fn read(_r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
-        Err(not_implemented())
+    pub fn read(r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
+        let mode = r.i32()?;
+        if !(0..=3).contains(&mode) {
+            return Err(invalid("MinMaxCurve mode", mode));
+        }
+        Ok(Self {
+            mode,
+            scalar_max: r.f32()?,
+            scalar_min: r.f32()?,
+            max_curve: AnimationCurve::read(r)?,
+            min_curve: AnimationCurve::read(r)?,
+        })
     }
 }
 
@@ -74,8 +94,34 @@ pub struct Gradient {
 }
 
 impl Gradient {
-    pub fn read(_r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
-        Err(not_implemented())
+    pub fn read(r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
+        let mut colors = [[0.0; 4]; 8];
+        for color in &mut colors {
+            *color = r.floats()?;
+        }
+        let mut color_times = [0; 8];
+        for time in &mut color_times {
+            *time = r.u16()?;
+        }
+        let mut alpha_times = [0; 8];
+        for time in &mut alpha_times {
+            *time = r.u16()?;
+        }
+        let mode = r.u8()?;
+        if mode > 2 {
+            return Err(invalid("Gradient mode", i32::from(mode)));
+        }
+        let value = Self {
+            colors,
+            color_times,
+            alpha_times,
+            mode,
+            color_space: r.i8()?,
+            color_key_count: r.u8()?,
+            alpha_key_count: r.u8()?,
+        };
+        r.align()?;
+        Ok(value)
     }
 }
 
@@ -92,8 +138,18 @@ pub struct MinMaxGradient {
 }
 
 impl MinMaxGradient {
-    pub fn read(_r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
-        Err(not_implemented())
+    pub fn read(r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
+        let mode = r.i32()?;
+        if !(0..=4).contains(&mode) {
+            return Err(invalid("MinMaxGradient mode", mode));
+        }
+        Ok(Self {
+            mode,
+            max_color: r.floats()?,
+            min_color: r.floats()?,
+            max_gradient: Gradient::read(r)?,
+            min_gradient: Gradient::read(r)?,
+        })
     }
 }
 
@@ -109,12 +165,18 @@ pub struct Burst {
 }
 
 impl Burst {
-    pub fn read(_r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
-        Err(not_implemented())
+    pub fn read(r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
+        Ok(Self {
+            time: r.f32()?,
+            count: MinMaxCurve::read(r)?,
+            cycles: r.i32()?,
+            interval: r.f32()?,
+            probability: r.f32()?,
+        })
     }
 }
 
+/// A burst list: a count, then one burst per entry.
 pub fn read_bursts(r: &mut ObjectReader<'_>) -> Result<Vec<Burst>, SerializedError> {
-    let _ = r;
-    Err(not_implemented())
+    r.array("burst", 16, Burst::read)
 }

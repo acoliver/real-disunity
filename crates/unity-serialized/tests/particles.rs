@@ -4,7 +4,7 @@ mod support;
 
 use decode::decode_one;
 use support::writer::{
-    BurstSpec, CurveSpec, GradientSpec, Key, byte_list, bursts, curve, gradient, minmax_curve,
+    BurstSpec, CurveSpec, GradientSpec, Key, byte_list, bursts, gradient, minmax_curve,
     minmax_gradient, refs, renderer_base,
 };
 use worldrunner_unity_serialized::{
@@ -130,18 +130,14 @@ struct RendererTail {
 fn renderer_bytes(big_endian: bool, materials: &[PPtr], tail: &RendererTail) -> Vec<u8> {
     let mut w = ObjectWriter::new(big_endian);
     renderer_base(&mut w, materials);
-    w.u8(0).bytes(&[0, 0]).u8(0);
-    w.f32(0.0).f32(0.5).f32(0.0).f32(0.0).f32(0.0);
-    w.f32(0.0).f32(0.0).f32(1.0).f32(0.0).i32(0);
+    w.u8(0).bytes(&[0, 0]).u8(0).align();
+    w.f32(0.0).f32(0.5).f32(0.0).f32(0.0).f32(0.0).f32(0.0).f32(1.0).f32(0.0);
+    w.i32(0);
     w.floats(&[0.0, 0.0, 0.0]).floats(&[0.0, 0.0, 0.0]);
     w.u32(0).f32(1.0).f32(0.0);
-    for stream in &tail.streams {
-        byte_list(&mut w, stream);
-    }
+    byte_list(&mut w, &tail.streams.concat());
     w.u32(tail.between);
-    for stream in &tail.second {
-        byte_list(&mut w, stream);
-    }
+    byte_list(&mut w, &tail.second.concat());
     for mesh in &tail.meshes {
         w.pptr(*mesh);
     }
@@ -200,9 +196,9 @@ fn decodes_renderer_with_one_material() {
     let decoded: ParticleSystemRenderer =
         decode_one(ClassId::PARTICLE_SYSTEM_RENDERER, bytes, false).unwrap();
     assert_eq!(decoded.renderer, expected_renderer_base(vec![ptr(42)]));
-    assert_eq!(decoded.vertex_streams, tail.streams);
+    assert_eq!(decoded.vertex_streams, tail.streams.concat());
     assert_eq!(decoded.unknown_between_streams, 7);
-    assert_eq!(decoded.second_vertex_streams, tail.second);
+    assert_eq!(decoded.second_vertex_streams, tail.second.concat());
     assert_eq!(decoded.meshes, tail.meshes);
     assert_eq!(decoded.mesh_weights, tail.weights);
 }
@@ -224,8 +220,8 @@ fn decodes_renderer_with_several_materials_and_stream_lengths() {
         decoded.renderer,
         expected_renderer_base(materials.to_vec())
     );
-    assert_eq!(decoded.vertex_streams, tail.streams);
-    assert_eq!(decoded.second_vertex_streams, tail.second);
+    assert_eq!(decoded.vertex_streams, tail.streams.concat());
+    assert_eq!(decoded.second_vertex_streams, tail.second.concat());
     assert_eq!(decoded.meshes, tail.meshes);
     assert_eq!(decoded.mesh_weights, tail.weights);
 }
@@ -496,6 +492,7 @@ fn write_color_by_speed(w: &mut ObjectWriter) {
 fn write_collision(w: &mut ObjectWriter, first_refs: &[PPtr], second_refs: &[PPtr]) {
     w.i32(0).f32(1.0);
     w.i32(0).i32(0).i32(0).i32(65_536);
+    w.i32(0);
     refs(w, first_refs);
     minmax_curve(w, &c(0.0, 0.0));
     minmax_curve(w, &c(1.0, 1.0));
@@ -794,7 +791,7 @@ fn expected_system(spec: &SystemSpec) -> ParticleSystem {
             unknown_5152: 0,
             unknown_5156: 0,
             unknown_5160: 0,
-            unknown_5164: 0,
+            unknown_5164: 0x0101_0101,
             unknown_5168: const_curve(1.0, 1.0),
             unknown_5212: const_curve(1.0, 1.0),
             unknown_5256: 20,

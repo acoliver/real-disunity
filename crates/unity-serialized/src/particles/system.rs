@@ -60,10 +60,414 @@ pub struct ParticleSystem {
 impl Layout for ParticleSystem {
     const CLASS: ClassId = ClassId::PARTICLE_SYSTEM;
 
-    fn read(_r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
-        Err(SerializedError::InvalidEnum {
-            what: "particle layout",
-            value: 0,
+    fn read(r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
+        let game_object = r.pptr()?;
+        let enabled = r.bool()?;
+        r.align()?;
+        let value = Self {
+            game_object,
+            enabled,
+            stop_action: r.i32()?,
+            culling_mode: r.i32()?,
+            ring_buffer_mode: r.i32()?,
+            ring_buffer_range: r.f32()?,
+            unknown_36: r.f32()?,
+            emitter_velocity_mode: r.i32()?,
+            loop_flag: r.bool()?,
+            prewarm: r.bool()?,
+            play_on_awake: r.bool()?,
+            use_unscaled_time: r.bool()?,
+            auto_random_seed: r.i32()?,
+            start_delay: MinMaxCurve::read(r)?,
+            simulation_space: r.i32()?,
+            custom_space_reference: r.pptr()?,
+            scaling_mode: r.i32()?,
+            unknown_116: r.i32()?,
+            initial: InitialModule::read(r)?,
+            shape: ShapeModule::read(r)?,
+            emission: EmissionModule::read(r)?,
+            size_over_lifetime: SizeOverLifetimeModule::read(r)?,
+            rotation_over_lifetime: RotationOverLifetimeModule::read(r)?,
+            color_over_lifetime: ColorOverLifetimeModule::read(r)?,
+            texture_sheet: TextureSheetModule::read(r)?,
+            velocity_over_lifetime: VelocityOverLifetimeModule::read(r)?,
+            inherit_velocity: InheritVelocityModule::read(r)?,
+            force_over_lifetime: ForceOverLifetimeModule::read(r)?,
+            external_forces: ExternalForcesModule::read(r)?,
+            limit_velocity: LimitVelocityModule::read(r)?,
+            noise: NoiseModule::read(r)?,
+            rotation_by_speed: RotationBySpeedModule::read(r)?,
+            color_by_speed: ColorBySpeedModule::read(r)?,
+            collision: CollisionModule::read(r)?,
+            sub_emitters: SubEmittersModule::read(r)?,
+            trails: TrailsModule::read(r)?,
+        };
+        r.align()?;
+        Ok(value)
+    }
+}
+
+fn i32s<const N: usize>(r: &mut ObjectReader<'_>) -> Result<[i32; N], SerializedError> {
+    let mut out = [0; N];
+    for value in &mut out {
+        *value = r.i32()?;
+    }
+    Ok(out)
+}
+
+fn floats<const N: usize>(r: &mut ObjectReader<'_>) -> Result<[f32; N], SerializedError> {
+    r.floats()
+}
+
+fn curve3(r: &mut ObjectReader<'_>) -> Result<[MinMaxCurve; 3], SerializedError> {
+    Ok([
+        MinMaxCurve::read(r)?,
+        MinMaxCurve::read(r)?,
+        MinMaxCurve::read(r)?,
+    ])
+}
+
+fn one_bool(r: &mut ObjectReader<'_>) -> Result<bool, SerializedError> {
+    let value = r.bool()?;
+    r.align()?;
+    Ok(value)
+}
+
+impl InitialModule {
+    fn read(r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
+        let enabled = one_bool(r)?;
+        Ok(Self {
+            enabled,
+            start_lifetime: MinMaxCurve::read(r)?,
+            start_speed: MinMaxCurve::read(r)?,
+            start_color: MinMaxGradient::read(r)?,
+            start_size_x: MinMaxCurve::read(r)?,
+            start_size_y: MinMaxCurve::read(r)?,
+            start_size_z: MinMaxCurve::read(r)?,
+            start_rotation_x: MinMaxCurve::read(r)?,
+            start_rotation_y: MinMaxCurve::read(r)?,
+            start_rotation_z: MinMaxCurve::read(r)?,
+            unknown_840: r.f32()?,
+            unknown_844: r.i32()?,
+            max_particles: r.i32()?,
+            unknown_852_860: i32s(r)?,
+            size_3d: r.bool()?,
+            rotation_3d: r.bool()?,
+            gravity_modifier: {
+                r.align()?;
+                MinMaxCurve::read(r)?
+            },
+        })
+    }
+}
+
+impl ShapeModule {
+    fn read(r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
+        Ok(Self {
+            enabled: r.i32()? != 0,
+            shape_type: r.i32()?,
+            angle: r.f32()?,
+            length: r.f32()?,
+            box_thickness: floats(r)?,
+            radius_thickness: r.f32()?,
+            donut_radius: r.f32()?,
+            position: floats(r)?,
+            rotation: floats(r)?,
+            scale: floats(r)?,
+            unknown_984_1000: i32s(r)?,
+            unknown_1004: MinMaxCurve::read(r)?,
+            unknown_1048_1132: i32s(r)?,
+            unknown_1136: r.i32()?,
+            unknown_1140_1148: floats(r)?,
+            radius: r.f32()?,
+            unknown_1156_1160: i32s(r)?,
+            unknown_1164: MinMaxCurve::read(r)?,
+            arc: r.f32()?,
+            unknown_1212_1216: i32s(r)?,
+            unknown_1220: MinMaxCurve::read(r)?,
+        })
+    }
+}
+
+impl EmissionModule {
+    fn read(r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
+        Ok(Self {
+            enabled: r.i32()? != 0,
+            rate_over_time: MinMaxCurve::read(r)?,
+            rate_over_distance: MinMaxCurve::read(r)?,
+            unknown_1356: r.i32()?,
+            bursts: crate::particles::common::read_bursts(r)?,
+        })
+    }
+}
+
+impl SizeOverLifetimeModule {
+    fn read(r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
+        let enabled = r.i32()? != 0;
+        let [x, y, z] = curve3(r)?;
+        Ok(Self {
+            enabled,
+            x,
+            y,
+            z,
+            separate_axes: one_bool(r)?,
+        })
+    }
+}
+
+impl RotationOverLifetimeModule {
+    fn read(r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
+        let enabled = r.i32()? != 0;
+        let [x, y, z] = curve3(r)?;
+        Ok(Self {
+            enabled,
+            x,
+            y,
+            z,
+            separate_axes: one_bool(r)?,
+        })
+    }
+}
+
+impl ColorOverLifetimeModule {
+    fn read(r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
+        Ok(Self {
+            enabled: r.i32()? != 0,
+            color: MinMaxGradient::read(r)?,
+        })
+    }
+}
+
+impl TextureSheetModule {
+    fn read(r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
+        Ok(Self {
+            enabled: r.i32()? != 0,
+            mode: r.i32()?,
+            time_mode: r.i32()?,
+            fps: r.f32()?,
+            frame_over_time: MinMaxCurve::read(r)?,
+            start_frame: MinMaxCurve::read(r)?,
+            unknown_2340: r.i32()?,
+            unknown_2344: r.f32()?,
+            tiles_x: r.i32()?,
+            tiles_y: r.i32()?,
+            animation_type: r.i32()?,
+            row_index: r.i32()?,
+            cycles: r.f32()?,
+            unknown_2368_2396: i32s(r)?,
+        })
+    }
+}
+
+impl VelocityOverLifetimeModule {
+    fn read(r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
+        let enabled = r.i32()? != 0;
+        let [x, y, z] = curve3(r)?;
+        let [orbital_x, orbital_y, orbital_z] = curve3(r)?;
+        let [offset_x, offset_y, offset_z] = curve3(r)?;
+        Ok(Self {
+            enabled,
+            x,
+            y,
+            z,
+            orbital_x,
+            orbital_y,
+            orbital_z,
+            offset_x,
+            offset_y,
+            offset_z,
+            radial: MinMaxCurve::read(r)?,
+            speed_modifier: MinMaxCurve::read(r)?,
+            world_space: one_bool(r)?,
+        })
+    }
+}
+
+impl InheritVelocityModule {
+    fn read(r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
+        Ok(Self {
+            enabled: r.i32()? != 0,
+            mode: r.i32()?,
+            multiplier: MinMaxCurve::read(r)?,
+            unknown_2944: r.i32()?,
+            unknown_2948: MinMaxCurve::read(r)?,
+            unknown_2992_2996: floats(r)?,
+        })
+    }
+}
+
+impl ForceOverLifetimeModule {
+    fn read(r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
+        let enabled = r.i32()? != 0;
+        let [x, y, z] = curve3(r)?;
+        Ok(Self {
+            enabled,
+            x,
+            y,
+            z,
+            world_space: one_bool(r)?,
+        })
+    }
+}
+
+impl ExternalForcesModule {
+    fn read(r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
+        Ok(Self {
+            enabled: r.i32()? != 0,
+            multiplier: MinMaxCurve::read(r)?,
+            unknown_3188_3196: i32s(r)?,
+        })
+    }
+}
+
+impl LimitVelocityModule {
+    fn read(r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
+        let enabled = r.i32()? != 0;
+        let [x, y, z] = curve3(r)?;
+        Ok(Self {
+            enabled,
+            x,
+            y,
+            z,
+            magnitude: MinMaxCurve::read(r)?,
+            unknown_3380: r.i32()?,
+            dampen: r.f32()?,
+            drag: MinMaxCurve::read(r)?,
+        })
+    }
+}
+
+impl NoiseModule {
+    fn read(r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
+        let enabled = r.i32()? != 0;
+        let [strength_x, strength_y, strength_z] = curve3(r)?;
+        Ok(Self {
+            enabled,
+            strength_x,
+            strength_y,
+            strength_z,
+            separate_axes: one_bool(r)?,
+            frequency: r.f32()?,
+            damping: r.f32()?,
+            octaves: r.i32()?,
+            octave_multiplier: r.f32()?,
+            octave_scale: r.f32()?,
+            quality: r.i32()?,
+            scroll_speed: MinMaxCurve::read(r)?,
+            unknown_3640: MinMaxCurve::read(r)?,
+            unknown_3740: MinMaxCurve::read(r)?,
+            unknown_3840: MinMaxCurve::read(r)?,
+            unknown_3940: r.i32()?,
+            unknown_3944: MinMaxCurve::read(r)?,
+            unknown_3988: MinMaxCurve::read(r)?,
+            unknown_4032: MinMaxCurve::read(r)?,
+            unknown_4076: r.i32()?,
+            unknown_4080: MinMaxCurve::read(r)?,
+            unknown_4124: MinMaxCurve::read(r)?,
+            unknown_4168: MinMaxCurve::read(r)?,
+            unknown_4212: r.i32()?,
+            unknown_4216: r.f32()?,
+            unknown_4220: r.i32()?,
+        })
+    }
+}
+
+impl RotationBySpeedModule {
+    fn read(r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
+        let enabled = r.i32()? != 0;
+        let [x, y, z] = curve3(r)?;
+        Ok(Self {
+            enabled,
+            x,
+            y,
+            z,
+            unknown_4360_4364: i32s(r)?,
+            unknown_4368: r.f32()?,
+        })
+    }
+}
+
+impl ColorBySpeedModule {
+    fn read(r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
+        Ok(Self {
+            enabled: r.i32()? != 0,
+            color: MinMaxGradient::read(r)?,
+        })
+    }
+}
+
+impl CollisionModule {
+    fn read(r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
+        Ok(Self {
+            enabled: r.i32()? != 0,
+            unknown_4744: r.f32()?,
+            unknown_4748_4760: i32s(r)?,
+            unknown_4764: r.i32()?,
+            unknown_references_4768: r.pptrs("collision reference")?,
+            unknown_4844: MinMaxCurve::read(r)?,
+            unknown_4888: MinMaxCurve::read(r)?,
+            unknown_4932: MinMaxCurve::read(r)?,
+            unknown_4976_4984: floats(r)?,
+            unknown_4988_4996: i32s(r)?,
+            unknown_5000: r.f32()?,
+            unknown_5004_5028: i32s(r)?,
+            unknown_5032: r.f32()?,
+            unknown_references_5036: r.pptrs("collision reference")?,
+        })
+    }
+}
+
+impl SubEmittersModule {
+    fn read(r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
+        Ok(Self {
+            unknown_5112_5128: i32s(r)?,
+            enabled: r.i32()? != 0,
+            unknown_5136: r.i32()?,
+            unknown_5140: r.f32()?,
+            unknown_5144: r.i32()?,
+            unknown_5148: r.f32()?,
+            unknown_5152: r.i32()?,
+            unknown_5156: r.i32()?,
+            unknown_5160: r.i32()?,
+            unknown_5164: r.u32()?,
+            unknown_5168: MinMaxCurve::read(r)?,
+            unknown_5212: MinMaxCurve::read(r)?,
+            unknown_5256: r.i32()?,
+        })
+    }
+}
+
+impl TrailsModule {
+    fn read(r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
+        Ok(Self {
+            enabled: r.i32()? != 0,
+            unknown_5264: r.i32()?,
+            unknown_5268: r.f32()?,
+            unknown_5272: MinMaxCurve::read(r)?,
+            unknown_5316: r.f32()?,
+            unknown_5320: r.i32()?,
+            unknown_5324_5328: floats(r)?,
+            unknown_5332: r.i32()?,
+            unknown_5336: r.f32()?,
+            unknown_5340: r.i32()?,
+            unknown_5344: r.i32()?,
+            unknown_5348: MinMaxGradient::read(r)?,
+            unknown_5712: MinMaxCurve::read(r)?,
+            unknown_5756: MinMaxGradient::read(r)?,
+            unknown_6120_6124: i32s(r)?,
+            unknown_6128: r.i32()?,
+            unknown_6132: MinMaxGradient::read(r)?,
+            unknown_6496: MinMaxCurve::read(r)?,
+            unknown_6540: MinMaxCurve::read(r)?,
+            unknown_6584: MinMaxCurve::read(r)?,
+            unknown_6628: MinMaxCurve::read(r)?,
+            unknown_6672: r.i32()?,
+            unknown_6676: r.i32()?,
+            unknown_6680: MinMaxGradient::read(r)?,
+            unknown_7044: MinMaxCurve::read(r)?,
+            unknown_7088: MinMaxCurve::read(r)?,
+            unknown_7132: MinMaxCurve::read(r)?,
+            unknown_7176: MinMaxCurve::read(r)?,
         })
     }
 }
@@ -374,7 +778,7 @@ pub struct SubEmittersModule {
     /// Meaning unknown.
     pub unknown_5160: i32,
     /// Meaning unknown.
-    pub unknown_5164: i32,
+    pub unknown_5164: u32,
     /// Meaning unknown.
     pub unknown_5168: MinMaxCurve,
     /// Meaning unknown.

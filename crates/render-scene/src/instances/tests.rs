@@ -132,13 +132,7 @@ fn a_pose_change_alone_makes_a_skinned_slot_pending_and_a_commit_settles_it() {
 }
 
 fn foliage_object(material: u32) -> SceneObject {
-    use worldrunner_render_plan::SceneFoliageWindShape;
-    SceneObject::new(
-        SceneTransform::IDENTITY,
-        MeshHandle::from_raw(0),
-        MaterialHandle::from_raw(material),
-    )
-    .with_foliage_wind_shape(SceneFoliageWindShape::new([1700, 650], 2_500_000).unwrap())
+    foliage_object_on_mesh(0, material)
 }
 
 fn instance_batches() -> Instances {

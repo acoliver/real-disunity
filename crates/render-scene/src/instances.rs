@@ -614,12 +614,8 @@ impl Instances {
         let (key, position) = self.location(handle)?;
         object.transform().validate()?;
         self.contours.validate_id(object.contour_id())?;
-        let object_id = self
-            .batches
-            .get(&key)
-            .expect("live batch")
-            .object_id_raw(position);
         let batch = self.batches.get_mut(&key).expect("live batch");
+        let object_id = batch.object_id_raw(position);
         let (old, visible) = batch.get(position);
         if old.mesh() != object.mesh() || old.material() != object.material() {
             return Err(InstanceError::ResourcesChanged);

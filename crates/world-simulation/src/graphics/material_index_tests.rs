@@ -43,6 +43,42 @@ fn material_index_tracks_renderer_owner_writes_only() {
 }
 
 #[test]
+fn material_index_finds_pop_slot_zero_and_deduplicates_both_slots() {
+    let mut world = world();
+    let shader = shader(&mut world, "pop-index");
+    let material = world.create_material(shader).unwrap();
+    let pop_owner = world.create_object(ObjectDesc::default()).unwrap();
+    let pop_renderer = CanvasRenderer {
+        pop_material_count: 1,
+        ..CanvasRenderer::default()
+    }
+    .with_material(true, 0, 1, Some(material))
+    .unwrap();
+    world
+        .add_component(pop_owner, ComponentDesc::CanvasRenderer(pop_renderer))
+        .unwrap();
+    assert_eq!(world.material_renderer_owners(material), [pop_owner]);
+
+    let both_owner = world.create_object(ObjectDesc::default()).unwrap();
+    let both = CanvasRenderer {
+        material_count: 1,
+        pop_material_count: 1,
+        ..CanvasRenderer::default()
+    }
+    .with_material(false, 0, 1, Some(material))
+    .unwrap()
+    .with_material(true, 0, 1, Some(material))
+    .unwrap();
+    world
+        .add_component(both_owner, ComponentDesc::CanvasRenderer(both))
+        .unwrap();
+    assert_eq!(
+        world.material_renderer_owners(material),
+        [pop_owner, both_owner]
+    );
+}
+
+#[test]
 fn unchanged_material_write_does_not_publish_an_invalidation() {
     let mut world = world();
     let shader = shader(&mut world, "unchanged");

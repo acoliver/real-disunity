@@ -42,7 +42,8 @@ fn a_material_write_stores_the_world_material_and_clears_it_past_the_count() {
     assert_eq!(stored.materials[0], 7);
     assert_eq!(stored.world_material, Some(MaterialId::from_bits(id)));
 
-    for (pop, index) in [(0, 1), (1, 0)] {
+    set_count(world, handle, 2);
+    for (pop, index) in [(0, 1), (1, 1)] {
         let write = disunity_canvas_renderer_material_write(world, handle, pop, index, 8, id);
         assert_ne!(
             write.code, 0,

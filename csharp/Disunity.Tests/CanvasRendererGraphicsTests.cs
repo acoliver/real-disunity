@@ -29,6 +29,7 @@ internal static class CanvasRendererGraphicsTests
             APlaceholderGlyphAtlasHasNoTexelsToDraw();
             Console.WriteLine("PASS: a CanvasRenderer drawing a one-texel alpha texture (an unfilled dynamic font atlas) gets an identity with no texels");
             AMaterialThatWritesNoColourHidesTheQuads();
+            AStencilWritingMaterialThatWritesNoColourKeepsItsTextureIdentity();
             ADistanceFieldMaterialMarksItsAtlas();
             Console.WriteLine("PASS: a CanvasRenderer whose material writes no colour (a hidden mask graphic) gets an identity with no texels");
         }
@@ -247,6 +248,21 @@ internal static class CanvasRendererGraphicsTests
         partial.SetInt("_ColorMask", 14);
         renderer.SetMaterial(partial, 0);
         Ensure(Read(renderer).Info.texture == texture.RendererIdentity, "a material that writes some colour channels still draws");
+    }
+
+    private static void AStencilWritingMaterialThatWritesNoColourKeepsItsTextureIdentity()
+    {
+        var renderer = NewRenderer();
+        var texture = new Texture2D(2, 2);
+        var mask = new Material(Canvas.GetDefaultCanvasMaterial());
+        mask.SetInt("_ColorMask", 0);
+        mask.SetInt("_StencilOp", 2);
+        mask.SetInt("_StencilWriteMask", 1);
+        renderer.materialCount = 1;
+        renderer.SetMaterial(mask, 0);
+        renderer.SetTexture(texture);
+        Ensure(Read(renderer).Info.texture == texture.RendererIdentity,
+            "a colourless material that writes stencil keeps the real texture identity so its draw is submitted");
     }
 
     private static unsafe uint StoredSpread(ulong identity)

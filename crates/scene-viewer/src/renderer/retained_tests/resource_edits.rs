@@ -2,8 +2,9 @@ use super::*;
 use crate::retained::resource_edits::tests::{
     append, combined, material_on, mesh, object, texture,
 };
+use crate::retained::resource_edits::PreparedEdit;
 use crate::{ObjectId, RetainedHost, RetainedUpdate};
-use worldrunner_render_scene::draw::ResourceBase;
+use worldrunner_render_scene::draw::{PreparedAppend, ResourceBase};
 
 struct Fixture {
     context: GpuContext,
@@ -572,9 +573,6 @@ fn an_append_prepared_for_other_tables_is_refused_and_changes_nothing() {
 #[test]
 fn an_unsupported_prepared_edit_remains_pending() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
-    use crate::retained::resource_edits::PreparedEdit;
-    use worldrunner_render_scene::draw::PreparedAppend;
-
     let context = GpuContext::shared_for_test_with_features(wgpu::Features::empty()).unwrap();
     let source = source();
     let mut resident = Resident::new(&context, &source, None, crate::tests::CLAMP).unwrap();
@@ -603,18 +601,19 @@ fn an_unsupported_prepared_edit_remains_pending() {
         &append,
     )
     .unwrap();
-    assert!(prepared
-        .required_features()
-        .contains(wgpu::Features::TEXTURE_COMPRESSION_BC));
+    assert!(
+        prepared
+            .required_features()
+            .contains(wgpu::Features::TEXTURE_COMPRESSION_BC)
+    );
     let update = RetainedUpdate::AppendResources(append);
     let mut pending = Some(PreparedEdit::Append(prepared));
-    let result = super::super::resource_edit::publish(
-        &context,
-        &mut resident,
-        &mut pending,
-        &update,
-    );
+    let result =
+        super::super::resource_edit::publish(&context, &mut resident, &mut pending, &update);
 
-    assert!(matches!(result, Err(crate::ViewerError::UnsupportedScene(_))));
+    assert!(matches!(
+        result,
+        Err(crate::ViewerError::UnsupportedScene(_))
+    ));
     assert!(pending.is_some());
 }

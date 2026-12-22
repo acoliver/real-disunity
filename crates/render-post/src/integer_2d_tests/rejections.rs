@@ -134,14 +134,28 @@ fn stamp_rejects_oversized_work() {
         run_stamp(&device, &queue, &[1], &[0], [1, 1], &vec![good; 1_025]),
         Err(Integer2dError::TooManySprites { limit: 1_024 })
     );
+    // 1,024 sprites of 128x128 visible pixels are exactly the work limit.
+    let at_limit = Sprite::opaque(0, 128, [128, 128], [0, 0], FULL_CLIP);
     assert_eq!(
         run_stamp(
             &device,
             &queue,
-            &[1],
+            &[7; 128 * 128],
             &[0],
-            [1, 1],
-            &[Sprite::opaque(0, 4097, [4097, 4097], [0, 0], FULL_CLIP)],
+            [128, 128],
+            &vec![at_limit; 1_024],
+        ),
+        Ok(vec![7; 128 * 128])
+    );
+    let over_limit = Sprite::opaque(0, 129, [129, 128], [0, 0], FULL_CLIP);
+    assert_eq!(
+        run_stamp(
+            &device,
+            &queue,
+            &[7; 129 * 128],
+            &[0],
+            [129, 128],
+            &vec![over_limit; 1_024],
         ),
         Err(Integer2dError::TooMuchWork { limit: 16_777_216 })
     );

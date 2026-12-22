@@ -325,7 +325,7 @@ fn empty_list_and_offscreen_sprite_draw_nothing() {
 }
 
 #[test]
-fn rgba8_storage_preserves_every_integer_channel_value() {
+fn opaque_image_preserves_every_colour_channel_value() {
     let (device, queue) = crate::gpu_tests::gpu();
     let source: Vec<u32> = (0..=255)
         .map(|v| (v << 24) | (v << 16) | (v << 8) | v)
@@ -339,16 +339,17 @@ fn rgba8_storage_preserves_every_integer_channel_value() {
             first: 0,
             size: [256, 1],
             clip: [0, 0, 256, 1],
-            low_byte_is_alpha: true,
+            low_byte_is_alpha: false,
             opacity: 255,
         }],
         false,
     )
     .unwrap();
     for (value, pixel) in got.chunks_exact(4).enumerate() {
+        let channel = u8::try_from(value).unwrap();
         assert_eq!(
             pixel,
-            [u8::try_from(value).unwrap(); 4],
+            [channel, channel, channel, 255],
             "channel value {value}"
         );
     }

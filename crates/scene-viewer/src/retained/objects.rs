@@ -20,13 +20,20 @@ impl RetainedHost {
         }
         for edit in edits {
             match *edit {
-                SceneObjectEdit::Add { id, object } | SceneObjectEdit::Replace { id, object } => {
+                SceneObjectEdit::Add { id, object } => {
+                    self.objects.insert(id, object);
+                    self.visible.remove(&id);
+                }
+                SceneObjectEdit::Replace { id, object } => {
                     self.objects.insert(id, object);
                 }
                 SceneObjectEdit::Remove(id) => {
                     self.objects.remove(&id);
+                    self.visible.remove(&id);
                 }
-                SceneObjectEdit::SetVisible { .. } => {}
+                SceneObjectEdit::SetVisible { id, visible } => {
+                    self.visible.insert(id, visible);
+                }
             }
         }
         self.objects_stale |= edits

@@ -263,7 +263,23 @@ impl Streaming {
         ) {
             return Ok(());
         }
+        self.restore_visibility(resident.scene_mut(), &front.visibility)?;
         host.publish_front();
+        Ok(())
+    }
+    fn restore_visibility(
+        &self,
+        gpu: &mut worldrunner_render_scene::draw::SceneGpu,
+        visibility: &std::collections::BTreeMap<crate::ObjectId, bool>,
+    ) -> Result<(), ViewerError> {
+        let Some(handles) = &self.objects.handles else {
+            return Ok(());
+        };
+        for (&id, &visible) in visibility {
+            if !visible {
+                gpu.set_instance_visible(*handles.get(&id).expect("validated object ID"), false)?;
+            }
+        }
         Ok(())
     }
 

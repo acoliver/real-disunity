@@ -128,11 +128,11 @@ fn apply_edit(
         }
         SceneObjectEdit::Replace { id, object } => {
             let handle = handles.get_mut(&id).expect("validated object ID");
-            let old = gpu.instance(*handle)?.0;
+            let (old, visible) = gpu.instance(*handle)?;
             if old.mesh() == object.mesh() && old.material() == object.material() {
                 gpu.set_instance_object(*handle, object)?;
             } else {
-                let replacement = gpu.add_instance(object, true)?;
+                let replacement = gpu.add_instance(object, visible)?;
                 gpu.remove_instance(*handle)?;
                 *handle = replacement;
             }

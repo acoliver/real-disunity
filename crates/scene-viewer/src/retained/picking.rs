@@ -92,6 +92,10 @@ impl Picking {
         &self.objects
     }
 
+    pub(super) fn published_visibility(&self) -> &BTreeMap<ObjectId, bool> {
+        &self.visible
+    }
+
     pub(super) fn publish(&mut self, update: RetainedUpdate, scene: Option<Arc<RenderScene>>) {
         if scene.is_some() {
             self.scene = scene;
@@ -111,24 +115,33 @@ impl Picking {
     }
 
     fn apply_edit(&mut self, edit: SceneObjectEdit) {
-        if let SceneObjectEdit::SetVisible { id, visible } = edit {
-            self.visible.insert(id, visible);
-            if self.presented.is_some() {
-                self.since_presented_visible.insert(id, visible);
+        match edit {
+            SceneObjectEdit::SetVisible { id, visible } => {
+                self.visible.insert(id, visible);
+                if self.presented.is_some() {
+                    self.since_presented_visible.insert(id, visible);
+                }
             }
-            return;
+            SceneObjectEdit::Add { id, object } => {
+                self.visible.remove(&id);
+                if self.presented.is_some() {
+                    self.since_presented_visible.insert(id, true);
+                }
+                self.apply_object(id, Some(object));
+            }
+            SceneObjectEdit::Replace { id, object } => self.apply_object(id, Some(object)),
+            SceneObjectEdit::Remove(id) => {
+                self.visible.remove(&id);
+                self.since_presented_visible.remove(&id);
+                self.apply_object(id, None);
+            }
         }
-        let (id, object) = match edit {
-            SceneObjectEdit::Add { id, object } | SceneObjectEdit::Replace { id, object } => {
-                (id, Some(object))
-            }
-            SceneObjectEdit::Remove(id) => (id, None),
-            SceneObjectEdit::SetVisible { .. } => unreachable!(),
-        };
+    }
+
+    fn apply_object(&mut self, id: ObjectId, object: Option<SceneObject>) {
         if let Some(object) = object {
             self.objects.insert(id, object);
         } else {
-            self.visible.remove(&id);
             self.objects.remove(&id);
         }
         if self.presented.is_some() {

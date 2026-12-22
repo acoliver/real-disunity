@@ -450,6 +450,8 @@ pub struct RetainedHost {
     initial_content: Option<startup::Supplier>,
     pub(crate) options: ViewerOptions,
     objects: BTreeMap<ObjectId, SceneObject>,
+    /// Explicit hidden states; absent IDs are visible.
+    visible: BTreeMap<ObjectId, bool>,
     /// `scene`'s object list predates edits to `objects`; see `materialize_objects`.
     objects_stale: bool,
     decals: BTreeMap<u64, worldrunner_render_plan::SceneDecal>,

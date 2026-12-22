@@ -13,8 +13,38 @@ use worldrunner_render_program::module::{
 use worldrunner_render_program::runtime::Import;
 use worldrunner_render_program::state::RasterState;
 use worldrunner_render_scene::compositor::{
-    ColorOutput, GameBuild, GameDraw, GameFeatureFactory, GamePassSpec, GamePasses, PassTarget,
+    ColorOutput, GameBuild, GameDraw, GameFeatureFactory, GamePassSpec, GamePasses,
+    IndexDeclaration, IndexedGeometry, PassTarget, VertexInputDeclaration,
 };
+#[test]
+fn indexed_draw_geometry_is_available_from_the_public_compositor_api() {
+    let make_geometry: fn(Vec<VertexInputDeclaration>, IndexDeclaration) -> IndexedGeometry =
+        |vertices, indices| IndexedGeometry {
+            vertices,
+            indices,
+            instances: 0..1,
+        };
+    let make_indexed: fn(
+        &'static str,
+        worldrunner_render_scene::compositor::GameResources,
+        worldrunner_render_program::runtime::GraphicsProgram,
+        IndexedGeometry,
+        worldrunner_render_program::runtime::ExternalSet,
+        Vec<worldrunner_render_program::runtime::Import>,
+    ) -> Result<
+        GameDraw,
+        worldrunner_render_scene::compositor::GameResourceError,
+    > = GameDraw::indexed;
+    assert_eq!(
+        std::mem::size_of_val(&make_geometry),
+        std::mem::size_of::<usize>()
+    );
+    assert_eq!(
+        std::mem::size_of_val(&make_indexed),
+        std::mem::size_of::<usize>()
+    );
+}
+
 use worldrunner_render_scene::wgpu;
 
 struct PreparationFailure;

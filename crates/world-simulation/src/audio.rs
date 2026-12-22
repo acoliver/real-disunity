@@ -55,19 +55,20 @@ pub enum ExistingVoices {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pitch(NonZeroU32);
 impl Pitch {
-    pub const ONE: Self = Self(NonZeroU32::new(1 << 16).expect("one is nonzero"));
+    pub const ONE: Self = Self(NonZeroU32::MIN.saturating_add((1 << 16) - 1));
     /// Rounds `ratio * 65536` to the nearest unit, ties away from zero.
     pub fn from_ratio(ratio: f32) -> Result<Self, AudioError> {
         if !ratio.is_finite() || !(1.0 / 16.0..=16.0).contains(&ratio) {
             return Err(AudioError::InvalidPitch);
         }
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "the checked ratio gives 4096..=1048576 units"
-        )]
-        let units = (f64::from(ratio) * 65536.0).round() as u32;
-        Ok(Self(NonZeroU32::new(units).expect("at least 4096 units")))
+        // The checked range keeps the biased exponent in 123..=131, so the shift is 3..=11.
+        let bits = ratio.to_bits();
+        let shift = 134 - (bits >> 23);
+        let mantissa = (bits & 0x007f_ffff) | 0x0080_0000;
+        let units = (mantissa + (1 << (shift - 1))) >> shift;
+        NonZeroU32::new(units)
+            .map(Self)
+            .ok_or(AudioError::InvalidPitch)
     }
     pub const fn units(self) -> u32 {
         self.0.get()

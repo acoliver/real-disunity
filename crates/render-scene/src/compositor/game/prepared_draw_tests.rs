@@ -1,15 +1,24 @@
 use super::check_depth_write;
+use super::{GameDraw, IndexDeclaration, IndexedGeometry, VertexInputDeclaration};
 use crate::compositor::game::PassTarget;
 use crate::compositor::game::resources::{
-    GameBufferDeclaration, GameBufferUsage, GameResourceError, GameResources,
+    GameBuffer, GameBufferDeclaration, GameBufferUsage, GameResourceError, GameResources,
 };
 use crate::device::GpuContext;
+use std::sync::Arc;
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_post::FrameError;
 use worldrunner_render_post::{
     AttachmentDeclaration, AttachmentLoad, PassDeclaration, ResourceRef,
 };
 use worldrunner_render_post::{GamePlace, PassEntry, PassSlot};
+use worldrunner_render_program::binding::{
+    BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind, ResourceLayout,
+};
+use worldrunner_render_program::module::{
+    StageDeclarations, StageKind, StageModule, StageProgram, StageSource,
+};
+use worldrunner_render_program::runtime::ExternalSet;
 use worldrunner_render_program::state::{DepthState, RasterState, StencilState};
 
 fn stencil_target(read_only: Option<bool>) -> PassTarget {
@@ -189,4 +198,115 @@ fn declared_inputs_are_checked() {
         resources.vertex_input(foreign_buffer, 4, wgpu::VertexStepMode::Vertex, Vec::new()),
         Err(GameResourceError::Foreign(_))
     ));
+}
+
+fn indexed_test_inputs(resources: &GameResources) -> (GameBuffer, GameBuffer) {
+    let vertices = resources
+        .declare_buffer(&GameBufferDeclaration {
+            label: "declared vertices",
+            usage: GameBufferUsage::Vertex,
+            contents: &[1_u8; 16],
+        })
+        .unwrap();
+    let indices = resources
+        .declare_buffer(&GameBufferDeclaration {
+            label: "declared indices",
+            usage: GameBufferUsage::Index,
+            contents: &[0_u8; 12],
+        })
+        .unwrap();
+    (vertices, indices)
+}
+
+fn indexed_test_program(
+    resources: &GameResources,
+) -> (
+    worldrunner_render_program::runtime::GraphicsProgram,
+    ExternalSet,
+) {
+    let external = resources
+        .runtime()
+        .external_set(ResourceLayout::new(vec![ResourceBinding {
+            at: BindingAddress { set: 0, binding: 0 },
+            source: BindingSource::Engine(EngineSemantic::named("unused")),
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            kind: ResourceKind::Uniform { min_size: 16 },
+        }]))
+        .unwrap();
+    let source = "@vertex fn vs() -> @builtin(position) vec4<f32> { return vec4<f32>(0.0); } @fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }";
+    let stage = |kind, entry: &str| {
+        StageProgram::new(
+            StageModule {
+                source: StageSource::Wgsl(Arc::from(source)),
+                entry_point: entry.to_owned(),
+                kind,
+            },
+            StageDeclarations::default(),
+        )
+        .unwrap()
+    };
+    let vertex = stage(StageKind::Vertex, "vs");
+    let fragment = stage(StageKind::Fragment, "fs");
+    let program = resources
+        .runtime()
+        .graphics_program_in(&vertex, &fragment, std::slice::from_ref(&external))
+        .unwrap();
+    (program, external)
+}
+
+fn indexed_test_geometry(vertices: GameBuffer, indices: GameBuffer) -> IndexedGeometry {
+    IndexedGeometry {
+        vertices: vec![VertexInputDeclaration {
+            buffer: vertices,
+            stride: 4,
+            step: wgpu::VertexStepMode::Vertex,
+            attributes: Vec::new(),
+        }],
+        indices: IndexDeclaration {
+            buffer: indices,
+            format: wgpu::IndexFormat::Uint32,
+            range: 0..3,
+        },
+        instances: 0..1,
+    }
+}
+
+#[test]
+fn indexed_geometry_refuses_wrong_roles() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let (_context, resources) = resources();
+    let (vertices, indices) = indexed_test_inputs(&resources);
+    let (program, layout) = indexed_test_program(&resources);
+    let wrong_vertices = indexed_test_geometry(indices, indices);
+    let result = GameDraw::indexed(
+        "indexed role test",
+        resources.clone(),
+        program.clone(),
+        wrong_vertices,
+        layout.clone(),
+        Vec::new(),
+    );
+    match result {
+        Err(error) => assert_eq!(
+            error.to_string(),
+            "game buffer declared indices is a Index buffer, not vertex data"
+        ),
+        Ok(_) => panic!("wrong vertex role unexpectedly returned a GameDraw"),
+    }
+    let wrong_indices = indexed_test_geometry(vertices, vertices);
+    let result = GameDraw::indexed(
+        "indexed role test",
+        resources,
+        program,
+        wrong_indices,
+        layout,
+        Vec::new(),
+    );
+    match result {
+        Err(error) => assert_eq!(
+            error.to_string(),
+            "game buffer declared vertices is a Vertex buffer, not indices"
+        ),
+        Ok(_) => panic!("wrong index role unexpectedly returned a GameDraw"),
+    }
 }

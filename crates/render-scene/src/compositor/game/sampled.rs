@@ -124,7 +124,7 @@ fn same_layer(read: ResourceRef, layer: ResourceRef) -> bool {
 
 /// Whether `lent` covers exactly the subresources of `cells`, which are the mips the pass reads
 /// of one layer, of the texture the frame holds for them, through a 2D view.
-fn lends_exactly(lent: &ImportedTexture, cells: &[&SampledRead]) -> bool {
+pub(super) fn lends_exactly(lent: &ImportedTexture, cells: &[&SampledRead]) -> bool {
     let range = &lent.range;
     let layer = cells[0].resource().layer;
     let same_texture = cells.iter().all(|cell| cell.texture() == &lent.texture);

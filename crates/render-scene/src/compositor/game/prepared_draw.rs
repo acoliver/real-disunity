@@ -8,7 +8,7 @@ use std::ops::Range;
 use std::sync::{Arc, Mutex};
 use worldrunner_render_post::{
     BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, PassDeclaration,
-    PassEntry, PlanningViews, PrepareContext, PreparedFeature, SampledRead,
+    PassEntry, PlanningViews, PrepareContext, PreparedFeature,
 };
 use worldrunner_render_program::record::{DrawOffsets, ProgramPass};
 use worldrunner_render_program::runtime::{
@@ -91,6 +91,10 @@ pub struct GameDraw {
     geometry: ImportedGeometry,
     instances: Range<u32>,
     external: GameExternalSet,
+    reads: Vec<(
+        worldrunner_render_program::binding::EngineSemantic,
+        worldrunner_render_post::ResourceRef,
+    )>,
     cached: Option<(PassTarget, RenderState, Arc<PreparedProgramDraw>)>,
 }
 
@@ -114,13 +118,50 @@ impl GameDraw {
             instances: geometry.instances,
             external: GameExternalSet::new(layout, base),
             cached: None,
+            reads: Vec::new(),
         }
     }
 
-    /// A draw of the fullscreen triangle `EngineConstants::fullscreen_triangle` draws,
-    /// binding `layout` as the external set with `base` imports, for a program that
-    /// declares exactly that one external set.
-    ///
+    /// Maps external texture bindings to frame or target layers they sample. Every frame or
+    /// target texture must be mapped; independent resident textures may remain unmapped.
+    /// Repeating a semantic maps each layer of an array texture.
+    pub fn reading(
+        mut self,
+        reads: Vec<(
+            worldrunner_render_program::binding::EngineSemantic,
+            worldrunner_render_post::ResourceRef,
+        )>,
+    ) -> Result<Self, FrameError> {
+        for (index, (semantic, resource)) in reads.iter().enumerate() {
+            let binding = self.external.layout().bindings.bindings.iter().find(|binding| {
+                matches!(&binding.source, worldrunner_render_program::binding::BindingSource::Engine(name) if name == semantic)
+            });
+            let Some(binding) = binding else {
+                return Err(FrameError::FeaturePreparation {
+                    feature: self.name,
+                    reason: format!("external layout has no binding for {semantic}"),
+                });
+            };
+            if !matches!(
+                binding.kind,
+                worldrunner_render_program::binding::ResourceKind::Texture { .. }
+            ) {
+                return Err(FrameError::FeaturePreparation {
+                    feature: self.name,
+                    reason: format!("external binding {semantic} is not a texture"),
+                });
+            }
+            if reads[..index].contains(&(semantic.clone(), *resource)) {
+                return Err(FrameError::FeaturePreparation {
+                    feature: self.name,
+                    reason: format!("external binding {semantic} repeats a read layer"),
+                });
+            }
+        }
+        self.reads = reads;
+        Ok(self)
+    }
+
     /// # Errors
     /// [`FrameError::FeaturePreparation`] when the program declares external sets
     /// other than the one `layout` names, or a different layout at that set.
@@ -210,7 +251,7 @@ impl GameDraw {
     ) -> Result<ReadyDraw, FrameError> {
         let target = PassTarget::of(context, entry)?;
         check_depth_write(self.name, &target, state)?;
-        check_external_textures(self.name, context, entry, imports)?;
+        check_external_textures(self.name, context, entry, imports, &self.reads)?;
         let group = self
             .external
             .resolve(&self.resources, imports)
@@ -410,6 +451,10 @@ fn check_external_textures(
     context: &PrepareContext<'_>,
     entry: PassEntry,
     imports: &[Import],
+    binds: &[(
+        worldrunner_render_program::binding::EngineSemantic,
+        worldrunner_render_post::ResourceRef,
+    )],
 ) -> Result<(), FrameError> {
     let reads = context.sampled_reads(entry)?;
     let pass = context.pass(entry)?;
@@ -417,18 +462,7 @@ fn check_external_textures(
         let ImportedResource::Texture(texture) = &import.resource else {
             continue;
         };
-        let aliases_write = pass
-            .color
-            .iter()
-            .chain(&pass.additional_colors)
-            .any(|color| {
-                context.resource(color.resource).is_ok_and(|view| {
-                    view.texture() == &texture.texture
-                        && texture.range.mips.contains(&color.resource.mip)
-                        && texture.range.layers.contains(&color.resource.layer)
-                })
-            });
-        if aliases_write {
+        if attachment_aliases(context, pass, texture) {
             return Err(refusal(
                 name,
                 entry,
@@ -438,12 +472,37 @@ fn check_external_textures(
                 ),
             ));
         }
-        if !matches_sampled_reads(texture, reads) {
+        let mapped: Vec<_> = binds
+            .iter()
+            .filter(|(semantic, _)| semantic == &import.semantic)
+            .collect();
+        if mapped.is_empty() {
+            if reads.iter().any(|read| read.texture() == &texture.texture) {
+                return Err(refusal(
+                    name,
+                    entry,
+                    &format!(
+                        "external texture binding {} belongs to this frame and must be mapped",
+                        import.semantic
+                    ),
+                ));
+            }
+            continue;
+        }
+        let cells: Vec<_> = reads
+            .iter()
+            .filter(|read| {
+                mapped.iter().any(|(_, resource)| {
+                    read.resource().name == resource.name && read.resource().layer == resource.layer
+                })
+            })
+            .collect();
+        if cells.is_empty() || !super::sampled::lends_exactly(texture, &cells) {
             return Err(refusal(
                 name,
                 entry,
                 &format!(
-                    "external texture binding {} is not a declared sampled read",
+                    "external texture binding {} does not match its declared sampled read",
                     import.semantic
                 ),
             ));
@@ -452,32 +511,21 @@ fn check_external_textures(
     Ok(())
 }
 
-fn matches_sampled_reads(
+fn attachment_aliases(
+    context: &PrepareContext<'_>,
+    pass: &worldrunner_render_post::PassDeclaration,
     texture: &worldrunner_render_program::runtime::ImportedTexture,
-    reads: &[SampledRead],
 ) -> bool {
-    let range = &texture.range;
-    if texture.dimension != wgpu::TextureViewDimension::D2
-        || range.aspect != wgpu::TextureAspect::All
-        || range.layers.start.checked_add(1) != Some(range.layers.end)
-    {
-        return false;
-    }
-    let count = reads
+    pass.color
         .iter()
-        .filter(|read| read.texture() == &texture.texture)
-        .count();
-    let expected = usize::try_from(range.mips.end.saturating_sub(range.mips.start));
-    expected.is_ok_and(|expected| {
-        count == expected
-            && reads
-                .iter()
-                .filter(|read| read.texture() == &texture.texture)
-                .all(|read| {
-                    range.mips.contains(&read.resource().mip)
-                        && read.resource().layer == range.layers.start
-                })
-    })
+        .chain(&pass.additional_colors)
+        .any(|color| {
+            context.resource(color.resource).is_ok_and(|view| {
+                view.texture() == &texture.texture
+                    && texture.range.mips.contains(&color.resource.mip)
+                    && texture.range.layers.contains(&color.resource.layer)
+            })
+        })
 }
 
 fn refusal(name: &'static str, entry: PassEntry, reason: &str) -> FrameError {

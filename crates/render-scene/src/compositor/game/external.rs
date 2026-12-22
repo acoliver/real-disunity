@@ -43,6 +43,10 @@ impl GameExternalSet {
     /// # Errors
     /// A `ProgramError` from `prepare_external_set` when the effective imports do not suit the
     /// layout. Nothing is published then, and the last retained group stays retained.
+
+    pub fn layout(&self) -> &ExternalSet {
+        &self.layout
+    }
     pub fn resolve(
         &mut self,
         resources: &GameResources,

@@ -140,7 +140,11 @@ impl OpaqueBoxCopy {
             program.clone(),
             external,
             Vec::new(),
-        )?;
+        )?
+        .reading(vec![(
+            EngineSemantic::named("opaque box copy source"),
+            worldrunner_render_post::ResourceRef::new("opaque snapshot color"),
+        )])?;
         Ok(Self {
             program,
             draw: Arc::new(std::sync::Mutex::new(draw)),

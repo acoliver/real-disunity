@@ -34,6 +34,8 @@ fn water_body() -> SceneWaterBody {
 /// draws nothing.
 struct Reader {
     reads: SnapshotReads,
+    capture_reads: Option<SnapshotReads>,
+    capture_error: Option<&'static str>,
     replaces: StockReplacement,
 }
 
@@ -48,6 +50,16 @@ impl GameFeatureFactory for Reader {
 
     fn snapshot_reads(&self) -> SnapshotReads {
         self.reads
+    }
+
+    fn capture_snapshot_reads(&self, _slot: usize) -> Result<SnapshotReads, FrameError> {
+        match self.capture_error {
+            Some(reason) => Err(FrameError::FeaturePreparation {
+                feature: self.name(),
+                reason: reason.into(),
+            }),
+            None => Ok(self.capture_reads.unwrap_or(self.reads)),
+        }
     }
 
     fn replaces_stock(&self) -> StockReplacement {
@@ -104,7 +116,12 @@ impl PreparedFeature for Idle {
 /// replaces, and no game otherwise.
 fn game(replaces: StockReplacement, reads: SnapshotReads) -> GamePasses {
     if reads.any() {
-        GamePasses::new().with(Arc::new(Reader { reads, replaces }))
+        GamePasses::new().with(Arc::new(Reader {
+            reads,
+            capture_reads: None,
+            capture_error: None,
+            replaces,
+        }))
     } else if replaces != StockReplacement::NONE {
         declaring_stock(replaces)
     } else {
@@ -325,6 +342,32 @@ fn fixed_reader_capture_uses_only_its_declared_depth_products() {
 }
 
 #[test]
+fn conditional_capture_uses_the_slot_read_selection() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = pollster::block_on(GpuContext::request_for_test()).unwrap();
+    let reserved = SnapshotReads {
+        color: true,
+        ..SnapshotReads::NONE
+    };
+    let mut settings = configuration(StockReplacement::NONE, NO_READS, false, false);
+    settings.game_passes = GamePasses::new().with(Arc::new(Reader {
+        reads: reserved,
+        capture_reads: Some(SnapshotReads::NONE),
+        capture_error: None,
+        replaces: StockReplacement::NONE,
+    }));
+    let mut renderer =
+        ConfiguredFrameRenderer::new(&context, settings, AllocationBudget(u64::MAX)).unwrap();
+    let frame = renderer.renderer_mut();
+    let effects = frame.capture_effect_keys(context.device()).unwrap();
+    let color = frame.snapshots.as_ref().unwrap()[frame.frame_slot]
+        .color
+        .clone();
+    let key = frame.capture_texture_keys(&[&color]).unwrap()[0];
+    assert_eq!(effects.iter().filter(|write| **write == key).count(), 0);
+}
+
+#[test]
 fn capture_snapshot_reads_defaults_to_the_generation_reservation() {
     let reserved = SnapshotReads {
         color: true,
@@ -332,7 +375,100 @@ fn capture_snapshot_reads_defaults_to_the_generation_reservation() {
     };
     let reader = Reader {
         reads: reserved,
+        capture_reads: None,
+        capture_error: None,
         replaces: StockReplacement::NONE,
     };
     assert_eq!(reader.capture_snapshot_reads(2).unwrap(), reserved);
+}
+
+#[test]
+fn conditional_capture_lists_selected_colour_once() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = pollster::block_on(GpuContext::request_for_test()).unwrap();
+    let selected = SnapshotReads {
+        color: true,
+        ..SnapshotReads::NONE
+    };
+    let mut settings = configuration(StockReplacement::NONE, NO_READS, false, false);
+    settings.game_passes = GamePasses::new().with(Arc::new(Reader {
+        reads: SnapshotReads::ALL,
+        capture_reads: Some(selected),
+        capture_error: None,
+        replaces: StockReplacement::NONE,
+    }));
+    let mut renderer =
+        ConfiguredFrameRenderer::new(&context, settings, AllocationBudget(u64::MAX)).unwrap();
+    let frame = renderer.renderer_mut();
+    let effects = frame.capture_effect_keys(context.device()).unwrap();
+    let color = frame.snapshots.as_ref().unwrap()[frame.frame_slot]
+        .color
+        .clone();
+    let key = frame.capture_texture_keys(&[&color]).unwrap()[0];
+    assert_eq!(effects.iter().filter(|write| **write == key).count(), 1);
+}
+
+#[test]
+fn conditional_capture_rejects_reads_beyond_reservation_before_capture() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = pollster::block_on(GpuContext::request_for_test()).unwrap();
+    let mut settings = configuration(StockReplacement::NONE, NO_READS, false, false);
+    settings.game_passes = GamePasses::new().with(Arc::new(Reader {
+        reads: SnapshotReads {
+            color: true,
+            ..SnapshotReads::NONE
+        },
+        capture_reads: Some(SnapshotReads::ALL),
+        capture_error: None,
+        replaces: StockReplacement::NONE,
+    }));
+    let mut renderer =
+        ConfiguredFrameRenderer::new(&context, settings, AllocationBudget(u64::MAX)).unwrap();
+    let frame = renderer.renderer_mut();
+    let before = frame
+        .snapshots
+        .as_ref()
+        .unwrap()
+        .iter()
+        .map(|bank| bank.linear_depth.is_some())
+        .collect::<Vec<_>>();
+    let error = frame
+        .capture_effect_keys(context.device())
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("stock release reader"));
+    assert!(error.contains("slot 0"));
+    assert_eq!(error.matches("SnapshotReads").count(), 2);
+    assert_eq!(
+        frame
+            .snapshots
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|bank| bank.linear_depth.is_some())
+            .collect::<Vec<_>>(),
+        before
+    );
+}
+
+#[test]
+fn conditional_capture_propagates_hook_error_unchanged() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = pollster::block_on(GpuContext::request_for_test()).unwrap();
+    let mut settings = configuration(StockReplacement::NONE, NO_READS, false, false);
+    settings.game_passes = GamePasses::new().with(Arc::new(Reader {
+        reads: NO_READS,
+        capture_reads: None,
+        capture_error: Some("selector refused this slot"),
+        replaces: StockReplacement::NONE,
+    }));
+    let mut renderer =
+        ConfiguredFrameRenderer::new(&context, settings, AllocationBudget(u64::MAX)).unwrap();
+    let error = renderer
+        .renderer_mut()
+        .capture_effect_keys(context.device())
+        .unwrap_err();
+    assert!(
+        matches!(error, FrameError::FeaturePreparation { feature: "stock release reader", reason } if reason == "selector refused this slot")
+    );
 }

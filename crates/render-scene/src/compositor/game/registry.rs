@@ -98,6 +98,14 @@ pub trait GameFeatureFactory: Send + Sync {
         SnapshotReads::NONE
     }
 
+    /// Reads selected for the capture of `slot`; fixed readers use the generation reservation.
+    ///
+    /// # Errors
+    /// Returns a preparation error when selecting reads fails.
+    fn capture_snapshot_reads(&self, _slot: usize) -> Result<SnapshotReads, FrameError> {
+        Ok(self.snapshot_reads())
+    }
+
     /// The stock surfaces this contribution's passes draw themselves. The default replaces
     /// nothing. When any factory of the inventory declares the terrain surface or the water, the
     /// renderer built from it draws neither in its stock frames, and the declaration holds for
@@ -286,6 +294,8 @@ impl GamePasses {
             let resources =
                 GameResources::new(context.device(), context.submission(), shared.clone());
             renderer.game.resources.push(resources.clone());
+            let retained_index = renderer.chain.registered_feature_count();
+            let reservation = factory.snapshot_reads();
             let build = |targets: GameTargets| GameBuild {
                 context,
                 resources: resources.clone(),
@@ -316,6 +326,11 @@ impl GamePasses {
                 }),
             )?;
             renderer.game.features += 1;
+            renderer.game.factories.push(InstalledFactory {
+                factory: factory.clone(),
+                reservation,
+                retained_index,
+            });
         }
         renderer.game.store = Some(store);
         renderer.game.snapshot_reads = self.snapshot_reads();
@@ -353,6 +368,7 @@ pub(crate) struct Installed {
     /// The snapshots the inventory's factories declared they read, which this generation
     /// allocates and a capture admits whether or not a frame reads them.
     pub(crate) snapshot_reads: SnapshotReads,
+    pub(crate) factories: Vec<InstalledFactory>,
 }
 
 /// A factory's feature as the chain holds it: the feature itself, plus the one thing the
@@ -360,6 +376,13 @@ pub(crate) struct Installed {
 struct Registered {
     feature: Box<dyn FrameFeature>,
     store: Arc<TargetStore>,
+}
+
+/// A conditional reader's immutable generation contract and retained feature index.
+pub(crate) struct InstalledFactory {
+    pub(crate) factory: Arc<dyn GameFeatureFactory>,
+    pub(crate) reservation: SnapshotReads,
+    pub(crate) retained_index: usize,
 }
 
 impl FrameFeature for Registered {

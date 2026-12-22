@@ -15,13 +15,22 @@ impl Resident {
     }
 }
 
-/// Uploads the edit after its device requirements have been validated during preparation.
+/// Uploads the edit once its device requirements and census capacity are available.
 pub(super) fn publish(
     context: &GpuContext,
     resident: &mut Resident,
     pending: &mut Option<PreparedEdit>,
     update: &RetainedUpdate,
 ) -> Result<(), ViewerError> {
+    let edit = pending.as_ref().expect("prepared resource edit");
+    let missing = edit
+        .required_features()
+        .difference(context.device().features());
+    if !missing.is_empty() {
+        return Err(ViewerError::UnsupportedScene(
+            "streamed textures require unavailable device features",
+        ));
+    }
     let edit = pending.take().expect("prepared resource edit");
     let (gpu, pipelines) = resident.scene_and_pipelines_mut();
     let (device, authority) = (context.device(), context.submission());

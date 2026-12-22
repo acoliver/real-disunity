@@ -62,8 +62,8 @@ use worldrunner_render_scene::CameraPose;
 use worldrunner_scene_viewer::cpu_profile::CpuProfile;
 use worldrunner_scene_viewer::{
     CapturePoolPolicy, FrameProfile, OrbitNavigation, PresentMode, RenderClock, RetainedDriver,
-    RetainedEvent, RetainedEventHost, RetainedHost, RetainedTick,
-    RetainedUpdate, SharedGpu, ViewerError, ViewerOptions, ViewerStart, WindowMode, WindowSizeUnit,
+    RetainedEvent, RetainedEventHost, RetainedHost, RetainedTick, RetainedUpdate, SharedGpu,
+    ViewerError, ViewerOptions, ViewerStart, WindowMode, WindowSizeUnit,
 };
 use worldrunner_world_simulation::ui::presentation::UiPresentation;
 
@@ -429,17 +429,14 @@ fn run_windowless(
     Ok(())
 }
 
-/// Formats a viewer configuration error, naming the actual limit and required bytes on a budget
-/// refusal.
+/// Formats a viewer capacity refusal with its required and available byte counts.
 fn viewer_budget_error(what: &str, error: ViewerError) -> PlayError {
-    match error {
-        ViewerError::Configuration(
-            worldrunner_render_gpu::configuration::ConfigurationError::Budget { required, budget },
-        ) => PlayError::Invalid(format!(
-            "{what}: the viewer's budget is {budget} bytes and the scene requires {required}"
-        )),
-        other => PlayError::Invalid(other.to_string()),
+    if let Some((required, budget)) = error.capacity_refusal() {
+        return PlayError::Invalid(format!(
+            "{what}: the viewer has {budget} bytes free and the scene requires {required}"
+        ));
     }
+    PlayError::Invalid(error.to_string())
 }
 
 /// Reports what the run did, then gives its captures or the reason it failed.

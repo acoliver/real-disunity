@@ -19,6 +19,18 @@ pub(crate) enum PreparedEdit {
     Mesh(PreparedMeshReplacement),
 }
 
+impl PreparedEdit {
+    /// The device features the edit needs for its upload.
+    #[must_use]
+    pub(crate) fn required_features(&self) -> wgpu::Features {
+        match self {
+            Self::Append(append) => append.required_features(),
+            Self::Texture(replacement) => replacement.required_features(),
+            Self::Mesh(_) => wgpu::Features::empty(),
+        }
+    }
+}
+
 pub(super) fn is_resource_edit(update: &RetainedUpdate) -> bool {
     matches!(
         update,

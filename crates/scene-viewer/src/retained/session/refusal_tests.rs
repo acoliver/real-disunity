@@ -28,11 +28,14 @@ impl RetainedDriver for Driver {
 }
 
 fn refuse(session: &mut Session<'_>) {
+    use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass};
     session.host.refused_settings = Some(7);
-    let error = ViewerError::Configuration(ConfigurationError::Budget {
-        required: 10,
-        budget: 9,
-    });
+    let census = MemoryCensus::new();
+    census.set_capacity(9);
+    let refusal = census
+        .admits(ResourceClass::Mesh, "settings test", 10)
+        .unwrap_err();
+    let error = ViewerError::Configuration(ConfigurationError::Memory(refusal));
     assert!(session.frame_output(Err(error)).unwrap().is_none());
     assert!(!session.pending);
     assert_eq!(session.frame, 0);
@@ -48,6 +51,40 @@ fn submit(session: &mut Session<'_>) {
             frame: session.frame,
         })
         .unwrap();
+}
+
+#[test]
+fn device_allocation_refusal_is_not_reported_as_a_settings_refusal() {
+    use worldrunner_render_gpu::census::{MemoryRefusal, ResourceClass};
+    let host = RetainedHost::new(crate::tests::scene(false), crate::tests::options()).unwrap();
+    let mut driver = Driver(0);
+    let mut session = Session::new(host, &mut driver);
+    session.host.refused_settings = Some(7);
+    let refusal = MemoryRefusal {
+        owner: "settings test".into(),
+        class: ResourceClass::Mesh,
+        bytes: 10,
+        free: 9,
+        cause: Some(std::io::Error::other("device lost")),
+    };
+    let error = ViewerError::Configuration(ConfigurationError::Memory(refusal));
+    assert!(matches!(
+        session.frame_output(Err(error)),
+        Err(ViewerError::Configuration(_))
+    ));
+    session.host.refused_settings = Some(8);
+    let refusal = MemoryRefusal {
+        owner: "draw test".into(),
+        class: ResourceClass::Mesh,
+        bytes: 10,
+        free: 9,
+        cause: Some(std::io::Error::other("device lost")),
+    };
+    let error = ViewerError::Draw(worldrunner_render_scene::draw::DrawError::Memory(refusal));
+    assert!(matches!(
+        session.frame_output(Err(error)),
+        Err(ViewerError::Draw(_))
+    ));
 }
 
 #[test]

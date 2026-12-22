@@ -209,7 +209,7 @@ fn rejected_lighting_reports_the_peak_and_allows_resubmitting_the_same_light_and
     assert_eq!(
         message.as_deref(),
         Some(
-            "viewer refused settings generation 4: requires 269247480 bytes, budget is 268615936 bytes"
+            "viewer refused settings generation 4: requires 269247480 bytes, 268615936 bytes were free"
         )
     );
     for _ in 0..3 {
@@ -234,7 +234,7 @@ fn rejected_lighting_reports_the_peak_and_allows_resubmitting_the_same_light_and
     let refused = RetainedEvent::SettingsRefused {
         generation: 6,
         required: 269_247_480,
-        budget: 268_615_936,
+        available: 268_615_936,
     };
     camera
         .observe(&mut lighting, &refused, || {
@@ -595,7 +595,7 @@ fn settings_refused() -> RetainedEvent {
     RetainedEvent::SettingsRefused {
         generation: 4,
         required: 269_247_480,
-        budget: 268_615_936,
+        available: 268_615_936,
     }
 }
 

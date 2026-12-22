@@ -180,7 +180,7 @@ fn refused_settings_report_once_without_submitting_or_stalling_the_next_tick() {
         [RetainedEvent::SettingsRefused {
             generation: 7,
             required: 269_247_480,
-            budget: 268_615_936,
+            available: 268_615_936,
         }]
     );
 }

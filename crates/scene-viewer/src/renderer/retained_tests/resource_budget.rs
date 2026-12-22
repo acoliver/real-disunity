@@ -341,7 +341,7 @@ fn alpha_settings_use_the_census_before_publication() {
             && refusal.bytes <= capacity),
         "{result:?}"
     );
-    assert_eq!(fixture.host.scene().effects(), Some(&next));
+    assert_eq!(fixture.host.scene().effects(), scene.effects());
     assert_eq!(fixture.presentation.scheduler.generation(), before);
     assert!(!fixture.presentation.scheduler.configuration().mesh_alpha);
     assert_eq!(fixture.host.ready_generation(), ready);
@@ -352,6 +352,18 @@ fn alpha_settings_use_the_census_before_publication() {
     assert_eq!(fixture.reserved(), active);
     fixture.retire();
     assert_eq!(fixture.reserved(), active);
+    fixture
+        .context
+        .submission()
+        .census()
+        .set_capacity(u64::MAX);
+    let smaller = next.with_mesh_alpha(false);
+    fixture
+        .host
+        .apply(RetainedUpdate::Settings(Box::new(smaller.clone())))
+        .unwrap();
+    fixture.publish().unwrap();
+    assert_eq!(fixture.host.scene().effects(), Some(&smaller));
 }
 
 mod alpha_edits;

@@ -426,11 +426,7 @@ impl RenderHost {
     /// Only a settings head has a saved scene. Earlier generations have published by now, so
     /// picking owns the matching object table and readiness owns the matching camera.
     pub(crate) fn reject_settings(&mut self, error: &ViewerError) -> bool {
-        use worldrunner_render_gpu::configuration::ConfigurationError;
-        if !matches!(
-            error,
-            ViewerError::Configuration(ConfigurationError::Budget { .. })
-        ) {
+        if error.capacity_refusal().is_none() {
             return false;
         }
         let Some(front) = self.readiness.queue.front_mut() else {

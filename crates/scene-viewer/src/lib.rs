@@ -222,6 +222,29 @@ pub enum ViewerError {
     Shadow(#[from] worldrunner_render_scene::shadows::ShadowError),
 }
 
+impl ViewerError {
+    /// Returns required and available bytes for a capacity refusal.
+    #[must_use]
+    pub fn capacity_refusal(&self) -> Option<(u64, u64)> {
+        use worldrunner_render_gpu::configuration::ConfigurationError;
+        use worldrunner_render_scene::draw::DrawError;
+        fn memory(refusal: &worldrunner_render_gpu::census::MemoryRefusal) -> Option<(u64, u64)> {
+            refusal
+                .cause
+                .is_none()
+                .then_some((refusal.bytes, refusal.free))
+        }
+        match self {
+            Self::Configuration(ConfigurationError::Budget { required, budget }) => {
+                Some((*required, *budget))
+            }
+            Self::Configuration(ConfigurationError::Memory(refusal)) => memory(refusal),
+            Self::Draw(DrawError::Memory(refusal)) => memory(refusal),
+            _ => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;
 

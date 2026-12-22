@@ -505,18 +505,20 @@ impl RetainedHost {
 
     /// Refuse a queued settings head at the allocation boundary and deliver the driver's event.
     pub fn refuse_settings_for_test(&mut self, driver: &mut dyn super::RetainedDriver) {
-        use worldrunner_render_gpu::configuration::{
-            AllocationBudget, AllocationBudgetPolicy, ConfigurationError,
-        };
-        let error = AllocationBudgetPolicy::Fixed(AllocationBudget(268_615_936))
-            .resolve(269_247_480)
+        use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass};
+        use worldrunner_render_gpu::configuration::ConfigurationError;
+        let census = MemoryCensus::new();
+        census.set_capacity(9);
+        let refusal = census
+            .admits(ResourceClass::Mesh, "settings test", 10)
             .unwrap_err();
-        let error = ViewerError::Configuration(error);
+        let error = ViewerError::Configuration(ConfigurationError::Memory(refusal));
         assert!(self.reject_settings(&error));
-        let ViewerError::Configuration(ConfigurationError::Budget { required, budget }) = error
-        else {
+        let ViewerError::Configuration(ConfigurationError::Memory(refusal)) = error else {
             unreachable!();
         };
+        let required = refusal.bytes;
+        let budget = refusal.free;
         let generation = self.refused_settings.take().unwrap();
         driver
             .event(
@@ -524,7 +526,7 @@ impl RetainedHost {
                 &super::RetainedEvent::SettingsRefused {
                     generation,
                     required,
-                    budget,
+                    available: budget,
                 },
             )
             .unwrap();

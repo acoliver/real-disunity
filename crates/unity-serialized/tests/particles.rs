@@ -216,7 +216,10 @@ fn decodes_renderer_with_one_material() {
         tail.second.concat()
     );
     assert_eq!(decoded.meshes, tail.meshes);
-    assert_eq!(decoded.mesh_weights, tail.weights);
+    assert_eq!(
+        decoded.mesh_weights.map(f32::to_bits),
+        tail.weights.map(f32::to_bits)
+    );
 }
 
 #[test]
@@ -239,7 +242,10 @@ fn decodes_renderer_with_several_materials_and_stream_lengths() {
         tail.second.concat()
     );
     assert_eq!(decoded.meshes, tail.meshes);
-    assert_eq!(decoded.mesh_weights, tail.weights);
+    assert_eq!(
+        decoded.mesh_weights.map(f32::to_bits),
+        tail.weights.map(f32::to_bits)
+    );
 }
 
 #[test]
@@ -337,8 +343,6 @@ fn curves_of_different_lengths_do_not_shift_later_fields() {
 // ---------------------------------------------------------------------------
 // System builder: writes every field in order with distinct values.
 // ---------------------------------------------------------------------------
-
-/// A fully populated system, used by the main decode test and the truncation test.
 
 #[path = "particle_cases/system.rs"]
 mod system_tests;

@@ -2,7 +2,13 @@
 //! not establish keep a neutral name and a comment saying so; the decoder reads every field
 //! in order and never seeks.
 
-use super::system::*;
+use super::system::{
+    CollisionModule, ColorBySpeedModule, ColorOverLifetimeModule, EmissionModule,
+    ExternalForcesModule, ForceOverLifetimeModule, InheritVelocityModule, InitialModule,
+    LimitVelocityModule, NoiseModule, ParticleSystem, RotationBySpeedModule,
+    RotationOverLifetimeModule, ShapeModule, SizeOverLifetimeModule, TextureSheetModule,
+    TrailsModule, UnknownModuleBlockA, VelocityOverLifetimeModule,
+};
 use crate::{
     ClassId, SerializedError,
     object::{Layout, ObjectReader},

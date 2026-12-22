@@ -136,7 +136,7 @@ pub fn gradient(w: &mut ObjectWriter, spec: &GradientSpec) {
         w.u16(*time);
     }
     w.u8(spec.mode)
-        .u8(spec.color_space as u8)
+        .u8(spec.color_space.cast_unsigned())
         .u8(spec.color_key_count)
         .u8(spec.alpha_key_count);
 }

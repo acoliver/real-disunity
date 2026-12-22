@@ -2,6 +2,9 @@ use super::*;
 #[path = "system_support.rs"]
 mod support;
 use support::*;
+#[path = "system_expected.rs"]
+mod expected;
+use expected::expected_system;
 
 #[test]
 fn decodes_a_system_with_a_distinct_value_in_every_named_field() {
@@ -116,11 +119,7 @@ fn every_truncated_system_and_renderer_fails() {
 
 #[test]
 fn rejects_an_oversized_count() {
-    let mut bytes = system_bytes(&system_spec(Vec::new(), Vec::new(), Vec::new()));
-    // The burst count is the first i32 after the rate-over-distance curve; find it by
-    // scanning for the zero count we wrote: corrupt the header instead, which is simpler.
-    // Corrupt the burst list count by rebuilding a minimal object: a burst count of
-    // 1_000_000 cannot fit in the bytes that follow.
+    // A burst count of 1_000_000 cannot fit in the bytes that follow it.
     let mut w = ObjectWriter::new(false);
     w.pptr(ptr(19086)).f32(2.5).f32(0.75);
     w.i32(0).i32(0).i32(0).f32(0.0).f32(1.0).i32(0);
@@ -135,7 +134,6 @@ fn rejects_an_oversized_count() {
     minmax_curve(&mut w, &c(0.0, 0.0));
     w.i32(0);
     w.i32(1_000_000);
-    let _ = &mut bytes;
     let error =
         decode_one::<ParticleSystem>(ClassId::PARTICLE_SYSTEM, w.finish(), false).unwrap_err();
     assert!(

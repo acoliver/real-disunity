@@ -464,3 +464,51 @@ fn refused_held_frame_does_not_error_a_queued_step() {
     assert_eq!(result.tick, 1);
     assert!(result.error.is_none(), "{result:?}");
 }
+
+#[test]
+fn refused_pointer_turn_does_not_error_a_step_that_has_not_started() {
+    let (mut script, inbox, replies) = script();
+    // A click is acknowledged at once and leaves its button edges pending.
+    inbox
+        .send(SessionCommand::Click {
+            x: 10.0,
+            y: 20.0,
+            button: "left".into(),
+        })
+        .unwrap();
+    script.poll_inbox();
+    assert_eq!(script.next(&tick()), Turn::Held);
+    // `apply_pending` drains the due click and queues its button edges on
+    // the held turn.
+    script.session.take_due();
+    use worldrunner_world_simulation::PointerButton;
+    script
+        .pending_pointer
+        .extend(super::button_edges(PointerButton::Left));
+    // The pointer turn advances the game but takes no step or wait. Its
+    // button edges are consumed by `apply_pending` on the advancing turn.
+    assert_eq!(frame_of(&script.next(&tick())), Some(0));
+    script.pending_pointer.clear();
+    // A step queued while the pointer turn is in flight must not be charged
+    // for a refusal of the pointer update.
+    inbox.send(SessionCommand::Step { ticks: 3 }).unwrap();
+    script.poll_inbox();
+    script.refused_submission();
+    assert!(
+        replies.try_recv().is_err(),
+        "a refused pointer turn must not error a step that has not started"
+    );
+    // The step now starts from its first tick; it must not wait for another
+    // pointer turn first.
+    for frame in 1..=3 {
+        assert_eq!(frame_of(&script.next(&tick())), Some(frame));
+        script.after_presented(false);
+        if frame < 3 {
+            assert!(replies.try_recv().is_err());
+        }
+    }
+    let result = replies.try_recv().unwrap();
+    // The refused pointer turn consumed one tick; the step adds three.
+    assert_eq!(result.tick, 4);
+    assert!(result.error.is_none(), "{result:?}");
+}

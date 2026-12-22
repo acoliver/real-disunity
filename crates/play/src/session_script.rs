@@ -102,7 +102,8 @@ impl SessionScript {
             return Turn::Held;
         }
         if self.session.active_wait().is_none() && !self.pending_pointer.is_empty() {
-            self.outstanding = true;
+            // A pointer turn belongs to no step or wait, so a refusal of this
+            // update must not error one queued behind it.
             let frame = self.advanced;
             self.advanced += 1;
             return Turn::Advance {

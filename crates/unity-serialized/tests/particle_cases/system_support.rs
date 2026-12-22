@@ -13,6 +13,7 @@ pub(super) struct SystemSpec {
     pub(super) force_enabled: bool,
     pub(super) size_3d: bool,
     pub(super) custom_space: PPtr,
+    pub(super) simulation_space: i32,
     pub(super) start_rotation_x: CurveSpec,
     pub(super) start_rotation_y: CurveSpec,
     pub(super) start_lifetime: CurveSpec,
@@ -37,6 +38,7 @@ pub(super) fn system_spec(
         force_enabled: false,
         size_3d: false,
         custom_space: ptr(0),
+        simulation_space: 1,
         start_rotation_x: c(0.0698, 0.0),
         start_rotation_y: c(std::f32::consts::FRAC_PI_2, 0.0),
         start_lifetime: c(5.0, 2.0),
@@ -363,7 +365,7 @@ pub(super) fn system_bytes(spec: &SystemSpec) -> Vec<u8> {
     w.u8(1).u8(1).u8(1).u8(0).align();
     w.i32(1);
     minmax_curve(&mut w, &c(0.0, 0.0));
-    w.i32(1);
+    w.i32(spec.simulation_space);
     w.pptr(spec.custom_space);
     w.i32(0).i32(0);
     write_initial(&mut w, spec);

@@ -95,6 +95,7 @@
           "crates/disunity-ffi/",
           "crates/disunity-runtime/",
           "crates/import-schema/",
+          "crates/jobs/",
           "crates/material/",
           "crates/mesh/",
           "crates/original-games/",

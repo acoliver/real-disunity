@@ -1,24 +1,6 @@
 use super::{Driver, host};
 
 #[test]
-fn windowless_statistics_track_the_census_after_resize() {
-    let mut driver = Driver::default();
-    let mut host = host(crate::renderer::retained_tests::source());
-    host.options.window_size_unit = crate::WindowSizeUnit::Physical;
-    let mut run = host.windowless(&mut driver, None).unwrap();
-    assert!(run.frame_settled().unwrap());
-    let first = run.host().statistics().unwrap().presentation_budget_bytes;
-    assert!(first > 256 * 1024 * 1024);
-    assert_eq!(first % 256, 0);
-    run.resize([128, 96]).unwrap();
-    assert!(run.frame_settled().unwrap());
-    let next = run.host().statistics().unwrap().presentation_budget_bytes;
-    assert!(next > first);
-    assert_eq!(next % 256, 0);
-    run.shutdown().unwrap();
-}
-
-#[test]
 fn windowless_statistics_report_resident_bytes_by_class() {
     use crate::ResourceClass;
     let mut driver = Driver::default();

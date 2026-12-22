@@ -554,12 +554,3 @@ impl FrameRenderer {
         keys
     }
 }
-
-fn overlay_refusal(
-    refusal: &worldrunner_render_gpu::census::MemoryRefusal,
-) -> worldrunner_render_post::FrameError {
-    worldrunner_render_post::FrameError::FeaturePreparation {
-        feature: "UI back buffer",
-        reason: refusal.to_string(),
-    }
-}

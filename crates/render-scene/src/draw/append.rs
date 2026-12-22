@@ -439,15 +439,6 @@ impl SceneGpu {
         }
     }
 
-    /// Keeps the storage of appended or replaced resources admitted until this resident is
-    /// retired.
-    pub fn retain_append_reservation(
-        &mut self,
-        reservation: worldrunner_render_gpu::configuration::AllocationReservation,
-    ) {
-        self.resource_counters.appended.push(reservation);
-    }
-
     /// Refuses an append whose meshes name a skeleton or joint the resident tables lack, which
     /// would leave placements of the mesh that cannot be admitted.
     fn admit_skins(&self, prepared: &PreparedAppend) -> Result<(), DrawError> {

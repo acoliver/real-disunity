@@ -2,11 +2,10 @@
 //! textures and meshes.
 //!
 //! The host validates and prepares an edit when it is accepted, changes its own scene at once
-//! so later object edits see the new handles, and queues the prepared bytes for the renderer,
-//! which admits and uploads only those bytes when the edit becomes the front generation.
+//! so later object edits see the new handles, and queues prepared values for census-accounted
+//! upload when the edit becomes the front generation.
 use super::{RetainedHost, RetainedUpdate};
 use crate::ViewerError;
-use worldrunner_render_gpu::configuration::AllocationSet;
 use worldrunner_render_plan::{SceneAlphaMode, SceneAppend, SceneEffects};
 use worldrunner_render_scene::draw::{
     PreparedAppend, PreparedMeshReplacement, PreparedTextureReplacement, ResourceBase,
@@ -18,26 +17,6 @@ pub(crate) enum PreparedEdit {
     Append(PreparedAppend),
     Texture(PreparedTextureReplacement),
     Mesh(PreparedMeshReplacement),
-}
-
-impl PreparedEdit {
-    /// The device storage the edit asks for, admitted before it uploads.
-    pub(crate) fn allocations(&self) -> AllocationSet {
-        match self {
-            Self::Append(edit) => edit.allocations(),
-            Self::Texture(edit) => edit.allocations(),
-            Self::Mesh(edit) => edit.allocations(),
-        }
-    }
-
-    /// The device features the prepared textures need.
-    pub(crate) fn required_features(&self) -> wgpu::Features {
-        match self {
-            Self::Append(edit) => edit.required_features(),
-            Self::Texture(edit) => edit.required_features(),
-            Self::Mesh(_) => wgpu::Features::empty(),
-        }
-    }
 }
 
 pub(super) fn is_resource_edit(update: &RetainedUpdate) -> bool {

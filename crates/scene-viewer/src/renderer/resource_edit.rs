@@ -1,5 +1,5 @@
-//! Publishes an accepted resource edit: admits its bytes, then uploads only those bytes.
-use super::{GpuContext, Presentation, Resident};
+//! Publishes an accepted resource edit through census-accounted GPU uploads.
+use super::{GpuContext, Resident};
 use crate::retained::resource_edits::PreparedEdit;
 use crate::{RetainedUpdate, ViewerError};
 use worldrunner_render_scene::draw::SceneGpu;
@@ -15,36 +15,14 @@ impl Resident {
     }
 }
 
-fn admit(
-    context: &GpuContext,
-    presentation: &mut Presentation,
-    edit: &PreparedEdit,
-) -> Result<worldrunner_render_gpu::configuration::AllocationReservation, ViewerError> {
-    if !context
-        .device()
-        .features()
-        .contains(edit.required_features())
-    {
-        return Err(ViewerError::UnsupportedScene(
-            "streamed textures require unavailable device features",
-        ));
-    }
-    Ok(presentation
-        .scheduler
-        .reserve(context, edit.allocations(), None)?)
-}
-
-/// Reserves the edit's storage against the presentation budget before uploading it.
+/// Uploads the edit after its device requirements have been validated during preparation.
 pub(super) fn publish(
     context: &GpuContext,
     resident: &mut Resident,
-    presentation: &mut Presentation,
     pending: &mut Option<PreparedEdit>,
     update: &RetainedUpdate,
 ) -> Result<(), ViewerError> {
-    let edit = pending.as_ref().expect("prepared resource edit");
-    let reservation = admit(context, presentation, edit)?;
-    let edit = pending.take().expect("admitted resource edit");
+    let edit = pending.take().expect("prepared resource edit");
     let (gpu, pipelines) = resident.scene_and_pipelines_mut();
     let (device, authority) = (context.device(), context.submission());
     match (edit, update) {
@@ -63,6 +41,5 @@ pub(super) fn publish(
             ));
         }
     }
-    gpu.retain_append_reservation(reservation);
     Ok(())
 }

@@ -57,8 +57,6 @@ pub struct SceneStatistics {
 #[derive(Debug)]
 pub(super) struct ResourceCounters {
     pub reservation: Option<worldrunner_render_gpu::configuration::AllocationReservation>,
-    /// Storage admitted for appended and replaced resources, kept until this resident retires.
-    pub appended: Vec<worldrunner_render_gpu::configuration::AllocationReservation>,
     pub textures: u64,
     pub meshes: u64,
     /// Payload bytes of each texture and mesh, so a replacement adjusts the totals.
@@ -94,7 +92,6 @@ impl ResourceCounters {
             .collect();
         Self {
             reservation: None,
-            appended: Vec::new(),
             textures: texture_sizes.iter().sum(),
             meshes: mesh_sizes.iter().sum(),
             texture_sizes,

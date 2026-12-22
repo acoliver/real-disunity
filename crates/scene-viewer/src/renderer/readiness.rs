@@ -287,13 +287,7 @@ impl Streaming {
         } else if let crate::RetainedUpdate::Decal(update) = update {
             super::retained::apply_decal(resident.scene_mut(), update)?;
         } else if front.edit.is_some() {
-            super::resource_edit::publish(
-                context,
-                resident,
-                presentation,
-                &mut front.edit,
-                update,
-            )?;
+            super::resource_edit::publish(context, resident, &mut front.edit, update)?;
         } else {
             let effects = self
                 .objects

@@ -109,10 +109,12 @@ impl super::FrameRenderer {
     ) -> Result<(), worldrunner_render_post::FrameError> {
         scene
             .set_terrain_surface_replaced(device, self.game.replaces.terrain_surface)
-            .map_err(|error| worldrunner_render_post::FrameError::FeaturePreparation {
-                feature: "terrain pages",
-                reason: error.to_string(),
-            })?;
+            .map_err(
+                |error| worldrunner_render_post::FrameError::FeaturePreparation {
+                    feature: "terrain pages",
+                    reason: error.to_string(),
+                },
+            )?;
         self.prepare_metadata_depth(device, scene);
         self.bind_water_inputs(&scene.water_inputs, scene.pass_counters.water.clone());
         self.overlay.geometry.clone_from(&scene.overlay);
@@ -154,12 +156,12 @@ impl super::FrameRenderer {
         }
         self.overlay
             .prepare_back_buffer(device, &scene.instances.census)
-            .map_err(|refusal| {
-                worldrunner_render_post::FrameError::FeaturePreparation {
+            .map_err(
+                |refusal| worldrunner_render_post::FrameError::FeaturePreparation {
                     feature: "UI back buffer",
                     reason: refusal.to_string(),
-                }
-            })?;
+                },
+            )?;
         Ok(())
     }
 

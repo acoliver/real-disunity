@@ -969,7 +969,6 @@ impl FrameFacts {
                 generation: 0,
                 scene: renderer.take_statistics(),
                 temporal_history_reset: renderer.temporal_history_reset(),
-                presentation_budget_bytes: renderer.presentation_budget_bytes(),
                 capture_pool_bytes: renderer.capture_pool_bytes(),
                 resident_bytes: renderer.resident_bytes(),
                 texture_tier: renderer.texture_tier(),

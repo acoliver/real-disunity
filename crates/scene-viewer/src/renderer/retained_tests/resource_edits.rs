@@ -261,8 +261,20 @@ fn an_append_over_the_census_capacity_fails_and_changes_nothing() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let mut fixture = Fixture::new(None);
     let mut presentation = presentation(&fixture.context);
-    fixture.context.submission().census().set_capacity(1);
+    fixture.host.stage_render();
+    fixture
+        .streaming
+        .publish(
+            &fixture.context,
+            &mut fixture.resident,
+            &mut presentation,
+            &mut fixture.host.render,
+            None,
+        )
+        .unwrap();
+    fixture.host.apply_render_effects();
     let before = fixture.frame();
+    fixture.context.submission().census().set_capacity(1);
     let base = fixture.resident.scene_mut().resource_base();
     fixture
         .host

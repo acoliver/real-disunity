@@ -46,7 +46,7 @@ pub(crate) struct Resources {
         TextureView,
     )>,
     /// The layered source's GPU copies, present while the camera passes draw the terrain.
-    pub layered: parking_lot::RwLock<Option<Arc<ResidentSource>>> ,
+    pub layered: parking_lot::RwLock<Option<Arc<ResidentSource>>>,
     /// The scene's own shared terrain, whose surface table names the textures that the engine
     /// copies into a game's material arrays.
     pub scene: Arc<worldrunner_render_plan::SceneTerrain>,

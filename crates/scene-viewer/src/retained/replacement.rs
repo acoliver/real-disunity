@@ -91,7 +91,6 @@ impl RetainedHost {
         self.options.frame_profile = frame.frame_profile;
         self.options.shadows = frame.shadows;
         self.capture_pool = capture_pool;
-        self.captures.geometry_ready = false;
         self.initial_scene = None;
         self.scene = Some((*scene).clone());
         self.derive_maps(scene);

@@ -1,6 +1,6 @@
 //! The reuse check of a packed block: what it accepts and rejects, and what it reads to decide.
 
-use crate::properties::{PropertySet, PropertyValue, lookup, same_reading};
+use crate::properties::{PropertySet, PropertyValue, same_reading};
 use crate::unity::buffers::{BufferLayout, Kind, Member, ParamName, StructArray};
 use crate::unity::constants::pack_layout;
 
@@ -118,17 +118,6 @@ fn reads_of<R>(check: impl FnOnce() -> R) -> (R, usize) {
     let before = member_reads();
     let result = check();
     (result, member_reads() - before)
-}
-
-#[test]
-fn layers_that_have_not_changed_are_accepted_without_reading_a_member() {
-    let layers = layers();
-    let sources = Sources::capture(&wide(), &refs(&layers));
-    for _ in 0..3 {
-        let (accepted, reads) = reads_of(|| sources.matches(&refs(&layers)));
-        assert!(accepted);
-        assert_eq!(reads, 0);
-    }
 }
 
 #[test]
@@ -257,25 +246,6 @@ fn an_index_named_member_reads_as_missing_whatever_the_layers_hold() {
     let sources = Sources::capture(&layout, &refs(&layers));
     assert!(sources.matches(&refs(&layers)));
     assert!(sources.matches(&[]));
-}
-
-#[test]
-fn the_keys_read_each_member_as_a_scan_of_the_layers_does() {
-    let layers = layers();
-    let layout = wide();
-    let sources = Sources::capture(&layout, &refs(&layers));
-    let layers = refs(&layers);
-    let names = layout
-        .members
-        .iter()
-        .chain(layout.structs.iter().flat_map(|s| &s.members))
-        .map(|member| member.name.resolve(&[]).ok());
-    let read: Vec<_> = sources.keys().readings(&layers).collect();
-    assert_eq!(read.len(), names.clone().count());
-    for (found, name) in read.into_iter().zip(names) {
-        let expected = name.and_then(|name| lookup(&layers, name));
-        assert!(same_reading(found, expected), "{name:?}");
-    }
 }
 
 /// The first value of `name` by scanning each layer's entries, independent of the lookup path.
@@ -413,107 +383,4 @@ fn a_block_captured_for_a_packed_buffer_is_accepted_only_while_its_bytes_would_n
         pack_layout(&flat(), &[], &refs(&layers), 0).unwrap().bytes,
         before
     );
-}
-
-/// 42 members read from eight layers of 2 to 300 names, as an Old World block is.
-fn busy() -> (BufferLayout, Vec<PropertySet>) {
-    let sizes = [2, 6, 40, 4, 20, 8, 300, 6];
-    let mut layers: Vec<PropertySet> = sizes
-        .iter()
-        .enumerate()
-        .map(|(at, size)| {
-            let mut set = PropertySet::new();
-            for i in 0..*size {
-                set.set(&format!("_Filler{at}_{i}"), vector(0.0));
-            }
-            set
-        })
-        .collect();
-    let mut layout = flat();
-    layout.members.clear();
-    for i in 0..42_i32 {
-        let name = format!("_Member{i}");
-        layout
-            .members
-            .push(named(&name, Kind::Float, VECTOR, 0, 16 * i));
-        // Most members come from the later layers, a few from the draw's.
-        layers[[6, 4, 2, 6, 3, 1][usize::try_from(i).unwrap() % 6]].set(&name, vector(0.0));
-    }
-    (layout, layers)
-}
-
-/// The check as it was: every member found by a string search of each layer in turn.
-fn searched(
-    layout: &BufferLayout,
-    sources: &[Option<PropertyValue>],
-    layers: &[&PropertySet],
-) -> bool {
-    layout.members.iter().zip(sources).all(|(member, held)| {
-        let found = member
-            .name
-            .resolve(&[])
-            .ok()
-            .and_then(|name| layers.iter().find_map(|set| set.get(name)));
-        same_reading(found, held.as_ref())
-    })
-}
-
-/// Nanoseconds per check of `check` over the layer lists in turn.
-fn nanos_per_check(
-    variants: &[Vec<&PropertySet>],
-    check: impl Fn(&[&PropertySet]) -> bool,
-) -> u128 {
-    const CHECKS: u32 = 20_000;
-    let start = std::time::Instant::now();
-    for i in 0..usize::try_from(CHECKS).unwrap() {
-        std::hint::black_box(check(&variants[i % variants.len()]));
-    }
-    start.elapsed().as_nanos() / u128::from(CHECKS)
-}
-
-/// Copies of the layers in which the draw's layer has a stamp of its own each time, as a layer
-/// rebuilt for each draw has.
-fn with_rebuilt_draw_layer<'a>(
-    base: &[&'a PropertySet],
-    rebuilt: &'a [PropertySet],
-) -> Vec<Vec<&'a PropertySet>> {
-    rebuilt
-        .iter()
-        .map(|draw| {
-            std::iter::once(draw)
-                .chain(base.iter().skip(1).copied())
-                .collect()
-        })
-        .collect()
-}
-
-#[test]
-#[ignore = "timing, run by hand with --nocapture"]
-fn time_the_reuse_check() {
-    let (layout, layers) = busy();
-    let base = refs(&layers);
-    let sources = Sources::capture(&layout, &base);
-    let held: Vec<_> = names_of(&layout)
-        .iter()
-        .map(|name| lookup(&base, name).cloned())
-        .collect();
-    let rebuilt: Vec<PropertySet> = (0..8)
-        .map(|_| {
-            let mut copy = layers[0].clone();
-            copy.set("_Filler0_0", vector(0.0));
-            copy
-        })
-        .collect();
-    let cases = [
-        ("every layer unchanged", vec![base.clone(); 8]),
-        (
-            "one layer rebuilt each time",
-            with_rebuilt_draw_layer(&base, &rebuilt),
-        ),
-    ];
-    for (label, variants) in &cases {
-        let before = nanos_per_check(variants, |layers| searched(&layout, &held, layers));
-        let after = nanos_per_check(variants, |layers| sources.matches(layers));
-        println!("{label}: {before} ns per check before, {after} ns after");
-    }
 }

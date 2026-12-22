@@ -135,8 +135,6 @@ impl CheckedBindings {
         for entry in &layout_entries {
             counts.count(entry)?;
         }
-        #[cfg(debug_assertions)]
-        super::texture_validation_test_support::layout_probe();
         counts.clone().validate(&device.limits())?;
         let metadata = BindingMetadata {
             layout,

@@ -277,6 +277,7 @@ pub(super) fn raw_depth(context: &GpuContext, depth: &wgpu::Texture) -> Vec<u8> 
         .unwrap();
     map_pixels(device, &buffer)
         .chunks_exact(row as usize)
-        .flat_map(|bytes| bytes[..SIZE[0] as usize * 4].iter().copied())
-        .collect()
+        .map(|bytes| &bytes[..SIZE[0] as usize * 4])
+        .collect::<Vec<_>>()
+        .concat()
 }

@@ -635,9 +635,9 @@ pub(crate) fn read_results(
             let mapped = buffer.slice(..).get_mapped_range().unwrap().to_vec();
             mapped
                 .chunks_exact(padded)
-                .flat_map(|line| &line[..row])
-                .copied()
-                .collect()
+                .map(|line| &line[..row])
+                .collect::<Vec<_>>()
+                .concat()
         })
         .collect()
 }

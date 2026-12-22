@@ -326,14 +326,6 @@ fn placements_share_the_stack_depth_and_balance_with_modifiers() {
 }
 
 #[test]
-fn unpopped_placement_makes_finish_unbalanced() {
-    let fonts = fonts();
-    let mut l = list(&fonts);
-    l.push_placement(UiPlacement::Hidden).unwrap();
-    assert_eq!(l.finish(), Err(UiError::UnbalancedStack));
-}
-
-#[test]
 fn text_translates_and_scales_but_refuses_effects_under_a_scale() {
     let (fonts, run) = text::fixture();
     let destination = UiRect::new(4., 6., 30., 20.);

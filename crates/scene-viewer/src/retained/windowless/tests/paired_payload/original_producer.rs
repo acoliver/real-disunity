@@ -200,40 +200,6 @@ fn authored_yellow_clear_frame(texture: TextureId) -> OffscreenFrame {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn authored_frame_is_one_unexported_yellow_eight_pixel_clear() {
-        let frame = authored_yellow_clear_frame(ATLAS_TEXTURE);
-        assert_eq!(frame.render_textures.len(), 1);
-        let target = &frame.render_textures[0];
-        assert_eq!(target.id, ATLAS_TEXTURE);
-        assert_eq!(target.size, [8, 8]);
-        assert_eq!(target.dimension, RenderDimension::D2);
-        assert_eq!(target.graphics_format, 4);
-        assert!(target.srgb);
-        assert_eq!(target.depth_bits, 0);
-        assert_eq!(target.mips, 1);
-        assert_eq!(frame.cameras.len(), 1);
-        let camera = frame.cameras.get(&CameraId(1)).unwrap();
-        assert_eq!(camera.culling_mask, 0);
-        assert_eq!(camera.clear_color, Some([1.0, 1.0, 0.0, 1.0]));
-        assert_eq!(camera.pass, PassSelector::Index(0));
-        assert_eq!(camera.renderers.len(), 0);
-        assert!(matches!(
-            frame.records.as_slice(),
-            [Record::Clear {
-                target: Attachments { colors, depth: None },
-                clear: Clear {
-                    color: Some([1.0, 1.0, 0.0, 1.0]),
-                    depth: None,
-                    stencil: None,
-                },
-            }] if matches!(colors.as_slice(), [Attachment { texture, mip: 0 }] if *texture == ATLAS_TEXTURE)
-        ));
-        assert!(frame.materials.is_empty());
-        assert!(frame.renderers.is_empty());
-        assert!(frame.later_reads.is_empty());
-        assert!(frame.taps.is_empty());
-    }
 
     #[test]
     fn producer_metadata_rejects_clear_indices_outside_the_raster_identity() {

@@ -129,6 +129,11 @@ const CONTROLLER: &[ClassId] = &[
     ClassId::ANIMATOR_OVERRIDE_CONTROLLER,
 ];
 
+/// Gives the asset index of a reference from an object in a file, or why the plan cannot hold
+/// it. The last argument lists the classes the reference may name.
+type Resolve<'a> =
+    dyn FnMut(&std::path::Path, PPtr, &'static [ClassId]) -> Result<usize, String> + 'a;
+
 /// Refuses a reference to an object of a class other than those in `expected`, so that a loader
 /// never receives the index of the wrong kind of asset. A reference to an object that no file
 /// holds passes, and resolving it reports why.
@@ -154,7 +159,7 @@ pub(crate) fn check_class(
 /// `resolve` and noted in `notes` with `place` when it cannot be held; `None` for a null
 /// reference.
 fn resolve_reference(
-    resolve: &mut dyn FnMut(&std::path::Path, PPtr, &'static [ClassId]) -> Result<usize, String>,
+    resolve: &mut Resolve<'_>,
     key: &ObjectKey,
     pptr: PPtr,
     expected: &'static [ClassId],
@@ -170,7 +175,7 @@ fn resolve_reference(
 }
 
 fn plan_clip_override(
-    resolve: &mut dyn FnMut(&std::path::Path, PPtr, &'static [ClassId]) -> Result<usize, String>,
+    resolve: &mut Resolve<'_>,
     key: &ObjectKey,
     pair: (PPtr, PPtr),
     place: &str,
@@ -204,7 +209,7 @@ fn plan_clip_override(
 pub(crate) fn plan_decoded(
     key: &ObjectKey,
     decoded: Decoded,
-    resolve: &mut dyn FnMut(&std::path::Path, PPtr, &'static [ClassId]) -> Result<usize, String>,
+    resolve: &mut Resolve<'_>,
     notes: &mut Vec<String>,
 ) -> PlanAsset {
     match decoded {

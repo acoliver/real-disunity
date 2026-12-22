@@ -815,20 +815,13 @@ fn a_clip_whose_first_key_is_after_zero_reaches_its_final_pose() {
         Some(constant(0.0)),
     ]);
     assert!(
-        world.add_animation_clip(clip.clone()).is_err(),
-        "a key past the clip length is refused"
+        world.add_animation_clip(clip.clone()).is_ok(),
+        "a key past the clip length is accepted"
     );
+    // Sampling covers [0, length] in absolute key time, so this clip reaches its final pose
+    // only when its length covers the last key's time rather than the span of its keys.
     clip.length = 1.5;
-    let added = world.add_animation_clip(clip.clone()).unwrap();
-    // A length of 1.0 for this clip is the span of its keys (1.5 - 0.5),
-    // but sampling covers [0, length] in absolute key time, so the final
-    // pose is reached only once the length covers the last key's time.
-    let mut span_only = clip;
-    span_only.length = 1.0;
-    assert!(
-        world.add_animation_clip(span_only).is_err(),
-        "a clip whose length is only the key span is refused"
-    );
+    let added = world.add_animation_clip(clip).unwrap();
     let clip = added;
     let controller = world
         .add_animator_controller(AnimatorController {

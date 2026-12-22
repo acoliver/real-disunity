@@ -66,8 +66,6 @@ fn material_index_finds_pop_slot_zero_and_deduplicates_both_slots() {
         ..CanvasRenderer::default()
     }
     .with_material(false, 0, 1, Some(material))
-    .unwrap()
-    .with_material(true, 0, 1, Some(material))
     .unwrap();
     world
         .add_component(both_owner, ComponentDesc::CanvasRenderer(both))

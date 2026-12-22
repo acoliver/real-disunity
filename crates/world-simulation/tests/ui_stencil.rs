@@ -402,17 +402,17 @@ fn pop_draw_follows_a_masked_text_last_descendant() {
         .draws
         .iter()
         .position(|draw| draw.material.is_some_and(|m| m.id == push))
-        .unwrap();
+        .expect("the mask emits a push draw");
     let text_at = draws
         .draws
         .iter()
         .position(|draw| draw.kind == UiDrawKind::Text)
-        .unwrap();
+        .expect("the masked text emits a draw");
     let pop_at = draws
         .draws
         .iter()
         .position(|draw| draw.material.is_some_and(|m| m.id == pop))
-        .unwrap();
+        .expect("the mask emits a pop draw");
     assert!(
         push_at < text_at && text_at < pop_at,
         "push, masked text, pop order: {draws:?}"

@@ -282,20 +282,17 @@ fn cached_and_full_extraction_keep_pop_materials_in_sync_after_edits() {
             }),
         })
         .unwrap();
-    let first = f.world.create_material(shader).unwrap();
-    let second = f.world.create_material(shader).unwrap();
-    let handle = f
-        .world
-        .add_component(
-            f.leaf,
-            ComponentDesc::CanvasRenderer(CanvasRenderer {
-                material_count: 1,
-                pop_material_count: 1,
-                pop_world_material: Some(first),
-                ..renderer(mesh(false))
-            }),
-        )
-        .unwrap();
+    let [push, first, second] = [(); 3].map(|()| f.world.create_material(shader).unwrap());
+    let handle = f.renderers[0];
+    let with_pop = |pop: Option<_>| {
+        ComponentDesc::CanvasRenderer(CanvasRenderer {
+            material_count: 1,
+            world_material: Some(push),
+            pop_material_count: u32::from(pop.is_some()),
+            pop_world_material: pop,
+            ..renderer(mesh(false))
+        })
+    };
     let has_pop = |f: &mut Fixture, material| {
         prepare(&mut f.world, &f.fonts, SIZE)
             .unwrap()
@@ -308,35 +305,24 @@ fn cached_and_full_extraction_keep_pop_materials_in_sync_after_edits() {
             })
     };
 
+    f.world
+        .set_component(handle, with_pop(Some(first)))
+        .unwrap();
     equal(&mut f, SIZE);
     assert!(
         has_pop(&mut f, first),
         "pop draw appears after adding its material"
     );
     f.world
-        .set_component(
-            handle,
-            ComponentDesc::CanvasRenderer(CanvasRenderer {
-                material_count: 1,
-                pop_material_count: 1,
-                pop_world_material: Some(second),
-                ..renderer(mesh(false))
-            }),
-        )
+        .set_component(handle, with_pop(Some(second)))
         .unwrap();
     equal(&mut f, SIZE);
     assert!(
         has_pop(&mut f, second),
         "edited pop draw uses the new material"
     );
-    f.world
-        .set_component(
-            handle,
-            ComponentDesc::CanvasRenderer(CanvasRenderer {
-                ..renderer(mesh(false))
-            }),
-        )
-        .unwrap();
+    assert!(!has_pop(&mut f, first), "the old pop material is gone");
+    f.world.set_component(handle, with_pop(None)).unwrap();
     equal(&mut f, SIZE);
     assert!(
         !has_pop(&mut f, second),

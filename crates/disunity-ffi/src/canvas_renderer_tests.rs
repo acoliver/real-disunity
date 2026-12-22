@@ -65,9 +65,17 @@ fn a_material_write_stores_the_world_material_and_clears_it_past_the_count() {
     );
     assert_eq!(held(world, handle), stored);
 
+    assert_eq!(
+        disunity_canvas_renderer_material_write(world, handle, 1, 0, 8, id).code,
+        0
+    );
     set_count(world, handle, 0);
     let emptied = held(world, handle);
     assert_eq!((emptied.materials[0], emptied.world_material), (0, None));
+    assert_eq!(
+        emptied.pop_world_material, None,
+        "a count of zero clears the pop slot"
+    );
 
     set_count(world, handle, 1);
     assert_eq!(

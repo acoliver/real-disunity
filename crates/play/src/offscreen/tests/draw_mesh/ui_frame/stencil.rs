@@ -69,6 +69,16 @@ pub(in super::super) fn stencil_mask_shader() -> SyntheticShader {
     shader
 }
 
+/// The mask shader with `ZTest LEqual` and `ZWrite Off`.
+pub(in super::super) fn depth_tested_shader() -> SyntheticShader {
+    let mut shader = stencil_mask_shader();
+    shader.shader.parsed.sub_shaders[0].passes[0]
+        .state
+        .depth
+        .test = fixed(4.0);
+    shader
+}
+
 fn stencil_material(
     world: &mut World,
     name: &str,
@@ -478,6 +488,49 @@ fn stencil_does_not_carry_into_the_next_frame() {
         super::ZERO,
         "a new frame clears the prior mask stencil"
     );
+}
+
+#[test]
+fn a_depth_tested_material_draws_every_pixel_in_two_consecutive_frames() {
+    let mut world = world();
+    let directory = tempfile::tempdir().unwrap();
+    let mut host = super::host(super::PlayerKernels::new(directory.path()));
+    let meshes = stored([]);
+    for (tint, expected) in [([1., 0., 0., 1.], RED), ([0., 1., 0., 1.], GREEN)] {
+        let properties = [("_ColorMask", 15.), ("_StencilComp", 8.)];
+        let tested = stencil_material(&mut world, "ui_depth_tested", tint, &properties);
+        let (plan, layers) = plan(vec![quad(
+            Some(material(&world, tested)),
+            None,
+            [0., 0., 8., 8.],
+        )]);
+        let (frame, snapshot, _) = frame_snapshot(&mut world, &plan, &layers);
+        let outcome = host
+            .flush_work(
+                FrameWork {
+                    snapshot: &snapshot,
+                    ui: Some(&frame),
+                    batch: crate::offscreen::UiBatch::Whole,
+                },
+                &frame.assets(&meshes),
+            )
+            .unwrap();
+        assert!(
+            outcome.report.failures.is_empty(),
+            "{:?}",
+            outcome.report.failures
+        );
+        let atlas = super::Atlas {
+            texels: super::read_atlas(&mut host, &frame, snapshot, &meshes),
+            width: frame.atlas_size()[0],
+            outcome,
+        };
+        let [x, y, ..] = layers.runs[0].atlas;
+        assert!(
+            atlas.is([x, y, 8, 8], expected),
+            "every pixel is {expected:?}"
+        );
+    }
 }
 
 #[test]

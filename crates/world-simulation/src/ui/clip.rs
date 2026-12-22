@@ -23,9 +23,9 @@ pub(crate) enum Clipped {
     Whole,
     /// No part of the quad is inside the rectangle.
     Outside,
-    /// The part inside the rectangle: world corners, texture rectangle and the extra texture
-    /// coordinates of each corner.
-    Cut([Vec3; 4], [f32; 4], [UiExtraUv; 4]),
+    /// The part inside the rectangle: world corners, texture rectangle, the extra texture
+    /// coordinates of each corner and its colour.
+    Cut([Vec3; 4], [f32; 4], [UiExtraUv; 4], [[f32; 4]; 4]),
 }
 
 /// The bounding box of four canvas-space corners that form an axis aligned rectangle, and where
@@ -53,13 +53,14 @@ impl CanvasClip {
     }
 
     /// Clips the quad with the world corners `world`, texture rectangle `uv_rect` (as
-    /// `UiGraphicQuad::uv_rect`) and extra texture coordinates `extra_uv` at the corners. A quad
-    /// that is not axis aligned in canvas space is kept whole.
+    /// `UiGraphicQuad::uv_rect`), extra texture coordinates `extra_uv` and colours at the
+    /// corners. A quad that is not axis aligned in canvas space is kept whole.
     pub(crate) fn clip(
         &self,
         world: [Vec3; 4],
         uv_rect: [f32; 4],
         extra_uv: [UiExtraUv; 4],
+        colors: [[f32; 4]; 4],
     ) -> Clipped {
         let canvas = world.map(|p| self.canvas_from_world.transform_point3(p));
         let Some(frame) = Frame::of(&canvas.map(Vec3::truncate)) else {
@@ -82,6 +83,7 @@ impl CanvasClip {
             corners,
             frame.texture_rect(&kept, uv_rect),
             frame.extra_uv(&kept, extra_uv),
+            frame.colors(&kept, colors),
         )
     }
 }
@@ -128,6 +130,17 @@ impl Frame {
             UiExtraUv::from_array(std::array::from_fn(|component| {
                 self.blend(values.map(|value| value[component]), place)
             }))
+        })
+    }
+
+    /// The colours of the kept corners, each the blend of the original corners' at its place
+    /// in the original box, component by component.
+    fn colors(&self, kept: &[Vec2; 4], colors: [[f32; 4]; 4]) -> [[f32; 4]; 4] {
+        std::array::from_fn(|corner| {
+            let place = (kept[corner] - self.min) / (self.max - self.min);
+            std::array::from_fn(|channel| {
+                self.blend(colors.map(|color| color[channel]), place)
+            })
         })
     }
 

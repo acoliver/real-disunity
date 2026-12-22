@@ -288,16 +288,18 @@ impl UiPresentation {
             let canvas_camera = cameras.get(&graphic.object).copied();
             for triangle in &graphic.triangles {
                 let [a, b, c] = *triangle;
+                let (color, corner_colors) =
+                    split_colors([a.color, b.color, c.color, c.color]);
                 self.draws.push(UiDraw {
                     canvas_camera,
                     kind: UiDrawKind::Graphic,
                     depth_test: false,
-                    corner_colors: None,
+                    corner_colors,
                     distance_field: None,
                     triangle_uv: Some(triangle.map(|v| [v.uv[0], 1. - v.uv[1]])),
                     corners: [a.position, b.position, c.position, c.position],
                     uv_rect: [0.; 4],
-                    color: a.color,
+                    color,
                     desaturation: 0.,
                     gamma: 1.0,
                     extra_uv: [a.extra_uv, b.extra_uv, c.extra_uv, c.extra_uv],
@@ -310,16 +312,17 @@ impl UiPresentation {
                 });
             }
             for quad in &graphic.quads {
+                let (color, corner_colors) = split_colors(quad.colors);
                 self.draws.push(UiDraw {
                     canvas_camera,
                     kind: UiDrawKind::Graphic,
                     depth_test: false,
-                    corner_colors: None,
+                    corner_colors,
                     distance_field: None,
                     triangle_uv: None,
                     corners: quad.corners,
                     uv_rect: quad.uv_rect,
-                    color: quad.color,
+                    color,
                     desaturation: 0.,
                     gamma: 1.0,
                     extra_uv: quad.extra_uv,
@@ -365,4 +368,31 @@ impl UiPresentation {
             }
         }
     }
+}
+/// Splits four corner colours into a draw's `color` and `corner_colors`. Uniform colours
+/// stay as one `color` with `corner_colors` unset. Otherwise `color` holds the per-channel
+/// maximum and each corner colour is a multiplier of it, 1 where the maximum is 0.
+fn split_colors(colors: [[f32; 4]; 4]) -> ([f32; 4], Option<[[f32; 4]; 4]>) {
+    if colors
+        .iter()
+        .all(|color| color.map(f32::to_bits) == colors[0].map(f32::to_bits))
+    {
+        return (colors[0], None);
+    }
+    let maximum = std::array::from_fn(|channel| {
+        colors
+            .iter()
+            .map(|color| color[channel])
+            .fold(f32::NEG_INFINITY, f32::max)
+    });
+    let multipliers = colors.map(|color| {
+        std::array::from_fn(|channel| {
+            if maximum[channel] == 0. {
+                1.
+            } else {
+                color[channel] / maximum[channel]
+            }
+        })
+    });
+    (maximum, Some(multipliers))
 }

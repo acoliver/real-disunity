@@ -50,6 +50,7 @@ fn material_index_finds_pop_slot_zero_and_deduplicates_both_slots() {
     let pop_owner = world.create_object(ObjectDesc::default()).unwrap();
     let pop_renderer = CanvasRenderer {
         pop_material_count: 1,
+        pop_world_material: Some(material),
         ..CanvasRenderer::default()
     }
     .with_material(true, 0, 1, Some(material))
@@ -63,6 +64,7 @@ fn material_index_finds_pop_slot_zero_and_deduplicates_both_slots() {
     let both = CanvasRenderer {
         material_count: 1,
         pop_material_count: 1,
+        pop_world_material: Some(material),
         ..CanvasRenderer::default()
     }
     .with_material(false, 0, 1, Some(material))

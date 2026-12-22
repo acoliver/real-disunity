@@ -43,19 +43,27 @@ fn a_material_write_stores_the_world_material_and_clears_it_past_the_count() {
     assert_eq!(stored.materials[0], 7);
     assert_eq!(stored.world_material, Some(MaterialId::from_bits(id)));
 
-    set_count(world, handle, 2);
-    for (pop, index) in [(0, 1), (1, 1)] {
-        let write = disunity_canvas_renderer_material_write(world, handle, pop, index, 8, id);
-        assert_ne!(
-            write.code, 0,
-            "pop {pop} slot {index} holds no world material"
-        );
-    }
     assert_eq!(
-        held(world, handle),
-        stored,
-        "a rejected write changes nothing"
+        disunity_canvas_renderer_material_write(world, handle, 1, 0, 8, id).code,
+        0,
+        "pop slot zero stores its world material"
     );
+    assert_eq!(
+        held(world, handle).pop_world_material,
+        Some(MaterialId::from_bits(id))
+    );
+    assert_eq!(
+        disunity_canvas_renderer_material_write(world, handle, 1, 0, 0, 0).code,
+        0,
+        "zero clears the pop world material"
+    );
+    assert_eq!(held(world, handle).pop_world_material, None);
+    let rejected = disunity_canvas_renderer_material_write(world, handle, 1, 1, 8, id);
+    assert_ne!(
+        rejected.code, 0,
+        "pop slot one cannot hold a world material"
+    );
+    assert_eq!(held(world, handle), stored);
 
     set_count(world, handle, 0);
     let emptied = held(world, handle);

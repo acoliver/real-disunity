@@ -24,11 +24,11 @@ fn screen_pixel(
 ) -> [u8; 4] {
     let [left, top, width, height] = bounds;
     assert!(
-        x >= left as u32 && x < left as u32 + width as u32,
+        x >= left && x < left + width,
         "x {x} outside run bounds {bounds:?}"
     );
     assert!(
-        y >= top as u32 && y < top as u32 + height as u32,
+        y >= top && y < top + height,
         "y {y} outside run bounds {bounds:?}"
     );
     atlas.at(atlas_origin[0] + x - left, atlas_origin[1] + y - top)

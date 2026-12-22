@@ -180,17 +180,11 @@ fn cast_indirect(context: &GpuContext, source: &RenderScene) -> (Vec<Vec<f32>>, 
         .set_game_material_programs(&programs(0))
         .unwrap();
     renderer.scene_mut().set_indirect_draws_for_test(true);
-    let _ =
-        super::super::super::draw::object_runtime::test_hooks::take_declared_indirect_draw_for_test(
-            renderer.scene_mut(),
-        );
+    let _ = crate::draw::SceneGpu::take_declared_indirect_draw_for_test();
     let target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
     let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
     render_target(&mut renderer, &mut scheduler, context, &view(), &target).unwrap();
-    let declared_draw_was_indirect =
-        super::super::super::draw::object_runtime::test_hooks::take_declared_indirect_draw_for_test(
-            renderer.scene_mut(),
-        );
+    let declared_draw_was_indirect = crate::draw::SceneGpu::take_declared_indirect_draw_for_test();
     (depth_layers(context, &renderer), declared_draw_was_indirect)
 }
 fn largest_difference(a: &[Vec<f32>], b: &[Vec<f32>]) -> f32 {

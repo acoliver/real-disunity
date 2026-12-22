@@ -21,7 +21,7 @@
 //! `base_vertex`.
 
 #[cfg(test)]
-pub(crate) mod test_hooks;
+mod test_hooks;
 use std::sync::Arc;
 
 use wgpu::{Buffer, RenderPipeline};

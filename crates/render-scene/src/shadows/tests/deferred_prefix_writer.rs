@@ -344,7 +344,7 @@ fn stock_prefix_frame(
     scheduler: &mut FrameRenderer,
     gpu: &mut crate::draw::SceneGpu,
     pipelines: &crate::renderer::ScenePipelines,
-    frame: crate::frame::FrameUniform,
+    frame: &crate::frame::FrameUniform,
 ) {
     let device = context.device();
     let targets = scheduler.targets();
@@ -366,7 +366,7 @@ fn stock_prefix_frame(
     };
     let scene = PrefixScene { gpu, pipelines };
     prefix
-        .encode(scheduler, device, &mut encoder, scene, frame, contribution)
+        .encode(scheduler, device, &mut encoder, scene, *frame, contribution)
         .unwrap();
     let attachments = ColorDepth {
         color: &color,
@@ -375,7 +375,7 @@ fn stock_prefix_frame(
     let scene = PrefixScene { gpu, pipelines };
     scheduler
         .encoding()
-        .encode_scene(device, &mut encoder, scene, attachments, frame)
+        .encode_scene(device, &mut encoder, scene, attachments, *frame)
         .unwrap();
     encoder.finish().submit().unwrap().index().unwrap();
 }
@@ -412,7 +412,7 @@ fn stock_prefix_writes_survive_the_route() {
     let frame = crate::frame::FrameUniform::new(&view(), source.effects()).unwrap();
     for written in [0, 1] {
         side.store(written, Ordering::SeqCst);
-        stock_prefix_frame(&context, &mut scheduler, &mut gpu, &pipelines, frame);
+        stock_prefix_frame(&context, &mut scheduler, &mut gpu, &pipelines, &frame);
         let texture = gpu.route_texture(TARGET).unwrap();
         let texels = read_rgba8(&context, &texture);
         assert_half(

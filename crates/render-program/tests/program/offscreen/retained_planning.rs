@@ -457,6 +457,40 @@ mod cold_equivalence_cases;
 #[path = "retained_camera.rs"]
 mod camera_planning;
 
+#[test]
+fn malformed_public_slot_mapping_refuses_before_clobbering_warm_retained_records() {
+    use worldrunner_render_program::unity::offscreen::{BuildKind, BuildOffer};
+
+    let mut rig = noop();
+    let frame = two_passes(&mut rig);
+    let cold = uploads(&mut rig, &frame);
+    let before = rig.runtime.stats();
+    let refusal = rig
+        .state
+        .build_offer(
+            &mut rig.runtime,
+            &rig.arena,
+            &frame,
+            BuildOffer {
+                kind: BuildKind::Sync,
+                record_slots: Some(worldrunner_render_program::unity::offscreen::RecordSlots {
+                    original_len: 2,
+                    ordinals: &[0, 0],
+                }),
+                retain_selections: true,
+                ..BuildOffer::default()
+            },
+            None,
+        )
+        .err()
+        .expect("malformed slot mapping must be refused");
+    assert!(refusal.record.is_none());
+    assert!(refusal.error.is_frame_wide());
+    assert_eq!(rig.runtime.stats(), before);
+    assert_eq!(uploads(&mut rig, &frame), cold);
+    assert_eq!(rig.runtime.stats().plans_reused - before.plans_reused, 2);
+}
+
 #[path = "retained_lists.rs"]
 mod list_reuse;
 

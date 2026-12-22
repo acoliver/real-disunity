@@ -36,7 +36,13 @@ fn run_kind(rig: &mut Rig, frame: &OffscreenFrame, kind: BuildKind) -> EncodeSta
             &mut rig.runtime,
             &rig.arena,
             frame,
-            BuildOffer { kind, replay: None },
+            BuildOffer {
+                kind,
+                record_offset: 0,
+                record_slots: None,
+                retain_selections: false,
+                replay: None,
+            },
             None,
         )
         .map_err(|refusal| refusal.error)

@@ -192,7 +192,7 @@ fn held_and_unprofiled_ticks_cannot_supply_stale_budget_samples() {
 
 fn screen_clear(host: &mut OffscreenHost, size: [u32; 2]) -> super::OffscreenOperations {
     use crate::offscreen::adapter::build_for;
-    use worldrunner_render_program::unity::offscreen::BuildKind;
+    use worldrunner_render_program::unity::offscreen::BuildOffer;
     use worldrunner_render_program::unity::offscreen::frame::{
         Attachment, Attachments, Clear, Record,
     };
@@ -238,7 +238,10 @@ fn screen_clear(host: &mut OffscreenHost, size: [u32; 2]) -> super::OffscreenOpe
         &mut host.runtime,
         &host.arena,
         &mut adapted,
-        BuildKind::Sync,
+        BuildOffer {
+            kind: worldrunner_render_program::unity::offscreen::BuildKind::Sync,
+            ..BuildOffer::default()
+        },
         None,
     )
     .unwrap()

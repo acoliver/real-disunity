@@ -792,14 +792,18 @@ fn a_weighted_curve_with_extreme_slopes_stays_finite() {
     let x = world.local_transform(rig.hip).unwrap().translation.x;
     assert!(x.is_finite(), "extreme weighted slopes stay finite: {x}");
     assert!(
-        x >= 0.0 && x <= 1.0,
+        (0.0..=1.0).contains(&x),
         "the sample stays between the keys: {x}"
     );
     let state = world
         .animator_state(rig.animator)
         .unwrap()
         .expect("a state");
-    assert_eq!(state.time, 0.5, "the animator keeps advancing");
+    assert_eq!(
+        state.time.to_bits(),
+        0.5_f32.to_bits(),
+        "the animator keeps advancing"
+    );
 }
 
 #[test]
@@ -884,8 +888,8 @@ fn a_sparse_quaternion_curve_holds_while_paused() {
     }
     let held = world.local_transform(rig.hip).unwrap().rotation;
     assert_eq!(
-        held.to_array(),
-        paused.to_array(),
+        held.to_array().map(f32::to_bits),
+        paused.to_array().map(f32::to_bits),
         "a paused sparse rotation holds"
     );
 }
@@ -932,8 +936,8 @@ fn a_sparse_rotation_with_an_animated_channel_holds_while_paused() {
     }
     let held = world.local_transform(rig.hip).unwrap().rotation;
     assert_eq!(
-        held.to_array(),
-        paused.to_array(),
+        held.to_array().map(f32::to_bits),
+        paused.to_array().map(f32::to_bits),
         "a paused sparse rotation holds"
     );
 }

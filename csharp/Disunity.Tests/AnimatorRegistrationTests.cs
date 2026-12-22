@@ -329,13 +329,17 @@ internal static class AnimatorRegistrationTests
             animator.Play("Walk");
             HalfSecond(animator, child, 0.5f);
 
-            // The same clip swap inside one plain controller object.
-            animator.runtimeAnimatorController = baseSecond;
-            animator.Play("Walk");
-            HalfSecond(animator, child, 1f);
-            animator.runtimeAnimatorController = baseController;
+            // The same swap inside one plain controller object. Both clips have the
+            // same name and revision count, so only their identity differs.
+            AnimationClip[] held = [walkOne, new AnimationClip { name = "Idle" }];
+            var plain = new HeldClips(held);
+            animator.runtimeAnimatorController = plain;
             animator.Play("Walk");
             HalfSecond(animator, child, 0.5f);
+            held[0] = walkTwo;
+            animator.runtimeAnimatorController = plain;
+            animator.Play("Walk");
+            HalfSecond(animator, child, 1f);
         }
         finally { DisunityHost.UnloadWorld(); }
     }
@@ -604,6 +608,11 @@ internal static class AnimatorRegistrationTests
     private sealed class PlannedControllerOnly : RuntimeAnimatorController
     {
         internal override bool HasPlaybackData => false;
+    }
+
+    private sealed class HeldClips(AnimationClip[] clips) : RuntimeAnimatorController
+    {
+        public override AnimationClip[] animationClips => clips;
     }
 
     private sealed class TwoClips(AnimationClip a, AnimationClip b) : RuntimeAnimatorController
